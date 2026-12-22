@@ -248,10 +248,12 @@ fn text(value: &Value) -> String {
 impl Use {
     fn of(value: &Value, lang: &str) -> Option<Self> {
         let anchored = value["anchored"] == true;
-        let page = match value["page"].as_str() {
-            Some(page) => page.to_owned(),
-            None if anchored => tr(lang, "Overset").to_owned(),
-            None => tr(lang, "PB").to_owned(),
+        let pasteboard = value["pasteboard"] == true;
+        let page = match (value["parent"].as_str(), value["page"].as_str()) {
+            (Some(parent), _) => parent.to_owned(),
+            (None, Some(page)) if !pasteboard => page.to_owned(),
+            _ if anchored => tr(lang, "Overset").to_owned(),
+            _ => tr(lang, "PB").to_owned(),
         };
         let layer = match value["anchoredIn"].as_str() {
             Some(words) if anchored && !words.trim().is_empty() => tr(lang, "Anchored in {text}").replace("{text}", words.trim()),
@@ -263,7 +265,8 @@ impl Use {
             id: ItemId(value["id"].as_u64()?),
             name: text(&value["name"]),
             page,
-            page_index: value["pageIndex"].as_u64().and_then(|page| usize::try_from(page).ok()),
+            // The page beside a graphic on the pasteboard isn't its own: it sorts with those on no page.
+            page_index: value["pageIndex"].as_u64().filter(|_| !pasteboard).and_then(|page| usize::try_from(page).ok()),
             layer,
             ppi,
         })

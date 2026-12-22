@@ -33,7 +33,7 @@ use crate::{EngineError, Result, Session};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!(query "links.list", "Links", [], None, "{details?: bool (default false)} → [{asset, name, path, storage: linked|embedded (where a save keeps the bytes), status: ok|modified|missing|embedded|checking (a linked file still being hashed), refused?: why a missing link isn't followed (a path on another computer, a device), pixels, pdfCrop (placed PDFs: the box shown), pdfPage (placed PDFs: the page shown, 1-based), autoEmbedded?: true (a bitmap of at most 48 KiB placed from disk, kept in the document while following its file; storage embedded, status the file's), type (PNG, JPEG, TIFF, GIF, BMP, WebP, HEIC, PSD, PDF, SVG, EPS, else the extension), bytes (the file's size, or null), modifiedAt (the file's recorded time in ms since 1970, or null), uses: [{id, page, pageIndex (0-based, for ordering by page), ppi (across the image, whatever its rotation; null for a PDF or SVG), ppiY? (down the image, when it differs by more than 1), scale: [across, down] (1 is 100 %), name (the object's own, or \"\"), layer, anchored, anchoredIn? (the first words of the story it is anchored in), layers?: [{name, visible}] when the placement overrides the file's layer visibility (Object Layer Options)}]}], then linked text files: [{story, name, path, status (also tooLarge: unchanged size, too big to check), edited (the story was changed in the layout), type: Text, bytes, modifiedAt, uses: [{id, page, pageIndex, name, layer, anchored, anchoredIn?}]}]; details adds createdAt (ms since 1970, or null) to each row and, to a graphic whose bytes are in memory, colorSpace (Gray, RGB, CMYK, Lab or Indexed as the file stores it, or null), profile (the embedded profile's description, or null) and actualPpi ([across, down] as the file records it, or null): a linked file isn't read for them, so they are left out until the graphic was drawn or loaded", has_doc, |s, p| Ok(Value::Array(session_rows(s, bool_or(p, "details", false))?))),
+        cmd!(query "links.list", "Links", [], None, "{details?: bool (default false)} → [{asset, name, path, storage: linked|embedded (where a save keeps the bytes), status: ok|modified|missing|embedded|checking (a linked file still being hashed), refused?: why a missing link isn't followed (a path on another computer, a device), pixels, pdfCrop (placed PDFs: the box shown), pdfPage (placed PDFs: the page shown, 1-based), autoEmbedded?: true (a bitmap of at most 48 KiB placed from disk, kept in the document while following its file; storage embedded, status the file's), type (PNG, JPEG, TIFF, GIF, BMP, WebP, HEIC, PSD, PDF, SVG, EPS, else the extension), bytes (the file's size, or null), modifiedAt (the file's recorded time in ms since 1970, or null), uses: [{id, page, pageIndex (0-based, for ordering by page), pasteboard?: true (it touches no page; page is the nearest one), parent? (the parent spread it is on, whose items have no page), ppi (across the image, whatever its rotation; null for a PDF or SVG), ppiY? (down the image, when it differs by more than 1), scale: [across, down] (1 is 100 %), name (the object's own, or \"\"), layer, anchored, anchoredIn? (the first words of the story it is anchored in), layers?: [{name, visible}] when the placement overrides the file's layer visibility (Object Layer Options)}]}], then linked text files: [{story, name, path, status (also tooLarge: unchanged size, too big to check), edited (the story was changed in the layout), type: Text, bytes, modifiedAt, uses: [{id, page, pageIndex, name, layer, anchored, anchoredIn?}]}]; details adds createdAt (ms since 1970, or null) to each row and, to a graphic whose bytes are in memory, colorSpace (Gray, RGB, CMYK, Lab or Indexed as the file stores it, or null), profile (the embedded profile's description, or null) and actualPpi ([across, down] as the file records it, or null): a linked file isn't read for them, so they are left out until the graphic was drawn or loaded", has_doc, |s, p| Ok(Value::Array(session_rows(s, bool_or(p, "details", false))?))),
         cmd!(query "links.info", "Link Information", [], None, "{asset|item|story (exactly one, an id)} → that link's row of links.list with its details; for item, a placed graphic on a page or anchored in text, `uses` holds that placement alone", has_doc, info::info),
         cmd!(
             query "links.pathText",
@@ -1031,6 +1031,15 @@ struct Shown<'a> {
     page: Option<usize>,
     parent_xf: Affine,
     story: Option<StoryId>,
+    off_page: Option<OffPage>,
+}
+
+/// Where a placement on no document page is.
+enum OffPage {
+    /// Beside the pages of its spread; `page` is the nearest one.
+    Pasteboard,
+    /// On the parent spread of this name.
+    Parent(String),
 }
 
 /// The frame whose text lays out the anchored object `k` of a composed story, and its origin
@@ -1090,7 +1099,7 @@ fn shown<'a>(d: &'a Document, cache: &Cache, aid: AssetId) -> Vec<Shown<'a>> {
             if let Content::Graphic(g) = &it.content
                 && g.asset == aid
             {
-                out.push(Shown { item: it, page, parent_xf: xf, story: Some(story) });
+                out.push(Shown { item: it, page, parent_xf: xf, story: Some(story), off_page: None });
             }
         });
     }
@@ -1114,9 +1123,13 @@ fn shown<'a>(d: &'a Document, cache: &Cache, aid: AssetId) -> Vec<Shown<'a>> {
                     && g.asset == aid
                 {
                     // Spread space: a placement inside a moved group is on the page the group puts it on.
-                    let x = it.transform_bounds_under(xf).center().x;
-                    let page = first.map(|f| f + sp.page_at_x(x).unwrap_or(0));
-                    out.push(Shown { item: it, page, parent_xf: xf, story: None });
+                    let bounds = it.transform_bounds_under(xf);
+                    let page = first.map(|f| f + sp.page_at_x(bounds.center().x).unwrap_or(0));
+                    let off_page = match &sp.parent {
+                        Some(parent) => Some(OffPage::Parent(parent.label())),
+                        None => (!sp.pages.iter().any(|page| page.bounds().overlaps(bounds))).then_some(OffPage::Pasteboard),
+                    };
+                    out.push(Shown { item: it, page, parent_xf: xf, story: None, off_page });
                 }
             });
         }

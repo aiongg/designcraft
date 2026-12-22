@@ -56,6 +56,11 @@ fn placements_are_measured_along_the_image() {
             g.xf = turn * g.xf;
             d.spread_mut(spread).unwrap().items.push(Arc::new(copy));
         }
+        let mut beside = item.clone();
+        beside.id = ItemId(d.alloc());
+        beside.name = "beside".into();
+        beside.xf = Affine::translate((-5000.0, 0.0)) * item.xf;
+        d.spread_mut(spread).unwrap().items.push(Arc::new(beside));
         Ok(())
     })
     .unwrap();
@@ -64,6 +69,7 @@ fn placements_are_measured_along_the_image() {
     let plain = named("plain");
     assert_eq!(plain["ppi"], 20.0);
     assert!(plain.get("ppiY").is_none() && plain["anchored"] == false && plain["layer"].as_str().is_some_and(|l| !l.is_empty()), "{plain}");
+    assert!(named("beside")["pasteboard"] == true && plain.get("pasteboard").is_none(), "only the graphic beside the page is on no page");
     let scale = |u: &Value| [0, 1].map(|i| u["scale"][i].as_f64().unwrap());
     let [across, down] = scale(&plain);
     for name in ["turned", "mirrored"] {

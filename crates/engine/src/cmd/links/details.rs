@@ -8,7 +8,7 @@ use designcraft_doc::{Asset, AssetId, Content, Document, Item, SourceKey, StoryI
 use designcraft_geom::Affine;
 use serde_json::{Value, json};
 
-use super::{Shown, UNVERIFIED_MTIME};
+use super::{OffPage, Shown, UNVERIFIED_MTIME};
 
 /// What a graphic's bytes say, remembered for the bytes it was read from
 /// ([`super::LinkListChecks`]). The key of the bytes changes with every relink or update and is
@@ -157,6 +157,11 @@ pub(super) fn use_row(d: &Document, a: &Asset, u: &Shown) -> Value {
         out["ppiY"] = json!(y);
     }
     out["scale"] = json!(it.graphic().and_then(|g| axes(u.parent_xf * it.xf * g.xf)));
+    match &u.off_page {
+        Some(OffPage::Pasteboard) => out["pasteboard"] = Value::Bool(true),
+        Some(OffPage::Parent(name)) => out["parent"] = json!(name),
+        None => {}
+    }
     add_item(&mut out, d, it, u.story);
     // Object Layer Options, when this placement overrides the file's layer visibility: each layer,
     // as listed, and whether the placement shows it.
