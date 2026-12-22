@@ -5474,7 +5474,7 @@ How to read an entry:
 **Slide Type**
 
 ```text
-{id?, by: points along the path, the way the type reads; negative is back} → {start, end} — moves the type along its path, the stretch it covers as long as before. On a closed path it goes round over the first point, unless the document composes by the first rules, where it stops there; on an open path it stops at the path's end, and type from end to end of the path can't move. Without id every selected type on a path moves, and the result is the first one's
+{id?, by: pt (along the path the way the type reads; negative is back)} → {start, end} — moves the type along its path, the stretch it covers as long as before. On a closed path it goes round over the first point, unless the document composes by the first rules, where it stops there; on an open path it stops at the path's end, and type from end to end of the path can't move. Without id every selected type on a path moves, and the result is the first one's
 ```
 
 ### `type.pickUpFormat`
