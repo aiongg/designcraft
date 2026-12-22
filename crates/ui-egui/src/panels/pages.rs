@@ -527,15 +527,6 @@ fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { format!("{}…", s.chars().take(n.saturating_sub(1)).collect::<String>()) }
 }
 
-/// Create Alternate Layout…, from layout `k`, at its pages' other orientation.
-pub(crate) fn open_create_alternate(app: &mut DesignApp, doc: &designcraft_doc::Document, layouts: &[designcraft_doc::LayoutRange], k: usize) {
-    let Some(l) = layouts.get(k) else { return };
-    let (w, h) = layout_size(doc, l);
-    let (nw, nh) = (h, w);
-    let name = format!("{} {}", l.name, if nw > nh { "H" } else { "V" });
-    app.ui.dialog = Some(crate::dialogs::Dialog::new("cmd:layout.createAlternate", json!({"name": name, "width": nw, "height": nh, "from": l.name})));
-}
-
 /// Alternate Layout Options… for layout `k`: its name and page size.
 pub(crate) fn open_layout_options(app: &mut DesignApp, doc: &designcraft_doc::Document, layouts: &[designcraft_doc::LayoutRange], k: usize) {
     let Some(l) = layouts.get(k) else { return };

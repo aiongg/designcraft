@@ -74,6 +74,45 @@ pub(crate) fn sentence(lang: &str, adjusted: &Value) -> String {
     format!("{done} {kept}")
 }
 
+/// The sentences for the result of `layout.createAlternate` on layout `source`: the layout made, what its page rules did
+/// and what its reflow took out.
+pub(crate) fn created_sentences(lang: &str, source: &str, result: &Value) -> String {
+    let pages = count(result, "pages");
+    let side = |k: usize| {
+        let points = format!("{:.2}", result.get("size").and_then(|size| size.get(k)).and_then(Value::as_f64).unwrap_or(0.0));
+        points.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    let made = counted(
+        lang,
+        pages,
+        "Alternate layout \"{name}\" created from \"{source}\": 1 page, {size}.",
+        "Alternate layout \"{name}\" created from \"{source}\": {n} pages, {size}.",
+    );
+    let made = made
+        .replace("{size}", &format!("{} × {} pt", side(0), side(1)))
+        .replace("{source}", source)
+        .replace("{name}", result.get("layout").and_then(Value::as_str).unwrap_or_default());
+    let adapted = result.get("adapted").filter(|counts| counts.is_object()).map(|adapted| rules_sentence(lang, adapted));
+    let reflowed = result.get("reflowed").and_then(|counts| reflow_sentence(lang, counts));
+    [Some(made), adapted, reflowed].into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
+/// "Text reflow: 14 line breaks and 3 hyphens removed, 2 kerning values reset." `None` when nothing was there to take out.
+fn reflow_sentence(lang: &str, counts: &Value) -> Option<String> {
+    let named = |key: &str, one: &str, many: &str| Some(count(counts, key)).filter(|n| *n > 0).map(|n| counted(lang, n, one, many));
+    let breaks = named("lineBreaks", "{n} line break", "{n} line breaks");
+    let hyphens = named("hyphens", "{n} hyphen", "{n} hyphens");
+    let removed = match (breaks, hyphens) {
+        (Some(breaks), Some(hyphens)) => {
+            Some(tr(lang, "{breaks} and {hyphens} removed").replace("{breaks}", &breaks).replace("{hyphens}", &hyphens))
+        }
+        (breaks, hyphens) => breaks.or(hyphens).map(|what| tr(lang, "{what} removed").replace("{what}", &what)),
+    };
+    let reset = named("kerning", "{n} kerning value reset", "{n} kerning values reset");
+    let changes: Vec<String> = removed.into_iter().chain(reset).collect();
+    (!changes.is_empty()).then(|| tr(lang, "Text reflow: {changes}.").replace("{changes}", &changes.join(", ")))
+}
+
 impl DesignApp {
     /// Says what an adjustment and page rules did in the command whose result is `result`, if either ran.
     pub(crate) fn layout_adjusted_notice(&mut self, result: &Value) {
@@ -124,6 +163,30 @@ mod tests {
             (json!({"pages": 1, "moved": 0, "resized": 0, "guidesMoved": 0}), "Liquid rules applied: nothing needed to change."),
         ] {
             assert_eq!(rules_sentence("en", &adapted), want, "{adapted}");
+        }
+    }
+
+    #[test]
+    fn a_new_layout_is_named_with_its_size_and_what_changed_in_it() {
+        let made = "Alternate layout \"Tablet H\" created from \"Print\": ";
+        for (more, want) in [
+            (json!({"pages": 3}), "3 pages, 1024 × 768.5 pt."),
+            (json!({"pages": 1, "reflowed": {"lineBreaks": 0, "hyphens": 0, "kerning": 0}}), "1 page, 1024 × 768.5 pt."),
+            (
+                json!({"pages": 1, "reflowed": {"lineBreaks": 14, "hyphens": 3, "kerning": 2}, "adapted": {"pages": 1, "moved": 1}}),
+                "1 page, 1024 × 768.5 pt. Liquid rule applied to 1 page: 1 object moved. \
+                 Text reflow: 14 line breaks and 3 hyphens removed, 2 kerning values reset.",
+            ),
+            (json!({"pages": 1, "reflowed": {"lineBreaks": 1}}), "1 page, 1024 × 768.5 pt. Text reflow: 1 line break removed."),
+            (
+                json!({"pages": 1, "reflowed": {"hyphens": 2, "kerning": 1}}),
+                "1 page, 1024 × 768.5 pt. Text reflow: 2 hyphens removed, 1 kerning value reset.",
+            ),
+            (json!({"pages": 1, "reflowed": {"kerning": 1}}), "1 page, 1024 × 768.5 pt. Text reflow: 1 kerning value reset."),
+        ] {
+            let mut result = json!({"layout": "Tablet H", "size": [1024.0, 768.5]});
+            result.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            assert_eq!(created_sentences("en", "Print", &result), format!("{made}{want}"), "{more}");
         }
     }
 

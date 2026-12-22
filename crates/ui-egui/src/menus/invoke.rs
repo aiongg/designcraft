@@ -113,6 +113,10 @@ fn activate_inner(app: &mut DesignApp, id: &str, params: &Value) {
         crate::dialogs::layout_adjustment_form::open(app);
         return;
     }
+    if params.is_null() && id == "layout.createAlternate" {
+        crate::dialogs::alternate_layout_form::open(app, None);
+        return;
+    }
     if params.is_null() && id == "object.textFrameOptions" {
         crate::dialogs::replace_dialog(app, crate::dialogs::Dialog::new("textFrameOptions", json!({})));
         return;

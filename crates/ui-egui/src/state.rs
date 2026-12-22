@@ -469,6 +469,9 @@ pub struct UiState {
     /// on the canvas.
     #[serde(skip)]
     pub(crate) status_announce: Option<String>,
+    /// The options Create Alternate Layout made the last layout with, for the session only.
+    #[serde(skip)]
+    pub(crate) alternate_layout: Option<crate::dialogs::alternate_layout_form::Options>,
     /// Presentation's background, kept for the session only.
     #[serde(skip)]
     pub presentation_background: PresentationBackground,
@@ -822,6 +825,7 @@ impl Default for UiState {
             presentation_history: None,
             table_announce_from: None,
             status_announce: None,
+            alternate_layout: None,
             presentation_background: PresentationBackground::Black,
             frame_edges: true,
             rulers: true,
