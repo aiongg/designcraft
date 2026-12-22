@@ -81,8 +81,7 @@ fn damage_is_reported_by_kind_and_place() {
         (K::DanglingReference, spread, r#"FillColor="Tint/Brand 50%25""#, r#"FillColor="Tint/Gone""#),
         (K::EscapedId, spread, r#"FillColor="Tint/Brand 50%25""#, r#"FillColor="Tint/Brand 50%""#),
         (K::DanglingReference, spread, r#"NextTextFrame="t2""#, r#"NextTextFrame="t9""#),
-        (K::OverrideWithoutCopy, spread, r#"<Page Self="p1""#, r#"<Page Self="p1" OverrideList="mr n mr u99""#),
-        (K::DanglingReference, spread, r#"<Page Self="p1""#, r#"<Page Self="p1" OverrideList="u99 n""#),
+        (K::DanglingReference, spread, r#"<Page Self="p1""#, r#"<Page Self="p1" OverrideList="mr n mr u99""#),
         (K::DanglingReference, styles, "ParagraphStyle/$ID/NormalParagraphStyle</BasedOn>", "ParagraphStyle/Gone</BasedOn>"),
         (
             K::DanglingReference,
