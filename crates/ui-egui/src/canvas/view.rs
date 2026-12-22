@@ -762,11 +762,12 @@ pub fn go_through_history(app: &mut DesignApp, step: isize) {
     target_page(app, id);
 }
 
-/// Presentation: the spread in view, centred and as large as `rect` allows.
-pub(super) fn present_fit(app: &mut DesignApp, rect: Rect) {
+/// Presentation: `spread`, else the current one, centred and as large as `rect` allows.
+pub(super) fn present_fit(app: &mut DesignApp, rect: Rect, spread: Option<SpreadRef>) {
     let Some(st) = app.session.active() else { return };
     let layout = st.canvas_layout();
-    let Some(b) = current_slot(app, &layout).and_then(|i| layout.slots.get(i)).map(|s| s.bounds) else { return };
+    let slot = spread.and_then(|sr| layout.slot(sr)).or_else(|| layout.slots.get(current_slot(app, &layout)?));
+    let Some(b) = slot.map(|s| s.bounds) else { return };
     if b.width() <= 0.0 || b.height() <= 0.0 {
         return;
     }

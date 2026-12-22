@@ -606,8 +606,9 @@ fn presents_the_focused_pane(app: &DesignApp) -> bool {
     app.pane == app.focus_pane && (app.view().unwrap().zoom - presented_zoom(app)).abs() < 1e-3
 }
 
-/// Presentation started from the second window: the arrow keys go through the spreads shown, also in a document that
-/// window hasn't shown.
+/// Presentation started from the second window, zoomed out so far that the larger canvas has another spread in its middle:
+/// it shows the current spread, also when the screen changes size, and the arrow keys go on from there, also in a document
+/// that window hasn't shown.
 #[test]
 fn presentation_shows_the_second_windows_view_and_the_keys_move_it() {
     let mut h = zoomed_out(8);
@@ -621,9 +622,14 @@ fn presentation_shows_the_second_windows_view_and_the_keys_move_it() {
     app.canvas_rect = rect;
     app.run("view.screenMode", json!({"mode": "presentation"})).unwrap();
     h.run_steps(2);
+    assert_eq!(current_spread(h.state()), Some(SpreadRef::Doc(0)), "the current spread is presented");
     h.key_press(egui::Key::ArrowRight);
     h.run_steps(2);
     assert_eq!(current_spread(h.state()), Some(SpreadRef::Doc(1)), "the key went to the next spread");
+    assert!(presents_the_focused_pane(h.state()));
+    h.set_size(vec2(1440.0, 2200.0));
+    h.run_steps(2);
+    assert_eq!(current_spread(h.state()), Some(SpreadRef::Doc(1)), "a larger screen shows the same spread");
     assert!(presents_the_focused_pane(h.state()));
     h.state_mut().run("file.new", json!({"pages": 1, "facingPages": false})).unwrap();
     h.run_steps(2);
