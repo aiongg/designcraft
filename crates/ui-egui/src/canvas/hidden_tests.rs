@@ -198,3 +198,19 @@ fn undoing_an_unhide_keeps_the_page_in_view() {
     app.run("edit.undo", json!({})).unwrap();
     assert_eq!(current_page(app), Some(4), "page 5 is laid out, on a spread of its own");
 }
+
+/// The view is on page 4 of 4-5, and page 5 is the target.
+#[test]
+fn the_view_follows_the_targeted_page_when_its_spread_is_split() {
+    let mut h = with_hidden_spread(6);
+    let app = h.state_mut();
+    app.run("layout.pages.insert", json!({"after": 0})).unwrap();
+    app.run("view.showHiddenSpreads", json!({"show": true})).unwrap();
+    app.run("layout.spreadVisibility", json!({"pages": [5, 6], "hidden": false})).unwrap();
+    go_to_page(app, 3);
+    let fifth = app.session.active().unwrap().doc.page(4).unwrap().id;
+    super::view::target_page(app, fifth);
+    assert_eq!(current_page(app), Some(4));
+    app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(current_page(app), Some(4), "the view went with page 4");
+}
