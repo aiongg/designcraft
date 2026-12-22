@@ -205,10 +205,21 @@ impl<'r> Importer<'r> {
                 technique: match given("Technique").as_deref() {
                     Some("ChiselHard") => BevelTechnique::ChiselHard,
                     Some("ChiselSoft") => BevelTechnique::ChiselSoft,
-                    _ => BevelTechnique::Smooth,
+                    None | Some("SmoothContour") => BevelTechnique::Smooth,
+                    Some(other) => {
+                        self.warn_once(format!("Bevel and Emboss technique `{other}` is unknown; read as Smooth"));
+                        BevelTechnique::Smooth
+                    }
                 },
                 style,
-                direction: if given("Direction").as_deref() == Some("Down") { BevelDirection::Down } else { BevelDirection::Up },
+                direction: match given("Direction").as_deref() {
+                    None | Some("Up") => BevelDirection::Up,
+                    Some("Down") => BevelDirection::Down,
+                    Some(other) => {
+                        self.warn_once(format!("Bevel and Emboss direction `{other}` is unknown; read as Up"));
+                        BevelDirection::Up
+                    }
+                },
                 soften: el.and_then(|e| e.num("Soften")).map_or(def.soften, |v| v.clamp(0.0, designcraft_doc::MAX_SOFTEN)),
                 highlight_mode: mode(given("HighlightBlendMode").as_deref(), def.highlight_mode),
                 shadow_mode: mode(given("ShadowBlendMode").as_deref(), def.shadow_mode),
@@ -383,10 +394,12 @@ impl<'r> Importer<'r> {
 
     fn drop_shadow_from_model(&mut self, ds: &craft_idml::model::DropShadowValues, ds_el: Option<&El>) -> DropShadow {
         let on = ds.mode.as_deref() == Some("Drop");
-        let default_mode = if on && !self.indesign_creator { designcraft_color::BlendMode::Normal } else { DropShadow::default().mode };
+        // Earlier DesignCraft exports leave out settings that InDesign's defaults would not draw as they did.
+        let ours = on && !self.indesign_creator;
+        let default_mode = if ours { designcraft_color::BlendMode::Normal } else { DropShadow::default().mode };
         let def = DropShadow::default();
         let color = ds.color.as_deref().filter(|c| !c.is_empty() && *c != "n").map_or(def.color.clone(), |c| self.swatch_ref(c));
-        drop_shadow_from_parts(ds, ds_el, color, default_mode)
+        drop_shadow_from_parts(ds, ds_el, color, default_mode, !ours)
     }
 
     fn has_non_default_dormant_drop_shadow(&self, ds_el: &El) -> bool {
@@ -401,7 +414,7 @@ impl<'r> Importer<'r> {
             .as_deref()
             .filter(|c| !c.is_empty() && *c != "n")
             .map_or_else(|| def.color.clone(), |c| self.swatch_names.get(c).cloned().unwrap_or_default());
-        let ds = drop_shadow_from_parts(ds_val, Some(ds_el), color, def.mode);
+        let ds = drop_shadow_from_parts(ds_val, Some(ds_el), color, def.mode, true);
         ds != def
     }
 }
@@ -447,6 +460,7 @@ fn drop_shadow_from_parts(
     ds_el: Option<&El>,
     color: String,
     default_mode: designcraft_color::BlendMode,
+    default_knockout: bool,
 ) -> DropShadow {
     let def = DropShadow::default();
     let on = ds.mode.as_deref() == Some("Drop");
@@ -481,7 +495,7 @@ fn drop_shadow_from_parts(
         mode: ds.blend_mode.as_deref().map_or(default_mode, names::blend_in),
         ..def
     };
-    read_drop_shadow_extra(ds_el, &mut out);
+    read_drop_shadow_extra(ds_el, &mut out, default_knockout);
     // The formats differ in their default: a shadow that is off, with nothing else set, is ours.
     if !on && (DropShadow { knockout: false, ..out.clone() }) == DropShadow::default() {
         out.knockout = false;
@@ -489,12 +503,12 @@ fn drop_shadow_from_parts(
     out
 }
 
-fn read_drop_shadow_extra(ds_el: Option<&El>, ds: &mut DropShadow) {
+fn read_drop_shadow_extra(ds_el: Option<&El>, ds: &mut DropShadow, default_knockout: bool) {
     let def = DropShadow::default();
     ds.global_light = ds_el.and_then(|e| e.boolean("UseGlobalLight")).unwrap_or(def.global_light);
     ds.noise = finite(ds_el.and_then(|e| e.num("Noise"))).map_or(def.noise, |n| n.clamp(0.0, 100.0));
-    // IDML's default is a shadow that is knocked out, unlike ours.
-    ds.knockout = ds_el.and_then(|e| e.boolean("KnockedOut")).unwrap_or(true);
+    // IDML's default is a shadow that is knocked out, unlike ours and that of earlier DesignCraft exports.
+    ds.knockout = ds_el.and_then(|e| e.boolean("KnockedOut")).unwrap_or(default_knockout);
     ds.honors_effects = ds_el.and_then(|e| e.boolean("HonorOtherEffects")).unwrap_or(def.honors_effects);
 }
 
