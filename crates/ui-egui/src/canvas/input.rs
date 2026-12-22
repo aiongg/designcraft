@@ -214,8 +214,7 @@ pub fn drop_frame(app: &DesignApp, screen: Option<Pos2>) -> Option<designcraft_d
     let pos = screen.filter(|p| rect.contains(*p))?;
     let v = app.view()?;
     let id = item_at(app, Xf::new(rect, v).to_canvas(pos), v.zoom)?;
-    let it = app.session.active()?.doc.item(id)?;
-    (!it.locked && it.path.encloses_area() && it.takes_graphic()).then_some(id)
+    app.session.active()?.doc.takes_picture(id).then_some(id)
 }
 
 /// Wheel, pinch and Alt/Ctrl/Cmd + wheel over the canvas: zoom at the pointer, else scroll.

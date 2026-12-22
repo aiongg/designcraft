@@ -101,7 +101,7 @@ mod state;
 
 #[cfg(test)]
 use app::browser_import_tests;
-pub use app::{graphic_extensions, opens_as_document, place_extensions};
+pub use app::{graphic_extensions, opens_as_document, place_extensions, relinks_from_folder};
 pub use clock::now_ms;
 pub use key_names::{drop_key_name_text, is_key_name};
 pub use services::{

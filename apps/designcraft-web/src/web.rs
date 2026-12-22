@@ -5,7 +5,7 @@ use super::prefs_store;
 use crate::graphics::{GraphicsState, RecoveryDocument, recovery_documents};
 use designcraft_engine::Session;
 use designcraft_ui_egui::{
-    DesignApp, ImportRequest, ImportedFile, Inbox, PrefsSync, Services, graphic_extensions, next_import_batch, place_extensions,
+    DesignApp, ImportRequest, ImportedFile, Inbox, PrefsSync, Services, graphic_extensions, next_import_batch, place_extensions, relinks_from_folder,
 };
 use wasm_bindgen::JsCast as _;
 
@@ -611,7 +611,7 @@ fn services(inbox: Inbox, ctx: egui::Context) -> Services {
                 rfd::AsyncFileDialog::new().add_filter("Shortcut set (JSON, InDesign text)", &["json", "txt"])
             } else if request.purpose.starts_with("presets:") {
                 rfd::AsyncFileDialog::new().add_filter("DesignCraft presets", PRESET_EXTS)
-            } else if request.purpose.starts_with("relink") {
+            } else if request.purpose.starts_with("relink") || request.frame.is_some() {
                 rfd::AsyncFileDialog::new().add_filter("Graphics", graphic_extensions())
             } else if request.purpose == "place" {
                 rfd::AsyncFileDialog::new().add_filter("Graphics", place_extensions())
@@ -709,8 +709,7 @@ async fn pick_folder_files(wanted: &[String]) -> Vec<(String, Vec<u8>)> {
     for i in 0..list.length() {
         let Some(file) = list.get(i) else { continue };
         let name = file.name();
-        let graphic = name.rsplit_once('.').is_some_and(|(_, ext)| graphic_extensions().iter().any(|e| e.eq_ignore_ascii_case(ext)));
-        if !graphic || !(wanted.is_empty() || wanted.contains(&name.to_lowercase())) {
+        if !relinks_from_folder(&name) || !(wanted.is_empty() || wanted.contains(&name.to_lowercase())) {
             continue;
         }
         if out.len() >= MAX_FOLDER_FILES || bytes + file.size() > MAX_FOLDER_BYTES {

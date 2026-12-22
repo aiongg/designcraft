@@ -87,7 +87,7 @@ fn only_one_unlocked_graphic_frame_is_replaced_through_the_selection() {
         .unwrap();
         let r = place(&mut s, json!({})).unwrap();
         assert_eq!(r["replaced"], false, "{ids:?}");
-        assert!(r["note"].is_string() && s.loaded.is_some(), "{ids:?}");
+        assert_eq!((r["note"].is_string(), s.loaded.is_some()), (!ids.is_empty(), true), "{ids:?}: a selection passed over is explained");
         assert_eq!((shown(&s, a).as_deref(), shown(&s, b), shown(&s, locked).as_deref()), (Some("a.png"), None, Some("a.png")), "{ids:?}");
         s.execute("place.cancel", &json!({})).unwrap();
     }
@@ -99,4 +99,71 @@ fn only_one_unlocked_graphic_frame_is_replaced_through_the_selection() {
     assert_eq!(place(&mut s, json!({"replace": false, "frame": a})).unwrap()["replaced"], true);
     assert!(place(&mut s, json!({"frame": locked})).unwrap_err().to_string().contains("locked"));
     assert!(place(&mut s, json!({"replace": "no"})).is_err());
+}
+
+/// Every kind of file goes by the same rule: with `replace` off, several frames or a locked one selected, no frame that
+/// was there changes, whatever is placed.
+#[test]
+fn no_kind_of_file_goes_into_a_frame_the_rule_passes_over() {
+    let files = [
+        ("b.png", png(10, 20)),
+        ("clip.mp4", base64_encode(b"video")),
+        ("clip.mp3", base64_encode(b"sound")),
+        ("notes.txt", base64_encode(b"Words")),
+    ];
+    for (name, data) in &files {
+        let mut s = session();
+        let (a, b, locked) = (frame(&mut s, 50.0, "graphic"), frame(&mut s, 150.0, "graphic"), frame(&mut s, 250.0, "graphic"));
+        s.execute("object.lock", &json!({"ids": [locked]})).unwrap();
+        let empty = |s: &Session| {
+            let d = &s.doc().unwrap().doc;
+            [a, b, locked].iter().all(|id| matches!(d.item(ItemId(*id)).unwrap().content, Content::Unassigned))
+        };
+        for (ids, replace) in [(vec![a], false), (vec![a, b], true), (vec![locked], true)] {
+            s.edit(|_, sel| {
+                *sel = designcraft_doc::Selection::items(ids.iter().copied().map(ItemId).collect());
+                Ok(())
+            })
+            .unwrap();
+            s.execute("file.place", &json!({"base64": data, "name": name, "replace": replace})).unwrap();
+            assert!(empty(&s), "{name} with {ids:?} selected, replace {replace}");
+        }
+        s.execute("selection.set", &json!({"ids": [a]})).unwrap();
+        s.execute("file.place", &json!({"base64": data, "name": name})).unwrap();
+        assert!(!matches!(s.doc().unwrap().doc.item(ItemId(a)).unwrap().content, Content::Unassigned), "{name} fills the one frame selected");
+    }
+}
+
+/// Text never takes a picture's place, and a place that asks for a picture refuses anything else.
+#[test]
+fn text_leaves_a_frame_with_a_picture_alone() {
+    let mut s = session();
+    let a = frame(&mut s, 50.0, "graphic");
+    s.execute("file.place", &json!({"base64": png(20, 10), "name": "a.png", "frame": a})).unwrap();
+    let text = json!({"base64": base64_encode(b"Words"), "name": "notes.txt", "frame": a});
+    assert!(s.execute("file.place", &text).is_err());
+    let picture_only = json!({"base64": text["base64"], "name": "notes.txt", "frame": a, "graphic": true});
+    let refusal = s.execute("file.place", &picture_only).unwrap_err().to_string();
+    assert!(designcraft_render::placeable_formats().iter().all(|f| refusal.contains(f.label)), "{refusal}");
+    assert_eq!(shown(&s, a).as_deref(), Some("a.png"));
+}
+
+/// A PDF's layer choice and a video's playback belong to what the frame showed: another kind of file starts without
+/// them.
+#[test]
+fn a_replacement_of_another_kind_drops_what_the_old_file_set_on_the_frame() {
+    let mut s = session();
+    let a = frame(&mut s, 50.0, "graphic");
+    s.execute("file.place", &json!({"base64": base64_encode(b"video"), "name": "clip.mp4", "frame": a})).unwrap();
+    s.edit(|d, _| {
+        let it = d.item_mut(ItemId(a)).unwrap();
+        assert!(it.media.is_some());
+        it.pdf_hidden_layers = vec!["Notes".into()];
+        it.pdf_layer_override = true;
+        Ok(())
+    })
+    .unwrap();
+    s.execute("file.place", &json!({"base64": png(20, 10), "name": "a.png", "frame": a})).unwrap();
+    let it = s.doc().unwrap().doc.item(ItemId(a)).unwrap().clone();
+    assert!(it.media.is_none() && !it.has_pdf_layer_override());
 }
