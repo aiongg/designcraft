@@ -323,16 +323,7 @@ fn copy_layout(
         let Some(from_sp) = src.spreads.get(si) else { continue };
         let Some(from_pg) = from_sp.pages.get(pi) else { continue };
         let pb = from_pg.bounds();
-        let last = from_sp.pages.len().saturating_sub(1);
-        let ids: Vec<_> = from_sp
-            .items
-            .iter()
-            .filter(|it| {
-                let c = it.bounds().center().x;
-                (pi == 0 || c >= pb.x0) && (pi == last || c < pb.x1)
-            })
-            .map(|it| it.id)
-            .collect();
+        let ids: Vec<_> = from_sp.items.iter().filter(|it| from_sp.page_at_x(it.bounds().center().x) == Some(pi)).map(|it| it.id).collect();
         let Some(sp) = d.spreads.get_mut(ti) else { continue };
         let sp = Arc::make_mut(sp);
         let Some(pg) = sp.pages.get_mut(tj) else { continue };
