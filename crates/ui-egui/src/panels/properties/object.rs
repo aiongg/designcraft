@@ -1329,7 +1329,7 @@ pub(super) mod framework {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if unembed {
-            app.unembed_link(asset.id.0);
+            app.unembed_links(json!({"asset": asset.id.0}));
         }
         #[cfg(target_arch = "wasm32")]
         let _ = unembed;

@@ -181,7 +181,7 @@ impl DesignApp {
     /// Unembed Link for `target`, `{asset}` or `{assets}`: each graphic is linked to its original file when
     /// that still holds the same bytes, else to a copy written into a folder the user picks.
     #[cfg(not(target_arch = "wasm32"))]
-    fn unembed_links(&mut self, target: Value) {
+    pub(super) fn unembed_links(&mut self, target: Value) {
         if self.run("links.unembed", target.clone()).is_ok() {
             return;
         }
