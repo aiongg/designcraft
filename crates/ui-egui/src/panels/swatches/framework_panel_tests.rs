@@ -8,7 +8,7 @@ use serde_json::Value;
 use serde_json::json;
 
 use super::list::selected_swatches;
-use super::{ColorMode, color_panel, gradient_panel, show};
+use super::{color_panel, gradient_panel, show};
 use crate::DesignApp;
 
 type Panel = fn(&mut DesignApp, &mut egui::Ui);
@@ -160,7 +160,7 @@ fn installed_colour_mode_select_shows_the_picked_models_channels() {
     assert_eq!(spin_buttons(&h, "M"), 0);
     pick(&mut h, "Color Mode", "CMYK");
     assert!(["C", "M", "Y", "K"].iter().all(|channel| spin_buttons(&h, channel) == 1), "the CMYK channels");
-    assert_eq!(h.ctx.data(|d| d.get_temp::<ColorMode>(egui::Id::unique("color_panel_mode"))), Some(ColorMode::Cmyk));
+    assert_eq!(h.state().app.ui.color_panel_mode, "cmyk");
 }
 
 /// A typed channel value applies as a percent on Enter, as one `object.color` and one undo step: M 1 is 1 %.

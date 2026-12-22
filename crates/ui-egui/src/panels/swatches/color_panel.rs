@@ -1,42 +1,47 @@
 //! The Color panel.
 
-use craft_behavior::{Axis, Metrics, Sense};
-use craft_color_ui::ui::{ColorRamp, ColorWheel, RampKind, RampPick, WheelInner};
+use craft_color_ui::ui::{ColorWheel, WheelInner};
 use craft_theme::{ColorModel, HsbModel, ModelValues, Srgba};
 use craft_ui_widgets::buttons::{Button, IconButton};
 use craft_ui_widgets::choice::Segmented;
-use craft_ui_widgets::contract::{
-    Bind, Common, Component, Cx, Entry, LeastHeight, MeasureCx, PaintUi, Props as _, Role, Show as _, ShowContainer as _, Sizing,
-};
-use craft_ui_widgets::display::{Elide, Shade, Text};
+use craft_ui_widgets::contract::{Bind, Entry, PopupKind, Props as _, Show as _, ShowContainer as _, Sizing, Trigger};
+use craft_ui_widgets::display::{Divider, Elide, Shade, Text};
 use craft_ui_widgets::layout_components::Row;
-use craft_ui_widgets::pickers::Select;
-use craft_ui_widgets::primitives::{Glyph, IconSpec, PaintShape, StrokeWidth};
+use craft_ui_widgets::menu::{Menu, MenuItem};
+use craft_ui_widgets::primitives::{Glyph, IconSpec};
 use craft_ui_widgets::runtime::env::UnitKind;
-use craft_ui_widgets::style::{ComponentStyle, DataColor, GlyphRole, StyleColor, StyleCx, UiTokens};
+use craft_ui_widgets::style::{GlyphRole, UiTokens};
 use craft_ui_widgets::text::NumberField;
-use craft_ui_widgets::value_drag::{Slider, SliderThumb, TrackFace};
-use egui::{Color32, CornerRadius, Rect, Ui, Vec2};
-use serde_json::{Value, json};
+use craft_ui_widgets::value_drag::Slider;
+use designcraft_color::Color;
+use egui::{Color32, Rect, Ui};
+use serde_json::json;
 
 use super::shared::{GRAD_SEL, RampSel, color_json, picker_fields, set_stop_color, stops_json};
 use crate::DesignApp;
+use crate::color_entry::{ColorEntry, EntryEdit, EntryMode, EntryOptions, EntryOutput, color_bar, mode_select};
 use crate::i18n::tr;
 use crate::theme::Tokens;
 
-/// Colour models of the Color panel (its panel menu: Lab, CMYK, RGB).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum ColorMode {
-    Cmyk,
-    Rgb,
-    Lab,
+/// The colour models of the Color panel, as its mode combo and its menu list them.
+const MODES: [EntryMode; 4] = [EntryMode::Cmyk, EntryMode::Rgb, EntryMode::Hsb, EntryMode::Lab];
+
+/// The Color panel's colour model: the one last chosen, else CMYK for a print document and RGB for others.
+pub(crate) fn panel_mode(app: &DesignApp) -> EntryMode {
+    EntryMode::parse(&app.ui.color_panel_mode).filter(|m| MODES.contains(m)).unwrap_or_else(|| {
+        let print = app.session.active().is_none_or(|d| d.doc.settings.intent == designcraft_doc::Intent::Print);
+        if print { EntryMode::Cmyk } else { EntryMode::Rgb }
+    })
 }
 
-fn cmyk_ramp(k: usize, x: f32) -> egui::Color32 {
-    let mut v = [0.0f32; 4];
-    v[k] = x;
-    let [r, g, b] = designcraft_color::Color::cmyk(v[0], v[1], v[2], v[3]).to_rgb();
-    egui::Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
+/// `app.colorEntryMode {mode?}`: the panel's colour model by name, or the next one.
+pub(crate) fn set_mode(app: &mut DesignApp, mode: Option<&str>) -> Result<serde_json::Value, String> {
+    let mode = match mode {
+        None | Some("next") => panel_mode(app).next(),
+        Some(id) => EntryMode::parse(id).filter(|m| MODES.contains(m)).ok_or_else(|| format!("unknown mode {id} (cmyk, rgb, hsb, lab or next)"))?,
+    };
+    app.ui.color_panel_mode = mode.id().to_owned();
+    Ok(json!({"mode": mode.id()}))
 }
 
 /// A Color panel proxy chip: the swatch's colour or gradient, ringed in the accent while it is in front.
@@ -56,175 +61,12 @@ impl Glyph for ColorChip {
     }
 }
 
-/// The look of a channel's track face: the line round its edge and its own size when nothing sets it.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct ChannelRampStyle {
-    edge: StyleColor,
-    length: f32,
-    thickness: f32,
-}
+/// The colour a slider of the panel is being dragged to: the chip in front shows it on the next pass.
+const PREVIEW: &str = "color-panel-preview";
 
-impl ComponentStyle for ChannelRampStyle {
-    fn metrics(&self) -> Metrics {
-        Metrics::new()
-    }
-}
-
-/// The colours of one channel from its lowest value to its highest, the face of the channel's slider track.
-#[derive(Clone, craft_ui_widgets::contract::Component)]
-#[component(content_painter)]
-pub(super) struct ChannelRamp {
-    #[common]
-    common: Common,
-    stops: Vec<Color32>,
-}
-
-impl ChannelRamp {
-    fn new(stops: Vec<Color32>) -> Self {
-        ChannelRamp { common: Common::new(), stops }
-    }
-}
-
-impl Component for ChannelRamp {
-    const ROLE: Role = Role::IMAGE;
-    const PARTS: bool = false;
-    const STOPS: bool = false;
-    const OVERLAYS: bool = false;
-    type Style = ChannelRampStyle;
-    type Output = egui::Response;
-
-    fn style(cx: &StyleCx<'_>, _: ChannelRampStyleKey) -> ChannelRampStyle {
-        ChannelRampStyle {
-            edge: cx.color(cx.tokens.color.line.control_edge),
-            length: cx.tokens.size.length.track,
-            thickness: cx.tokens.size.ramp.bar,
-        }
-    }
-
-    fn sense(&self) -> Sense {
-        Sense::empty()
-    }
-
-    fn measure(&mut self, cx: &MeasureCx<'_, Self>) -> Vec2 {
-        Vec2::new(cx.style.length, cx.style.thickness)
-    }
-
-    fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
-        let rect = cx.rect;
-        let last = self.stops.len().saturating_sub(1).max(1) as f32;
-        let stops: Vec<(f32, DataColor)> = self.stops.iter().enumerate().map(|(i, c)| (i as f32 / last, DataColor::new(*c))).collect();
-        let painter = ui.content_painter(cx);
-        painter.ramp(rect, CornerRadius::ZERO, &stops, Axis::X);
-        ui.draw().stroke(&PaintShape::Rect(rect, CornerRadius::ZERO), StrokeWidth::Thin, cx.style.edge);
-    }
-
-    fn finish(self, cx: Cx<'_, Self>) -> egui::Response {
-        cx.response.clone()
-    }
-}
-
-/// One channel: its name, a slider over the channel's colours with the pointer under the track, and its number,
-/// 0 to `scale`. The value it committed this pass (0 to 1): a slider applies on release, the field on a commit.
-fn channel(ui: &mut Ui, id: (&str, usize), label: &str, v: f32, scale: f32, percent: bool, ramp: impl Fn(f32) -> Color32) -> Option<f32> {
-    let n = 24;
-    let stops: Vec<Color32> = (0..=n).map(|i| ramp(i as f32 / n as f32)).collect();
-    let value = f64::from((v * scale).round());
-    let shown = Row::new().id_salt(("channel", id)).show(ui, |ui, _| {
-        Text::new(label.to_owned()).show(ui);
-        let slid = Slider::new(Bind::given(value), 0.0..=f64::from(scale))
-            .step(1.0)
-            .thumb(SliderThumb::Triangle)
-            .track_face(TrackFace::new(ChannelRamp::new(stops.clone())))
-            .label(label.to_owned())
-            .id_salt(("channel-slider", id))
-            .show(ui)
-            .events
-            .committed()
-            .copied();
-        let field = NumberField::new(label.to_owned(), Bind::given(Some(value)))
-            .id_salt(("channel-field", id))
-            .range(0.0..=f64::from(scale))
-            .fixed_decimals(0);
-        let field = if percent { field.unit_kind(UnitKind::Percent) } else { field };
-        let typed = field.show(ui).edit.events.committed().copied().flatten();
-        slid.or(typed)
-    });
-    shown.inner.flatten().filter(|v| v.is_finite()).map(|v| (v.clamp(0.0, f64::from(scale)) as f32) / scale)
-}
-
-fn rgb_ramp(k: usize) -> impl Fn(f32) -> Color32 {
-    move |x| {
-        let mut p = [0.0; 3];
-        p[k] = x;
-        Color32::from_rgb((p[0] * 255.0) as u8, (p[1] * 255.0) as u8, (p[2] * 255.0) as u8)
-    }
-}
-
-/// The channels of `c` in `mode`: the colour they committed, as `object.color`'s model form and as a colour.
-fn channels(ui: &mut Ui, salt: &str, mode: ColorMode, c: designcraft_color::Color) -> Option<(Value, designcraft_color::Color)> {
-    use designcraft_color::Color;
-    match mode {
-        ColorMode::Cmyk => {
-            let mut v = c.to_cmyk();
-            let mut done = false;
-            for (k, label) in ["C", "M", "Y", "K"].iter().enumerate() {
-                if let Some(x) = channel(ui, (salt, k), label, v[k], 100.0, true, |x| cmyk_ramp(k, x)) {
-                    v[k] = x;
-                    done = true;
-                }
-            }
-            done.then(|| (json!({"model": "cmyk", "c": v[0], "m": v[1], "y": v[2], "k": v[3]}), Color::cmyk(v[0], v[1], v[2], v[3])))
-        }
-        ColorMode::Rgb => {
-            let mut v = c.to_rgb();
-            let mut done = false;
-            for (k, label) in ["R", "G", "B"].iter().enumerate() {
-                if let Some(x) = channel(ui, (salt, k), label, v[k], 255.0, false, rgb_ramp(k)) {
-                    v[k] = x;
-                    done = true;
-                }
-            }
-            done.then(|| (json!({"model": "rgb", "r": v[0], "g": v[1], "b": v[2]}), Color::rgb(v[0], v[1], v[2])))
-        }
-        ColorMode::Lab => {
-            let lab = c.to_lab();
-            Text::new(format!("L {:.0}   a {:.0}   b {:.0}", lab.l, lab.a, lab.b)).shade(Shade::Muted).show(ui);
-            None
-        }
-    }
-}
-
-/// The height of the spectrum ramp: the native panel's hue by lightness grid, tall enough to pick its tints at the
-/// top and its shades at the bottom.
-const SPECTRUM_HEIGHT: f32 = 36.0;
-
-/// The spectrum ramp, hue across and light to dark down; the colour picked this pass (RGB, 0 to 1, in 1/255
-/// steps). It fills a row given the native ramp's height, as the framework's own Color panel fills the room left
-/// under its channels.
-fn spectrum_pick(ui: &mut Ui, lang: &str, salt: &str) -> Option<[f32; 3]> {
-    let shown = Row::new().id_salt(("color-spectrum-row", salt.to_owned())).fill_width().least_height(LeastHeight::Points(SPECTRUM_HEIGHT)).show(
-        ui,
-        |ui, _| {
-            ColorRamp::new(tr(lang, "Color spectrum").to_owned(), RampKind::Spectrum, Bind::given(RampPick::new(Srgba::rgb(0.0, 0.0, 0.0), false)))
-                .boxes(false)
-                .id_salt(("color-spectrum", salt.to_owned()))
-                .sizing(Sizing::Fill)
-                .show(ui)
-                .edit
-                .events
-                .committed()
-                .copied()
-        },
-    );
-    let pick = shown.inner.flatten()?;
-    Some([pick.color.r, pick.color.g, pick.color.b].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() / 255.0))
-}
-
-/// Color panel: fill/stroke proxy, sliders in the chosen model (or a tint slider for a named
-/// swatch), the spectrum ramp, Add to Swatches. Edits apply unnamed colours (`object.color`).
-///
 /// The Color panel: the fill and stroke chips (a click brings one to the front, a double click opens the Color
-/// Picker), the colour mode, the tint of a named swatch, the channels, the spectrum and Add to Swatches.
+/// Picker), Formatting Affects Container and Text, the tint of a named swatch, the colour entry, the spectrum or
+/// wheel and Add to Swatches. Edits apply unnamed colours (`object.color`).
 pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
     let target = crate::panels::color_target_or_defaults(app);
     let lang = app.ui.language.clone();
@@ -234,18 +76,18 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
     };
     let text = crate::panels::colors_affect_text(app);
     let Some(doc) = app.session.active().map(|d| d.doc.clone()) else { return };
-    let mode_id = egui::Id::unique("color_panel_mode");
-    let default_mode = if doc.settings.intent == designcraft_doc::Intent::Print { ColorMode::Cmyk } else { ColorMode::Rgb };
-    let mut mode: ColorMode = ui.data(|d| d.get_temp(mode_id)).unwrap_or(default_mode);
     let mut stroke = app.ui.stroke_front;
     let name = if stroke { stroke_sw.clone() } else { fill.clone() };
-    // The row spans the panel: the swatch's name takes the room the chips and the mode leave, so the mode stands
-    // compact at the end, as the native panel's.
+    let preview: Option<Color> = ui.data_mut(|d| d.remove_temp(egui::Id::unique(PREVIEW)));
+    // The row spans the panel: the swatch's name takes the room the chips and the buttons leave.
     let shown = Row::new().id_salt("color-panel-proxy").fill_width().show(ui, |ui, _| {
         let mut picked: Option<(bool, bool)> = None;
         for (k, label) in [(false, "Fill"), (true, "Stroke")] {
             let n = if k { &stroke_sw } else { &fill };
-            let (color, gradient) = crate::widgets::swatch_colors(&doc, n, 1.0);
+            let (color, gradient) = match preview.filter(|_| k == stroke) {
+                Some(c) => (Some(super::shared::color32(&c, 1.0)), None),
+                None => crate::widgets::swatch_colors(&doc, n, 1.0),
+            };
             let chip = ColorChip { color, gradient, front: k == stroke };
             let tip = tr(&lang, "{label}: {name} (double-click: Color Picker)").replace("{label}", tr(&lang, label)).replace("{name}", n);
             // The rail's glyph side (`size.icon.lg`) keeps the chips the size of the native panel's.
@@ -259,18 +101,17 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
                 picked = Some((k, out.clicks >= 2));
             }
         }
+        let affects = crate::panels::affect_buttons(app, ui, "color-affects");
         Text::new(name.clone()).shade(Shade::Faint).elide(Elide::End).sizing(Sizing::FillWidth).show(ui);
-        let entries = [Entry::new(ColorMode::Lab, "Lab"), Entry::new(ColorMode::Cmyk, "CMYK"), Entry::new(ColorMode::Rgb, "RGB")];
-        let chosen = Select::new(tr(&lang, "Color Mode").to_owned(), Bind::given(mode), &entries)
-            .id_salt("color_mode")
-            .sizing(Sizing::Content)
-            .show(ui)
-            .events
-            .committed()
-            .copied();
-        (picked, chosen)
+        (picked, affects, panel_menu(app, ui))
     });
-    let (picked, chosen) = shown.inner.unwrap_or((None, None));
+    let (picked, affects, menu) = shown.inner.unwrap_or_default();
+    if let Some(on) = affects {
+        let _ = app.run("app.formattingAffectsText", json!({"on": on}));
+    }
+    if let Some((id, params)) = menu {
+        let _ = app.run(id, params);
+    }
     if let Some((k, double)) = picked {
         stroke = k;
         if double {
@@ -288,11 +129,7 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
             }
         }
     }
-    if let Some(m) = chosen {
-        mode = m;
-    }
     app.ui.stroke_front = stroke;
-    ui.data_mut(|d| d.insert_temp(mode_id, mode));
     // The chip clicked this pass is the one edited from here on.
     let name = if stroke { stroke_sw.clone() } else { fill.clone() };
     let target = if stroke { "stroke" } else { "fill" };
@@ -305,7 +142,7 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
             Text::new(msg.to_owned()).shade(Shade::Muted).show(ui);
             return;
         }
-        gradient_stop(app, ui, &g, target, mode);
+        gradient_stop(app, ui, &g, stroke);
         return;
     }
     let sw = doc.swatch(&name).cloned();
@@ -313,7 +150,10 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
         // The hint names what is on screen: the wheel or the spectrum ramp.
         let hint = if app.ui.color_panel_wheel { "[None] — choose a colour on the wheel." } else { "[None] — choose a colour on the ramp." };
         Text::new(tr(&lang, hint).to_owned()).shade(Shade::Muted).show(ui);
-        spectrum_or_wheel(app, ui, target, None);
+        if let Some(m) = mode_select(ui, &lang, "color", &MODES, panel_mode(app)) {
+            app.ui.color_panel_mode = m.id().to_owned();
+        }
+        spectrum_or_wheel(app, ui, stroke, None);
         return;
     };
     // A named swatch shows its tint; mixing its values makes an unnamed colour.
@@ -348,20 +188,82 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
             let _ = crate::panels::apply_swatch(app, stroke, &sw.name, Some((v.clamp(0.0, 100.0) / 100.0) as f32));
         }
     }
-    if let Some((color, _)) = channels(ui, "color", mode, c) {
-        apply_color(app, color, target);
-    }
-    spectrum_or_wheel(app, ui, target, Some(c));
+    let options = EntryOptions { modes: &MODES, hex: true, bar: false, gamut: true, id_salt: "color" };
+    let out = ColorEntry { color: c, mode: panel_mode(app), options, tandem: app.ui.color_sliders_tandem, lang: &lang }.show(ui);
+    take(app, ui, out, stroke, |app, c| apply_color(app, json!(c), target));
+    spectrum_or_wheel(app, ui, stroke, Some(c));
     let unnamed = sw.as_ref().is_some_and(|w| w.hidden);
     if Button::new(tr(&lang, "Add to Swatches").to_owned()).id_salt("add-to-swatches").enabled(unnamed).show(ui).clicked() {
         let _ = app.run("swatch.addToSwatches", json!({"swatch": name, "target": target}));
     }
 }
 
+/// The panel menu: the colour models and Move Sliders in Tandem; the command of the row that ran.
+fn panel_menu(app: &DesignApp, ui: &mut Ui) -> Option<(&'static str, serde_json::Value)> {
+    let lang = &app.ui.language;
+    let (mode, tandem) = (panel_mode(app), app.ui.color_sliders_tandem);
+    let name = tr(lang, "Color").to_owned();
+    let opener = IconButton::new(IconSpec::svg(crate::icons::id("menu")))
+        .id_salt("color-menu-opener")
+        .label(name.clone())
+        .tooltip(name.clone())
+        .popup(PopupKind::Menu)
+        .show(ui);
+    let shown = Menu::new(name).id_salt("color-menu").opened_by(&opener, Trigger::Click).show(ui, |ui, _| {
+        let mut ran = None;
+        for m in MODES {
+            if MenuItem::new(tr(lang, m.name()).to_owned()).id_salt(m.id()).radio_mark(m == mode).show(ui).ran {
+                ran = Some(("app.colorEntryMode", json!({"mode": m.id()})));
+            }
+        }
+        Divider::horizontal().show(ui);
+        if MenuItem::new(tr(lang, "Move Sliders in Tandem").to_owned()).id_salt("tandem").check(tandem).show(ui).ran {
+            ran = Some(("app.colorSlidersTandem", json!({"on": !tandem})));
+        }
+        ran
+    });
+    shown.inner.flatten()
+}
+
+/// Does what the entry or the colour bar reported. `apply` colours what is in front (the stroke when `stroke`) and
+/// says whether it did.
+fn take(app: &mut DesignApp, ui: &Ui, out: EntryOutput, stroke: bool, apply: impl Fn(&mut DesignApp, Color) -> bool) {
+    if let Some(m) = out.mode_changed {
+        app.ui.color_panel_mode = m.id().to_owned();
+    }
+    if let Some(status) = out.status {
+        app.status(status);
+    }
+    if let Some(news) = out.announce {
+        app.ui.status_announce = Some(news);
+    }
+    // A pick made away from the fields is said aloud.
+    let (c, on_stroke, done) = match out.edit {
+        None => return,
+        Some(EntryEdit::Preview(c)) => {
+            ui.data_mut(|d| d.insert_temp(egui::Id::unique(PREVIEW), c));
+            return;
+        }
+        Some(EntryEdit::Commit(c)) => {
+            apply(app, c);
+            return;
+        }
+        Some(EntryEdit::Printable(c) | EntryEdit::BarClick { color: c, other: false }) => (c, stroke, apply(app, c)),
+        Some(EntryEdit::BarClick { color: c, other: true }) => (c, !stroke, apply_color(app, json!(c), if stroke { "fill" } else { "stroke" })),
+    };
+    if done {
+        let said = if on_stroke { "Stroke colour changed to {name}" } else { "Fill colour changed to {name}" };
+        let said = tr(&app.ui.language, said).replace("{name}", &designcraft_color::swatch::value_name(c));
+        app.status_announced(said);
+    }
+}
+
 /// Under the channels, the spectrum or the colour wheel, as chosen on the row above them (kept in the preferences);
-/// a pick on either applies an unnamed colour. `c` is the colour shown, `None` for [None].
-fn spectrum_or_wheel(app: &mut DesignApp, ui: &mut Ui, target: &str, c: Option<designcraft_color::Color>) {
+/// a pick on either applies an unnamed colour to the stroke or fill in front. `c` is the colour shown, `None` for
+/// [None].
+fn spectrum_or_wheel(app: &mut DesignApp, ui: &mut Ui, stroke: bool, c: Option<Color>) {
     let lang = app.ui.language.clone();
+    let target = if stroke { "stroke" } else { "fill" };
     let views = [Entry::new(false, tr(&lang, "Spectrum").to_owned()), Entry::new(true, tr(&lang, "Wheel").to_owned())];
     let chosen = Segmented::new(tr(&lang, "Color picker").to_owned(), Bind::given(app.ui.color_panel_wheel), &views)
         .id_salt("color-panel-view")
@@ -375,7 +277,10 @@ fn spectrum_or_wheel(app: &mut DesignApp, ui: &mut Ui, target: &str, c: Option<d
     if app.ui.color_panel_wheel {
         color_wheel(app, ui, target, c);
     } else {
-        spectrum(app, ui, target);
+        let out = color_bar(ui, &lang, "color", panel_mode(app));
+        if out.edit.is_some() || out.mode_changed.is_some() {
+            take(app, ui, out, stroke, |app, c| apply_color(app, json!(c), target));
+        }
     }
 }
 
@@ -403,17 +308,17 @@ fn color_wheel(app: &mut DesignApp, ui: &mut Ui, target: &str, c: Option<designc
 }
 
 /// `object.color` with an unnamed colour on `target` (fill or stroke) of what colour edits apply to: the text,
-/// the selected cells (their fill or the edges chosen in the Stroke panel) or the selected objects.
-fn apply_color(app: &mut DesignApp, color: serde_json::Value, target: &str) {
+/// the selected cells (their fill or the edges chosen in the Stroke panel) or the selected objects. Whether it applied.
+fn apply_color(app: &mut DesignApp, color: serde_json::Value, target: &str) -> bool {
     let mut p = json!({"color": color, "target": target, "text": crate::panels::colors_affect_text(app)});
     if crate::panels::colors_affect_cells(app) {
         p["cells"] = json!(true);
         if target == "stroke" {
-            let Ok(edges) = crate::panels::chosen_cell_stroke_edges(app) else { return };
+            let Ok(edges) = crate::panels::chosen_cell_stroke_edges(app) else { return false };
             p["edges"] = edges;
         }
     }
-    let _ = app.run("object.color", p);
+    app.run("object.color", p).is_ok()
 }
 
 /// `c` in 8-bit RGB, the precision a colour is applied with.
@@ -421,18 +326,9 @@ fn rgb8(c: Srgba) -> [u8; 3] {
     [c.r, c.g, c.b].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
-/// The spectrum: a pick applies an unnamed colour.
-fn spectrum(app: &mut DesignApp, ui: &mut Ui, target: &str) {
-    let lang = app.ui.language.clone();
-    if let Some([r, g, b]) = spectrum_pick(ui, &lang, "color") {
-        apply_color(app, json!({"model": "rgb", "r": r, "g": g, "b": b}), target);
-    }
-}
-
 /// The Color panel on a gradient fill (or stroke): the stop selected in the Gradient panel (the stop before a
-/// selected midpoint), in the panel's colour mode. Its fields and the spectrum colour that stop.
-fn gradient_stop(app: &mut DesignApp, ui: &mut Ui, g: &designcraft_color::Gradient, target: &str, mode: ColorMode) {
-    use designcraft_color::Color;
+/// selected midpoint), in the panel's colour mode. The entry and its colour bar colour that stop.
+fn gradient_stop(app: &mut DesignApp, ui: &mut Ui, g: &designcraft_color::Gradient, stroke: bool) {
     let lang = app.ui.language.clone();
     let sel: RampSel = ui.data(|d| d.get_temp(egui::Id::unique(GRAD_SEL))).unwrap_or(RampSel::Stop(0));
     let i = match sel {
@@ -441,30 +337,22 @@ fn gradient_stop(app: &mut DesignApp, ui: &mut Ui, g: &designcraft_color::Gradie
     .min(g.stops.len().saturating_sub(1));
     let Some(stop) = g.stops.get(i) else { return };
     let c = stop.color;
-    let pct = |v: f32| (v * 100.0).round();
     let values = match c {
-        Color::Cmyk { c, m, y, k } => format!("C={} M={} Y={} K={}", pct(c), pct(m), pct(y), pct(k)),
-        Color::Gray { k } => format!("K={}", pct(k)),
-        Color::Rgb { .. } => {
-            let [r, g, b, _] = c.to_rgba8(1.0);
-            format!("R={r} G={g} B={b}")
-        }
-        Color::Lab { .. } => designcraft_color::swatch::value_name(c),
+        Color::Gray { k } => format!("K={}", (k * 100.0).round()),
+        _ => designcraft_color::swatch::value_name(c),
     };
     Text::new(values).shade(Shade::Muted).show(ui);
-    let mut new = channels(ui, "stop", mode, c).map(|(_, c)| c);
-    if let Some([r, gr, b]) = spectrum_pick(ui, &lang, "stop") {
-        new = Some(Color::rgb(r, gr, b));
-    }
-    if let Some(c) = new {
+    let options = EntryOptions { modes: &MODES, hex: true, bar: true, gamut: true, id_salt: "stop" };
+    let out = ColorEntry { color: c, mode: panel_mode(app), options, tandem: app.ui.color_sliders_tandem, lang: &lang }.show(ui);
+    take(app, ui, out, stroke, |app, c| {
         let mut stops = stops_json(g);
         set_stop_color(&mut stops, i, color_json(&c));
         // `color_panel` shows no stops for a cell stroke, so a cell gradient here is the fill's.
         let params = if crate::panels::colors_affect_cells(app) {
             json!({"stops": stops, "target": "fill", "cells": true})
         } else {
-            json!({"stops": stops, "target": target})
+            json!({"stops": stops, "target": if stroke { "stroke" } else { "fill" }})
         };
-        let _ = app.run("object.gradient", params);
-    }
+        app.run("object.gradient", params).is_ok()
+    });
 }

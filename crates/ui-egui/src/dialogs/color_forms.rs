@@ -14,7 +14,7 @@ use crate::dialogs::Dialog;
 use crate::effects_dialog::form::{check, choose, edited};
 use craft_behavior::{ColumnWidth, Mixed};
 use craft_color_ui::AreaMode;
-use craft_color_ui::ui::{ColorPicker, ColorPickerLayout, ColorPopover, PickedColor, ScreenPickGesture};
+use craft_color_ui::ui::{ColorPicker, ColorPickerLayout, ColorPopover, ColorWarning, PickedColor, ScreenPickGesture};
 use craft_theme::{Channel, ColorModel, DefaultOn, HsbModel, LabModel, MAX_CHANNELS, ModelValues, RgbModel, Srgba};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Swatch;
@@ -31,7 +31,7 @@ use egui::Ui;
 use serde_json::{Value, json};
 
 /// The Color Picker: the colour space view's caption over the area and strip, the new colour over the one it replaces,
-/// every model's channels, the hex field and the eyedropper; Add CMYK Swatch and Add RGB Swatch under them. It opens with the focus where
+/// every model's channels, the hex field and the eyedropper; Add CMYK, RGB and Lab Swatch under them. It opens with the focus where
 /// the picker puts it, on its hex digits, selected, so a pasted or typed code replaces them at once.
 pub(crate) const COLOR_PICKER: Form = Form::new(color_picker).width(580.0).initial_focus(Initial::Keep);
 /// Swatch Options: the swatch's name and what its kind lets the user change.
@@ -150,12 +150,33 @@ fn kept(d: &Dialog) -> Option<ModelValues> {
     (d.s("model") == "cmyk").then(|| nums::<4>(d, "cmyk")).flatten().map(|c| ModelValues::new("cmyk", &c.map(|v| v as f32)))
 }
 
+/// The draft's colour in the model OK applies it in, or `None` when a field of it is missing.
+pub(super) fn draft_color(d: &Dialog) -> Option<Color> {
+    let f = |v: f64| v as f32;
+    match d.s("model").as_str() {
+        "cmyk" => nums::<4>(d, "cmyk").map(|v| v.map(|v| f(v / 100.0))).map(|[c, m, y, k]| Color::cmyk(c, m, y, k)),
+        "lab" => nums::<3>(d, "_lab").map(|v| v.map(f)).map(|[l, a, b]| Color::lab(l, a, b)),
+        _ => nums::<3>(d, "rgb").map(|v| v.map(|v| f(v / 255.0))).map(|[r, g, b]| Color::rgb(r, g, b)),
+    }
+}
+
+/// Makes the draft the CMYK colour `c`, its inks as they are.
+fn take_inks(d: &mut Dialog, c: Color, hue: f32) {
+    let shown = crate::color_entry::srgba(&c);
+    let inks = c.to_cmyk().map(|v| v * 100.0);
+    take(d, PickedColor::in_model(shown, ModelValues::new("cmyk", &inks)), hue);
+}
+
 /// The draft after the picker set `color`: its colour in every space, as the native picker stores it, and the values of
-/// the model it was edited in. Red, green or blue makes the colour RGB and typed inks make it CMYK, as the native fields
-/// do.
+/// the model it was edited in. Red, green or blue makes the colour RGB, typed inks make it CMYK and Lab values Lab, as
+/// the native fields do. An edit in no model of its own (hex digits, a colour off the screen) and an HSB one make a Lab
+/// colour RGB: the Lab values no longer are what was entered.
 fn take(d: &mut Dialog, color: PickedColor, hue: f32) {
     let p = Picked::from_rgb([color.color.r, color.color.g, color.color.b], hue);
     store_picked(d, &p);
+    if d.s("model") == "lab" {
+        d.fields.insert("model".into(), json!("rgb"));
+    }
     let Some(values) = color.model else {
         d.fields.remove("_kept");
         return;
@@ -175,6 +196,7 @@ fn take(d: &mut Dialog, color: PickedColor, hue: f32) {
         }
         "lab" => {
             d.fields.insert("_lab".into(), json!([v[0], v[1], v[2]]));
+            d.fields.insert("model".into(), json!("lab"));
         }
         _ => {}
     }
@@ -210,17 +232,25 @@ fn color_picker(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
     // The colour space the area shows, named over it as in InDesign: Lab while a Lab component is chosen, else RGB.
     let space = if matches!(component, "l" | "la" | "lb") { "Lab Color Space View" } else { "RGB Color Space View" };
     Text::new(tr(app, space)).show(ui);
+    let alert = draft_color(d).and_then(|c| crate::color_entry::gamut_alert(&c));
+    let warning = alert.map(|a| ColorWarning::new(tr(app, "Out of gamut for printing"), crate::color_entry::srgba(&a.nearest)));
     // The picker shows each channel's own decimals (whole percents too), in the app's number look.
     let out = ColorPicker::new(tr(app, "Color Picker"), Bind::given(shown))
         .layout(ColorPickerLayout::Full)
         .models(models)
         .mode(Bind::bound(&mut mode))
         .compare(Mixed::Same(PickedColor::rgb(srgb(replaced))))
+        .warnings(warning.clone())
         .eyedropper(true)
         .eyedropper_busy(crate::screen_picker::busy(app))
         .show(ui);
     if let Some(color) = edited(out.events, shown) {
-        take(d, color, p.hsb[0]);
+        match (alert, &warning) {
+            // A click on the warning sets its colour, in no model: the printable inks themselves, not their conversion
+            // to the screen and back.
+            (Some(a), Some(w)) if color.model.is_none() && color.color == w.nearest() => take_inks(d, a.nearest, p.hsb[0]),
+            _ => take(d, color, p.hsb[0]),
+        }
     }
     if let Some(gesture) = out.screen_pick {
         // A click, or a release outside the app's windows, starts a screen capture; its colour arrives later.
@@ -244,16 +274,23 @@ fn color_picker(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
         d.fields.insert("component".into(), json!(key));
         app.ui.color_picker_component = (*key).to_owned();
     }
-    // Add CMYK Swatch keeps the inks the fields show; Add RGB Swatch keeps the colour's red, green and blue unconverted
-    // (a colour sampled off the screen).
+    // Add CMYK Swatch keeps the inks the fields show, Add Lab Swatch the Lab values; Add RGB Swatch keeps the colour's
+    // red, green and blue unconverted (a colour sampled off the screen).
     let added = tr(app, "Added swatch");
     let shown = Row::new().id_salt("color_picker_add_swatches").show(ui, |ui, _| {
         let cmyk = Button::new(tr(app, "Add CMYK Swatch")).id_salt("color_picker_add_swatch").show(ui).clicked();
         let rgb = Button::new(tr(app, "Add RGB Swatch")).id_salt("color_picker_add_rgb_swatch").show(ui).clicked();
-        (cmyk, rgb)
+        let lab = Button::new(tr(app, "Add Lab Swatch")).id_salt("color_picker_add_lab_swatch").show(ui).clicked();
+        (cmyk, rgb, lab)
     });
-    let (cmyk, rgb) = shown.inner.unwrap_or_default();
-    let color = if rgb {
+    let (cmyk, rgb, lab) = shown.inner.unwrap_or_default();
+    let color = if lab {
+        let entered = draft_color(d).filter(|c| matches!(c, Color::Lab { .. }));
+        entered.map(|c| json!(c)).or_else(|| {
+            let [l, a, b] = picked_of(d).lab;
+            Some(json!(Color::lab(l.clamp(0.0, 100.0), a.clamp(-128.0, 127.0), b.clamp(-128.0, 127.0))))
+        })
+    } else if rgb {
         let [r, g, b] = picked_of(d).rgb.map(|v| f64::from(v.clamp(0.0, 1.0)));
         Some(json!({"model": "rgb", "r": r, "g": g, "b": b}))
     } else if cmyk {

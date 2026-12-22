@@ -101,6 +101,34 @@ pub fn colors_affect_text(app: &DesignApp) -> bool {
         || (app.ui.formatting_affects_text && st.selection.items.iter().any(|id| st.doc.item(*id).is_some_and(|i| i.is_text_frame())))
 }
 
+/// The Formatting Affects Container and Formatting Affects Text buttons of the Swatches and Color panels; `Some(true)`
+/// when Text was pressed. The one pressed in is where colour edits go. With no text frame or table cell selected, or
+/// with a text range selected, there is nothing to choose and both are disabled.
+pub(crate) fn affect_buttons(app: &DesignApp, ui: &mut egui::Ui, salt: &'static str) -> Option<bool> {
+    use craft_ui_widgets::buttons::ToggleButton;
+    use craft_ui_widgets::contract::{Bind, Props as _, Show as _};
+    let text = colors_affect_text(app);
+    let choice = app.session.active().is_some_and(|st| {
+        let frames = || st.selection.items.iter().any(|id| st.doc.item(*id).is_some_and(|i| i.is_text_frame()));
+        st.selection.cells.is_some() || (st.selection.text.is_none() && frames())
+    });
+    let mut pressed = None;
+    for (on, icon, tip) in [(false, "format-container", "Formatting affects container (J)"), (true, "format-text", "Formatting affects text (J)")] {
+        let tip = crate::i18n::tr(&app.ui.language, tip).to_owned();
+        let out = ToggleButton::new(tip.clone(), Bind::given(text == on))
+            .icon(craft_ui_widgets::primitives::IconSpec::svg(crate::icons::id(icon)))
+            .icon_only()
+            .tooltip(tip)
+            .id_salt((salt, on))
+            .enabled(choice)
+            .show(ui);
+        if out.events.committed().is_some() {
+            pressed = Some(on);
+        }
+    }
+    pressed
+}
+
 /// Colour edits go to the selected table cells: their fill, or the stroke of the edges chosen in
 /// the Stroke panel's proxy ([`cell_stroke_edges`]). Cells are selected with Formatting Affects
 /// Container on.

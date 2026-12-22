@@ -1505,6 +1505,11 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
 /// One slice of the UI commands: `None` if `id` isn't one of them.
 fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, String>> {
     Some(match id {
+        "app.colorEntryMode" => crate::panels::swatches::set_mode(app, p.get("mode").and_then(Value::as_str)),
+        "app.colorSlidersTandem" => {
+            app.ui.color_sliders_tandem = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.color_sliders_tandem);
+            Ok(json!({"on": app.ui.color_sliders_tandem}))
+        }
         "app.formattingAffectsText" => {
             app.ui.formatting_affects_text = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.formatting_affects_text);
             Ok(json!({"on": app.ui.formatting_affects_text}))

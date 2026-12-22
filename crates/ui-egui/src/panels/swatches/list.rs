@@ -1,7 +1,7 @@
 //! The Swatches panel: the swatch list with its row menus, the header, the footer and the panel menu.
 
 use craft_behavior::{DisplayOrder, EditEvent, ItemSource};
-use craft_ui_widgets::buttons::{IconButton, ToggleButton};
+use craft_ui_widgets::buttons::IconButton;
 use craft_ui_widgets::contract::{
     ActivateOn, Bind, CollectionEvent, DropKind, DropPlace, ListDrag, PopupKind, Props as _, Show as _, ShowCollection as _, ShowContainer as _,
     Sizing, TooltipSpec, Trigger,
@@ -479,7 +479,6 @@ fn row_menu(ui: &mut Ui, lang: &str, doc: &designcraft_doc::Document, picked: &L
 fn header(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, target: Option<&(String, f32, String, f32)>) {
     let lang = app.ui.language.clone();
     let (fill_sw, stroke_sw) = target.map_or(("[None]", "[Black]"), |(f, _, s, _)| (f.as_str(), s.as_str()));
-    let text = crate::panels::colors_affect_text(app) || app.ui.formatting_affects_text;
     let stroke_front = app.ui.stroke_front;
     // With nothing selected InDesign's field reads 100.
     // A tint that differs between the selected cells (NaN) leaves the field empty.
@@ -492,20 +491,7 @@ fn header(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, tar
     let shown = Row::new().id_salt("swatches-header").show(ui, |ui, _| {
         let tip = tr(&lang, if stroke_front { "Stroke" } else { "Fill" }).to_owned();
         let toggle = ProxyButton::new(tip.clone(), proxy.clone()).id_salt("swatches-proxy").tooltip(tip).show(ui).clicked;
-        let mut affects = None;
-        for (k, (icon, tip)) in
-            [("format-container", "Formatting affects container (J)"), ("format-text", "Formatting affects text (J)")].into_iter().enumerate()
-        {
-            let out = ToggleButton::new(tr(&lang, tip).to_owned(), Bind::given(text == (k == 1)))
-                .icon(IconSpec::svg(crate::icons::id(icon)))
-                .icon_only()
-                .tooltip(tr(&lang, tip).to_owned())
-                .id_salt(("swatches-affects", k))
-                .show(ui);
-            if out.events.committed().is_some() {
-                affects = Some(k == 1);
-            }
-        }
+        let affects = crate::panels::affect_buttons(app, ui, "swatches-affects");
         Text::new(tr(&lang, "Tint:").to_owned()).show(ui);
         let tinted = NumberField::new(tr(&lang, "Tint").to_owned(), Bind::given(tint))
             .id_salt("swatches_tint")
