@@ -3799,7 +3799,8 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "importOptions" => crate::i18n::tr(&app.ui.language, "Import Options"),
         "spreadsheetImportOptions" => crate::i18n::tr(&app.ui.language, "Spreadsheet Import Options"),
         "loadStyles" => crate::i18n::tr(&app.ui.language, "Load Styles"),
-        "loadParents" => crate::i18n::tr(&app.ui.language, "Load Parent Pages"),
+        framework::parent_forms::LOAD_ALERT => crate::i18n::tr(&app.ui.language, "Load Parent Page Alert"),
+        framework::parent_forms::MOVE | framework::parent_forms::MOVE_ALERT => crate::i18n::tr(&app.ui.language, "Move Parent"),
         "fittingOptions" => crate::i18n::tr(&app.ui.language, "Frame Fitting Options"),
         "qrCode" => crate::i18n::tr(&app.ui.language, "Generate QR Code"),
         "preferences" => crate::i18n::tr(&app.ui.language, "Preferences"),
@@ -3865,6 +3866,8 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         "closeDocument" => crate::i18n::tr(&app.ui.language, "  Save  ").to_string(),
         "updateLink" => crate::i18n::tr(&app.ui.language, "  Update  ").to_string(),
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
+        framework::parent_forms::LOAD_ALERT => crate::i18n::tr(&app.ui.language, "Load").to_string(),
+        framework::parent_forms::MOVE_ALERT => crate::i18n::tr(&app.ui.language, "Move").to_string(),
         relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Update Anyway").to_string(),
         "findFont" => crate::i18n::tr(&app.ui.language, "Replace All").to_string(),
@@ -5596,7 +5599,8 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             crate::menus::save_then(app, close)
         }
         "loadStyles" => framework::style_forms::confirm_load(app, d),
-        "loadParents" => {
+        framework::parent_forms::MOVE | framework::parent_forms::MOVE_ALERT => framework::parent_forms::confirm_move(app, d),
+        framework::parent_forms::LOAD_ALERT => {
             // Into the document the dialog was opened for, made active again; refused if it has closed.
             let target = d.fields.get("target").and_then(Value::as_u64);
             app.activate_import_target(&crate::ImportRequest { purpose: "parents".into(), target, ..Default::default() })?;
@@ -7411,35 +7415,6 @@ fn nums<const N: usize>(d: &Dialog, k: &str) -> Option<[f64; N]> {
         *o = v.as_f64().filter(|x| x.is_finite())?;
     }
     Some(out)
-}
-
-/// Load Parent Pages, when the file's parents meet this document's: parents of the same names
-/// are renamed or replace this document's, and the page sizes may differ (InDesign's two alerts).
-fn load_parent_pages(app: &DesignApp, ui: &mut egui::Ui, d: &mut Dialog) {
-    let lang = app.ui.language.as_str();
-    let path = d.s("path");
-    let file = std::path::Path::new(&path).file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
-    crate::rtl::label(ui, egui::RichText::new(file).font(semibold(12.0)));
-    let same: Vec<&str> = d.fields.get("same").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
-    if !same.is_empty() {
-        ui.add_space(6.0);
-        crate::rtl::label(
-            ui,
-            crate::i18n::tr(lang, "Parents of the same name are already in this document: {names}").replace("{names}", &same.join(", ")),
-        );
-        let cur = d.s("conflicts");
-        for (v, l) in [("rename", "Rename Parent Pages"), ("replace", "Replace Parent Pages")] {
-            if ui.radio(cur == v, crate::rtl::widget(ui, crate::i18n::tr(lang, l))).clicked() {
-                d.fields.insert("conflicts".into(), json!(v));
-            }
-        }
-    }
-    if d.b("sizesDiffer") {
-        ui.add_space(6.0);
-        let text =
-            crate::i18n::tr(lang, "The page sizes differ in the two documents. The pages and the positions of their objects may not match exactly.");
-        crate::rtl::label(ui, format!("⚠ {text}"));
-    }
 }
 
 #[cfg(test)]

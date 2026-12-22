@@ -205,6 +205,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Delete Parent Spreads", "מחיקת כפולות אב"),
     ("Duplicate Parent Spreads", "שכפול כפולות אב"),
     ("Save As Parent", "שמירה כעמוד אב"),
+    ("Load Parent Pages…", "טעינת עמודי אב…"),
+    ("Move Parent…", "העברת עמוד אב…"),
     ("Select Unused Parents", "בחירת עמודי אב שאינם בשימוש"),
     ("Hide Parent Items", "הסתרת פריטי אב"),
     ("Show Parent Items", "הצגת פריטי אב"),

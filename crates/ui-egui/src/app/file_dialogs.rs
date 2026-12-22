@@ -830,6 +830,13 @@ fn open_filters(purpose: &str) -> &'static [OpenFilter] {
             OpenFilter { name: "InDesign document or template (INDD, INDT)", extensions: &["indd", "indt"] },
             OpenFilter { name: "All files", extensions: &[ALL_FILES] },
         ],
+        // A document to load parents from.
+        "parents" => &[
+            OpenFilter { name: "DesignCraft or IDML", extensions: &["designcraft", "idml"] },
+            OpenFilter { name: "DesignCraft", extensions: &["designcraft"] },
+            OpenFilter { name: "InDesign Markup (IDML)", extensions: &["idml"] },
+            OpenFilter { name: "All files", extensions: &[ALL_FILES] },
+        ],
         _ => &[
             OpenFilter { name: "DesignCraft, Book, IDML or InDesign", extensions: &["designcraft", "dcbook", "idml", "indd", "indt"] },
             OpenFilter { name: "DesignCraft", extensions: &["designcraft"] },
@@ -985,7 +992,7 @@ mod tests {
     fn document_pickers_other_than_open_leave_out_book_files() {
         let lists_books = |purpose: &str| open_filters(purpose).iter().any(|filter| filter.extensions.contains(&"dcbook"));
         assert!(lists_books("open"), "File › Open lists book files");
-        for purpose in ["document", "styles"] {
+        for purpose in ["document", "styles", "parents"] {
             assert!(!lists_books(purpose), "{purpose} lists book files");
             assert!(open_filters(purpose).iter().any(|filter| filter.extensions.contains(&"designcraft")), "{purpose} lists documents");
         }

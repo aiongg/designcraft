@@ -21,6 +21,10 @@ pub(super) enum ParentAct {
     Options(SpreadId),
     Duplicate(Vec<SpreadId>),
     Delete(Vec<SpreadId>),
+    /// Move Parent… to another open document.
+    Move(Vec<SpreadId>),
+    /// Load Parent Pages… from a file.
+    Load,
     /// Save As Parent: a parent of each spread that holds one of these pages.
     FromPages(Vec<usize>),
     SelectUnused,
@@ -38,6 +42,8 @@ impl ParentAct {
             ParentAct::Options(id) => open_parent_options(app, doc, id),
             ParentAct::Duplicate(ids) => duplicate(app, &ids),
             ParentAct::Delete(ids) => delete(app, &ids),
+            ParentAct::Move(ids) => crate::dialogs::framework::parent_forms::open_move(app, &ids),
+            ParentAct::Load => crate::menus::activate(app, "layout.parents.load", &Value::Null),
             ParentAct::FromPages(pages) => from_pages(app, &pages),
             ParentAct::SelectUnused => select_unused(app),
             ParentAct::Items { target, show } => show_items(app, doc, &target, show),
@@ -181,6 +187,14 @@ pub(super) fn pages_to_save(app: &DesignApp, doc: &Document) -> Result<Vec<usize
     Ok(vec![crate::canvas::current_page(app).unwrap_or(0)])
 }
 
+/// Why the parents `ids` can't be moved to another document, if so. Every entry point of Move Parent asks this.
+pub(super) fn move_refusal(app: &DesignApp, ids: &[SpreadId]) -> Option<&'static str> {
+    if app.session.documents().len() < 2 {
+        return Some("Open another document to move parents to it.");
+    }
+    ids.is_empty().then_some(SELECT_A_PARENT)
+}
+
 /// Why Hide Parent Items has nothing to act on, if so (no page with a parent, no parent with a base), and whether it
 /// hides: some of the spreads that have parent items show them. Every entry point asks this.
 pub(super) fn items_state(doc: &Document, target: &LabelTarget) -> (Option<&'static str>, bool) {
@@ -292,6 +306,13 @@ fn say(app: &mut DesignApp, reason: &str) -> bool {
 pub(crate) fn activate(app: &mut DesignApp, id: &str) -> bool {
     let Some(doc) = app.session.active().map(|st| st.doc.clone()) else { return false };
     let act = match id {
+        "layout.parents.moveToDocument" => {
+            let ids = selected_parents(app);
+            if let Some(reason) = move_refusal(app, &ids) {
+                return say(app, reason);
+            }
+            ParentAct::Move(ids)
+        }
         "layout.parents.duplicate" => ParentAct::Duplicate(selected_parents(app)),
         "layout.parents.delete" => ParentAct::Delete(selected_parents(app)),
         "layout.parents.fromSpread" => match pages_to_save(app, &doc) {

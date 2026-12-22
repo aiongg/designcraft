@@ -45,25 +45,8 @@ fn command_form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
                 .collect()
         })
         .unwrap_or_default();
-    // The other open documents, for a parameter that names one: picked by title, with the path
-    // when another has the same title.
-    let active = app.session.active_index();
-    let docs = app.session.documents();
-    let documents: Vec<(u64, String)> = docs
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| Some(*i) != active)
-        .map(|(_, st)| {
-            let title = st.title();
-            let same: Vec<u64> = docs.iter().filter(|o| o.title() == title).map(|o| o.uid).collect();
-            match st.path.as_deref() {
-                Some(path) if same.len() > 1 => (st.uid, format!("{title} ({path})")),
-                // Unsaved documents have no path to tell them apart by: their order does.
-                None if same.len() > 1 => (st.uid, format!("{title} ({})", same.iter().position(|u| *u == st.uid).map_or(1, |n| n + 1))),
-                _ => (st.uid, title),
-            }
-        })
-        .collect();
+    // The other open documents, for a parameter that names one.
+    let documents = other_documents(app);
     let title = super::dialog_title(app, d);
     Stack::new().id_salt(("command_form", command.clone())).fill_width().show(ui, |ui, _| {
         FieldGroup::new(title.clone()).id_salt(("command_form_fields", command.clone())).show(ui, |ui, _| {
@@ -82,6 +65,26 @@ fn command_form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
         }
     });
     None
+}
+
+/// The open documents but the active one, by uid: picked by title, with the path when another has the same title.
+pub(super) fn other_documents(app: &DesignApp) -> Vec<(u64, String)> {
+    let active = app.session.active_index();
+    let docs = app.session.documents();
+    docs.iter()
+        .enumerate()
+        .filter(|(i, _)| Some(*i) != active)
+        .map(|(_, st)| {
+            let title = st.title();
+            let same: Vec<u64> = docs.iter().filter(|o| o.title() == title).map(|o| o.uid).collect();
+            match st.path.as_deref() {
+                Some(path) if same.len() > 1 => (st.uid, format!("{title} ({path})")),
+                // Unsaved documents have no path to tell them apart by: their order does.
+                None if same.len() > 1 => (st.uid, format!("{title} ({})", same.iter().position(|u| *u == st.uid).map_or(1, |n| n + 1))),
+                _ => (st.uid, title),
+            }
+        })
+        .collect()
 }
 
 /// What a parameter that names a layout or a document is picked from, and the command the dialog runs.

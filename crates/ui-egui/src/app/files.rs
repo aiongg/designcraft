@@ -204,10 +204,9 @@ impl DesignApp {
     }
 
     /// Load Parent Pages: ask the host for a document whose parents to load. A native dialog's
-    /// answer opens, when the file has parents of the names this document has or another page
-    /// size, a dialog that asks how to go on, as InDesign's alerts do; otherwise (and in a
-    /// browser, when the file arrives) they load at once, parents of the same names under the
-    /// next free prefixes.
+    /// answer opens, when the file has parents this document has or another page size, a dialog
+    /// that asks how to go on; otherwise (and in a browser, when the file arrives) they load at
+    /// once, parents this document has under the next free prefixes.
     #[track_caller]
     pub fn pick_parents(&mut self) -> Result<Value, String> {
         designcraft_engine::cmd::has_doc(&self.session)?;
@@ -222,26 +221,25 @@ impl DesignApp {
     /// dialog that asks about parents of the same names or another page size.
     fn parents_picked(&mut self, path: String) -> Result<Value, String> {
         let found = self.run("layout.parents.load.list", json!({"path": path}))?;
-        let same: Vec<Value> =
-            found["parents"].as_array().into_iter().flatten().filter(|p| p["conflict"] == true).map(|p| p["label"].clone()).collect();
+        let same = dialogs::framework::parent_forms::clashes(&found);
         if same.is_empty() && found["sizesDiffer"] != true {
             return self.load_parents(json!({"path": path}));
         }
         // The conflicts were found in this document: OK loads into it, whichever is active then.
         let target = self.session.active().map(|d| d.uid);
         self.ui.dialog = Some(dialogs::Dialog::new(
-            "loadParents",
+            dialogs::framework::parent_forms::LOAD_ALERT,
             json!({"path": path, "conflicts": "rename", "same": same, "sizesDiffer": found["sizesDiffer"], "target": target}),
         ));
         Ok(Value::Null)
     }
 
-    /// Load the parents of a file (`layout.parents.load`) and say which came in.
+    /// Load the parents of a file (`layout.parents.load`), select them and say which came in.
     pub(crate) fn load_parents(&mut self, params: Value) -> Result<Value, String> {
         let r = self.run("layout.parents.load", params)?;
-        let names: Vec<&str> = r["parents"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        let message = crate::i18n::tr(&self.ui.language, "Parent pages loaded: {names}").replace("{names}", &names.join(", "));
-        self.status(message);
+        let ids = r["loaded"].as_array().into_iter().flatten().filter_map(|p| p["id"].as_u64()).map(designcraft_doc::SpreadId).collect();
+        crate::panels::pages::select_parents(self, ids);
+        dialogs::framework::parent_forms::say_loaded(self, &r);
         Ok(r)
     }
 
@@ -609,7 +607,9 @@ impl DesignApp {
         let format = craft_file_formats::detect(&file.name, &file.bytes);
         if file.request.purpose == "parents" {
             self.activate_import_target(&file.request)?;
-            return self.load_parents(json!({"name": file.name, "base64": designcraft_engine::cmd::base64_encode(&file.bytes)}));
+            // No dialog asks about parents the document has: they stay, and the status line names the new ones.
+            let bytes = designcraft_engine::cmd::base64_encode(&file.bytes);
+            return self.load_parents(json!({"name": file.name, "base64": bytes, "conflicts": "rename"}));
         }
         if let Some(kind) = file.request.purpose.strip_prefix("styles") {
             self.activate_import_target(&file.request)?;
@@ -1262,8 +1262,8 @@ mod load_parents_tests {
     }
 
     /// The course's chapter 36: a parent of a name the document has, and another page size, make
-    /// Load Parent Pages ask first, as InDesign's alerts do. Replace Parent Pages puts the file's
-    /// A-Parent in the place of the document's.
+    /// Load Parent Pages ask first. Replace parent pages puts the file's A-Parent in the place of
+    /// the document's.
     #[test]
     fn load_parent_pages_asks_about_parents_of_the_same_name_and_another_page_size() {
         let (app, path) = app_and_template("replace");
@@ -1273,11 +1273,11 @@ mod load_parents_tests {
         h.run_steps(3);
         let d = h.state().app.ui.dialog.as_ref().expect("the Load Parent Pages dialog");
         assert_eq!((d.id.as_str(), &d.fields["same"], &d.fields["conflicts"]), ("loadParents", &json!(["A-Parent"]), &json!("rename")));
-        let _ = h.get_by_label_contains("The page sizes differ in the two documents.");
-        let replace = h.get_by_label("Replace Parent Pages").rect().center();
+        let _ = h.get_by_label("The loaded parent pages have a different page size.");
+        let replace = h.get_by_label("Replace parent pages").rect().center();
         test_window::click_at(&mut h, replace);
-        let ok = h.get_by_label("  OK  ").rect().center();
-        test_window::click_at(&mut h, ok);
+        let load = h.get_by_role_and_label(egui::accesskit::Role::Button, "Load").rect().center();
+        test_window::click_at(&mut h, load);
         std::fs::remove_file(&path).unwrap();
         let app = &h.state().app;
         assert!(app.ui.dialog.is_none());
