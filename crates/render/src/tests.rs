@@ -1522,7 +1522,7 @@ fn edges_are_hard_with_anti_aliasing_off() {
     let id = designcraft_doc::ItemId(d.alloc());
     let slanted = designcraft_geom::shapes::line(designcraft_geom::Point::new(10.0, 15.0), designcraft_geom::Point::new(90.0, 60.0));
     let mut line = Item::new(id, layer, designcraft_doc::Shape::GraphicLine, slanted);
-    line.stroke = designcraft_doc::Stroke { weight: 5.0, swatch: "Black".into(), ..Default::default() };
+    line.stroke = designcraft_doc::Stroke { weight: 5.0, swatch: "[Black]".into(), ..Default::default() };
     d.insert_item(SpreadRef::Doc(0), line, None).unwrap();
     let alphas = |d: &Document, anti_alias: bool| -> std::collections::BTreeSet<u8> {
         let opts = RenderOptions { paper: false, anti_alias, ..Default::default() };
