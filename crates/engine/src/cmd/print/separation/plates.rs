@@ -11,7 +11,7 @@ use craft_cms::Intent;
 use craft_prepress::{Band, CmsConversion, Ink, InkId, InkSet, MAX_BANDED_PIXELS, Options, Output, Plates, Spot};
 use designcraft_color::cms;
 use designcraft_doc::Document;
-use designcraft_pdf::inks::InkKind;
+use designcraft_pdf::inks::{self, InkKind};
 use designcraft_pdf::{DOCUMENT_CMYK, Mirror, RasterBudget, RasterPdf, RasterRows, RasterSpace};
 use serde_json::{Value, json};
 
@@ -187,7 +187,13 @@ impl<'a> PageSink<'a> {
         let picture = match pages {
             Pages::Composite | Pages::Plates => None,
             Pages::Proof | Pages::Overprint => {
-                let shown = plates.inks.iter().map(|(id, _)| pages == Pages::Overprint || printed.iter().any(|(on, _)| *on == id)).collect();
+                // A varnish is a clear coating: a picture of the inks together doesn't show it.
+                let varnishes: Vec<InkId> = inks::varnishes(self.maker.doc)
+                    .filter_map(|name| plates.inks.lookup(name))
+                    .filter(|id| plates.inks.get(*id).is_some_and(Ink::is_spot))
+                    .collect();
+                let shows = |id: &InkId| !varnishes.contains(id) && (pages == Pages::Overprint || printed.iter().any(|(on, _)| on == id));
+                let shown = plates.inks.iter().map(|(id, _)| shows(&id)).collect();
                 let press = self.press.take().ok_or("the page has no printing condition")?;
                 let mode = if pages == Pages::Proof { ColorMode::Rgb } else { mode };
                 let mixer = Mixer::new(mode, film, press, &plates.inks, self.maker.destination)?;
@@ -350,7 +356,7 @@ impl Mixer {
                 gray
             }
             Self::Cmyk(output) => plates.composite_to(shown, output),
-            Self::Press(ramps) => press_numbers(plates, ramps),
+            Self::Press(ramps) => press_numbers(plates, ramps, shown),
         };
         if samples.is_empty() { Err("not enough memory to mix the plates".into()) } else { Ok(samples) }
     }
@@ -367,12 +373,12 @@ fn ramp(spot: &Spot, press: &Output) -> Vec<[u8; 4]> {
     tints.composite_to(&[], press).as_chunks::<4>().0.to_vec()
 }
 
-/// The process plates' own numbers, with the spot plates printed over them: inks add, as
+/// The process plates' own numbers, with the spot plates `shown` marks printed over them: inks add, as
 /// [`Plates::composite_to`] adds them.
-fn press_numbers(plates: &Plates, ramps: &[(InkId, Vec<[u8; 4]>)]) -> Vec<u8> {
+fn press_numbers(plates: &Plates, ramps: &[(InkId, Vec<[u8; 4]>)], shown: &[bool]) -> Vec<u8> {
     let [Some(c), Some(m), Some(y), Some(k)] = craft_prepress::Process::ALL.map(|p| plates.plane(InkId::process(p))) else { return Vec::new() };
     let mut out: Vec<[u8; 4]> = c.iter().zip(m).zip(y).zip(k).map(|(((c, m), y), k)| [*c, *m, *y, *k]).collect();
-    for (id, ramp) in ramps {
+    for (id, ramp) in ramps.iter().filter(|(id, _)| shown.get(id.index()).copied().unwrap_or(false)) {
         let Some(plane) = plates.plane(*id) else { continue };
         for (pixel, tint) in out.iter_mut().zip(plane).filter(|(_, tint)| **tint > 0) {
             let Some(ink) = ramp.get(usize::from(*tint)) else { continue };

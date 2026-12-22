@@ -333,6 +333,24 @@ fn simulate_overprint_in_the_documents_cmyk_keeps_its_numbers() {
     assert!(yellow > 120 && black < 120, "Gold is mostly yellow: {:?}", tints(GOLD));
 }
 
+/// A varnish is a clear coating: no picture of the inks together shows it, and it keeps its plate.
+#[test]
+fn pictures_of_the_plates_leave_a_varnish_clear() {
+    let mut s = four_inks();
+    s.execute("ink.options", &json!({"ink": "Gold", "varnish": true})).unwrap();
+    for job in [
+        json!({"colorMode": "separations", "separationsOutput": "proof", "plateResolution": 150}),
+        json!({"colorMode": "rgb", "simulateOverprint": true, "plateResolution": 150}),
+        json!({"colorMode": "gray", "simulateOverprint": true, "plateResolution": 150}),
+        json!({"colorMode": "cmyk", "simulateOverprint": true, "plateResolution": 150}),
+    ] {
+        let seen = Seen::new(&printed(&mut s, job.clone()).0, 0);
+        assert!(seen.paper(GOLD) && !seen.paper(MAGENTA), "{job}: {:?} {:?}", seen.at(GOLD), seen.at(MAGENTA));
+    }
+    let (_, result) = printed(&mut s, json!({"colorMode": "separations", "plateResolution": 150}));
+    assert!(plates(&result, 0).contains(&"Gold"), "{result}");
+}
+
 /// S12, S07, S13.
 #[test]
 fn a_proof_shows_the_plates_that_print_in_their_colours() {
