@@ -300,7 +300,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         "importOptions" => Some(super::import_forms::IMPORT_OPTIONS),
         "spreadsheetImportOptions" => Some(super::import_forms::SPREADSHEET_IMPORT_OPTIONS),
         "contactSheet" => Some(super::import_forms::CONTACT_SHEET),
-        "pdfImport" => Some(super::import_forms::PDF_IMPORT),
+        "pdfImport" => Some(super::graphic_import::FORM),
         crate::effects_dialog::ID => Some(crate::effects_dialog::FORM),
         crate::object_style_dialog::ID => Some(crate::object_style_dialog::FORM),
         "cellOptions" => Some(super::cell_options_form::FORM),

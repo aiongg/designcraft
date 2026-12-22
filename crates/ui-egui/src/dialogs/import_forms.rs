@@ -1,5 +1,4 @@
-//! Framework forms of Menu Customization, Import Options, Spreadsheet Import Options, Place Contact Sheet and Place
-//! PDF. They edit the drafts the native bodies edit; OK and Cancel go through the host's `confirm` and `cancel`, so the
+//! Framework forms of Menu Customization, Import Options, Spreadsheet Import Options and Place Contact Sheet. They edit the drafts the native bodies edit; OK and Cancel go through the host's `confirm` and `cancel`, so the
 //! placed files, the document and its undo steps are what the native windows made.
 
 use super::Dialog;
@@ -29,8 +28,6 @@ pub(crate) const IMPORT_OPTIONS: Form = Form::new(import_options).width(520.0).o
 pub(crate) const SPREADSHEET_IMPORT_OPTIONS: Form = Form::new(spreadsheet_import_options).width(480.0).initial_focus(Initial::First);
 /// Place Contact Sheet: images on new pages.
 pub(crate) const CONTACT_SHEET: Form = Form::new(contact_sheet);
-/// Place PDF: the page and the crop of a PDF.
-pub(crate) const PDF_IMPORT: Form = Form::new(pdf_import);
 
 fn line(ui: &mut Ui, text: &str) {
     Text::new(text.to_owned()).sizing(Sizing::FillWidth).show(ui);
@@ -390,68 +387,11 @@ fn contact_sheet(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
     None
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Place PDF
-
-fn pdf_import(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
-    let lang = app.ui.language.as_str();
-    let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
-    let crops: Vec<(String, String)> = designcraft_doc::PdfCrop::ALL
-        .map(designcraft_doc::PdfCrop::name)
-        .into_iter()
-        .map(|name| {
-            let caption = match name {
-                "contentVisible" => "Bounding Box (Visible Layers Only)",
-                "contentAll" => "Bounding Box (All Layers)",
-                "trim" => "Trim",
-                "bleed" => "Bleed",
-                "art" => "Art",
-                "media" => "Media",
-                _ => "Crop",
-            };
-            (name.to_owned(), tr(caption))
-        })
-        .collect();
-    let artboards = d.b("artboards");
-    let replace = d.b("replace");
-    let page_label = tr(if artboards { "Artboard (1\u{2013}{count}):" } else { "Page (1\u{2013}{count}):" })
-        .replace("{count}", &d.n("pages").unwrap_or(1.0).to_string());
-    Stack::new().id_salt("pdf_import").fill_width().show(ui, |ui, _| {
-        if !replace {
-            line(ui, &if d.b("async") { d.s("name") } else { d.s("path") });
-        }
-        // The reason OK refused a page, which the native window kept to itself.
-        let status = d.s("status");
-        if !status.is_empty() {
-            line(ui, &tr(&status));
-        }
-        FieldGroup::new(tr(match (replace, artboards) {
-            (true, true) => "Placed Artboard",
-            (true, false) => "Placed PDF Page",
-            (false, true) => "Place Artboard",
-            (false, false) => "Place PDF",
-        }))
-        .id_salt("pdf_import_fields")
-        .show(ui, |ui, _| {
-            field(ui, &page_label, "page", |ui| {
-                text(ui, d, "page", &page_label, true);
-            });
-            field(ui, &tr("Crop to:"), "crop", |ui| {
-                let current = if d.s("crop").is_empty() { "crop".to_owned() } else { d.s("crop") };
-                if let Some(next) = picker(ui, "crop", &tr("Crop to:"), &current, &crops, false) {
-                    d.fields.insert("crop".into(), json!(next));
-                }
-            });
-        });
-    });
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::table_layout_kit as kit;
     use super::*;
-    use egui::{Key, Modifiers, accesskit::Role};
+    use egui::accesskit::Role;
     use egui_kittest::kittest::Queryable;
 
     const BUTTON: &[Role] = &[Role::Button];
@@ -515,22 +455,6 @@ mod tests {
         let d = kit::draft(&h);
         assert_eq!((d.id.as_str(), d.s("columns"), d.s("gutter")), ("contactSheet", "x".to_owned(), "9pt".to_owned()));
         let _ = h.get_by_label("Columns must be a whole number");
-    }
-
-    /// Regression: Place PDF takes the crop by name, and a page that is not a single number is refused with the reason
-    /// while the dialog stays open.
-    #[test]
-    fn pdf_import_picks_the_crop_and_refuses_a_page_range() {
-        let mut h = open("pdfImport", json!({"path": "/tmp/a.pdf", "pages": 3, "page": "1", "crop": "crop"}));
-        let _ = h.get_by_role_and_label(Role::Dialog, "Place PDF");
-        kit::pick(&mut h, "Crop to:", "Trim");
-        assert_eq!(kit::draft(&h).s("crop"), "trim");
-        kit::type_and_commit(&mut h, "Page (1\u{2013}3):", 0, "2-3");
-        kit::click(&mut h, BUTTON, "OK", 0);
-        assert_eq!(kit::draft(&h).id, "pdfImport", "the dialog stays");
-        let _ = h.get_by_label("Enter a single page number; one page is placed at a time");
-        kit::key(&mut h, Key::Escape, Modifiers::NONE);
-        assert!(h.state().ui.dialog.is_none(), "Escape cancels");
     }
 
     /// OK places the workbook into the document the dialog opened on: after a switch to another document it is
