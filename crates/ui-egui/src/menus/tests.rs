@@ -3243,13 +3243,13 @@ fn a_paragraph_style_shortcut_applies_the_style_at_the_caret() {
     app.run("file.new", json!({})).unwrap();
     let frame = app.run("frame.create", json!({"rect": [36, 36, 300, 200], "content": "text", "text": "ab"})).unwrap();
     let story = frame["story"].clone();
-    app.run("style.paragraph.create", json!({"name": "Caption", "shortcut": "Cmd+Alt+Shift+7"})).unwrap();
+    app.run("style.paragraph.create", json!({"name": "Caption", "shortcut": "Cmd+Alt+Shift+9"})).unwrap();
     app.run("text.select", json!({"story": story, "anchor": 1, "focus": 1})).unwrap();
     let style = |app: &mut crate::DesignApp| app.run("type.selectionAttrs", json!({})).unwrap()["paragraphStyle"].clone();
     assert_ne!(style(&mut app), "Caption");
     // The first frame installs the fonts and reads no keys.
     native_frame(&mut app, &ctx, Vec::new(), None);
-    press(&mut app, &ctx, Key::Num7, Modifiers::COMMAND | Modifiers::ALT | Modifiers::SHIFT);
+    press(&mut app, &ctx, Key::Num9, Modifiers::COMMAND | Modifiers::ALT | Modifiers::SHIFT);
     assert_eq!(style(&mut app), "Caption", "the shortcut applied the style");
     assert_eq!(story_text(&app, &story), "ab", "the press typed nothing");
 }
