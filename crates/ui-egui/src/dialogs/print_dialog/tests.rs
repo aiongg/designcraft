@@ -883,6 +883,35 @@ fn a_failed_lookup_changes_nothing() {
     }
 }
 
+/// Naming the printer the draft has is a choice of it too: it stays when the list, which comes later, lacks it. Null leaves
+/// the printer or the paper out, and is never a name.
+#[test]
+fn a_printer_named_again_is_chosen_and_null_is_none() {
+    let mut app = kit::app(1, false);
+    app.ui.print_printer = "Hidden".into();
+    app.print_dialog.spooler = spooler(two_printers);
+    crate::dialogs::open_print(&mut app);
+    set(&mut app, "printer", json!("Hidden"));
+    let mut h = kit::harness(app);
+    assert_eq!(kit::draft(&h).s("printer"), "Hidden");
+
+    set(h.state_mut(), "media", Value::Null);
+    set(h.state_mut(), "printer", Value::Null);
+    kit::steps(&mut h, 2);
+    let d = kit::draft(&h);
+    assert_eq!((&print_params(d)["printer"], print_params(d).get("media").filter(|v| !v.is_null())), (&Value::Null, None));
+    assert_eq!(d.s("status"), "");
+
+    let given = json!({"printer": null, "media": null, "copies": null});
+    let app = h.state_mut();
+    app.ui.print_printer = String::new();
+    let draft = super::draft(app, given);
+    app.ui.dialog = Some(draft);
+    kit::steps(&mut h, 2);
+    let d = kit::draft(&h);
+    assert_eq!((d.s("printer"), d.s("status"), &print_params(d)["copies"]), ("Office".to_owned(), String::new(), &json!(1)));
+}
+
 /// A chosen paper keeps its row while the queue can't say what it offers, and goes, with a word about it, once the queue
 /// says it lacks it.
 #[cfg(unix)]

@@ -14,7 +14,7 @@ use craft_ui_widgets::runtime::env::{Direction, WordsOverride, with_env};
 use serde_json::{Value, json};
 
 use super::{
-    CARRIED, DOCUMENT, ID, PRINT_SECTIONS, PRINTER_CHOSEN, SAVE, SectionSpec, advanced, color, edited, forget_printer, general, leave_printer,
+    CARRIED, DOCUMENT, ID, PRINT_SECTIONS, PRINTER_CHOSEN, SAVE, SectionSpec, advanced, choose_printer, color, edited, forget_printer, general,
     listed, marks_bleed, same_document, say, settings, system_printer,
 };
 use crate::DesignApp;
@@ -178,11 +178,8 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         edited(&mut d);
     }
     if let Some(Destination::Printer(name)) = hosted.take_printer_chosen()
-        && name != d.s("printer")
+        && choose_printer(&mut d, &name)
     {
-        leave_printer(&mut d);
-        d.fields.insert("printer".into(), json!(name));
-        edited(&mut d);
         app.ui.print_printer = name;
     }
     if hosted.take_refresh() {
