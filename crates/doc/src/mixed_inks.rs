@@ -124,14 +124,15 @@ impl Document {
         self.mixed_ink_group(self.swatch(name)?.mixed.as_ref()?.group.as_ref()?)
     }
 
-    /// The swatches of mixed ink group `name` in its order, each once; those the document lacks or that
-    /// belong elsewhere are left out.
+    /// The swatches of mixed ink group `name` in its order, each once: those that name the group, the ones
+    /// its list lacks last.
     pub fn mixed_ink_children(&self, name: &str) -> Vec<String> {
         let by_name: HashMap<&str, &Swatch> = self.swatches.iter().rev().map(|w| (w.name.as_str(), w)).collect();
         let belongs = |n: &str| by_name.get(n).is_some_and(|w| w.mixed.as_ref().is_some_and(|m| m.group.as_deref() == Some(name)));
         let mut seen = HashSet::new();
         let children = self.mixed_ink_group(name).map_or(&[][..], |g| g.children.as_slice());
-        children.iter().filter(|n| belongs(n) && seen.insert(n.as_str())).cloned().collect()
+        let own = self.swatches.iter().map(|w| &w.name);
+        children.iter().chain(own).filter(|n| belongs(n) && seen.insert(n.as_str())).cloned().collect()
     }
 
     /// The mixed inks that hold spot ink `name`, included or not.

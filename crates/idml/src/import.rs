@@ -22,6 +22,7 @@ use crate::{IdmlError, Result, sniff_image};
 mod document;
 mod frame;
 mod item;
+mod mixed_inks;
 mod nesting;
 mod object_style;
 mod package;
@@ -239,9 +240,11 @@ struct Importer<'r> {
     swatch_names: HashMap<String, String>,
     /// Hidden (unnamed) colours by Self.
     hidden_colors: HashMap<String, Color>,
-    /// Unnamed swatches (gradients) added on first use.
+    /// Unnamed swatches (gradients, mixed inks) added on first use.
     hidden_swatches: HashMap<String, Swatch>,
     color_groups: Vec<designcraft_doc::ColorGroup>,
+    mixed_ink_groups: Vec<designcraft_color::MixedInkGroup>,
+    mixed_ink_faults: mixed_inks::MixedInkFaults,
     conditions: Vec<designcraft_doc::Condition>,
     condition_names: HashMap<String, String>,
     inks: designcraft_doc::InkManager,
@@ -377,6 +380,8 @@ impl<'r> Importer<'r> {
             hidden_colors: HashMap::new(),
             hidden_swatches: HashMap::new(),
             color_groups: Vec::new(),
+            mixed_ink_groups: Vec::new(),
+            mixed_ink_faults: Default::default(),
             conditions: Vec::new(),
             condition_names: HashMap::new(),
             inks: Default::default(),
@@ -925,7 +930,7 @@ impl<'r> Importer<'r> {
             styles: Arc::new(std::mem::take(&mut self.styles)),
             swatches: std::mem::take(&mut self.swatches),
             color_groups: std::mem::take(&mut self.color_groups),
-            mixed_ink_groups: Vec::new(),
+            mixed_ink_groups: std::mem::take(&mut self.mixed_ink_groups),
             conditions: std::mem::take(&mut self.conditions),
             inks: std::mem::take(&mut self.inks),
             color_profiles: Default::default(),
@@ -957,6 +962,7 @@ impl<'r> Importer<'r> {
             font_scope: 0,
             alpha_outlines: Vec::new(),
         };
+        self.settle_mixed_inks(&mut d);
         // A link from a frame anchored in text is kept -- it is in the document and goes back out
         // to IDML -- but PDF export finds a link's frame among the spreads' items, where an
         // anchored frame is not, so the PDF would leave it out without a word. Say so here.

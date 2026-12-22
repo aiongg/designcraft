@@ -93,7 +93,7 @@ impl<'a> Ex<'a> {
             });
         }
         for s in &d.swatches {
-            if s.is_special() {
+            if s.is_special() || (s.mixed.is_some() && self.mixes.writes(&s.name)) {
                 continue;
             }
             let id = self.sw(&s.name);
@@ -139,6 +139,15 @@ impl<'a> Ex<'a> {
         if unwritten > 0 {
             self.warnings.push(format!("{unwritten} ink setting(s) for inks without a swatch are not written to IDML"));
         }
+        if self.mixes.reduced > 0 {
+            self.warnings.push(format!(
+                "{} mixed ink(s) and mixed ink group(s) are written to IDML without inks that are off or missing",
+                self.mixes.reduced
+            ));
+        }
+        if self.mixes.as_process > 0 {
+            self.warnings.push(format!("{} mixed ink(s) without usable inks are written to IDML as process colours", self.mixes.as_process));
+        }
         let varnishes = crate::varnishes(d);
         if varnishes > 0 {
             self.warnings.push(format!("{varnishes} varnish flag(s) are not written to IDML"));
@@ -182,7 +191,13 @@ impl<'a> Ex<'a> {
         for s in STROKE_STYLES {
             graphic.stroke_styles.push(StrokeDefinition::Named { self_id: format!("StrokeStyle/$ID/{s}"), name: format!("$ID/{s}") });
         }
-        craft_idml::part_xml(&graphic.to_el())
+        let mut root = graphic.to_el();
+        // After the inks they name.
+        let after_inks = root.children.iter().rposition(|n| matches!(n, craft_xml::Node::El(e) if e.local() == "Ink")).map_or(0, |i| i + 1);
+        let rest = root.children.split_off(after_inks);
+        root.children.extend(self.mixed_ink_els().into_iter().map(craft_xml::Node::El));
+        root.children.extend(rest);
+        craft_idml::part_xml(&root)
     }
 }
 

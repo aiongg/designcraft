@@ -581,7 +581,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "app.deleteSwatchDialog",
         "Delete Swatch…",
         None,
-        "{names?, groups?: [colour groups]} — for swatches, or the swatches of the groups, in use: what replaces them (swatch.delete, swatch.deleteColorGroup)",
+        "{names?, groups?: [colour groups], mixedGroups?: [mixed ink groups]} — for swatches, or the swatches of the groups, in use: what replaces them (swatch.delete, swatch.deleteColorGroup)",
     ),
     (
         "app.newColorGroupDialog",
