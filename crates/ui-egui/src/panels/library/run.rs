@@ -5,7 +5,7 @@ use designcraft_engine::cmd::library::LibrarySort;
 use serde_json::{Value, json};
 
 use super::state::{self, ItemView};
-use super::{LibraryDrag, key};
+use super::{LibraryDrag, counted, key};
 use crate::DesignApp;
 use crate::app::file_dialogs::{Bound, with_path};
 use crate::dialogs::library_forms;
@@ -113,6 +113,11 @@ fn ids(answer: &Value) -> Vec<String> {
     answer.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
 }
 
+/// A count in a command's answer.
+fn number(answer: &Value) -> usize {
+    answer.as_u64().and_then(|count| usize::try_from(count).ok()).unwrap_or_default()
+}
+
 /// Adds the selected objects to `library` as one item; with `ask` the user first gives its name, type and description.
 pub(crate) fn add_selection(app: &mut DesignApp, library: u32, ask: bool) -> Result<(), String> {
     if ask {
@@ -162,10 +167,11 @@ fn add_page(app: &mut DesignApp, page: usize, separate: bool) -> Result<(), Stri
         say(app, "Page {n} has no objects", &[("{n}", &name)]);
         return Ok(());
     }
-    let count = ids.len().to_string();
+    let count = ids.len();
     let library = added["library"].as_u64().and_then(|library| u32::try_from(library).ok()).unwrap_or_default();
     select(app, library, ids);
-    say(app, "Added {n} items to {library}", &[("{n}", &count), ("{library}", &name_of(app, library))]);
+    let said = counted(&app.ui.language, count, "Added 1 item to {library}", "Added {n} items to {library}");
+    app.status_announced(said.replace("{library}", &name_of(app, library)));
     Ok(())
 }
 
@@ -196,8 +202,7 @@ fn place(app: &mut DesignApp, library: u32, items: &[String], parent: Option<u64
 /// `library.place` with `params`, and what the status line says of it.
 pub(super) fn placed(app: &mut DesignApp, params: Value) -> Result<(), String> {
     let placed = app.run("library.place", params)?;
-    let count = placed["items"].as_u64().unwrap_or_default().to_string();
-    let mut said = vec![tr(&app.ui.language, "Placed {n} objects").replace("{n}", &count)];
+    let mut said = vec![counted(&app.ui.language, number(&placed["items"]), "Placed 1 object", "Placed {n} objects")];
     if placed["pasteboard"].as_u64().is_some_and(|outside| outside > 0) {
         said.push(tr(&app.ui.language, "Placed on the pasteboard").to_owned());
     }
@@ -247,17 +252,19 @@ fn update(app: &mut DesignApp, item: &str) -> Result<(), String> {
 
 fn copy(app: &mut DesignApp, from: u32, to: u32, items: &[String], moves: bool) -> Result<(), String> {
     let copied = app.run("library.copy", json!({"from": from, "to": to, "items": items, "move": moves}))?;
-    let count = copied["copied"].as_array().map_or(0, Vec::len).to_string();
-    let text = if moves { "Moved {n} items to {name}" } else { "Copied {n} items to {name}" };
-    say(app, text, &[("{n}", &count), ("{name}", &name_of(app, to))]);
+    let count = copied["copied"].as_array().map_or(0, Vec::len);
+    let (one, many) =
+        if moves { ("Moved 1 item to {name}", "Moved {n} items to {name}") } else { ("Copied 1 item to {name}", "Copied {n} items to {name}") };
+    let said = counted(&app.ui.language, count, one, many).replace("{name}", &name_of(app, to));
+    app.status_announced(said);
     Ok(())
 }
 
 /// Deletes the items the user was asked about.
 pub(crate) fn delete(app: &mut DesignApp, library: u32, items: &[String]) -> Result<(), String> {
     let removed = app.run("library.remove", json!({"library": library, "items": items}))?;
-    let count = removed["removed"].as_u64().unwrap_or_default().to_string();
-    say(app, "Deleted {n} items from {library}", &[("{n}", &count), ("{library}", &name_of(app, library))]);
+    let said = counted(&app.ui.language, number(&removed["removed"]), "Deleted 1 item from {library}", "Deleted {n} items from {library}");
+    app.status_announced(said.replace("{library}", &name_of(app, library)));
     Ok(())
 }
 

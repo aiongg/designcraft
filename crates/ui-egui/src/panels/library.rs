@@ -44,6 +44,11 @@ fn in_browser(app: &DesignApp) -> bool {
     app.services.open_async.is_some() || cfg!(target_arch = "wasm32")
 }
 
+/// `one` for a count of one, else `many`, in the language `lang`, with the count for `{n}`.
+pub(crate) fn counted(lang: &str, count: usize, one: &str, many: &str) -> String {
+    crate::i18n::tr(lang, if count == 1 { one } else { many }).replace("{n}", &count.to_string())
+}
+
 /// Why the library called `name` takes no change.
 pub(crate) fn read_only(name: &str, lang: &str) -> String {
     crate::i18n::tr(lang, "{name} is read-only").replace("{name}", name)

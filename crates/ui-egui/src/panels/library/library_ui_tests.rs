@@ -139,7 +139,7 @@ fn the_delete_key_asks_first_and_enter_keeps_the_items() {
     click(&mut h, "Two, ");
     key(&mut h, Key::Delete, Modifiers::NONE);
     steps(&mut h, 3);
-    assert!(h.query_by_label("Delete 1 items from Untitled Library?").is_some());
+    assert!(h.query_by_label("Delete 1 item from Untitled Library?").is_some());
     assert!(h.get_by_role_and_label(Role::Button, "Cancel").accesskit_node().is_focused());
     key(&mut h, Key::Enter, Modifiers::NONE);
     steps(&mut h, 2);

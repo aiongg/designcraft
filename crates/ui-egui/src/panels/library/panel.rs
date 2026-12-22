@@ -282,8 +282,10 @@ fn subset_line(ui: &mut Ui, front: &Front, library: &Library, lang: &str, out: &
 fn status_line(app: &DesignApp, pass: &Pass, ui: &mut Ui, front: &Front, library: &Library, picked: usize) {
     let lang = pass.lang.as_str();
     let text = targets::hint(app, ui.ctx(), lang).unwrap_or_else(|| {
-        let (text, count) = if picked > 0 { ("{n} selected", picked) } else { ("{n} items", front.shown.places.len()) };
-        tr(lang, text).replace("{n}", &count.to_string())
+        if picked > 0 {
+            return tr(lang, "{n} selected").replace("{n}", &picked.to_string());
+        }
+        super::counted(lang, front.shown.places.len(), "1 item", "{n} items")
     });
     let text = if library.read_only { format!("{text} · {}", super::read_only(&library.name(), lang)) } else { text };
     caption(ui, text);

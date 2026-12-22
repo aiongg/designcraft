@@ -18,7 +18,7 @@ use super::framework::{Form, body_room};
 use super::{Dialog, replace_dialog};
 use crate::DesignApp;
 use crate::i18n::tr;
-use crate::panels::library::{date, kind_label, read_only, run};
+use crate::panels::library::{counted, date, kind_label, read_only, run};
 
 pub(crate) const INFORMATION: &str = "libraryItemInformation";
 pub(crate) const SUBSET: &str = "librarySubset";
@@ -163,7 +163,7 @@ pub(crate) fn open_information(app: &mut DesignApp, item: &str) -> Result<(), St
     let found = library.items.iter().find(|found| found.id == item).ok_or_else(|| tr(&lang, "The item is no longer in the library").to_owned())?;
     let facts = [
         tr(&lang, "Created {date}").replace("{date}", &found.created.map_or_else(|| "-".into(), |at| format!("{} UTC", date(Some(at))))),
-        tr(&lang, "{n} objects").replace("{n}", &found.objects.to_string()),
+        counted(&lang, found.objects, "1 object", "{n} objects"),
         size(found),
     ];
     let fields = json!({
@@ -184,7 +184,7 @@ pub(crate) fn open_new_item(app: &mut DesignApp, library: u32) -> Result<(), Str
     let st = app.session.active().ok_or("no document")?;
     let selected: Vec<u64> = st.selection.items.iter().map(|id| id.0).collect();
     let document = Some((st.uid, st.identity_epoch));
-    let objects = tr(&app.ui.language, "{n} objects").replace("{n}", &defaults["objects"].as_u64().unwrap_or_default().to_string());
+    let objects = counted(&app.ui.language, selected.len(), "1 object", "{n} objects");
     let fields = json!({
         "library": library,
         "name": defaults["name"],
@@ -367,7 +367,7 @@ pub(crate) fn ask_delete(app: &mut DesignApp, items: Vec<String>) -> Result<(), 
     if items.is_empty() {
         return Err(tr(&lang, "Select items first").to_owned());
     }
-    let question = tr(&lang, "Delete {n} items from {library}?").replace("{n}", &items.len().to_string()).replace("{library}", &library.name());
+    let question = counted(&lang, items.len(), "Delete 1 item from {library}?", "Delete {n} items from {library}?").replace("{library}", &library.name());
     let fields = json!({"library": library.handle, "items": items, "question": question});
     replace_dialog(app, Dialog::new(DELETE, fields));
     Ok(())
