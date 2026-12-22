@@ -352,6 +352,13 @@ fn a_custom_paper_is_cut_from_the_roll() {
     let moved = plan(CustomPaper { offset: 20.0, gap: 12.0, ..Default::default() }, full);
     assert_eq!(moved.sheets[0].size, [720.0, 804.0]);
     assert!(moved.warnings.is_empty(), "an automatic width holds the offset: {:?}", moved.warnings);
+    // Wherever the page stands, and fitted as well, the offset is its distance from the left.
+    for scale in [full, ScaleMode::Fit] {
+        let custom = CustomPaper { offset: 20.0, ..Default::default() };
+        let centred = plan_sheets(&pages[1..], &SheetSetup { paper: Paper::Custom(custom), scale, ..Default::default() }).unwrap();
+        assert_eq!(centred.sheets[0].cells[0].matrix * Point::ZERO, Point::new(20.0, 0.0));
+        assert!(centred.warnings.is_empty(), "{:?}", centred.warnings);
+    }
 
     let narrow = CustomPaper { width: Some(300.0), offset: 20.0, gap: 12.0, ..Default::default() };
     let cut = plan(narrow.clone(), full);

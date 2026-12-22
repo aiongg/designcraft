@@ -243,6 +243,8 @@ struct Frame {
     /// The area that prints.
     area: Rect,
     offset: f64,
+    /// The width an automatic size added for the offset, which the content doesn't fill.
+    slack: f64,
     gap: f64,
     /// Upside down for the printer.
     half: bool,
@@ -251,6 +253,16 @@ struct Frame {
 }
 
 impl Frame {
+    /// The area content is placed in, before the offset moves it.
+    fn room(&self) -> Rect {
+        Rect { x1: self.area.x1 - self.slack, ..self.area }
+    }
+
+    /// The area a tile fills, right of the offset.
+    fn tile_area(&self) -> Rect {
+        Rect { x0: self.area.x0 + self.offset, ..self.area }
+    }
+
     fn finish(&self, cells: Vec<Cell>, grid: Option<(usize, usize)>) -> PaperSheet {
         let [w, h] = self.size;
         let mut turn = if self.half { Affine::new([-1.0, 0.0, 0.0, -1.0, w, h]) } else { Affine::IDENTITY };
@@ -335,10 +347,11 @@ impl Planner<'_> {
         let area = Rect::new(edges[0], edges[1], size[0] - edges[2], size[1] - edges[3]);
         let area = if area.x1 > area.x0 && area.y1 > area.y0 { area } else { whole };
         let (offset, gap, quarter) = custom.map_or((0.0, 0.0, false), |custom| (custom.offset, custom.gap, custom.transverse));
+        let slack = if custom.is_some_and(|custom| custom.width.is_none()) && size == paper { offset } else { 0.0 };
         if custom.is_some() && (size[0].max(size[1] + gap) > MAX_SHEET_SIDE || size[0].min(size[1]) <= 0.0) {
             return Err(SheetError::Size(size[0], size[1] + gap));
         }
-        Ok(Frame { size, area, offset, gap, half, quarter })
+        Ok(Frame { size, area, offset, slack, gap, half, quarter })
     }
 
     /// A sheet for each page, or several for a tiled one.
@@ -370,7 +383,7 @@ impl Planner<'_> {
 
     /// `page` shrunk to the area of the sheet that prints, in its middle.
     fn fitted(&self, frame: &Frame, index: usize, page: &PageBox, plan: &mut SheetPlan) -> PaperSheet {
-        let area = frame.area;
+        let area = frame.room();
         let placed = place_on_paper((page.size[0], page.size[1]), Some((area.width(), area.height())), true);
         let (least, most) = plan.fit.unwrap_or((placed.scale, placed.scale));
         plan.fit = Some((least.min(placed.scale), most.max(placed.scale)));
@@ -389,13 +402,14 @@ impl Planner<'_> {
 
     /// `page` at its scale and position, cut at the area of the sheet that prints.
     fn placed(&self, frame: &Frame, index: usize, page: &PageBox, [x, y]: [f64; 2], plan: &mut SheetPlan) -> PaperSheet {
-        let area = frame.area;
+        let area = frame.room();
         let content = [page.size[0] * x, page.size[1] * y];
-        let middle = |axis: usize| (frame.size[axis] - content[axis]) / 2.0;
+        let middle = |axis: usize| (frame.size[axis] - [frame.slack, 0.0][axis] - content[axis]) / 2.0;
         let at = match self.setup.position {
             // Beside tiled pages, one that fits stands where none of it is cut.
             _ if self.setup.tile != Tile::Off => {
-                [area.x0 + (area.width() - content[0]) / 2.0, area.y0 + (area.height() - content[1]) / 2.0]
+                let middle = frame.tile_area().center();
+                [middle.x - content[0] / 2.0 - frame.offset, middle.y - content[1] / 2.0]
             }
             Position::Center => [middle(0), middle(1)],
             Position::TopLeft => [area.x0, area.y0],
@@ -408,7 +422,7 @@ impl Planner<'_> {
 
     /// Adds the tiles of `page` to `plan`; false when it isn't tiled, as it fits on the sheet.
     fn tiles(&self, frame: &Frame, index: usize, page: &PageBox, [x, y]: [f64; 2], plan: &mut SheetPlan) -> Result<bool, SheetError> {
-        let (area, content) = (frame.area, [page.size[0] * x, page.size[1] * y]);
+        let (area, content) = (frame.tile_area(), [page.size[0] * x, page.size[1] * y]);
         let tile = [area.width(), area.height()];
         let (overlap, justified) = match self.setup.tile {
             Tile::Off => return Ok(false),
@@ -481,7 +495,7 @@ impl Planner<'_> {
             for (columns, rows) in grids(per_sheet) {
                 let frame = self.frame(self.first, landscape)?;
                 let side = |length: f64, count: usize| (length - GUTTER * (count - 1) as f64) / count as f64;
-                let cell = [side(frame.area.width(), columns), side(frame.area.height(), rows)];
+                let cell = [side(frame.room().width(), columns), side(frame.room().height(), rows)];
                 if cell[0] <= 0.0 || cell[1] <= 0.0 {
                     continue;
                 }
