@@ -490,10 +490,21 @@ pub(crate) fn pdf_report_with(
     let mut opts = options(p, doc.page_count())?;
     adjust(&mut opts);
     let flatten_with = flatten_settings(s, "file.exportPdf", p)?;
-    let (cat, dest) = view_options("file.exportPdf", p)?;
-    let mut r = print_pdf(doc, cache, &opts, flatten_with.as_ref())?;
-    let spreads = designcraft_pdf::sheet_spreads(doc, &opts);
-    let mut cat = cat;
+    let view = view_options("file.exportPdf", p)?;
+    let r = print_pdf(doc, cache, &opts, flatten_with.as_ref())?;
+    Ok(with_view(doc, &opts, p, view, r))
+}
+
+/// `r`, the PDF of `doc`'s pages, with the [`view_options`] `view` of params `p`, their timings and
+/// the document's page transitions.
+fn with_view(
+    doc: &designcraft_doc::Document,
+    opts: &PdfOptions,
+    p: &Value,
+    (mut cat, dest): (String, Option<&'static str>),
+    mut r: designcraft_pdf::ExportReport,
+) -> designcraft_pdf::ExportReport {
+    let spreads = designcraft_pdf::sheet_spreads(doc, opts);
     if let Some(dest) = dest
         && let Some(first) = designcraft_pdf::first_page_ref(&r.bytes)
     {
@@ -522,7 +533,7 @@ pub(crate) fn pdf_report_with(
             None => r.warnings.push("page transitions couldn't be added to this PDF".into()),
         }
     }
-    Ok(r)
+    r
 }
 
 /// The catalog entries of the interactive view options in `p` (page mode and layout) and the
