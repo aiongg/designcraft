@@ -7,6 +7,7 @@ use craft_psd::adjust;
 use craft_psd::descriptor::{Descriptor, Value, VersionedDescriptor};
 use craft_psd::layer::{CHANNEL_REAL_USER_MASK, CHANNEL_TRANSPARENCY, CHANNEL_USER_MASK};
 use craft_psd::path::VectorMaskBlock;
+use craft_psd::tagged::channel_restrictions;
 use craft_psd::text::TypeLayer;
 use craft_psd::{
     BlendMode, BlockData, ChannelData, LayerMask, LayerNode, LayerRecord, MaskData, PsdError, PsdFile, Rect, SectionDivider, SectionType, TaggedBlock,
@@ -58,6 +59,15 @@ impl<'a> Layer<'a> {
         keys.iter().find_map(|k| self.block(k))
     }
 
+    /// What `read` says of the block with the first of `keys` that the layer has; `false` without one.
+    fn says(&self, keys: &[[u8; 4]], budget: &Budget<'_>, read: impl FnOnce(&[u8]) -> bool) -> Result<bool, Error> {
+        match self.first(keys) {
+            Some(block) => budget.parse(&block.data, read),
+            None => Ok(false),
+        }
+    }
+
+    /// A setting in the first few bytes of a block. Blocks read whole go through [`Budget::parse`].
     fn parsed(&self, key: &[u8; 4]) -> Option<BlockData<'a>> {
         self.block(key)?.parsed()?.ok()
     }
@@ -287,7 +297,7 @@ impl<'a, const N: usize> Reader<'a, '_, N> {
                 }
             }
             if !group.is_empty() {
-                self.settle_base(base, group, &mut node);
+                self.settle_base(base, group, &mut node)?;
             }
             out.push(node);
         }
@@ -295,7 +305,7 @@ impl<'a, const N: usize> Reader<'a, '_, N> {
     }
 
     /// What changes for `node`, read from `base`, because `group` is clipped to it.
-    fn settle_base(&mut self, base: &LayerNode, group: &[LayerNode], node: &mut Node<'a, N>) {
+    fn settle_base(&mut self, base: &LayerNode, group: &[LayerNode], node: &mut Node<'a, N>) -> Result<(), Error> {
         // The layers clipped to a pass-through group need the group rendered by itself. That is all
         // that is drawn when it gives the same picture, and when the group holds an adjustment
         // layer: that is how the reference editor draws such a group.
@@ -312,10 +322,11 @@ impl<'a, const N: usize> Reader<'a, '_, N> {
             if layer.switch(b"clbl") == Some(0) {
                 self.report(base.index(), Reason::AdvancedBlending);
             }
-            if matches!(node.content, Content::Pixels) && layer.kind() == Kind::Shape && has_stroke(layer) {
+            if matches!(node.content, Content::Pixels) && layer.kind() == Kind::Shape && has_stroke(layer, self.budget)? {
                 self.report(base.index(), Reason::Stroke);
             }
         }
+        Ok(())
     }
 
     /// The layer or group with its children, or `None` when it draws nothing.
@@ -333,7 +344,7 @@ impl<'a, const N: usize> Reader<'a, '_, N> {
         }
         let kind = layer.kind();
         let mut reasons = Vec::new();
-        let effects = has_effects(layer);
+        let effects = has_effects(layer, self.budget)?;
         if effects {
             reasons.push(Reason::Effects);
         }
@@ -344,7 +355,7 @@ impl<'a, const N: usize> Reader<'a, '_, N> {
                 (Some(Content::Group(children)), bounds)
             }
             LayerNode::Layer { .. } => {
-                let content = layer_content(layer, kind, &mut reasons);
+                let content = layer_content(layer, kind, self.budget, &mut reasons)?;
                 let bounds = match &content {
                     Some(Content::Pixels) => intersect(record.rect, self.canvas),
                     Some(_) => self.canvas,
@@ -356,8 +367,8 @@ impl<'a, const N: usize> Reader<'a, '_, N> {
         if matches!(content, Some(Content::Pixels)) && !bounds.is_empty() && (0..N as i16 - 1).any(|id| record.channel(id).is_none()) {
             reasons.push(Reason::MissingPixels);
         }
-        let mask = mask(layer, kind, &mut reasons);
-        advanced(layer, kind, &mut reasons);
+        let mask = mask(layer, kind, self.budget, &mut reasons)?;
+        advanced(layer, kind, self.budget, &mut reasons)?;
         let fill = layer.fill();
         let passes = kind == Kind::Group && fill >= 1.0 && !effects;
         let mode = blend_mode(layer, kind, passes, &mut reasons);
@@ -393,27 +404,32 @@ impl<'a, const N: usize> Reader<'a, '_, N> {
 }
 
 /// What a layer that is not a group draws; `None` for nothing.
-fn layer_content<'a, const N: usize>(layer: &Layer<'_>, kind: Kind, reasons: &mut Vec<Reason>) -> Option<Content<'a, N>> {
+fn layer_content<'a, const N: usize>(
+    layer: &Layer<'_>,
+    kind: Kind,
+    budget: &Budget<'_>,
+    reasons: &mut Vec<Reason>,
+) -> Result<Option<Content<'a, N>>, Error> {
     if kind == Kind::Adjustment {
         reasons.push(Reason::Adjustment);
-        return Some(Content::Nothing);
+        return Ok(Some(Content::Nothing));
     }
     let rec = layer.record;
-    if kind == Kind::Smart && has_smart_filters(layer) {
+    if kind == Kind::Smart && has_smart_filters(layer, budget)? {
         reasons.push(Reason::SmartFilters);
     }
     let colors = 0..N as i16 - 1;
     if !rec.rect.is_empty() && rec.channels.iter().any(|c| c.id == CHANNEL_TRANSPARENCY || colors.contains(&c.id)) {
-        return Some(Content::Pixels);
+        return Ok(Some(Content::Pixels));
     }
     if kind == Kind::Fill
         && let Some(block) = layer.block(b"SoCo")
-        && let Some(color) = solid_color(&block.data)
+        && let Some(color) = budget.parse(&block.data, solid_color)?
     {
-        return Some(Content::Solid(color));
+        return Ok(Some(Content::Solid(color)));
     }
     let missing = match kind {
-        Kind::Text => layer.block(b"TySh").and_then(|b| TypeLayer::from_bytes(&b.data).ok()).is_none_or(|t| !t.text.trim().is_empty()),
+        Kind::Text => layer.says(&[*b"TySh"], budget, |data| !TypeLayer::from_bytes(data).is_ok_and(|t| t.text.trim().is_empty()))?,
         Kind::Smart | Kind::Shape | Kind::Fill => true,
         _ => !rec.rect.is_empty(),
     };
@@ -423,7 +439,7 @@ fn layer_content<'a, const N: usize>(layer: &Layer<'_>, kind: Kind, reasons: &mu
         // Only adjustment layers are stored like this: one whose key is not known here.
         reasons.push(Reason::Adjustment);
     }
-    None
+    Ok(None)
 }
 
 /// The mode a layer is drawn in. `passes`: a pass-through group may draw its children straight
@@ -452,10 +468,11 @@ fn blend_mode(layer: &Layer<'_>, kind: Kind, passes: bool, reasons: &mut Vec<Rea
 ///
 /// With a vector mask the file holds both masks rendered into one channel, and the user's own
 /// mask in another when there is one. That rendering is used: paths are not rasterised here.
-fn mask<'a>(layer: &Layer<'a>, kind: Kind, reasons: &mut Vec<Reason>) -> Option<Mask<'a>> {
+fn mask<'a>(layer: &Layer<'a>, kind: Kind, budget: &Budget<'_>, reasons: &mut Vec<Reason>) -> Result<Option<Mask<'a>>, Error> {
     let rec = layer.record;
     let vector = layer.first(&VECTOR_MASKS);
-    let vector_on = vector.is_some_and(|b| !VectorMaskBlock::from_bytes(&b.data).is_ok_and(|v| v.flags & VectorMaskBlock::FLAG_DISABLED != 0));
+    let vector_on =
+        layer.says(&VECTOR_MASKS, budget, |data| !VectorMaskBlock::from_bytes(data).is_ok_and(|v| v.flags & VectorMaskBlock::FLAG_DISABLED != 0))?;
     let m = rec.layer_mask();
     if matches!(rec.mask, MaskData::Raw(_)) {
         reasons.push(Reason::Mask);
@@ -481,7 +498,7 @@ fn mask<'a>(layer: &Layer<'a>, kind: Kind, reasons: &mut Vec<Reason>) -> Option<
                 if real.is_some() && (params.user_density.is_some_and(|d| d < 255) || feathered(params.user_feather)) {
                     reasons.push(Reason::Mask);
                 }
-                return Some(Mask { channel, rect: m.rect, outside: f32::from(m.default_color) / 255.0, density: 1.0 });
+                return Ok(Some(Mask { channel, rect: m.rect, outside: f32::from(m.default_color) / 255.0, density: 1.0 }));
             }
             _ => reasons.push(Reason::VectorMask),
         }
@@ -489,7 +506,7 @@ fn mask<'a>(layer: &Layer<'a>, kind: Kind, reasons: &mut Vec<Reason>) -> Option<
     let (channel, rect, outside, flags) = match (real, channel) {
         (Some((real, channel)), _) => (channel, real.rect, real.background, real.flags),
         // The vector mask alone, in the pixels or switched off.
-        (None, Some(_)) if in_pixels || (rendered && vector.is_some()) => return None,
+        (None, Some(_)) if in_pixels || (rendered && vector.is_some()) => return Ok(None),
         (None, Some((m, channel))) => (channel, m.rect, m.default_color, m.flags),
         (None, None) => {
             // A record that would hide something describes a channel the layer lacks.
@@ -497,40 +514,43 @@ fn mask<'a>(layer: &Layer<'a>, kind: Kind, reasons: &mut Vec<Reason>) -> Option<
             if hides && vector.is_none() && !in_pixels {
                 reasons.push(Reason::Mask);
             }
-            return None;
+            return Ok(None);
         }
     };
     if flags & LayerMask::FLAG_DISABLED != 0 {
-        return None;
+        return Ok(None);
     }
     if feathered(params.user_feather) {
         reasons.push(Reason::Mask);
     }
     let density = params.user_density.map_or(1.0, |d| f32::from(d) / 255.0);
-    Some(Mask { channel, rect, outside: f32::from(outside) / 255.0, density })
+    Ok(Some(Mask { channel, rect, outside: f32::from(outside) / 255.0, density }))
 }
 
 /// Reports the blending options that are read but not applied.
-fn advanced(layer: &Layer<'_>, kind: Kind, reasons: &mut Vec<Reason>) {
+fn advanced(layer: &Layer<'_>, kind: Kind, budget: &Budget<'_>, reasons: &mut Vec<Reason>) -> Result<(), Error> {
     const FULL: [u8; 4] = [0, 0, 255, 255];
-    if layer.record.blending_ranges.ranges().iter().any(|r| r.source != FULL || r.dest != FULL) {
+    let ranges = &layer.record.blending_ranges;
+    if budget.parse(&ranges.data, |_| ranges.ranges().iter().any(|r| r.source != FULL || r.dest != FULL))? {
         reasons.push(Reason::BlendRanges);
     }
     let knockout = matches!(layer.parsed(b"knko"), Some(BlockData::Knockout(k)) if k != 0);
-    let restricted = layer.block(b"brst").is_some_and(|b| craft_psd::tagged::channel_restrictions(&b.data) != 0);
+    let restricted = layer.says(&[*b"brst"], budget, |data| channel_restrictions(data) != 0)?;
     if knockout || restricted {
         reasons.push(Reason::AdvancedBlending);
     }
-    if kind == Kind::Group && (layer.first(&ARTBOARDS).is_some() || layer.block(b"pcFr").is_some() || has_stroke(layer)) {
+    if kind == Kind::Group && (layer.first(&ARTBOARDS).is_some() || layer.block(b"pcFr").is_some() || has_stroke(layer, budget)?) {
         reasons.push(Reason::Board);
     }
+    Ok(())
 }
 
 /// Whether a shape or a frame has its vector stroke switched on. An unreadable block counts.
-fn has_stroke(layer: &Layer<'_>) -> bool {
-    let Some(block) = layer.block(b"vstk") else { return false };
-    let Ok((stroke, _)) = VersionedDescriptor::parse_prefix(&block.data) else { return true };
-    stroke.descriptor.get_bool("strokeEnabled") == Some(true)
+fn has_stroke(layer: &Layer<'_>, budget: &Budget<'_>) -> Result<bool, Error> {
+    layer.says(&[*b"vstk"], budget, |data| {
+        let Ok((stroke, _)) = VersionedDescriptor::parse_prefix(data) else { return true };
+        stroke.descriptor.get_bool("strokeEnabled") == Some(true)
+    })
 }
 
 /// Whether an effect or filter object is switched on: it is unless it says otherwise.
@@ -555,13 +575,16 @@ fn shows_effects(effects: &Descriptor) -> bool {
 }
 
 /// Whether the layer has an effect that shows. Unreadable effects count.
-fn has_effects(layer: &Layer<'_>) -> bool {
-    if let Some(block) = layer.first(&[*b"lmfx", *b"lfx2", *b"lfxs"]) {
-        let Ok(d) = adjust::effects(&block.data) else { return true };
-        return d.get_bool("masterFXSwitch") != Some(false) && shows_effects(&d);
+fn has_effects(layer: &Layer<'_>, budget: &Budget<'_>) -> Result<bool, Error> {
+    const EFFECTS: [[u8; 4]; 3] = [*b"lmfx", *b"lfx2", *b"lfxs"];
+    if layer.first(&EFFECTS).is_some() {
+        return layer.says(&EFFECTS, budget, |data| {
+            let Ok(d) = adjust::effects(data) else { return true };
+            d.get_bool("masterFXSwitch") != Some(false) && shows_effects(&d)
+        });
     }
     // The first form of the effects block, which groups ignore.
-    !layer.section().is_folder() && layer.block(b"lrFX").is_some_and(|b| legacy_effects(&b.data).unwrap_or(true))
+    Ok(!layer.section().is_folder() && layer.says(&[*b"lrFX"], budget, |data| legacy_effects(data).unwrap_or(true))?)
 }
 
 /// Whether an effect in an `lrFX` block is switched on; `None` for a damaged block.
@@ -591,16 +614,17 @@ fn legacy_effects(data: &[u8]) -> Option<bool> {
 }
 
 /// Whether a smart object has filters switched on. An unreadable block counts.
-fn has_smart_filters(layer: &Layer<'_>) -> bool {
-    let Some(block) = layer.first(&[*b"SoLd", *b"SoLE"]) else { return false };
-    // The block's own kind and version, then the descriptor.
-    let Some(Ok((placed, _))) = block.data.get(8..).map(VersionedDescriptor::parse_prefix) else { return true };
-    placed.descriptor.get_object("filterFX").is_some_and(|stack| {
-        let filters = match stack.get("filterFXList") {
-            Some(Value::List(filters)) => filters.as_slice(),
-            _ => &[],
-        };
-        enabled(stack) && filters.iter().any(|f| matches!(f, Value::Descriptor(d) if enabled(d)))
+fn has_smart_filters(layer: &Layer<'_>, budget: &Budget<'_>) -> Result<bool, Error> {
+    layer.says(&[*b"SoLd", *b"SoLE"], budget, |data| {
+        // The block's own kind and version, then the descriptor.
+        let Some(Ok((placed, _))) = data.get(8..).map(VersionedDescriptor::parse_prefix) else { return true };
+        placed.descriptor.get_object("filterFX").is_some_and(|stack| {
+            let filters = match stack.get("filterFXList") {
+                Some(Value::List(filters)) => filters.as_slice(),
+                _ => &[],
+            };
+            enabled(stack) && filters.iter().any(|f| matches!(f, Value::Descriptor(d) if enabled(d)))
+        })
     })
 }
 

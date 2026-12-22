@@ -149,9 +149,11 @@ pub enum Error {
 #[non_exhaustive]
 pub struct Limits {
     /// Bytes held at once: the canvas in floating point, the finished samples, the buffers of
-    /// groups, clipping groups and masks, and decoded channels. Not counted is what stays small
-    /// or within the size of the file: the layer tree, the settings read from the layers'
-    /// blocks, and the rows being decoded, about 1 MiB or one row at a time.
+    /// groups, clipping groups and masks, and opened channels: a ZIP compressed one with its
+    /// encoded and its decoded bytes. A block of a layer's settings counts with 32 times its
+    /// length while it is parsed, about the most its parsed form can take. Not counted is what
+    /// stays small or within the size of the file: the layer tree, a list of each layer's blocks,
+    /// and the rows being decoded, about 1 MiB or one row at a time.
     pub memory: u64,
 }
 
@@ -283,7 +285,8 @@ pub fn composite(file: &PsdFile, visibility: &Visibility) -> Result<Composite, E
 /// with [`Error::Stopped`]. One step is one of these:
 ///
 /// * a layer record, or 4096 blocks of one that has more;
-/// * the settings of one visible layer, whose blocks are parsed;
+/// * looking at one layer or group;
+/// * parsing one block of a visible layer's settings;
 /// * opening one channel of a layer or mask;
 /// * decoding about 1 MiB of a channel's rows, or one row when it is longer;
 /// * drawing, copying or finishing a strip of about 65,000 pixels, or one row when it is longer. A
@@ -295,9 +298,13 @@ pub fn composite(file: &PsdFile, visibility: &Visibility) -> Result<Composite, E
 /// drawn a second time.
 ///
 /// What `craft_psd` does in one call can't be interrupted. The longest is opening a ZIP compressed
-/// channel, which inflates all of it: bounded by the channel's bytes in the file, and by its decoded
-/// size, which must fit [`Limits::memory`]. Decoding RLE rows is bounded by their bytes in the file,
-/// and parsing the settings of a layer by theirs.
+/// channel, which inflates all of it: bounded by the channel's bytes in the file and by its decoded
+/// size, which must fit [`Limits::memory`] together. Decoding RLE rows is bounded by their bytes in
+/// the file, and parsing a block of settings by its own, 32 times which must fit.
+///
+/// So the call can go on for a while after `stop` has said `true`. Don't wait for it: leave it to its
+/// thread and drop the result when it comes. Until then it holds its memory, so don't start another
+/// drawing of the same file meanwhile.
 ///
 /// # Errors
 ///

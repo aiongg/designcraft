@@ -16,6 +16,10 @@ const STRIP_BYTES: usize = 1 << 20;
 /// The most bytes deflate gets out of one.
 const MAX_ZIP_RATIO: u64 = 1032;
 
+/// Bytes of memory a byte of settings can need while it is parsed: the smallest items of a
+/// descriptor take five bytes and become a value of about eighty, in a list that grows by doubling.
+const PARSED_BYTES: u64 = 32;
+
 /// Why drawing stopped.
 pub(crate) enum Fail {
     /// The stored data of the layer being drawn is damaged. It costs that layer only.
@@ -62,9 +66,19 @@ impl<'a> Budget<'a> {
     }
 
     /// Asks the caller's stop check. Every step starts with it: a record, up to
-    /// [`crate::scene::BLOCKS`] of its blocks, a layer or group, a channel, a strip of rows.
+    /// [`crate::scene::BLOCKS`] of its blocks, a layer or group, a block of settings, a channel, a
+    /// strip of rows.
     pub(crate) fn step(&self) -> Result<(), Error> {
         if (self.stop)() { Err(Error::Stopped) } else { Ok(()) }
+    }
+
+    /// What `read` makes of a block of settings, after an ask and when the parsed form fits in what
+    /// is left of the memory. All settings go through here. The parsed form must not outlive `read`:
+    /// it is not taken from the budget, and nothing else is allocated meanwhile.
+    pub(crate) fn parse<T>(&self, data: &[u8], read: impl FnOnce(&[u8]) -> T) -> Result<T, Error> {
+        self.step()?;
+        self.fits((data.len() as u64).saturating_mul(PARSED_BYTES))?;
+        Ok(read(data))
     }
 
     /// Whether `bytes` more would fit, without taking them.

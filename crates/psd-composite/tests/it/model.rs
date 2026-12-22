@@ -103,6 +103,24 @@ fn random_stack(r: &mut Rng, depth: u32, normal: bool) -> Vec<Item> {
     items
 }
 
+/// Layers, then a visible pass-through group with layers clipped to it, often inside another one.
+fn clipped_group(r: &mut Rng, depth: u32) -> Vec<Item> {
+    let mut items = random_stack(r, 3, false);
+    let children = if depth < 2 && r.chance(50) { clipped_group(r, depth + 1) } else { random_stack(r, 2, false) };
+    let opacity = if r.chance(50) { 255 } else { r.sample() };
+    items.push(Item {
+        content: Content::Group(children),
+        mode: BlendMode::PassThrough,
+        opacity,
+        fill: 255,
+        visible: true,
+        clipped: false,
+        mask: random_mask(r),
+    });
+    items.extend(random_stack(r, 2, false).into_iter().take(2).map(|c| Item { clipped: true, ..c }));
+    items
+}
+
 // The model.
 
 /// Premultiplied colour and alpha.
@@ -279,8 +297,9 @@ fn build(items: &[Item], format: &Format) -> PsdFile {
     PsdFile::from_bytes(&file.to_bytes().unwrap()).unwrap()
 }
 
-#[test]
-fn random_trees_match_the_model() {
+/// Composites `items` in the format of `case` and compares every pixel with the model. Gives back how
+/// many groups were drawn both by themselves and onto what is below them.
+fn check(case: usize, items: &[Item]) -> usize {
     let formats = [
         Format { mode: ColorMode::Rgb, depth: 8, compression: Compression::Rle },
         Format { mode: ColorMode::Rgb, depth: 16, compression: Compression::ZipPrediction },
@@ -289,41 +308,52 @@ fn random_trees_match_the_model() {
         Format { mode: ColorMode::Cmyk, depth: 8, compression: Compression::Zip },
         Format { mode: ColorMode::Cmyk, depth: 16, compression: Compression::Raw },
     ];
-    let mut r = Rng(0x9e37_79b9_7f4a_7c15);
-    let mut different_by_themselves = 0;
-    for case in 0..600 {
-        let items = random_stack(&mut r, 0, false);
-        let format = &formats[case % formats.len()];
-        let file = build(&items, format);
-        let picture = composite(&file, &Visibility::saved(&file)).unwrap();
-        // Only pass-through groups with layers clipped to them, which the model draws the same way.
-        assert!(picture.approximated.iter().all(|a| a.reasons == [Reason::BlendMode]), "case {case}: {:?}", picture.approximated);
-        different_by_themselves += picture.approximated.len();
-        // In 8-bit levels at both depths.
-        let samples: Vec<f64> = match &picture.samples {
-            Samples::U8(v) => v.iter().map(|v| f64::from(*v)).collect(),
-            Samples::U16(v) => v.iter().map(|v| f64::from(*v) / 257.0).collect(),
-            other => panic!("unexpected samples {other:?}"),
-        };
-        let channels: &[usize] = match format.mode {
-            ColorMode::Grayscale => &[0],
-            ColorMode::Cmyk => &[0, 1, 2, 0],
-            _ => &[0, 1, 2],
-        };
-        assert_eq!(samples.len(), (W * H) as usize * (channels.len() + 1));
-        for (i, got) in samples.chunks_exact(channels.len() + 1).enumerate() {
-            let (x, y) = (i as i32 % W, i as i32 / W);
-            let want = flatten(&items, x, y, CLEAR);
-            let (alpha, colour) = got.split_last().unwrap();
-            assert!((alpha - want.1 * 255.0).abs() < 0.51, "case {case} ({x}, {y}): alpha {alpha}, model {}", want.1 * 255.0);
-            // Below one 8-bit level of alpha there is no colour to compare.
-            if *alpha >= 1.0 {
-                let want = straight(want).map(|v| v * 255.0);
-                for (got, c) in colour.iter().zip(channels) {
-                    assert!((got - want[*c]).abs() < 0.6, "case {case} ({x}, {y}) {:?}: {got}, model {}", format.mode, want[*c]);
-                }
+    let format = &formats[case % formats.len()];
+    let file = build(items, format);
+    let picture = composite(&file, &Visibility::saved(&file)).unwrap();
+    // Only pass-through groups with layers clipped to them, which the model draws the same way.
+    assert!(picture.approximated.iter().all(|a| a.reasons == [Reason::BlendMode]), "case {case}: {:?}", picture.approximated);
+    // In 8-bit levels at both depths.
+    let samples: Vec<f64> = match &picture.samples {
+        Samples::U8(v) => v.iter().map(|v| f64::from(*v)).collect(),
+        Samples::U16(v) => v.iter().map(|v| f64::from(*v) / 257.0).collect(),
+        other => panic!("unexpected samples {other:?}"),
+    };
+    let channels: &[usize] = match format.mode {
+        ColorMode::Grayscale => &[0],
+        ColorMode::Cmyk => &[0, 1, 2, 0],
+        _ => &[0, 1, 2],
+    };
+    assert_eq!(samples.len(), (W * H) as usize * (channels.len() + 1));
+    for (i, got) in samples.chunks_exact(channels.len() + 1).enumerate() {
+        let (x, y) = (i as i32 % W, i as i32 / W);
+        let want = flatten(items, x, y, CLEAR);
+        let (alpha, colour) = got.split_last().unwrap();
+        assert!((alpha - want.1 * 255.0).abs() < 0.51, "case {case} ({x}, {y}): alpha {alpha}, model {}", want.1 * 255.0);
+        // Below one 8-bit level of alpha there is no colour to compare.
+        if *alpha >= 1.0 {
+            let want = straight(want).map(|v| v * 255.0);
+            for (got, c) in colour.iter().zip(channels) {
+                assert!((got - want[*c]).abs() < 0.6, "case {case} ({x}, {y}) {:?}: {got}, model {}", format.mode, want[*c]);
             }
         }
     }
-    assert!(different_by_themselves > 20, "{different_by_themselves} groups that are drawn both ways");
+    picture.approximated.len()
+}
+
+#[test]
+fn random_trees_match_the_model() {
+    let mut r = Rng(0x9e37_79b9_7f4a_7c15);
+    for case in 0..600 {
+        check(case, &random_stack(&mut r, 0, false));
+    }
+}
+
+/// Layers clipped to pass-through groups of any mode, which few of the general trees have.
+#[test]
+fn layers_clipped_to_groups_match_the_model() {
+    const TREES: usize = 300;
+    let mut r = Rng(0x2545_f491_4f6c_dd1d);
+    let both_ways: usize = (0..TREES).map(|case| check(case, &clipped_group(&mut r, 0))).sum();
+    assert!(4 * both_ways > TREES, "{both_ways} groups in {TREES} trees are drawn both ways");
 }

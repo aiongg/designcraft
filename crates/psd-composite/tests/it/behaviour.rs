@@ -589,6 +589,20 @@ fn hostile_nesting_is_tolerated_or_refused() {
     assert!(refused(&nested(16_000, 16_000), Limits::default()));
 }
 
+/// Settings whose parsed form may not fit are refused before they are parsed.
+#[test]
+fn settings_count_against_the_memory() {
+    let with_settings = |len: usize| {
+        let mut b = PsdBuilder::new(1, 1);
+        b.push_layer(LayerSpec { extra_blocks: vec![TaggedBlock::new(*b"lfx2", vec![0; len])], ..solid("layer", 1, RED) });
+        b.build().unwrap()
+    };
+    let mut limits = Limits::default();
+    limits.memory = 16_000;
+    assert!(!refused(&with_settings(16), limits.clone()));
+    assert!(refused(&with_settings(4_000), limits));
+}
+
 /// A healthy channel of more bytes than `craft_psd` decodes is no damage: the caller learns that
 /// the file is too large.
 #[test]
@@ -688,6 +702,19 @@ fn steps_grow_evenly_with_layers_and_groups() {
     check("groups at part opacity", &|n| nested(n, BlendMode::Normal, false));
     check("clipped to, the same by themselves", &|n| nested(n, BlendMode::Normal, true));
     check("clipped to, different by themselves", &|n| nested(n, BlendMode::Multiply, true));
+}
+
+/// A tall layer is drawn in many steps, not in a few long ones.
+#[test]
+fn steps_grow_with_the_size_of_a_layer() {
+    let steps = |height: u32| {
+        let mut b = PsdBuilder::new(256, height);
+        let pixels = PixelData::Solid(Box::new(PixelData::Rgba8(BLUE.to_vec())));
+        b.push_layer(LayerSpec::new("layer", 0, 0, 256, height, pixels));
+        asked(&b.build().unwrap(), usize::MAX).1
+    };
+    let (short, tall) = (steps(256), steps(2_560));
+    assert!(tall > 3 * short, "{short}, {tall}");
 }
 
 /// Whichever step the caller stops before, that is the end, and it is told so. A check that never

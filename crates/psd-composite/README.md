@@ -77,7 +77,8 @@ floating point, which sets the largest canvas. About this many megapixels fit, f
 | CMYK | 171, 42 | 95, 23 |
 
 Each such group inside another takes as much again. Masks take no more. Layers with ZIP compressed
-channels, which 16-bit files usually have, need room for their decoded channels.
+channels, which 16-bit files usually have, need room for those channels, encoded and decoded. A block
+of a layer's settings needs 32 times its length while it is parsed.
 
 A pass-through group that is reported for the layers clipped to it takes three buffers instead of
 one, and more inside another, because each level copies all it draws on. For groups as large as the
@@ -92,7 +93,7 @@ canvas, in 8-bit RGB:
 **Time.** There is no limit in this crate, which reads no clock. A small file can claim many layers on
 a large canvas, so a program that has to go on calls `composite_within` with a stop check. It is asked
 before every step, and once it says `true` the call ends with `Error::Stopped`. A step is a layer
-record (or 4096 of its blocks), the settings of a visible layer, opening one channel, decoding about
+record (or 4096 of its blocks), one block of a visible layer's settings, opening one channel, decoding about
 1 MiB of a channel's rows, or drawing a strip of about 65,000 pixels; rows are not split. The number of
 steps grows with the layers times the strips, however groups are nested, and doubles when a layer
 turns out to be damaged, because the picture is then drawn a second time.
@@ -100,8 +101,12 @@ turns out to be damaged, because the picture is then drawn a second time.
 A strip is drawn onto every buffer that needs it, at most one for the canvas and one for each group
 around the layer. What `craft-psd` does in one call can't be interrupted. The longest is opening a ZIP
 compressed channel, which inflates all of it: bounded by the channel's bytes in the file and by its
-decoded size, which must fit the memory limit, plus 1 MiB of padding. Decoding RLE rows is bounded by
-their bytes in the file, parsing settings by theirs.
+decoded size, which must fit the memory limit together, plus 1 MiB of padding. Decoding RLE rows is
+bounded by their bytes in the file, parsing a block of settings by its own.
+
+The call can therefore go on for a while after the check said `true`. Don't wait for it: leave it to
+its thread and drop the result when it comes. Until then it holds its memory, so don't start another
+drawing of the same file meanwhile.
 
 A visible layer whose pixels or mask are damaged is left out, as if it were hidden, and reported.
 
