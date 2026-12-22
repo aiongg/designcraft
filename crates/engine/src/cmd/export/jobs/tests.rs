@@ -306,7 +306,7 @@ fn a_file_that_appears_during_the_export_is_not_replaced_unasked() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = session_with_pages(2);
     let path = file(&dir, "page.png");
-    let export = json!({"format": "png", "path": path, "options": {"ppi": 10}});
+    let export = json!({"format": "png", "path": path, "options": {"ppi": 72}});
     s.execute("file.export", &export).unwrap();
     let written = names(&dir);
     let [first, second] = written.as_slice() else { panic!("{written:?}") };
