@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use designcraft_doc::{AssetId, Document, Fill, Graphic, Item, ItemId, StoryId};
+use designcraft_doc::{AssetId, Document, Fill, Graphic, Item, ItemId, Level, StoryId, Transparency};
 use designcraft_geom::{Affine, Rect};
 use designcraft_pdf::PageFlattening;
 use serde_json::Value;
@@ -36,10 +36,23 @@ pub struct ConvertedOverprint {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Overprint {
     No,
-    /// Only as 100% [Black], by the document's preference. That prints right over converted inks,
-    /// as it names one ink and replaces all of it, except in a picture of too many spot inks.
+    /// Only as opaque 100% [Black], by the document's preference. That prints right over converted
+    /// inks, as it names one ink and replaces all of it, except in a picture of too many spot inks.
     SolidBlack,
     Yes,
+}
+
+impl Overprint {
+    /// The same art drawn with transparency (`faded`), where black no longer replaces all of its ink.
+    fn drawn(self, faded: bool) -> Self {
+        if faded && self == Self::SolidBlack { Self::Yes } else { self }
+    }
+}
+
+/// Whether `x` as a whole has an opacity, a blend mode or an effect, whatever its own levels and
+/// the objects in it have.
+fn fades(x: &Item) -> bool {
+    x.transparency(Level::Object).is_some_and(|t| t.any())
 }
 
 /// Where the art of a [`Shape`] can be.
@@ -79,7 +92,7 @@ pub(super) fn converted_overprints(doc: &Document, si: usize, stack: &[Drawn<'_>
     }
     let mut finder = Finder::new(doc);
     for s in stack {
-        finder.add(s.item.id, s.item, Affine::translate((s.dx, 0.0)));
+        finder.add(s.item.id, s.item, Affine::translate((s.dx, 0.0)), false);
     }
     let mut listed: HashMap<(usize, ItemId), usize> = HashMap::new();
     for (area, page) in pages {
@@ -140,8 +153,9 @@ impl<'a> Finder<'a> {
         self.shapes.iter().filter(|s| s.overprint >= least && s.reach.holds(rect)).map(|s| s.id).filter(|id| seen.insert(*id)).collect()
     }
 
-    /// Adds what `x` paints, which is `id` or in it.
-    fn add(&mut self, id: ItemId, x: &Item, parent: Affine) {
+    /// Adds what `x` paints, which is `id` or in it. `faded`: something it is in [`fades`].
+    fn add(&mut self, id: ItemId, x: &Item, parent: Affine, faded: bool) {
+        let faded = faded || fades(x);
         if !x.is_group()
             && let Some(path) = x.bounds_under(parent)
         {
@@ -149,15 +163,16 @@ impl<'a> Finder<'a> {
             let s = if x.stroke.is_none() { 0.0 } else { x.stroke.extent().max(x.stroke.weight * x.stroke.miter_limit) };
             let reach = path.union((parent * x.xf).transform_rect_bbox(x.local_bounds().inflate(s, s)));
             let art = x.graphic().map_or(Overprint::No, |g| self.graphic(g));
-            self.push(id, Reach::Within(reach), self.paint(x).max(art));
+            self.push(id, Reach::Within(reach), self.paint(x).max(art).drawn(faded));
             if let Some(sid) = x.text_frame().map(|t| t.story) {
                 let (text, anchored) = self.story(sid, 0);
-                self.push(id, Reach::Meets(reach), text);
-                self.push(id, Reach::Anywhere, anchored);
+                let faded = faded || x.text_level().is_some_and(Transparency::any);
+                self.push(id, Reach::Meets(reach), text.drawn(faded));
+                self.push(id, Reach::Anywhere, anchored.drawn(faded));
             }
         }
         for c in designcraft_pdf::drawn_children(x).filter(|c| designcraft_pdf::item_exported(c)) {
-            self.add(id, c, parent * x.xf);
+            self.add(id, c, parent * x.xf, faded);
         }
     }
 
@@ -172,7 +187,8 @@ impl<'a> Finder<'a> {
         let stroke = &x.stroke;
         let stroked =
             || self.ink(&stroke.swatch, stroke.tint, stroke.overprint).max(self.ink(&stroke.gap_swatch, stroke.gap_tint, stroke.gap_overprint));
-        self.fill(&x.fill).max(if stroke.is_none() { Overprint::No } else { stroked() })
+        let stroked = if stroke.is_none() { Overprint::No } else { stroked() };
+        self.fill(&x.fill).drawn(x.levels.fill.any()).max(stroked.drawn(x.levels.stroke.any()))
     }
 
     fn fill(&self, f: &Fill) -> Overprint {
@@ -203,11 +219,11 @@ impl<'a> Finder<'a> {
             }
             _ => Overprint::No,
         });
-        art.max(self.fill(&g.fill))
+        art.max(self.fill(&g.fill).drawn(g.transparency.any()))
     }
 
     /// The text of story `sid` with its notes and tables, and the objects anchored in it. Text is
-    /// [Black] unless something else is chosen, so it counts as that at least.
+    /// [Black] unless something else is chosen, so it counts as that at least, where that overprints.
     fn story(&mut self, sid: StoryId, depth: usize) -> (Overprint, Overprint) {
         if depth > NESTING {
             return (Overprint::Yes, Overprint::Yes);
@@ -218,20 +234,29 @@ impl<'a> Finder<'a> {
         // For a story that comes back to itself.
         self.stories.insert(sid, (Overprint::Yes, Overprint::Yes));
         let set = self.styles || self.doc.story(sid).is_some_and(|st| serde_json::to_value(st).map_or(true, |st| switched_on(&st)));
-        let text = if set { Overprint::Yes } else { Overprint::SolidBlack };
+        let text = match (set, self.doc.settings.overprint_black) {
+            (true, _) => Overprint::Yes,
+            (_, true) => Overprint::SolidBlack,
+            _ => Overprint::No,
+        };
         let mut anchored = Overprint::No;
+        // Groups are in the list beside the objects in them, so one that fades counts for all.
+        let mut faded = false;
         for it in self.anchored.get(&sid).cloned().unwrap_or_default().into_iter().filter(|it| designcraft_pdf::item_exported(it)) {
+            faded |= fades(it);
             anchored = anchored.max(self.paint(it));
             if let Some(g) = it.graphic() {
                 anchored = anchored.max(self.graphic(g));
             }
             if let Some(inner) = it.text_frame().map(|t| t.story) {
                 let (text, further) = self.story(inner, depth.saturating_add(1));
-                anchored = anchored.max(text).max(further);
+                let faded = it.text_level().is_some_and(Transparency::any);
+                anchored = anchored.max(text.drawn(faded)).max(further.drawn(faded));
             }
         }
-        self.stories.insert(sid, (text, anchored));
-        (text, anchored)
+        let found = (text, anchored.drawn(faded));
+        self.stories.insert(sid, found);
+        found
     }
 }
 

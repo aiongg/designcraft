@@ -782,8 +782,9 @@ fn objects_that_overprint_converted_spot_colors_are_named() {
     }
 }
 
-/// Where the box of the art can belong to several objects, each that overprints is named; one that
-/// doesn't, like text in the default black, is not.
+/// Where the box of the art can belong to several objects, each that overprints is named. Text in the
+/// default black replaces all of its ink, so it is named only where an opacity, its own or its
+/// group's, changes that.
 #[test]
 fn every_object_that_can_be_the_overprinting_art_is_named() {
     let mut s = page();
@@ -796,9 +797,19 @@ fn every_object_that_can_be_the_overprinting_art_is_named() {
     let around = filled(&mut s, [75.0, 75.0, 115.0, 115.0], "C=100 M=0 Y=0 K=0");
     s.execute("object.attributes", &json!({"ids": [around], "overprintFill": true})).unwrap();
     let over = half_cyan(&mut s, on, [80.0, 80.0, 110.0, 110.0]);
-    s.execute("frame.create", &json!({"rect": [60, 60, 180, 180], "content": "text", "text": "Black text", "caret": false})).unwrap();
+    // Frames around the box, with their text above all the art.
+    let mut text = |rect: [f64; 4]| {
+        let frame = json!({"rect": rect, "content": "text", "text": "Ink", "caret": false});
+        s.execute("frame.create", &frame).unwrap()["id"].as_u64().unwrap()
+    };
+    let _solid = text([78.0, 2.0, 180.0, 180.0]);
+    let faded = text([50.0, 2.0, 180.0, 180.0]);
+    let (inner, partner) = (text([20.0, 2.0, 180.0, 180.0]), text([190.0, 2.0, 230.0, 40.0]));
+    let group = s.execute("object.group", &json!({"ids": [inner, partner]})).unwrap()["id"].as_u64().unwrap();
+    s.execute("object.opacity", &json!({"ids": [faded], "opacity": 0.5})).unwrap();
+    s.execute("object.opacity", &json!({"ids": [group], "opacity": 0.5})).unwrap();
     let (listed, _) = wrong_overprints(&mut s, json!({"compatibility": "1.3", "spotOverlapsToProcess": true}));
-    assert_eq!(listed.iter().map(|o| &o["id"]).collect::<Vec<_>>(), [&json!(around), &json!(over)]);
+    assert_eq!(listed.iter().map(|o| &o["id"]).collect::<Vec<_>>(), [&json!(around), &json!(over), &json!(faded), &json!(group)]);
 }
 
 /// PDF/X-1a converts the overlap of more than 8 spot colors on a page it flattens, and names what
