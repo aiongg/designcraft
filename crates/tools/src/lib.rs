@@ -13,6 +13,7 @@ pub mod anchored;
 mod anchors;
 pub mod catalog;
 mod corners;
+mod eyedropper;
 mod frame;
 mod gradient;
 pub mod layout;
@@ -635,7 +636,7 @@ pub fn create(id: &str) -> Box<dyn Tool> {
         "rotate" => Box::new(xform::XformTool::new("rotate")),
         "scale" => Box::new(xform::XformTool::new("scale")),
         "shear" => Box::new(xform::XformTool::new("shear")),
-        "eyedropper" => Box::new(xform::EyedropperTool),
+        "eyedropper" => Box::new(eyedropper::EyedropperTool),
         "colorTheme" => Box::new(xform::ColorThemeTool),
         "hand" => Box::new(nav::HandTool::default()),
         "placeGun" => Box::new(nav::PlaceGun::default()),
