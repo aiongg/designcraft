@@ -245,6 +245,9 @@ impl PathWarp {
 }
 
 #[cfg(test)]
+mod bracket_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
