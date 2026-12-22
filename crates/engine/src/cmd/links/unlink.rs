@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use designcraft_doc::{Asset, AssetData, AssetId, Content, Document, ItemId, PdfCrop, Storage};
+use designcraft_doc::{Asset, AssetData, AssetId, Content, Document, ImportOptions, ItemId, PdfCrop, Storage};
 use serde_json::{Value, json};
 
 use super::{ImageChecks, LinkSelector, embed, file_name, image_status, link_selector, session_rows};
@@ -82,8 +82,9 @@ fn own_asset(d: &mut Document, iid: ItemId, aid: AssetId, mut fresh: Asset, only
 }
 
 /// `a` with no link: the bytes it has become embedded, and its link record (paths, size and time,
-/// hash) is cleared. A linked graphic whose file is missing keeps its preview instead, with a
-/// warning saying so. → the asset and the warning.
+/// hash) is cleared; it is read with the same import options. A linked graphic whose file is missing
+/// keeps its preview instead, as the options show it, with a warning saying so. → the asset and the
+/// warning.
 fn unlinked(a: &Asset, document: Option<&Path>, images: &mut ImageChecks) -> Result<(Asset, Option<String>)> {
     let mut out = a.clone();
     let mut warning = None;
@@ -96,8 +97,13 @@ fn unlinked(a: &Asset, document: Option<&Path>, images: &mut ImageChecks) -> Res
     } else if image_status(a, document, images, None).0 == "missing" {
         let proxy = a.proxy.as_ref().ok_or_else(|| bad(ID, format!("{}: the file is missing and has no preview; relink it first", a.name)))?;
         let bytes = proxy.data.load().map_err(|_| bad(ID, format!("{}: the file is missing and has no preview; relink it first", a.name)))?;
-        out.data = AssetData::embedded_under(proxy.data.key(), bytes);
-        out.mime = proxy.mime.clone();
+        // The options are for the file: on the preview, a bitmap that may be of another type, they would mean something
+        // else or nothing.
+        (out.data, out.mime) = match designcraft_images::baked_preview(a, &bytes) {
+            Some(png) => (AssetData::embedded(png), "image/png".to_string()),
+            None => (AssetData::embedded_under(proxy.data.key(), bytes), proxy.mime.clone()),
+        };
+        out.set_import(ImportOptions::STORED);
         out.pixels = Some(proxy.pixels);
         // The preview is a bitmap of the page shown: nothing of a placed PDF's page or crop applies.
         out.page = 0;

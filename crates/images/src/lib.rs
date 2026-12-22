@@ -28,7 +28,7 @@ pub use formats::{
     HEIF_REASON, PlaceableFormat, damaged_placeable, heif_refusal, is_heif, is_picture_name, placeable_by_content, placeable_by_name,
     placeable_formats,
 };
-pub use output::output_bytes;
+pub use output::{baked_preview, output_bytes};
 pub use png_read::PngRead;
 pub use tone::{Tone, is_bitmap, is_bitmap_as, tone, tone_as};
 pub use wmf::{WmfBitmap, is_wmf, wmf_bitmap};

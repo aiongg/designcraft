@@ -367,3 +367,44 @@ fn a_vanished_page_is_told_and_the_others_update() {
     assert_eq!(r["warnings"], json!(["a.pdf: page 2 no longer exists"]));
     assert_eq!((shown(&s, first).data.key(), shown(&s, second).pixels), (old, Some((50, 40))));
 }
+
+/// Unlinked, a graphic looks as it did: with its file there it goes on being read by its options, and with its file
+/// missing the preview kept has them baked in.
+#[test]
+fn an_unlinked_graphic_draws_as_its_options_showed_it() {
+    let half = pdf(&[("/MediaBox[0 0 100 100]", "0 0 1 rg 0 0 50 100 re f")]);
+    let pixels = (0..100u32 * 100).flat_map(|i| if i % 100 < 50 { [0, 0, 255, 255] } else { [0, 0, 0, 0] }).collect();
+    let clear = crate::tests::past_auto_embed(&designcraft_images::png_from_rgba(100, 100, pixels).unwrap());
+    let kinds = [("a.pdf", half, json!({"transparentBackground": false})), ("a.png", clear, json!({"png": {"background": "white"}}))];
+    for (name, bytes, import) in kinds {
+        for missing in [true, false] {
+            let dir = TempDir::new(&format!("unlink-{missing}-{name}"));
+            let path = write(&dir, name, &bytes);
+            let mut s = session();
+            let under = s.execute("frame.create", &json!({"rect": [0, 0, 200, 200]})).unwrap()["id"].clone();
+            s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [under]})).unwrap();
+            let (id, asset) = place(&mut s, &path, 0, import.clone());
+            // Shown larger than any size of the picture itself, so that x = 75 is on its clear half.
+            s.edit(|d, _| {
+                let it = d.item_mut(id).unwrap();
+                it.path = designcraft_geom::shapes::rectangle(designcraft_geom::Rect::new(0.0, 0.0, 100.0, 100.0));
+                let designcraft_doc::Content::Graphic(g) = &mut it.content else { panic!("a graphic") };
+                g.xf = designcraft_geom::Affine::scale_non_uniform(100.0 / g.size.0, 100.0 / g.size.1);
+                Ok(())
+            })
+            .unwrap();
+            let shows = |s: &Session| [pixel(s, 25), pixel(s, 75)];
+            let before = shows(&s);
+            assert_eq!(before[1], [255; 4], "{name}: white covers what is beneath");
+            if missing {
+                std::fs::remove_file(&path).unwrap();
+            }
+            let r = s.execute("links.unlink", &json!({"asset": asset.0})).unwrap();
+            assert_eq!(r["warning"].is_string(), missing, "{name}: {r}");
+            assert_eq!(shows(&s), before, "{name}, missing: {missing}");
+            let own = shown(&s, id);
+            assert_eq!(own.import.is_none(), missing, "{name}: baked into a preview, kept for the file's bytes");
+            assert_eq!(own.data.load().unwrap() == Arc::new(bytes.clone()), !missing, "{name}");
+        }
+    }
+}
