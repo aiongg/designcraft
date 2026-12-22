@@ -278,8 +278,14 @@ impl Default for Spooler {
 /// answer, so an empty one is checked with this.
 #[cfg(unix)]
 fn scheduler_answers() -> bool {
-    use craft_print::cups;
-    cups::configured_servers().and_then(|servers| cups::printers_at(&servers)).is_ok()
+    craft_print::cups::configured_servers().is_ok_and(|servers| lists_queues(&servers))
+}
+
+/// Whether one of `servers` says which queues it has, also when that is none: CUPS answers "not found" then, which
+/// `cups::printers_at` gives as an error.
+#[cfg(unix)]
+fn lists_queues(servers: &[craft_print::cups::Server]) -> bool {
+    craft_print::cups::queues_at(servers, false).is_ok()
 }
 
 /// Windows and the browser have no second way to ask.
@@ -757,5 +763,52 @@ mod tests {
         assert!(apply_driver_properties(d, "en", fail).is_err());
         d.set_field("printer", json!("Second"));
         assert!(d.print_driver.error.is_none() && d.print_driver.settings.is_none());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod scheduler_tests {
+    use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+
+    use craft_print::cups::Server;
+
+    use super::lists_queues;
+
+    /// A scheduler that answers one request with the IPP `status` and no printer.
+    fn scheduler(status: u16) -> Server {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = Server::Tcp(listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut request = BufReader::new(listener.accept().unwrap().0);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                request.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some(given) = line.strip_prefix("Content-Length: ") {
+                    length = given.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            request.read_exact(&mut body).unwrap();
+            // The version, the status, the request's id and the end of the attributes.
+            let mut reply = vec![1, 1];
+            reply.extend(status.to_be_bytes());
+            reply.extend(&body[4..8]);
+            reply.push(3);
+            let mut stream = request.into_inner();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/ipp\r\nContent-Length: {}\r\n\r\n", reply.len()).unwrap();
+            stream.write_all(&reply).unwrap();
+        });
+        server
+    }
+
+    /// Without queues CUPS answers "not found" (0x0406). That is an answer; an error of the scheduler's (0x0500) isn't.
+    #[test]
+    fn a_scheduler_without_queues_has_answered() {
+        assert!(lists_queues(&[scheduler(0x0406)]));
+        assert!(!lists_queues(&[scheduler(0x0500)]));
     }
 }
