@@ -4,6 +4,7 @@ use designcraft_doc::SpreadId;
 use serde_json::json;
 
 use super::names::NamedList;
+use super::override_acts::{self, OverrideAct};
 use super::parent_acts::{ParentAct, items_state, move_refusal, pages_to_save, panel_target};
 use super::selection::selected_parents;
 use super::spread_rows::{SpreadAct, spread_rows};
@@ -42,6 +43,8 @@ pub(super) enum Act {
     DeletePages(Vec<usize>),
     /// The parents' own commands, and those that make parents or hide their items.
     Parent(ParentAct),
+    /// Allow Parent Item Overrides on Selection.
+    Override(OverrideAct),
     ApplyParent(Vec<usize>),
     /// A command on a page's parent items: Override All, Remove All Local Overrides, Detach All.
     PageCommand {
@@ -97,6 +100,7 @@ impl Act {
                 }
             }
             Act::Parent(act) => act.run(app, doc),
+            Act::Override(act) => act.run(app),
             Act::ApplyParent(pages) => {
                 crate::dialogs::open_apply_parent(app, &pages);
             }
@@ -410,6 +414,7 @@ pub(super) fn page_entries(
     parents.push(MenuEntry::item(tr("Select Unused Parents"), Act::Parent(ParentAct::SelectUnused)));
     parents.push(items_entry(lang, doc, target.clone()));
     parents.push(MenuEntry::Sep);
+    parents.extend(override_acts::entries(app, doc));
     parents.extend(
         [
             ("layout.overrideParentItems", "Override All Parent Page Items"),

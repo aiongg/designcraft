@@ -23,6 +23,10 @@ pub enum UiRequest {
     View {
         params: Value,
     },
+    /// Show a message, translated, on the status line and announce it.
+    Say {
+        text: &'static str,
+    },
     /// Open a file picker for the given purpose (`place`, `open`, `saveAs`, `export`).
     Pick {
         purpose: String,
@@ -402,6 +406,7 @@ impl Session {
                 Action::Dialog(id, params) => self.ui_requests.push(UiRequest::Dialog { id, params }),
                 Action::SwitchTool(id) => self.set_tool(&id),
                 Action::View(params) => self.ui_requests.push(UiRequest::View { params }),
+                Action::Say(text) => self.ui_requests.push(UiRequest::Say { text }),
                 Action::Handled => {}
             }
         }

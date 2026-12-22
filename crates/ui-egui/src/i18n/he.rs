@@ -211,6 +211,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Hide Parent Items", "הסתרת פריטי אב"),
     ("Show Parent Items", "הצגת פריטי אב"),
     ("Hide or Show Parent Items", "הסתרה או הצגה של פריטי אב"),
+    ("Allow Parent Item Overrides on Selection", "אפשר דריסה של פריטי האב שנבחרו"),
     ("Hide Spread", "הסתרת כפולת העמודים"),
     ("Split Page from Spread", "הפרדת עמוד מכפולת העמודים"),
     ("Unhide Spread", "ביטול הסתרת כפולת העמודים"),

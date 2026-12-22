@@ -93,6 +93,9 @@ pub struct Item {
     /// For items on a document page that override a parent-page item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overrides: Option<ItemId>,
+    /// For top-level items on a parent spread: whether pages may override this item. Elsewhere it has no effect.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub allow_override: bool,
     /// Script Label (for scripts and agents).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
@@ -166,6 +169,14 @@ fn one() -> f32 {
     1.0
 }
 
+fn yes() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -197,6 +208,7 @@ impl Item {
             object_style: crate::styles::NO_OBJECT_STYLE.into(),
             content: Content::Unassigned,
             overrides: None,
+            allow_override: true,
             label: String::new(),
             alt_text: String::new(),
             xml_tag: String::new(),

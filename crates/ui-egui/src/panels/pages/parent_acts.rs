@@ -295,7 +295,7 @@ pub(super) fn take_spreads(app: &mut DesignApp, ui: &Ui, doc: &Document, rect: R
 }
 
 /// Says why a command picked in a menu does nothing. True: the command was taken.
-fn say(app: &mut DesignApp, reason: &str) -> bool {
+pub(super) fn say(app: &mut DesignApp, reason: &str) -> bool {
     let text = crate::i18n::tr(&app.ui.language, reason).to_owned();
     app.status_announced(text);
     true
@@ -328,7 +328,7 @@ pub(crate) fn activate(app: &mut DesignApp, id: &str) -> bool {
             }
             ParentAct::Items { target, show: !shows }
         }
-        _ => return false,
+        _ => return super::override_acts::activate(app, &doc, id),
     };
     if let ParentAct::Duplicate(ids) | ParentAct::Delete(ids) = &act
         && ids.is_empty()

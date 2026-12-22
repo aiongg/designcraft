@@ -125,6 +125,8 @@ pub enum Action {
     SwitchTool(String),
     /// Ask the UI to pan/zoom: `{"pan":[dx,dy]}` (screen px) or `{"zoomAt":[x,y], "factor":f}` (canvas).
     View(Value),
+    /// Tell the user why the event did nothing: an English sentence, which the UI translates.
+    Say(&'static str),
     /// The tool used the event for its own state; the engine has nothing to do.
     Handled,
 }
@@ -292,6 +294,7 @@ impl ToolContext<'_> {
 
     /// The parent item showing (not yet overridden) on the document page under `p` that a
     /// selection click picks (see [`designcraft_doc::edit_pick`]): (absolute page, parent item).
+    /// The item may refuse overrides ([`Item::allow_override`]).
     pub fn hit_parent_on_page(&self, p: Point) -> Option<(usize, ItemId)> {
         let (SpreadRef::Doc(si), sp) = self.layout.spread_at(p)? else { return None };
         let spread = self.doc.spreads.get(si)?;

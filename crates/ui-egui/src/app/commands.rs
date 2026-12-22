@@ -218,6 +218,10 @@ impl DesignApp {
                 }
                 UiRequest::Dialog { id, params } => dialogs::replace_dialog(self, dialogs::Dialog::new(&id, params)),
                 UiRequest::View { params } => canvas::apply_view_request(self, &params),
+                UiRequest::Say { text } => {
+                    let text = crate::i18n::tr(&self.ui.language, text).to_string();
+                    self.status_announced(text);
+                }
                 UiRequest::Pick { purpose, params } => {
                     let _ = params;
                     let _ = self.pick_and_open(&purpose);

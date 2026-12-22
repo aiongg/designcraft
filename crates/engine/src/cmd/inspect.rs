@@ -50,6 +50,9 @@ fn item_json(it: &Item) -> Value {
         "bounds": [b.x0, b.y0, b.x1, b.y1], "fill": it.fill.swatch, "stroke": {"swatch": it.stroke.swatch, "weight": it.stroke.weight},
         "locked": it.locked, "hidden": it.hidden,
     });
+    if let Some(parent) = it.overrides {
+        v["overrides"] = json!(parent.0);
+    }
     match &it.content {
         Content::Text(t) => {
             v["story"] = json!(t.story.0);
@@ -69,6 +72,16 @@ fn item_json(it: &Item) -> Value {
         Content::Unassigned => {}
     }
     v
+}
+
+/// The items of a parent spread, each with whether pages may override it.
+fn parent_items_json(sp: &designcraft_doc::Spread) -> Vec<Value> {
+    let row = |it: &std::sync::Arc<Item>| {
+        let mut v = item_json(it);
+        v["allowOverride"] = json!(it.allow_override);
+        v
+    };
+    sp.items.iter().map(row).collect()
 }
 
 fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
@@ -115,7 +128,7 @@ fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
             let based_on = p.parent.as_ref().and_then(|i| i.based_on).and_then(|b| d.parents.iter().find(|x| x.id == b)).and_then(|x| x.parent.as_ref()).map(|i| i.label());
             json!({"id": p.id.0, "label": p.parent.as_ref().map(|i| i.label()), "prefix": p.parent.as_ref().map(|i| &i.prefix),
                 "name": p.parent.as_ref().map(|i| &i.name), "basedOn": based_on, "showParentItems": p.pages.iter().all(|pg| pg.show_parent_items),
-                "colorLabel": p.parent.as_ref().and_then(|i| i.color_label.as_ref()).map(|l| l.name()), "origin": p.parent.as_ref().and_then(|i| i.origin.as_ref()), "items": p.items.len()})
+                "colorLabel": p.parent.as_ref().and_then(|i| i.color_label.as_ref()).map(|l| l.name()), "origin": p.parent.as_ref().and_then(|i| i.origin.as_ref()), "items": p.items.len(), "parentItems": parent_items_json(p)})
         }).collect::<Vec<_>>(),
         "layers": d.layers,
         "stories": stories,

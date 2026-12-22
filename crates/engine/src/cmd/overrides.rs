@@ -6,12 +6,23 @@ use designcraft_doc::{Document, ItemId, SpreadRef};
 use designcraft_geom::Vec2;
 use serde_json::{Value, json};
 
-use super::{CommandSpec, bad, cmd, has_doc};
+use super::{CommandSpec, bad, cmd, has_doc, has_selection};
 use crate::{Result, Session};
 
-/// The parent item override commands: override, remove local overrides, detach.
+mod allow;
+
+/// The parent item override commands: allow, override, remove local overrides, detach.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
+        cmd!(
+            "layout.parents.allowItemOverrides",
+            "Allow Parent Item Overrides on Selection",
+            ["Layout", "Pages"],
+            None,
+            "{ids?: items on parent spreads (default: the selection), allow: bool} → {changed} — whether pages may override the items; an id that is no parent item changes nothing, and overrides made before stay",
+            has_selection,
+            allow::set
+        ),
         cmd!(
             "layout.overrideParentItems",
             "Override All Parent Page Items",
@@ -95,10 +106,15 @@ pub(crate) fn override_on_page(d: &mut Document, page: usize, picked: &[(ItemId,
 /// those in `ids`), each hiding the item it overrides.
 fn override_items(s: &mut Session, p: &Value) -> Result<Value> {
     let page = page_param(s, p, "layout.overrideParentItems")?;
-    let wanted: Option<Vec<ItemId>> = super::ids_param(p, "ids");
+    let wanted = allow::ids_of("layout.overrideParentItems", p)?;
+    let refused = allow::parent_items_that(&s.doc()?.doc, false);
+    if let Some(id) = wanted.iter().flatten().find(|id| refused.contains(id)) {
+        return Err(bad("layout.overrideParentItems", format!("item {} doesn't allow overrides", id.0)));
+    }
     s.edit(|d, sel| {
         let all = parent_items(d, page).ok_or_else(|| bad("layout.overrideParentItems", "the page has no parent"))?;
-        let picked: Vec<(ItemId, Vec2)> = all.into_iter().filter(|(i, _)| wanted.as_ref().is_none_or(|w| w.contains(i))).collect();
+        let picked: Vec<(ItemId, Vec2)> =
+            all.into_iter().filter(|(i, _)| !refused.contains(i) && wanted.as_ref().is_none_or(|w| w.contains(i))).collect();
         if picked.is_empty() {
             return Ok(json!({"ids": []}));
         }

@@ -139,7 +139,10 @@ impl<'a> Ex<'a> {
         }
         let origin = Affine::translate((-ox, -oy));
         for it in &sp.items {
-            let e = self.item_el(it, origin * it.xf);
+            let mut e = self.item_el(it, origin * it.xf);
+            if master && !it.allow_override {
+                e.set("AllowOverrides", "false");
+            }
             el.push(e);
         }
         el

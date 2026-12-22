@@ -946,6 +946,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Hide Parent Items", "Dölj mallsideobjekt"),
     ("Show Parent Items", "Visa mallsideobjekt"),
     ("Hide or Show Parent Items", "Dölj eller visa mallsideobjekt"),
+    ("Allow Parent Item Overrides on Selection", "Tillåt lokala ändringar av markerade mallsideobjekt"),
     ("Hide Spread", "Dölj uppslag"),
     ("Split Page from Spread", "Dela av sida från uppslag"),
     ("Unhide Spread", "Visa uppslag"),
