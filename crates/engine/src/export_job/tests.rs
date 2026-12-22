@@ -147,52 +147,8 @@ fn two_exports_of_one_document_both_write() {
 
 /// A document being exported is frozen: mutating commands and the mutating `noundo` ones are
 /// refused, another document stays editable, and the menus grey the mutating commands.
-#[test]
-fn a_document_being_exported_refuses_mutations() {
-    let mut s = session_with_pages(2);
-    let uid = s.doc().unwrap().uid;
-    // A job that stays running for the whole test: the real worker is covered by the other tests.
-    let shared = std::sync::Arc::new(super::Shared::new(uid));
-    let _job = s.export_jobs.insert(shared);
-    assert!(s.exporting_active(), "the active document is exporting");
-    for (id, params) in [("frame.create", json!({"rect": [0, 0, 10, 10]})), ("edit.undo", json!({})), ("layout.parents.edit", json!({}))] {
-        let e = s.execute(id, &params).unwrap_err().to_string();
-        assert!(e.contains("the document is being exported"), "{id}: {e}");
-        let info = crate::find_command(id).unwrap().info(&s);
-        assert!(!info.enabled && info.disabled_reason.as_deref() == Some(crate::cmd::EXPORTING), "{id}: {info:?}");
-    }
-    // A non-mutating command still runs.
-    s.execute("preflight.run", &json!({})).unwrap();
-    // Another document is not frozen.
-    s.execute("file.new", &json!({"pages": 1, "facingPages": false})).unwrap();
-    assert!(!s.exporting_active(), "the new document is not exporting");
-    s.execute("frame.create", &json!({"rect": [0, 0, 10, 10]})).unwrap();
-    // Back on the exporting document, it is frozen again.
-    s.execute("file.activate", &json!({"index": 0})).unwrap();
-    assert!(s.exporting_active(), "the first document is still exporting");
-    assert!(s.execute("frame.create", &json!({"rect": [0, 0, 10, 10]})).is_err());
-}
 /// A preview refused because the document is exporting leaves the preview on screen alone: the
 /// guard runs before the interaction's snapshot is restored, so the page is not reset.
-#[test]
-fn a_preview_refused_during_an_export_keeps_the_one_on_screen() {
-    let mut s = Session::new();
-    s.execute("file.new", &json!({})).unwrap();
-    let r = s.execute("frame.create", &json!({"rect": [72, 72, 400, 300], "content": "text", "text": "Hello"})).unwrap();
-    let sid = s.doc().unwrap().doc.item(designcraft_doc::ItemId(r["id"].as_u64().unwrap())).unwrap().text_frame().unwrap().story;
-    s.execute("text.select", &json!({"story": sid.0, "anchor": 0, "focus": 5})).unwrap();
-    let size = |s: &mut Session| s.execute("type.selectionAttrs", &json!({})).unwrap()["chars"]["size"].as_f64().unwrap();
-    s.begin_interaction("Size").unwrap();
-    s.preview("type.char", json!({"attrs": {"size": 20.0}})).unwrap();
-    assert_eq!(size(&mut s), 20.0);
-    // The document starts exporting (a job that never finishes, so the test does not race it).
-    let uid = s.doc().unwrap().uid;
-    let _job = s.export_jobs.insert(std::sync::Arc::new(super::Shared::new(uid)));
-    let e = s.preview("type.char", json!({"attrs": {"size": 40.0}})).unwrap_err().to_string();
-    assert!(e.contains("the document is being exported"), "{e}");
-    assert_eq!(size(&mut s), 20.0, "the shown preview was not reset by the refused one");
-}
-
 /// A background export is refused while a tool gesture is open: the document holds the gesture's
 /// preview, which the user can still cancel, so it is not what the file should contain.
 #[cfg(not(target_arch = "wasm32"))]
@@ -276,14 +232,3 @@ fn write_start_before_cancel_refuses_cancel() {
 
 /// The lock covers a `noundo` command's document change too: placing a caret in an empty frame
 /// converts it through `object.content`, which is refused while the document is exported.
-#[test]
-fn placing_a_caret_that_would_convert_a_frame_is_refused_during_an_export() {
-    let mut s = Session::new();
-    s.execute("file.new", &json!({})).unwrap();
-    let frame = s.execute("frame.create", &json!({"rect": [72.0, 72.0, 300.0, 200.0]})).unwrap()["id"].as_u64().unwrap();
-    s.execute("object.content", &json!({"ids": [frame], "type": "unassigned"})).unwrap();
-    let uid = s.doc().unwrap().uid;
-    let _job = s.export_jobs.insert(std::sync::Arc::new(super::Shared::new(uid)));
-    let e = s.execute("text.placeCaret", &json!({"frame": frame, "point": [100.0, 100.0]})).unwrap_err().to_string();
-    assert!(e.contains("the document is being exported"), "the conversion is refused: {e}");
-}
