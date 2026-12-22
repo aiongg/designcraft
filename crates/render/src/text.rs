@@ -298,8 +298,8 @@ fn note_hourglass(l: &Line, x: f64) -> BezPath {
 
 /// The note anchors' hourglasses of type on a path, in frame space: each at its anchor's place
 /// along the path, turned with the path there.
-fn path_note_marks(st: &designcraft_doc::Story, ft: &FrameText, path: &BezPath, pt: &designcraft_doc::PathType) -> Vec<BezPath> {
-    let map = designcraft_compose::PathTextMap::on_path(path, pt, ft);
+fn path_note_marks(st: &designcraft_doc::Story, ft: &FrameText, path: &BezPath, pt: &designcraft_doc::PathType, stroke: f64) -> Vec<BezPath> {
+    let map = designcraft_compose::PathTextMap::on_path(path, pt, stroke, ft);
     note_anchors(st, ft).filter_map(|(l, g)| Some(map.place(g.x)? * note_hourglass(l, g.x))).collect()
 }
 
@@ -858,15 +858,17 @@ impl Renderer {
         ctx.set_transform(f.view * xf);
         // A gradient on type on a path spans the path's box.
         let area = path.bounding_box();
+        // The Text level drawn on its own comes without the object's stroke.
+        let stroke = doc.item(ft.frame).or_else(|| doc.anchored_item(ft.frame)).map_or(0.0, |it| it.stroke.drawn_weight());
         if f.opts.note_indicators
             && let Some(st) = doc.story(cs.story).filter(|st| !st.editorial.is_empty())
         {
             ctx.set_paint(screen_color(NOTE_COLOR, 255));
-            for mark in path_note_marks(st, ft, path, pt) {
+            for mark in path_note_marks(st, ft, path, pt, stroke) {
                 ctx.fill_path(&mark);
             }
         }
-        for (si, bp) in designcraft_compose::path_glyphs(cs, ft, path, pt) {
+        for (si, bp) in designcraft_compose::path_glyphs(cs, ft, path, pt, stroke) {
             let st = &cs.styles[si as usize];
             let fill = TextPaint::of(doc, &st.fill, st.fill_tint).map(|c| (c, false));
             paint_glyphs(ctx, doc, area, &bp, fill, stroke_of(doc, st).map(|c| (c, false)), st.stroke_weight, st.stroke_behind_fill);

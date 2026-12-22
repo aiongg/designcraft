@@ -25,6 +25,7 @@ pub mod optical;
 mod outline;
 mod overlay;
 mod parabox;
+mod path_letters;
 mod placed;
 mod reuse;
 mod ruby;
@@ -275,6 +276,9 @@ pub struct Line {
     /// Centred or right-aligned but too wide for its measure, so it starts at the measure's start
     /// and runs out past the end instead of past the start.
     pub pinned_to_start: bool,
+    /// The edge the line is set to (left, right, or centred), a justified one by its last-line
+    /// alignment.
+    pub align: Align,
     /// How far the line's text is moved in for a drop cap beside it, the drop cap's own line
     /// included; 0 for every other line.
     pub cap_indent: f64,
@@ -3842,6 +3846,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
                 keep_violation: false,
                 drop_cap: drop_box,
                 pinned_to_start,
+                align: set_to(pp, f.left_page, pinned_to_start),
                 cap_indent: beside.unwrap_or(0.0),
             });
             let placed_notes = !line_notes.is_empty();
@@ -7182,6 +7187,12 @@ fn last_line_align(align: Align, has_tab: bool, direction: designcraft_doc::Text
         Align::FullyJustified => Align::Left,
         a => a,
     }
+}
+
+/// The edge a line of the paragraph on a page is set to ([`Line::align`]); one that is `pinned`
+/// to its measure's start is set from there.
+fn set_to(pp: &ParaProps, left_page: bool, pinned: bool) -> Align {
+    if pinned { Align::Left } else { last_line_align(page_alignment(pp.align, left_page), false, pp.direction) }
 }
 
 /// Where a squeezed last line of `width` sits in a measure that may still be too narrow: the

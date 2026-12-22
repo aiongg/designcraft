@@ -595,7 +595,7 @@ impl Exporter<'_> {
                 let level = Self::push_level(s, &it.levels.text);
                 if let (Some(ft), Some(pt)) = (cs.frame(it.id), &tfr.options.path) {
                     // Type on a path: the glyphs as outlines along the path.
-                    for (si, gp) in designcraft_compose::path_glyphs(&cs, ft, bp, pt) {
+                    for (si, gp) in designcraft_compose::path_glyphs(&cs, ft, bp, pt, it.stroke.drawn_weight()) {
                         let st = &cs.styles[si as usize];
                         // A gradient spans the path's box.
                         let fill = designcraft_doc::Fill {

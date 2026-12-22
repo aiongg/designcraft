@@ -307,7 +307,7 @@ mod tests {
         assert!(cs.overset_at.is_none());
         let it = d.item(designcraft_doc::ItemId(id)).unwrap();
         let designcraft_doc::Content::Text(tf) = &it.content else { panic!() };
-        let glyphs = designcraft_compose::path_glyphs(&cs, &cs.frames[0], &it.path.to_bezpath(), tf.options.path.as_ref().unwrap());
+        let glyphs = designcraft_compose::path_glyphs(&cs, &cs.frames[0], &it.path.to_bezpath(), tf.options.path.as_ref().unwrap(), 0.0);
         let b = glyphs.iter().map(|(_, bp)| designcraft_geom::kurbo::Shape::bounding_box(bp)).reduce(|a, b| a.union(b)).unwrap();
         assert!(b.height() > b.width() * 3.0, "runs down the line: {b:?}");
         assert!(b.x0 > 280.0 && b.x1 < 320.0);

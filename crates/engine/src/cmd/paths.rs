@@ -331,7 +331,7 @@ pub(crate) fn frame_outlines(cs: &designcraft_compose::ComposedStory, it: &Item)
     let Some(ft) = cs.frame(it.id) else { return Vec::new() };
     let Some(pt) = it.text_frame().and_then(|t| t.options.path.as_ref()) else { return line_outlines(cs, ft) };
     let mut runs: Vec<(OutlineLook, BezPath)> = Vec::new();
-    for (style, bp) in designcraft_compose::path_glyphs(cs, ft, &it.path.to_bezpath(), pt) {
+    for (style, bp) in designcraft_compose::path_glyphs(cs, ft, &it.path.to_bezpath(), pt, it.stroke.drawn_weight()) {
         add_outline(&mut runs, outline_look(cs, 0, style), &bp);
     }
     runs

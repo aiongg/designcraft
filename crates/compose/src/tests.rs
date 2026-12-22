@@ -6357,7 +6357,7 @@ fn path_text_on_closed_path_wraps_span_and_maps_across_the_seam() {
     let it = d.item(fid).unwrap();
     let ft = &cs.frames[0];
     let pt = it.text_frame().unwrap().options.path.as_ref().unwrap();
-    let glyphs = path_glyphs(&cs, ft, &it.path.to_bezpath(), pt);
+    let glyphs = path_glyphs(&cs, ft, &it.path.to_bezpath(), pt, 0.0);
     let bounds = glyphs.iter().map(|(_, bp)| designcraft_geom::kurbo::Shape::bounding_box(bp)).reduce(|a, b| a.union(b)).unwrap();
     // Centered along the bottom edge (x in 0..120, above y=30): stays well clear of the left corner.
     assert!(bounds.x0 > 15.0 && bounds.x1 < 105.0, "centered on bottom edge: {bounds:?}");
@@ -6377,6 +6377,7 @@ fn path_text_on_closed_path_wraps_span_and_maps_across_the_seam() {
         let seam_map = PathTextMap::on_path(
             &it.path.to_bezpath(),
             &designcraft_doc::PathType { start: seam_start, end: None, flip: true, align: designcraft_doc::PathAlign::Baseline, ..Default::default() },
+            0.0,
             ft,
         );
         assert!(seam_map.to_line(seam).x.abs() < 1e-6, "flipped seam at start={seam_start} maps to x=0");
@@ -6387,6 +6388,7 @@ fn path_text_on_closed_path_wraps_span_and_maps_across_the_seam() {
         let term_map = PathTextMap::on_path(
             &it.path.to_bezpath(),
             &designcraft_doc::PathType { start: 135.0, end: None, flip, align: designcraft_doc::PathAlign::Baseline, ..Default::default() },
+            0.0,
             ft,
         );
         assert!((term_map.to_line(seam).x - 165.0).abs() < 0.05, "terminal seam (flip={flip}) maps to 300 - 135 = 165");
@@ -6399,6 +6401,7 @@ fn path_text_on_closed_path_wraps_span_and_maps_across_the_seam() {
     let unnorm = PathTextMap::on_path(
         &it.path.to_bezpath(),
         &designcraft_doc::PathType { start: 5000.0, end: None, flip: false, align: designcraft_doc::PathAlign::Baseline, ..Default::default() },
+        0.0,
         ft,
     );
     let p = unnorm.to_path(Point::new(10.0, ft.lines[0].baseline));
