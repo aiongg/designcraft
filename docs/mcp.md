@@ -201,7 +201,7 @@ config works across the suite) keep the agent to the folders you give it:
 
 - Every file a command reads must lie inside a **read root**: `open_document`, `file.open`,
   `file.openIdml`, `place_image`, `snippet.place` and `file.place` / `place.load` / `import.inspect` / `media.options` with a `path`, `edit.pasteImage` with `files`,
-  `links.relink`, `links.relinkFolder`, `links.findMissing` with `dirs` (and every file its search reads), `links.metadata`, `color.loadProfile`, `swatch.load`, `library.open`,
+  `links.relink`, `links.relinkFolder`, `links.findMissing` with `dirs` (and every file its search reads), `links.metadata`, `color.loadProfile`, `swatch.load`, `library.open`, `library.addFile`,
   `book.open`, `book.replace`, `data.source.select`, `data.merge` and `file.importXml` / `xml.loadDtd` with a `path`,
   and `file.recovery.list` / `file.recovery.open` with a `dir`. A DesignCraft document names more
   files than the agent does: linked images, data sources, book chapters, the `Document Fonts` folder
@@ -211,7 +211,7 @@ config works across the suite) keep the agent to the folders you give it:
 - Every file a command writes must lie inside a **write root**: `save_document`, `export_png`,
   `render_page` with a `path`, `file.save`, `file.saveAs`, `file.saveACopy`, `file.exportPdf`,
   `file.exportPng`, `file.exportJpeg`, `file.exportEpub`, `file.exportFixedEpub`, `file.exportHtml`, `file.exportText`, `file.exportXml`,
-  `file.exportIdml`, `file.printBooklet`, `snippet.export`, `swatch.save`, `library.new` and the
+  `file.exportIdml`, `file.printBooklet`, `snippet.export`, `swatch.save`, `library.new`, `library.save`, `library.exportItem` and the
   library's saves, `book.new`, `book.add` and `book.replace` with `convertTo`, `book.save`,
   `book.saveAs`, `book.paginate`, `book.syncStyles`, `book.exportPdf`,
   `file.package`, `links.copyTo` and `file.recovery.save` / `file.recovery.open` with a `dir`

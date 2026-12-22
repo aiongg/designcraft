@@ -116,7 +116,7 @@ impl LibraryFilter {
         };
         let ahead = match value.get("utcOffset").filter(|v| !v.is_null()) {
             None => 0,
-            Some(ahead) => ahead.as_i64().filter(|m| m.abs() <= 24 * 60).ok_or("`utcOffset` must be minutes, at most a day")?,
+            Some(ahead) => ahead.as_i64().filter(|m| (-24 * 60..=24 * 60).contains(m)).ok_or("`utcOffset` must be minutes, at most a day")?,
         };
         let rows = value.get("rows").and_then(Value::as_array).ok_or("`rows` must be a list of {category, include?, value}")?;
         let rows = rows.iter().map(row).filter_map(std::result::Result::transpose).collect::<std::result::Result<_, _>>()?;
