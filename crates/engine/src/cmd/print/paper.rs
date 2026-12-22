@@ -21,8 +21,8 @@ mod stock;
 #[cfg(not(target_arch = "wasm32"))]
 mod tests;
 
-pub use job::tile_zero_point;
-pub(super) use job::{Laid, Sheets};
+pub use job::{MARGINS_UNKNOWN, tile_zero_point};
+pub(super) use job::{Laid, SHEETS_AS_PAGES, Sheets};
 pub(super) use stock::Ask;
 
 /// The sides a paper may have, in points.
@@ -62,6 +62,8 @@ pub(crate) struct SheetKeys {
     thumbnails: Option<u8>,
     /// Marks, bleed or slug are asked for and thumbnails leave them out.
     marks_dropped: bool,
+    /// `duplex` asks for both sides of the paper.
+    two_sided: bool,
 }
 
 /// The id of a named paper: its name in lower case, with a hyphen for everything between its letters and digits.
@@ -195,6 +197,9 @@ fn tile(id: &str, p: &Value) -> Result<Tile> {
 }
 
 fn thumbnails(id: &str, p: &Value) -> Result<Option<u8>> {
+    if let Some(v) = p.get("thumbnails").filter(|v| !v.is_null() && !v.is_object()) {
+        return Err(bad(id, format!("`thumbnails` prints several small pages on each sheet: {{\"perSheet\": how many}}, not {v}")));
+    }
     let Some(thumbnails) = members(id, p, "thumbnails", &["perSheet"])? else { return Ok(None) };
     let count = member(thumbnails, "perSheet").and_then(Value::as_f64);
     let known = PER_SHEET.into_iter().find(|n| count == Some(f64::from(*n)));
@@ -242,7 +247,18 @@ impl SheetKeys {
             return Err(bad(id, "`tile` needs `scaling` \"exact\" or `scale`"));
         }
         let marks_dropped = thumbnails.is_some() && asks_for_marks(p);
-        Ok(Self { paper, orientation, position, scale, scaled, tile, zero, thumbnails, marks_dropped })
+        let two_sided = matches!(p.get("duplex").and_then(Value::as_str), Some("longEdge" | "shortEdge"));
+        Ok(Self { paper, orientation, position, scale, scaled, tile, zero, thumbnails, marks_dropped, two_sided })
+    }
+
+    /// Whether pages are shrunk to what they go on, a sheet or a thumbnail's place.
+    fn fitted(&self) -> bool {
+        self.scale == ScaleMode::Fit || self.thumbnails.is_some()
+    }
+
+    /// Whether a page larger than its sheet goes on as many as it takes.
+    pub(super) fn tiled(&self) -> bool {
+        matches!(self.tile, Tile::Auto { .. } | Tile::Justified { .. })
     }
 
     /// Whether the job's pages go on sheets the engine makes. Without them the job is the PDF of its pages.

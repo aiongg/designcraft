@@ -11,7 +11,7 @@ use designcraft_pdf::{PageSheet, PdfOptions, page_sheets};
 use serde_json::{Value, json};
 
 use super::color::{ColorMode, ColorPlan};
-use super::paper::{Ask, Laid, SheetKeys, Sheets};
+use super::paper::{Ask, Laid, SHEETS_AS_PAGES, SheetKeys, Sheets};
 use super::selection::{self, JobList};
 use super::separation::Film;
 use super::{PageOrder, build_job, groups, run, scope};
@@ -30,6 +30,9 @@ pub const OVERFLOW_WARNINGS: [&str; 2] = [OFF_PAPER, OFF_PRINTABLE];
 /// The refusal of margins that cover the paper.
 pub(super) const NO_PRINTABLE: &str = "`imageable` leaves nothing of the paper to print on";
 
+/// Papers whose sides differ by no more than this many points are one size: printers list whole points.
+pub(super) const SAME_PAPER: f64 = 1.0;
+
 /// Unprintable edges in points: left, top, right, bottom.
 type Margins = [f64; 4];
 
@@ -45,10 +48,12 @@ pub struct PrintPaper {
 }
 
 impl PrintPaper {
-    /// The default paper of the queue `printer` with its margins, `None` when the queue doesn't say. Asks the queue, so it
-    /// belongs on a worker thread.
-    pub fn default_of(printer: &str) -> Option<Self> {
-        printer_paper(printer, None, None).ok().flatten()
+    /// The default paper among the papers `catalog` of a Windows printer, with the margins its driver reports.
+    #[cfg(windows)]
+    pub fn default_in(catalog: &craft_print::WindowsPaperCatalog) -> Option<Self> {
+        let paper = catalog.papers.iter().find(|paper| Some(&paper.key) == catalog.default_key.as_ref())?;
+        let [width, height] = [paper.width, paper.height].map(|um| points_of(f64::from(um) / 1000.0));
+        Some(Self { width, height, label: Some(paper.name.clone()), margins: paper.margins.map(margins_of) })
     }
 
     fn area(&self) -> Rect {
@@ -60,6 +65,18 @@ impl PrintPaper {
         let [left, top, right, bottom] = self.margins.filter(|margins| margins.iter().all(|edge| *edge >= 0.0))?;
         let (x1, y1) = (self.width - right, self.height - bottom);
         (left < x1 && top < y1).then(|| Rect::new(left, top, x1, y1))
+    }
+
+    /// The margins of this paper as the edges of a sheet of `size` points on it: a printer may list a paper lying on its side.
+    /// `None` when they aren't known or the paper has another size.
+    pub fn margins_on(&self, [width, height]: [f64; 2]) -> Option<Margins> {
+        let near = |a: f64, b: f64| (a - b).abs() <= SAME_PAPER;
+        let margins = self.margins?;
+        if near(self.width, width) && near(self.height, height) {
+            Some(margins)
+        } else {
+            (near(self.width, height) && near(self.height, width)).then(|| turned_margins(margins, width > height))
+        }
     }
 
     /// The paper as `page` lies on it: printers turn a page that is wider than tall a quarter on paper that isn't, and the
@@ -108,8 +125,9 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
     let job = build_job("file.print", p, String::new(), craft_print::backend())?;
     let run::Checked { per_job, separation, .. } = run::check(p, &job)?;
     let film = separation.film;
-    // With `paperSize` the caller has asked the printer.
-    let ask = if p.get("paperSize").is_none_or(Value::is_null) { Ask::Printer } else { Ask::Nobody };
+    // With `paperSize` the caller has asked the printer, and only one that is named is asked here.
+    let named = str_param(p, "printer").is_some_and(|name| !name.trim().is_empty());
+    let ask = if named && p.get("paperSize").is_none_or(Value::is_null) { Ask::Printer } else { Ask::Nobody };
     let sheets = Sheets::find("file.print", p, &keys, ask, craft_print::backend())?;
     let jobs = selection::visible_jobs(doc, p, &opts, &order)?;
     let mut out = match sheets {
@@ -196,12 +214,13 @@ fn planned(doc: &Document, p: &Value, sheets: &Sheets<'_>, laid: &[Laid]) -> Res
         warnings.push(PAPER_UNKNOWN.to_owned());
     }
     for warning in laid.iter().flat_map(|job| &job.plan.warnings) {
-        if !warnings.contains(warning) {
+        // The preview has said so in its own words.
+        if warning != SHEETS_AS_PAGES && !warnings.contains(warning) {
             warnings.push(warning.clone());
         }
     }
     let area = sheet.area;
-    let imageable = sheets.margins_known().then(|| edges([area.x0, area.y0, width - area.x1, height - area.y1]));
+    let imageable = job.margins_known().then(|| edges([area.x0, area.y0, width - area.x1, height - area.y1]));
     entry["number"] = json!(shown + 1);
     entry["orientation"] = json!(standing(width > height));
     Ok(json!({
@@ -430,14 +449,33 @@ fn printer_paper(printer: &str, media: Option<&str>, margins: Option<Margins>) -
 /// here.
 #[cfg(windows)]
 fn printer_paper(printer: &str, _: Option<&str>, margins: Option<Margins>) -> std::result::Result<Option<PrintPaper>, &'static str> {
-    let Some(catalog) = craft_print::windows_paper_catalog(printer) else { return Ok(None) };
-    let paper = catalog.papers.iter().find(|paper| Some(&paper.key) == catalog.default_key.as_ref());
-    Ok(paper.map(|paper| {
-        let points = |mm: f64| mm * 72.0 / 25.4;
-        let measured = || paper.margins.map(|[left, bottom, right, top]| [left, top, right, bottom].map(points));
-        let [width, height] = [paper.width, paper.height].map(|um| points(f64::from(um) / 1000.0));
-        PrintPaper { width, height, label: Some(paper.name.clone()), margins: margins.or_else(measured) }
-    }))
+    let paper = craft_print::windows_paper_catalog(printer).as_ref().and_then(PrintPaper::default_in);
+    Ok(paper.map(|paper| PrintPaper { margins: margins.or(paper.margins), ..paper }))
+}
+
+/// `mm` millimetres in points.
+#[cfg(any(windows, test))]
+fn points_of(mm: f64) -> f64 {
+    mm * 72.0 / 25.4
+}
+
+/// The margins craft-print reports for a Windows paper: left, bottom, right and top in millimetres.
+#[cfg(any(windows, test))]
+fn margins_of([left, bottom, right, top]: [f64; 4]) -> Margins {
+    [left, top, right, bottom].map(points_of)
+}
+
+/// The margins of a sheet of `size` points on the Windows printer with the papers `catalog`: `None` when it lists none of that
+/// size, `Some(None)` when it doesn't report them. Any of several forms of the size may be the one the job goes on, so each
+/// edge is the widest among them, and not known unless it is for all.
+#[cfg(any(windows, test))]
+pub fn windows_margins(catalog: &craft_print::WindowsPaperCatalog, size: [f64; 2]) -> Option<Option<Margins>> {
+    // The cast stops at the ends of the integer's range.
+    let [width, height] = size.map(|points| (points * 25.4 / 72.0 * 1000.0).round() as u32);
+    let sheet = craft_print::WindowsPaper { key: String::new(), name: String::new(), width, height, margins: Some([0.0; 4]) };
+    let forms: Vec<_> = catalog.papers.iter().filter(|paper| paper.same_size(&sheet)).collect();
+    let known = forms.iter().all(|paper| paper.margins.is_some());
+    (!forms.is_empty()).then(|| known.then(|| margins_of(sheet.conservative_margins(&catalog.papers))))
 }
 
 #[cfg(not(any(unix, windows)))]
