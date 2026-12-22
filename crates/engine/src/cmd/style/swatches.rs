@@ -6,7 +6,7 @@ pub(super) fn create_swatch(s: &mut Session, p: &Value) -> Result<Value> {
         return create_gradient_swatch(s, p, g);
     }
     let c = p.get("color").ok_or_else(|| bad("swatch.create", "missing color (or gradient)"))?;
-    let color = parse_color(c).ok_or_else(|| bad("swatch.create", "bad color"))?;
+    let color = read_color(c).map_err(|e| bad("swatch.create", e))?;
     let spot = p.get("spot").and_then(Value::as_bool).unwrap_or(false);
     let name = str_param(p, "name").map(str::to_string).unwrap_or_else(|| value_name(color));
     s.edit(|d, _| {
@@ -45,7 +45,7 @@ fn create_gradient_swatch(s: &mut Session, p: &Value, g: &Value) -> Result<Value
                 Some(_) => (doc.resolve_color(n, 1.0).ok_or_else(|| bad(ID, format!("`{n}` has no color")))?, Some(n.to_string())),
                 None => return Err(bad(ID, format!("no swatch named `{n}`"))),
             },
-            (None, Some(c)) => (parse_color(c).ok_or_else(|| bad(ID, "a stop has a bad color"))?, None),
+            (None, Some(c)) => (read_color(c).map_err(|e| bad(ID, format!("a stop has a {e}")))?, None),
             (None, None) => return Err(bad(ID, "a stop needs a swatch or a color")),
         };
         let pct = |k: &str, d: f64| st.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(d).clamp(0.0, 100.0) as f32 / 100.0;
@@ -106,7 +106,47 @@ pub(super) fn new_swatch(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
+/// [`read_color`] without its reason.
 pub fn parse_color(v: &Value) -> Option<designcraft_color::Color> {
+    read_color(v).ok()
+}
+
+/// A colour parameter in any form the commands take: a hex string, an RGB array, `{c, m, y, k}`,
+/// `{gray}` or `{model, …}`. The error starts "bad color" and, for Lab and HSB, names the field that
+/// is missing or out of its range.
+pub fn read_color(v: &Value) -> std::result::Result<designcraft_color::Color, String> {
+    let model = v.get("model").and_then(Value::as_str);
+    match model {
+        Some("lab") => {
+            let [l, a, b] = ranged(v, "lab", [("l", 0.0, 100.0), ("a", -128.0, 127.0), ("b", -128.0, 127.0)])?;
+            Ok(designcraft_color::Color::lab(l, a, b))
+        }
+        Some("hsb") => {
+            let [h, s, b] = ranged(v, "hsb", [("h", 0.0, 360.0), ("s", 0.0, 1.0), ("b", 0.0, 1.0)])?;
+            Ok(designcraft_color::Color::from_hsb(h, s, b))
+        }
+        _ => other_color(v).ok_or_else(|| "bad color".to_string()),
+    }
+}
+
+/// The three `fields` (name, least, most) of the `model` colour `v`.
+fn ranged(v: &Value, model: &str, fields: [(&str, f64, f64); 3]) -> std::result::Result<[f32; 3], String> {
+    let mut out = [0.0f32; 3];
+    for (slot, (name, min, max)) in out.iter_mut().zip(fields) {
+        // A float's last bit is not out of range, as for `model_color`.
+        let slack = (max - min) * 1e-4;
+        let x = v.get(name).and_then(Value::as_f64).filter(|x| (min - slack..=max + slack).contains(x));
+        *slot = x
+            .ok_or_else(|| {
+                let to = if min < 0.0 { " to " } else { "-" };
+                format!("bad color ({model}: {name} is {min}{to}{max})")
+            })?
+            .clamp(min, max) as f32;
+    }
+    Ok(out)
+}
+
+fn other_color(v: &Value) -> Option<designcraft_color::Color> {
     use designcraft_color::Color;
     match v {
         Value::String(s) => Color::from_hex(s),
@@ -144,10 +184,12 @@ fn model_color(v: &Value) -> Option<designcraft_color::Color> {
         Color::Rgb { r, g, b } => [r, g, b].into_iter().all(unit).then(|| Color::rgb(q(r), q(g), q(b))),
         Color::Cmyk { c, m, y, k } => [c, m, y, k].into_iter().all(unit).then(|| Color::cmyk(q(c), q(m), q(y), q(k))),
         Color::Gray { k } => unit(k).then_some(Color::Gray { k: q(k) }),
+        // `read_color` reads these.
+        Color::Lab { .. } => None,
     }
 }
 
-/// The swatch name of a colour value ("C=… M=… Y=… K=…" / "R=… G=… B=…").
+/// The swatch name of a colour value ("C=… M=… Y=… K=…" / "R=… G=… B=…" / "L=… a=… b=…").
 pub(super) fn value_name(color: designcraft_color::Color) -> String {
     designcraft_color::swatch::value_name(color)
 }
@@ -280,7 +322,7 @@ pub(super) fn swatch_options(s: &mut Session, p: &Value) -> Result<Value> {
     let to = str_param(p, "to").map(|n| n.trim().to_string());
     let with_value = p.get("nameWithValue").and_then(Value::as_bool);
     let color = match p.get("color") {
-        Some(c) => Some(parse_color(c).ok_or_else(|| bad(ID, "bad color"))?),
+        Some(c) => Some(read_color(c).map_err(|e| bad(ID, e))?),
         None => None,
     };
     let spot = p.get("spot").and_then(Value::as_bool);

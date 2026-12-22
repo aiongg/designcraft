@@ -4889,6 +4889,9 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             let color = if d.s("model") == "cmyk" {
                 let [c, m, y, k] = nums::<4>(&d, "cmyk").ok_or("no colour")?.map(|v| v / 100.0);
                 json!({"model": "cmyk", "c": c, "m": m, "y": y, "k": k})
+            } else if d.s("model") == "lab" {
+                let [l, a, b] = nums::<3>(&d, "_lab").ok_or("no colour")?;
+                json!({"model": "lab", "l": l, "a": a, "b": b})
             } else {
                 let [r, g, b] = nums::<3>(&d, "rgb").ok_or("no colour")?.map(|v| v / 255.0);
                 json!({"model": "rgb", "r": r, "g": g, "b": b})

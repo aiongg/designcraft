@@ -7,7 +7,7 @@
 //! document's working space. The native bodies stay in `dialogs.rs` and `options.rs` for the browser build.
 
 use super::framework::Form;
-use super::options::{dialog_color, set_color};
+use super::options::{LAB_KEYS, dialog_color, set_color};
 use super::{PickComp, Picked, nums, picked_of, store_picked};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
@@ -273,12 +273,11 @@ fn color_picker(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
     None
 }
 
-/// A colour channel's number field over the draft field `key`, named `label`, from 0 to `max`.
-fn channel(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, max: f64, percent: bool) {
+/// A colour channel's number field over the draft field `key`, named `label`, within `range`.
+fn channel(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, range: std::ops::RangeInclusive<f64>, percent: bool) {
     let value = d.n(key).unwrap_or(0.0);
     Field::new(label.to_owned()).id_salt(("swatch_channel_field", key.to_owned())).show(ui, |ui, _| {
-        let field =
-            NumberField::new(label.to_owned(), Bind::given(Some(value))).id_salt(("swatch_channel", key.to_owned())).range(0.0..=max).step(1.0);
+        let field = NumberField::new(label.to_owned(), Bind::given(Some(value))).id_salt(("swatch_channel", key.to_owned())).range(range).step(1.0);
         let field = if percent { field.unit_kind(UnitKind::Percent) } else { field };
         let out = field.commit_decimals(1).show(ui);
         if let Some(Some(v)) = edited(out.edit.events, Some(value)).filter(|v| v.is_some_and(f64::is_finite)) {
@@ -316,9 +315,10 @@ fn swatch_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
                         });
                     }
                     Field::new(tr(app, "Color Mode:")).id_salt("swatch_color_mode_field").show(ui, |ui, _| {
-                        let entries = [("cmyk", "CMYK"), ("rgb", "RGB"), ("gray", "Gray")].map(|(m, l)| Entry::new(m.to_owned(), tr(app, l)));
+                        let entries =
+                            [("cmyk", "CMYK"), ("rgb", "RGB"), ("lab", "Lab"), ("gray", "Gray")].map(|(m, l)| Entry::new(m.to_owned(), tr(app, l)));
                         let cur = match d.s("mode").as_str() {
-                            m @ ("rgb" | "gray") => m.to_owned(),
+                            m @ ("rgb" | "gray" | "lab") => m.to_owned(),
                             _ => "cmyk".to_owned(),
                         };
                         if let Some(m) = choose(ui, "swatch_color_mode", &tr(app, "Color Mode"), cur, &entries)
@@ -328,9 +328,15 @@ fn swatch_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
                         }
                     });
                     match d.s("mode").as_str() {
-                        "rgb" => ["r", "g", "b"].into_iter().for_each(|k| channel(ui, d, k, &k.to_uppercase(), 255.0, false)),
-                        "gray" => channel(ui, d, "gray", "K", 100.0, true),
-                        _ => ["c", "m", "y", "k"].into_iter().for_each(|k| channel(ui, d, k, &k.to_uppercase(), 100.0, true)),
+                        "rgb" => ["r", "g", "b"].into_iter().for_each(|k| channel(ui, d, k, &k.to_uppercase(), 0.0..=255.0, false)),
+                        "gray" => channel(ui, d, "gray", "K", 0.0..=100.0, true),
+                        "lab" => {
+                            for ((key, label), range) in LAB_KEYS.into_iter().zip(["L", "a", "b"]).zip([0.0..=100.0, -128.0..=127.0, -128.0..=127.0])
+                            {
+                                channel(ui, d, key, label, range, false);
+                            }
+                        }
+                        _ => ["c", "m", "y", "k"].into_iter().for_each(|k| channel(ui, d, k, &k.to_uppercase(), 0.0..=100.0, true)),
                     }
                     if let Some(c) = dialog_color(&d.fields) {
                         Swatch::new(tr(app, "Color"), srgb(c.to_rgb())).id_salt("swatch_options_color").show(ui);

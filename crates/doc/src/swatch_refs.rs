@@ -2,11 +2,11 @@
 //! objects and text (with its tables and notes) pasted from another document bring the swatches
 //! they name.
 
-use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use designcraft_color::{Swatch, SwatchValue};
+use designcraft_color::{Swatch, SwatchClass, SwatchValue};
 
 use crate::attrs::{CharAttrs, ParaAttrs};
 use crate::item::{Fill, Item, Stroke, TextFrameOptions};
@@ -15,13 +15,92 @@ use crate::styles::{AltFillsAttrs, AltStrokesAttrs, CellStrokeAttrs};
 use crate::table::{AltFills, AltStrokes, Cell, CellStroke, Table, TableOptions};
 use crate::{Document, ItemId};
 
-/// The paragraph and character styles a paste or copy from another document brought in, by name,
-/// and the hidden swatches that came in under new names, as the name in the source → the name here.
+/// The paragraph and character styles a paste or copy from another document brought in, by name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AdoptedStyles {
     pub paragraph: BTreeSet<String>,
     pub character: BTreeSet<String>,
-    pub swatches: std::collections::BTreeMap<String, String>,
+}
+
+/// What a listed swatch that arrives does when this document defines its name differently.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SwatchClash {
+    /// It comes in under the first free numbered name ("Red 2") and what names it follows: what
+    /// comes from another document or a file looks as it did there.
+    #[default]
+    Number,
+    /// This document's definition is used: a copy pasted back into the document it was made in
+    /// takes the swatch as it is now. An unnamed colour (a hidden swatch) is numbered all the same.
+    Keep,
+}
+
+/// The swatches one paste, copy or load brings in, shared by all its [`Document::adopt_swatches`]
+/// calls, so a swatch that came in under a new name in one keeps it in the next.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SwatchAdoption {
+    pub clash: SwatchClash,
+    /// The swatches that came in under a new name: the name in the source → the name here.
+    pub renamed: BTreeMap<String, String>,
+}
+
+impl SwatchAdoption {
+    pub fn new(clash: SwatchClash) -> Self {
+        SwatchAdoption { clash, renamed: BTreeMap::new() }
+    }
+
+    /// Points `name` at the swatch's name here.
+    fn follow(&self, name: &mut String) {
+        if let Some(new) = self.renamed.get(name.as_str()) {
+            name.clone_from(new);
+        }
+    }
+}
+
+/// What one [`Document::adopt_swatches`] call did, by the names the swatches have here.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AdoptedSwatches {
+    /// Added, in the source's order.
+    pub added: Vec<String>,
+    /// This document's own swatch is used.
+    pub reused: Vec<String>,
+}
+
+/// Where a swatch is named, for [`Document::map_swatch_refs_at`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SwatchSite {
+    /// A page or parent item, a text, table or note, or the footnote rule.
+    Object,
+    /// A paragraph, character, object, cell or table style.
+    Style,
+    /// The colours new objects are drawn with.
+    NewObject,
+    /// Another swatch: a tint's base or a gradient's stop.
+    Swatch,
+    ColorGroup,
+    /// The Ink Manager's settings.
+    Ink,
+}
+
+/// What uses a swatch ([`Document::swatch_usage`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SwatchUsage {
+    pub name: String,
+    /// References from objects, their text and tables, and the footnote rule. An object that names
+    /// the swatch for its fill and its stroke counts twice.
+    pub objects: usize,
+    /// References from styles.
+    pub styles: usize,
+    /// The swatches made from it, except gradients: a gradient keeps a deleted stop swatch's colour.
+    pub tint_bases: Vec<String>,
+    /// A placed graphic uses it ([`Document::placed_spot_swatches`]).
+    pub placed: bool,
+}
+
+impl SwatchUsage {
+    pub fn in_use(&self) -> bool {
+        self.objects + self.styles > 0 || !self.tint_bases.is_empty() || self.placed
+    }
 }
 
 /// How deep into groups the walks here go: past it a hostile document's nesting is left alone
@@ -90,24 +169,28 @@ impl Names<'_> {
             n.chars(&mut c.chars);
         }
         for o in &mut styles.object {
-            if let Some(f) = &mut o.fill {
-                n.fill(f);
-            }
-            if let Some(s) = &mut o.stroke {
-                n.stroke(s);
-            }
-            if let Some(tf) = &mut o.text_frame {
-                n.frame(tf);
-            }
-            if let Some(e) = &mut o.effects {
-                n.effects(e);
-            }
+            n.object_style(o);
         }
         for c in &mut styles.cell {
             n.cell_style(c);
         }
         for t in &mut styles.table {
             n.table_style(t);
+        }
+    }
+
+    fn object_style(&self, o: &mut crate::styles::ObjectStyle) {
+        if let Some(f) = &mut o.fill {
+            self.fill(f);
+        }
+        if let Some(s) = &mut o.stroke {
+            self.stroke(s);
+        }
+        if let Some(tf) = &mut o.text_frame {
+            self.frame(tf);
+        }
+        if let Some(e) = &mut o.effects {
+            self.effects(e);
         }
     }
 
@@ -345,28 +428,41 @@ impl Document {
         if self.inks.inks.iter().any(|s| s.name == from) && !crate::is_process_ink(from) && !crate::is_process_ink(to) {
             self.inks.inks.retain(|s| s.name != to);
         }
-        let rename = |v: &mut String| {
+        // A spot renamed to a process name prints on that process plate: its own settings go.
+        if crate::is_process_ink(to) && !crate::is_process_ink(from) {
+            self.inks.inks.retain(|s| s.name != from);
+        }
+        self.map_swatch_refs(&mut |v| {
             if v == from {
                 *v = to.to_string();
             }
-        };
-        let n = Names { visit: &rename };
+        });
+    }
+
+    /// Visits, and lets `visit` change, every swatch name the document holds outside the names of
+    /// the swatches themselves. Rename, replace, merge and the usage count all go through here, so
+    /// a new place that names a swatch is added once. Text nested deeper than 32 levels is not
+    /// reached.
+    pub fn map_swatch_refs(&mut self, visit: &mut dyn FnMut(&mut String)) {
+        self.map_swatch_refs_at(&mut |_, v| visit(v));
+    }
+
+    /// [`Document::map_swatch_refs`], telling `visit` where each name is.
+    pub fn map_swatch_refs_at(&mut self, visit: &mut dyn FnMut(SwatchSite, &mut String)) {
+        let site = Cell::new(SwatchSite::Swatch);
+        let visit = RefCell::new(visit);
+        let at_site = |v: &mut String| (*visit.borrow_mut())(site.get(), v);
+        let n = Names { visit: &at_site };
         for w in &mut self.swatches {
-            match &mut w.value {
-                SwatchValue::Tint { base, .. } => n.s(base),
-                SwatchValue::Gradient { gradient } => {
-                    for stop in &mut gradient.stops {
-                        n.o(&mut stop.swatch);
-                    }
-                }
-                _ => {}
-            }
+            w.map_references(&mut |v| n.s(v));
         }
+        site.set(SwatchSite::ColorGroup);
         for g in &mut self.color_groups {
             for w in &mut g.swatches {
                 n.s(w);
             }
         }
+        site.set(SwatchSite::Ink);
         for w in &mut self.inks.to_process {
             n.s(w);
         }
@@ -374,20 +470,19 @@ impl Document {
             n.s(a);
             n.s(b);
         }
-        // A spot renamed to a process name prints on that process plate: its own settings go.
-        if crate::is_process_ink(to) && !crate::is_process_ink(from) {
-            self.inks.inks.retain(|s| s.name != from);
-        }
         for ink in &mut self.inks.inks {
             if !crate::is_process_ink(&ink.name) {
                 n.s(&mut ink.name);
             }
         }
-        n.s(&mut self.footnote_options.rule.color);
+        site.set(SwatchSite::NewObject);
         n.s(&mut self.settings.new_object.fill);
         n.s(&mut self.settings.new_object.stroke);
         n.s(&mut self.settings.new_object.gap_swatch);
+        site.set(SwatchSite::Style);
         n.styles(self.styles_mut());
+        site.set(SwatchSite::Object);
+        n.s(&mut self.footnote_options.rule.color);
         for sp in self.spreads.iter_mut().chain(self.parents.iter_mut()) {
             for it in &mut Arc::make_mut(sp).items {
                 n.item(Arc::make_mut(it), 0);
@@ -403,20 +498,105 @@ impl Document {
         }
     }
 
+    /// How often objects and styles name each swatch. The walk works on a copy of every item, text
+    /// and style, so this is for a command, not for every frame.
+    fn swatch_ref_counts(&self) -> HashMap<String, (usize, usize)> {
+        let mut counts: HashMap<String, (usize, usize)> = HashMap::new();
+        self.clone().map_swatch_refs_at(&mut |site, v| {
+            if !matches!(site, SwatchSite::Object | SwatchSite::Style) {
+                return;
+            }
+            if !counts.contains_key(v.as_str()) {
+                counts.insert(v.clone(), (0, 0));
+            }
+            if let Some((objects, styles)) = counts.get_mut(v.as_str()) {
+                *(if site == SwatchSite::Object { objects } else { styles }) += 1;
+            }
+        });
+        counts
+    }
+
+    /// What uses swatch `name`. The colours new objects take, colour groups, ink settings and
+    /// gradient stops don't count as uses.
+    pub fn swatch_usage(&self, name: &str) -> SwatchUsage {
+        self.swatch_usages(&[name.to_string()]).pop().unwrap_or_default()
+    }
+
+    /// [`Document::swatch_usage`] of each of `names`, in one walk of the document.
+    pub fn swatch_usages(&self, names: &[String]) -> Vec<SwatchUsage> {
+        let counts = self.swatch_ref_counts();
+        let placed = self.placed_spot_swatches();
+        let mut made_from: HashMap<String, Vec<String>> = HashMap::new();
+        for w in self.swatches.iter().filter(|w| w.kind().class() != SwatchClass::Gradient) {
+            for base in w.references() {
+                made_from.entry(base).or_default().push(w.name.clone());
+            }
+        }
+        names
+            .iter()
+            .map(|name| {
+                let (objects, styles) = counts.get(name).copied().unwrap_or_default();
+                SwatchUsage {
+                    name: name.clone(),
+                    objects,
+                    styles,
+                    tint_bases: made_from.get(name).cloned().unwrap_or_default(),
+                    placed: placed.contains(name),
+                }
+            })
+            .collect()
+    }
+
+    /// The listed swatches nothing uses, in the Swatches panel's order: neither named by an object
+    /// or a style nor part of what a swatch in use is made from. Special swatches are left out. A
+    /// hidden tint keeps its base, so deleting these leaves no tint without one.
+    pub fn unused_swatches(&self) -> Vec<String> {
+        let counts = self.swatch_ref_counts();
+        let placed = self.placed_spot_swatches();
+        let by_name: HashMap<&str, &Swatch> = self.swatches.iter().rev().map(|w| (w.name.as_str(), w)).collect();
+        let keeps_base = |w: &Swatch| w.hidden && matches!(w.value, SwatchValue::Tint { .. });
+        let mut todo: Vec<&Swatch> =
+            self.swatches.iter().filter(|w| counts.contains_key(&w.name) || placed.contains(&w.name) || keeps_base(w)).collect();
+        let mut used: HashSet<&str> = HashSet::new();
+        while let Some(w) = todo.pop() {
+            if used.insert(w.name.as_str()) {
+                todo.extend(w.references().iter().filter_map(|n| by_name.get(n.as_str()).copied()));
+            }
+        }
+        let unused = |n: &String| by_name.get(n.as_str()).is_some_and(|w| !w.locked) && !used.contains(n.as_str());
+        self.swatch_display_order().into_iter().filter(unused).collect()
+    }
+
+    /// The names of the listed swatches as the Swatches panel shows them: the ones in no colour
+    /// group, then each group's, each once.
+    pub fn swatch_display_order(&self) -> Vec<String> {
+        let listed: HashSet<&str> = self.swatches.iter().filter(|w| !w.hidden).map(|w| w.name.as_str()).collect();
+        let grouped: HashSet<&str> = self.color_groups.iter().flat_map(|g| &g.swatches).map(String::as_str).collect();
+        let loose = self.swatches.iter().map(|w| w.name.as_str()).filter(|n| !grouped.contains(n));
+        let members = self.color_groups.iter().flat_map(|g| &g.swatches).map(String::as_str);
+        let mut seen = HashSet::new();
+        loose.chain(members).filter(|n| listed.contains(n) && seen.insert(*n)).map(str::to_string).collect()
+    }
+
+    /// The spot swatches that placed graphics print with, which can't be deleted while the graphic
+    /// is there. None are recorded yet.
+    pub fn placed_spot_swatches(&self) -> BTreeSet<String> {
+        BTreeSet::new()
+    }
+
     /// Copy from `src` what `items` of this document (pasted from `src`) name and this document
     /// lacks: the paragraph and character styles of the text in their frames (with the styles
     /// those are based on), and the swatches named in their fills, strokes and effects, in the
     /// text, tables and anchored objects of their frames, in the adopted styles, and the swatches
-    /// those are built from (a tint's base, a gradient's stop swatches). A style or a visible
-    /// swatch whose name this document has keeps this document's definition. A hidden swatch (an
-    /// unnamed colour or gradient a paste made) whose name this document has with another
-    /// definition comes in under a free name, and the pasted references follow it, so the pasted
-    /// objects keep their own colours. Returns the names of the paragraph and character styles
-    /// that came in, whose shortcuts are as `src` had them.
-    pub fn adopt_styles_and_swatches(&mut self, src: &Document, items: &[ItemId]) -> AdoptedStyles {
+    /// those are built from (a tint's base, a gradient's stop swatches). A style whose name this
+    /// document has keeps this document's definition; a swatch follows `swatches`
+    /// ([`Document::adopt_swatches`]), and so do the pasted references to one that comes in under a
+    /// new name. Returns the names of the paragraph and character styles that came in, whose
+    /// shortcuts are as `src` had them.
+    pub fn adopt_styles_and_swatches(&mut self, src: &Document, items: &[ItemId], swatches: &mut SwatchAdoption) -> AdoptedStyles {
         let ids: Vec<ItemId> = items.iter().copied().filter(|id| self.item(*id).is_some()).collect();
         let mut copies: Vec<Item> = ids.iter().filter_map(|id| self.item(*id).cloned()).collect();
-        let (changed, adopted) = self.adopt_names(src, &mut copies, None);
+        let (changed, adopted) = self.adopt_names(src, &mut copies, None, swatches);
         if changed {
             for (id, copy) in ids.iter().zip(copies) {
                 if let Some(it) = self.item_mut(*id) {
@@ -430,20 +610,20 @@ impl Document {
     /// [`Document::adopt_styles_and_swatches`] for `items` given as values: objects about to be
     /// anchored in text, which [`Document::item`] doesn't find. Their frames' stories are this
     /// document's.
-    pub fn adopt_item_styles_and_swatches(&mut self, src: &Document, items: &mut [Item]) -> AdoptedStyles {
-        self.adopt_names(src, items, None).1
+    pub fn adopt_item_styles_and_swatches(&mut self, src: &Document, items: &mut [Item], swatches: &mut SwatchAdoption) -> AdoptedStyles {
+        self.adopt_names(src, items, None, swatches).1
     }
 
     /// [`Document::adopt_styles_and_swatches`] for text `slice` copied from `src`, about to be
     /// pasted into a story of this document. The stories of its anchored frames are this
     /// document's.
-    pub fn adopt_text_styles_and_swatches(&mut self, src: &Document, slice: &mut Story) -> AdoptedStyles {
-        self.adopt_names(src, &mut [], Some(slice)).1
+    pub fn adopt_text_styles_and_swatches(&mut self, src: &Document, slice: &mut Story, swatches: &mut SwatchAdoption) -> AdoptedStyles {
+        self.adopt_names(src, &mut [], Some(slice), swatches).1
     }
 
-    /// The adoption for pasted `items` and text `slice`: true when a hidden swatch came in under a
-    /// new name and `items` changed, and the styles adopted.
-    fn adopt_names(&mut self, src: &Document, items: &mut [Item], slice: Option<&mut Story>) -> (bool, AdoptedStyles) {
+    /// The adoption for pasted `items` and text `slice`: true when a swatch came in under a new
+    /// name and `items` may have changed, and the styles adopted.
+    fn adopt_names(&mut self, src: &Document, items: &mut [Item], slice: Option<&mut Story>, swatches: &mut SwatchAdoption) -> (bool, AdoptedStyles) {
         let used = RefCell::new(BTreeSet::new());
         let collect = |v: &mut String| {
             used.borrow_mut().insert(v.clone());
@@ -482,15 +662,10 @@ impl Document {
             }
         }
         // The swatches those are built from, from `src`.
-        let mut renamed = std::collections::BTreeMap::new();
-        let added = self.take_swatches(src, used.into_inner(), &mut renamed);
-        let changed = !renamed.is_empty();
+        self.adopt_swatches(&src.swatches, used.into_inner(), swatches);
+        let changed = !swatches.renamed.is_empty();
         if changed {
-            let rename = |v: &mut String| {
-                if let Some(new) = renamed.get(v.as_str()) {
-                    *v = new.clone();
-                }
-            };
+            let rename = |v: &mut String| swatches.follow(v);
             let r = Names { visit: &rename };
             for it in items.iter_mut() {
                 r.item(it, 0);
@@ -518,24 +693,14 @@ impl Document {
                 r.chars(&mut c.chars);
             }
         }
-        // An adopted gradient's stops show this document's colour for a swatch it already had.
-        if added > 0 {
-            self.refresh_gradient_stops();
-        }
-        (changed, AdoptedStyles { paragraph: adopted.0, character: adopted.1, swatches: renamed })
+        (changed, AdoptedStyles { paragraph: adopted.0, character: adopted.1 })
     }
 
     /// Bring from `src` the swatches that the styles added since `before` name (styles brought
     /// from `src` after the paste's own swatches came), and give those styles the new names of
-    /// the hidden swatches that came under one: the paste's (`renamed`, name there → name here)
-    /// and those only the styles name. So the styles name the copied swatches, never this
-    /// document's of the same name.
-    pub fn adopt_swatches_of_styles_since(
-        &mut self,
-        src: &Document,
-        before: &crate::styles::Styles,
-        renamed: &std::collections::BTreeMap<String, String>,
-    ) {
+    /// the swatches that came under one: the paste's (`swatches`) and those only the styles name.
+    /// So the styles name the copied swatches, never this document's of the same name.
+    pub fn adopt_swatches_of_styles_since(&mut self, src: &Document, before: &crate::styles::Styles, swatches: &mut SwatchAdoption) {
         let mut since = (*self.styles).clone();
         since.paragraph.retain(|s| before.para(&s.name).is_none());
         since.character.retain(|s| before.char_style(&s.name).is_none());
@@ -548,145 +713,120 @@ impl Document {
         };
         // Collecting changes nothing, but the walk takes what it visits mutably.
         Names { visit: &collect }.styles(&mut since);
-        let mut renamed = renamed.clone();
-        let added = self.take_swatches(src, used.into_inner(), &mut renamed);
-        if !renamed.is_empty() {
-            let rename = |v: &mut String| {
-                if let Some(new) = renamed.get(v.as_str()) {
-                    *v = new.clone();
-                }
-            };
-            let n = Names { visit: &rename };
-            let styles = self.styles_mut();
-            for p in styles.paragraph.iter_mut().filter(|s| before.para(&s.name).is_none()) {
-                n.para(&mut p.para);
-                n.chars(&mut p.chars);
-            }
-            for c in styles.character.iter_mut().filter(|s| before.char_style(&s.name).is_none()) {
-                n.chars(&mut c.chars);
-            }
-            for c in styles.cell.iter_mut().filter(|s| !before.cell.iter().any(|b| b.name == s.name)) {
-                n.cell_style(c);
-            }
-            for t in styles.table.iter_mut().filter(|s| !before.table.iter().any(|b| b.name == s.name)) {
-                n.table_style(t);
-            }
+        self.adopt_swatches(&src.swatches, used.into_inner(), swatches);
+        if swatches.renamed.is_empty() {
+            return;
         }
-        // An adopted gradient's stops show this document's colour for a swatch it already had.
-        if added > 0 {
-            self.refresh_gradient_stops();
+        let rename = |v: &mut String| swatches.follow(v);
+        let n = Names { visit: &rename };
+        let styles = self.styles_mut();
+        for p in styles.paragraph.iter_mut().filter(|s| before.para(&s.name).is_none()) {
+            n.para(&mut p.para);
+            n.chars(&mut p.chars);
+        }
+        for c in styles.character.iter_mut().filter(|s| before.char_style(&s.name).is_none()) {
+            n.chars(&mut c.chars);
+        }
+        for o in styles.object.iter_mut().filter(|s| before.object_style(&s.name).is_none()) {
+            n.object_style(o);
+        }
+        for c in styles.cell.iter_mut().filter(|s| !before.cell.iter().any(|b| b.name == s.name)) {
+            n.cell_style(c);
+        }
+        for t in styles.table.iter_mut().filter(|s| !before.table.iter().any(|b| b.name == s.name)) {
+            n.table_style(t);
         }
     }
 
-    /// Copy from `src` the swatches in `used`, with the swatches they are built from (a tint's
-    /// base, a gradient's stop swatches), in `src`'s order so they line up in the Swatches panel
-    /// as they did there. One this document lacks comes as it is. A hidden one this document has
-    /// with another value comes under a free name, added to `renamed` (name there → name here),
-    /// which may already hold renames from the same source; those are kept, not added again. The
-    /// added swatches' own references follow `renamed`. Returns how many were added.
-    fn take_swatches(&mut self, src: &Document, used: BTreeSet<String>, renamed: &mut std::collections::BTreeMap<String, String>) -> usize {
-        let mut needed = BTreeSet::new();
-        let mut fresh = BTreeSet::new();
-        let mut todo: Vec<String> = used.into_iter().collect();
-        while let Some(name) = todo.pop() {
-            let Some(w) = src.swatch(&name) else { continue };
-            if let Some(here) = self.swatch(&name) {
-                if !w.hidden || here.value == w.value || renamed.contains_key(&name) {
+    /// Bring swatch `w` from another document or a file into this one and return the name it has
+    /// here: its own when this document has none of that name or defines it alike, else the first
+    /// free numbered one ("Red 2"). What `w` is made from is named as in this document.
+    pub fn adopt_swatch(&mut self, w: &Swatch) -> String {
+        let mut op = SwatchAdoption::default();
+        self.adopt_swatches(std::slice::from_ref(w), BTreeSet::from([w.name.clone()]), &mut op);
+        op.renamed.remove(&w.name).unwrap_or_else(|| w.name.clone())
+    }
+
+    /// Bring the swatches `names` of `src` into this document, with the swatches they are made
+    /// from (a tint's base, a gradient's stop swatches), after its own and in `src`'s order.
+    ///
+    /// - One this document has none of that name for comes in as it is.
+    /// - One this document defines alike, once its base and stops have their names here, is not
+    ///   added; a listed one shows this document's if that was hidden.
+    /// - One this document defines differently follows `op.clash`; a new name goes into
+    ///   `op.renamed`, for the caller to give what names the swatch. What the added swatches are
+    ///   made from follows it here.
+    ///
+    /// Every document has the special swatches, so its own are always used. Names already in
+    /// `op.renamed` came in with an earlier call.
+    pub fn adopt_swatches(&mut self, src: &[Swatch], names: BTreeSet<String>, op: &mut SwatchAdoption) -> AdoptedSwatches {
+        let theirs: HashMap<&str, (usize, &Swatch)> = src.iter().enumerate().rev().map(|(i, w)| (w.name.as_str(), (i, w))).collect();
+        let mine: HashMap<String, Swatch> = self.swatches.iter().rev().map(|w| (w.name.clone(), w.clone())).collect();
+        let special = |w: &Swatch| mine.get(&w.name).is_some_and(|here| here.locked || w.is_special());
+        let kept = |w: &Swatch| op_keeps(op.clash, w) && mine.contains_key(&w.name);
+
+        // What a swatch is made from comes before it, so its references have their names here when
+        // it is compared.
+        let mut order: Vec<(usize, &Swatch)> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut todo: Vec<((usize, &Swatch), bool)> = names.iter().rev().filter_map(|n| theirs.get(n.as_str())).map(|w| (*w, false)).collect();
+        while let Some((at, made_from_done)) = todo.pop() {
+            let w = at.1;
+            if made_from_done {
+                order.push(at);
+                continue;
+            }
+            if op.renamed.contains_key(&w.name) || !seen.insert(w.name.as_str()) {
+                continue;
+            }
+            todo.push((at, true));
+            if !special(w) && !kept(w) {
+                todo.extend(w.references().iter().filter_map(|n| theirs.get(n.as_str())).map(|w| (*w, false)));
+            }
+        }
+
+        let mut out = AdoptedSwatches::default();
+        let (mut added, mut shown): (Vec<(usize, Swatch)>, HashSet<String>) = (Vec::new(), HashSet::new());
+        let mut new_names: HashSet<String> = HashSet::new();
+        for (i, w) in order {
+            let mut w = w.clone();
+            w.map_references(&mut |v| op.follow(v));
+            match mine.get(&w.name) {
+                None => {}
+                Some(_) if special(&w) || op_keeps(op.clash, &w) => {
+                    out.reused.push(w.name);
                     continue;
                 }
-                let taken = |n: &str| self.swatch(n).is_some() || renamed.values().any(|r| r == n) || src.swatch(n).is_some();
-                let free = crate::styles::Styles::unique_name(taken, &name);
-                renamed.insert(name.clone(), free);
-                fresh.insert(name.clone());
-            } else if !needed.insert(name.clone()) {
-                continue;
-            }
-            match &w.value {
-                SwatchValue::Tint { base, .. } => todo.push(base.clone()),
-                SwatchValue::Gradient { gradient } => todo.extend(gradient.stops.iter().filter_map(|s| s.swatch.clone())),
-                _ => {}
-            }
-        }
-        let mut added = BTreeSet::new();
-        for w in &src.swatches {
-            if let Some(new) = renamed.get(&w.name).filter(|_| fresh.contains(&w.name)) {
-                self.swatches.push(Swatch { name: new.clone(), ..w.clone() });
-                added.insert(new.clone());
-            } else if needed.contains(&w.name) && self.swatch(&w.name).is_none() {
-                self.swatches.push(w.clone());
-                added.insert(w.name.clone());
-            }
-        }
-        if !renamed.is_empty() {
-            let rename = |v: &mut String| {
-                if let Some(new) = renamed.get(v.as_str()) {
-                    *v = new.clone();
+                Some(here) if here.same_definition(&w) => {
+                    if here.hidden && !w.hidden && op.clash == SwatchClash::Number {
+                        shown.insert(w.name.clone());
+                    }
+                    out.reused.push(w.name);
+                    continue;
                 }
-            };
-            let r = Names { visit: &rename };
-            for w in self.swatches.iter_mut().filter(|w| added.contains(&w.name)) {
-                match &mut w.value {
-                    SwatchValue::Tint { base, .. } => r.s(base),
-                    SwatchValue::Gradient { gradient } => gradient.stops.iter_mut().for_each(|s| r.o(&mut s.swatch)),
-                    _ => {}
+                Some(_) => {
+                    let taken = |n: &str| mine.contains_key(n) || new_names.contains(n) || seen.contains(n);
+                    let free = crate::styles::Styles::unique_name(taken, &w.name);
+                    op.renamed.insert(w.name.clone(), free.clone());
+                    w.name = free;
                 }
             }
+            new_names.insert(w.name.clone());
+            added.push((i, w));
         }
-        added.len()
-    }
-
-    /// Copy from `src` the swatches that this document's styles name and its styles `before` did
-    /// not (the styles that came from `src` since), which this document lacks, with the swatches
-    /// those are built from. Returns how many were added.
-    pub fn adopt_style_swatches(&mut self, src: &Document, before: &crate::styles::Styles) -> usize {
-        // The styles that came in, by kind and name; collecting changes nothing, but the walk
-        // takes what it visits mutably.
-        let mut added = (*self.styles).clone();
-        added.paragraph.retain(|s| before.para(&s.name).is_none());
-        added.character.retain(|s| before.char_style(&s.name).is_none());
-        added.object.retain(|s| before.object_style(&s.name).is_none());
-        added.cell.retain(|s| !before.cell.iter().any(|b| b.name == s.name));
-        added.table.retain(|s| !before.table.iter().any(|b| b.name == s.name));
-        let used = RefCell::new(BTreeSet::new());
-        let collect = |v: &mut String| {
-            used.borrow_mut().insert(v.clone());
-        };
-        Names { visit: &collect }.styles(&mut added);
-        let n = self.adopt_named(&src.swatches, used.into_inner());
-        // Gradients that came with the styles show this document's colours for their stops.
-        self.refresh_gradient_stops();
-        n
-    }
-
-    /// Copy from `src` the swatches in `used` that this document lacks, with the swatches they are
-    /// built from (a tint's base, a gradient's stop swatches), in `src`'s order so they line up in
-    /// the Swatches panel as they did there. Returns how many were added.
-    fn adopt_named(&mut self, src: &[Swatch], used: BTreeSet<String>) -> usize {
-        let find = |name: &str| src.iter().find(|w| w.name == name);
-        let mut needed = BTreeSet::new();
-        let mut todo: Vec<String> = used.into_iter().collect();
-        while let Some(name) = todo.pop() {
-            if self.swatch(&name).is_some() || !needed.insert(name.clone()) {
-                continue;
-            }
-            match find(&name).map(|w| &w.value) {
-                Some(SwatchValue::Tint { base, .. }) => todo.push(base.clone()),
-                Some(SwatchValue::Gradient { gradient }) => todo.extend(gradient.stops.iter().filter_map(|s| s.swatch.clone())),
-                _ => {}
-            }
+        for w in self.swatches.iter_mut().filter(|w| shown.contains(&w.name)) {
+            w.hidden = false;
         }
-        let mut added = 0;
-        for w in src {
-            if needed.contains(&w.name) && self.swatch(&w.name).is_none() {
-                self.swatches.push(w.clone());
-                added += 1;
-            }
+        added.sort_by_key(|(i, _)| *i);
+        for (_, w) in added {
+            out.added.push(w.name.clone());
+            self.swatches.push(w);
         }
         // An adopted gradient's stops show this document's colour for a swatch it already had.
-        if added > 0 {
+        if !out.added.is_empty() {
             self.refresh_gradient_stops();
         }
-        added
+        out
     }
 
     /// Copy from `src` the paragraph styles `paras` and character styles `chars` this document
@@ -717,6 +857,12 @@ impl Document {
         }
         adopted
     }
+}
+
+/// Whether an arriving swatch `w` gives way to this document's of the same name without a look at
+/// the definitions.
+fn op_keeps(clash: SwatchClash, w: &Swatch) -> bool {
+    clash == SwatchClash::Keep && !w.hidden
 }
 
 /// The character styles paragraph attributes `p` apply: drop cap, nested, line and GREP styles.
