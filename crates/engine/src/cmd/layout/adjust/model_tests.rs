@@ -682,8 +682,8 @@ impl<'a> Check<'a> {
         pages.first().copied().filter(|_| clear)
     }
 
-    fn edge_table(&self, page: usize, x: f64) -> Option<&Table> {
-        self.edge_page(page, x).map(|i| &self.tables[i][0])
+    fn edge_table(&self, page: usize, x: f64, side: Side) -> Option<&Table> {
+        self.edge_page(page, x, side).map(|i| &self.tables[i][0])
     }
 
     /// Whether `x` is over page `i` and its bleed, or on one of its edges.
@@ -695,40 +695,53 @@ impl<'a> Check<'a> {
         Some(on_page_edge(x - g.x)? || on_page_edge(x - g.x - g.axes[0].size)?)
     }
 
-    /// The page an upright edge at `x` goes by: its object's, or the neighbour it lies over while
-    /// both pages stay in one spread. An edge on an edge of its object's page is not over the
-    /// neighbour.
-    fn edge_page(&self, page: usize, x: f64) -> Option<usize> {
-        let together = |i: usize| i != page && self.new[i].spread == self.new[page].spread;
-        let others: Vec<usize> = self.pages_of(self.old[page].spread).into_iter().filter(|&i| together(i)).collect();
-        if others.is_empty() || self.at_page(page, x)? {
+    /// The page an upright edge at `x` goes by: its object's, when it is over that or on one of its
+    /// edges; else the page on the object's side of the edge, a hundredth of a point into the
+    /// object. Pages that don't stay beside the object's page don't count.
+    fn edge_page(&self, page: usize, x: f64, side: Side) -> Option<usize> {
+        let together = |i: usize| self.new[i].spread == self.new[page].spread;
+        let pages = self.pages_of(self.old[page].spread);
+        if !pages.iter().any(|&i| i != page && together(i)) || self.at_page(page, x)? {
             return Some(page);
         }
-        for &i in &others {
-            if self.at_page(i, x)? {
-                return Some(i);
+        let inside = if side == Side::Lo { x + ON_EDGE } else { x - ON_EDGE };
+        for &i in &pages {
+            let (left, right) = (self.old[i].x, self.old[i].x + self.old[i].axes[0].size);
+            if (inside - left).abs() < VAGUE || (inside - right).abs() < VAGUE {
+                return None;
+            }
+            if left < inside && inside < right {
+                return Some(if together(i) { i } else { page });
             }
         }
-        // Past the outer edge of a neighbour the rules say nothing.
-        let past_neighbour = others.iter().any(|&i| (x < self.old[page].x) == (self.old[i].x < self.old[page].x));
-        (!past_neighbour).then_some(page)
+        // Past the pages it is in the bleed of the outer one, or further out, where the rules say
+        // nothing unless that is the object's own page.
+        let outer = pages.iter().copied().min_by(|&a, &b| {
+            let away = |i: usize| (self.old[i].x - x).max(x - self.old[i].x - self.old[i].axes[0].size);
+            away(a).total_cmp(&away(b))
+        })?;
+        if outer == page || !together(outer) {
+            return Some(page);
+        }
+        self.at_page(outer, x)?.then_some(outer)
     }
 
     /// Whether one of `pages` is the page of an object or one that an upright edge of it lies over:
-    /// a change of any of them moves it.
+    /// a change of any of them moves it. So does a page in between that pushes them apart.
     fn reached(&self, pages: &[bool], page: usize, from: Rect) -> Option<bool> {
         if pages[page] {
             return Some(true);
         }
         let mut open = false;
-        for x in [from.x0, from.x1] {
-            match self.edge_page(page, x) {
-                Some(i) if pages[i] => return Some(true),
+        let went = |i: usize| self.new[i].x - self.old[i].x;
+        for (x, side) in [(from.x0, Side::Lo), (from.x1, Side::Hi)] {
+            match self.edge_page(page, x, side) {
+                Some(i) if pages[i] || went(i) != went(page) => return Some(true),
                 Some(_) => {}
                 None => open = true,
             }
         }
-        let any = self.pages_of(self.old[page].spread).iter().any(|&i| pages[i]);
+        let any = self.pages_of(self.old[page].spread).iter().any(|&i| pages[i] || went(i) != went(page));
         if open && any { None } else { Some(false) }
     }
 
@@ -740,7 +753,9 @@ impl<'a> Check<'a> {
             return vec![edges(page)];
         }
         let beside = |i: &usize| self.new[*i].spread == self.new[page].spread;
-        self.pages_of(self.old[page].spread).into_iter().filter(beside).map(edges).collect()
+        let mut pages: Vec<usize> = self.pages_of(self.old[page].spread).into_iter().filter(beside).collect();
+        pages.sort_by(|&a, &b| self.old[a].x.total_cmp(&self.old[b].x));
+        pages.into_iter().map(edges).collect()
     }
 
     /// Nothing but the page's own move happened to these.
@@ -939,7 +954,7 @@ impl<'a> Check<'a> {
         let zone = self.rules.snap_zone;
         let down = &self.tables[page][1];
         let filled = [0, 1].map(|axis| fills(extents[axis], &self.page_edges(page, axis)));
-        let edges = [from.x0, from.x1].map(|x| self.edge_table(page, x));
+        let edges = [(from.x0, Side::Lo), (from.x1, Side::Hi)].map(|(x, side)| self.edge_table(page, x, side));
         let want = [
             place(extents[0], &filled[0], edges, &self.tables[page][0], zone, resize),
             place(extents[1], &filled[1], [Some(down); 2], down, zone, resize),
@@ -1221,6 +1236,10 @@ fn object(rng: &mut Rng, d: &mut Document, layers: &Layers, g: &Geo, beside: Opt
             let (left, right) = if q.x > g.x { (g, q) } else { (q, g) };
             let across = whole(rng, right.x + right.axes[0].size - left.x);
             x = (left.x + across.0, left.x + across.1);
+            // Into the bleed on one side: the centre is then on a page also where two are equal.
+            if rng.chance(40) {
+                x.0 = left.bled().x0;
+            }
         } else {
             let far = q.x + edge(rng, q, 0);
             if q.x > g.x { x.1 = far.max(x.0 + 40.0) } else { x.0 = far.min(x.1 - 40.0) }
@@ -1349,10 +1368,11 @@ fn fill_document(rng: &mut Rng, mut d: Document, objects: usize) -> Session {
         *index += 1;
     }
     let pages = geos(&d);
-    let beside = |i: usize| pages.iter().find(|q| q.spread == pages[i].spread && q.id != pages[i].id);
     for _ in 0..objects {
         let i = rng.below(pages.len());
-        let it = object(rng, &mut d, &layers, &pages[i], beside(i));
+        let others: Vec<&Geo> = pages.iter().filter(|q| q.spread == pages[i].spread && q.id != pages[i].id).collect();
+        let beside = if others.is_empty() { None } else { Some(rng.pick(&others)) };
+        let it = object(rng, &mut d, &layers, &pages[i], beside);
         add(&mut d, pages[i].spread, it);
     }
     for si in 0..d.spreads.len() {
@@ -1590,4 +1610,39 @@ fn margins_that_close_the_box_are_refused_and_change_nothing() {
             assert_eq!(s.doc().unwrap().history.undo.len(), steps, "facing {facing}: the refused {cmd} {params} left an undo step");
         }
     }
+}
+
+/// One spread of `n` facing pages; `keep`: it doesn't shuffle, so Document Setup leaves it whole.
+fn long_spread(rng: &mut Rng, n: usize, sizes_differ: bool, right_to_left: bool, keep: bool) -> Document {
+    let mut d = Document::new(&NewDocument { right_to_left_binding: right_to_left, ..some_document(rng, n, true) });
+    let pages: Vec<_> = d.spreads.iter().flat_map(|sp| sp.pages.iter().cloned()).collect();
+    d.spreads.truncate(1);
+    let sp = Arc::make_mut(&mut d.spreads[0]);
+    (sp.pages, sp.allow_shuffle) = (pages, !keep);
+    if sizes_differ {
+        for p in &mut sp.pages {
+            (p.width, p.height) = (rng.grid(300.0, 900.0), rng.grid(300.0, 900.0));
+        }
+    }
+    sp.relayout();
+    d
+}
+
+/// Edges where two other pages meet, and pages between those an object ends on.
+#[test]
+fn spreads_of_three_and_four_pages_follow_the_model() {
+    let mut exact = 0;
+    for kind in 0..16usize {
+        let case = format!("{} pages, sizes differ {}, right to left {}, kept {}", 3 + kind % 2, kind & 2 != 0, kind & 4 != 0, kind & 8 != 0);
+        let mut rng = Rng::new(600 + kind as u64);
+        let n = 3 + kind % 2;
+        let d = long_spread(&mut rng, n, kind & 2 != 0, kind & 4 != 0, kind & 8 != 0);
+        let mut s = fill_document(&mut rng, d, 70);
+        for zone in [0.0, rng.pick(&[3.0, 72.0])] {
+            let (cmd, params) = change(&mut rng, n, true);
+            let rules = rules(&mut rng, zone);
+            exact += run(&mut s, &case, cmd, &params, &rules);
+        }
+    }
+    assert!(exact > 700, "the model placed only {exact} extents");
 }
