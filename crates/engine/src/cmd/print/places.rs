@@ -53,8 +53,9 @@ fn path_start(text: &str) -> Option<usize> {
     for (at, c) in text.char_indices() {
         let starts_word = before.is_none_or(|b: char| b.is_whitespace() || OPENING.contains(&b) || matches!(b, '=' | ',' | ':' | ';'));
         let rest = &text[at..];
-        // After a colon two slashes belong to a URL.
-        if starts_word && is_path(rest) && !(before == Some(':') && rest.starts_with("//")) {
+        // A URL is hidden whole, as an address.
+        let in_url = || rest.starts_with("//") || text[..at].split(char::is_whitespace).next_back().is_some_and(|word| word.contains("://"));
+        if starts_word && is_path(rest) && !(before == Some(':') && in_url()) {
             return Some(at);
         }
         before = Some(c);
@@ -227,6 +228,7 @@ mod tests {
             "Secret/cover.pdf",
             "file:///home/ana/cover.pdf",
             "ipp://ana.example.com:631/printers/x",
+            "http://192.0.2.15:631/ana/cover.pdf",
             "socket://192.0.2.15",
             "192.0.2.15",
             "192.0.2.15:9100",

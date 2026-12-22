@@ -22,4 +22,4 @@ Leave the printer's own page layout features off, such as several pages per shee
 
 ## When a print fails
 
-The dialog stays open and says what went wrong and what to try. **Copy details** copies a report without your document's text, file names or network addresses, to send to whoever looks after the printer. **Save as PDF…** saves the same job as a file.
+The dialog stays open and says what went wrong and what to try. **Copy details** copies a report to send to whoever looks after the printer. It names the printer and the document's title, and leaves out the document's text, file paths and network addresses. **Save as PDF…** saves the same job as a file.

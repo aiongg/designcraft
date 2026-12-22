@@ -25,7 +25,7 @@ pub(in crate::dialogs) fn copy_back(lang: &str, d: &mut Dialog, choices: DriverC
         }
     }
     let color = mode(d);
-    let named = |id: &str| tr(lang, MODES.iter().find(|(mode, _)| *mode == id).map_or("", |(_, name)| name));
+    let named = |id: &str| tr(lang, MODES.iter().find(|(mode, _)| *mode == id).map_or("", |(_, name)| *name));
     // A driver set to colour only takes grey away: it doesn't choose between the colour modes.
     let next = match (choices.grayscale, color.as_str()) {
         (Some(true), "unchanged") => Some("gray"),

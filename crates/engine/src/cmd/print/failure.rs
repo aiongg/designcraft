@@ -97,7 +97,7 @@ pub struct PrintFailure {
     /// What `file.print` answered.
     pub message: String,
     /// What a user can pass on to whoever helps: the step, the printer, the job's title, how the job was sent and the message.
-    /// It has nothing of the pages, no file path and no network address in it.
+    /// It has nothing of the pages in it, and no file path or network address that `places` knows.
     pub details: String,
 }
 
