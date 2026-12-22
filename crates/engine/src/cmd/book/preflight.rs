@@ -678,17 +678,19 @@ fn listed(names: &[&str]) -> String {
 
 /// Does what `p`, the parameters of output command `cmd`, asks for with `preflight`, as
 /// `cmd::preflight::gate` does for one document: checks the book's `documents` (indices) before
-/// anything is written. Each is checked as its file is, which is what a book's output reads, with
-/// the profile it opens with and the scope of the Preflight Options. A document that can't be
+/// anything is written, with the scope of the Preflight Options. `live` says what the output takes,
+/// so that the same is checked: false, every document's file, with the profile it opens with; true,
+/// a document open in the session as it is there, unsaved changes included, with the profile it has
+/// in its window, and the others' files. A document that can't be
 /// checked refuses like an error. The result becomes the book's latest preflight. Returns the
 /// warning for the command's result.
-pub(crate) fn book_preflight_gate(s: &mut Session, cmd: &str, p: &Value, documents: &[usize]) -> Result<Option<String>> {
+pub(crate) fn book_preflight_gate(s: &mut Session, cmd: &str, p: &Value, documents: &[usize], live: bool) -> Result<Option<String>> {
     let gate = Gate::read(cmd, p)?;
     if gate == Gate::Off || documents.is_empty() {
         return Ok(None);
     }
     let (scope, profiles) = (s.prefs.preflight.scope(), Profiles::of(s));
-    let mut run = start(s, cmd, documents, None, scope, profiles, false)?;
+    let mut run = start(s, cmd, documents, None, scope, profiles, live)?;
     let results = complete(s, &mut run);
     let (mut errors, mut warnings) = (0, 0);
     let (mut faulty, mut names, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
@@ -738,5 +740,6 @@ pub(super) fn export_gate(s: &mut Session, p: &Value) -> Result<Option<String>> 
         Some(counts) => super::export_parts(&counts, p)?.into_iter().map(|(i, _)| i).collect(),
         None => all,
     };
-    book_preflight_gate(s, CMD, p, &documents)
+    // The export reads the files.
+    book_preflight_gate(s, CMD, p, &documents, false)
 }
