@@ -153,11 +153,12 @@ fn registration_is_reported_once_per_object_but_for_thin_strokes() {
 }
 
 /// The document one case of [`registration_is_found_wherever_it_paints`] changes: a text frame of
-/// two columns and a dashed object.
+/// two columns, a dashed object and a greyscale image.
 struct Paint<'a> {
     d: &'a mut designcraft_doc::Document,
     frame: designcraft_doc::ItemId,
     dashed: designcraft_doc::ItemId,
+    image: designcraft_doc::ItemId,
     story: designcraft_doc::StoryId,
     /// The swatch to paint with.
     swatch: String,
@@ -177,6 +178,14 @@ impl Paint<'_> {
         let swatch = self.swatch.clone();
         f(self.d.item_mut(self.dashed).unwrap(), &swatch);
     }
+    /// Turns on a drop shadow in the swatch on one level of `item`.
+    fn shadow(&mut self, item: designcraft_doc::ItemId, level: designcraft_doc::Level) {
+        let it = self.d.item_mut(item).unwrap();
+        let mut transparency = it.transparency(level).unwrap();
+        transparency.effects.drop_shadow.on = true;
+        transparency.effects.drop_shadow.color = self.swatch.clone();
+        assert!(it.set_transparency(level, transparency));
+    }
     /// Puts a table of two rows and columns, changed by `f`, in the text.
     fn table(&mut self, f: impl FnOnce(&mut designcraft_doc::Table, &str)) {
         let mut table = designcraft_doc::Table::new(1, 2, 2, 0, 0, 100.0);
@@ -193,12 +202,19 @@ const PAINTS: &[(&str, &str, fn(&mut Paint))] = &[
     ("fill", "fill", |p| p.dashed(|it, s| it.fill = designcraft_doc::Fill::swatch(s))),
     ("stroke", "stroke", |p| p.dashed(|it, s| it.stroke.swatch = s.into())),
     ("stroke gap", "stroke gap", |p| p.dashed(|it, s| it.stroke.gap_swatch = s.into())),
-    ("drop shadow", "effect colour", |p| {
-        p.dashed(|it, s| {
-            it.effects.drop_shadow.on = true;
-            it.effects.drop_shadow.color = s.into();
-        });
+    ("image", "image colour", |p| {
+        let fill = designcraft_doc::Fill::swatch(&p.swatch);
+        let designcraft_doc::Content::Graphic(g) = &mut p.d.item_mut(p.image).unwrap().content else { panic!("an image") };
+        g.fill = fill;
     }),
+    ("shadow of the object", "effect colour", |p| p.shadow(p.dashed, designcraft_doc::Level::Object)),
+    ("shadow of the fill", "effect colour", |p| {
+        p.dashed(|it, _| it.fill = designcraft_doc::Fill::swatch("[Black]"));
+        p.shadow(p.dashed, designcraft_doc::Level::Fill);
+    }),
+    ("shadow of the stroke", "effect colour", |p| p.shadow(p.dashed, designcraft_doc::Level::Stroke)),
+    ("shadow of the text", "effect colour", |p| p.shadow(p.frame, designcraft_doc::Level::Text)),
+    ("shadow of the graphic", "effect colour", |p| p.shadow(p.image, designcraft_doc::Level::Graphic)),
     ("bevel shadow", "effect colour", |p| {
         p.dashed(|it, s| {
             it.effects.bevel.on = true;
@@ -281,6 +297,11 @@ fn painted(swatches: &[designcraft_doc::color::Swatch], paint: fn(&mut Paint)) -
     // Long enough to reach the second column.
     let text = "Words that run on. ".repeat(60);
     let frame = run(&mut s, "frame.create", json!({"rect": [72, 72, 472, 372], "content": "text", "text": text}));
+    run(&mut s, "selection.set", json!({"ids": []}));
+    let mut grey = std::io::Cursor::new(Vec::new());
+    image::GrayImage::from_fn(8, 8, |x, _| image::Luma([x as u8 * 30])).write_to(&mut grey, image::ImageFormat::Png).unwrap();
+    let grey = designcraft_engine::cmd::base64_encode(grey.get_ref());
+    let image = run(&mut s, "file.place", json!({"base64": grey, "name": "grey.png", "x": 300, "y": 500, "width": 72}))["id"].clone();
     let id = |v: &Value| designcraft_doc::ItemId(v.as_u64().unwrap());
     let st = s.doc_mut().unwrap();
     let d = std::sync::Arc::make_mut(&mut st.doc);
@@ -288,7 +309,7 @@ fn painted(swatches: &[designcraft_doc::color::Swatch], paint: fn(&mut Paint)) -
     d.swatches.extend(swatches.iter().cloned());
     let swatch = swatches.last().map_or_else(|| "[Registration]".into(), |s| s.name.clone());
     let story = designcraft_doc::StoryId(frame["story"].as_u64().unwrap());
-    paint(&mut Paint { d, frame: id(&frame["id"]), dashed: id(&dashed), story, swatch });
+    paint(&mut Paint { d, frame: id(&frame["id"]), dashed: id(&dashed), image: id(&image), story, swatch });
     st.bump_revision();
     let r = run(&mut s, "preflight.run", json!({}));
     of_kind(&r, "registrationUsed").iter().map(|i| i["message"].as_str().unwrap().to_owned()).collect()
@@ -323,6 +344,7 @@ fn registration_is_found_wherever_it_paints() {
 fn registration_that_paints_nothing_is_not_reported() {
     let unused: &[(&str, fn(&mut Paint))] = &[
         ("effect off", |p| p.dashed(|it, s| it.effects.drop_shadow.color = s.into())),
+        ("shadow of a fill that isn't there", |p| p.shadow(p.dashed, designcraft_doc::Level::Fill)),
         ("no underline", |p| p.chars(|c, s| c.underline_color = Some(s.into()))),
         ("gap of a solid stroke", |p| {
             p.dashed(|it, s| {
