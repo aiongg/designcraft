@@ -1112,6 +1112,8 @@ pub struct OutputBytes {
     pub warning: Option<String>,
     /// The bytes are the asset's preview, not the original (a missing or unreadable link).
     pub proxied: bool,
+    /// Why the original isn't used, when its preview stands in for it.
+    pub unavailable: Option<Unavailable>,
 }
 
 impl Asset {
@@ -1120,11 +1122,12 @@ impl Asset {
     /// there is neither.
     pub fn output_bytes(&self) -> std::result::Result<OutputBytes, Unavailable> {
         match self.data.load_for_output() {
-            Ok((bytes, false)) => Ok(OutputBytes { bytes, warning: None, proxied: false }),
+            Ok((bytes, false)) => Ok(OutputBytes { bytes, warning: None, proxied: false, unavailable: None }),
             Ok((bytes, true)) => Ok(OutputBytes {
                 bytes,
                 warning: Some(format!("the linked file `{}` has changed; the file on disk is used", self.name)),
                 proxied: false,
+                unavailable: None,
             }),
             Err(e) => {
                 let proxy = self.proxy.as_ref().and_then(|p| p.data.load().ok());
@@ -1133,6 +1136,7 @@ impl Asset {
                         bytes,
                         warning: Some(format!("the linked file `{}` is unavailable ({e}); its preview is used", self.name)),
                         proxied: true,
+                        unavailable: Some(e),
                     }),
                     None => Err(e),
                 }

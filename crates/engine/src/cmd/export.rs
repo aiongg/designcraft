@@ -15,12 +15,15 @@ mod images;
 pub(crate) mod jobs;
 pub use images::{image_export_parts, image_export_size, image_files};
 mod include;
+pub(crate) mod missing_links;
 pub use jobs::{ExportErrorKind, JobInfo, JobProgress, JobState, JobWatch, hints as export_hints};
 mod names;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use names::files_in;
-pub use names::{NameParts, file_names};
+pub use names::{NameParts, file_name as valid_file_name, file_names};
 mod pdf;
+mod pdf_check;
+pub use pdf_check::{ExportCheck, ExportCheckEnd};
 mod pdf_job;
 mod pdf_options;
 mod pdf_rules;
@@ -38,12 +41,12 @@ pub(crate) use pdf::content_warnings;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use pdf::pdf_export;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use pdf::{all_hidden, document_options, page_counts};
-pub(crate) use pdf::{check_pdf_options, pages_param, pdf_report, with_their_spreads};
+pub(crate) use pdf::{all_hidden, document_options};
+pub(crate) use pdf::{check_pdf_options, page_counts, pages_param, pdf_report, with_their_spreads};
 pub(crate) use pdf::{flatten_settings, options, pdf_to_analyze, print_pdf};
 pub(crate) use pdf_job::page_limit;
 pub use pdf_job::{export_pdf_files, oversized_pages};
-pub(crate) use pdf_options::refuse_file_export_only;
+pub(crate) use pdf_options::{refuse_file_export_only, refuse_for_print};
 pub use pdf_rules::{PdfState, Unavailable, unavailable as pdf_unavailable};
 pub use presets::{DEFAULT_PRESET, find as find_pdf_preset, pdf_preset, pdf_preset_description, pdf_presets};
 pub use registry::specs;

@@ -80,18 +80,32 @@ mod transitions;
 mod version;
 mod whole_fonts;
 pub use export::{
-    BookletKind, BookletOptions, GrayPage, booklet_pairs, drawn_children, export_booklet, export_pdf, export_pdf_with_report,
-    export_pdf_with_report_progress, export_pdf_with_report_progress_cancel, gray_pdf, item_exported, layer_exported, merge_pdfs, print_color,
-    sheet_areas, sheet_sizes, sheet_spreads, shown_parent_items,
+    BookletKind, BookletOptions, Contents, GrayPage, Place, PlacedImage, booklet_pairs, drawn_children, export_booklet, export_contents, export_pdf,
+    export_pdf_with_report, export_pdf_with_report_progress, export_pdf_with_report_progress_cancel, gray_pdf, item_exported, layer_exported,
+    merge_pdfs, placed_images, print_color, sheet_areas, sheet_sizes, sheet_spreads, shown_parent_items, spot_inks,
 };
 pub use finish::{Finish, Finished, Protection, Thumbnail, finish};
-pub use flatten::{PageFlattening, PageRegion, RasterReason, RegionKind, analyze_page, has_transparency, spots_within, to_pdf13};
+pub use flatten::{PageFlattening, PageRegion, RasterReason, RegionKind, analyze_page, has_transparency, layers_flattened, spots_within, to_pdf13};
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
 pub use pdfx1a::check_pdfx1a;
 pub use pdfx3::check_pdfx3;
 pub use profiles::{ProfilePolicy, check_profiles};
 pub use transitions::{add_blend_space, add_catalog_entries, add_page_entries, add_transitions, first_page_ref};
 pub use version::mark_pdf13;
+
+/// What keeps `pdf` from meeting `standard`, by this crate's checkers. None for PDF/A, which is written only when it is
+/// met, and without a standard.
+pub fn standard_issues(standard: Standard, pdf: &[u8]) -> Vec<String> {
+    let mut issues = match standard {
+        Standard::PdfX4 => check_pdfx4(pdf),
+        Standard::PdfX1a => check_pdfx1a(pdf),
+        Standard::PdfX3 => check_pdfx3(pdf),
+        Standard::None | Standard::PdfA2b => Vec::new(),
+    };
+    // A checker's `warning: …` is no miss of the standard.
+    issues.retain(|issue| !issue.starts_with("warning: "));
+    issues
+}
 
 /// PDF standard to target.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -424,6 +438,8 @@ pub struct ExportReport {
     /// What keeps the file from meeting its standard, without the standard's name; each is a
     /// warning too.
     pub standard_issues: Vec<String>,
+    /// The placed files that weren't found, each with its warning in `warnings`.
+    pub not_found: Vec<(designcraft_doc::AssetId, String)>,
     /// What flattening did to each PDF page ([`PdfOptions::flatten`]); empty when none was asked for.
     pub flattened: Vec<PageFlattening>,
 }

@@ -82,7 +82,7 @@ impl<'a> ListLabels<'a> {
 
     /// [`ListLabels::next`] giving `f` the paragraph's attributes and, when it is numbered, the
     /// count at it; `None` when it has no label.
-    fn visit<'s, T>(
+    pub fn visit<'s, T>(
         &mut self,
         k: usize,
         r: &Range<usize>,

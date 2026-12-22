@@ -21,7 +21,7 @@
 //! # Ok::<(), craft_xml::Error>(())
 //! ```
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use craft_idml::model::GraphicKind;
@@ -103,8 +103,7 @@ enum Off {
     Stated(&'static [(&'static str, &'static str)]),
     /// It doesn't state this count, or states none.
     NoneOf(&'static str),
-    /// Its corners are all alike, so the properties for one corner alone don't matter
-    /// ([`shared_corner`]), or none that it states has a shape.
+    /// What it states of its corners fits in one shape and one radius ([`shared_corner`]).
     CornersAlike,
     /// It isn't a cell that shows a graphic, and doesn't state that it clips one: a text cell or
     /// a cell style can hold the options of a graphic cell without being one.
@@ -117,7 +116,7 @@ impl Off {
             Off::Never => false,
             Off::Stated(values) => states_only(el, values),
             Off::NoneOf(count) => el.num(count).is_none_or(|n| n <= 0.0),
-            Off::CornersAlike => states_only(el, &CORNERS.map(|(option, _)| (option, "None"))) || shared_corner(el).is_some(),
+            Off::CornersAlike => shared_corner(el).is_some_and(|corner| corner.whole),
             Off::NotGraphicCell => el.boolean("ClipContentToGraphicCell") != Some(true) && !is_graphic_cell(el),
         }
     }
@@ -137,21 +136,31 @@ const CORNERS: [(&str, &str); 4] = [
     ("BottomRightCornerOption", "BottomRightCornerRadius"),
 ];
 
-/// The shape and the radius of all four corners, when they agree. Corners without a shape agree
-/// whatever their radii are; a radius no corner states is `None`.
-fn shared_corner(el: &El) -> Option<(String, Option<String>)> {
+/// What the older properties, one shape and one radius for all corners, can say of an element's.
+struct SharedCorner {
+    option: Option<String>,
+    radius: Option<String>,
+    /// They say all that the element does.
+    whole: bool,
+}
+
+/// The older properties for the four corners of `el`: when it states the same shape for all of
+/// them, that shape, with their radius; when it states no shape but one radius for all, that. Of
+/// different radii the first is taken. A radius stated for some corners only is left out, since the
+/// others have the style's; so is any other mixture, since the style can give the rest.
+fn shared_corner(el: &El) -> Option<SharedCorner> {
     let options = CORNERS.map(|(option, _)| el.value(option));
-    let [Some(option), others @ ..] = &options else { return None };
-    if others.iter().any(|o| o.as_ref() != Some(option)) {
+    let radii = CORNERS.map(|(_, radius)| el.num(radius));
+    let one_shape = options.iter().all(|o| *o == options[0]);
+    let one_radius = radii.iter().all(|r| *r == radii[0]);
+    if !one_shape || (options[0].is_none() && !(one_radius && radii[0].is_some())) {
         return None;
     }
-    let radii = CORNERS.map(|(_, radius)| el.num(radius));
-    let [radius, others @ ..] = &radii;
-    if others.iter().all(|r| r == radius) {
-        Some((option.clone(), radius.map(craft_idml::value::num)))
-    } else {
-        (option == "None").then(|| (option.clone(), None))
-    }
+    let radius = if radii.iter().all(Option::is_some) { radii[0].map(craft_idml::value::num) } else { None };
+    let [option, ..] = options;
+    // A corner without a shape has no radius to lose.
+    let whole = one_radius || option.as_deref() == Some("None");
+    Some(SharedCorner { option, radius, whole })
 }
 
 /// Is `el` a cell with a graphic in it? No attribute this crate knows marks a graphic cell, so a
@@ -430,8 +439,8 @@ pub struct VersionReport {
     /// References removed, from elements that stay, because what they pointed at was left out.
     pub references: usize,
     /// Elements left out because the reference they stand for was removed: a hyperlink whose
-    /// source or destination went.
-    pub orphaned: usize,
+    /// source or destination went. How many of each element.
+    pub orphaned: BTreeMap<String, usize>,
     /// What could not be left out of `target` without losing story content, so raised the version.
     pub raised: Vec<Raised>,
 }
@@ -449,8 +458,7 @@ pub struct Dropped {
     /// Those of `count` that used the feature. Writers state many properties with the value that
     /// turns the feature off; leaving those out loses nothing. An element that states only part of
     /// a setting, such as a border's colour without whether there is a border, counts as using it:
-    /// the rest can come from a style. Corners that are all alike are written as one shape and
-    /// radius, so they don't count.
+    /// the rest can come from a style. Corners that one shape and one radius describe don't count.
     pub used: usize,
 }
 
@@ -470,8 +478,9 @@ pub struct Raised {
 ///   A part that isn't IDML (`META-INF/container.xml`) comes back unchanged.
 /// - An element newer than the version is left out with its contents, and so is a newer property,
 ///   as an attribute or in `<Properties>`.
-/// - Four corners with the same options are written as `CornerOption` and `CornerRadius`, which
-///   have no corner of their own and which [`craft_idml::model`] reads for a corner without options.
+/// - Four corners of the same shape are written as `CornerOption` and `CornerRadius`, which have no
+///   corner of their own and which [`craft_idml::model`] reads for a corner without options. Of
+///   different radii one is kept, and the element counts as [`Dropped::used`].
 /// - A newer element that holds story content, or a frame that shows a story, is kept: the version
 ///   is raised to the oldest that has it, and [`VersionReport::raised`] says so. Story content is
 ///   text, and also the tables and anchored objects among it. It is never left out.
@@ -490,7 +499,7 @@ pub struct Raised {
 pub fn for_version<N>(mut parts: Vec<(N, El)>, target: ExportVersion) -> (Vec<(N, El)>, VersionReport) {
     let raised = content_holders(&parts, target);
     let written = raised.iter().map(|r| r.feature.since).fold(target, ExportVersion::max);
-    let mut report = VersionReport { target, written, dropped: Vec::new(), references: 0, orphaned: 0, raised };
+    let mut report = VersionReport { target, written, dropped: Vec::new(), references: 0, orphaned: BTreeMap::new(), raised };
     if written == ExportVersion::default() {
         return (parts, report);
     }
@@ -655,10 +664,18 @@ fn drop_properties(el: &mut El, dropped: &mut Dropped) {
         dropped.count += 1;
         dropped.used += usize::from(!off);
     }
-    if let Some((option, radius)) = corner {
-        el.set_attr("CornerOption", option);
-        if let Some(radius) = radius {
-            el.set_attr("CornerRadius", radius);
+    if let Some(corner) = corner {
+        for (key, value) in [("CornerOption", corner.option), ("CornerRadius", corner.radius)] {
+            let Some(value) = value else { continue };
+            // In place of one in the other spelling.
+            for node in &mut el.children {
+                if let Node::El(props) = node
+                    && props.local() == "Properties"
+                {
+                    props.children.retain(|p| !matches!(p, Node::El(p) if p.local() == key));
+                }
+            }
+            el.set_attr(key, value);
         }
     }
 }
@@ -758,16 +775,6 @@ const NEEDED: &[(&str, &str)] = &[
     ("Hyperlink", "Source"),
     ("Hyperlink", "Destination"),
     ("HyperlinkPageItemSource", "SourcePageItem"),
-    ("HyperlinkPageDestination", "DestinationPage"),
-    // `ColorGroup`'s swatches are read by this alone.
-    ("ColorGroupSwatch", "SwatchItemRef"),
-    // `Gradient::stops` leaves out a stop without a colour.
-    ("GradientStop", "StopColor"),
-    // An index entry's target, which `IndexValues` and `PageReference` always write.
-    ("CrossReference", "ReferencedTopic"),
-    ("PageReference", "ReferencedTopic"),
-    // DesignCraft's import skips a section without its first page.
-    ("Section", "PageStart"),
 ];
 
 /// The references `el` means nothing without, in either spelling.
@@ -784,6 +791,8 @@ struct Ids {
     longest: usize,
     /// The lengths in bytes that ids have.
     lengths: BTreeSet<usize>,
+    /// The first words of the ids.
+    starts: HashSet<String>,
 }
 
 impl Ids {
@@ -823,7 +832,8 @@ impl Ids {
         let kept: HashSet<String> = copies.into_keys().collect();
         let longest = gone.iter().chain(&kept).map(|id| id.split(' ').count()).max().unwrap_or(1).min(MAX_ID_WORDS);
         let lengths = gone.iter().chain(&kept).map(String::len).collect();
-        Ids { gone, kept, longest, lengths }
+        let starts = gone.iter().chain(&kept).filter_map(|id| id.split(' ').next()).map(str::to_string).collect();
+        Ids { gone, kept, longest, lengths, starts }
     }
 
     /// Does `el` go because a reference it needs is gone? One that holds story content stays.
@@ -845,7 +855,7 @@ impl Ids {
             el.children.retain(|n| {
                 let Node::El(e) = n else { return true };
                 if self.orphans(e) {
-                    report.orphaned += 1;
+                    *report.orphaned.entry(e.local().to_string()).or_default() += 1;
                     return false;
                 }
                 let gone = e.attr("type") == Some("object") && self.gone.contains(e.text().trim());
@@ -894,19 +904,22 @@ impl Ids {
     /// The ids `value` lists, the longest known id first where names have spaces. An unknown word
     /// is an id of its own in a `list`; anywhere else it means the value isn't a list.
     ///
-    /// Only a stretch as long as some id is looked up, so that a value of many words costs little
-    /// when an id has many too.
+    /// Only a stretch that starts and is as long as some id is looked up, so that a value of many
+    /// words costs little when an id has many too.
     fn split<'v>(&self, value: &'v str, list: bool) -> Option<Vec<&'v str>> {
         let known = |id: &str| self.gone.contains(id) || self.kept.contains(id);
         let most = self.lengths.last().copied().unwrap_or(0);
         let mut ids = Vec::new();
         let mut rest = value.trim();
         while !rest.is_empty() {
-            let ends = rest.match_indices(' ').map(|(i, _)| i).chain([rest.len()]).take(self.longest).take_while(|end| *end <= most);
-            let known_end = ends.filter(|end| self.lengths.contains(end) && rest.get(..*end).is_some_and(known)).last();
+            let word = rest.find(' ').unwrap_or(rest.len());
+            let known_end = rest.get(..word).filter(|word| self.starts.contains(*word)).and_then(|_| {
+                let ends = rest.match_indices(' ').map(|(i, _)| i).chain([rest.len()]).take(self.longest).take_while(|end| *end <= most);
+                ends.filter(|end| self.lengths.contains(end) && rest.get(..*end).is_some_and(known)).last()
+            });
             let end = match known_end {
                 Some(end) => end,
-                None if list => rest.find(' ').unwrap_or(rest.len()),
+                None if list => word,
                 None => return None,
             };
             let (id, after) = rest.split_at(end);

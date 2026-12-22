@@ -20,6 +20,8 @@ mod combined_close_glyph;
 mod compose_using;
 #[cfg(not(target_arch = "wasm32"))]
 mod distribute_locks;
+#[cfg(not(target_arch = "wasm32"))]
+mod export_check;
 mod export_page_input;
 #[cfg(not(target_arch = "wasm32"))]
 mod export_pdf_options;

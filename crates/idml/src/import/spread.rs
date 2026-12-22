@@ -189,7 +189,8 @@ impl<'r> Importer<'r> {
                 p.parent = None;
             }
         }
-        Spread { id, pages: out_pages, items: items.into(), parent, allow_shuffle: model_spread.allow_shuffle(), hidden: false, flatten: None }
+        let flatten = if master { None } else { flattening(model_spread) };
+        Spread { id, pages: out_pages, items: items.into(), parent, allow_shuffle: model_spread.allow_shuffle(), hidden: false, flatten }
     }
 
     /// Override pairs of the parent spread at `index` in `self.parents`, read from `model_spread`.
@@ -311,5 +312,33 @@ impl<'r> Importer<'r> {
                 found
             })
         })
+    }
+}
+
+/// How the spread is flattened when it doesn't follow the output's preset. Custom settings it
+/// doesn't state are the defaults, and those out of range are brought into it.
+fn flattening(spread: &craft_idml::model::Spread) -> Option<designcraft_doc::SpreadFlatten> {
+    use designcraft_doc::{FlattenerSettings, SpreadFlatten};
+    match spread.values.prop("FlattenerOverride")?.trim() {
+        "None" => Some(SpreadFlatten::None),
+        "Custom" => {
+            let mut settings = FlattenerSettings::default();
+            let own = spread.children.iter().find_map(|child| match child {
+                craft_idml::model::SpreadChild::Other(el) if el.local() == "FlattenerPreference" => Some(crate::xml::from_craft(el.clone())),
+                _ => None,
+            });
+            if let Some(own) = own {
+                let ppi = |key: &str| own.num(key).map(|v| (v.round() as u32).clamp(FlattenerSettings::MIN_PPI, FlattenerSettings::MAX_PPI));
+                settings.line_art_ppi = ppi("LineArtAndTextResolution").unwrap_or(settings.line_art_ppi);
+                settings.gradient_ppi = ppi("GradientAndMeshResolution").unwrap_or(settings.gradient_ppi);
+                settings.raster_vector_balance =
+                    own.num("RasterVectorBalance").map_or(settings.raster_vector_balance, |v| (v.round() as u32).min(100));
+                settings.clip_complex_regions = own.boolean("ClipComplexRegions").unwrap_or(settings.clip_complex_regions);
+                settings.outline_strokes = own.boolean("ConvertAllStrokesToOutlines").unwrap_or(settings.outline_strokes);
+                settings.outline_text = own.boolean("ConvertAllTextToOutlines").unwrap_or(settings.outline_text);
+            }
+            Some(SpreadFlatten::Custom { settings })
+        }
+        _ => None,
     }
 }

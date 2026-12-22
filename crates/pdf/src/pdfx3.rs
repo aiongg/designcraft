@@ -12,23 +12,36 @@ const X1A_VERSION: &str = "PDF/X-1:2003";
 /// information and in the XMP metadata.
 const X1A_CONFORMANCE: [&str; 2] = ["/GTS_PDFXConformance(PDF/X-1a:2003)", "<pdfx:GTS_PDFXConformance>PDF/X-1a:2003</pdfx:GTS_PDFXConformance>"];
 
-/// `text`, a message about a PDF/X-1a file, for a PDF/X-3 one.
-fn renamed(text: &str) -> String {
-    text.replace("PDF/X-1a", "PDF/X-3")
+/// `text`, a message about a PDF/X-1a file, for a PDF/X-3 one. The names of placed graphics in it (`pages`) stay.
+fn renamed(text: &str, pages: &[PageGraphics]) -> String {
+    const X1A: &str = "PDF/X-1a";
+    let mut names: Vec<&str> = pages.iter().flat_map(|p| &p.graphics).map(String::as_str).filter(|n| n.contains(X1A) && text.contains(n)).collect();
+    // The longest first: one name can be part of another.
+    names.sort_by_key(|n| std::cmp::Reverse(n.len()));
+    let mark = |i: usize| format!("\u{0}{i}\u{0}");
+    let mut out = text.to_owned();
+    for (i, name) in names.iter().enumerate() {
+        out = out.replace(name, &mark(i));
+    }
+    out = out.replace(X1A, "PDF/X-3");
+    for (i, name) in names.iter().enumerate() {
+        out = out.replace(&mark(i), name);
+    }
+    out
 }
 
 /// The PDF/X-3 file for `pdf`, the PDF/X-4 print file: see [`flatten_x1a`].
 pub(crate) fn flatten_x3(pdf: &[u8], dpi: f32, pages: &[PageGraphics], output: &OutputSettings, warnings: &mut Vec<String>) -> Result<Vec<u8>> {
     let in_x3_words = |e| match e {
-        PdfError::Write(m) => PdfError::Write(renamed(&m)),
-        PdfError::Failed { on, item, message } => PdfError::Failed { on, item, message: renamed(&message) },
-        PdfError::Unsupported(m) => PdfError::Unsupported(renamed(&m)),
+        PdfError::Write(m) => PdfError::Write(renamed(&m, pages)),
+        PdfError::Failed { on, item, message } => PdfError::Failed { on, item, message: renamed(&message, pages) },
+        PdfError::Unsupported(m) => PdfError::Unsupported(renamed(&m, pages)),
         e => e,
     };
     let mut found = Vec::new();
     let flat = flatten_x1a(pdf, dpi, pages, &mut found).map_err(in_x3_words)?;
     let flat = write_condition(flat, output).map_err(in_x3_words)?;
-    warnings.extend(found.iter().map(|w| renamed(w)));
+    warnings.extend(found.iter().map(|w| renamed(w, pages)));
     identify(flat).ok_or_else(|| PdfError::Write("PDF/X-3: the file's identification couldn't be written".into()))
 }
 
@@ -75,7 +88,7 @@ fn replace(pdf: &mut [u8], from: &str, to: &str) {
 /// colours, which PDF/X-3 allows, doesn't pass.
 pub fn check_pdfx3(pdf: &[u8]) -> Vec<String> {
     const NAMED: &str = "the document information doesn't name";
-    let mut issues: Vec<String> = check_pdfx1a(pdf).iter().filter(|issue| !issue.starts_with(NAMED)).map(|issue| renamed(issue)).collect();
+    let mut issues: Vec<String> = check_pdfx1a(pdf).iter().filter(|issue| !issue.starts_with(NAMED)).map(|issue| renamed(issue, &[])).collect();
     if crate::pdfx_version(pdf).ok().flatten().as_deref() != Some(VERSION) {
         issues.insert(0, format!("{NAMED} {VERSION}"));
     }
@@ -83,4 +96,18 @@ pub fn check_pdfx3(pdf: &[u8]) -> Vec<String> {
         issues.push("the document information names a conformance level, which PDF/X-3 doesn't have".into());
     }
     issues
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A message about a PDF/X-1a file is told of the PDF/X-3 one, but a graphic keeps its name in it.
+    #[test]
+    fn a_graphics_own_name_stays_in_a_message() {
+        let graphics = vec!["PDF/X-1a logo.pdf".to_owned(), "PDF/X-1a logo.pdf.pdf".to_owned()];
+        let pages = [PageGraphics { label: "1".into(), graphics }];
+        let said = renamed("PDF/X-1a: `PDF/X-1a logo.pdf.pdf` and `PDF/X-1a logo.pdf` can't be flattened", &pages);
+        assert_eq!(said, "PDF/X-3: `PDF/X-1a logo.pdf.pdf` and `PDF/X-1a logo.pdf` can't be flattened");
+    }
 }

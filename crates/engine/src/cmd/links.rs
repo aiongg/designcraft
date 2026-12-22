@@ -69,7 +69,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Update Link",
             ["Window", "Links"],
             None,
-            "{asset? | story?} — reload modified links from their files (all when neither); a linked text file is imported again into its story with the import options it was placed with, replacing edits made in the layout; an auto-embedded graphic is read again: still at most 48 KiB it stays auto-embedded, larger it links → {updated, warnings}",
+            "{asset? | assets?: [asset] | story?} — reload modified links from their files (all when none is given); a linked text file is imported again into its story with the import options it was placed with, replacing edits made in the layout; an auto-embedded graphic is read again: still at most 48 KiB it stays auto-embedded, larger it links → {updated, warnings}",
             has_doc,
             update
         ),
@@ -1223,6 +1223,26 @@ fn session_rows(s: &mut Session) -> Result<Vec<Value>> {
     links
 }
 
+/// Those of `ids` whose files changed since they were placed, by the statuses of `links.list`, and
+/// how many of them are still being checked. Where the graphics show isn't looked for.
+pub(crate) fn changed_among(s: &mut Session, ids: &BTreeSet<AssetId>) -> Result<(Vec<AssetId>, usize)> {
+    let mut checks = std::mem::take(&mut s.link_checks);
+    let found = s.doc().map(|st| {
+        let document = st.path.as_deref().map(Path::new);
+        let (mut changed, mut checking) = (Vec::new(), 0usize);
+        for a in ids.iter().filter_map(|id| st.doc.assets.get(id)) {
+            match image_status(a, document, &mut checks.images, Some(&st.links)).0 {
+                "modified" => changed.push(a.id),
+                "checking" => checking = checking.saturating_add(1),
+                _ => {}
+            }
+        }
+        (changed, checking)
+    });
+    s.link_checks = checks;
+    found
+}
+
 /// `links.list`: every used placed graphic, then every linked text file, each with its status.
 /// `files` is what was read this session (a poll reads nothing unchanged); without it no file is
 /// looked at and a status that needs one is `checking` ([`preview_document_links`]). `None` when
@@ -2113,7 +2133,16 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     let document = document.as_deref().map(Path::new);
     let LinkListChecks { text: checks, images, .. } = &mut s.link_checks;
     let (only_asset, only_story) = (p.get("asset").and_then(Value::as_u64), story_param(p));
-    let all = only_asset.is_none() && only_story.is_none();
+    let listed: Option<BTreeSet<u64>> = match p.get("assets") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(ids)) => {
+            let ids = ids.iter().map(Value::as_u64).collect::<Option<_>>();
+            Some(ids.ok_or_else(|| bad("links.update", "`assets` is a list of asset ids"))?)
+        }
+        Some(_) => return Err(bad("links.update", "`assets` is a list of asset ids")),
+    };
+    let all = only_asset.is_none() && only_story.is_none() && listed.is_none();
+    let wanted = |id: AssetId| all || only_asset == Some(id.0) || listed.as_ref().is_some_and(|ids| ids.contains(&id.0));
     // A link craft-docpath refuses is missing, so it is never read or refreshed.
     let resolved = |link: &str| crate::io::document_path(link, document).ok();
     let texts: Vec<(StoryId, String, std::path::PathBuf)> = d
@@ -2128,12 +2157,7 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     let mut fresh = Vec::new();
     // The files are asked here, not the check the open of the document started: until that is in,
     // it says `checking`, and Update would do nothing to a file the Links panel shows as changed.
-    for a in d
-        .assets
-        .values()
-        .filter(|a| (all || only_asset == Some(a.id.0)) && !a.is_icc_profile())
-        .filter(|a| image_status(a, document, images, None).0 == "modified")
-    {
+    for a in d.assets.values().filter(|a| wanted(a.id) && !a.is_icc_profile()).filter(|a| image_status(a, document, images, None).0 == "modified") {
         if let Some(at) = update_source(a, document) {
             fresh.push((a.id, relinked_asset(a, &at, document, true)?));
         }

@@ -84,6 +84,34 @@ fn a_cancel_and_the_start_of_saving_cannot_both_win() {
     assert!(!shared.start_saving());
 }
 
+/// A cancel that was accepted is how the job ends, also when the export had a question or an error to come back with.
+#[test]
+fn an_accepted_cancel_is_how_the_job_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session_with_pages(1);
+    let path = file(&dir, "a.html");
+    let ends: [crate::cmd::Run; 2] = [
+        |_, _| {
+            let _ = step(Step::Finishing);
+            Ok(json!({"needsDecision": true}))
+        },
+        |_, _| {
+            let _ = step(Step::Finishing);
+            Err(EngineError::Other("unreadable image".into()))
+        },
+    ];
+    for run in ends {
+        let gate = gate::Gate::hold(&path, Step::Finishing);
+        let id = queue_run(&mut s, &path, run);
+        gate.reached();
+        s.execute("file.export.cancel", &json!({"id": id})).unwrap();
+        drop(gate);
+        s.wait_for_exports();
+        let job = s.export_job(id).unwrap();
+        assert_eq!((job.state, job.needs_decision, job.error), (JobState::Cancelled, false, None));
+    }
+}
+
 /// The file holds the document as it was when the export started: later edits, and closing the
 /// document, don't reach it, and the export changes nothing in the document.
 #[test]
@@ -142,6 +170,51 @@ fn an_export_never_replaces_an_open_documents_file() {
     s.execute("file.saveAs", &json!({"path": waiting, "allowLoss": true})).unwrap();
 }
 
+/// Every way to open a document asks: Open Recent names its file by a number. The refusal leaves the undo steps of the
+/// commands after it whole.
+#[test]
+fn no_command_opens_a_file_an_export_is_to_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session_with_pages(1);
+    s.prefs.save_format = crate::SaveFormat::Idml;
+    let shared = file(&dir, "shared.idml");
+    s.execute("file.saveACopy", &json!({"path": shared, "allowLoss": true})).unwrap();
+    s.prefs.recent_files = vec![shared.clone()];
+    let hold = file(&dir, "hold.pdf");
+    let gate = gate::Gate::hold(&hold, Step::Preparing);
+    queue(&mut s, "pdf", &hold);
+    gate.reached();
+    queue(&mut s, "idml", &shared);
+    for (id, params) in [("file.open", json!({"path": shared})), ("file.openIdml", json!({"path": shared})), ("file.openRecent", json!({"index": 0}))]
+    {
+        let e = s.execute(id, &params).unwrap_err().to_string();
+        assert!(e.contains("an export is writing this file"), "{id}: {e}");
+    }
+    let undo = |s: &Session| s.doc().unwrap().history.undo.len();
+    let before = undo(&s);
+    s.execute("frame.create", &json!({"rect": [20, 20, 180, 180]})).unwrap();
+    assert_eq!(undo(&s), before + 1);
+    drop(gate);
+    s.wait_for_exports();
+}
+
+/// However many exports follow, one that failed is there to be found; the others make way.
+#[test]
+fn a_failure_is_remembered_until_it_is_dismissed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session_with_pages(1);
+    let path = file(&dir, "a.html");
+    let failed = queue_run(&mut s, &path, |_, _| Err(EngineError::Other("unreadable image".into())));
+    let fine = queue_run(&mut s, &path, |_, _| Ok(json!({})));
+    for _ in 0..=MAX_FINISHED {
+        s.wait_for_exports();
+        queue_run(&mut s, &path, |_, _| Ok(json!({})));
+    }
+    assert!(s.export_job(failed).is_some() && s.export_job(fine).is_none());
+    s.wait_for_exports();
+    s.execute("file.export.dismiss", &json!({"id": failed})).unwrap();
+}
+
 /// A user preset named in a queued export is read when the export starts, not when its turn comes.
 #[test]
 fn a_waiting_export_keeps_the_presets_it_started_with() {
@@ -166,8 +239,8 @@ fn a_waiting_export_keeps_the_presets_it_started_with() {
     assert_eq!((job.state, &job.result.unwrap()["preset"]), (JobState::Done, &settings), "{:?}", job.error);
 }
 
-/// Files appear together, once the whole export has succeeded. A failure or a panic leaves none,
-/// and the queue goes on.
+/// Files appear together, once the whole export has succeeded. A failure or a panic leaves none, also one while they are
+/// put in place, and the queue goes on.
 #[test]
 fn a_failed_export_leaves_no_files() {
     fn two(_: &mut Session, p: &Value) -> Result<Value> {
@@ -212,16 +285,16 @@ fn a_failed_export_leaves_no_files() {
     assert_eq!((state(&s, fine), s.export_job(fine).unwrap().bytes), (JobState::Done, Some(6)));
     assert_eq!(names(&dir), ["one.html", "two.html"]);
 
-    // A folder in the second file's place: the message says that the first one was written.
-    for name in ["one.html", "two.html"] {
-        std::fs::remove_file(dir.path().join(name)).unwrap();
-    }
+    // A folder in the second file's place: the first one stays as it was too.
+    std::fs::write(dir.path().join("one.html"), b"as it was").unwrap();
+    std::fs::remove_file(dir.path().join("two.html")).unwrap();
     std::fs::create_dir(dir.path().join("two.html")).unwrap();
     let blocked = queue_run(&mut s, &path, two);
     s.wait_for_exports();
     let job = s.export_job(blocked).unwrap();
-    assert!(job.state == JobState::Failed && job.error.as_deref().is_some_and(|e| e.contains("1 of 2 files")), "{job:?}");
+    assert!(job.state == JobState::Failed && job.error.as_deref().is_some_and(|e| e.contains("two.html")), "{job:?}");
     assert_eq!(job.hints, ["folder"]);
+    assert_eq!(std::fs::read(dir.path().join("one.html")).unwrap(), b"as it was");
     assert_eq!(names(&dir), ["one.html", "two.html"], "nothing else is left");
 }
 

@@ -13,7 +13,7 @@ use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::list::{List, ListRow};
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::text::TextField;
-use designcraft_engine::cmd::{ExportFormat, export_formats};
+use designcraft_engine::cmd::{ExportFormat, export_formats, valid_file_name};
 use egui::Ui;
 use serde_json::{Value, json};
 
@@ -88,6 +88,8 @@ fn name_problem(name: &str) -> Option<&'static str> {
         Some("The name can't contain / or \\")
     } else if name.chars().any(|c| c.is_control() || r#":*?"<>|"#.contains(c)) {
         Some(r#"The name can't contain : * ? " < > or |"#)
+    } else if valid_file_name(name) != name.trim_end_matches(['.', ' ']) {
+        Some("Windows keeps this name for a device")
     } else {
         None
     }
@@ -114,8 +116,8 @@ fn with_extension(name: &str, format: &ExportFormat) -> String {
 fn shown_name(app: &DesignApp, d: &Dialog) -> String {
     let stem = if app.ui.export_use_doc_name { app.session.active().map_or_else(String::new, |st| st.doc.title.clone()) } else { d.s("name") };
     match chosen(d).filter(|_| app.ui.export_use_doc_name) {
-        // A title may hold characters no file name can.
-        Some(format) => with_extension(&stem.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-"), format),
+        // A title may be no file's name.
+        Some(format) => with_extension(&valid_file_name(&stem), format),
         None => stem,
     }
 }
@@ -261,6 +263,10 @@ pub(crate) fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> 
         name
     } else {
         let folder = std::path::PathBuf::from(d.s("folder"));
+        // The app's own folder, which a short path would start from, is nothing the user sees.
+        if !folder.is_absolute() {
+            return refuse(app, d, "Type the whole path of the folder");
+        }
         if !folder.is_dir() {
             return refuse(app, d, "The folder doesn't exist");
         }
@@ -370,10 +376,12 @@ mod tests {
         assert_eq!(with_extension("Report.idml", pdf), "Report.pdf", "another format's is replaced");
         assert_eq!(with_extension("Report 1.2", pdf), "Report 1.2.pdf", "a dot in the name is no extension");
         assert_eq!(with_extension("photo.jpeg", format("jpeg")), "photo.jpeg");
-        for bad in ["", " ", "..", "a/b", "a\\b", "a:b", "a\nb"] {
+        for bad in ["", " ", "..", "a/b", "a\\b", "a:b", "a\nb", "con", "NUL.pdf"] {
             assert!(name_problem(bad).is_some(), "{bad:?}");
         }
-        assert!(name_problem("Résumé 1.2 (final)").is_none());
+        for good in ["Résumé 1.2 (final)", "Draft no.", "Console"] {
+            assert!(name_problem(good).is_none(), "{good:?}");
+        }
     }
 
     /// Export with a format that has no options writes the file named; a name that can't be one keeps the dialog.
@@ -393,6 +401,10 @@ mod tests {
         crate::dialogs::confirm(&mut app).unwrap_err();
         assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some(EXPORT), "it stays open");
         set(&mut app, "name", json!("Draft"));
+        // There, but only from where the app was started.
+        set(&mut app, "folder", json!("."));
+        crate::dialogs::confirm(&mut app).unwrap_err();
+        set(&mut app, "folder", json!(dir.path()));
         crate::dialogs::confirm(&mut app).unwrap();
         assert!(dir.path().join("Draft.xml").exists() && app.ui.dialog.is_none());
 

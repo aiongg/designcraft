@@ -25,7 +25,7 @@ use crate::cmd::{CommandSpec, bad};
 use crate::snapshot::Snapshot;
 use crate::{EngineError, Result, Session};
 
-/// Finished jobs remembered; the oldest goes first.
+/// Finished jobs remembered; the oldest goes first. One that failed stays until it is dismissed: nobody may have seen it.
 const MAX_FINISHED: usize = 50;
 
 const CANCELLED: &str = "export cancelled";
@@ -180,6 +180,8 @@ impl Shared {
 
     fn finish(&self, end: End) {
         let mut info = self.lock();
+        // It was accepted, whatever the writer made of it: an error, a question.
+        let end = if info.cancelling { End::Cancelled } else { end };
         info.finished_at = now();
         info.cancelling = false;
         match end {
@@ -233,12 +235,14 @@ fn now() -> Option<f64> {
 // ---------- open documents and files being written ----------
 
 /// The files of the open documents, and those unfinished jobs are about to write. An export never
-/// replaces an open document's file behind its back, whichever comes first: opening or saving
-/// there is refused once a job is to write it ([`claim`]), and a job stops at a file that is open
-/// ([`Files::take`]). One lock guards both lists.
+/// replaces an open document's file behind its back, whichever comes first: a document neither
+/// opens from nor is saved to a file a job is to write ([`claim`]), and a job stops at a file that
+/// is open ([`Files::take`]). One lock guards both lists.
 #[derive(Default)]
 struct Files {
     open: Vec<PathBuf>,
+    /// The paths `open` was made from. `None`: a file has been claimed since.
+    named: Option<Vec<String>>,
     /// By job. A job of several files adds each when it makes it.
     writing: Vec<(u64, PathBuf)>,
 }
@@ -247,7 +251,7 @@ impl Files {
     /// Notes that job `id` writes `path`, unless that is an open document's file.
     fn take(&mut self, id: u64, path: &Path) -> std::result::Result<(), String> {
         let path = real(path);
-        if self.open.contains(&path) {
+        if self.open.iter().any(|open| same_file(open, &path)) {
             return Err(format!("{}: a document opened from this file is open: export to another one", path.display()));
         }
         if !self.writing.iter().any(|(job, p)| *job == id && *p == path) {
@@ -264,36 +268,50 @@ fn real(path: &Path) -> PathBuf {
     real(&absolute).or_else(|| Some(real(absolute.parent()?)?.join(absolute.file_name()?))).unwrap_or(absolute)
 }
 
+/// Whether two real paths lead to one file, also where they are spelled in different case.
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    let same = {
+        let target = |path: &Path| crate::io::WriteTarget { path: path.to_path_buf(), existed: true };
+        crate::io::same_existing_write_file(&target(a), &target(b))
+    };
+    #[cfg(target_arch = "wasm32")]
+    let same = false;
+    a == b || same
+}
+
 fn lock(files: &Mutex<Files>) -> MutexGuard<'_, Files> {
     files.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Commands that change which files the open documents have, or write one.
-fn moves_files(id: &str) -> bool {
-    matches!(id, "file.open" | "file.openIdml" | "file.save" | "file.saveAs" | "file.saveACopy" | "file.close")
-}
-
-/// Before the command `id` opens or saves a document: refused for a file an unfinished export is
-/// to write. From here on no export takes that file.
-pub(crate) fn claim(s: &Session, id: &str, params: &Value) -> Result<()> {
-    if !moves_files(id) || !s.exporting(None) {
+/// Called where a document gets the file `path`, opened or about to be written: refused for one an
+/// unfinished export is to write. From here on no export takes that file.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn claim(s: &Session, path: &str) -> Result<()> {
+    if !s.exporting(None) {
         return Ok(());
     }
-    let own = s.active().and_then(|st| st.path.as_deref()).filter(|_| id == "file.save");
-    let Some(path) = params.get("path").and_then(Value::as_str).or(own) else { return Ok(()) };
     let mut files = lock(&s.export_jobs.files);
     let path = real(Path::new(path));
-    if files.writing.iter().any(|(_, p)| *p == path) {
-        return Err(bad(id, format!("{}: an export is writing this file; wait for it or cancel it in Background Tasks", path.display())));
+    if files.writing.iter().any(|(_, writing)| same_file(writing, &path)) {
+        let why = "an export is writing this file; wait for it or cancel it in Background Tasks";
+        return Err(EngineError::Other(format!("{}: {why}", path.display())));
     }
     files.open.push(path);
+    files.named = None;
     Ok(())
 }
 
-/// After such a command: the files of the documents open now.
-pub(crate) fn note_open(s: &Session, id: &str) {
-    if moves_files(id) && s.exporting(None) {
-        lock(&s.export_jobs.files).open = open_files(s);
+/// After every command: the files of the documents open now.
+pub(crate) fn note_open(s: &Session) {
+    if !s.exporting(None) {
+        return;
+    }
+    let mut files = lock(&s.export_jobs.files);
+    let named = s.documents().iter().filter_map(|st| st.path.as_deref());
+    if !files.named.as_ref().is_some_and(|known| known.iter().map(String::as_str).eq(named.clone())) {
+        files.named = Some(named.map(str::to_owned).collect());
+        files.open = open_files(s);
     }
 }
 
@@ -366,6 +384,12 @@ pub(crate) fn pdf_progress(p: designcraft_pdf::ExportProgress) {
         _ => Step::Preparing,
     };
     let _ = step_named(at, &p.page);
+}
+
+/// Puts an error that is about to be returned on page `number`, named `name`: for an export whose pages are files of
+/// their own, each with steps that are no page's.
+pub(crate) fn at_page(number: usize, name: &str) {
+    with_current(|c| c.page = Some((number, name.to_owned())));
 }
 
 /// Notes why the export is about to fail, for the message the user gets: call it just before
@@ -551,8 +575,6 @@ fn export(job: Job) -> End {
     let Job { shared, snapshot, run, params, .. } = job;
     let result = step(Step::Preparing).and_then(|()| run(&mut snapshot.into_session(), &params));
     match result {
-        // Whatever error the writer made of the cancel.
-        Err(_) if shared.lock().cancelling => End::Cancelled,
         Err(EngineError::BadParams { msg, .. }) => failed(msg),
         Err(e) => failed(e.to_string()),
         Ok(result) if result["needsDecision"] == true => End::Done(result),
@@ -561,21 +583,15 @@ fn export(job: Job) -> End {
     }
 }
 
-/// Puts the files kept aside in place.
+/// Puts the files kept aside in place, all or none.
 fn save(result: Value) -> End {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let files = with_current(|c| std::mem::take(&mut c.staged)).unwrap_or_default();
-        let count = files.iter().filter(|f| f.is_file()).count();
-        let mut written = 0;
-        for file in files {
-            let one = usize::from(file.is_file());
-            if let Err(e) = file.put() {
-                blame(ExportErrorKind::Write, None);
-                let before = if written > 0 { format!("; {written} of {count} files were written") } else { String::new() };
-                return failed(format!("{e}{before}"));
-            }
-            written += one;
+        // A folder the user named has to exist: only those the export makes are among the files.
+        if let Err(e) = crate::io::put_all(Path::new(""), files) {
+            blame(ExportErrorKind::Write, None);
+            return failed(e);
         }
     }
     End::Done(result)
@@ -626,9 +642,10 @@ impl Jobs {
     }
 
     fn drop_old(&mut self) {
-        let mut over = self.list.iter().filter(|s| s.lock().state.finished()).count().saturating_sub(MAX_FINISHED);
+        let goes = |s: &Arc<Shared>| matches!(s.lock().state, JobState::Done | JobState::Cancelled);
+        let mut over = self.list.iter().filter(|s| goes(s)).count().saturating_sub(MAX_FINISHED);
         self.list.retain(|s| {
-            let old = over > 0 && s.lock().state.finished();
+            let old = over > 0 && goes(s);
             over -= usize::from(old);
             !old
         });
@@ -667,6 +684,7 @@ pub(crate) fn start(s: &mut Session, spec: &CommandSpec, params: &Value) -> Resu
     {
         let mut files = lock(&jobs.files);
         files.open = open;
+        files.named = None;
         files.take(jobs.last, Path::new(&path)).map_err(|e| bad(id, e))?;
     }
     let info = JobInfo {

@@ -8,6 +8,7 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::io::Write;
 
+use super::export::missing_links;
 use super::{CommandSpec, bad, cmd, has_doc, str_param};
 use crate::{EngineError, Result, Session};
 use designcraft_compose::ComposedStory;
@@ -230,7 +231,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Package…",
             ["File"],
             None,
-            "{dir: folder to create, idml?: true, pdf?: false|true|{…options of file.exportPdf, pageNumbering?, preset? and useDocumentSettings? included (the document's sections and stored PDF export settings)}, instructions?: text} — the document (its placed files relinked to Links/), Links/, the font files that draw its text in Document Fonts/ (fallback fonts included; unless their licence restricts it), an IDML copy (linking the files in Links/, nothing embedded), an optional PDF and a report → {dir, files, report, warnings: link, IDML and PDF export warnings (the IDML copy's include settings it can't hold, such as those of inks without a swatch), and each Bounding Box crop of a PDF that can't be read, which the IDML copy writes with only its size, preset: as file.exportPdf (with a `preset` in `pdf`)}",
+            "{dir: folder to create, idml?: true, pdf?: false|true|{…options of file.exportPdf, pageNumbering?, preset? and useDocumentSettings? included (the document's sections and stored PDF export settings)}, instructions?: text} — the document (its placed files relinked to Links/), Links/, the font files that draw its text in Document Fonts/ (fallback fonts included; unless their licence restricts it), an IDML copy (linking the files in Links/, nothing embedded), an optional PDF and a report → {dir, files, report, warnings: link, IDML and PDF export warnings (without a PDF, also each image whose linked file wasn't found; the IDML copy's include settings it can't hold, such as those of inks without a swatch), and each Bounding Box crop of a PDF that can't be read, which the IDML copy writes with only its size, missingLinks: as file.exportPdf (without a PDF, used \"none\"), preset: as file.exportPdf (with a `preset` in `pdf`)}",
             has_doc,
             package
         ),
@@ -495,6 +496,8 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) | Some(Value::Bool(false)) => None,
         Some(Value::Bool(true)) => Some(json!({})),
         Some(o @ Value::Object(_)) => {
+            // The callers check the keys of `file.package`, not those inside `pdf`.
+            crate::check_params("file.exportPdf", o)?;
             // `pageNumbering`, `preset` and `useDocumentSettings` resolve here; the packaged copy has the document's
             // sections and stored settings.
             let resolved = super::export::effective_params_with(
@@ -510,7 +513,7 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
             super::export::page_limit("file.package", &st.doc, &o)?;
             Some(o)
         }
-        Some(v) => return Err(bad("file.package", format!("`pdf` is true, false or PDF export options, not {v}"))),
+        Some(_) => return Err(bad("file.package", "`pdf` is true, false or PDF export options")),
     };
     let root = OutputRoot::new(dir.clone())?;
     let display_title = st.doc.title.clone();
@@ -560,20 +563,35 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
         let opts = designcraft_idml::ExportOptions { embed_images: false, ..Default::default() };
         let (bytes, idml_warnings) = super::interchange::idml_bytes_as_placed(&packed, &opts)?;
         root.write(&path, &bytes)?;
+        // The package has the document too, so what its IDML copy lacks is named, not asked about.
+        let lost = designcraft_idml::unwritten(&packed);
+        if !lost.is_empty() {
+            warnings.push(format!("The IDML copy lacks part of the document: {}", super::file::idml_losses_text(&lost)));
+        }
         warnings.extend(idml_warnings);
         files.push(path);
         if super::interchange::has_applicable_pdf_layer_overrides(&packed) {
             idml_layer_note = "\nPlaced PDF layers\nThe IDML copy links the placed PDFs, so it shows their file defaults. The DesignCraft document keeps each placement's Object Layer Options choice.\n";
         }
     }
+    let missing_links;
     if let Some(params) = pdf {
         let path = package_output_path(&dir, &title, "pdf")?;
         let pdf = super::export::pdf_report(s, &packed, &s.cache, &params)?;
         root.write(&path, &pdf.bytes)?;
         warnings.extend(super::export::page_limit("file.package", &packed, &params)?);
+        let (_, hidden) = super::export::page_counts(&packed, &params)?;
+        if hidden > 0 {
+            warnings.push(format!("The PDF leaves out {hidden} page(s) on hidden spreads"));
+        }
         warnings.extend(pdf.warnings);
+        missing_links = missing_links::values(&pdf.missing_links);
         warnings.extend(preset.iter().flat_map(super::export::PresetUse::warnings));
         files.push(path);
+    } else {
+        let missing = missing_links::find(&packed, &s.cache, &designcraft_pdf::PdfOptions::default(), &Default::default())?;
+        warnings.extend(missing.iter().map(missing_links::MissingLink::package_warning));
+        missing_links = missing_links::package_values(&missing);
     }
     // The printing instructions first, as the form gave them; then the report: fonts (missing
     // first), links, preflight.
@@ -608,7 +626,7 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
     let report = dir.join("Instructions.txt");
     root.write(&report, r.as_bytes())?;
     files.push(report);
-    let mut out = json!({"dir": dir.to_string_lossy(), "files": files.iter().map(|f| f.to_string_lossy().to_string()).collect::<Vec<_>>(), "report": r, "warnings": warnings});
+    let mut out = json!({"dir": dir.to_string_lossy(), "files": files.iter().map(|f| f.to_string_lossy().to_string()).collect::<Vec<_>>(), "report": r, "warnings": warnings, "missingLinks": missing_links});
     // Its warnings are in the report already.
     if let Some(preset) = preset {
         out["preset"] = preset.value();

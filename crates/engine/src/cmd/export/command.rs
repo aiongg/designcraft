@@ -139,7 +139,10 @@ pub(super) fn export_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     if p.get("background").and_then(Value::as_bool) == Some(true) {
         params.insert("background".into(), json!(true));
     }
-    s.execute(format.command, &Value::Object(params))
+    // The callers check the keys of `file.export`, not of the command its options are for.
+    let params = Value::Object(params);
+    crate::check_params(format.command, &params)?;
+    s.execute(format.command, &params)
 }
 
 pub(super) fn formats_cmd(s: &mut Session, _: &Value) -> Result<Value> {

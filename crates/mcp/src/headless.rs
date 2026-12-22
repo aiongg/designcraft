@@ -21,6 +21,20 @@ pub struct Headless {
     no_window: bool,
 }
 
+/// The background exports it started end before it does: the client that asked for them may have gone without waiting, and
+/// they have nobody else.
+impl Drop for Headless {
+    fn drop(&mut self) {
+        let open: Vec<u64> = self.session.export_jobs().iter().filter(|job| !job.state.finished()).map(|job| job.id).collect();
+        self.session.wait_for_exports();
+        for job in open.into_iter().filter_map(|id| self.session.export_job(id)) {
+            if let Some(error) = job.error {
+                eprintln!("designcraft: export {} ({}): {error}", job.id, job.title);
+            }
+        }
+    }
+}
+
 impl Default for Headless {
     fn default() -> Self {
         Self::new()
