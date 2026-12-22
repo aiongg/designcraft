@@ -54,7 +54,8 @@ pub(crate) fn plan_spread(d: &Document, cache: &Cache, opts: &PdfOptions, si: us
     let Some(sheet) = areas.iter().copied().reduce(|a, b| a.union(b)) else { return Ok(nothing) };
     let whole = SpreadPlan { whole: Some(sheet), objects: Vec::new() };
     let art = TransparentArt::new(d);
-    let mut parents = (0..sp.pages.len()).flat_map(|pi| d.shown_parent_items(SpreadRef::Doc(si), pi));
+    let first = d.first_page_of_spread(si);
+    let mut parents = exported_pages(d, opts, si).into_iter().flat_map(|page| d.shown_parent_items(SpreadRef::Doc(si), page.saturating_sub(first)));
     if parents.any(|s| prints(d, s.item) && art.in_item(s.item, 0)) {
         return Ok(whole);
     }
@@ -73,6 +74,13 @@ pub(crate) fn plan_spread(d: &Document, cache: &Cache, opts: &PdfOptions, si: us
     Ok(if transparent_without(d, cache, opts, si, &objects)? { whole } else { SpreadPlan { whole: None, objects } })
 }
 
+/// The pages of spread `si` (0-based, in the document) that an export with `opts` shows.
+fn exported_pages(d: &Document, opts: &PdfOptions, si: usize) -> Vec<usize> {
+    let first = d.first_page_of_spread(si);
+    let on_spread = first..first.saturating_add(d.spreads.get(si).map_or(0, |sp| sp.pages.len()));
+    on_spread.filter(|page| opts.spreads || opts.pages.as_ref().is_none_or(|pages| pages.contains(page))).collect()
+}
+
 /// Whether the exported pages of spread `si` are still transparent without `objects`. A page that
 /// can't be read counts as transparent.
 fn transparent_without(d: &Document, cache: &Cache, opts: &PdfOptions, si: usize, objects: &[(ItemId, Rect)]) -> Result<bool> {
@@ -85,10 +93,7 @@ fn transparent_without(d: &Document, cache: &Cache, opts: &PdfOptions, si: usize
     if !drawn(&rest, si).iter().any(|s| may_be_transparent(&rest, s.item)) {
         return Ok(false);
     }
-    let first = d.first_page_of_spread(si);
-    let on_spread = first..first.saturating_add(d.spreads.get(si).map_or(0, |sp| sp.pages.len()));
-    let exported = |page: &usize| opts.spreads || opts.pages.as_ref().is_none_or(|pages| pages.contains(page));
-    let pages: Vec<usize> = on_spread.filter(exported).collect();
+    let pages = exported_pages(d, opts, si);
     let count = pages.len();
     let opts = PdfOptions { pages: Some(pages), bleed: opts.bleed, output: opts.output.clone(), compress: false, ..PdfOptions::default() };
     let pdf = crate::cmd::pdf_to_analyze(&rest, cache, &opts, si)?;
