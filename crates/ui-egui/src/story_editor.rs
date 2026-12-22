@@ -2941,7 +2941,9 @@ mod framework {
         output.places.is_some()
             && cx.last.is_some_and(|held| held.stop != stop)
             && pressed.is_some_and(|at| {
-                output.edit.response.rect.contains(at) && ui.clip_rect().contains(at) && ctx.layer_id_at(at).is_none_or(|layer| layer == ui.layer_id())
+                output.edit.response.rect.contains(at)
+                    && ui.clip_rect().contains(at)
+                    && ctx.layer_id_at(at).is_none_or(|layer| layer == ui.layer_id())
             })
     }
 

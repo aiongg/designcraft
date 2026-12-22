@@ -4933,7 +4933,8 @@ fn fitted_text_frame(d: &Document, id: ItemId, height: bool, width: bool, ref_pt
         }
         cache.get(&trial, tf.story, None)
     };
-    let lacks_room = |cs: &designcraft_compose::ComposedStory| cs.frame(id).is_some_and(|ft| designcraft_compose::lacks_rule_room(d, story, ft, &tf.options));
+    let lacks_room =
+        |cs: &designcraft_compose::ComposedStory| cs.frame(id).is_some_and(|ft| designcraft_compose::lacks_rule_room(d, story, ft, &tf.options));
     let initial = compose(r);
     if initial.frame(id).is_none_or(|ft| ft.lines.is_empty()) && !initial.is_overset() {
         return Ok(None);
