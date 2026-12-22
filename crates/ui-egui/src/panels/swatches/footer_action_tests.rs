@@ -8,7 +8,7 @@ use serde_json::json;
 use std::sync::Arc;
 
 use super::list::picked_swatch;
-use super::show;
+use super::{names_swatch, show};
 use crate::DesignApp;
 
 struct State {
@@ -152,8 +152,8 @@ fn installed_new_swatch_uses_real_row_fill_or_stroke_and_one_undo_without_replay
     assert_eq!(calls(&h, journal, "swatch.new").len(), 1);
     undo_once(&mut h);
     assert_eq!(h.state().app.session.active().unwrap().doc.swatches, before);
-    let proxy = h.get_by_label("Fill").rect();
-    click_at(&mut h, proxy.center());
+    let stroke = h.get_by_label("Stroke").rect();
+    click_at(&mut h, stroke.center());
     assert!(h.state().app.ui.stroke_front);
     pick_row(&mut h, "Port Stroke");
     let before = h.state().app.session.active().unwrap().doc.swatches.clone();

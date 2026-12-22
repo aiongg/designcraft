@@ -19,11 +19,11 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 
 use super::marks::{FOLDER, FooterAction, RowMarks, row_marks, with_marks};
-use super::proxy::{Proxy, ProxyButton};
-use super::shared::{GradientDrag, SwatchDrag};
 use crate::DesignApp;
 use crate::i18n::tr;
 use crate::list_select::{ListSelection, NameSelect, SELECT_BY_NAME, applies, multi};
+use crate::widgets::color_drag::{ColorDrag, add_to_swatches};
+use crate::widgets::fill_stroke::FillStrokeProxy;
 
 /// A row of the swatch list: a swatch (top level, or in the colour group `group`) or a colour group's folder.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -240,7 +240,7 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
     let identity = (st.uid, st.identity_epoch);
     let lang = app.ui.language.clone();
     let target = crate::panels::color_target_or_defaults(app);
-    header(app, ui, &doc, target.as_ref());
+    header(app, ui, target.as_ref());
     let fill_cur = target.map(|(fill, _, stroke, _)| if app.ui.stroke_front { stroke } else { fill });
     let rows = rows(ui, &lang, &doc);
     let renamable = |key: &RowKey| key.swatch().and_then(|name| doc.swatch(name)).is_some_and(|sw| !sw.locked);
@@ -263,9 +263,9 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
         .slow_click_rename(picked_any)
         .can_rename(renamable)
         .current(fill_cur.as_deref().and_then(|name| rows.of_swatch(name)))
-        .drag_payload(|drag: &ListDrag<RowKey>| drag.grabbed.swatch().map(|name| SwatchDrag(name.to_owned())))
-        .takes_drop(DropKind::new::<GradientDrag>(DropPlace::Onto, |_, _| true))
-        .takes_drop(DropKind::new::<GradientDrag>(DropPlace::Between, |_, _| true))
+        .drag_payload(|drag: &ListDrag<RowKey>| drag.grabbed.swatch().map(ColorDrag::swatch))
+        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Onto, |_, _| true))
+        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Between, |_, _| true))
         .selection(Bind::bound(app.ui.lists.swatches.of(identity).bound()))
         .show_items(ui, &rows, &mut |_, icx| {
             let Some(data) = rows.0.get(icx.at) else { return ListRow::spacer() };
@@ -338,11 +338,8 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
                 ui.data_mut(|d| d.insert_temp(menu_id, key));
             }
             CollectionEvent::Dropped { payload, .. } => {
-                // An unnamed gradient becomes "New Gradient Swatch"; one that is a swatch already stays one.
-                if let Some(g) = payload.get::<GradientDrag>()
-                    && doc.swatch(&g.0).is_some_and(|w| w.hidden)
-                {
-                    actions.push(Action::Run("swatch.new", json!({"swatch": g.0})));
+                if let Some(drag) = payload.get::<ColorDrag>() {
+                    add_to_swatches(app, drag);
                 }
             }
             _ => {}
@@ -474,23 +471,19 @@ fn row_menu(ui: &mut Ui, lang: &str, doc: &designcraft_doc::Document, picked: &L
     }
 }
 
-/// The top row, as InDesign's: a Fill/Stroke proxy (a click brings the other to the front), Formatting Affects
+/// The top row, as InDesign's: the Fill and Stroke boxes, Formatting Affects
 /// Container / Text, and the tint of the colour in front.
-fn header(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, target: Option<&(String, f32, String, f32)>) {
+fn header(app: &mut DesignApp, ui: &mut Ui, target: Option<&(String, f32, String, f32)>) {
     let lang = app.ui.language.clone();
-    let (fill_sw, stroke_sw) = target.map_or(("[None]", "[Black]"), |(f, _, s, _)| (f.as_str(), s.as_str()));
     let stroke_front = app.ui.stroke_front;
     // With nothing selected InDesign's field reads 100.
     // A tint that differs between the selected cells (NaN) leaves the field empty.
     let tint = target
         .map_or(Some(100.0), |(_, ft, _, st)| Some((f64::from(if stroke_front { *st } else { *ft }) * 100.0).round()).filter(|t| t.is_finite()));
-    let (fill, fill_gradient) = crate::widgets::swatch_colors(doc, fill_sw, 1.0);
-    let (stroke, stroke_gradient) = crate::widgets::swatch_colors(doc, stroke_sw, 1.0);
-    let proxy = Proxy { fill, fill_gradient, stroke, stroke_gradient, stroke_front };
+    let proxy = FillStrokeProxy::new(app, egui::Id::unique("swatches-proxy"));
     ui.add_space(3.0);
     let shown = Row::new().id_salt("swatches-header").show(ui, |ui, _| {
-        let tip = tr(&lang, if stroke_front { "Stroke" } else { "Fill" }).to_owned();
-        let toggle = ProxyButton::new(tip.clone(), proxy.clone()).id_salt("swatches-proxy").tooltip(tip).show(ui).clicked;
+        let boxes = proxy.show(ui);
         let affects = crate::panels::affect_buttons(app, ui, "swatches-affects");
         Text::new(tr(&lang, "Tint:").to_owned()).show(ui);
         let tinted = NumberField::new(tr(&lang, "Tint").to_owned(), Bind::given(tint))
@@ -504,12 +497,10 @@ fn header(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, tar
             .committed()
             .copied()
             .flatten();
-        (toggle, affects, tinted)
+        (boxes, affects, tinted)
     });
-    let Some((toggle, affects, tinted)) = shown.inner else { return };
-    if toggle {
-        let _ = app.run("color.toggleFillStroke", json!({}));
-    }
+    let Some((boxes, affects, tinted)) = shown.inner else { return };
+    boxes.run(app);
     if let Some(on) = affects {
         let _ = app.run("app.formattingAffectsText", json!({"on": on}));
     }

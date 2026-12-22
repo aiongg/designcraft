@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Color, Gradient};
+use crate::{Color, Gradient, GradientKind};
 
 pub const NONE: &str = "[None]";
 pub const PAPER: &str = "[Paper]";
@@ -59,7 +59,157 @@ pub struct Swatch {
     pub hidden: bool,
 }
 
+/// How a gradient swatch runs, for its icon and accessible name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GradientShape {
+    Linear,
+    Radial,
+}
+
+/// What a swatch is, derived from its definition ([`Swatch::kind`]) and never stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SwatchKind {
+    None,
+    Registration,
+    Paper,
+    Black,
+    Process,
+    Spot,
+    Tint,
+    Gradient(GradientShape),
+    /// Reserved: no swatch is one yet.
+    MixedInk,
+}
+
+/// The type filters of the Swatches panel sort swatches into these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SwatchClass {
+    Color,
+    Gradient,
+    /// `[None]`, which every filter shows.
+    NoneSwatch,
+}
+
+impl SwatchKind {
+    pub fn class(self) -> SwatchClass {
+        match self {
+            SwatchKind::None => SwatchClass::NoneSwatch,
+            SwatchKind::Gradient(_) => SwatchClass::Gradient,
+            SwatchKind::Registration
+            | SwatchKind::Paper
+            | SwatchKind::Black
+            | SwatchKind::Process
+            | SwatchKind::Spot
+            | SwatchKind::Tint
+            | SwatchKind::MixedInk => SwatchClass::Color,
+        }
+    }
+}
+
+/// The colour model a swatch is defined in ([`Swatch::mode`]). The order is the one Sort by Color
+/// Values lists the models in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum SwatchMode {
+    Cmyk,
+    Lab,
+    /// Reserved: no swatch is one yet.
+    MixedInk,
+    Rgb,
+    Gray,
+}
+
+/// How many tints of tints are followed to a colour.
+pub const MAX_TINT_DEPTH: u8 = 8;
+
 impl Swatch {
+    pub fn kind(&self) -> SwatchKind {
+        match &self.value {
+            SwatchValue::None => SwatchKind::None,
+            SwatchValue::Registration => SwatchKind::Registration,
+            SwatchValue::Paper { .. } => SwatchKind::Paper,
+            SwatchValue::Color { .. } if self.name == BLACK => SwatchKind::Black,
+            SwatchValue::Color { color_type: ColorType::Process, .. } => SwatchKind::Process,
+            SwatchValue::Color { color_type: ColorType::Spot, .. } => SwatchKind::Spot,
+            SwatchValue::Tint { .. } => SwatchKind::Tint,
+            SwatchValue::Gradient { gradient } => SwatchKind::Gradient(match gradient.kind {
+                GradientKind::Radial => GradientShape::Radial,
+                GradientKind::Linear | GradientKind::Freeform => GradientShape::Linear,
+            }),
+        }
+    }
+
+    /// The swatch whose colour this one shows: itself, or for a tint the colour at the end of its
+    /// bases in `swatches`. `None` when a base is missing or the bases go round in a circle.
+    fn color_source<'a>(&'a self, swatches: &'a [Swatch]) -> Option<&'a Swatch> {
+        let mut w = self;
+        for _ in 0..=MAX_TINT_DEPTH {
+            let SwatchValue::Tint { base, .. } = &w.value else { return Some(w) };
+            w = swatches.iter().find(|s| s.name == *base)?;
+        }
+        None
+    }
+
+    /// Whether the swatch prints as process or spot; a tint prints as its base in `swatches`.
+    /// `None` for `[None]`, `[Paper]`, `[Registration]` and gradients.
+    pub fn color_type(&self, swatches: &[Swatch]) -> Option<ColorType> {
+        match self.color_source(swatches)?.value {
+            SwatchValue::Color { color_type, .. } => Some(color_type),
+            _ => None,
+        }
+    }
+
+    /// The colour model of the swatch; a tint has its base's in `swatches`. `None` for `[None]`,
+    /// `[Registration]` and gradients.
+    pub fn mode(&self, swatches: &[Swatch]) -> Option<SwatchMode> {
+        match self.color_source(swatches)?.value {
+            SwatchValue::Color { color, .. } | SwatchValue::Paper { color } => Some(match color {
+                Color::Cmyk { .. } => SwatchMode::Cmyk,
+                Color::Rgb { .. } => SwatchMode::Rgb,
+                Color::Gray { .. } => SwatchMode::Gray,
+                Color::Lab { .. } => SwatchMode::Lab,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Visits the name of every swatch this one is made from: a tint's base, a gradient's stop
+    /// swatches.
+    pub fn map_references(&mut self, visit: &mut dyn FnMut(&mut String)) {
+        match &mut self.value {
+            SwatchValue::Tint { base, .. } => visit(base),
+            SwatchValue::Gradient { gradient } => gradient.stops.iter_mut().filter_map(|s| s.swatch.as_mut()).for_each(visit),
+            SwatchValue::None | SwatchValue::Paper { .. } | SwatchValue::Registration | SwatchValue::Color { .. } => {}
+        }
+    }
+
+    /// The swatches this one is made from, by name, as [`Swatch::map_references`] visits them.
+    pub fn references(&self) -> Vec<String> {
+        match &self.value {
+            SwatchValue::Tint { base, .. } => vec![base.clone()],
+            SwatchValue::Gradient { gradient } => gradient.stops.iter().filter_map(|s| s.swatch.clone()).collect(),
+            SwatchValue::None | SwatchValue::Paper { .. } | SwatchValue::Registration | SwatchValue::Color { .. } => Vec::new(),
+        }
+    }
+
+    /// Whether two swatches are defined alike, whatever their names. A gradient stop that takes
+    /// its colour from a swatch is compared by that swatch, not by the colour it last had.
+    pub fn same_definition(&self, other: &Swatch) -> bool {
+        let (SwatchValue::Gradient { gradient: a }, SwatchValue::Gradient { gradient: b }) = (&self.value, &other.value) else {
+            return self.value == other.value;
+        };
+        a.kind == b.kind
+            && a.stops.len() == b.stops.len()
+            && a.stops.iter().zip(&b.stops).all(|(x, y)| {
+                x.offset == y.offset
+                    && x.opacity == y.opacity
+                    && x.midpoint == y.midpoint
+                    && x.swatch == y.swatch
+                    && (x.swatch.is_some() || x.color == y.color)
+            })
+    }
+
     pub fn color(name: &str, c: Color) -> Self {
         Swatch {
             name: name.into(),
@@ -113,7 +263,7 @@ pub fn resolve(swatches: &[Swatch], name: &str, tint: f32) -> Option<Color> {
 }
 
 fn resolve_depth(swatches: &[Swatch], name: &str, tint: f32, depth: u8) -> Option<Color> {
-    if depth > 8 {
+    if depth > MAX_TINT_DEPTH {
         return None;
     }
     let s = swatches.iter().find(|s| s.name == name)?;

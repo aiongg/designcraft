@@ -3,7 +3,7 @@ use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::json;
 
 use super::list::{picked_swatch, set_tint};
-use super::show;
+use super::{names_swatch, show};
 use crate::DesignApp;
 
 fn harness(app: DesignApp) -> Harness<'static, DesignApp> {
@@ -38,21 +38,28 @@ fn swatches_go_to_the_fill_or_stroke_in_front_and_the_bottom_row_deletes_the_one
     h.get_by(|n| n.label().is_some_and(|l| crate::panels::swatches::names_swatch(&l, "C=0 M=100 Y=0 K=0"))).click();
     h.run_steps(2);
     assert_eq!(items(h.state())[0].fill.swatch, "C=0 M=100 Y=0 K=0");
-    // The proxy brings the stroke to the front; the next swatch is the stroke.
-    h.get_by_label("Fill").click();
+    // A click on the Stroke box brings it to the front; the next swatch is the stroke.
+    h.get_by_label("Stroke").click();
     h.run_steps(2);
     assert!(h.state().ui.stroke_front);
     h.get_by(|n| n.label().is_some_and(|l| crate::panels::swatches::names_swatch(&l, "C=100 M=0 Y=0 K=0"))).click();
     h.run_steps(2);
     let it = &items(h.state())[0];
     assert_eq!((it.fill.swatch.as_str(), it.stroke.swatch.as_str()), ("C=0 M=100 Y=0 K=0", "C=100 M=0 Y=0 K=0"));
-    // Formatting affects text, from the panel.
+    // Formatting affects text, from the panel, for a text frame.
+    let frame = h.state().session.doc().unwrap().selection.items.clone();
+    h.state_mut().run("frame.create", json!({"rect": [220, 36, 380, 200], "content": "text", "text": "One"})).unwrap();
+    let text = h.state().session.doc().unwrap().doc.spreads[0].items.last().unwrap().id;
+    h.state_mut().run("selection.set", json!({"ids": [text.0]})).unwrap();
+    h.run_steps(2);
     h.get_by_label("Formatting affects text (J)").click();
     h.run_steps(2);
     assert!(h.state().ui.formatting_affects_text);
     h.get_by_label("Formatting affects container (J)").click();
     h.run_steps(2);
     assert!(!h.state().ui.formatting_affects_text);
+    h.state_mut().run("selection.set", json!({"ids": [frame[0].0]})).unwrap();
+    h.run_steps(2);
     // Delete Swatch removes the swatch last clicked.
     h.get_by(|n| n.label().is_some_and(|l| crate::panels::swatches::names_swatch(&l, "Brand"))).click();
     h.run_steps(2);

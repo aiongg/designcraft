@@ -7,7 +7,7 @@ use std::sync::Arc;
 use designcraft_color::BlendMode;
 use designcraft_doc::{
     AssetId, Content, Document, Effects, Fill, Guide, GuideSel, Item, ItemId, ItemLoc, Level, Orientation, ParaFormat, Selection, Shape, SpreadRef,
-    Story, StoryId, Stroke, TextFrame, TextFrameOptions, TextSel, Transparency,
+    Story, StoryId, Stroke, SwatchAdoption, SwatchClash, TextFrame, TextFrameOptions, TextSel, Transparency,
     styles::{BASIC_GRAPHICS_FRAME, BASIC_TEXT_FRAME, NO_OBJECT_STYLE},
 };
 use designcraft_geom::{Affine, Point, Rect, Vec2, shapes};
@@ -259,7 +259,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Fill",
             [],
             None,
-            "{swatch? (a swatch's name, e.g. [Paper]), tint?: 0..1, ids?} — at least one; a tint alone keeps each object's own swatch (the Swatches panel's Tint field). With nothing selected: the fill of new shapes",
+            "{swatch? (a swatch's name, e.g. [Paper]), tint?: 0..1, ids?, anchored?: {story, index} (an object anchored in text, named as object.applyPaint names it), content?: bool} → {changed, total, target: object|anchored|graphic} — a swatch or a tint; a tint alone keeps each object's own swatch (the Swatches panel's Tint field). `content` (the default for a selection made inside a frame) colours the placed image, not its frame: greyscale and bitmap images only, no gradient; `changed` of `total` images took it. With nothing selected: the fill of new shapes",
             has_doc,
             |s, p| {
                 let sw = str_param(p, "swatch").map(str::to_string);
@@ -281,15 +281,12 @@ pub fn specs() -> Vec<CommandSpec> {
                         c.fill_tint = tint.unwrap_or(c.fill_tint);
                     });
                 }
-                set_flag(
-                    s,
-                    p,
-                    move |i| match &sw {
-                        Some(sw) => i.fill = Fill { swatch: sw.clone(), tint: tint.unwrap_or(1.0), ..i.fill.clone() },
-                        None => i.fill.tint = tint.unwrap_or(i.fill.tint),
-                    },
-                    false,
-                )
+                let paint = super::paint::FillPaint::of(&s.doc()?.doc, sw.as_deref());
+                let filled = super::paint::paint_targets(s, p, "object.fill")?.filled(&s.doc()?.doc, paint)?;
+                filled.edit(s, move |fill| match &sw {
+                    Some(sw) => (fill.swatch, fill.tint) = (sw.clone(), tint.unwrap_or(1.0)),
+                    None => fill.tint = tint.unwrap_or(fill.tint),
+                })
             }
         ),
         cmd!(
@@ -309,8 +306,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         }
                     });
                 }
-                has_editable_selection(s).map_err(|e| bad("object.swapFillStroke", e))?;
-                edit_unlocked(s, p, swap_fill_stroke)
+                recolour(s, p, "object.swapFillStroke", swap_fill_stroke)
             }
         ),
         cmd!(
@@ -330,8 +326,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         }
                     });
                 }
-                has_editable_selection(s).map_err(|e| bad("object.defaultFillStroke", e))?;
-                edit_unlocked(s, p, default_fill_stroke)
+                recolour(s, p, "object.defaultFillStroke", default_fill_stroke)
             }
         ),
         cmd!(
@@ -339,7 +334,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Stroke",
             [],
             None,
-            "{swatch?, tint?: 0–1, weight?: 0–1000 pt, align?: center|inside|outside, type?: {kind: solid|dashed|dotted|thickThin|thinThick|thinThin|thickThick|thinThickThin|thickThinThick|wavy|hashed|stripes|style, pattern?: [dash, gap, …] (dashed: required, 1 to 64 lengths in points, each 0 or 0.1 to 10000, not all 0), bands?: [[start, width], …] (stripes: required, 1 to 64 bands as fractions of stroke weight, width above 0, ending inside 0–1), name?: string (style: required, a stroke style of the document)} (other kinds take no extra fields; unknown type fields are errors), cap?: butt|round|projecting, join?: miter|round|bevel, miterLimit?: 1–500, start?, end?: none|simple|simpleWide|triangle|triangleWide|barbed|curved|circle|circleSolid|square|squareSolid|bar, gapSwatch?, gapTint?: 0–1, gapOverprint?: bool, ids?} (a value out of range or not listed is an error). With nothing selected: the stroke of new shapes",
+            "{swatch?, tint?: 0–1, weight?: 0–1000 pt, align?: center|inside|outside, type?: {kind: solid|dashed|dotted|thickThin|thinThick|thinThin|thickThick|thinThickThin|thickThinThick|wavy|hashed|stripes|style, pattern?: [dash, gap, …] (dashed: required, 1 to 64 lengths in points, each 0 or 0.1 to 10000, not all 0), bands?: [[start, width], …] (stripes: required, 1 to 64 bands as fractions of stroke weight, width above 0, ending inside 0–1), name?: string (style: required, a stroke style of the document)} (other kinds take no extra fields; unknown type fields are errors), cap?: butt|round|projecting, join?: miter|round|bevel, miterLimit?: 1–500, start?, end?: none|simple|simpleWide|triangle|triangleWide|barbed|curved|circle|circleSolid|square|squareSolid|bar, gapSwatch?, gapTint?: 0–1, gapOverprint?: bool, ids?, anchored?: {story, index} (as object.fill), content?: bool} (a value out of range or not listed is an error). With nothing selected: the stroke of new shapes. The image inside a frame takes no stroke colour (`content`, or a selection made inside a frame)",
             has_doc,
             |s, p| {
                 let kind: Option<designcraft_doc::StrokeType> = p
@@ -445,38 +440,38 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 let p2 = p.clone();
                 // A tint alone (the Swatches panel's Tint field) recolours strokes, it doesn't add one.
-                let tint_only = p.as_object().is_some_and(|o| o.contains_key("tint") && o.keys().all(|k| k == "tint" || k == "ids"));
-                set_flag(
-                    s,
-                    p,
-                    move |i| {
-                        if tint_only && i.stroke.is_none() {
-                            return;
-                        }
-                        let mut st = if i.stroke.is_none() && p2.get("swatch").is_none() { Stroke::default() } else { i.stroke.clone() };
-                        if let Some(v) = p2.get("swatch").and_then(Value::as_str) {
-                            st.swatch = v.into();
-                        }
-                        st.tint = tint.unwrap_or(st.tint);
-                        st.weight = weight.unwrap_or(st.weight);
-                        st.miter_limit = miter_limit.unwrap_or(st.miter_limit);
-                        if let Some(v) = p2.get("gapSwatch").and_then(Value::as_str) {
-                            st.gap_swatch = v.into();
-                        }
-                        st.gap_tint = gap_tint.unwrap_or(st.gap_tint);
-                        st.gap_overprint = gap_overprint.unwrap_or(st.gap_overprint);
-                        if let Some(kind) = &kind {
-                            st.kind = kind.clone();
-                        }
-                        st.align = align.unwrap_or(st.align);
-                        st.cap = cap.unwrap_or(st.cap);
-                        st.join = join.unwrap_or(st.join);
-                        st.start = start.unwrap_or(st.start);
-                        st.end = end.unwrap_or(st.end);
-                        i.stroke = st;
-                    },
-                    false,
-                )
+                let which = ["tint", "ids", "anchored", "content"];
+                let tint_only = p.as_object().is_some_and(|o| o.contains_key("tint") && o.keys().all(|k| which.contains(&k.as_str())));
+                let targets = super::paint::paint_targets(s, p, "object.stroke")?;
+                // Weight, type and the like stay the frame's, also with the image inside it selected.
+                let colours = str_param(p, "swatch").is_some() || tint.is_some() || p.get("content") == Some(&json!(true));
+                let objects = if colours { targets.stroked(&s.doc()?.doc)? } else { targets.objects };
+                super::paint::edit_painted(s, &objects, move |i| {
+                    if tint_only && i.stroke.is_none() {
+                        return;
+                    }
+                    let mut st = if i.stroke.is_none() && p2.get("swatch").is_none() { Stroke::default() } else { i.stroke.clone() };
+                    if let Some(v) = p2.get("swatch").and_then(Value::as_str) {
+                        st.swatch = v.into();
+                    }
+                    st.tint = tint.unwrap_or(st.tint);
+                    st.weight = weight.unwrap_or(st.weight);
+                    st.miter_limit = miter_limit.unwrap_or(st.miter_limit);
+                    if let Some(v) = p2.get("gapSwatch").and_then(Value::as_str) {
+                        st.gap_swatch = v.into();
+                    }
+                    st.gap_tint = gap_tint.unwrap_or(st.gap_tint);
+                    st.gap_overprint = gap_overprint.unwrap_or(st.gap_overprint);
+                    if let Some(kind) = &kind {
+                        st.kind = kind.clone();
+                    }
+                    st.align = align.unwrap_or(st.align);
+                    st.cap = cap.unwrap_or(st.cap);
+                    st.join = join.unwrap_or(st.join);
+                    st.start = start.unwrap_or(st.start);
+                    st.end = end.unwrap_or(st.end);
+                    i.stroke = st;
+                })
             }
         ),
         cmd!(
@@ -1126,12 +1121,16 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-/// No objects named and none selected (and no text): fill and stroke go to new shapes.
+/// No objects named and none selected (on a spread or in text, and no text): fill and stroke go to
+/// new shapes.
 pub(crate) fn nothing_targeted(s: &Session, p: &Value) -> Result<bool> {
     let st = s.doc()?;
     Ok(p.get("ids").is_none()
         && p.get("id").is_none()
+        && p.get("anchored").is_none_or(Value::is_null)
+        && p.get("content") != Some(&Value::Bool(true))
         && st.selection.items.is_empty()
+        && st.selection.anchored.is_none()
         && st.selection.text.is_none()
         && st.selection.cells.is_none())
 }
@@ -1360,7 +1359,7 @@ fn duplicate_placed_with_story_map(
     retarget_copied_buttons(dst, src, &item_ids, &story_map, buttons, &mut field_names.buttons);
     // Objects from another document keep their named swatches (#1743) and text styles; a chord
     // a style here holds stays with it.
-    let adopted = dst.adopt_styles_and_swatches(src, &out);
+    let adopted = dst.adopt_styles_and_swatches(src, &out, &mut field_names.swatches);
     super::style::drop_adopted_taken_shortcuts(dst, &adopted);
     Ok((out, story_map))
 }
@@ -1408,19 +1407,44 @@ pub(in crate::cmd) fn rename_copied_fields(dst: &Document, it: &mut Item, names:
 }
 
 /// What the calls of one copy operation share. The form-field names it works with: `dst`'s own names (read once,
-/// when a copy first carries a field, and gaining each new name) and the new name given to each old name. And what
-/// the copies' button actions are retargeted from ([`retarget_copied_buttons`]).
-#[derive(Default)]
+/// when a copy first carries a field, and gaining each new name) and the new name given to each old name. What the
+/// copies' button actions are retargeted from ([`retarget_copied_buttons`]). And the swatches that came in.
 pub(in crate::cmd) struct CopiedFieldNames {
     taken: Option<HashSet<String>>,
     renamed: HashMap<String, String>,
     buttons: CopiedButtons,
+    swatches: SwatchAdoption,
+}
+
+impl Default for CopiedFieldNames {
+    /// Copies within one document.
+    fn default() -> Self {
+        CopiedFieldNames { taken: None, renamed: HashMap::new(), buttons: CopiedButtons::default(), swatches: SwatchAdoption::new(SwatchClash::Keep) }
+    }
 }
 
 impl CopiedFieldNames {
-    /// For one copy of objects from `source`.
+    /// For one copy of objects from `source`. A swatch of another document that this one defines
+    /// differently comes in under a numbered name.
     pub(in crate::cmd) fn from_source(source: CopySource) -> Self {
-        CopiedFieldNames { buttons: CopiedButtons { source, ..CopiedButtons::default() }, ..CopiedFieldNames::default() }
+        let clash = if matches!(source, CopySource::SameDocument) { SwatchClash::Keep } else { SwatchClash::Number };
+        CopiedFieldNames {
+            buttons: CopiedButtons { source, ..CopiedButtons::default() },
+            swatches: SwatchAdoption::new(clash),
+            ..CopiedFieldNames::default()
+        }
+    }
+
+    /// This document keeps its own swatch wherever it has one of the name, as when a snippet or a
+    /// file's page is placed.
+    pub(in crate::cmd) fn keeping_swatches(mut self) -> Self {
+        self.swatches.clash = SwatchClash::Keep;
+        self
+    }
+
+    /// The swatches the copies bring in, shared by the operation's calls.
+    pub(in crate::cmd) fn swatches(&mut self) -> &mut SwatchAdoption {
+        &mut self.swatches
     }
 
     /// How many button actions the copies lost: across documents, those whose objects weren't copied with them,
@@ -3888,8 +3912,22 @@ fn edit_unlocked(s: &mut Session, p: &Value, f: impl Fn(&mut Item)) -> Result<Va
     })
 }
 
+/// Runs `f` on the selected anchored object, or as [`edit_unlocked`].
+fn recolour(s: &mut Session, p: &Value, cmd: &str, f: impl Fn(&mut Item)) -> Result<Value> {
+    let named = p.get("ids").is_some() || p.get("id").is_some();
+    if let (false, Some(sel)) = (named, s.doc()?.selection.anchored) {
+        super::anchored::check_unlocked(s, sel, cmd)?;
+        return s.edit(|d, _| {
+            f(&mut sel.object_mut(d).ok_or_else(|| bad(cmd, "no such anchored object"))?.item);
+            Ok(json!({"changed": 1}))
+        });
+    }
+    has_editable_selection(s).map_err(|e| bad(cmd, e))?;
+    edit_unlocked(s, p, f)
+}
+
 /// A stroke that gets a colour needs a weight to show it.
-fn visible_weight(st: &mut Stroke) {
+pub(super) fn visible_weight(st: &mut Stroke) {
     if st.swatch != designcraft_color::swatch::NONE && st.weight <= 0.0 {
         st.weight = Stroke::default().weight;
     }

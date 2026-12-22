@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 
 use craft_behavior::{Codec, DragModifier, DragModifiers, EditEvent, NotAValue};
-use craft_color_ui::ui::{ColorRamp, ColorWarning, ColorWarningArrangement, ColorWarningChip, Gamut, RampKind, RampPick};
+use craft_color_ui::ui::{ColorRamp, Gamut, RampKind, RampPick};
 use craft_theme::Srgba;
 use craft_ui_widgets::contract::{Bind, Entry, LeastHeight, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::Text;
@@ -20,6 +20,7 @@ use egui::{Color32, Ui};
 
 use crate::channel_ramp::ChannelRamp;
 use crate::i18n::tr;
+use crate::widgets::printable_chip::PrintableChip;
 
 /// What the entry's fields count.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -476,7 +477,7 @@ impl ColorEntry<'_> {
     }
 
     /// The out-of-gamut alert of `shown`: a warning and the closest printable colour, which a click
-    /// takes.
+    /// takes and a drag carries to an object.
     fn alert(&self, ui: &mut Ui, shown: &Color, out: &mut EntryOutput) {
         let salt = self.options.id_salt;
         let alert = gamut_alert(shown);
@@ -491,9 +492,7 @@ impl ColorEntry<'_> {
         }
         let Some(alert) = alert else { return };
         let tip = tr(self.lang, "Out of gamut for printing. Use closest printable colour").to_owned();
-        let warning = ColorWarning::new(tip, srgba(&alert.nearest));
-        let chip = ColorWarningChip::new(&warning).arrangement(ColorWarningArrangement::Beside).id_salt(("color-entry-gamut", salt)).show(ui);
-        if chip.clicked {
+        if PrintableChip::new(tip.clone(), alert.nearest).tooltip(tip).id_salt(("color-entry-gamut", salt)).show(ui).clicked {
             out.edit = Some(EntryEdit::Printable(alert.nearest));
             out.mode_changed = Some(EntryMode::Cmyk);
         }
@@ -579,5 +578,101 @@ fn bar_color(mode: EntryMode, picked: Srgba) -> Color {
     } else {
         let [r, g, b] = cms.srgb_to_rgb(shown).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() / 255.0);
         Color::rgb(r, g, b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whole channel values: the ends of each range, zero, and a few on both sides of it.
+    fn samples(ch: &Channel) -> Vec<i64> {
+        let (min, max) = (ch.min as i64, ch.max as i64);
+        let mut v = vec![min, min / 6, 0, 1, max / 5, max];
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// Every start and target of a tandem drag, in whole numbers, against the rule as proportions: `others : anchor =
+    /// x : from` without a division, all at zero once the dragged channel crosses zero, equal shares of the ranges from a
+    /// channel at zero.
+    #[test]
+    fn a_tandem_drag_keeps_the_proportions_of_its_start() {
+        for mode in [EntryMode::Cmyk, EntryMode::Rgb, EntryMode::Lab] {
+            let channels = mode.channels();
+            let mut starts = vec![vec![]];
+            for ch in channels {
+                starts = starts.into_iter().flat_map(|s: Vec<i64>| samples(ch).into_iter().map(move |v| [s.clone(), vec![v]].concat())).collect();
+            }
+            for start in &starts {
+                let mut anchor = [0.0; 4];
+                anchor.iter_mut().zip(start).for_each(|(a, s)| *a = *s as f64);
+                for (i, dragged) in channels.iter().enumerate() {
+                    for x in samples(dragged) {
+                        let got = tandem_values(mode, anchor, i, x as f64);
+                        assert_eq!(got[i], x as f64);
+                        for (j, ch) in channels.iter().enumerate().filter(|(j, _)| *j != i) {
+                            let (from, other) = (start[i], start[j]);
+                            // The exact answer as a fraction over a positive whole number.
+                            let (top, bottom) = if from == 0 {
+                                let (span_i, span_j) = ((dragged.max - dragged.min) as i64, (ch.max - ch.min) as i64);
+                                (other * span_i + x * span_j, span_i)
+                            } else if x * from <= 0 {
+                                (0, 1)
+                            } else {
+                                (other * x.abs(), from.abs())
+                            };
+                            let held = top.clamp(ch.min as i64 * bottom, ch.max as i64 * bottom);
+                            let off = (got[j] * bottom as f64 - held as f64).abs();
+                            assert!(off < 1e-6 * bottom as f64, "{mode:?} {start:?}, {} to {x}: {} is {}", dragged.label, ch.label, got[j]);
+                        }
+                    }
+                }
+                assert_eq!(tandem_values(mode, anchor, 0, anchor[0]), anchor, "back at the start: the start");
+            }
+        }
+    }
+
+    /// Shift let go during a drag leaves the other channels where they are; pressed again, it keeps the proportions
+    /// they have then.
+    #[test]
+    fn shift_counts_from_when_it_goes_down_and_until_it_is_let_go() {
+        let mut d = Drag { mode: EntryMode::Cmyk, channel: 0, moved: [20.0, 40.0, 10.0, 0.0], anchor: None }.held(true);
+        d.step(40.0);
+        let together = d.moved;
+        assert!(together[1] > 40.0 && together[2] > 10.0);
+        d = d.held(false);
+        d.step(10.0);
+        assert_eq!(d.moved[1..], together[1..], "the slider moves alone");
+        d = d.held(true);
+        d.step(5.0);
+        assert_eq!(d.moved, [5.0, together[1] / 2.0, together[2] / 2.0, 0.0]);
+    }
+
+    #[test]
+    fn a_hex_field_takes_three_or_six_digits_and_refuses_the_rest() {
+        for typed in ["#aabbcc", "AABBCC", "#abc", " abc "] {
+            assert_eq!(parse_hex(typed), Some([0xaa, 0xbb, 0xcc]), "{typed:?}");
+        }
+        for typed in ["", "#", "#12", "#12345678", "zzzzzz", "##abc", "+f+f+f", "ab\0", "\u{ff11}\u{ff12}\u{ff13}", "é1"] {
+            assert_eq!(parse_hex(typed), None, "{typed:?}");
+        }
+    }
+
+    /// Entering a mode's own values and reading them back gives them unchanged, so a commit moves one channel only.
+    #[test]
+    fn values_read_back_as_entered() {
+        let _settings = designcraft_engine::colormgmt::lock_settings();
+        for (mode, v) in [
+            (EntryMode::Cmyk, [20.0, 40.0, 60.0, 10.0]),
+            (EntryMode::Rgb, [58.0, 127.0, 92.0, 0.0]),
+            (EntryMode::Hsb, [200.0, 80.0, 70.0, 0.0]),
+            (EntryMode::Lab, [60.0, 40.0, -30.0, 0.0]),
+            (EntryMode::Gray, [35.0, 0.0, 0.0, 0.0]),
+        ] {
+            let back = mode.values(&mode.color(v));
+            assert!(back.iter().zip(v).all(|(a, b)| (a - b).abs() < 1e-3), "{mode:?}: {back:?}");
+        }
     }
 }

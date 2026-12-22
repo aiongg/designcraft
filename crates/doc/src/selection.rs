@@ -89,6 +89,15 @@ impl AnchoredSel {
     pub fn object<'a>(&self, doc: &'a crate::Document) -> Option<&'a std::sync::Arc<crate::AnchoredObject>> {
         doc.text_story(self.story, self.cell)?.objects.get(self.index)
     }
+
+    /// [`AnchoredSel::object`] to change. The story it is in, and those around a cell or a footnote, get
+    /// a new revision, so they are composed again.
+    pub fn object_mut<'a>(&self, doc: &'a mut crate::Document) -> Option<&'a mut crate::AnchoredObject> {
+        self.object(doc)?;
+        let story = doc.text_story_mut(self.story, self.cell)?;
+        story.rev = story.rev.wrapping_add(1);
+        story.objects.get_mut(self.index).map(std::sync::Arc::make_mut)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -24,6 +24,7 @@ pub mod guard;
 pub mod io;
 pub mod links;
 pub mod math;
+pub mod paint_target;
 pub mod presets;
 pub mod profile;
 pub mod recovery;
@@ -883,6 +884,8 @@ pub struct Session {
     /// it needs from its document: a copy holding only the stories its anchored text frames show
     /// (and theirs) and the graphics the text and those stories place.
     pub text_clipboard: Option<clipboard::TextClip>,
+    /// Where the text copied last in this session came from.
+    pub(crate) text_origin: Option<clipboard::TextOrigin>,
     /// The last text copy, when it was exactly one table: other apps get the table as objects.
     pub(crate) copied_table: Option<clipboard::TableCopy>,
     /// The last copy, when it was whole rows or columns of a table (Table › Paste Before/After).
@@ -992,6 +995,7 @@ impl Session {
             recovery_dir: None,
             recovery_owner: recovery::Owner::new(),
             text_clipboard: None,
+            text_origin: None,
             copied_table: None,
             copied_tracks: None,
             link_checks: Default::default(),
@@ -1500,8 +1504,9 @@ impl Session {
             let named = if cmd::selection_reason(&e) { cmd::named_targets(spec, params) } else { None };
             let Some(ids) = named else { return Err(EngineError::Disabled(id.into(), e)) };
             let st = self.doc()?;
-            // Button commands also act on objects anchored in text; other handlers look up spreads only.
-            let anchored = id.starts_with("button.");
+            // Button commands and gradients also act on objects anchored in text; other handlers look
+            // up spreads only.
+            let anchored = id.starts_with("button.") || id == "object.gradient";
             if let Some(gone) = ids.iter().find(|i| st.doc.item(**i).is_none() && !(anchored && st.doc.anchored_item(**i).is_some())) {
                 return Err(EngineError::Disabled(id.into(), format!("no object with id {}", gone.0)));
             }

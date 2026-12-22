@@ -764,6 +764,41 @@ mod tests {
         assert_eq!(w.undo_steps(), steps + 1);
     }
 
+    /// A Lab colour opens in Lab with its own values, which Add Lab Swatch keeps; the warning that it can't be printed
+    /// sets the closest inks exactly, and OK applies them.
+    #[test]
+    fn the_color_picker_keeps_lab_values_and_offers_the_closest_printable_inks() {
+        let _settings = designcraft_engine::colormgmt::lock_settings();
+        let mut app = app();
+        let id = app.run("frame.create", json!({"rect": [72, 72, 200, 200], "shape": "rectangle"})).unwrap()["id"].as_u64().unwrap();
+        let vivid = Color::lab(70.0, 80.0, 60.0);
+        app.run("object.color", json!({"color": vivid, "target": "fill"})).unwrap();
+        let nearest = app.run("color.gamut", json!({"color": vivid})).unwrap()["nearest"].clone();
+        app.ui.dialog = Some(Dialog::new("colorPicker", crate::panels::swatches::picker_fields(Some(vivid), false)));
+        let mut w = Window::new(app);
+        w.click(Role::Button, "Add Lab Swatch");
+        let added = doc(&w).swatch("L=70 a=80 b=60 2").or_else(|| doc(&w).swatches.iter().rfind(|s| !s.hidden)).unwrap();
+        assert!(!added.hidden && matches!(added.value, designcraft_color::SwatchValue::Color { color, .. } if color == vivid), "{added:?}");
+        // The warning beside the colours: an icon and the closest colour, whose swatch is the innermost node.
+        let bounds =
+            |n: &Node| n.bounds().map(|b| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)));
+        let warning = |w: &Window| {
+            let nodes = &w.ax.as_ref().unwrap().nodes;
+            let named = nodes.iter().filter(|(_, n)| n.label() == Some("Out of gamut for printing"));
+            named.filter_map(|(_, n)| bounds(n)).min_by(|a, b| a.area().total_cmp(&b.area()))
+        };
+        let at = warning(&w).expect("the colour can't be printed").center();
+        w.click_at(at);
+        assert_eq!(w.draft().s("model"), "cmyk");
+        assert!(warning(&w).is_none(), "the closest inks print");
+        w.click(Role::Button, "OK");
+        let item = doc(&w).item(designcraft_doc::ItemId(id)).unwrap();
+        let applied = json!(doc(&w).resolve_color(&item.fill.swatch, 1.0));
+        for ink in ["c", "m", "y", "k"] {
+            assert!((applied[ink].as_f64().unwrap() - nearest[ink].as_f64().unwrap()).abs() < 1e-4, "{ink}: {applied} for {nearest}");
+        }
+    }
+
     #[test]
     fn the_color_picker_opens_on_its_hex_field_so_a_pasted_code_sets_the_colour() {
         let mut app = app();

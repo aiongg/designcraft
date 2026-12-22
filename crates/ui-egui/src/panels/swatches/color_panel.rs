@@ -8,20 +8,19 @@ use craft_ui_widgets::contract::{Bind, Entry, PopupKind, Props as _, Show as _, 
 use craft_ui_widgets::display::{Divider, Elide, Shade, Text};
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::menu::{Menu, MenuItem};
-use craft_ui_widgets::primitives::{Glyph, IconSpec};
+use craft_ui_widgets::primitives::IconSpec;
 use craft_ui_widgets::runtime::env::UnitKind;
-use craft_ui_widgets::style::{GlyphRole, UiTokens};
 use craft_ui_widgets::text::NumberField;
 use craft_ui_widgets::value_drag::Slider;
 use designcraft_color::Color;
-use egui::{Color32, Rect, Ui};
+use egui::Ui;
 use serde_json::json;
 
-use super::shared::{GRAD_SEL, RampSel, color_json, picker_fields, set_stop_color, stops_json};
+use super::shared::{GRAD_SEL, RampSel, color_json, set_stop_color, stops_json};
 use crate::DesignApp;
 use crate::color_entry::{ColorEntry, EntryEdit, EntryMode, EntryOptions, EntryOutput, color_bar, mode_select};
 use crate::i18n::tr;
-use crate::theme::Tokens;
+use crate::widgets::fill_stroke::FillStrokeProxy;
 
 /// The colour models of the Color panel, as its mode combo and its menu list them.
 const MODES: [EntryMode; 4] = [EntryMode::Cmyk, EntryMode::Rgb, EntryMode::Hsb, EntryMode::Lab];
@@ -44,29 +43,11 @@ pub(crate) fn set_mode(app: &mut DesignApp, mode: Option<&str>) -> Result<serde_
     Ok(json!({"mode": mode.id()}))
 }
 
-/// A Color panel proxy chip: the swatch's colour or gradient, ringed in the accent while it is in front.
-#[derive(craft_ui::contract::MemoProps)]
-struct ColorChip {
-    color: Option<Color32>,
-    gradient: Option<(Color32, Color32)>,
-    front: bool,
-}
-
-impl Glyph for ColorChip {
-    fn paint(&self, painter: &egui::Painter, _tokens: &UiTokens, rect: Rect, _color: Color32, _mirrored: bool) {
-        crate::widgets::paint_chip(painter, rect.shrink(2.0), self.color, self.gradient);
-        if self.front {
-            painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.5, Tokens::get(painter.ctx()).accent), egui::StrokeKind::Inside);
-        }
-    }
-}
-
-/// The colour a slider of the panel is being dragged to: the chip in front shows it on the next pass.
+/// The colour a slider of the panel is being dragged to and the frame it was in: the box in front shows it on the next.
 const PREVIEW: &str = "color-panel-preview";
 
-/// The Color panel: the fill and stroke chips (a click brings one to the front, a double click opens the Color
-/// Picker), Formatting Affects Container and Text, the tint of a named swatch, the colour entry, the spectrum or
-/// wheel and Add to Swatches. Edits apply unnamed colours (`object.color`).
+/// The Color panel: the Fill and Stroke boxes, Formatting Affects Container and Text, the tint of a named swatch, the
+/// colour entry, the spectrum or wheel and Add to Swatches. Edits apply unnamed colours (`object.color`).
 pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
     let target = crate::panels::color_target_or_defaults(app);
     let lang = app.ui.language.clone();
@@ -76,61 +57,28 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
     };
     let text = crate::panels::colors_affect_text(app);
     let Some(doc) = app.session.active().map(|d| d.doc.clone()) else { return };
-    let mut stroke = app.ui.stroke_front;
+    let stroke = app.ui.stroke_front;
+    let preview: Option<(u64, Color)> = ui.data(|d| d.get_temp(egui::Id::unique(PREVIEW)));
+    let preview = preview.filter(|(frame, _)| ui.ctx().cumulative_frame_nr() <= frame + 1).map(|(_, c)| c);
+    let proxy = FillStrokeProxy::new(app, egui::Id::unique("color-panel-proxy")).preview(preview);
     let name = if stroke { stroke_sw.clone() } else { fill.clone() };
-    let preview: Option<Color> = ui.data_mut(|d| d.remove_temp(egui::Id::unique(PREVIEW)));
-    // The row spans the panel: the swatch's name takes the room the chips and the buttons leave.
+    // The row spans the panel: the swatch's name takes the room the boxes and the buttons leave.
     let shown = Row::new().id_salt("color-panel-proxy").fill_width().show(ui, |ui, _| {
-        let mut picked: Option<(bool, bool)> = None;
-        for (k, label) in [(false, "Fill"), (true, "Stroke")] {
-            let n = if k { &stroke_sw } else { &fill };
-            let (color, gradient) = match preview.filter(|_| k == stroke) {
-                Some(c) => (Some(super::shared::color32(&c, 1.0)), None),
-                None => crate::widgets::swatch_colors(&doc, n, 1.0),
-            };
-            let chip = ColorChip { color, gradient, front: k == stroke };
-            let tip = tr(&lang, "{label}: {name} (double-click: Color Picker)").replace("{label}", tr(&lang, label)).replace("{name}", n);
-            // The rail's glyph side (`size.icon.lg`) keeps the chips the size of the native panel's.
-            let out = IconButton::new(IconSpec::glyph(&chip))
-                .id_salt(("color-proxy", k))
-                .glyphs(GlyphRole::ToolRail)
-                .label(tr(&lang, label).to_owned())
-                .tooltip(tip)
-                .show(ui);
-            if out.clicked() {
-                picked = Some((k, out.clicks >= 2));
-            }
-        }
+        let boxes = proxy.show(ui);
         let affects = crate::panels::affect_buttons(app, ui, "color-affects");
         Text::new(name.clone()).shade(Shade::Faint).elide(Elide::End).sizing(Sizing::FillWidth).show(ui);
-        (picked, affects, panel_menu(app, ui))
+        (boxes, affects, panel_menu(app, ui))
     });
-    let (picked, affects, menu) = shown.inner.unwrap_or_default();
+    let (boxes, affects, menu) = shown.inner.unwrap_or_default();
+    boxes.run(app);
     if let Some(on) = affects {
         let _ = app.run("app.formattingAffectsText", json!({"on": on}));
     }
     if let Some((id, params)) = menu {
         let _ = app.run(id, params);
     }
-    if let Some((k, double)) = picked {
-        stroke = k;
-        if double {
-            let n = if k { &stroke_sw } else { &fill };
-            let mut fields = picker_fields(doc.resolve_color(n, 1.0), k);
-            fields["text"] = json!(text);
-            if crate::panels::colors_affect_cells(app) {
-                fields["cells"] = json!(true);
-                fields["edges"] = crate::panels::cell_stroke_edges(app);
-            }
-            // A stroke with no edge chosen in the Stroke panel has nothing to edit.
-            let no_edge = k && crate::panels::colors_affect_cells(app) && crate::panels::chosen_cell_stroke_edges(app).is_err();
-            if !no_edge {
-                app.ui.dialog = Some(crate::dialogs::Dialog::new("colorPicker", fields));
-            }
-        }
-    }
-    app.ui.stroke_front = stroke;
-    // The chip clicked this pass is the one edited from here on.
+    // The box clicked this pass is the one edited from here on.
+    let stroke = app.ui.stroke_front;
     let name = if stroke { stroke_sw.clone() } else { fill.clone() };
     let target = if stroke { "stroke" } else { "fill" };
     // A gradient: the stop selected in the Gradient panel, as InDesign's Color panel shows it.
@@ -231,17 +179,22 @@ fn take(app: &mut DesignApp, ui: &Ui, out: EntryOutput, stroke: bool, apply: imp
     if let Some(m) = out.mode_changed {
         app.ui.color_panel_mode = m.id().to_owned();
     }
-    if let Some(status) = out.status {
-        app.status(status);
-    }
     if let Some(news) = out.announce {
         app.ui.status_announce = Some(news);
     }
+    take_edit(app, ui, out.edit, stroke, apply);
+    // Last: a command that ran may have written its own line.
+    if let Some(status) = out.status {
+        app.status(status);
+    }
+}
+
+fn take_edit(app: &mut DesignApp, ui: &Ui, edit: Option<EntryEdit>, stroke: bool, apply: impl Fn(&mut DesignApp, Color) -> bool) {
     // A pick made away from the fields is said aloud.
-    let (c, on_stroke, done) = match out.edit {
+    let (c, on_stroke, done) = match edit {
         None => return,
         Some(EntryEdit::Preview(c)) => {
-            ui.data_mut(|d| d.insert_temp(egui::Id::unique(PREVIEW), c));
+            ui.data_mut(|d| d.insert_temp(egui::Id::unique(PREVIEW), (ui.ctx().cumulative_frame_nr(), c)));
             return;
         }
         Some(EntryEdit::Commit(c)) => {
