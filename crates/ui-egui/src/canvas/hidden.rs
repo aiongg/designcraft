@@ -82,6 +82,7 @@ impl Source {
 struct LaidSpread {
     id: SpreadId,
     hidden: bool,
+    shuffles: bool,
     pages: Vec<PageId>,
     /// The bounds of its pages, on the spread.
     bounds: Vec<DRect>,
@@ -111,6 +112,7 @@ impl Laid {
         let laid = |sp: &designcraft_doc::Spread| LaidSpread {
             id: sp.id,
             hidden: sp.hidden,
+            shuffles: sp.allow_shuffle,
             pages: sp.pages.iter().map(|p| p.id).collect(),
             bounds: sp.pages.iter().map(|p| p.bounds()).collect(),
         };
@@ -136,12 +138,18 @@ impl Laid {
     }
 
     /// Whether a whole spread of `old` turned hidden (or visible), not only pages that joined a
-    /// hidden spread or left one.
+    /// hidden spread or left one. Pages that shuffle and keep their order did neither: they turned
+    /// where they are, and pair with others for it.
     fn whole_turned(&self, old: &Laid, hidden: bool) -> bool {
         let now: HashMap<PageId, &LaidSpread> = self.spreads.iter().flat_map(|sp| sp.pages.iter().map(move |page| (*page, sp))).collect();
+        let order = |laid: &Laid| laid.spreads.iter().flat_map(|sp| sp.pages.clone()).collect::<Vec<_>>();
+        let in_place = order(self) == order(old);
         let joined = |sp: &LaidSpread| old.spreads.iter().any(|was| was.hidden == hidden && was.pages.iter().any(|page| sp.pages.contains(page)));
-        old.spreads.iter().filter(|sp| sp.hidden != hidden).any(|sp| {
-            let left: Vec<&LaidSpread> = sp.pages.iter().filter_map(|page| now.get(page).copied()).collect();
+        old.spreads.iter().filter(|sp| sp.hidden != hidden).any(|was| {
+            let left: Vec<&LaidSpread> = was.pages.iter().filter_map(|page| now.get(page).copied()).collect();
+            if in_place && was.shuffles && left.iter().any(|sp| sp.shuffles && sp.hidden == hidden) {
+                return true;
+            }
             !left.is_empty() && left.iter().all(|sp| sp.hidden == hidden && !(hidden && joined(sp)))
         })
     }

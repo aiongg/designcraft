@@ -809,8 +809,9 @@ impl Document {
         Ok(())
     }
 
-    /// Hide or show spreads. Returns those that changed, by their index before. Refused, with
-    /// nothing changed, when no spread would stay visible.
+    /// Hide or show spreads. A page left alone in its spread then pairs with the one before or after
+    /// it when both shuffle and are hidden, or both visible. Returns the spreads that changed, by
+    /// their index before. Refused, with nothing changed, when no spread would stay visible.
     pub fn set_spreads_hidden(&mut self, spreads: &[usize], hidden: bool) -> Result<Vec<usize>> {
         if let Some(si) = spreads.iter().find(|si| **si >= self.spreads.len()) {
             return Err(DocError::Invalid(format!("no spread {si}")));
@@ -826,9 +827,10 @@ impl Document {
                 Arc::make_mut(sp).hidden = hidden;
             }
         }
-        // Pages next to a hidden spread can have lost their pair while it was hidden.
+        // Hiding a page can bring it together with the hidden page it pairs with, as showing it can
+        // with a visible one.
         let lone = |si: &usize| self.spreads.get(*si).is_some_and(|sp| sp.allow_shuffle && sp.pages.len() == 1);
-        if !hidden && self.settings.facing_pages && changed.iter().any(lone) {
+        if self.settings.facing_pages && changed.iter().any(lone) {
             self.repaginate_if_needed();
         }
         Ok(changed)
