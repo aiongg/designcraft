@@ -137,6 +137,10 @@ pub struct Dialog {
     /// Whether `fields["status"]` holds a new refusal to announce once through the polite live region.
     #[serde(skip)]
     pub(crate) announce_status: bool,
+    /// Whether a person pressed the footer button whose field the form acts on in its next pass. A field control set
+    /// leaves it off, so that pass counts as control's (`framework::show`).
+    #[serde(skip)]
+    pub(crate) pressed_by_person: bool,
     /// The document identity and page order when Move Pages… opened, so confirming after switching
     /// documents or reordering pages rejects cleanly without touching another target.
     #[serde(skip)]
@@ -268,6 +272,7 @@ impl Dialog {
             contents: None,
             document: None,
             announce_status: false,
+            pressed_by_person: false,
             move_pages_source: None,
             #[cfg(not(target_arch = "wasm32"))]
             link_file_read: None,

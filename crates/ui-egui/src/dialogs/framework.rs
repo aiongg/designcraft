@@ -380,8 +380,17 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     use craft_ui_widgets::contract::{Bind, LeastWidth, Props as _, ShowContainer as _};
     use craft_ui_widgets::runtime::overlay::Backdrop;
     use std::cell::RefCell;
+    use std::sync::atomic::Ordering;
 
-    let Some(d) = app.ui.dialog.clone() else { return };
+    let Some(mut d) = app.ui.dialog.clone() else { return };
+    // The form acts now on the field a footer button set in the pass before, and this pass's input doesn't tell who
+    // pressed it. So the body runs as control's or as the person's by the press; a field that control set is control's.
+    let control = app.control_input_frame.load(Ordering::Relaxed);
+    let by_person = std::mem::take(&mut d.pressed_by_person);
+    let acts = form.actions.iter().map(|(_, field)| *field).chain(form.alt_reset).any(|field| d.fields.get(field) == Some(&serde_json::json!(true)));
+    if acts {
+        app.control_input_frame.store(!by_person, Ordering::Relaxed);
+    }
     let dialog_id = d.id.clone();
     let title = super::dialog_title(app, &d);
     let (ok, cancel) = super::footer_labels(app, &d);
@@ -480,6 +489,10 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
             .output
     });
     let (app, mut d) = state.into_inner();
+    if acts {
+        // Until the pass ends: the clipboard guard drops what control's action gave egui to copy.
+        app.control_input_frame.store(control || !by_person, Ordering::Relaxed);
+    }
     let out = shown.inner;
     let picked_after = out.picked.and_then(|picked| picked.checked_sub(if super::has_cancel(&d) { 2 } else { 1 }));
     if form.alt_reset.is_some() && alt != resets.is_some() {
@@ -489,6 +502,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     let reset = resets.filter(|_| out.picked == Some(1));
     if let Some(field) = reset {
         d.fields.insert(field.into(), serde_json::json!(true));
+        d.pressed_by_person = !control;
         ctx.request_repaint();
     }
     let picked_extra = picked_after.filter(|at| *at < form.extra.len());
@@ -498,6 +512,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     // An action keeps the dialog open: the form acts on its field in the next pass.
     if let Some((_, field)) = picked_after.and_then(|at| at.checked_sub(form.extra.len())).and_then(|at| form.actions.get(at)) {
         d.fields.insert((*field).into(), serde_json::json!(true));
+        d.pressed_by_person = !control;
         ctx.request_repaint();
     }
     app.ui.dialog = Some(d);
