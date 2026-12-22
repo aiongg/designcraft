@@ -51,6 +51,7 @@ fn the_object_menu_is_in_indesigns_order() {
             "app.qrCode",
             "-",
             "object.textFrameOptions",
+            "object.splitColumns",
             "object.primaryTextFrame",
             "Anchored Object",
             "-",
@@ -5178,4 +5179,23 @@ fn window_preferences_refuses_a_bad_value_and_leaves_state_unchanged() {
     // A size outside the slider's range clamps.
     let r = app.run("window.preferences", json!({"storyEditorSize": 1000})).unwrap();
     assert!(r["storyEditorSize"].as_f64().unwrap() > f64::from(size));
+}
+
+#[test]
+fn split_columns_is_enabled_for_multi_column_frames_and_listed_in_context_and_quick_apply() {
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({})).unwrap();
+    let fid = app.run("frame.create", json!({"rect": [36, 36, 300, 180], "content": "text", "text": "Hello", "caret": false})).unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    app.run("selection.set", json!({"ids": [fid]})).unwrap();
+    assert!(context_entries(&app, ContextMenu::Object).contains(&"cmd:object.splitColumns"));
+    assert!(!menu_enabled(&app, "object.splitColumns"), "disabled for single-column text frame");
+    assert!(quick_apply_items(&app.session, "split text frame", false).iter().any(|i| i.id == "object.splitColumns"));
+
+    app.run("object.textFrameOptions", json!({"ids": [fid], "columns": 2, "gutter": 12})).unwrap();
+    assert!(menu_enabled(&app, "object.splitColumns"), "enabled for multi-column text frame");
+    activate(&mut app, "object.splitColumns", &Value::Null);
+    assert_eq!(app.session.doc().unwrap().selection.items.len(), 2);
+    assert!(!menu_enabled(&app, "object.splitColumns"), "disabled again once split into single columns");
 }
