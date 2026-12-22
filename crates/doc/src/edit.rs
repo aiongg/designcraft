@@ -655,6 +655,13 @@ impl Document {
         item.xf * self.text_local(item)
     }
 
+    /// The box a gradient on the text of frame `item` spans, in its text space; `None` for a frame whose text is on one
+    /// line of its space.
+    pub fn text_gradient_box(&self, item: &Item) -> Option<Rect> {
+        let local = self.text_local(item);
+        (local.determinant().abs() > 1e-12).then(|| local.inverse().transform_rect_bbox(item.inner_bounds()))
+    }
+
     /// Hit test: the frontmost visible, unlocked-layer item on spread `si` containing `p` (spread space).
     /// Which parts of an item count is [`item_hit`]'s rule.
     pub fn hit_item(&self, si: usize, p: Point, tol: f64) -> Option<ItemId> {

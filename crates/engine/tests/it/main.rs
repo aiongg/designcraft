@@ -80,6 +80,7 @@ mod table_style_load;
 mod table_styles;
 mod text_decorations;
 mod text_frame_options_enabled;
+mod text_gradients;
 mod text_insert_memory;
 mod text_move_markers;
 mod text_thread_regressions;

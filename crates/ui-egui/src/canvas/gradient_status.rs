@@ -68,3 +68,21 @@ fn left_undone(lang: &str, command: &str, result: &Value, stroke_front: bool) ->
     .collect::<Vec<_>>()
     .join(" ")
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::left_undone;
+
+    /// Everything a drag left undone is said, one object or several, and a drag that did it all says nothing.
+    #[test]
+    fn a_drag_says_all_it_left_undone() {
+        let said = |command: &str, result, stroke| left_undone("en", command, &result, stroke);
+        let both = said("object.gradient", json!({"locked": 1, "otherSpread": 2}), false);
+        assert!(both.contains("1 locked object not changed") && both.contains("2 objects on another spread not changed"), "{both}");
+        assert!(said("object.gradientFeather", json!({"changed": 1}), true).contains("whole object"));
+        assert_eq!(said("object.gradient", json!({"swatch": "Fade"}), true), "");
+        assert_eq!(said("frame.create", json!({"locked": 1}), true), "", "another tool's");
+    }
+}

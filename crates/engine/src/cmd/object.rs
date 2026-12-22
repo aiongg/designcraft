@@ -2363,6 +2363,12 @@ fn scale_text_frame(d: &mut Document, id: ItemId, m: Affine, k: f64, strokes: bo
         if cp.stroke != "[None]" {
             o.stroke_weight = Some(cp.stroke_weight * sy);
         }
+        for (v, own) in [(&mut o.fill_gradient, cp.fill_gradient), (&mut o.stroke_gradient, cp.stroke_gradient)] {
+            if let Some([x0, y0, x1, y1]) = own {
+                let (a, b) = (inner * Point::new(x0, y0), inner * Point::new(x1, y1));
+                *v = Some(Some([a.x, a.y, b.x, b.y]));
+            }
+        }
         for (v, w) in [
             (&mut o.underline_weight, cp.underline_weight),
             (&mut o.underline_offset, cp.underline_offset),

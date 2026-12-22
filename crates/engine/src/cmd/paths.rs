@@ -307,16 +307,21 @@ fn create_outlines(s: &mut Session, p: &Value) -> Result<Value> {
             let text_xf = d.text_xf(&it);
             // Text space → the item's inner space: a vertical frame's quarter turn (#2895).
             let text_local = d.text_local(&it);
+            // A gradient stays where the text showed it: across the frame's box, or at its own place.
+            let area = d.text_gradient_box(&it).unwrap_or(it.inner_bounds());
             let make = |d: &mut Document, (look, bp): (OutlineLook, BezPath)| {
                 let mut o = Item::new(ItemId(d.alloc()), it.layer, Shape::Path, PathData::from_bezpath(&bp));
                 o.xf = text_xf;
-                o.fill = Fill { swatch: look.fill, tint: look.fill_tint, ..Fill::none() };
+                let (fill, within) = Fill::on_text(&look.fill, look.fill_tint, look.fill_gradient, area);
+                o.fill = Fill { gradient_vector: laid_out(d, &fill, within), ..fill };
                 o.stroke = if look.stroke == designcraft_color::swatch::NONE {
                     Stroke::none()
                 } else {
                     // A stroke behind the fill lies wholly outside the letters, as an outside-aligned stroke.
                     let align = if look.behind { designcraft_doc::StrokeAlign::Outside } else { designcraft_doc::StrokeAlign::Center };
-                    Stroke { swatch: look.stroke, tint: look.stroke_tint, weight: look.stroke_weight, align, ..Stroke::default() }
+                    let (paint, within) = Fill::on_text(&look.stroke, look.stroke_tint, look.stroke_gradient, area);
+                    let gradient_vector = laid_out(d, &paint, within);
+                    Stroke { swatch: look.stroke, tint: look.stroke_tint, weight: look.stroke_weight, align, gradient_vector, ..Stroke::default() }
                 };
                 o
             };
@@ -351,8 +356,11 @@ pub(crate) struct OutlineLook {
     pub line: usize,
     pub fill: String,
     pub fill_tint: f32,
+    /// Where a gradient fill starts and ends in text space, when it has a place of its own.
+    pub fill_gradient: Option<[f64; 4]>,
     pub stroke: String,
     pub stroke_tint: f32,
+    pub stroke_gradient: Option<[f64; 4]>,
     pub stroke_weight: f64,
     pub behind: bool,
 }
@@ -404,8 +412,10 @@ fn outline_look(cs: &designcraft_compose::ComposedStory, line: usize, style: u32
         line,
         fill: st.fill.clone(),
         fill_tint: st.fill_tint,
+        fill_gradient: st.fill_gradient,
         stroke: st.stroke.clone(),
         stroke_tint: st.stroke_tint,
+        stroke_gradient: st.stroke_gradient,
         stroke_weight: st.stroke_weight,
         behind: st.stroke_behind_fill,
     }

@@ -205,10 +205,17 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
     if cells && stroke {
         return Err(bad(ID, "cells have no gradient strokes; use target fill"));
     }
-    let d = &s.doc()?.doc;
+    let st = s.doc()?;
+    let d = &st.doc;
+    // Selected text, or with `text` the text of the selected frames: its characters' gradient.
+    let text = flag(ID, p, "text")? || st.selection.text.is_some() || st.selection.cells.is_some();
+    let text = text && !cells && !crate::cmd::paint::names_objects(p);
     // Applied to a copy first: an edit that changes nothing leaves no undo step.
     let mut next = (**d).clone();
     given.bring(s, &mut next, ID, &mut super::Brought::new())?;
+    if text {
+        return gradient_text(s, next, &given, reverse, stroke, drag);
+    }
     if cells {
         let had = cells_gradient(&next, s.doc()?.selection.cells);
         let edit = given.edit(&next, ID, had.as_slice(), reverse)?;
@@ -324,6 +331,65 @@ fn cells_gradient(d: &designcraft_doc::Document, cells: Option<designcraft_doc::
     let t = d.story(sel.story)?.find_table(sel.table)?;
     let &(r, c) = t.selected_owners(sel.range).first()?;
     designcraft_color::swatch::resolve_gradient(&d.swatches, &t.cell(r, c)?.fill)
+}
+
+/// `object.gradient` on text: the gradient of the first character, edited, on every character, where it has its place. At a
+/// caret it is for the next typing. `next`: the document with the swatches the edit names.
+fn gradient_text(
+    s: &mut Session,
+    mut next: designcraft_doc::Document,
+    given: &GradientParam,
+    reverse: bool,
+    stroke: bool,
+    drag: Option<Drag>,
+) -> Result<Value> {
+    use crate::cmd::text::gradient::{Place, caret_vector, first_look, place_gradients, store, swatch_attrs};
+    const ID: &str = "object.gradient";
+    let look = first_look(s)?.ok_or_else(|| bad(ID, "select the text to colour"))?;
+    let cur_name = if stroke { look.stroke } else { look.fill };
+    let cur = designcraft_color::swatch::resolve_gradient(&next.swatches, &cur_name).cloned();
+    let edit = given.edit(&next, ID, cur.iter().collect::<Vec<_>>().as_slice(), reverse)?;
+    let g = edit.apply(&next, cur.as_ref());
+    let name = gradient_swatch(&mut next, cur_name, cur.as_ref(), &g);
+    let mut attrs = swatch_attrs(stroke, &name);
+    // A radial gradient has no angle.
+    let angle = given.angle.filter(|_| g.kind != designcraft_color::GradientKind::Radial);
+    let selection = &s.doc()?.selection;
+    let mut weightless = false;
+    if selection.cells.is_none() && selection.text.is_some_and(|t| t.is_caret()) {
+        if drag.is_some() {
+            return Err(bad(ID, "select the text first"));
+        }
+        if let Some(angle) = angle {
+            let vector = Some(Some(caret_vector(s, angle)?));
+            if stroke { attrs.stroke_gradient = vector } else { attrs.fill_gradient = vector }
+        }
+        // The typing needs its swatch in the document.
+        if next.swatches.len() != s.doc()?.doc.swatches.len() {
+            s.edit(|d, _| {
+                *d = next;
+                Ok(())
+            })?;
+        }
+        crate::cmd::text::format_chars(s, &json!(attrs))?;
+    } else {
+        if drag.is_some_and(|drag| drag.is_point()) {
+            return Err(bad(ID, "from and to are the same point"));
+        }
+        let texts = crate::cmd::text::format_targets_pub(s);
+        crate::cmd::text::apply_char_attrs(&mut next, &texts, &attrs, &[]);
+        let characters: Vec<_> = texts.iter().filter(|t| !t.range.is_empty()).cloned().collect();
+        if let Some(place) = drag.map(Place::Drag).or(angle.map(Place::Angle)).filter(|_| !characters.is_empty()) {
+            weightless = place_gradients(s, &mut next, &characters, place, stroke)?;
+        }
+        store(s, next, &texts)?;
+    }
+    let mut out = gradient_json(&name, &g);
+    out["text"] = json!(true);
+    if weightless {
+        out["weightless"] = json!(1);
+    }
+    Ok(out)
 }
 
 /// `object.gradient` with `cells: true`: the selected cells' fill. The first cell's gradient is the

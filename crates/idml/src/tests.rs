@@ -2807,7 +2807,7 @@ fn text_stroke_alignment_imports_as_stroke_behind_fill_and_round_trips() {
 fn a_text_gradient_vector_imports_and_round_trips() {
     let story = r#"<idPkg:Story xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging"><Story Self="s1">
       <ParagraphStyleRange AppliedParagraphStyle="ParagraphStyle/$ID/[No paragraph style]">
-        <CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]" GradientFillStart="10 20" GradientFillLength="100" GradientFillAngle="0"><Content>Ramp</Content></CharacterStyleRange>
+        <CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]" GradientFillStart="10 20" GradientFillLength="100" GradientFillAngle="0" GradientStrokeStart="5 6" GradientStrokeLength="40" GradientStrokeAngle="90"><Content>Ramp</Content></CharacterStyleRange>
         <CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]"><Content>Plain</Content></CharacterStyleRange>
       </ParagraphStyleRange></Story></idPkg:Story>"#;
     let vectors = |d: &Document| -> Vec<(String, Option<Option<[f64; 4]>>)> {
@@ -2824,6 +2824,11 @@ fn a_text_gradient_vector_imports_and_round_trips() {
     let w = again[0].1.flatten().unwrap();
     assert!(v.iter().zip(w).all(|(a, b)| (a - b).abs() < 1e-6), "{v:?} → {w:?}");
     assert_eq!(again[1].1, None);
+    for d in [&doc, &back] {
+        let st = d.stories.values().find(|s| s.text.contains("Ramp")).unwrap();
+        let v = st.format_after(st.text.find("Ramp").unwrap()).over.stroke_gradient.flatten().expect("the stroke's own vector");
+        assert!(v.iter().zip([5.0, 6.0, 5.0, -34.0]).all(|(a, b)| (a - b).abs() < 1e-6), "upwards: {v:?}");
+    }
 }
 
 #[test]

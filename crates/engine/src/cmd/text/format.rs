@@ -335,141 +335,6 @@ fn empty_para_mark(story: &designcraft_doc::Story, pos: usize) -> bool {
     ranges.get(story.para_at(pos)).is_some_and(|r| r.start == pos && r.end == pos) && story.text.as_bytes().get(pos) == Some(&b'\n')
 }
 
-/// The Gradient Swatch tool on selected text: its drag (spread space) as the characters' gradient
-/// vector in the text space of the frame the text is in.
-pub(super) fn text_gradient(s: &mut Session, p: &Value) -> Result<Value> {
-    const ID: &str = "type.gradient";
-    if p.get("reset").and_then(Value::as_bool) == Some(true) {
-        // An explicit "no vector" on the selected characters, so a vector their character style
-        // sets doesn't come back; at a caret, the next typing drops its own.
-        let targets = format_targets(s);
-        if targets.iter().any(|t| !t.range.is_empty()) {
-            let a = CharAttrs { fill_gradient: Some(None), ..Default::default() };
-            return s.edit(|d, _| {
-                apply_char_attrs(d, &targets, &a, &[]);
-                ok()
-            });
-        }
-        return format_chars(s, &json!({"fillGradient": null}));
-    }
-    let (Some(from), Some(to)) = (point_param(p, "from"), point_param(p, "to")) else {
-        return Err(bad(ID, "give `from` and `to`, or `reset`"));
-    };
-    let st = s.doc()?;
-    let d = &st.doc;
-    // Selected story text (not in a table cell): each frame's characters take the drag in their
-    // own frame's text space, where they are drawn, also when the selection lies wholly in a
-    // later threaded frame.
-    if let Some(t) = st.selection.text.filter(|t| st.selection.cells.is_none() && t.cell.is_none() && t.anchor != t.focus) {
-        let parts = frame_parts(s, t.story, t.anchor.min(t.focus)..t.anchor.max(t.focus), true);
-        if !parts.is_empty() {
-            return set_vectors(s, &parts, from, to);
-        }
-    }
-    // A caret, cell text or table cells: the vector in the text space of their frame.
-    let text_frame = match (st.selection.text, st.selection.cells) {
-        (Some(t), _) => Some(t.frame.or_else(|| {
-            let at = t.focus;
-            let cs = s.cache.get(d, t.story, None);
-            (t.cell.is_none())
-                .then(|| {
-                    // A caret past the last frame (overset) goes with the last frame, as
-                    // `frame_parts` puts overset characters.
-                    cs.frames.iter().find(|f| f.range.contains(&at) || f.range.end == at).or(cs.frames.last()).map(|f| f.frame)
-                })
-                .flatten()
-                .or_else(|| d.story(t.story).and_then(|story| story.frames.first().copied()))
-        })),
-        (None, Some(c)) => Some(d.story(c.story).and_then(|story| story.frames.first().copied())),
-        (None, None) => None,
-    };
-    if let Some(frame) = text_frame {
-        let frame = frame.ok_or_else(|| bad(ID, "the text has no frame"))?;
-        let v = drag_in_frame(d, frame, from, to)?;
-        return format_chars(s, &json!({"fillGradient": v}));
-    }
-    // Selected text frames (Formatting Affects Text): each story's characters, each frame's in
-    // its own text space, so a story threaded on into frames not selected shows the drag where
-    // it was made there too.
-    let stories: Vec<StoryId> = st.selection.items.iter().filter_map(|i| d.item(*i).and_then(|it| it.text_frame()).map(|tf| tf.story)).collect();
-    if stories.is_empty() {
-        return Err(bad(ID, "no text selected"));
-    }
-    let mut parts: Vec<(Target, designcraft_doc::ItemId)> = Vec::new();
-    for story in stories {
-        if parts.iter().any(|(t, _)| t.story == story) {
-            continue;
-        }
-        let len = d.story(story).map_or(0, |x| x.len());
-        parts.extend(frame_parts(s, story, 0..len, true));
-    }
-    set_vectors(s, &parts, from, to)
-}
-
-/// `range` of `story` split by the frames it is drawn in, each part with its frame. With
-/// `overset`, characters past the last frame go with the last frame's part.
-fn frame_parts(s: &Session, story: StoryId, range: std::ops::Range<usize>, overset: bool) -> Vec<(Target, designcraft_doc::ItemId)> {
-    let Ok(st) = s.doc() else { return Vec::new() };
-    let cs = s.cache.get(&st.doc, story, None);
-    let mut parts: Vec<(Target, designcraft_doc::ItemId)> = cs
-        .frames
-        .iter()
-        .map(|ft| (range.start.max(ft.range.start)..range.end.min(ft.range.end), ft.frame))
-        .filter(|(r, _)| !r.is_empty())
-        .map(|(range, frame)| (Target { story, cell: None, range }, frame))
-        .collect();
-    if overset {
-        if let Some((last, _)) = parts.last_mut() {
-            last.range.end = range.end;
-        } else if let Some(last) = cs.frames.last().filter(|f| !range.is_empty() && range.start >= f.range.end) {
-            // Wholly past the last frame: overset text, in the last frame's text space.
-            parts.push((Target { story, cell: None, range }, last.frame));
-        }
-    }
-    parts
-}
-
-/// The drag as each part's vector, in its frame's text space, in one undo step.
-fn set_vectors(
-    s: &mut Session,
-    parts: &[(Target, designcraft_doc::ItemId)],
-    from: designcraft_geom::Point,
-    to: designcraft_geom::Point,
-) -> Result<Value> {
-    let d = &s.doc()?.doc;
-    let parts: Vec<(Target, [f64; 4])> =
-        parts.iter().map(|(t, frame)| drag_in_frame(d, *frame, from, to).map(|v| (t.clone(), v))).collect::<Result<_>>()?;
-    s.edit(|d, _| {
-        for (t, v) in &parts {
-            let a = CharAttrs { fill_gradient: Some(Some(*v)), ..Default::default() };
-            apply_char_attrs(d, std::slice::from_ref(t), &a, &[]);
-        }
-        ok()
-    })
-}
-
-/// A drag from `from` to `to` (spread space) as a gradient vector in `frame`'s text space.
-fn drag_in_frame(
-    d: &designcraft_doc::Document,
-    frame: designcraft_doc::ItemId,
-    from: designcraft_geom::Point,
-    to: designcraft_geom::Point,
-) -> Result<[f64; 4]> {
-    const ID: &str = "type.gradient";
-    let loc = d.find(frame).ok_or_else(|| bad(ID, "no such frame"))?;
-    let it = d.item(frame).ok_or_else(|| bad(ID, "no such frame"))?;
-    let to_text = d.parent_xf(&loc) * d.text_xf(it);
-    if to_text.determinant().abs() < 1e-12 {
-        return Err(bad(ID, "the frame is flattened"));
-    }
-    let inv = to_text.inverse();
-    let (a, b) = (inv * from, inv * to);
-    if ![a.x, a.y, b.x, b.y].iter().all(|v| v.is_finite()) || (b - a).hypot() < 1e-6 {
-        return Err(bad(ID, "the gradient needs two different points"));
-    }
-    Ok([a.x, a.y, b.x, b.y])
-}
-
 pub(crate) fn format_chars(s: &mut Session, attrs: &Value) -> Result<Value> {
     let mut a = CharAttrs::default();
     if let Some(o) = attrs.as_object() {
@@ -943,16 +808,73 @@ pub(crate) fn rename_typing_swatch(s: &mut Session, from: &str, to: &str) {
 }
 
 fn swapped_colors(cp: &designcraft_doc::CharProps) -> CharAttrs {
+    let placed = cp.fill_gradient != cp.stroke_gradient;
     CharAttrs {
         fill: Some(cp.stroke.clone()),
         fill_tint: Some(cp.stroke_tint),
         stroke: Some(cp.fill.clone()),
         stroke_tint: Some(cp.fill_tint),
+        fill_gradient: placed.then_some(cp.stroke_gradient),
+        stroke_gradient: placed.then_some(cp.fill_gradient),
         ..Default::default()
     }
 }
 
-/// Resolve each paragraph/run before editing: a mixed selection must not take the first run's colors.
+/// Calls `f` with each run of `story` in `within`, by the index of its paragraph: a run ends with its paragraph, whose
+/// style can set what the run doesn't.
+pub(super) fn each_run<'a>(
+    story: &'a designcraft_doc::Story,
+    within: &std::ops::Range<usize>,
+    mut f: impl FnMut(usize, std::ops::Range<usize>, &'a designcraft_doc::CharFormat),
+) {
+    let mut runs = story.runs().peekable();
+    for (pi, para) in story.para_ranges().into_iter().enumerate() {
+        let start = para.start.max(within.start);
+        let end = para.end.saturating_add(1).min(story.len()).min(within.end);
+        if start >= end {
+            continue;
+        }
+        while let Some((range, format)) = runs.peek() {
+            if range.end <= start {
+                runs.next();
+                continue;
+            }
+            if range.start >= end {
+                break;
+            }
+            f(pi, start.max(range.start)..end.min(range.end), *format);
+            if range.end > end {
+                break;
+            }
+            runs.next();
+        }
+    }
+}
+
+/// The runs of `target` with their resolved attributes. An empty story has one, for the format typing takes.
+pub(super) fn resolved_runs(
+    d: &designcraft_doc::Document,
+    target: &Target,
+) -> Result<Vec<(std::ops::Range<usize>, designcraft_doc::CharProps)>> {
+    let missing = || designcraft_doc::DocError::NoStory(target.story);
+    let story = d.text_story(target.story, target.cell).ok_or_else(missing)?;
+    if story.is_empty() {
+        let (_, base) = d.styles.resolve_para(story.paras.first().ok_or_else(missing)?);
+        return Ok(vec![(target.range.clone(), d.styles.resolve_char(&base, story.char_format_at(0)))]);
+    }
+    let (mut looks, mut base) = (Vec::new(), None);
+    each_run(story, &target.range, |pi, range, format| {
+        if base.as_ref().is_none_or(|(of, _)| *of != pi) {
+            base = story.paras.get(pi).map(|pf| (pi, d.styles.resolve_para(pf).1));
+        }
+        if let Some((_, base)) = &base {
+            looks.push((range, d.styles.resolve_char(base, format)));
+        }
+    });
+    Ok(looks)
+}
+
+/// Resolved before editing: a mixed selection must not take the first run's colors.
 pub(super) fn swap_fill_stroke(s: &mut Session, _p: &Value) -> Result<Value> {
     const ID: &str = "type.swapFillStroke";
     let targets = format_targets(s);
@@ -965,45 +887,15 @@ pub(super) fn swap_fill_stroke(s: &mut Session, _p: &Value) -> Result<Value> {
         let pf = story.paras.get(story.para_at(target.range.start)).ok_or_else(|| bad(ID, "missing paragraph"))?;
         let (_, base) = st.doc.styles.resolve_para(pf);
         let cp = st.doc.styles.resolve_char(&base, &effective_char_format(s, target)?);
-        return format_chars(s, &json!({"fill": cp.stroke, "fillTint": cp.stroke_tint, "stroke": cp.fill, "strokeTint": cp.fill_tint}));
+        return format_chars(s, &serde_json::to_value(swapped_colors(&cp)).unwrap_or_default());
     }
     let mut edits = Vec::new();
     let d = &s.doc()?.doc;
     for target in targets {
-        let story = d.text_story(target.story, target.cell).ok_or(designcraft_doc::DocError::NoStory(target.story))?;
-        if story.is_empty() {
-            let pf = story.paras.first().ok_or_else(|| bad(ID, "missing paragraph"))?;
-            let (_, base) = d.styles.resolve_para(pf);
-            let attrs = swapped_colors(&d.styles.resolve_char(&base, story.char_format_at(0)));
+        for (range, look) in resolved_runs(d, &target)? {
+            let attrs = swapped_colors(&look);
             validate_char_fill(d, &attrs, ID)?;
-            edits.push((target, attrs));
-            continue;
-        }
-        let mut runs = story.runs().peekable();
-        for (pi, para) in story.para_ranges().into_iter().enumerate() {
-            let start = para.start.max(target.range.start);
-            let end = para.end.saturating_add(1).min(story.len()).min(target.range.end);
-            if start >= end {
-                continue;
-            }
-            let pf = story.paras.get(pi).ok_or_else(|| bad(ID, "missing paragraph"))?;
-            let (_, base) = d.styles.resolve_para(pf);
-            while let Some((range, format)) = runs.peek() {
-                if range.end <= start {
-                    runs.next();
-                    continue;
-                }
-                if range.start >= end {
-                    break;
-                }
-                let attrs = swapped_colors(&d.styles.resolve_char(&base, format));
-                validate_char_fill(d, &attrs, ID)?;
-                edits.push((Target { range: start.max(range.start)..end.min(range.end), ..target.clone() }, attrs));
-                if range.end > end {
-                    break;
-                }
-                runs.next();
-            }
+            edits.push((Target { range, ..target.clone() }, attrs));
         }
     }
     s.edit(|d, _| {

@@ -313,22 +313,59 @@ fn a_gradient_on_a_selected_threaded_frame_is_in_each_frames_own_space() {
     }
 }
 
-/// Selected text in a table cell gets the vector; the story around the table does not.
+/// Upright letters of vertical text are drawn turned, each on its own: a gradient runs down the column through them, on
+/// screen as in PDF.
 #[test]
-fn a_gradient_on_cell_text_stays_in_the_cell() {
-    let (mut s, sid) = setup("hello world");
-    let all = s.doc().unwrap().doc.story(designcraft_doc::StoryId(sid)).unwrap().len();
-    s.execute("text.select", &json!({"story": sid, "anchor": all, "focus": all})).unwrap();
-    s.execute("table.insert", &json!({"rows": 1, "cols": 1})).unwrap();
-    s.execute("text.insert", &json!({"text": "cell", "raw": true})).unwrap();
-    for _ in 0..4 {
-        s.execute("text.move", &json!({"dir": "left", "extend": true})).unwrap();
+fn a_gradient_runs_down_upright_letters_on_screen_and_in_pdf() {
+    let family = "DC Test Gradient Vertical";
+    designcraft_fonts::FontDb::global().add_font(designcraft_fonts::testing::font_with(family, &['日']).unwrap());
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 60, "height": 300, "facingPages": false, "margins": 0})).unwrap();
+    let made = s.execute("frame.create", &json!({"rect": [0, 0, 60, 300], "content": "text", "text": "日日日日日日"})).unwrap();
+    s.execute("selection.set", &json!({"ids": [made["id"]]})).unwrap();
+    s.execute("type.char", &json!({"fontFamily": family, "fontStyle": "Regular", "size": 40})).unwrap();
+    s.execute("type.storyDirection", &json!({"vertical": true})).unwrap();
+    let stops = json!([{"location": 0, "color": "#ff0000"}, {"location": 100, "color": "#0000ff"}]);
+    s.execute("object.gradient", &json!({"stops": stops, "text": true})).unwrap();
+    s.execute("type.gradient", &json!({"fit": "selection"})).unwrap();
+    let d = s.doc().unwrap().doc.clone();
+    let page = designcraft_render::Renderer::new().render_page(&d, &s.cache, 0, 1.0, false, &Default::default()).unwrap();
+    let pdf = designcraft_pdf::export_pdf(&d, &s.cache, &Default::default()).unwrap();
+    let pdf = designcraft_render::render_pdf_page(&pdf, 0, 300).unwrap();
+    let on_screen = |x: usize, y: usize| page.pixel(x as u32, y as u32);
+    let in_pdf = |x: usize, y: usize| {
+        let p = pdf.data()[y * pdf.width() as usize + x];
+        [p.r, p.g, p.b, p.a].map(|c| c + (255 - p.a))
+    };
+    // The red less the blue of each row's ink, down the column.
+    let down = |at: &dyn Fn(usize, usize) -> [u8; 4]| -> Vec<i32> {
+        let ink = |y: usize| (0..60).map(|x| at(x, y)).filter(|p| p[1] < 60).map(|p| i32::from(p[0]) - i32::from(p[2])).max();
+        (0..300).filter_map(ink).collect()
+    };
+    for (what, rows) in [("screen", down(&on_screen)), ("pdf", down(&in_pdf))] {
+        let (first, last) = (rows.first().copied().unwrap_or(0), rows.last().copied().unwrap_or(0));
+        assert!(first > 150 && last < -150, "{what}: red less blue {first} at the top, {last} at the bottom");
+        assert!(rows.windows(2).all(|w| w[1] < w[0] + 40), "{what}: one run down the column: {rows:?}");
     }
-    assert!(s.doc().unwrap().selection.text.is_some_and(|t| t.cell.is_some() && !t.is_caret()));
-    s.execute("type.gradient", &json!({"from": [0, 0], "to": [100, 0]})).unwrap();
-    assert!(attrs(&mut s)["fillGradient"].is_array(), "the cell's text");
-    s.execute("text.select", &json!({"story": sid, "anchor": 0, "focus": 5})).unwrap();
-    assert!(attrs(&mut s)["fillGradient"].is_null(), "not the story's own text: {}", attrs(&mut s)["fillGradient"]);
+}
+
+/// Text at a caret takes a gradient for the next typing, on the stroke too; a swap takes each gradient's place along.
+#[test]
+fn a_caret_types_in_the_gradient_and_a_swap_keeps_its_place() {
+    let (mut s, sid) = setup("hello");
+    let r = s.execute("object.gradient", &json!({"target": "stroke"})).unwrap();
+    s.execute("text.insert", &json!({"text": "x"})).unwrap();
+    let story = |s: &Session| s.doc().unwrap().doc.story(designcraft_doc::StoryId(sid)).unwrap().clone();
+    assert_eq!(story(&s).format_after(5).over.stroke.as_deref(), r["swatch"].as_str());
+    assert_eq!(story(&s).format_after(0).over.stroke, None, "the text before it stays");
+    s.execute("text.select", &json!({"story": sid, "anchor": 5, "focus": 6})).unwrap();
+    s.execute("type.gradient", &json!({"from": [40, 50], "to": [90, 50], "target": "stroke"})).unwrap();
+    let placed = story(&s).format_after(5).over.stroke_gradient.flatten();
+    assert!(placed.is_some());
+    s.execute("type.swapFillStroke", &json!({})).unwrap();
+    let swapped = story(&s).format_after(5).over.clone();
+    assert_eq!((swapped.fill.as_deref(), swapped.fill_gradient.flatten()), (r["swatch"].as_str(), placed));
+    assert_eq!(swapped.stroke_gradient.flatten(), None);
 }
 
 /// Switching from the Type tool to the Gradient Swatch tool keeps the text selected (any other

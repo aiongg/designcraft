@@ -67,10 +67,11 @@ pub use crate::table::{
 pub struct RunStyle {
     pub fill: String,
     pub fill_tint: f32,
-    /// A gradient fill's start and end in the frame's text space (see `CharProps::fill_gradient`).
+    /// Where a gradient fill starts and ends (see `CharProps::fill_gradient`).
     pub fill_gradient: Option<[f64; 4]>,
     pub stroke: String,
     pub stroke_tint: f32,
+    pub stroke_gradient: Option<[f64; 4]>,
     pub stroke_weight: f64,
     /// The stroke goes under the fill at double width, so its full weight shows outside the glyphs.
     pub stroke_behind_fill: bool,

@@ -51,6 +51,16 @@ pub(super) fn mojikumi_row(e: &El) -> Result<designcraft_doc::cjk::MojikumiAki> 
     })
 }
 
+/// Where a gradient on text starts and ends (text space), from the start, length and angle attributes `prefix` names.
+fn gradient_vector(e: &El, prefix: &str) -> Option<[f64; 4]> {
+    let start = nums(&e.prop(&format!("{prefix}Start"))?);
+    let [x, y] = <[f64; 2]>::try_from(start.as_slice()).ok()?;
+    let len = e.num(&format!("{prefix}Length")).filter(|len| *len > 0.0)?;
+    let angle = e.num(&format!("{prefix}Angle")).unwrap_or(0.0).to_radians();
+    let v = [x, y, x + len * angle.cos(), y - len * angle.sin()];
+    v.iter().all(|n| n.is_finite()).then_some(v)
+}
+
 impl<'r> Importer<'r> {
     pub(super) fn char_attrs(&mut self, e: &El) -> CharAttrs {
         let mut a = CharAttrs::default();
@@ -94,21 +104,12 @@ impl<'r> Importer<'r> {
             a.fill = Some(self.swatch_ref(r.trim()));
         }
         a.fill_tint = tint(appearance.fill_tint);
-        // The Gradient Swatch tool on text: start, length and angle (text space).
-        let start: Option<Vec<f64>> = e.prop("GradientFillStart").map(|s| nums(&s));
-        if let (Some([x, y]), Some(len)) = (start.as_deref().and_then(|v| <[f64; 2]>::try_from(v).ok()), e.num("GradientFillLength"))
-            && len > 0.0
-            && x.is_finite()
-            && y.is_finite()
-            && len.is_finite()
-        {
-            let angle = e.num("GradientFillAngle").filter(|v| v.is_finite()).unwrap_or(0.0).to_radians();
-            a.fill_gradient = Some(Some([x, y, x + len * angle.cos(), y - len * angle.sin()]));
-        }
+        a.fill_gradient = gradient_vector(e, "GradientFill").map(Some);
         if let Some(r) = appearance.stroke_color {
             a.stroke = Some(self.swatch_ref(r.trim()));
         }
         a.stroke_tint = tint(appearance.stroke_tint);
+        a.stroke_gradient = gradient_vector(e, "GradientStroke").map(Some);
         a.stroke_weight = appearance.stroke_weight;
         // Text strokes are centred on the outline or lie outside it, behind the fill.
         a.stroke_behind_fill = appearance.stroke_alignment.as_deref().and_then(|v| match v.trim() {
