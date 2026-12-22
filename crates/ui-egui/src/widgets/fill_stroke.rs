@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use craft_behavior::{Metrics, Mixed, PointerButton, PressPhase, Sense};
+use craft_behavior::{Buttons, Cursor, CursorIcon, CursorPriority, Metrics, Mixed, PointerButton, PressPhase, Sense};
 use craft_color_ui::ui::{GradientPreview, Paint, PairWell, SwatchPair, SwatchPairOutput, Well, well_side};
 use craft_theme::{Srgba, WellShape};
 use craft_ui_widgets::contract::{
@@ -11,6 +11,7 @@ use craft_ui_widgets::contract::{
 };
 use craft_ui_widgets::primitives::MixedMark;
 use craft_ui_widgets::runtime::env::{Env, Label};
+use craft_ui_widgets::runtime::{cursor, drag, pointer};
 use craft_ui_widgets::style::{ComponentStyle, FocusLook, StyleCx};
 use designcraft_color::swatch::{NONE, resolve_gradient};
 use designcraft_color::{Gradient, GradientKind};
@@ -360,20 +361,37 @@ impl FillStrokeProxy {
             None => face(well),
         };
         let drag = |well: &Mixed<WellPaint>| Some(well.same()?.drag(self.key?, self.doc.as_deref()?));
+        let drags = [drag(&self.wells.fill), drag(&self.wells.stroke).filter(|_| !self.wells.image)];
+        let fixed = drags.each_ref().map(Option::is_none);
         let boxes = [
             PairWell::paint(t(fill_name), shown(false, &self.wells.fill)).mixed_mark(MixedMark::Question),
             PairWell::paint(stroke_name, shown(true, &self.wells.stroke)).mixed_mark(MixedMark::Question).ring(true),
         ];
         let active = if self.stroke_front { Well::Secondary } else { Well::Primary };
-        let mut pair = SwatchPair::new(t("Fill and Stroke"), boxes, Bind::given(active))
-            .drags([drag(&self.wells.fill), drag(&self.wells.stroke).filter(|_| !self.wells.image)])
-            .id(self.id)
-            .description(self.description())
-            .popover(false);
+        let mut pair =
+            SwatchPair::new(t("Fill and Stroke"), boxes, Bind::given(active)).drags(drags).id(self.id).description(self.description()).popover(false);
         if self.toolbox {
             pair = pair.default_button(t("Default Fill and Stroke (D)")).swap_button(t("Swap Fill and Stroke (Shift+X)"));
         }
-        pair.show(ui)
+        let out = pair.show(ui);
+        // Only the boxes are numbered parts of the pair: the Default and Swap buttons have no index.
+        if let Some(held) = pointer::held_press_in(ui.ctx(), out.response.id)
+            && held.part.and_then(|part| part.index).is_some_and(|i| fixed.get(i as usize) == Some(&true))
+            && drag::active::<ColorDrag>(ui.ctx()).is_none()
+        {
+            refuse_drag(ui.ctx(), held.origin);
+        }
+        out
+    }
+}
+
+/// Shows the not-allowed cursor while the primary button, pressed at `from` on a box that has nothing to drag, is held
+/// past the distance that starts a drag: the cursor a colour drag shows where nothing takes it. Under that distance the
+/// press is still a click, so the cursor stays as it is.
+fn refuse_drag(ctx: &egui::Context, from: egui::Pos2) {
+    let now = pointer::frame(ctx);
+    if now.buttons.contains(Buttons::PRIMARY) && now.pos.is_some_and(|at| at.distance(from) > now.slop) {
+        cursor::request(ctx, Cursor::System(CursorIcon::NotAllowed), CursorPriority::Drag);
     }
 }
 
@@ -542,6 +560,9 @@ impl Component for GradientFillBox {
             && start.button == PointerButton::Primary
         {
             cx.start_drag(drag.clone(), DragPreview::None);
+        }
+        if let (PressPhase::Held { start, .. }, None) = (cx.press().phase, &self.drag) {
+            refuse_drag(&cx.ctx, start.origin);
         }
         if cx.activation().is_some() {
             self.apply = true;

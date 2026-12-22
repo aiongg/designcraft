@@ -1646,10 +1646,8 @@ fn a_document_dropped_on_the_swatches_panel_is_imported_from() {
     let mut h = harness(app, vec2(1400.0, 900.0));
     let ctx = h.ctx.clone();
     h.state_mut().egui_ctx = Some(ctx);
-    let black = |label: &str| crate::panels::swatches::names_swatch(label, "[Black]");
-    let mut rows = h.query_all_by(|node| node.role() == Role::TreeItem && node.label().is_some_and(|label| black(&label))).map(|node| node.rect());
-    let on_panel = rows.next().expect("the panel lists [Black]").center();
-    drop(rows);
+    // The footer is in view at any height of the panel; a row can be scrolled away.
+    let on_panel = h.get_by_role_and_label(Role::Button, "New Swatch").rect().center();
     let ctx = h.ctx.clone();
     let place = format!("{on_panel:?} on {:?}, panel {:?}", ctx.layer_id_at(on_panel), crate::app::swatch_files::noted_panel(&ctx));
     let state = |h: &Harness<'static, DesignApp>| (h.state().ui.dialog.as_ref().map(|d| d.id.clone()), h.state().session.documents().len());
@@ -2077,4 +2075,48 @@ fn named_icon_groups_show_their_longest_name_in_full() {
     let longest = crate::i18n::tr("de", "Buttons and Forms");
     assert!(longest.len() > "Buttons and Forms".len(), "the German name is the longer one: {longest}");
     assert!(shown.iter().any(|t| t == longest), "{longest} is shown in full: {shown:?}");
+}
+
+/// In a docked group dragged to its least height the Swatches panel keeps its footer in view, and the rest of the panel
+/// scrolls above it.
+#[test]
+fn the_swatches_footer_stays_in_view_in_the_shortest_docked_group() {
+    let mut app = app();
+    app.run("file.new", json!({})).unwrap();
+    app.run("swatch.create", json!({"name": "Last", "color": "#108080"})).unwrap();
+    app.run("window.panel.move", json!({"panel": "swatches", "anchor": "layers", "zone": "top"})).unwrap();
+    app.run("window.panel.layout", json!({"action": {"ResizeGroup": {"panel": "swatches", "height": 1.0}}})).unwrap();
+    let mut h = harness(app, vec2(1280.0, 1000.0));
+    let (strip, below) = (tab_rect(&h, "swatches"), tab_rect(&h, "layers"));
+    assert!(strip.bottom() < below.top(), "Layers stands under Swatches: {strip:?} {below:?}");
+    let new = find(&h, Role::Button, "New Swatch").expect("the footer's New Swatch");
+    assert!(new.top() >= strip.bottom() && new.bottom() <= below.top(), "the footer is inside its group: {new:?} in {strip:?} to {below:?}");
+
+    let last = |h: &Harness<'static, DesignApp>| {
+        let named = |label: Option<String>| label.is_some_and(|label| label.starts_with("Last"));
+        let row = h.query_all_by_role(Role::TreeItem).find(|node| named(node.accesskit_node().label()));
+        row.map(|node| node.rect()).expect("the row of the last swatch")
+    };
+    assert!(last(&h).bottom() > new.top(), "the rows don't all fit");
+    h.event(Event::PointerMoved(pos2(new.center().x, (strip.bottom() + new.top()) / 2.0)));
+    h.run_steps(1);
+    for _ in 0..20 {
+        h.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -100.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        h.run_steps(2);
+    }
+    h.run_steps(20);
+    let row = last(&h);
+    assert!(row.top() >= strip.bottom() && row.bottom() <= new.top(), "the last row scrolls into view above the footer: {row:?}");
+    assert_eq!(find(&h, Role::Button, "New Swatch"), Some(new), "and the footer stays where it was");
+
+    let menus: Vec<Rect> = h.query_all_by_role_and_label(Role::Button, "Swatches").map(|node| node.rect()).collect();
+    let menu = *menus.iter().rfind(|rect| rect.y_range().contains(new.center().y)).expect("the footer's menu button");
+    click(&mut h, menu.center(), PointerButton::Primary);
+    assert!(shown(&h, "New Color Swatch…"), "a click on the menu button opens the panel menu");
 }

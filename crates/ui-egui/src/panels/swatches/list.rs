@@ -74,7 +74,7 @@ pub(super) fn set_tint(app: &mut DesignApp, percent: f64) -> Result<serde_json::
 pub(super) const FULL_TINT: f32 = 0.9995;
 
 /// The Swatches panel: the proxy, Formatting Affects and Tint row, the scrolling swatch list and, pinned under it, the
-/// line of an armed gradient stop and the footer.
+/// line of an armed gradient stop and the footer. In a panel too short for them only the footer is pinned.
 ///
 /// The pinned footer is adapted from AlPaka1234's (storytold/designcraft#4706).
 pub fn show(app: &mut DesignApp, ui: &mut Ui) {
@@ -82,7 +82,7 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
     let target = crate::panels::color_target_or_defaults(app);
     let list_id = ui.scope_id().with(("swatches-list", identity, app.ui.swatches_view.size.chips_only()));
     // A flyout measures its content, so there the list asks for the height of all its rows. In a panel too short for the
-    // header, the footer and a row, the whole panel scrolls and the footer can still be reached.
+    // header, the footer and a row, everything above the footer scrolls together and the footer stays in view.
     let measuring = ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx());
     let tokens = Env::of(ui).tokens.clone();
     let gaps = 3.0 * tokens.space.gap.row;
@@ -90,13 +90,7 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
     let chrome = ui.data(|d| d.get_temp::<f32>(chrome_id)).unwrap_or(2.0 * tokens.size.control.md + gaps);
     let short = !measuring && ui.available_height().is_finite() && ui.available_height() < chrome + tokens.size.row.tree;
     let stack = Stack::new().id_salt(("swatches-panel", identity));
-    let stack = if measuring {
-        stack.fill_width()
-    } else if short {
-        stack.fill_width().scroll(Scroll::vertical())
-    } else {
-        stack.fill()
-    };
+    let stack = if measuring { stack.fill_width() } else { stack.fill() };
     let shown = stack.show(ui, |ui, cx| {
         let ctx = ui.ctx().clone();
         // Escape stops select-by-name first.
@@ -106,17 +100,33 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
             super::footer::disarm(app, &ctx, list_id);
         }
         let (acts, focused) = focus::focus_in_run(&ctx, || {
-            let header = if identity == defaults::NO_DOCUMENT { no_document(app, ui) } else { header(app, ui, target.as_ref()) };
-            // After the header: a click there on the Fill or Stroke box brings it to the front.
-            let front = target.as_ref().map(|(fill, _, stroke, _)| if app.ui.stroke_front { stroke } else { fill });
-            let mut acts = list(app, ui, &doc, identity, list_id, front.map(String::as_str), measuring || short);
+            let stop_line =
+                |app: &mut DesignApp, ui: &mut Ui| super::footer::armed_stop(app, ui, list_id).map_or(0.0, |height| height + tokens.space.gap.row);
+            let above = |app: &mut DesignApp, ui: &mut Ui| {
+                let header = if identity == defaults::NO_DOCUMENT { no_document(app, ui) } else { header(app, ui, target.as_ref()) };
+                // After the header: a click there on the Fill or Stroke box brings it to the front.
+                let front = target.as_ref().map(|(fill, _, stroke, _)| if app.ui.stroke_front { stroke } else { fill });
+                let acts = list(app, ui, &doc, identity, list_id, front.map(String::as_str), measuring || short);
+                (header, front, acts)
+            };
+            let (header, front, mut acts, scrolled_line) = if short {
+                let part = Stack::new().id_salt("swatches-above-footer").fill().scroll(Scroll::vertical());
+                let shown = part.show(ui, |ui, _| {
+                    let (header, front, acts) = above(app, ui);
+                    (header, front, acts, stop_line(app, ui))
+                });
+                shown.inner.unwrap_or_default()
+            } else {
+                let (header, front, acts) = above(app, ui);
+                (header, front, acts, 0.0)
+            };
             let divider = Divider::horizontal().show(ui).rect.height();
             let mut state = panel_state(app, &ctx, &doc, identity, front.map(String::as_str));
             let tint = target.as_ref().map(|(_, fill, _, stroke)| if app.ui.stroke_front { *stroke } else { *fill });
             // A tint swatch can't be made of a mixed ink: New Swatch copies the one selected, whatever its tint in front.
             state.front_tinted =
                 tint.is_some_and(|t| t < FULL_TINT) && state.mixes.is_empty() && matches!(state.names.as_slice(), [one] if front == Some(one));
-            let stop_line = super::footer::armed_stop(app, ui, list_id).map_or(0.0, |height| height + tokens.space.gap.row);
+            let stop_line = if short { scrolled_line } else { stop_line(app, ui) };
             let (footer, asked) = super::footer::footer(app, ui, &doc, identity, &state);
             acts.extend(asked);
             let drawn = header + divider + stop_line + footer + gaps;

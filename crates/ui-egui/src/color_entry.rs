@@ -262,6 +262,8 @@ pub(crate) struct EntryOptions {
     pub(crate) bar: bool,
     /// The out-of-gamut alert.
     pub(crate) gamut: bool,
+    /// The first channel's field is its dialog's default stop, which `Initial::Default` opens on.
+    pub(crate) default_stop: bool,
     /// Tells this entry's controls and kept values from another's.
     pub(crate) id_salt: &'static str,
 }
@@ -425,7 +427,7 @@ impl ColorEntry<'_> {
 
     /// The channel rows: what they entered this pass, and whether it is final.
     fn sliders(&self, ui: &mut Ui, values: Values, out: &mut EntryOutput) -> Option<(bool, Values)> {
-        let Self { mode, options: EntryOptions { id_salt: salt, .. }, target, lang, .. } = *self;
+        let Self { mode, options: EntryOptions { id_salt: salt, default_stop, .. }, target, lang, .. } = *self;
         let on = (target, self.color);
         let drag_id = egui::Id::unique(("color-entry-drag", salt));
         // Shift counts with the pointer on the slider only: Shift with an arrow key is a larger step.
@@ -467,6 +469,7 @@ impl ColorEntry<'_> {
                     Some(unit) => field.unit_kind(unit),
                     None => field,
                 };
+                let field = if default_stop && k == 0 { field.default_stop() } else { field };
                 (slid, field.show(ui))
             });
             let Some((slid, field)) = shown.inner else { continue };

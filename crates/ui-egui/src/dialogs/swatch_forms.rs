@@ -13,7 +13,7 @@ use super::mixed_inks;
 use super::options::{Refusal, confirm_swatch_options};
 use crate::DesignApp;
 use crate::color_entry::{ColorEntry, EntryEdit, EntryMode, EntryOptions, EntryOutput, mode_select_or, srgba};
-use crate::effects_dialog::form::{choose, edited};
+use crate::effects_dialog::form::edited;
 use craft_ui_widgets::choice::Swatch;
 use craft_ui_widgets::contract::{Bind, Entry, Politeness, Props as _, Show as _, ShowContainer as _, TooltipSpec, announce};
 use craft_ui_widgets::display::Text;
@@ -39,8 +39,11 @@ const LIBRARY: &str = "otherLibrary";
 /// The draft field naming the field that takes the focus in the next pass.
 const FOCUS: &str = "focusField";
 
-/// New Color Swatch and the dialogs of the other kinds. It opens with the focus in the name, or in the first channel while
-/// the name follows the colour.
+/// New Color Swatch and the dialogs of the other kinds.
+///
+/// Like Swatch Options it opens on the first field the user can type in or, when only its type can change, on Color Type:
+/// a disabled name that says why it is disabled can still hold the focus, so `Initial::Field` would open on it. The controls
+/// to open on are default stops, and the first one that is enabled takes the focus; with none it is the accept button.
 pub(crate) const NEW_SWATCH: Form = Form::new(new_swatch)
     .width(WIDTH)
     .actions(&[("Add", ADD)])
@@ -48,10 +51,13 @@ pub(crate) const NEW_SWATCH: Form = Form::new(new_swatch)
     .accepts(accepts)
     .blocked(|app, d| super::framework::blocked_by(app, refusal(d)))
     .actions_need_acceptance()
-    .initial_focus(Initial::Field);
+    .initial_focus(Initial::Default);
 /// Swatch Options: the swatch's name and what its kind lets the user change.
-pub(crate) const SWATCH_OPTIONS: Form =
-    Form::new(swatch_options).width(WIDTH).accepts(accepts).blocked(|app, d| super::framework::blocked_by(app, refusal(d)));
+pub(crate) const SWATCH_OPTIONS: Form = Form::new(swatch_options)
+    .width(WIDTH)
+    .accepts(accepts)
+    .blocked(|app, d| super::framework::blocked_by(app, refusal(d)))
+    .initial_focus(Initial::Default);
 
 const WIDTH: f32 = 460.0;
 
@@ -455,8 +461,8 @@ fn name_field(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let field = TextField::new(label.clone(), Bind::given(text.clone())).id_salt("swatch_name").limit(None::<usize>).enabled(fixed.is_none());
     let field = match fixed {
         Some(why) => field.tooltip(TooltipSpec::new(label).disabled_text(why.clone())).description(why),
-        None if focus => field.request_focus(FocusRequest::Take),
-        None => field,
+        None if focus => field.default_stop().request_focus(FocusRequest::Take),
+        None => field.default_stop(),
     };
     if let Some(next) = edited(field.show(ui).events, text) {
         d.fields.insert("swatchName".into(), json!(next));
@@ -481,7 +487,10 @@ fn name_and_type(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, mode: Mode) {
     Field::new(tr(app, "Color Type:")).id_salt("swatch_color_type_field").show(ui, |ui, _| {
         let entries = [Entry::new("process".to_owned(), tr(app, "Process")), Entry::new("spot".to_owned(), tr(app, "Spot"))];
         let shown = if is_spot(d) { "spot" } else { "process" }.to_owned();
-        let Some(chosen) = choose(ui, "swatch_color_type", &tr(app, "Color Type"), shown, &entries) else { return };
+        let select = Select::new(tr(app, "Color Type"), Bind::given(shown.clone()), &entries).id_salt("swatch_color_type");
+        // The one thing to change of a swatch a placed graphic defines.
+        let select = if d.b("placed") { select.default_stop() } else { select };
+        let Some(chosen) = edited(select.show(ui).events, shown) else { return };
         if chosen == "spot" {
             if name_follows_color(d) {
                 // The values are no name for an ink.
@@ -505,7 +514,7 @@ fn color_fields(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
     // New Color Swatch has a list of its own, which also offers a file's swatches.
     let library = d.id == NEW_ID;
     let picked = if library { mode_select_or(ui, &app.ui.language, SALT, &MODES, entry_mode(d), "Other Library…") } else { None };
-    let options = EntryOptions { modes: if library { &[] } else { &MODES }, hex: true, bar: false, gamut: true, id_salt: SALT };
+    let options = EntryOptions { modes: if library { &[] } else { &MODES }, hex: true, bar: false, gamut: true, default_stop: true, id_salt: SALT };
     let target = egui::Id::unique(("swatch-dialog-color", d.id.clone(), d.document, d.s("name")));
     let entry = ColorEntry { color, mode: entry_mode(d), options, target, tandem: app.ui.color_sliders_tandem, lang: &app.ui.language };
     let mut out = entry.show(ui);
