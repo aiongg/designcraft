@@ -38,7 +38,8 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::{NewDocument, PageId};
+    use crate::PageId;
+    use crate::build::NewDocument;
 
     fn hide(d: &mut Document, hidden: &[bool]) {
         for (sp, h) in d.spreads.iter_mut().zip(hidden) {
