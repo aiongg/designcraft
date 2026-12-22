@@ -43,7 +43,8 @@ fn a_choice_is_drawn_and_the_saved_one_is_not() {
     b.end_group().unwrap();
     let picture = read(&b.to_bytes().unwrap());
     let listed: Vec<_> = picture.layers().iter().map(|l| (l.key.as_str(), l.name.as_str(), l.depth, l.visible)).collect();
-    assert_eq!(listed, [("Marks", "Marks", 0, false), ("Marks/Cross", "Cross", 1, false), ("Marks/Dot", "Dot", 1, true), ("Paper", "Paper", 0, true)]);
+    let expected = [("Marks", "Marks", 0, false), ("Marks/Cross", "Cross", 1, false), ("Marks/Dot", "Dot", 1, true), ("Paper", "Paper", 0, true)];
+    assert_eq!(listed, expected);
     for (hidden, shown) in [(&["Marks/Cross"][..], GREEN), (&[][..], BLUE), (&["Marks", "Paper"][..], [255, 255, 255, 0])] {
         let flat = picture.draw(&keys(hidden), &go_on).unwrap().unwrap();
         assert_eq!(pixels(&flat.psd), shown.repeat(2), "without {hidden:?}");
