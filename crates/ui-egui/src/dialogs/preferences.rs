@@ -62,7 +62,7 @@ pub(crate) fn reset_key(page: &str) -> String {
 
 /// The members of the document setting `smartTextReflow` that the Type page shows, each in the draft as
 /// `smartTextReflow.<member>`.
-pub(crate) const SMART_TEXT_REFLOW: &[&str] = &["enabled"];
+pub(crate) const SMART_TEXT_REFLOW: &[&str] = &["enabled", "addPagesTo", "limitToPrimary", "preserveFacingSpreads", "deleteEmptyPages"];
 
 /// The Type settings whose factory value is to follow the interface language.
 pub(crate) const FOLLOW_LANGUAGE: [&str; 2] = ["cjkFeatures", "rtlFeatures"];
@@ -163,6 +163,13 @@ pub(crate) const SECTIONS: &[Section] = &[
             "Show Right-to-Left Features",
             "Type Tool Converts Frames to Text Frames",
             "Smart Text Reflow",
+            "Add Pages To:",
+            "End of Story",
+            "End of Section",
+            "End of Document",
+            "Limit to Primary Text Frames",
+            "Preserve Facing-Page Spreads",
+            "Delete Empty Pages",
         ],
         type_page,
         &["typographersQuotes", "showFontNamesInEnglish", "cjkFeatures", "rtlFeatures", "typeToolConvertsFrames", "smartTextReflow."],
@@ -657,6 +664,10 @@ fn quick_apply_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
 
 fn type_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
     type_options(ui, d, &app.ui.language);
+    // With no document open the options are for new documents, which can have sections and facing pages.
+    let doc = app.session.active().map(|st| &st.doc);
+    let (sections, facing) = doc.map_or((true, true), |d| (d.sections.iter().any(|s| s.start > 0), d.settings.facing_pages));
+    smart_text_reflow(ui, d, &app.ui.language, sections, facing);
 }
 
 fn advanced_type_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
@@ -770,8 +781,13 @@ fn group(ui: &mut Ui, title: &str, mut body: impl FnMut(&mut Ui)) {
 
 /// A check box over the boolean `key`.
 fn check(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
+    check_enabled(ui, d, key, label, true);
+}
+
+/// [`check`], dimmed and keeping its value while not `enabled`.
+fn check_enabled(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, enabled: bool) {
     let on = d.b(key);
-    let out = Checkbox::new(Bind::given(on)).label(label.to_owned()).id_salt(("preferences_check", key.to_owned())).show(ui);
+    let out = Checkbox::new(Bind::given(on)).label(label.to_owned()).id_salt(("preferences_check", key.to_owned())).enabled(enabled).show(ui);
     if let Some(next) = edited(out.events, on) {
         d.fields.insert(key.into(), Value::Bool(next));
     }
@@ -1152,10 +1168,32 @@ fn type_options(ui: &mut Ui, d: &mut Dialog, lang: &str) {
         check(ui, d, "rtlFeatures", &tr("Show Right-to-Left Features"));
         check(ui, d, "typeToolConvertsFrames", &tr("Type Tool Converts Frames to Text Frames"));
     });
+}
+
+/// Smart Text Reflow: the switch, and its options, which it dims while it is off. `sections`: the document has more
+/// than one, so their ends differ from the document's; `facing`: it has facing pages.
+fn smart_text_reflow(ui: &mut Ui, d: &mut Dialog, lang: &str, sections: bool, facing: bool) {
+    let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     group(ui, &tr("Smart Text Reflow"), |ui| {
         // Only this group is the document's.
         scope(ui, d, lang);
         check(ui, d, "smartTextReflow.enabled", &tr("Smart Text Reflow"));
+        let on = d.b("smartTextReflow.enabled");
+        let key = "smartTextReflow.addPagesTo";
+        let places = [("endOfStory", "End of Story", true), ("endOfSection", "End of Section", sections), ("endOfDocument", "End of Document", true)];
+        let entries: Vec<Entry<&'static str>> = places.iter().map(|&(value, label, can)| Entry::new(value, tr(label)).enabled(can)).collect();
+        let held = d.s(key);
+        let current = places.iter().map(|(value, ..)| *value).find(|value| *value == held).unwrap_or("endOfStory");
+        let label = tr("Add Pages To:");
+        Field::new(label.clone()).id_salt(("preferences_choice_field", key)).show(ui, |ui, _| {
+            let out = Select::new(label.clone(), Bind::given(current), &entries).id_salt(("preferences_choice", key)).enabled(on).show(ui);
+            if let Some(next) = edited(out.events, current) {
+                d.fields.insert(key.into(), json!(next));
+            }
+        });
+        check_enabled(ui, d, "smartTextReflow.limitToPrimary", &tr("Limit to Primary Text Frames"), on);
+        check_enabled(ui, d, "smartTextReflow.preserveFacingSpreads", &tr("Preserve Facing-Page Spreads"), on && facing);
+        check_enabled(ui, d, "smartTextReflow.deleteEmptyPages", &tr("Delete Empty Pages"), on);
     });
 }
 
@@ -1523,6 +1561,33 @@ mod tests {
         click(&mut h, Role::Button, "OK");
         assert!(h.state().ui.dialog.is_none());
         assert_eq!(h.state().session.prefs.cjk_features, None, "follows the language");
+    }
+
+    /// The Smart Text Reflow options that have no effect are dimmed, and OK keeps the values they show.
+    #[test]
+    fn smart_text_reflow_dims_the_options_without_effect_and_keeps_their_values() {
+        let mut app = DesignApp::new_for_panel_tests(designcraft_engine::Session::new(), crate::Services::default());
+        app.ui.language = String::new();
+        app.run("file.new", json!({"pages": 2, "facingPages": false})).unwrap();
+        app.run("app.preferences", json!({"section": "type"})).unwrap();
+        let mut h = open(app);
+        let dimmed = |h: &Window, role: Role, label: &str| h.get_by_role_and_label(role, label).accesskit_node().is_disabled();
+        assert!(dimmed(&h, Role::CheckBox, "Preserve Facing-Page Spreads"), "no facing pages");
+        assert!(!dimmed(&h, Role::CheckBox, "Delete Empty Pages") && !dimmed(&h, Role::ComboBox, "Add Pages To:"));
+        pick(&mut h, "Add Pages To:", "End of Document");
+        h.get_by_role_and_label(Role::CheckBox, "Smart Text Reflow").scroll_to_me();
+        steps(&mut h, 2);
+        click(&mut h, Role::CheckBox, "Smart Text Reflow");
+        assert!(dimmed(&h, Role::ComboBox, "Add Pages To:"));
+        for label in ["Limit to Primary Text Frames", "Delete Empty Pages"] {
+            assert!(dimmed(&h, Role::CheckBox, label), "{label}");
+        }
+        click(&mut h, Role::Button, "OK");
+        assert!(h.state().ui.dialog.is_none());
+        let saved = h.state().session.doc().unwrap().doc.settings.smart_text_reflow;
+        let factory = designcraft_doc::SmartTextReflow::default();
+        let want = designcraft_doc::SmartTextReflow { enabled: false, add_pages_to: designcraft_doc::AddPagesTo::EndOfDocument, ..factory };
+        assert_eq!(saved, want);
     }
 
     /// Quick Apply's lists have a page of their own, not the Interface page; OK saves a toggled one.

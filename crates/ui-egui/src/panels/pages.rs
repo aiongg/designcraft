@@ -1002,8 +1002,12 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     if !inline() {
         worker::poll(ui.ctx());
     }
-    let doc = st.doc.clone();
-    let plan = Plan::new(app, ui, &doc, st.uid, st.editing_parents);
+    let (doc, uid, editing_parents) = (st.doc.clone(), st.uid, st.editing_parents);
+    // Before the plan, which shares out the height left.
+    if designcraft_engine::reflow::missing_side(&doc) {
+        framework::notice(ui, crate::i18n::tr(&app.ui.language, designcraft_engine::reflow::MISSING_SIDE));
+    }
+    let plan = Plan::new(app, ui, &doc, uid, editing_parents);
     framework::show(app, ui, &doc, &plan);
 }
 

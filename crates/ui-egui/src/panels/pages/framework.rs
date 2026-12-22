@@ -565,6 +565,11 @@ pub(super) fn show(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Docu
     apply_drop(app, doc, drop);
 }
 
+/// A line over the panel's lists about the document's pages.
+pub(super) fn notice(ui: &mut Ui, text: &str) {
+    Text::new(text.to_owned()).role(TypeRole::Caption).show(ui);
+}
+
 /// The divider: drag it to show more or fewer parents.
 fn divider(app: &mut DesignApp, ui: &mut Ui, p: &Plan) {
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), DIVIDER_H));
