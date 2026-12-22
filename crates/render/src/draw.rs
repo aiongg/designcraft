@@ -214,7 +214,8 @@ impl Renderer {
         let drawn = f.opts.quality != DisplayQuality::Fast && !self.bare;
         let mut below = drawn && fx::casts_below(e);
         let inside = drawn && fx::has_inner(e);
-        let reach = if below || inside { fx::group_reach(it, xf) } else { designcraft_geom::Rect::ZERO };
+        let feathered = f.opts.quality != DisplayQuality::Fast && fx::feathered(it);
+        let reach = if below || inside || feathered { fx::group_reach(it, xf) } else { designcraft_geom::Rect::ZERO };
         // A group has no path of its own: the grain of its effects starts at the corner of its objects' box.
         let bp = it.feather_bounds().to_path(0.1);
         let who = fx::Caster { it, bp: &bp, xf, page };
@@ -226,13 +227,13 @@ impl Renderer {
                 self.draw_below(ctx, f, who, reach);
             }
         }
-        // Gradient feather: the group's objects drawn together, then faded as one.
-        let feather = it.effects.gradient_feather.on && f.opts.quality != DisplayQuality::Fast;
+        // Feathers: the group's objects drawn together, then faded as one.
+        let feathers = if feathered { self.feathers_of(ctx, f, who, reach) } else { None };
         // Isolate Blending / Knockout: the group's objects are their own layer (blend modes stop at
         // it), above the group's shadow and glow. A knockout group's objects clear what is behind
         // them there, so only their siblings, not the effect.
         let isolated = it.isolate || it.knockout;
-        let own_layer = feather || isolated && (below || !layered);
+        let own_layer = feathers.is_some() || isolated && (below || !layered);
         if own_layer {
             ctx.set_transform(Affine::IDENTITY);
             ctx.push_layer(None, None, None, None, None);
@@ -242,8 +243,8 @@ impl Renderer {
         if inside {
             self.draw_group_inner(ctx, f, who, reach);
         }
-        if feather {
-            fx::gradient_feather_mask(ctx, f, it, xf);
+        if let Some(feathers) = &feathers {
+            self.fade(ctx, f, feathers);
         }
         if own_layer {
             ctx.pop_layer();

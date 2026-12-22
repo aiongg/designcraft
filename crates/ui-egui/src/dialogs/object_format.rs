@@ -107,6 +107,7 @@ const WRAPS: [(&str, &str); 5] = [
     ("jumpToNextColumn", "Jump to Next Column"),
 ];
 const TECHNIQUES: [(&str, &str); 2] = [("softer", "Softer"), ("precise", "Precise")];
+const FEATHER_SHAPES: [(&str, &str); 3] = [("firstEdgeOnly", "First Edge Only"), ("leadingEdges", "Leading Edges"), ("allEdges", "All Edges")];
 const FEATHER_CORNERS: [(&str, &str); 3] = [("sharp", "Sharp"), ("rounded", "Rounded"), ("diffused", "Diffused")];
 /// The stroke types a criterion or change can name (a dashed stroke needs its dashes, which this dialog has no field for).
 const STROKE_KINDS: [&str; 10] =
@@ -173,6 +174,9 @@ const FIELDS: &[(&str, &str, &str, Kind)] = &[
     ("directionalFeather", "effects.directionalFeather.widths.1", "Left:", Kind::Length),
     ("directionalFeather", "effects.directionalFeather.widths.2", "Bottom:", Kind::Length),
     ("directionalFeather", "effects.directionalFeather.widths.3", "Right:", Kind::Length),
+    ("directionalFeather", "effects.directionalFeather.choke", "Choke:", Kind::Percent),
+    ("directionalFeather", "effects.directionalFeather.shape", "Shape:", Kind::Pick(&FEATHER_SHAPES)),
+    ("directionalFeather", "effects.directionalFeather.angle", "Angle:", Kind::Angle),
     ("gradientFeather", "effects.gradientFeather.radial", "Type:", Kind::Radial),
     ("gradientFeather", "effects.gradientFeather.angle", "Angle:", Kind::Angle),
 ];

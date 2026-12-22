@@ -8,8 +8,8 @@
 use designcraft_doc::color::BlendMode;
 use designcraft_doc::geom::corners::CornerOptions;
 use designcraft_doc::{
-    BevelDirection, BevelStyle, BevelTechnique, Content, Document, Effects, Fill, GlowTechnique, Item, ItemId, LayerId, Shape, Stroke, StrokeType,
-    TextWrap,
+    BevelDirection, BevelStyle, BevelTechnique, Content, DirectionalShape, Document, Effects, FeatherStop, Fill, GlowTechnique, Item, ItemId,
+    LayerId, Shape, Stroke, StrokeType, TextWrap,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -138,7 +138,9 @@ impl Root {
                 fx.outer_glow.technique = GlowTechnique::Precise;
                 (fx.bevel.style, fx.bevel.direction, fx.bevel.soften) = (BevelStyle::Emboss, BevelDirection::Down, 1.0);
                 fx.satin.mode = BlendMode::Normal;
-                fx.directional_feather.on = true;
+                let df = &mut fx.directional_feather;
+                (df.on, df.choke, df.angle, df.shape) = (true, 1.0, 1.0, DirectionalShape::AllEdges);
+                fx.gradient_feather.stops = vec![FeatherStop::default(); 2];
                 to_json(&fx)
             }
             Root::Wrap => to_json(&TextWrap {
@@ -226,7 +228,11 @@ impl Root {
             }
             Root::Opacity => it.opacity = decode::<f32>(v)?.clamp(0.0, 1.0),
             Root::Blend => it.blend = decode(v)?,
-            Root::Effects => it.effects = decode::<Effects>(v)?.sanitized()?,
+            Root::Effects => {
+                let mut e: Effects = decode(v)?;
+                e.gradient_feather.follow_ends(&it.effects.gradient_feather);
+                it.effects = e.sanitized()?;
+            }
             Root::Wrap => it.wrap = decode(v)?,
             Root::Nonprinting => it.nonprinting = decode(v)?,
         }
@@ -256,9 +262,10 @@ fn value_at<'a>(v: &'a Value, segs: &[String]) -> Option<&'a Value> {
     })
 }
 
-/// The lists whose length varies per object (a dash pattern, a stripe stroke's bands); every
-/// other array of the probes has a fixed length (four offsets, four corners, a vector).
-const VARIABLE_LISTS: [&str; 2] = ["pattern", "bands"];
+/// The lists whose length varies per object (a dash pattern, a stripe stroke's bands, a gradient
+/// feather's stops); every other array of the probes has a fixed length (four offsets, four corners,
+/// a vector).
+const VARIABLE_LISTS: [&str; 3] = ["pattern", "bands", "stops"];
 
 /// `segs` with each index past the end of a variable-length list of the probe `v` as its first
 /// element, so a path into one (a dash pattern's third length) is checked against the list's

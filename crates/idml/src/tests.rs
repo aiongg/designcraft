@@ -5053,10 +5053,13 @@ fn imports_gradient_and_directional_feathers() {
     let gf = &items[0].effects.gradient_feather;
     assert!(gf.on && !gf.radial);
     assert!((gf.start - 0.9).abs() < 1e-6 && (gf.end - 0.1).abs() < 1e-6, "{gf:?}");
+    // The line runs from location 0 to 100 %, the stops at their places on it, each midpoint before its stop.
     let v = gf.vector.unwrap();
-    for (a, b) in v.iter().zip([20.0, 20.0, 50.0, 20.0]) {
+    for (a, b) in v.iter().zip([10.0, 20.0, 60.0, 20.0]) {
         assert!((a - b).abs() < 1e-9, "{v:?}");
     }
+    let stop = |location, opacity, midpoint| designcraft_doc::FeatherStop { location, opacity, midpoint };
+    assert_eq!(gf.stops, [stop(0.2, 0.9, 0.5), stop(0.5, 0.55, 0.4), stop(0.8, 0.1, 0.5)]);
     let df = &items[0].effects.directional_feather;
     assert!(df.on);
     assert_eq!(df.widths, [5.0, 3.0, 6.0, 4.0]);
@@ -5083,20 +5086,65 @@ fn gradient_and_directional_feathers_round_trip() {
         d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
     };
     let linear = designcraft_doc::Effects {
-        gradient_feather: GradientFeather { on: true, radial: false, angle: 0.0, start: 0.75, end: 0.25, vector: Some([50.0, 60.0, 110.0, 60.0]) },
+        gradient_feather: GradientFeather {
+            on: true,
+            radial: false,
+            angle: 0.0,
+            start: 0.75,
+            end: 0.25,
+            midpoint: 0.87,
+            vector: Some([50.0, 60.0, 110.0, 60.0]),
+            stops: vec![],
+        },
         directional_feather: DirectionalFeather { on: true, widths: [1.0, 2.0, 3.0, 4.0], ..Default::default() },
         ..Default::default()
     };
     let radial = designcraft_doc::Effects {
-        gradient_feather: GradientFeather { on: true, radial: true, angle: 30.0, start: 0.0, end: 1.0, vector: None },
+        gradient_feather: GradientFeather { on: true, radial: true, angle: 30.0, start: 0.0, end: 1.0, midpoint: 0.25, ..Default::default() },
         ..Default::default()
     };
+    let stop = |location, opacity, midpoint| designcraft_doc::FeatherStop { location, opacity, midpoint };
+    let mut stops = radial.clone();
+    stops.gradient_feather.set_stops(vec![stop(0.13, 1.0, 0.3), stop(0.4, 0.05, 0.87), stop(0.4, 0.7, 0.13), stop(1.0, 0.33, 0.5)]);
     add(&mut d, linear.clone());
     add(&mut d, radial.clone());
+    add(&mut d, stops.clone());
     add(&mut d, designcraft_doc::Effects::default());
-    let back = import_idml(&export_idml(&d)).unwrap();
+    let (bytes, warnings) = export_idml_report(&d, &ExportOptions::default());
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let back = import_idml(&bytes).unwrap();
     let effects: Vec<_> = back.spreads[0].items.iter().map(|i| i.effects.clone()).collect();
-    assert_eq!(effects, [linear, radial, designcraft_doc::Effects::default()]);
+    assert_eq!(effects, [linear, radial, stops, designcraft_doc::Effects::default()]);
+}
+
+/// The settings of a directional feather, and the noise of a basic one, that a package has are read; the export names
+/// those it leaves out, once, and only of a feather that is on.
+#[test]
+fn directional_feather_settings_are_read_and_named_when_not_written() {
+    use designcraft_doc::DirectionalShape;
+    let read = |attrs: &str| {
+        feather_fixture(&format!(
+            r#"<TransparencySetting><FeatherSetting Mode="Standard" Width="4" Noise="35"/>
+                 <DirectionalFeatherSetting Applied="true" LeftWidth="3" RightWidth="4" TopWidth="5" BottomWidth="6" {attrs}/>
+               </TransparencySetting>"#
+        ))
+    };
+    let mut d = read(r#"Angle="270" Noise="20" ChokeAmount="130" FollowShapeMode="AllEdges""#);
+    let e = d.spreads[0].items[0].effects.clone();
+    let df = &e.directional_feather;
+    assert_eq!((e.feather_options.noise, df.noise, df.choke, df.angle, df.shape), (35.0, 20.0, 100.0, -90.0, DirectionalShape::AllEdges));
+    let named = |d: &Document| -> Vec<String> {
+        let all = export_idml_report(d, &ExportOptions::default()).1;
+        all.into_iter().filter(|w| w.contains("directional feather")).collect()
+    };
+    assert_eq!(named(&d).len(), 1);
+    assert!(["angle", "choke", "shape"].iter().all(|s| named(&d)[0].contains(s)), "{:?}", named(&d));
+    let id = d.spreads[0].items[0].id;
+    d.item_mut(id).unwrap().effects.directional_feather.on = false;
+    assert!(named(&d).is_empty());
+    let plain = read(r#"Angle="0" ChokeAmount="0" FollowShapeMode="LeadingEdge""#);
+    assert_eq!(plain.spreads[0].items[0].effects.directional_feather.shape, DirectionalShape::FirstEdgeOnly);
+    assert!(named(&plain).is_empty());
 }
 
 #[test]
@@ -7795,4 +7843,142 @@ fn table_caption_import_is_bounded_by_the_story_not_the_command_limit() {
             assert_eq!(caption, (0..anchor).collect::<Vec<_>>(), "a count past the story's edge claims the paragraphs there are");
         }
     }
+}
+
+#[test]
+fn imports_gradient_feather_midpoint() {
+    let fx = |mid: &str| {
+        let d = feather_fixture(&format!(
+            r#"<TransparencySetting>
+                 <GradientFeatherSetting Applied="true" Type="Linear" Angle="90" Length="100" GradientStart="10 120">
+                   <OpacityGradientStop Self="s0" Opacity="100" Location="0" Midpoint="50"/>
+                   <OpacityGradientStop Self="s1" Opacity="0" Location="100"{mid}/>
+                 </GradientFeatherSetting>
+               </TransparencySetting>"#
+        ));
+        d.spreads[0].items[0].effects.gradient_feather.clone()
+    };
+    assert!((fx(r#" Midpoint="87""#).midpoint - 0.87).abs() < 1e-6);
+    assert_eq!(fx("").midpoint, 0.5, "no Midpoint is a straight ramp");
+}
+
+#[test]
+fn gradient_feather_midpoint_ignores_invalid_stops_and_clamps_location() {
+    let from_stops = |stops: &str| {
+        let d = feather_fixture(&format!(
+            r#"<TransparencySetting>
+                 <GradientFeatherSetting Applied="true" Type="Linear" Angle="90" Length="100" GradientStart="10 120">
+                   {stops}
+                 </GradientFeatherSetting>
+               </TransparencySetting>"#
+        ));
+        d.spreads[0].items[0].effects.gradient_feather.clone()
+    };
+    // Invalid stops (missing or non-finite Opacity) are dropped before midpoint selection.
+    let gf = from_stops(
+        r#"<OpacityGradientStop Self="s0" Opacity="100" Location="0" Midpoint="50"/>
+           <OpacityGradientStop Self="s1" Opacity="0" Location="80" Midpoint="87"/>
+           <OpacityGradientStop Self="s2" Location="100" Midpoint="20"/>
+           <OpacityGradientStop Self="s3" Opacity="NaN" Location="100" Midpoint="30"/>"#,
+    );
+    assert!((gf.midpoint - 0.87).abs() < 1e-6, "{gf:?}");
+
+    // Unclamped locations clamp to 100 before comparison, keeping the last stop in document order.
+    let clamped = from_stops(
+        r#"<OpacityGradientStop Self="s1" Opacity="10" Location="150" Midpoint="20"/>
+           <OpacityGradientStop Self="s2" Opacity="0" Location="120" Midpoint="73"/>"#,
+    );
+    assert!((clamped.midpoint - 0.73).abs() < 1e-6, "{clamped:?}");
+
+    // Multi-stop feathers (>= 3 valid stops) keep a straight ramp (0.5) so the last segment's
+    // midpoint is not stretched across earlier segments that were discarded.
+    let multi = from_stops(
+        r#"<OpacityGradientStop Self="s0" Opacity="100" Location="0" Midpoint="50"/>
+           <OpacityGradientStop Self="s1" Opacity="50" Location="80" Midpoint="50"/>
+           <OpacityGradientStop Self="s2" Opacity="0" Location="100" Midpoint="87"/>"#,
+    );
+    assert_eq!(multi.midpoint, 0.5, "{multi:?}");
+}
+
+#[test]
+fn gradient_feather_export_writes_midpoint_attribute() {
+    use designcraft_doc::{GradientFeather, Item, ItemId, ObjectStyle};
+    use std::io::Read;
+    let mut d = Document::new(&NewDocument::default());
+    let lid = d.default_layer();
+    let mut it = Item::new(ItemId(d.alloc()), lid, Shape::Rectangle, shapes::rectangle(Rect::new(10.0, 10.0, 110.0, 110.0)));
+    let id = it.id;
+    it.effects.gradient_feather = GradientFeather { on: true, midpoint: 0.87, ..Default::default() };
+    d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
+    let (bytes, warnings) = export_idml_report(&d, &ExportOptions::default());
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut spread_xml = String::new();
+    let spread_name = zip.file_names().filter_map(|n| n.ok()).find(|n| n.starts_with("Spreads/")).unwrap().to_string();
+    zip.by_name(&spread_name).unwrap().read_to_string(&mut spread_xml).unwrap();
+    assert!(spread_xml.contains(r#"Midpoint="87""#), "{spread_xml}");
+
+    // Out-of-range midpoints clamp to InDesign's 13–87% range on export.
+    d.item_mut(id).unwrap().effects.gradient_feather.midpoint = 0.05;
+    let (clamped_bytes, clamped_warnings) = export_idml_report(&d, &ExportOptions::default());
+    assert!(clamped_warnings.is_empty(), "{clamped_warnings:?}");
+    let mut clamped_zip = zip::ZipArchive::new(std::io::Cursor::new(clamped_bytes)).unwrap();
+    let mut clamped_xml = String::new();
+    let clamped_spread = clamped_zip.file_names().filter_map(|n| n.ok()).find(|n| n.starts_with("Spreads/")).unwrap().to_string();
+    clamped_zip.by_name(&clamped_spread).unwrap().read_to_string(&mut clamped_xml).unwrap();
+    assert!(clamped_xml.contains(r#"Midpoint="13""#), "{clamped_xml}");
+
+    // An object style carrying a gradient feather warns on IDML export (styles write only shadow/feather).
+    d.styles_mut().object.push(ObjectStyle {
+        name: "FeatherStyle".into(),
+        effects: Some(designcraft_doc::Effects {
+            gradient_feather: GradientFeather { on: true, midpoint: 0.87, ..Default::default() },
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let (_, style_warnings) = export_idml_report(&d, &ExportOptions::default());
+    assert!(style_warnings.iter().any(|w| w.contains("FeatherStyle") && w.contains("Gradient Feather")), "{style_warnings:?}");
+}
+
+#[test]
+fn object_style_import_warns_when_gradient_feather_is_dropped_from_reusable_style() {
+    let styles = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<idPkg:Styles xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging">
+  <RootObjectStyleGroup Self="RootObjectStyleGroup">
+    <ObjectStyle Self="ObjectStyle/FeatherBox" Name="FeatherBox">
+      <TransparencySetting>
+        <GradientFeatherSetting Applied="true" Type="Linear" Angle="90" Length="100" GradientStart="10 120">
+          <OpacityGradientStop Self="s0" Opacity="100" Location="0" Midpoint="50"/>
+          <OpacityGradientStop Self="s1" Opacity="0" Location="100" Midpoint="87"/>
+        </GradientFeatherSetting>
+      </TransparencySetting>
+    </ObjectStyle>
+  </RootObjectStyleGroup>
+</idPkg:Styles>"#;
+    let spread = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<idPkg:Spread xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging">
+  <Spread Self="ub6">
+    <Page Self="ub7" GeometricBounds="0 0 800 600"/>
+    <Rectangle Self="r1" AppliedObjectStyle="ObjectStyle/FeatherBox">
+      <Properties><PathGeometry><GeometryPathType PathOpen="false"><PathPointArray>
+        <PathPointType Anchor="10 20" LeftDirection="10 20" RightDirection="10 20"/>
+        <PathPointType Anchor="110 20" LeftDirection="110 20" RightDirection="110 20"/>
+        <PathPointType Anchor="110 120" LeftDirection="110 120" RightDirection="110 120"/>
+        <PathPointType Anchor="10 120" LeftDirection="10 120" RightDirection="10 120"/>
+      </PathPointArray></GeometryPathType></PathGeometry></Properties>
+    </Rectangle>
+  </Spread>
+</idPkg:Spread>"#;
+    let dm = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Document xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging" Self="d">
+  <idPkg:Style src="Resources/Styles.xml"/>
+  <idPkg:Spread src="Spreads/Spread_ub6.xml"/>
+</Document>"#;
+    let zip = zip_files(&[("designmap.xml", dm), ("Resources/Styles.xml", styles), ("Spreads/Spread_ub6.xml", spread)]);
+    let report = import_idml_report(&zip, &|_| None).unwrap();
+    assert!(report.warnings.iter().any(|w| w.contains("FeatherBox") && w.contains("Gradient Feather")), "{:?}", report.warnings);
+    let gf = &report.document.spreads[0].items[0].effects.gradient_feather;
+    assert!(gf.on);
+    assert!((gf.midpoint - 0.87).abs() < 1e-6, "{gf:?}");
 }

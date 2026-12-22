@@ -197,6 +197,8 @@ pub struct Renderer {
     kept: fx::KeptEffects,
     /// Drawing a silhouette of objects without their effects: a group's for what it casts, an object's shape.
     bare: bool,
+    /// Drawing what an object paints for its shape, which its own feathers and those inside it don't change.
+    shapes_only: bool,
     /// Drawing an object's shape: its parts and objects at full strength whatever their opacity, one at 0 % left out.
     /// Always with `bare`.
     solid: bool,

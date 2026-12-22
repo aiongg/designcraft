@@ -243,7 +243,7 @@ fn frame_area(d: &Document, f: ItemId) -> Option<(SpreadRef, Rect)> {
         }
         let around = d.item_at(&loc)?;
         let pxf = d.parent_xf(&loc);
-        if crate::fx::has_inner(&around.effects) {
+        if crate::fx::has_inner(&around.effects) || crate::fx::feathered(around) {
             // These follow what all the objects paint together, and stay on it.
             area = area.union(pxf.transform_rect_bbox(painted_bounds(around)?));
         }

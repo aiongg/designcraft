@@ -34,8 +34,7 @@
 //! - Nested/GREP/line styles, bullets & numbering details (number format), OpenType
 //!   feature flags, paragraph borders, grid alignment, custom dashed stroke styles; column rule
 //!   stroke type and overprint.
-//! - Mixed inks, gradient stop opacity, gradient feather stops between the first and last, its
-//!   midpoints and highlight, directional feather angle, noise, choke and shape mode, stroke/fill/content transparency, EPS/PDF/AI placed graphics (imported as images when the data is available),
+//! - Mixed inks, gradient stop opacity, gradient feather highlight, stroke/fill/content transparency, EPS/PDF/AI placed graphics (imported as images when the data is available),
 //!   clipping paths, compound-path fill rules.
 //! - Placed PDFs: the page (`PageNumber`) and crop choice (`PDFCrop`) round-trip, and
 //!   `GraphicBounds` span the chosen box. Where that box sits on the page needs the PDF parsed,
@@ -47,6 +46,8 @@
 //!   graphic's transform onto it. A content crop with no box recorded, or one that doesn't hold
 //!   the page's drawing, is the bounds of what the page draws: its paths, text and images, each
 //!   cut to the clip in force.
+//! - Effect noise and a directional feather's angle, choke and shape mode: the feathers' are read, none is written (the
+//!   export says so).
 //! - Unknown elements are ignored; nothing is preserved opaquely for round-trip yet.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 

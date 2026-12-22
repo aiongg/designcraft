@@ -107,8 +107,10 @@ fn effects_param(cmd: &str, p: &Value, base: &Effects) -> Result<Option<Effects>
         return Ok(None);
     }
     let mut v = serde_json::to_value(base).map_err(|e| bad(cmd, e.to_string()))?;
-    merge_json(&mut v, Value::Object(patch), 0);
-    let e: Effects = serde_json::from_value(v).map_err(|e| bad(cmd, format!("effects: {e}")))?;
+    let patch = Value::Object(patch);
+    merge_json(&mut v, patch.clone(), 0);
+    let mut e: Effects = serde_json::from_value(v).map_err(|e| bad(cmd, format!("effects: {e}")))?;
+    crate::cmd::object::effects::patched_stops(&mut e, base, &patch).map_err(|m| bad(cmd, m))?;
     e.sanitized().map(Some).map_err(|m| bad(cmd, m))
 }
 

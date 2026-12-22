@@ -23,6 +23,13 @@ pub(super) struct Silhouette {
 }
 
 impl Silhouette {
+    /// The alpha of the silhouette's pixels, row by row, how many columns and rows they are, and the
+    /// transform from them to the spread.
+    pub(super) fn pixels(&self) -> (Vec<u8>, usize, usize, Affine) {
+        let alpha = self.image.data().iter().map(|p| p.a).collect();
+        (alpha, usize::from(self.image.width()), usize::from(self.image.height()), self.to_spread)
+    }
+
     /// Paint the silhouette on `c` through `fr`'s view.
     pub(super) fn draw(&self, c: &mut RenderContext, fr: &Frame) {
         c.set_transform(fr.view * self.to_spread);
@@ -45,7 +52,7 @@ impl Silhouette {
 /// How much of each pixel lies outside the shape whose coverage is `alpha` (`w` × `h`): all of an
 /// unpainted one, and the rest of one the shape's edge crosses. Partial opacity is not an edge: a
 /// pixel with no unpainted one beside it is inside however little it covers.
-fn outside(alpha: &[u8], w: usize, h: usize) -> Vec<u8> {
+pub(super) fn outside(alpha: &[u8], w: usize, h: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(alpha.len());
     for y in 0..h {
         for x in 0..w {
