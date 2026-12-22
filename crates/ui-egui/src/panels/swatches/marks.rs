@@ -6,9 +6,10 @@ use craft_ui_widgets::display::Icon;
 use craft_ui_widgets::list::ListRow;
 use craft_ui_widgets::primitives::{ContentPainterCx, Glyph, IconSpec};
 use craft_ui_widgets::style::UiTokens;
+use designcraft_color::mixed::percent_text;
 use designcraft_color::swatch::FindSwatch;
-use designcraft_color::{ColorType, GradientShape, Swatch, SwatchKind, SwatchMode};
-use egui::{Color32, Rect, Vec2, pos2, vec2};
+use designcraft_color::{ColorType, GradientShape, InkPart, InkRef, MixedInk, Swatch, SwatchKind, SwatchMode};
+use egui::{Color32, Pos2, Rect, Vec2, pos2, vec2};
 
 use super::view::SwatchFilter;
 use crate::i18n::tr;
@@ -35,6 +36,7 @@ pub(super) enum RowMode {
     Radial,
     None,
     Registration,
+    MixedInk,
 }
 
 impl RowMode {
@@ -48,6 +50,7 @@ impl RowMode {
             RowMode::Radial => "Radial Gradient",
             RowMode::None => "None",
             RowMode::Registration => "Registration",
+            RowMode::MixedInk => "Mixed ink",
         }
     }
 }
@@ -75,6 +78,7 @@ pub(super) fn row_marks(sw: &Swatch, find: FindSwatch<'_, '_>) -> RowMarks {
             Some(SwatchMode::Rgb) => Some(RowMode::Rgb),
             Some(SwatchMode::Gray) => Some(RowMode::Gray),
             Some(SwatchMode::Lab) => Some(RowMode::Lab),
+            Some(SwatchMode::MixedInk) => Some(RowMode::MixedInk),
             _ => None,
         },
     };
@@ -90,11 +94,26 @@ pub(super) fn row_label(lang: &str, name: &str, marks: RowMarks) -> String {
     parts.into_iter().flatten().fold(name.to_owned(), |label, part| format!("{label}, {}", tr(lang, part)))
 }
 
-/// The mark in the corner of a chip shown without its name: a triangle, with a dot for a spot colour.
+/// The inks of the mixed ink `mix` in words, spot inks first: "Gold 50%, Cyan 20%". An ink that is off is left out.
+pub(super) fn inks_text(lang: &str, mix: &MixedInk) -> String {
+    let on = || mix.parts.iter().filter(|part| part.included);
+    let word = |part: &InkPart| {
+        let name = match &part.ink {
+            InkRef::Process(ink) => tr(lang, ink.name()),
+            InkRef::Spot(name) => name.as_str(),
+        };
+        format!("{name} {}", percent_text(part.percent))
+    };
+    on().filter(|part| part.ink.is_spot()).chain(on().filter(|part| !part.ink.is_spot())).map(word).collect::<Vec<_>>().join(", ")
+}
+
+/// The mark in the corner of a chip shown without its name: a triangle, with a dot for a spot colour and two for a mixed
+/// ink.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Corner {
     Process,
     Spot,
+    Mixed,
 }
 
 /// The corner mark of `sw`. Special swatches and gradients have none, nor has a tint of a process colour in `swatches`.
@@ -102,6 +121,7 @@ pub(super) fn corner(sw: &Swatch, find: FindSwatch<'_, '_>) -> Option<Corner> {
     match sw.kind() {
         SwatchKind::Process => Some(Corner::Process),
         SwatchKind::Spot => Some(Corner::Spot),
+        SwatchKind::MixedInk => Some(Corner::Mixed),
         SwatchKind::Tint => (sw.color_type_with(find) == Some(ColorType::Spot)).then_some(Corner::Spot),
         _ => None,
     }
@@ -114,8 +134,13 @@ pub(super) fn paint_corner(p: &egui::Painter, r: Rect, mark: Corner) {
     let corner = r.right_bottom();
     let points = vec![corner, corner - vec2(side, 0.0), corner - vec2(0.0, side)];
     p.add(egui::Shape::convex_polygon(points, t.panel, egui::Stroke::new(1.0, t.text)));
-    if mark == Corner::Spot {
-        p.circle_filled(corner - vec2(side, side) * 0.3, side * 0.17, t.text);
+    let dots: &[Vec2] = match mark {
+        Corner::Process => &[],
+        Corner::Spot => &[Vec2::splat(0.3)],
+        Corner::Mixed => &[vec2(0.55, 0.2), vec2(0.2, 0.42)],
+    };
+    for at in dots {
+        p.circle_filled(corner - *at * side, side * 0.17, t.text);
     }
 }
 
@@ -158,6 +183,37 @@ fn paint_color_type(p: &egui::Painter, r: egui::Rect, kind: ColorType, ink: egui
     }
 }
 
+/// A drop of ink with its round part, of radius `r`, around `c` and its tip above.
+fn drop_shape(c: Pos2, r: f32, fill: Color32, edge: egui::Stroke) -> egui::Shape {
+    const STEPS: u8 = 12;
+    // The lines from the tip meet the round part 56 degrees to either side of the top.
+    let round = (0..=STEPS).map(|k| {
+        let turn = (-34.0 + 248.0 * f32::from(k) / f32::from(STEPS)).to_radians();
+        c + Vec2::angled(turn) * r
+    });
+    let points = std::iter::once(c - vec2(0.0, 1.8 * r)).chain(round).collect();
+    egui::Shape::convex_polygon(points, fill, edge)
+}
+
+/// A mixed ink: two overlapping drops in `sq`, one filled and one drawn as its outline.
+fn paint_mix(p: &egui::Painter, sq: Rect, ink: Color32) {
+    let r = sq.width() * 0.27;
+    let y = sq.bottom() - r - 0.5;
+    let edge = egui::Stroke::new(1.0, ink);
+    p.add(drop_shape(pos2(sq.left() + r + 0.5, y), r, ink, egui::Stroke::NONE));
+    p.add(drop_shape(pos2(sq.right() - r - 0.5, y), r, Color32::TRANSPARENT, edge));
+}
+
+/// The parent of a mixed ink group: the drops of a mixed ink over a line that holds them.
+fn paint_mixed_group(p: &egui::Painter, r: Rect, ink: Color32) {
+    let sq = Rect::from_center_size(r.center(), vec2(14.0, 12.0));
+    paint_mix(p, Rect::from_min_size(sq.min + vec2(2.0, 0.0), vec2(10.0, 9.0)), ink);
+    let edge = egui::Stroke::new(1.2, ink);
+    for (from, to) in [(sq.left_bottom(), sq.right_bottom()), (sq.left_bottom(), sq.left_center()), (sq.right_bottom(), sq.right_center())] {
+        p.line_segment([from, to], edge);
+    }
+}
+
 /// A grey `k` steps along a ramp of `n` from dark to light.
 fn ramp_grey(k: u8, n: u8) -> Color32 {
     Color32::from_gray(30 + (225 / (n - 1)) * k)
@@ -166,12 +222,13 @@ fn ramp_grey(k: u8, n: u8) -> Color32 {
 /// The colour mode: CMYK's four inks meeting in the middle, RGB's three primaries, a grey ramp, Lab's
 /// two colour axes (green to red across, yellow to blue down) as a diamond on grey, a gradient's ramp across or out from
 /// the middle,
-/// [None]'s red slash and [Registration]'s target.
+/// [None]'s red slash, [Registration]'s target and a mixed ink's two drops.
 fn paint_mode(p: &egui::Painter, r: egui::Rect, mode: RowMode, ink: egui::Color32) {
     let sq = egui::Rect::from_center_size(r.center(), vec2(11.0, 11.0));
     let c = sq.center();
     let rgb = egui::Color32::from_rgb;
     match mode {
+        RowMode::MixedInk => paint_mix(p, sq, ink),
         RowMode::Cmyk => {
             let corners = [sq.left_top(), sq.right_top(), sq.right_bottom(), sq.left_bottom()];
             // Top, right, bottom, left: magenta, yellow, black, cyan.
@@ -342,6 +399,8 @@ enum Mark {
     Radial,
     NoColor,
     Registration,
+    MixedInk,
+    MixedGroup,
     Blank,
 }
 
@@ -351,6 +410,7 @@ impl Glyph for Mark {
             Mark::NotEditable => return paint_not_editable(painter, rect, color),
             Mark::Process => return paint_color_type(painter, rect, ColorType::Process, color),
             Mark::Spot => return paint_color_type(painter, rect, ColorType::Spot, color),
+            Mark::MixedGroup => return paint_mixed_group(painter, rect, color),
             Mark::Blank => return,
             Mark::Cmyk => RowMode::Cmyk,
             Mark::Rgb => RowMode::Rgb,
@@ -360,6 +420,7 @@ impl Glyph for Mark {
             Mark::Radial => RowMode::Radial,
             Mark::NoColor => RowMode::None,
             Mark::Registration => RowMode::Registration,
+            Mark::MixedInk => RowMode::MixedInk,
         };
         paint_mode(painter, rect, mode, color);
     }
@@ -387,12 +448,22 @@ static NO_COLOR: Mark = Mark::NoColor;
 
 static REGISTRATION: Mark = Mark::Registration;
 
+static MIXED_INK: Mark = Mark::MixedInk;
+
+static MIXED_GROUP: Mark = Mark::MixedGroup;
+
 static BLANK: Mark = Mark::Blank;
+
+/// The glyph of a mixed ink group's parent row.
+pub(super) fn mixed_group_icon() -> IconSpec<'static> {
+    IconSpec::glyph(&MIXED_GROUP)
+}
 
 /// The marks at the end of a swatch row, outermost first: the colour mode, the colour type and whether it can be
 /// edited. A row with any mark keeps every column, so the marks stand in line from row to row. Each has a tooltip; the
-/// row's accessible name ([`row_label`]) says them all, so they are no part of its description.
-pub(super) fn with_marks<'r>(row: ListRow<'r>, lang: &str, marks: RowMarks) -> ListRow<'r> {
+/// row's accessible name ([`row_label`]) says them all, so they are no part of its description. The tooltip of a mixed
+/// ink's mode lists the inks of `mix`.
+pub(super) fn with_marks<'r>(row: ListRow<'r>, lang: &str, marks: RowMarks, mix: Option<&MixedInk>) -> ListRow<'r> {
     if marks.mode.is_none() && marks.kind.is_none() && !marks.not_editable {
         return row;
     }
@@ -406,19 +477,21 @@ pub(super) fn with_marks<'r>(row: ListRow<'r>, lang: &str, marks: RowMarks) -> L
             RowMode::Radial => &RADIAL,
             RowMode::None => &NO_COLOR,
             RowMode::Registration => &REGISTRATION,
+            RowMode::MixedInk => &MIXED_INK,
         };
-        (glyph, mode.label())
+        let name = tr(lang, mode.label());
+        (glyph, mix.map_or_else(|| name.to_owned(), |mix| format!("{name}: {}", inks_text(lang, mix))))
     });
     let color_type = marks.kind.map(|color_type| {
         let glyph: &'static Mark = match color_type {
             ColorType::Process => &PROCESS,
             ColorType::Spot => &SPOT,
         };
-        (glyph, type_label(color_type))
+        (glyph, tr(lang, type_label(color_type)).to_owned())
     });
-    let not_editable = marks.not_editable.then_some((&NOT_EDITABLE, NOT_EDITABLE_LABEL));
+    let not_editable = marks.not_editable.then(|| (&NOT_EDITABLE, tr(lang, NOT_EDITABLE_LABEL).to_owned()));
     [mode, color_type, not_editable].into_iter().fold(row, |row, column| match column {
-        Some((glyph, name)) => row.trailing_field(Icon::new(IconSpec::glyph(glyph)).tooltip(tr(lang, name).to_owned()), |_| {}),
+        Some((glyph, name)) => row.trailing_field(Icon::new(IconSpec::glyph(glyph)).tooltip(name), |_| {}),
         None => row.trailing_space(Icon::new(IconSpec::glyph(&BLANK))),
     })
 }
@@ -433,7 +506,7 @@ pub(crate) fn swatch_row<'r>(lang: &str, sw: &Swatch, find: FindSwatch<'_, '_>) 
         let well = Rect::from_center_size(slot.center(), Vec2::splat(slot.width().min(slot.height()).min(most)));
         crate::widgets::paint_chip(&cx.painter, well, color, gradient);
     });
-    with_marks(row, lang, marks)
+    with_marks(row, lang, marks, sw.mixed.as_ref())
 }
 
 /// The folder row of the colour group `name` with `members` swatches, in a list outside the panel.

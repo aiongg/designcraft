@@ -24,9 +24,9 @@ use serde_json::json;
 
 use super::defaults;
 use super::groups;
-use super::marks::{FOLDER, paint_corner, row_label, with_marks};
-use super::menu::{self, Act, GROUP_ROW_MENU, MenuCx, PanelState, SWATCH_ROW_MENU};
-use super::rows::{self, Landing, RowKey, RowKind, Rows, SwatchRow, group_names, group_open, set_group_open, swatch_names};
+use super::marks::{FOLDER, inks_text, mixed_group_icon, paint_corner, row_label, with_marks};
+use super::menu::{self, Act, GROUP_ROW_MENU, MIXED_GROUP_ROW_MENU, MenuCx, PanelState, SWATCH_ROW_MENU};
+use super::rows::{self, Landing, RowKey, RowKind, Rows, SwatchRow, group_open, set_group_open, set_row_open, swatch_names};
 use super::view::SwatchSize;
 use crate::i18n::tr;
 use crate::list_select::{DocKey, NameSelect, StyleGesture, applies, multi, style_gesture};
@@ -112,7 +112,9 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
             let divider = Divider::horizontal().show(ui).rect.height();
             let mut state = panel_state(app, &doc, identity, front.map(String::as_str));
             let tint = target.as_ref().map(|(_, fill, _, stroke)| if app.ui.stroke_front { *stroke } else { *fill });
-            state.front_tinted = tint.is_some_and(|t| t < FULL_TINT) && matches!(state.names.as_slice(), [one] if front == Some(one));
+            // A tint swatch can't be made of a mixed ink: New Swatch copies the one selected, whatever its tint in front.
+            state.front_tinted =
+                tint.is_some_and(|t| t < FULL_TINT) && state.mixes.is_empty() && matches!(state.names.as_slice(), [one] if front == Some(one));
             let stop_line = super::footer::armed_stop(app, ui, list_id).map_or(0.0, |height| height + tokens.space.gap.row);
             let (footer, asked) = super::footer::footer(app, ui, &doc, identity, &state);
             acts.extend(asked);
@@ -131,15 +133,13 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
     menu::run(app, shown.inner.unwrap_or_default());
 }
 
-/// What the footer and the panel menu act on: the selected swatches and colour groups. Swatch Options opens the swatch
-/// picked last, else the one in front.
+/// What the footer and the panel menu act on: the selected swatches and groups. Swatch Options opens the swatch picked
+/// last, else the one in front.
 fn panel_state(app: &mut DesignApp, doc: &Document, identity: DocKey, front: Option<&str>) -> PanelState {
     let keys = app.ui.lists.swatches.of(identity).keys();
-    let names = swatch_names(keys);
-    let groups = group_names(keys);
     let listed = front.filter(|name| doc.swatch(name).is_some_and(|w| !w.hidden)).map(str::to_owned);
-    let options = names.last().cloned().or(listed);
-    PanelState::new(&doc.swatches, names, groups, options, identity == defaults::NO_DOCUMENT)
+    let options = keys.iter().rev().find_map(RowKey::swatch).map(str::to_owned).or(listed);
+    PanelState::new(doc, keys, options, identity == defaults::NO_DOCUMENT)
 }
 
 /// Whether a colour drag is a paint the list of `identity` may add: any but its own rows, which move by its reorder.
@@ -176,8 +176,10 @@ fn list(app: &mut DesignApp, ui: &mut Ui, doc: &Arc<Document>, identity: DocKey,
     let frame = Frame { doc, identity, list_id, lang: &lang, current: front.and_then(|name| rows.of_swatch(name)), reveal, natural };
     let selection = Bind::bound(picked.bound());
     if view.size.chips_only() {
-        let (out, renames) = grid(ui, &frame, &rows, &names, view.size, selection);
-        after(app, ui, &frame, &rows, out, (names, held, before), Some(renames))
+        let (out, headers) = grid(ui, &frame, &rows, &names, view.size, selection);
+        let mut acts = after(app, ui, &frame, &rows, out, (names, held, before), Some(headers.renames));
+        acts.extend(headers.clicked.and_then(|(key, clicks)| activated(app, ui, &frame, &key, clicks)));
+        acts
     } else {
         let out = tree(ui, &frame, &rows, &names, view.size, selection, (&before, armed));
         after(app, ui, &frame, &rows, out, (names, held, before), None)
@@ -221,7 +223,8 @@ fn dragged(ui: &Ui) -> bool {
 }
 
 /// Whether the list's rows `drag` may land ahead of row `insert`, over the row `over`, by a drag (`dragged`) or a key. A
-/// drag takes the place right under a folder as a drop onto the folder, which [`Rows::takes_into`] accepts instead.
+/// drag takes the place right under a folder as a drop onto the folder, which [`Rows::takes_into`] accepts instead. A
+/// place outside its group that a mixed ink group's swatch can't take is accepted, so that the drop can say why.
 fn accepts(rows: &Rows, dragged: bool, drag: &ListDrag<RowKey>, over: Option<&RowKey>, insert: usize) -> bool {
     rows.takes(&drag.keys, insert) && !(dragged && rows.under_folder(over, insert))
 }
@@ -233,7 +236,16 @@ fn into_group(rows: &Rows) -> DropKind<'_, RowKey> {
 
 type Selection = craft_behavior::Selection<RowKey>;
 
-/// The rows with names: a tree of swatches and colour groups.
+/// The accessible name of the row or tile of the swatch `name`.
+fn swatch_label(lang: &str, name: &str, swatch: &SwatchRow) -> String {
+    let label = row_label(lang, name, swatch.marks);
+    match &swatch.mixed_group {
+        Some(group) => format!("{label}, {}", tr(lang, "in group {group}").replace("{group}", group)),
+        None => label,
+    }
+}
+
+/// The rows with names: a tree of swatches, colour groups and mixed ink groups.
 fn tree(
     ui: &mut Ui,
     frame: &Frame<'_>,
@@ -266,6 +278,8 @@ fn tree(
         .can_rename(|key: &RowKey| match key {
             RowKey::Swatch { name, .. } => doc.swatch(name).is_some_and(|sw| !sw.locked),
             RowKey::Group(_) => true,
+            // Its options hold its name.
+            RowKey::MixedGroup(_) => false,
         })
         .current(frame.current.clone())
         .drag_payload(move |drag: &ListDrag<RowKey>| rows_drag(identity, drag))
@@ -280,27 +294,41 @@ fn tree(
         .selection(selection)
         .show_items(ui, rows, &mut |_, icx| {
             let Some(data) = rows.get(icx.at) else { return ListRow::spacer() };
-            let row = ListRow::new(data.key.name().to_owned()).depth(data.key.depth()).state(icx.row.clone());
+            let row = ListRow::new(data.key.name().to_owned()).depth(data.depth()).state(icx.row.clone());
             match &data.kind {
                 RowKind::Swatch(swatch) => {
                     let (color, gradient) = swatch.chip;
-                    let row = row.accessible_name(row_label(lang, data.key.name(), swatch.marks));
+                    let row = row.accessible_name(swatch_label(lang, data.key.name(), swatch));
                     let row = row.lead_painter(move |cx: &ContentPainterCx<'_>, slot: Rect| {
                         let well = Rect::from_center_size(slot.center(), Vec2::splat(slot.width().min(slot.height()).min(most)));
                         crate::widgets::paint_chip(&cx.painter, well, color, gradient);
                     });
                     let percent = &swatch.percent;
                     let row = if percent.is_empty() { row } else { row.trailing_named(percent.clone(), percent.clone()) };
-                    with_marks(row, lang, swatch.marks)
+                    with_marks(row, lang, swatch.marks, swatch.mix.as_ref())
                 }
                 RowKind::Group { open, members } => {
                     row.group(*open).icon(IconSpec::glyph(&FOLDER)).accessible_name(groups::row_label(lang, data.key.name(), *members))
                 }
+                RowKind::MixedGroup { open, members, .. } => row
+                    .group(*open)
+                    .icon(mixed_group_icon())
+                    .trailing(format!("({})", groups::count_label(lang, *members)))
+                    .accessible_name(format!("{}, {}", data.key.name(), groups::mixed_words(lang, *members))),
             }
         })
 }
 
-/// The chips without names: a grid of tiles under a header row per colour group; and the folders renamed in place.
+/// What the user did to the header rows of a grid.
+#[derive(Default)]
+struct Headers {
+    /// The colour groups renamed in place.
+    renames: Vec<Rename<RowKey>>,
+    /// The parent of a mixed ink group that was clicked, and which click in a row it was.
+    clicked: Option<(RowKey, u8)>,
+}
+
+/// The chips without names: a grid of tiles under a header row per colour group and mixed ink group.
 fn grid(
     ui: &mut Ui,
     frame: &Frame<'_>,
@@ -308,11 +336,11 @@ fn grid(
     names: &NameSelect,
     size: SwatchSize,
     selection: Bind<'_, Selection>,
-) -> (CollectionResponse<RowKey, TilePartEvent>, Vec<Rename<RowKey>>) {
+) -> (CollectionResponse<RowKey, TilePartEvent>, Headers) {
     let (identity, lang) = (frame.identity, frame.lang);
     let t = Tokens::get(ui.ctx());
     let side = if size == SwatchSize::LargeSwatch { t.swatch_chip_large } else { t.swatch_chip_small };
-    let (tiles, folders) = (rows.tiles(), rows.tile_groups(|members| groups::count_label(lang, members)));
+    let (tiles, folders) = (rows.tiles(), rows.tile_groups(|kind| groups::header_words(lang, kind)));
     let grid = TileGrid::<RowKey>::new(tr(lang, "Swatches").to_owned())
         .id(frame.list_id)
         .select(SelectMode::Multi)
@@ -324,11 +352,13 @@ fn grid(
         .groups(&folders)
         .collapsible()
         // The folders alone: a double click or F2 on one.
-        .can_rename_groups();
+        .can_rename_groups()
+        .can_rename(|key: &RowKey| matches!(key, RowKey::Group(_)));
     // The grid scrolls to tiles only: for a group, its first.
     let reveal = frame.reveal.as_ref().and_then(|row| match row {
         RowKey::Swatch { .. } => Some(row.clone()),
         RowKey::Group(name) => rows.first_in(name),
+        RowKey::MixedGroup(name) => rows.first_mixed(name).and_then(|first| rows.of_swatch(first)),
     });
     let grid = match reveal {
         Some(tile) => grid.reveal(tile),
@@ -349,46 +379,50 @@ fn grid(
             Some((key, swatch)) => tile(lang, key.name(), swatch),
             None => Tile::new(key.name().to_owned()),
         });
-    let folder = |at: usize| folders.get(at).map(|folder| folder.key.name());
-    let mut renames = Vec::new();
+    let folder = |at: usize| folders.get(at).map(|folder| &folder.key);
+    let clicks = groups::header_clicks(ui.ctx(), frame.list_id, out.headers.iter().map(|(_, rect)| *rect));
+    let mut headers = Headers::default();
     for event in &out.events {
         match event {
             GridEvent::GroupOpen { group: at, open } => {
                 groups::forget_click(ui.ctx(), frame.list_id);
                 // An Alt-click on a triangle opens or folds every group, as in the tree.
                 let all = craft_ui_widgets::runtime::pointer::mods(ui.ctx()).alt;
-                for name in (0..folders.len()).filter(|i| all || i == at).filter_map(folder) {
-                    set_group_open(ui.ctx(), name, *open);
+                for key in (0..folders.len()).filter(|i| all || i == at).filter_map(folder) {
+                    set_row_open(ui.ctx(), key, *open);
                 }
             }
             // As a click on a folder row; Shift and Cmd clicks only select.
             GridEvent::GroupPicked { mods, .. } if mods.shift || mods.cmd => groups::forget_click(ui.ctx(), frame.list_id),
-            GridEvent::GroupPicked { group: at, .. } => {
-                if let Some(name) = folder(*at) {
-                    groups::click_folder(ui.ctx(), frame.list_id, name);
-                }
-            }
+            GridEvent::GroupPicked { group: at, .. } => match folder(*at) {
+                Some(RowKey::Group(name)) => groups::click_folder(ui.ctx(), frame.list_id, name),
+                Some(key) => headers.clicked = Some((key.clone(), clicks)),
+                None => {}
+            },
             GridEvent::GroupRenamed { group: at, title, .. } => {
-                let renamed = folder(*at).map(|name| Rename::new(RowKey::Group(name.to_owned()), title.clone()));
-                renames.extend(renamed);
+                headers.renames.extend(folder(*at).map(|key| Rename::new(key.clone(), title.clone())));
             }
             _ => {}
         }
     }
     // The grid renames on a folder's double click and reports no event for it.
     for (at, rect) in &out.headers {
-        if let Some(name) = folder(*at).filter(|_| groups::second_press_on(ui.ctx(), *rect)) {
+        if let Some(RowKey::Group(name)) = folder(*at).filter(|_| groups::second_press_on(ui.ctx(), *rect)) {
             groups::unclick_folder(ui.ctx(), frame.list_id, name);
         }
     }
-    (out.response, renames)
+    (out.response, headers)
 }
 
-/// The tile of the swatch `name`, which its tooltip names with its type and mode.
+/// The tile of the swatch `name`, which its tooltip names with its type and mode, and a mixed ink with its inks.
 fn tile<'t>(lang: &str, name: &str, swatch: &SwatchRow) -> Tile<'t> {
     let ((color, gradient), corner) = (swatch.chip, swatch.corner);
-    let label = row_label(lang, name, swatch.marks);
-    let tip = if swatch.percent.is_empty() { label.clone() } else { format!("{label}, {}", swatch.percent) };
+    let label = swatch_label(lang, name, swatch);
+    let tip = match &swatch.mix {
+        Some(mix) => format!("{label}: {}", inks_text(lang, mix)),
+        None if swatch.percent.is_empty() => label.clone(),
+        None => format!("{label}, {}", swatch.percent),
+    };
     let tile =
         Tile::new(name.to_owned()).accessible_name(label).tooltip(tip).thumb(ThumbAspect::new(1, 1), move |cx: &ContentPainterCx<'_>, chip| {
             crate::widgets::paint_chip(&cx.painter, chip, color, gradient);
@@ -427,15 +461,20 @@ fn after<E>(
         match event {
             CollectionEvent::Activate(key) => acts.extend(activated(app, ui, frame, &key, out.activation_clicks)),
             CollectionEvent::Open(change) => {
-                if let RowKey::Group(name) = &change.key {
-                    set_group_open(ui.ctx(), name, change.open);
-                }
+                set_row_open(ui.ctx(), &change.key, change.open);
                 for group in frame.doc.color_groups.iter().filter(|_| change.all) {
                     set_group_open(ui.ctx(), &group.name, change.open);
+                }
+                for group in frame.doc.mixed_ink_groups.iter().filter(|_| change.all) {
+                    set_row_open(ui.ctx(), &RowKey::MixedGroup(group.name.clone()), change.open);
                 }
             }
             CollectionEvent::Rename(EditEvent::Commit { after, .. }) => renames.push(after),
             CollectionEvent::Reorder(EditEvent::Set { after, .. } | EditEvent::Commit { after, .. }) => {
+                if rows.leaves_mixed_group(&after) {
+                    acts.push(Act::Say(menu::STAY_IN_GROUP));
+                    continue;
+                }
                 let to = rows.landing(&frame.doc.color_groups, &after, tree);
                 // Where only groups show there is no top level to land at.
                 if to.group.is_some() || !rows.groups_only() {
@@ -444,7 +483,11 @@ fn after<E>(
             }
             CollectionEvent::Dropped { at, payload, .. } => {
                 if let (Some(drag), DropAt::Onto(RowKey::Group(name))) = (payload.get::<ListDrag<RowKey>>(), at) {
-                    acts.push(Act::Move { keys: drag.keys.clone(), to: Landing { before: None, group: Some(name) } });
+                    acts.push(if rows.holds_mixed_child(&drag.keys) {
+                        Act::Say(menu::STAY_IN_GROUP)
+                    } else {
+                        Act::Move { keys: drag.keys.clone(), to: Landing { before: None, group: Some(name) } }
+                    });
                 } else if let Some(drag) = payload.get::<ColorDrag>() {
                     add_to_swatches(app, drag);
                 }
@@ -465,7 +508,8 @@ fn after<E>(
 /// click folds or opens a group; a double click, or Enter on the only row selected, renames it and leaves it as it was.
 /// Shift and Cmd clicks only select. While a gradient stop is armed, and with Alt always, the swatch goes to the selected
 /// stop instead. With Cmd+Shift+Alt a click selects its swatch alone, and a double click opens its
-/// options, without applying it.
+/// options, without applying it. The parent of a mixed ink group has nothing to apply, which the status line says; a double
+/// click opens its options.
 fn activated(app: &mut DesignApp, ui: &Ui, frame: &Frame<'_>, key: &RowKey, clicks: u8) -> Option<Act> {
     if frame.identity == defaults::NO_DOCUMENT {
         // Nothing to apply a default swatch to: a double click opens its options.
@@ -474,6 +518,15 @@ fn activated(app: &mut DesignApp, ui: &Ui, frame: &Frame<'_>, key: &RowKey, clic
     let options_only = style_gesture(ui.ctx()) == Some(StyleGesture::OptionsOnly);
     let applying = applies(ui.ctx());
     match key {
+        RowKey::MixedGroup(name) if applying || options_only => {
+            if options_only {
+                app.ui.lists.swatches.of(frame.identity).set(vec![key.clone()]);
+            }
+            if clicks >= 2 {
+                return Some(menu::mixed_group_options(name));
+            }
+            return (!options_only).then_some(Act::Say("A mixed ink group can't be applied; choose one of its swatches."));
+        }
         RowKey::Group(name) if applying => {
             let alone = app.ui.lists.swatches.of(frame.identity).len() == 1;
             match clicks {
@@ -522,6 +575,7 @@ fn commit_renames(app: &mut DesignApp, ui: &Ui, frame: &Frame<'_>, renames: impl
     let open = |key: &RowKey| match key {
         RowKey::Swatch { name, .. } => frame.doc.swatch(name).is_some_and(|sw| !sw.locked && !sw.hidden),
         RowKey::Group(name) => frame.doc.color_groups.iter().any(|g| g.name == *name),
+        RowKey::MixedGroup(_) => false,
     };
     for (key, name) in renames {
         if ui.is_enabled() && !ui.is_sizing_pass() && open(&key) {
@@ -551,7 +605,7 @@ fn row_menu(app: &DesignApp, ui: &mut Ui, frame: &Frame<'_>, list: &egui::Respon
         let targets = picked.targets(key, |key| Some(key.clone()));
         let options = key.swatch().map(str::to_owned);
         let defaults = frame.identity == defaults::NO_DOCUMENT;
-        PanelState::new(&frame.doc.swatches, swatch_names(&targets), group_names(&targets), options, defaults)
+        PanelState::new(frame.doc, &targets, options, defaults)
     });
     let others = app.session.documents().iter().filter(|st| (st.uid, st.identity_epoch) != frame.identity);
     let documents: Vec<(DocKey, String)> = others.map(|st| ((st.uid, st.identity_epoch), st.title())).collect();
@@ -560,6 +614,7 @@ fn row_menu(app: &DesignApp, ui: &mut Ui, frame: &Frame<'_>, list: &egui::Respon
     let menu = Menu::context(tr(lang, "Swatches").to_owned(), list).id(frame.list_id.with("row-menu"));
     let shown = menu.show(ui, |ui, _| match (&key, &state) {
         (Some(RowKey::Group(_)), Some(state)) => menu::draw(ui, &cx, state, GROUP_ROW_MENU),
+        (Some(RowKey::MixedGroup(_)), Some(state)) => menu::draw(ui, &cx, state, MIXED_GROUP_ROW_MENU),
         (_, Some(state)) => menu::draw(ui, &cx, state, SWATCH_ROW_MENU),
         _ => menu::select_by_name(ui, lang),
     });
@@ -581,6 +636,7 @@ fn rename(app: &mut DesignApp, identity: (u64, u64), from: &RowKey, to: &str) {
             }
             return;
         }
+        RowKey::MixedGroup(_) => return,
     };
     if identity == defaults::NO_DOCUMENT {
         return defaults::rename(app, name, to);
