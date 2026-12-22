@@ -139,8 +139,6 @@ pub(super) struct Planned {
     pub(super) plan: Plan,
     /// The print settings it was made with.
     pub(super) settings: PrintSettings,
-    /// Another number for each plan.
-    pub(super) number: u64,
 }
 
 /// What came out of what was wanted last.
@@ -168,7 +166,8 @@ pub(super) struct State {
     /// What the draft changed to, and when, in egui's time.
     waiting: Option<(Wanted, f64)>,
     planned: Option<Planned>,
-    made: u64,
+    #[cfg(test)]
+    pub(super) made: u64,
 }
 
 impl State {
@@ -325,9 +324,12 @@ impl State {
                     let field = if d.s("type") == "perfectBound" { "spaceBetween" } else { "creep" };
                     self.answer.fields.push((field.to_owned(), conflict.message.clone()));
                 }
-                self.made += 1;
+                #[cfg(test)]
+                {
+                    self.made += 1;
+                }
                 self.answer.planned = true;
-                self.planned = Some(Planned { plan, settings: query.settings.clone(), number: self.made });
+                self.planned = Some(Planned { plan, settings: query.settings.clone() });
             }
             Err(why) => self.answer.refusal = Some(why),
         }

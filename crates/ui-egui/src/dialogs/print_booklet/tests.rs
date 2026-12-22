@@ -105,12 +105,12 @@ fn options_follow_the_booklet_type() {
     let mut app = app(8);
     opened(&mut app, json!({}));
     let mut h = window(app);
-    let disabled = |h: &egui_kittest::Harness<'_, DesignApp>, label: &str| kit::disabled(h, kit::FIELD, label, 0);
+    let disabled = |h: &egui_kittest::Harness<'_, DesignApp>, label: &str| kit::disabled_named_like(h, kit::FIELD, label, 0);
     for (name, enabled) in
         [("2-up Perfect Bound", [true, true, true]), ("Consecutive 3-up", [true, false, false]), ("2-up Saddle Stitch", [false, false, true])]
     {
-        kit::pick(&mut h, "Booklet Type:", name);
-        let rows = ["Space Between Pages:", "Bleed Between Pages:", "Creep:"].map(|label| !disabled(&h, label));
+        kit::pick_named_like(&mut h, "Booklet Type", 0, name);
+        let rows = ["Space Between Pages", "Bleed Between Pages", "Creep"].map(|label| !disabled(&h, label));
         assert_eq!(rows, enabled, "{name}");
     }
 }
@@ -230,7 +230,7 @@ fn a_change_is_planned_once_it_rests() {
     let mut follow = |app: &mut DesignApp, now: f64| {
         let d = draft_of(app).clone();
         let (answered, wait) = state.follow(app, &d, now);
-        (answered, wait.is_some(), state.planned().map(|planned| (planned.number, planned.plan.spreads.len())))
+        (answered, wait.is_some(), state.planned().map(|planned| (state.made, planned.plan.spreads.len())))
     };
     assert_eq!(follow(&mut app, 0.0), (true, false, Some((1, 4))), "the first one at once");
     for (at, pages) in ["1", "1-", "1-6"].into_iter().enumerate() {
@@ -333,7 +333,7 @@ fn the_preview_steps_through_the_spreads() {
     kit::click(&mut h, BUTTON, "Previous Spread", 0);
     assert_eq!(at(&h), 3.0);
     // Fewer spreads: the nearest one.
-    kit::type_and_commit(&mut h, "Range:", 0, "1-4");
+    kit::type_and_commit_named_like(&mut h, "Range", 0, "1-4");
     wait(&mut h);
     assert_eq!(at(&h), 2.0);
 }
@@ -353,7 +353,7 @@ fn conflicts_are_listed_and_errors_stop_the_booklet() {
     wait(&mut h);
     assert!(says(&h, "Fix 1 problem listed in the Summary") && says(&h, "Error: Pages must be one size"));
     assert!(kit::disabled(&h, BUTTON, "Export…", 0));
-    kit::type_and_commit(&mut h, "Range:", 0, "1-4");
+    kit::type_and_commit_named_like(&mut h, "Range", 0, "1-4");
     kit::click(&mut h, CHECK, "Scale To Fit Paper", 0);
     wait(&mut h);
     assert!(!kit::disabled(&h, BUTTON, "Export…", 0) && !says(&h, "Fix 1 problem listed in the Summary"));
@@ -456,7 +456,7 @@ fn the_menu_chooses_a_print_preset() {
     opened(&mut app, json!({"pages": "1-4", "pane": "summary"}));
     let mut h = window(app);
     let choose = |h: &mut egui_kittest::Harness<'_, DesignApp>, name: &str| {
-        kit::pick(h, "Print Preset:", name);
+        kit::pick_named_like(h, "Print Preset", 0, name);
         wait(h);
     };
     let summary = |h: &mut egui_kittest::Harness<'_, DesignApp>, label: &str| {
@@ -482,7 +482,7 @@ fn the_menu_chooses_a_print_preset() {
     choose(&mut h, "Exact");
     assert!(says(&h, "Conflicts and warnings (1)") && says(&h, "Warning: 1 preset option doesn't apply to a booklet: `scaling`"));
 
-    kit::pick(&mut h, "Print Preset:", "Define…");
+    kit::pick_named_like(&mut h, "Print Preset", 0, "Define…");
     kit::steps(&mut h, 2);
     assert_eq!(kit::draft(&h).id, crate::presets_dialog::ID);
     h.state_mut().run("preset.delete", json!({"kind": "print", "names": ["Exact"]})).unwrap();
@@ -546,12 +546,12 @@ fn print_settings_is_a_dialog_of_the_booklet() {
     assert_eq!(kit::draft(&h).s("pages"), "1-4", "the booklet's own fields are as they were");
 
     open_child(&mut h);
-    kit::pick(&mut h, "Sequence:", "Odd Pages");
+    kit::pick_named_like(&mut h, "Sequence", 0, "Odd Pages");
     kit::click(&mut h, BUTTON, "Cancel", 0);
     assert_eq!((kit::draft(&h).id.as_str(), kit::draft(&h).s("settingsFrom").as_str()), (ID, "document"));
 
     open_child(&mut h);
-    kit::pick(&mut h, "Sequence:", "Odd Pages");
+    kit::pick_named_like(&mut h, "Sequence", 0, "Odd Pages");
     kit::click(&mut h, BUTTON, "OK", 0);
     let d = kit::draft(&h);
     assert_eq!((d.s("settingsFrom").as_str(), &d.fields["staged"]["sequence"]), (CUSTOM, &json!("odd")));
@@ -684,7 +684,7 @@ fn typing_a_measure_leaves_the_other_fields_alone() {
         fields
     };
     let before = others(&h);
-    kit::type_into(&mut h, "Space Between Pages:", 0, "36 pt");
+    kit::type_into_named_like(&mut h, "Space Between Pages", 0, "36 pt");
     assert_eq!(kit::draft(&h).s("spaceBetween"), "36 pt");
     assert_eq!(others(&h), before);
     kit::key(&mut h, Key::Tab, Modifiers::NONE);
@@ -764,11 +764,11 @@ fn the_orientation_is_the_printer_spreads_until_one_is_picked() {
     assert_eq!(sent(&mut app, false).get("orientation"), None);
     let mut h = window(app);
     assert!(kit::picker_shows(&h, "Orientation", "Portrait"), "a 200 x 300 pt spread is portrait");
-    kit::type_and_commit(&mut h, "Space Between Pages:", 0, "150 pt");
+    kit::type_and_commit_named_like(&mut h, "Space Between Pages", 0, "150 pt");
     wait(&mut h);
     assert!(kit::picker_shows(&h, "Orientation", "Landscape"));
-    kit::pick(&mut h, "Orientation:", "Portrait");
-    kit::type_and_commit(&mut h, "Space Between Pages:", 0, "200 pt");
+    kit::pick_named_like(&mut h, "Orientation", 0, "Portrait");
+    kit::type_and_commit_named_like(&mut h, "Space Between Pages", 0, "200 pt");
     wait(&mut h);
     assert!(kit::picker_shows(&h, "Orientation", "Portrait"));
     assert_eq!(sent(h.state_mut(), false)["orientation"], "portrait");

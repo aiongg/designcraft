@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use craft_behavior::{IconId, Metrics, MoveMods, NavMove, Sense};
+use craft_behavior::{Granularity, IconId, Metrics, MoveMods, NavMove, Sense};
 use craft_print::ui::{PrintSheet, SheetContent, SheetPage};
 use craft_theme::variant::Tone;
 use craft_ui_widgets::buttons::IconButton;
@@ -116,7 +116,7 @@ impl View {
             cells,
             blank,
             trim: rect(part.trim_box),
-            bleed: Some(rect(part.bleed_box).intersect(rect(part.margin_box))).filter(|_| part.bleed_box != part.trim_box),
+            bleed: (part.bleed_box != part.trim_box).then(|| rect(part.bleed_box).intersect(rect(part.margin_box))),
             margins: rect(part.margin_box),
             overflow,
             crop: on("crop"),
@@ -225,7 +225,8 @@ impl Preview {
         d.fields.insert(SPREAD.into(), json!(index + 1));
         let name = |page: usize| st.doc.page_name(page.saturating_sub(1));
         let view = |index: usize| View::new(&app.ui.language, &planned.plan, &planned.settings.settings, index, name);
-        self.view = view(index);
+        let [shown, before, after] = [Some(index), index.checked_sub(1), Some(index + 1)].map(|at| at.and_then(view));
+        self.view = shown;
         self.draw_from(app, planned);
         self.textures.begin(ctx);
         if let (Some(shown), Some(drawn)) = (&self.view, &self.drawn) {
@@ -237,7 +238,7 @@ impl Preview {
                 view.cells.iter().map(|cell| textures.get(of, cell.page, side(cell), gray)).collect()
             };
             self.pictures = ask(shown);
-            for beside in [index.checked_sub(1), Some(index + 1)].into_iter().flatten().filter_map(view) {
+            for beside in [before, after].into_iter().flatten() {
                 ask(&beside);
             }
         }
@@ -440,6 +441,12 @@ impl<'a> PrintPreview<'a> {
     }
 }
 
+/// Whether `to` is a key without modifiers. Home and End then reach to the end of a line, not by a unit.
+fn plain_move(to: NavMove, mods: MoveMods) -> bool {
+    let by = if matches!(to, NavMove::Start | NavMove::End) { Granularity::Line } else { Granularity::Unit };
+    mods == MoveMods::new(false, false, by)
+}
+
 impl Component for PrintPreview<'_> {
     const ROLE: Role = Role::IMAGE;
     const PARTS: bool = false;
@@ -461,7 +468,7 @@ impl Component for PrintPreview<'_> {
     }
 
     fn update(&mut self, cx: &mut Cx<'_, Self>) {
-        while let Some((to, _)) = cx.intents().take_move_where(|_, mods| mods == MoveMods::PLAIN) {
+        while let Some((to, _)) = cx.intents().take_move_where(plain_move) {
             self.step = match to {
                 NavMove::Back | NavMove::PageUp | NavMove::Up => Some(Step::Back),
                 NavMove::Forward | NavMove::PageDown | NavMove::Down => Some(Step::Forward),
