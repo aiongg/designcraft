@@ -222,15 +222,35 @@ fn changed_frame_areas(old: &Document, new: &Document, f: ItemId) -> Option<Vec<
     Some(areas)
 }
 
-/// A text frame's area: its spread and bounds with room for glyph overhang.
+/// The area a text frame's text changes: its spread and bounds with room for glyph overhang, and
+/// all that the effects of the frame and of the groups and frames around it draw from that text.
 fn frame_area(d: &Document, f: ItemId) -> Option<(SpreadRef, Rect)> {
-    let loc = d.find(f)?;
+    let mut loc = d.find(f)?;
+    let spread = loc.spread;
     let it = d.item_at(&loc)?;
     let pxf = d.parent_xf(&loc);
     let b = pxf.transform_rect_bbox(painted_bounds(it)?);
     // Overhang of italics, swashes and big initials, and anchored objects pinned to lines.
-    let glyph = GLYPH_OVERHANG * max_scale(pxf * it.xf)?.max(1.0);
-    Some((loc.spread, b.inflate(glyph + 0.1 * b.width().max(b.height()), glyph)))
+    let scale = max_scale(pxf * it.xf)?;
+    let glyph = GLYPH_OVERHANG * scale.max(1.0);
+    let own = crate::fx::outset_scaled(it, scale);
+    let mut area = b.inflate(glyph + 0.1 * b.width().max(b.height()) + own, glyph + own);
+    // From the inside out: an effect around the text can in turn cast one of the object around it.
+    loop {
+        loc.path.pop();
+        if loc.path.is_empty() {
+            break;
+        }
+        let around = d.item_at(&loc)?;
+        let pxf = d.parent_xf(&loc);
+        if crate::fx::has_inner(&around.effects) {
+            // These follow what all the objects paint together, and stay on it.
+            area = area.union(pxf.transform_rect_bbox(painted_bounds(around)?));
+        }
+        let o = crate::fx::outset_scaled(around, max_scale(pxf * around.xf)?);
+        area = area.inflate(o, o);
+    }
+    area.is_finite().then_some((spread, area))
 }
 
 #[cfg(test)]
@@ -369,6 +389,76 @@ mod tests {
         d.story_mut(sid).unwrap().insert(5, ", typed");
         let diff = patched_diff(&old, &d, (400, 300), 1.3);
         assert_eq!(diff, 0, "patched image differs from the full render in {diff} channels");
+    }
+
+    /// Typing in a frame repaints all that effects draw from its text: the frame's own shadow, and
+    /// the shadow, glow and inner shadow of the groups around it, at any depth.
+    #[test]
+    fn typing_repaints_the_effects_drawn_from_the_text() {
+        use designcraft_doc::{DropShadow, Effects, InnerShadow, OuterGlow};
+        let color = || designcraft_color::swatch::BLACK.to_string();
+        // Straight down, without a blur.
+        let shadow = |distance: f64| Effects {
+            drop_shadow: DropShadow { on: true, color: color(), opacity: 1.0, angle: 90.0, distance, size: 0.0, ..Default::default() },
+            ..Default::default()
+        };
+        let glow = Effects {
+            outer_glow: OuterGlow {
+                on: true,
+                color: color(),
+                opacity: 1.0,
+                mode: Default::default(),
+                size: 96.0,
+                spread: 100.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let inner = Effects {
+            inner_shadow: InnerShadow { on: true, color: color(), opacity: 1.0, angle: 90.0, distance: 150.0, size: 0.0, ..Default::default() },
+            ..Default::default()
+        };
+        let none = Effects::default;
+        // The effects of the frame, of the group holding it and of the group around that one.
+        let cases = [
+            ("the frame's shadow", shadow(150.0), none(), none()),
+            ("its group's shadow", none(), shadow(150.0), none()),
+            ("its group's glow", none(), glow, none()),
+            ("the outer group's shadow", none(), none(), shadow(150.0)),
+            ("both groups' shadows", none(), shadow(110.0), shadow(160.0)),
+            ("its group's inner shadow", none(), inner, none()),
+        ];
+        for (name, frame, near, outer) in cases {
+            let mut d = Document::new(&NewDocument { pages: 1, ..Default::default() });
+            let lid = d.default_layer();
+            let (f, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(150.0, 60.0, 260.0, 90.0), lid, "Ink", ParaFormat::default()).unwrap();
+            d.item_mut(f).unwrap().effects = frame;
+            let i = d.spreads[0].items.iter().position(|it| it.id == f).unwrap();
+            let mut held = vec![Arc::make_mut(&mut d.spreads[0]).items.remove(i)];
+            if near.inner_shadow.on {
+                // An object below the text, whose shadow the text's ink 150 pt above it leaves out.
+                let path = designcraft_geom::shapes::rectangle(Rect::new(150.0, 180.0, 260.0, 250.0));
+                let mut below = Item::new(ItemId(d.alloc()), lid, designcraft_doc::Shape::Rectangle, path);
+                below.fill = designcraft_doc::Fill::swatch("C=0 M=0 Y=100 K=0");
+                held.push(Arc::new(below));
+            }
+            let mut group = |items: Vec<Arc<Item>>, effects: Effects| {
+                let mut g = Item::new(ItemId(d.alloc()), lid, designcraft_doc::Shape::Group, Default::default());
+                g.content = designcraft_doc::Content::Group { items };
+                g.effects = effects;
+                g
+            };
+            let held = group(held, near);
+            let top = group(vec![Arc::new(held)], outer);
+            d.insert_item(SpreadRef::Doc(0), top, None).unwrap();
+            let old = d.clone();
+            d.story_mut(sid).unwrap().insert(3, "stand");
+            let changed = changed_pixels_in_damage(&old, &d);
+            // The frame ends at 90, and the room for what its glyphs overhang before 140.
+            assert!(changed.iter().any(|p| p.y > 140.0), "{name} changes beyond the text");
+            let diff = patched_diff(&old, &d, (400, 400), 1.0);
+            assert_eq!(diff, 0, "{name}: {diff} stale channels");
+        }
     }
 
     #[test]
