@@ -29,6 +29,9 @@ pub(super) use shared::{GRAD_SEL, RampSel};
 pub use view::{SwatchFilter, SwatchSize, SwatchesView};
 pub(crate) use view::{inspect_rows, set as set_view};
 
+/// Clicks on swatches that colour the gradient stop selected in the Gradient panel.
+#[cfg(test)]
+mod armed_stop_tests;
 /// The Color panel's colour entry, colour bar, gamut alert and Container and Text buttons.
 #[cfg(test)]
 mod color_entry_tests;
