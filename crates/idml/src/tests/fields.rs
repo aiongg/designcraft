@@ -186,6 +186,7 @@ const _: fn(&Spread) = |v| {
         allow_shuffle: _,
         // Not written; the losses name them.
         hidden: _,
+        flatten: _,
         // Nothing to lose.
         id: _, // given anew
     } = v;

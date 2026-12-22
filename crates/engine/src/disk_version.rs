@@ -72,6 +72,7 @@ impl DiskVersion {
 
 impl crate::Session {
     pub(crate) fn write_document_disk_version(&mut self, path: &str, bytes: &[u8]) -> Result<(DiskVersion, bool)> {
+        crate::cmd::export_jobs::claim(self, path)?;
         let document = self.doc()?;
         let uid = document.uid;
         let (written, refresh) = DiskVersion::save(document, path, bytes)?;

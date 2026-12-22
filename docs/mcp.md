@@ -284,6 +284,12 @@ In connected mode every tool maps to a control-channel method (`engine.execute`,
 what the agent does shows up live in the window. A failed request is not resent: the operation may have completed,
 so inspect the document before retrying. The next request re-establishes the connection.
 
+## Background exports
+
+An export with `"background": true` answers with a job number at once; `file.export.job` says how far it is. When the
+client closes the connection, a headless server waits for the exports that still run and then exits; one that fails then
+is reported on stderr. In connected mode they go on in the window.
+
 ## Table targets
 
 Table IDs can repeat across stories. For `execute` commands that target an existing table, supply `story` with `table`

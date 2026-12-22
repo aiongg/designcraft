@@ -146,7 +146,7 @@ const ENDINGS: [char; 2] = ['.', ' '];
 /// `name`, to be followed by an extension, as a file name every system takes: only characters all
 /// of them allow, no dot or space at the end, and not the name of a Windows device (`CON`, `COM1`),
 /// which it is whatever follows its first dot.
-fn file_name(name: &str) -> String {
+pub fn file_name(name: &str) -> String {
     let name = clean(name);
     let name = name.trim_end_matches(ENDINGS);
     if name.is_empty() {
