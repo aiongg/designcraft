@@ -617,6 +617,7 @@ pub(crate) fn pdf_report(s: &Session, doc: &designcraft_doc::Document, cache: &d
     let mut flattening = crate::flattener::job(doc, preset.as_ref().map(|r| &r.settings), ignore);
     let exported = flattening.document(doc, cache)?;
     let mut r = print_pdf_with(&exported, cache, &opts, &flattening.job)?;
+    r.warnings.extend(flattening.kept_warning());
     let ignored = flattening.describe(&mut r.flattening);
     if ignored > 0 {
         r.warnings.push(format!("{ignored} spread flattening override(s) were ignored (Ignore Spread Overrides)"));

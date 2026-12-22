@@ -1283,13 +1283,41 @@ impl Session {
     /// Run command `id`. A panic inside it becomes [`EngineError::Internal`] and leaves the
     /// document as it was (see [`guard`]).
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value> {
-        let r = self.execute_command(id, params);
+        // A command that another one runs leaves this to it.
+        let undoable = !self.in_undo_step && find_command(id).is_some_and(|c| c.undoable);
+        let before = self.active().filter(|_| undoable).map(|st| (st.uid, Arc::clone(&st.doc)));
+        let r = self.execute_command(id, params).map(|r| self.with_lost_flattening(before, r));
         // Undo, redo, Assign Profiles, opening and Color Settings all change the colour context.
         self.sync_color();
         // A document the command opened, built or brought back (Revert, Undo) uses the session's
         // user dictionaries too.
         self.sync_user_dictionaries();
         r
+    }
+
+    /// `result` with `flatteningLost` (1-based pages) and a warning, when the command changed document
+    /// `before` so that pages are on another spread without the flattening override they had.
+    fn with_lost_flattening(&self, before: Option<(u64, Arc<Document>)>, mut result: Value) -> Value {
+        let Some((st, (_, old))) = self.active().zip(before).filter(|(st, (uid, old))| st.uid == *uid && !Arc::ptr_eq(&st.doc, old)) else {
+            return result;
+        };
+        let pages = st.doc.pages_without_their_flattening(&old);
+        if pages.is_empty() {
+            return result;
+        }
+        if result.is_null() {
+            result = serde_json::json!({});
+        }
+        let named = pages.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
+        let warning = format!("Page(s) {named} lost their Spread Flattening setting: they now share a spread with pages that had another one");
+        if let Some(fields) = result.as_object_mut() {
+            fields.insert("flatteningLost".into(), serde_json::json!(pages));
+            let warnings = fields.entry("warnings").or_insert_with(|| serde_json::json!([]));
+            if let Some(list) = warnings.as_array_mut() {
+                list.push(warning.into());
+            }
+        }
+        result
     }
 
     fn execute_command(&mut self, id: &str, params: &Value) -> Result<Value> {

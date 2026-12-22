@@ -186,7 +186,8 @@ impl crate::Document {
         // One counter per name, at the name's index in the sorted `names`.
         let mut counters: Vec<ListCounter> = vec![ListCounter::default(); names.len()];
         let mut footnote = self.footnote_options.start_at;
-        for (pos, st) in self.stories_in_page_order().into_iter().enumerate() {
+        let counted = self.stories_in_page_order().into_iter().filter(|st| !self.numbered_as.contains_key(&st.id));
+        for (pos, st) in counted.enumerate() {
             if footnotes_run {
                 out.footnotes.insert(st.id, footnote);
                 footnote = footnote.saturating_add(u32::try_from(st.notes.len()).unwrap_or(u32::MAX));
@@ -232,6 +233,16 @@ impl crate::Document {
                 if let (Some(name), Some(n)) = (names.get(i), counters.get(i)) {
                     out.lists.entry((*name).to_string()).or_default().push((pos, n.clone()));
                 }
+            }
+        }
+        for (copy, of) in &self.numbered_as {
+            for starts in [&mut out.footnotes, &mut out.endnotes] {
+                if let Some(first) = starts.get(of).copied() {
+                    starts.insert(*copy, first);
+                }
+            }
+            if let Some(pos) = out.order.get(of).copied() {
+                out.order.insert(*copy, pos);
             }
         }
         out

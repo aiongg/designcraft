@@ -1499,6 +1499,11 @@ pub struct Document {
     /// saved.
     #[serde(skip)]
     pub font_scope: u32,
+    /// In a copy made for output, the stories copied so that some spreads can show them another
+    /// way, each with the story it stands for: lists, footnotes and endnotes number it as that one
+    /// and count it once. Not saved.
+    #[serde(skip)]
+    pub numbered_as: BTreeMap<StoryId, StoryId>,
 }
 
 /// What a hyperlink is attached to.

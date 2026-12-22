@@ -17,7 +17,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Spread Flattening",
             ["Layout", "Pages"],
             None,
-            "{spreads: [0-based document spreads] (in a window, default: the spreads of the pages selected in the Pages panel), mode: default|none|custom, settings?: {rasterVectorBalance, lineArtPpi, gradientPpi, outlineText, outlineStrokes, clipComplexRegions} (custom; a setting left out takes its default), preset?: flattener preset to copy the settings from (custom, without `settings`)} — how PDF export, printing and Flattener Preview flatten these spreads: as the output's preset says (default), without the transparency of their objects (none; placed files keep theirs), or with settings of their own (custom), also where the other spreads keep their transparency live → {spreads: [{spread, override}]}",
+            "{spreads: [0-based document spreads] (in a window, default: the spreads of the pages selected in the Pages panel), mode: default|none|custom, settings?: {rasterVectorBalance, lineArtPpi, gradientPpi, outlineText, outlineStrokes, clipComplexRegions} (custom; a setting left out takes its default), preset?: flattener preset to copy the settings from (custom, without `settings`)} — how PDF export, printing and Flattener Preview flatten these spreads: as the output's preset says (default), without the transparency of their objects (none; placed files keep theirs), or with settings of their own (custom), also where the other spreads keep their transparency live. A page edit that puts pages with different settings on one spread sets it to default; its result says so in `flatteningLost` ([1-based pages]) and `warnings` → {spreads: [{spread, override}]}",
             has_doc,
             set
         ),

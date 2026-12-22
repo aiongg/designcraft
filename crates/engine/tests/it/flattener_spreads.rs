@@ -314,3 +314,98 @@ fn exports_follow_the_overrides_unless_told_to_ignore_them() {
     }
     assert_eq!(serde_json::to_vec(doc(&s)).unwrap(), before, "exporting leaves the document alone");
 }
+
+fn uncompressed(d: &Document) -> Vec<u8> {
+    let opts = designcraft_pdf::PdfOptions { compress: false, created: Some(0), media: true, ..Default::default() };
+    designcraft_pdf::export_pdf(d, &designcraft_compose::Cache::new(), &opts).unwrap()
+}
+
+/// A spread set to None is output with copies of its parents, and nothing but the transparency may differ: the file is
+/// the one of a document whose objects were made opaque by hand, with a list, footnotes or a form field on the parent.
+#[test]
+fn copied_parents_change_nothing_but_the_transparency() {
+    use designcraft_doc::{ListType, NoteRestart, NumberedList, ParaAttrs, ParaFormat, SpreadRef};
+    let mut s = pages(2);
+    glass(&mut s, json!({"kind": "parent", "index": 0}));
+    let field =
+        run(&mut s, "frame.create", json!({"spread": {"kind": "parent", "index": 0}, "rect": [20, 200, 220, 230], "content": "text", "text": ""}));
+    run(&mut s, "form.set", json!({"ids": [field["id"]], "kind": "textField", "name": "Email"}));
+    let plain = doc(&s).clone();
+    // Text on both pages and on the parent, numbered through the document.
+    let numbered = |list: bool, notes: bool| {
+        let mut d = plain.clone();
+        d.settings.lists.push(NumberedList { name: "Steps".into(), continue_across_stories: true });
+        d.footnote_options.restart = NoteRestart::Never;
+        let para = ParaAttrs { list_type: list.then_some(ListType::Numbers), list_name: list.then(|| "Steps".into()), ..Default::default() };
+        for (sr, y) in [(SpreadRef::Doc(0), 10.0), (SpreadRef::Doc(1), 10.0), (SpreadRef::Parent(0), 130.0)] {
+            let layer = d.default_layer();
+            let rect = designcraft_geom::Rect::new(20.0, y, 220.0, y + 60.0);
+            let (_, sid) = d.add_text_frame(sr, rect, layer, "Text", ParaFormat { para: para.clone(), ..Default::default() }).unwrap();
+            if notes {
+                d.story_mut(sid).unwrap().insert_note(1, "note", ParaFormat::default());
+            }
+        }
+        d
+    };
+    for (name, d) in [("form field", plain.clone()), ("list", numbered(true, false)), ("footnotes", numbered(false, true))] {
+        let mut none = d.clone();
+        for sp in &mut none.spreads {
+            std::sync::Arc::make_mut(sp).flatten = Some(SpreadFlatten::None);
+        }
+        let out = flattener::job(&none, None, false).document(&none, &s.cache).unwrap().into_owned();
+        let mut by_hand = d.clone();
+        for sp in &mut by_hand.parents {
+            for it in &mut std::sync::Arc::make_mut(sp).items {
+                std::sync::Arc::make_mut(it).clear_transparency();
+            }
+        }
+        assert!(uncompressed(&out) == uncompressed(&by_hand), "{name}: the files differ");
+        assert!(uncompressed(&by_hand) != uncompressed(&d), "{name}: the parent is transparent");
+    }
+}
+
+/// An object in a table header that repeats on a spread with transparency can't be opaque on the other one only: it stays
+/// as it is and the job says so. With both spreads set to None it is opaque.
+#[test]
+fn a_repeated_header_that_stays_transparent_is_reported() {
+    let mut s = pages(2);
+    let model = glass(&mut s, on(0));
+    let frames = [0, 1].map(|si| {
+        run(&mut s, "frame.create", json!({"spread": on(si), "rect": [20, 130, 220, 225], "content": "text", "text": ""}))["id"].as_u64().unwrap()
+    });
+    run(&mut s, "text.thread", json!({"from": frames[0], "to": frames[1]}));
+    let mut d = doc(&s).clone();
+    let sid = d.item(designcraft_doc::ItemId(frames[0])).unwrap().text_frame().unwrap().story;
+    let mut small = d.item(designcraft_doc::ItemId(model)).unwrap().clone();
+    small.id = designcraft_doc::ItemId(d.alloc());
+    small.path = designcraft_geom::shapes::rectangle(designcraft_geom::Rect::new(0.0, 0.0, 10.0, 10.0));
+    let id = small.id;
+    // One header row and more body rows than the first frame holds.
+    let mut table = designcraft_doc::Table::new(d.alloc(), 9, 1, 1, 0, 180.0);
+    table.cell_mut(0, 0).unwrap().text.insert_object(0, designcraft_doc::AnchoredObject::new(small, Default::default()));
+    let st = d.story_mut(sid).unwrap();
+    st.insert_table(0, table);
+    st.rev += 1;
+    for both in [false, true] {
+        std::sync::Arc::make_mut(&mut d.spreads[0]).flatten = Some(SpreadFlatten::None);
+        std::sync::Arc::make_mut(&mut d.spreads[1]).flatten = both.then_some(SpreadFlatten::None);
+        let mut job = flattener::job(&d, None, false);
+        let out = job.document(&d, &s.cache).unwrap().into_owned();
+        let opacity = out.anchored_items().into_iter().find(|(_, it)| it.id == id).unwrap().1.opacity;
+        assert_eq!((opacity, job.kept_warning().is_some_and(|w| w.contains(&id.0.to_string()))), if both { (1.0, false) } else { (0.5, true) });
+    }
+}
+
+/// A command that puts a page on a spread with another setting names the page; one that doesn't, and
+/// Undo, say nothing.
+#[test]
+fn a_page_edit_says_which_pages_lost_their_setting() {
+    let mut s = Session::new();
+    run(&mut s, "file.new", json!({"pages": 5, "facingPages": true}));
+    set(&mut s, json!([1]), "none");
+    // 1, 2-3, 4-5 become 1, new-2, 3-4, 5.
+    let r = run(&mut s, "layout.pages.insert", json!({"after": 0}));
+    assert_eq!((&r["flatteningLost"], r["warnings"].as_array().map(Vec::len)), (&json!([4]), Some(1)));
+    let quiet = [run(&mut s, "edit.undo", json!({})), run(&mut s, "layout.pages.insert", json!({"after": 4}))];
+    assert!(quiet.iter().all(|r| r.get("flatteningLost").is_none()), "{quiet:?}");
+}

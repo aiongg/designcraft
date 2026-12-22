@@ -54,6 +54,8 @@ pub struct SpreadJob {
     ignored: BTreeSet<usize>,
     /// The parent item each item of a parent copied by [`Self::document`] stands for.
     originals: HashMap<ItemId, ItemId>,
+    /// What [`Self::document`] could not make opaque ([`super::opaque::Opaque::kept`]).
+    kept: BTreeSet<ItemId>,
 }
 
 /// The flattening of `doc` with `default` for the spreads without an override, or for all of them
@@ -85,9 +87,22 @@ impl SpreadJob {
         Ok(match without_transparency(doc, cache, &self.opaque)? {
             Some(copy) => {
                 self.originals = copy.originals;
+                self.kept = copy.kept;
                 Cow::Owned(copy.doc)
             }
             None => Cow::Borrowed(doc),
+        })
+    }
+
+    /// What to tell the user when a spread set to None still has transparency.
+    pub fn kept_warning(&self) -> Option<String> {
+        let ids: Vec<String> = self.kept.iter().map(|id| id.0.to_string()).collect();
+        (!ids.is_empty()).then(|| {
+            format!(
+                "{} object(s) keep their transparency on a spread that ignores transparency, because the table header or footer they are in repeats on other spreads: ids {}",
+                ids.len(),
+                ids.join(", ")
+            )
         })
     }
 
