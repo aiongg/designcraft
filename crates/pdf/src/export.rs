@@ -58,7 +58,6 @@ pub(crate) use images::SRGB_ICC;
 use images::{CmykImage, GreyImage, ImageContentCache, OrientedImage, RasterMode, SrgbImage, embedded_icc, is_grey, is_grey_icc};
 pub use impose::Face;
 pub(crate) use metadata::civil;
-pub use page_images::{RgbPage, rgb_pdf};
 #[cfg(test)]
 pub(crate) use pipeline::export_pdf_with_cms;
 pub(crate) use pipeline::{MARK_LEN, exported_items, mark_start};

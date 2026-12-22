@@ -139,7 +139,21 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
         sheets.extend(page_sheets(doc, &sheet_opts).unwrap_or_default());
     }
     let flatten = flatten.as_ref();
-    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, flatten, order: &order, job: &job, keys, jobs, sheets: &sheets, laid };
+    let cx = SummaryCx {
+        doc,
+        given,
+        params: p,
+        opts: &opts,
+        colors: &colors,
+        checked,
+        flatten,
+        order: &order,
+        job: &job,
+        keys,
+        jobs,
+        sheets: &sheets,
+        laid,
+    };
     let mut groups = Vec::new();
     for (id, label, lines) in GROUPS {
         let lines = lines(&cx)?;
