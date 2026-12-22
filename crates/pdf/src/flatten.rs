@@ -106,6 +106,10 @@ pub struct PageFlattening {
     /// The spot inks that became process colour in a region or, over the version's limit of inks in
     /// one colour, elsewhere on the page.
     pub converted_spots: Vec<String>,
+    /// The boxes, in points from the top left corner of the PDF page, of overprinting art that may
+    /// print a wrong amount of ink because spot inks under it, or its own, became process colour. In
+    /// painting order; also on a page without transparency, which PDF/X-1a writes anew.
+    pub overprints: Vec<Rect>,
 }
 
 /// The printing condition RGB, Lab and ICC colours convert into on a page without an output intent:
@@ -151,7 +155,8 @@ fn page_options(settings: &[Option<FlattenerSettings>], version: PdfVersion, cmy
 pub fn analyze_page(pdf: &[u8], page: usize, settings: &FlattenerSettings) -> Result<PageFlattening, String> {
     let mut all = vec![None; page];
     all.push(Some(*settings));
-    // Neither the version nor the colours change what is cut.
+    // Neither the version nor the colours change what is cut. Without the export's version and spot
+    // conversion no ink converts, so `converted_spots` and `overprints` are empty here.
     let opts = page_options(&all, PdfVersion::Pdf17, None, false);
     let report = analyze_pages(pdf, &opts, &mut |_, _| {}).map_err(|e| flatten_error(e).1)?;
     let (_, flattening) = page_flattenings(&report).pop().ok_or("it is missing from the report")?;
@@ -166,7 +171,8 @@ fn page_flattenings(report: &FlattenDocumentReport) -> Vec<(usize, Result<PageFl
             return (*page, Err("a picture on it can't be read".to_string()));
         }
         let regions_of = regions.regions.iter().map(page_region).collect();
-        (*page, Ok(PageFlattening { transparent, regions: regions_of, converted_spots: regions.spots.names.clone() }))
+        let overprints = regions.overprints.iter().map(|o| o.rect).collect();
+        (*page, Ok(PageFlattening { transparent, regions: regions_of, converted_spots: regions.spots.names.clone(), overprints }))
     };
     // One entry each per page, in the same order.
     let pages = report.pages.iter().zip(&report.regions);

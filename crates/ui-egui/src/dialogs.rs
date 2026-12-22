@@ -5034,11 +5034,12 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 }
             };
             let printer = r["printer"].as_str().unwrap_or_else(|| crate::i18n::tr(&app.ui.language, "the default printer"));
-            app.status(
-                crate::i18n::tr(&app.ui.language, "Submitted {count} page(s) to {printer}")
-                    .replace("{count}", &r["pages"].to_string())
-                    .replace("{printer}", printer),
-            );
+            let done = crate::i18n::tr(&app.ui.language, "Submitted {count} page(s) to {printer}")
+                .replace("{count}", &r["pages"].to_string())
+                .replace("{printer}", printer);
+            app.status(done.clone());
+            // What the printed PDF left out or changed, as Export PDF shows it.
+            app.show_warnings("Print Warnings", &done, &r);
             Ok(r)
         }
         "printBooklet" => {
@@ -5208,11 +5209,9 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 return app.ask_save("Book.pdf", Bound::App, move |app, path| {
                     app.run("book.exportPdf", with_path(&params, "path", path))
                         .inspect(|result| {
-                            // As file import: the engine's warnings, as it wrote them, in the status line.
-                            let warnings: Vec<&str> = result["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-                            if !warnings.is_empty() {
-                                app.status(format!("{}: {}", crate::i18n::tr(&app.ui.language, "Book"), warnings.join("; ")));
-                            }
+                            // The engine's warnings, as it wrote them, in the status line and an alert.
+                            let book = crate::i18n::tr(&app.ui.language, "Book").to_owned();
+                            app.show_warnings("Export Warnings", &book, result);
                         })
                         // As the Book panel's other actions: the status line keeps the "Book" prefix, and the failure is
                         // reported here rather than returned to be shown again without it.
