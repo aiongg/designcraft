@@ -9,7 +9,6 @@ pub mod ase;
 pub mod blend;
 pub mod cms;
 pub mod gradient;
-pub mod harmony;
 pub mod mixed;
 pub mod swatch;
 

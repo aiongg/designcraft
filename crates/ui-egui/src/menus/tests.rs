@@ -2793,6 +2793,7 @@ fn searched_ui_commands_run_without_parameters_and_keep_preferences() {
         "app.tablePanel",
         "app.tableStylesPanel",
         "app.cellStylesPanel",
+        "app.colorThemePanel",
         "window.collapseToIcons",
     ];
     let arrangement = ["docking", "dockingHidden", "floating"];
@@ -3591,7 +3592,7 @@ fn the_window_menu_is_in_indesigns_order_and_reaches_every_panel() {
             .any(|i| matches!(i, Item::Cmd { id, params, .. } if id == "window.workspace" && params["name"] == "Essentials Classic"))
     );
     let color: Vec<String> = sub("Color").iter().filter_map(|i| if let Item::Cmd { label, .. } = i { Some(label.clone()) } else { None }).collect();
-    assert_eq!(color, ["Color", "Gradient", "Swatches"]);
+    assert_eq!(color, ["Color", "Color Theme", "Gradient", "Swatches"]);
     // Every panel is in the menu.
     fn panels(items: &[Item], out: &mut Vec<String>) {
         for i in items {

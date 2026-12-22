@@ -568,6 +568,9 @@ pub struct UiState {
     /// The marker selected on the Gradient panel's ramp, and whether its stop takes the next swatch clicked (session-only).
     #[serde(skip)]
     pub gradient_stop: crate::gradient_stop::StopSelection,
+    /// The Color Theme panel's tab, its Create fields and what it keeps for the theme shown (session-only).
+    #[serde(skip)]
+    pub color_theme: crate::panels::color_theme::ThemePanel,
     /// Which style groups the style panels show open, by kind and group path; a group not here is open (session-only).
     #[serde(skip)]
     pub style_groups_open: std::collections::HashMap<(designcraft_doc::StyleKind, String), bool>,
@@ -913,6 +916,7 @@ impl Default for UiState {
             pages_selection: None,
             lists: Default::default(),
             gradient_stop: Default::default(),
+            color_theme: Default::default(),
             style_groups_open: Default::default(),
             style_current_shown: Default::default(),
             style_announcement: None,

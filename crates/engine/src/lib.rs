@@ -495,6 +495,8 @@ pub struct Prefs {
     pub star_inset: f64,
     /// Eyedropper Options (double-click the Eyedropper): the attributes it copies.
     pub eyedropper: cmd::eyedropper::EyedropperOptions,
+    /// Color Theme Tool Options (double-click the tool): the model its colours are applied in.
+    pub color_theme_convert: cmd::color_theme::ThemeConversion,
     /// Scaling objects scales their stroke weights (Preferences › General › When Scaling).
     pub scale_strokes: bool,
     /// X/Y/W/H in the Control and Properties panels measure the stroke's outer edge.
@@ -814,6 +816,7 @@ impl Default for Prefs {
             polygon_sides: 6,
             star_inset: 0.0,
             eyedropper: Default::default(),
+            color_theme_convert: Default::default(),
             scale_strokes: true,
             dimensions_include_stroke: true,
             transformations_are_totals: true,
@@ -971,6 +974,8 @@ pub struct Session {
     pub(crate) book_members: std::collections::HashMap<std::path::PathBuf, cmd::book::MemberInfo>,
     /// The attributes the Eyedropper is loaded with.
     pub(crate) eyedropper: cmd::eyedropper::Eyedropper,
+    /// The colour theme, kept from document to document.
+    pub(crate) color_themes: cmd::color_theme::ColorThemes,
     /// Content Collector conveyor: collected objects as snippets (name, bytes).
     pub conveyor: Vec<(String, Vec<u8>)>,
     /// New Document's Preview: the preview document's uid and the uid of the document that was
@@ -1058,6 +1063,7 @@ impl Session {
             text_unit: None,
             typing_format: None,
             eyedropper: Default::default(),
+            color_themes: Default::default(),
             line_end_caret: None,
             cell_focus: None,
             library: None,

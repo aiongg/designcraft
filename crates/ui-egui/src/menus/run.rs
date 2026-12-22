@@ -614,6 +614,12 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.ui.dialog = Some(crate::dialogs::eyedropper_form::dialog(app, json!({})));
             Ok(Value::Null)
         }
+        "app.colorThemeOptions" => {
+            app.ui.dialog = Some(crate::dialogs::color_theme_form::dialog(app, json!({})));
+            Ok(Value::Null)
+        }
+        "app.colorThemePanel" => crate::panels::color_theme::open(app),
+        "app.colorThemePick" => Ok(crate::panels::color_theme::pick(app, p.get("on").and_then(Value::as_bool))),
         // The Eyedropper's clicks for the keyboard, on what is selected.
         "app.eyedropperPickUp" | "app.eyedropperApply" => {
             if let Some(Err(why)) = super::state::eyedropper_on_selection(app, id) {

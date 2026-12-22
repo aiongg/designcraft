@@ -193,6 +193,20 @@ the session: it stays from command to command and when `file.activate` changes t
 key does on the canvas. The options dialog, the cursors and the drag over text need the window; `to: {frame, point, end}`
 formats what a drag would.
 
+## Color themes
+
+The Color Theme tool and panel run engine commands too. The theme belongs to the session, not to a document.
+
+| Command | Effect |
+| --- | --- |
+| `colorTheme.sample {rect \| at \| ids, spread?, commit?}` | Makes a theme from what the page shows; `commit: false` only returns the colours |
+| `colorTheme.fromRule {base \| at, rule?, commit?}` | Makes one from a base colour and a harmony rule |
+| `colorTheme.variation {name}`, `colorTheme.select {index}`, `colorTheme.clear` | Varies it, chooses its active colour, forgets it |
+| `colorTheme.state {all?}` | The theme; with `all` its variations and rule themes |
+| `colorTheme.apply {ids?, target?, index?, convert?}` | Gives a colour to objects or text; one undo step |
+| `colorTheme.addToSwatches {index?, name?, convert?}` | Adds the theme as a colour group, or one colour; one undo step |
+| `colorTheme.options {convert?, rule?}` | How colours are converted, and the rule for a base colour picked without one |
+
 ## Shared panel docking
 
 Panel arrangements support tab grouping and reordering, horizontal and vertical splits,
