@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use designcraft_doc::cjk::{CompositeFont, CompositeFontEntry, MojikumiTable};
 use designcraft_doc::{
-    AltStrokes, CellStroke, CharAttrs, CharacterStyle, Condition, Document, ExportTag, ItemId, NumberedList, ParaAttrs, ParagraphStyle, ParentInfo,
-    Rule, Spread, SpreadId, StoryId, StrokeStyleDef, StrokeType,
+    ActionEntry, AltStrokes, Article, Button, ButtonAction, ButtonEvent, CellStroke, CharAttrs, CharacterStyle, Condition, Document, ExportTag,
+    ItemId, LiveCaption, NumberedList, ParaAttrs, ParagraphStyle, ParentInfo, Rule, Spread, SpreadId, StoryId, StrokeStyleDef, StrokeType,
+    VisibilityTarget,
 };
 use designcraft_engine::Session;
 use serde_json::{Value, json};
@@ -634,4 +635,49 @@ fn the_strokes_of_a_table_come_with_it() {
     .unwrap();
     run(&mut s, MOVE, json!({"parents": ["A"], "document": 1, "conflicts": "rename"}));
     assert_eq!(doc(&s, 1).stroke_styles.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), names);
+}
+
+/// Replace gives the object that matches a new id: a button, a live caption and an article that stay name it from then on.
+#[test]
+fn what_stays_names_the_object_that_took_the_place() {
+    let t = Template::new();
+    let mut s = two();
+    let (bar, other) = (rect(&mut s, 0, [0, 0, 612, 24]), rect(&mut s, 0, [36, 300, 90, 340]));
+    run(&mut s, "layout.parents.new", json!({"prefix": "Z", "name": "Own"}));
+    let button = rect(&mut s, 1, [36, 100, 80, 120]);
+    s.edit(|d, _| {
+        let show = |id| VisibilityTarget { id, show: false };
+        let mut b = Button::default();
+        let actions = [
+            ButtonAction::ShowHide { targets: vec![show(bar), show(other), show(button)] },
+            ButtonAction::GoToState { object: bar, state: 0 },
+            ButtonAction::GoToNextState { object: bar, wrap: false },
+            ButtonAction::GoToPreviousState { object: bar, wrap: false },
+        ];
+        b.set_actions(ButtonEvent::Release, actions.map(ActionEntry::new).into());
+        let it = d.item_mut(button).unwrap();
+        (it.button, it.live_caption) = (Some(b), Some(LiveCaption { source: bar, template: "<Name>".into() }));
+        d.articles.push(Article { name: "Reading".into(), items: vec![button, bar], export: true });
+        Ok(())
+    })
+    .unwrap();
+    run(&mut s, LOAD, json!({"path": t.path(), "parents": ["A-Parent"], "conflicts": "replace"}));
+    let d = doc(&s, 0);
+    let new = d.parents[0].items[0].id;
+    assert_ne!(new, bar);
+    let it = d.item(button).unwrap();
+    let mut objects = Vec::new();
+    for entry in &it.button.as_ref().unwrap().events[0].actions {
+        match &entry.action {
+            ButtonAction::ShowHide { targets } => objects.extend(targets.iter().map(|t| t.id)),
+            ButtonAction::GoToState { object, .. } | ButtonAction::GoToNextState { object, .. } | ButtonAction::GoToPreviousState { object, .. } => {
+                objects.push(*object);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    // The object without a counterpart stays named, as after a deletion.
+    assert_eq!(objects, [new, other, button, new, new, new]);
+    assert_eq!(it.live_caption.as_ref().unwrap().source, new);
+    assert_eq!(d.articles[0].items, [button, new]);
 }
