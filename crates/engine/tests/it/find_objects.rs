@@ -114,14 +114,15 @@ fn stroke_type_fields_are_found_and_changed() {
     assert_eq!(found(&mut s, json!({"attrs": {"stroke.type.pattern.0": 4}})), vec![frames[0].clone()], "solid strokes have no pattern");
 }
 
-/// Gradient Feather's angle is found on objects at the default angle, and a change to it adds no vector, which would
-/// take the angle's place when the feather is drawn.
+/// Gradient Feather's angle is found on objects at the default angle, and a change to it leaves no vector, which would
+/// take the angle's place when the feather is drawn: none is added, and one drawn with the tool goes.
 #[test]
 fn gradient_feather_angle_is_found_and_changed_without_a_vector() {
     let (mut s, _, _) = shadowed();
     let all = found(&mut s, json!({}));
     assert!(!all.is_empty());
     assert_eq!(found(&mut s, json!({"attrs": {"effects.gradientFeather.angle": 0}})), all, "every object has the default angle");
+    s.execute("object.gradientFeather", &json!({"ids": [all[0]], "from": [0, 0], "to": [50, 0]})).unwrap();
     s.execute("find.changeObjects", &json!({"change": {"attrs": {"effects.gradientFeather.angle": 30}}})).unwrap();
     let d = &s.doc().unwrap().doc;
     for id in &all {

@@ -270,6 +270,11 @@ fn angle(cx: &PageCx, ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, o
     if let Some(v) = edit.inner.map(super::wrap_angle) {
         if own {
             set(d, path, json!(v));
+            // A line drawn with the Gradient Feather tool would be used instead of the angle.
+            let line = ["gradientFeather", "vector"];
+            if path[0] == line[0] && !fx(d, &line).is_null() {
+                set(d, &line, Value::Null);
+            }
         } else {
             d.fields.insert(GLOBAL_LIGHT.into(), json!(v));
         }
