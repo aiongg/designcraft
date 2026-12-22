@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use designcraft_compose::Cache;
-use designcraft_doc::{AnchoredObject, Content, Document, Item, SpreadRef};
+use designcraft_doc::{AnchoredObject, Content, Document, Graphic, Item, SpreadRef};
 use designcraft_geom::Affine;
 use designcraft_pdf::{drawn_children, item_exported, layer_exported, shown_parent_items};
 
@@ -26,12 +26,20 @@ impl Node {
     }
 }
 
+/// What [`each_printed`] finds.
+pub(super) enum Printed<'a> {
+    /// A page item. `top`: it stands on the spread or the parent page itself, not inside another.
+    Item { it: &'a Item, top: bool },
+    /// The graphic of a table cell.
+    CellGraphic(&'a Graphic),
+}
+
 /// Calls `each` once for every item that prints, with the page it is on (from 0): the items of
 /// visible, printable layers that reach a page or its bleed, the parent items its pages show (on
 /// the first page that shows them), and what is inside or anchored in either. Hidden and
-/// nonprinting items are left out with everything in them. `top` tells the items that stand on the
-/// spread or the parent page itself.
-pub(super) fn each_printed(d: &Document, cache: &Cache, each: &mut dyn FnMut(&Item, usize, bool)) {
+/// nonprinting items are left out with everything in them. A table cell's graphic comes once for
+/// each time the cell is drawn.
+pub(super) fn each_printed(d: &Document, cache: &Cache, each: &mut dyn FnMut(Printed<'_>, usize)) {
     // Also stops an anchored object that would contain its own frame.
     let mut seen = HashSet::new();
     for (si, sp) in d.spreads.iter().enumerate() {
@@ -57,7 +65,7 @@ pub(super) fn each_printed(d: &Document, cache: &Cache, each: &mut dyn FnMut(&It
             if !item_exported(it) || !seen.insert(it.id) {
                 continue;
             }
-            each(it, page, top);
+            each(Printed::Item { it, top }, page);
             stack.extend(drawn_children(it).map(|child| (Node::Item(child.clone()), page, composed, false)));
             let Content::Text(tf) = &it.content else { continue };
             let story = cache.get(d, tf.story, composed);
@@ -65,7 +73,12 @@ pub(super) fn each_printed(d: &Document, cache: &Cache, each: &mut dyn FnMut(&It
             while let Some(frame) = frames.pop() {
                 stack.extend(frame.objects.iter().map(|o| (Node::Anchored(o.object.clone()), page, composed, false)));
                 frames.extend(frame.notes.iter().filter_map(|n| n.text.frames.first()));
-                frames.extend(frame.tables.iter().flat_map(|t| &t.cells).filter_map(|c| c.text.frames.first()));
+                for cell in frame.tables.iter().flat_map(|t| &t.cells) {
+                    if let Some(g) = &cell.graphic {
+                        each(Printed::CellGraphic(g), page);
+                    }
+                    frames.extend(cell.text.frames.first());
+                }
             }
         }
     }

@@ -1,6 +1,9 @@
 //! `prepress.convertRgbToCmyk`: the document's RGB colours become CMYK before it is separated.
 
+use std::collections::BTreeSet;
+
 use designcraft_color::cms::{self, Intent};
+use designcraft_images::colour::PlacedSpace;
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, bad, cmd, has_doc};
@@ -15,7 +18,7 @@ pub(super) fn spec() -> CommandSpec {
         "Convert RGB to CMYK",
         [],
         None,
-        "{scope?: swatches|all (default swatches; all: the unnamed colours of objects, text and gradient stops too), intent?: perceptual|relativeColorimetric|saturation|absoluteColorimetric (default the document's solid colour intent)} → {swatches: listed swatches converted, unnamed: unnamed colours converted, skippedLocked: [names], warnings?, message?: when nothing needed converting} — RGB process colours take the CMYK values they print with in the document's CMYK space, in place: tints and gradients made of them follow, a swatch keeps the name it was given and one named by its values takes the new ones; spot, Lab and grey colours and placed graphics don't change",
+        "{scope?: swatches|all (default swatches; all: the unnamed colours of objects, text and gradient stops too), intent?: perceptual|relativeColorimetric|saturation|absoluteColorimetric (default the document's solid colour intent)} → {swatches: listed swatches converted, unnamed: unnamed colours converted, skippedLocked: [names], images: [names of the placed RGB files that print], warnings?, message?: when nothing needed converting} — RGB process colours take the CMYK values they print with in the document's CMYK space, in place: tints and gradients made of them follow, a swatch keeps the name it was given and one named by its values takes the new ones; spot, Lab and grey colours and placed graphics don't change",
         has_doc,
         convert
     )
@@ -38,13 +41,15 @@ fn convert(s: &mut Session, p: &Value) -> Result<Value> {
                 .ok_or_else(|| bad(ID, format!("`intent`: perceptual, relativeColorimetric, saturation or absoluteColorimetric, not {v}")))?,
         ),
     };
+    let placed = super::job_check::placed_graphics(s)?;
+    let images: BTreeSet<&str> = placed.iter().filter(|g| g.space == PlacedSpace::Rgb).map(|g| g.name.as_str()).collect();
     let doc = &s.doc()?.doc;
     let cms = cms::for_document(&doc.color_profiles);
     let intent = intent.unwrap_or(cms.settings().intent);
     let mut converted = (**doc).clone();
     let done = convert_rgb_to_cmyk(&mut converted, &cms, intent, unnamed);
     let RgbToCmyk { swatches, unnamed, skipped_locked, renamed } = done;
-    let mut out = json!({"swatches": swatches, "unnamed": unnamed, "skippedLocked": skipped_locked});
+    let mut out = json!({"swatches": swatches, "unnamed": unnamed, "skippedLocked": skipped_locked, "images": images});
     if swatches + unnamed == 0 {
         out["message"] = json!("no RGB colours to convert");
         return Ok(out);

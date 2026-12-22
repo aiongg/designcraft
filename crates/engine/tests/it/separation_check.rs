@@ -169,3 +169,28 @@ fn finer_screens_need_a_higher_resolution() {
         assert!(s.execute("screen.rulings", &json!({"plateResolution": dpi})).is_err(), "{dpi}");
     }
 }
+
+/// A 2 by 2 PNG of `pixels`.
+fn png(pixels: image::DynamicImage) -> String {
+    let mut out = std::io::Cursor::new(Vec::new());
+    pixels.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    designcraft_engine::cmd::base64_encode(&out.into_inner())
+}
+
+#[test]
+fn placed_rgb_graphics_are_named_and_left_as_they_are() {
+    let mut s = document();
+    let photo = png(image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(2, 2, image::Rgb([200, 30, 40]))));
+    let scan = png(image::DynamicImage::ImageLuma8(image::GrayImage::from_pixel(2, 2, image::Luma([90]))));
+    for (name, base64, y) in [("photo.png", &photo, 300), ("scan.png", &scan, 420)] {
+        run(&mut s, "file.place", json!({"name": name, "base64": base64, "x": 72, "y": y, "width": 100}));
+    }
+    let on_page_1 = |name: &str| json!([{"name": name, "page": 1}]);
+    let rgb = note(&mut s, "rgbImage").unwrap();
+    assert_eq!((&rgb["severity"], &rgb["items"]), (&json!("warning"), &on_page_1("photo.png")));
+    let gray = note(&mut s, "grayImage").unwrap();
+    assert_eq!((&gray["severity"], &gray["items"]), (&json!("info"), &on_page_1("scan.png")));
+    let r = run(&mut s, "prepress.convertRgbToCmyk", json!({"scope": "all"}));
+    assert_eq!(r["images"], json!(["photo.png"]));
+    assert_eq!(note(&mut s, "rgbImage").unwrap(), rgb);
+}
