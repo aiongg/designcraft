@@ -1,214 +1,74 @@
-//! A swatch dragged from the Swatches panel onto an object colours that object, as in InDesign: let go over its edge and
-//! the swatch becomes its stroke, anywhere else inside it its fill. One command, so one undo step. A drop over no
-//! object, or over a locked one, changes nothing, and the selection stays as it was.
+//! A colour dragged onto an object of the page colours that object, as in InDesign: let go over its edge and the colour
+//! becomes its stroke, anywhere else inside it its fill. One command, so one undo step. A drop over no object changes
+//! nothing, a locked one refuses it, and the selection stays as it was. The engine's `paint_target` picks the object.
 
 use std::sync::Arc;
 
 use craft_ui_widgets::contract::DropOperation;
-use craft_ui_widgets::runtime::drag::{DropMark, DropTarget, DropZone, zone_target};
+use craft_ui_widgets::runtime::drag::{DropMark, DropTarget, DropZone, dragging, ended_with, zone_target};
 use craft_ui_widgets::runtime::env::Label;
-use designcraft_doc::{Content, Item, ItemId};
-use designcraft_geom::Point;
+use designcraft_doc::{AnchoredSel, Item, ItemId, SpreadRef};
+use designcraft_engine::paint_target::{EDGE_PX, PaintHit, PaintProbe, PaintTarget, paint_target};
 use egui::{Pos2, Rect};
 use serde_json::json;
 
 use super::{ScreenMode, Xf};
 use crate::DesignApp;
-use crate::panels::swatches::SwatchDrag;
+use crate::i18n::tr;
+use crate::widgets::color_drag::{ColorDrag, DragPaint};
 
-/// How far from an object's outline, in screen pixels, a drop still lands on its edge (beside half the stroke's weight).
-const EDGE_PX: f64 = 4.0;
-
-/// Where a swatch dropped at a canvas point lands: the object, and whether on its stroke.
+/// Where a colour dropped at a canvas point lands: the object, and whether on its stroke.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Landing {
     pub id: ItemId,
+    /// The object anchored in text that `id` is or belongs to.
+    pub anchored: Option<AnchoredSel>,
     pub stroke: bool,
     /// The object's box on screen, which the drop outlines.
     pub mark: Rect,
 }
 
-/// Where a swatch let go at screen point `at` over the canvas lands; `None` over no object or a locked one. `rect` is the
-/// view rect the canvas maps through, `area` the part of the screen it shows: `rect` is `area` with its sides swapped
-/// for a quarter turn of the view, and the same as it otherwise.
-pub(crate) fn landing(app: &DesignApp, rect: Rect, area: Rect, at: Pos2) -> Option<Landing> {
+/// What is under screen point `at`, and the spread it is on; `None` off the canvas and its spreads.
+fn hit(app: &DesignApp, rect: Rect, area: Rect, at: Pos2) -> Option<(PaintHit, SpreadRef)> {
     if !area.contains(at) {
         return None;
     }
     let v = app.view()?;
-    let xf = Xf::new(rect, v);
     let st = app.session.active()?;
-    let doc = &st.doc;
-    let layout = st.canvas_layout();
     let tol = EDGE_PX / v.zoom.max(1e-6);
-    let (spread, sp) = layout.spread_containing(xf.to_canvas(at), tol)?;
+    let (spread, at) = st.canvas_layout().spread_containing(Xf::new(rect, v).to_canvas(at), tol)?;
     // Preview, Bleed and Slug draw only what prints.
-    let probe = Probe { doc, p: sp, tol, printing: app.ui.screen_mode != ScreenMode::Normal };
-    // The object in front under the pointer, locked or not: a drop on a locked object is refused, never handed to the
-    // object behind it.
-    let front = front_item(&probe, spread)?;
-    // A group is coloured through the member under the pointer, as its own fill and stroke never show. A locked group
-    // on the way locks what it holds, and a group whose only member there is hidden takes nothing.
-    let (mut it, mut parent, mut locked) = (front, designcraft_geom::Affine::IDENTITY, front.locked);
-    while it.is_group() && !it.has_nested_items() {
-        let group = parent * it.xf;
-        // Only the children the canvas draws: a multi-state object's inactive states take no drop.
-        let member = it.shown_children().filter(|c| probe.child_shown(c) && hits(&probe, c, group * c.xf)).last()?;
-        parent = group;
-        it = member.as_ref();
-        locked |= it.locked || doc.layer(it.layer).is_some_and(|l| l.locked);
+    let probe = PaintProbe { spread, at, tol, printing: app.ui.screen_mode != ScreenMode::Normal };
+    Some((paint_target(&st.doc, &app.session.cache, probe), spread))
+}
+
+/// The document's item a target names.
+fn item_of<'d>(doc: &'d designcraft_doc::Document, target: &PaintTarget) -> Option<&'d Item> {
+    fn within(it: &Item, id: ItemId) -> Option<&Item> {
+        if it.id == id { Some(it) } else { it.children().iter().find_map(|c| within(c, id)) }
     }
-    if locked || doc.layer(front.layer).is_some_and(|l| l.locked) {
-        return None;
+    match target.anchored {
+        Some(a) => within(&a.object(doc)?.item, target.id),
+        None => doc.item(target.id),
     }
-    let to_spread = parent * it.xf;
+}
+
+/// Where a colour let go at screen point `at` over the canvas lands; `None` over no object or a locked one. `rect` is the
+/// view rect the canvas maps through, `area` the part of the screen it shows: `rect` is `area` with its sides swapped
+/// for a quarter turn of the view, and the same as it otherwise.
+pub(crate) fn landing(app: &DesignApp, rect: Rect, area: Rect, at: Pos2) -> Option<Landing> {
+    let (PaintHit::Target(target), spread) = hit(app, rect, area, at)? else { return None };
+    let xf = Xf::new(rect, app.view()?);
+    let st = app.session.active()?;
+    let it = item_of(&st.doc, &target)?;
     // The box of the object's path as the screen shows it, kept to the canvas: the mark is painted above every panel.
-    let full = layout.xf(spread) * to_spread;
-    let mark = xf.rect(it.path.transformed(full).bounds().unwrap_or(designcraft_geom::Rect::ZERO)).intersect(area);
-    Some(Landing { id: it.id, stroke: on_edge(&probe, it, to_spread), mark })
+    let path = it.path.transformed(st.canvas_layout().xf(spread) * target.to_spread);
+    let mark = xf.rect(path.bounds().unwrap_or(designcraft_geom::Rect::ZERO)).intersect(area);
+    Some(Landing { id: target.id, anchored: target.anchored, stroke: target.stroke, mark })
 }
 
-/// What a drop at `p` (spread space) is tested against: the document, the edge tolerance in spread points, and whether
-/// the screen shows only what prints.
-struct Probe<'a> {
-    doc: &'a designcraft_doc::Document,
-    p: Point,
-    tol: f64,
-    printing: bool,
-}
-
-impl Probe<'_> {
-    /// Whether the canvas draws the member `c` of a group (its own layer isn't looked at: a group paints its members).
-    fn child_shown(&self, c: &Item) -> bool {
-        !c.hidden && !(self.printing && c.nonprinting)
-    }
-
-    /// Whether the canvas draws the top-level item `it`.
-    fn shown(&self, it: &Item) -> bool {
-        let layer = self.doc.layer(it.layer);
-        !it.hidden && layer.is_none_or(|l| l.visible) && !(self.printing && (it.nonprinting || layer.is_some_and(|l| !l.printable)))
-    }
-}
-
-/// The frontmost shown object on spread `spread` under the probe's point, whether or not it or its layer is locked:
-/// what a click there would hit, or an object whose visible stroke reaches it past that.
-fn front_item<'a>(probe: &Probe<'a>, spread: designcraft_doc::SpreadRef) -> Option<&'a Item> {
-    let doc = probe.doc;
-    let mut items: Vec<&std::sync::Arc<Item>> = doc.spread(spread)?.items.iter().collect();
-    items.sort_by_key(|it| doc.layer_rank(it.layer));
-    items.into_iter().rev().find(|it| probe.shown(it) && hits(probe, it, it.xf)).map(|it| it.as_ref())
-}
-
-/// Whether the drop is on `it`, whose own space maps to the spread through `to_spread`: on its painted area (the inside
-/// of a closed path, or of any path whose fill shows), on its visible stroke, or within the edge tolerance of the stroke
-/// or of the outline. Unlike a click, a drop is refused where nothing is painted, even within the stroke's reach.
-fn hits(probe: &Probe, it: &Item, to_spread: designcraft_geom::Affine) -> bool {
-    use designcraft_geom::hit::{distance_to_outline, fill_contains};
-    let (doc, p, tol) = (probe.doc, probe.p, probe.tol);
-    // A group is hit through the members the canvas shows, each by its own painted stroke and at its own scale: a hidden
-    // member doesn't block what is behind the group, and a member's outside stroke reaches as far as it does alone.
-    if it.is_group() && !it.has_nested_items() {
-        return it.shown_children().filter(|c| probe.child_shown(c)).any(|c| hits(probe, c, to_spread * c.xf));
-    }
-    // Most objects are nowhere near the pointer: leave them before expanding any outline, by the box the renderer culls
-    // with (the path's box grown by the stroke's reach).
-    let [a, b, c, d, ..] = to_spread.as_coeffs();
-    let stretch = (a * a + b * b + c * c + d * d).sqrt();
-    // A miter join's tip reaches half the weight times the miter limit past a corner, and an inside or outside stroke on
-    // a closed path is painted from a band twice as wide.
-    let st = &it.stroke;
-    let band = if it.path.is_closed() && matches!(st.align, designcraft_doc::StrokeAlign::Inside | designcraft_doc::StrokeAlign::Outside) {
-        2.0
-    } else {
-        1.0
-    };
-    let miter = if st.join == designcraft_doc::Join::Miter { st.weight.max(0.0) * st.miter_limit.max(1.0) / 2.0 * band } else { 0.0 };
-    let reach = st.extent().max(miter) * stretch + tol;
-    let bounds = to_spread.transform_rect_bbox(it.inner_bounds()).inflate(reach, reach);
-    if p.x < bounds.x0 || p.x > bounds.x1 || p.y < bounds.y0 || p.y > bounds.y1 {
-        return false;
-    }
-    let path = designcraft_render::stroked_path(it);
-    let q = to_spread.inverse() * p;
-    let area = it.path.is_closed() || !it.fill.is_none() && fill_painted(doc, it);
-    area && fill_contains(&closed_subpaths(&path), designcraft_geom::FillRule::NonZero, q)
-        || on_stroke(doc, it, &path, to_spread, p, tol)
-        || distance_to_outline(&(to_spread * path), p) <= tol
-}
-
-/// `path` with every open subpath closed, as the renderer fills it: the winding rule adds a closing segment only for an
-/// explicit close.
-fn closed_subpaths(path: &designcraft_geom::BezPath) -> designcraft_geom::BezPath {
-    use designcraft_geom::PathEl;
-    let mut out = designcraft_geom::BezPath::new();
-    let mut open = false;
-    for el in path.elements() {
-        match el {
-            PathEl::MoveTo(_) => {
-                if open {
-                    out.close_path();
-                }
-                open = false;
-            }
-            PathEl::ClosePath => open = false,
-            _ => open = true,
-        }
-        out.push(*el);
-    }
-    if open {
-        out.close_path();
-    }
-    out
-}
-
-/// Whether the renderer paints `it`'s fill: its swatch resolves to a colour or a gradient.
-fn fill_painted(doc: &designcraft_doc::Document, it: &Item) -> bool {
-    doc.resolve_color(&it.fill.swatch, it.fill.tint).is_some()
-        || designcraft_color::swatch::resolve_gradient(&doc.swatches, &it.fill.swatch).is_some()
-}
-
-/// Whether `p` (spread space) is on `it`'s visible stroke, or within `tol` of its edge: the bands the renderer paints,
-/// with the stroke's type, caps, joins, dash pattern, gap colour and alignment, its corners and its arrowheads. `path`
-/// is the path the renderer strokes, in the item's own space.
-fn on_stroke(
-    doc: &designcraft_doc::Document,
-    it: &Item,
-    path: &designcraft_geom::BezPath,
-    to_spread: designcraft_geom::Affine,
-    p: Point,
-    tol: f64,
-) -> bool {
-    use designcraft_geom::hit::{distance_to_outline, fill_contains};
-    let bands = designcraft_render::stroke_bands(doc, it);
-    if bands.is_empty() {
-        return false;
-    }
-    let q = to_spread.inverse() * p;
-    let inside = fill_contains(path, designcraft_geom::FillRule::NonZero, q);
-    bands.iter().any(|band| {
-        band.side.is_none_or(|side| side == inside)
-            && (fill_contains(&band.region, designcraft_geom::FillRule::NonZero, q)
-                || distance_to_outline(&(to_spread * band.region.clone()), p) <= tol)
-    })
-}
-
-/// Whether the drop is on `it`'s edge: on its visible stroke, or within the edge tolerance of it or of its outline, as
-/// the screen shows it. An open path has only its stroke to colour; a group, whose members carry the outlines, takes
-/// the swatch as its fill.
-fn on_edge(probe: &Probe, it: &Item, to_spread: designcraft_geom::Affine) -> bool {
-    if matches!(it.content, Content::Group { .. }) && !it.has_nested_items() {
-        return false;
-    }
-    if !it.path.is_closed() {
-        return true;
-    }
-    let path = designcraft_render::stroked_path(it);
-    on_stroke(probe.doc, it, &path, to_spread, probe.p, probe.tol)
-        || designcraft_geom::hit::distance_to_outline(&(to_spread * path), probe.p) <= probe.tol
-}
-
-/// The canvas as a target of swatches dragged from the Swatches panel.
-struct SwatchTarget<'a> {
+/// The canvas as a target of colour drags.
+struct CanvasTarget<'a> {
     app: &'a DesignApp,
     rect: Rect,
     area: Rect,
@@ -216,11 +76,16 @@ struct SwatchTarget<'a> {
     lang: &'a str,
 }
 
-impl DropTarget<SwatchDrag> for SwatchTarget<'_> {
-    type Drop = (String, Landing);
+/// What a drop changes, as the mark is named and the status line says.
+fn drop_name(lang: &str, stroke: bool) -> &'static str {
+    tr(lang, if stroke { "Drop: stroke" } else { "Drop: fill" })
+}
 
-    fn accept(&self, payload: &SwatchDrag, at: Pos2, _: DropOperation) -> Option<Self::Drop> {
-        landing(self.app, self.rect, self.area, at).map(|landing| (payload.0.clone(), landing))
+impl DropTarget<ColorDrag> for CanvasTarget<'_> {
+    type Drop = (ColorDrag, Landing);
+
+    fn accept(&self, payload: &ColorDrag, at: Pos2, _: DropOperation) -> Option<Self::Drop> {
+        landing(self.app, self.rect, self.area, at).map(|landing| (payload.clone(), landing))
     }
 
     fn mark(&self, drop: &Self::Drop) -> DropMark {
@@ -229,27 +94,74 @@ impl DropTarget<SwatchDrag> for SwatchTarget<'_> {
 
     /// The mark as a read-only node: which object the drop would colour, and whether its fill or its stroke.
     fn mark_node(&self, drop: &Self::Drop) -> Option<(Arc<str>, Label)> {
-        let (what, name) = if drop.1.stroke { ("stroke", "Swatch drop: stroke") } else { ("fill", "Swatch drop: fill") };
-        Some((format!("canvas-swatch-drop-{}-{what}", drop.1.id.0).into(), Label::from(crate::i18n::tr(self.lang, name).to_owned())))
+        let what = if drop.1.stroke { "stroke" } else { "fill" };
+        Some((format!("canvas-swatch-drop-{}-{what}", drop.1.id.0).into(), Label::from(drop_name(self.lang, drop.1.stroke).to_owned())))
     }
 }
 
-/// Takes a swatch dropped on the canvas this pass and applies it to the object under it: `rect` is the view rect, `area`
+/// Takes a colour dropped on the canvas this pass and applies it to the object under it: `rect` is the view rect, `area`
 /// the screen area the canvas shows.
 pub(crate) fn take(app: &mut DesignApp, ui: &egui::Ui, rect: Rect, area: Rect) {
     let owner = egui::Id::unique(("canvas swatch drop", app.pane));
     let zone = DropZone::new(ui.layer_id(), area);
     let lang = app.ui.language.clone();
-    let Some((swatch, at)) = zone_target::<SwatchDrag, _>(ui, owner, zone, &SwatchTarget { app, rect, area, lang: &lang }) else { return };
-    crate::panels::remember_swatch(app, &swatch);
-    if !at.stroke {
-        let _ = app.run("object.fill", json!({"ids": [at.id.0], "swatch": swatch}));
+    crate::widgets::color_drag::paint_chip_at_pointer(app, ui.ctx());
+    say_target(app, ui, owner, rect, area);
+    refuse(app, ui, rect, area);
+    let Some((drag, at)) = zone_target::<ColorDrag, _>(ui, owner, zone, &CanvasTarget { app, rect, area, lang: &lang }) else { return };
+    let to = designcraft_engine::cmd::paint::target_ref(at.id, at.anchored);
+    let slot = if at.stroke { "stroke" } else { "fill" };
+    match app.run("object.applyPaint", json!({"to": to, "slot": slot, "paint": drag.to_param()})) {
+        // The colour or gradient applied last, for Apply Color and Apply Gradient.
+        Ok(r) => match (r["swatch"].as_str(), &drag.paint) {
+            (Some(name), _) => crate::panels::remember_swatch(app, name),
+            (None, DragPaint::Swatch(name)) => crate::panels::remember_swatch(app, name),
+            _ => {}
+        },
+        Err(e) => app.status_announced(e),
+    }
+}
+
+/// While a colour is dragged over the canvas, the status line and the live region name each object it comes over and what
+/// a drop there changes. The line is emptied once the drag leaves, unless something else was written there since.
+fn say_target(app: &mut DesignApp, ui: &egui::Ui, owner: egui::Id, rect: Rect, area: Rect) {
+    type Said = Option<(ItemId, bool, String)>;
+    let key = owner.with("said");
+    let drag = dragging::<ColorDrag>(ui.ctx());
+    if drag.is_some() && ui.input(|i| i.pointer.any_released()) {
+        // `refuse` reads the end of the drag in the next frame.
+        ui.ctx().request_repaint();
+    }
+    let over = drag.filter(|(_, at)| ui.ctx().layer_id_at(*at) == Some(ui.layer_id())).and_then(|(_, at)| landing(app, rect, area, at));
+    let was: Said = ui.data(|d| d.get_temp::<Said>(key)).flatten();
+    if over.map(|l| (l.id, l.stroke)) == was.as_ref().map(|(id, stroke, _)| (*id, *stroke)) {
         return;
     }
-    // A stroke dropped on gets its full tint, as a fill does, and a weight when it has none to show the colour with.
-    let mut params = json!({"ids": [at.id.0], "swatch": swatch, "tint": 1});
-    if app.session.doc().ok().and_then(|d| d.doc.item(at.id)).is_some_and(|it| it.stroke.weight <= 0.0) {
-        params["weight"] = json!(designcraft_doc::Stroke::default().weight);
+    let now: Said = over.map(|l| {
+        let name = app.session.active().and_then(|st| {
+            let it = st.doc.item(l.id).or_else(|| st.doc.anchored_item(l.id))?;
+            Some(crate::panels::layers::item_label(&st.doc, it))
+        });
+        let what = drop_name(&app.ui.language, l.stroke);
+        let text = match name {
+            Some(name) => tr(&app.ui.language, "{drop} of {object}").replace("{drop}", what).replace("{object}", &crate::rtl::isolate(&name)),
+            None => what.to_owned(),
+        };
+        (l.id, l.stroke, text)
+    });
+    match (&now, was) {
+        (Some((_, _, text)), _) => app.status_announced(text.clone()),
+        (None, Some((_, _, text))) if app.ui.status == text => app.ui.status.clear(),
+        _ => {}
     }
-    let _ = app.run("object.stroke", params);
+    ui.data_mut(|d| d.insert_temp(key, now));
+}
+
+/// A colour let go over a locked object in the last frame: nothing took it, and the status line says why.
+fn refuse(app: &mut DesignApp, ui: &egui::Ui, rect: Rect, area: Rect) {
+    let Some(end) = ended_with::<ColorDrag>(ui.ctx(), ui.layer_id()).filter(|end| end.op.is_none()) else { return };
+    if ui.ctx().layer_id_at(end.at) == Some(ui.layer_id()) && matches!(hit(app, rect, area, end.at), Some((PaintHit::Locked(_), _))) {
+        let text = tr(&app.ui.language, "That object is locked").to_owned();
+        app.status_announced(text);
+    }
 }
