@@ -7,6 +7,7 @@ use std::{borrow::Cow, sync::Arc};
 use super::{CommandSpec, bad, cmd, has_doc, str_param};
 use crate::{EngineError, Result, Session};
 
+mod booklet;
 mod flatten;
 mod formats;
 mod images;
@@ -17,9 +18,9 @@ mod presets;
 mod registry;
 mod settings;
 
+pub use booklet::booklet_spread_is_landscape;
 #[cfg(test)]
 use flatten::{rasterize_effects, shadow_coverage};
-pub use formats::booklet_spread_is_landscape;
 pub use pdf::check_export_pdf;
 pub(crate) use pdf::{check_pdf_options, pages_param, pdf_report, with_their_spreads};
 #[cfg(not(target_arch = "wasm32"))]

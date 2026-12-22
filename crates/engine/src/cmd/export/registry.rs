@@ -1,4 +1,5 @@
-use super::formats::{epub_split_param, export_epub, export_html, export_pptx, export_text, has_story_target, print_booklet};
+use super::booklet::print_booklet;
+use super::formats::{epub_split_param, export_epub, export_html, export_pptx, export_text, has_story_target};
 use super::images::{export_jpeg, export_png};
 use super::pdf::export_pdf;
 use super::settings::{Unknown, from_params};
