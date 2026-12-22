@@ -300,7 +300,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         "importOptions" => Some(super::import_forms::IMPORT_OPTIONS),
         "spreadsheetImportOptions" => Some(super::import_forms::SPREADSHEET_IMPORT_OPTIONS),
         "contactSheet" => Some(super::import_forms::CONTACT_SHEET),
-        "pdfImport" => Some(super::import_forms::PDF_IMPORT),
+        super::graphic_import::ID => Some(super::graphic_import::FORM),
         crate::effects_dialog::ID => Some(crate::effects_dialog::FORM),
         crate::object_style_dialog::ID => Some(crate::object_style_dialog::FORM),
         "cellOptions" => Some(super::cell_options_form::FORM),
@@ -354,7 +354,14 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     let (ok, cancel) = super::footer_labels(app, &d);
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).trim().to_owned();
-    let mut buttons = vec![FooterButton::new(tr(&ok), DialogRole::Accept).enabled(enabled).stays_open(true)];
+    // An Accept button that is off takes no Enter either: the dialog would close on it as cancelled.
+    let refusal = super::refusal(&d, &lang);
+    let accepts = enabled && refusal.is_none();
+    let accept = FooterButton::new(tr(&ok), DialogRole::Accept).enabled(accepts).stays_open(true);
+    let mut buttons = vec![match refusal {
+        Some(reason) => accept.disabled_reason(reason),
+        None => accept,
+    }];
     if super::has_cancel(&d) {
         buttons.push(FooterButton::new(tr(cancel), DialogRole::Cancel).enabled(enabled));
     }
@@ -363,7 +370,11 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     }
     let mut opened = true;
     let mut from_form = None;
-    let opening = opening(ctx, &dialog_id);
+    // Import options of the next file are another dialog, though its id is the same.
+    let opening = match d.fields.get(crate::app::import_queue::JOB) {
+        Some(job) => opening(ctx, &format!("{dialog_id}#{job}")),
+        None => opening(ctx, &dialog_id),
+    };
     // The width the window lets a dialog take: a dialog that asks for more opens this wide, and a wide dialog's least
     // width gives way to it, so the footer's buttons stay in a small window.
     let room = main_window_rect(ctx).width() * DIALOG_WIDTH_SHARE;
@@ -390,7 +401,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
             .drag_bounds(craft_ui::contract::overlay::DragBounds::TitleVisible)
             .closable(false)
             .outer_gesture(false)
-            .close_on_enter(enabled)
+            .close_on_enter(accepts)
             .button_place(form.button_place)
             .buttons(buttons);
         let dialog = in_own_window(dialog, own, !form.fixed_size);

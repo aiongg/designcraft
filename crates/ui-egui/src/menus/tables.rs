@@ -18,6 +18,7 @@ pub const MENUS: &[(&str, &[&str])] = &[
             "-",
             "ui:app.placeDialog",
             ">Place Options",
+            "ui:place.options|Show Import Options|{\"toggle\": \"showImportOptions\"}",
             "ui:place.options|Replace Selected Item|{\"toggle\": \"replaceSelected\"}",
             "ui:place.options|Create Static Captions|{\"toggle\": \"createStaticCaptions\"}",
             "<",

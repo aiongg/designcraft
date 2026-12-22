@@ -689,6 +689,8 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
             let Some(id) = s("id") else { return err("missing `id`") };
             // Replacing a modal cancels its transaction just like its Cancel button.
             // In particular, an uncommitted style preview must not leak into the new dialog.
+            // The files waiting on import options go with it, rather than the next of them opening its own.
+            app.end_imports();
             crate::dialogs::cancel(app);
             if id == "findChange" || app.ui.dialog.as_ref().is_some_and(|d| d.id == "findChange") {
                 app.session.reset_find_scope();
@@ -723,6 +725,9 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
                     d
                 }
                 "preferences" => crate::dialogs::preferences_dialog(app, fields),
+                crate::dialogs::graphic_import::ID | crate::dialogs::graphic_import::PDF_ALIAS => {
+                    crate::dialogs::graphic_import::scripted_dialog(app, fields)
+                }
                 _ => crate::dialogs::Dialog::new(id, fields),
             };
             let v = serde_json::to_value(&d).unwrap_or_default();

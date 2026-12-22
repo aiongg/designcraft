@@ -2,6 +2,7 @@
 //! ways to place read them (File › Place, a dropped file, the Properties and task bar buttons); an engine command
 //! takes what it is to do as parameters.
 
+use designcraft_doc::PdfCrop;
 use serde_json::{Map, Value, json};
 
 use crate::DesignApp;
@@ -15,11 +16,31 @@ pub struct PlaceOptions {
     pub replace_selected: bool,
     /// A caption is asked for after each picture placed.
     pub create_static_captions: bool,
+    /// The crops last chosen in the import options of a PDF and of an .ai file, for files placed without asking.
+    #[serde(deserialize_with = "known_crop", skip_serializing_if = "Option::is_none")]
+    pub pdf_crop: Option<PdfCrop>,
+    #[serde(deserialize_with = "known_crop", skip_serializing_if = "Option::is_none")]
+    pub artwork_crop: Option<PdfCrop>,
+    /// The import options show a preview.
+    pub show_preview: bool,
+}
+
+/// A crop by its name; one this build doesn't know is none, so the other settings still load.
+fn known_crop<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<PdfCrop>, D::Error> {
+    let name = <Option<String> as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(name.as_deref().and_then(PdfCrop::from_name))
 }
 
 impl Default for PlaceOptions {
     fn default() -> Self {
-        Self { show_import_options: false, replace_selected: true, create_static_captions: false }
+        Self {
+            show_import_options: false,
+            replace_selected: true,
+            create_static_captions: false,
+            pdf_crop: None,
+            artwork_crop: None,
+            show_preview: true,
+        }
     }
 }
 
@@ -62,12 +83,30 @@ impl PlaceOptions {
     pub(crate) fn caption(self) -> Value {
         if self.create_static_captions { json!("click") } else { json!(false) }
     }
+
+    /// The crop last chosen for a PDF, or for an .ai file (`artwork`).
+    pub(crate) fn last_crop(&self, artwork: bool) -> Option<PdfCrop> {
+        if artwork { self.artwork_crop } else { self.pdf_crop }
+    }
+
+    pub(crate) fn remember_crop(&mut self, artwork: bool, crop: PdfCrop) {
+        *(if artwork { &mut self.artwork_crop } else { &mut self.pdf_crop }) = Some(crop);
+    }
+
+    /// The switches, as `place.options` answers them.
+    fn switches(&self) -> Value {
+        json!({
+            "showImportOptions": self.show_import_options,
+            "replaceSelected": self.replace_selected,
+            "createStaticCaptions": self.create_static_captions,
+        })
+    }
 }
 
-/// `place.options {…}`: sets the options given, a refused call none, and answers all of them.
+/// `place.options {…}`: sets the options given, a refused call none, and answers every switch.
 pub(crate) fn run(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     app.ui.place_options = app.ui.place_options.with(p)?;
-    Ok(json!(app.ui.place_options))
+    Ok(app.ui.place_options.switches())
 }
 
 /// Whether the option a File › Place Options row toggles is on.

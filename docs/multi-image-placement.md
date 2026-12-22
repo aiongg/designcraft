@@ -14,7 +14,7 @@ Choose **File > Place** (Cmd+D on macOS) and select several images, or drop a se
 
 For larger selections, choose **File > Place Contact Sheet…** after loading the images. Set columns, rows, gutter and page margin. All remaining images are fitted proportionally and centered in equal frames across as many new pages as needed. The default is 3 columns by 4 rows. New pages use the last document page's size and have no parent-page artwork. The entire contact sheet is one undo step.
 
-A single file fills the one frame you have selected, empty or with a picture. A picture it replaces is gone from the document when nothing else shows it; the frame keeps its size, fitting options, crop and swatch, and Edit shows **Undo Replace**. Otherwise the picture loads the place cursor; when something is selected that can't take it (several objects, a text frame, a locked frame), the status line says so. While files wait in the cursor, another File > Place adds to them and leaves the selection alone. Video, sound, text and spreadsheets follow the same rule for the frame they go into, and text never goes into a frame that holds a picture. A single PDF of several pages asks for its page first. Several files go to the place cursor whatever is selected, even with a PDF first. A multi-page PDF in a batch pauses the batch at its import options; once confirmed, it queues after the images loaded before it and the rest of the batch follows. Cancelling them ends the batch, and the images already loaded stay. The place cursor holds up to 1000 images, counting those already in it when a batch adds to them. Rows and columns each range from 1 to 100. A file that can't be placed is left out and named with the reason, and the others load; when none can be, the queue and the document stay as they were. An invalid grid or contact-sheet area also leaves the document and queue unchanged.
+A single file fills the one frame you have selected, empty or with a picture. A picture it replaces is gone from the document when nothing else shows it; the frame keeps its size, fitting options, crop and swatch, and Edit shows **Undo Replace**. Otherwise the picture loads the place cursor; when something is selected that can't take it (several objects, a text frame, a locked frame), the status line says so. While files wait in the cursor, another File > Place adds to them and leaves the selection alone. Video, sound, text and spreadsheets follow the same rule for the frame they go into, and text never goes into a frame that holds a picture. Several files go to the place cursor whatever is selected, even with a PDF first. The place cursor holds up to 1000 images, counting those already in it when a batch adds to them. Rows and columns each range from 1 to 100. A file that can't be placed is left out and named with the reason, and the others load; when none can be, the queue and the document stay as they were. An invalid grid or contact-sheet area also leaves the document and queue unchanged.
 
 With a picture selected, **Replace Image** in the Properties panel puts another file in its frame. An empty graphic frame has **Import Image** in the Contextual Task Bar, and an empty page shows **Start with Image** below it until it holds an object or you close it.
 
@@ -22,10 +22,24 @@ With a picture selected, **Replace Image** in the Properties panel puts another 
 
 **File > Place Options** keeps the choices for the next Place, between sessions. They belong to the application, not to the document.
 
+- **Show Import Options** (off by default): each file that has import options asks for them before it is placed ([below](#import-options)).
 - **Replace Selected Item** (on by default): off, the selected frame is left alone and the picture loads the place cursor. A file dropped on a frame, or placed with a frame's own Replace Image or Import Image button, goes into that frame either way.
 - **Create Static Captions** (off by default): after each picture you place, the next click or drag places its caption (Enter places it at the pointer; Escape skips it, and so does choosing another tool or another Place). A click makes a frame as wide as the picture. The caption holds the file name as ordinary text. A grid or a contact sheet gets its captions at once, below the pictures, in the same undo step; the status line says when they overlap the next pictures. A picture placed into a table cell gets none. The choice is taken when the files are loaded: switching it off or on later doesn't change the files already waiting.
 
 `place.options {replaceSelected?, createStaticCaptions?, showImportOptions?}` sets and reads them in the running app. Engine commands don't read them: `file.place` takes `replace` and `caption`.
+
+## Import options
+
+With **Show Import Options** on, a dialog opens for each PDF, .ai, PSD, TIFF, JPEG, PNG, DesignCraft, IDML or INDD file placed with File > Place or dropped. **File > Place with Import Options…** does the same for the files you choose this once. Word, RTF and spreadsheet files open their own options. Any other file is placed at once, and the status line says that its format has no import options. A pasted file is not asked about.
+
+- **Previewed Page**, **All** or **Range** chooses the pages; typing a range such as `3, 1-2` chooses Range. Up and Down in the page number, or the arrows beside it, turn the preview. Several pages load the place cursor in the order given, at most 1000 at a time; with a frame to place into, the first page fills it. OK is off while a page doesn't exist, and the dialog says why.
+- **Crop to** is the box of the page to show, for a PDF or .ai file. The pages of a document keep their own sizes.
+- **Transparent Background**, off, puts white behind the page of a PDF or .ai file.
+- **Show Preview** shows the page with the crop outlined.
+
+Several files ask one at a time, in their order. OK places the file and Cancel skips it; either goes on to the next file. A file that can't be placed is left out too, and named with the reason at the end. A file you place or drop while a dialog is open waits its turn after the others. Closing the document ends them all.
+
+With the option off nothing asks: a PDF or .ai file of several pages gives its first page, with the crop you last chose for that format, and the status line says how to choose another.
 
 ## Dropping files
 
