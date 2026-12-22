@@ -419,6 +419,10 @@ fn seed(d: &mut Dialog, p: &Value) {
         d.fields.insert("guidesOn".into(), json!(on("rulers") || on("baselineGrid")));
         d.fields.insert(GUIDES.into(), kinds);
     }
+    // The command prints one copy for 0, which the field would refuse.
+    if p["copies"].as_f64() == Some(0.0) {
+        d.fields.insert("copies".into(), json!(1));
+    }
 }
 
 /// Copies and order are always sent; a key of the Options group only when it isn't the default.
