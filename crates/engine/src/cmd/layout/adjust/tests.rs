@@ -84,6 +84,12 @@ fn a_picture_across_both_pages_goes_on_filling_them() {
     let id = frame_on(&mut s, 1, [0.0, 0.0, 1200.0, 800.0]);
     s.execute("layout.adjust", &json!({"width": 700, "height": 900})).unwrap();
     near_rect(bounds(&s, id), Rect::new(0.0, 0.0, 1400.0, 900.0));
+    undo(&mut s);
+    // Into the bleed on both outer sides, which grows with the change.
+    s.execute("layout.documentSetup", &json!({"bleed": 9})).unwrap();
+    let bled = frame_on(&mut s, 1, [-9.0, -9.0, 1209.0, 809.0]);
+    s.execute("layout.adjust", &json!({"width": 700, "bleed": 12})).unwrap();
+    near_rect(bounds(&s, bled), Rect::new(-12.0, -12.0, 1412.0, 812.0));
 }
 
 #[test]
@@ -424,6 +430,21 @@ fn without_an_adjustment_objects_and_guides_keep_their_place_on_their_page() {
         near(right.guides[0].position - right.x, 800.0 - 612.0);
         near(bounds(&s, frames[1]).x0 - right.x, 750.0 - 612.0);
         near(bounds(&s, frames[0]).x0, 550.0);
+    }
+}
+
+/// With the setting off: resizing before regrouping gave the object to the page that moved under it.
+#[test]
+fn splitting_a_spread_into_narrower_pages_leaves_each_object_with_its_page() {
+    let mut s = open(json!({"pages": 3, "facingPages": true, "width": 612, "height": 792, "margins": 36}));
+    let pages = [0, 1].map(|i| s.doc().unwrap().doc.spreads[1].pages[i].id);
+    let frames = [[550.0, 100.0, 600.0, 200.0], [750.0, 100.0, 850.0, 200.0]].map(|r| frame_on(&mut s, 1, r));
+    s.execute("layout.documentSetup", &json!({"facingPages": false, "width": 300})).unwrap();
+    let d = &s.doc().unwrap().doc;
+    for ((id, page), offset) in frames.into_iter().zip(pages).zip([550.0, 750.0 - 612.0]) {
+        let sp = d.spreads.iter().find(|sp| sp.items.iter().any(|it| it.id == id)).unwrap();
+        assert_eq!(sp.pages.iter().map(|p| p.id).collect::<Vec<_>>(), [page]);
+        near(d.item(id).unwrap().bounds().x0 - sp.pages[0].x, offset);
     }
 }
 

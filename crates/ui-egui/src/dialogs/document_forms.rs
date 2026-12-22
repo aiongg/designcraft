@@ -705,7 +705,9 @@ mod tests {
         assert_eq!(sent.len(), 1, "{sent:?}");
         let p = &sent[0].1;
         assert_eq!(p["margins"]["top"], 10.0);
+        // PAG-P08 rule 23: without the parameter the setting decides, and it is off here.
         assert!(p.get("adjustLayout").is_none(), "OK leaves the adjustment to the document's setting");
+        assert!(!h.state().session.doc().unwrap().doc.settings.layout_adjustment.enabled);
         assert!(p["width"].as_f64().unwrap() > p["height"].as_f64().unwrap());
     }
 

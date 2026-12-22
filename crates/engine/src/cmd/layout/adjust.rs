@@ -18,6 +18,8 @@ mod options;
 pub(crate) mod place;
 
 #[cfg(test)]
+mod model_tests;
+#[cfg(test)]
 mod tests;
 
 pub(crate) use options::{AdjustMode, AdjustOptions, Adjusted, FontBasis};
@@ -337,7 +339,8 @@ fn placement(
         if x >= page.old.bleed.x0 - SAME && x <= page.old.bleed.x1 + SAME {
             return page;
         }
-        let other = neighbours.iter().find(|p| x >= p.bounds.x0 - SAME && x <= p.bounds.x1 + SAME).and_then(|p| pages.get(&p.id));
+        // The nearest one, so that a bleed past the neighbour's outer edge counts as its own.
+        let other = page_for_x(neighbours, x).and_then(|p| pages.get(&p.id));
         other.filter(|p| p.new.spread == page.new.spread).unwrap_or(page)
     };
     let (low, _) = near(under(from.x0), guides);
@@ -352,7 +355,7 @@ fn placement(
 
 /// What edges on a page keep to, along x and along y.
 fn near<'a>(page: &'a PageChange<'_>, guides: &'a GuideLines) -> (Near<'a>, Near<'a>) {
-    let (upright, level) = guides.get(&page.old.id).map_or((&[][..], &[][..]), |g| (&g.0, &g.1));
+    let (upright, level) = guides.get(&page.old.id).map_or((&[][..], &[][..]), |g| (g.0.as_slice(), g.1.as_slice()));
     (Near { map: &page.x, guides: upright }, Near { map: &page.y, guides: level })
 }
 
@@ -392,6 +395,41 @@ fn clear_pasteboard(d: &mut Document, before: &LayoutSnapshot, pages: &Pages<'_>
     }
 }
 
+/// Where guide `index` of page `stored` was before the change. Relayout and repagination already
+/// carried upright guides along (`Page::move_to`, `Spread::relayout`): a page guide with its own
+/// page, a spread guide with the page it lay over. `together`: the spread still holds the same
+/// pages, `siblings`, so the guides are stored where they were.
+fn guide_before(
+    g: &Guide,
+    index: usize,
+    stored: &PageChange<'_>,
+    together: bool,
+    old_pages: &[&PageBox],
+    siblings: &[PageId],
+    pages: &Pages<'_>,
+) -> f64 {
+    if g.orientation != Orientation::Vertical {
+        return g.position;
+    }
+    let with_its_page = g.position - stored.shift().x;
+    if !g.spread {
+        return with_its_page;
+    }
+    if together {
+        return stored.old.guide_positions.get(index).copied().unwrap_or(with_its_page);
+    }
+    // The page it lay over is the one (the storing page first) that, taken back by its own shift,
+    // still has the guide over it.
+    let others = siblings.iter().copied().filter(|id| *id != stored.old.id);
+    std::iter::once(stored.old.id)
+        .chain(others)
+        .find_map(|id| {
+            let was = g.position - pages.get(&id)?.shift().x;
+            (page_for_x(old_pages, was)?.id == id).then_some(was)
+        })
+        .unwrap_or(with_its_page)
+}
+
 /// Moves the ruler guides of the adjusted pages, and returns where every guide was and is, by the
 /// page whose objects can keep to it.
 fn adjust_guides(d: &mut Document, before: &[PageBox], pages: &Pages<'_>, opts: &AdjustOptions, report: &mut Adjusted) -> GuideLines {
@@ -416,26 +454,7 @@ fn adjust_guides(d: &mut Document, before: &[PageBox], pages: &Pages<'_>, opts: 
                 && old_pages.iter().all(|p| siblings.contains(&p.id));
             for (gi, g) in pg.guides.iter().enumerate() {
                 let upright = g.orientation == Orientation::Vertical;
-                // Relayout and repagination already carried upright guides along
-                // (`Page::move_to`, `Spread::relayout`): a page guide with its own page, a spread
-                // guide with the page it lay over. The rules start from where they were before.
-                let was = if !upright {
-                    g.position
-                } else if !g.spread {
-                    g.position - stored.shift().x
-                } else if together {
-                    stored.old.guide_positions.get(gi).copied().unwrap_or(g.position)
-                } else {
-                    // The page it lay over is the one (this spread's pages, the storing page
-                    // first) that, taken back by its own shift, still has the guide over it.
-                    std::iter::once(pg.id)
-                        .chain(siblings.iter().copied().filter(|id| *id != pg.id))
-                        .find_map(|id| {
-                            let w = g.position - pages.get(&id)?.shift().x;
-                            (page_for_x(old_pages, w)?.id == id).then_some(w)
-                        })
-                        .unwrap_or(g.position - stored.shift().x)
-                };
+                let was = guide_before(g, gi, stored, together, old_pages, &siblings, pages);
                 if !was.is_finite() {
                     continue;
                 }
