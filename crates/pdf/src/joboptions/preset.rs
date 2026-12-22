@@ -13,7 +13,7 @@ use designcraft_doc::OutputParams;
 use serde_json::{Map, Value as Json, json};
 
 use super::{JobOptions, Value};
-use crate::{Compatibility, MONO_CODECS, MonoCodec, ProfileInclusion, Standard};
+use crate::{Compatibility, MONO_CODECS, MonoCodec, Standard};
 
 /// The export options of a job-options file.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -469,11 +469,7 @@ fn colours(r: &Reader) -> Map<String, Json> {
         Some(true) if leaves_rgb.unwrap_or(false) => "taggedSource",
         Some(true) => "rgbAndTaggedCmyk",
     };
-    let known = ProfileInclusion::from_id(policy).is_some();
-    if !known {
-        r.note("IncludeProfiles", "all profiles are included, also for CMYK colors without one");
-    }
-    out.insert("profiles".into(), json!(if known { policy } else { "all" }));
+    out.insert("profiles".into(), json!(policy));
     out
 }
 
