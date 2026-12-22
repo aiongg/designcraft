@@ -89,16 +89,17 @@ impl PageOrder {
     }
 
     /// The pages of a job that asks for `base` (0-based; every page without a list), in print
-    /// order, without those on hidden spreads. Odd and even count the document's visible pages.
+    /// order, without those on hidden spreads. Odd and even go by a page's place among the document's
+    /// visible pages, whatever `base` asks for.
     pub(super) fn job_pages(&self, d: &Document, base: Option<&[usize]>) -> Result<JobPages> {
-        let (shown, skipped) = d.visible_pages(base);
-        if skipped == 0 {
-            return Ok(JobPages { pages: self.take(base, d.page_count(), |page| page)?, skipped });
+        let (visible, hidden) = d.visible_pages(None);
+        if hidden == 0 {
+            return Ok(JobPages { pages: self.apply(base, d.page_count())?, skipped: 0 });
         }
+        let (shown, skipped) = d.visible_pages(base);
         if shown.is_empty() {
             return Ok(JobPages { pages: Some(shown), skipped });
         }
-        let visible = d.visible_pages(None).0;
         // The visible pages are in document order.
         let position = |page| visible.partition_point(|&before| before < page);
         Ok(JobPages { pages: self.take(Some(&shown), d.page_count(), position)?, skipped })

@@ -12,6 +12,8 @@ use super::*;
 pub const MAX_BOOKLET_PARTS: usize = 100;
 /// The widest Space Between Pages (points).
 const MAX_SPACE: f64 = 14_400.0;
+/// The longest side of a PDF page (points).
+const MAX_SHEET_SIDE: f64 = 14_400.0;
 /// The largest creep, either way, and the largest margin (points).
 const MAX_CREEP: f64 = 1440.0;
 const MAX_MARGIN: f64 = 1440.0;
@@ -73,7 +75,8 @@ impl BookletKind {
 pub struct BookletOptions {
     pub kind: BookletKind,
     /// The 0-based pages of each imposition, in order; the impositions follow each other in the
-    /// output. Pages on hidden spreads are left out, and an imposition without pages is skipped. `None`: one imposition of the whole document.
+    /// output. Pages on hidden spreads are left out, and an imposition left without pages is skipped.
+    /// `None`: one imposition of the whole document.
     pub parts: Option<Vec<Vec<usize>>>,
     /// The edge the booklet opens at. `None`: the document's binding.
     pub binding: Option<Binding>,
@@ -168,6 +171,9 @@ impl BookletOptions {
         if self.parts.as_ref().is_some_and(|p| p.len() > MAX_BOOKLET_PARTS) {
             return Err(format!("too many impositions (at most {MAX_BOOKLET_PARTS})"));
         }
+        if self.parts.iter().flatten().map(Vec::len).sum::<usize>() > impose::MAX_IMPOSED_PAGES {
+            return Err(format!("at most {} pages can be imposed at once", impose::MAX_IMPOSED_PAGES));
+        }
         crate::check_output(&self.pdf.output).map_err(|e| e.to_string())
     }
 }
@@ -210,6 +216,7 @@ pub enum ConflictCode {
     PrinterPaper,
     PrintingUnavailable,
     MixedSheets,
+    SheetTooLarge,
 }
 
 impl ConflictCode {
@@ -229,6 +236,7 @@ impl ConflictCode {
             Self::PrinterPaper => "printerPaper",
             Self::PrintingUnavailable => "printingUnavailable",
             Self::MixedSheets => "mixedSheets",
+            Self::SheetTooLarge => "sheetTooLarge",
         }
     }
 }
@@ -256,6 +264,8 @@ impl BookletConflict {
 /// One imposition. Its pages have one size, and so do its sheets.
 #[derive(Clone, Debug)]
 pub struct BookletPart {
+    /// Which of the impositions asked for it is, from 1, as messages name it.
+    pub number: usize,
     /// The 0-based pages imposed, in order.
     pub pages: Vec<usize>,
     /// Folded signatures; 0 for the consecutive kinds.
@@ -292,7 +302,7 @@ impl BookletPart {
 /// One printed side.
 #[derive(Clone, Debug)]
 pub struct BookletSpread {
-    /// The index of its [`BookletPart`].
+    /// The index of its [`BookletPart`] in [`BookletPlan::parts`].
     pub part: usize,
     /// The signature within the part, and the sheet within the signature, from 0 at the outermost.
     pub signature: usize,
@@ -305,6 +315,9 @@ pub struct BookletSpread {
     pub shifts: Vec<f64>,
     /// Each cell's page area on the sheet, in points.
     pub rects: Vec<Rect>,
+    /// What is drawn of each page within its rectangle in `rects`: all of it, unless creep moves it
+    /// past the fold, where it is cut. Without the bleed. `None` for a blank cell.
+    pub visible: Vec<Option<Rect>>,
 }
 
 /// The printer spreads of a booklet in printing order.
@@ -326,7 +339,8 @@ impl BookletPlan {
 
 /// Plans the booklet `opts` asks for. An option out of range or a page that doesn't exist is an
 /// error; what the document itself stands in the way of is a [`ConflictLevel::Error`] conflict of
-/// the plan, which then lacks that part.
+/// the plan, which then lacks that part. A part whose pages are all hidden, or blank and not printed,
+/// is skipped; only a booklet left without parts is refused for that.
 pub fn plan_booklet(doc: &Document, opts: &BookletOptions) -> Result<BookletPlan> {
     opts.check().map_err(PdfError::Unsupported)?;
     let mut plan = BookletPlan::default();
@@ -340,13 +354,9 @@ pub fn plan_booklet(doc: &Document, opts: &BookletOptions) -> Result<BookletPlan
     };
     plan.skipped_hidden = visible.iter().map(|(_, hidden)| hidden).sum();
     let parts: Vec<Vec<usize>> = visible.into_iter().map(|(pages, _)| pages).collect();
-    if parts.iter().all(Vec::is_empty) {
-        let why = if plan.skipped_hidden > 0 { "every page of the range is on a hidden spread" } else { "no pages to impose" };
-        plan.conflicts.push(BookletConflict::error(ConflictCode::NoPages, why));
-    }
     for (i, pages) in parts.iter().enumerate().filter(|(_, pages)| !pages.is_empty()) {
         let mut found = Vec::new();
-        if let Some((part, spreads)) = plan_part(&doc_pages, opts, pages, plan.parts.len(), &mut found)? {
+        if let Some((part, spreads)) = plan_part(&doc_pages, opts, pages, (i + 1, plan.parts.len()), &mut found)? {
             plan.parts.push(part);
             plan.spreads.extend(spreads);
         }
@@ -356,6 +366,16 @@ pub fn plan_booklet(doc: &Document, opts: &BookletOptions) -> Result<BookletPlan
             }
             plan.conflicts.push(conflict);
         }
+    }
+    if plan.parts.is_empty() && plan.refusal().is_none() {
+        let blank = plan.conflicts.iter().any(|c| c.code == ConflictCode::BlankPagesDropped);
+        let why = match (blank, plan.skipped_hidden > 0) {
+            (false, false) => "no pages to impose",
+            (false, true) => "every page of the range is on a hidden spread",
+            (true, false) => "every page of the range is blank",
+            (true, true) => "every page of the range is blank or on a hidden spread",
+        };
+        plan.conflicts.push(BookletConflict::error(ConflictCode::NoPages, why));
     }
     Ok(plan)
 }
@@ -383,12 +403,13 @@ impl<'a> Pages<'a> {
     }
 }
 
-/// The imposition of `asked` as part `index` of the plan, or `None` when `found` says why not.
+/// The imposition of `asked`, the part asked for as `number`, at `index` in the plan; `None` when no
+/// page of it is left or `found` says why it can't be planned.
 fn plan_part(
     doc_pages: &Pages<'_>,
     opts: &BookletOptions,
     asked: &[usize],
-    index: usize,
+    (number, index): (usize, usize),
     found: &mut Vec<BookletConflict>,
 ) -> Result<Option<(BookletPart, Vec<BookletSpread>)>> {
     if let Some(bad) = asked.iter().find(|abs| doc_pages.get(**abs).is_none()) {
@@ -407,7 +428,7 @@ fn plan_part(
         _ => (0, 0),
     };
     let gap = if opts.kind == BookletKind::SaddleStitch { 0.0 } else { opts.space_between };
-    let Some(creep) = creep_of(opts, nested, gap, found) else { return Ok(None) };
+    let Some(creep) = creep_of(opts, nested, gap, page_size.0, found) else { return Ok(None) };
     if opts.kind == BookletKind::PerfectBound {
         match signatures * signature_size - pages.len() {
             0 => {}
@@ -423,8 +444,14 @@ fn plan_part(
     let (margins, clipped) = margins_of(opts, bleed, creep, found)?;
     let content = (trim.0 + margins[2] + margins[3], trim.1 + margins[0] + margins[1]);
     let (on_paper, overflow) = lay_on_paper(opts, trim, content, found);
+    if on_paper.sheet.0.max(on_paper.sheet.1) > MAX_SHEET_SIDE {
+        let message = "the sheet with its bleed and marks is larger than 200 in";
+        found.push(BookletConflict::error(ConflictCode::SheetTooLarge, message));
+        return Ok(None);
+    }
     let scale = on_paper.scale;
     let part = BookletPart {
+        number,
         signatures,
         sheets: opts.kind.folds().then_some(imposed.len() / 2),
         page_size,
@@ -439,7 +466,7 @@ fn plan_part(
         gap,
         pages,
     };
-    let spreads = imposed.into_iter().map(|spread| place_spread(&part, index, spread, creep, nested)).collect::<Result<_>>()?;
+    let spreads = imposed.into_iter().map(|spread| place_spread(opts, &part, index, spread, creep, nested)).collect::<Result<_>>()?;
     Ok(Some((part, spreads)))
 }
 
@@ -458,10 +485,7 @@ fn pages_of_one_size(
         n => found.push(BookletConflict::info(ConflictCode::BlankPagesDropped, format!("{n} blank pages were left out"))),
     }
     let mut sizes = pages.iter().filter_map(|&abs| doc_pages.get(abs).map(|p| (abs, (p.width, p.height))));
-    let Some((first, size)) = sizes.next() else {
-        found.push(BookletConflict::error(ConflictCode::NoPages, "no pages to impose"));
-        return None;
-    };
+    let (first, size) = sizes.next()?;
     let same = |a: f64, b: f64| (a - b).abs() <= TOLERANCE;
     let Some((abs, other)) = sizes.find(|(_, s)| !same(s.0, size.0) || !same(s.1, size.1)) else { return Some((pages, size)) };
     let whole = |v: f64| format!("{v:.0}");
@@ -477,8 +501,9 @@ fn pages_of_one_size(
 }
 
 /// The creep that takes effect in signatures of `nested` sheets: none in a single sheet. `None`
-/// when perfect-bound pages would meet across the gap.
-fn creep_of(opts: &BookletOptions, nested: usize, gap: f64, found: &mut Vec<BookletConflict>) -> Option<f64> {
+/// when perfect-bound pages would meet across the gap, or saddle-stitched ones move past the fold
+/// altogether.
+fn creep_of(opts: &BookletOptions, nested: usize, gap: f64, page_width: f64, found: &mut Vec<BookletConflict>) -> Option<f64> {
     if opts.creep == 0.0 {
         return Some(0.0);
     }
@@ -489,6 +514,12 @@ fn creep_of(opts: &BookletOptions, nested: usize, gap: f64, found: &mut Vec<Book
     if opts.kind == BookletKind::PerfectBound && gap < -opts.creep {
         let least = points(-opts.creep);
         let message = format!("with negative `creep` on perfectBound, `spaceBetween` must be at least {least} pt");
+        found.push(BookletConflict::error(ConflictCode::SpaceBelowCreep, message));
+        return None;
+    }
+    if opts.kind == BookletKind::SaddleStitch && -opts.creep / 2.0 >= page_width {
+        let most = points(2.0 * page_width);
+        let message = format!("negative `creep` must be less than {most} pt, or the innermost pages move past the fold");
         found.push(BookletConflict::error(ConflictCode::SpaceBelowCreep, message));
         return None;
     }
@@ -518,14 +549,16 @@ fn margins_of(opts: &BookletOptions, bleed: [f64; 4], creep: f64, found: &mut Ve
     if extent.iter().any(|v| !(0.0..=MAX_MARGIN).contains(v)) {
         return Err(PdfError::Unsupported(format!("the marks and bleed need margins of more than {MAX_MARGIN} pt")));
     }
-    // Positive creep moves the outermost sheet's pages this far out of the trimmed spread.
+    // Positive creep moves the outermost sheet's pages, with their bleed, this far out of the trimmed
+    // spread. The marks stay where they are, so those pages may lie under them.
     let outward = creep.max(0.0) / 2.0;
+    let pages = [bleed[0], bleed[1], bleed[2] + outward, bleed[3] + outward];
     let Some(margins) = opts.margins else {
-        return Ok(([extent[0], extent[1], extent[2] + outward, extent[3] + outward], false));
+        return Ok((std::array::from_fn(|side| extent[side].max(pages[side])), false));
     };
     let mut clipped = false;
-    let edges = [("at the top", 0.0), ("at the bottom", 0.0), ("on the left", outward), ("on the right", outward)];
-    for ((side, moved), (margin, extent)) in edges.into_iter().zip(margins.into_iter().zip(extent)) {
+    let edges = [("at the top", false), ("at the bottom", false), ("on the left", true), ("on the right", true)];
+    for (((side, moves), margin), (extent, pages)) in edges.into_iter().zip(margins).zip(extent.into_iter().zip(pages)) {
         let mut cut_off = |code, what: &str, by: f64| {
             clipped = true;
             found.push(BookletConflict::warning(code, format!("{what} are clipped {side} by {} pt", points(by))));
@@ -533,8 +566,8 @@ fn margins_of(opts: &BookletOptions, bleed: [f64; 4], creep: f64, found: &mut Ve
         if margin + TOLERANCE < extent {
             cut_off(ConflictCode::MarksClipped, "marks and bleed", extent - margin);
         }
-        if moved > 0.0 && margin + TOLERANCE < extent + moved {
-            cut_off(ConflictCode::CreepClipped, "pages moved outward by creep", extent + moved - margin);
+        if moves && outward > 0.0 && margin + TOLERANCE < pages {
+            cut_off(ConflictCode::CreepClipped, "pages moved outward by creep", pages - margin);
         }
     }
     Ok((margins, clipped))
@@ -562,7 +595,7 @@ fn lay_on_paper(opts: &BookletOptions, trim: (f64, f64), content: (f64, f64), fo
 }
 
 /// `spread` of part `index`, its cells moved by creep and placed on the sheet.
-fn place_spread(part: &BookletPart, index: usize, spread: impose::Spread, creep: f64, nested: usize) -> Result<BookletSpread> {
+fn place_spread(opts: &BookletOptions, part: &BookletPart, index: usize, spread: impose::Spread, creep: f64, nested: usize) -> Result<BookletSpread> {
     let shifts = if spread.face.is_some() {
         let toward = creep_shift(creep, nested, spread.sheet).map_err(|e| PdfError::Unsupported(e.to_string()))?;
         vec![toward, 0.0 - toward]
@@ -575,6 +608,14 @@ fn place_spread(part: &BookletPart, index: usize, spread: impose::Spread, creep:
         let x = part.cell_x(cell, shift);
         matrix.transform_rect_bbox(Rect::new(x, 0.0, x + width, height))
     };
+    let cut = spine_reach(opts, part, &shifts).min(0.0);
+    let visible = |(cell, page): (usize, &Option<usize>)| {
+        page.as_ref()?;
+        let x = part.cell_x(cell, shifts.get(cell).copied().unwrap_or(0.0));
+        let left = if cell == 0 { x } else { x - cut };
+        let right = if cell + 1 == spread.cells.len() { x + width } else { x + width + cut };
+        Some(matrix.transform_rect_bbox(Rect::new(left, 0.0, right, height)))
+    };
     Ok(BookletSpread {
         part: index,
         signature: spread.signature,
@@ -582,8 +623,17 @@ fn place_spread(part: &BookletPart, index: usize, spread: impose::Spread, creep:
         face: spread.face,
         cells: spread.cells.iter().map(|cell| cell.and_then(|p| part.pages.get(p).copied())).collect(),
         rects: shifts.iter().enumerate().map(rect).collect(),
+        visible: spread.cells.iter().enumerate().map(visible).collect(),
         shifts,
     })
+}
+
+/// How far past its edge at the spine a page moved by `shifts` is drawn: the bleed between pages, but
+/// at most to the middle of the gap. Negative when the page itself is cut there.
+fn spine_reach(opts: &BookletOptions, part: &BookletPart, shifts: &[f64]) -> f64 {
+    // The left cell of a folded sheet moves right toward the spine.
+    let toward = shifts.first().copied().unwrap_or(0.0);
+    opts.bleed_between.min(part.gap / 2.0 - toward)
 }
 
 /// `v` with at most two decimals, for messages.
@@ -594,18 +644,21 @@ fn points(v: f64) -> String {
 
 /// What cell `cell` of `spread` draws of its page at `(si, pi)`, in the coordinates of the page's
 /// document spread: the page; the document bleed above, below and at the printer spread's outer
-/// edges; and for perfect bound a strip past the edge at the spine, with whatever the document
-/// spread has there (the facing page's edge too), never past the middle of the gap creep leaves.
-pub(super) fn cell_area(doc: &Document, opts: &BookletOptions, spread: &BookletSpread, cell: usize, (si, pi): (usize, usize)) -> Option<Rect> {
+/// edges; and at the spine as far as the bleed between pages, with whatever the document spread has
+/// there (the facing page's edge too), but never past the middle of the gap. So pages that creep
+/// moves toward each other each stop at the fold.
+pub(super) fn cell_area(
+    doc: &Document,
+    opts: &BookletOptions,
+    part: &BookletPart,
+    spread: &BookletSpread,
+    cell: usize,
+    (si, pi): (usize, usize),
+) -> Option<Rect> {
     let page = doc.spreads.get(si)?.pages.get(pi)?;
     let bleed = used_bleed(doc, &opts.pdf);
     let (outer_left, outer_right) = bleed_lr(page.side, bleed);
-    let spine = if opts.kind == BookletKind::PerfectBound {
-        let toward = spread.shifts.first().copied().unwrap_or(0.0);
-        opts.bleed_between.min(opts.space_between / 2.0 - toward).max(0.0)
-    } else {
-        0.0
-    };
+    let spine = spine_reach(opts, part, &spread.shifts);
     let left = if cell == 0 { outer_left } else { spine };
     let right = if cell + 1 == spread.cells.len() { outer_right } else { spine };
     let trim = page.bounds();

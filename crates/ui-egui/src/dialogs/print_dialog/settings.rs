@@ -21,13 +21,15 @@ const COMMAND: &str = "document.outputSettings";
 /// controls it belongs to stood for when the dialog opened ([`controls`]).
 pub(super) const KEPT: &str = "keptSettings";
 
-/// The members that make one colour choice: a profile is for the mode it was stored with.
-const COLOR: [&str; 3] = ["colorMode", "grayscale", "colorManagement"];
-
 /// What the controls of the stored member `key` stand for in the job `params`; null for a member
-/// without a control.
+/// without a control. The colour keys are one choice: a profile is for the mode it was stored with, and a
+/// conversion in `output` gives way to a mode that converts.
 fn controls(params: &Value, key: &str) -> Value {
-    if COLOR.contains(&key) { json!([params["colorMode"], params["colorManagement"]]) } else { params[key].clone() }
+    match key {
+        "colorMode" | "grayscale" | "colorManagement" => json!([params["colorMode"], params["colorManagement"]]),
+        "output" => json!(matches!(params["colorMode"].as_str(), Some("rgb" | "cmyk"))),
+        _ => params[key].clone(),
+    }
 }
 
 /// Fills the draft `d` from the document's stored print settings. The control of a member this build

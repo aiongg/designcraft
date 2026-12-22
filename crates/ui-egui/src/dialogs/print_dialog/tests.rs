@@ -531,6 +531,31 @@ fn graphics_and_page_groups_follow_the_choices_they_depend_on() {
     assert_eq!(print_params(kit::draft(&h))["pagesPerJob"], 10);
 }
 
+/// A conversion stored for Leave Unchanged gives way to a mode chosen in the dialog, and the document's own CMYK, stored by
+/// name, is Same as Source.
+#[test]
+fn a_chosen_mode_replaces_a_stored_conversion() {
+    let mut app = kit::app(1, false);
+    let store = |app: &mut DesignApp, settings: Value| {
+        app.run("document.outputSettings", json!({"kind": "print", "settings": settings})).unwrap();
+        crate::dialogs::open_print(app);
+    };
+    store(&mut app, json!({"output": {"conversion": "destination", "destination": designcraft_color::cms::SRGB}}));
+    let d = app.ui.dialog.as_mut().unwrap();
+    assert_eq!(print_params(d)["output"]["conversion"], "destination", "kept while colors are left unchanged");
+    d.fields.insert("colorMode".into(), json!("cmyk"));
+    let mut params = print_params(d);
+    assert!(params.get("output").is_none(), "{params}");
+    params["dryRun"] = json!(true);
+    assert_eq!(app.session.execute("file.print", &params).unwrap()["colour"]["mode"], "cmyk");
+
+    let own = designcraft_engine::cmd::DOCUMENT_CMYK;
+    store(&mut app, json!({"colorMode": "cmyk", "colorManagement": {"profile": own}}));
+    let d = app.ui.dialog.as_ref().unwrap();
+    assert_eq!(d.s("printerProfile"), "");
+    assert_eq!(print_params(d)["colorManagement"], json!({"handling": "app"}));
+}
+
 /// Stores `settings` with the active document as a file from elsewhere has them, checked by nobody.
 fn store_unchecked(app: &mut DesignApp, settings: &Value) {
     let settings = designcraft_doc::OutputParams(settings.as_object().unwrap().clone());
@@ -600,6 +625,15 @@ fn a_refused_stored_value_survives_save() {
     assert_eq!((&kept["duplex"], &kept["colorMode"]), (&json!("default"), &json!("rgb")));
     assert!(kept["colorManagement"].get("profile").is_none(), "the profile was for the mode it was stored with: {kept}");
     assert_eq!(kept["fromLater"], lost["fromLater"], "no control stands for it");
+
+    // A conversion that can't be used here is part of the colour choice too, once a mode converts.
+    for (mode, stays) in [("gray", true), ("cmyk", false)] {
+        store_unchecked(&mut app, &json!({"output": {"conversion": "destination", "destination": "Press 9"}}));
+        crate::dialogs::open_print(&mut app);
+        set(&mut app, "colorMode", json!(mode));
+        save(&mut app).unwrap();
+        assert_eq!(stored(&mut app).get("output").is_some(), stays, "{mode}");
+    }
 }
 
 /// The draft belongs to the document it was opened on: with another one active it neither prints nor stores, shows

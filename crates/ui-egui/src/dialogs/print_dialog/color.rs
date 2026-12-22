@@ -9,7 +9,7 @@
 use craft_ui::patterns::form_dialogs::{Param, ParamKind};
 use craft_ui::runtime::env::Label;
 use designcraft_color::cms::{self, ProfileKind};
-use designcraft_engine::cmd::{PRINT_DOUBLE_CONVERSION, check_print_colors};
+use designcraft_engine::cmd::{DOCUMENT_CMYK, PRINT_DOUBLE_CONVERSION, check_print_colors};
 use serde_json::{Map, Value, json};
 
 use super::host::choice;
@@ -87,6 +87,18 @@ pub(super) fn output_seed(d: &mut Dialog, params: &Value) {
 pub(super) fn output_params(d: &Dialog, params: &mut Value) {
     params["colorMode"] = if d.b("grayscale") { json!("gray") } else { print_choice(d, "colorMode", json!("unchanged")) };
     params["textAsBlack"] = json!(d.b("textAsBlack"));
+    // A conversion stored with the document gives way to a mode that converts: they are one choice.
+    if converts(d)
+        && let Some(output) = params.get_mut("output").and_then(Value::as_object_mut)
+    {
+        output.remove("conversion");
+        output.remove("destination");
+        if output.is_empty()
+            && let Some(params) = params.as_object_mut()
+        {
+            params.remove("output");
+        }
+    }
 }
 
 /// Why the mode can't print with the chosen standard.
@@ -95,16 +107,36 @@ pub(super) fn output_check(d: &Dialog) -> Option<String> {
     ruled_out(d).filter(|(id, _)| *id == mode).map(|(_, why)| why.to_owned())
 }
 
+/// Whether the mode writes every colour as RGB or as CMYK.
+fn converts(d: &Dialog) -> bool {
+    matches!(mode(d).as_str(), "rgb" | "cmyk")
+}
+
 /// Whether the printer profile has a use: DesignCraft converts, into RGB or CMYK.
 fn takes_profile(d: &Dialog) -> bool {
-    chosen(d, "colorHandling", "app") == "app" && matches!(mode(d).as_str(), "rgb" | "cmyk")
+    chosen(d, "colorHandling", "app") == "app" && converts(d)
+}
+
+/// The chosen printer profile; empty for Same as Source, which the document's CMYK named as a profile is too.
+fn profile(d: &Dialog) -> String {
+    Some(chosen(d, "printerProfile", "")).filter(|name| name != DOCUMENT_CMYK).unwrap_or_default()
+}
+
+/// What the note says when the printer handles the colours: what the pages it gets are written as.
+fn printer_note(mode: &str) -> &'static str {
+    match mode {
+        "gray" => "DesignCraft writes the pages in gray. The printer handles the rest.",
+        "rgb" => "DesignCraft writes the pages in sRGB. The printer handles the rest.",
+        "cmyk" => "DesignCraft writes the pages in the document's CMYK. The printer handles the rest.",
+        _ => "The printer converts the colors; DesignCraft sends them unchanged.",
+    }
 }
 
 /// Same as Source, sRGB and the CMYK profiles the colour settings know. Those the mode can't print
 /// into are disabled; a chosen profile that is no longer loaded stays listed, so the row shows what
 /// the job is refused for.
 fn profile_row(lang: &str, d: &Dialog) -> Param {
-    let picked = chosen(d, "printerProfile", "");
+    let picked = profile(d);
     let cmyk: Vec<String> = cms::profiles().into_iter().filter(|p| p.kind == ProfileKind::Cmyk).map(|p| p.name).collect();
     let mut options = vec![(String::new(), Label::from(tr(lang, "Same as Source").to_owned()))];
     let known = picked.is_empty() || picked == cms::SRGB || cmyk.contains(&picked);
@@ -145,7 +177,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
         rows.push(line(lang, "preserveNote", why));
     }
     if !by_app {
-        rows.push(line(lang, "colorNote", "The printer converts the colors; DesignCraft sends them unchanged."));
+        rows.push(line(lang, "colorNote", printer_note(&mode)));
     } else if mode != "unchanged" {
         rows.push(line(lang, "colorNote", PRINT_DOUBLE_CONVERSION));
     }
@@ -211,6 +243,8 @@ fn seed(d: &mut Dialog, params: &Value) {
         ("preserveCmyk", "preserveCmyk", json!(false)),
     ] {
         let value = management.get(key).filter(|v| !v.is_null()).cloned().unwrap_or(default);
+        // Same as Source, by the name the engine gives it.
+        let value = if key == "profile" && value == DOCUMENT_CMYK { json!("") } else { value };
         d.fields.insert(field.into(), value);
     }
 }
@@ -221,7 +255,7 @@ fn params(d: &Dialog, params: &mut Value) {
     let mut management = Map::new();
     if handling == "app" {
         let profile = print_choice(d, "printerProfile", Value::Null);
-        if takes_profile(d) && !profile.is_null() {
+        if takes_profile(d) && !profile.is_null() && profile != DOCUMENT_CMYK {
             management.insert("profile".into(), profile);
         }
         for key in ["preserveRgb", "preserveCmyk"] {

@@ -104,6 +104,20 @@ pub(super) fn split(
         .collect()
 }
 
+/// Tells the jobs apart when two would have the same title, as when two sections both start at page 1: every title then
+/// ends in its job's number.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn tell_apart(jobs: &mut [(String, Option<Vec<usize>>)]) {
+    let distinct = jobs.iter().map(|(title, _)| title.as_str()).collect::<std::collections::HashSet<_>>().len();
+    if distinct == jobs.len() {
+        return;
+    }
+    let count = jobs.len();
+    for (i, (title, _)) in jobs.iter_mut().enumerate() {
+        title.push_str(&format!(" - job {} of {count}", i + 1));
+    }
+}
+
 /// The warning for the largest job of a print, `bytes` long and one of `jobs`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn size_warning(bytes: usize, jobs: usize) -> Option<String> {
