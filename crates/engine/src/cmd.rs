@@ -246,6 +246,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(object::specs());
         v.extend(paint::specs());
         v.extend(hit::specs());
+        v.extend(object::effects::specs());
         v.extend(anchors::specs());
         v.extend(wrap_path::specs());
         v.extend(articles::specs());
