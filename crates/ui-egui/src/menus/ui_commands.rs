@@ -41,9 +41,14 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "app.importSwatchesDialog",
         "Import Swatches…",
         None,
-        "{path?} — choose the swatches to add from a swatch exchange (.ase) file, another document or a PDF file's spot colors (swatch.read, swatch.load); without a path, asks for the file; with no document open, for the default swatches → {error} when the file can't be read, which the dialog says too",
+        "{path?} — choose the swatches to add from a swatch exchange (.ase) file, from a .designcraft, .idml, .indd or .indt document, or from the spot colours of a PDF (.pdf, .ai) (swatch.read, swatch.load); without a path, choose the file in a dialog; with a path and no document open, for the default swatches → {error} when the file can't be read, which the dialog says too",
     ),
-    ("app.loadSwatches", "Load Swatches…", None, "{path?} — pick a swatch exchange (.ase) file"),
+    (
+        "app.loadSwatches",
+        "Load Swatches…",
+        None,
+        "{path?} — every swatch and colour group of a swatch exchange (.ase) file or of a .designcraft, .idml, .indd or .indt document, or the spot colours of a PDF (.pdf, .ai); without a path, choose the file in a dialog",
+    ),
     (
         "app.loadParagraphStyles",
         "Load Paragraph Styles…",
@@ -99,7 +104,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         Some("Cmd+Alt+Shift+P"),
         "{dir?} — the Package dialog (what the package carries, printing instructions), then the folder to create; with dir, packages into it at once (file.package)",
     ),
-    ("app.saveSwatches", "Save Swatches for Exchange…", None, "{path?} — write the colour swatches as .ase"),
+    (
+        "app.saveSwatches",
+        "Save Swatches for Exchange…",
+        None,
+        "{path?} — write the colour swatches and groups selected in the Swatches panel, or all when none is, as a swatch exchange (.ase) file; without a path, choose where in a dialog",
+    ),
     ("app.exportPng", "Export Page as PNG…", Some("Cmd+E"), "{}"),
     (
         "app.exportImages",

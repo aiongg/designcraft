@@ -35,7 +35,7 @@ use super::{Dialog, color_forms};
 use crate::DesignApp;
 use crate::app::swatch_files::FileSource;
 use crate::i18n::tr;
-use crate::panels::swatches::{group_row, run_on_shown, shown, swatch_row};
+use crate::panels::swatches::{counted, group_row, run_on_shown, shown, swatch_row};
 use crate::rtl::isolate;
 
 pub(crate) const ID: &str = "importSwatches";
@@ -519,11 +519,6 @@ impl Picker {
     }
 }
 
-/// `one` for one thing, else `many` with the number in place of its "{n}", in the interface language.
-fn counted(lang: &str, one: &str, many: &str, n: usize) -> String {
-    if n == 1 { tr(lang, one).to_owned() } else { tr(lang, many).replace("{n}", &n.to_string()) }
-}
-
 /// What an Add did, from `swatch.load`'s result.
 fn added_text(lang: &str, done: &Value) -> String {
     let count = |key: &str| done.get(key).and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
@@ -665,8 +660,8 @@ fn body(app: &DesignApp, ui: &mut Ui, d: &Dialog, picker: &mut Picker) {
         note(ui, counted(lang, one, "{n} colors use a model DesignCraft can't read and were skipped.", listing.unknown_model));
     }
     if listing.invalid > 0 {
-        let one = "1 color has an invalid value and was skipped.";
-        note(ui, counted(lang, one, "{n} colors have invalid values and were skipped.", listing.invalid));
+        let one = "1 color has values that can't be read and was skipped.";
+        note(ui, counted(lang, one, "{n} colors have values that can't be read and were skipped.", listing.invalid));
     }
     for warning in &listing.warnings {
         note(ui, warning.clone());

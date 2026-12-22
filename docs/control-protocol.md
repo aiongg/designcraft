@@ -285,8 +285,8 @@ values with `nameWithValue`. `swatch.new` and `swatch.addToSwatches` make a tint
 selection has at a tint below 1, and apply it, so the page looks the same.
 
 `app.importSwatchesDialog {path?}` opens Import Swatches on a swatch exchange (`.ase`) file, another document or a PDF
-file, and without a `path` asks for the file. When the file can't be read, the dialog says why and the result is
-`{error}`.
+file, and without a `path` asks for the file. With a `path` and no document open it is for the default swatches. When the
+file can't be read, the dialog says why and the result is `{error}`.
 `ui.dialog.open {id: "importSwatches", fields: {path, checked?}}` opens it too. `ui.dialog.set {field: "checked", value: [names]}`
 checks the swatches with those names in the file and no others; the dialog takes the field in its next pass or at its
 Add, whichever comes first. `ui.dialog.confirm` is Add: one `swatch.load` of the checked swatches, whose result it
