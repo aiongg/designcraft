@@ -289,6 +289,11 @@ pub fn is_builtin(name: &str) -> bool {
 /// The presets of `doc` as lists show them: the two built-ins, then the document's own in stored
 /// order. Of these an entry this build can't read is left out.
 pub fn rows(doc: &Document) -> Vec<Row> {
+    rows_named(doc, |_| true)
+}
+
+/// The [`rows`] whose name `wanted` takes; the settings of the others aren't read.
+pub fn rows_named(doc: &Document, wanted: impl Fn(&str) -> bool) -> Vec<Row> {
     let builtin = |name: &str| {
         let own = entry(doc, name).filter(|_| same_name(name, DEFAULT)).map(|e| decode::<TrapSettings>(&e.settings));
         Row {
@@ -299,11 +304,12 @@ pub fn rows(doc: &Document) -> Vec<Row> {
             settings: own.flatten().unwrap_or_default(),
         }
     };
-    let mut rows = vec![builtin(DEFAULT), builtin(NO_TRAP)];
+    let mut rows: Vec<Row> = [DEFAULT, NO_TRAP].into_iter().filter(|name| wanted(name)).map(builtin).collect();
     let mut seen = std::collections::HashSet::new();
     for e in entries(doc).iter().filter(|e| !is_builtin(&e.name)) {
         // Lookups by name find the first of two entries that share one.
-        if seen.insert(name_key(&e.name))
+        if wanted(e.name.trim())
+            && seen.insert(name_key(&e.name))
             && let Some(settings) = decode::<TrapSettings>(&e.settings)
         {
             rows.push(Row { name: e.name.trim().to_owned(), built_in: false, overridden: false, unreadable: false, settings });

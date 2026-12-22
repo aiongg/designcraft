@@ -306,3 +306,24 @@ fn pages_from_another_document_bring_their_presets() {
     let width = |name: &str| trapping::settings(doc, name).unwrap().width_default;
     assert_eq!((width("Coated"), width("Web")), (3.0, 2.0));
 }
+
+/// An assignment the pages have already, and a profile the document holds already, change nothing: text that
+/// waits for Smart Text Reflow stays as it is, and there is no undo step.
+#[test]
+fn a_command_that_changes_nothing_adds_no_pages() {
+    let mut s = Session::new();
+    run(&mut s, "preset.save", json!({"kind": "preflight", "name": "Proof", "settings": {}}));
+    run(&mut s, "file.new", json!({"pages": 1, "primaryTextFrame": true}));
+    run(&mut s, "preflight.embed", json!({"name": "Proof"}));
+    let story = s.doc().unwrap().doc.settings.primary_story.expect("primary story").0;
+    run(&mut s, "prefs.set", json!({"smartTextReflow": false}));
+    run(&mut s, "text.select", json!({"story": story, "anchor": 0, "focus": 0}));
+    run(&mut s, "text.insert", json!({"text": "Words keep coming and the page fills up quickly with them. ".repeat(250)}));
+    run(&mut s, "prefs.set", json!({"smartTextReflow": true}));
+    let (doc, before) = (s.doc().unwrap().doc.clone(), steps(&s));
+    for (id, params) in [("trap.assign", json!({"preset": DEFAULT, "pages": "all"})), ("preflight.embed", json!({"name": "Proof"}))] {
+        run(&mut s, id, params);
+        assert!(Arc::ptr_eq(&doc, &s.doc().unwrap().doc), "{id}");
+        assert_eq!(steps(&s), before, "{id}");
+    }
+}

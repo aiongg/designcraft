@@ -647,7 +647,10 @@ fn forget_missing(app: &mut DesignApp, kind: &'static dyn KindOps) {
 /// Before the document's preset `name` goes: a trap preset that pages use needs a replacement, which its own dialog
 /// asks for. Whether that dialog opened, in place of the manager.
 fn asks_replacement(app: &mut DesignApp, kind: &'static dyn KindOps, name: &str) -> bool {
-    kind.id() == "trap" && crate::dialogs::trap_forms::in_use(app, name) && crate::dialogs::trap_forms::open_delete(app, &[name.to_owned()]).is_ok()
+    kind.id() == "trap"
+        && !designcraft_engine::trapping::is_builtin(name)
+        && crate::dialogs::trap_forms::in_use(app, name)
+        && crate::dialogs::trap_forms::open_delete(app, &[name.to_owned()]).is_ok()
 }
 
 /// The pattern's Delete on the row `key`: a document's preset goes at once (its delete can be undone), a user preset

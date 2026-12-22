@@ -34,6 +34,9 @@ pub(crate) const FORM: Form = Form::new(form).width(440.0).initial_focus(Initial
 
 /// Why the dialog can't open for a document without pages.
 pub(crate) const NO_PAGES: &str = "The document has no pages";
+/// [`trapping::DEFAULT_UNREADABLE`] as the dialog's sentence.
+const DEFAULT_UNREADABLE: &str =
+    "This version can't read the document's own settings for [Default]. Pages that use it get the built-in settings.";
 /// The rows the list shows before it scrolls.
 const LIST_ROWS: u16 = 8;
 
@@ -235,7 +238,7 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
             d.fields.remove(REFUSED);
         }
         if *default_unreadable {
-            line(ui, &tr(trapping::DEFAULT_UNREADABLE));
+            line(ui, &tr(DEFAULT_UNREADABLE));
         }
         let note = tr("Trapping is applied when separations are printed. It never shows in the editing view.");
         Text::new(note).role(TypeRole::Caption).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);

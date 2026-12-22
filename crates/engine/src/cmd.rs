@@ -297,7 +297,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(style::swatch_list::specs());
         v.extend(prepress::specs());
         v.extend(settle_only_edits(trapping::specs()));
-        v.extend(trapping::assign::specs());
+        v.extend(settle_only_edits(trapping::assign::specs()));
         v.extend(trapping::check::specs());
         v.extend(load_styles::specs());
         v.extend(table::specs());
@@ -319,7 +319,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(spelling::specs());
         v.extend(datamerge::specs());
         v.extend(interactive::specs());
-        v.extend(preflight::specs());
+        v.extend(settle_only_edits(preflight::specs()));
         #[cfg(test)]
         v.extend(test_support::specs());
         v
