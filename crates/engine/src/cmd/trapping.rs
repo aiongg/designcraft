@@ -39,7 +39,8 @@ pub fn specs() -> Vec<CommandSpec> {
         "{} → [{name, source: builtIn|document, overridden?: true (the document has its own settings for `[Default]`), unreadable?: true (it has some that this version can't read, so `settings` are the built-in ones; trap.presetReset removes them), used: how many pages it is assigned to, summary: [text], settings}]: `[Default]`, `[No Trap Preset]`, then the document's trap presets",
         has_doc, |s, _| {
             let doc = &s.doc()?.doc;
-            Ok(Value::Array(trapping::rows(doc).iter().map(|r| row(doc, r)).collect()))
+            let usage = trapping::Usage::of(doc);
+            Ok(Value::Array(trapping::rows(doc).iter().map(|r| row(&usage, r)).collect()))
         }),
         cmd!(query "trap.presetUnused", "Unused Trap Presets", [], None,
         "{} → [names]: the document's trap presets that no page uses; the built-ins are left out",
@@ -49,7 +50,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Save Trap Preset",
             [],
             None,
-            "{name, settings?: {widthDefault?, widthBlack? (pt, 0–100; 0: no such trap), joinStyle?: miter|round|bevel, endStyle?: miter|overlap, placement?: center|choke|spread|neutralDensity, objectsToImages?, imagesToImages?, imagesInternally?, oneBitImages?: bool, step?, blackColor? (%, 1–100), blackDensity? (0.001–10), slidingTrap?, colorReduction? (%, 0–100)}, newName?, basedOn?: preset name (default `[Default]`), replace?: bool = true} → {name, warnings?}: changes the given settings of a trap preset of the document, and its name with `newName`; pages assigned to it follow. A name the document doesn't have makes a preset with the settings of `basedOn`. `[Default]` takes settings of its own in this document but keeps its name; `[No Trap Preset]` can't be changed. `replace: false` refuses a name that exists",
+            "{name, settings?: {widthDefault?, widthBlack? (pt, 0–100; 0: no such trap), joinStyle?: miter|round|bevel, endStyle?: miter|overlap, placement?: center|choke|spread|neutralDensity, objectsToImages?, imagesToImages?, imagesInternally?, oneBitImages?: bool, step?, blackColor? (%, 1–100), blackDensity? (0.001–10), slidingTrap?, colorReduction? (%, 0–100)}, newName?, basedOn?: preset name (default `[Default]`, or its built-in settings when this version can't read the document's own), replace?: bool = true} → {name, warnings?}: changes the given settings of a trap preset of the document, and its name with `newName`; pages assigned to it follow. A name the document doesn't have makes a preset with the settings of `basedOn`. `[Default]` takes settings of its own in this document but keeps its name; `[No Trap Preset]` can't be changed. `replace: false` refuses a name that exists",
             has_doc,
             save
         ),
@@ -98,12 +99,12 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-fn row(doc: &Document, r: &trapping::Row) -> Value {
+fn row(usage: &trapping::Usage, r: &trapping::Row) -> Value {
     let summary: Vec<String> = r.settings.summary().into_iter().map(|(label, value)| format!("{label}: {value}")).collect();
     let mut v = json!({
         "name": r.name,
         "source": if r.built_in { Source::BuiltIn } else { Source::Document },
-        "used": trapping::assigned_pages(doc, &r.name).len(),
+        "used": usage.pages(&r.name),
         "summary": summary,
         "settings": r.settings,
     });
@@ -145,18 +146,30 @@ fn own_name(doc: &Document, cmd: &str, name: &str, from: Option<&str>) -> Result
     }
 }
 
-/// Preset `name` of `doc`: its name as stored and its settings.
+/// Preset `name` of `doc` with its settings, for a command that reads them: its name as stored, or
+/// as a built-in spells it. An entry this build can't read is refused, the document's own
+/// `[Default]` too: it is never replaced, and nothing is made from it. What a file stores under
+/// `[No Trap Preset]` never counts.
 fn stored(doc: &Document, cmd: &str, name: &str) -> Result<(String, TrapSettings)> {
-    if let Some(e) = trapping::entry(doc, name) {
-        // `[Default]` too: an entry this build can't read is never replaced.
-        let settings = decode(&e.settings)
-            .ok_or_else(|| bad(cmd, format!("the document's preset `{}` can't be read; it may come from a newer DesignCraft", e.name)))?;
-        return Ok((e.name.clone(), settings));
+    let builtin = trapping::builtin_name(name);
+    let entry = trapping::entry(doc, name).filter(|_| builtin != Some(NO_TRAP));
+    match (entry, builtin) {
+        (Some(e), _) => decode(&e.settings)
+            .map(|settings| (builtin.unwrap_or(&e.name).to_owned(), settings))
+            .ok_or_else(|| bad(cmd, format!("the document's preset `{}` can't be read; it may come from a newer DesignCraft", e.name))),
+        (None, Some(builtin)) => Ok((builtin.to_owned(), TrapSettings::default())),
+        (None, None) => Err(bad(cmd, format!("the document has no trap preset `{}`", name.trim()))),
     }
-    let builtin = [DEFAULT, NO_TRAP].into_iter().find(|b| same_name(b, name.trim()));
-    builtin
-        .and_then(|b| Some((b.to_owned(), trapping::settings(doc, b)?)))
-        .ok_or_else(|| bad(cmd, format!("the document has no trap preset `{}`", name.trim())))
+}
+
+/// The name of preset `name` of `doc`, for a command that gives the preset to pages. A built-in
+/// needs its name only, whatever the document stores under it; a preset of the document must be
+/// one this build can read ([`stored`]).
+fn assignable(doc: &Document, cmd: &str, name: &str) -> Result<String> {
+    match trapping::builtin_name(name) {
+        Some(builtin) => Ok(builtin.to_owned()),
+        None => stored(doc, cmd, name).map(|(name, _)| name),
+    }
 }
 
 /// `base` with the fields `given` names changed, checked.
@@ -212,7 +225,11 @@ fn save(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(SAVE, format!("the document has no trap preset `{name}` to rename")));
         }
         let name = own_name(doc, SAVE, name, None)?;
-        let (_, base) = stored(doc, SAVE, based_on.unwrap_or(DEFAULT))?;
+        let base = match based_on {
+            Some(name) => stored(doc, SAVE, name)?.1,
+            // The built-in settings when the document's own can't be read.
+            None => trapping::settings(doc, DEFAULT).unwrap_or_default(),
+        };
         let settings = merged(SAVE, &base, given)?;
         put(s, SAVE, None, &name, &settings, "Create Trap Preset")?;
         return Ok(saved(json!({"name": name})));
@@ -262,7 +279,7 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = &s.doc()?.doc;
     let mut names: Vec<String> = Vec::new();
     for name in names_param(p, DELETE)? {
-        if let Some(builtin) = [DEFAULT, NO_TRAP].into_iter().find(|b| same_name(b, name.trim())) {
+        if let Some(builtin) = trapping::builtin_name(&name) {
             return Err(bad(DELETE, format!("\"{builtin}\" is built in")));
         }
         // The stored spelling; an entry this build can't read can be deleted too.
@@ -274,7 +291,7 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let replacement = match str_param(p, "replacement") {
         None => None,
         Some(r) => {
-            let (r, _) = stored(doc, DELETE, r)?;
+            let r = assignable(doc, DELETE, r)?;
             if names.contains(&r) {
                 return Err(bad(DELETE, format!("the replacement `{r}` is one of the presets to delete")));
             }

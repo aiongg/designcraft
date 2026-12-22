@@ -211,6 +211,8 @@ fn an_unreadable_preset_is_never_written_over() {
             ("preset.embed", json!({"kind": "trap", "name": "Coated"})),
         ],
     );
+    run(&mut s, "trap.presetSave", json!({"name": "New"}));
+    assert_eq!(settings(&mut s, "New"), shown[0]["settings"], "a new preset starts from what [Default] shows");
     let mut other = new_document();
     run(&mut other, "trap.presetSave", json!({"name": "Coated"}));
     run(&mut s, "trap.presetLoad", json!({"base64": as_file(&other), "onConflict": "replace"}));
