@@ -517,8 +517,6 @@ mod tests {
         assert!(h.state().ui.dialog.is_none());
     }
 
-    const COMBO: &[Role] = &[Role::ComboBox];
-
     /// Regression: legacy `marks: true` still works on untouched automation drafts, and once shown
     /// in the Print dialog it expands into the individual checkboxes so unchecking them sticks.
     #[test]

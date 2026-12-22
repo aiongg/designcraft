@@ -103,8 +103,7 @@ fn every_option() -> Dialog {
             "screenReader": false, "plaintextMetadata": false},
         "separateFiles": true, "overwrite": true, "fileSuffix": "-p",
     });
-    let Value::Object(params) = params else { unreachable!() };
-    Dialog::new(ID, Value::Object(fields_of(&params)))
+    Dialog::new(ID, Value::Object(fields_of(params.as_object().unwrap())))
 }
 
 /// Every option the command takes is sent as the fields hold it, and the command takes what is sent.

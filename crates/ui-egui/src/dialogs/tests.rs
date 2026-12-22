@@ -2135,7 +2135,7 @@ fn confirm_pdf_export_writes_file_and_persists_settings() {
     app.session.wait_for_exports();
 
     let written: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().path()).collect();
-    assert_eq!(written, [file.clone()], "confirming the dialog writes exactly one file");
+    assert_eq!(written, std::slice::from_ref(&file), "confirming the dialog writes exactly one file");
     assert!(std::fs::read(file).unwrap().starts_with(b"%PDF"), "the written bytes are a PDF");
 
     assert_eq!(app.ui.pdf_export.standard, "x4");
