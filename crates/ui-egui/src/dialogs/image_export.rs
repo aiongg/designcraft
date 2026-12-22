@@ -194,11 +194,12 @@ fn export_group(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, tr: &impl Fn(&str)
                 selection = selection.enabled(false).description(why.clone()).tooltip(why);
             }
             selection.show(ui);
-            Row::new().id_salt("image_export_scope_area_row").show(ui, |ui, _| {
-                Radio::new("area".to_owned()).label(tr("Custom Area")).id_salt("image_export_scope_area").show(ui);
-                draw_area |= Button::new(tr("Draw Area\u{2026}")).id_salt("image_export_draw_area").show(ui).clicked();
-            });
+            Radio::new("area".to_owned()).label(tr("Custom Area")).id_salt("image_export_scope_area").show(ui);
         });
+    });
+    // Below the group: a button in it would be part of the group's one Tab stop, which only the arrow keys leave.
+    Stack::new().id_salt("image_export_draw_area_row").indent(1).show(ui, |ui, _| {
+        draw_area |= Button::new(tr("Draw Area\u{2026}")).id_salt("image_export_draw_area").show(ui).clicked();
     });
     if let Some(next) = shown.output.events.landed().filter(|next| **next != now) {
         pick_part(app, d, next);
@@ -761,6 +762,24 @@ mod tests {
         assert!(h.state().ui.dialog.is_none(), "dialog closes to let the user drag on the page");
         assert_eq!(h.state().session.tool_id(), "exportArea");
         assert_eq!(h.state().ui.image_export_draft.as_ref().and_then(|d| d.fields.get("format")), Some(&json!("png")));
+    }
+
+    /// Tab reaches Draw Area… from the choice of what is exported, before the fields of the area, and Space presses it.
+    #[test]
+    fn draw_area_is_reached_and_pressed_by_keyboard() {
+        use egui::{Key, Modifiers};
+        let mut app = kit::app(1, false);
+        crate::dialogs::open_image_export(&mut app);
+        app.ui.dialog.as_mut().unwrap().fields.insert("scope".into(), json!("area"));
+        let mut h = kit::harness_sized(app, egui::vec2(1000.0, 1800.0));
+        h.get_by_role_and_label(Role::RadioButton, "Custom Area").focus();
+        kit::steps(&mut h, 2);
+        kit::key(&mut h, Key::Tab, Modifiers::NONE);
+        kit::steps(&mut h, 2);
+        assert!(h.get_by_role_and_label(Role::Button, "Draw Area\u{2026}").is_focused(), "Tab goes from Custom Area to Draw Area");
+        kit::key(&mut h, Key::Space, Modifiers::NONE);
+        kit::steps(&mut h, 2);
+        assert_eq!(h.state().session.tool_id(), "exportArea");
     }
 
     /// Clearing the selection while Export Images is open with Selection scope does not silently
