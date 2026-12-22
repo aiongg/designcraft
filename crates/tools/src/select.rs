@@ -23,6 +23,7 @@ use designcraft_geom::{Affine, Point, Rect, Vec2};
 use serde_json::{Value, json};
 
 use crate::corners::{self, LiveFrame};
+use crate::path_centre::CentreDrag;
 use crate::path_marks::{self, PathMark, mark_at};
 use crate::thread::Loaded;
 use crate::{
@@ -115,6 +116,8 @@ enum Drag {
         end: bool,
         closed: Option<LoopDrag>,
     },
+    /// A press on the centre mark of type on a path, or a drag of it.
+    Centre(Box<CentreDrag>),
     Anchor {
         id: u64,
         si: usize,
@@ -1253,6 +1256,14 @@ impl SelectionTool {
             self.drag = Drag::Bracket { id, end, closed };
             return vec![Action::Begin("Move Bracket".into())];
         }
+        // The centre mark slides the type along the path or flips it across.
+        if !ev.mods.shift
+            && let Some((id, PathMark::Centre)) = self.path_mark_at(cx, p)
+            && let Some(drag) = CentreDrag::press(cx, id, p)
+        {
+            self.drag = Drag::Centre(Box::new(drag));
+            return vec![];
+        }
         // The selected objects' own anchors come first, then a selected graphic's handles, then
         // the text wrap outlines' anchors: a box wrap with no offset has its corners on the
         // graphic's handles.
@@ -1581,8 +1592,7 @@ impl SelectionTool {
         // The pointer goes the shorter way round from where it was; the stretch grows and shrinks
         // with it, from nothing to the whole path.
         let len = warp.length();
-        let step = to - drag.at;
-        let step = step - (step / len).round() * len;
+        let step = warp.way(drag.at, to);
         let span = (if end { drag.span + step } else { drag.span - step }).max(0.0).min(len);
         let at = if end { drag.fixed + span } else { drag.fixed - span };
         let at = if at > len {
@@ -1602,6 +1612,11 @@ impl SelectionTool {
         let p = ev.pos;
         match self.drag.clone() {
             Drag::Bracket { id, end, closed } => self.drag_bracket(cx, p, id, end, closed),
+            Drag::Centre(mut drag) => {
+                let out = drag.go_to(cx, p, ev.mods);
+                self.drag = Drag::Centre(drag);
+                out
+            }
             Drag::Pending { start, hit, content } => {
                 if (p - start).hypot() < cx.tol(3.0) {
                     return vec![];
@@ -2016,6 +2031,11 @@ impl Tool for SelectionTool {
                 let behind = self.behind_release.take();
                 let d = std::mem::replace(&mut self.drag, Drag::None);
                 match d {
+                    Drag::Centre(mut drag) => {
+                        let mut out = drag.go_to(cx, p, ev.mods);
+                        out.extend(drag.release());
+                        out
+                    }
                     // A Shift-click on a selected point that never became a drag takes it away.
                     Drag::Anchor { wrap, .. } if anchor_release.is_some() => {
                         vec![Action::Commit, Action::Exec("selection.set".into(), released_point_selection(cx, wrap, anchor_release))]
@@ -2131,9 +2151,16 @@ impl Tool for SelectionTool {
         if wrap_points && matches!(key, ToolKey::Delete | ToolKey::Backspace) {
             return vec![Action::Exec("edit.clear".into(), json!({}))];
         }
-        if key == ToolKey::Escape && matches!(self.drag, Drag::AnchoredContent { .. }) {
+        if key == ToolKey::Escape && matches!(self.drag, Drag::AnchoredContent { .. } | Drag::Bracket { .. }) {
             self.drag = Drag::None;
             return vec![Action::Cancel];
+        }
+        if key == ToolKey::Escape
+            && let Drag::Centre(drag) = &self.drag
+        {
+            let end = drag.cancel();
+            self.drag = Drag::None;
+            return vec![end];
         }
         // A keyboard alternative to Alt-drag for the native anchored graphic selection.
         if mods.alt
@@ -2225,7 +2252,7 @@ impl Tool for SelectionTool {
                     },
                 ]
             }
-            Drag::None | Drag::Bracket { .. } if !self.free => cx.selection.items.iter().flat_map(|id| path_marks::overlays(cx, *id)).collect(),
+            Drag::None | Drag::Bracket { .. } | Drag::Centre(_) if !self.free => cx.selection.items.iter().flat_map(|id| path_marks::overlays(cx, *id)).collect(),
             _ => vec![],
         };
         // The loaded text cursor places text: the frame's corners aren't edited meanwhile.
@@ -2245,6 +2272,9 @@ impl Tool for SelectionTool {
         }
         if matches!(self.drag, Drag::Bracket { .. }) {
             return Cursor::PathBracket;
+        }
+        if matches!(self.drag, Drag::Centre(_)) {
+            return Cursor::PathCentre;
         }
         if matches!(self.drag, Drag::None)
             && let Some((_, mark)) = self.path_mark_at(cx, p).filter(|_| self.direct || crate::thread::port_at(cx, p).is_none())

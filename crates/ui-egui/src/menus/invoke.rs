@@ -43,6 +43,11 @@ fn activate_inner(app: &mut DesignApp, id: &str, params: &Value) {
         let _ = crate::effects_dialog::open(app, page);
         return;
     }
+    if params.is_null() && id == "type.pathOptions" && designcraft_engine::cmd::path_type::selected(&app.session).is_empty() {
+        let said = crate::i18n::tr(&app.ui.language, designcraft_engine::cmd::path_type::NOTHING_SELECTED).to_owned();
+        app.status_announced(said);
+        return;
+    }
     if params.is_null() && id == "swatch.addColorTheme" {
         crate::dialogs::open_color_theme(app, json!({}));
         return;

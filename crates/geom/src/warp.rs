@@ -19,6 +19,8 @@ fn first_distinct(pts: &[Point], at_end: bool) -> kurbo::Vec2 {
 /// Differences in arc length below this are rounding: a stretch this close to a whole closed path
 /// is the whole of it.
 const LOOP_EPS: f64 = 1e-6;
+/// An end bracket this close to the end of an open path is at its end.
+const END_EPS: f64 = 0.01;
 
 /// The stretch of a path that type on it covers, in arc lengths measured the way the text runs.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -122,6 +124,59 @@ impl PathWarp {
         }
     }
 
+    /// The way along the path from `from` to `to`, back being negative; on a closed path the shorter
+    /// way round.
+    pub fn way(&self, from: f64, to: f64) -> f64 {
+        let step = to - from;
+        if self.is_closed() { step - (step / self.total).round() * self.total } else { step }
+    }
+
+    /// Whether type between the brackets `start` and `end` fills an open path, so that it can't slide.
+    pub fn fills(&self, start: f64, end: Option<f64>) -> bool {
+        !self.is_closed() && self.span(start, end) >= self.total - END_EPS
+    }
+
+    /// An end bracket at `end`: `None` when that is the end of an open path.
+    fn end_bracket(&self, end: f64) -> Option<f64> {
+        (self.is_closed() || end < self.total - END_EPS).then_some(end)
+    }
+
+    /// The brackets `start` and `end` measured from the path's other end: with the reading direction
+    /// turned round, type between them covers the same stretch of the path.
+    pub fn mirrored(&self, start: f64, end: Option<f64>) -> (f64, Option<f64>) {
+        if !(self.total.is_finite() && self.total > 0.0) {
+            return (start, end);
+        }
+        let from = self.total - self.normalize_start(start);
+        match end {
+            // The whole loop starts where it ended; its two ends are one point.
+            None if self.is_closed() => (if from >= self.total { 0.0 } else { from }, None),
+            _ => {
+                let end = end.filter(|e| e.is_finite()).map_or(self.total, |e| e.max(0.0).min(self.total));
+                (self.total - end, self.end_bracket(from))
+            }
+        }
+    }
+
+    /// The brackets `start` and `end` moved `by` along the path, the stretch between them as long as
+    /// before. On a closed path they go round over the first anchor; on an open path they stop where
+    /// one of them reaches the path's end.
+    pub fn slid(&self, start: f64, end: Option<f64>, by: f64) -> (f64, Option<f64>) {
+        let measured = self.total.is_finite() && self.total > 0.0;
+        if !measured || !by.is_finite() || by == 0.0 || self.fills(start, end) {
+            return (start, end);
+        }
+        let Stretch { start: from, length, whole_loop, .. } = self.stretch(start, end);
+        if self.is_closed() {
+            let to = self.normalize_start(from + by);
+            let stop = to + length;
+            let stop = if stop > self.total { stop - self.total } else { stop };
+            return (to, (!whole_loop).then_some(stop));
+        }
+        let by = by.min(self.total - (from + length)).max(-from);
+        if by == 0.0 { (start, end) } else { (from + by, self.end_bracket(from + by + length)) }
+    }
+
     /// Point and tangent angle (radians) at arc length `s` (clamped on open paths; wrapped modulo
     /// the perimeter on a single closed path).
     pub fn at(&self, s: f64) -> Option<(Point, f64)> {
@@ -188,6 +243,9 @@ impl PathWarp {
         Some(Affine::translate(p.to_vec2()) * Affine::rotate(a) * Affine::translate((-mid, -baseline)))
     }
 }
+
+#[cfg(test)]
+mod bracket_tests;
 
 #[cfg(test)]
 mod tests {

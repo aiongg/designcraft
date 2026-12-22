@@ -19,6 +19,7 @@ pub mod layout;
 mod nav;
 pub use nav::{LOCK_OFFSET_PX, PIN_OFFSET_PX, PLACE_DRAG_MIN, place_text_story};
 pub use thread::FlowMode;
+pub mod path_centre;
 pub mod path_marks;
 mod path_type;
 mod pen;

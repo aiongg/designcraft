@@ -37,6 +37,7 @@ pub(crate) mod paragraph_forms;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod paragraph_preview_tests;
+mod path_options;
 pub(crate) mod preferences;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod print_controls;
@@ -3915,6 +3916,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         crate::ink_manager::ID => crate::i18n::tr(&app.ui.language, "Ink Manager"),
         crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Printing Instructions"),
         crate::object_style_dialog::ID => crate::i18n::tr(&app.ui.language, crate::object_style_dialog::title(d)),
+        PATH_OPTIONS => return path_options::title(app),
         id => match id.strip_prefix("cmd:").and_then(designcraft_engine::find_command) {
             Some(c) => crate::i18n::tr(&app.ui.language, c.label.trim_end_matches('…')),
             None => crate::i18n::tr(&app.ui.language, "Dialog"),
@@ -4539,6 +4541,7 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
             | "characterStyleOptions"
             | "paragraphRules"
             | CORNER_OPTIONS
+            | PATH_OPTIONS
             | STEP_AND_REPEAT
             | crate::effects_dialog::ID
     ) || shows_paragraph_boxes(&d)
@@ -5857,6 +5860,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             }
             r
         }
+        PATH_OPTIONS => path_options::confirm(app, d),
         STEP_AND_REPEAT => {
             // The preview goes from its document; the copies are made once, as one undo step. The
             // dialog keeps that document, so a refused value does not move the preview elsewhere.
@@ -7058,6 +7062,7 @@ fn drop_unchanged_size(d: &Dialog, p: &mut Map<String, Value>) {
 
 const STEP_AND_REPEAT: &str = "cmd:edit.stepAndRepeat";
 pub(crate) const CORNER_OPTIONS: &str = "cmd:object.cornerOptions";
+pub(crate) const PATH_OPTIONS: &str = path_options::ID;
 const TOC: &str = "cmd:toc.generate";
 
 /// One included style of the Table of Contents dialog, as `toc.generate` takes it, with the

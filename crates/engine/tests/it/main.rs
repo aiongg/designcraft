@@ -45,6 +45,7 @@ mod para_rules;
 mod para_tabs;
 mod param_keys;
 mod paste_levels;
+mod path_slide;
 mod path_type;
 mod pdf_backend;
 #[cfg(not(target_arch = "wasm32"))]

@@ -11,13 +11,13 @@ use serde_json::{Value, json};
 
 const VIEW: ViewInfo = ViewInfo { snap: SnapView::OFF, ..ViewInfo::at_zoom(1.0) };
 
-fn new_document() -> Session {
+pub(crate) fn new_document() -> Session {
     let mut s = Session::new();
     s.execute("file.new", &json!({})).unwrap();
     s
 }
 
-fn run(s: &mut Session, id: &str, params: Value) -> Value {
+pub(crate) fn run(s: &mut Session, id: &str, params: Value) -> Value {
     s.execute(id, &params).unwrap_or_else(|e| panic!("{id} {params}: {e}"))
 }
 
@@ -26,14 +26,14 @@ fn made(s: &mut Session, id: &str, params: Value) -> ItemId {
 }
 
 /// Selects `ids` and runs `id` on them; the object it made, or the first of them.
-fn on(s: &mut Session, id: &str, ids: &[ItemId], extra: Value) -> ItemId {
+pub(crate) fn on(s: &mut Session, id: &str, ids: &[ItemId], extra: Value) -> ItemId {
     let ids: Vec<u64> = ids.iter().map(|id| id.0).collect();
     run(s, "selection.set", json!({"ids": ids}));
     ItemId(run(s, id, extra)["id"].as_u64().unwrap_or(ids[0]))
 }
 
 /// A horizontal line 400 pt long at height `y`.
-fn line(s: &mut Session, y: f64) -> ItemId {
+pub(crate) fn line(s: &mut Session, y: f64) -> ItemId {
     made(s, "line.create", json!({"a": [100, y], "b": [500, y]}))
 }
 
@@ -41,19 +41,19 @@ fn text_frame(s: &mut Session, y: f64, text: &str) -> ItemId {
     made(s, "frame.create", json!({"rect": [100, y, 400, y + 60.0], "content": "text", "text": text}))
 }
 
-fn empty_frame(s: &mut Session, y: f64) -> ItemId {
+pub(crate) fn empty_frame(s: &mut Session, y: f64) -> ItemId {
     made(s, "frame.create", json!({"rect": [100, y, 300, y + 100.0], "content": "unassigned"}))
 }
 
-fn doc(s: &Session) -> Arc<Document> {
+pub(crate) fn doc(s: &Session) -> Arc<Document> {
     s.doc().unwrap().doc.clone()
 }
 
-fn undo_steps(s: &Session) -> usize {
+pub(crate) fn undo_steps(s: &Session) -> usize {
     s.doc().unwrap().history.undo.len()
 }
 
-fn path_type(s: &Session, id: ItemId) -> Option<PathType> {
+pub(crate) fn path_type(s: &Session, id: ItemId) -> Option<PathType> {
     doc(s).item(id)?.text_frame()?.options.path.clone()
 }
 
@@ -70,7 +70,7 @@ fn path_of(s: &Session, id: ItemId) -> (PathWarp, Affine) {
 }
 
 /// The point `distance` along the path of `id`, on the spread.
-fn along(s: &Session, id: ItemId, distance: f64) -> Point {
+pub(crate) fn along(s: &Session, id: ItemId, distance: f64) -> Point {
     let (warp, xf) = path_of(s, id);
     xf * warp.at(distance).unwrap().0
 }

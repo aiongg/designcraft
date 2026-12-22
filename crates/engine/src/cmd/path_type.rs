@@ -1,9 +1,10 @@
 //! Type on a Path: a story set along any path (lines, curves, shapes), with Type on a Path
 //! Options (start, flip, alignment) and Delete Type from Path.
 
-use designcraft_doc::{Content, Document, Item, ItemId, PathAlign, PathType, Selection, Story, StoryId, TextFrame, TextSel};
+use designcraft_doc::{Content, Document, Item, ItemId, PathAlign, PathEffect, PathSide, PathType, Selection, Story, StoryId, TextFrame, TextSel};
 use designcraft_geom::warp::PathWarp;
 use designcraft_geom::{Affine, Point};
+use designcraft_tools::path_centre::{FILLS_PATH, FLIP_TYPE, MOVE_TYPE, SLIDE_TYPE};
 use designcraft_tools::path_marks::{PathMark, PathMarks, Placing};
 use serde_json::{Value, json};
 
@@ -15,6 +16,7 @@ const OPTIONS: &str = "type.pathOptions";
 /// Why a command finds no type on a path: nothing is selected, or none of what is selected is.
 pub const NOTHING_SELECTED: &str = "Select type on a path first.";
 pub const NOT_PATH_TYPE: &str = "This is not type on a path.";
+const LOCKED: &str = "This object is locked.";
 
 fn not_path_type() -> EngineError {
     EngineError::Other(NOT_PATH_TYPE.into())
@@ -36,9 +38,18 @@ pub fn specs() -> Vec<CommandSpec> {
             "Type on a Path Options…",
             ["Type", "Type on a Path"],
             None,
-            "{id?, start?, end?: distance along the path or null (the path's end; on a closed path all the way round to start), flip?, align?: baseline|ascender|descender|center, delete?: true (Delete Type from Path: from id, or from every selected type on a path)} — start and end are the brackets, both on the path: start ≤ end on an open path; on a closed path start > end wraps across its first point. → {start, end, flip, align}, or for delete {deleted: true, objects: their ids, invisible: how many of them have neither a fill nor a stroke}. Deleting keeps the text of a story that has other frames",
+            "{id?, start?, end?: distance along the path or null (the path's end; on a closed path all the way round to start), flip?, align?: baseline|ascender|descender|center, effect?: rainbow|skew|ribbon3d|stairStep|gravity (how the letters follow the path), toPath?: top|center|bottom (the side of the path's stroke the type is aligned to), spacing?: 0 to 100 points the letters close up where the path bends sharply, delete?: true (Delete Type from Path: from id, or from every selected type on a path)} — start and end are the brackets, both on the path: start ≤ end on an open path; on a closed path start > end wraps across its first point. A changed flip turns the reading direction round and keeps the stretch of the path the type covers: the brackets are measured from the path's other end (start and end given with it are in the new direction). Without id every selected type on a path changes. → {start, end, flip, align, effect, toPath, spacing} of the first one, or for delete {deleted: true, objects: their ids, invisible: how many of them have neither a fill nor a stroke}. Deleting keeps the text of a story that has other frames",
             has_doc,
             path_options
+        ),
+        cmd!(
+            "type.pathSlide",
+            "Slide Type",
+            [],
+            None,
+            "{id?, by: points along the path, the way the type reads; negative is back} → {start, end} — moves the type along its path, the stretch it covers as long as before. On a closed path it goes round over the first point; on an open path it stops at the path's end, and type from end to end of the path can't move. Without id every selected type on a path moves, and the result is the first one's",
+            has_doc,
+            path_slide
         ),
         cmd!(
             query "type.pathPlace",
@@ -63,6 +74,29 @@ pub fn specs() -> Vec<CommandSpec> {
 
 fn align_param(p: &Value, cmd: &str) -> Result<Option<PathAlign>> {
     p.get("align").map(|v| serde_json::from_value(v.clone()).map_err(|e| bad(cmd, format!("align: {e}")))).transpose()
+}
+
+/// The options for how the letters stand on the path that `type.pathOptions` is given.
+struct LetterOptions {
+    effect: Option<PathEffect>,
+    to_path: Option<PathSide>,
+    spacing: Option<f64>,
+}
+
+impl LetterOptions {
+    fn read(p: &Value) -> Result<Self> {
+        fn named<T: serde::de::DeserializeOwned>(p: &Value, key: &str) -> Result<Option<T>> {
+            p.get(key).map(|v| serde_json::from_value(v.clone()).map_err(|_| bad(OPTIONS, format!("{key}: unknown value")))).transpose()
+        }
+        let points = |v: &Value| v.as_f64().filter(|v| v.is_finite()).ok_or_else(|| bad(OPTIONS, "spacing: a number of points"));
+        Ok(Self { effect: named(p, "effect")?, to_path: named(p, "toPath")?, spacing: p.get("spacing").map(points).transpose()? })
+    }
+
+    fn apply(&self, pt: &mut PathType) {
+        pt.effect = self.effect.unwrap_or(pt.effect);
+        pt.to_path = self.to_path.unwrap_or(pt.to_path);
+        pt.spacing = self.spacing.map_or(pt.spacing, PathType::spacing_in_range);
+    }
 }
 
 /// The `end` param: `None` when it isn't given, else a distance or null.
@@ -139,6 +173,12 @@ fn is_path_type(d: &Document, id: ItemId) -> bool {
     d.item(id).and_then(Item::text_frame).is_some_and(|tf| tf.options.path.is_some())
 }
 
+/// The selected type on a path, or the one with the caret in it: what `type.pathOptions` without an
+/// id changes, first the one whose options it reads.
+pub fn selected(s: &Session) -> Vec<ItemId> {
+    targets(s, &Value::Null).unwrap_or_default()
+}
+
 /// The type on a path the command is about: `id`, else the selected ones, else the one with the
 /// caret in it.
 fn targets(s: &Session, p: &Value) -> Result<Vec<ItemId>> {
@@ -163,34 +203,118 @@ fn path_options(s: &mut Session, p: &Value) -> Result<Value> {
     if p.get("delete").and_then(Value::as_bool).unwrap_or(false) {
         return delete_type(s, ids);
     }
-    let Some(&id) = ids.first() else { return Err(not_path_type()) };
-    let align = align_param(p, OPTIONS)?;
-    let start = p.get("start").and_then(Value::as_f64).filter(|v| v.is_finite());
-    let end = end_param(p, OPTIONS)?;
-    let flip = p.get("flip").and_then(Value::as_bool);
+    let change = Change {
+        flip: p.get("flip").and_then(Value::as_bool),
+        start: p.get("start").and_then(Value::as_f64).filter(|v| v.is_finite()),
+        end: end_param(p, OPTIONS)?,
+        align: align_param(p, OPTIONS)?,
+        letters: LetterOptions::read(p)?,
+    };
     s.edit(|d, _| {
-        let wraps = d.wraps_type_on_paths();
-        let it = d.item_mut(id).ok_or(designcraft_doc::DocError::NoItem(id))?;
-        let warp = PathWarp::new(&it.path.to_bezpath(), false).wrapping(wraps);
-        let Some(pt) = it.text_frame_mut().and_then(|tf| tf.options.path.as_mut()) else { return Err(not_path_type()) };
-        move_brackets(pt, &warp, start, end);
-        if let Some(v) = flip {
-            pt.flip = v;
+        refuse_locked(d, &ids)?;
+        let mut first = None;
+        for id in &ids {
+            let now = change.apply(d, *id)?;
+            first.get_or_insert(now);
         }
-        if let Some(a) = align {
+        first.ok_or_else(not_path_type)
+    })
+}
+
+/// The options `type.pathOptions` was given.
+struct Change {
+    flip: Option<bool>,
+    start: Option<f64>,
+    end: Option<Option<f64>>,
+    align: Option<PathAlign>,
+    letters: LetterOptions,
+}
+
+impl Change {
+    /// Changes the type on path `id`; its options after that. The direction turns before the brackets
+    /// are set, so the ones given are in the new direction.
+    fn apply(&self, d: &mut Document, id: ItemId) -> Result<Value> {
+        let (warp, pt) = measured(d, id)?;
+        if self.flip.is_some_and(|flip| flip != pt.flip) {
+            (pt.start, pt.end) = warp.mirrored(pt.start, pt.end);
+            pt.flip = !pt.flip;
+        }
+        move_brackets(pt, &warp, self.start, self.end);
+        if let Some(a) = self.align {
             pt.align = a;
         }
-        Ok(json!({"start": pt.start, "end": pt.end, "flip": pt.flip, "align": pt.align}))
-    })
+        self.letters.apply(pt);
+        Ok(json!({
+            "start": pt.start,
+            "end": pt.end,
+            "flip": pt.flip,
+            "align": pt.align,
+            "effect": pt.effect,
+            "toPath": pt.to_path,
+            "spacing": pt.spacing,
+        }))
+    }
+}
+
+/// The length of the path of `id` and the options of the type on it.
+fn measured(d: &mut Document, id: ItemId) -> Result<(PathWarp, &mut PathType)> {
+    let wraps = d.wraps_type_on_paths();
+    let it = d.item_mut(id).ok_or(designcraft_doc::DocError::NoItem(id))?;
+    let warp = PathWarp::new(&it.path.to_bezpath(), false).wrapping(wraps);
+    let pt = it.text_frame_mut().and_then(|tf| tf.options.path.as_mut()).ok_or_else(not_path_type)?;
+    Ok((warp, pt))
+}
+
+fn refuse_locked(d: &Document, ids: &[ItemId]) -> Result<()> {
+    if ids.iter().any(|id| d.is_locked(*id)) { Err(EngineError::Other(LOCKED.into())) } else { Ok(()) }
+}
+
+fn path_slide(s: &mut Session, p: &Value) -> Result<Value> {
+    const ID: &str = "type.pathSlide";
+    let by = p.get("by").and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or_else(|| bad(ID, "by: a distance along the path"))?;
+    let ids = targets(s, p)?;
+    let d = &s.doc()?.doc;
+    refuse_locked(d, &ids)?;
+    let (mut slid, mut changes, mut stuck) = (Vec::with_capacity(ids.len()), false, true);
+    for id in ids {
+        let it = d.item(id).ok_or(designcraft_doc::DocError::NoItem(id))?;
+        let pt = it.text_frame().and_then(|tf| tf.options.path.as_ref()).ok_or_else(not_path_type)?;
+        let warp = d.path_type_warp(it, pt);
+        let to = warp.slid(pt.start, pt.end, by);
+        stuck &= warp.fills(pt.start, pt.end);
+        changes |= to != (pt.start, pt.end);
+        slid.push((id, to));
+    }
+    if stuck {
+        return Err(EngineError::Other(FILLS_PATH.into()));
+    }
+    let (start, end) = slid.first().map(|(_, to)| *to).ok_or_else(not_path_type)?;
+    // Type that is at the end of its path already is no undo step.
+    if changes {
+        s.edit(|d, _| {
+            for (id, to) in &slid {
+                let (_, pt) = measured(d, *id)?;
+                (pt.start, pt.end) = *to;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(json!({"start": start, "end": end}))
+}
+
+/// The undo step of a drag of the centre mark, by what its `type.pathOptions` params change.
+pub(crate) fn centre_drag_label(params: &Value) -> &'static str {
+    match (params.get("start").is_some(), params.get("flip").is_some()) {
+        (_, false) => SLIDE_TYPE,
+        (false, true) => FLIP_TYPE,
+        (true, true) => MOVE_TYPE,
+    }
 }
 
 /// Delete Type from Path: the objects stay as empty paths, selected.
 fn delete_type(s: &mut Session, ids: Vec<ItemId>) -> Result<Value> {
     s.edit(|d, sel| {
-        let locked = |id: &ItemId| d.item(*id).is_some_and(|it| it.locked || d.layer(it.layer).is_some_and(|l| l.locked));
-        if ids.iter().any(locked) {
-            return Err(EngineError::Other("This object is locked.".into()));
-        }
+        refuse_locked(d, &ids)?;
         for id in &ids {
             d.delete_type_from_path(*id)?;
         }
