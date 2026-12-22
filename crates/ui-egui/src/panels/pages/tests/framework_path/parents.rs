@@ -171,6 +171,24 @@ fn a_click_with_alt_applies_a_parent_or_bases_the_selected_one() {
     }
 }
 
+/// A parent that is still selected after Edit Parents is based on the one pressed with Alt, though the page commands act
+/// on the current page again.
+#[test]
+fn a_click_with_alt_bases_the_parent_left_selected_by_edit_parents() {
+    for vertical in [true, false] {
+        let mut h = panel(2, false, 2, vertical);
+        for edit in [json!({"on": true, "parent": "A"}), json!({"on": false})] {
+            h.state_mut().run("layout.parents.edit", edit).unwrap();
+            steps(&mut h, 3);
+        }
+        assert_eq!(chosen(&h), "A", "list: {vertical}");
+        click_mods(&mut h, "B-Parent", Modifiers::ALT);
+        let doc = document(&h);
+        assert_eq!(doc.parents[0].parent.as_ref().unwrap().based_on, Some(doc.parents[1].id), "list: {vertical}");
+        assert_eq!(applied(&h), "AA", "list: {vertical}");
+    }
+}
+
 /// A press with Alt that moves off the parent drags nothing onto the page it ends on.
 #[test]
 fn a_press_with_alt_drags_no_parent() {

@@ -256,24 +256,39 @@ pub(in crate::panels) fn select_spread_pages(
     app.ui.pages_selection = Some(crate::state::PagesSelection { uid, identity_epoch, removal_seq, checked_revision, pages, anchor });
 }
 
-/// The parent the canvas shows while parents are edited.
+/// The current parent while parents are edited.
 fn edited_parent(app: &DesignApp) -> Option<SpreadId> {
     let st = app.session.active().filter(|st| st.editing_parents)?;
     let i = crate::canvas::current_parent(app)?;
     st.doc.parents.get(i).map(|parent| parent.id)
 }
 
-/// The selected parents, in pick order with their lead and anchor: the ones picked in the list, else, while parents
-/// are edited, the one the canvas shows. The list shows exactly these as selected, and the commands act on them.
-pub(in crate::panels) fn parent_selection(app: &DesignApp) -> Selection<SpreadId> {
+/// The parents picked in the list that the active document still has, in pick order with their lead and anchor.
+fn picked_parents(app: &DesignApp) -> Selection<SpreadId> {
     let Some(st) = app.session.active() else { return Selection::default() };
     let (key, store) = ((st.uid, st.identity_epoch), &app.ui.lists.parents);
     let items: Vec<SpreadId> = store.keys_of(Some(key)).iter().copied().filter(|id| st.doc.parent_index(*id).is_some()).collect();
-    let Some(last) = items.last().copied() else { return edited_parent(app).map_or_else(Selection::default, Selection::single) };
+    let Some(last) = items.last().copied() else { return Selection::default() };
     let picked = store.selection_of(key);
     let end = |end: Option<SpreadId>| end.filter(|id| items.contains(id)).unwrap_or(last);
     let (lead, anchor) = (end(picked.and_then(|picked| picked.lead)), end(picked.and_then(|picked| picked.anchor)));
     Selection::new(items, Some(lead), Some(anchor))
+}
+
+/// `picked` once parent `id` is the current one: with it as the lead when it is one of them, else it alone.
+fn led_by(picked: Selection<SpreadId>, id: SpreadId) -> Selection<SpreadId> {
+    if picked.items.contains(&id) { Selection::new(picked.items, Some(id), picked.anchor) } else { Selection::single(id) }
+}
+
+/// The selected parents, in pick order with their lead and anchor: the ones picked in the list. While parents are edited
+/// the current one is the lead, and the only one unless it is among those picked. The list shows exactly these as
+/// selected, and the commands act on them.
+pub(in crate::panels) fn parent_selection(app: &DesignApp) -> Selection<SpreadId> {
+    let picked = picked_parents(app);
+    match edited_parent(app) {
+        Some(current) => led_by(picked, current),
+        None => picked,
+    }
 }
 
 /// The ids of [`parent_selection`].
@@ -284,8 +299,7 @@ pub(crate) fn selected_parents(app: &DesignApp) -> Vec<SpreadId> {
 /// The parent picked last in the parents list, when it belongs to the active document.
 #[cfg(test)]
 pub(crate) fn selected_parent(app: &DesignApp) -> Option<SpreadId> {
-    let st = app.session.active()?;
-    app.ui.lists.parents.selection_of((st.uid, st.identity_epoch))?.lead
+    picked_parents(app).lead
 }
 
 /// Clear all explicitly selected document pages (recording an empty selection so actions do not fall back to `cur`).
@@ -298,19 +312,25 @@ pub(in crate::panels) fn clear_page_selection(app: &mut DesignApp) {
     }
 }
 
-/// Makes `picked` the selected parents of the active document. Picking any clears the page selection.
-pub(in crate::panels) fn pick_parents(app: &mut DesignApp, picked: Selection<SpreadId>) {
+/// Keeps `picked` as the picked parents of the active document.
+fn store_parents(app: &mut DesignApp, picked: Selection<SpreadId>) {
     let Some(key) = app.session.active().map(|st| (st.uid, st.identity_epoch)) else { return };
-    let any = !picked.items.is_empty();
     let store = app.ui.lists.parents.of(key);
     *store.bound() = picked;
     store.settle(|_| true);
-    if any {
+}
+
+/// Makes `picked` the selected parents of the active document. Picking any clears the page selection, and while parents
+/// are edited makes the lead the current parent.
+pub(in crate::panels) fn pick_parents(app: &mut DesignApp, picked: Selection<SpreadId>) {
+    store_parents(app, picked);
+    if let Some(lead) = picked_parents(app).lead {
         clear_page_selection(app);
+        crate::canvas::keep_parent(app, lead);
     }
 }
 
-/// Select parent `id` (None: none) of the active document in the parents list, clearing page selection when picking a named parent.
+/// Pick parent `id` (None: none) of the active document in the parents list, as [`pick_parents`] does.
 pub(crate) fn select_parent(app: &mut DesignApp, id: Option<SpreadId>) {
     pick_parents(app, id.map_or_else(Selection::default, Selection::single));
 }
@@ -342,15 +362,42 @@ pub(super) fn clicked_parents(was: &Selection<SpreadId>, rows: &[SpreadId], id: 
     Selection::new(items, Some(id), Some(anchor))
 }
 
-/// The canvas turned to a parent (it was opened, stepped to or pressed), which takes over from the
-/// ones selected in the list.
-pub(crate) fn canvas_took_parent(app: &mut DesignApp) {
-    if let Some(key) = app.session.active().map(|st| (st.uid, st.identity_epoch)) {
-        app.ui.lists.parents.of(key).clear();
+/// Parent `id` is the current one: its row is selected, which clears the page selection. Several picked parents stay
+/// selected when it is one of them.
+pub(crate) fn select_parent_row(app: &mut DesignApp, id: SpreadId) {
+    let picked = led_by(picked_parents(app), id);
+    store_parents(app, picked);
+    clear_page_selection(app);
+}
+
+/// Keeps the parents list in step with Edit Parents. While parents are edited and no pages are selected, the current
+/// parent's row is selected, so that it still is after they are left. Leaving them without a page picked leaves the page
+/// selection unset, so that the page commands act on the current page.
+pub(crate) fn follow_parent(app: &mut DesignApp) {
+    let Some(st) = app.session.active() else { return };
+    let uid = st.uid;
+    let picked = explicit_selection(app, &st.doc);
+    if !st.editing_parents {
+        if app.ui.pages_parents_edited == Some(uid) {
+            app.ui.pages_parents_edited = None;
+            if picked.is_some_and(|pages| pages.is_empty()) {
+                app.ui.pages_selection = None;
+            }
+        }
+        return;
+    }
+    let row = edited_parent(app);
+    app.ui.pages_parents_edited = Some(uid);
+    if picked.is_none_or(|pages| pages.is_empty())
+        && let Some(id) = row
+        && picked_parents(app).lead != Some(id)
+    {
+        select_parent_row(app, id);
     }
 }
 
-/// The parent the commands on a single parent act on: the lead of the selected ones.
+/// The parent the commands on a single parent act on: the lead of the selected ones, which is the current one while
+/// parents are edited.
 pub(crate) fn target_parent(app: &DesignApp, doc: &designcraft_doc::Document) -> Option<SpreadId> {
     parent_selection(app).lead.filter(|id| doc.parent_index(*id).is_some())
 }

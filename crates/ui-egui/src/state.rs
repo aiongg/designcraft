@@ -506,6 +506,9 @@ pub struct UiState {
     /// The Pages panel's parents part as its divider was last dragged, and the height the two
     /// parts shared then (None: a few rows).
     pub pages_parents_height: Option<[f32; 2]>,
+    /// The document (its uid) whose parents were being edited when it was last active, to notice that they are left.
+    #[serde(skip)]
+    pub pages_parents_edited: Option<u64>,
     /// Pages selected in the Pages panel for one document (session-only; never carries over to
     /// another document or session).
     #[serde(skip)]
@@ -844,6 +847,7 @@ impl Default for UiState {
             hidden_panels: 0,
             skip_delete_pages_warning: false,
             pages_parents_height: None,
+            pages_parents_edited: None,
             pages_selection: None,
             pages_select_by_name: None,
             lists: Default::default(),
@@ -1041,6 +1045,8 @@ pub(crate) struct PageTarget {
     pub page: designcraft_doc::PageId,
     /// The spread that was in the middle of the view when the page was targeted.
     pub centre: designcraft_doc::SpreadId,
+    /// Picked in the Pages panel and not on the canvas, so scrolling away doesn't give it up.
+    pub kept: bool,
 }
 
 /// What the canvas texture currently shows.
