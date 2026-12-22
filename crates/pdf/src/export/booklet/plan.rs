@@ -439,7 +439,7 @@ fn plan_part(
     if let Some(bad) = asked.iter().find(|abs| doc_pages.get(**abs).is_none()) {
         return Err(PdfError::BadPage(bad.saturating_add(1)));
     }
-    let Some((pages, page_size)) = pages_of_one_size(doc_pages, opts, asked, found) else { return Ok(None) };
+    let Some((pages, page_size)) = pages_of_one_size(doc_pages, asked, found) else { return Ok(None) };
     let doc = doc_pages.doc;
     let binding = opts.binding.unwrap_or(if doc.settings.right_to_left_binding { Binding::Right } else { Binding::Left });
     let signature_size = opts.signature_size.unwrap_or(DEFAULT_SIGNATURE);
@@ -496,12 +496,7 @@ fn plan_part(
 
 /// The pages of `asked` to impose, without the blank ones when they aren't printed, and their size;
 /// `None` when none is left or they differ in size.
-fn pages_of_one_size(
-    doc_pages: &Pages<'_>,
-    opts: &BookletOptions,
-    asked: &[usize],
-    found: &mut Vec<BookletConflict>,
-) -> Option<(Vec<usize>, (f64, f64))> {
+fn pages_of_one_size(doc_pages: &Pages<'_>, asked: &[usize], found: &mut Vec<BookletConflict>) -> Option<(Vec<usize>, (f64, f64))> {
     let pages: Vec<usize> = asked.iter().copied().filter(|abs| !doc_pages.blank.contains(abs)).collect();
     match asked.len() - pages.len() {
         0 => {}
