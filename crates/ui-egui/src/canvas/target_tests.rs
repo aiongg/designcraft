@@ -398,3 +398,28 @@ fn every_reader_names_the_same_parent_whatever_changed_it() {
         last = Some(way);
     }
 }
+
+/// In a view turned by a quarter, a page is in view where the screen shows it.
+#[test]
+fn a_target_in_a_turned_view_holds_while_the_screen_shows_it() {
+    let mut h = zoomed_out(8);
+    h.state_mut().view_mut().unwrap().rotation = 1;
+    h.run_steps(2);
+    go_to_page(h.state_mut(), 3);
+    h.run_steps(2);
+    let app = h.state();
+    let xf = Xf::new(app.canvas_rect.unwrap(), app.view().unwrap());
+    // The turned view's screen area: the unrotated one with its sides swapped.
+    let screen = view_rect(app.canvas_rect.unwrap(), 1);
+    let far: Vec<usize> = (0..8).filter(|abs| ![3, 4].contains(abs)).collect();
+    for abs in far {
+        let app = h.state_mut();
+        go_to_page(app, 3);
+        let (si, b) = page_bounds(app, abs);
+        let layout = app.session.active().unwrap().canvas_layout();
+        super::view::target_pressed_page(app, layout.to_canvas(SpreadRef::Doc(si), b.center()), None);
+        let shown = layout.slot(SpreadRef::Doc(si)).unwrap().xf.transform_rect_bbox(b);
+        let on_screen = Rect::from_two_pos(xf.to_screen(Point::new(shown.x0, shown.y0)), xf.to_screen(Point::new(shown.x1, shown.y1)));
+        assert_eq!(targeted_page(app).is_some(), on_screen.intersects(screen), "page {}", abs + 1);
+    }
+}

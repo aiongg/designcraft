@@ -118,13 +118,12 @@ fn held_target(app: &DesignApp, layout: &CanvasLayout) -> Option<Held> {
     (target.kept || in_middle || (unmoved() && seen())).then_some(Held { slot: i, page: pi, in_middle })
 }
 
-/// The part of canvas rectangle `b` that `view`, in a canvas of size `rect`, shows.
+/// The part of canvas rectangle `b` that `view` shows. `rect` is the unrotated view, as `Xf::new`
+/// takes it, so its sides are already those of a view turned by a quarter.
 fn part_in_view(view: &View, rect: Rect, b: DRect) -> Option<DRect> {
     let (w, h) = (rect.width() as f64 / view.zoom, rect.height() as f64 / view.zoom);
-    let c = Point::new(view.origin.x + w / 2.0, view.origin.y + h / 2.0);
-    // A quarter turn of the view swaps its sides about its centre.
-    let (w, h) = if view.rotation % 2 == 1 { (h, w) } else { (w, h) };
-    let part = DRect::new(b.x0.max(c.x - w / 2.0), b.y0.max(c.y - h / 2.0), b.x1.min(c.x + w / 2.0), b.y1.min(c.y + h / 2.0));
+    let o = view.origin;
+    let part = DRect::new(b.x0.max(o.x), b.y0.max(o.y), b.x1.min(o.x + w), b.y1.min(o.y + h));
     (part.x1 > part.x0 && part.y1 > part.y0).then_some(part)
 }
 
