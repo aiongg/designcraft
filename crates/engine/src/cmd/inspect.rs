@@ -86,6 +86,7 @@ fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
                     let (label, label_from) = d.page_color_label(p);
                     json!({"index": abs, "name": d.page_name(abs), "bounds": [p.x, 0.0, p.x + p.width, p.height], "side": p.side,
                         "parent": p.parent.and_then(|pid| d.parents.iter().find(|x| x.id == pid)).and_then(|x| x.parent.as_ref()).map(|i| i.label()),
+                        "showParentItems": p.show_parent_items, "overridden": p.overridden,
                         "margins": p.margins, "columns": p.columns.count, "gutter": p.columns.gutter,
                         "colorLabel": label.map(|l| l.name()), "colorLabelFrom": label_from.name(),
                         "customColumns": p.columns.valid_positions(p.margin_rect().width()).is_some(),
@@ -112,8 +113,9 @@ fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
         "spreads": spreads,
         "parents": d.parents.iter().map(|p| {
             let based_on = p.parent.as_ref().and_then(|i| i.based_on).and_then(|b| d.parents.iter().find(|x| x.id == b)).and_then(|x| x.parent.as_ref()).map(|i| i.label());
-            json!({"id": p.id.0, "label": p.parent.as_ref().map(|i| i.label()), "basedOn": based_on,
-                "colorLabel": p.parent.as_ref().and_then(|i| i.color_label.as_ref()).map(|l| l.name()), "items": p.items.len()})
+            json!({"id": p.id.0, "label": p.parent.as_ref().map(|i| i.label()), "prefix": p.parent.as_ref().map(|i| &i.prefix),
+                "name": p.parent.as_ref().map(|i| &i.name), "basedOn": based_on, "showParentItems": p.pages.iter().all(|pg| pg.show_parent_items),
+                "colorLabel": p.parent.as_ref().and_then(|i| i.color_label.as_ref()).map(|l| l.name()), "origin": p.parent.as_ref().and_then(|i| i.origin.as_ref()), "items": p.items.len()})
         }).collect::<Vec<_>>(),
         "layers": d.layers,
         "stories": stories,

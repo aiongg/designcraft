@@ -201,7 +201,7 @@ impl<'r> Importer<'r> {
             let based_on = based_on.filter(|b| *b != id);
             // A parent has one label: its first page's.
             let color_label = pages.first().and_then(|(_, p)| self.page_label(p)).filter(|l| *l != PageLabel::None);
-            Some(ParentInfo { prefix, name, based_on, color_label })
+            Some(ParentInfo { prefix, name, based_on, color_label, origin: None })
         } else {
             None
         };
