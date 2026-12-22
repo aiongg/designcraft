@@ -1,7 +1,7 @@
 //! What a composed text frame paints and where, for [`BlankCheck`]: the marks `Exporter::frame_text`
 //! draws, each as a box that holds it.
 
-use super::blank::{inks, line_pad, meets, within};
+use super::blank::{inks, meets, within};
 use super::*;
 use designcraft_compose::{ComposedStory, FrameText, Line, PlacedCell, PlacedGlyph, StrokeSeg};
 
@@ -50,10 +50,11 @@ fn cell_marks(doc: &Document, cell: &PlacedCell, xf: Affine, shown: &[Rect]) -> 
     frame_marks(doc, &cell.text, text, xf * cell.text_xf(), &contents, &within(&contents, outline))
 }
 
-/// The box around a cell edge or diagonal; `None` when it paints nothing.
+/// The box around a cell edge or diagonal, a straight line whose caps, stripes or waves stay within
+/// twice its weight; `None` when it paints nothing.
 fn edge_box(seg: &StrokeSeg) -> Option<Rect> {
     let st = &seg.stroke;
-    let pad = line_pad(st.weight, 4.0);
+    let pad = 2.0 * st.weight;
     (inks(&st.color) && st.weight > 0.0).then(|| Rect::from_points(seg.a, seg.b).inflate(pad, pad))
 }
 
