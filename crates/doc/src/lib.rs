@@ -799,7 +799,7 @@ pub struct DocSettings {
     #[serde(skip_serializing_if = "ComposeUsing::is_both")]
     pub compose_using: ComposeUsing,
     /// Preferences › Type › Smart Text Reflow: whether and how pages follow the primary story.
-    #[serde(skip_serializing_if = "SmartTextReflow::is_default")]
+    #[serde(deserialize_with = "lenient_smart_text_reflow", skip_serializing_if = "SmartTextReflow::is_default")]
     pub smart_text_reflow: SmartTextReflow,
 }
 
@@ -807,8 +807,8 @@ pub struct DocSettings {
 /// removed at the end while they are empty. After a primary frame or a page is removed, the story
 /// stays as it is until one of its layout inputs changes. Reflow reads `enabled`; the other
 /// options are kept for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SmartTextReflow {
     pub enabled: bool,
     /// Where added pages go.
@@ -837,6 +837,21 @@ impl SmartTextReflow {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// Reads any JSON value, so malformed settings can't keep the document from opening: a field that is
+/// missing, of the wrong type or of a later version's value takes its default, the others are kept.
+fn lenient_smart_text_reflow<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<SmartTextReflow, D::Error> {
+    let stored = serde_json::Value::deserialize(d)?;
+    let factory = SmartTextReflow::default();
+    let flag = |key: &str, default: bool| stored.get(key).and_then(serde_json::Value::as_bool).unwrap_or(default);
+    Ok(SmartTextReflow {
+        enabled: flag("enabled", factory.enabled),
+        add_pages_to: stored.get("addPagesTo").and_then(|v| AddPagesTo::deserialize(v).ok()).unwrap_or(factory.add_pages_to),
+        limit_to_primary: flag("limitToPrimary", factory.limit_to_primary),
+        preserve_facing_spreads: flag("preserveFacingSpreads", factory.preserve_facing_spreads),
+        delete_empty_pages: flag("deleteEmptyPages", factory.delete_empty_pages),
+    })
 }
 
 /// Smart Text Reflow › Add Pages To.

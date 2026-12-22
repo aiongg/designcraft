@@ -190,3 +190,19 @@ fn a_copied_page_keeps_its_overridden_parent_items_hidden() {
         }
     }
 }
+
+/// Text placed with autoflow into the primary frame goes on in the parent's frame, its columns
+/// included, not in a frame per column.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn placed_text_autoflows_through_the_parents_frame_on_the_pages_it_adds() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.txt");
+    std::fs::write(&path, "Words keep coming and the page fills up quickly with them. ".repeat(600)).unwrap();
+    let (mut s, sid) = new_document(json!({"pages": 1, "facingPages": false, "columns": 2, "primaryTextFrame": true}));
+    let frame = doc(&s).story(sid).unwrap().frames[0];
+    let r = s.execute("file.place", &json!({"path": path, "frame": frame.0, "autoflow": true})).unwrap();
+    assert!(r["pagesAdded"].as_u64().unwrap() > 1, "{r}");
+    assert_eq!((&r["overset"], &r["story"]), (&json!(false), &json!(sid.0)));
+    assert_overrides(&doc(&s), sid);
+}
