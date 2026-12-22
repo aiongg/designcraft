@@ -20,7 +20,9 @@ Ask your print provider before you set overprint by hand. It affects automatic t
 
 ## Check it
 
-Turn on **View > Overprint Preview** to see how the inks mix. **[Paper]** or white set to overprint disappears in print, and Preflight warns about it.
+Turn on **View > Overprint Preview** to see how the inks mix. To see it on paper, print with a composite color and tick **Simulate Overprint** under **Output**. Spot colors then print as process colors, so don't use it for separations or final production.
+
+**[Paper]** or white set to overprint disappears in print, and Preflight warns about it.
 
 ## When to use it
 

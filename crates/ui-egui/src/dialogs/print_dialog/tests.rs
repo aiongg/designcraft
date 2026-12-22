@@ -531,6 +531,28 @@ fn separations_screen_and_choose_inks_for_the_job() {
     assert!(d.b("allSpotsToProcess"));
 }
 
+/// Under Simulate Overprint the dialog names the spots that print as process, as the Ink Manager has them now.
+#[test]
+fn simulate_overprint_names_the_spots_it_converts() {
+    let mut app = kit::app(1, false);
+    for name in ["Gold", "Navy"] {
+        app.run("swatch.create", json!({"name": name, "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}})).unwrap();
+    }
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    go(&mut h, "Output");
+    kit::steps(&mut h, 2);
+    assert!(!says(&h, "print as process colors"), "Leave Unchanged can't simulate it");
+    kit::pick_named_like(&mut h, "Color", 0, "Composite RGB");
+    kit::steps(&mut h, 2);
+    assert!(says(&h, "Spot colors (Gold, Navy) print as process colors"));
+    for (options, noted) in [(json!({"ink": "Gold", "toProcess": true}), true), (json!({"allToProcess": true}), false)] {
+        h.state_mut().run("ink.options", options).unwrap();
+        kit::steps(&mut h, 2);
+        assert!(!says(&h, "(Gold") && says(&h, "Spot colors (Navy)") == noted);
+    }
+}
+
 /// The Ink Manager opened from Print gives the draft back, on OK and on Cancel, and the ink list shows its edits.
 #[test]
 fn the_ink_manager_returns_to_the_print_dialog() {
