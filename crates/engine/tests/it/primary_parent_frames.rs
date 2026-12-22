@@ -169,3 +169,24 @@ fn a_copy_of_a_primary_frame_on_a_page_is_an_ordinary_frame() {
     assert!(!d.item(copy).unwrap().is_primary_text_frame());
     assert!(d.item(parent).unwrap().is_primary_text_frame());
 }
+
+/// A copy of a page hides the parent items the page hides, primary or not: they don't show under
+/// its copies of their overrides.
+#[test]
+fn a_copied_page_keeps_its_overridden_parent_items_hidden() {
+    for (command, params) in
+        [("layout.pages.duplicateSpread", json!({"spread": 0})), ("layout.createAlternate", json!({"name": "Wide", "width": 900, "height": 600}))]
+    {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 1, "facingPages": false})).unwrap();
+        s.execute("frame.create", &json!({"spread": {"kind": "parent", "index": 0}, "rect": [100, 100, 200, 200]})).unwrap();
+        s.execute("layout.overrideParentItems", &json!({"page": 0})).unwrap();
+        s.execute(command, &params).unwrap();
+        let d = doc(&s);
+        assert_eq!(d.page_count(), 2, "{command}");
+        for (_, si, _) in d.pages() {
+            assert_eq!(d.spreads[si].items.len(), 1, "{command}");
+            assert!(d.shown_parent_items(SpreadRef::Doc(si), 0).is_empty(), "{command}");
+        }
+    }
+}

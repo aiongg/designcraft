@@ -798,6 +798,57 @@ pub struct DocSettings {
     /// document.
     #[serde(skip_serializing_if = "ComposeUsing::is_both")]
     pub compose_using: ComposeUsing,
+    /// Preferences › Type › Smart Text Reflow: whether and how pages follow the primary story.
+    #[serde(skip_serializing_if = "SmartTextReflow::is_default")]
+    pub smart_text_reflow: SmartTextReflow,
+}
+
+/// Smart Text Reflow of a document: pages follow the primary story, added while it oversets and
+/// removed at the end while they are empty. After a primary frame or a page is removed, the story
+/// stays as it is until one of its layout inputs changes. Reflow reads `enabled`; the other
+/// options are kept for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SmartTextReflow {
+    pub enabled: bool,
+    /// Where added pages go.
+    pub add_pages_to: AddPagesTo,
+    /// Only the primary story reflows, not every story threaded across pages.
+    pub limit_to_primary: bool,
+    /// Pages are added and removed so that the ones after them keep their side of the spine.
+    pub preserve_facing_spreads: bool,
+    /// Pages that hold nothing but empty frames of the story go.
+    pub delete_empty_pages: bool,
+}
+
+impl Default for SmartTextReflow {
+    fn default() -> Self {
+        SmartTextReflow {
+            enabled: true,
+            add_pages_to: AddPagesTo::EndOfStory,
+            limit_to_primary: true,
+            preserve_facing_spreads: true,
+            delete_empty_pages: true,
+        }
+    }
+}
+
+impl SmartTextReflow {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Smart Text Reflow › Add Pages To.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AddPagesTo {
+    /// After the page of the story's last frame.
+    #[default]
+    EndOfStory,
+    EndOfDocument,
+    /// After the last page of the section the story ends in.
+    EndOfSection,
 }
 
 fn is_true(b: &bool) -> bool {
@@ -980,6 +1031,7 @@ impl Default for DocSettings {
             epub_split: EpubSplit::Off,
             output: DocOutput::default(),
             compose_using: ComposeUsing::Both,
+            smart_text_reflow: SmartTextReflow::default(),
         }
     }
 }

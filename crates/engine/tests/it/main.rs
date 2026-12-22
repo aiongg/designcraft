@@ -52,6 +52,7 @@ mod save_readability;
 mod save_state_atomicity;
 #[cfg(not(target_arch = "wasm32"))]
 mod scripting_guide;
+mod smart_text_reflow_settings;
 mod story_marks;
 mod stroke_tint_range;
 mod structure;

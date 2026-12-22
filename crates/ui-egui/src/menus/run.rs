@@ -1032,7 +1032,7 @@ pub(crate) fn factory_document_preferences() -> Value {
     let du = designcraft_engine::Prefs::default().default_units;
     let mut settings = designcraft_doc::DocSettings { horizontal_units: du.horizontal_units, ..designcraft_doc::DocSettings::default() };
     du.apply(&mut settings, false);
-    serde_json::to_value(settings).unwrap_or_default()
+    designcraft_engine::cmd::prefs::document_settings(&settings).unwrap_or_default()
 }
 
 /// The Preferences fields of the document settings `doc` (in `document.preferences` form), its measures in its own
@@ -1043,6 +1043,9 @@ pub(crate) fn document_preference_fields(f: &mut Value, doc: &Value) {
     f["rulerOrigin"] = doc["rulerOrigin"].clone();
     f["overprintBlack"] = doc["overprintBlack"].clone();
     f["glyphFallback"] = doc["glyphFallback"].clone();
+    for k in crate::dialogs::preferences::SMART_TEXT_REFLOW {
+        f[format!("smartTextReflow.{k}")] = doc["smartTextReflow"][k].clone();
+    }
     for k in ["superscriptSize", "superscriptPosition", "subscriptSize", "subscriptPosition"] {
         f[format!("adv.{k}")] = json!(format!("{}", doc["advancedType"][k].as_f64().unwrap_or(0.0)));
     }
