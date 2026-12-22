@@ -70,7 +70,7 @@ fn active(app: &DesignApp) -> Option<(DocKey, std::sync::Arc<Document>)> {
 fn selected(app: &DesignApp) -> Vec<String> {
     let Some((key, doc)) = active(app) else { return Vec::new() };
     let picked = app.ui.lists.trap_presets.keys_of(Some(key));
-    trapping::rows(&doc).into_iter().map(|r| r.name).filter(|n| picked.contains(n)).collect()
+    trapping::rows_named(&doc, |name| picked.iter().any(|n| n == name)).into_iter().map(|r| r.name).collect()
 }
 
 /// Selects the presets `names` of the active document in the panel and scrolls to the last one.
