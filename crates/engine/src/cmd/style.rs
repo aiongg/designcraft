@@ -36,7 +36,7 @@ pub(crate) use shortcut::drop_adopted_taken as drop_adopted_taken_shortcuts;
 pub(crate) use shortcut::drop_taken as drop_taken_shortcuts;
 pub(crate) use swatch_list::{Brought, SwatchHere, bring_swatch};
 use swatches::{add_to_swatches, create_swatch, new_swatch, swatch_options};
-pub use swatches::{edit_swatches, parse_color, read_color};
+pub use swatches::{edit_swatches, read_color};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![

@@ -196,11 +196,6 @@ pub(super) fn new_swatch(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(made)
 }
 
-/// [`read_color`] without its reason.
-pub fn parse_color(v: &Value) -> Option<designcraft_color::Color> {
-    read_color(v).ok()
-}
-
 /// A colour parameter in any form the commands take: a hex string, an RGB array, `{c, m, y, k}`,
 /// `{gray}` or `{model, …}`. The error starts "bad color" and, for an object, names the first field that
 /// is missing or, in a `{model, …}` form, out of its range.
