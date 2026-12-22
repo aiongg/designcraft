@@ -147,14 +147,7 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
 
 /// The layout of a job that goes out as the PDF of its pages, which the printer puts on its paper, `given_paper` when that is
 /// known.
-fn fitted_by_printer(
-    doc: &Document,
-    p: &Value,
-    sheets: &[PageSheet],
-    given_paper: Option<&PrintPaper>,
-    shrink: bool,
-    film: Film,
-) -> Result<Value> {
+fn fitted_by_printer(doc: &Document, p: &Value, sheets: &[PageSheet], given_paper: Option<&PrintPaper>, shrink: bool, film: Film) -> Result<Value> {
     let shown = shown_sheet(p, sheets.len())?;
     let sheet = sheets.get(shown).ok_or_else(|| bad(ID, "nothing to print"))?;
     let mut warnings = Vec::new();

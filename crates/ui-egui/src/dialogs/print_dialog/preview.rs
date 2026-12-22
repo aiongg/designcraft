@@ -15,8 +15,8 @@ use designcraft_geom::{Unit, format_measure};
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
-use super::textures::{PagePicture, PageTextures, Pages};
 use super::setup::{PaperChoice, paper_choice};
+use super::textures::{PagePicture, PageTextures, Pages};
 use super::{job_params, refusal, setup};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
