@@ -722,6 +722,26 @@ fn typing_a_measure_leaves_the_other_fields_alone() {
     assert_eq!(others(&h), before);
 }
 
+/// The dialog shows each time it is opened, however it was closed before.
+#[test]
+fn the_dialog_shows_again_after_cancel_and_escape() {
+    let mut app = app(4);
+    opened(&mut app, json!({}));
+    let mut h = window(app);
+    for round in ["Cancel", "Escape", "Cancel"] {
+        assert!(kit::picker_shows(&h, "Booklet Type", "2-up Saddle Stitch"), "before {round}");
+        if round == "Cancel" {
+            kit::click(&mut h, BUTTON, "Cancel", 0);
+        } else {
+            kit::key(&mut h, Key::Escape, Modifiers::NONE);
+        }
+        assert!(h.state().ui.dialog.is_none(), "{round} closes it");
+        open(h.state_mut(), &json!({})).unwrap();
+        kit::steps(&mut h, 6);
+    }
+    assert!(kit::picker_shows(&h, "Booklet Type", "2-up Saddle Stitch"));
+}
+
 /// A script's options fill the fields; a paper the menu doesn't list is a custom size of it, and an option without a field, or
 /// one that can't be read, is refused, not dropped.
 #[test]

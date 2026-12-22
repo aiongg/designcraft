@@ -189,7 +189,10 @@ fn booklet(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, mut d: Dialo
     buttons.extend(actions.iter().map(|action| button(action, (*action == PRINT) == prints)));
 
     let mut request = None;
-    let dialog = frame(app, ctx, text("Print Booklet"), ID, WIDTH, enabled).close_on_enter(false).remember(SIZE).buttons(buttons);
+    // The draft says whether the dialog is open. Without the binding, the size's key would keep that too, and a dialog once cancelled
+    // would stay closed.
+    let dialog =
+        frame(app, ctx, text("Print Booklet"), ID, WIDTH, enabled).close_on_enter(false).opened(Bind::given(true)).remember(SIZE).buttons(buttons);
     let answer = {
         let cell = std::cell::RefCell::new((&mut *app, &mut d, &mut *runtime));
         let out = egui::Area::new(egui::Id::unique("print_booklet_host")).order(egui::Order::Foreground).show(ctx, |ui| {
