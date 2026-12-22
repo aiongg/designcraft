@@ -1,13 +1,11 @@
-//! Window › Output › Preflight: whether the active document is checked, with which profile, the
-//! issues last found, and the page and item each one leads to. Also the profile menu, which the
+//! Window › Output › Preflight: whether the active document is checked and with which profile, over
+//! the issues last found ([`list`]). Also the profile menu, which the
 //! status bar shows too, and the steps that keep a profile in the document.
 
-use craft_behavior::Proposal;
-use craft_theme::ControlSize;
 use craft_ui_widgets::buttons::{Button, IconButton};
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _, Trigger};
-use craft_ui_widgets::display::{Divider, Elide, Shade, Text};
+use craft_ui_widgets::display::{Divider, Shade, Text};
 use craft_ui_widgets::menu::{Menu, MenuItem};
 use craft_ui_widgets::primitives::IconSpec;
 use craft_ui_widgets::style::{TypeRole, Variant};
@@ -17,15 +15,19 @@ use designcraft_engine::preflight_profile::{PreflightProfile, RULES};
 use designcraft_engine::presets::{self, Source};
 use serde_json::json;
 
-use super::properties::{block, sub};
 use crate::DesignApp;
-use crate::theme::Tokens;
-use crate::widgets::{FIELD_H, divider};
+
+mod list;
 
 /// The panel menu's commands.
 pub(crate) const OPTIONS_COMMAND: &str = "app.preflightOptions";
 pub(crate) const PROFILES_COMMAND: &str = "app.defineProfiles";
 pub(crate) const FOR_ALL_COMMAND: &str = "app.preflightForAll";
+pub(crate) const ROW_LIMIT_COMMAND: &str = "app.preflightRowLimit";
+pub(crate) const REPORT_COMMAND: &str = "app.preflightSaveReport";
+pub(crate) const BEFORE_OUTPUT_COMMAND: &str = "app.preflightBeforeOutput";
+
+pub(crate) use list::{PanelState, check_now, dot, page_range, set_page_range};
 
 /// Command `id` as the panel menu's row names it. The parameter tells the row from Quick Apply's pick of the same
 /// command, which Quick Apply runs itself; the commands don't read it.
@@ -36,7 +38,9 @@ pub(crate) fn menu_command(id: &str) -> craft_keymap::CommandRef {
 /// The Preflight panel's own menu rows, which the dock shows on its tab strip.
 pub(crate) fn menu_rows() -> Vec<craft_ui_widgets::menu::PanelRow> {
     use craft_ui_widgets::menu::PanelRow;
-    [OPTIONS_COMMAND, PROFILES_COMMAND, FOR_ALL_COMMAND].map(|id| PanelRow::Command(menu_command(id))).into()
+    [OPTIONS_COMMAND, PROFILES_COMMAND, FOR_ALL_COMMAND, ROW_LIMIT_COMMAND, REPORT_COMMAND, BEFORE_OUTPUT_COMMAND]
+        .map(|id| PanelRow::Command(menu_command(id)))
+        .into()
 }
 
 /// The definitions of [`menu_rows`]'s commands for the board, labelled in `lang`; the app runs them.
@@ -47,6 +51,9 @@ pub(crate) fn menu_defs(lang: &str) -> Vec<craft_keymap::CommandDef> {
         def(OPTIONS_COMMAND, "Preflight Options…"),
         def(PROFILES_COMMAND, "Define Profiles…"),
         def(FOR_ALL_COMMAND, "Enable Preflight for All Documents").with_kind(CommandKind::Toggle),
+        def(ROW_LIMIT_COMMAND, "Limit Number Of Rows Per Error…"),
+        def(REPORT_COMMAND, "Save Report…"),
+        def(BEFORE_OUTPUT_COMMAND, "Check Before Export, Print And Package").with_kind(CommandKind::Toggle),
     ]
 }
 
@@ -187,77 +194,6 @@ fn profile_notes(app: &DesignApp, used: &Resolved) -> Vec<String> {
     out
 }
 
-/// A result is a navigation target, never a row index or whichever item happens to be selected.
-/// Keep the worker's last-known issues visible, but a held press cannot follow a new document
-/// incarnation, revision, item, page, kind or message.
-fn preflight_issue_button(app: &DesignApp, ui: &mut egui::Ui, issue: &designcraft_engine::cmd::preflight::Issue, page: Option<&str>) -> bool {
-    let owner = app.session.active().map(|st| (st.uid, st.identity_epoch, st.revision));
-    let id = ui.make_persistent_id(("preflight_issue", owner, issue.severity, issue.kind, &issue.message, issue.item, issue.page));
-    let target_exists = app.session.active().is_some_and(|st| {
-        issue.item.is_none_or(|id| st.doc.item(designcraft_doc::ItemId(id)).is_some()) && issue.page.is_none_or(|p| p < st.doc.page_count())
-    });
-    let sign = if issue.is_error() { "⛔" } else { "⚠" };
-    let text = format!("{sign}  {}", issue.message);
-    // Page and item context distinguish identical messages and expose the complete action name.
-    let name = match (page, issue.item) {
-        (Some(page), Some(item)) => format!("{text} · page {page} · item {item}"),
-        (Some(page), None) => format!("{text} · page {page}"),
-        (None, Some(item)) => format!("{text} · item {item}"),
-        (None, None) => text,
-    };
-    // The row reads as the native one did: the sign at the panel's edge, the whole message wrapped beside it, and the
-    // page on a line of its own under the message. The button covers the row and keeps the complete name as its
-    // accessible name; its face paints nothing, for the sign and message laid over it (they take no input).
-    const PAD_Y: f32 = 2.0;
-    let width = ui.available_width();
-    let mut mark = Text::new(sign).role(TypeRole::Label).enabled(target_exists);
-    let mark_size = mark.measure_in(ui, Proposal::Ideal);
-    let indent = mark_size.x + 4.0;
-    let room = (width - indent).max(40.0);
-    let mut message = Text::new(issue.message.clone()).role(TypeRole::Label).enabled(target_exists);
-    let height = message.measure_in(ui, Proposal::Width(room)).y.max(mark_size.y);
-    let row = block(ui, height + 2.0 * PAD_Y);
-    let clicked =
-        Button::new(name).painted("").id(id).enabled(target_exists).size(ControlSize::Sm).variant(Variant::GHOST).show_at(ui, row).clicked();
-    mark.show_at(ui, sub(row, 0.0, PAD_Y, mark_size.x, mark_size.y));
-    message.show_at(ui, sub(row, indent, PAD_Y, room, height));
-    if let Some(page) = page {
-        let mut line = Text::new(format!("page {page}")).role(TypeRole::Caption).shade(Shade::Muted).elide(Elide::End);
-        let line_h = line.measure_in(ui, Proposal::Ideal).y;
-        let at = block(ui, line_h);
-        line.show_at(ui, sub(at, indent, 0.0, room, line_h));
-    }
-    clicked
-}
-
-/// The Preflight panel's status: Preflight is off, Checking, No errors, or the error and warning counts.
-fn preflight_status(app: &DesignApp, live: bool, checking: bool, issues: &[designcraft_engine::cmd::preflight::Issue], errors: usize) -> String {
-    if !live {
-        crate::i18n::tr(&app.ui.language, "Preflight is off").to_string()
-    } else if checking {
-        crate::i18n::tr(&app.ui.language, "Checking").to_string()
-    } else if issues.is_empty() {
-        crate::i18n::tr(&app.ui.language, "No errors").to_string()
-    } else {
-        format!(
-            "{}, {}",
-            crate::i18n::count_label(&app.ui.language, "errors", errors),
-            crate::i18n::count_label(&app.ui.language, "warnings", issues.len() - errors)
-        )
-    }
-}
-
-/// The colour of the Preflight status dot: dim when off or checking, green without errors, red with them.
-fn preflight_dot(t: &Tokens, live: bool, checking: bool, errors: usize) -> egui::Color32 {
-    if !live || checking {
-        t.text_dim
-    } else if errors == 0 {
-        t.good
-    } else {
-        t.bad
-    }
-}
-
 /// Goes to a Preflight issue: selects its item and shows its page.
 fn preflight_go_to(app: &mut DesignApp, issue: &designcraft_engine::cmd::preflight::Issue) {
     if let Some(id) = issue.item {
@@ -294,25 +230,7 @@ pub fn preflight_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
         Text::new(note).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
     }
     ui.add_space(4.0);
-    let live = crate::preflight_worker::live(app);
-    let found = crate::preflight_worker::issues(app, ui.ctx());
-    // The active document's first check hasn't ended.
-    let checking = live && found.is_none() && app.session.active().is_some();
-    let issues = found.unwrap_or_default();
-    let errors = issues.iter().filter(|i| i.is_error()).count();
-    let b = block(ui, FIELD_H);
-    // The status dot is drawing only; the status text after it is what is read out.
-    let t = Tokens::get(ui.ctx());
-    ui.painter().circle_filled(sub(b, 0.0, 6.0, 10.0, 10.0).center(), 4.5, preflight_dot(&t, live, checking, errors));
-    Text::new(preflight_status(app, live, checking, &issues, errors)).show_at(ui, sub(b, 16.0, 0.0, (b.width() - 16.0).max(40.0), FIELD_H));
-    divider(ui);
-    for i in issues.iter() {
-        let page = i.page.filter(|_| app.session.active().is_some()).map(|p| app.session.page_label(p));
-        // The row shows the issue's page on its own line, under the message.
-        if preflight_issue_button(app, ui, i, page.as_deref()) {
-            preflight_go_to(app, i);
-        }
-    }
+    list::show(app, ui);
 }
 
 #[cfg(test)]
@@ -320,6 +238,7 @@ mod ui_preflight_navigation_tests {
     use super::*;
     use designcraft_doc::{Document, ItemId, Selection};
     use designcraft_engine::cmd::preflight::Issue;
+    use egui::accesskit::Role;
     use egui::{Event, Key, Modifiers, PointerButton, vec2};
     use egui_kittest::{
         Harness,
@@ -406,13 +325,8 @@ mod ui_preflight_navigation_tests {
     }
 
     fn name(app: &DesignApp, issue: &Issue) -> String {
-        let text = format!("{}  {}", if issue.severity == "error" { "⛔" } else { "⚠" }, issue.message);
-        match (issue.page.map(|p| app.session.page_label(p)), issue.item) {
-            (Some(page), Some(item)) => format!("{text} · page {page} · item {item}"),
-            (Some(page), None) => format!("{text} · page {page}"),
-            (None, Some(item)) => format!("{text} · item {item}"),
-            (None, None) => text,
-        }
+        let place = issue.page.map(|p| app.session.page_label(p));
+        list::row_name(&app.ui.language, issue, place.as_deref())
     }
 
     fn harness(mut app: DesignApp) -> Harness<'static, DesignApp> {
@@ -427,8 +341,7 @@ mod ui_preflight_navigation_tests {
                     ready = true;
                     return;
                 }
-                let _ =
-                    craft_ui_widgets::runtime::inspect::record(ui, egui::Id::NULL.with("preflight_issue_test_region"), |ui| preflight_panel(app, ui));
+                preflight_panel(app, ui);
             },
             app,
         );
@@ -455,8 +368,8 @@ mod ui_preflight_navigation_tests {
     fn pointer(h: &mut Harness<'_, DesignApp>, pos: egui::Pos2, pressed: bool) {
         frame(h, Some(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }));
     }
-    fn click(h: &mut Harness<'_, DesignApp>, label: &str) {
-        let pos = h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect().center();
+    fn click(h: &mut Harness<'_, DesignApp>, role: Role, label: &str) {
+        let pos = h.get_by_role_and_label(role, label).rect().center();
         frame(h, Some(Event::PointerMoved(pos)));
         pointer(h, pos, true);
         pointer(h, pos, false);
@@ -470,29 +383,28 @@ mod ui_preflight_navigation_tests {
         key_event(h, key, false);
         idle(h, 3);
     }
-    fn tab_to(h: &mut Harness<'_, DesignApp>, label: &str) {
-        let count = h.query_all_by_role(egui::accesskit::Role::Button).count();
-        for _ in 0..count + 1 {
-            if h.get_by_role_and_label(egui::accesskit::Role::Button, label).is_focused() {
-                return;
+    /// Tab to the tree, then Down to the row.
+    fn keys_to(h: &mut Harness<'_, DesignApp>, label: &str) {
+        for _ in 0..12 {
+            if h.query_all_by_role(Role::TreeItem).any(|n| n.is_focused()) {
+                break;
             }
             key(h, Key::Tab);
         }
-        assert!(h.get_by_role_and_label(egui::accesskit::Role::Button, label).is_focused(), "natural Tab reaches the exact real issue row");
+        key(h, Key::Home);
+        for _ in 0..12 {
+            if h.get_by_role_and_label(Role::TreeItem, label).is_focused() {
+                return;
+            }
+            key(h, Key::ArrowDown);
+        }
+        panic!("the keys never reach {label}");
     }
     fn issue_rows(h: &Harness<'_, DesignApp>) -> usize {
-        h.query_all_by(|n| n.role() == egui::accesskit::Role::Button && n.label().is_some_and(|l| l.starts_with(['⛔', '⚠']))).count()
+        h.query_all_by_role(Role::TreeItem).count()
     }
-    fn sdk_row(h: &Harness<'_, DesignApp>, label: &str) {
-        let record = craft_ui_widgets::runtime::inspect::recorded(&h.ctx, egui::Id::NULL.with("preflight_issue_test_region")).unwrap();
-        let matches: Vec<_> = record
-            .elements
-            .iter()
-            .filter(|element| element.component == "Button" && element.facts.as_ref().and_then(|facts| facts.name.as_deref()) == Some(label))
-            .collect();
-        assert_eq!(matches.len(), 1, "the complete actual issue name resolves to one real SDK Button");
-        assert!(!matches[0].facts.as_ref().unwrap().disabled);
-        assert_eq!(h.get_all_by_role_and_label(egui::accesskit::Role::Button, label).count(), 1);
+    fn one_row(h: &Harness<'_, DesignApp>, label: &str) {
+        assert_eq!(h.get_all_by_role_and_label(Role::TreeItem, label).count(), 1, "one row has the complete name");
     }
 
     fn assert_navigation(h: &Harness<'_, DesignApp>, item: u64, page: usize, before: &[QuietDoc], journal_len: usize) {
@@ -517,7 +429,7 @@ mod ui_preflight_navigation_tests {
         let embed =
             |h: &Harness<'_, DesignApp>, label: &str| h.query_by_role_and_label(Role::Button, label).map(|n| n.accesskit_node().is_disabled());
         assert_eq!(embed(&h, "Embed this profile"), Some(true), "a built-in is not embedded");
-        click(&mut h, "Profile: [Basic]");
+        click(&mut h, Role::Button, "Profile: [Basic]");
         let row = h.query_all_by(|n| n.label().as_deref() == Some("Proof")).next().expect("the user profile's row").rect().center();
         frame(&mut h, Some(Event::PointerMoved(row)));
         pointer(&mut h, row, true);
@@ -525,13 +437,13 @@ mod ui_preflight_navigation_tests {
         idle(&mut h, 3);
         assert_eq!(resolved(&h.state().session).name, "Proof");
         assert!(h.query_all_by(|n| n.label().is_some_and(|l| l.contains("Overset"))).next().is_none(), "the profile's rules are in force");
-        click(&mut h, "Embed this profile");
+        click(&mut h, Role::Button, "Embed this profile");
         assert_eq!(resolved(&h.state().session).source, Source::Document);
         assert_eq!(embed(&h, "Remove embedded profile"), Some(false));
     }
 
     #[test]
-    fn ui_preflight_sdk_pointer_targets_duplicate_messages_on_distinct_pages_without_editing() {
+    fn ui_preflight_pointer_targets_duplicate_messages_on_distinct_pages_without_editing() {
         let (mut app, items) = fixture();
         let ctx = egui::Context::default();
         let a = issue(&mut app, &ctx, items[0], "overset");
@@ -543,10 +455,9 @@ mod ui_preflight_navigation_tests {
         let mut h = harness(app);
         let before = quiet(h.state());
         for (at, page) in [(1, 1), (0, 0)] {
-            assert_eq!(h.get_all_by_role_and_label(egui::accesskit::Role::Button, &names[at]).count(), 1);
-            sdk_row(&h, &names[at]);
+            one_row(&h, &names[at]);
             let journal = h.state().session.journal.len();
-            click(&mut h, &names[at]);
+            click(&mut h, Role::TreeItem, &names[at]);
             assert_navigation(&h, items[at], page, &before, journal);
             let after = h.state().session.journal.clone();
             idle(&mut h, 3);
@@ -555,26 +466,26 @@ mod ui_preflight_navigation_tests {
     }
 
     #[test]
-    fn ui_preflight_sdk_natural_tab_enter_and_space_target_actual_error_and_warning() {
+    fn ui_preflight_natural_keys_and_enter_target_actual_error_and_warning() {
         let (mut app, items) = fixture();
         let ctx = egui::Context::default();
         let error = issue(&mut app, &ctx, items[1], "overset");
         let warning = issue(&mut app, &ctx, items[2], "emptyText");
         assert_eq!((error.severity, warning.severity), ("error", "warning"));
-        let targets = [(name(&app, &error), items[1], 1, Key::Enter), (name(&app, &warning), items[2], 2, Key::Space)];
+        let targets = [(name(&app, &error), items[1], 1), (name(&app, &warning), items[2], 2)];
         let mut h = harness(app);
         let before = quiet(h.state());
-        for (label, item, page, activate) in targets {
-            sdk_row(&h, &label);
+        for (label, item, page) in targets {
+            one_row(&h, &label);
             let journal = h.state().session.journal.clone();
             let selection = h.state().session.active().unwrap().selection.clone();
-            tab_to(&mut h, &label);
-            assert_eq!(h.state().session.journal, journal, "Tab is navigation only, not activation");
+            keys_to(&mut h, &label);
+            assert_eq!(h.state().session.journal, journal, "moving to a row does not go to it");
             assert_eq!(h.state().session.active().unwrap().selection, selection);
-            let focused = h.get_by_role_and_label(egui::accesskit::Role::Button, &label).accesskit_node().id();
+            let focused = h.get_by_role_and_label(Role::TreeItem, &label).accesskit_node().id();
             let actual_focus: Vec<_> = h.query_all_by(|n| n.is_focused()).map(|n| n.accesskit_node().id()).collect();
             assert_eq!(actual_focus, vec![focused], "one actual AX-focused issue stop before activation");
-            key(&mut h, activate);
+            key(&mut h, Key::Enter);
             assert_navigation(&h, item, page, &before, journal.len());
         }
     }
@@ -597,7 +508,7 @@ mod ui_preflight_navigation_tests {
         assert!(h.query_by_label(&status).is_some());
         let before = quiet(h.state());
         let journal = h.state().session.journal.len();
-        click(&mut h, &label);
+        click(&mut h, Role::TreeItem, &label);
         assert_navigation(&h, items[2], 2, &before, journal);
         h.state_mut().run("file.new", json!({"title": "Clean Preflight"})).unwrap();
         idle(&mut h, 3);
@@ -621,7 +532,7 @@ mod ui_preflight_navigation_tests {
             let target = issue(&mut app, &ctx, items[1], "overset");
             let label = name(&app, &target);
             let mut h = harness(app);
-            let pos = h.get_by_role_and_label(egui::accesskit::Role::Button, &label).rect().center();
+            let pos = h.get_by_role_and_label(Role::TreeItem, &label).rect().center();
             frame(&mut h, Some(Event::PointerMoved(pos)));
             pointer(&mut h, pos, true);
             let old_uid = h.state().session.active().unwrap().uid;
@@ -656,7 +567,7 @@ mod ui_preflight_navigation_tests {
             let current = issue(h.state_mut(), &ctx, items[1], "overset");
             let fresh = name(h.state(), &current);
             let journal = h.state().session.journal.len();
-            click(&mut h, &fresh);
+            click(&mut h, Role::TreeItem, &fresh);
             assert_navigation(&h, items[1], 1, &before, journal);
         }
     }
@@ -668,7 +579,7 @@ mod ui_preflight_navigation_tests {
         let target = issue(&mut app, &ctx, items[0], "overset");
         let label = name(&app, &target);
         let mut h = harness(app);
-        tab_to(&mut h, &label);
+        keys_to(&mut h, &label);
         key_event(&mut h, Key::Enter, true);
         let doc = h.state().session.active().unwrap().doc.as_ref().clone();
         h.state_mut().run("file.new", json!({})).unwrap();
@@ -682,7 +593,7 @@ mod ui_preflight_navigation_tests {
         idle(&mut h, 3);
         assert_eq!(h.state().session.journal, journal, "held Enter cannot retarget the new document");
         assert_quiet(h.state(), &before, None);
-        tab_to(&mut h, &label);
+        keys_to(&mut h, &label);
         let journal = h.state().session.journal.len();
         key(&mut h, Key::Enter);
         assert_navigation(&h, items[0], 0, &before, journal);
@@ -695,13 +606,13 @@ mod ui_preflight_navigation_tests {
         let old = issue(&mut app, &ctx, items[1], "overset");
         let old_label = name(&app, &old);
         let mut h = harness(app);
-        let pos = h.get_by_role_and_label(egui::accesskit::Role::Button, &old_label).rect().center();
+        let pos = h.get_by_role_and_label(Role::TreeItem, &old_label).rect().center();
         frame(&mut h, Some(Event::PointerMoved(pos)));
         pointer(&mut h, pos, true);
         h.state_mut().run("selection.set", json!({"ids": [items[1]]})).unwrap();
         h.state_mut().run("edit.clear", json!({})).unwrap();
         frame(&mut h, None);
-        assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, &old_label).is_none());
+        assert!(h.query_by_role_and_label(Role::TreeItem, &old_label).is_none());
         let before = quiet(h.state());
         let journal = h.state().session.journal.clone();
         pointer(&mut h, pos, false);
@@ -711,7 +622,7 @@ mod ui_preflight_navigation_tests {
         let fresh = issue(h.state_mut(), &ctx, items[0], "overset");
         let fresh_label = name(h.state(), &fresh);
         let journal = h.state().session.journal.len();
-        click(&mut h, &fresh_label);
+        click(&mut h, Role::TreeItem, &fresh_label);
         assert_navigation(&h, items[0], 0, &before, journal);
     }
 
@@ -738,10 +649,10 @@ mod ui_preflight_navigation_tests {
         for _ in 0..3 {
             step(&mut h, None);
         }
-        assert_eq!(h.get_all_by_role_and_label(egui::accesskit::Role::Button, &label).count(), 1);
+        assert_eq!(h.get_all_by_role_and_label(Role::TreeItem, &label).count(), 1);
         let before = quiet(&h.state().app);
         let journal = h.state().app.session.journal.len();
-        let pos = h.get_by_role_and_label(egui::accesskit::Role::Button, &label).rect().center();
+        let pos = h.get_by_role_and_label(Role::TreeItem, &label).rect().center();
         step(&mut h, Some(Event::PointerMoved(pos)));
         for pressed in [true, false] {
             step(&mut h, Some(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }));
@@ -760,5 +671,53 @@ mod ui_preflight_navigation_tests {
             step(&mut h, None);
         }
         assert_eq!(h.state().app.session.journal, journal);
+    }
+
+    /// Left closes the focused category and keeps its count, also over a visit to another document; Right opens it.
+    #[test]
+    fn ui_preflight_a_category_closes_and_opens_by_key_and_stays_so_per_document() {
+        let (mut app, items) = fixture();
+        let ctx = egui::Context::default();
+        let row = issue(&mut app, &ctx, items[2], "emptyText");
+        let row = name(&app, &row);
+        let mut h = harness(app);
+        let category = "Text (3)";
+        keys_to(&mut h, category);
+        key(&mut h, Key::ArrowLeft);
+        assert!(h.query_by_role_and_label(Role::TreeItem, &row).is_none());
+        h.state_mut().run("file.new", json!({})).unwrap();
+        idle(&mut h, 3);
+        h.state_mut().run("file.activate", json!({"index": 0})).unwrap();
+        idle(&mut h, 3);
+        one_row(&h, category);
+        assert!(h.query_by_role_and_label(Role::TreeItem, &row).is_none(), "it is still closed");
+        keys_to(&mut h, category);
+        key(&mut h, Key::ArrowRight);
+        one_row(&h, &row);
+    }
+
+    /// The Pages field limits the rows; text that names no page keeps the last range and says so.
+    #[test]
+    fn ui_preflight_page_range_limits_the_rows_and_survives_a_bad_one() {
+        let (mut app, items) = fixture();
+        let ctx = egui::Context::default();
+        let rows = [(0, "overset"), (1, "overset"), (2, "emptyText")].map(|(at, kind)| {
+            let found = issue(&mut app, &ctx, items[at], kind);
+            name(&app, &found)
+        });
+        let mut h = harness(app);
+        let shown = |h: &Harness<'_, DesignApp>| rows.each_ref().map(|row| h.query_by_role_and_label(Role::TreeItem, row).is_some());
+        h.state_mut().run("app.preflightPageRange", json!({"text": "1, 3"})).unwrap();
+        idle(&mut h, 3);
+        assert_eq!(shown(&h), [true, false, true]);
+        for bad in ["abc", "99"] {
+            assert!(h.state_mut().run("app.preflightPageRange", json!({"text": bad})).is_err());
+            idle(&mut h, 3);
+            assert_eq!(shown(&h), [true, false, true], "{bad}");
+            assert!(h.query_by_label(&format!("Page range not understood: {bad}")).is_some());
+        }
+        h.state_mut().run("app.preflightPageRange", json!({"text": ""})).unwrap();
+        idle(&mut h, 3);
+        assert_eq!(shown(&h), [true, true, true]);
     }
 }

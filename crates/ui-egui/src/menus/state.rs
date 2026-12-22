@@ -230,6 +230,7 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
         },
         "edit.dynamicSpelling" => app.ui.dynamic_spelling,
         "app.preflightForAll" => app.session.prefs.preflight.enable_for_all,
+        "app.preflightBeforeOutput" => app.session.prefs.preflight.check_before_output,
         "app.language" => app.ui.language == params.get("lang").and_then(Value::as_str).unwrap_or(""),
         "app.flattener" => app.ui.pdf_export.resolved_flatten(&app.ui.flattener) == params.get("preset").and_then(Value::as_str).unwrap_or(""),
         "window.taskBar" => app.ui.task_bar,

@@ -22,6 +22,7 @@ pub const MENUS: &[(&str, &[&str])] = &[
             "-",
             "ui:app.exportPdf",
             "ui:app.exportBatch",
+            "ui:app.preflightNow",
             "ui:app.packageDialog",
             "cmd:file.print",
             "ui:app.printBooklet",

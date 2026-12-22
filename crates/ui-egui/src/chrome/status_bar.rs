@@ -134,7 +134,7 @@ mod framework {
         let status = app.ui.status.clone();
         let mut asks: Vec<Ask> = Vec::new();
         let preflight_count = if !live_preflight {
-            format!("{} ▾", tr("Preflight off"))
+            format!("{} ▾", tr("Off"))
         } else {
             match errors {
                 // The active document's first check hasn't ended.
@@ -147,11 +147,6 @@ mod framework {
                     )
                 }
             }
-        };
-        let dot = match errors {
-            None => t.text_dim,
-            Some(0) => t.good,
-            Some(_) => t.bad,
         };
         // The bar is as tall as its small controls: a panel given less (the native bar's 17 pt) hides members that don't fit it whole.
         egui::Panel::bottom("status_bar").frame(egui::Frame::NONE).resizable(false).show(ui, |ui| {
@@ -217,7 +212,7 @@ mod framework {
                 asks.extend(panels::preflight::profile_menu(app, ui, &profile, &profile_caption, "status_profile").map(Ask::PreflightProfile));
                 // Preflight: overset text is an error.
                 Picture::painter("", ThumbAspect::SQUARE, move |cx, rect| {
-                    cx.painter.circle_filled(rect.center(), 4.0, dot);
+                    panels::preflight::dot(&cx.painter, &t, rect.center(), errors, live_preflight);
                 })
                 .id_salt("status_preflight_light")
                 .show(ui);

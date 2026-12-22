@@ -528,6 +528,31 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "{name?} — the Preflight Profile Editor on that user profile, on a copy of that built-in or the document's profile, or on a new profile",
     ),
     (
+        "app.preflightNow",
+        "Preflight…",
+        None,
+        "{} — shows the Preflight panel and checks the document now, whether or not live preflight is on → {errors, warnings}",
+    ),
+    ("app.preflightRowLimit", "Limit Number Of Rows Per Error…", None, "{} — how many issues of each kind the Preflight panel lists"),
+    (
+        "app.preflightSaveReport",
+        "Save Report…",
+        None,
+        "{path?, format?: txt|pdf} — writes a preflight report of the pages the panel lists; asks for the file when no path is given, and its extension chooses the format (`preflight.report`)",
+    ),
+    (
+        "app.preflightBeforeOutput",
+        "Check Before Export, Print And Package",
+        None,
+        "{on?: bool (default: toggle)} — whether the Export PDF, Print and Package dialogs tell of preflight errors before they go on (`preflight.options` checkBeforeOutput)",
+    ),
+    (
+        "app.preflightPageRange",
+        "Preflight Page Range",
+        None,
+        "{text: \"1-8, 3\"} — the Pages field of the Preflight panel: lists only the issues of these pages; empty lists all",
+    ),
+    (
         "app.preflightOptions",
         "Preflight Options…",
         None,

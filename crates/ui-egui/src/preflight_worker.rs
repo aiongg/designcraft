@@ -204,28 +204,47 @@ fn issues_at(app: &mut DesignApp, ctx: &egui::Context, now: f64) -> Option<Arc<V
         // Issues found under another profile or scope are not this one's.
         return state.found.iter().find(|f| f.of.uid == of.uid && f.of.rules == of.rules).map(|f| Arc::clone(&f.issues));
     }
-    let _ = (ctx, now);
-    let issues = Arc::new(check_document_with(
-        &doc,
-        &cache,
-        of.path.as_deref().map(std::path::Path::new),
-        &of.rules.profile,
-        of.rules.scope,
-        &mut LinkListChecks::default(),
-    ));
-    #[cfg(test)]
-    {
-        state.inline_checks += 1;
+    let _ = ctx;
+    Some(state.check_here(of, &doc, &cache, now))
+}
+
+/// The issues of the active document as it is now: those found for this state of it, else those
+/// of a check made here. `None` without a document.
+pub(crate) fn current(app: &mut DesignApp) -> Option<Arc<Vec<Issue>>> {
+    let (of, doc) = Checked::new(app)?;
+    let cache = Arc::clone(&app.session.cache);
+    match app.preflight.found.iter().find(|f| f.of.same(&of)) {
+        Some(found) => Some(Arc::clone(&found.issues)),
+        None => Some(app.preflight.check_here(of, &doc, &cache, 0.0)),
     }
-    state.keep(Found {
-        of,
-        issues: Arc::clone(&issues),
-        #[cfg(not(target_arch = "wasm32"))]
-        took: Duration::ZERO,
-        #[cfg(not(target_arch = "wasm32"))]
-        asked_at: now,
-    });
-    Some(issues)
+}
+
+impl State {
+    /// Checks `doc`, which is state `of`, on this thread and keeps what it finds.
+    fn check_here(&mut self, of: Checked, doc: &Document, cache: &Cache, now: f64) -> Arc<Vec<Issue>> {
+        let _ = now;
+        let issues = Arc::new(check_document_with(
+            doc,
+            cache,
+            of.path.as_deref().map(std::path::Path::new),
+            &of.rules.profile,
+            of.rules.scope,
+            &mut LinkListChecks::default(),
+        ));
+        #[cfg(test)]
+        {
+            self.inline_checks += 1;
+        }
+        self.keep(Found {
+            of,
+            issues: Arc::clone(&issues),
+            #[cfg(not(target_arch = "wasm32"))]
+            took: Duration::ZERO,
+            #[cfg(not(target_arch = "wasm32"))]
+            asked_at: now,
+        });
+        issues
+    }
 }
 
 /// How long a check that took `took` stays current.

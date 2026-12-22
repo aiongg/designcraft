@@ -506,7 +506,7 @@ fn preflight_toggle_updates_panel_and_status_bar_and_skips_edits() {
 
     assert_eq!(h.get_by_role_and_label(Role::CheckBox, "On").accesskit_node().toggled(), Some(Toggled::True));
     assert!(painted(&h, "1 error ▾"));
-    assert!(h.query_all_by(|n| n.role() == Role::Button && n.label().is_some_and(|l| l.contains("Overset"))).next().is_some());
+    assert!(h.query_all_by(|n| n.role() == Role::TreeItem && n.label().is_some_and(|l| l.contains("Overset"))).next().is_some());
 
     let before_dirty = h.state().app.session.active().unwrap().is_dirty();
     let before_undo = h.state().app.session.active().unwrap().history.undo.len();
@@ -516,8 +516,8 @@ fn preflight_toggle_updates_panel_and_status_bar_and_skips_edits() {
     assert!(!super::live(&h.state().app));
     assert_eq!(h.get_by_role_and_label(Role::CheckBox, "On").accesskit_node().toggled(), Some(Toggled::False));
     assert!(h.query_by_label("Preflight is off").is_some());
-    assert!(h.query_all_by(|n| n.role() == Role::Button && n.label().is_some_and(|l| l.contains("Overset"))).next().is_none());
-    assert!(painted(&h, "Preflight off ▾"));
+    assert!(h.query_all_by(|n| n.role() == Role::TreeItem && n.label().is_some_and(|l| l.contains("Overset"))).next().is_none());
+    assert!(painted(&h, "Off ▾"));
     assert_eq!(h.state().app.session.active().unwrap().is_dirty(), before_dirty);
     assert_eq!(h.state().app.session.active().unwrap().history.undo.len(), before_undo);
 
@@ -543,7 +543,7 @@ fn preflight_toggle_updates_panel_and_status_bar_and_skips_edits() {
     assert!(super::live(&h.state().app));
     assert!(painted(&h, "1 error ▾"));
     assert_eq!(h.get_by_role_and_label(Role::CheckBox, "On").accesskit_node().toggled(), Some(Toggled::True));
-    assert!(h.query_all_by(|n| n.role() == Role::Button && n.label().is_some_and(|l| l.contains("Overset"))).next().is_some());
+    assert!(h.query_all_by(|n| n.role() == Role::TreeItem && n.label().is_some_and(|l| l.contains("Overset"))).next().is_some());
 
     // Keyboard toggle via Space works without trapping Tab focus.
     h.get_by_role_and_label(Role::CheckBox, "On").focus();

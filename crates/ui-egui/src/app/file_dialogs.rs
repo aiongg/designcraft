@@ -289,7 +289,20 @@ impl DesignApp {
         bound: Bound,
         then: impl FnOnce(&mut DesignApp, String) -> Result<Value, String> + 'static,
     ) -> Result<Value, String> {
-        self.ask_save_with(name, None, bound, Box::new(then), None)
+        self.ask_save_with(name, &[], None, bound, Box::new(then), None)
+    }
+
+    /// As [`DesignApp::ask_save`], for a file in one of several formats, each a name and its extension: the
+    /// extension of the file chosen tells which.
+    #[track_caller]
+    pub(crate) fn ask_save_as(
+        &mut self,
+        name: &str,
+        formats: &[(&str, &str)],
+        bound: Bound,
+        then: impl FnOnce(&mut DesignApp, String) -> Result<Value, String> + 'static,
+    ) -> Result<Value, String> {
+        self.ask_save_with(name, formats, None, bound, Box::new(then), None)
     }
 
     /// As [`DesignApp::ask_save`], starting in `folder`, and running `cancelled` when the dialog is
@@ -304,13 +317,14 @@ impl DesignApp {
         then: impl FnOnce(&mut DesignApp, String) -> Result<Value, String> + 'static,
         cancelled: impl FnOnce(&mut DesignApp) + 'static,
     ) -> Result<Value, String> {
-        self.ask_save_with(name, folder, bound, Box::new(then), Some(Box::new(cancelled)))
+        self.ask_save_with(name, &[], folder, bound, Box::new(then), Some(Box::new(cancelled)))
     }
 
     #[track_caller]
     fn ask_save_with(
         &mut self,
         name: &str,
+        formats: &[(&str, &str)],
         folder: Option<PathBuf>,
         bound: Bound,
         then: Box<dyn FnOnce(&mut DesignApp, String) -> Result<Value, String>>,
@@ -331,7 +345,10 @@ impl DesignApp {
             if let Some(folder) = folder {
                 dialog = dialog.directory(folder);
             }
-            if let Some(ext) = &ext {
+            for (name, ext) in formats {
+                dialog = dialog.filter(*name, &[*ext]);
+            }
+            if let Some(ext) = ext.as_ref().filter(|_| formats.is_empty()) {
                 dialog = dialog.filter(ext.to_ascii_uppercase(), &[ext.as_str()]);
             }
             self.ask_file(dialog, bound, Step::Save { ext, then, cancelled });
@@ -339,7 +356,7 @@ impl DesignApp {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = (folder, bound, then, cancelled);
+            let _ = (formats, folder, bound, then, cancelled);
             Err(NO_PICKER.into())
         }
     }

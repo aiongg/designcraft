@@ -439,6 +439,15 @@ fn check(s: &mut Session, profile: &PreflightProfile, scope: Scope) -> Vec<Issue
     issues
 }
 
+/// The active document's issues under its profile and the scope of the Preflight Options, the rules
+/// that run only in an explicit check included.
+pub fn check_active(s: &mut Session) -> Result<Vec<Issue>> {
+    s.doc()?;
+    let profile = resolved(s).profile;
+    let scope = s.prefs.preflight.scope();
+    full_check(s, &profile, scope)
+}
+
 /// [`check`], with the rules that run only in an explicit check (`RuleDef::live`) when `profile`
 /// has them on.
 fn full_check(s: &mut Session, profile: &PreflightProfile, scope: Scope) -> Result<Vec<Issue>> {
