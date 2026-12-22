@@ -191,6 +191,14 @@ impl DesignApp {
                 }
                 UiRequest::Dialog { id, params } => dialogs::replace_dialog(self, dialogs::Dialog::new(&id, params)),
                 UiRequest::View { params } => canvas::apply_view_request(self, &params),
+                UiRequest::Status { text, params } => {
+                    let mut said = crate::i18n::tr(&self.ui.language, &text).to_owned();
+                    for (name, value) in params.as_object().into_iter().flatten() {
+                        let value = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+                        said = said.replace(&format!("{{{name}}}"), &value);
+                    }
+                    self.status_announced(said);
+                }
                 UiRequest::Pick { purpose, params } => {
                     let _ = params;
                     let _ = self.pick_and_open(&purpose);

@@ -7,8 +7,9 @@
 //! - `ui.docking`: the panel layout in use and the focused panel
 //! - `ui.menu.list`: flattened menu tree
 //! - `ui.tool.select {tool}`, `ui.tool.list`
-//! - `ui.pointer {events:[{kind: down|drag|up|move|doubleclick, x, y, space?: "doc"|"screen", mods?}], mods?}`:
-//!   drive the active tool through the same path as the mouse; an event's `mods` replace the request's
+//! - `ui.pointer {events:[{kind: down|drag|up|move|doubleclick, x, y, space?: "doc"|"screen", t?, mods?}], mods?}`:
+//!   drive the active tool through the same path as the mouse; an event's `mods` replace the request's,
+//!   `t` is its time in milliseconds
 //! - `ui.key {key, shift?, alt?, cmd?}`: synthetic keyboard input
 //! - `ui.clipboard.set {text}` / `ui.clipboard.get`: the clipboard control requests copy to and paste
 //!   from, in place of the system clipboard (another application's copy; what Copy and Cut wrote)
@@ -382,7 +383,11 @@ fn control_pointer(app: &mut DesignApp, ctx: &egui::Context, p: &Value) -> Outco
             Err(e) => return err(e),
         };
         let clicks = e.get("clicks").and_then(Value::as_u64).map_or(1, |n| n.clamp(1, 255) as u8);
-        parsed.push(PointerEvent { kind, pos, mods, clicks });
+        let time = match PointerEvent::time_param(e) {
+            Ok(t) => t,
+            Err(e) => return err(e),
+        };
+        parsed.push(PointerEvent { kind, pos, mods, clicks, time });
     }
     let mut last = None;
     for event in &parsed {
