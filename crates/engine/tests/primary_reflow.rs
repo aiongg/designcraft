@@ -147,19 +147,23 @@ fn undoing_a_later_removal_keeps_the_earlier_one() {
 }
 
 #[test]
-fn overset_left_by_an_interaction_reflows_on_the_next_edit() {
+fn overset_left_by_an_interaction_reflows_when_it_ends_in_its_undo_step() {
     let (mut s, sid, _) = primary_chain();
     let before = s.doc().unwrap().doc.clone();
     let first = before.story(sid).unwrap().frames[0];
     let inset = before.item(first).unwrap().text_frame().unwrap().options.inset.map(|v| v + 36.0);
     s.begin_interaction("Inset").unwrap();
     s.preview("object.textFrameOptions", json!({"ids": [first.0], "inset": inset})).unwrap();
-    s.commit_interaction().unwrap();
+    assert_eq!(s.doc().unwrap().doc.page_count(), before.page_count(), "no page comes and goes while the gesture is on");
     assert!(compose::compose_story(&s.doc().unwrap().doc, sid, &Default::default()).is_overset());
-    s.execute("frame.create", &json!({"rect": [10, 10, 20, 20], "content": "unassigned"})).unwrap();
+    let undo = s.doc().unwrap().history.undo.len();
+    s.commit_interaction().unwrap();
     let d = &s.doc().unwrap().doc;
     assert!(d.page_count() > before.page_count());
     assert!(!compose::compose_story(d, sid, &Default::default()).is_overset());
+    assert_eq!(s.doc().unwrap().history.undo.len(), undo + 1);
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!(Arc::ptr_eq(&s.doc().unwrap().doc, &before));
 }
 
 #[test]
@@ -174,10 +178,11 @@ fn removing_the_neighbour_of_an_empty_tail_frame_prunes_its_page() {
     assert_eq!(s.doc().unwrap().doc.page_of_item(ItemId(id)), Some(page));
     s.execute("text.select", &json!({"story": sid.0, "anchor": 0, "focus": d.story(sid).unwrap().len()})).unwrap();
     s.execute("text.delete", &json!({})).unwrap();
-    let kept = s.doc().unwrap().doc.page_count();
-    assert_eq!(kept, d.page_count(), "the other object keeps the empty frame's page");
+    let kept = s.doc().unwrap().doc.clone();
+    assert!(kept.item(last).is_some(), "the other object keeps the empty frame and its page");
     s.execute("edit.clear", &json!({"ids": [id]})).unwrap();
-    assert!(s.doc().unwrap().doc.page_count() < kept);
+    assert!(s.doc().unwrap().doc.page_count() < kept.page_count());
+    assert!(s.doc().unwrap().doc.item(last).is_none());
 }
 
 #[test]

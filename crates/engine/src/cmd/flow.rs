@@ -1,7 +1,9 @@
 //! How autoflow sets the frames that hold the rest of a story: which pages it uses, where it adds
 //! pages, and the frames it makes on them.
 
-use designcraft_doc::{Document, StoryId};
+use std::collections::HashMap;
+
+use designcraft_doc::{AddPagesTo, Document, PageId, PageSide, SmartTextReflow, StoryId};
 pub(crate) use designcraft_tools::FlowMode;
 use serde_json::Value;
 
@@ -18,7 +20,12 @@ pub(crate) enum AddPages {
     Never,
     /// Right after the page of the story's last frame.
     AfterStory,
-    /// At the end of the document.
+    /// After the last page of the section the story's last frame is in.
+    SectionEnd,
+    /// After the last page of the alternate layout the story's last frame is in; of the document,
+    /// when it has one layout.
+    LayoutEnd,
+    /// At the end of the document, like the page there.
     DocumentEnd,
 }
 
@@ -29,6 +36,8 @@ pub(crate) enum FlowFrames {
     PerColumn,
     /// One frame on the live area, with the page's columns.
     LiveArea,
+    /// One frame of one column on the live area.
+    OneColumn,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -37,6 +46,9 @@ pub(crate) struct FlowOptions {
     pub following: bool,
     pub add: AddPages,
     pub frames: FlowFrames,
+    /// Add one more page, its frame left empty, where the pages after the added ones would change
+    /// sides without it.
+    pub keep_sides: bool,
     /// Pages to add before giving up.
     pub max_pages: usize,
 }
@@ -45,7 +57,7 @@ impl FlowOptions {
     /// Autoflow from a command: a frame per column on the pages that follow, then on pages added
     /// at the end of the document.
     pub(crate) fn auto(max_pages: usize) -> Self {
-        FlowOptions { following: true, add: AddPages::DocumentEnd, frames: FlowFrames::PerColumn, max_pages }
+        FlowOptions { following: true, add: AddPages::DocumentEnd, frames: FlowFrames::PerColumn, keep_sides: false, max_pages }
     }
 
     /// Fixed-page autoflow: like autoflow on the document's own pages, adding none.
@@ -53,10 +65,27 @@ impl FlowOptions {
         FlowOptions { add: AddPages::Never, ..Self::auto(0) }
     }
 
-    /// Smart Text Reflow of the primary story: pages right after its last frame's.
-    pub(crate) fn primary(max_pages: usize) -> Self {
-        FlowOptions { following: false, add: AddPages::AfterStory, frames: FlowFrames::LiveArea, max_pages }
+    /// Smart Text Reflow of the `primary` story, or of another one: only on pages it adds, where
+    /// `settings` say.
+    pub(crate) fn reflow(settings: SmartTextReflow, primary: bool, max_pages: usize) -> Self {
+        let add = match settings.add_pages_to {
+            AddPagesTo::EndOfStory => AddPages::AfterStory,
+            AddPagesTo::EndOfSection => AddPages::SectionEnd,
+            AddPagesTo::EndOfDocument => AddPages::LayoutEnd,
+        };
+        let frames = if primary { FlowFrames::LiveArea } else { FlowFrames::OneColumn };
+        FlowOptions { following: false, add, frames, keep_sides: settings.preserve_facing_spreads, max_pages }
     }
+}
+
+/// The side of the spine each document page is on.
+pub(crate) fn page_sides(d: &Document) -> HashMap<PageId, PageSide> {
+    d.pages().map(|(_, _, p)| (p.id, p.side)).collect()
+}
+
+/// Whether the pages of `d` that `sides` lists are on those sides still.
+pub(crate) fn keeps_sides(d: &Document, sides: &HashMap<PageId, PageSide>) -> bool {
+    d.pages().all(|(_, _, p)| sides.get(&p.id).is_none_or(|side| *side == p.side))
 }
 
 /// The flow mode `p` asks for, one of `modes`: `flow`, or the older `autoflow` flag (true: `auto`),

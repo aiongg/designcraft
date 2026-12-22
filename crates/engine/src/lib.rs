@@ -27,6 +27,7 @@ pub mod math;
 pub mod presets;
 pub mod profile;
 pub mod recovery;
+pub mod reflow;
 pub mod sample;
 pub mod script;
 pub mod separations;
@@ -1642,7 +1643,7 @@ impl Session {
 
     /// The same post-edit layout sequence for ordinary edits and isolated Book TOC candidates.
     fn layout_after_edit(&mut self, spec: &CommandSpec, before: Option<&(u64, Arc<Document>, Selection)>) {
-        if spec.undoable && self.active().is_some_and(|st| st.doc.settings.smart_text_reflow.enabled) {
+        if spec.undoable {
             let old = before.filter(|(uid, _, _)| self.active().is_some_and(|st| st.uid == *uid)).map(|(_, doc, _)| doc.as_ref());
             if !self.active().is_some_and(|st| cmd::primary_frame::keeps_pages(spec.id, old, &st.doc)) {
                 self.smart_reflow(old);
@@ -1668,17 +1669,23 @@ impl Session {
     /// Auto-size frames fit the text the command changed, in the same undo step.
     fn autosize_changed(&mut self, spec: &CommandSpec, before: Option<&(u64, Arc<Document>, Selection)>) {
         if spec.undoable
-            && let Some(st) = self.active_mut()
+            && let Some(st) = self.active()
         {
-            let prev = before.filter(|(uid, _, _)| *uid == st.uid).map(|(_, d, _)| d.as_ref());
-            if prev.is_none_or(|p| !std::ptr::eq(p, st.doc.as_ref())) {
-                let todo = autosize::candidates(&st.doc, prev);
-                if !todo.is_empty() {
-                    let mut d = (*st.doc).clone();
-                    if autosize::fit(&mut d, todo) {
-                        st.doc = Arc::new(d);
-                        st.bump_revision();
-                    }
+            let uid = st.uid;
+            self.autosize_since(before.filter(|(old, _, _)| *old == uid).map(|(_, d, _)| d.as_ref()));
+        }
+    }
+
+    /// Auto-size frames fit the text that changed since the active document was `prev`.
+    pub(crate) fn autosize_since(&mut self, prev: Option<&Document>) {
+        let Some(st) = self.active_mut() else { return };
+        if prev.is_none_or(|p| !std::ptr::eq(p, st.doc.as_ref())) {
+            let todo = autosize::candidates(&st.doc, prev);
+            if !todo.is_empty() {
+                let mut d = (*st.doc).clone();
+                if autosize::fit(&mut d, todo) {
+                    st.doc = Arc::new(d);
+                    st.bump_revision();
                 }
             }
         }
@@ -1779,84 +1786,6 @@ impl Session {
             if st.reflow_holds.len() > st.history.limit.max(1) {
                 st.reflow_holds.remove(0);
             }
-        }
-    }
-
-    /// Smart Text Reflow for the primary story: add threaded pages while it oversets; remove
-    /// trailing pages whose only object is an empty frame of it. After a command removes a
-    /// primary frame or a page, do neither until one of the story's layout inputs changes.
-    fn smart_reflow(&mut self, before: Option<&Document>) {
-        let Some(st) = self.active() else { return };
-        if st.interaction.is_some() {
-            return;
-        }
-        let Some(sid) = st.doc.settings.primary_story else { return };
-        let Some(story) = st.doc.story(sid) else { return };
-        // Removing a page or a primary frame is deliberate, even when the remaining text
-        // becomes overset: remember this reduced document.
-        let removed = before.filter(|doc| doc.settings.primary_story == Some(sid)).is_some_and(|old| {
-            if old.page_count() > st.doc.page_count() {
-                return true;
-            }
-            old.story(sid).filter(|previous| previous.frames != story.frames).is_some_and(|previous| {
-                let remaining: std::collections::BTreeSet<_> = story.frames.iter().copied().collect();
-                previous.frames.iter().any(|frame| !remaining.contains(frame))
-            })
-        });
-        if removed {
-            self.hold_reflow(sid, before);
-            return;
-        }
-        // Use the renderer's existing dependency policy, including when its cache is cold.
-        // No composition or independent document comparison is needed.
-        if !st.reflow_holds.is_empty()
-            && let Some(current) = Cache::inputs_of(&st.doc, sid)
-            && st.reflow_holds.iter().any(|(held, doc)| *held == sid && Cache::inputs_of(doc, sid).as_ref() == Some(&current))
-        {
-            return;
-        }
-        let cs = self.cache.get(&st.doc, sid, None);
-        let overset = cs.overset_at.is_some();
-        let empty_tail = story.frames.len() > 1 && story.frames.last().is_some_and(|f| cs.frame(*f).is_none_or(|ft| ft.range.is_empty()));
-        if !overset && !empty_tail {
-            return;
-        }
-        let mut d = (*st.doc).clone();
-        if overset {
-            let _ = cmd::place_text_autoflow(&mut d, sid, cmd::flow::FlowOptions::primary(500), "Smart Text Reflow");
-            // The rest fits on no page: no new revision or undo step for it.
-            if d.page_count() == st.doc.page_count() && d.story(sid).is_some_and(|s| s.frames == story.frames) {
-                return;
-            }
-        } else {
-            // Drop the last pages while all they hold is empty frames of the story.
-            let mut removed_any = false;
-            while let Some(story) = d.story(sid) {
-                let Some(&last) = story.frames.last() else { break };
-                let Some(page) = d.page_of_item(last) else { break };
-                let cs = designcraft_compose::compose_story(&d, sid, &Default::default());
-                let on_page: Vec<_> =
-                    d.spreads.iter().flat_map(|sp| sp.items.iter()).map(|i| i.id).filter(|id| d.page_of_item(*id) == Some(page)).collect();
-                let empty = |id: &designcraft_doc::ItemId| story.frames.contains(id) && cs.frame(*id).is_none_or(|ft| ft.range.is_empty());
-                if page + 1 != d.page_count() || d.page_count() < 2 || !on_page.iter().all(empty) || on_page.len() >= story.frames.len() {
-                    break;
-                }
-                if on_page.iter().any(|id| d.remove_item(*id).is_err()) || d.delete_pages(&[page]).is_err() {
-                    break;
-                }
-                removed_any = true;
-            }
-            // Nothing to remove (for example the last page holds another object): keep the
-            // document as it is, so the command records no undo step.
-            if !removed_any {
-                return;
-            }
-        }
-        if let Some(st) = self.active_mut() {
-            let prev_doc = st.doc.clone();
-            st.doc = Arc::new(d);
-            st.remap_pasteboards(&prev_doc);
-            st.bump_revision();
         }
     }
 

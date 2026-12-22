@@ -43,6 +43,11 @@ pub enum UiRequest {
         /// The text started in the first frame of the thread, not in the frame clicked.
         from_first_frame: bool,
     },
+    /// Smart Text Reflow added or removed pages with the edit: say how many.
+    PagesReflowed {
+        added: usize,
+        removed: usize,
+    },
     /// Open a file picker for the given purpose (`place`, `open`, `saveAs`, `export`).
     Pick {
         purpose: String,
@@ -590,10 +595,20 @@ impl Session {
                     st.bump_revision();
                 }
             }
-            let prev_doc = it.doc.clone();
+            st.remap_pasteboards(&it.doc);
+            // Smart Text Reflow waits for the gesture to end, and is part of its undo step.
+            let (settled, selection) = (st.doc.clone(), st.selection.clone());
+            let command = it.preview.as_ref().map_or("", |(id, _)| id.as_str());
+            if !crate::cmd::primary_frame::keeps_pages(command, Some(&it.doc), &settled) {
+                self.smart_reflow(Some(&it.doc));
+            }
+            let st = self.doc_mut()?;
+            if !Arc::ptr_eq(&settled, &st.doc) {
+                crate::cmd::guides::keep_selection_valid(st, Some((&settled, &selection)), "");
+                self.autosize_since(Some(&settled));
+            }
+            self.doc_mut()?.shrink_pasteboards();
             let entry = HistoryEntry { label: it.label, doc: it.doc, selection: it.selection, pasteboard_bounds: it.pasteboard_bounds };
-            st.remap_pasteboards(&prev_doc);
-            st.shrink_pasteboards();
             self.record_undo_entry(entry);
         }
         if let Some((c, p)) = it.preview {
