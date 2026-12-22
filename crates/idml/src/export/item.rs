@@ -97,6 +97,7 @@ impl<'a> Ex<'a> {
         if tag != "Group" && !it.path.is_empty() {
             props.push(path_geometry(&it.path));
         }
+        props.extend(super::common::drop_shadow_local_angle_label(&it.effects.drop_shadow));
         let mut el = with_props(el, props);
         self.append_transparency(&mut el, it, os);
         if let Content::Text(t) = &it.content {
@@ -199,7 +200,7 @@ impl<'a> Ex<'a> {
         let id = uid(it.id.0);
         let group_flags = it.is_group() && (it.isolate || it.knockout);
         let object = it.transparency(Level::Object).unwrap_or_default();
-        if object.any() || styled || group_flags {
+        if object.any() || styled || group_flags || has_dormant_drop_shadow(&object.effects.drop_shadow) {
             let mut t = self.transparency_el("TransparencySetting", &object, styled, &id);
             if group_flags {
                 let mut c = crate::xml::to_craft(&t);
@@ -252,7 +253,7 @@ impl<'a> Ex<'a> {
         let transparency = craft_idml::model::TransparencySetting {
             blend_mode: Some(names::blend_out(t.blend).into()),
             opacity: Some(f64::from(t.opacity) * 100.0),
-            drop_shadow: (ds.on || styled).then(|| {
+            drop_shadow: (ds.on || has_dormant_drop_shadow(ds) || styled).then(|| {
                 let a = self.d.light_angle(ds.angle, ds.global_light).to_radians();
                 craft_idml::model::DropShadowValues {
                     mode: Some(if ds.on { "Drop" } else { "None" }.into()),
@@ -350,7 +351,11 @@ impl<'a> Ex<'a> {
                 }
             }),
         };
-        crate::xml::from_craft(transparency.to_el_named(element, id_prefix))
+        let mut out = crate::xml::from_craft(transparency.to_el_named(element, id_prefix));
+        if let Some(ds_el) = out.find_mut("DropShadowSetting") {
+            set_drop_shadow_attrs(ds_el, ds);
+        }
+        out
     }
 
     /// Notes whether an effect of `e` that is on has settings the package has no value for: the export says so once.
@@ -378,9 +383,9 @@ impl<'a> Ex<'a> {
         let mut out = Vec::new();
         self.note_lost_settings(e);
         let ds = &e.drop_shadow;
-        if ds.on || all {
+        if ds.on || has_dormant_drop_shadow(ds) || all {
             let a = self.d.light_angle(ds.angle, ds.global_light).to_radians();
-            out.push(crate::xml::from_craft(
+            let mut ds_el = crate::xml::from_craft(
                 craft_idml::model::DropShadowValues {
                     mode: Some(if ds.on { "Drop" } else { "None" }.into()),
                     x_offset: Some(-ds.distance * a.cos()),
@@ -392,7 +397,9 @@ impl<'a> Ex<'a> {
                     blend_mode: Some(names::blend_out(ds.mode).into()),
                 }
                 .to_el(),
-            ));
+            );
+            set_drop_shadow_attrs(&mut ds_el, ds);
+            out.push(ds_el);
         }
         if e.feather > 0.0 || all {
             let corners = match e.feather_options.corners {
@@ -722,6 +729,18 @@ fn rendering_intent_out(intent: designcraft_color::cms::Intent) -> &'static str 
         Intent::RelativeColorimetric => "RelativeColorimetric",
         Intent::AbsoluteColorimetric => "AbsoluteColorimetric",
     }
+}
+
+/// Whether a drop shadow that is off has settings to keep for when it is turned on.
+fn has_dormant_drop_shadow(ds: &designcraft_doc::DropShadow) -> bool {
+    !ds.on && *ds != designcraft_doc::DropShadow::default()
+}
+
+fn set_drop_shadow_attrs(ds_el: &mut El, ds: &designcraft_doc::DropShadow) {
+    ds_el.set("Noise", names::num(ds.noise));
+    ds_el.set("KnockedOut", ds.knockout);
+    ds_el.set("UseGlobalLight", ds.global_light);
+    ds_el.set("HonorOtherEffects", ds.honors_effects);
 }
 
 #[cfg(test)]
