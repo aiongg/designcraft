@@ -893,6 +893,10 @@ pub struct Session {
     pub loaded_queue: std::collections::VecDeque<LoadedPlace>,
     /// The caption the next click places ([`Session::waiting_caption`]).
     pub(crate) pending_caption: Option<PendingCaption>,
+    /// The host applies what the background checks of linked files find as it comes in
+    /// ([`Session::poll_link_checks`]), as the window does every frame. Its commands then never wait for a disk to learn
+    /// where a file is.
+    pub background_links: bool,
     /// Something to say about the last place from the cursor, whose result nobody reads; the UI takes it.
     pub place_note: Option<&'static str>,
     pub(crate) untitled: u32,
@@ -1002,6 +1006,7 @@ impl Session {
             loaded: None,
             loaded_queue: Default::default(),
             pending_caption: None,
+            background_links: false,
             place_note: None,
             transforms: Default::default(),
             text_drag: false,

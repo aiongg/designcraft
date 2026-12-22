@@ -861,15 +861,16 @@ pub(crate) fn for_paste(s: &Session, clip: Arc<Document>, from: Option<&Path>) -
         let named = crate::io::document_path(link, from).ok();
         // Without the source's file (copied text, an unsaved source) a clip's own record says where it was.
         let base = from.or_else(|| asset.data.linked_source().and_then(|source| source.document.as_deref()));
-        let related = || base.and_then(|base| crate::io::document_path(asset.link_relative.as_deref()?, Some(base)).ok());
-        let found = named.clone().filter(|file| crate::io::exists(file)).or_else(|| related().filter(|file| crate::io::exists(file)));
+        let related = base.and_then(|base| crate::io::document_path(asset.link_relative.as_deref()?, Some(base)).ok());
         let mut a = Asset::clone(asset);
+        let (at, file) = match (named.clone(), related) {
+            (Some(named), Some(related)) if named != related => moved_file(s, asset, named, related),
+            (named, related) => (named.clone(), named.or(related)),
+        };
         // An absolute link that names the file stays as it is written: assets of one file are told apart by it.
-        let as_written = Path::new(link).is_absolute() && (found.is_none() || found == named);
-        if let Some(file) = found.as_ref().or(named.as_ref()).filter(|_| !as_written) {
-            a.link = Some(file.to_string_lossy().into_owned());
+        if let Some(at) = at.filter(|at| !Path::new(link).is_absolute() || Some(at) != named.as_ref()) {
+            a.link = Some(at.to_string_lossy().into_owned());
         }
-        let file = found.or(named).or_else(related);
         a.link_relative = file.as_deref().zip(to).and_then(|(file, to)| relative_to(to, file));
         let source = if a.data.is_linked() { LinkedSource::of(&a, to) } else { None };
         let rebased = source.is_some() && source.as_ref() != a.data.linked_source();
@@ -888,6 +889,28 @@ pub(crate) fn for_paste(s: &Session, clip: Arc<Document>, from: Option<&Path>) -
         out.assets.insert(a.id, Arc::new(a));
     }
     Arc::new(out)
+}
+
+/// Where `asset`'s file is when its two recorded paths differ, as they do once its document's folder has moved: `named`,
+/// the absolute one, and `related`, the one beside the document. The first path is for the link, the second for its
+/// relative path. What the background check found answers when it can. While it hasn't, a window records both paths and
+/// leaves finding the file to the loads, which try them in this order off its thread: a share that doesn't answer must
+/// not hold up a paste. Only a session nobody polls ([`Session::background_links`]) looks at the disk here.
+fn moved_file(s: &Session, asset: &Asset, named: PathBuf, related: PathBuf) -> (Option<PathBuf>, Option<PathBuf>) {
+    let key = asset.data.key();
+    let known = s.documents().iter().find_map(|st| {
+        let same = st.doc.assets.values().filter(|a| a.data.key() == key);
+        same.filter_map(|a| Some((st.links.status(a)?, crate::io::document_path(a.link.as_deref()?, st.path.as_deref().map(Path::new)).ok()?))).next()
+    });
+    let file = match known {
+        // An open that finds the file elsewhere makes that its link.
+        Some((LinkStatus::Ok, file)) => file,
+        Some((LinkStatus::Missing, _)) => named,
+        _ if s.background_links => return (Some(named), Some(related)),
+        _ if !crate::io::exists(&named) && crate::io::exists(&related) => related,
+        _ => named,
+    };
+    (Some(file.clone()), Some(file))
 }
 
 /// Whether a file still has the size and time `a`'s link recorded when its bytes were found in it

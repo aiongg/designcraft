@@ -144,8 +144,9 @@ fn a_paste_in_the_same_document_reuses_the_linked_asset() {
     assert_eq!(assets.keys().collect::<Vec<_>>(), [&AssetId(placed["asset"].as_u64().unwrap())]);
 }
 
-/// After its folder has moved, a document finds its pictures by their relative paths. A copy from it links the pasted
-/// picture to the file where it is now, not to where it was recorded.
+/// After its folder has moved, a document finds its pictures by their relative paths, and so does a copy from it: in a
+/// session of its own by looking, in a window without touching the disk, first by both paths and, once the background
+/// check has found the file, by its new one.
 #[test]
 fn a_graphic_copied_from_a_moved_folder_links_to_the_file_where_it_is_now() {
     let dir = tempfile::TempDir::new().unwrap();
@@ -156,15 +157,27 @@ fn a_graphic_copied_from_a_moved_folder_links_to_the_file_where_it_is_now() {
     s.execute("file.place", &json!({"path": before.join("pics/photo.png"), "x": 40, "y": 40})).unwrap();
     s.execute("file.save", &json!({})).unwrap();
     std::fs::rename(&before, &after).unwrap();
+    let now = after.join("pics/photo.png");
 
-    let mut s = Session::new();
-    s.execute("file.open", &json!({"path": after.join("source.designcraft")})).unwrap();
-    s.execute("edit.selectAll", &json!({})).unwrap();
-    s.execute("edit.copy", &json!({})).unwrap();
-    new_doc(&mut s, Some(&dir.path().join("elsewhere/other.designcraft")));
-    s.execute("edit.paste", &json!({})).unwrap();
-    let (_, pasted) = graphic(&s.doc().unwrap().doc);
-    assert_eq!(pasted.link.as_deref().map(Path::new), Some(after.join("pics/photo.png").as_path()));
-    assert_eq!(pasted.link_relative.as_deref(), Some("../after/pics/photo.png"));
-    assert!(pasted.data.load().is_ok(), "its file is found");
+    for (window, checked) in [(false, false), (true, false), (true, true)] {
+        let case = format!("in a window: {window}, checked: {checked}");
+        let mut s = Session::new();
+        s.background_links = window;
+        s.execute("file.open", &json!({"path": after.join("source.designcraft")})).unwrap();
+        if checked {
+            crate::cmd::native_links::wait(&mut s);
+        }
+        s.execute("edit.selectAll", &json!({})).unwrap();
+        s.execute("edit.copy", &json!({})).unwrap();
+        new_doc(&mut s, Some(&dir.path().join(format!("elsewhere-{window}-{checked}/other.designcraft"))));
+        let (pasted, looked_at) = crate::io::touched(|| s.execute("edit.paste", &json!({})));
+        pasted.unwrap();
+        if window {
+            assert!(!looked_at.iter().any(|path| path.ends_with("photo.png")), "{case}: {looked_at:?}");
+        }
+        let (_, pasted) = graphic(&s.doc().unwrap().doc);
+        assert_eq!(pasted.link_relative.as_deref(), Some("../after/pics/photo.png"), "{case}");
+        assert_eq!(pasted.link.as_deref().map(Path::new) == Some(now.as_path()), !window || checked, "{case}");
+        assert!(pasted.data.load().is_ok(), "{case}: its file is found");
+    }
 }
