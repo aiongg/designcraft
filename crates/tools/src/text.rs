@@ -633,12 +633,14 @@ pub fn caret_frame(doc: &Document, cache: &compose::Cache, sel: &Selection) -> O
 fn underlines(cx: &ToolContext, ts: TextSel, r: Range<usize>) -> Vec<TextSeg> {
     let mut out = Vec::new();
     // `place`: takes the lines' own space into the frame's text space.
-    let mut add = |lines: &[compose::Line], m: Affine, place: Affine, clip: Option<Rect>| {
+    // `on`: the path the lines are set on.
+    let mut add = |lines: &[compose::Line], on: Option<&compose::PathTextMap>, m: Affine, place: Affine, clip: Option<Rect>| {
         for l in lines {
             let (s, e) = (r.start.max(l.range.start), r.end.min(l.range.end));
             if s < e {
                 for q in compose::highlight_quads(l, s, e, false) {
-                    out.push(TextSeg { a: place * q[3], b: place * q[2], m, clip });
+                    let pieces = on.map_or_else(|| vec![q], |map| map.band((q[0].x, q[1].x), (q[0].y, q[3].y)));
+                    out.extend(pieces.iter().map(|q| TextSeg { a: place * q[3], b: place * q[2], m, clip }));
                 }
             }
         }
@@ -655,13 +657,14 @@ fn underlines(cx: &ToolContext, ts: TextSel, r: Range<usize>) -> Vec<TextSeg> {
                 && let Some(m) = cs.frames.get(fi).and_then(|ft| text_canvas_xf(cx, ft.frame))
                 && let Some(ft) = text.frames.first()
             {
-                add(&ft.lines, m, place, clip);
+                add(&ft.lines, None, m, place, clip);
             }
         }
         None => {
             for ft in &cs.frames {
                 if let Some(m) = text_canvas_xf(cx, ft.frame) {
-                    add(&ft.lines, m, Affine::IDENTITY, None);
+                    let on = cx.doc.item(ft.frame).and_then(|it| compose::PathTextMap::new(it, ft));
+                    add(&ft.lines, on.as_ref(), m, Affine::IDENTITY, None);
                 }
             }
         }

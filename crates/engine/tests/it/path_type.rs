@@ -312,3 +312,59 @@ fn a_table_goes_in_beside_a_path_in_the_thread_but_not_on_it() {
     let cs = designcraft_compose::compose_story(&d, story.id, &Default::default());
     assert!(cs.frame(path).unwrap().tables.is_empty() && !cs.frame(frame).unwrap().tables.is_empty());
 }
+
+/// The effect, the side of the stroke and the spacing: each change is one undo step, a value that
+/// means nothing changes nothing, and a saved document keeps them.
+#[test]
+fn the_effect_side_and_spacing_are_set_undone_and_saved() {
+    let mut s = new_document();
+    let id = line(&mut s, 300.0);
+    run(&mut s, "type.onPath", json!({"id": id.0, "text": "Along the line"}));
+    let default = path_type(&s, id).unwrap();
+    let steps = undo_steps(&s);
+    for (key, value) in [("effect", "twirl"), ("toPath", "left"), ("spacing", "wide")] {
+        let said = s.execute("type.pathOptions", &json!({"id": id.0, key: value})).unwrap_err().to_string();
+        assert!(said.contains(key), "{said}");
+    }
+    assert_eq!((path_type(&s, id).unwrap(), undo_steps(&s)), (default.clone(), steps));
+    let state = run(&mut s, "type.pathOptions", json!({"id": id.0, "effect": "gravity", "toPath": "top", "spacing": 5}));
+    assert_eq!((&state["effect"], &state["toPath"], &state["spacing"]), (&json!("gravity"), &json!("top"), &json!(5.0)));
+    assert_eq!(undo_steps(&s), steps + 1);
+    // The other options stay when one is set.
+    let state = run(&mut s, "type.pathOptions", json!({"id": id.0, "spacing": 150}));
+    assert_eq!((&state["effect"], &state["toPath"], &state["spacing"]), (&json!("gravity"), &json!("top"), &json!(PathType::MAX_SPACING)));
+    let saved = serde_json::to_value(&*doc(&s)).unwrap();
+    assert_eq!(serde_json::from_value::<Document>(saved).unwrap().item(id).unwrap().text_frame().unwrap().options.path, path_type(&s, id));
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(path_type(&s, id), Some(default));
+}
+
+/// On an arch with a thick stroke in a turned group, a click on a letter puts the caret at it under
+/// every effect.
+#[test]
+fn a_click_on_a_letter_finds_it_under_every_effect() {
+    let mut s = new_document();
+    let arch = json!({"anchors": [{"p": [100, 400], "out": [100, 250]}, {"p": [300, 200], "in": [200, 200], "out": [400, 200]}, {"p": [500, 400], "in": [500, 250]}]});
+    let (id, other) = (made(&mut s, "path.create", arch), empty_frame(&mut s, 450.0));
+    run(&mut s, "object.stroke", json!({"ids": [id.0], "weight": 12}));
+    run(&mut s, "type.onPath", json!({"id": id.0, "text": "AAAA BBBB CCCC DDDD EEEE FFFF GGGG", "start": 220}));
+    let group = on(&mut s, "object.group", &[id, other], json!({}));
+    on(&mut s, "transform.rotate", &[group], json!({"angle": 30}));
+    let sid = doc(&s).item(id).unwrap().text_frame().unwrap().story;
+    for (effect, flip) in ["rainbow", "skew", "ribbon3d", "stairStep", "gravity"].into_iter().flat_map(|e| [(e, false), (e, true)]) {
+        run(&mut s, "type.pathOptions", json!({"id": id.0, "effect": effect, "flip": flip, "toPath": "top", "spacing": 2}));
+        let (d, xf) = (doc(&s), path_of(&s, id).1);
+        let it = d.item(id).unwrap();
+        assert!(it.stroke.drawn_weight() > 10.0);
+        let cs = designcraft_compose::compose_story(&d, sid, &Default::default());
+        let map = designcraft_compose::PathTextMap::new(it, &cs.frames[0]).unwrap();
+        let l = &cs.frames[0].lines[0];
+        for byte in [1, 10, 20, 30] {
+            let g = l.glyphs.iter().find(|g| g.byte == byte).unwrap();
+            let p = xf * map.to_path(Point::new(g.x + g.adv * 0.3, l.baseline - l.ascent / 2.0));
+            let r = run(&mut s, "text.placeCaret", json!({"frame": id.0, "point": [p.x, p.y]}));
+            assert_eq!(r["pos"], byte, "{effect}, flip {flip}: {r}");
+        }
+    }
+}

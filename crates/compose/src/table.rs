@@ -1569,6 +1569,7 @@ fn emit(
         keep_violation: false,
         drop_cap: None,
         pinned_to_start,
+        align: Align::Left,
         cap_indent: 0.0,
     });
     ft.tables.push(TableFrag {

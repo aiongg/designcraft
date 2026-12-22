@@ -851,6 +851,37 @@ pub fn path_align_in(v: &str) -> designcraft_doc::PathAlign {
     }
 }
 
+pub fn path_effect_out(e: designcraft_doc::PathEffect) -> &'static str {
+    use designcraft_doc::PathEffect;
+    match e {
+        PathEffect::Rainbow => "RainbowPathEffect",
+        PathEffect::Skew => "SkewPathEffect",
+        PathEffect::Ribbon3d => "RibbonPathEffect",
+        PathEffect::StairStep => "StairStepPathEffect",
+        PathEffect::Gravity => "GravityPathEffect",
+    }
+}
+
+pub fn path_effect_in(v: &str) -> Option<designcraft_doc::PathEffect> {
+    use designcraft_doc::PathEffect;
+    [PathEffect::Rainbow, PathEffect::Skew, PathEffect::Ribbon3d, PathEffect::StairStep, PathEffect::Gravity]
+        .into_iter()
+        .find(|e| path_effect_out(*e) == v)
+}
+
+pub fn path_side_out(s: designcraft_doc::PathSide) -> &'static str {
+    match s {
+        designcraft_doc::PathSide::Top => "TopPathAlignment",
+        designcraft_doc::PathSide::Center => "CenterPathAlignment",
+        designcraft_doc::PathSide::Bottom => "BottomPathAlignment",
+    }
+}
+
+pub fn path_side_in(v: &str) -> Option<designcraft_doc::PathSide> {
+    use designcraft_doc::PathSide;
+    [PathSide::Top, PathSide::Center, PathSide::Bottom].into_iter().find(|s| path_side_out(*s) == v)
+}
+
 pub fn digits_out(d: designcraft_doc::Digits) -> &'static str {
     use designcraft_doc::Digits;
     match d {

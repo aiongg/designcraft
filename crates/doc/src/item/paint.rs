@@ -375,6 +375,11 @@ impl Stroke {
     pub fn is_none(&self) -> bool {
         self.swatch == designcraft_color::swatch::NONE || self.weight <= 0.0
     }
+
+    /// The weight it is drawn with: 0 for none.
+    pub fn drawn_weight(&self) -> f64 {
+        if self.is_none() { 0.0 } else { self.weight }
+    }
 }
 
 /// A dashed stroke with no pattern of its own — an IDML `StrokeStyle/$ID/Dashed`, or

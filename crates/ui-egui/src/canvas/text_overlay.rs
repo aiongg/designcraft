@@ -57,19 +57,15 @@ pub(super) fn draw_text_selection(
         for t in ft.tables.iter().filter(|t| range.contains(&t.anchor)) {
             tint_cells(painter, xf, m, t.rect);
         }
-        // Type on a path: the highlight bends with the text.
+        // Type on a path: the highlight follows the letters.
         if let Some(map) = compose::PathTextMap::new(it, ft) {
             for l in &ft.lines {
                 let Some((s, e, past)) = line_highlight_span(l, &range) else { continue };
                 for q in compose::highlight_quads(l, s, e, past) {
                     let (x0, x1) = (q[0].x.min(q[1].x), q[0].x.max(q[1].x));
                     let (y0, y1) = (q[0].y.min(q[2].y), q[0].y.max(q[2].y));
-                    // Short slices, each turned with the path.
-                    let n = ((x1 - x0) / 2.0).ceil().clamp(1.0, 2000.0) as usize;
-                    for k in 0..n {
-                        let (a, b) = (x0 + (x1 - x0) * k as f64 / n as f64, x0 + (x1 - x0) * (k + 1) as f64 / n as f64);
-                        let poly =
-                            [Point::new(a, y0), Point::new(b, y0), Point::new(b, y1), Point::new(a, y1)].map(|p| xf.to_screen(m * map.to_path(p)));
+                    for piece in map.band((x0, x1), (y0, y1)) {
+                        let poly = piece.map(|p| xf.to_screen(m * p));
                         painter.add(egui::Shape::convex_polygon(poly.to_vec(), tint, Stroke::NONE));
                     }
                 }

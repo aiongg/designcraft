@@ -3,6 +3,7 @@ use designcraft_doc::build::NewDocument;
 use designcraft_doc::{Fill, ParaFormat};
 
 mod para_overprint;
+mod path_level;
 mod substituted_glyphs;
 
 #[test]

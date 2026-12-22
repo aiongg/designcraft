@@ -50,11 +50,35 @@ fn svg_viewbox_size(data: &[u8]) -> Option<(f64, f64)> {
     }
 }
 
-/// The options of an IDML `TextPath` on `path`.
-fn idml_path_type(tp: &craft_idml::model::TextPath, path: &PathData) -> designcraft_doc::PathType {
+/// The options of an IDML `TextPath` on `path`, with a warning for each value this app
+/// doesn't have.
+fn idml_path_type(tp: &craft_idml::model::TextPath, path: &PathData, warnings: &mut Vec<String>) -> designcraft_doc::PathType {
     let flip = tp.flipped();
     let (start, end) = crate::path_brackets::read(tp.start_bracket(), tp.end_bracket(), flip, path);
-    designcraft_doc::PathType { start, end, flip, align: names::path_align_in(tp.alignment().unwrap_or("")), ..Default::default() }
+    let spacing = tp.values.num("PathSpacing").unwrap_or(0.0);
+    let kept = designcraft_doc::PathType::spacing_in_range(spacing);
+    if kept != spacing {
+        warnings.push(format!("IDML: type on a path has a spacing of {spacing} pt; {kept} pt is used"));
+    }
+    designcraft_doc::PathType {
+        start,
+        end,
+        flip,
+        align: names::path_align_in(tp.alignment().unwrap_or("")),
+        effect: known_value(tp, "PathEffect", names::path_effect_in, warnings),
+        to_path: known_value(tp, "PathAlignment", names::path_side_in, warnings),
+        spacing: kept,
+    }
+}
+
+/// Attribute `name` of a `TextPath` as `read` understands it; the default, with a warning, when it
+/// doesn't.
+fn known_value<T: Default>(tp: &craft_idml::model::TextPath, name: &str, read: fn(&str) -> Option<T>, warnings: &mut Vec<String>) -> T {
+    let Some(value) = tp.values.get(name) else { return T::default() };
+    read(value).unwrap_or_else(|| {
+        warnings.push(format!("IDML: type on a path has {name}=\"{value}\", which is not known; the default is used"));
+        T::default()
+    })
 }
 
 /// The `Self` of the text before and after an item in its thread: named by its `TextPath` when its
@@ -201,7 +225,7 @@ impl<'r> Importer<'r> {
             }
             let story_self = tp.parent_story().unwrap_or("n").to_string();
             if let Some(story) = self.story_ids.get(&story_self).copied() {
-                let options = TextFrameOptions { path: Some(idml_path_type(&tp, &it.path)), ..Default::default() };
+                let options = TextFrameOptions { path: Some(idml_path_type(&tp, &it.path, &mut self.warnings)), ..Default::default() };
                 it.content = Content::Text(TextFrame { story, options });
                 // A plain path (Polygon/GraphicLine) never reaches the TextFrame arm of
                 // read_content, so its thread is pushed here. A TextFrame is threaded there,
