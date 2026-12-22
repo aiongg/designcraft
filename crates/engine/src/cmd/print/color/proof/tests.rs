@@ -143,12 +143,16 @@ fn a_stored_proof_gives_way_to_what_the_job_asks_for() {
     let mut s = session();
     let black = json!({"target": "workingCmyk", "simulateBlack": true});
     let stored_proof = json!({"colorManagement": {"source": "proof", "proof": black}});
+    let with_profile = json!({"colorManagement": {"source": "proof", "proof": {}, "profile": cms::SRGB}});
     let stored_press = json!({"colorMode": "cmyk", "simulateOverprint": true, "colorManagement": {"profile": cms::GENERIC_CMYK}});
     let ask = |proof: Value| json!({"colorManagement": {"source": "proof", "proof": proof}});
     for (stored, given, expected) in [
         (&stored_proof, json!({}), Some("workingCmyk")),
         (&stored_proof, json!({"colorManagement": {"proof": {"target": "srgb"}}}), Some("srgb")),
         (&stored_proof, json!({"colorManagement": {"source": "document"}}), None),
+        (&with_profile, json!({}), Some("workingCmyk")),
+        (&with_profile, json!({"colorManagement": {"source": "document"}}), None),
+        (&with_profile, json!({"asBitmap": true}), None),
         (&stored_proof, json!({"colorMode": "cmyk"}), None),
         (&stored_proof, json!({"colorMode": "rgb"}), Some("workingCmyk")),
         (&stored_proof, json!({"grayscale": true}), None),

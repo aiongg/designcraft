@@ -191,7 +191,9 @@ impl ColorPlan {
             }
         }
         if let Some(name) = profile {
-            check_profile(id, name, mode, handling)?;
+            // A proof prints RGB pictures with colours left unchanged too.
+            let printed = if mode == ColorMode::Unchanged && proof::prints_proof(p) { ColorMode::Rgb } else { mode };
+            check_profile(id, name, printed, handling)?;
         }
         export::output_param(id, p)?;
         if mode.converts() && names_conversion(p.get("output")) {

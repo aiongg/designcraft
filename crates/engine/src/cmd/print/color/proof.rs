@@ -20,10 +20,10 @@ pub const PROOF_RESOLUTIONS: RangeInclusive<f64> = 72.0..=1200.0;
 /// `proofResolution` when it isn't given.
 pub const DEFAULT_PROOF_RESOLUTION: f64 = 300.0;
 
-/// Warnings of a job that prints a proof.
-const PICTURES: &str = "Proof: pages are printed as pictures.";
-const CMYK_NUMBERS: &str = "Preserve CMYK Numbers: the proof uses the exact inks of the document's CMYK colors.";
-const RGB_NUMBERS: &str = "Preserve RGB Numbers: the proof reads the numbers back from the displayed colors.";
+/// What a job that prints a proof warns of, and the Print dialog says beside it.
+pub const PICTURES: &str = "Proof: pages are printed as pictures.";
+pub const CMYK_NUMBERS: &str = "Preserve CMYK Numbers: the proof uses the exact inks of the document's CMYK colors.";
+pub const RGB_NUMBERS: &str = "Preserve RGB Numbers: the proof reads the numbers back from the displayed colors.";
 
 /// The proof a job prints.
 #[derive(Clone, Debug, PartialEq)]
@@ -140,6 +140,7 @@ pub(super) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, V
     {
         m.remove("proof");
     }
+    let stored = base.get("colorManagement").and_then(|m| m.get("source")).and_then(Value::as_str) == Some("proof");
     let source = management.and_then(|m| m.get("source")).filter(|v| !v.is_null());
     if source.and_then(Value::as_str) == Some("proof") {
         if !takes_proof(choice(base)) {
@@ -165,13 +166,16 @@ pub(super) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, V
         || on("simulateOverprint")
         || on("asBitmap")
         || names_conversion(given.get("output"));
-    if source.is_none()
-        && another
-        && let Some(Value::Object(m)) = base.get_mut("colorManagement")
-        && m.get("source").and_then(Value::as_str) == Some("proof")
-    {
-        m.remove("source");
-        m.remove("proof");
+    if stored && (source.is_some() || another) {
+        // The document's unchanged colours take no printer profile, as a proof does.
+        let unchanged = choice(base) == Some(ColorMode::Unchanged);
+        if let Some(Value::Object(m)) = base.get_mut("colorManagement") {
+            m.remove("source");
+            m.remove("proof");
+            if unchanged {
+                m.remove("profile");
+            }
+        }
     }
 }
 

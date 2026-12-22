@@ -11,7 +11,8 @@ use craft_ui::patterns::form_dialogs::{Param, ParamKind};
 use craft_ui::runtime::env::Label;
 use designcraft_color::cms::{self, ProfileKind};
 use designcraft_engine::cmd::{
-    DEFAULT_PRINT_PROOF_RESOLUTION, DOCUMENT_CMYK, PRINT_DOUBLE_CONVERSION, PRINT_PROOF_RESOLUTIONS, PROOF_NEEDS_COLOR_MANAGEMENT, check_print_colors,
+    DEFAULT_PRINT_PROOF_RESOLUTION, DOCUMENT_CMYK, PRINT_DOUBLE_CONVERSION, PRINT_PROOF_CMYK_NUMBERS, PRINT_PROOF_PICTURES, PRINT_PROOF_RESOLUTIONS,
+    PRINT_PROOF_RGB_NUMBERS, PROOF_NEEDS_COLOR_MANAGEMENT, check_print_colors,
 };
 use serde_json::{Map, Value, json};
 
@@ -255,9 +256,9 @@ fn source_rows(lang: &str, d: &Dialog) -> Vec<Param> {
         Param::new("proofResolution", tr(lang, "Resolution (dpi):").to_owned(), resolution),
     ]);
     let notes = [
-        (true, "proofNote", "Proof: pages are printed as pictures."),
-        (condition.preserve_cmyk, "proofCmykNote", "Preserve CMYK Numbers: the proof uses the exact inks of the document's CMYK colors."),
-        (condition.preserve_rgb, "proofRgbNote", "Preserve RGB Numbers: the proof reads the numbers back from the displayed colors."),
+        (true, "proofNote", PRINT_PROOF_PICTURES),
+        (condition.preserve_cmyk, "proofCmykNote", PRINT_PROOF_CMYK_NUMBERS),
+        (condition.preserve_rgb, "proofRgbNote", PRINT_PROOF_RGB_NUMBERS),
     ];
     rows.extend(notes.into_iter().filter(|(applies, ..)| *applies).map(|(_, key, text)| line(lang, key, text)));
     rows
@@ -317,9 +318,7 @@ fn printer_color_rows(_: &str, _: &Dialog) -> Vec<Param> {
 fn unavailable(d: &Dialog) -> Option<&'static str> {
     if !by_app(d) {
         Some("The printer determines the colors, so a printer profile and preserved numbers don't apply.")
-    } else if proof(d) && mode(d) != "rgb" {
-        Some("Pick Composite RGB to use a printer profile with a proof.")
-    } else if !converts(d) {
+    } else if !converts(d) && !(proof(d) && mode(d) == "unchanged") {
         Some("Pick Composite RGB or Composite CMYK to use a printer profile.")
     } else {
         None
