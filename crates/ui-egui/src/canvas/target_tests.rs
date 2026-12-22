@@ -458,6 +458,38 @@ fn walk_every_pair(h: &mut Harness<'_, DesignApp>, ways: &[Way]) {
     }
 }
 
+/// `app` with Window > New Window, focused: the main window's document area and the second window side by side in one,
+/// drawn in the app's order.
+fn with_second_window(app: DesignApp) -> Harness<'static, DesignApp> {
+    let mut h = crate::test_window::builder().with_size(vec2(1440.0, 900.0)).build_ui_state(
+        |ui, app: &mut DesignApp| {
+            if app.second_window {
+                let presenting = app.ui.screen_mode == ScreenMode::Presentation;
+                let (main, second) = ui.available_rect_before_wrap().split_left_right_at_fraction(0.5);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(main), |ui| app.canvas_area(ui, presenting));
+                assert_eq!(app.pane, app.focus_pane, "the panels, drawn next, act on the pane the commands do");
+                if !presenting {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(second), |ui| app.second_window_area(ui));
+                    app.switch_pane(app.focus_pane);
+                }
+                return;
+            }
+            let ctx = ui.ctx().clone();
+            app.logic(&ctx);
+            app.ui(ui);
+        },
+        app,
+    );
+    h.run_steps(4);
+    let app = h.state_mut();
+    let (key, view) = (app.view_key().unwrap() ^ (1 << 63), *app.view().unwrap());
+    app.views.insert(key, view);
+    app.second_window = true;
+    app.focus_pane = 1;
+    h.run_steps(2);
+    h
+}
+
 fn three_parents(app: &mut DesignApp) {
     for name in ["Two", "Three"] {
         app.run("layout.parents.new", json!({"name": name})).unwrap();
@@ -486,29 +518,84 @@ fn every_reader_names_the_same_parent_with_a_second_window() {
     let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
     app.run("file.new", json!({"pages": 2, "facingPages": true})).unwrap();
     three_parents(&mut app);
-    let mut h = crate::test_window::builder().with_size(vec2(1440.0, 900.0)).build_ui_state(
-        |ui, app: &mut DesignApp| {
-            if app.second_window {
-                // What the main window does before it draws the panels.
-                app.canvas_area(ui, false);
-                return;
-            }
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        app,
-    );
-    h.run_steps(4);
+    let mut h = with_second_window(app);
+    walk_every_pair(&mut h, &[Way::PickRow, Way::PageTool, Way::Deselect, Way::NextPage, Way::Scroll, Way::OtherPane]);
+}
+
+/// The zoom at which Presentation shows the current spread in the pane the commands act on.
+fn presented_zoom(app: &DesignApp) -> f64 {
+    let r = app.canvas_rect.unwrap();
+    let b = app.session.active().unwrap().canvas_layout().slot(current_spread(app).unwrap()).unwrap().bounds;
+    (r.width() as f64 / b.width()).min(r.height() as f64 / b.height())
+}
+
+/// Whether Presentation shows the pane the commands act on.
+fn presents_the_focused_pane(app: &DesignApp) -> bool {
+    app.pane == app.focus_pane && (app.view().unwrap().zoom - presented_zoom(app)).abs() < 1e-3
+}
+
+/// Presentation started from the second window: the arrow keys go through the spreads shown, also in a document that
+/// window hasn't shown.
+#[test]
+fn presentation_shows_the_second_windows_view_and_the_keys_move_it() {
+    let mut h = zoomed_out(8);
     let app = h.state_mut();
+    go_to_page(app, 0);
     let (key, view, rect) = (app.view_key().unwrap() ^ (1 << 63), *app.view().unwrap(), app.canvas_rect);
     app.views.insert(key, view);
     app.second_window = true;
     app.focus_pane = 1;
     app.switch_pane(1);
     app.canvas_rect = rect;
+    app.run("view.screenMode", json!({"mode": "presentation"})).unwrap();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(2);
+    assert_eq!(current_spread(h.state()), Some(SpreadRef::Doc(1)), "the key went to the next spread");
+    assert!(presents_the_focused_pane(h.state()));
+    h.state_mut().run("file.new", json!({"pages": 1, "facingPages": false})).unwrap();
+    h.run_steps(2);
+    assert!(presents_the_focused_pane(h.state()), "the new document");
+}
+
+/// The split ended while its second pane is presented: the first pane is presented then, and both have their own views
+/// back after Presentation.
+#[test]
+fn presentation_goes_on_in_the_first_pane_when_the_split_ends() {
+    let mut h = zoomed_out(8);
+    h.state_mut().run("window.split", json!({"on": true})).unwrap();
+    h.state_mut().focus_pane = 1;
+    h.run_steps(3);
+    let uid = h.state().session.active().unwrap().uid;
+    let views = |app: &DesignApp| [uid, uid ^ (1 << 63)].map(|key| (app.views[&key].zoom, app.views[&key].origin));
+    let before = views(h.state());
+    h.state_mut().run("view.screenMode", json!({"mode": "presentation"})).unwrap();
+    h.run_steps(2);
+    assert!(h.state().focus_pane == 1 && presents_the_focused_pane(h.state()));
+    h.state_mut().run("window.split", json!({"on": false})).unwrap();
+    h.run_steps(2);
+    assert!(h.state().focus_pane == 0 && presents_the_focused_pane(h.state()));
+    h.state_mut().run("view.screenMode", json!({"mode": "normal"})).unwrap();
+    assert_eq!(views(h.state()), before);
+}
+
+/// Home covers the main window's document: the commands act on the second window's view, the one still shown, until the
+/// main window shows the document again.
+#[test]
+fn home_leaves_the_commands_the_second_windows_view() {
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({})).unwrap();
+    let mut h = with_second_window(app);
+    h.state_mut().focus_pane = 0;
     h.step();
-    walk_every_pair(&mut h, &[Way::PickRow, Way::PageTool, Way::Deselect, Way::NextPage, Way::Scroll, Way::OtherPane]);
+    assert_eq!((h.state().pane, h.state().focus_pane), (0, 0));
+    let app = h.state_mut();
+    app.home_over = app.session.active().map(|d| d.uid);
+    h.step();
+    assert_eq!((h.state().pane, h.state().focus_pane), (1, 1));
+    h.state_mut().home_over = None;
+    h.step();
+    assert_eq!((h.state().pane, h.state().focus_pane), (0, 0));
 }
 
 /// The zero point lands where it is dropped, whichever parent is picked.

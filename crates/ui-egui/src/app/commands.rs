@@ -207,6 +207,8 @@ impl DesignApp {
             let uid = st.uid;
             self.views.entry(uid).or_default();
         }
+        // Nor does the second pane wait for a document it hasn't shown to be drawn, if commands act on it.
+        self.start_second_view();
         crate::panels::pages::reconcile_selection(self);
         crate::panels::pages::follow_parent(self);
     }

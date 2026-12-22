@@ -1608,9 +1608,7 @@ fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
                 }
                 app.second_window = false;
             } else {
-                app.switch_pane(0);
-                app.focus_pane = 0;
-                crate::canvas::hidden::second_pane_closed(app);
+                close_second_pane(app);
             }
             Ok(json!(on))
         }
@@ -1623,9 +1621,7 @@ fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.second_window = on;
             app.split = false;
             if !app.second_window {
-                app.switch_pane(0);
-                app.focus_pane = 0;
-                crate::canvas::hidden::second_pane_closed(app);
+                close_second_pane(app);
             }
             Ok(json!(app.second_window))
         }
@@ -1948,6 +1944,25 @@ pub(crate) fn reset_built_in_workspace(ui: &mut crate::UiState) {
     keep_preference_bars(&mut defaults, ui);
     defaults.floating.clear();
     defaults.apply_panels(ui);
+}
+
+/// The second pane is gone, so the first is the one commands act on. A Presentation of the second goes on in the first,
+/// and each pane gets its own view back.
+fn close_second_pane(app: &mut DesignApp) {
+    let presented = app.ui.screen_mode == ScreenMode::Presentation && app.focus_pane == 1;
+    // The window stays full screen meanwhile.
+    let window_commands = app.pending_window_commands.len();
+    let back = app.ui.presentation_return;
+    if presented {
+        set_screen_mode(app, back);
+    }
+    app.switch_pane(0);
+    app.focus_pane = 0;
+    if presented {
+        set_screen_mode(app, ScreenMode::Presentation);
+        app.pending_window_commands.truncate(window_commands);
+    }
+    crate::canvas::hidden::second_pane_closed(app);
 }
 
 /// Save by handing the serialized document to the host as a download (web).
