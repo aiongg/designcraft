@@ -1,5 +1,5 @@
 //! Pages inserted between the pages a story runs over: a story in primary text frames goes on through the new pages, any
-//! other one skips them, and no thread changes its order.
+//! other one skips them, and no thread changes its order. Smart Text Reflow takes no page away when a command adds some.
 use designcraft_doc::{Document, ItemId, StoryId};
 use designcraft_engine::Session;
 use serde_json::{Value, json};
@@ -172,4 +172,89 @@ fn a_frame_that_flows_into_a_new_parent_is_not_adjusted_as_well() {
     let flowed = d.story(d.settings.primary_story.unwrap()).unwrap().frames[0];
     let now = d.item(flowed).unwrap().bounds();
     assert!((now.x0 - r.x0).abs() < 0.01 && (now.x1 - r.x1).abs() < 0.01 && (now.y0 - r.y0).abs() < 0.01, "{now:?}, not {r:?}");
+}
+
+/// Lets Smart Text Reflow run or not, without an edit it would run after.
+fn set_reflow(s: &mut Session, on: bool) {
+    s.edit(|d, _| {
+        d.settings.smart_text_reflow.enabled = on;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A document of `pages` single pages whose primary story holds `text`, whether that needs fewer pages or more.
+fn typed(pages: usize, text: &str) -> (Session, StoryId) {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": pages, "facingPages": false, "primaryTextFrame": true})).unwrap();
+    let sid = doc(&s).settings.primary_story.unwrap();
+    set_reflow(&mut s, false);
+    s.execute("text.select", &json!({"story": sid.0, "anchor": 0, "focus": 0})).unwrap();
+    s.execute("text.insert", &json!({"text": text})).unwrap();
+    set_reflow(&mut s, true);
+    assert_eq!(doc(&s).page_count(), pages);
+    (s, sid)
+}
+
+/// A command that adds pages leaves the empty ones at the end of the primary story alone.
+#[test]
+fn adding_pages_removes_none() {
+    for full in [true, false] {
+        let last = if full { doc(&flowed(4).0).page_count() - 1 } else { 3 };
+        for (command, params, added) in [
+            ("layout.pages.insert", json!({"after": 1, "count": 2}), 2),
+            ("layout.pages.insert", json!({"after": last, "count": 2}), 2),
+            ("layout.pages.insert", json!({"count": 1}), 1),
+            ("layout.pages.add", json!({"page": 1}), 1),
+            ("layout.pages.addAtEnd", json!({}), 1),
+            ("layout.pages.duplicatePage", json!({"page": 1}), 1),
+            ("layout.pages.duplicatePage", json!({"page": 1, "atEnd": true}), 1),
+            ("layout.pages.duplicateSpread", json!({"spread": 1}), 1),
+        ] {
+            let (mut s, _) = if full { flowed(4) } else { typed(4, "Short.") };
+            let what = format!("{command} {params}, text on every page: {full}");
+            let (before, steps) = (doc(&s).clone(), undo_steps(&s));
+            let r = s.execute(command, &params).unwrap();
+            let d = doc(&s);
+            d.check().unwrap();
+            assert_eq!(d.page_count(), before.page_count() + added, "{what}");
+            assert!(before.pages().all(|(_, _, old)| d.pages().any(|(_, _, page)| page.id == old.id)), "{what}");
+            assert!(r.get("total").is_none_or(|total| *total == d.page_count()), "{what}: {r}");
+            assert_eq!(undo_steps(&s), steps + 1, "{what}");
+            s.execute("edit.undo", &json!({})).unwrap();
+            assert!(*doc(&s) == before, "{what}: undo");
+        }
+    }
+}
+
+/// The empty pages that adding pages leaves at the end go with the next edit.
+#[test]
+fn the_next_edit_removes_the_empty_pages_at_the_end() {
+    let (mut s, _) = flowed(4);
+    let pages = doc(&s).page_count();
+    s.execute("layout.pages.insert", &json!({"after": 1, "count": 2})).unwrap();
+    assert_eq!(doc(&s).page_count(), pages + 2);
+    s.execute("frame.create", &json!({"rect": [10, 10, 20, 20], "content": "unassigned"})).unwrap();
+    assert_eq!(doc(&s).page_count(), pages);
+}
+
+/// Text that has no room when pages are added still gets its pages, and the result counts these and names the new page where it is.
+#[test]
+fn a_page_added_after_overset_text_is_reported_where_it_ends_up() {
+    for (command, params) in [
+        ("layout.pages.insert", json!({"count": 1})),
+        ("layout.pages.add", json!({"page": 0})),
+        ("layout.pages.addAtEnd", json!({})),
+        ("layout.pages.duplicatePage", json!({"page": 0})),
+    ] {
+        let (mut s, sid) = typed(1, &"Words keep coming and the page fills up quickly with them. ".repeat(300));
+        let r = s.execute(command, &params).unwrap();
+        let d = doc(&s);
+        d.check().unwrap();
+        assert!(d.page_count() > 2, "{command}: {r}");
+        assert!(r.get("total").is_none_or(|total| *total == d.page_count()), "{command}: {r}");
+        let page = r["page"].as_u64().unwrap() as usize;
+        assert!(!pages_of(d, sid).contains(&page), "{command}: page {page} is one the text got");
+        assert_eq!(pages_of(d, sid).len() + 1, d.page_count(), "{command}");
+    }
 }
