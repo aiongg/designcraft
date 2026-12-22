@@ -2,8 +2,8 @@
 
 use designcraft_color::BlendMode;
 use designcraft_doc::{
-    Align, Arrowhead, AutoSize, Cap, Capitalization, ClippingKind, ContourType, FirstBaseline, Join, Leading, NumberStyle, Position, StartParagraph,
-    StrokeAlign, StrokeType, TabAlign, VerticalJustification, WrapMode, WrapSide,
+    Align, Arrowhead, AutoSize, BevelDirection, BevelTechnique, Cap, Capitalization, ClippingKind, ContourType, DirectionalShape, FeatherCorners,
+    FirstBaseline, Join, Leading, NumberStyle, Position, StartParagraph, StrokeAlign, StrokeType, TabAlign, VerticalJustification, WrapMode, WrapSide,
 };
 use designcraft_geom::Unit;
 use designcraft_geom::corners::CornerShape;
@@ -505,6 +505,45 @@ pub fn blend_out(b: BlendMode) -> &'static str {
 }
 pub fn blend_in(s: &str) -> BlendMode {
     BlendMode::ALL.into_iter().find(|b| blend_out(*b) == s).unwrap_or_default()
+}
+
+pub fn feather_corners_out(c: FeatherCorners) -> &'static str {
+    match c {
+        FeatherCorners::Sharp => "Sharp",
+        FeatherCorners::Rounded => "Rounded",
+        FeatherCorners::Diffused => "Diffusion",
+    }
+}
+pub fn feather_corners_in(s: &str) -> FeatherCorners {
+    [FeatherCorners::Sharp, FeatherCorners::Rounded].into_iter().find(|c| feather_corners_out(*c) == s).unwrap_or_default()
+}
+
+pub fn bevel_technique_out(t: BevelTechnique) -> &'static str {
+    match t {
+        BevelTechnique::Smooth => "SmoothContour",
+        BevelTechnique::ChiselSoft => "ChiselSoft",
+        BevelTechnique::ChiselHard => "ChiselHard",
+    }
+}
+
+pub fn bevel_direction_out(d: BevelDirection) -> &'static str {
+    match d {
+        BevelDirection::Up => "Up",
+        BevelDirection::Down => "Down",
+    }
+}
+
+/// A directional feather's Shape as `FollowShapeMode`. The attribute's default, `LeadingEdge`, stands for the
+/// dialog's default, First Edge Only. No value is known for Leading Edges, which is written as the default too.
+pub fn directional_shape_out(s: DirectionalShape) -> &'static str {
+    match s {
+        DirectionalShape::FirstEdgeOnly | DirectionalShape::LeadingEdges => "LeadingEdge",
+        DirectionalShape::AllEdges => "AllEdges",
+    }
+}
+/// `None` for an unknown value.
+pub fn directional_shape_in(s: &str) -> Option<DirectionalShape> {
+    [DirectionalShape::FirstEdgeOnly, DirectionalShape::AllEdges].into_iter().find(|v| directional_shape_out(*v) == s)
 }
 
 pub fn wrap_mode_out(m: WrapMode) -> &'static str {

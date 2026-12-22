@@ -344,6 +344,51 @@ fn feathers_come_from_the_object_style_unless_its_category_turns_them_off() {
     assert!(!fx[2].directional_feather.on, "the item's own setting wins");
 }
 
+/// The stops of a gradient feather are one value: an object, or a style based on another, with fewer or more stops than
+/// the style it follows has only its own, midpoints included.
+#[test]
+fn gradient_feather_stops_come_whole_from_the_nearest_source() {
+    let setting = |stops: &str| {
+        format!(
+            r#"<TransparencySetting><GradientFeatherSetting Applied="true" Type="Linear" Angle="0">{stops}</GradientFeatherSetting></TransparencySetting>"#
+        )
+    };
+    let three = r#"<OpacityGradientStop Opacity="100" Location="0"/><OpacityGradientStop Opacity="10" Location="50" Midpoint="30"/>
+        <OpacityGradientStop Opacity="70" Location="100" Midpoint="60"/>"#;
+    let two = r#"<OpacityGradientStop Opacity="90" Location="0"/><OpacityGradientStop Opacity="20" Location="80"/>"#;
+    let four = r#"<OpacityGradientStop Opacity="80" Location="0"/><OpacityGradientStop Opacity="15" Location="25"/>
+        <OpacityGradientStop Opacity="65" Location="75" Midpoint="40"/><OpacityGradientStop Opacity="5" Location="100"/>"#;
+    let style = |name: &str, base: &str, stops: &str| {
+        let setting = setting(stops);
+        format!(
+            r#"<ObjectStyle Self="ObjectStyle/{name}" Name="{name}"><Properties><BasedOn type="object">{base}</BasedOn></Properties>{setting}</ObjectStyle>"#
+        )
+    };
+    let styles = [
+        style("Fade", "ObjectStyle/$ID/[None]", three),
+        style("Shorter", "ObjectStyle/Fade", two),
+        style("Same", "ObjectStyle/Fade", ""),
+        style("Longer", "ObjectStyle/Shorter", four),
+    ]
+    .concat();
+    let cases = [("Fade", None), ("Fade", Some(two)), ("Fade", Some(four)), ("Fade", Some("")), ("Shorter", None), ("Shorter", Some(three))];
+    let cases = cases.into_iter().chain([("Same", None), ("Same", Some(two)), ("Longer", None), ("Longer", Some(two))]).collect::<Vec<_>>();
+    let expected = [three, two, four, three, two, three, three, two, four, two];
+    let items: Vec<_> =
+        cases.iter().map(|(name, own)| (format!(r#"AppliedObjectStyle="ObjectStyle/{name}""#), own.map(&setting).unwrap_or_default())).collect();
+    let items: Vec<(&str, &str)> = items.iter().map(|(attrs, own)| (attrs.as_str(), own.as_str())).collect();
+    let d = fixture(&styles, &items);
+    // The same stops on an object without a style.
+    let plain = |stops: &str| {
+        let own = setting(stops);
+        fixture("", &[("", own.as_str())]).spreads[0].items[0].effects.gradient_feather.opacity_stops()
+    };
+    assert_eq!([two, three, four].map(|stops| plain(stops).len()), [2, 3, 4]);
+    for ((item, stops), case) in d.spreads[0].items.iter().zip(expected).zip(&cases) {
+        assert_eq!(item.effects.gradient_feather.opacity_stops(), plain(stops), "{case:?}");
+    }
+}
+
 /// A style that sets one corner takes the others from the style it is based on, so applying it
 /// keeps the based-on style's rounded corners; and a style's named corners go to the anchors at
 /// those corners of a frame whose path runs top left, bottom left, bottom right, top right.
