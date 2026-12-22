@@ -27,7 +27,7 @@ pub(crate) enum FileKind {
 impl FileKind {
     pub(crate) fn of(name: &str, bytes: &[u8]) -> Self {
         match craft_file_formats::detect(name, bytes) {
-            Some(Format::DesignCraft) => return Self::DesignCraft,
+            Some(Format::DesignCraft | Format::DesignCraftJson) => return Self::DesignCraft,
             Some(Format::Idml) => return Self::Idml,
             _ if super::interchange::is_indd(name, bytes) => return Self::Indd,
             _ => {}

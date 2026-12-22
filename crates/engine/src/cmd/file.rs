@@ -50,6 +50,8 @@ mod place_captions_tests;
 #[cfg(test)]
 mod place_import_tests;
 #[cfg(test)]
+mod place_layout_tests;
+#[cfg(test)]
 mod place_pages_tests;
 #[cfg(test)]
 mod place_replace_tests;

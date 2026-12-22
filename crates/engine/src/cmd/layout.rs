@@ -14,6 +14,7 @@ mod parents;
 mod registry;
 mod sections;
 
+pub(in crate::cmd) use other_document::adopt_styles;
 pub(crate) use pages::resize_pages;
 pub use sections::chapter_numbering;
 

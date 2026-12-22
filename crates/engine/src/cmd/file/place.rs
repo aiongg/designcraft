@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 
 use super::place_captions::{Caption, add_beside, offer, overlap_note};
 use super::place_incoming::{Incoming, missing_box, read_pages};
-use super::place_layout::place_layout_page;
+use super::place_layout;
 use super::place_pages::drop_all;
 use crate::cmd::file_kind::{FileKind, has_artboards};
 use crate::cmd::import_param::ImportParam;
@@ -50,22 +50,18 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     if graphic_only {
         designcraft_render::placeable_size(&name, &bytes).map_err(|e| bad("file.place", e))?;
     }
+    let kind = FileKind::of(&name, &bytes);
     if let Some(import) = &import {
-        import.check(FileKind::of(&name, &bytes), "file.place")?;
+        import.check(kind, "file.place")?;
     }
     // Image Color Settings given with the place; refused for anything but a raster image.
     let color = imagecolor::place_color(&bytes, str_param(p, "colorProfile"), str_param(p, "renderingIntent")).map_err(|e| bad("file.place", e))?;
     if color.is_some() && p.get("loadCursor").and_then(Value::as_bool) == Some(true) {
         return Err(bad("file.place", "colorProfile and renderingIntent apply to an image placed at once, not one loaded into the place cursor"));
     }
-    // A page of another layout (IDML or DesignCraft): its objects, as one group.
-    let format = craft_file_formats::detect(&name, &bytes);
-    if !graphic_only && matches!(format, Some(craft_file_formats::Format::Idml | craft_file_formats::Format::DesignCraft)) {
-        let page = import.as_ref().map(ImportParam::document_page).transpose()?.flatten();
-        let page = page.or_else(|| p.get("layoutPage").and_then(Value::as_u64)).unwrap_or(1);
-        let r = place_layout_page(s, p, page, &bytes, format)?;
-        s.end_caption();
-        return Ok(r);
+    // Pages of another layout document: the objects of each, as one group.
+    if !graphic_only && kind.is_document() {
+        return place_layout::place_document(s, p, import.as_ref(), &name, &bytes);
     }
     // A file placed from a path links to it unless `embed`.
     let embed = p.get("embed").and_then(Value::as_bool) == Some(true);
@@ -230,7 +226,7 @@ fn loaded_pages(s: &Session, assets: &[AssetId], pages: usize) -> Value {
 }
 
 /// `r` with the `warnings`, when there are any.
-fn with_warnings(mut r: Value, warnings: &[String]) -> Value {
+pub(super) fn with_warnings(mut r: Value, warnings: &[String]) -> Value {
     if !warnings.is_empty() {
         r["warnings"] = json!(warnings);
     }
@@ -242,7 +238,7 @@ fn raw(ids: &[ItemId]) -> Vec<u64> {
 }
 
 /// The switch `key` of `p`, `default` when absent; anything but true or false is refused.
-fn switch(p: &Value, key: &str, default: bool, command: &str) -> Result<bool> {
+pub(super) fn switch(p: &Value, key: &str, default: bool, command: &str) -> Result<bool> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(v) => v.as_bool().ok_or_else(|| bad(command, format!("`{key}` must be true or false"))),
@@ -508,7 +504,7 @@ pub(crate) struct Source {
     pub name: String,
     file: Option<FileLink>,
     /// `embed: true`: the bytes are kept in the document instead of linking the file.
-    embed: bool,
+    pub embed: bool,
 }
 
 impl Source {
@@ -688,7 +684,11 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
     s.step_label = Some(STEP_LOAD);
     let import = ImportParam::parse(p, ID)?;
     if p.get("files").is_none() {
-        let incoming = read_pages(read_source(p)?, &Value::Null, import.as_ref(), document.as_deref(), ID)?;
+        let source = read_source(p)?;
+        if FileKind::of(&source.name, &source.bytes).is_document() {
+            return place_layout::load_document(s, p, import.as_ref(), &source);
+        }
+        let incoming = read_pages(source, &Value::Null, import.as_ref(), document.as_deref(), ID)?;
         let warnings = incoming.warnings.clone();
         let r = load_file(s, incoming, caption, append, ID)?;
         return Ok(with_warnings(r, &warnings));
@@ -720,11 +720,17 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
             refused.push(format!("{name}: {reason}"));
             continue;
         }
-        let file = read_pages(source, &Value::Null, import, document.as_deref(), ID).and_then(|file| check_pages(&file, ID).map(|()| file));
+        // Options that don't fit the file are the caller's mistake, not a damaged file.
+        let file = if FileKind::of(&name, &source.bytes).is_document() {
+            place_layout::entry(s, str_param(entry, "path"), import, &source, ID)?.map(Loading::Layout)
+        } else {
+            match read_pages(source, &Value::Null, import, document.as_deref(), ID).and_then(|file| check_pages(&file, ID).map(|()| file)) {
+                Err(e) if import.is_some() => return Err(e),
+                file => file.map(Loading::Graphic),
+            }
+        };
         let file = match file {
             Ok(file) => file,
-            // Options that don't fit the file are the caller's mistake, not a damaged file.
-            Err(e) if import.is_some() => return Err(e),
             // A file that can't be placed is named and left out: the others load.
             Err(e) => {
                 let why = reason(e);
@@ -732,9 +738,9 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
                 continue;
             }
         };
-        entries = entries.saturating_add(file.pages.len());
+        entries = entries.saturating_add(file.len());
         check_cursor_room(s, entries, append, ID)?;
-        warnings.extend(file.warnings.iter().map(|warning| format!("{name}: {warning}")));
+        warnings.extend(file.warnings().iter().map(|warning| format!("{name}: {warning}")));
         files.push(file);
     }
     if files.is_empty() {
@@ -760,7 +766,7 @@ fn reason(e: crate::EngineError) -> String {
 pub(super) const MAX_LOADED_IMAGES: usize = page_list::MAX_PAGES;
 
 /// Whether `incoming` images fit in the place cursor: appended, they go after the ones it holds.
-fn check_cursor_room(s: &Session, incoming: usize, append: bool, command: &str) -> Result<()> {
+pub(super) fn check_cursor_room(s: &Session, incoming: usize, append: bool, command: &str) -> Result<()> {
     let held = if append { loaded_count(s) } else { 0 };
     if held.saturating_add(incoming) > MAX_LOADED_IMAGES {
         return Err(bad(command, format!("the place cursor holds at most {MAX_LOADED_IMAGES} images, and it has {held}")));
@@ -769,7 +775,7 @@ fn check_cursor_room(s: &Session, incoming: usize, append: bool, command: &str) 
 }
 
 /// How many images the place cursor holds: the current one and those queued after it.
-fn loaded_count(s: &Session) -> usize {
+pub(super) fn loaded_count(s: &Session) -> usize {
     s.loaded_queue.len().saturating_add(usize::from(s.loaded.is_some()))
 }
 
@@ -781,7 +787,7 @@ fn load_file(s: &mut Session, file: Incoming, caption: bool, append: bool, comma
         [(asset, _)] => Some((asset.name.clone(), asset.pixels.unwrap_or_default(), file.on_offer)),
         _ => None,
     };
-    let assets = load_files(s, vec![file], caption, append, command)?;
+    let assets = load_files(s, vec![Loading::Graphic(file)], caption, append, command)?;
     s.step_label = Some(STEP_LOAD);
     Ok(match (one, assets.as_slice()) {
         (Some((name, (width, height), pages)), [asset]) => {
@@ -791,19 +797,57 @@ fn load_file(s: &mut Session, file: Incoming, caption: bool, append: bool, comma
     })
 }
 
-/// Puts `files` into the place cursor in one edit: in place of what it holds, or after it with `append`. The assets of
-/// their pages, in order.
-fn load_files(s: &mut Session, files: Vec<Incoming>, caption: bool, append: bool, command: &str) -> Result<Vec<AssetId>> {
-    files.iter().try_for_each(|file| check_pages(file, command))?;
-    let mut pending = Vec::new();
-    let queue = s.edit(|d, _| {
-        let mut queue = VecDeque::new();
-        for file in files {
-            pending.extend(file.pending);
-            queue.extend(queue_pages(d, file.pages, (file.on_offer, caption), &file.choices));
+/// A file on its way into the place cursor.
+enum Loading {
+    Graphic(Incoming),
+    Layout(place_layout::Pages),
+}
+
+impl Loading {
+    /// How many entries of the cursor it makes.
+    fn len(&self) -> usize {
+        match self {
+            Loading::Graphic(file) => file.pages.len(),
+            Loading::Layout(file) => file.pages.len(),
         }
-        Ok(queue)
-    })?;
+    }
+
+    fn warnings(&self) -> &[String] {
+        match self {
+            Loading::Graphic(file) => &file.warnings,
+            Loading::Layout(file) => &file.warnings,
+        }
+    }
+}
+
+/// Puts `files` into the place cursor: in place of what it holds, or after it with `append`. The assets of the graphics'
+/// pages, in order, which join the document in one edit; pages of documents change nothing in it.
+fn load_files(s: &mut Session, files: Vec<Loading>, caption: bool, append: bool, command: &str) -> Result<Vec<AssetId>> {
+    let mut graphics = false;
+    for file in &files {
+        if let Loading::Graphic(file) = file {
+            graphics = true;
+            check_pages(file, command)?;
+        }
+    }
+    let mut pending = Vec::new();
+    let mut queue = VecDeque::new();
+    if graphics {
+        s.edit(|d, _| {
+            for file in files {
+                match file {
+                    Loading::Graphic(file) => {
+                        pending.extend(file.pending);
+                        queue.extend(queue_pages(d, file.pages, (file.on_offer, caption), &file.choices));
+                    }
+                    Loading::Layout(file) => queue.extend(file.entries()),
+                }
+            }
+            Ok(())
+        })?;
+    } else {
+        queue.extend(files.into_iter().filter_map(|file| if let Loading::Layout(file) = file { Some(file.entries()) } else { None }).flatten());
+    }
     let assets = queue.iter().filter_map(crate::LoadedPlace::asset).collect();
     prepare_placed(s, pending);
     fill_cursor(s, queue, append);
@@ -832,7 +876,7 @@ fn queue_pages(
 }
 
 /// Has the place cursor hold `queue`: after what it holds with `append`, else instead of it.
-fn fill_cursor(s: &mut Session, mut queue: VecDeque<crate::LoadedPlace>, append: bool) {
+pub(super) fn fill_cursor(s: &mut Session, mut queue: VecDeque<crate::LoadedPlace>, append: bool) {
     s.end_caption();
     if append && s.loaded.is_some() {
         s.loaded_queue.extend(queue);
@@ -861,6 +905,10 @@ fn validate_place_cursor(s: &mut Session, command: &str) -> Result<()> {
 pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     validate_place_cursor(s, "place.drop")?;
     s.step_label = Some(STEP_PLACE);
+    if let Some(crate::LoadedPlace::Page(page)) = &s.loaded {
+        let page = page.clone();
+        return place_layout::drop_page(s, p, &page);
+    }
     let loaded = s.loaded.as_ref().and_then(crate::LoadedPlace::as_graphic).ok_or_else(|| bad("place.drop", "nothing loaded in the place cursor"))?;
     let crate::LoadedGraphic { asset: aid, size: (nw, nh), .. } = loaded;
     let choices = loaded.choices.clone();
@@ -962,7 +1010,7 @@ fn finish_drop(s: &mut Session, id: ItemId, caption_on_click: bool, r: Value) ->
 }
 
 /// `{story, table, row, col}` of `place.drop`: all four name a cell, none a page point.
-fn cell_target(p: &Value) -> Result<Option<(designcraft_doc::StoryId, designcraft_doc::CellAddr)>> {
+pub(super) fn cell_target(p: &Value) -> Result<Option<(designcraft_doc::StoryId, designcraft_doc::CellAddr)>> {
     let given = |k: &str| p.get(k).filter(|v| !v.is_null());
     let keys = ["story", "table", "row", "col"];
     if keys.iter().all(|&k| given(k).is_none()) {
@@ -1074,7 +1122,7 @@ fn cell_frame_locked(s: &Session, sid: designcraft_doc::StoryId, at: designcraft
 }
 
 /// Advance in file order, returning to selection when the queue is exhausted.
-fn advance_place_cursor(s: &mut Session) {
+pub(super) fn advance_place_cursor(s: &mut Session) {
     s.loaded = s.loaded_queue.pop_front();
     if s.loaded.is_none() && s.waiting_caption().is_none() {
         s.set_tool("selection");

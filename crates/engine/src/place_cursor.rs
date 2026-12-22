@@ -6,6 +6,8 @@ use std::sync::Arc;
 use designcraft_doc::{AssetId, ClippingPath, Content, Document, Item, ItemId};
 use designcraft_tools::{LoadedCursor, LoadedKind};
 
+use crate::cmd::LayoutSource;
+
 /// The undo step of a graphic put in a new frame, an empty frame or a grid.
 pub const STEP_PLACE: &str = "Place";
 /// The undo step of a graphic that took another's place in its frame.
@@ -64,6 +66,19 @@ pub struct LoadedGraphic {
     pub choices: Option<Arc<PlacementChoices>>,
 }
 
+/// A page of another layout document loaded in the place cursor. Nothing of it is in the document before it is placed.
+#[derive(Clone, Debug)]
+pub struct LoadedPage {
+    /// The document it is a page of, shared by all the pages loaded from it.
+    pub source: Arc<LayoutSource>,
+    /// The page, from 0.
+    pub page: u32,
+    /// The page's own size, in points.
+    pub size: (f64, f64),
+    /// What the text on it lost when the document was read, in English.
+    pub warnings: Vec<String>,
+}
+
 /// A caption the next click places, before the file after its picture. The picture is placed already.
 #[derive(Clone, Debug)]
 pub struct PendingCaption {
@@ -80,12 +95,14 @@ pub struct PendingCaption {
 #[derive(Clone, Debug)]
 pub enum LoadedPlace {
     Graphic(LoadedGraphic),
+    Page(LoadedPage),
 }
 
 impl LoadedPlace {
     pub fn as_graphic(&self) -> Option<LoadedGraphic> {
         match self {
             Self::Graphic(graphic) => Some(graphic.clone()),
+            Self::Page(_) => None,
         }
     }
 
@@ -93,6 +110,7 @@ impl LoadedPlace {
     pub fn asset(&self) -> Option<AssetId> {
         match self {
             Self::Graphic(graphic) => Some(graphic.asset),
+            Self::Page(_) => None,
         }
     }
 
@@ -100,6 +118,7 @@ impl LoadedPlace {
     pub fn name<'a>(&'a self, doc: &'a Document) -> &'a str {
         match self {
             Self::Graphic(graphic) => doc.assets.get(&graphic.asset).map_or("", |a| a.name.as_str()),
+            Self::Page(page) => page.source.name(),
         }
     }
 
@@ -107,12 +126,14 @@ impl LoadedPlace {
     pub(crate) fn is_in(&self, doc: &Document) -> bool {
         match self {
             Self::Graphic(graphic) => doc.assets.contains_key(&graphic.asset),
+            Self::Page(_) => true,
         }
     }
 
     fn cursor(&self, count: usize) -> LoadedCursor {
         match self {
             Self::Graphic(graphic) => LoadedCursor { kind: LoadedKind::Graphic { pages: graphic.pages }, size: graphic.size, count },
+            Self::Page(page) => LoadedCursor { kind: LoadedKind::Page, size: page.size, count },
         }
     }
 }

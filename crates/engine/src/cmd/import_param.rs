@@ -143,13 +143,6 @@ impl ImportParam {
         page_list::parse_page_list(pages, count).map(Some).map_err(|e| bad(&self.command, e.message(artboards)))
     }
 
-    /// The one page of a document asked for, from 1; `None` without a choice.
-    pub(crate) fn document_page(&self) -> Result<Option<u64>> {
-        let Some(pages) = &self.pages else { return Ok(None) };
-        let page: Option<u64> = pages.trim().parse().ok();
-        page.map(Some).ok_or_else(|| bad(&self.command, "one page of a document is placed at a time: `pages` must be its number"))
-    }
-
     /// The box of a PDF page to show, when one was chosen.
     pub(crate) fn crop(&self) -> Option<PdfCrop> {
         self.crop

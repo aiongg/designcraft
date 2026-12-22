@@ -2281,7 +2281,7 @@ pub(crate) fn scale_item(it: &mut Item, m: Affine, k: f64, strokes: bool) {
 
 /// Scale the object `id` and its content by `m` (see [`scale_item`]); a text frame's text takes the
 /// scale as [`scale_text_frame`] sets it.
-fn scale_object(d: &mut Document, id: ItemId, m: Affine, k: f64, strokes: bool) {
+pub(super) fn scale_object(d: &mut Document, id: ItemId, m: Affine, k: f64, strokes: bool) {
     if scale_text_frame(d, id, m, k, strokes) {
         return;
     }
@@ -3015,7 +3015,7 @@ fn reorder(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Sets the layer of `it` and its group members (nesting is bounded).
-fn set_layer_deep(it: &mut Item, l: designcraft_doc::LayerId, depth: usize) {
+pub(super) fn set_layer_deep(it: &mut Item, l: designcraft_doc::LayerId, depth: usize) {
     it.layer = l;
     if depth < 64
         && let Some(kids) = it.children_mut()
@@ -3103,30 +3103,36 @@ fn can_group(s: &Session) -> std::result::Result<(), String> {
 fn group(s: &mut Session, p: &Value) -> Result<Value> {
     let ids = targets(s, p)?;
     s.edit(|d, sel| {
-        let plan = group_plan(d, &ids).map_err(|e| bad("object.group", e))?;
-        let missing = || bad("object.group", "the objects to group are gone");
-        let mut siblings = siblings_mut(d, plan.spread, &plan.parent).ok_or_else(missing)?;
-        let (Some(&back), Some(&front)) = (plan.indices.first(), plan.indices.last()) else { return Err(missing()) };
-        let layer = siblings.get(back).ok_or_else(missing)?.layer;
-        // Keep stacking order: remove front to back, then restore back-to-front order.
-        let mut kids = Vec::with_capacity(plan.indices.len());
-        for &i in plan.indices.iter().rev() {
-            if i >= siblings.len() {
-                return Err(missing());
-            }
-            kids.push(siblings.remove(i));
-        }
-        kids.reverse();
-        let gid = ItemId(d.alloc());
-        let mut g = Item::new(gid, layer, Shape::Group, designcraft_geom::PathData::default());
-        let at = (front + 1).saturating_sub(kids.len());
-        g.content = Content::Group { items: kids };
-        let mut siblings = siblings_mut(d, plan.spread, &plan.parent).ok_or_else(missing)?;
-        let len = siblings.len();
-        siblings.insert(at.min(len), Arc::new(g));
+        let gid = group_items(d, &ids)?;
         *sel = Selection::items(vec![gid]);
         Ok(json!({"id": gid.0}))
     })
+}
+
+/// Puts the objects `ids` of `d` into a new group, in their stacking order.
+pub(super) fn group_items(d: &mut Document, ids: &[ItemId]) -> Result<ItemId> {
+    let plan = group_plan(d, ids).map_err(|e| bad("object.group", e))?;
+    let missing = || bad("object.group", "the objects to group are gone");
+    let mut siblings = siblings_mut(d, plan.spread, &plan.parent).ok_or_else(missing)?;
+    let (Some(&back), Some(&front)) = (plan.indices.first(), plan.indices.last()) else { return Err(missing()) };
+    let layer = siblings.get(back).ok_or_else(missing)?.layer;
+    // Keep stacking order: remove front to back, then restore back-to-front order.
+    let mut kids = Vec::with_capacity(plan.indices.len());
+    for &i in plan.indices.iter().rev() {
+        if i >= siblings.len() {
+            return Err(missing());
+        }
+        kids.push(siblings.remove(i));
+    }
+    kids.reverse();
+    let gid = ItemId(d.alloc());
+    let mut g = Item::new(gid, layer, Shape::Group, designcraft_geom::PathData::default());
+    let at = (front + 1).saturating_sub(kids.len());
+    g.content = Content::Group { items: kids };
+    let mut siblings = siblings_mut(d, plan.spread, &plan.parent).ok_or_else(missing)?;
+    let len = siblings.len();
+    siblings.insert(at.min(len), Arc::new(g));
+    Ok(gid)
 }
 
 fn ungroup(s: &mut Session, p: &Value) -> Result<Value> {

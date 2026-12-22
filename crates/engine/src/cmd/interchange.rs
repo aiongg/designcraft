@@ -246,22 +246,23 @@ fn with_pdf_layer_variants(doc: &Document, embed: bool) -> Result<Option<Documen
 /// beside `package` (the package's file, if it has one), so the automation read root applies to
 /// the paths the package names, and its PDF crops resolved. The graphics read stay embedded: the
 /// document is a throwaway one (revert, a book's chapter, a page to place), so its files are not
-/// hashed, proxied or kept in the linked-byte store ([`import_idml_linking`] links them).
+/// hashed, proxied or kept in the linked-byte store ([`import_within`] links them).
 /// `font_scope` holds the package's Document Fonts ([`super::file::document_fonts`]), 0 for none.
 pub(crate) fn import_idml_confined(bytes: &[u8], package: Option<&std::path::Path>, font_scope: u32) -> designcraft_idml::Result<Document> {
-    import_idml_confined_report(bytes, package, font_scope).map(|(d, _)| d)
+    import_idml_confined_report(bytes, package, &std::collections::HashMap::new(), font_scope).map(|imported| imported.document)
 }
 
 /// The warnings an IDML import gave about single stories, for a caller that takes only some of them.
 pub(crate) type StoryWarnings = std::collections::HashMap<designcraft_doc::StoryId, Vec<String>>;
 
-/// [`import_idml_confined`] with the warnings about single stories
-/// ([`designcraft_idml::Imported::story_warnings`]).
-pub(crate) fn import_idml_confined_report(
+/// [`import_idml_confined`] with everything the import reports, showing `previews` (graphic `Self` → image) for linked
+/// files that can't be read.
+fn import_idml_confined_report(
     bytes: &[u8],
     package: Option<&std::path::Path>,
+    previews: &std::collections::HashMap<String, std::sync::Arc<Vec<u8>>>,
     font_scope: u32,
-) -> designcraft_idml::Result<(Document, StoryWarnings)> {
+) -> designcraft_idml::Result<designcraft_idml::Imported> {
     let read = |link: &str| -> Option<Vec<u8>> {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -274,18 +275,94 @@ pub(crate) fn import_idml_confined_report(
         }
     };
     let glyph = |family: &str, style: &str, gid: u32| glyph_char_in(font_scope, family, style, gid);
-    let imported = designcraft_idml::import_idml_report_with_fonts(bytes, &read, &std::collections::HashMap::new(), &glyph)?;
-    let mut d = imported.document;
-    resolve_pdf_crops(&mut d, &std::collections::HashMap::new());
-    drop_default_densities(&mut d);
-    Ok((d, imported.story_warnings))
+    let mut imported = designcraft_idml::import_idml_report_with_fonts(bytes, &read, previews, &glyph)?;
+    resolve_pdf_crops(&mut imported.document, &std::collections::HashMap::new());
+    drop_default_densities(&mut imported.document);
+    Ok(imported)
 }
 
-/// [`import_idml_confined_report`] with each graphic read from a file linked to it
-/// ([`designcraft_doc::Storage::Linked`]), as opening the package links them.
-pub(crate) fn import_idml_linking(bytes: &[u8], package: Option<&std::path::Path>) -> designcraft_idml::Result<(Document, StoryWarnings)> {
-    import_within(bytes, package, &std::collections::HashMap::new(), designcraft_doc::asset_data::MAX_LINKED_BYTES, false, 0)
-        .map(|imported| (imported.document, imported.story_warnings))
+/// What [`read_layout`] does with the files the graphics of a document link to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LinkedFiles {
+    /// Each graphic read links to its file, as in an opened document.
+    Linked,
+    /// Each graphic read keeps its file's bytes.
+    Embedded,
+    /// None is read: only the pages are wanted.
+    Unread,
+}
+
+/// An IDML or INDD file read for its pages.
+pub(crate) struct ReadLayout {
+    pub document: Document,
+    /// What the file as a whole lost.
+    pub warnings: Vec<String>,
+    /// What single stories lost.
+    pub story_warnings: StoryWarnings,
+}
+
+/// Reads the IDML or INDD file `bytes` called `name` without opening it. `package` is the file they were read from.
+pub(crate) fn read_layout(name: &str, bytes: &[u8], package: Option<&std::path::Path>, files: LinkedFiles) -> Result<ReadLayout> {
+    let converted = if is_indd(name, bytes) { Some(convert_indd(bytes, name)?) } else { None };
+    let (idml, lost, previews) = match converted {
+        Some(converted) => (std::borrow::Cow::Owned(converted.idml), converted.warnings, converted.previews),
+        None => (std::borrow::Cow::Borrowed(bytes), Vec::new(), std::collections::HashMap::new()),
+    };
+    let unreadable = |e: designcraft_idml::IdmlError| EngineError::Other(e.to_string());
+    let (document, said, story_ids, mut story_warnings) = match files {
+        LinkedFiles::Linked => {
+            let Within { document, warnings, story_ids, story_warnings, .. } =
+                import_within(&idml, package, &previews, designcraft_doc::asset_data::MAX_LINKED_BYTES, false, 0).map_err(unreadable)?;
+            (document, warnings, story_ids, story_warnings)
+        }
+        LinkedFiles::Embedded | LinkedFiles::Unread => {
+            let imported = if files == LinkedFiles::Embedded {
+                import_idml_confined_report(&idml, package, &previews, 0)
+            } else {
+                designcraft_idml::import_idml_report_with_fonts(&idml, &|_| None, &previews, &glyph_char)
+            };
+            let designcraft_idml::Imported { document, warnings, story_ids, story_warnings, .. } = imported.map_err(unreadable)?;
+            (document, warnings, story_ids, story_warnings)
+        }
+    };
+    let of_stories: std::collections::HashSet<String> = story_warnings.values().flatten().cloned().collect();
+    let mut warnings = Vec::new();
+    for warning in lost {
+        match warned_story(&story_ids, &warning) {
+            Some(story) => story_warnings.entry(story).or_default().push(warning),
+            None => warnings.push(warning),
+        }
+    }
+    warnings.extend(said.into_iter().filter(|warning| !of_stories.contains(warning)));
+    Ok(ReadLayout { document, warnings, story_warnings })
+}
+
+/// An INDD file converted to IDML.
+struct Converted {
+    idml: Vec<u8>,
+    /// What the converter couldn't read; the rest still comes over (#21).
+    warnings: Vec<String>,
+    /// The file's previews of its linked graphics, shown while their files are missing (graphic `Self` → preview). One
+    /// preview can stand for any number of graphics: they share its buffer.
+    previews: std::collections::HashMap<String, std::sync::Arc<Vec<u8>>>,
+}
+
+/// Converts the INDD file `bytes`, called `file`.
+fn convert_indd(bytes: &[u8], file: &str) -> Result<Converted> {
+    let conversion = craft_indd::convert(bytes, file).map_err(|e| {
+        EngineError::Other(format!(
+            "can't convert the InDesign file: {e}. In InDesign, choose File ▸ Export… ▸ InDesign Markup (IDML) and open the .idml in DesignCraft."
+        ))
+    })?;
+    let warnings = conversion.warnings.iter().map(|w| w.message().to_string()).collect();
+    let mut previews = std::collections::HashMap::new();
+    for p in conversion.previews {
+        let data = std::sync::Arc::new(p.data);
+        for g in p.graphics {
+            previews.insert(g, std::sync::Arc::clone(&data));
+        }
+    }
+    Ok(Converted { idml: conversion.idml, warnings, previews })
 }
 
 /// The character that draws glyph `gid` of an available font `family` `style`, for a bullet IDML
@@ -814,29 +891,11 @@ pub(crate) fn open_idml_file(s: &mut Session, bytes: Vec<u8>, path: &str) -> Res
 /// Import IDML or InDesign `bytes` named `file` as a new document titled `title`. `package` is
 /// the file they were read from, which links resolve against and whose folder's fonts load.
 fn import_interchange(s: &mut Session, bytes: Vec<u8>, package: Option<&std::path::Path>, file: String, title: String) -> Result<Value> {
-    let mut warnings = Vec::new();
-    // InDesign's previews of linked graphics show while their files are missing (graphic `Self` →
-    // preview), as InDesign shows them. One preview can stand for any number of graphics: they
-    // share its buffer.
-    let mut previews = std::collections::HashMap::new();
     let from_indd = is_indd(&file, &bytes);
-    let bytes = if from_indd {
-        // What the converter can't read still comes over as IDML (#21).
-        let conversion = craft_indd::convert(&bytes, &file).map_err(|e| {
-            EngineError::Other(format!(
-                "can't convert the InDesign file: {e}. In InDesign, choose File ▸ Export… ▸ InDesign Markup (IDML) and open the .idml in DesignCraft."
-            ))
-        })?;
-        warnings.extend(conversion.warnings.iter().map(|w| w.message().to_string()));
-        for p in conversion.previews {
-            let data = std::sync::Arc::new(p.data);
-            for g in p.graphics {
-                previews.insert(g, std::sync::Arc::clone(&data));
-            }
-        }
-        conversion.idml
+    let Converted { idml: bytes, mut warnings, previews } = if from_indd {
+        convert_indd(&bytes, &file)?
     } else {
-        bytes
+        Converted { idml: bytes, warnings: Vec::new(), previews: std::collections::HashMap::new() }
     };
     // The package's fonts first: a bullet stored as a glyph of a font it ships is read from it.
     let (fonts, faces, font_warnings) = match package.and_then(std::path::Path::to_str) {
@@ -879,9 +938,14 @@ fn warning_item(
     story_ids: &std::collections::HashMap<String, designcraft_doc::StoryId>,
     warning: &str,
 ) -> Option<designcraft_doc::ItemId> {
+    d.stories.get(&warned_story(story_ids, warning)?)?.frames.first().copied()
+}
+
+/// The story an import warning names.
+fn warned_story(story_ids: &std::collections::HashMap<String, designcraft_doc::StoryId>, warning: &str) -> Option<designcraft_doc::StoryId> {
     let name = warning.strip_prefix("story ")?.split([':', ' ']).next()?;
     let self_id = name.parse::<u32>().map_or_else(|_| name.to_string(), |uid| format!("u{uid:x}"));
-    d.stories.get(story_ids.get(&self_id)?)?.frames.first().copied()
+    story_ids.get(&self_id).copied()
 }
 
 /// An InDesign document or template (.indd, .indt): known by its signature, or by its name when

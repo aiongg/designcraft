@@ -147,6 +147,10 @@ fn caption_waits(cx: &ToolContext) -> bool {
     cx.loaded.is_some_and(|l| l.kind == crate::LoadedKind::Caption)
 }
 
+fn page_waits(cx: &ToolContext) -> bool {
+    cx.loaded.is_some_and(|l| l.kind == crate::LoadedKind::Page)
+}
+
 /// The columns and rows of a grid that gives each of `count` images a cell of a `width` × `height` area, the cells
 /// about as wide as they are high; each from 1 to 100.
 pub fn fit_grid(count: usize, width: f64, height: f64) -> (usize, usize) {
@@ -211,6 +215,7 @@ impl Tool for PlaceGun {
                 let Some((sr, sa)) = cx.layout.spread_at(a) else { return vec![] };
                 let b = cx.layout.to_spread(sr, ev.pos);
                 if click
+                    && !page_waits(cx)
                     && let Some((_, id)) = cx.hit(a)
                     && cx.doc.takes_picture(id)
                 {
@@ -316,7 +321,7 @@ impl Tool for PlaceGun {
             // Hovering with an image loaded: the dashed outline of the cell a click places into,
             // so the target shows by its outline as well as its colour.
             let (Some(loaded), Some(h)) = (cx.loaded, self.hover) else { return vec![] };
-            if loaded.kind == crate::LoadedKind::Caption {
+            if matches!(loaded.kind, crate::LoadedKind::Caption | crate::LoadedKind::Page) {
                 return vec![];
             }
             return cell_drop_at(cx, h)
