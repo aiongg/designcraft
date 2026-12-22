@@ -40,6 +40,23 @@ fn a_lab_colour_is_stored_as_entered_and_survives_saving() {
     assert!(matches!(saved, Some(SwatchValue::Color { color, .. }) if color == plum), "{saved:?}");
 }
 
+/// The value name of a Lab colour shows whole units: colours it can't tell apart keep their own values and swatches, and
+/// a rounding error away is the same colour.
+#[test]
+fn lab_colours_that_share_a_name_keep_their_own_values() {
+    let (mut s, id) = boxed();
+    let mut apply = |l: f64| {
+        let r = s.execute("object.color", &json!({"color": {"model": "lab", "l": l, "a": 40, "b": -30}})).unwrap();
+        (r["swatch"].as_str().unwrap().to_string(), fill(&s, id))
+    };
+    let (whole, _) = apply(60.0);
+    let (finer, stored) = apply(60.4);
+    assert_ne!(finer, whole);
+    assert_eq!(stored, Some(Color::lab(60.4, 40.0, -30.0)));
+    assert_eq!(apply(60.401).0, finer);
+    assert_eq!(apply(60.0).0, whole);
+}
+
 #[test]
 fn lab_and_hsb_colours_out_of_range_name_the_field_and_change_nothing() {
     let (mut s, id) = boxed();
