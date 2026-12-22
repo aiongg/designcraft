@@ -175,6 +175,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Fit Spread in Window", "Anpassa uppslaget till fönstret"),
     ("Actual Size", "Verklig storlek"),
     ("Screen Mode", "Skärmläge"),
+    ("Show Hidden Spreads", "Visa dolda uppslag"),
     ("Normal", "Normal"),
     ("Preview", "Förhandsgranskning"),
     ("Rulers", "Linjaler"),

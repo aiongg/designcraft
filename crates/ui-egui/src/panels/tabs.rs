@@ -77,7 +77,7 @@ fn column_on_screen(app: &DesignApp, frame: u64, col: [f64; 4]) -> Option<(Pos2,
         return None;
     }
     let layout = st.canvas_layout();
-    let m = layout.xf(loc.spread) * st.doc.parent_xf(&loc) * st.doc.text_xf(it);
+    let m = layout.slot(loc.spread)?.xf * st.doc.parent_xf(&loc) * st.doc.text_xf(it);
     let a = xf.to_screen(m * Point::new(col[0], col[1]));
     let b = xf.to_screen(m * Point::new(col[2], col[1]));
     let c = xf.to_screen(m * Point::new(col[0], col[3]));

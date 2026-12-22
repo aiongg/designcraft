@@ -399,6 +399,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("view.entirePasteboard", "Entire Pasteboard", Some("Cmd+Alt+Shift+0"), "{}"),
     ("view.zoom", "Zoom To", None, "{zoom: 1.0 = 100%}"),
     ("view.screenMode", "Screen Mode", None, "{mode: normal|preview|bleed|slug|presentation}"),
+    (
+        "view.showHiddenSpreads",
+        "Show Hidden Spreads",
+        None,
+        "{show?: bool} — lay out the spreads Hide Spread hid in this window's view too, marked as hidden, so they can be selected and edited; without `show`, toggles. → whether they show now. Off when a window or document opens, and never saved",
+    ),
     ("view.togglePreview", "Toggle Normal/Preview", Some("W"), "{}"),
     (
         "view.presentationBackground",
@@ -554,7 +560,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "view.goToPage",
         "Go to Page…",
         Some("Cmd+J"),
-        "{page?: number (position) | \"name\" (a page name, \"+n\" for a position, else a parent: its label, its prefix or the start of its label)} → {page: position} or {parent: id}, the parent opened for editing; without `page`, the dialog",
+        "{reveal?: \"show\" | \"unhide\", page?: number (position) | \"name\" (a page name, \"+n\" for a position, else a parent: its label, its prefix or the start of its label)} → {page: position} or {parent: id}, the parent opened for editing; without `page`, the dialog. A page on a hidden spread the window doesn't show is refused without `reveal`: `show` turns Show Hidden Spreads on first, `unhide` unhides its spread (one undo step)",
     ),
     (
         "view.pageNumbering",

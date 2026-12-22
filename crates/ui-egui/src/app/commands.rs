@@ -62,6 +62,8 @@ impl DesignApp {
             p.entry("spread").or_insert(json!(spread));
         }
         Self::ask_paste_profiles(id, &mut params, !self.in_control);
+        // How the views stand before the command, for what it hides or unhides.
+        canvas::hidden::settle(self);
         let r = self.session.execute(id, &params).map_err(|e| e.to_string());
         self.after_engine();
         if self.ask_paste_question(id, &params, &r, dropped) {
@@ -131,6 +133,9 @@ impl DesignApp {
             Ok(v) => self.row_start_notice(id, v),
         }
         self.note_dropped_actions(&r, status_before);
+        if let Ok(v) = &r {
+            canvas::hidden::after_jump(self, id, v);
+        }
         if r.is_ok() && matches!(id, "file.open" | "file.openIdml" | "file.openBytes") {
             if self.ui.dialog.as_ref().is_some_and(|d| d.id == "findFont") {
                 self.ui.dialog = None;
@@ -170,6 +175,8 @@ impl DesignApp {
     /// the agent roots of a document a command just opened ([`Self::note_link_open_roots`]).
     pub fn after_engine(&mut self) {
         self.note_link_open_roots();
+        // A document the command opened is laid out as this window shows it before a request below looks at it.
+        canvas::hidden::sync(self);
         let reqs = std::mem::take(&mut self.session.ui_requests);
         for r in reqs {
             let was_find = self.ui.dialog.as_ref().is_some_and(|d| d.id == "findChange");
