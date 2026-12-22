@@ -14,13 +14,15 @@ use super::place_captions::{Caption, add_beside, offer, overlap_note};
 use super::place_incoming::{Incoming, missing_box, read_pages};
 use super::place_layout;
 use super::place_pages::drop_all;
+use super::place_snippet;
+use crate::cmd::clip_source::{self, ClipChoice};
 use crate::cmd::file_kind::{FileKind, has_artboards};
 use crate::cmd::graphic_layers::FileLayers;
 use crate::cmd::import_param::ImportParam;
 use crate::cmd::links::{FileLink, flat_raster, give_placed};
 use crate::cmd::native_links::Pending;
 use crate::cmd::place_target::{Holds, check_named, named_place, refuse_locked, target};
-use crate::cmd::{imagecolor, page_list};
+use crate::cmd::{content_fit, imagecolor, page_list};
 use crate::place_cursor::{PlacementChoices, STEP_LOAD, STEP_PLACE, STEP_REPLACE};
 
 pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
@@ -28,6 +30,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     let replace = switch(p, "replace", true, "file.place")?;
     switch(p, "newFrame", false, "file.place")?;
     let import = ImportParam::parse(p, "file.place")?;
+    let clip = ClipChoice::param(p, "file.place")?;
     // The file's size and time before it is read (a linked text file remembers them).
     let mut before = None;
     let (bytes, name, link) = if let Some(b) = str_param(p, "base64") {
@@ -54,14 +57,14 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(import) = &import {
         import.check(kind, "file.place")?;
     }
+    ClipChoice::check(clip, kind, "file.place")?;
     // Image Color Settings given with the place; refused for anything but a raster image.
     let color = imagecolor::place_color(&bytes, str_param(p, "colorProfile"), str_param(p, "renderingIntent")).map_err(|e| bad("file.place", e))?;
     if color.is_some() && p.get("loadCursor").and_then(Value::as_bool) == Some(true) {
         return Err(bad("file.place", "colorProfile and renderingIntent apply to an image placed at once, not one loaded into the place cursor"));
     }
-    // Pages of another layout document: the objects of each, as one group.
-    if !graphic_only && kind.is_document() {
-        return place_layout::place_document(s, p, import.as_ref(), &name, &bytes);
+    if !graphic_only && kind.holds_objects() {
+        return place_objects(s, p, import.as_ref(), (kind, &name, &bytes));
     }
     // A file placed from a path links to it unless `embed`.
     let embed = p.get("embed").and_then(Value::as_bool) == Some(true);
@@ -94,7 +97,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
         .transpose()?;
     let color = color.or_else(|| policy_color(&bytes));
     let file = link.as_deref().map(|l| FileLink::of(std::path::Path::new(l), before));
-    let incoming = read_pages(Source { bytes: bytes.into(), name, file, embed }, p, import.as_ref(), document.as_deref(), "file.place")?;
+    let incoming = read_graphic(s, Source { bytes: bytes.into(), name, file, embed }, p, (import.as_ref(), clip), document.as_deref(), "file.place")?;
     if incoming.pages.len() > 1 {
         return place_several(s, p, incoming);
     }
@@ -163,8 +166,11 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     prepare_placed(s, pending);
     // Another Place gives up a caption still waiting for its click.
     s.end_caption();
-    if caption_on_click && let Some(id) = crate::cmd::id_param(&r, "id") {
-        offer(s, id);
+    if let Some(id) = crate::cmd::id_param(&r, "id") {
+        if caption_on_click {
+            offer(s, id);
+        }
+        crate::cmd::eps::placed(s, id);
     }
     Ok(with_outcome(r))
 }
@@ -277,26 +283,24 @@ fn fill_frame(
     // Another layered file of the same kind keeps the layer choices, as a relink does.
     let same_kind = |g: &Graphic| !flat_raster(&mime) && d.assets.get(&g.asset).is_some_and(|a| a.mime == mime);
     let layer_options = old.filter(|(_, g)| same_kind(g)).and_then(|(_, g)| g.layer_options.clone());
-    let hidden = old
+    let own = old
         .filter(|_| choices.is_none_or(|choices| !choices.layers_chosen))
         .filter(|(it, g)| it.has_pdf_layer_override() && same_kind(g))
-        .filter(|(it, _)| {
-            let bytes = new.as_ref().and_then(|a| a.data.load().ok());
-            bytes.is_some_and(|bytes| FileLayers::read(&bytes).still_applies(&it.pdf_hidden_layers))
-        })
-        .map(|(it, _)| it.pdf_hidden_layers.clone());
+        .and_then(|(it, _)| {
+            let file = FileLayers::read(&new.as_ref()?.data.load().ok()?);
+            Some(file.carry(it.own_layers().filter(|own| file.still_applies(&own.hidden))?).0)
+        });
     let old = old.map(|(_, g)| g.asset);
     let it = d.item_mut(fid).ok_or(designcraft_doc::DocError::NoItem(fid))?;
     let r = it.inner_bounds();
     let k = (r.width() / size.0).max(r.height() / size.1);
     let fill = Affine::translate((r.x0 + (r.width() - size.0 * k) / 2.0, r.y0 + (r.height() - size.1 * k) / 2.0)) * Affine::scale(k);
-    let xf = in_place_of(it, size).unwrap_or(fill);
+    let xf = in_place_of(it, size, new.as_deref()).unwrap_or(fill);
     validate_placement(size, r, xf, command)?;
     it.content = Content::Graphic(Graphic { color, layer_options, ..replacing_graphic(it, asset, size, xf) });
     // What the frame remembered of a video is not this picture's.
     it.media = None;
-    it.pdf_layer_override = hidden.is_some();
-    it.pdf_hidden_layers = hidden.unwrap_or_default();
+    it.set_own_layers(own);
     if let Some(choices) = choices {
         choices.give(it);
     }
@@ -421,13 +425,14 @@ pub(crate) fn pdf_page(s: &mut Session, p: &Value) -> Result<Value> {
         for (id, asset, size) in next {
             let fresh = AssetId(d.alloc());
             let aid = d.add_asset(Asset { id: fresh, ..asset });
+            let picture = d.assets.get(&aid).cloned();
             let it = d.item_mut(id).ok_or(designcraft_doc::DocError::NoItem(id))?;
             let (bw, bh) = size;
             let r = it.inner_bounds();
             let k = (r.width() / bw).max(r.height() / bh);
             let (gw, gh) = (bw * k, bh * k);
             let fill = Affine::translate((r.x0 + (r.width() - gw) / 2.0, r.y0 + (r.height() - gh) / 2.0)) * Affine::scale(k);
-            let xf = in_place_of(it, size).unwrap_or(fill);
+            let xf = in_place_of(it, size, picture.as_deref()).unwrap_or(fill);
             validate_placement(size, r, xf, C)?;
             // The same file, so its layer options still apply.
             let layer_options = shown_graphic(it).and_then(|(g, _)| g.layer_options.clone());
@@ -583,8 +588,8 @@ pub(crate) fn shown_graphic(frame: &Item) -> Option<(&Graphic, Affine)> {
 }
 
 /// A new graphic for `asset` placed with `xf` into a frame. Replacing the one `frame` shows, it
-/// keeps that one's Frame Fitting Options (Auto-Fit, Align From, Crop Amount), its swatch and its
-/// graphic-level transparency. Its clipping path and its own text wrap are not kept: both can be
+/// keeps that one's Frame Fitting Options, its display setting, its swatch and its graphic-level
+/// transparency. Its clipping path and its own text wrap are not kept: both can be
 /// traced from the old image.
 fn replacing_graphic(frame: &Item, asset: AssetId, size: (f64, f64), xf: Affine) -> Graphic {
     let base = new_graphic(asset, size, xf, None);
@@ -593,6 +598,9 @@ fn replacing_graphic(frame: &Item, asset: AssetId, size: (f64, f64), xf: Affine)
             transparency: old.transparency.clone(),
             auto_fit: old.auto_fit,
             fit_align: old.fit_align,
+            content_aware: old.content_aware,
+            center_in_frame: old.center_in_frame,
+            display: old.display,
             crop: old.crop,
             fill: old.fill.clone(),
             ..base
@@ -612,6 +620,9 @@ pub(super) fn new_graphic(asset: AssetId, size: (f64, f64), xf: Affine, color: O
         clip: None,
         auto_fit: Default::default(),
         fit_align: 4,
+        content_aware: false,
+        center_in_frame: false,
+        display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),
         fill: Default::default(),
@@ -643,12 +654,12 @@ pub(super) fn insert_graphic(
     Ok(id)
 }
 
-/// Where a graphic of natural `size` goes when it replaces the one `frame` shows (in the frame, or
-/// as the one graphic pasted into it): over the same area, scaled to cover it and centred on it,
-/// so the frame's crop and zoom carry over. An edited copy of the same picture lands exactly where
+/// Where `picture`, a graphic of natural `size`, goes when it replaces the one `frame` shows (in the
+/// frame, or as the one graphic pasted into it): over the same area, scaled to cover it and centred
+/// on it, so the frame's crop and zoom carry over. An edited copy of the same picture lands exactly where
 /// the old one was. With Auto-Fit on, the frame's fitting and Align From place it instead, as they
 /// would on the next resize. `None` when the frame shows no graphic, or the result isn't finite.
-fn in_place_of(frame: &Item, size: (f64, f64)) -> Option<Affine> {
+fn in_place_of(frame: &Item, size: (f64, f64), picture: Option<&Asset>) -> Option<Affine> {
     let (old, outer) = shown_graphic(frame)?;
     let ((ow, oh), (nw, nh)) = (old.size, size);
     // Written so a NaN size fails too.
@@ -660,7 +671,7 @@ fn in_place_of(frame: &Item, size: (f64, f64)) -> Option<Affine> {
     let xf = if old.auto_fit == designcraft_doc::Fitting::None {
         xf
     } else {
-        Graphic { size, xf, ..old.clone() }.fitted(frame.inner_bounds(), old.auto_fit)?
+        content_fit::auto_fitted(&Graphic { size, xf, ..old.clone() }, frame.inner_bounds(), picture)?
     };
     xf.as_coeffs().iter().all(|n| n.is_finite()).then_some(xf)
 }
@@ -690,12 +701,15 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
     let caption = Caption::param(s, p, Caption::None, ID)?.for_cursor(p, ID)?;
     s.step_label = Some(STEP_LOAD);
     let import = ImportParam::parse(p, ID)?;
+    let clip = ClipChoice::param(p, ID)?;
     if p.get("files").is_none() {
         let source = read_source(p)?;
-        if FileKind::of(&source.name, &source.bytes).is_document() {
-            return place_layout::load_document(s, p, import.as_ref(), &source);
+        let kind = FileKind::of(&source.name, &source.bytes);
+        ClipChoice::check(clip, kind, ID)?;
+        if kind.holds_objects() {
+            return load_objects(s, p, import.as_ref(), kind, &source);
         }
-        let incoming = read_pages(source, &Value::Null, import.as_ref(), document.as_deref(), ID)?;
+        let incoming = read_graphic(s, source, &Value::Null, (import.as_ref(), clip), document.as_deref(), ID)?;
         let warnings = incoming.warnings.clone();
         let r = load_file(s, incoming, caption, append, ID)?;
         return Ok(with_warnings(r, &warnings));
@@ -712,6 +726,7 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
         // A file's own options stand in for the ones given for all of them.
         let own = ImportParam::parse(entry, ID)?;
         let import = own.as_ref().or(import.as_ref());
+        let clip = ClipChoice::param(entry, ID)?.or(clip.filter(|_| own.as_ref().and_then(ImportParam::clip).is_none()));
         let mut source = match (read_source(entry), str_param(entry, "path")) {
             (Ok(source), _) => source,
             (Err(e), Some(path)) => {
@@ -728,10 +743,12 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
             continue;
         }
         // Options that don't fit the file are the caller's mistake, not a damaged file.
-        let file = if FileKind::of(&name, &source.bytes).is_document() {
-            place_layout::entry(s, str_param(entry, "path"), import, &source, ID)?.map(Loading::Layout)
+        let kind = FileKind::of(&name, &source.bytes);
+        ClipChoice::check(clip, kind, ID)?;
+        let file = if kind.holds_objects() {
+            objects_entry(s, str_param(entry, "path"), import, (kind, &source), ID)?
         } else {
-            match read_pages(source, &Value::Null, import, document.as_deref(), ID).and_then(|file| check_pages(&file, ID).map(|()| file)) {
+            match read_graphic(s, source, &Value::Null, (import, clip), document.as_deref(), ID).and_then(|file| check_pages(&file, ID).map(|()| file)) {
                 Err(e) if import.is_some() => return Err(e),
                 file => file.map(Loading::Graphic),
             }
@@ -759,6 +776,52 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
         r["refused"] = json!(refused);
     }
     Ok(with_warnings(r, &warnings))
+}
+
+/// [`read_pages`], with what an EPS has to say about how it is drawn among the warnings.
+fn read_graphic(
+    s: &Session,
+    source: Source,
+    p: &Value,
+    choices: (Option<&ImportParam>, Option<ClipChoice>),
+    document: Option<&std::path::Path>,
+    command: &str,
+) -> Result<Incoming> {
+    let mut incoming = read_pages(source, p, choices, document, command)?;
+    let said = incoming.pages.first().map(|(asset, _)| crate::cmd::eps::place_warnings(s, asset));
+    incoming.warnings.extend(said.into_iter().flatten());
+    Ok(incoming)
+}
+
+/// `file.place` of a file of objects: a page of another layout document, whose objects land as one group, or a snippet.
+fn place_objects(s: &mut Session, p: &Value, import: Option<&ImportParam>, (kind, name, bytes): (FileKind, &str, &[u8])) -> Result<Value> {
+    match kind {
+        FileKind::Snippet => place_snippet::place_file(s, p, name, bytes),
+        _ => place_layout::place_document(s, p, import, name, bytes),
+    }
+}
+
+/// `place.load` of one such file.
+fn load_objects(s: &mut Session, p: &Value, import: Option<&ImportParam>, kind: FileKind, source: &Source) -> Result<Value> {
+    match kind {
+        FileKind::Snippet => place_snippet::load_file(s, p, import, source),
+        _ => place_layout::load_document(s, p, import, source),
+    }
+}
+
+/// One such file among several for the place cursor. The outer error is a mistake in `import`, the inner one says why the
+/// file can't be placed.
+fn objects_entry(
+    s: &Session,
+    path: Option<&str>,
+    import: Option<&ImportParam>,
+    (kind, source): (FileKind, &Source),
+    command: &str,
+) -> Result<Result<Loading>> {
+    Ok(match kind {
+        FileKind::Snippet => place_snippet::entry(path, import, source, command)?.map(|snippet| Loading::Snippet(Arc::new(snippet))),
+        _ => place_layout::entry(s, path, import, source, command)?.map(Loading::Layout),
+    })
 }
 
 /// What went wrong, without the command that says it.
@@ -808,6 +871,7 @@ fn load_file(s: &mut Session, file: Incoming, caption: bool, append: bool, comma
 enum Loading {
     Graphic(Incoming),
     Layout(place_layout::Pages),
+    Snippet(Arc<crate::cmd::SnippetSource>),
 }
 
 impl Loading {
@@ -816,6 +880,7 @@ impl Loading {
         match self {
             Loading::Graphic(file) => file.pages.len(),
             Loading::Layout(file) => file.pages.len(),
+            Loading::Snippet(_) => 1,
         }
     }
 
@@ -823,6 +888,7 @@ impl Loading {
         match self {
             Loading::Graphic(file) => &file.warnings,
             Loading::Layout(file) => &file.warnings,
+            Loading::Snippet(snippet) => snippet.warnings(),
         }
     }
 }
@@ -848,12 +914,19 @@ fn load_files(s: &mut Session, files: Vec<Loading>, caption: bool, append: bool,
                         queue.extend(queue_pages(d, file.pages, (file.on_offer, caption), &file.choices));
                     }
                     Loading::Layout(file) => queue.extend(file.entries()),
+                    Loading::Snippet(snippet) => queue.push_back(crate::LoadedPlace::Snippet(snippet)),
                 }
             }
             Ok(())
         })?;
     } else {
-        queue.extend(files.into_iter().filter_map(|file| if let Loading::Layout(file) = file { Some(file.entries()) } else { None }).flatten());
+        for file in files {
+            match file {
+                Loading::Graphic(_) => {}
+                Loading::Layout(file) => queue.extend(file.entries()),
+                Loading::Snippet(snippet) => queue.push_back(crate::LoadedPlace::Snippet(snippet)),
+            }
+        }
     }
     let assets = queue.iter().filter_map(crate::LoadedPlace::asset).collect();
     prepare_placed(s, pending);
@@ -877,7 +950,8 @@ fn queue_pages(
         let page = asset.page;
         let fresh = AssetId(d.alloc());
         let asset = d.add_asset(Asset { id: fresh, ..asset });
-        crate::LoadedPlace::Graphic(crate::LoadedGraphic { asset, size, page, pages: on_offer, caption, choices: choices.clone() })
+        let choices = choices.clone();
+        crate::LoadedPlace::Graphic(crate::LoadedGraphic { asset, load_id: fresh.0, size, page, pages: on_offer, caption, choices })
     };
     pages.into_iter().map(entry).collect()
 }
@@ -912,11 +986,38 @@ fn validate_place_cursor(s: &mut Session, command: &str) -> Result<()> {
 pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     validate_place_cursor(s, "place.drop")?;
     s.step_label = Some(STEP_PLACE);
+    let clip = ClipChoice::param(p, "place.drop")?;
     if let Some(crate::LoadedPlace::Page(page)) = &s.loaded {
         let page = page.clone();
+        ClipChoice::check(clip, FileKind::DesignCraft, "place.drop")?;
         return place_layout::drop_page(s, p, &page);
     }
-    let loaded = s.loaded.as_ref().and_then(crate::LoadedPlace::as_graphic).ok_or_else(|| bad("place.drop", "nothing loaded in the place cursor"))?;
+    if let Some(crate::LoadedPlace::Snippet(snippet)) = &s.loaded {
+        let snippet = Arc::clone(snippet);
+        ClipChoice::check(clip, FileKind::Snippet, "place.drop")?;
+        return place_snippet::drop_snippet(s, p, &snippet);
+    }
+    let loaded = s.loaded.as_ref().and_then(crate::LoadedPlace::as_graphic);
+    let mut loaded = loaded.ok_or_else(|| bad("place.drop", "nothing loaded in the place cursor"))?;
+    let warning = match clip {
+        Some(clip) => reclip(s, &mut loaded, clip)?,
+        None => None,
+    };
+    let r = drop_graphic(s, p, loaded)?;
+    Ok(with_warnings(r, warning.as_slice()))
+}
+
+/// Has `loaded` placed with `clip` rather than with the clipping path it was loaded with. → what to say about it.
+fn reclip(s: &Session, loaded: &mut crate::LoadedGraphic, clip: ClipChoice) -> Result<Option<String>> {
+    let asset = s.doc()?.doc.assets.get(&loaded.asset).ok_or_else(|| bad("place.drop", "the loaded graphic is no longer in the document"))?;
+    let (clip, warning) = clip_source::build_or_warn(&crate::cmd::asset_bytes("place.drop", asset)?, loaded.size, clip);
+    let choices = loaded.choices.as_deref().cloned().unwrap_or_default();
+    loaded.choices = Some(Arc::new(PlacementChoices { clip, ..choices }));
+    Ok(warning)
+}
+
+/// [`place_drop`] of a graphic.
+fn drop_graphic(s: &mut Session, p: &Value, loaded: crate::LoadedGraphic) -> Result<Value> {
     let crate::LoadedGraphic { asset: aid, size: (nw, nh), .. } = loaded;
     let choices = loaded.choices.clone();
     let choices = choices.as_deref();
@@ -934,7 +1035,7 @@ pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(cell) = cell_target(p)? {
         let mut r = drop_into_cell(s, p, cell, aid, (nw, nh), choices)?;
         // Text in a cell gets an item for the picture, which holds its layers; a graphic cell has none.
-        let no_layers = r.get("id").is_none() && choices.is_some_and(|choices| choices.hidden_layers.is_some());
+        let no_layers = r.get("id").is_none() && choices.is_some_and(|choices| choices.layers.is_some());
         let note = match (no_layers, caption.wanted()) {
             (true, true) => Some("A table cell doesn't keep which layers show, and a picture in one gets no caption."),
             (true, false) => Some("A table cell doesn't keep which layers show: the picture shows them as its file does."),
@@ -1012,6 +1113,7 @@ fn finish_drop(s: &mut Session, id: ItemId, caption_on_click: bool, r: Value) ->
     if caption_on_click {
         offer(s, id);
     }
+    crate::cmd::eps::placed(s, id);
     advance_place_cursor(s);
     r
 }
@@ -1100,6 +1202,9 @@ fn drop_into_cell(
             clip: None,
             auto_fit: Default::default(),
             fit_align: 4,
+            content_aware: false,
+            center_in_frame: false,
+            display: Default::default(),
             crop: [0.0; 4],
             wrap: Default::default(),
             fill: Default::default(),

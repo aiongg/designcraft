@@ -19,7 +19,7 @@ use super::menu::{self, Run};
 use super::navigate::{self, Followed};
 use super::rows::Model;
 use super::state::LinksView;
-use super::{LinkKey, columns, link_rows};
+use super::{LinkKey, columns, eps, link_rows};
 use crate::DesignApp;
 use crate::list_select::{DocKey, ListSelection, NameSelect};
 
@@ -197,6 +197,7 @@ impl Pass {
             if let Some(text) = listed.say {
                 announce(ctx, text, Politeness::Polite);
             }
+            eps::say_converted(ctx, doc, listed.model.values(), &self.lang);
             say_counts(ctx, doc, &listed.model, self.summary);
             if let Some(run) = run {
                 menu::run(app, run);

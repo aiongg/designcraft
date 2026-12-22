@@ -1,4 +1,4 @@
-//! Placing EPS artwork: the source is kept and only the preview is rasterised.
+//! Placing EPS artwork: the source is kept, and commands say how it is drawn.
 //!
 //! These helpers write real files, so they live in their own `_tests.rs` file: the
 //! file-system guard in `tests/file_guard.rs` checks `src` files but exempts test ones.
@@ -211,5 +211,71 @@ fn eps_place_cursor_retains_source_and_uses_bounding_box_size() {
         assert!(s.execute("place.load", &corrupt).is_err());
         assert!(s.execute("file.place", &corrupt).is_err());
     }
+    assert!(Arc::ptr_eq(&before, &s.doc().unwrap().doc));
+}
+
+/// A spot-coloured triangle, `more` after it.
+fn artwork(more: &str) -> Vec<u8> {
+    let spot = "[/Separation (Test Orange) /DeviceCMYK { 0 exch dup 0.5 mul exch 0 }] setcolorspace 1 setcolor";
+    format!("%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 100 50\n%%EndComments\n{spot} 10 10 moveto 90 10 lineto 50 40 lineto fill {more}\n%%EOF\n")
+        .into_bytes()
+}
+
+/// Every command that says how an EPS is drawn says the same, for each way there is, and exports follow it.
+#[test]
+fn commands_say_how_an_eps_is_drawn_and_why() {
+    let text = "/NoSuchFace findfont 9 scalefont setfont 5 5 moveto (Aa) show";
+    // Without artwork: the file's picture, else a placeholder.
+    for (bytes, mode, preview) in [
+        (artwork(""), "vector", false),
+        (artwork(text), "vectorWarnings", false),
+        (tiff_eps(), "preview", true),
+        (b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 100 50\n%%EndComments\n1 0 idiv\n%%EOF\n".to_vec(), "placeholder", false),
+    ] {
+        let file = json!({"base64": base64_encode(&bytes), "name": "art.eps"});
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let facts = s.execute("import.inspect", &file).unwrap();
+        assert_eq!((facts["format"].clone(), facts["vector"]["mode"].clone(), facts["hasPreview"].clone()), (json!("eps"), json!(mode), json!(preview)));
+        let placed = s.execute("file.place", &file).unwrap();
+        let row = s.execute("links.list", &json!({})).unwrap()[0].clone();
+        assert_eq!(row["epsMode"], mode, "{row}");
+        assert_eq!(row["epsWarnings"], facts["vector"]["warnings"], "{row}");
+        assert_eq!(row["epsReason"], facts["vector"]["reason"], "{row}");
+        assert_eq!(row["epsReason"].is_string(), matches!(mode, "preview" | "placeholder"), "{row}");
+        assert_eq!(row["substitutedFonts"], if mode == "vectorWarnings" { json!(["NoSuchFace"]) } else { json!([]) });
+        assert!(row["epsPending"].is_null(), "a session without a window waits: {row}");
+        // Vectors have no resolution.
+        assert_eq!(row["uses"][0]["ppi"].is_null(), mode.starts_with("vector"), "{row}");
+        assert_eq!(placed["warnings"].is_null(), mode == "vector", "{placed}");
+        let pdf = s.execute("file.exportPdf", &json!({})).unwrap();
+        assert_eq!(pdf["warnings"].as_array().unwrap().is_empty(), mode.starts_with("vector"), "{}", pdf["warnings"]);
+    }
+}
+
+/// With a window nothing waits: a file is pending until its artwork is there, which edits nothing.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_session_with_a_window_learns_later_how_an_eps_is_drawn() {
+    let mut s = Session::new();
+    s.defer_eps = true;
+    s.execute("file.new", &json!({})).unwrap();
+    // It repeats until it is stopped, so it is still being converted when it is asked about.
+    let placed = s.execute("file.place", &json!({"base64": base64_encode(&artwork("{ } loop")), "name": "art.eps"})).unwrap();
+    assert!(placed["warnings"].is_null(), "{placed}");
+    let before = s.doc().unwrap().doc.clone();
+    let row = |s: &mut Session| s.execute("links.list", &json!({})).unwrap()[0].clone();
+    let first = row(&mut s);
+    assert_eq!((first["epsMode"].clone(), first["epsPending"].clone()), (json!("preview"), json!(true)));
+    let started = std::time::Instant::now();
+    let last = loop {
+        let row = row(&mut s);
+        if row["epsPending"].is_null() {
+            break row;
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(120));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(last["epsMode"], "vectorWarnings");
     assert!(Arc::ptr_eq(&before, &s.doc().unwrap().doc));
 }

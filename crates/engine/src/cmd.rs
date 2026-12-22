@@ -9,6 +9,10 @@ mod buttons;
 pub(crate) mod captions;
 pub(crate) mod changes;
 pub mod clip_source;
+mod clip_planes;
+mod clip_trace;
+mod clipping;
+pub use clipping::selection_has_picture;
 mod color_theme;
 mod colorsettings;
 pub(crate) mod imagecolor;
@@ -17,10 +21,13 @@ pub use pdflayers::selection_can_have_layers;
 mod conditions;
 pub mod content;
 pub mod conveyor;
+pub(crate) mod content_fit;
 mod datamerge;
 mod edit;
 mod editorial;
 mod endnotes;
+pub(crate) mod eps;
+pub use eps::{PlacedEps, take_placed_eps};
 mod export;
 pub use export::booklet_spread_is_landscape;
 pub(crate) use export::print_pdf;
@@ -33,6 +40,8 @@ mod file;
 mod file_info;
 mod file_kind;
 pub(crate) mod find;
+mod fitting;
+pub use fitting::{NO_ROOM, fitting_json, fitting_name};
 pub(crate) mod history;
 pub(crate) use edit::spread_png;
 pub use edit::{ClipboardFormats, CopiedObjects, CopiedTable, copied_objects, copied_table};
@@ -65,6 +74,8 @@ mod mathexpr;
 mod media;
 mod notes;
 mod object;
+mod object_display;
+mod outline_points;
 pub(crate) use object::MAX_FRAME_COLUMNS;
 pub use object::text_frame_options_frames;
 mod overrides;
@@ -91,6 +102,8 @@ pub mod reference;
 mod rulers;
 mod scripts;
 mod select;
+pub use select::{AT_TOP_LEVEL, NO_CONTENT, has_container, has_content};
+mod snippet_source;
 pub mod spelling;
 mod states;
 mod strokes;
@@ -184,7 +197,7 @@ pub const NOTHING_TO_LINK: &str = "Select objects or click in text first";
 
 /// Whether `reason` only concerns the selection, so a call that names its objects runs anyway.
 pub(crate) fn selection_reason(reason: &str) -> bool {
-    [NOTHING_SELECTED, CANT_GROUP_SELECTION, NOTHING_TO_LINK].contains(&reason)
+    [NOTHING_SELECTED, CANT_GROUP_SELECTION, NOTHING_TO_LINK, clipping::NO_CLIP].contains(&reason)
 }
 pub fn has_selection(s: &Session) -> std::result::Result<(), String> {
     has_doc(s)?;
@@ -250,6 +263,8 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(endnotes::specs());
         v.extend(editorial::specs());
         v.extend(object::specs());
+        v.extend(object_display::specs());
+        v.extend(clipping::specs());
         v.extend(anchors::specs());
         v.extend(wrap_path::specs());
         v.extend(articles::specs());
@@ -475,6 +490,7 @@ pub use paste_image::{
     VECTOR_EXTENSIONS, check_pasted_base64, check_pasted_size, is_image_file, is_readable_vector, pasted_pixels, pasted_png,
 };
 pub use paste_svg::is_svg_markup;
+pub use snippet_source::{SNIPPET_EXTENSION, SnippetSource, default_name as snippet_name};
 pub(crate) use place_text::autoflow as place_text_autoflow;
 
 /// Test-only commands: scaffolding the engine's own tests need, never in a shipped build or in another

@@ -74,7 +74,7 @@ pub(super) fn export_png(app: &mut DesignApp, p: &Value) -> Result<Value, String
         return ask_then_export(app, &name, q, export_png);
     };
     let scale = p.get("scale").and_then(Value::as_f64).unwrap_or(2.0);
-    let (doc, warnings) = designcraft_engine::cmd::with_picture_layers(&st.doc);
+    let (doc, warnings) = designcraft_engine::cmd::with_picture_layers(&st.doc, Some(&[page]), &|| false);
     let mut r = designcraft_render::Renderer::new();
     let img = r
         .render_page(
@@ -215,6 +215,26 @@ pub(super) fn export_idml(app: &mut DesignApp, p: &Value) -> Result<Value, Strin
         show_export_warnings(app, &path, &out);
         Ok(out)
     }
+}
+
+/// File › Export › Export Selection as Snippet: asks where to save and writes the selected objects there as a snippet
+/// file (`.idms`), named after the first of them. They are taken as they are when the command is chosen.
+pub(super) fn save_snippet(app: &mut DesignApp) -> Result<Value, String> {
+    let written = app.run("snippet.export", json!({"format": "idms"}))?;
+    let extension = designcraft_engine::cmd::SNIPPET_EXTENSION;
+    let name = format!("{}.{extension}", designcraft_engine::cmd::snippet_name(&app.session));
+    app.ask_save(&name, Bound::Document, move |app, path| {
+        let bytes = designcraft_engine::cmd::base64_decode(written["base64"].as_str().unwrap_or_default());
+        let w = app.services.write.as_mut().ok_or("no writer")?;
+        w(&path, &bytes)?;
+        let file = std::path::Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().to_string());
+        let said = crate::i18n::tr(&app.ui.language, "Saved snippet {name} ({n} objects)");
+        let said = said.replace("{n}", &written["items"].as_u64().unwrap_or(0).to_string()).replace("{name}", &file);
+        let warnings: Vec<&str> = written["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let out = json!({"path": path, "bytes": bytes.len(), "items": written["items"], "warnings": written["warnings"]});
+        app.status_announced(if warnings.is_empty() { said } else { format!("{said}. {}", warnings.join("; ")) });
+        Ok(out)
+    })
 }
 
 /// Export EPUB / Text: ask for a path (default extension `ext`), run `cmd` without one and write

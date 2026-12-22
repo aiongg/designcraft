@@ -217,10 +217,15 @@ pub(crate) fn content_warnings(d: &designcraft_doc::Document, cache: &designcraf
 }
 
 /// The pages (0-based) whose problems an export with options `p` warns about, `None` for all:
-/// the selection widened to the spreads it touches when the export puts whole spreads on a sheet.
+/// those it draws ([`drawn_pages`]).
 fn warned_pages(d: &designcraft_doc::Document, p: &Value) -> Result<Option<Vec<usize>>> {
-    let opts = options(p, d.page_count())?;
-    Ok(opts.pages.as_deref().map(|pages| if opts.spreads { with_their_spreads(d, pages) } else { pages.to_vec() }))
+    Ok(drawn_pages(d, &options(p, d.page_count())?))
+}
+
+/// The pages (0-based) an export with `opts` draws, `None` for all: the selection, widened to the
+/// spreads it touches when the export puts whole spreads on a sheet.
+fn drawn_pages(d: &designcraft_doc::Document, opts: &PdfOptions) -> Option<Vec<usize>> {
+    opts.pages.as_deref().map(|pages| if opts.spreads { with_their_spreads(d, pages) } else { pages.to_vec() })
 }
 
 pub(super) fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
@@ -346,7 +351,7 @@ pub(crate) fn print_pdf(
     opts: &PdfOptions,
     ppi: Option<f64>,
 ) -> Result<designcraft_pdf::ExportReport> {
-    let (pictured, picture_warnings) = with_picture_layers(d);
+    let (pictured, picture_warnings) = with_picture_layers(d, drawn_pages(d, opts).as_deref(), &|| false);
     let d: &designcraft_doc::Document = &pictured;
     // PDF/X-1a: craft-prepress flattens the PDF in its inks; `ppi` sets its resolution.
     let x1a = opts.standard == Standard::PdfX1a;
@@ -359,6 +364,10 @@ pub(crate) fn print_pdf(
     let base: &designcraft_doc::Document = flattened.as_ref().map_or(d, |f| &f.0);
     let (layered, layer_count) = if opts.standard == Standard::PdfA2b { rasterize_layered(base)? } else { (None, 0) };
     let base2: &designcraft_doc::Document = layered.as_ref().unwrap_or(base);
+    // PDF/A takes no placed PDFs, and an EPS's artwork goes in as one.
+    let (imaged, eps_warnings) =
+        if opts.standard == Standard::PdfA2b { crate::cmd::eps::with_images(base2) } else { (std::borrow::Cow::Borrowed(base2), Vec::new()) };
+    let base2: &designcraft_doc::Document = &imaged;
     let shadows = if x1a { shadow_masks(base2, cache, f64::from(opts.flatten_dpi)) } else { Default::default() };
     let (fx_doc, fx_count) = rasterize_effects(base2, cache, &shadows);
     let interactive_fx = interactive_effects_kept(base2, &shadows);
@@ -369,6 +378,7 @@ pub(crate) fn print_pdf(
     let boxed = crate::cmd::interchange::with_pdf_boxes(doc);
     let doc: &designcraft_doc::Document = &boxed;
     let mut r = designcraft_pdf::export_pdf_with_report(doc, cache, opts).map_err(|e| EngineError::Other(e.to_string()))?;
+    r.warnings.extend(eps_warnings);
     // Flattening and effect rasterization replace placements (and drop their layer choice), so
     // warn when the exported document has fewer placements with one than the source. A flattened
     // image also shows what it covers at the PDF's default layers, even where the copy keeps the

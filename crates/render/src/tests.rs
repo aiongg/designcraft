@@ -3,7 +3,7 @@ use designcraft_doc::build::NewDocument;
 use designcraft_doc::{Fill, ParaFormat};
 
 #[test]
-fn eps_source_decodes_like_its_preview() {
+fn eps_without_artwork_decodes_like_its_preview() {
     let source = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 20 10\n%%EOF\n";
     let mut tiff = Vec::new();
     image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(3, 2, image::Rgba([255, 0, 0, 128])))
@@ -521,6 +521,9 @@ fn display_performance_fast_draws_grey_boxes() {
         clip: None,
         auto_fit: Default::default(),
         fit_align: 4,
+        content_aware: false,
+        center_in_frame: false,
+        display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),
         fill: Default::default(),
@@ -536,6 +539,19 @@ fn display_performance_fast_draws_grey_boxes() {
     assert_eq!(px(DisplayQuality::High, &mut r)[..3], [255, 0, 0]);
     assert_eq!(px(DisplayQuality::Typical, &mut r)[..3], [255, 0, 0]);
     assert_eq!(px(DisplayQuality::Fast, &mut r)[..3], [178, 178, 178]);
+
+    // The graphic's own setting replaces the view's, while object-level settings are allowed.
+    let id = d.spreads[0].items.iter().next().unwrap().id;
+    let mut own = |display, quality, object_display| {
+        let Some(Content::Graphic(g)) = d.item_mut(id).map(|it| &mut it.content) else { panic!("graphic") };
+        g.display = display;
+        let opts = RenderOptions { quality, object_display, ..Default::default() };
+        r.render_page(&d, &cache, 0, 1.0, false, &opts).unwrap().pixel(150, 150)[..3] == [255, 0, 0]
+    };
+    use designcraft_doc::ObjectDisplay;
+    assert!(own(ObjectDisplay::High, DisplayQuality::Fast, true), "its picture in a Fast view");
+    assert!(!own(ObjectDisplay::High, DisplayQuality::Fast, false), "not while settings of its own aren't allowed");
+    assert!(!own(ObjectDisplay::Fast, DisplayQuality::High, true), "a grey box in a High Quality view");
 }
 
 #[test]
@@ -574,6 +590,9 @@ fn clipping_path_hides_the_image_outside_it() {
         xf: Affine::translate((100.0, 100.0)),
         auto_fit: Default::default(),
         fit_align: 4,
+        content_aware: false,
+        center_in_frame: false,
+        display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),
         clip: Some(Arc::new(clip.clone())),
@@ -1109,14 +1128,16 @@ fn decode_size_estimates_match_the_decodes() {
     let drawn = pm.width() as usize * pm.height() as usize * 16 / 3;
     assert!(drawn > 200 * 100 * 16 / 3, "drawn above 2 pixels per point: {}×{}", pm.width(), pm.height());
     assert!(decode::decoded_bytes(eps, 0) >= drawn);
-    // A wide EPS whose PostScript isn't drawn keeps its placeholder, clamped to 4000 pixels on
-    // each side: it is budgeted at no less than that.
-    let eps = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10000 4000\n%%EndComments\n0 0 moveto 10 10 lineto stroke\n%%EOF\n";
+    // A wide EPS whose PostScript can't be drawn keeps its placeholder, clamped to 4000 pixels on
+    // each side: it is budgeted at no less than that, before it is converted too.
+    let eps = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10000 4000\n%%EndComments\n1 0 idiv\n%%EOF\n";
+    let before = decode::decode_sizes(eps, 0);
     let pm = decode_pixmap_page(eps, 0).unwrap();
     assert_eq!((pm.width(), pm.height()), (4000, 4000));
     let px = pm.width() as usize * pm.height() as usize;
-    assert!(decode::decoded_bytes(eps, 0) >= px * 16 / 3);
-    assert!(decode::decode_sizes(eps, 0).1 >= px * 8);
+    for (kept, decoding) in [before, decode::decode_sizes(eps, 0)] {
+        assert!(kept >= px * 16 / 3 && decoding >= px * 8, "{kept} and {decoding} for {px} pixels");
+    }
 }
 
 #[test]
@@ -1151,6 +1172,9 @@ fn images_in_view_are_decoded_together_before_drawing() {
             clip: None,
             auto_fit: Default::default(),
             fit_align: 4,
+            content_aware: false,
+            center_in_frame: false,
+            display: Default::default(),
             crop: [0.0; 4],
             wrap: Default::default(),
             fill: Default::default(),

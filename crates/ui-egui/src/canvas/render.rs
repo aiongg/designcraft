@@ -26,9 +26,9 @@ pub fn color_at(app: &mut DesignApp, ctx: &egui::Context, pos: Pos2) -> Option<[
     let view = Affine::scale(ppp) * Affine::scale(xf.zoom) * Affine::translate((-at.x, -at.y));
     let mut opts = screen_options(app, &layout, app.ui.screen_mode != ScreenMode::Normal, ppp);
     // The colour picked is applied: an image still decoding is decoded for it here, rather than
-    // sampling the placeholder or a coarser stand-in the canvas shows meanwhile. The layers of a
-    // PSD take too long to wait for: until they are drawn, the colour is the one on the canvas.
-    opts.defer_images = designcraft_render::drawing_layers();
+    // sampling the placeholder or a coarser stand-in the canvas shows meanwhile. No render waits
+    // for the layers of a PSD: until they are drawn, the colour is the one on the canvas.
+    opts.defer_images = false;
     let mut img = app.canvas.patcher.render(&doc, &app.session.cache, &placed, (1, 1), view, &opts);
     // The colour as the canvas shows it (proofed).
     screen_post(app, &mut img);
@@ -52,7 +52,8 @@ pub(super) fn screen_options(app: &DesignApp, layout: &CanvasLayout, preview: bo
         tag_markers: !preview && app.ui.tag_markers,
         highlight_keeps: !preview && app.session.prefs.highlight_keeps,
         highlight_custom_tracking: !preview && app.session.prefs.highlight_custom_tracking,
-        quality: app.ui.display_quality,
+        quality: crate::display_performance::view_quality(app),
+        object_display: app.ui.allow_object_display,
         rich_black: app.ui.rich_black,
         overprint_preview: app.ui.overprint_preview,
         blend_space_view: !app.ui.proof_colors,
@@ -73,6 +74,7 @@ fn grid_areas(layout: &CanvasLayout) -> Vec<(designcraft_doc::SpreadRef, DRect)>
 pub struct DisplayKey {
     font_cataloged: bool,
     quality: designcraft_render::DisplayQuality,
+    object_display: bool,
     rich_black: bool,
     overprint_preview: bool,
     proof_colors: bool,
@@ -91,7 +93,8 @@ pub(super) fn display_key(app: &DesignApp) -> DisplayKey {
     DisplayKey {
         // Discovery can replace fallback outlines without a document edit or view change.
         font_cataloged: designcraft_fonts::FontDb::global().system_fonts_cataloged(),
-        quality: ui.display_quality,
+        quality: crate::display_performance::view_quality(app),
+        object_display: ui.allow_object_display,
         rich_black: ui.rich_black,
         overprint_preview: ui.overprint_preview,
         proof_colors: ui.proof_colors,

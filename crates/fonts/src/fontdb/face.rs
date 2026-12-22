@@ -12,12 +12,20 @@ pub fn bundled() -> &'static [&'static [u8]] {
     BUNDLED
 }
 
+/// The regular face of [`crate::DEFAULT_FAMILY`], as font file bytes: the one document font that is
+/// always there.
+pub fn default_font_data() -> &'static [u8] {
+    DEFAULT_REGULAR
+}
+
+static DEFAULT_REGULAR: &[u8] = include_bytes!("../../../../assets/fonts/SourceSerif4-Regular.ttf");
+
 pub(super) static BUNDLED: &[&[u8]] = &[
     include_bytes!("../../../../assets/fonts/SourceSans3-Regular.ttf"),
     include_bytes!("../../../../assets/fonts/SourceSans3-Semibold.ttf"),
     include_bytes!("../../../../assets/fonts/SourceSans3-Bold.ttf"),
     include_bytes!("../../../../assets/fonts/SourceSans3-It.ttf"),
-    include_bytes!("../../../../assets/fonts/SourceSerif4-Regular.ttf"),
+    DEFAULT_REGULAR,
     include_bytes!("../../../../assets/fonts/SourceSerif4-It.ttf"),
     include_bytes!("../../../../assets/fonts/SourceSerif4-Semibold.ttf"),
     include_bytes!("../../../../assets/fonts/SourceSerif4-Bold.ttf"),

@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use super::LinkKey;
 use super::columns::Column;
+use super::eps::{self, Drawn};
 use crate::i18n::tr;
 
 /// Below this effective resolution a graphic is flagged as low for print.
@@ -108,6 +109,8 @@ pub(crate) struct Row {
     folder: String,
     /// The status and the text of its tooltip; `None` for a placement in a group, whose group has it.
     pub status: Option<(LinkStatus, String)>,
+    /// How an EPS is drawn; `None` for any other graphic, and for a placement in a group.
+    pub drawn: Option<Drawn>,
     pub page: String,
     pub page_index: Option<usize>,
     pub layer: String,
@@ -119,7 +122,7 @@ pub(crate) struct Row {
     modified: Option<i64>,
     /// Where it shows: its placements in page order, or the frames of a linked text file.
     pub uses: Vec<ItemId>,
-    /// What a screen reader reads: the name, the status, the page and the number of placements.
+    /// What a screen reader reads: the name, the status, the page, the number of placements and how an EPS is drawn.
     pub accessible: String,
     /// The placements of a group in page order, then the links the file itself holds.
     pub children: Vec<Row>,
@@ -196,20 +199,25 @@ impl Row {
         self.children.iter().filter(|child| matches!(child.key, LinkKey::Item(_))).count()
     }
 
-    /// The text after the name: the folder that tells it apart and the number of placements.
+    /// The text after the name: the folder that tells it apart, the number of placements and how an EPS is drawn.
     pub fn caption(&self, lang: &str) -> String {
         let folder = (!self.folder.is_empty()).then(|| format!("— {}", self.folder));
-        folder.into_iter().chain(self.placements_text(lang)).collect::<Vec<_>>().join(", ")
+        folder.into_iter().chain(self.placements_text(lang)).chain(self.drawn_text()).collect::<Vec<_>>().join(", ")
     }
 
     fn placements_text(&self, lang: &str) -> Option<String> {
         Some(self.placements()).filter(|n| *n > 0).map(|n| tr(lang, "{n} placements").replace("{n}", &n.to_string()))
     }
 
-    /// The row's tooltip: the file name when another name shows, and the path.
+    fn drawn_text(&self) -> Option<String> {
+        self.drawn.as_ref().map(|drawn| drawn.text.clone())
+    }
+
+    /// The row's tooltip: the file name when another name shows, the path and how an EPS is drawn.
     pub fn tip(&self) -> String {
         let file = (self.name != self.file).then_some(self.file.as_str());
-        file.into_iter().chain((!self.path.is_empty()).then_some(self.path.as_str())).collect::<Vec<_>>().join("\n")
+        let path = (!self.path.is_empty()).then_some(self.path.as_str());
+        file.into_iter().chain(path).chain(self.drawn.as_ref().map(|drawn| drawn.text.as_str())).collect::<Vec<_>>().join("\n")
     }
 
     /// The name for a screen reader, once the folder is known; also of the rows in it.
@@ -220,7 +228,7 @@ impl Row {
             Some(_) => Some(tr(lang, "page {page}").replace("{page}", &self.page)),
             None => Some(self.page.clone()).filter(|page| !page.is_empty()),
         };
-        let parts = std::iter::once(name).chain(status).chain(page).chain(self.placements_text(lang));
+        let parts = std::iter::once(name).chain(status).chain(page).chain(self.placements_text(lang)).chain(self.drawn_text());
         self.accessible = parts.collect::<Vec<_>>().join(", ");
         for child in &mut self.children {
             child.describe(lang);
@@ -385,6 +393,7 @@ fn row_of(value: &Value, lang: &str) -> Option<Row> {
         path: text(&value["path"]),
         folder: String::new(),
         status: Some((status, tip)),
+        drawn: eps::drawn(value, lang),
         page: page_of(&uses),
         page_index: first.and_then(|used| used.page_index),
         layer,
@@ -417,6 +426,7 @@ fn placement(row: &Row, used: Use) -> Option<Row> {
         path: row.path.clone(),
         folder: String::new(),
         status: None,
+        drawn: None,
         page: used.page,
         page_index: used.page_index,
         layer: used.layer,

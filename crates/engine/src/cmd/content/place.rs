@@ -13,8 +13,9 @@ use serde_json::{Value, json};
 use super::copies::{unlink_inside, write};
 use super::identity::{doc_ref, ensure_link_id, now};
 use super::styles::{StyleRules, bring, custom_rules};
+use crate::cmd::content_fit::Pictures;
 use crate::cmd::conveyor::{AfterPlacing, Entry, EntrySource, named};
-use crate::cmd::object::{CopiedFieldNames, CopySource, bake, refit, resize_container, set_layer_deep};
+use crate::cmd::object::{CopiedFieldNames, CopySource, bake, resize_container, set_layer_deep};
 use crate::cmd::{bad, bool_or, rect_param, spread_param};
 use crate::{Result, Session};
 
@@ -336,6 +337,7 @@ fn fit(d: &mut Document, ids: &[ItemId], from: Rect, to: Rect) {
         (x, y) = (both, both);
     }
     let m = Affine::translate(to.origin().to_vec2()) * Affine::scale_non_uniform(x, y) * Affine::translate(-from.origin().to_vec2());
+    let pictures = Pictures::of(d);
     for id in ids {
         let Some(it) = d.item_mut(*id) else { continue };
         if it.flex.is_some() {
@@ -345,7 +347,7 @@ fn fit(d: &mut Document, ids: &[ItemId], from: Rect, to: Rect) {
         } else if it.xf.determinant().abs() > 1e-12 {
             let inner = it.xf.inverse() * m * it.xf;
             bake(it, inner);
-            refit(it);
+            pictures.refit(it);
         }
     }
 }

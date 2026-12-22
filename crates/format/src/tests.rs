@@ -34,6 +34,9 @@ fn place(d: &mut Document, asset: AssetId, crop: f64) -> designcraft_doc::ItemId
         clip: None,
         auto_fit: Default::default(),
         fit_align: 4,
+        content_aware: false,
+        center_in_frame: false,
+        display: Default::default(),
         crop: [crop; 4],
         wrap: Default::default(),
         fill: Default::default(),
@@ -93,6 +96,26 @@ fn explicit_all_on_pdf_layers_require_a_capable_reader_only_when_needed() {
     assert!(load(&save(&d).unwrap()).unwrap().item(id).unwrap().pdf_layer_override);
     d.item_mut(id).unwrap().pdf_hidden_layers = vec!["Red".into()];
     assert_eq!(version(&d), 2, "legacy nonempty overrides remain readable");
+}
+
+/// That a placed PSD was chosen to show none of the layers its file hides is another thing than not knowing which.
+#[test]
+fn the_layers_chosen_to_show_survive_and_are_left_out_when_unknown() {
+    let mut d = Document::new(&NewDocument::default());
+    let psd = AssetId(d.alloc());
+    let data = AssetData::embedded(b"8BPS".to_vec());
+    d.assets.insert(
+        psd,
+        Arc::new(Asset { id: psd, name: "art.psd".into(), mime: "image/vnd.adobe.photoshop".into(), data, ..Default::default() }),
+    );
+    let id = place(&mut d, psd, 0.0);
+    for shown in [None, Some(Vec::new()), Some(vec!["Draft".to_string()])] {
+        let own = designcraft_doc::OwnLayers { hidden: vec!["Logo".into()], shown };
+        d.item_mut(id).unwrap().set_own_layers(Some(own.clone()));
+        assert_eq!(load(&save(&d).unwrap()).unwrap().item(id).unwrap().own_layers(), Some(own.clone()));
+        let stored = serde_json::to_value(d.item(id).unwrap()).unwrap();
+        assert_eq!(stored.get("psdShownLayers").is_some(), own.shown.is_some());
+    }
 }
 
 #[test]

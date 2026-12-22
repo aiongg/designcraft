@@ -36,6 +36,9 @@ fn color_theme_tool_requests_a_palette_without_editing_the_image() {
         clip: None,
         auto_fit: Default::default(),
         fit_align: 4,
+        content_aware: false,
+        center_in_frame: false,
+        display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),
         fill: Default::default(),
@@ -1545,6 +1548,9 @@ fn graphic_frame(doc: &mut Document) -> ItemId {
         clip: None,
         auto_fit: Default::default(),
         fit_align: 4,
+        content_aware: false,
+        center_in_frame: false,
+        display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),
         fill: Default::default(),
@@ -2451,6 +2457,9 @@ fn eyedropper_samples_a_placed_image_and_matches_other_objects() {
         clip: None,
         auto_fit: Default::default(),
         fit_align: 4,
+        content_aware: false,
+        center_in_frame: false,
+        display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),
         fill: Default::default(),
@@ -3028,6 +3037,9 @@ fn eyedropper_ignores_inactive_states_of_a_multi_state_object() {
             clip: None,
             auto_fit: Default::default(),
             fit_align: 4,
+            content_aware: false,
+            center_in_frame: false,
+            display: Default::default(),
             crop: [0.0; 4],
             wrap: Default::default(),
             fill: Default::default(),
@@ -3608,6 +3620,31 @@ fn place_gun_alt_click_places_all_pages() {
     for alt in [false, true] {
         let over = click(&cx, alt);
         assert!(over["frame"].is_null() && over["allPages"].is_null() && over["x"].is_number(), "{over}");
+    }
+}
+
+/// A snippet goes over the frame under the pointer, to where the button is released, and Alt turns its position round.
+#[test]
+fn place_gun_places_a_snippet_by_the_preference_or_with_alt_the_other_way() {
+    let mut d = Document::new(&NewDocument::default());
+    let id = add_rect(&mut d, Rect::new(0.0, 0.0, 200.0, 200.0));
+    d.item_mut(id).unwrap().fill.swatch = "[Black]".into();
+    let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
+    let mut cx = ctx(&d, &s, &c, &l);
+    for (original, alt, position) in [(false, false, "cursor"), (false, true, "original"), (true, false, "original"), (true, true, "cursor")] {
+        cx.loaded = Some(LoadedCursor { kind: LoadedKind::Snippet { original }, ..LoadedCursor::graphic((40.0, 20.0)) });
+        let mods = Mods { alt, ..Default::default() };
+        for to in [(50.0, 60.0), (120.0, 150.0)] {
+            let mut t = create("placeGun");
+            let _ = t.pointer(&cx, &PointerEvent { mods, ..PointerEvent::new(PointerKind::Down, 50.0, 60.0) });
+            let _ = t.pointer(&cx, &PointerEvent { mods, ..PointerEvent::new(PointerKind::Drag, to.0, to.1) });
+            let out = t.pointer(&cx, &PointerEvent { mods, ..PointerEvent::new(PointerKind::Up, to.0, to.1) });
+            let [Action::Exec(cmd, params)] = out.as_slice() else { panic!("{out:?}") };
+            assert_eq!((cmd.as_str(), params["position"].as_str()), ("place.drop", Some(position)), "{original} {alt}");
+            let expected = l.to_spread(SpreadRef::Doc(0), Point::new(to.0, to.1));
+            assert_eq!((params["x"].as_f64(), params["y"].as_f64()), (Some(expected.x), Some(expected.y)));
+            assert!(params["frame"].is_null() && params["rect"].is_null());
+        }
     }
 }
 

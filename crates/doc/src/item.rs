@@ -27,8 +27,8 @@ pub use effects::{
     OuterGlow, Satin,
 };
 pub use graphic::{
-    ClippingKind, ClippingPath, ExportOptions, FieldKind, Fitting, FormField, GRAPHIC_LAYER_RENDERING_WARNING, Graphic, GraphicLayerOptions,
-    ImageColor, ImageProfile, LiveCaption, MAX_CLIP_ANCHORS, MediaOptions, ObjectLiquid, media_kind, media_mime,
+    ClippingKind, ClippingPath, ExportOptions, FieldKind, Fitting, FittingOptions, FormField, GRAPHIC_LAYER_RENDERING_WARNING, Graphic, GraphicLayerOptions,
+    ImageColor, ImageProfile, LiveCaption, MAX_CLIP_ANCHORS, MIN_FITTING_SIDE, MediaOptions, ObjectDisplay, ObjectLiquid, media_kind, media_mime,
 };
 pub use paint::{
     Arrowhead, Cap, Fill, Join, MAX_DASH, MAX_DASH_ENTRIES, MAX_DASH_PERIODS, MIN_DASH, Stroke, StrokeAlign, StrokeStyleDef, StrokeType,
@@ -119,6 +119,11 @@ pub struct Item {
     /// False with an empty hidden list retains the file's own settings (legacy behavior).
     #[serde(default, skip_serializing_if = "is_false")]
     pub pdf_layer_override: bool,
+    /// Layers of a placed PSD that its file hides and this placement shows by its own choice. Another version of the file
+    /// can hide layers the choice says nothing of: those stay hidden. `None` where that isn't known, as for a PDF: every
+    /// layer not in `pdf_hidden_layers` then shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub psd_shown_layers: Option<Vec<String>>,
     /// Window › Interactive › Media: options of a placed video or sound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<MediaOptions>,
@@ -176,9 +181,30 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+/// The choice a placement has made among the layers of its graphic.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct OwnLayers {
+    /// [`Item::pdf_hidden_layers`].
+    pub hidden: Vec<String>,
+    /// [`Item::psd_shown_layers`].
+    pub shown: Option<Vec<String>>,
+}
+
 impl Item {
     pub fn has_pdf_layer_override(&self) -> bool {
         self.pdf_layer_override || !self.pdf_hidden_layers.is_empty()
+    }
+
+    /// Its choice of layers; `None` when it shows them as the file does.
+    pub fn own_layers(&self) -> Option<OwnLayers> {
+        self.has_pdf_layer_override().then(|| OwnLayers { hidden: self.pdf_hidden_layers.clone(), shown: self.psd_shown_layers.clone() })
+    }
+
+    pub fn set_own_layers(&mut self, own: Option<OwnLayers>) {
+        self.pdf_layer_override = own.is_some();
+        let OwnLayers { hidden, shown } = own.unwrap_or_default();
+        self.pdf_hidden_layers = hidden;
+        self.psd_shown_layers = shown;
     }
 
     pub fn new(id: ItemId, layer: LayerId, shape: Shape, path: PathData) -> Self {
@@ -211,6 +237,7 @@ impl Item {
             hidden_until_triggered: false,
             pdf_hidden_layers: Vec::new(),
             pdf_layer_override: false,
+            psd_shown_layers: None,
             live_caption: None,
             form_field: None,
             export_options: ExportOptions::default(),
@@ -416,10 +443,9 @@ impl Item {
         self.shape != Shape::Group && matches!(&self.content, Content::Group { items } if !items.is_empty())
     }
 
-    /// Drops the choice of PDF layers: the frame shows another file, which doesn't have them.
+    /// Drops the choice of layers: the frame shows another file, which doesn't have them.
     pub fn forget_pdf_layers(&mut self) {
-        self.pdf_hidden_layers.clear();
-        self.pdf_layer_override = false;
+        self.set_own_layers(None);
     }
 
     /// An empty frame meant for a graphic: one with an object style, as every graphic frame is drawn with, or given the
@@ -609,6 +635,9 @@ mod tests {
             clip: None,
             auto_fit: Fitting::None,
             fit_align: 4,
+            content_aware: false,
+            center_in_frame: false,
+            display: Default::default(),
             crop: [0.0; 4],
             wrap: Default::default(),
             fill: Default::default(),
@@ -616,7 +645,7 @@ mod tests {
         };
         let v = serde_json::to_value(&g).unwrap();
         assert!(v.get("layerOptions").is_none(), "legacy graphics keep their existing representation");
-        assert!(v.get("clip").is_none(), "{v}");
+        assert!(["clip", "contentAware", "centerInFrame", "display"].iter().all(|k| v.get(k).is_none()), "{v}");
         assert_eq!(serde_json::from_value::<Graphic>(v.clone()).unwrap(), g);
         // A clip written with only its type and path gets the default options.
         let mut v = v;

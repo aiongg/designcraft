@@ -377,7 +377,8 @@ pub(super) fn sample_color(s: &mut Session, p: &Value) -> Result<Value> {
 /// opacity and effects, text and strokes over it), without the `hidden` objects. Blacks show as
 /// rich black and transparency blends in the document's blend space, as the canvas shows them by
 /// default; Proof Colors and Preview mode are not followed (non-printing objects are drawn too).
-/// None where nothing was drawn.
+/// None where nothing was drawn, and while the layers chosen for a PSD there aren't drawn yet: a light box
+/// shows in their place.
 fn shown_color_at(
     d: &designcraft_doc::Document,
     cache: &designcraft_compose::Cache,
@@ -391,7 +392,11 @@ fn shown_color_at(
     let placed = [designcraft_render::Placed { spread: sr, xf: designcraft_geom::Affine::IDENTITY }];
     let view = designcraft_geom::Affine::scale(SCALE) * designcraft_geom::Affine::translate((-at.x, -at.y));
     let opts = designcraft_render::RenderOptions { paper: true, hidden, rich_black: true, blend_space_view: true, ..Default::default() };
-    let img = designcraft_render::Renderer::new().render(d, cache, &placed, (1, 1), view, &opts);
+    let mut renderer = designcraft_render::Renderer::new();
+    let img = renderer.render(d, cache, &placed, (1, 1), view, &opts);
+    if renderer.layers_not_shown().iter().any(|graphic| graphic.problem.is_none()) {
+        return None;
+    }
     let [r, g, b, a] = <[u8; 4]>::try_from(img.pixels.get(..4)?).ok()?;
     if a == 0 {
         return None;

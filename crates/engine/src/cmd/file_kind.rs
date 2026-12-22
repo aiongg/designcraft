@@ -21,11 +21,16 @@ pub(crate) enum FileKind {
     /// Text and spreadsheets, whose options are `file.place`'s own.
     Text,
     Media,
+    /// Objects saved in a file of their own (`.idms`). The older `.inds` counts, so it is refused with its reason.
+    Snippet,
     Other,
 }
 
 impl FileKind {
     pub(crate) fn of(name: &str, bytes: &[u8]) -> Self {
+        if super::snippet_source::is_snippet_file(name, bytes) {
+            return Self::Snippet;
+        }
         match craft_file_formats::detect(name, bytes) {
             Some(Format::DesignCraft | Format::DesignCraftJson) => return Self::DesignCraft,
             Some(Format::Idml) => return Self::Idml,
@@ -66,7 +71,7 @@ impl FileKind {
             Self::DesignCraft => "designcraft",
             Self::Idml => "idml",
             Self::Indd => "indd",
-            Self::Picture | Self::Heif | Self::Text | Self::Media | Self::Other => "other",
+            Self::Picture | Self::Heif | Self::Text | Self::Media | Self::Snippet | Self::Other => "other",
         }
     }
 
@@ -86,12 +91,23 @@ impl FileKind {
             Self::Heif => "a HEIC/HEIF picture",
             Self::Text => "a text file or spreadsheet",
             Self::Media => "video or sound",
+            Self::Snippet => "a snippet",
             Self::Other => "this kind of file",
         }
     }
 
+    /// Whether a file of this kind is placed as a picture, which can have a clipping path.
+    pub(crate) fn is_picture(self) -> bool {
+        !self.holds_objects() && !matches!(self, Self::Text | Self::Media)
+    }
+
     pub(crate) fn is_document(self) -> bool {
         matches!(self, Self::DesignCraft | Self::Idml | Self::Indd)
+    }
+
+    /// Its objects are placed, not a graphic that shows it.
+    pub(crate) fn holds_objects(self) -> bool {
+        self.is_document() || self == Self::Snippet
     }
 
     pub(crate) fn has_import_options(self) -> bool {

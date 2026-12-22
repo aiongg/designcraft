@@ -65,8 +65,8 @@ impl Exporter<'_> {
     }
 
     /// The output of asset `id` ([`designcraft_images::output_bytes`]: a PNG as its import options
-    /// show it), read once per export with its warning recorded. `None` when there is nothing to export (warned once, by
-    /// name).
+    /// show it; an EPS as [`Self::eps_output`] gives it), read once per export with its warning
+    /// recorded. `None` when there is nothing to export (warned once, by name).
     pub(super) fn asset_output(&mut self, id: AssetId) -> Option<Output> {
         if let Some(o) = self.outputs.get(&id) {
             return o.clone();
@@ -74,14 +74,19 @@ impl Exporter<'_> {
         let asset = self.doc.assets.get(&id)?;
         // Embedded bytes cost nothing to hand out again and aren't kept here: a graphic whose
         // converted image is shared by content then holds no second copy of them.
-        let keep = asset.data.is_linked() || asset.import_options().changes_png();
+        let mut keep = asset.data.is_linked() || asset.import_options().changes_png();
         let name = asset.name.clone();
         let out = match designcraft_images::output_bytes(asset) {
             Ok(out) => {
                 if let Some(w) = out.warning {
                     self.warn(w);
                 }
-                Some((out.bytes, name, out.proxied))
+                let mut bytes = out.bytes;
+                if !out.proxied && designcraft_images::is_eps(&bytes) {
+                    keep = true;
+                    bytes = self.eps_output(&name, bytes);
+                }
+                Some((bytes, name, out.proxied))
             }
             Err(e) => {
                 self.warn(format!("image `{name}` was skipped: {e}"));
@@ -92,6 +97,19 @@ impl Exporter<'_> {
             self.outputs.insert(id, out.clone());
         }
         out
+    }
+
+    /// The artwork of the EPS `name` as a PDF, which goes in as a placed PDF does, else the EPS
+    /// itself with a warning: [`Self::load_image_as`] shows what stands in for its artwork. PDF/A
+    /// takes no placed PDFs.
+    fn eps_output(&mut self, name: &str, eps: Arc<Vec<u8>>) -> Arc<Vec<u8>> {
+        if self.opts.standard != Standard::PdfA2b
+            && let Ok(art) = designcraft_images::eps_vector_pdf(&eps)
+        {
+            return art.pdf;
+        }
+        self.warn(designcraft_images::eps_stand_in_warning(name, &eps));
+        eps
     }
 
     /// The bytes of asset `id` for this export, and its name.

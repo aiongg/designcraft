@@ -1,7 +1,6 @@
-//! EPS: there's no general PostScript interpreter here, so a placed EPS shows (and prints)
-//! through a proxy, as InDesign does on screen: the file's TIFF preview when it has one, else the
-//! rectangles of a simple one drawn here (InDesign's QR codes), else a placeholder the size of its
-//! bounding box.
+//! What a placed EPS shows without its artwork (see [`crate::eps_vector_pdf`]): the file's TIFF
+//! preview when it has one, else the rectangles of a simple one drawn here (InDesign's QR codes),
+//! else a placeholder the size of its bounding box.
 
 /// The PostScript section and the TIFF preview (DOS EPS), read by craft-eps.
 fn sections(bytes: &[u8]) -> (&[u8], Option<&[u8]>) {
@@ -29,6 +28,16 @@ pub(crate) fn preview(bytes: &[u8]) -> Option<(&[u8], (u32, u32))> {
     (w > 0 && h > 0 && u64::from(w) * u64::from(h) <= 256 * 1024 * 1024 / 4).then_some((tiff, (w, h)))
 }
 
+/// The TIFF preview an EPS holds, as stored.
+pub fn eps_preview(bytes: &[u8]) -> Option<&[u8]> {
+    preview(bytes).map(|(tiff, _)| tiff)
+}
+
+/// Whether [`eps_proxy`] shows something of the file, not the placeholder.
+pub(crate) fn has_picture(bytes: &[u8]) -> bool {
+    preview(bytes).is_some() || bounding_box(bytes).is_some_and(|bb| render_rectangles(sections(bytes).0, bb).is_some())
+}
+
 /// Proxy pixel dimensions, without encoding the placeholder just to read its size.
 pub fn eps_pixel_size(bytes: &[u8]) -> Option<(u32, u32)> {
     let (w, h) = eps_size(bytes)?;
@@ -39,9 +48,8 @@ pub fn eps_pixel_size(bytes: &[u8]) -> Option<(u32, u32)> {
     )
 }
 
-/// A browser-readable EPS preview. Keep the original TIFF for print exports (CMYK inks),
-/// but HTML and EPUB need PNG rather than a TIFF data URI or a mislabeled .png file.
-pub fn eps_png(bytes: &[u8]) -> Option<Vec<u8>> {
+/// [`eps_proxy`] as a PNG, for outputs that can't show a TIFF.
+pub fn proxy_png(bytes: &[u8]) -> Option<Vec<u8>> {
     let (proxy, _) = eps_proxy(bytes)?;
     if proxy.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Some(proxy);
@@ -50,8 +58,8 @@ pub fn eps_png(bytes: &[u8]) -> Option<Vec<u8>> {
     encode_png(rgba)
 }
 
-/// The proxy for a placed EPS: (image bytes, its size in points). The TIFF preview when present,
-/// else a light grey placeholder with a cross, at 2 pixels per point.
+/// The stand-in for an EPS whose artwork can't be drawn: (image bytes, its size in points). The TIFF
+/// preview when present, else the rectangles of a simple file, else a light grey placeholder with a cross, at 2 pixels per point.
 pub fn eps_proxy(bytes: &[u8]) -> Option<(Vec<u8>, (f64, f64))> {
     let (w, h) = eps_size(bytes)?;
     if let Some((tiff, _)) = preview(bytes) {

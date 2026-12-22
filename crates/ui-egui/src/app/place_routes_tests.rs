@@ -35,6 +35,8 @@ enum Kind {
     Paged(usize),
     Media,
     Text,
+    /// Objects that land over what is on the page, never in a frame, and get no caption.
+    Snippet,
 }
 
 /// What became of a file.
@@ -64,7 +66,13 @@ fn expected(route: Route, kind: Kind, (replace, waiting, captions): (bool, bool,
     let dropped = matches!(route, DropAnywhere | DropOnPage | DropOnFrame | BrowserDrop);
     let pages = if let Kind::Paged(chosen) = kind { chosen.max(1) } else { 1 };
     let picture = matches!(kind, Kind::Picture | Kind::Paged(_));
-    let goes = if named {
+    let goes = if kind == Kind::Snippet {
+        match route {
+            Button | BrowserButton => Goes::Nowhere,
+            DropOnPage | DropOnFrame if !waiting => Goes::NewObject,
+            _ => Goes::Cursor,
+        }
+    } else if named {
         if picture { Goes::Frame } else { Goes::Nowhere }
     } else if kind == Kind::Text && dropped {
         Goes::NewObject
@@ -91,7 +99,7 @@ fn expected(route: Route, kind: Kind, (replace, waiting, captions): (bool, bool,
         new_objects,
         loaded,
         caption_next: captions && picture && (filled || new_objects > 0),
-        captions_later: if captions { loaded } else { 0 },
+        captions_later: if captions && picture { loaded } else { 0 },
         refused: matches!(goes, Goes::Nowhere),
     }
 }
@@ -115,6 +123,14 @@ fn spreadsheet() -> Vec<u8> {
     z.start_file("content.xml", stored).unwrap();
     z.write_all(content.as_bytes()).unwrap();
     z.finish().unwrap().into_inner()
+}
+
+/// A snippet of one object.
+fn snippet() -> Vec<u8> {
+    let mut s = designcraft_engine::Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    s.execute("frame.create", &json!({"rect": [10, 10, 50, 40]})).unwrap();
+    designcraft_engine::cmd::base64_decode(s.execute("snippet.export", &json!({})).unwrap()["base64"].as_str().unwrap())
 }
 
 const OLD_WORDS: &str = "Old words";
@@ -191,6 +207,7 @@ fn check(routes: &[Route]) {
         ("notes.txt", Kind::Text, b"New words".to_vec()),
         ("notes.rtf", Kind::Text, br"{\rtf1 New words}".to_vec()),
         ("cells.ods", Kind::Text, spreadsheet()),
+        ("part.idms", Kind::Snippet, snippet()),
     ];
     let mut wrong = Vec::new();
     for (r, route) in routes.iter().copied().enumerate() {

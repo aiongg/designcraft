@@ -90,7 +90,21 @@ fn drop_default_densities(d: &mut Document) {
 }
 
 /// `doc` as an IDML package, with its placed PDFs' layer choices (as Export IDML and an IDML save
-/// write it).
+/// write it). The warnings also say when buttons and form fields are left out, for a save as much
+/// as an export.
+pub(crate) fn idml_bytes(doc: &Document, opts: &designcraft_idml::ExportOptions) -> Result<(Vec<u8>, Vec<String>)> {
+    write_prepared(doc, opts, "IDML", |doc, opts| Ok(designcraft_idml::export_idml_report(doc, opts)))
+}
+
+/// The objects on the first spread of `doc`, with everything else `doc` has, as a snippet file (`.idms`). They are written
+/// as [`idml_bytes`] writes them.
+pub(crate) fn snippet_file_bytes(doc: &Document) -> Result<(Vec<u8>, Vec<String>)> {
+    write_prepared(doc, &Default::default(), "a snippet", |doc, opts| {
+        designcraft_idml::snippet::snippet_from_items(doc, opts).map_err(|e| EngineError::Other(format!("could not write the snippet: {e}")))
+    })
+}
+
+/// Has `write` write `doc` as IDML elements, prepared for that. `file` names what it writes in a warning.
 ///
 /// Each placement gets its own embedded variant so two frames sharing a PDF can
 /// choose different layers. The live document and original linked bytes stay untouched.
@@ -99,10 +113,12 @@ fn drop_default_densities(d: &mut Document) {
 /// quietly fall back to the file's defaults. Read and write walks also reach table-cell and
 /// note text. Endnote variants are prepared too, but IDML endnote structures/artwork are not
 /// serialized yet (see `docs/pdf-layer-visibility.md`).
-/// `doc` as an IDML package, with its placed PDFs' layer choices (as Export IDML and an IDML save
-/// write it). The warnings also say when buttons and form fields are left out, for a save as much
-/// as an export.
-pub(crate) fn idml_bytes(doc: &Document, opts: &designcraft_idml::ExportOptions) -> Result<(Vec<u8>, Vec<String>)> {
+fn write_prepared(
+    doc: &Document,
+    opts: &designcraft_idml::ExportOptions,
+    file: &str,
+    write: impl FnOnce(&Document, &designcraft_idml::ExportOptions) -> Result<(Vec<u8>, Vec<String>)>,
+) -> Result<(Vec<u8>, Vec<String>)> {
     // Every IDML write gives inks the densities the Ink Manager shows.
     let with_densities;
     let opts = if opts.ink_densities.is_empty() {
@@ -115,11 +131,11 @@ pub(crate) fn idml_bytes(doc: &Document, opts: &designcraft_idml::ExportOptions)
     let (doc, unchosen) = super::export::with_layer_options(&doc);
     let doc = doc.as_ref();
     let layer_doc = with_pdf_layer_variants(doc, opts.embed_images)?;
-    let (bytes, mut warnings) = designcraft_idml::export_idml_report(layer_doc.as_ref().unwrap_or(doc), opts);
+    let (bytes, mut warnings) = write(layer_doc.as_ref().unwrap_or(doc), opts)?;
     warnings.extend(unread);
     warnings.extend(unchosen);
     if doc.placed_items().into_iter().any(|it| it.button.is_some() || it.form_field.is_some()) {
-        warnings.push("buttons and form fields are not written to IDML".into());
+        warnings.push(format!("buttons and form fields are not written to {file}"));
     }
     warnings.extend(super::content::copies::exported_without_link(doc));
     Ok((bytes, warnings))
@@ -435,6 +451,32 @@ struct Within {
     pending: Vec<super::native_links::Pending>,
 }
 
+/// The objects of a snippet file, read without opening a document.
+pub(crate) struct ReadSnippet {
+    pub document: Document,
+    pub warnings: Vec<String>,
+    /// As in [`designcraft_idml::snippet::SnippetItems`].
+    pub from_origin: bool,
+    pub layered: bool,
+}
+
+/// Reads the snippet file (`.idms`) `bytes`; `file` is where they were read from. A picture the file only links to is
+/// linked to its file here too. The error says in English what is wrong with the file.
+pub(crate) fn read_snippet_file(bytes: &[u8], file: Option<&std::path::Path>) -> std::result::Result<ReadSnippet, String> {
+    let mut facts = (false, false);
+    let none = std::collections::HashMap::new();
+    let Within { document, warnings, .. } =
+        import_within_by(file, &none, designcraft_doc::asset_data::MAX_LINKED_BYTES, false, 0, |read_link, _, glyph, link_asset| {
+            let items = designcraft_idml::snippet::items_from_snippet(bytes, read_link, glyph, link_asset)?;
+            facts = (items.from_origin, items.layered);
+            Ok::<_, String>(items.imported)
+        })?;
+    let (from_origin, layered) = facts;
+    Ok(ReadSnippet { document, warnings, from_origin, layered })
+}
+
+type Previews = std::collections::HashMap<String, std::sync::Arc<Vec<u8>>>;
+
 /// Import IDML `bytes`, linking each graphic to the file it was read from. With `defer_proxies`
 /// a linked graphic's proxy is left for the links worker (`pending`), so a package with many
 /// large images opens without decoding each of them first; else it is made here. A graphic whose
@@ -449,6 +491,25 @@ fn import_within(
     defer_proxies: bool,
     font_scope: u32,
 ) -> designcraft_idml::Result<Within> {
+    import_within_by(package, previews, cap, defer_proxies, font_scope, |read_link, previews, glyph, link_asset| {
+        designcraft_idml::import_idml_linked(bytes, read_link, previews, glyph, link_asset)
+    })
+}
+
+/// [`import_within`] with the file read by `import`, which gets what [`designcraft_idml::import_idml_linked`] takes.
+fn import_within_by<E>(
+    package: Option<&std::path::Path>,
+    previews: &Previews,
+    cap: u64,
+    defer_proxies: bool,
+    font_scope: u32,
+    import: impl FnOnce(
+        &dyn Fn(&str) -> Option<Vec<u8>>,
+        &Previews,
+        designcraft_idml::GlyphChar<'_>,
+        &dyn Fn(&str, &mut designcraft_doc::Asset),
+    ) -> std::result::Result<designcraft_idml::Imported, E>,
+) -> std::result::Result<Within, E> {
     crate::asset_io::install();
     let pending = std::cell::RefCell::new(Vec::<super::native_links::Pending>::new());
     #[cfg(target_arch = "wasm32")]
@@ -522,8 +583,7 @@ fn import_within(
         #[cfg(target_arch = "wasm32")]
         let _ = (link, asset);
     };
-    let designcraft_idml::Imported { mut document, warnings, story_ids, story_warnings, .. } = designcraft_idml::import_idml_linked(
-        bytes,
+    let designcraft_idml::Imported { mut document, warnings, story_ids, story_warnings, .. } = import(
         &read,
         previews,
         &|family, style, gid| glyph_char_in(font_scope, family, style, gid),

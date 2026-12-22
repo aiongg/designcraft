@@ -10,6 +10,7 @@ use craft_ui_widgets::pickers::Select;
 use egui::Ui;
 use serde_json::Value;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 /// The draft field with the entry chosen last, which decides between comps that show the same layers.
 pub(super) const CHOSEN: &str = "layerComp";
@@ -19,35 +20,45 @@ const FILE: &str = "file";
 const CUSTOM: &str = "custom";
 const VISIBILITY_ONLY: &str = "Layer comps change layer visibility only.";
 
-/// A comp: its name and the keys of the layers it hides.
-struct Comp<'a> {
-    name: &'a str,
-    hidden: HashSet<&'a str>,
+/// A comp: its name and, for each layer of the list, whether it shows it.
+#[derive(Clone, Debug)]
+pub(super) struct Comp {
+    name: String,
+    shows: Vec<bool>,
 }
 
-/// The comps of `listed`, `[{name, hidden}]`.
-fn read(listed: &Value) -> Vec<Comp<'_>> {
-    let listed = listed.as_array().into_iter().flatten();
-    listed
-        .map(|comp| Comp {
-            name: comp["name"].as_str().unwrap_or_default(),
-            hidden: comp["hidden"].as_array().into_iter().flatten().filter_map(Value::as_str).collect(),
-        })
-        .collect()
+/// The comps a dialog has read from its draft. A file can have thousands, so they aren't read for every frame; a dialog
+/// that is given another list of comps or layers forgets them.
+pub(super) type Kept = Option<Arc<Vec<Comp>>>;
+
+/// The comps of `listed`, `[{name, hidden}]`, for the list `layers`.
+fn read(listed: &Value, layers: &[Layer]) -> Vec<Comp> {
+    let comp = |comp: &Value| {
+        let hidden: HashSet<&str> = comp["hidden"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        Comp {
+            name: comp["name"].as_str().unwrap_or_default().to_owned(),
+            shows: layers.iter().map(|layer| !hidden.contains(layer.key.as_str())).collect(),
+        }
+    };
+    listed.as_array().into_iter().flatten().map(comp).collect()
 }
 
-/// Whether `entry` shows `layer`; `None` when there is no such entry.
-fn shows(entry: &str, comps: &[Comp<'_>], layer: &Layer) -> Option<bool> {
+/// The comps `kept`, read from `listed` the first time.
+pub(super) fn kept(kept: &mut Kept, listed: &Value, layers: &[Layer]) -> Arc<Vec<Comp>> {
+    Arc::clone(kept.get_or_insert_with(|| Arc::new(read(listed, layers))))
+}
+
+/// Whether `entry` shows `layer`, the one at `at` in the list; `None` when there is no such entry.
+fn shows(entry: &str, comps: &[Comp], at: usize, layer: &Layer) -> Option<bool> {
     if entry == FILE {
         return Some(layer.original);
     }
-    let comp = comps.get(entry.parse::<usize>().ok()?)?;
-    Some(!comp.hidden.contains(&layer.key.as_str()))
+    comps.get(entry.parse::<usize>().ok()?)?.shows.get(at).copied()
 }
 
 /// The entry that stands for `layers`: `chosen` when it does, else the first.
-fn current(chosen: &str, comps: &[Comp<'_>], layers: &[Layer]) -> String {
-    let stands = |entry: &str| layers.iter().all(|layer| shows(entry, comps, layer) == Some(layer.visible));
+fn current(chosen: &str, comps: &[Comp], layers: &[Layer]) -> String {
+    let stands = |entry: &str| layers.iter().enumerate().all(|(at, layer)| shows(entry, comps, at, layer) == Some(layer.visible));
     if stands(chosen) {
         return chosen.to_owned();
     }
@@ -60,16 +71,15 @@ pub(super) fn warnings(told: &Value, lang: &str) -> Vec<String> {
     told.as_array().into_iter().flatten().filter_map(Value::as_str).map(|warning| tr(lang, warning).to_string()).collect()
 }
 
-/// Shows the comps `listed`, when there are any, and sets `layers` to the entry that is chosen, which it gives back for
+/// Shows `comps`, when there are any, and sets `layers` to the entry that is chosen, which it gives back for
 /// [`CHOSEN`]; `chosen` is the one before. With a `problem`, an i18n key, none can be chosen.
-pub(super) fn show(ui: &mut Ui, lang: &str, chosen: &str, listed: &Value, layers: &mut [Layer], problem: Option<&str>) -> Option<String> {
-    let comps = read(listed);
+pub(super) fn show(ui: &mut Ui, lang: &str, chosen: &str, comps: &[Comp], layers: &mut [Layer], problem: Option<&str>) -> Option<String> {
     if comps.is_empty() || layers.is_empty() {
         return None;
     }
-    let before = current(chosen, &comps, layers);
+    let before = current(chosen, comps, layers);
     let mut entries = vec![Entry::new(FILE.to_owned(), tr(lang, "Last Document State").to_string())];
-    entries.extend(comps.iter().enumerate().map(|(at, comp)| Entry::new(at.to_string(), comp.name.to_owned())));
+    entries.extend(comps.iter().enumerate().map(|(at, comp)| Entry::new(at.to_string(), comp.name.clone())));
     if before == CUSTOM {
         entries.push(Entry::new(CUSTOM.to_owned(), tr(lang, "Custom").to_string()));
     }
@@ -85,8 +95,8 @@ pub(super) fn show(ui: &mut Ui, lang: &str, chosen: &str, listed: &Value, layers
         Text::new(tr(lang, VISIBILITY_ONLY).to_string()).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
     }
     let next = next.filter(|entry| entry != CUSTOM)?;
-    for layer in layers.iter_mut() {
-        layer.visible = shows(&next, &comps, layer).unwrap_or(layer.visible);
+    for (at, layer) in layers.iter_mut().enumerate() {
+        layer.visible = shows(&next, comps, at, layer).unwrap_or(layer.visible);
     }
     if next != FILE {
         announce(ui.ctx(), tr(lang, VISIBILITY_ONLY).to_string(), Politeness::Polite);
@@ -105,8 +115,8 @@ mod tests {
     fn the_entry_follows_the_layers() {
         let layer = |key: &str, visible, original| Layer { key: key.into(), name: "Logo".into(), depth: 0, visible, original };
         let listed = json!([{"name": "Web", "hidden": ["Logo"]}, {"name": "Web", "hidden": ["Logo"]}, {"name": "Print", "hidden": ["Art/Logo"]}]);
-        let comps = read(&listed);
         let mut layers = [layer("Logo", true, true), layer("Art/Logo", true, true)];
+        let comps = read(&listed, &layers);
         assert_eq!(current("", &comps, &layers), FILE);
         assert_eq!(current("1", &comps, &layers), FILE, "a choice the layers left");
         layers[0].visible = false;

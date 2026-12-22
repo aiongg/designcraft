@@ -200,7 +200,7 @@ The two flags (VectorCraft, PhotoCraft and the other Craft apps take the same on
 config works across the suite) keep the agent to the folders you give it:
 
 - Every file a command reads must lie inside a **read root**: `open_document`, `file.open`,
-  `file.openIdml`, `place_image` and `file.place` / `place.load` / `import.inspect` / `media.options` with a `path`, `edit.pasteImage` with `files`,
+  `file.openIdml`, `place_image`, `snippet.place` and `file.place` / `place.load` / `import.inspect` / `media.options` with a `path`, `edit.pasteImage` with `files`,
   `links.relink`, `content.relinkParent`, `links.relinkFolder`, `links.findMissing` with `dirs` (and every file its search reads), `links.metadata`, `color.loadProfile`, `swatch.load`, `library.open`,
   `book.open`, `book.replace`, `data.source.select`, `data.merge` and `file.importXml` / `xml.loadDtd` with a `path`,
   and `file.recovery.list` / `file.recovery.open` with a `dir`. A DesignCraft document names more
@@ -379,8 +379,17 @@ Use `execute` with `object.fit` to fit a selected graphic frame (or pass `ids`):
 | `fillProportionally` | Preserves aspect ratio, covers the frame and clips overflow. |
 | `fitProportionally` | Preserves aspect ratio, shows the whole image and may leave empty space. |
 | `fitContentToFrame` | Stretches the content to the frame's width and height. |
-| `centerContent` | Keeps the current size and positions content at the fitting alignment (center by default). |
+| `contentAwareFit` | Fills the frame as `fillProportionally` does, with the part of a raster image that stands out in view. Vector graphics, unreadable files and images over 40 megapixels are filled as `fillProportionally` fills them; the result then has `contentAware: false` and a `reason`. |
+| `centerContent` | Keeps the current size and moves the content to the middle of the frame, whatever the fitting alignment. |
 | `fitFrameToContent` | Resizes the frame to the content's bounds. |
+
+The result has `changed` (how many frames) and `skipped`, the frames that can't be fitted, each with a reason (`locked`,
+`no graphic`, …). With nothing but those the command fails. `object.fittingOptions` sets what Auto-Fit does when a frame is
+resized: `{autoFit, fitting, align, centerInFrame, crop}`. `document.inspect` shows each graphic's options under `graphic`.
+
+`object.displayQuality {mode: view|fast|typical|high}` sets how the screen draws single graphics, whatever the view's
+quality; pictures and PDFs a command renders or exports ignore it. `prefs.set {whenScaling: "adjustPercentage"}` makes
+scaling change an object's percentage instead of its text size and graphic.
 
 ## Tools
 
@@ -395,7 +404,7 @@ Use `execute` with `object.fit` to fit a selected graphic frame (or pass `ids`):
 | `new_document` | `file.new` (preset, intent, units [ruler units only], width, height, pages, startPage, facingPages, binding, columns, gutter, margins, bleed, slug, title, primaryTextFrame — all sizes in pt) or `sample: true` |
 | `open_document` / `save_document` | Native `.designcraft` files |
 | `place_image` | Image from `path` or `base64` into `frame`, the one selected frame (not with `replace: false`), or a new frame at x, y, width |
-| `render_page` | Render a page → MCP image content (PNG, base64); optional `path` to also save it |
+| `render_page` | Render a page → MCP image content (PNG, base64); optional `path` to also save it. `warnings` beside the size name what is not drawn as chosen, such as the layers of a placed PSD |
 | `export_png` | Write a page as PNG (or JPEG by extension) |
 | `screenshot` | Whole app window → image content (connected only; with `path` the PNG is also kept there; without it the image comes back in the reply, or, where the app can't send it inline, goes through a private temporary file that is read back and then removed, ignoring a failed removal) |
 | `agent_folders` | Where this session opens and saves files: `read_folder` and `write_folder`, or `unrestricted` for a session without folders |

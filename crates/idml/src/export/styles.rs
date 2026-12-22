@@ -3,12 +3,12 @@ use designcraft_doc::StyleKind;
 use super::common::{bool_s, color_percent, p, pkg_root, tint_value, with_props};
 use super::item::text_frame_pref;
 use super::story::with_list_tab;
-use super::{CHAR_BUILTINS, El, Ex, NO_PARA_ID, Node, OBJECT_BUILTINS, PARA_BUILTINS, Rule, TOC_STYLE_ID, TOC_STYLE_NAME, document, names, num, st};
+use super::{CHAR_BUILTINS, El, Ex, NO_PARA_ID, Node, OBJECT_BUILTINS, PARA_BUILTINS, Rule, TOC_STYLE_ID, TOC_STYLE_NAME, names, num, st};
 
 impl<'a> Ex<'a> {
     // ---------- Styles.xml ----------
 
-    pub(super) fn styles_part(&mut self) -> Vec<u8> {
+    pub(super) fn styles_part(&mut self) -> El {
         let d = self.d;
         let styles = d.styles.clone();
         let mut root = pkg_root("Styles");
@@ -114,6 +114,7 @@ impl<'a> Ex<'a> {
             el.set("EnableParagraphStyle", bool_s(os.paragraph_style.is_some()));
             el.set("EnableTextFrameGeneralOptions", bool_s(os.text_frame.is_some()));
             el.set("EnableStrokeAndCornerOptions", bool_s(os.corners.is_some()));
+            el.set("EnableFrameFittingOptions", bool_s(os.frame_fitting.is_some()));
             if let Some(anchored) = &os.anchored_options
                 && let Some(enabled) = anchored.enabled
             {
@@ -152,6 +153,9 @@ impl<'a> Ex<'a> {
             if let Some(tf) = &os.text_frame {
                 el.push(text_frame_pref(tf, &self.sw(&tf.column_rule_color)));
             }
+            if let Some(o) = &os.frame_fitting {
+                el.push(self.fitting_el(o));
+            }
             // Effects: a style with effects sets the drop shadow and feather, never blending.
             let has_fx = os.effects.is_some();
             el.push(crate::xml::from_craft(craft_idml::model::object_style_effects_category_settings(has_fx, has_fx)));
@@ -162,7 +166,7 @@ impl<'a> Ex<'a> {
             let el = self.toc_style_el(i);
             root.push(el);
         }
-        document(&root)
+        root
     }
 
     fn object_style_transparency(&mut self, name: &str, e: &designcraft_doc::Effects) -> El {

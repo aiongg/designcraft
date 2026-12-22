@@ -1,5 +1,6 @@
 use super::parents::parent_spread_index;
 use super::{Margins, Result, Session, Value, bad, has_doc, json};
+use crate::cmd::content_fit::Pictures;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PageBox {
@@ -164,6 +165,7 @@ fn adjust_layout_impl(
     let locked_layers: Vec<designcraft_doc::LayerId> =
         if opts.adjust_locked_content { Vec::new() } else { d.layers.iter().filter(|l| l.locked).map(|l| l.id).collect() };
     adjust_guides(d, guide_before, &after_by_id, opts.adjust_locked_content);
+    let pictures = Pictures::of(d);
     let mut story_frame_scales: std::collections::BTreeMap<designcraft_doc::StoryId, Vec<(designcraft_doc::ItemId, f64)>> =
         std::collections::BTreeMap::new();
     let story_filter = if opts.adjust_locked_content { StoryFilter::All } else { StoryFilter::UnlockedOnly };
@@ -191,12 +193,12 @@ fn adjust_layout_impl(
             if !opts.adjust_locked_content && (it.locked || locked_layers.contains(&it.layer)) {
                 // Locked content keeps its size and its place on the page, wherever the page goes.
                 if shift != Affine::IDENTITY {
-                    adjust_item(it, ItemMove { m: shift, shift }, true, &locked_layers, 0);
+                    adjust_item(it, ItemMove { m: shift, shift }, true, &locked_layers, &pictures, 0);
                 }
                 continue;
             }
             if margin_changed {
-                adjust_item(it, ItemMove { m, shift }, opts.adjust_locked_content, &locked_layers, 0);
+                adjust_item(it, ItemMove { m, shift }, opts.adjust_locked_content, &locked_layers, &pictures, 0);
             }
             if opts.adjust_font_size
                 && let Some(it) = d.item(id)
@@ -233,7 +235,13 @@ fn adjust_layout_impl(
         // when that frame is locked or stays), whichever frames their references are in.
         let endnote_scale = d.endnote_story.and_then(|sid| story_scales.remove(&sid));
         let styles = d.styles.clone();
-        let fs = FontScaling { styles: &styles, limits: opts.font_limits, locked_ok: opts.adjust_locked_content, locked_layers: &locked_layers };
+        let fs = FontScaling {
+            styles: &styles,
+            limits: opts.font_limits,
+            locked_ok: opts.adjust_locked_content,
+            locked_layers: &locked_layers,
+            pictures: &pictures,
+        };
         for (sid, scale) in story_scales {
             if let Some(story) = d.story_mut(sid) {
                 scale_story_fonts(story, &fs, scale, None, 0);
@@ -399,7 +407,14 @@ struct ItemMove {
 /// Transforms an item and any eligible nested group children in their own path spaces without
 /// scaling group transforms, so text frames inside groups scale fonts only once. Locked children
 /// (unless `locked_ok`) keep their size and their place on the page.
-fn adjust_item(it: &mut designcraft_doc::Item, mv: ItemMove, locked_ok: bool, locked_layers: &[designcraft_doc::LayerId], depth: usize) {
+fn adjust_item(
+    it: &mut designcraft_doc::Item,
+    mv: ItemMove,
+    locked_ok: bool,
+    locked_layers: &[designcraft_doc::LayerId],
+    pictures: &Pictures,
+    depth: usize,
+) {
     if depth >= MAX_ADJUST_DEPTH {
         return;
     }
@@ -409,26 +424,24 @@ fn adjust_item(it: &mut designcraft_doc::Item, mv: ItemMove, locked_ok: bool, lo
     if let Some(w) = &mut it.wrap.path {
         w.transform(inner.m);
     }
-    let ib = it.inner_bounds();
     match &mut it.content {
         designcraft_doc::Content::Group { items } => {
             for child in items {
                 if !locked_ok && (child.locked || locked_layers.contains(&child.layer)) {
                     if inner.shift != designcraft_geom::Affine::IDENTITY {
-                        adjust_item(std::sync::Arc::make_mut(child), ItemMove { m: inner.shift, shift: inner.shift }, true, locked_layers, depth + 1);
+                        let mv = ItemMove { m: inner.shift, shift: inner.shift };
+                        adjust_item(std::sync::Arc::make_mut(child), mv, true, locked_layers, pictures, depth + 1);
                     }
                     continue;
                 }
-                adjust_item(std::sync::Arc::make_mut(child), inner, locked_ok, locked_layers, depth + 1);
+                adjust_item(std::sync::Arc::make_mut(child), inner, locked_ok, locked_layers, pictures, depth + 1);
             }
         }
         designcraft_doc::Content::Graphic(g) => {
             // Content keeps its size and moves its own origin with the frame; auto-fit refits.
             let origin = g.xf * designcraft_geom::Point::ZERO;
             g.xf = designcraft_geom::Affine::translate((inner.m * origin) - origin) * g.xf;
-            if let Some(xf) = g.fitted(ib, g.auto_fit) {
-                g.xf = xf;
-            }
+            pictures.refit(it);
         }
         designcraft_doc::Content::Unassigned | designcraft_doc::Content::Text(_) => {}
     }
@@ -524,6 +537,7 @@ struct FontScaling<'a> {
     /// Locked anchored objects change too.
     locked_ok: bool,
     locked_layers: &'a [designcraft_doc::LayerId],
+    pictures: &'a Pictures,
 }
 
 /// `cur` times `scale`, within the limits and the type size range. A size already outside the
@@ -606,7 +620,7 @@ fn scale_story_fonts(
             continue;
         }
         let obj = std::sync::Arc::make_mut(obj);
-        adjust_item(&mut obj.item, ItemMove { m, shift: designcraft_geom::Affine::IDENTITY }, fs.locked_ok, fs.locked_layers, 0);
+        adjust_item(&mut obj.item, ItemMove { m, shift: designcraft_geom::Affine::IDENTITY }, fs.locked_ok, fs.locked_layers, fs.pictures, 0);
     }
 }
 
@@ -1236,6 +1250,9 @@ mod adjust_tests {
                 clip: None,
                 auto_fit: designcraft_doc::Fitting::None,
                 fit_align: 4,
+                content_aware: false,
+                center_in_frame: false,
+                display: Default::default(),
                 crop: [0.0; 4],
                 wrap: Default::default(),
                 fill: designcraft_doc::Fill::none(),

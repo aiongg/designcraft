@@ -1,4 +1,4 @@
-//! The framework forms of the frame dialogs: Text Frame Options, Frame Fitting Options, Polygon Settings, Generate QR
+//! The framework forms of the frame dialogs: Text Frame Options, Polygon Settings, Generate QR
 //! Code and Object Layer Options. Each form edits the draft the native window edits and leaves OK, Cancel, the preview and
 //! every command to the existing controller, so documents, undo and saved settings are what they were.
 //!
@@ -27,8 +27,6 @@ use serde_json::{Value, json};
 
 /// Text Frame Options, with its live preview.
 pub(crate) const TEXT_FRAME_OPTIONS: Form = Form::new(text_frame_options).footer(text_frame_footer);
-/// Frame Fitting Options.
-pub(crate) const FITTING_OPTIONS: Form = Form::new(fitting_options);
 /// Polygon Settings.
 pub(crate) const POLYGON_SETTINGS: Form = Form::new(polygon_settings);
 /// Generate QR Code.
@@ -493,51 +491,6 @@ fn auto_size_page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Frame Fitting Options
-
-fn fitting_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
-    let lang = app.ui.language.as_str();
-    let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
-    let fittings = captioned(
-        lang,
-        &[
-            ("none", "None"),
-            ("fillProportionally", "Fill Frame Proportionally"),
-            ("fitProportionally", "Fit Content Proportionally"),
-            ("fitContentToFrame", "Fit Content to Frame"),
-            ("centerContent", "Center Content"),
-        ],
-    );
-    Stack::new().id_salt("frame_fitting").fill_width().show(ui, |ui, _| {
-        check(ui, d, "autoFit", &tr("Auto-Fit"), true);
-        GroupBox::new(tr("Content Fitting"), None).id_salt("frame_fitting_box").show(ui, |ui, _| {
-            FieldGroup::new(tr("Content Fitting")).id_salt("frame_fitting_fields").show(ui, |ui, _| {
-                field(ui, &tr("Fitting:"), "fitting", |ui| select(ui, d, "fitting", &tr("Fitting:"), &fittings, true));
-                field(ui, &tr("Align From:"), "align", |ui| {
-                    let current = Anchor9::ALL.get(d.n("align").unwrap_or(4.0).max(0.0) as usize).copied();
-                    if let Some(picked) = points(ui, &tr("Align From:"), "fitting", current)
-                        && let Some(at) = Anchor9::ALL.iter().position(|anchor| *anchor == picked)
-                    {
-                        d.fields.insert("align".into(), json!(at));
-                    }
-                });
-            });
-        });
-        GroupBox::new(tr("Crop Amount"), None).id_salt("frame_fitting_crop_box").show(ui, |ui, _| {
-            FieldGroup::new(tr("Crop Amount")).id_salt("frame_fitting_crop").show(ui, |ui, _| {
-                for (caption, key) in [("Top:", "cropTop"), ("Left:", "cropLeft"), ("Bottom:", "cropBottom"), ("Right:", "cropRight")] {
-                    field(ui, &tr(caption), key, |ui| {
-                        // Typed arithmetic ("0.4375 in*2") is worked out when the field is left.
-                        resolved(ui, d, key, &tr(caption), true, None);
-                    });
-                }
-            });
-        });
-    });
-    None
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
 // Polygon Settings
 
 fn polygon_settings(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
@@ -607,7 +560,8 @@ fn layer_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
             Text::new(warning).sizing(Sizing::FillWidth).show(ui);
         }
         let comps = d.fields.get("comps").unwrap_or(&Value::Null);
-        let comp = layer_comps::show(ui, lang, &d.s(layer_comps::CHOSEN), comps, &mut layers, problem);
+        let comps = layer_comps::kept(&mut d.layer_comps, comps, &layers);
+        let comp = layer_comps::show(ui, lang, &d.s(layer_comps::CHOSEN), &comps, &mut layers, problem);
         let changed = layer_list::show(ui, lang, &mut layers, problem) || comp.is_some();
         if let Some(note) = object_layers::note(d, &layers, lang) {
             Text::new(note).sizing(Sizing::FillWidth).show(ui);

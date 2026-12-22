@@ -1399,6 +1399,9 @@ mod image_content_cache_tests {
                 clip: None,
                 auto_fit: Default::default(),
                 fit_align: 4,
+                content_aware: false,
+                center_in_frame: false,
+                display: Default::default(),
                 crop: [0.0; 4],
                 wrap: Default::default(),
                 fill: Default::default(),
@@ -1711,6 +1714,9 @@ mod eps_tests {
             xf: Affine::translate((72.0, 72.0)) * Affine::scale(100.0),
             auto_fit: Default::default(),
             fit_align: 4,
+            content_aware: false,
+            center_in_frame: false,
+            display: Default::default(),
             crop: [0.0; 4],
             clip: None,
             wrap: Default::default(),
@@ -1720,7 +1726,7 @@ mod eps_tests {
         doc.insert_item(designcraft_doc::SpreadRef::Doc(0), item, None).unwrap();
         for standard in [Standard::None, Standard::PdfX4] {
             let report = export_pdf_with_report(&doc, &Cache::new(), &PdfOptions { standard, ..Default::default() }).unwrap();
-            assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+            assert_eq!(report.warnings, ["cmyk.eps: EPS drawn from its preview."]);
             let pdf = craft_pdf::syntax::Pdf::new(report.bytes).unwrap();
             let images: Vec<_> = pdf
                 .objects()

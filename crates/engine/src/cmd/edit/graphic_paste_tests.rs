@@ -198,7 +198,7 @@ fn pasted_and_saved_links_find_what_the_source_finds() {
         for beside in [At::Nothing, At::Original, At::Changed] {
             for check in [Check::Pending, Check::Done, Check::Undone] {
                 let case = format!("{recorded:?} at the recorded path, {beside:?} beside the document, check {check:?}");
-                let dir = tempfile::TempDir::new().unwrap();
+                let dir = crate::cmd::native_links::scratch();
                 let (before, after) = (dir.path().join("before"), dir.path().join("after"));
                 photo(&before.join("pics/photo.png"));
                 let mut s = Session::new();
@@ -278,6 +278,11 @@ fn a_link_from_another_system_keeps_the_place_beside_the_document() {
         let expected = found(&reopened(&source));
         assert!(expected.0.is_some(), "{foreign}: the source finds its picture");
         s.execute("file.open", &json!({"path": source})).unwrap();
+        // Saved before the check has said where the picture is, it goes back with both records as they came.
+        s.execute("file.save", &json!({})).unwrap();
+        let saved = graphic(&designcraft_format::load(&std::fs::read(&source).unwrap()).unwrap()).1;
+        assert_eq!((saved.link.as_deref(), saved.link_relative.as_deref()), (Some(foreign), Some("pics/photo.png")));
+        assert!(found(&reopened(&source)) == expected, "{foreign}: the source, saved and reopened");
         copy_all(&mut s);
         let target = dir.path().join("b/deep/target.designcraft");
         new_doc(&mut s, Some(&target));

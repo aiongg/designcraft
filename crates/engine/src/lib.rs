@@ -71,7 +71,7 @@ impl From<designcraft_doc::DocError> for EngineError {
 
 pub type Result<T> = std::result::Result<T, EngineError>;
 
-pub use place_cursor::{LoadedGraphic, LoadedPage, LoadedPlace, NAMED_STEPS, PendingCaption, PlacementChoices, STEP_PLACE, STEP_REPLACE};
+pub use place_cursor::{LoadedGraphic, LoadedPage, LoadedPlace, NAMED_STEPS, PendingCaption, PlacedSnippet, PlacementChoices, STEP_PLACE, STEP_REPLACE};
 
 #[derive(Clone, Debug)]
 pub struct HistoryEntry {
@@ -485,6 +485,8 @@ pub struct Prefs {
     pub star_inset: f64,
     /// Scaling objects scales their stroke weights (Preferences › General › When Scaling).
     pub scale_strokes: bool,
+    /// Preferences › General › When Scaling: what a scaled object's content and percentage take.
+    pub when_scaling: WhenScaling,
     /// X/Y/W/H in the Control and Properties panels measure the stroke's outer edge.
     pub dimensions_include_stroke: bool,
     /// Preferences › General › Transformations are Totals: rotation, shear and scale of nested
@@ -546,6 +548,9 @@ pub struct Prefs {
     pub relink_preserves_dimensions: bool,
     /// Preferences › File Handling › Default Relink Folder: where the relink file pickers start.
     pub relink_folder: RelinkFolder,
+    /// Preferences › File Handling › Position at (Snippet Import): the objects of a snippet go where they were on
+    /// their own spread, not to the pointer.
+    pub snippet_import_original_location: bool,
     /// Preferences › File Handling › Find Missing Links When Opening.
     pub find_missing_links: FindMissingLinks,
     /// Preferences › File Handling › Check Links When Opening Documents: missing and modified
@@ -723,6 +728,17 @@ pub enum PasteFrom {
     TextOnly,
 }
 
+/// How scaling an object is recorded (Preferences › General › When Scaling).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WhenScaling {
+    /// Its geometry, graphic and text take the scale, and the object shows 100%.
+    #[default]
+    ApplyToContent,
+    /// The object is scaled as a whole and shows the new percentage; its text keeps its size.
+    AdjustPercentage,
+}
+
 /// Where the relink file pickers start (Preferences › File Handling › Default Relink Folder).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -781,6 +797,7 @@ impl Default for Prefs {
             polygon_sides: 6,
             star_inset: 0.0,
             scale_strokes: true,
+            when_scaling: WhenScaling::ApplyToContent,
             dimensions_include_stroke: true,
             transformations_are_totals: true,
             absolute_page_numbers: false,
@@ -803,6 +820,7 @@ impl Default for Prefs {
             link_text_files: false,
             relink_preserves_dimensions: true,
             relink_folder: RelinkFolder::Original,
+            snippet_import_original_location: false,
             find_missing_links: FindMissingLinks::Auto,
             check_links_on_open: true,
             recent_files: Vec::new(),
@@ -898,6 +916,8 @@ pub struct Session {
     pub(crate) pending_caption: Option<PendingCaption>,
     /// Something to say about the last place from the cursor, whose result nobody reads; the UI takes it.
     pub place_note: Option<&'static str>,
+    /// The snippet placed last from File › Place or its cursor; the UI takes it to say what became of it.
+    pub placed_snippet: Option<PlacedSnippet>,
     pub(crate) untitled: u32,
     /// Transforms applied to the current selection, oldest first (Transform Again / Sequence
     /// Again), with the selection they were applied to and whether the last one came from a
@@ -938,6 +958,12 @@ pub struct Session {
     /// polled): a file of the recorded size and time isn't read again, and one touched but not
     /// changed is read once.
     pub(crate) link_checks: cmd::LinkListChecks,
+    /// A window draws this session: commands don't wait while a placed EPS is converted, but report
+    /// it as `epsPending` and have it converted in the background.
+    pub defer_eps: bool,
+    /// EPS files just placed, by name, until a window has said how each is drawn
+    /// ([`cmd::take_placed_eps`]).
+    pub(crate) placed_eps: Vec<(String, designcraft_doc::AssetData)>,
     /// Per-nesting-level history rollback logs while [`Session::guarded`] is active.
     pub(crate) guard_history: Vec<guard::GuardFrame>,
     /// The background image loads [`Session::refresh_outlines`] last saw
@@ -998,6 +1024,8 @@ impl Session {
             copied_table: None,
             copied_tracks: None,
             link_checks: Default::default(),
+            defer_eps: false,
+            placed_eps: Vec::new(),
             guard_history: Vec::new(),
             outline_images: 0,
             outlines_deferred: false,
@@ -1008,6 +1036,7 @@ impl Session {
             loaded_queue: Default::default(),
             pending_caption: None,
             place_note: None,
+            placed_snippet: None,
             transforms: Default::default(),
             text_drag: false,
             text_unit: None,

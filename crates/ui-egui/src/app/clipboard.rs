@@ -439,7 +439,7 @@ impl DesignApp {
                 && let Some(table) = designcraft_engine::cmd::copied_table(&self.session)
             {
                 // Without a thread the table stays text: rendering it would hold up the UI.
-                self.copy_on_worker(move |_| table.formats(), own);
+                self.copy_on_worker(move |stop| table.formats_unless(stop), own);
             }
             return;
         }

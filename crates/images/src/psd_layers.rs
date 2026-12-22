@@ -37,6 +37,8 @@ const MAX_COMP_BLOCK: usize = 1 << 20;
 const MAX_COMP_BYTES: usize = 32 << 20;
 /// The most layers and settings blocks looked at: those of the file, once for each comp.
 const MAX_COMP_STEPS: usize = 16_000_000;
+/// The most answers of [`LayeredPicture::comps`]: one for each layer and comp.
+const MAX_COMP_ANSWERS: usize = 1_000_000;
 
 /// A layer or group of a placed document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,7 +61,8 @@ pub struct PictureComp {
     pub shows: Vec<bool>,
 }
 
-/// Why a document's layers can't be listed, or not be chosen: the picture saved in the file shows.
+/// Why a document's layers can't be listed, or not be chosen: the picture saved in the file shows, or,
+/// when there is no file to read, its preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LayerProblem {
     /// Its colour mode or bit depth isn't drawn from layers.
@@ -70,6 +73,10 @@ pub enum LayerProblem {
     /// Drawing was stopped.
     TooLong,
     Damaged,
+    /// The linked file can't be had.
+    Missing,
+    /// The linked file isn't the one that was placed.
+    Changed,
 }
 
 impl LayerProblem {
@@ -81,6 +88,8 @@ impl LayerProblem {
             Self::TooLargeHere => "The file is too large to choose its layers in a browser. The picture saved in the file is shown.",
             Self::TooLong => "Drawing the chosen layers takes too long. The picture saved in the file is shown.",
             Self::Damaged => "The layers of the file can't be read. The picture saved in the file is shown.",
+            Self::Missing => "The linked file is missing, so its layers can't be drawn as chosen. Its preview is shown.",
+            Self::Changed => "The linked file has changed, so its layers can't be drawn as chosen until the link is updated. Its preview is shown.",
         }
     }
 }
@@ -164,8 +173,9 @@ impl LayeredPicture {
     ///
     /// Reading them parses every layer's settings once for each comp, without a way to stop. So the
     /// work is checked first, and [`LayerProblem::TooLarge`] beyond: a list of comps or one layer's
-    /// settings over 1 MiB (48 MiB while parsed), settings of all layers times comps over 32 MiB, or
-    /// layers with their blocks times comps over 16 million. That is well under a second of work.
+    /// settings over 1 MiB (48 MiB while parsed), settings of all layers times comps over 32 MiB,
+    /// layers with their blocks times comps over 16 million, or layers times comps over a million.
+    /// That is well under a second of work.
     pub fn comps(&self) -> Result<Vec<PictureComp>, LayerProblem> {
         let Some(list) = self.file.resource(COMP_LIST) else { return Ok(Vec::new()) };
         if list.data.len() > MAX_COMP_BLOCK {
@@ -174,6 +184,9 @@ impl LayeredPicture {
         let comps: Vec<LayerComp> = LayerComps::read(&self.file)?.comps.into_iter().filter(|c| c.captures_visibility).collect();
         if comps.is_empty() {
             return Ok(Vec::new());
+        }
+        if self.layers.len().saturating_mul(comps.len()) > MAX_COMP_ANSWERS {
+            return Err(LayerProblem::TooLarge);
         }
         let (mut settings, mut steps) = (0usize, 0usize);
         for record in self.file.layers() {

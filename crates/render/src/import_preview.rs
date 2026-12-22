@@ -5,7 +5,6 @@ use designcraft_images::colour::ReadAs;
 use designcraft_images::{LayerProblem, LayeredPicture};
 
 use super::{Pixmap, Rendered, is_pdf, on_white, pdf_hide_layers, pdf_layers, unreadable_reason};
-use crate::pdf_layers::NoVariant;
 use crate::pdf_raster::{raster_pixmap, render_pdf_raster};
 use crate::picture_layers::{SCREEN_LIMIT, Undrawn, draw};
 use crate::proxy::{bitmap_transparent_white, decode_at_least, fit, resample};
@@ -59,9 +58,10 @@ pub fn import_preview(
         return pdf(bytes, page, side, options, hidden).map(shown);
     }
     let Some(hidden) = hidden.filter(|_| designcraft_images::is_psd(bytes)) else { return picture(bytes, page, side, options).map(shown) };
-    let why = match draw(|| LayeredPicture::read(bytes), hidden, SCREEN_LIMIT, stop) {
-        Ok((flat, turn)) => {
-            drop(turn);
+    let (drawn, turn) = draw(|| LayeredPicture::read(bytes), hidden, SCREEN_LIMIT, stop, || true);
+    drop(turn);
+    let why = match drawn {
+        Ok(flat) => {
             let preview = shown(picture(&flat.psd, page, side, options)?);
             return Ok(ImportPreview { approximated: flat.approximated, unreadable: flat.unreadable, ..preview });
         }
@@ -70,8 +70,7 @@ pub fn import_preview(
     let saved = shown(picture(bytes, page, side, options)?);
     Ok(match why {
         Undrawn::Cancelled => ImportPreview { cancelled: true, ..saved },
-        Undrawn::No(NoVariant::Stored(problem)) => ImportPreview { problem: Some(problem), ..saved },
-        Undrawn::No(_) => saved,
+        Undrawn::No(why) => ImportPreview { problem: why.problem(), ..saved },
     })
 }
 

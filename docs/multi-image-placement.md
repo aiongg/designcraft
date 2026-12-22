@@ -49,6 +49,8 @@ With the option off nothing asks: a PDF or .ai file of several pages gives its f
 - Images that load the place cursor queue after any images it already holds.
 - DesignCraft, IDML and InDesign documents open; text files (.txt, .docx, .rtf, .md) and spreadsheets go into a new frame on the page they are dropped on, or on the page in view, never into the selected frame or the text being edited; a PDF is placed where it is dropped (or fills the frame under it); swatch exchange (.ase) files load their swatches.
 
+- A snippet (`.idms`) lands where it is dropped, over any frame there, or loads the place cursor (see [snippets.md](snippets.md)).
+
 Each placed image links to its file (see [linked-artwork.md](linked-artwork.md)). Images supplied as `base64` bytes are embedded, as on the web.
 
 Images here are SVG, PSD and EPS files and every raster format DesignCraft decodes: PNG, JPEG, TIFF, WebP, GIF and BMP, and also TGA, ICO, Netpbm, PCX, XPM, DDS, QOI, OpenEXR, Radiance HDR, FITS, DPX, Cineon, DICOM, Amiga IFF, JPEG 2000 and JPEG-LS. HEIC/HEIF pictures are not opened: convert them to JPEG first. In a folder chosen for Relink to Folder they are named with the reason.
@@ -76,24 +78,24 @@ A PDF of several pages (or an .ai file of several artboards) loaded with `place.
 
 `caption: true` (or `{text, position, offset, height, style}`, as `object.caption` takes them) in `file.place`, `place.drop`, `place.grid` and `place.contactSheet` makes the captions with the pictures and answers their `captionIds`. `caption: "click"`, or `caption: true` in `place.load`, leaves each one for `place.caption {x, y}` (or `rect`); `place.cancelCaption` skips it.
 
-Each source can instead supply `base64` and `name`, including on the web. `append` queues the images after those already loaded instead of replacing them. `place.grid` consumes only the images that fit; `place.contactSheet` consumes the entire queue. Undo removes placed frames/pages together, while the cursor remains at its current position in the queue: Undo does not put a placed image back on the cursor. The UI command `app.placeDialog` takes `paths` for a File > Place of several files without the dialog.
+Each source can instead supply `base64` and `name`, including on the web. `append` queues the images after those already loaded instead of replacing them. `place.grid` consumes only the images that fit; `place.contactSheet` consumes the entire queue. Undo removes placed frames/pages together, while the cursor remains at its current position in the queue: Undo does not put a placed image back on the cursor. The UI command `app.placeDialog` takes `paths` for a File > Place of several files without the dialog. An agent's files wait behind files the person using the window has chosen and that aren't placed yet: the result then names them in `waitingFiles`, with the reason in `waitingNote`.
 
 ### Import options
 
-`import.inspect {path}` (or `{base64, name}`) says what a file offers without placing it: its pages and their sizes, layers, alpha channels, saved paths and PNG settings. `import` in `file.place` and `place.load` chooses among them; in `place.load {files}` each file can have its own, which stands in for the one given for all.
+`import.inspect {path}` (or `{base64, name}`) says what a file offers without placing it: its pages and their sizes, layers, alpha channels, saved paths and PNG settings, and for an EPS its `boundingBox`, whether it `hasPreview`, and how it is drawn (`vector: {mode, warnings, substitutedFonts, reason?}`, [EPS artwork](linked-artwork.md#eps-artwork)). `import` in `file.place` and `place.load` chooses among them; in `place.load {files}` each file can have its own, which stands in for the one given for all.
 
 ```json
 {"command":"import.inspect","params":{"path":"/files/brochure.pdf"}}
 {"command":"file.place","params":{"path":"/files/brochure.pdf","import":{"pages":"3, 1-2","crop":"trim"}}}
 {"command":"file.place","params":{"path":"/files/map.pdf","import":{"layers":[{"name":"Roads","visible":false}],"transparentBackground":false}}}
-{"command":"file.place","params":{"path":"/files/cut-out.tif","import":{"clip":{"savedPath":0}}}}
+{"command":"file.place","params":{"path":"/files/cut-out.tif","clip":{"savedPath":0}}}
 {"command":"file.place","params":{"path":"/files/chart.png","import":{"png":{"background":"white","gamma":1.8}}}}
 ```
 
 - **Pages** are numbers and ranges separated by commas (`3, 1-2`), or `all`. They are placed in the order listed, and may repeat. One page places as any picture does. Several load the place cursor, one entry each; with a `frame`, the first page fills it and the others wait. At most 1000 pages are taken at a time.
 - **Crop** takes the names of `pdfCrop`. A PDF shows its crop box by default, and an `.ai` file what is drawn on the artboard. A page without the trim, bleed or art box chosen shows its crop box, and `warnings` says so.
 - **Layers** are shown and hidden by name, or by `key` for one of several with the same name in a PSD; the ones not named show as the file saves them. `layerComp` names a layer comp of a PSD, and `layers` then changes what that comp shows. Every picture made from the loaded file gets the choice, apart from one in a table cell, which shows the file's own layers. `object.graphicLayers` lists the layers of a placed graphic and `object.layerOptions {layers}` changes them.
-- **A clipping path** that can't be made (an empty channel, a damaged path) leaves the picture without one, with the reason in `warnings`.
+- **A clipping path** comes from the file: `clip` is `"auto"` (the default: the path a PSD, TIFF or JPEG marks as its clipping path, else none), `"none"`, `{savedPath: n}` or `{alphaChannel: n | "transparency"}`, by the positions `import.inspect` gives. `file.place`, `place.load` and `place.drop` take it, and it wins over the `clip` of `import`. Pictures placed in table cells and by data merge follow `"auto"`. One that can't be made (an empty channel, a damaged path) leaves the picture without one, with the reason in `warnings`.
 - An option that a file's format doesn't have is refused, and nothing is placed. A DesignCraft, IDML or INDD document takes only `pages`.
 
 ### Pages of other documents

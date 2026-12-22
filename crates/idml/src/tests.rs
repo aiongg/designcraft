@@ -18,6 +18,7 @@ mod liquid_guides;
 mod object_styles;
 mod override_pairs;
 mod rtl_binding;
+mod snippet;
 mod spread_rotation;
 mod variables;
 mod wrap;
@@ -6137,6 +6138,9 @@ fn transparency_levels_and_knockout_groups_round_trip() {
         clip: None,
         auto_fit: Default::default(),
         fit_align: 4,
+        content_aware: false,
+        center_in_frame: false,
+        display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),
         fill: Default::default(),
@@ -7165,6 +7169,9 @@ fn exports_graphic_in_table_cell() {
         clip: None,
         auto_fit: Default::default(),
         fit_align: 4,
+        content_aware: false,
+        center_in_frame: false,
+        display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),
         fill: Default::default(),

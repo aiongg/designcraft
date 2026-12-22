@@ -32,15 +32,7 @@ use crate::{EngineError, Result, Session};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!(query "links.list", "Links", [], None, "{details?: bool (default false), content?: bool (default false; true: after the files, the rows of content.links, each with contentLink: true, and one row for each placed page of a layout document: {placedPage: true, item, name, path, documentPage, status: ok|missing, page, pageIndex, layer, children: [the rows of the links that came with the page]})} → [{asset, name, path, storage: linked|embedded (where a save keeps the bytes), status: ok|modified|missing|embedded|checking (a linked file still being hashed), refused?: why a missing link isn't followed (a path on another computer, a device), pixels, pdfCrop (placed PDFs: the box shown), pdfPage (placed PDFs: the page shown, 1-based), autoEmbedded?: true (a bitmap of at most 48 KiB placed from disk, kept in the document while following its file; storage embedded, status the file's), type (PNG, JPEG, TIFF, GIF, BMP, WebP, HEIC, PSD, PDF, SVG, EPS, else the extension), bytes (the file's size, or null), modifiedAt (the file's recorded time in ms since 1970, or null), uses: [{id (null for the picture of a graphic cell, which is no item), page (for a graphic in text, of the frame showing it; null when overset, and in an endnote), pageIndex (0-based, for ordering by page), pasteboard?: true (it touches no page; page is the nearest one), parent? (the parent spread it is on, whose items have no page), ppi (across the image, whatever its rotation; null for a PDF or SVG), ppiY? (down the image, when it differs by more than 1), scale: [across, down] (1 is 100 %), name (the object's own, or \"\"), layer, anchored (it is in text: a story's, a table cell's, a footnote's or an endnote's), anchoredIn? (the first words of that story), cell?: {story, table, row, col} (of a graphic cell), layers?: [{name, visible}] when the placement overrides the file's layer visibility (Object Layer Options)}]}], then linked text files: [{story, name, path, status (also tooLarge: unchanged size, too big to check), edited (the story was changed in the layout), type: Text, bytes, modifiedAt, uses: [{id, page, pageIndex, name, layer, anchored, anchoredIn?}]}]; details adds createdAt (ms since 1970, or null) to each row and, to a graphic whose bytes are in memory, colorSpace (Gray, RGB, CMYK, Lab or Indexed as the file stores it, or null), profile (the embedded profile's description, or null) and actualPpi ([across, down] as the file records it, or null): a linked file isn't read for them, so they are left out until the graphic was drawn or loaded", has_doc, |s, p| {
-                let mut rows = session_rows(s, bool_or(p, "details", false))?;
-                if bool_or(p, "content", false) {
-                    let pages = super::content::placed_page_rows(s, &rows, true);
-                    rows.extend(super::content::rows(s, true));
-                    rows.extend(pages);
-                }
-                Ok(Value::Array(rows))
-            }),
+        cmd!(query "links.list", "Links", [], None, "{details?: bool (default false), content?: bool (default false; true: after the files, the rows of content.links, each with contentLink: true, and one row for each placed page of a layout document: {placedPage: true, item, name, path, documentPage, status: ok|missing, page, pageIndex, layer, children: [the rows of the links that came with the page]})} → [{asset, name, path, storage: linked|embedded (where a save keeps the bytes), status: ok|modified|missing|embedded|checking (a linked file still being hashed), refused?: why a missing link isn't followed (a path on another computer, a device), pixels, pdfCrop (placed PDFs: the box shown), pdfPage (placed PDFs: the page shown, 1-based), autoEmbedded?: true (a bitmap of at most 48 KiB placed from disk, kept in the document while following its file; storage embedded, status the file's), for an EPS whose file can be read: epsMode: vector|vectorWarnings (drawn from its artwork, with something replaced or missing in the second)|preview (drawn from the picture the file holds)|placeholder, epsReason?: why it isn't drawn from its artwork, epsWarnings: [text], substitutedFonts: [fonts the file names but doesn't hold], epsPending?: true (its artwork is still being converted, in a window; it shows its preview meanwhile), type (PNG, JPEG, TIFF, GIF, BMP, WebP, HEIC, PSD, PDF, SVG, EPS, else the extension), bytes (the file's size, or null), modifiedAt (the file's recorded time in ms since 1970, or null), uses: [{id (null for the picture of a graphic cell, which is no item), page (for a graphic in text, of the frame showing it; null when overset, and in an endnote), pageIndex (0-based, for ordering by page), pasteboard?: true (it touches no page; page is the nearest one), parent? (the parent spread it is on, whose items have no page), ppi (across the image, whatever its rotation; null for a PDF, an SVG or an EPS drawn from its artwork), ppiY? (down the image, when it differs by more than 1), scale: [across, down] (1 is 100 %), name (the object's own, or \"\"), layer, anchored (it is in text: a story's, a table cell's, a footnote's or an endnote's), anchoredIn? (the first words of that story), cell?: {story, table, row, col} (of a graphic cell), layers?: [{name, visible}] when the placement overrides the file's layer visibility (Object Layer Options)}]}], then linked text files: [{story, name, path, status (also tooLarge: unchanged size, too big to check), edited (the story was changed in the layout), type: Text, bytes, modifiedAt, uses: [{id, page, pageIndex, name, layer, anchored, anchoredIn?}]}]; details adds createdAt (ms since 1970, or null) to each row and, to a graphic whose bytes are in memory, colorSpace (Gray, RGB, CMYK, Lab or Indexed as the file stores it, or null), profile (the embedded profile's description, or null) and actualPpi ([across, down] as the file records it, or null): a linked file isn't read for them, so they are left out until the graphic was drawn or loaded", has_doc, |s, p| list_links(s, bool_or(p, "details", false), bool_or(p, "content", false))),
         cmd!(query "links.info", "Link Information", [], None, "{asset|item|story (exactly one, an id)} → that link's row of links.list with its details; for item, a placed graphic on a page or anchored in text, `uses` holds that placement alone. A linked object or story gives its row of content.links: as `content` of the file's row when it also follows a file, else alone", has_doc, info::info),
         cmd!(
             query "links.pathText",
@@ -57,7 +49,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Relink…",
             ["Window", "Links"],
             None,
-            "{path: string, asset|item|story (exactly one, an id), preserveDimensions?: bool (default: the Relink Preserves Image Dimensions preference), findOthers?: bool (default false), import?: {pages?: one page, crop?, transparentBackground?, layers?, layerComp?, updateLayers?, clip?, png?} (as in file.place), showImportOptions?: bool (accepted and ignored: no dialog opens here, give the options as `import`)} → {name, warnings, asset?, item?, others?: {relinked, notFound: [names]}} — asset relinks every placement of a graphic; item relinks only that placed graphic; asset/item graphic relink from one PDF (or .ai) to another keeps the selected page, crop and import options and errors if the page is missing; a file of another type is read as when it is placed (page 1, the default crop of its kind, no import options), and a PNG's options stay for a PNG. `import` changes those named, for the chosen graphic only (not the others found); its layers and clip go to every placement relinked, each keeping its own choice of the layers not named (clip \"none\" removes the clip; without `clip` a clip stays), and options the new file doesn't have are refused, changing nothing; `warnings` says what the file lacked (a page box, a clip that can't be made). A placement goes on hiding the layers chosen for it only when the new file is of the same type and has one of them. Each relinked placement takes the new file's size: a frame with auto-fit fits it again; else with preserveDimensions it fits the old graphic's box, centred and undistorted; else it keeps its scale, rotation and top-left corner and the frame crops it. A relink to a flat raster (JPEG, PNG, GIF, WebP, BMP, by the file's bytes; a TIFF may have layers) clears the relinked placements' layer options, and an asset relink fails, changing nothing, when a placement of the graphic nests too deeply in the document to be reached. story imports another text file into the linked story and takes no `import`. findOthers, when the relinked graphic was missing: every other missing graphic is relinked in the same undo step, with the same size and layer-options rules, to the first file found where the relink's folder change moves its link, else to a file of its name in the new file's folder; a file counts when it is a regular file this session may read and holds the bytes the graphic recorded (a same-named file with other contents stays missing); `others` counts those relinked and names those still missing",
+            "{path: string, asset|item|story (exactly one, an id), preserveDimensions?: bool (default: the Relink Preserves Image Dimensions preference), findOthers?: bool (default false), import?: {pages?: one page, crop?, transparentBackground?, layers?, layerComp?, updateLayers?, clip?, png?} (as in file.place), showImportOptions?: bool (accepted and ignored: no dialog opens here, give the options as `import`)} → {name, warnings, asset?, item?, others?: {relinked, notFound: [names]}} — asset relinks every placement of a graphic; item relinks only that placed graphic; asset/item graphic relink from one PDF (or .ai) to another keeps the selected page, crop and import options and errors if the page is missing; a file of another type is read as when it is placed (page 1, the default crop of its kind, no import options), and a PNG's options stay for a PNG. `import` changes those named, for the chosen graphic only (not the others found); its layers and clip go to every placement relinked, each keeping its own choice of the layers not named (clip \"none\" removes the clip; without `clip` a clip stays), and options the new file doesn't have are refused, changing nothing; `warnings` says what the file lacked (a page box, a clip that can't be made). A placement goes on hiding the layers chosen for it only when the new file is of the same type and has one of them; other layers that a new PSD hides then stay hidden, and `warnings` names them. Each relinked placement takes the new file's size: a frame with auto-fit fits it again; else with preserveDimensions it fits the old graphic's box, centred and undistorted; else it keeps its scale, rotation and top-left corner and the frame crops it. A relink to a flat raster (JPEG, PNG, GIF, WebP, BMP, by the file's bytes; a TIFF may have layers) clears the relinked placements' layer options, and an asset relink fails, changing nothing, when a placement of the graphic nests too deeply in the document to be reached. story imports another text file into the linked story and takes no `import`. findOthers, when the relinked graphic was missing: every other missing graphic is relinked in the same undo step, with the same size and layer-options rules, to the first file found where the relink's folder change moves its link, else to a file of its name in the new file's folder; a file counts when it is a regular file this session may read and holds the bytes the graphic recorded (a same-named file with other contents stays missing); `others` counts those relinked and names those still missing",
             has_doc,
             relink
         ),
@@ -77,7 +69,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Relink to Files",
             [],
             None,
-            "{files: [{name, base64, path?: the file's path within a chosen folder}], asset?: id, preserveDimensions?: bool (as in links.relink), import?: {…} (as in links.relink; only with `asset`)} — relink from files handed over by name (the web build's file and folder pickers, which give no path on disk): with `asset`, that graphic from the first file; otherwise each missing graphic from the file whose path ends most like its link (the same name at least, any case), all in one undo step; placements take the new file's size and graphics relinked to a flat raster lose their placements' layer options (as in links.relink), and the relink fails, changing nothing, when a placement can't be reached — a graphic those can't tell apart (two equally likely files, or one file named only like graphics linking to different files) stays missing. A file named like the link keeps the link's path → {relinked, notFound: [names no file matched], ambiguous: [names left missing], failed: [{name, error}: matching files that couldn't be read, their graphics left missing], unused: [files that matched nothing], warnings?: [what the file lacked for `import`]}",
+            "{files: [{name, base64, path?: the file's path within a chosen folder}], asset?: id, preserveDimensions?: bool (as in links.relink), import?: {…} (as in links.relink; only with `asset`)} — relink from files handed over by name (the web build's file and folder pickers, which give no path on disk): with `asset`, that graphic from the first file; otherwise each missing graphic from the file whose path ends most like its link (the same name at least, any case), all in one undo step; placements take the new file's size and graphics relinked to a flat raster lose their placements' layer options (as in links.relink), and the relink fails, changing nothing, when a placement can't be reached — a graphic those can't tell apart (two equally likely files, or one file named only like graphics linking to different files) stays missing. A file named like the link keeps the link's path → {relinked, notFound: [names no file matched], ambiguous: [names left missing], failed: [{name, error}: matching files that couldn't be read, their graphics left missing], unused: [files that matched nothing], warnings?: [what the file lacked for `import`, and layers that stay hidden because the new file hides them]}",
             has_doc,
             relink_files
         ),
@@ -87,7 +79,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Update Link",
             ["Window", "Links"],
             None,
-            "{asset? | story? | assets?: [ids], stories?: [ids]} — reload modified links from their files in one undo step (all when none is given; those named that aren't modified are left alone; an id that names no graphic or no linked story fails and changes nothing); a linked text file is imported again into its story with the import options it was placed with, replacing edits made in the layout; an auto-embedded graphic is read again: still at most 48 KiB it stays auto-embedded, larger it links. The page, crop and other import options stay, and so do the layers each placement hides, unless the graphic's option updateLayers is \"file\" (they then show as the new version saves them) or the new version has no layers that can be chosen (a warning says so). A PDF whose new version lacks the page shown keeps what it shows, with the warning \"page n no longer exists\", and the others update; with nothing updated there is no undo step → {updated, warnings?}",
+            "{asset? | story? | assets?: [ids], stories?: [ids]} — reload modified links from their files in one undo step (all when none is given; those named that aren't modified are left alone; an id that names no graphic or no linked story fails and changes nothing); a linked text file is imported again into its story with the import options it was placed with, replacing edits made in the layout; an auto-embedded graphic is read again: still at most 48 KiB it stays auto-embedded, larger it links. The page, crop and other import options stay, and so do the layers each placement hides, unless the graphic's option updateLayers is \"file\" (they then show as the new version saves them) or the new version has no layers that can be chosen (a warning says so). Layers that the new version of a PSD hides stay hidden unless they were chosen to show; a warning names them. A PDF whose new version lacks the page shown keeps what it shows, with the warning \"page n no longer exists\", and the others update; with nothing updated there is no undo step → {updated, warnings?}",
             has_doc,
             update
         ),
@@ -635,7 +627,10 @@ pub(crate) fn link_to_file_under(
 ) {
     record_file(a, &bytes, file);
     a.link_hash = Some(hash);
-    link_recorded(a, bytes, key, document, |a, bytes| preview.or_else(|| proxy_of(a, bytes)));
+    // An EPS that isn't converted yet can take seconds: a save makes its proxy
+    // ([`super::native_links::with_proxies`]).
+    let slow = |bytes: &[u8]| designcraft_images::eps_facts(bytes, false).is_some_and(|facts| facts.pending);
+    link_recorded(a, bytes, key, document, |a, bytes| preview.or_else(|| if slow(bytes) { None } else { proxy_of(a, bytes) }));
 }
 
 /// [`link_to_file_under`] with the proxy left for the links worker
@@ -1142,6 +1137,18 @@ pub fn remember_link_files(s: &mut Session, doc: &Arc<Document>, files: &[(Asset
     fresh.len()
 }
 
+/// `links.list`, which says how each EPS is drawn: they are converted first ([`super::eps::settle`]).
+fn list_links(s: &mut Session, details: bool, content: bool) -> Result<Value> {
+    super::eps::settle(s);
+    let mut rows = session_rows(s, details)?;
+    if content {
+        let pages = super::content::placed_page_rows(s, &rows, true);
+        rows.extend(super::content::rows(s, true));
+        rows.extend(pages);
+    }
+    Ok(Value::Array(rows))
+}
+
 /// The rows of `links.list` for the session's document, with the files this session has read
 /// and the open check of the document.
 fn session_rows(s: &mut Session, details: bool) -> Result<Vec<Value>> {
@@ -1212,6 +1219,7 @@ fn asset_row(of: &RowsOf, places: &mut Places, a: &Asset, files: Option<&mut Lin
     if a.auto_embedded {
         row["autoEmbedded"] = Value::Bool(true);
     }
+    super::eps::add_to_row(&mut row, a);
     let status = match files {
         Some(files) => {
             let (status, file) = image_status(a, document, &mut files.images, open);
@@ -1532,6 +1540,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
                 d.add_asset(replacement)
             };
 
+            let pictures = super::content_fit::Pictures::of(d);
             let it = d.item_mut(iid).ok_or_else(|| bad("links.relink", "no such item"))?;
             let frame = it.inner_bounds();
             let Content::Graphic(g) = &mut it.content else {
@@ -1545,21 +1554,25 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
             if flat {
                 g.layer_options = None;
             }
-            size::resize(g, designcraft_doc::assets::GraphicBox::Fixed(frame), natural, preserve);
-            import::keep_item_layers(it, &fresh, &old_mime, &mut files);
+            size::resize(g, designcraft_doc::assets::GraphicBox::Fixed(frame), natural, preserve, &pictures);
+            let mut warnings = chosen.warnings().to_vec();
+            let hidden = import::keep_item_layers(it, &fresh, &old_mime, &mut files);
+            // Whoever chose layers has seen which ones the file hides.
+            warnings.extend(hidden.filter(|_| !chosen.chooses_layers()));
             chosen.give(it);
 
             // Repeated placement-only relinks must not accumulate unused intermediate assets.
             if replacement_id != aid && !loaded.contains(&aid) && !d.used_assets().contains(&aid) {
                 d.assets.remove(&aid);
             }
-            let mut r = json!({"name": name, "warnings": chosen.warnings(), "item": iid.0, "asset": replacement_id.0});
+            let mut r = json!({"name": name, "item": iid.0, "asset": replacement_id.0});
             if let Some(mut others) = others {
                 // A graphic already showing the new file took this placement; it isn't another.
                 others.found.retain(|(id, ..)| *id != replacement_id);
                 r["others"] = others_result(&others);
-                put_relinked(d, others.found, preserve, "links.relink", &mut files)?;
+                warnings.extend(put_relinked(d, others.found, preserve, "links.relink", &mut files)?.into_values());
             }
+            r["warnings"] = json!(warnings);
             Ok(r)
         })?;
         s.link_checks.images.clear();
@@ -1584,8 +1597,10 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
             r["others"] = others_result(&others);
             batch.extend(others.found);
         }
-        put_relinked(d, batch, preserve, "links.relink", &mut files)?;
-        r["warnings"] = json!(chosen.give_all(d, aid, "links.relink")?);
+        let hidden = put_relinked(d, batch, preserve, "links.relink", &mut files)?;
+        let mut warnings = chosen.give_all(d, aid, "links.relink")?;
+        warnings.extend(hidden.into_iter().filter(|(id, _)| *id != aid || !chosen.chooses_layers()).map(|(_, said)| said));
+        r["warnings"] = json!(warnings);
         Ok(r)
     })?;
     s.link_checks.images.clear();
@@ -1610,7 +1625,7 @@ pub(crate) fn flat_raster(mime: &str) -> bool {
 /// its placements take the new file's natural size (the size rule), and the placements of a
 /// graphic relinked to a flat raster lose their layer options, in one walk for the whole batch.
 /// A placement's own choice of layers stays only when the new file has them ([`import::keep_layers`]). `files`: those
-/// whose layers were read already.
+/// whose layers were read already. → what to say of graphics with layers hidden because the new file hides them.
 /// Fails when a placement nests too deeply to be reached (`cmd` names the command); the
 /// caller's edit then changes nothing.
 fn put_relinked(
@@ -1619,7 +1634,7 @@ fn put_relinked(
     preserve: bool,
     cmd: &str,
     files: &mut LayerFiles,
-) -> Result<()> {
+) -> Result<BTreeMap<AssetId, String>> {
     let (mut flat, mut natural, mut old) = (BTreeSet::new(), BTreeMap::new(), BTreeMap::new());
     for (aid, a, n) in fresh {
         if flat_raster(&a.mime) {
@@ -1905,8 +1920,10 @@ fn relink_files(s: &mut Session, p: &Value) -> Result<Value> {
     let mut warnings = Vec::new();
     if n > 0 {
         warnings = s.edit(|d, _| {
-            put_relinked(d, fresh, preserve, ID, &mut layer_files)?;
-            one.map_or(Ok(Vec::new()), |aid| chosen.give_all(d, aid, ID))
+            let hidden = put_relinked(d, fresh, preserve, ID, &mut layer_files)?;
+            let mut warnings = one.map_or(Ok(Vec::new()), |aid| chosen.give_all(d, aid, ID))?;
+            warnings.extend(hidden.into_values().filter(|_| !chosen.chooses_layers()));
+            Ok(warnings)
         })?;
         s.link_checks.images.clear();
         designcraft_doc::asset_data::links_changed();
@@ -2735,6 +2752,9 @@ mod shared_asset_tests {
             clip: None,
             auto_fit: Default::default(),
             fit_align: 4,
+            content_aware: false,
+            center_in_frame: false,
+            display: Default::default(),
             crop: [1.0; 4],
             wrap: Default::default(),
             fill: Default::default(),
@@ -2783,6 +2803,9 @@ mod shared_asset_tests {
             clip: None,
             auto_fit: Default::default(),
             fit_align: 4,
+            content_aware: false,
+            center_in_frame: false,
+            display: Default::default(),
             crop: [1.0; 4],
             wrap: Default::default(),
             fill: Default::default(),
@@ -2822,6 +2845,9 @@ mod shared_asset_tests {
             clip: None,
             auto_fit: Default::default(),
             fit_align: 4,
+            content_aware: false,
+            center_in_frame: false,
+            display: Default::default(),
             crop: [1.0; 4],
             wrap: Default::default(),
             fill: Default::default(),

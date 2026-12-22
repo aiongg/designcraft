@@ -170,7 +170,7 @@ fn text_scope_mut(d: &mut Document, sid: StoryId, cell: Option<CellAddr>) -> Res
     d.text_story_mut(sid, cell).ok_or_else(|| bad("anchored", "no such cell"))
 }
 
-fn valid_graphic_transform(xf: Affine) -> bool {
+pub(super) fn valid_graphic_transform(xf: Affine) -> bool {
     xf.as_coeffs().iter().all(|v| v.is_finite() && v.abs() <= 1.0e12) && xf.determinant().is_finite() && xf.determinant().abs() >= 1.0e-12
 }
 
@@ -402,8 +402,8 @@ fn insert(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Whether anchored object `a` can't be selected or changed: it, or the text frame holding it, is
-/// locked or on a locked layer (as for other page items).
-fn is_locked(s: &Session, a: AnchoredSel) -> Result<bool> {
+/// hidden or locked, itself or by its layer (as for other page items).
+pub(super) fn is_locked(s: &Session, a: AnchoredSel) -> Result<bool> {
     let d = &s.doc()?.doc;
     let locked = |it: &designcraft_doc::Item| it.hidden || it.locked || d.layer(it.layer).is_some_and(|l| !l.visible || l.locked);
     let o = a.object(d).ok_or_else(|| bad("anchored", "no such anchored object"))?;
@@ -509,41 +509,6 @@ pub(super) fn check_unlocked(s: &Session, a: AnchoredSel, cmd: &str) -> Result<(
     Ok(())
 }
 
-pub(super) fn fit_available(s: &Session, anchor: AnchoredSel) -> bool {
-    s.active().and_then(|st| anchor.object(&st.doc)).is_some_and(|object| object.item.graphic().is_some())
-        && matches!(is_locked(s, anchor), Ok(false))
-}
-
-pub(super) fn fit_graphic(s: &mut Session, anchor: AnchoredSel) -> Result<Value> {
-    const CMD: &str = "object.fit";
-    check_unlocked(s, anchor, CMD)?;
-    let object = anchor.object(&s.doc()?.doc).ok_or_else(|| bad(CMD, "no such anchored object"))?;
-    let item = &object.item;
-    let graphic = item.graphic().ok_or_else(|| bad(CMD, "the anchored object is not a graphic"))?;
-    // Fit to the actual frame so existing fitting offsets cannot extend the image past its edge.
-    let mut fitted = graphic.clone();
-    fitted.crop = [0.0; 4];
-    let xf = fitted
-        .fitted(item.inner_bounds(), designcraft_doc::Fitting::FitProportionally)
-        .filter(|&xf| valid_graphic_transform(xf))
-        .ok_or_else(|| bad(CMD, "the image or frame has invalid dimensions for fitting"))?;
-    if xf == graphic.xf {
-        return super::ok();
-    }
-
-    s.edit(|d, _| {
-        let object = d
-            .text_story_mut(anchor.story, anchor.cell)
-            .and_then(|story| story.objects.get_mut(anchor.index))
-            .ok_or_else(|| bad(CMD, "no such anchored object"))?;
-        let Content::Graphic(graphic) = &mut Arc::make_mut(object).item.content else {
-            return Err(bad(CMD, "the anchored object is not a graphic"));
-        };
-        graphic.xf = xf;
-        super::ok()
-    })
-}
-
 /// `{story, index}` (with `table, row, col` for an object in a table cell), else the selected
 /// anchored object, else the one at (or just before) the text insertion point, in story text or a
 /// table cell. `story` or a cell without `index` is refused.
@@ -615,25 +580,21 @@ fn resize(s: &mut Session, p: &Value) -> Result<Value> {
     // top-left, so after a left or top handle the frame and picture shift together.
     let m = Affine::translate((to.x0.min(to.x1), to.y0.min(to.y1))) * Affine::scale_non_uniform(sx, sy) * Affine::translate((-from.x0, -from.y0));
     let content = p.get("content").and_then(Value::as_bool).unwrap_or(false);
-    let strokes = s.prefs.scale_strokes;
+    let scaling = super::object::Scaling::of(&s.prefs);
     s.edit(|d, _| {
+        let pictures = super::content_fit::Pictures::of(d);
         let st = text_scope_mut(d, a.story, a.cell)?;
         let o = st.objects.get_mut(a.index).ok_or_else(|| bad("anchored.resize", "no such anchored object"))?;
         let o = Arc::make_mut(o);
         let it = &mut o.item;
         if content {
-            super::object::scale_item(it, m, (sx * sy).sqrt(), strokes);
+            scaling.scale_item(it, m, (sx * sy).sqrt());
         } else if matches!(it.content, Content::Group { .. }) {
             it.xf = m * it.xf;
         } else {
             let inner = it.xf.inverse() * m * it.xf;
             super::object::bake(it, inner);
-            let r = it.inner_bounds();
-            if let Content::Graphic(g) = &mut it.content
-                && let Some(xf) = g.fitted(r, g.auto_fit)
-            {
-                g.xf = xf;
-            }
+            pictures.refit(it);
         }
         // Composition places the object by its top-left: keep that at the origin.
         let b = it.bounds();
@@ -764,6 +725,9 @@ mod tests {
                 clip: None,
                 auto_fit: Default::default(),
                 fit_align: 4,
+                content_aware: false,
+                center_in_frame: false,
+                display: Default::default(),
                 crop: [0.0; 4],
                 wrap: Default::default(),
                 fill: Default::default(),
@@ -805,6 +769,9 @@ mod tests {
                 clip: None,
                 auto_fit: Default::default(),
                 fit_align: 4,
+                content_aware: false,
+                center_in_frame: false,
+                display: Default::default(),
                 crop: [0.0; 4],
                 wrap: Default::default(),
                 fill: Default::default(),
@@ -848,6 +815,9 @@ mod tests {
                 clip: None,
                 auto_fit: Default::default(),
                 fit_align: 4,
+                content_aware: false,
+                center_in_frame: false,
+                display: Default::default(),
                 crop: [0.0; 4],
                 wrap: Default::default(),
                 fill: Default::default(),
@@ -911,6 +881,9 @@ mod tests {
             clip: None,
             auto_fit: Default::default(),
             fit_align: 4,
+            content_aware: false,
+            center_in_frame: false,
+            display: Default::default(),
             crop: [0.0; 4],
             wrap: Default::default(),
             fill: Default::default(),
@@ -1136,6 +1109,9 @@ mod tests {
             clip: None,
             auto_fit: Default::default(),
             fit_align: 4,
+            content_aware: false,
+            center_in_frame: false,
+            display: Default::default(),
             crop: [0.0; 4],
             wrap: Default::default(),
             fill: Default::default(),

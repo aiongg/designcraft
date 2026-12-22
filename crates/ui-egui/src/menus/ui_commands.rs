@@ -492,6 +492,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("window.nextDocument", "Next Document", Some("Cmd+F6"), "{}"),
     ("window.previousDocument", "Previous Document", Some("Cmd+Shift+F6"), "{}"),
     ("app.layerOptions", "Object Layer Options…", None, "{} — show or hide the layers of the selected placed graphics; refused when none has layers"),
+    (
+        "app.clippingPath",
+        "Clipping Path…",
+        None,
+        "{} — cut out the selected placed graphics by a path or channel of their files or by their edges (object.clippingPath)",
+    ),
     ("app.pdfPage", "Placed PDF Page…", None, "{} — choose which page or artboard the selected placed PDF shows"),
     (
         "app.layerOptionsDialog",
@@ -530,6 +536,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("view.fastDisplay", "Fast Display", Some("Cmd+Alt+Shift+Z"), "{} — placed graphics as grey boxes, no effects"),
     ("view.typicalDisplay", "Typical Display", Some("Cmd+Alt+Z"), "{} — low-resolution image proxies"),
     ("view.highQualityDisplay", "High Quality Display", Some("Cmd+Alt+H"), "{} — full-resolution images"),
+    (
+        "view.allowObjectDisplay",
+        "Allow Object-Level Display Settings",
+        None,
+        "{on?: bool (default: toggle)} — graphics with a display setting of their own (object.displayQuality) are drawn at it → whether they are",
+    ),
     ("view.firstPage", "First Page", Some("Cmd+Shift+PageUp"), "{} — scroll to the document's first page (zoom kept)"),
     ("view.previousPage", "Previous Page", Some("Shift+PageUp"), "{} — scroll to the page before the one in view"),
     ("view.nextPage", "Next Page", Some("Shift+PageDown"), "{} — scroll to the page after the one in view"),
@@ -666,6 +678,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     // Object › Fitting with InDesign's shortcuts (one `object.fit` mode each).
     ("fit.fillFrameProportionally", "Fill Frame Proportionally", Some("Cmd+Alt+Shift+C"), "{} — object.fit {mode: fillProportionally}"),
     ("fit.contentProportionally", "Fit Content Proportionally", Some("Cmd+Alt+Shift+E"), "{} — object.fit {mode: fitProportionally}"),
+    ("fit.contentAware", "Content-Aware Fit", None, "{} — object.fit {mode: contentAwareFit}"),
     ("fit.frameToContent", "Fit Frame to Content", Some("Cmd+Alt+C"), "{} — object.fit {mode: fitFrameToContent}"),
     ("fit.contentToFrame", "Fit Content to Frame", Some("Cmd+Alt+E"), "{} — object.fit {mode: fitContentToFrame}"),
     ("fit.centerContent", "Center Content", Some("Cmd+Shift+E"), "{} — object.fit {mode: centerContent}"),
@@ -701,7 +714,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "window.preferences",
         "Interface Preferences",
         None,
-        "{dynamicSpelling?: bool, storyEditorSize?: 8–36 (pt), autoCollapseIconicPanels?: bool, showThumbnailsOnPlace?: bool (the picture on the place cursor)} → {dynamicSpelling, storyEditorSize, autoCollapseIconicPanels, showThumbnailsOnPlace}; {} reads",
+        "{dynamicSpelling?: bool, storyEditorSize?: 8–36 (pt), autoCollapseIconicPanels?: bool, showThumbnailsOnPlace?: bool (the picture on the place cursor), preserveObjectDisplay?: bool (choosing a view quality keeps the display settings of single graphics)} → {dynamicSpelling, storyEditorSize, autoCollapseIconicPanels, showThumbnailsOnPlace, preserveObjectDisplay}; {} reads",
     ),
     ("window.toolsDoubleColumn", "Tools: Double Column", None, "{on?: bool (default: toggle)} → whether the Tools panel has two columns"),
     (

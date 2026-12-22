@@ -1,4 +1,6 @@
 use super::{Effects, Item, ObjectStyle, Result, Session, Styles, Value, bad, json, str_param};
+use crate::cmd::content_fit::Pictures;
+use crate::cmd::fitting::{apply_style, style_param};
 
 pub(super) fn apply_object(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_param(p, "name").ok_or_else(|| bad("style.object.apply", "missing name"))?.to_string();
@@ -7,10 +9,11 @@ pub(super) fn apply_object(s: &mut Session, p: &Value) -> Result<Value> {
     // Nothing to record when every target already has the style and its attributes, and its text
     // the style's paragraph styles.
     let d = &s.doc()?.doc;
+    let pictures = Pictures::of(d);
     let unchanged = ids.iter().filter_map(|id| d.item(*id)).all(|it| {
         let mut next = it.clone();
         next.object_style = name.clone();
-        os.apply_to(&mut next);
+        apply_style(&os, &mut next, &pictures);
         next == *it && it.text_frame().and_then(|tf| d.story(tf.story)).is_none_or(|st| os.story_follows(&d.styles, st))
     });
     if unchanged {
@@ -21,7 +24,7 @@ pub(super) fn apply_object(s: &mut Session, p: &Value) -> Result<Value> {
         for id in &ids {
             let Some(it) = d.item_mut(*id) else { continue };
             it.object_style = name.clone();
-            os.apply_to(it);
+            apply_style(&os, it, &pictures);
             if let Some(tf) = it.text_frame() {
                 stories.push(tf.story);
             }
@@ -42,6 +45,7 @@ pub(super) fn clear_object_overrides(s: &mut Session, p: &Value) -> Result<Value
     // Each target with its style's attributes applied, kept only where that changes the item;
     // and a text frame's story back in the style's paragraph style, as applying the style does.
     let d = &s.doc()?.doc;
+    let pictures = Pictures::of(d);
     let mut changed: Vec<Item> = Vec::new();
     let mut restyled: Vec<(designcraft_doc::StoryId, ObjectStyle)> = Vec::new();
     let mut n = 0;
@@ -49,7 +53,7 @@ pub(super) fn clear_object_overrides(s: &mut Session, p: &Value) -> Result<Value
         let Some(it) = d.item(*id) else { continue };
         let Some(os) = d.styles.object_style(&it.object_style) else { continue };
         let mut next = it.clone();
-        os.apply_to(&mut next);
+        apply_style(os, &mut next, &pictures);
         let item_changed = next != *it;
         if item_changed {
             changed.push(next);
@@ -148,6 +152,8 @@ pub(super) fn create_object(s: &mut Session, p: &Value) -> Result<Value> {
         os.corners = Some(it.corners.path_to_named(&it.path));
         os.text_frame = it.text_frame().map(|t| t.options.clone());
         os.effects = Some(it.effects.clone());
+        // Options left at their defaults are none the style should give.
+        os.frame_fitting = it.graphic().map(designcraft_doc::Graphic::fitting_options).filter(|o| *o != Default::default());
     }
     if let Some(f) = fill_param(CREATE, p, os.fill.as_ref())? {
         os.fill = f;
@@ -166,6 +172,9 @@ pub(super) fn create_object(s: &mut Session, p: &Value) -> Result<Value> {
     }
     if let Some(tf) = text_frame_param(CREATE, p, os.text_frame.as_ref())? {
         os.text_frame = tf;
+    }
+    if let Some(o) = style_param(CREATE, p, os.frame_fitting)? {
+        os.frame_fitting = o;
     }
     if let Some(e) = effects_param("style.object.create", p, os.effects.as_ref().unwrap_or(&Effects::default()))? {
         os.effects = Some(e);
@@ -397,6 +406,9 @@ pub(super) fn edit_object(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(tf) = text_frame_param(CMD, p, old.text_frame.as_ref())? {
         new.text_frame = tf;
     }
+    if let Some(o) = style_param(CMD, p, old.frame_fitting)? {
+        new.frame_fitting = o;
+    }
     if p.get("rename").is_some_and(|r| !r.is_string()) {
         return Err(bad(CMD, "`rename` must be a style name"));
     }
@@ -458,11 +470,15 @@ pub(crate) fn follow_style(
     let corners = (new.corners != old.corners).then_some(new.corners).flatten().map(|c| (old.corners.unwrap_or_default(), c));
     let frame =
         (new.text_frame != old.text_frame).then_some(new.text_frame.clone()).flatten().map(|t| (old.text_frame.clone().unwrap_or_default(), t));
+    let fitting = (new.frame_fitting != old.frame_fitting).then_some(new.frame_fitting).flatten().map(|o| (old.frame_fitting.unwrap_or_default(), o));
+    let fitting_follows = |it: &Item| fitting.is_some_and(|(o, _)| it.graphic().is_some_and(|g| g.fitting_options() == o));
+    let pictures = Pictures::of(d);
     let follows = |it: &Item| {
         effects.as_ref().is_some_and(|(o, _)| it.effects == *o)
             || fill.as_ref().is_some_and(|(o, _)| it.fill == *o)
             || stroke.as_ref().is_some_and(|(o, _)| stroke_follows(it, o))
             || corners.as_ref().is_some_and(|(o, _)| it.corners == o.named_to_path(&it.path))
+            || fitting_follows(it)
             || frame.as_ref().is_some_and(|(o, n)| it.text_frame().is_some_and(|t| t.options.clone().follow_general(o, n)))
     };
     let updated = d.update_placed_items(
@@ -494,6 +510,12 @@ pub(crate) fn follow_style(
                 && let Some(tf) = it.text_frame_mut()
             {
                 tf.options.follow_general(o, n);
+            }
+            if fitting_follows(it)
+                && let (Some((_, n)), designcraft_doc::Content::Graphic(g)) = (fitting, &mut it.content)
+            {
+                g.set_fitting_options(n);
+                pictures.refit(it);
             }
         },
     );
@@ -541,13 +563,14 @@ pub(super) fn delete_object_style(d: &mut designcraft_doc::Document, name: &str,
     let parent = d.styles.object_style(name).ok_or_else(|| format!("no object style `{name}`"))?.based_on.clone();
     let os = d.styles.object_style(repl).cloned().ok_or_else(|| format!("no object style `{repl}`"))?;
     let mut stories = Vec::new();
+    let pictures = Pictures::of(d);
     let none = repl == designcraft_doc::NO_OBJECT_STYLE;
     let restyled = d.update_placed_items(
         |it| it.object_style == name,
         |it| {
             it.object_style = repl.to_string();
             if !none {
-                os.apply_to(it);
+                apply_style(&os, it, &pictures);
                 if let Some(tf) = it.text_frame() {
                     stories.push(tf.story);
                 }

@@ -1105,6 +1105,13 @@ pub(crate) fn wait(s: &mut Session) {
     s.poll_link_checks();
 }
 
+/// A folder for a test that saves many documents. Every save flushes the file and its folder to the disk; where Linux keeps
+/// files in memory that costs nothing.
+#[cfg(test)]
+pub(crate) fn scratch() -> tempfile::TempDir {
+    tempfile::tempdir_in("/dev/shm").or_else(|_| tempfile::tempdir()).unwrap()
+}
+
 #[cfg(test)]
 mod sequence_tests;
 #[cfg(test)]

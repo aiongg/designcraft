@@ -13,11 +13,12 @@ use designcraft_doc::{
 use designcraft_geom::{Affine, Point, Rect, Vec2, shapes};
 use serde_json::{Value, json};
 
+use super::outline_points::OutlineOf;
 use super::{
-    CommandSpec, bad, bool_or, cmd, f64_or, has_doc, has_selection, has_selection_or_guides, has_text_or_selection, ok, point_param, rect_param,
-    spread_param, str_param, targets,
+    CommandSpec, bad, bool_or, cmd, f64_or, fitting, has_doc, has_selection, has_selection_or_guides, has_text_or_selection, ok, point_param,
+    rect_param, spread_param, str_param, targets,
 };
-use crate::{Result, Session};
+use crate::{Result, Session, WhenScaling};
 
 /// The heaviest stroke an object takes, in points.
 pub(crate) const MAX_STROKE_WEIGHT: f64 = 1000.0;
@@ -124,13 +125,13 @@ pub fn specs() -> Vec<CommandSpec> {
             if sx.abs() < 1e-4 || sy.abs() < 1e-4 {
                 return Err(bad("transform.scale", "scale too small"));
             }
-            let strokes = s.prefs.scale_strokes;
+            let scaling = Scaling::of(&s.prefs);
             let ids = targets(s, p)?;
             s.edit(|d, _| {
                 let c = union_bounds(d, &ids).center();
                 let m = Affine::translate(c.to_vec2()) * Affine::scale_non_uniform(sx, sy) * Affine::translate(-c.to_vec2());
                 for id in &ids {
-                    scale_object(d, *id, m, (sx * sy).abs().sqrt(), strokes);
+                    scale_object(d, *id, m, (sx * sy).abs().sqrt(), scaling);
                 }
                 ok()
             })
@@ -804,27 +805,27 @@ pub fn specs() -> Vec<CommandSpec> {
             "Fitting",
             ["Object", "Fitting"],
             None,
-            "{mode: fillProportionally (preserves aspect ratio, covers frame, clips overflow)|fitProportionally (preserves aspect ratio, shows whole image, may leave empty space)|fitContentToFrame (stretches content to frame)|centerContent (keeps current size, positions at fitting alignment)|fitFrameToContent (resizes frame to content), axis?: both|height|width (frame-local sides Fit Frame to Content moves; default both), ref?: 0..8 (reference point 0..=8, row-major from top-left, kept fixed when fitting text frames; default follows vertical justification and the text's alignment), ids?} — a selected anchored graphic supports fitProportionally; locked objects and objects on locked layers are left as they are",
-            fit_enabled,
-            fit
+            "{mode: fillProportionally (preserves aspect ratio, covers frame, clips overflow)|fitProportionally (preserves aspect ratio, shows whole image, may leave empty space)|fitContentToFrame (stretches content to frame)|contentAwareFit (fills proportionally, with the part of a raster image that stands out in view)|centerContent (keeps current size, moves the content to the frame's centre)|fitFrameToContent (resizes frame to content), axis?: both|height|width (frame-local sides Fit Frame to Content moves; default both), ref?: 0..8 (reference point 0..=8, row-major from top-left, kept fixed when fitting text frames; default follows vertical justification and the text's alignment), ids? (default: the selection, or the selected anchored graphic)} → {changed, skipped: [{id, reason}], contentAware?, reason?} — frames that can't be fitted are listed in skipped (locked; layer locked; no graphic; no text; text can't be fitted: it is vertical, follows a path or runs on to another frame; no room: the crop amounts leave less than 0.1 pt; no size: the graphic or its frame has none); with nothing but those it fails. contentAware is false when an image could not be analysed (reason: vector, unreadable, too large): it is filled as fillProportionally does",
+            fitting::enabled,
+            fitting::fit
         ),
         cmd!(
             "object.fittingOptions",
             "Frame Fitting Options…",
             ["Object", "Fitting"],
             None,
-            "{autoFit?: bool, fitting?: none|fillProportionally|fitProportionally|fitContentToFrame|centerContent, align?: 0..8 (reference point, 4 = centre), crop?: n | [t, l, b, r] (negative adds space), ids?}",
-            has_selection,
-            fitting_options
+            "{autoFit?: bool, fitting?: none|fillProportionally|fitProportionally|contentAwareFit|fitContentToFrame|centerContent, align?: 0..8 (reference point, 4 = centre), centerInFrame?: bool (the proportional fittings centre the content instead), crop?: n | [t, l, b, r] (points the fitting area reaches past the frame; negative shrinks it; null keeps a side), ids?} → {changed, skipped: [{id, reason}], contentAware?, reason?} (as object.fit) — crop amounts that leave no room for the content are refused, and so is a selection with nothing to fit",
+            fitting::enabled,
+            fitting::options
         ),
         cmd!(
             "object.clearFittingOptions",
             "Clear Frame Fitting Options",
             ["Object", "Fitting"],
             None,
-            "{ids?} — the frames' fitting options back to the defaults: no auto-fit, no crop amounts, the centre reference point; the content stays where it is",
-            has_selection,
-            clear_fitting_options
+            "{ids?} — the frames' fitting options back to the defaults: no auto-fit, no crop amounts, the centre reference point, Center In Frame and Content-Aware Fit off; the content stays where it is → {changed, skipped: [{id, reason}]}",
+            fitting::enabled,
+            fitting::clear
         ),
         cmd!("object.rename", "Rename", [], None, "{id | ids?, name}", has_doc, |s, p| {
             let name = str_param(p, "name").unwrap_or("").to_string();
@@ -873,7 +874,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Move Anchors",
             [],
             None,
-            "{id, anchors: [[subpath, index]], dx, dy, handle?: in|out, wrap?: bool, content?: bool} | {points: [[id, subpath, index, dx?, dy?]], dx?, dy?, wrap?: bool, content?: bool} (anchors of several paths, as Direct Selection drags them: one step; a point's own dx, dy win over the shared ones) — spread space; with wrap, the anchors of the objects' text wrap outlines (as object.textWrapPath lists them), which the first edit makes a user-modified path; content prefers a placed graphic's wrap",
+            "{id, anchors: [[subpath, index]], dx, dy, handle?: in|out, wrap?: bool, content?: bool, clip?: bool} | {points: [[id, subpath, index, dx?, dy?]], dx?, dy?, wrap?: bool, content?: bool, clip?: bool} (anchors of several paths, as Direct Selection drags them: one step; a point's own dx, dy win over the shared ones) — spread space; with wrap, the anchors of the objects' text wrap outlines (as object.textWrapPath lists them), which the first edit makes a user-modified path; content prefers a placed graphic's wrap; with clip, those of the placed graphics' clipping paths (as object.clippingPathOptions lists them with `points`)",
             has_doc,
             path_move_anchors
         ),
@@ -948,24 +949,6 @@ pub fn specs() -> Vec<CommandSpec> {
                 s.doc_mut()?.selection = designcraft_doc::Selection::items(sel);
                 Ok(json!({"ids": ids}))
             }
-        ),
-        cmd!(
-            "object.clippingPath",
-            "Clipping Path…",
-            ["Object", "Clipping Path"],
-            None,
-            "{type?: alpha|edges (default alpha), threshold?: 0–255 (alpha: opaque above; edges: darker than 255 − threshold counts; default 25), tolerance?: px (2), ids?} — traces the placed graphic and makes the outline the frame (Convert Clipping Path to Frame)",
-            has_selection,
-            clipping_path
-        ),
-        cmd!(
-            "object.clippingPathOptions",
-            "Clipping Path Options…",
-            ["Object", "Clipping Path"],
-            None,
-            "{type?: none, invert?: bool, includeInsideEdges?: bool, ids?} — without type, invert or includeInsideEdges, reports each selected graphic's clipping path ({items: [{id, type: none|detectEdges|alphaChannel|photoshopPath|userModifiedPath, anchors, invert, includeInsideEdges, threshold, tolerance, inset, sourceName}]}); type none removes it, invert shows the graphic outside it instead of inside",
-            has_selection,
-            clipping_path_options
         ),
         cmd!(
             "object.primaryTextFrame",
@@ -2193,8 +2176,9 @@ fn transform_resize(s: &mut Session, p: &Value) -> Result<Value> {
     if !rect_map.as_coeffs().iter().all(|v| v.is_finite()) {
         return Err(bad("transform.resize", "the position and size must stay finite numbers"));
     }
-    let strokes = s.prefs.scale_strokes;
+    let scaling = Scaling::of(&s.prefs);
     s.edit(|d, _| {
+        let pictures = super::content_fit::Pictures::of(d);
         for id in &ids {
             let it = d.item_mut(*id).ok_or(designcraft_doc::DocError::NoItem(*id))?;
             if it.locked {
@@ -2214,7 +2198,7 @@ fn transform_resize(s: &mut Session, p: &Value) -> Result<Value> {
                 let c = it.bounds().center();
                 it.xf = Affine::translate(m * c - c) * it.xf;
             } else if scale_content {
-                scale_object(d, *id, m, (sx * sy).abs().sqrt(), strokes);
+                scale_object(d, *id, m, (sx * sy).abs().sqrt(), scaling);
             } else if it.flex.is_some() {
                 resize_container(it, m);
             } else if it.is_group() || (!own && matches!(it.content, Content::Group { .. })) {
@@ -2226,22 +2210,11 @@ fn transform_resize(s: &mut Session, p: &Value) -> Result<Value> {
                 // default) unless the frame auto-fits it.
                 let inner = it.xf.inverse() * m * it.xf;
                 bake(it, inner);
-                refit(it);
+                pictures.refit(it);
             }
         }
         Ok(json!({"resized": ids.len()}))
     })
-}
-
-/// Fit a frame's placed graphic to the frame again after the frame's path changed, when the frame
-/// has Auto-Fit on.
-pub(in crate::cmd) fn refit(it: &mut Item) {
-    let r = it.inner_bounds();
-    if let Content::Graphic(g) = &mut it.content
-        && let Some(xf) = g.fitted(r, g.auto_fit)
-    {
-        g.xf = xf;
-    }
 }
 
 /// A Flex Layout container takes the new box (its objects keep their size; the layout places them),
@@ -2311,23 +2284,50 @@ pub(crate) fn scale_item(it: &mut Item, m: Affine, k: f64, strokes: bool) {
                 it.stroke.weight *= k;
             }
         }
-        Content::Text(_) | Content::Group { .. } => {
-            it.xf = m * it.xf;
-            if !strokes && k > 1e-9 {
-                scale_weights(it, 1.0 / k);
-            }
+        Content::Text(_) | Content::Group { .. } => scale_whole(it, m, k, strokes),
+    }
+}
+
+/// Scale an item as a whole by `m`, so that it shows the new percentage. With Scale Strokes off its
+/// weights are divided by `k`, the mean scale factor, to keep their look.
+fn scale_whole(it: &mut Item, m: Affine, k: f64, strokes: bool) {
+    it.xf = m * it.xf;
+    if !strokes && k > 1e-9 {
+        scale_weights(it, 1.0 / k);
+    }
+}
+
+/// The When Scaling preferences.
+#[derive(Clone, Copy)]
+pub(crate) struct Scaling {
+    /// Stroke weights take the scale.
+    pub(crate) strokes: bool,
+    pub(crate) when: WhenScaling,
+}
+
+impl Scaling {
+    pub(crate) fn of(prefs: &crate::Prefs) -> Self {
+        Self { strokes: prefs.scale_strokes, when: prefs.when_scaling }
+    }
+
+    /// Scales `it` by `m`, its strokes by `k`, as the preferences say; text is not set again.
+    pub(crate) fn scale_item(self, it: &mut Item, m: Affine, k: f64) {
+        match self.when {
+            WhenScaling::ApplyToContent => scale_item(it, m, k, self.strokes),
+            WhenScaling::AdjustPercentage => scale_whole(it, m, k, self.strokes),
         }
     }
 }
 
-/// Scale the object `id` and its content by `m` (see [`scale_item`]); a text frame's text takes the
-/// scale as [`scale_text_frame`] sets it.
-pub(super) fn scale_object(d: &mut Document, id: ItemId, m: Affine, k: f64, strokes: bool) {
-    if scale_text_frame(d, id, m, k, strokes) {
+/// Scale the object `id` and its content by `m`: as a whole ([`scale_whole`]), or, applying the
+/// scale to the content, as [`scale_item`] does, with a text frame's text set as
+/// [`scale_text_frame`] sets it.
+pub(super) fn scale_object(d: &mut Document, id: ItemId, m: Affine, k: f64, scaling: Scaling) {
+    if scaling.when == WhenScaling::ApplyToContent && scale_text_frame(d, id, m, k, scaling.strokes) {
         return;
     }
     if let Some(it) = d.item_mut(id) {
-        scale_item(it, m, k, strokes);
+        scaling.scale_item(it, m, k);
     }
 }
 
@@ -2559,7 +2559,7 @@ fn transform_info(s: &mut Session, p: &Value) -> Result<Value> {
 /// Absolute rotation / shear / scale from the Transform panel, about the reference point.
 fn transform_values(s: &mut Session, p: &Value, ids: &[ItemId], rf: usize) -> Result<Value> {
     let totals = s.prefs.transformations_are_totals;
-    let strokes = s.prefs.scale_strokes;
+    let scaling = Scaling::of(&s.prefs);
     let get = |k: &str| p.get(k).and_then(Value::as_f64);
     let (rot, shear, sx, sy) = (get("rotation"), get("shear").map(|v| v.clamp(-85.0, 85.0)), get("scaleX"), get("scaleY"));
     if [sx, sy].iter().flatten().any(|v| v.abs() < 0.01) {
@@ -2595,7 +2595,7 @@ fn transform_values(s: &mut Session, p: &Value, ids: &[ItemId], rf: usize) -> Re
                 let (fx, fy) = (sx.map_or(1.0, |x| x / 100.0 / v.scale_x), sy.map_or(1.0, |y| y / 100.0 / v.scale_y));
                 let m = Affine::translate(a.to_vec2()) * Affine::scale_non_uniform(fx, fy) * Affine::translate(-a.to_vec2());
                 let m = parent.inverse() * m * parent;
-                scale_object(d, *id, m, (fx * fy).abs().sqrt(), strokes);
+                scale_object(d, *id, m, (fx * fy).abs().sqrt(), scaling);
             }
         }
         ok()
@@ -2649,6 +2649,7 @@ fn transform_set(s: &mut Session, p: &Value) -> Result<Value> {
         let m = Affine::translate((to.x0, to.y0))
             * Affine::scale_non_uniform(to.width() / geom.width().max(1e-9), to.height() / geom.height().max(1e-9))
             * Affine::translate((-geom.x0, -geom.y0));
+        let pictures = super::content_fit::Pictures::of(d);
         for id in &ids {
             if let Some(it) = d.item_mut(*id) {
                 if it.flex.is_some() {
@@ -2666,7 +2667,7 @@ fn transform_set(s: &mut Session, p: &Value) -> Result<Value> {
                     {
                         g.xf = inner * g.xf;
                     } else {
-                        refit(it);
+                        pictures.refit(it);
                     }
                 }
             }
@@ -4477,6 +4478,7 @@ fn gap_move(s: &mut Session, p: &Value) -> Result<Value> {
         .unwrap_or_else(|| p.get(if gap.vertical { "dx" } else { "dy" }).and_then(Value::as_f64).unwrap_or(0.0));
     s.edit(|d, _| {
         let mut n = 0;
+        let pictures = super::content_fit::Pictures::of(d);
         for (ids, is_before) in [(&gap.before, true), (&gap.after, false)] {
             for id in ids {
                 let Some(it) = d.item_mut(*id) else { continue };
@@ -4497,315 +4499,13 @@ fn gap_move(s: &mut Session, p: &Value) -> Result<Value> {
                     let inner = it.xf.inverse() * m * it.xf;
                     bake(it, inner);
                     if to != b {
-                        refit(it);
+                        pictures.refit(it);
                     }
                 }
                 n += 1;
             }
         }
         Ok(json!({"axis": if gap.vertical { "x" } else { "y" }, "changed": n}))
-    })
-}
-
-/// Clipping Path: trace the graphic (its alpha channel, or edges against a white background) and
-/// give the frame that outline.
-fn clipping_path(s: &mut Session, p: &Value) -> Result<Value> {
-    const ID: &str = "object.clippingPath";
-    let ids = targets(s, p)?;
-    let edges = match str_param(p, "type").unwrap_or("alpha") {
-        "alpha" => false,
-        "edges" => true,
-        t => return Err(bad(ID, format!("unknown type `{t}` (alpha, edges)"))),
-    };
-    let threshold = p.get("threshold").and_then(Value::as_f64).unwrap_or(25.0).clamp(0.0, 255.0);
-    let tol = p.get("tolerance").and_then(Value::as_f64).unwrap_or(2.0).max(0.1);
-    // Trace each graphic (outside the edit: decoding is the slow part).
-    let mut paths: Vec<(ItemId, designcraft_geom::PathData)> = Vec::new();
-    {
-        let d = &s.doc()?.doc;
-        for id in &ids {
-            let Some(it) = d.item(*id) else { continue };
-            let Some(g) = it.graphic() else { continue };
-            let Some(asset) = d.assets.get(&g.asset) else { continue };
-            let Some(px) = designcraft_render::asset_pixels(asset) else { continue };
-            // A placed PDF cropped to a box: trace that box, which graphic space spans.
-            let px = match designcraft_render::shown_box(asset) {
-                // A crop too big to trace is skipped, as a graphic that fails to decode is: tracing
-                // the whole page instead would trace something else than the box.
-                Some(frac) => match designcraft_render::crop_pixmap(&px, frac) {
-                    Some(cropped) => cropped,
-                    None => continue,
-                },
-                None => px,
-            };
-            let (pw, ph) = (px.width() as usize, px.height() as usize);
-            let rings = super::clip_source::trace_pixels((pw, ph), g.size, tol, |x, y| {
-                let c = px.sample(x as u16, y as u16);
-                if edges {
-                    // Un-premultiply over white: anything darker than the threshold is inside.
-                    let a = c.a as f64 / 255.0;
-                    let lum = (0.299 * c.r as f64 + 0.587 * c.g as f64 + 0.114 * c.b as f64) + 255.0 * (1.0 - a);
-                    lum < 255.0 - threshold
-                } else {
-                    c.a as f64 > threshold
-                }
-            });
-            if rings.is_empty() {
-                return Err(bad(ID, "nothing to trace (the image is empty at this threshold)"));
-            }
-            let subpaths = rings
-                .into_iter()
-                .map(|r| {
-                    let pts: Vec<Point> = r.into_iter().map(|q| g.xf * q).collect();
-                    designcraft_geom::path::SubPath::polyline(&pts, true)
-                })
-                .collect();
-            paths.push((*id, designcraft_geom::PathData::new(subpaths)));
-        }
-    }
-    if paths.is_empty() {
-        return Err(bad(ID, "select a frame with a placed graphic"));
-    }
-    s.edit(|d, _| {
-        let n = paths.len();
-        for (id, path) in paths {
-            if let Some(it) = d.item_mut(id) {
-                it.path = path;
-                it.shape = Shape::Path;
-                it.corners = Default::default();
-                if let Content::Graphic(g) = &mut it.content {
-                    g.auto_fit = designcraft_doc::Fitting::None;
-                }
-            }
-        }
-        Ok(json!({"changed": n}))
-    })
-}
-
-/// Clipping Path Options: report a graphic's clipping path, remove it, or change its options.
-fn clipping_path_options(s: &mut Session, p: &Value) -> Result<Value> {
-    const ID: &str = "object.clippingPathOptions";
-    let ids = targets(s, p)?;
-    let remove = match str_param(p, "type") {
-        None => false,
-        Some("none") => true,
-        Some(t) => return Err(bad(ID, format!("type `{t}` can't be set here (only `none`); object.clippingPath traces an outline"))),
-    };
-    let flag = |key: &str| p.get(key).map(|v| v.as_bool().ok_or_else(|| bad(ID, format!("{key} must be true or false")))).transpose();
-    let (invert, inside) = (flag("invert")?, flag("includeInsideEdges")?);
-    let graphics: Vec<ItemId> = {
-        let d = &s.doc()?.doc;
-        ids.into_iter().filter(|id| d.item(*id).and_then(Item::graphic).is_some()).collect()
-    };
-    if graphics.is_empty() {
-        return Err(bad(ID, "select a frame with a placed graphic"));
-    }
-    if !remove && invert.is_none() && inside.is_none() {
-        let d = &s.doc()?.doc;
-        let items: Vec<Value> = graphics
-            .iter()
-            .filter_map(|id| d.item(*id).and_then(Item::graphic).map(|g| (id, g)))
-            .map(|(id, g)| match &g.clip {
-                None => json!({"id": id.0, "type": "none"}),
-                Some(c) => json!({
-                    "id": id.0,
-                    "type": serde_json::to_value(c.kind).ok(),
-                    "anchors": c.path.anchor_count(),
-                    "invert": c.invert,
-                    "includeInsideEdges": c.include_inside_edges,
-                    "threshold": c.threshold,
-                    "tolerance": c.tolerance,
-                    "inset": c.inset,
-                    "sourceName": c.source_name,
-                }),
-            })
-            .collect();
-        return Ok(json!({"items": items}));
-    }
-    s.edit(|d, _| {
-        let mut n = 0;
-        for id in &graphics {
-            let Some(Content::Graphic(g)) = d.item_mut(*id).map(|it| &mut it.content) else { continue };
-            if remove {
-                n += usize::from(g.clip.take().is_some());
-            } else if let Some(c) = &mut g.clip {
-                let c = Arc::make_mut(c);
-                c.invert = invert.unwrap_or(c.invert);
-                c.include_inside_edges = inside.unwrap_or(c.include_inside_edges);
-                n += 1;
-            }
-        }
-        Ok(json!({"changed": n}))
-    })
-}
-
-fn fitting_mode(s: &str) -> Option<designcraft_doc::Fitting> {
-    use designcraft_doc::Fitting as F;
-    Some(match s {
-        "none" => F::None,
-        "fillProportionally" => F::FillProportionally,
-        "fitProportionally" => F::FitProportionally,
-        "fitContentToFrame" => F::FitContentToFrame,
-        "centerContent" => F::CenterContent,
-        _ => return None,
-    })
-}
-
-/// Frame Fitting Options: auto-fit, fitting, align from, crop amounts.
-fn fitting_options(s: &mut Session, p: &Value) -> Result<Value> {
-    const ID: &str = "object.fittingOptions";
-    let ids = targets(s, p)?;
-    let fitting = match str_param(p, "fitting") {
-        Some(f) => Some(fitting_mode(f).ok_or_else(|| bad(ID, format!("unknown fitting `{f}`")))?),
-        None => None,
-    };
-    let auto = p.get("autoFit").and_then(Value::as_bool);
-    let align = p.get("align").and_then(Value::as_u64).map(|v| v.min(8) as u8);
-    let crop = match p.get("crop") {
-        Some(Value::Array(a)) if a.len() == 4 => Some([0, 1, 2, 3].map(|i| a[i].as_f64().unwrap_or(0.0))),
-        Some(Value::Number(n)) => Some([n.as_f64().unwrap_or(0.0); 4]),
-        Some(v) => return Err(bad(ID, format!("bad `crop`: {v} (n or [t, l, b, r])"))),
-        None => None,
-    };
-    s.edit(|d, _| {
-        let mut n = 0;
-        for id in &ids {
-            let Some(it) = d.item_mut(*id) else { continue };
-            let r = it.inner_bounds();
-            let Content::Graphic(g) = &mut it.content else { continue };
-            if let Some(a) = align {
-                g.fit_align = a;
-            }
-            if let Some(c) = crop {
-                g.crop = c;
-            }
-            let mode = fitting.unwrap_or(g.auto_fit);
-            if let Some(a) = auto {
-                g.auto_fit = if a {
-                    if mode == designcraft_doc::Fitting::None { designcraft_doc::Fitting::FillProportionally } else { mode }
-                } else {
-                    designcraft_doc::Fitting::None
-                };
-            } else if fitting.is_some() && g.auto_fit != designcraft_doc::Fitting::None {
-                g.auto_fit = mode;
-            }
-            // Turning Auto-Fit off alone leaves the picture where the user put it.
-            let turn_off_only = auto == Some(false) && fitting.is_none() && align.is_none() && crop.is_none();
-            if !turn_off_only && let Some(xf) = g.fitted(r, mode) {
-                g.xf = xf;
-            }
-            n += 1;
-        }
-        Ok(json!({"changed": n}))
-    })
-}
-
-/// Clear Frame Fitting Options: auto-fit off, no crop, the centre reference point. The content
-/// stays where it is, as in InDesign.
-fn clear_fitting_options(s: &mut Session, p: &Value) -> Result<Value> {
-    // Locked frames (or frames on a locked layer) keep their options, as with Fit; frames whose
-    // options are already clear are left out; with nothing to change, no edit (and no empty undo
-    // step).
-    let doc = &s.doc()?.doc;
-    let set = |g: &designcraft_doc::Graphic| g.auto_fit != designcraft_doc::Fitting::None || g.crop != [0.0; 4] || g.fit_align != 4;
-    let ids: Vec<ItemId> = targets(s, p)?
-        .into_iter()
-        .filter(|id| doc.item(*id).is_some_and(|it| unlocked(doc, it) && matches!(&it.content, Content::Graphic(g) if set(g))))
-        .collect();
-    if ids.is_empty() {
-        return Ok(json!({"changed": 0}));
-    }
-    s.edit(|d, _| {
-        let mut n = 0;
-        for id in &ids {
-            let Some(it) = d.item_mut(*id) else { continue };
-            let Content::Graphic(g) = &mut it.content else { continue };
-            g.auto_fit = designcraft_doc::Fitting::None;
-            g.crop = [0.0; 4];
-            g.fit_align = 4;
-            n += 1;
-        }
-        Ok(json!({"changed": n}))
-    })
-}
-
-fn fit_ref_param(p: &Value) -> Result<Option<usize>> {
-    let Some(v) = p.get("ref").filter(|v| !v.is_null()) else {
-        return Ok(None);
-    };
-    let Some(r) = v.as_u64().and_then(|n| usize::try_from(n).ok()).filter(|&n| n <= 8) else {
-        return Err(bad("object.fit", "ref must be an integer from 0 to 8"));
-    };
-    Ok(Some(r))
-}
-
-fn fit_enabled(s: &Session) -> std::result::Result<(), String> {
-    if s.active().and_then(|st| st.selection.anchored).is_some_and(|anchor| super::anchored::fit_available(s, anchor)) {
-        return Ok(());
-    }
-    has_selection(s)
-}
-
-fn fit(s: &mut Session, p: &Value) -> Result<Value> {
-    let ref_pt = fit_ref_param(p)?;
-    let (height, width) = match str_param(p, "axis").unwrap_or("both") {
-        "height" => (true, false),
-        "width" => (false, true),
-        "both" => (true, true),
-        other => return Err(bad("object.fit", format!("unknown axis `{other}`"))),
-    };
-    let mode = str_param(p, "mode").unwrap_or("fitProportionally").to_string();
-    if p.get("ids").is_none_or(Value::is_null)
-        && p.get("id").is_none_or(Value::is_null)
-        && let Some(anchor) = s.doc()?.selection.anchored
-    {
-        if mode != "fitProportionally" {
-            return Err(bad("object.fit", "anchored images support Fit Content Proportionally"));
-        }
-        return super::anchored::fit_graphic(s, anchor);
-    }
-    let doc = &s.doc()?.doc;
-    let ids: Vec<_> =
-        targets(s, p)?.into_iter().filter(|id| doc.item(*id).is_some_and(|it| !it.locked && doc.layer(it.layer).is_none_or(|l| !l.locked))).collect();
-    // Text frames: Fit Frame to Content fits the frame to its composed text.
-    let mut text_fits = Vec::new();
-    if mode == "fitFrameToContent" {
-        let d = s.doc()?.doc.clone();
-        for id in &ids {
-            if let Some(r) = fitted_text_frame(&d, *id, height, width, ref_pt)? {
-                text_fits.push((*id, r));
-            }
-        }
-    }
-    s.edit(|d, _| {
-        for (id, r) in &text_fits {
-            if let Some(it) = d.item_mut(*id) {
-                it.path = shapes::rectangle(*r);
-            }
-        }
-        for id in &ids {
-            let Some(it) = d.item_mut(*id) else { continue };
-            let r = it.inner_bounds();
-            let Content::Graphic(g) = &mut it.content else { continue };
-            let (nw, nh) = g.size;
-            let cur = g.xf.transform_rect_bbox(Rect::new(0.0, 0.0, nw, nh));
-            if mode == "fitFrameToContent" {
-                it.path = shapes::rectangle(Rect::new(
-                    if width { cur.x0 } else { r.x0 },
-                    if height { cur.y0 } else { r.y0 },
-                    if width { cur.x1 } else { r.x1 },
-                    if height { cur.y1 } else { r.y1 },
-                ));
-                continue;
-            }
-            let m = fitting_mode(&mode)
-                .filter(|m| *m != designcraft_doc::Fitting::None)
-                .ok_or_else(|| bad("object.fit", format!("unknown mode `{mode}`")))?;
-            if let Some(xf) = g.fitted(r, m) {
-                g.xf = xf;
-            }
-        }
-        ok()
     })
 }
 
@@ -4928,7 +4628,7 @@ fn centred_overhang(d: &Document, story: &designcraft_doc::Story, l: &designcraf
 /// grows the frame first. None for frames that aren't horizontal text frames, have no text, or are
 /// threaded on to another frame, and for auto-size frames, which already fit their text around
 /// their reference point.
-fn fitted_text_frame(d: &Document, id: ItemId, height: bool, width: bool, ref_pt: Option<usize>) -> Result<Option<Rect>> {
+pub(super) fn fitted_text_frame(d: &Document, id: ItemId, height: bool, width: bool, ref_pt: Option<usize>) -> Result<Option<Rect>> {
     let Some(it) = d.item(id) else { return Ok(None) };
     let Some(tf) = it.text_frame() else { return Ok(None) };
     if tf.options.auto_size != designcraft_doc::AutoSize::Off {
@@ -5628,17 +5328,17 @@ fn path_move_anchors(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let d0 = Vec2::new(f64_or(p, "dx", 0.0), f64_or(p, "dy", 0.0));
     let handle = str_param(p, "handle").map(str::to_string);
-    let wrap = super::wrap_path::wrap_param(p, "path.moveAnchors")?;
+    let outline = OutlineOf::param(p, "path.moveAnchors")?;
     s.edit(|d, _| {
         for (id, _) in &targets {
             path_editable(d, *id, "path.moveAnchors")?;
         }
         for (id, which) in &targets {
             let id = *id;
-            if let Some(content) = wrap {
-                // No anchor to move leaves the wrap as it was (not stored, not user-modified).
+            if let Some(outline) = outline {
+                // No anchor to move leaves the outline as it was (not stored, not user-modified).
                 let before = d.item(id).ok_or(designcraft_doc::DocError::NoItem(id))?.clone();
-                let (path, inv) = super::wrap_path::wrap_path_mut(d, id, content, "path.moveAnchors")?;
+                let (path, inv) = outline.path_mut(d, id, "path.moveAnchors")?;
                 let moved = move_path_anchors(path, which, inv, d0, handle.as_deref());
                 super::wrap_path::ensure_finite(path, "path.moveAnchors")?;
                 if !moved && let Some(it) = d.item_mut(id) {
@@ -7516,104 +7216,6 @@ mod primary_frame_tests {
 }
 
 #[cfg(test)]
-mod clipping_tests {
-    use super::*;
-
-    #[test]
-    fn clipping_path_from_alpha_traces_the_shape() {
-        let mut s = Session::new();
-        s.execute("file.new", &json!({})).unwrap();
-        // 40×40 image: an opaque disc on transparency.
-        let mut px = vec![0u8; 40 * 40 * 4];
-        for y in 0..40 {
-            for x in 0..40 {
-                let (dx, dy) = (x as f64 + 0.5 - 20.0, y as f64 + 0.5 - 20.0);
-                if (dx * dx + dy * dy).sqrt() < 15.0 {
-                    px[(y * 40 + x) * 4..(y * 40 + x) * 4 + 4].copy_from_slice(&[200, 0, 0, 255]);
-                }
-            }
-        }
-        let png = designcraft_render::Rendered { width: 40, height: 40, pixels: px }.to_png();
-        let f = s.execute("frame.create", &json!({"rect": [100, 100, 140, 140]})).unwrap()["id"].as_u64().unwrap();
-        s.execute("file.place", &json!({"base64": super::super::file::base64_encode(&png), "name": "disc.png", "frame": f})).unwrap();
-        s.execute("object.clippingPath", &json!({"ids": [f], "tolerance": 0.5})).unwrap();
-        let it = s.doc().unwrap().doc.item(ItemId(f)).unwrap().clone();
-        let b = it.bounds();
-        // The disc spans 5..35 of the 40 px image placed at 100..140.
-        assert!((b.x0 - 105.0).abs() < 1.5 && (b.x1 - 135.0).abs() < 1.5, "{b:?}");
-        assert_eq!(it.shape, Shape::Path);
-        assert!(s.execute("object.clippingPath", &json!({"ids": [f], "threshold": 255})).is_err());
-    }
-
-    /// A placed PDF whose crop box is too large to trace is skipped, not traced from the whole page.
-    #[test]
-    fn clipping_path_skips_a_pdf_whose_crop_is_too_large_to_trace() {
-        let content = "0 0 0 rg 10 10 50 50 re f";
-        let objs = [
-            "<</Type/Catalog/Pages 2 0 R>>".to_string(),
-            "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(),
-            "<</Type/Page/Parent 2 0 R/MediaBox[-30000 -30000 30000 30000]/CropBox[0 0 100 100]/Contents 4 0 R>>".into(),
-            format!("<</Length {}>>\nstream\n{content}\nendstream", content.len()),
-        ];
-        let mut bytes = b"%PDF-1.7\n".to_vec();
-        let mut offsets = Vec::new();
-        for (i, body) in objs.iter().enumerate() {
-            offsets.push(bytes.len());
-            bytes.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
-        }
-        let xref = bytes.len();
-        bytes.extend_from_slice(b"xref\n0 5\n0000000000 65535 f\r\n");
-        for at in offsets {
-            bytes.extend_from_slice(format!("{at:010} 00000 n\r\n").as_bytes());
-        }
-        bytes.extend_from_slice(format!("trailer\n<</Size 5/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
-        let mut s = Session::new();
-        s.execute("file.new", &json!({})).unwrap();
-        let f = s.execute("frame.create", &json!({"rect": [100, 100, 200, 200]})).unwrap()["id"].as_u64().unwrap();
-        let placed = s
-            .execute("file.place", &json!({"base64": super::super::file::base64_encode(&bytes), "name": "wide.pdf", "frame": f, "pdfCrop": "media"}));
-        assert!(placed.is_ok(), "{placed:?}");
-        let before = s.doc().unwrap().doc.item(ItemId(f)).unwrap().shape;
-        let e = s.execute("object.clippingPath", &json!({"ids": [f], "type": "alpha"}));
-        assert!(e.is_err(), "the graphic is skipped, so there is nothing to trace: {e:?}");
-        assert_eq!(s.doc().unwrap().doc.item(ItemId(f)).unwrap().shape, before, "the frame keeps its shape");
-    }
-
-    #[test]
-    fn clipping_path_options_report_invert_and_remove_the_clip() {
-        let mut s = Session::new();
-        s.execute("file.new", &json!({})).unwrap();
-        let png = designcraft_render::Rendered { width: 4, height: 4, pixels: vec![255; 64] }.to_png();
-        let f = s.execute("frame.create", &json!({"rect": [100, 100, 140, 140]})).unwrap()["id"].as_u64().unwrap();
-        s.execute("file.place", &json!({"base64": super::super::file::base64_encode(&png), "name": "white.png", "frame": f})).unwrap();
-        let get = |s: &mut Session| s.execute("object.clippingPathOptions", &json!({"ids": [f]})).unwrap()["items"][0].clone();
-        assert_eq!(get(&mut s)["type"], "none");
-        // As an imported file would carry it.
-        let triangle = designcraft_geom::PathData::single(designcraft_geom::path::SubPath::polyline(
-            &[Point::new(0.0, 4.0), Point::new(2.0, 0.0), Point::new(4.0, 4.0)],
-            true,
-        ));
-        s.edit(|d, _| {
-            if let Some(Content::Graphic(g)) = d.item_mut(ItemId(f)).map(|it| &mut it.content) {
-                g.clip = Some(Arc::new(designcraft_doc::ClippingPath::new(designcraft_doc::ClippingKind::PhotoshopPath, triangle)));
-            }
-            Ok(json!({}))
-        })
-        .unwrap();
-        let c = get(&mut s);
-        assert_eq!((c["type"].as_str(), c["anchors"].as_u64(), c["invert"].as_bool()), (Some("photoshopPath"), Some(3), Some(false)));
-        s.execute("object.clippingPathOptions", &json!({"ids": [f], "invert": true})).unwrap();
-        assert_eq!(get(&mut s)["invert"], true);
-        assert_eq!(s.execute("object.clippingPathOptions", &json!({"ids": [f], "type": "none"})).unwrap()["changed"], 1);
-        assert_eq!(get(&mut s)["type"], "none");
-        s.execute("edit.undo", &json!({})).unwrap();
-        assert_eq!(get(&mut s)["type"], "photoshopPath");
-        assert!(s.execute("object.clippingPathOptions", &json!({"ids": [f], "type": "alphaChannel"})).is_err());
-        assert!(s.execute("object.clippingPathOptions", &json!({"ids": [f], "invert": "yes"})).is_err());
-    }
-}
-
-#[cfg(test)]
 mod gap_tests {
     use super::*;
 
@@ -9316,7 +8918,8 @@ mod fit_text_frame_tests {
             for lock_layer in [false, true] {
                 let mut s = Session::new();
                 s.execute("file.new", &json!({})).unwrap();
-                let id = frame(&mut s, [100.0, 100.0, 500.0, 300.0], "Fit me");
+                // A picture goes into an empty frame: one with words refuses it.
+                let id = frame(&mut s, [100.0, 100.0, 500.0, 300.0], if graphic { "" } else { "Fit me" });
                 if graphic {
                     let png = designcraft_render::Rendered { width: 40, height: 20, pixels: vec![200; 40 * 20 * 4] }.to_png();
                     s.execute("file.place", &json!({"base64": super::super::file::base64_encode(&png), "name": "test.png", "frame": id.0})).unwrap();
@@ -9339,7 +8942,8 @@ mod fit_text_frame_tests {
                 } else {
                     Arc::make_mut(&mut s.doc_mut().unwrap().doc).item_mut(id).unwrap().locked = true;
                 }
-                s.execute("object.fit", &json!({"mode": "fitFrameToContent", "ids": [id.0]})).unwrap();
+                let err = s.execute("object.fit", &json!({"mode": "fitFrameToContent", "ids": [id.0]})).unwrap_err().to_string();
+                assert_eq!(err, if lock_layer { "Nothing to fit: layer locked" } else { "Nothing to fit: locked" });
                 assert_eq!(bounds(&s, id), before, "graphic={graphic}, layer={lock_layer}");
             }
         }

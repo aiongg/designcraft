@@ -374,6 +374,7 @@ pub(crate) fn overset_warnings_in(d: &Document, cache: &Cache, pages: Option<&[u
 /// The active document's issues. Linked files are looked at as `links.list` looks at them, with
 /// what it remembers of them.
 pub fn check(s: &mut Session, min_ppi: f64) -> Vec<Issue> {
+    super::eps::settle(s);
     let mut links = std::mem::take(&mut s.link_checks);
     let issues = match s.active() {
         Some(st) => check_document(&st.doc, &s.cache, st.path.as_deref().map(std::path::Path::new), min_ppi, &mut links),
@@ -633,8 +634,8 @@ pub fn check_document(d: &Document, cache: &Cache, document: Option<&std::path::
                         page,
                     }),
                     Some(a) => {
-                        // Placed PDF and SVG pages export as vectors; `pixels` is only the preview's.
-                        let vector = a.mime == "application/pdf" || a.mime == "image/svg+xml";
+                        // Placed PDF and SVG pages and an EPS's artwork export as vectors; `pixels` is only the preview's.
+                        let vector = a.mime == "application/pdf" || a.mime == "image/svg+xml" || super::eps::is_vector(a);
                         if let Some((pw, ph)) = a.pixels.filter(|_| !vector) {
                             // Measure each image axis in points, not its rotated bounding box or
                             // cropped frame. Either axis can fall below the minimum resolution.

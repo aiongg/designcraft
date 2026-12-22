@@ -17,6 +17,7 @@ const ID: &str = "links.info";
 /// else as `content` of the file's row.
 pub(super) fn info(s: &mut Session, p: &Value) -> Result<Value> {
     let selector = link_selector(p, ID)?;
+    crate::cmd::eps::settle(s);
     let content = match selector {
         LinkSelector::Asset(_) => None,
         LinkSelector::Item(id) => content::row_of(s, LinkedObject::Item(id)),

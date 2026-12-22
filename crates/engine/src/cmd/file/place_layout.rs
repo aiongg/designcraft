@@ -18,9 +18,9 @@ use crate::cmd::file_kind::FileKind;
 use crate::cmd::import_param::ImportParam;
 use crate::cmd::interchange::LinkedFiles;
 use crate::cmd::layout_source::LayoutSource;
-use crate::cmd::object::{CopiedFieldNames, CopySource};
+use crate::cmd::object::{CopiedFieldNames, CopySource, Scaling};
 use crate::cmd::{bool_or, id_param, rect_param, spread_param};
-use crate::{LoadedPage, LoadedPlace, Result, Session};
+use crate::{LoadedPage, LoadedPlace, Result, Session, WhenScaling};
 
 const NOT_IN_A_FRAME: &str = "A page of a document isn't placed into a frame.";
 const NO_CAPTION: &str = "A page of a document gets no caption.";
@@ -285,7 +285,9 @@ fn place_page(s: &mut Session, page: &LoadedPage, spread: SpreadRef, at: Point, 
             _ => crate::cmd::object::group_items(d, &new)?,
         };
         if scale != 1.0 {
-            crate::cmd::object::scale_object(d, id, place * Affine::translate(-at.to_vec2()), scale, true);
+            // The page's content takes the size it is placed at, whatever When Scaling says.
+            let applied = Scaling { strokes: true, when: WhenScaling::ApplyToContent };
+            crate::cmd::object::scale_object(d, id, place * Affine::translate(-at.to_vec2()), scale, applied);
         }
         if let Some(path) = source.path()
             && let Some(it) = d.item_mut(id)

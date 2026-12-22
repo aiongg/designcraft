@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use designcraft_doc::{AssetData, SourceKey};
+use designcraft_doc::{AssetData, Item, OwnLayers, SourceKey};
 use designcraft_images::{LayerProblem, LayeredPicture, PictureComp, PictureLayer};
 use serde_json::{Value, json};
 
@@ -17,8 +17,12 @@ use crate::Result;
 /// The refusal for a graphic, or a selection, without layers to choose from.
 pub(crate) const NO_LAYERS: &str = "this graphic has no layers";
 
-/// What is said of a PSD whose list of layer comps is damaged.
+/// What is said of a PSD whose list of layer comps is damaged, or too large to read or to list.
 pub(crate) const NO_COMPS_READ: &str = "The layer comps can't be read.";
+
+/// The most bytes of layer keys in a list of comps. Each comp repeats the keys of the layers it hides, and a key holds the
+/// names of the groups around its layer, so a small file can ask for any amount.
+const MAX_LISTED_KEYS: usize = 16 << 20;
 
 const PDF_REFUSED: &str = "the selected PDF layers could not be changed (no readable optional-content layers, or an unsupported file); use the file defaults or replace the PDF";
 
@@ -136,14 +140,20 @@ impl FileLayers {
     }
 
     /// The comps as commands list them, each with the keys of the layers it hides, and what to say when they can't be
-    /// read.
+    /// read or are too much to list.
     pub(crate) fn listed_comps(&self) -> (Value, Option<&'static str>) {
         let Ok(comps) = self.comps() else { return (json!([]), Some(NO_COMPS_READ)) };
-        let row = |comp: &PictureComp| {
-            let hidden: Vec<&str> = self.layers.iter().zip(&comp.shows).filter(|(_, shown)| !**shown).map(|(layer, _)| layer.key.as_str()).collect();
-            json!({"name": comp.name, "hidden": hidden})
-        };
+        let bytes = comps.iter().flat_map(|comp| self.hidden_keys(comp)).fold(0usize, |bytes, key| bytes.saturating_add(key.len()));
+        if bytes > MAX_LISTED_KEYS {
+            return (json!([]), Some(NO_COMPS_READ));
+        }
+        let row = |comp: &PictureComp| json!({"name": comp.name, "hidden": self.hidden_keys(comp).collect::<Vec<_>>()});
         (comps.iter().map(row).collect(), None)
+    }
+
+    /// The keys of the layers that `comp`, one of the file's, hides.
+    fn hidden_keys<'a>(&'a self, comp: &'a PictureComp) -> impl Iterator<Item = &'a str> {
+        self.layers.iter().zip(&comp.shows).filter(|(_, shown)| !**shown).map(|(layer, _)| layer.key.as_str())
     }
 
     /// For each layer, whether a placement that hides `hidden` shows it; `None`: one that shows them as the file does.
@@ -187,6 +197,15 @@ impl FileLayers {
         Ok(hidden)
     }
 
+    /// Whether to hide `entries`, and show the other layers, says something about this file. To a PDF it always does: it
+    /// keeps the names as given. A PSD among other files is meant when an entry is one of its layers, or when there are
+    /// none, which shows all of its layers.
+    pub(crate) fn is_meant(&self, entries: &[String]) -> bool {
+        let entries: HashSet<&str> = entries.iter().map(String::as_str).collect();
+        let named = |layer: &FileLayer| entries.is_empty() || entries.contains(layer.key.as_str()) || entries.contains(layer.name.as_str());
+        self.is_pdf() || self.layers.iter().any(named)
+    }
+
     /// Refuses to hide the layers `hidden`, and show the others, when the file can't be drawn that way: its layers can be
     /// listed and still not be changed.
     pub(crate) fn check(&self, hidden: &[String], command: &str) -> Result<()> {
@@ -205,6 +224,29 @@ impl FileLayers {
         let keys: HashSet<&str> = hidden.iter().map(String::as_str).collect();
         let named = if keys.is_empty() { !self.layers.is_empty() } else { self.layers.iter().any(|layer| keys.contains(layer.key.as_str())) };
         named && self.check(hidden, "layers").is_ok()
+    }
+
+    /// The choice to hide `hidden` and show the other layers, as a placement of this file keeps it.
+    pub(crate) fn own(&self, hidden: Option<Vec<String>>) -> Option<OwnLayers> {
+        let hidden = hidden?;
+        let shown = matches!(self.source, Source::Picture(_)).then(|| {
+            let hidden: HashSet<&str> = hidden.iter().map(String::as_str).collect();
+            self.layers.iter().filter(|layer| !layer.visible && !hidden.contains(layer.key.as_str())).map(|layer| layer.key.clone()).collect()
+        });
+        Some(OwnLayers { hidden, shown })
+    }
+
+    /// `own`, chosen for another file or an earlier version of this one, as it goes on here: the layers this file hides that
+    /// it says nothing of are hidden too. Also → their names. A choice that doesn't know which layers it was made to show
+    /// stays as it is.
+    pub(crate) fn carry(&self, mut own: OwnLayers) -> (OwnLayers, Vec<String>) {
+        let Some(shown) = own.shown.as_ref().filter(|_| matches!(self.source, Source::Picture(_))) else { return (own, Vec::new()) };
+        let chosen: HashSet<&str> = own.hidden.iter().chain(shown).map(String::as_str).collect();
+        let more: Vec<&FileLayer> = self.layers.iter().filter(|layer| !layer.visible && !chosen.contains(layer.key.as_str())).collect();
+        let names = more.iter().map(|layer| layer.name.clone()).collect();
+        let keys: Vec<String> = more.iter().map(|layer| layer.key.clone()).collect();
+        own.hidden.extend(keys);
+        (own, names)
     }
 
     /// How many visible layers the picture of a placement that hides `hidden` can't show exactly. `None`: `stop` said so
@@ -340,6 +382,12 @@ impl FileChoice {
             Some(shows) => self.file.hidden_after(shows, &self.changes),
             None => self.file.hidden_after(&self.file.shown(own), &self.changes),
         }
+    }
+
+    /// Gives `it`, which shows the file, this choice.
+    pub(crate) fn give(&self, it: &mut Item) {
+        let hidden = self.hidden(it.has_pdf_layer_override().then_some(it.pdf_hidden_layers.as_slice()));
+        it.set_own_layers(self.file.own(hidden));
     }
 }
 

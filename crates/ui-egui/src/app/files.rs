@@ -1,4 +1,5 @@
 use super::import_queue::{CANT_OPEN, CANT_PLACE, Placement, Source, Way, merge};
+use super::place_formats::is_snippet_name;
 use super::{DesignApp, ImportRequest, ImportedFile, Value, canvas, dialogs, file_dialogs, json, shortcut_import};
 #[cfg(test)]
 use super::{Services, Session};
@@ -28,7 +29,7 @@ impl DesignApp {
         if purpose == "place" {
             return self.ask_open_many(purpose, file_dialogs::Bound::Document, directory, |app, paths| match paths.as_slice() {
                 [path] => app.open_picked("place", path.clone()),
-                _ => app.place_paths(paths).map(|()| Value::Null),
+                _ => app.place_paths(paths),
             });
         }
         let purpose_owned = purpose.to_string();
@@ -512,7 +513,8 @@ impl DesignApp {
         if designcraft_textimport::is_text_file(path) {
             return to(Way::Drop, self.text_drop(pointer), false);
         }
-        if let Some(frame) = canvas::drop_frame(self, pointer).filter(|_| frame_free) {
+        // A snippet goes over what is there: no frame takes it.
+        if let Some(frame) = canvas::drop_frame(self, pointer).filter(|_| frame_free && !is_snippet_name(path)) {
             return to(Way::Drop, json!({"frame": frame.0}), true);
         }
         if is_cursor_image(path) && self.session.loaded.is_some() {
@@ -574,6 +576,10 @@ impl DesignApp {
             }
             Way::Drop => {
                 merge(&mut params, json!({"replace": false}));
+                // A point says where the pointer was; the preference may send a snippet to where its objects were.
+                if is_snippet_name(&file) && self.session.prefs.snippet_import_original_location {
+                    merge(&mut params, json!({"position": "original"}));
+                }
                 return self.open_named_file("file.place", params, file);
             }
             Way::Place => {}
@@ -943,11 +949,11 @@ pub(super) fn graphic_warnings(cmd: &str, result: &Value, lang: &str) -> Option<
     (!warnings.is_empty()).then(|| warnings.iter().map(|warning| crate::i18n::tr(lang, warning)).collect::<Vec<_>>().join(" "))
 }
 
-/// Graphics that can wait in the place cursor, several at a time: raster images, SVG, PSD and
-/// EPS. A PDF or AI file is loaded by itself, with its pages on offer; text, media
+/// Files that can wait in the place cursor, several at a time: raster images, SVG, PSD, EPS and
+/// snippets. A PDF or AI file is loaded by itself, with its pages on offer; text, media
 /// and documents aren't loaded.
 pub(crate) fn is_cursor_image(name: &str) -> bool {
-    designcraft_render::placeable_by_name(name).is_some_and(|f| !f.paged)
+    designcraft_render::placeable_by_name(name).is_some_and(|f| !f.paged) || is_snippet_name(name)
 }
 
 /// Files that open as documents (when dropped or picked) rather than being placed: DesignCraft,
@@ -1879,6 +1885,50 @@ pub(crate) mod browser_import_tests {
         assert_eq!((loaded_names(&app), app.imports.waiting()), (vec!["three.pdf".to_string()], 1));
         app.drain_inbox();
         assert_eq!(loaded_names(&app), ["three.pdf", "b.svg"]);
+    }
+
+    /// A file of the person's that an agent's request left to the window outlasts a dialog that is open by then, and goes on
+    /// when that is closed. The agent is told which of its own files wait behind the person's: behind one that is left to
+    /// the window, and behind one whose options are open.
+    #[test]
+    fn the_persons_files_wait_for_a_dialog_to_close_and_an_agents_files_for_them() {
+        use designcraft_engine::file_access::{AutomationRoots, confine};
+        let (agents, persons) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let file = |folder: &tempfile::TempDir, name: &str, bytes: &[u8]| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path.to_string_lossy().to_string()
+        };
+        let own = file(&agents, "own.svg", &image());
+        let roots = AutomationRoots::new(&[agents.path()], &[agents.path()]).unwrap().unwrap();
+        let waits = |placed: Value| placed["waitingFiles"] == json!(["own.svg"]) && placed["waitingNote"].is_string();
+        let asks = || {
+            let mut app = asking_app();
+            app.services.read = Some(Box::new(|p| std::fs::read(p).map_err(|e| e.to_string())));
+            app
+        };
+        for ok in [true, false] {
+            let mut app = asks();
+            app.place_paths(vec![file(&agents, "three.pdf", &pdf()), file(&persons, "b.svg", &image())]).unwrap();
+            confine(Some(&roots), || dialogs::confirm(&mut app)).unwrap();
+            app.ui.dialog = Some(dialogs::Dialog::new("alert", json!({"title": "Other", "file": "", "message": "Other"})));
+            app.drain_inbox();
+            assert_eq!((loaded_names(&app), app.imports.waiting()), (vec!["three.pdf".to_string()], 1), "the dialog is open");
+            assert!(waits(confine(Some(&roots), || app.place_path(&own, true)).unwrap()));
+            if ok {
+                dialogs::confirm(&mut app).unwrap();
+            } else {
+                dialogs::cancel(&mut app);
+            }
+            app.drain_inbox();
+            assert_eq!(loaded_names(&app), ["three.pdf", "b.svg", "own.svg"], "OK: {ok}");
+        }
+
+        let mut app = asks();
+        app.place_path(&file(&persons, "asks.pdf", &pdf()), false).unwrap();
+        assert!(waits(confine(Some(&roots), || app.place_path(&own, true)).unwrap()));
+        dialogs::confirm(&mut app).unwrap();
+        assert_eq!(loaded_names(&app), ["asks.pdf", "own.svg"]);
     }
 
     /// A refused page number keeps the rest of the batch waiting; Cancel leaves out the PDF alone.

@@ -274,6 +274,11 @@ impl<'r> Importer<'r> {
             };
             let effects = self.style_effects(e);
             let corners = style_corners(&levels);
+            // As a frame takes the element: from the nearest style that has it.
+            let frame_fitting = category_on(&levels, "EnableFrameFittingOptions", |_| false)
+                .then(|| category_levels(&levels, "EnableFrameFittingOptions").into_iter().find_map(|l| l.find("FrameFittingOption")))
+                .flatten()
+                .map(super::item::fitting_options);
             let apply_next_style = paragraph_style.is_some() && para_levels.iter().find_map(|l| l.get("ApplyNextParagraphStyle")) == Some("true");
             let s = ObjectStyle {
                 name: name.clone(),
@@ -286,6 +291,7 @@ impl<'r> Importer<'r> {
                 anchored_options,
                 effects,
                 corners,
+                frame_fitting,
             };
             match self.styles.object.iter_mut().find(|o| o.name == name) {
                 Some(slot) => *slot = s,

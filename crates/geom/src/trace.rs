@@ -1,63 +1,132 @@
 //! Outline tracing for clipping paths: the boundary of the "inside" pixels of a mask, as closed
 //! polygons in pixel coordinates, simplified.
 
-use std::collections::HashMap;
-
 use crate::Point;
 
-/// Pixel-border edges of the mask with the inside on the right (clockwise, y down), by start point.
-fn border_edges(mask: &[bool], w: usize, h: usize) -> HashMap<(isize, isize), Vec<(isize, isize)>> {
-    let inside = |x: isize, y: isize| x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h && mask[y as usize * w + x as usize];
-    let mut next: HashMap<(isize, isize), Vec<(isize, isize)>> = HashMap::new();
-    let mut add = |a: (isize, isize), b: (isize, isize)| next.entry(a).or_default().push(b);
-    for y in 0..h as isize {
-        for x in 0..w as isize {
-            if !inside(x, y) {
-                continue;
-            }
-            if !inside(x, y - 1) {
-                add((x, y), (x + 1, y));
-            }
-            if !inside(x + 1, y) {
-                add((x + 1, y), (x + 1, y + 1));
-            }
-            if !inside(x, y + 1) {
-                add((x + 1, y + 1), (x, y + 1));
-            }
-            if !inside(x - 1, y) {
-                add((x, y + 1), (x, y));
+/// The steps an outline takes from a grid point, in clockwise order (y down): right, down, left, up.
+const STEPS: [(isize, isize); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+
+/// The borders of a mask between its inside and outside cells, each a step from one grid point to
+/// the next with the inside on the right: for each grid point (row by row, one more than there are
+/// cells each way), a bit for each of [`STEPS`] a border leaves it by. A point where four borders
+/// meet has two.
+struct Borders {
+    points: Vec<u8>,
+    columns: usize,
+}
+
+impl Borders {
+    fn of(mask: &[bool], w: usize, h: usize) -> Self {
+        let columns = w.saturating_add(1);
+        let mut borders = Self { points: vec![0; columns.saturating_mul(h.saturating_add(1))], columns };
+        let inside = |x: Option<usize>, y: Option<usize>| match (x, y) {
+            (Some(x), Some(y)) => x < w && y < h && mask.get(y * w + x).copied().unwrap_or(false),
+            _ => false,
+        };
+        for y in 0..h {
+            for x in 0..w {
+                if !inside(Some(x), Some(y)) {
+                    continue;
+                }
+                let around = [
+                    (x, y, 0, inside(Some(x), y.checked_sub(1))),
+                    (x + 1, y, 1, inside(Some(x + 1), Some(y))),
+                    (x + 1, y + 1, 2, inside(Some(x), Some(y + 1))),
+                    (x, y + 1, 3, inside(x.checked_sub(1), Some(y))),
+                ];
+                for (px, py, step, _) in around.into_iter().filter(|(.., same)| !same) {
+                    if let Some(point) = borders.points.get_mut(py * columns + px) {
+                        *point |= 1 << step;
+                    }
+                }
             }
         }
+        borders
     }
-    next
+
+    /// Takes a border that leaves the point (`x`, `y`), for one that came to it by `from`: the one
+    /// turning right first, which stays with the same cell where two cells touch at a corner.
+    fn take(&mut self, (x, y): (usize, usize), from: usize) -> Option<usize> {
+        let point = self.points.get_mut(y * self.columns + x)?;
+        let step = [1, 0, 3, 2].map(|turn| (from + turn) % 4).into_iter().find(|step| *point & (1 << step) != 0)?;
+        *point &= !(1 << step);
+        Some(step)
+    }
+
+    /// The closed outline that leaves `start` by `step`, a point at each of its corners.
+    fn ring(&mut self, start: (usize, usize), step: usize) -> Vec<Point> {
+        let at = |(x, y): (usize, usize)| Point::new(x as f64, y as f64);
+        let (mut ring, mut here, mut step) = (vec![at(start)], start, step);
+        loop {
+            let (dx, dy) = STEPS.get(step).copied().unwrap_or_default();
+            here = (here.0.saturating_add_signed(dx), here.1.saturating_add_signed(dy));
+            if here == start {
+                return ring;
+            }
+            let Some(next) = self.take(here, step) else { return ring };
+            if next != step {
+                ring.push(at(here));
+            }
+            step = next;
+        }
+    }
 }
 
 /// Closed outlines around the `true` cells of a `w`×`h` mask (row-major), simplified to within
 /// `tol` pixels; outlines enclosing less than `min_area` pixels are dropped. Holes come out
 /// with the opposite winding.
 pub fn trace(mask: &[bool], w: usize, h: usize, tol: f64, min_area: f64) -> Vec<Vec<Point>> {
-    let mut next = border_edges(mask, w, h);
+    let mut borders = Borders::of(mask, w, h);
     let mut out = Vec::new();
-    let mut starts: Vec<(isize, isize)> = next.keys().copied().collect();
-    starts.sort();
-    for s in starts {
-        while let Some(first) = next.get_mut(&s).and_then(Vec::pop) {
-            let mut ring = vec![s];
-            let mut cur = first;
-            while cur != s {
-                ring.push(cur);
-                match next.get_mut(&cur).and_then(Vec::pop) {
-                    Some(n) => cur = n,
-                    None => break,
+    for x in 0..=w {
+        for y in 0..=h {
+            while let Some(step) = borders.take((x, y), 0) {
+                let ring = borders.ring((x, y), step);
+                if area(&ring).abs() >= min_area {
+                    out.push(simplify_closed(&ring, tol));
                 }
-            }
-            let pts: Vec<Point> = ring.into_iter().map(|(x, y)| Point::new(x as f64, y as f64)).collect();
-            if area(&pts).abs() >= min_area {
-                out.push(simplify_closed(&pts, tol));
             }
         }
     }
     out
+}
+
+/// Turns the cells of a `w`×`h` mask that its `true` cells enclose `true`, so that [`trace`] finds
+/// their outer outlines only. An outside cell that reaches the mask's edge over outside cells, also
+/// ones it touches at a corner, isn't enclosed.
+pub fn fill_holes(mask: &mut [bool], w: usize, h: usize) {
+    let mut outer = vec![false; mask.len()];
+    let mut waiting: Vec<(usize, usize)> = Vec::new();
+    // A cell waits once: it is marked as it is found.
+    let mut find = |waiting: &mut Vec<(usize, usize)>, x: usize, y: usize| {
+        let i = y * w + x;
+        if x < w
+            && y < h
+            && mask.get(i) == Some(&false)
+            && let Some(seen) = outer.get_mut(i).filter(|seen| !**seen)
+        {
+            *seen = true;
+            waiting.push((x, y));
+        }
+    };
+    for x in 0..w {
+        find(&mut waiting, x, 0);
+        find(&mut waiting, x, h.saturating_sub(1));
+    }
+    for y in 0..h {
+        find(&mut waiting, 0, y);
+        find(&mut waiting, w.saturating_sub(1), y);
+    }
+    while let Some((x, y)) = waiting.pop() {
+        for ny in y.saturating_sub(1)..=y + 1 {
+            for nx in x.saturating_sub(1)..=x + 1 {
+                find(&mut waiting, nx, ny);
+            }
+        }
+    }
+    for (cell, outer) in mask.iter_mut().zip(outer) {
+        *cell = !outer;
+    }
 }
 
 fn area(p: &[Point]) -> f64 {
@@ -159,5 +228,26 @@ mod tests {
         assert!(areas.iter().any(|a| *a > 600.0) && areas.iter().any(|a| *a < -80.0), "{areas:?}");
         assert!(rings.iter().all(|r| r.len() < 60), "simplified");
         assert!(trace(&[false; 16], 4, 4, 1.0, 1.0).is_empty());
+    }
+
+    /// Cells that touch at a corner get an outline each, and no outline crosses or repeats a
+    /// point; filling holes keeps the notch that opens at a corner and drops what lies in a hole.
+    #[test]
+    fn corners_part_outlines_and_enclosed_cells_fill() {
+        let mask = |rows: &[&str]| rows.iter().flat_map(|r| r.bytes().map(|b| b == b'#')).collect::<Vec<bool>>();
+        let rings = trace(&mask(&["#.", ".#"]), 2, 2, 0.0, 0.5);
+        assert_eq!(rings.iter().map(|r| area(r)).collect::<Vec<_>>(), [1.0, 1.0]);
+        // A ring round an island, and a corner that lets the outside in.
+        let mut holed = mask(&["#####.", "#...#.", "#.#.#.", "#...#.", "#####.", "......"]);
+        let areas = |m: &[bool]| trace(m, 6, 6, 0.0, 0.5).iter().map(|r| area(r)).collect::<Vec<_>>();
+        let mut found = areas(&holed);
+        found.sort_by(f64::total_cmp);
+        assert_eq!(found, [-9.0, 1.0, 25.0], "the ring, its hole and the island");
+        fill_holes(&mut holed, 6, 6);
+        assert_eq!(areas(&holed), [25.0]);
+        let mut open = mask(&["###.", "#.#.", "##..", "...."]);
+        let before = open.clone();
+        fill_holes(&mut open, 4, 4);
+        assert_eq!(open, before, "the gap at the corner leaves it open");
     }
 }

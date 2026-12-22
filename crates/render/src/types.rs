@@ -64,6 +64,10 @@ pub struct RenderOptions {
     pub plate: Option<u8>,
     /// View › Display Performance.
     pub quality: DisplayQuality,
+    /// View › Display Performance › Allow Object-Level Display Settings: a graphic with a display
+    /// setting of its own is drawn at that quality (screen view). Off, as in every export, each
+    /// graphic is drawn at `quality`.
+    pub object_display: bool,
     /// Preferences › Appearance of Black: show 100% K as rich (pure) black instead of the
     /// accurate dark grey.
     pub rich_black: bool,
@@ -82,7 +86,9 @@ pub struct RenderOptions {
     pub spread_clips: Vec<(SpreadRef, Rect)>,
     /// Don't wait for images that aren't decoded at the size drawn: show a coarser cached level,
     /// or a grey box, and decode them in the background ([`crate::images::mip_now`]); render
-    /// again when [`crate::images::generation`] advances (canvas).
+    /// again when [`crate::images::generation`] advances (canvas). Without it, a render still doesn't
+    /// wait for the layers chosen for a PSD ([`crate::Renderer::layers_not_shown`]): an export has
+    /// them drawn first ([`crate::picture_layers`]).
     pub defer_images: bool,
     /// Draw a graphic that no swatch colours from its stored proxy, whether it is linked or
     /// embedded, when the proxy has the pixels the size drawn needs, without decoding the
@@ -101,6 +107,19 @@ pub enum DisplayQuality {
     /// Full resolution.
     #[default]
     High,
+}
+
+impl RenderOptions {
+    /// The quality `g` is drawn at.
+    pub fn quality_of(&self, g: &designcraft_doc::Graphic) -> DisplayQuality {
+        use designcraft_doc::ObjectDisplay;
+        match g.display {
+            ObjectDisplay::Fast if self.object_display => DisplayQuality::Fast,
+            ObjectDisplay::Typical if self.object_display => DisplayQuality::Typical,
+            ObjectDisplay::High if self.object_display => DisplayQuality::High,
+            _ => self.quality,
+        }
+    }
 }
 
 /// A spread placed on the canvas: canvas = xf × spread (a translation, turned for a rotated spread view).

@@ -26,9 +26,11 @@ pub mod control;
 pub mod credits;
 pub mod cursors;
 pub mod dialogs;
+mod display_performance;
 pub mod dock;
 pub mod effects_dialog;
 pub mod export_batch_dialog;
+mod fitting;
 pub mod i18n;
 mod icon_data;
 pub mod icons;
@@ -105,8 +107,8 @@ pub use app::{graphic_extensions, opens_as_document, place_extensions, relinks_f
 pub use clock::now_ms;
 pub use key_names::{drop_key_name_text, is_key_name};
 pub use services::{
-    CLIPBOARD_WAIT, ClipboardFilesFn, ClipboardFn, ClipboardImage, ClipboardImageFn, ClipboardObjectsFn, ClipboardOwnFn, ClipboardSvgFn,
-    ClipboardWriteFn, DownloadFn, Inbox, OpenAsyncFn, PointerFn, ReadFn, ScreenCaptureFn, Services, WindowFrameFn, WriteFn,
+    BeginFileDragFn, CLIPBOARD_WAIT, ClipboardFilesFn, ClipboardFn, ClipboardImage, ClipboardImageFn, ClipboardObjectsFn, ClipboardOwnFn,
+    ClipboardSvgFn, ClipboardWriteFn, DownloadFn, Inbox, OpenAsyncFn, PointerFn, ReadFn, ScreenCaptureFn, Services, WindowFrameFn, WriteFn,
 };
 pub use state::{
     CanvasCache, ControlBarDock, HiddenPanels, ImportRequest, ImportedFile, PdfExportSettings, Perf, PresentationBackground, PropertiesMore,

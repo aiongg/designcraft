@@ -35,7 +35,7 @@ impl LinkKey {
     }
 
     /// Whether `doc` still holds what the row stands for.
-    pub fn exists(self, doc: &Document) -> bool {
+    pub fn is_in(self, doc: &Document) -> bool {
         match self {
             LinkKey::Asset(id) => doc.assets.contains_key(&id),
             LinkKey::Item(id) => doc.item(id).is_some() || doc.anchored_item(id).is_some(),

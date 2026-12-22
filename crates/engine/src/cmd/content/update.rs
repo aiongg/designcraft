@@ -18,6 +18,7 @@ use super::place::without_forced_breaks;
 use super::stamp::{AssetHashes, part_stamps, take, whole};
 use super::status::{Checked, Source, Status, check, children, label_of, object_json, parts_of};
 use super::styles::{StyleRules, bring, custom_rules};
+use crate::cmd::content_fit::Pictures;
 use crate::cmd::object::{CopiedFieldNames, CopySource};
 use crate::cmd::{bad, bool_or};
 use crate::{Result, Session};
@@ -336,6 +337,7 @@ fn item_from(d: &mut Document, child: ItemId, copy: ItemId, link: &ContentLink) 
     let from = d.item(copy).ok_or_else(|| gone(copy))?.clone();
     let parts: Vec<LinkPart> = LinkPart::ALL.into_iter().filter(|p| !link.options.preserve.keeps(*p)).collect();
     let mut old_content = None;
+    let pictures = Pictures::of(d);
     d.update_placed_items(
         |it| it.id == child,
         |it| {
@@ -348,7 +350,7 @@ fn item_from(d: &mut Document, child: ItemId, copy: ItemId, link: &ContentLink) 
             retarget_self(it, copy);
             // A frame that kept its size with a new picture, or its picture with a new size.
             if parts.contains(&LinkPart::SizeShape) != content.is_some() {
-                crate::cmd::object::refit(it);
+                pictures.refit(it);
             }
             if parts.contains(&LinkPart::SizeShape) || (it.is_group() && content.is_some()) {
                 let moved = before - it.bounds().origin();

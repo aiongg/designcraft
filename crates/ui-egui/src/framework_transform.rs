@@ -19,7 +19,7 @@ use craft_behavior::{Codec, Mixed, NotAValue};
 use craft_theme::Srgba;
 use craft_ui_widgets::buttons::{Button, ButtonOutput, IconButton, ToggleButton};
 use craft_ui_widgets::choice::Checkbox;
-use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, TooltipSpec, Trigger};
 use craft_ui_widgets::display::{Divider, Icon, Text};
 use craft_ui_widgets::menu::{Menu, MenuItem};
 use craft_ui_widgets::pickers::Select;
@@ -118,6 +118,24 @@ pub(crate) fn icon_button(ui: &mut egui::Ui, at: Rect, id: egui::Id, icon: &'sta
         .glyphs(GlyphRole::Tool)
         .show_at(ui, crate::icons::small_button_at(ui, at))
         .clicked()
+}
+
+/// [`icon_button`], off while there is a `reason`, which its tooltip and description give.
+pub(crate) fn icon_button_with_reason(
+    ui: &mut egui::Ui,
+    at: Rect,
+    id: egui::Id,
+    icon: &'static str,
+    label: &str,
+    reason: Option<String>,
+) -> bool {
+    let tip = TooltipSpec::new(label.to_owned());
+    let button = IconButton::new(IconSpec::svg(crate::icons::id(icon))).id(id).label(label.to_owned()).glyphs(GlyphRole::Tool);
+    let button = match reason {
+        Some(reason) => button.enabled(false).description(reason.clone()).tooltip(tip.disabled_text(reason)),
+        None => button.tooltip(tip),
+    };
+    button.show_at(ui, crate::icons::small_button_at(ui, at)).clicked()
 }
 
 /// The app's artwork `icon` in the small icon square inside `at` (`crate::icons::small_square`), named `label` (its
@@ -227,6 +245,7 @@ pub(crate) struct Number<'a> {
     edit_target: Option<egui::Id>,
     revert_refused: bool,
     steps_outside: bool,
+    effective: Option<f64>,
 }
 
 /// The presets row that empties a field that may be unset (`Number::ignore`).
@@ -248,6 +267,7 @@ impl<'a> Number<'a> {
             edit_target: None,
             revert_refused: false,
             steps_outside: false,
+            effective: None,
         }
     }
 
@@ -290,6 +310,13 @@ impl<'a> Number<'a> {
     /// Whether the value is derived (automatic leading): it shows in parentheses until the person types a value.
     pub(crate) fn derived(mut self, on: bool) -> Self {
         self.derived = on;
+        self
+    }
+
+    /// The size (points) the value comes out at, when the text is in a scaled frame: it follows the value, "12 pt
+    /// (18 pt)". The field still edits the value.
+    pub(crate) fn effective(mut self, size: Option<f64>) -> Self {
+        self.effective = size;
         self
     }
 
@@ -453,14 +480,14 @@ fn measure_step(ui: &mut egui::Ui, id: egui::Id, unit: Unit) -> Option<f64> {
 /// The number field `n` at `at` (or in the flow when `None`), with the id `id`: `Some(Some(v))` when it committed
 /// `v`, `Some(None)` when a field that may be unset (`Number::ignore`) was emptied or its Ignore row picked.
 pub(crate) fn number_field(ui: &mut egui::Ui, at: Option<Rect>, id: egui::Id, n: Number<'_>) -> Option<Option<f64>> {
-    let Number { label, value, quantity, range, step, presets, ignore, enabled, derived, edit_target, revert_refused, steps_outside } = n;
+    let Number { label, value, quantity, range, step, presets, ignore, enabled, derived, edit_target, revert_refused, steps_outside, effective } = n;
     let clamp = |v: f64| range.as_ref().map_or(v, |r| v.clamp(*r.start(), *r.end()));
     // A length the framework's field cannot spell in the app's way: a unit it has no kind for, or points, where the app
     // reads every unit it knows ("13Q", "5mm", "2H") and the framework's length field has no kind for Q or H. A points
     // field with presets (a type size's list) stays the framework's number field, to keep its list and step keys.
     let spelled = match quantity {
         Quantity::Length(unit) if unit_kind(unit).is_none() => Some(unit),
-        Quantity::Points if presets.is_empty() => Some(Unit::Points),
+        Quantity::Points if presets.is_empty() && effective.is_none() => Some(Unit::Points),
         _ => None,
     };
     if let Some(unit) = spelled {
@@ -502,6 +529,9 @@ pub(crate) fn number_field(ui: &mut egui::Ui, at: Option<Rect>, id: egui::Id, n:
     };
     let arrows = if steps_outside && at.is_some() { StepArrows::Hidden } else { StepArrows::Leading };
     let mut field = field.id(id).enabled(enabled).derived(derived).step_arrows(arrows);
+    if let Some(size) = effective {
+        field = field.unit(format!("pt ({})", preset_label(Quantity::Points, size)));
+    }
     if let Some(owner) = edit_target {
         field = field.edit_target(owner);
     }
@@ -908,7 +938,7 @@ pub(crate) fn length_field_for_target(
 pub(crate) fn object_edit_target(app: &DesignApp) -> Option<egui::Id> {
     app.session.active().map(|st| {
         let sel = &st.selection;
-        egui::Id::unique((st.uid, st.identity_epoch, &sel.items, sel.content, &sel.anchors, &sel.wrap_anchors))
+        egui::Id::unique((st.uid, st.identity_epoch, &sel.items, sel.content, &sel.anchors, &sel.wrap_anchors, &sel.clip_anchors))
     })
 }
 

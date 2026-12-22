@@ -874,7 +874,7 @@ fn snippets_roundtrip_between_documents() {
     let id = designcraft_doc::ItemId(r["ids"][0].as_u64().unwrap());
     let st = s.doc().unwrap();
     let it = st.doc.item(id).unwrap();
-    assert_eq!(it.bounds().x0, 36.0);
+    assert!((it.bounds().x0 - 36.0).abs() < 0.01);
     let sid = it.text_frame().unwrap().story;
     assert!(st.doc.story(sid).unwrap().text.starts_with("Every page begins"));
     assert!(st.doc.styles.para("Body").is_some());

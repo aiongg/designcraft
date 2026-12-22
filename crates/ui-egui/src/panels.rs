@@ -403,6 +403,21 @@ pub fn text_attrs(app: &mut DesignApp) -> Option<Value> {
     if v.is_null() { None } else { Some(serde_json::to_value(v).ok()?) }
 }
 
+/// The size (points) text set at `size` shows at in the selected text's frame, when that frame, or a group it is in,
+/// is scaled as a whole; `None` at 100%.
+pub(crate) fn effective_size(app: &DesignApp, size: Option<f64>) -> Option<f64> {
+    let st = app.session.active()?;
+    let frame = match st.selection.text {
+        Some(text) => text.frame.or_else(|| st.doc.story(text.story)?.frames.first().copied())?,
+        None => st.selection.items.iter().copied().find(|id| st.doc.item(*id).is_some_and(|it| it.text_frame().is_some()))?,
+    };
+    let loc = st.doc.find(frame)?;
+    let xf = st.doc.parent_xf(&loc) * st.doc.item_at(&loc)?.xf;
+    let scale = designcraft_geom::decompose::decompose(xf).scale_y.abs();
+    let shown = size? * scale;
+    (scale.is_finite() && (scale - 1.0).abs() > 1e-4).then(|| (shown * 100.0).round() / 100.0)
+}
+
 /// Count the preflight errors last found for the active document: `None` until its first check
 /// ends, and 0 with no document open.
 pub fn preflight_errors(app: &mut DesignApp, ctx: &egui::Context) -> Option<usize> {

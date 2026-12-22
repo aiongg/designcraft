@@ -109,6 +109,8 @@ pub(crate) const SECTIONS: &[Section] = &[
             "Interface Language",
             "Language",
             "When Scaling",
+            "Apply Scaling to Content",
+            "Adjust Scaling Percentage",
             "Include Stroke Weight",
             "Transform",
             "Dimensions Include Stroke Weight",
@@ -117,7 +119,7 @@ pub(crate) const SECTIONS: &[Section] = &[
             "Absolute Numbering (instead of Section Numbering)",
         ],
         general,
-        &["scaleStrokes", "dimensionsIncludeStroke", "transformationsAreTotals", "absolutePageNumbers"],
+        &["scaleStrokes", "whenScaling", "dimensionsIncludeStroke", "transformationsAreTotals", "absolutePageNumbers"],
     ),
     page(
         "interface",
@@ -263,7 +265,16 @@ pub(crate) const SECTIONS: &[Section] = &[
     page("notes", "Notes", &["Show Note Anchors in Layout View"], notes, &["showNoteAnchors"]),
     page("trackChanges", "Track Changes", &["Added Text (highlighted)", "Highlight"], track_changes, &["showAddedText"]),
     page("storyEditor", "Story Editor Display", &["Text Display Options", "Font Size:"], story_editor, &["storyEditorSize"]),
-    page("display", "Display Performance", &["Default View:", "Fast", "Typical", "High Quality"], display, &["displayQuality"]),
+    Section {
+        apply: Some(apply_display),
+        ..page(
+            "display",
+            "Display Performance",
+            &["Default View:", "Fast", "Typical", "High Quality", "Preserve Object-Level Display Settings"],
+            display,
+            &["displayQuality", "preserveObjectDisplay"],
+        )
+    },
     page(
         "black",
         "Appearance of Black",
@@ -295,6 +306,10 @@ pub(crate) const SECTIONS: &[Section] = &[
             "Default Relink Folder",
             "Find Missing Links When Opening",
             "Check Links When Opening Documents",
+            "Snippet Import",
+            "Position at:",
+            "Cursor Location",
+            "Original Location",
             "Saving",
             "Save documents as:",
             "DesignCraft (.designcraft)",
@@ -309,6 +324,7 @@ pub(crate) const SECTIONS: &[Section] = &[
             "relinkFolder",
             "findMissingLinks",
             "checkLinksOnOpen",
+            "snippetImportOriginalLocation",
             "saveFormat",
         ],
     ),
@@ -715,7 +731,15 @@ fn display(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
         let cur = d.s("displayQuality");
         let held = if matches!(cur.as_str(), "fast" | "typical") { cur } else { "high".to_owned() };
         choose_text(ui, d, "displayQuality", &tr("Default View:"), &held, &choices, &lang);
+        check(ui, d, "preserveObjectDisplay", &tr("Preserve Object-Level Display Settings"));
     });
+}
+
+fn apply_display(_: &mut DesignApp, d: &Dialog, apply: &mut Apply) -> Result<(), String> {
+    if let Some(on) = d.fields.get("preserveObjectDisplay").and_then(Value::as_bool) {
+        apply.ui.insert("preserveObjectDisplay".into(), json!(on));
+    }
+    Ok(())
 }
 
 fn black_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
@@ -908,7 +932,19 @@ fn general(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
             }
         }
     });
-    group(ui, &tr("When Scaling"), |ui| check(ui, d, "scaleStrokes", &tr("Include Stroke Weight")));
+    group(ui, &tr("When Scaling"), |ui| {
+        let current: &'static str = if d.s("whenScaling") == "adjustPercentage" { "adjustPercentage" } else { "applyToContent" };
+        let shown = RadioGroup::new(tr("When Scaling"), Bind::given(current)).id_salt("preferences_when_scaling").show(ui, |ui, _| {
+            Stack::new().id_salt("preferences_when_scaling_choices").show(ui, |ui, _| {
+                Radio::new("applyToContent").label(tr("Apply Scaling to Content")).show(ui);
+                Radio::new("adjustPercentage").label(tr("Adjust Scaling Percentage")).show(ui);
+            });
+        });
+        if let Some(next) = edited(shown.output.events, current) {
+            d.fields.insert("whenScaling".into(), json!(next));
+        }
+        check(ui, d, "scaleStrokes", &tr("Include Stroke Weight"));
+    });
     group(ui, &tr("Transform"), |ui| {
         check(ui, d, "dimensionsIncludeStroke", &tr("Dimensions Include Stroke Weight"));
         check(ui, d, "transformationsAreTotals", &tr("Transformations are Totals"));
@@ -1052,7 +1088,7 @@ fn autocorrect(ui: &mut Ui, d: &mut Dialog, lang: &str) {
 }
 
 /// File Handling: how often recovery data is saved, how many recent items show, and how links are made, relinked and
-/// checked.
+/// checked, and where snippets are placed.
 fn files(ui: &mut Ui, d: &mut Dialog, lang: &str) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     group(ui, &tr("Document Recovery Data"), |ui| {
@@ -1084,6 +1120,10 @@ fn files(ui: &mut Ui, d: &mut Dialog, lang: &str) {
             lang,
         );
         check(ui, d, "checkLinksOnOpen", &tr("Check Links When Opening Documents"));
+    });
+    group(ui, &tr("Snippet Import"), |ui| {
+        let captions = ["Cursor Location", "Original Location"];
+        choose_bool(ui, d, "snippetImportOriginalLocation", &tr("Position at:"), captions, lang);
     });
     group(ui, &tr("Saving"), |ui| {
         let save_format = d.s("saveFormat");

@@ -12,6 +12,7 @@
 pub mod anchored;
 mod anchors;
 pub mod catalog;
+pub mod clip_anchors;
 mod corners;
 mod frame;
 mod gradient;
@@ -236,6 +237,9 @@ pub enum LoadedKind {
     Graphic { pages: u32 },
     /// A page of another document: placed on the page, never into a frame or a table cell.
     Page,
+    /// The objects of a snippet: placed as they are, at the point clicked or where they were on their own spread
+    /// (`original`), never into a frame or a table cell. Alt stands for the other of the two.
+    Snippet { original: bool },
     /// The caption of the picture placed last; `size` is the frame a click makes.
     Caption,
 }

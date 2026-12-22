@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::LazyLock;
 
 #[cfg(not(target_arch = "wasm32"))]
-use super::place_formats::{TEXT, graphic_extensions, place_extensions};
+use super::place_formats::{SNIPPETS, TEXT, graphic_extensions, place_extensions};
 use super::{DesignApp, Value, json};
 
 /// What runs with the chosen path, on the frame the answer arrives.
@@ -777,6 +777,7 @@ static PLACE_FILTERS: LazyLock<Vec<OpenFilter>> = LazyLock::new(|| {
         OpenFilter { name: "Graphics", extensions: graphic_extensions() },
         OpenFilter { name: "Text (Word, RTF, plain, Excel, ODS)", extensions: TEXT },
         OpenFilter { name: "Video and sound", extensions: MEDIA },
+        OpenFilter { name: "Snippets", extensions: SNIPPETS },
     ]
 });
 
@@ -837,7 +838,8 @@ fn suggested_extension(name: &str) -> Option<&str> {
 /// The file a save dialog's answer writes: `picked` with the suggested extension added when it has
 /// none (Linux dialogs don't add it). A document keeps a typed `.idml` or `.designcraft` (its
 /// extension decides the format `file.save` writes) and otherwise gets the suggested one, so
-/// "Issue 3.1" saves as "Issue 3.1.idml" with IDML chosen (Preferences › Save documents as).
+/// "Issue 3.1" saves as "Issue 3.1.idml" with IDML chosen (Preferences › Save documents as). A snippet gets its extension
+/// after such a name too.
 #[cfg(not(target_arch = "wasm32"))]
 fn picked_save_path(picked: std::path::PathBuf, ext: Option<&str>) -> std::path::PathBuf {
     let Some(ext) = ext else { return picked };
@@ -847,7 +849,10 @@ fn picked_save_path(picked: std::path::PathBuf, ext: Option<&str>) -> std::path:
         }
         return crate::menus::run::with_save_extension(&picked.to_string_lossy(), ext).into();
     }
-    if picked.extension().is_some() || picked.file_name().is_none() {
+    // A snippet is named by its objects, so a dot in the name is part of it: only its own extension counts as typed.
+    let snippet = SNIPPETS.contains(&ext);
+    let typed = picked.extension().is_some_and(|typed| !snippet || typed.eq_ignore_ascii_case(ext));
+    if typed || picked.file_name().is_none() {
         return picked;
     }
     let mut s = picked.into_os_string();
