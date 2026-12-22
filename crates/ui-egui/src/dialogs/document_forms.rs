@@ -5,7 +5,7 @@
 use super::find_forms::picker;
 use super::frame_forms::{captioned, check, field, message, select, text, text_chars};
 use super::framework::Form;
-use super::{Bound, Dialog, FILE_INFO_FIELDS, SETUP_EDGES, load_color_profile};
+use super::{Bound, Dialog, FILE_INFO_FIELDS, SETUP_EDGES, adjust_options, load_color_profile, setup_size};
 use crate::DesignApp;
 use craft_behavior::ColumnWidth;
 use craft_ui_panels::sections::{GroupBox, Section};
@@ -23,7 +23,6 @@ use craft_ui_widgets::style::SurfaceKind;
 use craft_ui_widgets::text::{TextField, link_toggle};
 use designcraft_color::cms::{ColorSettings, Intent, Policy};
 use designcraft_engine::presets;
-use designcraft_geom::format_measure;
 use egui::Ui;
 use serde_json::{Value, json};
 
@@ -300,25 +299,12 @@ const BLEED_COLUMNS: &[ColumnWidth] = &[
 fn document_setup(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
-    let units = super::setup_units(d);
     let intents = captioned(&lang, &[("print", "Print"), ("web", "Web"), ("mobile", "Mobile")]);
     let show_binding = crate::show_rtl_control(app, app.session.active().is_some_and(|s| s.doc.settings.right_to_left_binding));
-    let (width, height) = (super::setup_measure(d, "width").unwrap_or(612.0), super::setup_measure(d, "height").unwrap_or(792.0));
-    let presets: Vec<(String, String)> = designcraft_doc::build::PRESETS.iter().map(|p| (p.name.to_owned(), tr(p.name))).collect();
-    let current_preset = designcraft_doc::build::PRESETS
-        .iter()
-        .find(|p| {
-            ((p.width - width).abs() < 0.5 && (p.height - height).abs() < 0.5) || ((p.width - height).abs() < 0.5 && (p.height - width).abs() < 0.5)
-        })
-        .map_or_else(|| tr("Custom"), |p| p.name.to_owned());
-    let portrait = height >= width;
-    let orientations = [
-        Entry::new("portrait".to_owned(), tr("Portrait")).icon(IconSpec::svg(crate::icons::id("orient-portrait"))),
-        Entry::new("landscape".to_owned(), tr("Landscape")).icon(IconSpec::svg(crate::icons::id("orient-landscape"))),
-    ];
     let facing = d.b("facingPages");
     let (inside, outside) = if facing { ("Inside:", "Outside:") } else { ("Left:", "Right:") };
     let mut adjust = false;
+    let before = d.fields.clone();
     Stack::new().id_salt("document_setup").fill_width().show(ui, |ui, _| {
         FieldGroup::new(tr("Document Setup")).id_salt("document_setup_fields").show(ui, |ui, _| {
             field(ui, &tr("Intent:"), "intent", |ui| select(ui, d, "intent", &tr("Intent:"), &intents, true));
@@ -345,34 +331,7 @@ fn document_setup(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
             check(ui, d, "primaryTextFrame", &tr("Primary Text Frame"), false);
         });
         Stack::new().id_salt("document_setup_size_box").fill_width().surface(SurfaceKind::Frame).pad(Pad::Regular).show(ui, |ui, _| {
-            FieldGroup::new(tr("Page Size:")).id_salt("document_setup_size").show(ui, |ui, _| {
-                field(ui, &tr("Page Size:"), "preset", |ui| {
-                    if let Some(next) = picker(ui, "preset", &tr("Page Size:"), &current_preset, &presets, false)
-                        && let Some(p) = designcraft_doc::build::PRESETS.iter().find(|p| p.name == next)
-                    {
-                        // Keep the orientation; the preset's size in the document's units.
-                        let (pw, ph) = if width > height { (p.width.max(p.height), p.width.min(p.height)) } else { (p.width, p.height) };
-                        d.fields.insert("width".into(), json!(format_measure(pw, units)));
-                        d.fields.insert("height".into(), json!(format_measure(ph, units)));
-                    }
-                });
-                field(ui, &tr("Width:"), "width", |ui| {
-                    text(ui, d, "width", &tr("Width:"), true);
-                });
-                field(ui, &tr("Height:"), "height", |ui| {
-                    text(ui, d, "height", &tr("Height:"), true);
-                });
-                field(ui, &tr("Orientation:"), "orientation", |ui| {
-                    let now = if portrait { "portrait" } else { "landscape" };
-                    let out =
-                        Segmented::new(tr("Orientation:"), Bind::given(now.to_owned()), &orientations).id_salt("document_setup_orientation").show(ui);
-                    if out.events.committed().is_some_and(|next| next != now) {
-                        let (w, h) = (d.s("width"), d.s("height"));
-                        d.fields.insert("width".into(), json!(h));
-                        d.fields.insert("height".into(), json!(w));
-                    }
-                });
-            });
+            setup_size::fields(ui, d, &lang);
         });
         GroupBox::new(tr("Margins"), None).id_salt("document_setup_margins_box").show(ui, |ui, _| {
             // Two columns with the link between them: Top and Bottom, then Inside and Outside (Left and Right).
@@ -412,6 +371,10 @@ fn document_setup(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
             message(ui, &tr("Adjust page elements to document changes"));
             adjust |= Button::new(tr("Adjust Layout")).id_salt("document_setup_adjust_button").show(ui).clicked();
         });
+        withdraw_error(d, &before);
+        if let Some(reason) = setup_size::other_error(d) {
+            setup_size::refusal(ui, &reason);
+        }
     });
     if adjust {
         d.fields.insert("adjustLayout".into(), json!(true));
@@ -423,18 +386,10 @@ fn document_setup(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
 // ---------------------------------------------------------------------------------------------------------------------
 // Adjust Layout
 
-/// A font size limit field. Every edit is written to the draft as it is typed, so OK always sees
-/// what is on screen.
-fn font_limit_field(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, enabled: bool) {
-    let shown = d.fields.get(key).and_then(|v| v.as_str().map(str::to_owned).or_else(|| v.as_f64().map(|n| format!("{n}")))).unwrap_or_default();
-    let out = TextField::new(label.to_owned(), Bind::given(shown.clone()))
-        .keeps_name(true)
-        .enabled(enabled)
-        .width_chars(8)
-        .id_salt(("adjust_layout_font_limit", key))
-        .show(ui);
-    if let Some(next) = out.events.landed().filter(|next| **next != shown) {
-        d.fields.insert(key.into(), Value::String(next.clone()));
+/// An error belongs to the input it was raised for: editing anything since `before` withdraws it.
+fn withdraw_error(d: &mut Dialog, before: &serde_json::Map<String, Value>) {
+    if d.fields.iter().any(|(k, v)| k != "error" && !k.starts_with('_') && before.get(k) != Some(v)) {
+        d.fields.remove("error");
     }
 }
 
@@ -569,20 +524,9 @@ fn adjust_layout(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
             });
         });
         GroupBox::new(tr("Options"), None).id_salt("adjust_layout_options").show(ui, |ui, _| {
-            check(ui, d, "adjustFontSize", &tr("Scale text with the page size"), true);
-            let adj_font = d.b("adjustFontSize");
-            check(ui, d, "fontSizeLimits", &tr("Limit scaled text sizes"), adj_font);
-            let limits_on = adj_font && d.b("fontSizeLimits");
-            FieldGroup::new(tr("Limit scaled text sizes")).id_salt("adjust_layout_font_limits").show(ui, |ui, _| {
-                field(ui, &tr("Min:"), "minFontSize", |ui| font_limit_field(ui, d, "minFontSize", &tr("Min:"), limits_on));
-                field(ui, &tr("Max:"), "maxFontSize", |ui| font_limit_field(ui, d, "maxFontSize", &tr("Max:"), limits_on));
-            });
-            check(ui, d, "adjustLockedContent", &tr("Include locked objects and guides"), true);
+            adjust_options::controls(ui, d, &lang, "Scale text with the page size", true);
         });
-        // An error belongs to the input it was raised for: editing anything withdraws it.
-        if d.fields.iter().any(|(k, v)| k != "error" && before.get(k) != Some(v)) {
-            d.fields.remove("error");
-        }
+        withdraw_error(d, &before);
         let err = d.s("error");
         if !err.is_empty() {
             message(ui, &err);
@@ -724,6 +668,87 @@ mod tests {
         let sent = kit::journal(&h, "layout.documentSetup").split_off(opened);
         assert_eq!(sent.len(), 1, "{sent:?}");
         assert_eq!((sent[0].1["adjustLayout"].as_bool(), sent[0].1["pages"].as_u64()), (Some(true), Some(3)));
+    }
+
+    /// Document Setup over a three-page document whose second page is 400 x 500 pt.
+    fn mixed_sizes() -> egui_kittest::Harness<'static, DesignApp> {
+        let mut app = kit::app(3, false);
+        app.run("layout.pageSize", json!({"pages": [2], "width": 400, "height": 500})).unwrap();
+        crate::dialogs::open_document_setup(&mut app);
+        kit::harness(app)
+    }
+
+    fn page_sizes(h: &egui_kittest::Harness<'_, DesignApp>) -> Vec<(f64, f64)> {
+        let doc = &h.state().session.doc().unwrap().doc;
+        doc.spreads.iter().flat_map(|sp| &sp.pages).map(|pg| (pg.width, pg.height)).collect()
+    }
+
+    /// designcraft#3518: the same size in another spelling is no edit, so a page of its own size keeps it; picking the size
+    /// shown is one, and sets every page to it.
+    #[test]
+    fn document_setup_sends_a_size_by_its_value_and_every_picked_size() {
+        let mut h = mixed_sizes();
+        let before = page_sizes(&h);
+        assert!(kit::shows(&h, "Pages have different sizes. Sending a size sets all pages to it."));
+        let in_points = format!("{} pt", before[0].0);
+        assert_ne!(kit::draft(&h).s("width"), in_points, "the test types another spelling");
+        kit::type_and_commit(&mut h, "Width:", 0, &in_points);
+        kit::click(&mut h, BUTTON, "OK", 0);
+        assert!(h.state().ui.dialog.is_none());
+        assert_eq!(page_sizes(&h), before);
+
+        crate::dialogs::open_document_setup(h.state_mut());
+        kit::steps(&mut h, 3);
+        let shown = designcraft_doc::build::PRESETS.iter().find(|p| (p.width - before[0].0).abs() < 0.5 && (p.height - before[0].1).abs() < 0.5);
+        kit::pick(&mut h, "Page Size:", shown.unwrap().name);
+        kit::click(&mut h, BUTTON, "OK", 0);
+        assert_ne!(page_sizes(&h)[1], before[1]);
+        assert!(page_sizes(&h).windows(2).all(|w| w[0] == w[1]), "{:?}", page_sizes(&h));
+        h.state_mut().run("edit.undo", json!({})).unwrap();
+        assert_eq!(page_sizes(&h), before);
+    }
+
+    /// A side over 200 in is said while it is typed, and asked about once per OK; one over 216 in is refused, with the reason
+    /// in the dialog.
+    #[test]
+    fn document_setup_asks_before_a_page_over_200_in() {
+        let mut app = kit::app(1, false);
+        crate::dialogs::open_document_setup(&mut app);
+        let mut h = kit::harness(app);
+        let before = page_sizes(&h);
+        kit::type_and_commit(&mut h, "Width:", 0, "205 in");
+        assert!(kit::shows(&h, crate::layout_report::LARGE_PAGE));
+        kit::click(&mut h, BUTTON, "OK", 0);
+        kit::click(&mut h, BUTTON, "Cancel", 0);
+        assert_eq!((kit::draft(&h).id.as_str(), page_sizes(&h)), ("documentSetup", before.clone()), "Cancel goes back to the dialog");
+        kit::type_and_commit(&mut h, "Width:", 0, "220 in");
+        kit::click(&mut h, BUTTON, "OK", 0);
+        assert!(kit::shows(&h, "page size out of range (0 < size ≤ 216 in)"));
+        assert_eq!(page_sizes(&h), before);
+        kit::type_and_commit(&mut h, "Width:", 0, "205 in");
+        kit::click(&mut h, BUTTON, "OK", 0);
+        kit::click(&mut h, BUTTON, "Use Size", 0);
+        assert!(h.state().ui.dialog.is_none());
+        assert!((page_sizes(&h)[0].0 - 205.0 * 72.0).abs() < 1e-6);
+        assert_eq!(h.state().ui.status, crate::layout_report::LARGE_PAGE);
+    }
+
+    /// The Adjust Layout button takes the text options of the last Adjust Layout dialog, also one that was cancelled.
+    #[test]
+    fn document_setup_adjusts_with_the_options_last_seen_in_adjust_layout() {
+        let mut app = kit::app(1, false);
+        crate::dialogs::open_adjust_layout(&mut app);
+        for (key, value) in
+            [("adjustFontSize", json!(true)), ("fontSizeLimits", json!(true)), ("minFontSize", json!("8")), ("maxFontSize", json!("36"))]
+        {
+            app.ui.dialog.as_mut().unwrap().fields.insert(key.into(), value);
+        }
+        crate::dialogs::cancel(&mut app);
+        crate::dialogs::open_document_setup(&mut app);
+        let mut h = kit::harness(app);
+        kit::click(&mut h, BUTTON, "Adjust Layout", 0);
+        let sent = kit::journal(&h, "layout.documentSetup").pop().unwrap().1;
+        assert_eq!((&sent["adjustFontSize"], &sent["minFontSize"], &sent["maxFontSize"]), (&json!(true), &json!(8.0), &json!(36.0)));
     }
 
     /// Regression: Document Setup's flags are check boxes with their own names (Primary Text Frame is dimmed), and the Bleed

@@ -296,6 +296,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         "imageColorSettings" => Some(super::colormgmt_forms::IMAGE_COLOR_SETTINGS),
         "profileAlert" => Some(super::colormgmt_forms::PROFILE_ALERT),
         "documentSetup" => Some(super::document_forms::DOCUMENT_SETUP),
+        super::setup_size::LARGE => Some(super::setup_size::LARGE_FORM),
         "adjustLayout" => Some(super::document_forms::ADJUST_LAYOUT),
         "fileInfo" => Some(super::document_forms::FILE_INFO),
         "findChange" => Some(super::find_forms::FIND_CHANGE),

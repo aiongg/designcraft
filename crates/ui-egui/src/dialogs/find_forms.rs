@@ -39,9 +39,14 @@ const FORMAT_BOX_HEIGHT: f32 = 50.0;
 /// How many fonts the Find/Replace Font list shows before it scrolls.
 const FONT_LIST_ROWS: usize = 8;
 
-/// A picker over `current` from `options` (value, caption), with the value picked in this pass. A value none of them has
-/// shows as the placeholder.
+/// [`picked`], when the value is another than `current`.
 pub(super) fn picker(ui: &mut Ui, salt: &str, label: &str, current: &str, options: &[(String, String)], searchable: bool) -> Option<String> {
+    picked(ui, salt, label, current, options, searchable).filter(|next| next != current)
+}
+
+/// A picker over `current` from `options` (value, caption), with the value picked in this pass, `current` included. A
+/// value none of them has shows as the placeholder.
+pub(super) fn picked(ui: &mut Ui, salt: &str, label: &str, current: &str, options: &[(String, String)], searchable: bool) -> Option<String> {
     let entries: Vec<Entry<String>> = options.iter().map(|(value, caption)| Entry::new(value.clone(), caption.clone())).collect();
     let mut picker =
         Select::new(label.to_owned(), Bind::given(current.to_owned()), &entries).keeps_name(true).id_salt(("find_picker", salt.to_owned()));
@@ -51,7 +56,7 @@ pub(super) fn picker(ui: &mut Ui, salt: &str, label: &str, current: &str, option
     if !options.iter().any(|(value, _)| value == current) {
         picker = picker.placeholder(current.to_owned());
     }
-    picker.show(ui).events.committed().cloned().filter(|next| next != current)
+    picker.show(ui).events.committed().cloned()
 }
 
 /// A line of wrapping text.

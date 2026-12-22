@@ -24,3 +24,34 @@ pub(super) fn with_size_warnings(result: Value, w: Option<f64>, h: Option<f64>) 
     out["warnings"] = if large { json!([OVER_200_IN]) } else { json!([]) };
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_over_200_in_are_taken_with_a_warning_and_over_216_in_refused() {
+        let mut s = crate::Session::new();
+        s.execute("file.new", &json!({"pages": 2})).unwrap();
+        let parent = s.doc().unwrap().doc.parents[0].id.0;
+        let commands = [
+            ("layout.documentSetup", json!({})),
+            ("layout.pageSize", json!({"pages": [2]})),
+            ("layout.parentPageSize", json!({"parent": parent, "page": 0})),
+        ];
+        for (command, on) in commands {
+            for key in ["width", "height"] {
+                let mut give = |size: f64| {
+                    let mut p = on.clone();
+                    p[key] = json!(size);
+                    s.execute(command, &p)
+                };
+                assert_eq!(give(14760.0).unwrap()["warnings"], json!([OVER_200_IN]), "{command} {key}");
+                assert_eq!(give(14400.0).unwrap()["warnings"], json!([]), "{command} {key}");
+                assert!(give(15600.0).is_err(), "{command} {key}");
+            }
+            let doc = &s.doc().unwrap().doc;
+            assert!(doc.spreads.iter().flat_map(|sp| &sp.pages).all(|pg| pg.width.max(pg.height) <= LARGE_PAGE_SIDE), "a refusal changes nothing");
+        }
+    }
+}

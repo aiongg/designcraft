@@ -770,6 +770,9 @@ pub struct UiState {
     pub status: String,
     #[serde(skip)]
     pub dialog: Option<dialogs::Dialog>,
+    /// The text and lock options of the last Adjust Layout dialog, as `layout.adjust` takes them.
+    #[serde(skip)]
+    pub adjust_options: Option<serde_json::Value>,
     /// Table › Create Table's armed table cursor: the next drag on the canvas draws the table's frame.
     #[serde(skip)]
     pub table_cursor: Option<crate::canvas::table_cursor::TableCursor>,
