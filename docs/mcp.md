@@ -278,7 +278,7 @@ files it was given rather than guarding against other software on the computer.
 | Engine | In-process `designcraft_engine::Session`, starts with an empty Letter document (`--sample` opens the sample magazine) | The app's session, through its loopback control channel ([control-protocol.md](control-protocol.md)) |
 | Rendering | `designcraft-render` (CPU) | The app's renderer |
 | Window tools (`screenshot`, `click`, `drag`, `menu_list`, `ui_inspect`, `ui_set`, `dialog_*`) | Return an error explaining how to connect | Work |
-| UI-only commands via `execute` (`view.*`, `window.*`, `help.*`, `edit.dynamicSpelling`, `links.findMissingDialog`, `links.relinkExtensionDialog`, `links.searchChosenFolder`, and `app.*` except `app.links`) | Error | Work |
+| UI-only commands via `execute` (`view.*`, `window.*`, `help.*`, `edit.dynamicSpelling`, `links.findMissingDialog`, `links.relinkExtensionDialog`, `links.searchChosenFolder`, `links.copyInfo`, `links.fileInfo`, `links.showInfo`, `links.panelOptions`, and `app.*` except `app.links`) | Error | Work |
 
 In connected mode every tool maps to a control-channel method (`engine.execute`, `ui.render`, `ui.pointer`, …), so
 what the agent does shows up live in the window. A failed request is not resent: the operation may have completed,
@@ -334,7 +334,9 @@ graphic, an id from `links.list`'s `uses`) or `story` and optional `findOthers`,
 `extension`), `links.findMissing {dirs?}`, `links.update`, `links.unlink`, `links.embed` and `links.unembed` (update,
 embed and unembed also take a list, `assets`), and `links.goTo`. `links.list {"details": true}` adds what the files
 record (colour space, profile, resolution), `links.info` gives one link's row, `links.pathText` its path as text, and
-`links.metadata` its file's EXIF, IPTC and XMP. Exports never
+`links.metadata` its file's EXIF, IPTC and XMP. The Links panel's own commands need the window: connected, `ui_inspect` ›
+`linksPanel` has the panel's rows, selection and columns, and `links.panelOptions` sets its options
+([control-protocol.md](control-protocol.md#links-panel)). Headless, `links.pathText` gives the text `links.copyInfo` copies. Exports never
 ask about links headless; their results keep their `warnings`. Details: [linked-artwork.md](linked-artwork.md).
 
 ```text
