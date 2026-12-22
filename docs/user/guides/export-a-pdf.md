@@ -68,7 +68,7 @@ A PDF page can't be larger than 200 × 200 in, with its bleed and marks. **Gener
 
 ### Flatten transparency
 
-In **Advanced**, **Transparency Flattener** chooses how transparent artwork becomes opaque in the PDF. **None** keeps transparency live. The built-in presets are **[Low Resolution]**, **[Medium Resolution]** and **[High Resolution]**; your own presets are listed after them. **Custom…** sets the options for this export only. **Print** has the same list under **Output**.
+In **Advanced**, **Transparency Flattener** chooses how transparent artwork becomes opaque in the PDF. **None** keeps transparency live, except in PDF 1.3, PDF/X-1a and PDF/X-3 files, which have no transparency and are flattened at high resolution. The built-in presets are **[Low Resolution]**, **[Medium Resolution]** and **[High Resolution]**; your own presets are listed after them. **Custom…** sets the options for this export only. **Print** has the same list under **Output**.
 
 To make a preset, choose **Edit > Transparency Flattener Presets…** and click **New…**. A new preset starts from the one selected in the list. **Set as Default** makes a preset the one that Export PDF and Print start with; Export PDF keeps the flattener you last exported with.
 

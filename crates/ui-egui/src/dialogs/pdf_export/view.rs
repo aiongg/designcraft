@@ -12,14 +12,10 @@ use craft_i18n::{WordRows, WordSet as _};
 use craft_pdf::settings::{ColorMode, CompressionSettings, PdfPreset, PdfSettings, ProfileCatalog, ProfileKind, Standard};
 use craft_theme::variant::Tone;
 use craft_ui_panels::sections::{HeaderStrength, Section};
-use craft_ui_patterns::patterns::form_dialogs::{
-    PasswordSwitches, PdfExportDialog, PdfExportHost, PdfExportWords, PdfHostDifference, PdfSection,
-};
+use craft_ui_patterns::patterns::form_dialogs::{PasswordSwitches, PdfExportDialog, PdfExportHost, PdfExportWords, PdfHostDifference, PdfSection};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
-use craft_ui_widgets::contract::{
-    Bind, Entry, Politeness, Props, Show as _, ShowContainer as _, Sizing, TooltipSpec, announce, clicked,
-};
+use craft_ui_widgets::contract::{Bind, Entry, Politeness, Props, Show as _, ShowContainer as _, Sizing, TooltipSpec, announce, clicked};
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::form::{Field, FieldGroup};
 use craft_ui_widgets::layout_components::Row;
@@ -36,7 +32,7 @@ use super::model::{self, MERGE_OFF, PASSWORD_SWITCHES, PDF_IMAGE_CLASSES};
 use super::{FLATTEN_NOTE, ID, MERGE_LIFTED, MERGE_NOTE};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
-use crate::dialogs::export_forms::marks_and_bleeds_group;
+use crate::dialogs::export_forms::{has_spread_overrides, marks_and_bleeds_group};
 use crate::dialogs::find_forms::picker;
 use crate::flattener_choice;
 use crate::i18n::tr;
@@ -98,13 +94,10 @@ const LAYOUTS: [(&str, &str); 6] = [
     ("twoUpCover", "Two-Up (Cover Page)"),
     ("twoUpContinuous", "Two-Up Continuous"),
 ];
-const LAYERS: [(&str, &str); 3] =
-    [("all", "All Layers"), ("visible", "Visible Layers"), ("visibleAndPrintable", "Visible and Printable Layers")];
+const LAYERS: [(&str, &str); 3] = [("all", "All Layers"), ("visible", "Visible Layers"), ("visibleAndPrintable", "Visible and Printable Layers")];
 
-const DOWNSAMPLING: [(&str, &str); 4] =
-    [("none", "No downsampling"), ("average", "Average"), ("subsample", "Subsample"), ("bicubic", "Bicubic")];
-const QUALITIES: [(&str, &str); 5] =
-    [("maximum", "Maximum"), ("high", "High"), ("medium", "Medium"), ("low", "Low"), ("minimum", "Minimum")];
+const DOWNSAMPLING: [(&str, &str); 4] = [("none", "No downsampling"), ("average", "Average"), ("subsample", "Subsample"), ("bicubic", "Bicubic")];
+const QUALITIES: [(&str, &str); 5] = [("maximum", "Maximum"), ("high", "High"), ("medium", "Medium"), ("low", "Low"), ("minimum", "Minimum")];
 const IMAGE_CODECS: [(&str, &str); 3] = [("auto", "Automatic"), ("jpeg", "JPEG"), ("zip", "ZIP")];
 /// The names of the monochrome codecs and profile policies the engine lists.
 const MONO_CODECS: [(&str, &str); 4] = [("zip", "ZIP"), ("ccittG3", "CCITT Group 3"), ("ccittG4", "CCITT Group 4"), ("runLength", "Run Length")];
@@ -254,6 +247,8 @@ struct Facts {
     locked: Option<String>,
     /// The pages show anything transparent.
     transparency: bool,
+    /// A spread has a flattening of its own. A book's documents aren't looked into, so it may.
+    overrides: bool,
     /// The system can open a file.
     viewer: bool,
 }
@@ -275,6 +270,7 @@ impl Facts {
             // A range the engine rejects isn't known to be one document's pages, so nothing is offered for it either.
             locked: if merges { Some(tr(&lang, MERGE_NOTE).to_owned()) } else { range.and_then(Result::err) },
             transparency: book || flattener_choice::pages_have_transparency(app, ctx, &d.s("pages"), numbering),
+            overrides: book || has_spread_overrides(app),
             viewer: app.services.open_path.is_some(),
         }
     }
@@ -741,10 +737,11 @@ impl Host<'_> {
     }
 
     fn advanced(&mut self, ui: &mut Ui) {
-        // No spread has settings of its own to ignore.
-        let reason = self.tr("No spread has its own flattener settings.");
-        self.flag(ui, "ignoreSpreadOverrides", "Ignore Spread Overrides", Some(&reason));
-        note(ui, &reason);
+        let reason = (!self.facts.overrides).then(|| self.tr("No spread has a flattening override."));
+        self.flag(ui, "ignoreSpreadOverrides", "Ignore Spread Overrides", reason.as_deref());
+        if let Some(reason) = reason {
+            note(ui, &reason);
+        }
     }
 }
 

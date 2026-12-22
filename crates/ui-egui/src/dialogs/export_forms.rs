@@ -33,7 +33,7 @@ fn note(ui: &mut Ui, text: &str) {
 }
 
 /// Whether a spread of the active document has a flattening of its own.
-fn has_spread_overrides(app: &DesignApp) -> bool {
+pub(super) fn has_spread_overrides(app: &DesignApp) -> bool {
     app.session.active().is_some_and(|st| st.doc.spreads.iter().any(|sp| sp.flatten.is_some()))
 }
 
