@@ -1,4 +1,4 @@
-use super::color::check_text_nesting;
+use super::color::{check_text_nesting, edited_gradient, gradient_param};
 use super::{Result, Session, Styles, Swatch, SwatchValue, Value, bad, json, str_param};
 
 pub(super) fn create_swatch(s: &mut Session, p: &Value) -> Result<Value> {
@@ -28,40 +28,8 @@ pub(super) fn create_swatch(s: &mut Session, p: &Value) -> Result<Value> {
 /// `swatch.create {gradient}`: a named gradient swatch. Stops take a colour swatch by name (as a
 /// swatch dragged onto the Gradient panel's stop) or a colour.
 fn create_gradient_swatch(s: &mut Session, p: &Value, g: &Value) -> Result<Value> {
-    use designcraft_color::{Gradient, GradientKind, GradientStop};
     const ID: &str = "swatch.create";
-    let kind = match g.get("kind").and_then(Value::as_str) {
-        None | Some("linear") => GradientKind::Linear,
-        Some("radial") => GradientKind::Radial,
-        Some(k) => return Err(bad(ID, format!("unknown gradient kind {k}"))),
-    };
-    let doc = &s.doc()?.doc;
-    let mut stops = Vec::new();
-    for st in g.get("stops").and_then(Value::as_array).ok_or_else(|| bad(ID, "a gradient needs stops"))? {
-        // The stop keeps the swatch, so print export writes it in that swatch's inks.
-        let (color, swatch) = match (st.get("swatch").and_then(Value::as_str), st.get("color")) {
-            (Some(n), _) => match doc.swatch(n).map(|w| &w.value) {
-                Some(SwatchValue::Gradient { .. }) => return Err(bad(ID, format!("`{n}` is a gradient; a stop takes a colour"))),
-                Some(_) => (doc.resolve_color(n, 1.0).ok_or_else(|| bad(ID, format!("`{n}` has no color")))?, Some(n.to_string())),
-                None => return Err(bad(ID, format!("no swatch named `{n}`"))),
-            },
-            (None, Some(c)) => (read_color(c).map_err(|e| bad(ID, format!("a stop has a {e}")))?, None),
-            (None, None) => return Err(bad(ID, "a stop needs a swatch or a color")),
-        };
-        let pct = |k: &str, d: f64| st.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(d).clamp(0.0, 100.0) as f32 / 100.0;
-        stops.push(GradientStop {
-            offset: pct("location", 0.0),
-            color,
-            opacity: pct("opacity", 100.0),
-            midpoint: pct("midpoint", 50.0).clamp(0.13, 0.87),
-            swatch,
-        });
-    }
-    if stops.len() < 2 {
-        return Err(bad(ID, "a gradient needs at least two stops"));
-    }
-    let mut gradient = Gradient { kind, stops };
-    gradient.sort();
+    let gradient = gradient_param(&s.doc()?.doc, g, ID)?;
     let name = str_param(p, "name").unwrap_or("New Gradient Swatch").to_string();
     s.edit(|d, _| {
         let name = Styles::unique_name(|n| d.swatch(n).is_some(), &name);
@@ -313,7 +281,8 @@ pub(super) fn add_to_swatches(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Swatch Options: rename, Name with Color Value, colour type and value, a tint swatch's tint
-/// and base — one undo step. Every use of the swatch follows a rename.
+/// and base, a gradient swatch's type and stops — one undo step. Every use of the swatch follows a
+/// rename and shows the new definition.
 pub(super) fn swatch_options(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "swatch.options";
     let name = str_param(p, "name").ok_or_else(|| bad(ID, "missing name"))?.to_string();
@@ -332,6 +301,12 @@ pub(super) fn swatch_options(s: &mut Session, p: &Value) -> Result<Value> {
     let result = s.edit(|d, _| {
         let w = d.swatch(&name).cloned().ok_or_else(|| bad(ID, format!("no swatch `{name}`")))?;
         let mut w2 = w.clone();
+        if let Some(g) = p.get("gradient") {
+            let SwatchValue::Gradient { gradient } = &w.value else {
+                return Err(bad(ID, format!("`{name}` isn't a gradient")));
+            };
+            w2.value = SwatchValue::Gradient { gradient: edited_gradient(d, g, ID, gradient)? };
+        }
         if w.locked {
             if to.as_ref().is_some_and(|t| *t != name) || with_value == Some(true) {
                 return Err(bad(ID, format!("`{name}` can't be renamed")));

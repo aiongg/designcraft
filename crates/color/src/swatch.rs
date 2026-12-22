@@ -285,6 +285,40 @@ pub fn resolve_gradient<'a>(swatches: &'a [Swatch], name: &str) -> Option<&'a Gr
     }
 }
 
+/// Why a gradient stop can't take its colour from a swatch ([`stop_color`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StopRefusal {
+    /// No swatch has that name.
+    Missing,
+    /// The swatch is a gradient.
+    Gradient,
+    /// `[None]` and `[Registration]`, or a tint of one.
+    Special,
+    /// A tint whose base is gone.
+    NoColor,
+}
+
+/// The colour a gradient stop on swatch `name` shows: that of a colour, a tint or `[Paper]`.
+pub fn stop_color(swatches: &[Swatch], name: &str) -> Result<Color, StopRefusal> {
+    let w = swatches.iter().find(|s| s.name == name).ok_or(StopRefusal::Missing)?;
+    match w.color_source(swatches).map(|s| &s.value) {
+        Some(SwatchValue::Gradient { .. }) => Err(StopRefusal::Gradient),
+        Some(SwatchValue::None | SwatchValue::Registration) => Err(StopRefusal::Special),
+        Some(SwatchValue::Paper { .. } | SwatchValue::Color { .. }) => resolve(swatches, name, 1.0).ok_or(StopRefusal::NoColor),
+        Some(SwatchValue::Tint { .. }) | None => Err(StopRefusal::NoColor),
+    }
+}
+
+/// Whether swatch `name` is `[Paper]` or a tint of it: it shows the paper colour and prints no ink.
+pub fn is_paper(swatches: &[Swatch], name: &str) -> bool {
+    swatches
+        .iter()
+        .find(|s| s.name == name)
+        .and_then(|w| w.color_source(swatches))
+        .is_some_and(|w| matches!(w.value, SwatchValue::Paper { .. }))
+}
+
 /// Tint = ink percentage: CMYK/Gray components scale; RGB and Lab mix towards white.
 pub fn apply_tint(c: Color, tint: f32) -> Color {
     let t = tint.clamp(0.0, 1.0);
