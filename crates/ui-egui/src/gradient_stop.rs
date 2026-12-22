@@ -2,7 +2,7 @@
 //! that the next plain click in the Swatches panel colours, instead of the object.
 
 use designcraft_color::swatch::{StopRefusal, resolve_gradient, stop_color};
-use designcraft_color::{Color, Gradient, GradientStop};
+use designcraft_color::{Gradient, GradientStop};
 use designcraft_doc::{AnchoredSel, Fill, ItemId, TableSel};
 use serde_json::{Value, json};
 
@@ -126,6 +126,13 @@ impl Target {
         Ok(target(paint, st.selection.items.clone(), anchored, None))
     }
 
+    /// Changes with whatever an edit of `marker` would land on: the document, the selection, the box in front or the
+    /// marker. Give it to a field as its salt and to a colour entry as its `target`, so that a drag or a typed value in
+    /// progress ends without applying when it does. An edit doesn't change it, so the field keeps the focus.
+    pub fn id(&self, marker: RampSel) -> egui::Id {
+        egui::Id::unique(("gradient-stop-target", format!("{:?}", self.key), format!("{marker:?}")))
+    }
+
     pub fn is_stroke(&self) -> bool {
         self.key.stroke
     }
@@ -154,7 +161,7 @@ pub fn stops_json(stops: &[GradientStop]) -> Vec<Value> {
             let percent = |v: f32| f64::from(v) * 100.0;
             let mut v = json!({
                 "location": percent(s.offset),
-                "color": in_range(s.color),
+                "color": s.color.in_range(),
                 "opacity": percent(s.opacity),
                 "midpoint": percent(s.midpoint),
             });
@@ -164,17 +171,6 @@ pub fn stops_json(stops: &[GradientStop]) -> Vec<Value> {
             v
         })
         .collect()
-}
-
-/// `c` with its values where the commands accept them; a document read from another format can hold others.
-fn in_range(c: Color) -> Color {
-    let unit = |v: f32| v.clamp(0.0, 1.0);
-    match c {
-        Color::Rgb { r, g, b } => Color::rgb(unit(r), unit(g), unit(b)),
-        Color::Cmyk { c, m, y, k } => Color::cmyk(unit(c), unit(m), unit(y), unit(k)),
-        Color::Gray { k } => Color::gray(unit(k)),
-        Color::Lab { l, a, b } => Color::lab(l.clamp(0.0, 100.0), a.clamp(-128.0, 127.0), b.clamp(-128.0, 127.0)),
-    }
 }
 
 /// Selects `marker` on the ramp; a stop of a gradient is armed, a midpoint disarms.
