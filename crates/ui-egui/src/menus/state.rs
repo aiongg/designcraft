@@ -49,7 +49,7 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if id == "view.proofColors" && !crate::soft_proof::available() {
         return Some(false);
     }
-    if id == "app.inkManager" {
+    if id == "app.inkManager" || id.starts_with("view.separations") {
         return Some(app.session.active().is_some());
     }
     if matches!(id, "app.packageDialog" | "app.packageBook" | "package.repairAll") {
