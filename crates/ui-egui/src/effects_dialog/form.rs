@@ -2,8 +2,8 @@
 //! which shows the same effect pages. Every control edits the dialog's draft only; OK and Cancel stay the host's.
 
 use super::{
-    FEATHER_NOTE, FEATHER_PAGES, GLOBAL_ALTITUDE, GLOBAL_LIGHT, OPENED, PAGES, is_on, level_label, mark_switched, num, preview, set, show_level,
-    summary, switch, turn_on,
+    CLOSED_SHAPE_NOTE, EDGE_PAGES, FEATHER_NOTE, FEATHER_PAGES, GLOBAL_ALTITUDE, GLOBAL_LIGHT, OPENED, PAGES, all_open_paths, is_on, level_label,
+    mark_switched, num, preview, set, show_level, summary, switch, turn_on,
 };
 use crate::DesignApp;
 use crate::dialogs::Dialog;
@@ -496,6 +496,10 @@ pub(crate) fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
                 // Feathers on the Stroke and Text levels fade from the frame's edge, not the stroke's or the glyphs'.
                 if FEATHER_PAGES.contains(&shown.as_str()) && matches!(level.as_str(), "stroke" | "text") {
                     Text::new(tr(FEATHER_NOTE)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+                }
+                // The Stroke and Text levels' effects follow what they paint, which an open path has too.
+                if EDGE_PAGES.contains(&shown.as_str()) && !matches!(level.as_str(), "stroke" | "text") && all_open_paths(view, d) {
+                    Text::new(tr(CLOSED_SHAPE_NOTE)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
                 }
             });
         });
