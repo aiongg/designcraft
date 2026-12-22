@@ -358,6 +358,7 @@ pub(super) fn link_statuses(app: &mut DesignApp, ctx: &egui::Context, doc: &Docu
             doc: std::sync::Arc::clone(&doc),
             cache: std::sync::Arc::clone(&app.session.cache),
             document: st.path.as_ref().map(std::path::PathBuf::from),
+            details: false,
         };
         let refresh = app.links_worker.rows(ctx, snapshot);
         if !refresh.verified.is_empty() {

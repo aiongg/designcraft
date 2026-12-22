@@ -180,6 +180,7 @@ impl DesignApp {
                 doc: Arc::clone(&doc),
                 cache: Arc::clone(&self.session.cache),
                 document: st.path.as_ref().map(std::path::PathBuf::from),
+                details: false,
             };
             let rows = self.links_worker.rows(ctx, snapshot);
             if !rows.verified.is_empty() {

@@ -34,6 +34,8 @@ fn supported_ink_set(bytes: &[u8]) -> bool {
 const TAG_PHOTOSHOP_RESOURCES: u16 = 34377;
 /// Photoshop `ImageSourceData`: the layers of a layered TIFF (tag 37724).
 const TAG_IMAGE_SOURCE_DATA: u16 = 37724;
+/// The embedded ICC profile (tag 34675).
+const TAG_ICC_PROFILE: u16 = 34675;
 
 /// The one-byte-per-element types the codec reads a Photoshop payload from: BYTE, ASCII, SBYTE
 /// and UNDEFINED.
@@ -60,22 +62,18 @@ fn tiff_u64(bytes: &[u8], le: bool, at: u64) -> Option<u64> {
     Some(if le { u64::from_le_bytes(s) } else { u64::from_be_bytes(s) })
 }
 
-/// The 34377 and 37724 payload bytes of the directory at `ifd_offset`, read as the codec's
-/// metadata copy reads them: a tag that is absent, of another type, or points outside the file
-/// takes no bytes. Header bytes only; allocates nothing.
-fn photoshop_payload_bytes(bytes: &[u8], le: bool, big: bool, ifd_offset: u64) -> usize {
+/// Gives `visit` each byte-typed tag ([`BYTE_TAG_TYPES`]) of the directory at `ifd_offset` with its
+/// payload, read as the codec's metadata copy reads them: a tag of another type, or one that points
+/// outside the file, is left out. Header bytes only; allocates nothing.
+fn byte_tags<'a>(bytes: &'a [u8], le: bool, big: bool, ifd_offset: u64, mut visit: impl FnMut(u16, &'a [u8])) {
     let (entry, inline) = if big { (20u64, 8u64) } else { (12u64, 4u64) };
     let first_entry = ifd_offset.checked_add(if big { 8 } else { 2 });
     let Some(n) = (if big { tiff_u64(bytes, le, ifd_offset) } else { tiff_u16(bytes, le, ifd_offset).map(u64::from) }) else {
-        return 0;
+        return;
     };
-    let mut total = 0usize;
     for i in 0..n.min(u64::from(u16::MAX)) {
         let Some(e) = first_entry.and_then(|first| first.checked_add(i.checked_mul(entry)?)) else { break };
         let (Some(tag), Some(ty)) = (tiff_u16(bytes, le, e), tiff_u16(bytes, le, e.saturating_add(2))) else { break };
-        if tag != TAG_PHOTOSHOP_RESOURCES && tag != TAG_IMAGE_SOURCE_DATA {
-            continue;
-        }
         if !BYTE_TAG_TYPES.contains(&ty) {
             continue;
         }
@@ -90,10 +88,33 @@ fn photoshop_payload_bytes(bytes: &[u8], le: bool, big: bool, ifd_offset: u64) -
             tiff_u32(bytes, le, field).map(u64::from)
         };
         if let Some(payload) = start.and_then(|at| tiff_slice(bytes, at, count)) {
-            total = total.saturating_add(payload.len());
+            visit(tag, payload);
         }
     }
+}
+
+/// The 34377 and 37724 payload bytes of the directory at `ifd_offset`; an absent tag takes none.
+fn photoshop_payload_bytes(bytes: &[u8], le: bool, big: bool, ifd_offset: u64) -> usize {
+    let mut total = 0usize;
+    byte_tags(bytes, le, big, ifd_offset, |tag, payload| {
+        if tag == TAG_PHOTOSHOP_RESOURCES || tag == TAG_IMAGE_SOURCE_DATA {
+            total = total.saturating_add(payload.len());
+        }
+    });
     total
+}
+
+/// The ICC profile of the page decoding opens, from its directory alone.
+pub(crate) fn icc_profile(bytes: &[u8]) -> Option<&[u8]> {
+    let info = craft_image_codecs::tiff_info(bytes).ok()?;
+    let page = info.default_page().and_then(|i| info.pages.get(i))?;
+    let mut icc = None;
+    byte_tags(bytes, info.little_endian, info.big_tiff, page.ifd_offset, |tag, payload| {
+        if tag == TAG_ICC_PROFILE && icc.is_none() {
+            icc = Some(payload);
+        }
+    });
+    icc
 }
 
 /// Bytes the Photoshop payloads of the page [`TiffBands::open`] opens take as metadata: it copies

@@ -6,7 +6,7 @@
 //! from a check on a worker thread: the statuses last found stay until newer ones arrive, so an
 //! unavailable share can't stop the application from repainting or accepting input.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -61,6 +61,9 @@ pub(crate) struct Snapshot {
     pub(crate) doc: Arc<Document>,
     pub(crate) cache: Arc<Cache>,
     pub(crate) document: Option<PathBuf>,
+    /// Whether the rows are to say what the graphics' bytes say too (`links.list` with
+    /// `details`). Once asked for a document, its checks go on finding them, whoever asks next.
+    pub(crate) details: bool,
 }
 
 pub(crate) struct Rows {
@@ -135,7 +138,14 @@ impl Worker {
             live,
             pool,
             Box::new(|snapshot, checks, stop| {
-                designcraft_engine::cmd::list_document_links(&snapshot.doc, &snapshot.cache, snapshot.document.as_deref(), checks, stop)
+                designcraft_engine::cmd::list_document_links(
+                    &snapshot.doc,
+                    &snapshot.cache,
+                    snapshot.document.as_deref(),
+                    checks,
+                    stop,
+                    snapshot.details,
+                )
             }),
         )
     }
@@ -190,21 +200,31 @@ fn refresh_after(took: Duration) -> Duration {
     took.clamp(REFRESH_MIN, REFRESH_MAX)
 }
 
-/// The document's rows with, where a status waits for the files, the one the last check found
-/// for the same link (the same graphic or story, at the same path).
+/// The keys of a row that only a check with [`Snapshot::details`] gives.
+const DETAIL_KEYS: [&str; 4] = ["colorSpace", "profile", "actualPpi", "createdAt"];
+
+/// The document's rows with what the last check found for the same link (the same graphic or
+/// story, at the same path): its status, where that waits for the files, and the details it has.
 fn with_statuses(document: &[Value], checked: Option<&[Value]>) -> Vec<Value> {
     let Some(checked) = checked else { return document.to_vec() };
     let link = |row: &Value| (row["asset"].as_u64(), row["story"].as_u64(), row["path"].as_str().map(str::to_owned));
-    let found: HashMap<_, &Value> = checked.iter().map(|row| (link(row), &row["status"])).collect();
+    let found: HashMap<_, &Value> = checked.iter().map(|row| (link(row), row)).collect();
     document
         .iter()
         .map(|row| {
             let mut row = row.clone();
-            if row["status"] == "checking"
-                && let Some(status) = found.get(&link(&row))
-                && let Some(fields) = row.as_object_mut()
-            {
-                fields.insert("status".into(), (*status).clone());
+            let Some(checked) = found.get(&link(&row)) else { return row };
+            let waits = row["status"] == "checking";
+            if let Some(fields) = row.as_object_mut() {
+                if waits {
+                    fields.insert("status".into(), checked["status"].clone());
+                }
+                // A detail left out isn't known yet, unlike a null one.
+                for key in DETAIL_KEYS {
+                    if let Some(value) = checked.get(key) {
+                        fields.insert(key.into(), value.clone());
+                    }
+                }
             }
             row
         })
@@ -217,6 +237,8 @@ struct Checked {
     /// As in [`Done`]: `key` names this document only while its allocation is kept.
     _pin: Weak<Document>,
     rows: Vec<Value>,
+    /// Whether `rows` were asked for with their details.
+    details: bool,
     finished: Instant,
     /// When its files are asked again.
     due: Instant,
@@ -232,6 +254,7 @@ struct Structure {
 struct InFlight {
     token: u64,
     key: Key,
+    details: bool,
     stop: Arc<AtomicBool>,
     /// When the check was told to stop.
     stopping: Option<Instant>,
@@ -256,6 +279,8 @@ pub(crate) struct State {
     in_flight: Option<InFlight>,
     /// The latest check of each document shown lately, by uid.
     checked: HashMap<u64, Checked>,
+    /// The documents, by uid, whose rows someone wants with details.
+    detailed: HashSet<u64>,
     structure: Option<Structure>,
     /// `structure` with the statuses of the check that ended at the given time (none: `None`):
     /// what the panel draws.
@@ -274,12 +299,13 @@ pub(crate) struct State {
 impl State {
     pub(crate) fn rows(&mut self, ctx: &egui::Context, snapshot: Snapshot) -> Rows {
         let key = snapshot.key;
+        if snapshot.details {
+            self.detailed.insert(key.uid);
+        }
         let mut verified = Vec::new();
         match self.worker.as_ref().map(Worker::poll) {
             Some(Poll::Done(done)) => {
-                if self.in_flight.as_ref().is_some_and(|job| job.token == done.token) {
-                    self.in_flight = None;
-                }
+                let details = self.in_flight.take_if(|job| job.token == done.token).is_some_and(|job| job.details);
                 // A check of an earlier state of the document still says how its files are: its
                 // statuses are shown while the next check runs. What it read vouches only for
                 // the bytes it compared, so that is passed on for this very state alone.
@@ -291,6 +317,7 @@ impl State {
                         key: done.key,
                         _pin: done.pin,
                         rows,
+                        details,
                         finished: done.finished,
                         due: done.finished + refresh_after(done.took),
                     });
@@ -333,12 +360,18 @@ impl State {
 
         self.note_focus(ctx.viewport_id(), ctx.input(|i| i.viewport().focused).unwrap_or(true));
 
-        let due = self.refresh_pending || self.checked.get(&key.uid).is_none_or(|checked| checked.key != key || Instant::now() >= checked.due);
+        let details = self.detailed.contains(&key.uid);
+        let due = self.refresh_pending
+            || self.checked.get(&key.uid).is_none_or(|checked| checked.key != key || (details && !checked.details) || Instant::now() >= checked.due);
         if due && self.in_flight.is_none() && self.retry_at.is_none() {
             self.next_token = self.next_token.wrapping_add(1);
             let (token, stop) = (self.next_token, Arc::new(AtomicBool::new(false)));
-            if self.worker.as_ref().is_some_and(|worker| worker.submit(Job { token, snapshot: snapshot.clone(), stop: Arc::clone(&stop) })) {
-                self.in_flight = Some(InFlight { token, key, stop, stopping: None });
+            if self
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.submit(Job { token, snapshot: Snapshot { details, ..snapshot.clone() }, stop: Arc::clone(&stop) }))
+            {
+                self.in_flight = Some(InFlight { token, key, details, stop, stopping: None });
                 self.refresh_pending = false;
             } else {
                 self.worker = None;
@@ -420,6 +453,7 @@ impl State {
             && let Some(oldest) = self.checked.iter().min_by_key(|(_, checked)| checked.finished).map(|(uid, _)| *uid)
         {
             self.checked.remove(&oldest);
+            self.detailed.remove(&oldest);
         }
     }
 
@@ -436,7 +470,7 @@ mod tests {
     use super::*;
 
     fn snapshot(key: Key) -> Snapshot {
-        Snapshot { key, doc: Arc::new(Document::new(&Default::default())), cache: Arc::new(Cache::new()), document: None }
+        Snapshot { key, doc: Arc::new(Document::new(&Default::default())), cache: Arc::new(Cache::new()), document: None, details: false }
     }
 
     fn key(uid: u64, document: usize) -> Key {
@@ -837,7 +871,7 @@ mod tests {
         let (mut state, started) = state(|_| Vec::new(), |_, _| None);
         let (_jobs, _results) = by_hand(&mut state);
         state.live = Arc::new(AtomicUsize::new(MAX_WORKERS));
-        state.in_flight = Some(InFlight { token: 7, key: key(1, 1), stop: Arc::default(), stopping: Some(Instant::now()) });
+        state.in_flight = Some(InFlight { token: 7, key: key(1, 1), details: false, stop: Arc::default(), stopping: Some(Instant::now()) });
         std::thread::sleep(SUPERSEDE_AFTER);
 
         state.rows(&ctx, snapshot(key(2, 1)));
@@ -942,7 +976,7 @@ mod tests {
         session.execute("file.place", &json!({"path": path.to_string_lossy()})).unwrap();
         age(60);
         let doc = Arc::clone(&session.doc().unwrap().doc);
-        let real = Snapshot { key: Key::new(1, &doc, None), doc, cache: Arc::clone(&session.cache), document: None };
+        let real = Snapshot { key: Key::new(1, &doc, None), doc, cache: Arc::clone(&session.cache), document: None, details: false };
         // Each worker says how much it was handed before checking.
         let (handed_tx, handed) = std::sync::mpsc::channel();
         let handed_tx = Mutex::new(handed_tx);
@@ -987,7 +1021,7 @@ mod tests {
         let (mut state, _) = state(|_| Vec::new(), |_, _| Some(Vec::new()));
         let doc = Arc::new(Document::new(&Default::default()));
         let key = Key::new(1, &doc, None);
-        let snapshot = || Snapshot { key, doc: Arc::clone(&doc), cache: Arc::new(Cache::new()), document: None };
+        let snapshot = || Snapshot { key, doc: Arc::clone(&doc), cache: Arc::new(Cache::new()), document: None, details: false };
         state.rows(&ctx, snapshot());
         for _ in 0..1000 {
             if !state.checking() {
@@ -1021,5 +1055,34 @@ mod tests {
         let status: Vec<_> = rows.iter().map(|row| row["status"].as_str().unwrap()).collect();
         assert_eq!(status, ["modified", "checking", "embedded", "checking"]);
         assert_eq!(with_statuses(&document, None), document);
+    }
+
+    /// Details asked for are looked for at once, not when the check's interval ends, and stay
+    /// while others (the canvas, for its badges) go on asking for the rows without them.
+    #[test]
+    fn details_asked_for_once_stay_for_every_caller() {
+        let ctx = egui::Context::default();
+        let (mut state, _) = state(
+            |_| vec![row(1, "checking"), row(2, "embedded")],
+            |snapshot, _| {
+                let mut rows = vec![row(1, "ok"), row(2, "embedded")];
+                if snapshot.details {
+                    rows[0]["profile"] = Value::Null;
+                    rows[1]["profile"] = json!("Some RGB");
+                }
+                Some(rows)
+            },
+        );
+        let detailed = |document| Snapshot { details: true, ..snapshot(key(1, document)) };
+        let profiles = |rows: &Rows| rows.values.iter().map(|row| row.get("profile").cloned()).collect::<Vec<_>>();
+        let found = [Some(Value::Null), Some(json!("Some RGB"))];
+        assert_eq!(profiles(&settle(&mut state, &ctx, key(1, 1))), [None, None]);
+
+        state.rows(&ctx, detailed(1));
+        assert!(state.checking(), "a check with details is due");
+        assert_eq!(profiles(&settle(&mut state, &ctx, key(1, 1))), found);
+        // An edit is checked for a caller that wants none.
+        let rows = settle(&mut state, &ctx, key(1, 2));
+        assert_eq!((profiles(&rows), statuses(&rows)), (found.to_vec(), vec!["ok".to_string(), "embedded".to_string()]));
     }
 }

@@ -483,7 +483,7 @@ fn anchored_chain(d: &Document, id: ItemId) -> Option<(StoryId, Vec<&Item>)> {
 }
 
 /// [`is_locked`] as the error a command returns; an object in a graphic cell is refused too.
-fn check_unlocked(s: &Session, a: AnchoredSel, cmd: &str) -> Result<()> {
+pub(super) fn check_unlocked(s: &Session, a: AnchoredSel, cmd: &str) -> Result<()> {
     if let Some(c) = a.cell
         && is_graphic_cell(&s.doc()?.doc, a.story, c)
     {
