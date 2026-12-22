@@ -418,6 +418,11 @@ impl Graphic {
         Some((region, true))
     }
 
+    /// Whether Auto-Fit fits this graphic by Content-Aware Fit.
+    pub fn is_content_aware(&self) -> bool {
+        self.content_aware && self.auto_fit == Fitting::FillProportionally
+    }
+
     /// The area the graphic is fitted into: `frame` (the frame's inner rect) grown by the crop
     /// amounts. `None` when they leave less than [`MIN_FITTING_SIDE`] in either direction.
     pub fn fitting_area(&self, frame: Rect) -> Option<Rect> {

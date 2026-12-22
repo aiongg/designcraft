@@ -19,7 +19,7 @@ use crate::cmd::import_param::ImportParam;
 use crate::cmd::links::{FileLink, flat_raster, give_placed};
 use crate::cmd::native_links::Pending;
 use crate::cmd::place_target::{Holds, check_named, refuse_locked, target};
-use crate::cmd::{graphic_layers, imagecolor, page_list};
+use crate::cmd::{content_fit, graphic_layers, imagecolor, page_list};
 use crate::place_cursor::{PlacementChoices, STEP_LOAD, STEP_PLACE, STEP_REPLACE};
 
 pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
@@ -283,7 +283,7 @@ fn fill_frame(
     let r = it.inner_bounds();
     let k = (r.width() / size.0).max(r.height() / size.1);
     let fill = Affine::translate((r.x0 + (r.width() - size.0 * k) / 2.0, r.y0 + (r.height() - size.1 * k) / 2.0)) * Affine::scale(k);
-    let xf = in_place_of(it, size).unwrap_or(fill);
+    let xf = in_place_of(it, size, new.as_deref()).unwrap_or(fill);
     validate_placement(size, r, xf, command)?;
     it.content = Content::Graphic(Graphic { color, layer_options, ..replacing_graphic(it, asset, size, xf) });
     // What the frame remembered of a video is not this picture's.
@@ -414,13 +414,14 @@ pub(crate) fn pdf_page(s: &mut Session, p: &Value) -> Result<Value> {
         for (id, asset, size) in next {
             let fresh = AssetId(d.alloc());
             let aid = d.add_asset(Asset { id: fresh, ..asset });
+            let picture = d.assets.get(&aid).cloned();
             let it = d.item_mut(id).ok_or(designcraft_doc::DocError::NoItem(id))?;
             let (bw, bh) = size;
             let r = it.inner_bounds();
             let k = (r.width() / bw).max(r.height() / bh);
             let (gw, gh) = (bw * k, bh * k);
             let fill = Affine::translate((r.x0 + (r.width() - gw) / 2.0, r.y0 + (r.height() - gh) / 2.0)) * Affine::scale(k);
-            let xf = in_place_of(it, size).unwrap_or(fill);
+            let xf = in_place_of(it, size, picture.as_deref()).unwrap_or(fill);
             validate_placement(size, r, xf, C)?;
             // The same file, so its layer options still apply.
             let layer_options = shown_graphic(it).and_then(|(g, _)| g.layer_options.clone());
@@ -642,12 +643,12 @@ pub(super) fn insert_graphic(
     Ok(id)
 }
 
-/// Where a graphic of natural `size` goes when it replaces the one `frame` shows (in the frame, or
-/// as the one graphic pasted into it): over the same area, scaled to cover it and centred on it,
-/// so the frame's crop and zoom carry over. An edited copy of the same picture lands exactly where
+/// Where `picture`, a graphic of natural `size`, goes when it replaces the one `frame` shows (in the
+/// frame, or as the one graphic pasted into it): over the same area, scaled to cover it and centred
+/// on it, so the frame's crop and zoom carry over. An edited copy of the same picture lands exactly where
 /// the old one was. With Auto-Fit on, the frame's fitting and Align From place it instead, as they
 /// would on the next resize. `None` when the frame shows no graphic, or the result isn't finite.
-fn in_place_of(frame: &Item, size: (f64, f64)) -> Option<Affine> {
+fn in_place_of(frame: &Item, size: (f64, f64), picture: Option<&Asset>) -> Option<Affine> {
     let (old, outer) = shown_graphic(frame)?;
     let ((ow, oh), (nw, nh)) = (old.size, size);
     // Written so a NaN size fails too.
@@ -659,7 +660,7 @@ fn in_place_of(frame: &Item, size: (f64, f64)) -> Option<Affine> {
     let xf = if old.auto_fit == designcraft_doc::Fitting::None {
         xf
     } else {
-        Graphic { size, xf, ..old.clone() }.fitted(frame.inner_bounds(), old.auto_fit)?
+        content_fit::auto_fitted(&Graphic { size, xf, ..old.clone() }, frame.inner_bounds(), picture)?
     };
     xf.as_coeffs().iter().all(|n| n.is_finite()).then_some(xf)
 }

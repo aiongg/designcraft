@@ -1522,6 +1522,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
                 d.add_asset(replacement)
             };
 
+            let pictures = super::content_fit::Pictures::of(d);
             let it = d.item_mut(iid).ok_or_else(|| bad("links.relink", "no such item"))?;
             let frame = it.inner_bounds();
             let Content::Graphic(g) = &mut it.content else {
@@ -1535,7 +1536,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
             if flat {
                 g.layer_options = None;
             }
-            size::resize(g, designcraft_doc::assets::GraphicBox::Fixed(frame), natural, preserve);
+            size::resize(g, designcraft_doc::assets::GraphicBox::Fixed(frame), natural, preserve, &pictures);
             import::keep_item_layers(it, &fresh, &old_mime);
             chosen.give(it);
 

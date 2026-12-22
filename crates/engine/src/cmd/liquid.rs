@@ -97,6 +97,7 @@ fn apply_inner(d: &mut Document, sr: SpreadRef, pi: usize, old: Rect, vguides: O
         (0.0, 0.0)
     };
     let strokes = false;
+    let pictures = super::content_fit::Pictures::of(d);
     let Some(sp) = d.spread_mut(sr) else { return };
     for (idx, it) in sp.items.iter_mut().enumerate() {
         let b = it.bounds();
@@ -126,14 +127,11 @@ fn apply_inner(d: &mut Document, sr: SpreadRef, pi: usize, old: Rect, vguides: O
             // The frame stretches; content keeps its size unless the frame auto-fits it.
             let inner = it.xf.inverse() * m * it.xf;
             super::object::bake(it, inner);
-            let ib = it.inner_bounds();
             if let Content::Graphic(g) = &mut it.content {
                 let o = inner * designcraft_geom::Point::ZERO;
                 g.xf = Affine::translate(o.to_vec2()) * g.xf;
-                if let Some(xf) = g.fitted(ib, g.auto_fit) {
-                    g.xf = xf;
-                }
             }
+            pictures.refit(it);
         }
     }
 }
