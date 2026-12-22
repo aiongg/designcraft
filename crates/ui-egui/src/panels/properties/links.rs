@@ -221,9 +221,11 @@ pub fn update_links(app: &mut DesignApp, target: Value) {
 /// The names of the linked text files `links.update target` would read again over edits made
 /// in the layout: stories edited here whose files changed too.
 pub(crate) fn edited_linked_stories(app: &mut DesignApp, target: &Value) -> Vec<String> {
-    let several = target.get("stories").and_then(Value::as_array).into_iter().flatten();
-    let stories: Vec<u64> = target.get("story").into_iter().chain(several).filter_map(Value::as_u64).collect();
-    let all = stories.is_empty() && target.get("asset").is_none() && target.get("assets").is_none();
+    // As `links.update` reads them: a null parameter isn't given, and without any it updates everything.
+    let given = |key: &str| target.get(key).filter(|value| !value.is_null());
+    let several = given("stories").and_then(Value::as_array).into_iter().flatten();
+    let stories: Vec<u64> = given("story").into_iter().chain(several).filter_map(Value::as_u64).collect();
+    let all = ["asset", "assets", "story", "stories"].into_iter().all(|key| given(key).is_none());
     let wanted = |r: &Value| (all || r["story"].as_u64().is_some_and(|story| stories.contains(&story))) && r["edited"] == true;
     // Which linked stories were edited in the layout is in the document. Only when one was are
     // the files asked whether it changed too: `links.list` asks every linked file, on this
@@ -239,8 +241,8 @@ pub(crate) fn edited_linked_stories(app: &mut DesignApp, target: &Value) -> Vec<
     rows.iter().filter(|r| wanted(r) && r["status"] == "modified").filter_map(|r| r["name"].as_str().map(str::to_owned)).collect()
 }
 
-/// Run `links.update`; its first warning goes to the status bar. The command takes the listed graphics in one undo
-/// step, but one story at a time: each of `target`'s `stories` is a run, and an undo step, of its own.
+/// Runs `links.update` with `target`: one call and one undo step for all the graphics and stories it names. The first
+/// warning goes to the status bar.
 pub(crate) fn run_update_links(app: &mut DesignApp, target: Value) -> Result<Value, String> {
     let r = app.run("links.update", target)?;
     if let Some(w) = r["warnings"].as_array().and_then(|w| w.first()).and_then(Value::as_str) {

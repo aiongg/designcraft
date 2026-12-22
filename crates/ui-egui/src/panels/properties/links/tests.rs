@@ -772,6 +772,9 @@ fn links_update_of_graphics_and_an_edited_story_asks_before_anything_changes() {
     let before = pixels(&app, assets[0]);
     let steps = undo(&app);
 
+    // A null list isn't given, so this updates everything, the edited story too.
+    assert_eq!(edited_linked_stories(&mut app, &json!({"assets": null})), ["note.txt"]);
+    assert!(edited_linked_stories(&mut app, &json!({"asset": assets[0].0, "stories": null})).is_empty());
     menu::run(&mut app, Run::Update(json!({"assets": [assets[0].0], "stories": [story.0]})));
     assert_eq!(app.ui.dialog.as_ref().map(|d| (d.id.as_str(), d.s("files"))), Some(("updateLink", "note.txt".to_owned())));
     assert_eq!((text(&app, story).as_str(), pixels(&app, assets[0])), ("Mine", before));
