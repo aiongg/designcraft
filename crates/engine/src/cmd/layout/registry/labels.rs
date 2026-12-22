@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use designcraft_doc::PageLabel;
 
-use super::super::parents::parent_ref;
+use super::super::parents::parents_param;
 use super::super::{CommandSpec, LAYER_COLORS, Result, Value, bad, cmd, has_doc, json};
 use super::{distinct_pages, page_indices};
 
@@ -16,26 +16,28 @@ pub(super) fn specs() -> Vec<CommandSpec> {
         "Color Label",
         ["Layout", "Pages"],
         None,
-        "{pages?: [0-based page indices] | parent?: id|\"A-Parent\"|\"A\" (one of the two), color: \"none\" | \"parent\" (pages only: the label of the page's parent) | Light Blue|Red|Green|Blue|Yellow|Magenta|Cyan|Gray|Black|Orange|Dark Green|Teal|Tan|Brown|Violet|Gold} → {labelled} — the colour label the Pages panel shows under a page; a parent's label shows on every page based on it that has none of its own",
+        "{pages?: [0-based page indices] | parent?: id|\"A-Parent\"|\"A\" | parents?: [id|\"A-Parent\"|\"A\"] (one of the three), color: \"none\" | \"parent\" (pages only: the label of the page's parent) | Light Blue|Red|Green|Blue|Yellow|Magenta|Cyan|Gray|Black|Orange|Dark Green|Teal|Tan|Brown|Violet|Gold} → {labelled} — the colour label the Pages panel shows under a page; a parent's label shows on every page based on it that has none of its own",
         has_doc,
         |s, p| {
             let label = label_param(p)?;
-            let given = |k: &str| p.get(k).is_some_and(|v| !v.is_null());
-            match (given("pages"), given("parent")) {
-                (true, true) => return Err(bad(ID, "give pages or parent, not both")),
-                (false, false) => return Err(bad(ID, "give pages or parent")),
+            let doc = &s.doc()?.doc;
+            let parents = parents_param(ID, doc, p)?;
+            match (p.get("pages").is_some_and(|v| !v.is_null()), &parents) {
+                (true, Some(_)) => return Err(bad(ID, "give pages or parent, not both")),
+                (false, None) => return Err(bad(ID, "give pages or parent")),
                 _ => {}
             }
-            let doc = &s.doc()?.doc;
-            if given("parent") {
-                let id = parent_ref(ID, doc, p.get("parent"))?.flatten().ok_or_else(|| bad(ID, "`parent` names a parent"))?;
+            if let Some(parents) = parents {
                 let Some(label) = label else { return Err(bad(ID, "a parent page has no parent colour")) };
+                let own = Some(label).filter(|l| *l != PageLabel::None);
                 return s.edit(|d, _| {
-                    let at = d.parent_index(id).ok_or_else(|| bad(ID, "no such parent"))?;
-                    if let Some(info) = d.parents.get_mut(at).and_then(|sp| Arc::make_mut(sp).parent.as_mut()) {
-                        info.color_label = Some(label).filter(|l| *l != PageLabel::None);
+                    for id in &parents {
+                        let at = d.parent_index(*id).ok_or_else(|| bad(ID, "no such parent"))?;
+                        if let Some(info) = d.parents.get_mut(at).and_then(|sp| Arc::make_mut(sp).parent.as_mut()) {
+                            info.color_label.clone_from(&own);
+                        }
                     }
-                    Ok(json!({"labelled": 1}))
+                    Ok(json!({"labelled": parents.len()}))
                 });
             }
             let pages = page_indices(ID, doc.page_count(), p)?;
@@ -100,6 +102,27 @@ mod tests {
     }
 
     #[test]
+    fn several_parents_are_labelled_in_one_step() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 1})).unwrap();
+        for prefix in ["B", "C", "D"] {
+            s.execute("layout.parents.new", &json!({"prefix": prefix})).unwrap();
+        }
+        s.execute("layout.pages.colorLabel", &json!({"parent": "B", "color": "Red"})).unwrap();
+        let labels = |s: &Session| -> Vec<Option<String>> {
+            let parents = &s.doc().unwrap().doc.parents;
+            parents.iter().map(|p| p.parent.as_ref().unwrap().color_label.as_ref().map(|l| l.name().to_owned())).collect()
+        };
+        let before = labels(&s);
+        let c = s.doc().unwrap().doc.parents[2].id.0;
+        let r = s.execute("layout.pages.colorLabel", &json!({"parents": ["B", c, "D-Parent"], "color": "Teal"})).unwrap();
+        assert_eq!(r, json!({"labelled": 3}));
+        assert_eq!(labels(&s), [None, Some("Teal"), Some("Teal"), Some("Teal")].map(|l| l.map(str::to_owned)));
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(labels(&s), before, "one step");
+    }
+
+    #[test]
     fn a_refused_label_changes_neither_the_document_nor_the_undo_stack() {
         let mut s = Session::new();
         s.execute("file.new", &json!({"pages": 2})).unwrap();
@@ -110,6 +133,9 @@ mod tests {
             (json!({"parent": parent, "color": "parent"}), "no parent colour"),
             (json!({"pages": [0], "color": "Mauve"}), "Light Blue"),
             (json!({"pages": [0], "parent": parent, "color": "Red"}), "not both"),
+            (json!({"pages": [0], "parents": [parent], "color": "Red"}), "not both"),
+            (json!({"parents": [parent, 9999], "color": "Red"}), "no parent with id 9999"),
+            (json!({"parents": [], "color": "Red"}), "names no parent"),
             (json!({"pages": [0, 7], "color": "Red"}), "no page 7"),
             (json!({"pages": [], "color": "Red"}), "no page"),
             (json!({"color": "Red"}), "give pages or parent"),

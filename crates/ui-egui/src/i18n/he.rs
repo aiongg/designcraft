@@ -203,6 +203,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Allow Document Pages to Shuffle", "אפשור ערבול של עמודי המסמך"),
     ("Delete Parent Spread", "מחיקת כפולת אב"),
     ("Delete Parent Spreads", "מחיקת כפולות אב"),
+    ("Duplicate Parent Spreads", "שכפול כפולות אב"),
     ("Save As Parent", "שמירה כעמוד אב"),
     ("Select Unused Parents", "בחירת עמודי אב שאינם בשימוש"),
     ("Hide Parent Items", "הסתרת פריטי אב"),

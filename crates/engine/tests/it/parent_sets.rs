@@ -233,7 +233,7 @@ fn several_parents_are_duplicated_in_one_step() {
         (json!({"parents": []}), "names no parent"),
         (json!({"parents": "A"}), "list"),
         (json!({"parents": ["A", "Q"]}), "no parent named `Q`"),
-        (json!({"parents": ["A", null]}), "names the parent"),
+        (json!({"parents": ["A", null]}), "names a parent"),
         (json!({"parent": "A", "parents": ["B"]}), "not both"),
         (json!({}), "names the parent"),
     ] {
@@ -328,8 +328,24 @@ fn parent_items_are_hidden_on_whole_spreads() {
     assert_eq!(run(&mut s, ID, json!({"parent": "B", "show": false})), json!({"changed": 1}));
     assert!((0..2).all(|pi| shown(doc(&s), SpreadRef::Parent(1), pi).is_empty()));
 
+    // Several parents: C is hidden already, so two change, in one step.
+    run(&mut s, ID, json!({"parent": "B", "show": true}));
+    for prefix in ["C", "D"] {
+        run(&mut s, "layout.parents.new", json!({"prefix": prefix, "basedOn": "A"}));
+    }
+    run(&mut s, ID, json!({"parent": "C", "show": false}));
+    let hidden = |s: &Session| doc(s).parents.iter().map(|sp| sp.pages.iter().all(|p| !p.show_parent_items)).collect::<Vec<_>>();
+    assert_eq!(run(&mut s, ID, json!({"parents": ["B", "C", "D-Parent"], "show": false})), json!({"changed": 2}));
+    assert_eq!(hidden(&s), [false, true, true, true]);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(hidden(&s), [false, false, true, false]);
+
     for (params, why) in [
         (json!({"pages": [0], "parent": "B", "show": true}), "not both"),
+        (json!({"pages": [0], "parents": ["B"], "show": true}), "not both"),
+        (json!({"parent": "B", "parents": ["C"], "show": true}), "not both"),
+        (json!({"parents": ["C", 9999], "show": true}), "no parent with id 9999"),
+        (json!({"parents": [], "show": true}), "names no parent"),
         (json!({"show": true}), "give `pages` or `parent`"),
         (json!({"pages": [], "show": true}), "names no page"),
         (json!({"parent": "[None]", "show": true}), "names a parent"),

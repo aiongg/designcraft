@@ -74,6 +74,14 @@ fn several_parents_are_selected_and_deleted_together() {
         undo(&mut h);
         assert_eq!((prefixes(&h).as_str(), applied(&h).as_str()), ("ABCDE", "BDA"), "one step");
 
+        click(&mut h, "A-Parent");
+        click_mods(&mut h, "C-Parent", Modifiers::COMMAND);
+        right_click(&mut h, "C-Parent");
+        click(&mut h, "Duplicate Parent Spreads");
+        assert_eq!((prefixes(&h).as_str(), chosen(&h).as_str()), ("ABCDEFG", "FG"), "list: {vertical}");
+        undo(&mut h);
+        assert_eq!(prefixes(&h), "ABCDE", "one step");
+
         for clear in ["[None]", "Page 2"] {
             click(&mut h, "C-Parent");
             assert_eq!(chosen(&h), "C");
@@ -342,4 +350,54 @@ fn the_layout_menu_acts_on_the_selection_of_the_panel() {
     click(&mut h, "Page 2");
     choose(&mut h, "layout.pages.parentItems");
     assert_eq!(pages(&h), [true; 4], "a page picked while a parent is edited goes before that parent");
+}
+
+/// Color Label and Hide Parent Items act on every selected parent in one step, from the menu of one of them and from
+/// Layout › Pages; the menu of a parent that is not selected acts on that one alone.
+#[test]
+fn the_label_and_the_hidden_items_are_set_on_every_selected_parent() {
+    /// The prefixes of the parents that hide their base's items, and of those with a colour label.
+    fn set(h: &Installed) -> [String; 2] {
+        let doc = document(h);
+        let of = |test: fn(&designcraft_doc::Spread) -> bool| {
+            doc.parents.iter().filter(|sp| test(sp)).filter_map(|sp| sp.parent.as_ref().map(|info| info.prefix.clone())).collect()
+        };
+        [
+            of(|sp| sp.pages.iter().all(|page| !page.show_parent_items)),
+            of(|sp| sp.parent.as_ref().is_some_and(|info| info.color_label.is_some())),
+        ]
+    }
+    let none = ["", ""];
+    for vertical in [true, false] {
+        let mut h = panel(2, false, 4, vertical);
+        for parent in ["B", "C", "D"] {
+            h.state_mut().run("layout.parents.options", json!({"parent": parent, "basedOn": "A"})).unwrap();
+        }
+        steps(&mut h, 3);
+        click(&mut h, "B-Parent");
+        click_mods(&mut h, "D-Parent", Modifiers::SHIFT);
+
+        right_click(&mut h, "C-Parent");
+        click(&mut h, "Hide Parent Items");
+        assert_eq!(set(&h), ["BCD", ""], "list: {vertical}");
+        undo(&mut h);
+        assert_eq!(set(&h), none, "one step");
+        crate::menus::activate(h.state_mut(), "layout.pages.parentItems", &serde_json::Value::Null);
+        steps(&mut h, 4);
+        assert_eq!(set(&h), ["BCD", ""], "from the Layout menu, list: {vertical}");
+        undo(&mut h);
+
+        right_click(&mut h, "C-Parent");
+        for row in ["Page Attributes", "Color Label", "Teal"] {
+            click(&mut h, row);
+        }
+        assert_eq!(set(&h), ["", "BCD"], "list: {vertical}");
+        undo(&mut h);
+        assert_eq!(set(&h), none, "one step");
+
+        click(&mut h, "B-Parent");
+        right_click(&mut h, "D-Parent");
+        click(&mut h, "Hide Parent Items");
+        assert_eq!(set(&h), ["D", ""], "D is not selected, list: {vertical}");
+    }
 }

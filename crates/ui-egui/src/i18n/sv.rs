@@ -938,6 +938,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Allow Document Pages to Shuffle", "Tillåt omflyttning av dokumentets sidor"),
     ("Delete Parent Spread", "Radera mallsideuppslag"),
     ("Delete Parent Spreads", "Radera mallsideuppslagen"),
+    ("Duplicate Parent Spreads", "Duplicera mallsideuppslagen"),
     ("Save As Parent", "Spara som mallsida"),
     ("Select Unused Parents", "Markera oanvända mallsidor"),
     ("Hide Parent Items", "Dölj mallsideobjekt"),

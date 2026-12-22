@@ -41,6 +41,33 @@ pub(super) fn parent_ref(cmd: &str, d: &designcraft_doc::Document, v: Option<&Va
     }
 }
 
+/// The parents a command was given as `parent` or as the list `parents`, each once, in the order given; `None` with
+/// neither. Every one of them must exist.
+pub(super) fn parents_param(cmd: &str, d: &designcraft_doc::Document, p: &Value) -> Result<Option<Vec<SpreadId>>> {
+    let one = |v: &Value| parent_ref(cmd, d, Some(v))?.flatten().ok_or_else(|| bad(cmd, "[None] is not a parent: each one names a parent"));
+    let given = |k: &str| p.get(k).filter(|v| !v.is_null());
+    match (given("parent"), given("parents")) {
+        (Some(_), Some(_)) => Err(bad(cmd, "give `parent` or `parents`, not both")),
+        (None, None) => Ok(None),
+        (Some(v), None) => Ok(Some(vec![one(v)?])),
+        (None, Some(v)) => {
+            let list = v.as_array().ok_or_else(|| bad(cmd, "`parents` is a list of parents"))?;
+            if list.is_empty() {
+                return Err(bad(cmd, "`parents` names no parent"));
+            }
+            let mut seen = std::collections::HashSet::new();
+            let mut out = Vec::new();
+            for v in list {
+                let parent = one(v)?;
+                if seen.insert(parent) {
+                    out.push(parent);
+                }
+            }
+            Ok(Some(out))
+        }
+    }
+}
+
 /// Whether a parent other than index `except` is labelled `label` (`A-Parent`). Parents may share
 /// a prefix, but a label names one parent.
 pub(super) fn parent_label_taken(d: &designcraft_doc::Document, label: &str, except: Option<usize>) -> bool {
