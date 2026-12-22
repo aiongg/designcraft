@@ -211,7 +211,7 @@ impl<'a> Ex<'a> {
             weight: Some(s.weight),
             color: Some(self.sw(&s.color)),
             tint: Some(color_percent(s.tint)),
-            kind: Some(self.stroke_type(&s.kind, true)),
+            kind: Some(self.stroke_type(&s.kind, s.is_visible())),
             ..craft_idml::model::StrokeValues::default()
         };
         if s.gap_color != designcraft_color::swatch::NONE || s.gap_tint != 1.0 {
@@ -221,7 +221,9 @@ impl<'a> Ex<'a> {
         out
     }
 
-    fn apply_partial_cell_stroke(&self, out: &mut craft_idml::model::StrokeValues, attrs: &designcraft_doc::CellStrokeAttrs) {
+    /// `shows`: the style draws this stroke, if it has a weight and a colour; one it doesn't set can
+    /// come from elsewhere.
+    fn apply_partial_cell_stroke(&self, out: &mut craft_idml::model::StrokeValues, attrs: &designcraft_doc::CellStrokeAttrs, shows: bool) {
         if let Some(value) = attrs.weight {
             out.weight = Some(value);
         }
@@ -232,7 +234,7 @@ impl<'a> Ex<'a> {
             out.tint = Some(color_percent(value));
         }
         if let Some(value) = &attrs.kind {
-            out.kind = Some(self.stroke_type(value, true));
+            out.kind = Some(self.stroke_type(value, shows && partly_visible(attrs)));
         }
         if let Some(value) = &attrs.gap_color {
             out.gap_color = Some(self.sw(value));
@@ -257,9 +259,9 @@ impl<'a> Ex<'a> {
 
     fn map_alt_stroke_attrs(&self, attrs: &designcraft_doc::AltStrokesAttrs) -> craft_idml::model::AlternatingStrokeValues {
         let mut first = craft_idml::model::StrokeValues::default();
-        self.apply_partial_cell_stroke(&mut first, &attrs.first_stroke);
+        self.apply_partial_cell_stroke(&mut first, &attrs.first_stroke, attrs.first != Some(0));
         let mut next = craft_idml::model::StrokeValues::default();
-        self.apply_partial_cell_stroke(&mut next, &attrs.next_stroke);
+        self.apply_partial_cell_stroke(&mut next, &attrs.next_stroke, attrs.next != Some(0));
         craft_idml::model::AlternatingStrokeValues {
             first_count: attrs.first.map(f64::from),
             next_count: attrs.next.map(f64::from),
@@ -293,7 +295,7 @@ impl<'a> Ex<'a> {
                 }
             }
             for (slot, attrs) in edge_strokes.iter_mut().zip(&cs.strokes) {
-                self.apply_partial_cell_stroke(slot, attrs);
+                self.apply_partial_cell_stroke(slot, attrs, true);
             }
             let base = cs.based_on.as_deref().unwrap_or(designcraft_doc::NO_CELL_STYLE);
             let model = craft_idml::model::CellStyleValues {
@@ -345,7 +347,7 @@ impl<'a> Ex<'a> {
                 }
             }
             for (slot, attrs) in border_strokes.iter_mut().zip(&ts.borders) {
-                self.apply_partial_cell_stroke(slot, attrs);
+                self.apply_partial_cell_stroke(slot, attrs, true);
             }
             let mut row_fills = craft_idml::model::AlternatingFillValues::default();
             if let Some(a) = &ts.alt_rows {
@@ -659,6 +661,11 @@ pub(super) fn toc_styles_out(d: &designcraft_doc::Document) -> Vec<TocOut> {
 /// A style's `{prefix}StrokeOverprint` and `{prefix}StrokeGapOverprint`: its own value, else the one of the stroke
 /// `base` it sets on every side. A false is written too, so it overrides a parent style's true; a flag the style
 /// leaves unset is left out.
+/// Can a stroke with these settings show?
+pub(crate) fn partly_visible(attrs: &designcraft_doc::CellStrokeAttrs) -> bool {
+    attrs.weight.is_none_or(|weight| weight > 0.0) && attrs.color.as_deref() != Some(designcraft_color::swatch::NONE)
+}
+
 fn set_stroke_overprints(el: &mut El, prefix: &str, base: Option<&designcraft_doc::CellStroke>, attrs: &designcraft_doc::CellStrokeAttrs) {
     let flags =
         [(attrs.overprint, base.map(|b| b.overprint), "StrokeOverprint"), (attrs.gap_overprint, base.map(|b| b.gap_overprint), "StrokeGapOverprint")];

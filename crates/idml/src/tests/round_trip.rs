@@ -650,7 +650,7 @@ fn what_is_left_out_is_named() {
     };
     assert!(named(&|_| ()).is_empty());
     assert!(named(&|d| in_cell(d, |_| ())).is_empty());
-    let cases: [(&dyn Fn(&mut Document), &str); 11] = [
+    let cases: [(&dyn Fn(&mut Document), &str); 13] = [
         (&|d| in_cell(d, |s| s.paras[0].para.korean_char_breaks = Some(true)), "Korean"),
         (&|d| std::sync::Arc::make_mut(&mut d.styles).paragraph[0].chars.ruby_adjust_leading = Some(true), "Ruby Adjusts Leading"),
         (&|d| std::sync::Arc::make_mut(&mut d.styles).paragraph[0].shortcut = "Ctrl+1".into(), "shortcuts"),
@@ -658,6 +658,17 @@ fn what_is_left_out_is_named() {
         (&|d| d.settings.margin_color = [1, 2, 3], "colours of guides"),
         (&|d| std::sync::Arc::make_mut(&mut d.styles).paragraph[0].chars.otf_features = Some(vec!["swsh".into(), "ss01".into()]), "OpenType"),
         (&|d| in_cell(d, |s| s.paras[0].para.grid_reference = Some(Default::default())), "grid reference"),
+        (
+            &|d| {
+                in_cell(d, |s| {
+                    let p = &mut s.paras[0].para;
+                    (p.grid_reference, p.grid_align) = (Some(Default::default()), Some(designcraft_doc::GridAlign::None));
+                });
+            },
+            "grid reference",
+        ),
+        // Of facing parent pages with margins of their own, the one behind the page counts.
+        (&|d| margins_like_parent(d, true), "margins of a page's own"),
         (&|d| d.swatches.push(Swatch { hidden: true, ..Swatch::color("C=1 M=2 Y=3 K=4", Color::BLACK) }), "colours without a name"),
         (&|d| first_item(d).export_options.align = "left".into(), "Object Export Options"),
         (&|d| first_item(d).hidden_until_triggered = true, "Hidden Until Triggered"),
@@ -667,6 +678,7 @@ fn what_is_left_out_is_named() {
         let names = named(change);
         assert!(names.len() == 1 && names[0].contains(what), "{what}: {names:?}");
     }
+    assert!(named(&|d| margins_like_parent(d, false)).is_empty(), "margins like the other parent page's");
     // What IDML has attributes for is no loss.
     let known = |d: &mut Document| {
         let list = ["dlig", "-calt", "tnum", "lnum", "ss03"].map(str::to_owned).to_vec();
@@ -741,6 +753,19 @@ fn own_dashes_are_named_wherever_a_stroke_can_be() {
         d.story_mut(story).unwrap().paras[0].para.rule_above = Some(rule(false, StrokeType::Dashed { pattern: vec![7.0, 1.0] }));
     };
     assert_eq!(exported(&off), (false, false), "a rule that is off");
+    // Strokes nothing shows of: no weight, no lines, none of a kind of row.
+    let dashed = || StrokeType::Dashed { pattern: vec![7.0, 1.0] };
+    let unseen: [&dyn Fn(&mut Table); 3] = [
+        &|t| t.options.border = designcraft_doc::CellStroke { weight: 0.0, ..line(dashed()) },
+        &|t| {
+            let diagonal = &mut t.cell_mut(0, 0).unwrap().diagonal;
+            (diagonal.lines, diagonal.stroke) = (designcraft_doc::DiagonalLines::None, line(dashed()));
+        },
+        &|t| t.options.row_strokes = Some(designcraft_doc::AltStrokes { first: 1, next: 0, next_stroke: line(dashed()), ..Default::default() }),
+    ];
+    for (i, change) in unseen.into_iter().enumerate() {
+        assert_eq!(exported(&|d| with_table(d, |t| change(t))), (false, false), "unseen stroke {i}");
+    }
 }
 
 /// Emphasis marks that are off stay off when the text keeps a mark of its own.
@@ -754,6 +779,21 @@ fn emphasis_marks_that_are_off_stay_off() {
         let text = back.stories.values().find(|s| s.text == d.story(story).unwrap().text).unwrap();
         assert_eq!(text.char_format_at(0).over.kenten, Some(on));
     }
+}
+
+/// Gives the two pages of the first parent different margins, and the first page margins of its own
+/// that equal those of the parent page behind it, or (`behind`: false) of the other one.
+fn margins_like_parent(d: &mut Document, behind: bool) {
+    *d = Document::new(&NewDocument { pages: 3, facing_pages: true, ..Default::default() });
+    let parent = std::sync::Arc::make_mut(&mut d.parents[0]);
+    assert_eq!(parent.pages.len(), 2);
+    parent.pages[0].margins.top += 5.0;
+    let page = d.spreads[0].pages[0].clone();
+    let (at, shown) = d.parent_page_of(&page).unwrap();
+    let like = if behind { shown } else { 1 - shown };
+    let margins = d.parents[at].pages[like].margins;
+    let page = &mut std::sync::Arc::make_mut(&mut d.spreads[0]).pages[0];
+    (page.margins, page.local_margins) = (margins, true);
 }
 
 fn black() -> designcraft_doc::Stroke {
