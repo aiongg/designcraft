@@ -355,7 +355,7 @@ pub fn specs() -> Vec<CommandSpec> {
             }
         ),
         cmd!(
-            noundo_mut "layout.parents.edit",
+            noundo "layout.parents.edit",
             "Edit Parents",
             [],
             None,

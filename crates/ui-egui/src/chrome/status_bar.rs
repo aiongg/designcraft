@@ -18,23 +18,16 @@ fn show_preflight(app: &mut DesignApp) {
     }
 }
 
-/// The newest background export's progress, left of the status message. Clicking it opens the
-/// Exports panel, which lists every job with its own progress and a Cancel button. A session owns
-/// its exports, so the indicator shows whether or not a document is open.
+/// The background exports, left of the status message: the newest unfinished one's progress and how many there are.
+/// Clicking it opens Background Tasks. They belong to the session, so it shows with no document open too.
 fn export_indicator(app: &mut DesignApp, ui: &mut egui::Ui) {
-    let busy = app.ui.export_jobs.iter().filter(|j| j.busy).count();
-    let Some(job) = app.ui.export_jobs.iter().rev().find(|j| j.busy) else { return };
-    let (fraction, phase) = (job.fraction(), job.phase.clone());
-    let label = if busy > 1 {
-        crate::i18n::tr(&app.ui.language, "{count} exports").replace("{count}", &busy.to_string())
-    } else {
-        let phase = crate::panels::exports::phase_label(&app.ui.language, &phase);
-        crate::i18n::tr(&app.ui.language, "Exporting {phase}").replace("{phase}", &phase)
-    };
+    let Some((fraction, label)) = crate::export_jobs::indicator(app) else { return };
     let response = ui.add(egui::ProgressBar::new(fraction).desired_width(140.0).desired_height(12.0).text(label));
+    let name = crate::i18n::tr(&app.ui.language, "Background Tasks").to_owned();
     let open = ui.interact(response.rect, ui.scope_id().with("exports_open"), egui::Sense::click());
+    open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone()));
     if open.clicked() {
-        let _ = app.run("window.floatPanel", serde_json::json!({"panel": "exports"}));
+        let _ = app.run("app.panel.backgroundTasks", serde_json::json!({}));
     }
     ui.add_space(8.0);
 }

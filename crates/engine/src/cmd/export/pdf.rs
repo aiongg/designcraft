@@ -224,12 +224,7 @@ fn warned_pages(d: &designcraft_doc::Document, p: &Value) -> Result<Option<Vec<u
 
 pub(super) fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
     let p = &super::settings::effective_params(s, "file.exportPdf", designcraft_doc::OutputKind::PdfExport, p)?;
-    if p.get("background").and_then(Value::as_bool) == Some(true) {
-        return crate::export_job::start_pdf(s, p);
-    }
-    let doc = s.doc()?.doc.clone();
-    let cache = s.cache.clone();
-    let r = pdf_export_report_with_progress(&doc, &cache, p, &mut |_| {}, &|| false)?;
+    let r = pdf_export_report_with_progress(&s.doc()?.doc, &s.cache, p, &mut super::jobs::pdf_progress, &super::jobs::cancelled)?;
     match str_param(p, "path") {
         Some(path) => {
             write_file(path, &r.bytes)?;
@@ -241,8 +236,8 @@ pub(super) fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// The PDF `file.exportPdf` writes for `p`, with its warnings: the print PDF
 /// ([`pdf_report`]) with its view options, timings and transitions, plus the overset text the
-/// exported pages have no room for. It needs no session, so a background export can run it.
-pub(crate) fn pdf_export_report_with_progress(
+/// exported pages have no room for.
+pub(super) fn pdf_export_report_with_progress(
     doc: &designcraft_doc::Document,
     cache: &designcraft_compose::Cache,
     p: &Value,

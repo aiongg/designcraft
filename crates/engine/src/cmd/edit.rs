@@ -819,11 +819,11 @@ pub(crate) fn strip_objects(st: &designcraft_doc::Story, tables: bool) -> design
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!(noundo_mut "edit.undo", "Undo", ["Edit"], Some("Cmd+Z"), "{}", can_undo, |s, _| {
+        cmd!(noundo "edit.undo", "Undo", ["Edit"], Some("Cmd+Z"), "{}", can_undo, |s, _| {
             let label = super::history::undo_once(s)?;
             Ok(json!({"undone": label}))
         }),
-        cmd!(noundo_mut "edit.redo", "Redo", ["Edit"], Some("Cmd+Shift+Z"), "{}", can_redo, |s, _| {
+        cmd!(noundo "edit.redo", "Redo", ["Edit"], Some("Cmd+Shift+Z"), "{}", can_redo, |s, _| {
             let label = super::history::redo_once(s)?;
             Ok(json!({"redone": label}))
         }),
