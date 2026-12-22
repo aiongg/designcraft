@@ -1064,11 +1064,17 @@ fn links_panel_options_dialog_changes_the_panel_only_on_ok_and_keeps_the_column_
         click_role(h, Role::CheckBox, "Type");
         click_role(h, Role::CheckBox, "Size");
     };
+    // The list is sorted by the column the edit hides.
+    let doc = h.state().session.active().map(|st| (st.uid, st.identity_epoch)).unwrap();
+    let by = |column: columns::Column| Some(craft_ui_widgets::contract::ColumnSort::new(column.key(), false));
+    let sort = |h: &mut Harness<'_, DesignApp>| h.state_mut().ui.links_views.of(doc).sort.clone();
+    h.state_mut().ui.links_views.of(doc).sort = by(columns::Column::Type);
     edit(&mut h);
     assert_eq!(options(h.state()), own, "the draft changes nothing until OK");
     click_role(&mut h, Role::Button, "Cancel");
     assert!(h.state().ui.dialog.is_none());
     assert_eq!(options(h.state()), own);
+    assert_eq!(sort(&mut h), by(columns::Column::Type));
 
     edit(&mut h);
     click_role(&mut h, Role::Button, "OK");
@@ -1077,6 +1083,7 @@ fn links_panel_options_dialog_changes_the_panel_only_on_ok_and_keeps_the_column_
     assert_eq!((size, thumb_name, thumb_info), (RowSize::Large, false, true));
     assert_eq!((&layout.order, &layout.widths), (&own.3.order, &own.3.widths));
     assert!(header(&h, "Type").is_none() && header(&h, "Size").is_some() && header(&h, "Status").is_some());
+    assert_eq!(sort(&mut h), None, "no header is left to show the sort or to change it");
 
     h.state_mut().run("links.panelOptions", json!({})).unwrap();
     idle(&mut h, 3);
@@ -1089,6 +1096,19 @@ fn links_panel_options_dialog_changes_the_panel_only_on_ok_and_keeps_the_column_
     let shows = |column: &columns::Column| !layout.hidden.contains(&column.key());
     assert!(columns::Column::ALL.iter().all(|column| shows(column) == column.shown_by_default()));
     assert_eq!(undo(h.state()), steps);
+
+    // The command hides columns too, in the panel of every document; a sort by a column that stays is kept.
+    let another = (doc.0 + 1, doc.1);
+    for (shown, kept) in [(json!(["name", "size"]), by(columns::Column::Size)), (json!(["name"]), None)] {
+        let app = h.state_mut();
+        for doc in [doc, another] {
+            app.ui.links_views.of(doc).sort = by(columns::Column::Size);
+        }
+        app.run("links.panelOptions", json!({"columns": shown})).unwrap();
+        for doc in [doc, another] {
+            assert_eq!(app.ui.links_views.of(doc).sort, kept);
+        }
+    }
 }
 
 /// `ui.inspect`'s `linksPanel` lists what the panel would show, also before the panel was ever drawn.

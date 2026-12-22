@@ -59,6 +59,7 @@ impl Options {
     }
 
     fn apply(self, ui: &mut UiState) {
+        ui.links_views.drop_hidden_sorts(&self.columns);
         ui.links_row_size = self.row_size;
         ui.links_thumb_name = self.thumb_name;
         ui.links_thumb_info = self.thumb_info;

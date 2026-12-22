@@ -19,7 +19,7 @@ use super::menu::{self, Run};
 use super::navigate::{self, Followed};
 use super::rows::Model;
 use super::state::LinksView;
-use super::{LinkKey, link_rows};
+use super::{LinkKey, columns, link_rows};
 use crate::DesignApp;
 use crate::list_select::{DocKey, ListSelection, NameSelect};
 
@@ -183,6 +183,7 @@ impl Pass {
             app.ui.lists.links = picked;
             if columns != app.ui.links_columns {
                 app.ui.links_columns = columns;
+                app.ui.links_views.drop_hidden_sorts(&columns::layout(app.ui.links_columns.as_ref()));
             }
             ctx.data_mut(|d| {
                 d.insert_temp(area_memory(doc), area);

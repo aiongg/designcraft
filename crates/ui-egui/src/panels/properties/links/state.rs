@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use craft_ui_widgets::contract::ColumnSort;
+use craft_ui_widgets::contract::{ColumnLayout, ColumnSort};
 use designcraft_doc::{AssetId, Document, ItemId, StoryId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -123,6 +123,15 @@ impl LinksViews {
     /// Forgets the documents `live` no longer lists.
     pub fn retain_docs(&mut self, live: &[DocKey]) {
         self.0.retain(|doc, _| live.contains(doc));
+    }
+
+    /// Clears every document's sort by a column `layout` hides: its header, which shows and changes the sort, is gone.
+    pub(crate) fn drop_hidden_sorts(&mut self, layout: &ColumnLayout) {
+        for view in self.0.values_mut() {
+            if view.sort.as_ref().is_some_and(|sort| layout.hidden.contains(&sort.key)) {
+                view.sort = None;
+            }
+        }
     }
 }
 
