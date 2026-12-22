@@ -266,7 +266,7 @@ pub(super) fn bring(d: &mut Document, src: &Document, plan: &Plan, op: &mut Copi
             pg.overridden = pg.overridden.iter().filter_map(|i| out.items.get(i).copied()).collect();
         }
         for it in &mut sp.items {
-            walk_mut(Arc::make_mut(it), &mut |i| i.overrides = i.overrides.and_then(|o| out.items.get(&o).copied()), 0);
+            walk_mut(Arc::make_mut(it), &mut |i| i.retarget_override(i.overrides.and_then(|o| out.items.get(&o).copied())), 0);
         }
     }
     if !replaced.is_empty() {
@@ -279,7 +279,8 @@ pub(super) fn bring(d: &mut Document, src: &Document, plan: &Plan, op: &mut Copi
 }
 
 /// Point the overrides of the objects of the `replaced` parents (each as it was, with its index) at their
-/// counterparts on what took their place; the others become ordinary objects. Returns how many did.
+/// counterparts on what took their place, which they follow in what both have in common; the others become ordinary
+/// objects. Returns how many did.
 fn follow_replaced(d: &mut Document, replaced: &[(Arc<Spread>, usize)]) -> usize {
     let (mut gone, mut kept) = (HashSet::new(), HashMap::new());
     for (old, at) in replaced {
@@ -301,13 +302,21 @@ fn follow_replaced(d: &mut Document, replaced: &[(Arc<Spread>, usize)]) -> usize
         }
     }
     let mut detached = 0;
+    let mut moved = HashSet::new();
     d.update_placed_items(
         |it| it.overrides.is_some_and(|o| gone.contains(&o)),
         |it| {
-            it.overrides = it.overrides.and_then(|o| kept.get(&o).copied());
-            detached += usize::from(it.overrides.is_none());
+            it.retarget_override(it.overrides.and_then(|o| kept.get(&o).copied()));
+            if it.overrides.is_some() {
+                moved.insert(it.id);
+            } else {
+                detached += 1;
+            }
         },
     );
+    if !moved.is_empty() {
+        d.follow_where_equal(|copy| moved.contains(&copy.id));
+    }
     detached
 }
 

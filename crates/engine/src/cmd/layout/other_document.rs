@@ -276,7 +276,7 @@ fn copy_pages(
     // A local copy of a parent object follows the copied parent's object, or none.
     for id in &new {
         if let Some(it) = d.item_mut(*id) {
-            walk_mut(it, &mut |i| i.overrides = i.overrides.and_then(|o| parent_items.get(&o).copied()), 0);
+            walk_mut(it, &mut |i| i.retarget_override(i.overrides.and_then(|o| parent_items.get(&o).copied())), 0);
         }
     }
     let mut roots = new;

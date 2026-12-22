@@ -288,6 +288,12 @@ impl Document {
                 frames.push((i.id, t.story));
             }
         });
+        self.leave_threads(frames)?;
+        Ok(removed)
+    }
+
+    /// Take text frames that are gone out of the threads of their stories. A story that loses its last frame is deleted.
+    pub fn leave_threads(&mut self, frames: Vec<(ItemId, StoryId)>) -> Result<()> {
         for (fid, sid) in frames {
             let empty = {
                 let st = self.story_mut(sid).ok_or(DocError::NoStory(sid))?;
@@ -298,7 +304,7 @@ impl Document {
                 self.stories.remove(&sid);
             }
         }
-        Ok(removed)
+        Ok(())
     }
 
     /// The column direction a new story starts with: right to left in a document whose binding is

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use designcraft_doc::{Document, Item, ItemId, SpreadRef, StoryId};
+use designcraft_doc::{Document, FollowGroup, Item, ItemId, SpreadRef, StoryId};
 use designcraft_geom::Vec2;
 
 use super::allow::parent_items_that;
@@ -146,6 +146,7 @@ pub(super) fn copy_set(d: &mut Document, si: usize, picked: &[(usize, ItemId, Ve
     let (copies, _) = duplicate_from_other_with_story_map(d, &src, &entries, &mut CopiedFieldNames::excluding(&ids))?;
     for (copy, (of, _, _)) in copies.iter().zip(&entries) {
         if let Some(it) = d.item_mut(*copy) {
+            it.detach();
             it.overrides = Some(*of);
         }
     }
@@ -155,6 +156,10 @@ pub(super) fn copy_set(d: &mut Document, si: usize, picked: &[(usize, ItemId, Ve
                 pg.overridden.push(*id);
             }
         }
+    }
+    let made: HashSet<ItemId> = copies.iter().copied().collect();
+    for copy in d.override_copies(SpreadRef::Doc(si)).iter().filter(|copy| made.contains(&copy.id)) {
+        d.follow(copy, FollowGroup::ALL);
     }
     Ok(copies)
 }

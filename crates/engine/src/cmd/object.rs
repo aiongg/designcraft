@@ -1751,6 +1751,94 @@ pub(crate) fn renumber_items(
     complete
 }
 
+/// Replace the text of story `to` by a copy of the text of story `from` with all that is in it. `to` keeps its id and its
+/// frames. False: the text nests too deeply to copy, and nothing has changed.
+pub(in crate::cmd) fn refill_story(d: &mut Document, from: StoryId, to: StoryId) -> bool {
+    let src = d.clone();
+    let (Some(text), Some(had)) = (src.story(from), src.story(to)) else { return false };
+    let mut st = text.clone();
+    (st.id, st.rev) = (to, had.rev.wrapping_add(1));
+    st.frames.clone_from(&had.frames);
+    let mut stories = HashMap::from([(from, to)]);
+    let mut ids = HashMap::new();
+    let marked = renumber_marks(d, &mut st);
+    if !renumber_anchored(d, &src, &mut st, &mut stories, 1, &mut ids) || !marked {
+        for copy in stories.values().filter(|copy| **copy != to) {
+            d.stories.remove(copy);
+        }
+        return false;
+    }
+    d.stories.insert(to, Arc::new(st));
+    d.prune_story_text_ranges(to);
+    retarget_copied_xrefs(d, &src, &stories);
+    retarget_buttons_in(d, &src, &ids, &stories, Vec::new());
+    true
+}
+
+/// Give item `to` a copy of what is inside item `from` of the same document in place of what it holds. A graphic keeps the
+/// text wrap `to`'s has. False: `from` nests too deeply to copy, and nothing has changed.
+pub(in crate::cmd) fn copy_inside(d: &mut Document, from: ItemId, to: ItemId) -> bool {
+    let src = d.clone();
+    let (Some(parent), Some(had)) = (src.item(from), src.item(to)) else { return false };
+    let mut copy = parent.clone();
+    copy.form_field = None;
+    let mut stories = HashMap::new();
+    let mut ids = HashMap::new();
+    if !renumber_in(d, &src, &mut copy, &mut stories, 0, true, &mut ids) {
+        for story in stories.values() {
+            d.stories.remove(story);
+        }
+        return false;
+    }
+    ids.insert(from, to);
+    // What it held goes first, so that the form fields in it leave their names to the new ones.
+    let mut frames = Vec::new();
+    had.walk(&mut |i| frames.extend(i.text_frame().map(|t| (i.id, t.story))));
+    if let Some(it) = d.item_mut(to) {
+        it.content = Content::Unassigned;
+    }
+    // A thread without its story has nothing to leave.
+    let _ = d.leave_threads(frames);
+    rename_copied_fields(d, &mut copy, &mut CopiedFieldNames::excluding(&[from]));
+    let mut buttons = Vec::new();
+    for child in copy.children() {
+        child.walk(&mut |i| buttons.extend(i.button.clone().map(|b| (i.id, b))));
+    }
+    if let (Content::Graphic(new), Content::Graphic(old)) = (&mut copy.content, &had.content) {
+        new.wrap = old.wrap.clone();
+    }
+    for story in stories.values() {
+        if let Some(st) = d.story_mut(*story) {
+            for frame in st.frames.iter_mut().filter(|frame| **frame == copy.id) {
+                *frame = to;
+            }
+        }
+    }
+    if let Some(it) = d.item_mut(to) {
+        it.content = copy.content;
+    }
+    reorder_copied_threads(d, &src, &stories, &ids);
+    retarget_copied_xrefs(d, &src, &stories);
+    retarget_buttons_in(d, &src, &ids, &stories, buttons);
+    true
+}
+
+/// [`retarget_copied_buttons`] within one document for the copied `buttons` and those in the text of the copied `stories`.
+fn retarget_buttons_in(
+    d: &mut Document,
+    src: &Document,
+    ids: &HashMap<ItemId, ItemId>,
+    stories: &HashMap<StoryId, StoryId>,
+    mut buttons: Vec<(ItemId, designcraft_doc::Button)>,
+) {
+    for new in stories.values() {
+        if let Some(st) = d.story(*new) {
+            story_buttons(st, &mut buttons, 0);
+        }
+    }
+    retarget_copied_buttons(d, src, ids, stories, buttons, &mut CopiedButtons::default());
+}
+
 /// Point the button actions of objects pasted into text at the copies of what they name, as a paste on the page
 /// does ([`retarget_copied_buttons`]). `copies` are the pasted items as [`renumber_items`] left them, now anchored
 /// in `dst`; `ids` and `stories` are its maps.
@@ -1844,7 +1932,8 @@ fn renumber_in(
                     n
                 }
             };
-            tf.story = new_sid;
+            let old_sid = std::mem::replace(&mut tf.story, new_sid);
+            it.retarget_follow_story(old_sid, new_sid);
             if let Some(st) = dst.story_mut(new_sid) {
                 st.frames.push(my_id);
             }
@@ -2060,6 +2149,7 @@ fn transform_move(s: &mut Session, p: &Value) -> Result<Value> {
                 let sr = d.find(*id).map(|l| l.spread).unwrap_or(SpreadRef::Doc(0));
                 new.extend(duplicate_from_sharing_names(d, &src, &[*id], to.unwrap_or(sr), Vec2::ZERO, &mut names)?);
             }
+            super::overrides::plain_copies(d, &new);
             *sel = Selection::items(new.clone());
             new
         } else {
@@ -5871,6 +5961,7 @@ fn step_and_repeat(s: &mut Session, p: &Value) -> Result<Value> {
                 all.extend(duplicate_from_sharing_names(d, &src, &[*id], sr, off, &mut names)?);
             }
         }
+        super::overrides::plain_copies(d, all.get(ids.len()..).unwrap_or_default());
         *sel = Selection::items(all.clone());
         let copies: Vec<u64> = all.iter().skip(ids.len()).map(|i| i.0).collect();
         Ok(json!({"created": copies.len(), "ids": copies}))

@@ -4,7 +4,7 @@
 //! Storing a spread's items in a shallow B-tree (`BRANCH_FACTOR = 64`) keeps cloning O(1) and
 //! appending/editing O(log N) instead of copying a flat `Vec<Arc<Item>>` on every command, while
 //! per-node summary flags let post-edit passes skip spreads and subtrees that hold no flex
-//! containers, alpha-channel wraps, live captions or auto-size text frames.
+//! containers, alpha-channel wraps, live captions, auto-size text frames or overrides.
 
 use std::ops::{Index, IndexMut};
 use std::sync::Arc;
@@ -35,8 +35,10 @@ impl ItemFlags {
     pub const LIVE_CAPTION: u8 = 1 << 2;
     /// Item (or a descendant) is a text frame with Auto-Size enabled.
     pub const AUTO_SIZE: u8 = 1 << 3;
+    /// Item (or a descendant) overrides a parent item.
+    pub const OVERRIDE: u8 = 1 << 4;
     /// Union of all defined feature bits.
-    pub const ALL: u8 = Self::FLEX | Self::ALPHA_WRAP | Self::LIVE_CAPTION | Self::AUTO_SIZE;
+    pub const ALL: u8 = Self::FLEX | Self::ALPHA_WRAP | Self::LIVE_CAPTION | Self::AUTO_SIZE | Self::OVERRIDE;
 }
 
 fn item_own_flags(it: &Item) -> u8 {
@@ -56,6 +58,9 @@ fn item_own_flags(it: &Item) -> u8 {
         && tf.options.auto_size != AutoSize::Off
     {
         f |= ItemFlags::AUTO_SIZE;
+    }
+    if it.overrides.is_some() {
+        f |= ItemFlags::OVERRIDE;
     }
     f
 }
@@ -1105,6 +1110,7 @@ mod tests {
         alpha.wrap.contour = ContourType::AlphaChannel;
         let mut caption = Item::new(ItemId(502), LayerId(1), Shape::Rectangle, shapes::rectangle(Rect::new(0.0, 0.0, 10.0, 10.0)));
         caption.live_caption = Some(LiveCaption { source: ItemId(501), template: "<Name>".into() });
+        caption.overrides = Some(ItemId(7));
         let mut group = Item::new(ItemId(503), LayerId(1), Shape::Group, shapes::rectangle(Rect::new(0.0, 0.0, 10.0, 10.0)));
         group.content = Content::Group { items: vec![Arc::new(auto), Arc::new(alpha), Arc::new(caption)] };
         list.push(Arc::new(group));

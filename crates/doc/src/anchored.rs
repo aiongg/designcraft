@@ -148,7 +148,7 @@ impl Story {
 
 /// Visit the items anchored in `st`, its footnotes, endnotes and table cells (and theirs, so
 /// deep), in order: a story's objects (a group before its items), then its notes and its cells.
-fn items(st: &Story, depth: usize, f: &mut dyn FnMut(&Item)) {
+pub(crate) fn items(st: &Story, depth: usize, f: &mut dyn FnMut(&Item)) {
     for o in &st.objects {
         o.item.walk(&mut |i| f(i));
     }

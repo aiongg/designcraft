@@ -129,7 +129,7 @@ impl Document {
 /// Clear `overrides` on `item`, and on the items grouped in it, where it names none of `of`.
 fn keep_overrides_of(item: &mut Item, of: &HashSet<ItemId>) {
     if item.overrides.is_some_and(|id| !of.contains(&id)) {
-        item.overrides = None;
+        item.detach();
     }
     for child in item.children_mut().into_iter().flatten() {
         keep_overrides_of(Arc::make_mut(child), of);

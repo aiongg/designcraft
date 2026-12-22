@@ -52,6 +52,7 @@ fn item_json(it: &Item) -> Value {
     });
     if let Some(parent) = it.overrides {
         v["overrides"] = json!(parent.0);
+        v["follows"] = json!(it.follows.as_ref().map(|f| f.groups().iter().map(|g| g.name()).collect::<Vec<_>>()).unwrap_or_default());
     }
     match &it.content {
         Content::Text(t) => {

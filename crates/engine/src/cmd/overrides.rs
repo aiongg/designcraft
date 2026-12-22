@@ -2,7 +2,9 @@
 //! can be edited there (the parent's version is hidden on that page), remove those local
 //! overrides, or detach them from the parent.
 
-use designcraft_doc::{Document, ItemId, SpreadRef};
+use std::sync::Arc;
+
+use designcraft_doc::{Document, ItemId, OverrideCopy, SpreadRef};
 use designcraft_geom::Vec2;
 use serde_json::{Value, json};
 
@@ -11,6 +13,9 @@ use crate::{Result, Session};
 
 mod allow;
 mod copies;
+mod sync;
+
+pub(crate) use sync::{needed as sync_needed, sync};
 
 /// The parent item override commands: allow, override, remove local overrides, detach.
 pub fn specs() -> Vec<CommandSpec> {
@@ -38,7 +43,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Remove All Local Overrides",
             ["Layout", "Pages"],
             None,
-            "{page (0-based)} — deletes the page's overridden copies; the parent items show again",
+            "{page (0-based) | pages: [0-based] (every page of their spreads) | ids: local overrides} → {removed} — deletes the overridden copies; the parent items show again",
             has_doc,
             remove_overrides
         ),
@@ -47,7 +52,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Detach All Objects from Parent",
             ["Layout", "Pages"],
             None,
-            "{page (0-based)} — the page's overridden copies become ordinary items",
+            "{page (0-based) | pages: [0-based] (every page of their spreads) | ids: local overrides} → {detached} — the overridden copies become ordinary items, and the parent items show again beneath them",
             has_doc,
             detach_all
         ),
@@ -137,38 +142,105 @@ fn override_items(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
-/// Items on a document page that override parent items.
-fn overriding(d: &Document, page: usize) -> Vec<ItemId> {
-    let Some((si, _)) = d.page_loc(page) else { return vec![] };
-    d.spreads[si].items.iter().filter(|it| it.overrides.is_some() && d.page_of_item(it.id) == Some(page)).map(|it| it.id).collect()
+/// The overrides a command acts on.
+struct Overrides {
+    copies: Vec<OverrideCopy>,
+    /// Without `ids`: the pages, (spread, page on it), that show every parent item again.
+    pages: Vec<(usize, usize)>,
 }
 
-fn remove_overrides(s: &mut Session, p: &Value) -> Result<Value> {
-    let page = pages_param(s, p, "layout.removeOverrides")?.first().copied().unwrap_or(0);
-    s.edit(|d, sel| {
-        let ids = overriding(d, page);
-        for id in &ids {
-            d.remove_item(*id)?;
+impl Overrides {
+    /// The overrides `ids` lists, whatever their page, else all on the pages the call names ([`pages_param`]).
+    fn named(s: &Session, p: &Value, cmd: &str) -> Result<Overrides> {
+        let d = &s.doc()?.doc;
+        if let Some(ids) = allow::ids_of(cmd, p)? {
+            let find = |id: &ItemId| d.override_copy(*id).filter(|c| matches!(c.loc.spread, SpreadRef::Doc(_)));
+            let copy = |id: &ItemId| find(id).ok_or_else(|| bad(cmd, format!("item {} doesn't override a parent item on a page", id.0)));
+            let ids: std::collections::BTreeSet<ItemId> = ids.into_iter().collect();
+            return Ok(Overrides { copies: ids.iter().map(copy).collect::<Result<_>>()?, pages: Vec::new() });
         }
-        if let Some((si, pi)) = d.page_loc(page) {
-            std::sync::Arc::make_mut(&mut d.spreads[si]).pages[pi].overridden.clear();
-        }
-        sel.items.retain(|i| !ids.contains(i));
-        Ok(json!({"removed": ids.len()}))
-    })
-}
+        let pages: Vec<(usize, usize)> = pages_param(s, p, cmd)?.into_iter().filter_map(|abs| d.page_loc(abs)).collect();
+        let spreads: std::collections::BTreeSet<usize> = pages.iter().map(|(si, _)| *si).collect();
+        let on = |c: &OverrideCopy, si: usize| c.page.or(c.on).is_some_and(|pi| pages.contains(&(si, pi)));
+        let copies = spreads.into_iter().flat_map(|si| d.override_copies(SpreadRef::Doc(si)).into_iter().filter(move |c| on(c, si))).collect();
+        Ok(Overrides { copies, pages })
+    }
 
-fn detach_all(s: &mut Session, p: &Value) -> Result<Value> {
-    let page = pages_param(s, p, "layout.detachAll")?.first().copied().unwrap_or(0);
-    s.edit(|d, _| {
-        let ids = overriding(d, page);
-        for id in &ids {
-            if let Some(it) = d.item_mut(*id) {
-                it.overrides = None;
+    /// How many parent items stay away from the pages because their override was deleted.
+    fn deleted(&self, d: &Document) -> usize {
+        let hidden = |(si, pi): &(usize, usize)| d.spreads.get(*si).and_then(|sp| sp.pages.get(*pi)).map_or(0, |pg| pg.overridden.len());
+        self.pages.iter().map(hidden).sum::<usize>().saturating_sub(self.copies.iter().filter(|c| c.page.is_some()).count())
+    }
+
+    /// Lets the parent items of the copies show again on their pages. Not one that another override on the page still hides.
+    fn show_parent_items(&self, d: &mut Document) {
+        for copy in &self.copies {
+            let (Some(page), SpreadRef::Doc(si)) = (copy.page, copy.loc.spread) else { continue };
+            if d.override_copies(copy.loc.spread).iter().any(|other| other.of == copy.of && other.page == Some(page)) {
+                continue;
+            }
+            if let Some(pg) = d.spreads.get_mut(si).and_then(|sp| Arc::make_mut(sp).pages.get_mut(page)) {
+                pg.overridden.retain(|id| *id != copy.of);
             }
         }
-        Ok(json!({"detached": ids.len()}))
+    }
+}
+
+/// `layout.removeOverrides`: deletes the overrides, and the parent items show again.
+fn remove_overrides(s: &mut Session, p: &Value) -> Result<Value> {
+    let overrides = Overrides::named(s, p, "layout.removeOverrides")?;
+    let removed = overrides.copies.len().saturating_add(overrides.deleted(&s.doc()?.doc));
+    if removed == 0 {
+        return Ok(json!({"removed": 0}));
+    }
+    s.edit(|d, sel| {
+        for copy in &overrides.copies {
+            // One inside another is gone with it.
+            if d.item(copy.id).is_some() {
+                d.remove_item(copy.id)?;
+            }
+        }
+        overrides.show_parent_items(d);
+        for (si, pi) in &overrides.pages {
+            if let Some(pg) = d.spreads.get_mut(*si).and_then(|sp| Arc::make_mut(sp).pages.get_mut(*pi)) {
+                pg.overridden.clear();
+            }
+        }
+        sel.items.retain(|id| d.item(*id).is_some());
+        Ok(json!({"removed": removed}))
     })
+}
+
+/// `layout.detachAll`: the overrides become ordinary items, and the parent items show again beneath them.
+fn detach_all(s: &mut Session, p: &Value) -> Result<Value> {
+    let overrides = Overrides::named(s, p, "layout.detachAll")?;
+    if overrides.copies.is_empty() {
+        return Ok(json!({"detached": 0}));
+    }
+    s.edit(|d, _| {
+        for copy in &overrides.copies {
+            if let Some(it) = d.item_mut_at(&copy.loc) {
+                it.detach();
+            }
+        }
+        overrides.show_parent_items(d);
+        Ok(json!({"detached": overrides.copies.len()}))
+    })
+}
+
+/// Makes the overrides among `new`, copies the user made of objects, ordinary items where they override nothing: no page
+/// of their spread hides the parent item, or it hides it for another override, such as the one they were copied from.
+pub(crate) fn plain_copies(d: &mut Document, new: &[ItemId]) {
+    let overrides: Vec<OverrideCopy> = new.iter().filter_map(|id| d.override_copy(*id)).collect();
+    for copy in overrides {
+        let mut others = d.override_copies(copy.loc.spread).into_iter().filter(|other| other.id != copy.id);
+        if copy.page.is_some() && !others.any(|other| other.of == copy.of && other.page == copy.page) {
+            continue;
+        }
+        if let Some(it) = d.item_mut(copy.id) {
+            it.detach();
+        }
+    }
 }
 
 #[cfg(test)]

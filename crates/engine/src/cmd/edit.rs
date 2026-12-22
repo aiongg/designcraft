@@ -1095,6 +1095,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     // The same place on another spread is the same distance from its spine or left edge.
                     let dx = d.spread(to).map_or(0.0, |sp| paste_origin(sp) - from);
                     let new = super::object::duplicate_from_sharing_names(d, &clip, &ids, to, designcraft_geom::Vec2::new(dx + off, off), &mut copy)?;
+                    super::overrides::plain_copies(d, &new);
                     *sel = Selection::items(new.clone());
                     Ok(super::object::with_dropped_actions(json!({"ids": new.iter().map(|i| i.0).collect::<Vec<_>>()}), &copy))
                 })

@@ -1584,6 +1584,7 @@ impl Session {
 
     /// The same post-edit layout sequence for ordinary edits and isolated Book TOC candidates.
     fn layout_after_edit(&mut self, spec: &CommandSpec, before: Option<&(u64, Arc<Document>, Selection)>) {
+        self.sync_overrides(spec, before);
         if self.prefs.smart_text_reflow && spec.undoable {
             let old = before.filter(|(uid, _, _)| self.active().is_some_and(|st| st.uid == *uid)).map(|(_, doc, _)| doc.as_ref());
             self.smart_reflow(old);
@@ -1603,6 +1604,24 @@ impl Session {
             }
         }
         self.autosize_changed(spec, before);
+    }
+
+    /// Local overrides take what the command changed on their parent items, in the same undo step.
+    fn sync_overrides(&mut self, spec: &CommandSpec, before: Option<&(u64, Arc<Document>, Selection)>) {
+        let Some((uid, old, _)) = before.filter(|_| spec.undoable) else { return };
+        let Some(st) = self.active_mut().filter(|st| st.uid == *uid && !Arc::ptr_eq(old, &st.doc)) else { return };
+        if !cmd::overrides::sync_needed(&st.doc, old) {
+            return;
+        }
+        let mut d = (*st.doc).clone();
+        if !cmd::overrides::sync(&mut d, old) {
+            return;
+        }
+        // Objects inside a copied group are new ones.
+        st.selection.items.retain(|id| d.item(*id).is_some() || st.doc.item(*id).is_none());
+        cmd::captions::clamp_text_selection(&d, &mut st.selection);
+        st.doc = Arc::new(d);
+        st.bump_revision();
     }
 
     /// Auto-size frames fit the text the command changed, in the same undo step.

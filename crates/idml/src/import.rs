@@ -178,6 +178,8 @@ pub fn import_idml_linked(
     })?;
     warnings.extend(finishing);
     warnings.extend(document.fix_parent_bases());
+    // The file doesn't say what an override still takes from its parent item: what is the same on both.
+    document.follow_where_equal(|_| true);
     warnings.extend(document.show_spreads_if_all_hidden());
     // A file can repeat a table's id inside its own cells; commands find tables by id.
     document.repair_table_ids();

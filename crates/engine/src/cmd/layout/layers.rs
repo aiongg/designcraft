@@ -356,7 +356,7 @@ fn remap_xrefs(st: &mut Story, map: &HashMap<u64, u64>) {
 /// one of that item.
 fn move_copy(it: &mut Item, to: LayerId, ids: &HashMap<ItemId, ItemId>) {
     it.layer = to;
-    it.overrides = it.overrides.and_then(|o| ids.get(&o).copied());
+    it.retarget_override(it.overrides.and_then(|o| ids.get(&o).copied()));
     if let Some(c) = &mut it.live_caption
         && let Some(n) = ids.get(&c.source)
     {

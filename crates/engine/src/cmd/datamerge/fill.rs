@@ -116,7 +116,8 @@ fn renumber_in(dst: &mut designcraft_doc::Document, src: &designcraft_doc::Docum
                 dst.stories.insert(n, Arc::new(st));
                 n
             };
-            tf.story = new_sid;
+            let old_sid = std::mem::replace(&mut tf.story, new_sid);
+            it.retarget_follow_story(old_sid, new_sid);
             // Frames are copied in page and nesting order, which can differ from the thread order:
             // each copy goes where its source frame is in the source story's thread.
             let rank = maps.source_ranks.get(&old).copied().unwrap_or(usize::MAX);
