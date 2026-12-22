@@ -310,7 +310,7 @@ fn pictures_in_table_cells_follow_send_data() {
             let item = d.item_mut(id).unwrap();
             item.nonprinting = !beside;
             if let designcraft_doc::Content::Graphic(g) = &mut item.content {
-                g.xf = g.xf * designcraft_geom::Affine::scale(0.25);
+                g.xf *= designcraft_geom::Affine::scale(0.25);
             }
             let layer = d.default_layer();
             let area = designcraft_geom::Rect::new(20.0, 20.0, 160.0, 110.0);
