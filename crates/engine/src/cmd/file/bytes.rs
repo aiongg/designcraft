@@ -131,7 +131,10 @@ pub fn bytes_for_path(d: &Document, path: &str, cache: &crate::Cache, allow_loss
             }
             crate::cmd::interchange::idml_bytes(d, &designcraft_idml::ExportOptions::default())
         }
-        crate::SaveFormat::Designcraft => Ok((to_bytes_with_preview(d, cache)?, Vec::new())),
+        crate::SaveFormat::Designcraft => {
+            let stored = crate::cmd::native_links::stored_links(d, std::path::Path::new(path));
+            Ok((to_bytes_with_preview(stored.as_ref().unwrap_or(d), cache)?, Vec::new()))
+        }
     }
 }
 

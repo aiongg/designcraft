@@ -552,7 +552,7 @@ pub(crate) fn give_bytes(a: &mut Asset, bytes: impl Into<Arc<Vec<u8>>>, file: Op
     };
     let auto = !embed && auto_embeds(&bytes);
     if embed || auto || cfg!(target_arch = "wasm32") {
-        record_file(a, &bytes, file, document);
+        record_file(a, &bytes, file);
         a.link_hash = Some(crate::asset_io::content_hash(&bytes));
         if auto {
             // Its status is the file's ([`linked_status`]), which needs a recorded size: an
@@ -590,7 +590,7 @@ pub(crate) fn give_placed(
             return None;
         }
     };
-    record_file(a, &bytes, file, document);
+    record_file(a, &bytes, file);
     a.link_hash = a.link_fingerprint.is_none().then(|| crate::asset_io::content_hash(&bytes));
     link_recorded(a, Arc::clone(&bytes), designcraft_doc::SourceKey::fresh(), document, |_, _| None);
     #[cfg(not(target_arch = "wasm32"))]
@@ -624,7 +624,7 @@ pub(crate) fn link_to_file_under(
     document: Option<&Path>,
     preview: Option<designcraft_doc::Proxy>,
 ) {
-    record_file(a, &bytes, file, document);
+    record_file(a, &bytes, file);
     a.link_hash = Some(hash);
     link_recorded(a, bytes, key, document, |a, bytes| preview.or_else(|| proxy_of(a, bytes)));
 }
@@ -642,7 +642,7 @@ pub(crate) fn link_to_file_deferred(
     document: Option<&Path>,
     preview: Option<designcraft_doc::Proxy>,
 ) -> Option<super::native_links::Pending> {
-    record_file(a, &bytes, file, document);
+    record_file(a, &bytes, file);
     a.link_hash = Some(hash);
     let has_preview = preview.is_some();
     link_recorded(a, bytes, key, document, |_, _| preview);
@@ -698,12 +698,12 @@ fn link_recorded(
     a.data.keep_resident(bytes);
 }
 
-/// Keep with `a` the record of `file`, which `bytes` were read from: its absolute path, its path
-/// relative to the `document` file and the size and time that vouch for the bytes
-/// ([`loaded_fingerprint`]). The caller sets the content hash.
-fn record_file(a: &mut Asset, bytes: &[u8], file: FileLink, document: Option<&Path>) {
+/// Keep with `a` the record of `file`, which `bytes` were read from: its absolute path, the one
+/// place known for it, and the size and time that vouch for the bytes ([`loaded_fingerprint`]).
+/// The caller sets the content hash.
+fn record_file(a: &mut Asset, bytes: &[u8], file: FileLink) {
     a.link_fingerprint = loaded_fingerprint(file.before, bytes);
-    a.link_relative = document.and_then(|d| super::native_links::relative_to(d, Path::new(&file.path)));
+    a.link_relative = None;
     a.link = Some(file.path);
 }
 
@@ -716,7 +716,7 @@ fn holds(a: &Asset, bytes: &[u8]) -> bool {
     }
 }
 
-/// Status of a linked graphic: OK when a file at its absolute or relative path has the recorded
+/// Status of a linked graphic: OK when a file at either of its paths has the recorded
 /// size and time (nothing is read), or the recorded size and the recorded bytes (hashed once per
 /// new time, `checks`); Modified when files are there and none holds them; Missing when none is.
 fn linked_status(a: &Asset, document: Option<&Path>, checks: &mut ImageChecks) -> (&'static str, Option<Fingerprint>) {
@@ -1380,7 +1380,6 @@ fn relinked_bytes(
     let same = a.link.as_deref().is_some_and(|old| link_file_name(old).eq_ignore_ascii_case(name));
     if !same {
         a.set_link(Some(name.to_string()), None);
-        a.link_relative = None;
     } else {
         // The file's size and time on that computer aren't these bytes'.
         let link = a.link.clone();
@@ -1482,6 +1481,8 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     if let LinkSelector::Item(iid) = selector {
+        // A picture waiting in the place cursor is a use of its asset too: it stays the file it is.
+        let loaded = s.loaded_assets();
         // Validate the target and source asset before reading or allocating anything. A failed
         // item check must leave both the asset map and the document id counter untouched.
         let (aid, old_mime, only_use, fresh, natural, chosen) = {
@@ -1490,7 +1491,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
             let g = it.graphic().ok_or_else(|| bad("links.relink", "item is not a placed graphic"))?;
             let a = st.doc.assets.get(&g.asset).ok_or_else(|| bad("links.relink", "placed graphic refers to a missing asset"))?;
             let aid = g.asset;
-            let only_use = st.doc.asset_ref_count(aid) == Some(1);
+            let only_use = st.doc.asset_ref_count(aid) == Some(1) && !loaded.contains(&aid);
             let (fresh, natural) = relinked_file(a, Path::new(&path), st.path.as_deref().map(Path::new), false, import.as_ref())?;
             let chosen = import::Chosen::of(import.as_ref(), &fresh, natural)?;
             (aid, a.mime.clone(), only_use, fresh, natural, chosen)
@@ -1539,7 +1540,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
             chosen.give(it);
 
             // Repeated placement-only relinks must not accumulate unused intermediate assets.
-            if replacement_id != aid && !d.used_assets().contains(&aid) {
+            if replacement_id != aid && !loaded.contains(&aid) && !d.used_assets().contains(&aid) {
                 d.assets.remove(&aid);
             }
             let mut r = json!({"name": name, "warnings": chosen.warnings(), "item": iid.0, "asset": replacement_id.0});

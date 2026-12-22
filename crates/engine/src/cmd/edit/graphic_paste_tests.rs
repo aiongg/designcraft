@@ -47,6 +47,11 @@ fn new_doc(s: &mut Session, file: Option<&Path>) {
     }
 }
 
+/// The relative path the document file at `file` stores for its one graphic.
+fn stored_relative(file: &Path) -> Option<String> {
+    graphic(&designcraft_format::load(&std::fs::read(file).unwrap()).unwrap()).1.link_relative
+}
+
 fn status(s: &mut Session) -> String {
     s.execute("links.list", &json!({})).unwrap()[0]["status"].as_str().unwrap().to_string()
 }
@@ -87,14 +92,15 @@ fn a_linked_graphic_pasted_into_another_folder_s_document_keeps_its_attributes_a
     .unwrap();
     s.execute("file.save", &json!({})).unwrap();
     let (original, asset) = graphic(&s.doc().unwrap().doc);
-    assert_eq!(asset.link_relative.as_deref(), Some("pics/photo.png"));
+    assert_eq!(stored_relative(&dir.path().join("a/source.designcraft")).as_deref(), Some("pics/photo.png"));
     s.execute("selection.set", &json!({"ids": [id.0]})).unwrap();
     s.execute("edit.copy", &json!({})).unwrap();
 
     let same_graphic = |pasted: &Graphic| assert_eq!(Graphic { asset: original.asset, ..pasted.clone() }, original);
     // On the page, into a frame, and anchored at a caret.
     for (name, command) in [("page", "edit.paste"), ("frame", "edit.pasteInto"), ("text", "edit.paste")] {
-        new_doc(&mut s, Some(&dir.path().join(format!("b/deep/{name}.designcraft"))));
+        let target = dir.path().join(format!("b/deep/{name}.designcraft"));
+        new_doc(&mut s, Some(&target));
         match name {
             "frame" => {
                 let frame = s.execute("frame.create", &json!({"rect": [0, 0, 300, 300]})).unwrap()["id"].clone();
@@ -110,8 +116,9 @@ fn a_linked_graphic_pasted_into_another_folder_s_document_keeps_its_attributes_a
         let (pasted, here) = graphic(&s.doc().unwrap().doc);
         same_graphic(&pasted);
         assert_eq!((&here.link, here.storage), (&asset.link, asset.storage), "{name}");
-        assert_eq!(here.link_relative.as_deref(), Some("../../a/pics/photo.png"), "{name}");
         assert_eq!(status(&mut s), "ok", "{name}");
+        s.execute("file.save", &json!({})).unwrap();
+        assert_eq!(stored_relative(&target).as_deref(), Some("../../a/pics/photo.png"), "{name}");
     }
 
     // A document never saved has no folder: its first save records the path.
@@ -120,8 +127,9 @@ fn a_linked_graphic_pasted_into_another_folder_s_document_keeps_its_attributes_a
     let (pasted, here) = graphic(&s.doc().unwrap().doc);
     same_graphic(&pasted);
     assert_eq!((&here.link, here.link_relative), (&asset.link, None));
-    s.execute("file.saveAs", &json!({"path": dir.path().join("later.designcraft")})).unwrap();
-    assert_eq!(graphic(&s.doc().unwrap().doc).1.link_relative.as_deref(), Some("a/pics/photo.png"));
+    let later = dir.path().join("later.designcraft");
+    s.execute("file.saveAs", &json!({"path": later})).unwrap();
+    assert_eq!(stored_relative(&later).as_deref(), Some("a/pics/photo.png"));
 
     // A missing file stays missing, also where the source's relative path names another file.
     std::fs::remove_file(&file).unwrap();
@@ -232,4 +240,101 @@ fn pasted_and_saved_links_find_what_the_source_finds() {
             }
         }
     }
+}
+
+/// A document at `file` with the picture `pics/photo.png` of its folder, made from `seed`, saved.
+fn project(file: &Path, seed: u32) -> Session {
+    let picture = file.parent().unwrap().join("pics/photo.png");
+    noise(&picture, seed);
+    let mut s = Session::new();
+    new_doc(&mut s, Some(file));
+    s.execute("file.place", &json!({"path": picture, "x": 40, "y": 40})).unwrap();
+    // The background work records the content hash, which tells two pictures of one size apart.
+    crate::cmd::native_links::wait(&mut s);
+    s.execute("file.save", &json!({})).unwrap();
+    s
+}
+
+fn copy_all(s: &mut Session) {
+    s.execute("edit.selectAll", &json!({})).unwrap();
+    s.execute("edit.copy", &json!({})).unwrap();
+}
+
+/// A document from another system records a link this one can't follow. The place its relative path names still leads to
+/// the file, after a save and in a paste. Only on a system whose paths start with `/`.
+#[cfg(unix)]
+#[test]
+fn a_link_from_another_system_keeps_the_place_beside_the_document() {
+    for foreign in [r"C:\work\pics\photo.png", r"\\server\share\pics\photo.png"] {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("a/source.designcraft");
+        let mut s = project(&source, 7);
+        let mut stored = (*s.doc().unwrap().doc).clone();
+        let asset = Arc::make_mut(stored.assets.values_mut().next().unwrap());
+        (asset.link, asset.link_relative) = (Some(foreign.to_string()), Some("pics/photo.png".into()));
+        s.execute("file.close", &json!({})).unwrap();
+        std::fs::write(&source, designcraft_format::save(&stored).unwrap()).unwrap();
+
+        let expected = found(&reopened(&source));
+        assert!(expected.0.is_some(), "{foreign}: the source finds its picture");
+        s.execute("file.open", &json!({"path": source})).unwrap();
+        copy_all(&mut s);
+        let target = dir.path().join("b/deep/target.designcraft");
+        new_doc(&mut s, Some(&target));
+        s.execute("edit.paste", &json!({})).unwrap();
+        assert!(found(&graphic(&s.doc().unwrap().doc).1) == expected, "{foreign}: pasted");
+        s.execute("file.save", &json!({})).unwrap();
+        assert!(found(&reopened(&target)) == expected, "{foreign}: saved and reopened");
+    }
+}
+
+/// Copies of one project, each with its own `pics/photo.png`, pasted into one document: each picture keeps its own
+/// file, also when all of them record the same link, to the project they were copied from.
+#[test]
+fn pictures_that_share_a_name_or_a_link_stay_apart() {
+    for same_picture in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, target) = (dir.path().join("home"), dir.path().join("target.designcraft"));
+        let mut s = Session::new();
+        new_doc(&mut s, Some(&target));
+        for (name, seed) in [("one", 7), ("two", if same_picture { 7 } else { 99 })] {
+            drop(project(&home.join("source.designcraft"), seed));
+            let moved = dir.path().join(name);
+            std::fs::rename(&home, &moved).unwrap();
+            s.execute("file.open", &json!({"path": moved.join("source.designcraft")})).unwrap();
+            copy_all(&mut s);
+            s.execute("file.activate", &json!({"index": 0})).unwrap();
+            s.execute("edit.paste", &json!({})).unwrap();
+        }
+        s.execute("file.save", &json!({})).unwrap();
+        for gone in ["", "one", "two"] {
+            let away = dir.path().join("away");
+            if !gone.is_empty() {
+                std::fs::rename(dir.path().join(gone), &away).unwrap();
+            }
+            let mut again = Session::new();
+            again.execute("file.open", &json!({"path": target})).unwrap();
+            let got = again.doc().unwrap().doc.assets.values().filter(|a| found(a).0.is_some()).count();
+            assert_eq!(got, if gone.is_empty() { 2 } else { 1 }, "same picture: {same_picture}, gone: {gone}");
+            if !gone.is_empty() {
+                std::fs::rename(&away, dir.path().join(gone)).unwrap();
+            }
+        }
+    }
+}
+
+/// A snippet holds its links for the folder it is written to, and gives them to the document it is placed in.
+#[test]
+fn a_snippet_takes_its_links_along() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = project(&dir.path().join("work/a/source.designcraft"), 7);
+    s.execute("edit.selectAll", &json!({})).unwrap();
+    s.execute("snippet.export", &json!({"path": dir.path().join("work/part.designcraft")})).unwrap();
+    std::fs::rename(dir.path().join("work"), dir.path().join("moved")).unwrap();
+    // Another file where the relative path leads from the document.
+    noise(&dir.path().join("b/a/pics/photo.png"), 99);
+    new_doc(&mut s, Some(&dir.path().join("b/target.designcraft")));
+    s.execute("snippet.place", &json!({"path": dir.path().join("moved/part.designcraft")})).unwrap();
+    let picture = std::fs::read(dir.path().join("moved/a/pics/photo.png")).unwrap();
+    assert!(found(&graphic(&s.doc().unwrap().doc).1).0 == Some(picture));
 }

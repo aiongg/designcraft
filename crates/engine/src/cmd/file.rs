@@ -50,6 +50,8 @@ pub(crate) mod eps_place_tests;
 #[cfg(test)]
 mod place_captions_tests;
 #[cfg(test)]
+mod place_cursor_tests;
+#[cfg(test)]
 mod place_import_tests;
 #[cfg(test)]
 mod place_layout_tests;

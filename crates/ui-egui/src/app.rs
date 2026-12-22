@@ -24,6 +24,8 @@ mod keys;
 pub(crate) mod link_open;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod opening;
+#[cfg(test)]
+mod place_drop_tests;
 mod place_formats;
 #[cfg(test)]
 mod place_routes_tests;

@@ -95,6 +95,11 @@ fn stored_assets(path: &Path) -> Vec<String> {
     zip.file_names().map(Result::unwrap).filter(|n| n.starts_with("assets/")).map(|n| n.into_owned()).collect()
 }
 
+/// The relative path the document file at `path` stores for asset `id`.
+fn stored_relative(path: &Path, id: AssetId) -> Option<String> {
+    designcraft_format::load(&std::fs::read(path).unwrap()).unwrap().assets[&id].link_relative.clone()
+}
+
 /// Set the file's modification time `secs` seconds into the past.
 fn age(path: &Path, secs: u64) {
     let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
@@ -114,9 +119,10 @@ fn a_linked_save_writes_no_original_and_records_the_relative_path() {
     let dir = Dir::new("save");
     let (doc, id) = saved_linked(&dir);
     assert!(stored_assets(&doc).is_empty(), "{:?}", stored_assets(&doc));
+    assert_eq!(stored_relative(&doc, id).as_deref(), Some("links/art.png"));
     let s = open(&doc);
     let a = asset(&s, id);
-    assert_eq!((a.storage, a.link_relative.as_deref()), (Storage::Linked, Some("links/art.png")));
+    assert_eq!((a.storage, &a.link_relative), (Storage::Linked, &None), "the relative path names the link's own file");
     assert!(a.data.is_linked() && a.data.resident().is_none(), "nothing is read on open, nor by its check");
     assert_eq!(status(&s, id), Some(LinkStatus::Ok), "the recorded size and time: no check needed");
     assert!(!s.doc().unwrap().links.checking());
@@ -270,12 +276,13 @@ fn byte_opened_and_recovered_documents_are_not_migrated_and_recovery_holds_no_or
     let entry = recovery.join(format!("{}.designcraft", s.doc().unwrap().uid));
     assert!(entry.exists());
     assert!(stored_assets(&entry).is_empty(), "{:?}", stored_assets(&entry));
+    assert_eq!(stored_relative(&entry, id).as_deref(), Some("links/art.png"), "relative to the document's file");
     drop(s);
     let mut r = Session::new();
     r.execute("file.recovery.open", &json!({"dir": recovery.to_string_lossy()})).unwrap();
     wait(&mut r);
     let a = asset(&r, id);
-    assert_eq!((a.storage, a.link_relative.as_deref()), (Storage::Linked, Some("links/art.png")));
+    assert_eq!((a.storage, a.link.as_deref()), (Storage::Linked, dir.0.join("links/art.png").to_str()));
     assert_eq!(a.data.linked_source().and_then(|s| s.document.clone()), Some(doc.clone()), "resolved against the document's file");
     assert_eq!(status(&r, id), Some(LinkStatus::Ok));
     assert_eq!(a.data.load().unwrap().as_slice(), png(30));

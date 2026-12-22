@@ -110,10 +110,12 @@ fn a_package_copies_a_linked_file_from_disk_and_links_to_the_copy() {
         .find(|p| p.extension().is_some_and(|e| e == "designcraft"))
         .unwrap();
     std::fs::remove_file(&file).unwrap();
+    let stored = designcraft_format::load(&std::fs::read(&doc).unwrap()).unwrap();
+    assert_eq!(stored.assets[&id].link_relative.as_deref(), Some("Links/art.png"));
     let mut t = Session::new();
     t.execute("file.open", &json!({"path": doc.to_string_lossy()})).unwrap();
     let a = &t.doc().unwrap().doc.assets[&id];
-    assert_eq!((a.storage, a.link_relative.as_deref()), (Storage::Linked, Some("Links/art.png")));
+    assert_eq!((a.storage, a.link.as_deref()), (Storage::Linked, copy.to_str()));
     assert_eq!(a.data.load().unwrap().as_slice(), bytes.as_slice());
 }
 
