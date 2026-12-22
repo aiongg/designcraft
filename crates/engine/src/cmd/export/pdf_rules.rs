@@ -126,6 +126,12 @@ pub fn unavailable(s: &PdfState) -> Vec<Unavailable> {
             rule(key, None, "Output intent applies to PDF/X files.".into(), None);
         }
     }
+    rule(
+        "simulateOverprint",
+        None,
+        "Simulate Overprint isn't available yet.".into(),
+        Some("`simulateOverprint` isn't available yet: leave it out or give false".into()),
+    );
     out
 }
 
