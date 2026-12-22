@@ -370,6 +370,44 @@ fn simulate_overprint_mixes_the_inks_that_overprint() {
     }
 }
 
+/// Every picture mixed from plates shows a Lab spot by its Lab values when the Ink Manager says so, in each colour mode
+/// and into another device's CMYK; the plates and a CMYK spot stay as they are.
+#[test]
+fn pictures_of_the_plates_follow_the_lab_switch() {
+    let mut s = session(1);
+    // Brighter than any CMYK print.
+    s.execute("swatch.create", &json!({"name": "Vivid", "spot": true, "color": {"model": "lab", "l": 60, "a": 90, "b": 70}})).unwrap();
+    let half = fill(&mut s, [10.0, 10.0, 50.0, 50.0], "Vivid");
+    // CMYK of a solid that no press can print is much the same from either; a tint isn't.
+    s.execute("object.fill", &json!({"swatch": "Vivid", "tint": 0.5, "ids": [half]})).unwrap();
+    fill(&mut s, [10.0, 70.0, 50.0, 110.0], "Gold");
+    let (vivid, gold) = ((30.0, 30.0), GOLD);
+    let mut both = |job: &Value| {
+        [false, true].map(|on| {
+            s.execute("ink.options", &json!({"useLabForSpots": on})).unwrap();
+            printed(&mut s, job.clone()).0
+        })
+    };
+    let overprint = |mode: &str| json!({"colorMode": mode, "simulateOverprint": true, "plateResolution": 150});
+    let mut other_device = overprint("cmyk");
+    other_device["colorManagement"] = json!({"profile": designcraft_color::cms::GENERIC_CMYK});
+    for job in [
+        json!({"colorMode": "separations", "separationsOutput": "proof", "plateResolution": 150}),
+        overprint("rgb"),
+        overprint("gray"),
+        overprint("cmyk"),
+        other_device,
+    ] {
+        let [off, on] = both(&job).map(|pdf| Seen::new(&pdf, 0));
+        assert_ne!(off.at(vivid), on.at(vivid), "{job}");
+        assert_eq!(off.at(gold), on.at(gold), "{job}");
+    }
+    let [off, on] = both(&json!({"colorMode": "separations", "plateResolution": 150}));
+    for page in 0..2 {
+        assert!(Seen::new(&off, page).0 == Seen::new(&on, page).0, "plate {page}");
+    }
+}
+
 /// PRE-P04 S10: the first warning names the spots that lose their plates, as the Ink Manager has them.
 #[test]
 fn simulate_overprint_warns_first_about_the_spots_it_prints_as_process() {
