@@ -115,6 +115,9 @@ fn export_steps(doc: &Document, opts: &ExportOptions, embed_limit: usize, step: 
     if exceptions > 0 {
         ex.warnings.push(format!("{exceptions} hyphenation exception(s) are not written to IDML: the words they cover can break differently"));
     }
+    if ex.own_dashes.get() {
+        ex.warnings.push("dashes and stripes that are no stroke style are not written to IDML: those strokes become dashed or solid ones".into());
+    }
     let mut warnings = ex.warnings;
     warnings.extend(ex.styles.warning());
     let (parts, version) = lowered(parts, opts.version, &mut warnings);
@@ -206,6 +209,8 @@ struct Ex<'a> {
     /// The TOC styles to write, with the stories generated from each.
     toc_styles: Vec<styles::TocOut>,
     styles: missing_styles::StyleIds,
+    /// A stroke with dashes or stripes of its own was written as a built-in type.
+    own_dashes: std::cell::Cell<bool>,
 }
 
 /// Image bytes one export embeds, counting each placement (IDML holds a copy per placement): past
@@ -232,6 +237,7 @@ impl<'a> Ex<'a> {
             style_corners: HashMap::new(),
             toc_styles: styles::toc_styles_out(d),
             styles: missing_styles::StyleIds::of(d),
+            own_dashes: std::cell::Cell::new(false),
         };
         ex.assign_swatch_ids();
         for s in d.stories.values() {
@@ -275,6 +281,15 @@ impl<'a> Ex<'a> {
             used.insert(id.clone());
             self.swatch_ids.insert(s.name.clone(), id);
         }
+    }
+
+    /// The type of a stroke; `shows`: whether there is a stroke, whose own dashes would be missed.
+    fn stroke_type(&self, kind: &designcraft_doc::StrokeType, shows: bool) -> String {
+        names::stroke_type_out(kind, || {
+            if shows {
+                self.own_dashes.set(true);
+            }
+        })
     }
 
     fn sw(&self, name: &str) -> String {

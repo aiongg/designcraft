@@ -207,6 +207,14 @@ fn hostile_packages_get_an_answer() {
     assert_eq!(found, [ProblemKind::UnreadablePart]);
 }
 
+/// After the place where the designmap breaks off, nothing is known of the parts it lists.
+#[test]
+fn a_designmap_that_breaks_off_makes_no_part_unlisted() {
+    let bytes =
+        edited(&fixture(), |name, text| if name == "designmap.xml" { text.replacen("<idPkg:Styles", "<broken <idPkg:Styles", 1) } else { text });
+    assert_eq!(kinds(&bytes), [ProblemKind::UnreadablePart], "{:?}", check(&bytes).problems);
+}
+
 /// A part that fails costs what was read of it, so many of them can't be read in full one after
 /// the other, and parts can't share one stream.
 #[test]
