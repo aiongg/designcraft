@@ -379,7 +379,12 @@ pub enum PageStep {
 pub fn step_position(app: &DesignApp) -> Option<(usize, usize)> {
     let st = app.session.active()?;
     Some(if st.editing_parents {
-        (current_parent_page(app).map_or(0, |(i, _)| i), st.doc.parents.len())
+        // Not `current_parent_page`: a parent page the Page tool holds selected would pin the steps.
+        let cur = match current_spread_page(app) {
+            Some((SpreadRef::Parent(i), _)) => i,
+            _ => 0,
+        };
+        (cur, st.doc.parents.len())
     } else {
         (current_page(app).unwrap_or(0), st.doc.page_count())
     })
