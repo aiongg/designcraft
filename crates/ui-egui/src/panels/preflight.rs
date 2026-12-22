@@ -211,14 +211,8 @@ fn preflight_issue_button(app: &DesignApp, ui: &mut egui::Ui, issue: &designcraf
     let mut message = Text::new(issue.message.clone()).role(TypeRole::Label).enabled(target_exists);
     let height = message.measure_in(ui, Proposal::Width(room)).y.max(mark_size.y);
     let row = block(ui, height + 2.0 * PAD_Y);
-    let clicked = Button::new(name)
-        .painted("")
-        .id(id)
-        .enabled(target_exists)
-        .size(ControlSize::Sm)
-        .variant(Variant::GHOST)
-        .show_at(ui, row)
-        .clicked();
+    let clicked =
+        Button::new(name).painted("").id(id).enabled(target_exists).size(ControlSize::Sm).variant(Variant::GHOST).show_at(ui, row).clicked();
     mark.show_at(ui, sub(row, 0.0, PAD_Y, mark_size.x, mark_size.y));
     message.show_at(ui, sub(row, indent, PAD_Y, room, height));
     if let Some(page) = page {
