@@ -613,6 +613,9 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         }
         // The Eyedropper's clicks for the keyboard, on what is selected.
         "app.eyedropperPickUp" | "app.eyedropperApply" => {
+            if let Some(Err(why)) = super::state::eyedropper_on_selection(app, id) {
+                return Some(Err(crate::i18n::tr(&app.ui.language, &why).to_owned()));
+            }
             let target = if app.ui.stroke_front { "stroke" } else { "fill" };
             app.run(if id == "app.eyedropperPickUp" { "eyedropper.pickUp" } else { "eyedropper.apply" }, json!({"target": target}))
         }
