@@ -522,7 +522,10 @@ impl Picker {
 /// What an Add did, from `swatch.load`'s result.
 fn added_text(lang: &str, done: &Value) -> String {
     let count = |key: &str| done.get(key).and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+    let groups = done.get("groups").and_then(Value::as_array).map_or(0, Vec::len);
     match (count("added"), count("reused")) {
+        // Swatches that were here in no group joined the file's.
+        (0, _) if groups > 0 => counted(lang, "Added 1 color group.", "Added {n} color groups.", groups),
         (0, _) => tr(lang, "Nothing new: the checked swatches are already there.").to_owned(),
         (added, 0) => counted(lang, "Added 1 swatch.", "Added {n} swatches.", added),
         (added, reused) => {

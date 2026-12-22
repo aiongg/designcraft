@@ -69,7 +69,7 @@ fn other_library_comes_back_to_new_color_swatch() {
     let mut h = kit::harness(app);
     kit::pick(&mut h, "Color Mode", "RGB");
     let before = kit::draft(&h).fields.clone();
-    let mut choose = |h: &mut Harness<'_, DesignApp>, path: Option<String>| {
+    let choose = |h: &mut Harness<'_, DesignApp>, path: Option<String>| {
         h.state_mut().answer_dialogs(answer_with(path));
         kit::pick(h, "Color Mode", "Other Library…");
         h.state_mut().settle_dialogs();
