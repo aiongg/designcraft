@@ -2511,7 +2511,7 @@ How to read an entry:
 **Link Summary**
 
 ```text
-{} → {missing: [{asset, name}], modified: [{asset, name} | {story, name}], checking: n} — by the statuses of links.list; an auto-embedded graphic whose file is missing isn't listed
+{} → {missing: [{asset, name}], modified: [{asset, name} | {story, name}], checking: n} — by the statuses of links.list, but a graphic still being checked is missing when no file is at its path; an auto-embedded graphic whose file is missing isn't listed
 ```
 
 ### `links.unembed`

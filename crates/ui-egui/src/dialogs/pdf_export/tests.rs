@@ -1246,15 +1246,17 @@ fn the_summary_says_how_much_is_to_be_fixed() {
     open_pdf_export(&mut app);
     apply_pdf_preset(app.ui.dialog.as_mut().unwrap(), "Commercial Printing");
     set(&mut app, "section", json!("summary"));
+    // The section's heading has the same name as its entry in the list.
+    let counted = |h: &Harness<'_, DesignApp>| h.query_by_role_and_label(Role::ListItem, "Summary (1 to fix)").is_some();
     let mut h = kit::harness(app);
     for _ in 0..500 {
         kit::steps(&mut h, 1);
-        if h.query_by_label("Summary (1 to fix)").is_some() {
+        if counted(&h) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(h.query_by_label("Summary (1 to fix)").is_some());
+    assert!(counted(&h));
     kit::click(&mut h, BUTTON, "Document Setup\u{2026}", 0);
     kit::steps(&mut h, 2);
     assert_eq!(kit::draft(&h).id, "documentSetup");

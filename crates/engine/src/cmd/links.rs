@@ -100,7 +100,7 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             unlink::unlink
         ),
-        cmd!(query "links.summary", "Link Summary", [], None, "{} → {missing: [{asset, name}], modified: [{asset, name} | {story, name}], checking: n} — by the statuses of links.list; an auto-embedded graphic whose file is missing isn't listed", has_doc, unlink::summary),
+        cmd!(query "links.summary", "Link Summary", [], None, "{} → {missing: [{asset, name}], modified: [{asset, name} | {story, name}], checking: n} — by the statuses of links.list, but a graphic still being checked is missing when no file is at its path; an auto-embedded graphic whose file is missing isn't listed", has_doc, unlink::summary),
         cmd!(
             on_document_change(|_, _| None) "links.findMissing",
             "Find Missing Links",
@@ -845,10 +845,10 @@ fn image_status(
     }
 }
 
-/// Whether the commands that look for missing graphics (`findOthers`, `links.findMissing`) take
-/// `a`, whose status is `status`, as missing. An auto-embedded graphic keeps its bytes in the
-/// document and never is (as in `links.summary`). One the open check hasn't reached yet
-/// (`checking`) is when no file is at its stored path or its relative fallback.
+/// Whether the commands that look for missing graphics (`findOthers`, `links.findMissing`,
+/// `links.summary`) take `a`, whose status is `status`, as missing. An auto-embedded graphic keeps
+/// its bytes in the document and never is. One the open check hasn't reached yet (`checking`) is
+/// when no file is at its stored path or its relative fallback.
 fn sought_missing(a: &Asset, status: &str, document: Option<&Path>) -> bool {
     if a.link.is_none() || a.auto_embedded {
         return false;
