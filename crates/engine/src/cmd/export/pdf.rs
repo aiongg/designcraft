@@ -1065,6 +1065,24 @@ mod page_list_tests {
         assert!(s.execute("file.exportPdf", &json!({"pages": [5]})).is_err());
         assert!(s.execute("file.exportPdf", &json!({"pages": []})).is_err());
     }
+
+    /// A PDF leaves out the pages on hidden spreads, says how many, and is refused when no page is left.
+    #[test]
+    fn pages_on_hidden_spreads_stay_out_of_a_pdf() {
+        let mut s = doc(3);
+        let d = std::sync::Arc::make_mut(&mut s.active_mut().unwrap().doc);
+        std::sync::Arc::make_mut(&mut d.spreads[1]).hidden = true;
+        for (params, pages, skipped) in [
+            (json!({}), 2, json!(1)),
+            (json!({"pages": "1-2"}), 1, json!(1)),
+            (json!({"pages": "3"}), 1, Value::Null),
+            (json!({"includeHiddenSpreads": true}), 3, Value::Null),
+        ] {
+            let r = s.execute("file.exportPdf", &params).unwrap();
+            assert_eq!((&r["pages"], &r["skippedHidden"]), (&json!(pages), &skipped), "{params}");
+        }
+        assert!(s.execute("file.exportPdf", &json!({"pages": "2"})).unwrap_err().to_string().contains("hidden spread"));
+    }
 }
 
 #[cfg(test)]
