@@ -396,9 +396,10 @@ fn print_booklet_with(
         "skippedHidden": plan.skipped_hidden,
         "warnings": warnings,
     });
-    let mut bytes = written.bytes;
+    let bytes = written.bytes;
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(mut job) = job {
+        let mut bytes = bytes;
         if job.grayscale && !dry_run {
             bytes = crate::cmd::print::gray_pages(&bytes, &job.title).map_err(|e| bad(ID, e.to_string()))?;
             // The pages are neutral now: the driver's grayscale request must not make the job refuse.
