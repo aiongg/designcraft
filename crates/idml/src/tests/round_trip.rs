@@ -700,9 +700,21 @@ fn spread_flattening_comes_back() {
     assert!(round_trip_diff(&d, &back).is_empty() && unwritten_kinds(&d).is_empty());
     assert_eq!(round_trip_diff(&d, &plain).iter().filter(|f| f.property == "spread flattening").count(), 2);
 
-    let wild = edited(&bytes, |_, text| text.replace(r#"LineArtAndTextResolution="1200""#, r#"LineArtAndTextResolution="-5""#));
-    let Some(SpreadFlatten::Custom { settings: read }) = import_idml(&wild).unwrap().spreads[0].flatten else { panic!("not custom") };
-    assert!(read.check().is_ok() && read.gradient_ppi == 200);
+    // What the file says → the settings of the first spread, and how many warnings there are.
+    let read = |from: &str, to: &str| {
+        let bytes = edited(&bytes, |_, text| text.replace(from, to));
+        let read = import_idml_report(&bytes, &|_| None).unwrap();
+        (read.document.spreads[0].flatten, read.warnings.iter().filter(|w| w.starts_with("spread ")).count())
+    };
+    assert_eq!(read("", "").1, 0);
+    for stated in ["-5", "99999", "many"] {
+        let (flatten, warnings) = read(r#"LineArtAndTextResolution="1200""#, &format!(r#"LineArtAndTextResolution="{stated}""#));
+        let Some(SpreadFlatten::Custom { settings }) = flatten else { panic!("{stated}: {flatten:?}") };
+        assert!(settings.check().is_ok() && settings.gradient_ppi == 200 && warnings == 1, "{stated}: {settings:?}");
+    }
+    // The settings alone don't make a spread custom.
+    assert_eq!(read(r#"FlattenerOverride="Custom""#, r#"FlattenerOverride="Default""#), (None, 0));
+    assert_eq!(read(r#"FlattenerOverride="Custom""#, r#"FlattenerOverride="Other""#), (None, 1));
 }
 
 /// The chapter number a document starts at, its style and where it comes from come back, and a
