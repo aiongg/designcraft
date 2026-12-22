@@ -100,6 +100,29 @@ impl PdfJob {
     }
 }
 
+/// A flattened area is one picture, on one layer, of everything under it.
+const FLATTENED_HIDDEN_LAYERS: &str = "`createLayers` with `exportLayers` all can't be flattened: hidden layers would show in the flattened areas";
+
+/// Refuses hidden layers in the file, as [`apply`] does with a flattener preset, when one of the exported `pages` (`None`:
+/// all) of `d` is on a spread with flattener settings of its own that the export follows.
+pub(super) fn check_spread_flattening(id: &str, d: &designcraft_doc::Document, p: &Value, pages: Option<&[usize]>) -> Result<()> {
+    if !PdfJob::parse(id, p)?.include.hides_layers() || super::settings::ignore_spread_overrides(id, p)? {
+        return Ok(());
+    }
+    let flattened = |sp: &designcraft_doc::Spread| matches!(sp.flatten, Some(designcraft_doc::SpreadFlatten::Custom { .. }));
+    let hit = match pages {
+        Some(pages) => pages.iter().filter_map(|p| d.page_loc(*p)).any(|(si, _)| d.spreads.get(si).is_some_and(|sp| flattened(sp))),
+        None => d.spreads.iter().any(|sp| flattened(sp)),
+    };
+    if hit {
+        return Err(bad(
+            id,
+            format!("{FLATTENED_HIDDEN_LAYERS}; a spread of the range has flattener settings of its own (`ignoreSpreadOverrides` leaves them out)"),
+        ));
+    }
+    Ok(())
+}
+
 /// Reads the writer's own new options in `p` into `opts`, and refuses what its standard, version and
 /// colour conversion rule out. `opts` holds the standard, version, tagging and Output settings.
 pub(super) fn apply(id: &str, p: &Value, opts: &mut PdfOptions) -> Result<()> {
@@ -107,8 +130,6 @@ pub(super) fn apply(id: &str, p: &Value, opts: &mut PdfOptions) -> Result<()> {
     opts.bookmarks = flag(id, p, "bookmarks", true)?;
     opts.hyperlinks = flag(id, p, "hyperlinks", true)?;
     flag(id, p, "includeHiddenSpreads", false)?;
-    // Accepted for spreads that have flattener settings of their own.
-    flag(id, p, "ignoreSpreadOverrides", false)?;
     if let Some(v) = p.get("fontSubsetPercent").filter(|v| !v.is_null()) {
         opts.font_subset_percent =
             v.as_f64().filter(|v| (0.0..=100.0).contains(v)).ok_or_else(|| bad(id, "`fontSubsetPercent` must be a number from 0 to 100"))?;
@@ -124,10 +145,8 @@ pub(super) fn apply(id: &str, p: &Value, opts: &mut PdfOptions) -> Result<()> {
     if opts.tagged && !job.security.screen_reader {
         return Err(bad(id, "Screen reader access can't be turned off for a tagged PDF."));
     }
-    // A flattened area is one picture, on one layer, of everything under it.
-    let flattens = p.get("flatten").is_some_and(|f| !f.is_null() && *f != Value::Bool(false));
-    if job.include.create_layers && job.include.export_layers == ExportLayers::All && flattens {
-        return Err(bad(id, "`createLayers` with `exportLayers` all can't be flattened: hidden layers would show in the flattened areas"));
+    if job.include.hides_layers() && p.get("flatten").is_some_and(|f| !f.is_null() && *f != Value::Bool(false)) {
+        return Err(bad(id, FLATTENED_HIDDEN_LAYERS));
     }
     if job.security.protected() {
         designcraft_pdf::check_security(&job.security, version).map_err(|e| bad(id, e.to_string()))?;

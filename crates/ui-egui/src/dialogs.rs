@@ -62,9 +62,9 @@ pub(crate) mod table_layout_kit;
 pub(crate) mod table_sort_form;
 pub(crate) mod table_style_forms;
 pub(crate) mod text_forms;
+pub use options::{open_color_group_options, open_layer_options, open_swatch_options};
 pub(crate) use pdf_export::model::{fill_legacy_pdf_compression, pdf_preset_params, pdf_presets};
 pub use pdf_export::{open_book_pdf_export, open_pdf_export};
-pub use options::{open_color_group_options, open_layer_options, open_swatch_options};
 pub(crate) use table_forms::{
     default_style_dialog, open_alternating_fills, open_alternating_strokes, open_insert_tracks, open_table_options, open_with_default_style,
 };
@@ -1850,6 +1850,7 @@ pub fn open_print(app: &mut DesignApp) {
             "marksOffset": "6 pt",
             "standard": "none",
             "flatten": flatten,
+            "ignoreSpreadOverrides": false,
             "compressImages": false,
         }),
     ));
@@ -2450,6 +2451,7 @@ pub(crate) fn print_params(d: &Dialog) -> Value {
     params["marks"] = marks;
     params["standard"] = print_choice(d, "standard", json!("none"));
     params["flatten"] = print_choice(d, "flatten", json!(false));
+    params["ignoreSpreadOverrides"] = json!(d.b("ignoreSpreadOverrides"));
     params["compressImages"] = json!(d.b("compressImages"));
     params
 }
@@ -3762,6 +3764,8 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package"),
         crate::ink_manager::ID => crate::i18n::tr(&app.ui.language, "Ink Manager"),
         crate::flattener_options_dialog::ID => crate::i18n::tr(&app.ui.language, crate::flattener_options_dialog::title(d)),
+        crate::flattener_preview_dialog::ID => crate::i18n::tr(&app.ui.language, crate::flattener_preview_dialog::TITLE),
+        crate::spread_flattener_dialog::ID => crate::i18n::tr(&app.ui.language, "Custom Spread Flattener Settings"),
         crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Printing Instructions"),
         crate::object_style_dialog::ID => crate::i18n::tr(&app.ui.language, crate::object_style_dialog::title(d)),
         id => match id.strip_prefix("cmd:").and_then(designcraft_engine::find_command) {
@@ -5563,6 +5567,8 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             result
         }
         crate::flattener_options_dialog::ID => crate::flattener_options_dialog::confirm(app, d),
+        crate::flattener_preview_dialog::ID => crate::flattener_preview_dialog::confirm(app, &d),
+        crate::spread_flattener_dialog::ID => crate::spread_flattener_dialog::confirm(app, d),
         crate::package_dialog::ID | crate::package_dialog::INSTRUCTIONS => {
             let r = if d.id == crate::package_dialog::ID {
                 crate::package_dialog::confirm(app, &d)

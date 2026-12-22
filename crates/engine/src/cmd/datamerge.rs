@@ -332,7 +332,8 @@ fn copy_records(dst: &mut Document, src: &Document, table: &Table, selected: &[u
         .filter(|t| t.saturating_add(first_new) <= MAX_MERGED_PAGES)
         .ok_or_else(|| bad("data.merge", format!("the merge would make more than {MAX_MERGED_PAGES} pages")))?;
     let parent = src.page(0).and_then(|p| p.parent);
-    dst.insert_pages(Some(first_new.saturating_sub(1)), total, parent)?;
+    let new = dst.insert_pages(Some(first_new.saturating_sub(1)), total, parent)?;
+    dst.copy_spread_flattening(src, (0..n).cycle().zip(new));
     let dst_starts = spread_starts(dst);
     let src_starts = spread_starts(src);
     for (k, &idx) in selected.iter().skip(1).enumerate() {
@@ -415,7 +416,8 @@ fn tile_records(dst: &mut Document, src: &Document, table: &Table, selected: &[u
     if plan.pages > 1 {
         let parent = src.page(0).and_then(|p| p.parent);
         let template = src.page(0).cloned();
-        dst.insert_pages(Some(0), plan.pages.saturating_sub(1), parent)?;
+        let new = dst.insert_pages(Some(0), plan.pages.saturating_sub(1), parent)?;
+        dst.copy_spread_flattening(src, new.into_iter().map(|id| (0, id)));
         if let Some(pg) = template {
             let starts = spread_starts(dst);
             for i in 1..plan.pages {

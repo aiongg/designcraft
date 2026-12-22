@@ -72,6 +72,10 @@ In **Advanced**, **Transparency Flattener** chooses how transparent artwork beco
 
 To make a preset, choose **Edit > Transparency Flattener Presets…** and click **New…**. A new preset starts from the one selected in the list. **Set as Default** makes a preset the one that Export PDF and Print start with; Export PDF keeps the flattener you last exported with.
 
+A spread can differ from the rest of the document. In the Pages panel, right-click one of its pages and choose **Spread Flattening**: **None (Ignore Transparency)** exports its objects as if they were opaque, and **Custom…** gives it flattener settings of its own. To use the preset for every spread again without changing them, turn on **Ignore Spread Overrides** when you export or print.
+
+To see what flattening will change before you export, open **Window > Output > Flattener Preview** and pick a **Highlight**.
+
 ## Other exports
 
 The **File** menu also has **Export Page as PNG…** (Ctrl+E), **Export IDML…**, **Export EPUB…**, **Export EPUB (Fixed Layout)…**, **Export PDF (Interactive)…**, **Export HTML…**, **Export XML…**, **Export Text…** and **Print Booklet…**.

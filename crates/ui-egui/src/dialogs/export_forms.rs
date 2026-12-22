@@ -32,6 +32,20 @@ fn note(ui: &mut Ui, text: &str) {
     Text::new(text.to_owned()).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
 }
 
+/// Whether a spread of the active document has a flattening of its own.
+fn has_spread_overrides(app: &DesignApp) -> bool {
+    app.session.active().is_some_and(|st| st.doc.spreads.iter().any(|sp| sp.flatten.is_some()))
+}
+
+/// Ignore Spread Overrides, under a flattener select. Without `overrides` to ignore it is off limits and says why; a
+/// stored tick stays, as it changes nothing then.
+fn ignore_spread_overrides(ui: &mut Ui, d: &mut Dialog, lang: &str, overrides: bool) {
+    check(ui, d, "ignoreSpreadOverrides", crate::i18n::tr(lang, "Ignore Spread Overrides"), overrides);
+    if !overrides {
+        note(ui, crate::i18n::tr(lang, "No spread has a flattening override."));
+    }
+}
+
 /// Shared "Marks and Bleeds" group used by both Export PDF and Print.
 pub(super) fn marks_and_bleeds_group(ui: &mut Ui, d: &mut Dialog, lang: &str, id_prefix: &str) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
@@ -127,6 +141,7 @@ fn print(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     // A choice of layouts is judged by the whole document: nothing transparent in it, nothing in them.
     let pages = if d.s("range") == "range" { d.s("pages") } else { "all".to_owned() };
     let transparency = crate::flattener_choice::pages_have_transparency(app, ui.ctx(), &pages, super::typed_page_numbering(app));
+    let overrides = has_spread_overrides(app);
     #[cfg(target_arch = "wasm32")]
     let printers: Vec<(String, String)> = d
         .fields
@@ -244,6 +259,7 @@ fn print(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
             });
             let note = crate::flattener_choice::note(&lang, &d.s("standard"), None, &d.s("flatten"), transparency);
             crate::flattener_choice::show_note(ui, "print", note);
+            ignore_spread_overrides(ui, d, &lang, overrides);
             check(ui, d, "compressImages", &tr("Compress images"), true);
         });
         let status = d.s("status");
@@ -540,6 +556,25 @@ mod tests {
         assert_eq!((&params["flatten"], &params["standard"], &params["sequence"]), (&json!(150), &json!("none"), &json!("all")));
         app.ui.dialog.as_mut().unwrap().fields.insert("flatten".into(), json!(false));
         assert_eq!(crate::dialogs::print_params(app.ui.dialog.as_ref().unwrap())["flatten"], json!(false));
+    }
+
+    /// Print offers Ignore Spread Overrides where a spread has a flattening of its own, and sends it as ticked.
+    #[test]
+    fn print_ignores_spread_overrides_where_there_are_any() {
+        const IGNORE: &str = "Ignore Spread Overrides";
+        let size = egui::vec2(1000.0, 2400.0);
+        let mut app = kit::app(1, false);
+        crate::dialogs::open_print(&mut app);
+        let h = kit::harness_sized(app, size);
+        assert!(kit::disabled(&h, CHECK, IGNORE, 0));
+
+        let mut app = h.into_state();
+        app.run("layout.spreadFlattening", json!({"spreads": [0], "mode": "none"})).unwrap();
+        crate::dialogs::open_print(&mut app);
+        let mut h = kit::harness_sized(app, size);
+        assert_eq!(crate::dialogs::print_params(kit::draft(&h))["ignoreSpreadOverrides"], false);
+        kit::click(&mut h, CHECK, IGNORE, 0);
+        assert_eq!(crate::dialogs::print_params(kit::draft(&h))["ignoreSpreadOverrides"], true);
     }
 
     /// Mark weight or offset text that is no measure keeps the Print dialog open with the reason.

@@ -114,6 +114,13 @@ impl Rendered {
         Ok(img)
     }
 
+    /// A PNG laid over white, without an alpha channel.
+    pub fn to_opaque_png(&self) -> Result<Vec<u8>, String> {
+        let rgb = self.rgb_on_white("PNG encode").ok_or("the image is empty or too large")?;
+        let img = Image::from_u8(self.width, self.height, ChannelLayout::Rgb, rgb).map_err(|e| e.to_string())?;
+        self.encoded(img, None, Format::Png, &EncodeOptions::default())
+    }
+
     /// The pixels over white in `color`, with the profile they are in when `embed` asks for it.
     /// Grey has none.
     fn opaque(&self, color: ImageColor, cms: &designcraft_color::cms::Cms, embed: bool, label: &str) -> Result<Image, String> {

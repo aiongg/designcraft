@@ -231,6 +231,35 @@ fn failing_script_exits_nonzero_with_the_step() {
     assert_eq!(v["completed"], 1);
 }
 
+/// A background export that fails after its step went through fails the script and the run that started it, and names that
+/// step. One that works is waited for.
+#[test]
+fn a_failed_background_export_fails_the_script() {
+    let dir = std::env::temp_dir().join(format!("dc-cli-background-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let export = |name: &str| {
+        let path = dir.join(name).to_string_lossy().into_owned();
+        serde_json::json!({"format": "html", "path": path, "background": true}).to_string()
+    };
+    let script = |text: &str| {
+        let mut child = cli().args(["script", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        (out.status.success(), serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap())
+    };
+    let (ok, report) = script(&format!("document.inspect\nfile.export {}\n", export("fine.html")));
+    assert!(ok && dir.join("fine.html").exists(), "{report}");
+    // The folder isn't there: it fails when the file is put in place.
+    let (ok, report) = script(&format!("document.inspect\nfile.export {}\ndocument.inspect\n", export("missing/a.html")));
+    assert!(!ok);
+    assert_eq!((report["failedIndex"].as_u64(), report["failedCommand"].as_str()), (Some(1), Some("file.export")), "{report}");
+    assert!(report["error"].as_str().is_some_and(|e| e.contains("a.html")), "{report}");
+    let run = cli().args(["run", "--sample", "--cmd", &format!("file.export={}", export("missing/b.html"))]).output().unwrap();
+    assert!(!run.status.success());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn keep_going_reports_the_first_failure_and_does_not_write_outputs() {
     struct Outputs([std::path::PathBuf; 2]);

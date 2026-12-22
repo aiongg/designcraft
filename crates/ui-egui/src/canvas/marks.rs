@@ -15,8 +15,9 @@ pub(super) const LIVE_CORNER: Color32 = Color32::from_rgb(0xff, 0xe5, 0x00);
 pub(super) const MEASURE_BG: Color32 = Color32::from_rgba_unmultiplied_const(70, 70, 70, 230);
 /// Text and ink of the measurement labels.
 pub(super) const MEASURE_TEXT: Color32 = Color32::WHITE;
-/// Flattener Preview's highlight over the page.
-pub(super) const FLATTENER_HIGHLIGHT: Color32 = Color32::from_rgba_unmultiplied_const(230, 30, 30, 110);
+/// Flattener Preview's highlight: its tint, and its outline and hatch lines, which stand out from white paper (over 3:1).
+pub(super) const FLATTENER_FILL: Color32 = Color32::from_rgba_unmultiplied_const(230, 30, 30, 60);
+pub(super) const FLATTENER_LINE: Color32 = Color32::from_rgb(176, 0, 32);
 
 /// Selection outlines, tool outlines and a guide on no layer.
 pub(super) const SELECTION: Color32 = Color32::from_rgb(79, 153, 255);

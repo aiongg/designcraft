@@ -57,6 +57,13 @@ pub(crate) struct Include {
     pub shown: ShownGuides,
 }
 
+impl Include {
+    /// Whether the file has layers that start hidden.
+    pub(crate) fn hides_layers(&self) -> bool {
+        self.create_layers && self.export_layers == ExportLayers::All
+    }
+}
+
 /// `d` as `inc` exports it, with the layer groups and guides it asks for set in `opts` (whose pages
 /// are already chosen). `d` itself when nothing in it changes.
 ///

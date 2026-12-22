@@ -115,3 +115,33 @@ fn a_pdf_is_not_proposed_under_the_name_of_another_formats_file() {
         assert_eq!(app.export_file_name("pdf").as_deref(), Some(proposed), "{given}");
     }
 }
+
+/// The dialog that started an export learns how it ended also when a script dismissed the job before the next frame.
+#[test]
+fn a_dismissed_export_still_tells_its_dialog() {
+    fn done(app: &mut DesignApp, ended: ExportDone) {
+        let end = match ended.end {
+            ExportEnd::Written(result) => format!("written {}", result["path"].as_str().unwrap_or_default()),
+            ExportEnd::Failed(_) => "failed".into(),
+            _ => "other".into(),
+        };
+        app.ui.dialog = Some(Dialog::new("alert", json!({"end": end})));
+    }
+    let ctx = egui::Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    let doc = uid(&app);
+    for (path, expected) in [(dir.path().join("a.pdf"), "written"), (dir.path().join("missing").join("a.pdf"), "failed")] {
+        let path = path.to_string_lossy().into_owned();
+        let request = ExportRequest { done: Some(done), ..request(json!({})) };
+        let job = app.start_export(request, path.clone(), doc).unwrap()["job"].clone();
+        app.session.wait_for_exports();
+        app.session.execute("file.export.dismiss", &json!({"id": job})).unwrap();
+        app.poll_exports(&ctx);
+        let end = app.ui.dialog.take().expect("`done` ran").s("end");
+        assert!(end.starts_with(expected) && (expected == "failed" || end.contains(&path)), "{end}");
+        assert!(app.exports.failed.is_empty(), "a row that is gone can't be tried again");
+        app.poll_exports(&ctx);
+        assert!(app.ui.dialog.is_none(), "it ran once");
+    }
+}
