@@ -98,6 +98,7 @@ pub(super) fn summary_lines(lang: &str, d: &Dialog) -> Vec<(String, bool)> {
     let missing_fonts = count(fonts, &["missing", "substituted"]);
     let (modified, missing) = (count(links, &["modified"]), count(links, &["missing"]));
     let rgb = links.iter().filter(|l| l["rgbInPrint"] == true).count();
+    let unsure = links.iter().filter(|l| l["fontsUnsure"] == true).count();
     let process = inks.iter().filter(|i| i["kind"] == "process").count();
     let spot = inks.iter().filter(|i| i["kind"] == "spot" && i["toProcess"] != true).count();
     let mut out = vec![
@@ -113,6 +114,9 @@ pub(super) fn summary_lines(lang: &str, d: &Dialog) -> Vec<(String, bool)> {
         (line("Embedded images: {embedded}", &[("embedded", count(links, &["embedded"]))]), false),
         (line("Colors and Inks: {process} process, {spot} spot", &[("process", process), ("spot", spot)]), false),
     ];
+    if unsure > 0 {
+        out.insert(1, (line("PDFs whose fonts were not all checked: {unsure}", &[("unsure", unsure)]), true));
+    }
     if let Some(found) = d.fields.get(INVENTORY) {
         out.push(preflight_line(lang, &found["preflight"]));
     }
@@ -259,6 +263,9 @@ fn status(lang: &str, row: &Value) -> Cell {
     let mut words = tr(lang, words).to_owned();
     if row["rgbInPrint"] == true {
         words = format!("{words}, {}", tr(lang, "RGB"));
+    }
+    if row["fontsUnsure"] == true {
+        words = format!("{words}, {}", tr(lang, "it may use other fonts it does not embed"));
     }
     let shown = if row["problem"] == true { format!("\u{26A0} {words}") } else { words.clone() };
     (shown, words)

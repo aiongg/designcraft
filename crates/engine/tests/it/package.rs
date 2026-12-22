@@ -208,3 +208,47 @@ fn copy_links_to_keeps_the_mode_of_a_file_and_never_writes_through_a_link() {
     assert_eq!(std::fs::read(&old).unwrap(), SVG.as_bytes());
     assert_eq!(std::fs::metadata(&old).unwrap().permissions().mode() & 0o777, 0o640);
 }
+
+/// A PDF of one page with `content`, which has the font F1.
+fn pdf(content: &str) -> Vec<u8> {
+    let objects = [
+        "<</Type/Catalog/Pages 2 0 R>>".to_owned(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_owned(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R>>".to_owned(),
+        format!("<</Length {}>>\nstream\n{content}\nendstream", content.len()),
+        "<</Type/Font/Subtype/Type1/BaseFont/NoSuchFontAnywhere>>".to_owned(),
+    ];
+    let (mut out, mut table) = (String::from("%PDF-1.6\n"), String::from("0000000000 65535 f\r\n"));
+    for (n, object) in objects.iter().enumerate() {
+        table += &format!("{:010} 00000 n\r\n", out.len());
+        out += &format!("{} 0 obj\n{object}\nendobj\n", n + 1);
+    }
+    let (at, size) = (out.len(), objects.len() + 1);
+    out += &format!("xref\n0 {size}\n{table}trailer\n<</Size {size}/Root 1 0 R>>\nstartxref\n{at}\n%%EOF\n");
+    out.into_bytes()
+}
+
+/// The fonts a placed PDF does not embed are listed, and one that is too long to be looked through is not passed off as
+/// a PDF without such fonts.
+#[test]
+fn a_placed_pdf_that_was_not_looked_through_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "BT /F1 12 Tf (x) Tj ET";
+    let short = file(dir.path(), "short.pdf", pdf(text));
+    let long = file(dir.path(), "long.pdf", pdf(&format!("{}{text}", "q Q\n".repeat(120_000))));
+    for (path, whole) in [(short, true), (long, false)] {
+        let mut s = Session::new();
+        run(&mut s, "file.new", json!({"title": "Annual"}));
+        place(&mut s, &path);
+        let inventory = run(&mut s, "package.inventory", json!({}));
+        let link = &inventory["links"][0];
+        assert_eq!((&link["fontsUnsure"], link["problem"] == true), (&json!(!whole), !whole), "{link}");
+        let listed = inventory["fonts"].as_array().unwrap().iter().any(|f| f["family"] == "NoSuchFontAnywhere" && f["status"] == "missing");
+        assert_eq!(listed, whole, "{inventory}");
+        let out = dir.path().join(if whole { "Short" } else { "Long" });
+        let made = run(&mut s, "file.package", json!({"dir": out, "idml": false}));
+        for told in [made["report"].to_string(), made["warnings"].to_string()] {
+            assert_eq!(told.contains("was not looked at completely"), !whole, "{told}");
+        }
+    }
+}

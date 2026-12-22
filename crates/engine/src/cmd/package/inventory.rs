@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use super::content::Used;
-use super::job::{linked_assets, placed_facts};
+use super::job::{PlacedFonts, linked_assets};
 use super::options::Contents;
 use super::{INVENTORY as CMD, fonts};
 use crate::cmd::LinkListChecks;
@@ -50,8 +50,8 @@ pub(in crate::cmd) fn look(
     contents: Contents,
 ) -> Found {
     let used = Used::of(d, contents.include_hidden);
-    let placed = placed_facts(d, &used, checks);
-    let fonts = fonts::rows(d, cache, &used, &placed, contents.copy_fonts).iter().map(fonts::FontRow::json).collect();
+    let placed = PlacedFonts::of(d, &used, checks);
+    let fonts = fonts::rows(d, cache, &used, &placed.names, contents.copy_fonts).iter().map(fonts::FontRow::json).collect();
     let copied = if contents.copy_links { linked_assets(d, &used.assets) } else { Vec::new() };
     let links = rows
         .into_iter()
@@ -62,11 +62,13 @@ pub(in crate::cmd) fn look(
             // Pixels in RGB don't separate as the person at the screen sees them.
             let rgb = space == "rgb" && facts.is_some_and(|f| f.raster) && d.settings.intent == Intent::Print;
             let status = row["status"].clone();
+            let unsure = placed.unsure_of(&row);
             let use_at = |key: &str| row["uses"].as_array().and_then(|u| u.iter().map(|u| &u[key]).find(|p| !p.is_null())).cloned();
             json!({
                 "asset": row["asset"], "story": row["story"], "name": row["name"], "path": row["path"],
                 "page": use_at("page"), "pageIndex": use_at("pageIndex"), "kind": kind(&row, asset.map_or("", |a| a.mime.as_str())),
-                "colorSpace": space, "rgbInPrint": rgb, "problem": rgb || status == "missing" || status == "modified", "status": status,
+                "colorSpace": space, "rgbInPrint": rgb, "fontsUnsure": unsure,
+                "problem": rgb || unsure || status == "missing" || status == "modified", "status": status,
                 "copy": asset.is_some_and(|a| copied.contains(&a.id)),
             })
         })

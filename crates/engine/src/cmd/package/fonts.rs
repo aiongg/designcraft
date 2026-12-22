@@ -15,7 +15,6 @@ use super::names::{Taken, font_file_name, safe_file_name, unique_name};
 use super::output::OutputRoot;
 use crate::Result;
 use crate::cmd::fonts::describe_fonts;
-use crate::cmd::links::facts::FileFacts;
 
 /// What the licence bits of a font's OS/2 table say about passing its file on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,8 +241,8 @@ impl FontRow {
 }
 
 /// The fonts of `d`: those its text in `used` is set in (missing ones first), those that draw
-/// characters these lack, and those the placed PDFs of `placed` name but do not hold.
-pub(super) fn rows(d: &Document, cache: &Cache, used: &Used, placed: &[Arc<FileFacts>], copy: bool) -> Vec<FontRow> {
+/// characters these lack, and those of `placed`, which the placed PDFs use and do not hold.
+pub(super) fn rows(d: &Document, cache: &Cache, used: &Used, placed: &BTreeSet<String>, copy: bool) -> Vec<FontRow> {
     let db = FontDb::global().scoped(d.font_scope);
     let (tally, uses) = used.fonts(d, cache);
     let mut rows = Vec::new();
@@ -286,8 +285,7 @@ pub(super) fn rows(d: &Document, cache: &Cache, used: &Used, placed: &[Arc<FileF
         row.uses.insert("fallback");
         rows.push(row);
     }
-    let names: BTreeSet<&String> = placed.iter().flat_map(|f| &f.fonts).collect();
-    for name in names {
+    for name in placed {
         let found = db.postscript_face(name);
         rows.push(FontRow {
             family: name.clone(),

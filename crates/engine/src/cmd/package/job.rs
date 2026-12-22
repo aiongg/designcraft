@@ -24,7 +24,6 @@ use super::progress::{Progress, Step};
 use super::report::{LinkLine, Report, Section, document_facts, print_settings};
 use super::staging::{Destination, Staging};
 use crate::cmd::links::embedded_copy;
-use crate::cmd::links::facts::FileFacts;
 use crate::cmd::links::followed::followed_files;
 use crate::cmd::preflight::{Profiles, Resolved, Scope, full_check_with};
 use crate::cmd::{LinkListChecks, export, list_document_links, preflight, spelling};
@@ -421,8 +420,8 @@ impl PackageJob {
         let issues = full_check_with(&doc, &cache, file, &profile.profile, self.scope, &mut checks).map_err(|e| e.to_string());
         progress.go_on()?;
         let used = Used::of(&doc, contents.include_hidden);
-        let placed = placed_facts(&doc, &used, &mut checks);
-        let fonts = fonts::rows(&doc, &cache, &used, &placed, contents.copy_fonts);
+        let placed = PlacedFonts::of(&doc, &used, &mut checks);
+        let fonts = fonts::rows(&doc, &cache, &used, &placed.names, contents.copy_fonts);
         progress.go_on()?;
         let links = if contents.copy_links { linked_assets(&doc, &used.assets) } else { Vec::new() };
         if self.options.document_hyphenation {
@@ -436,6 +435,10 @@ impl PackageJob {
                 warnings.push(format!("Placed file {} may link other files; they are not packaged", a.name));
             }
         }
+        let unsure = rows.iter().filter(|row| placed.unsure_of(row)).filter_map(|row| row["name"].as_str());
+        let unsure: Vec<String> =
+            unsure.map(|name| format!("{name} was not looked at completely; it may use other fonts it does not embed")).collect();
+        warnings.extend(unsure.iter().cloned());
         let mut left_out: Vec<String> = used.left_out.iter().filter_map(|id| doc.assets.get(id)).map(|a| a.name.clone()).collect();
         let left_fonts = if contents.include_hidden { Vec::new() } else { left_out_fonts(&doc, &cache, &used) };
         left_out.extend(left_fonts);
@@ -450,6 +453,7 @@ impl PackageJob {
             heading: packaged.map(str::to_owned),
             facts,
             fonts: Vec::new(),
+            unsure,
             links: Vec::new(),
             idml_layer_note: false,
             inks: crate::cmd::style::ink_list_json(&doc),
@@ -553,9 +557,31 @@ pub(super) fn linked_assets(d: &Document, ids: &BTreeSet<AssetId>) -> Vec<AssetI
 }
 
 /// What the placed PDFs in scope say of their fonts.
-pub(super) fn placed_facts(d: &Document, used: &Used, checks: &mut LinkListChecks) -> Vec<Arc<FileFacts>> {
-    let pdfs = used.assets.iter().filter_map(|id| d.assets.get(id)).filter(|a| a.mime == "application/pdf");
-    pdfs.filter_map(|a| checks.facts(a)).collect()
+#[derive(Default)]
+pub(super) struct PlacedFonts {
+    /// Those they use and do not embed.
+    pub(super) names: BTreeSet<String>,
+    /// The PDFs that could not be read, or not to their end: they may use others.
+    pub(super) unsure: BTreeSet<AssetId>,
+}
+
+impl PlacedFonts {
+    pub(super) fn of(d: &Document, used: &Used, checks: &mut LinkListChecks) -> Self {
+        let mut out = PlacedFonts::default();
+        for a in used.assets.iter().filter_map(|id| d.assets.get(id)).filter(|a| a.mime == "application/pdf") {
+            let facts = checks.facts(a);
+            if facts.as_ref().is_none_or(|f| !f.fonts_complete) {
+                out.unsure.insert(a.id);
+            }
+            out.names.extend(facts.iter().flat_map(|f| f.fonts.iter().cloned()));
+        }
+        out
+    }
+
+    /// Whether the file of `row` of `links.list` is there and may use fonts that are not among the names.
+    pub(super) fn unsure_of(&self, row: &Value) -> bool {
+        row["status"] != "missing" && asset_of(row).is_some_and(|id| self.unsure.contains(&id))
+    }
 }
 
 /// Whether `a` is a kind of file that links files of its own.
