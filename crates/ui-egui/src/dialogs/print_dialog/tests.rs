@@ -784,9 +784,7 @@ fn the_summary_leaves_names_alone() {
     let mut app = kit::app(1, false);
     app.ui.language = "de".into();
     assert_ne!(crate::i18n::tr("de", "None"), "None", "the catalog has the word");
-    app.ui.dialog = Some(super::draft(&mut app, json!({"printer": "None", "section": "summary"})));
-    let mut d = app.ui.dialog.take().unwrap();
-    d.fields.insert("section".into(), json!("summary"));
+    let d = super::draft(&mut app, json!({"printer": "None", "section": "summary"}));
     let rows = (super::section("summary").unwrap().rows)(&mut app, &d);
     let printer = rows.iter().find(|row| row.key == "summary.printer").expect("the printer's line");
     assert!(format!("{:?}", printer.kind).contains("\"None\""), "{:?}", printer.kind);
