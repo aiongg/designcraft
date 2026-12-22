@@ -41,6 +41,8 @@ pub const PDF_KEYS: &[&str] = &[
     "guides",
     "includeNonPrinting",
     "includeHiddenSpreads",
+    "fontSubsetPercent",
+    "ignoreSpreadOverrides",
 ];
 
 /// The `file.print` keys a document or preset keeps: the PDF keys that print (no interactive

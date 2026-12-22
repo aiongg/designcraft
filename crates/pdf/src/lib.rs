@@ -72,6 +72,7 @@ mod profiles;
 mod svg_options;
 mod transitions;
 mod version;
+mod whole_fonts;
 pub use export::{
     BookletKind, BookletOptions, GrayPage, booklet_pairs, drawn_children, export_booklet, export_pdf, export_pdf_with_report,
     export_pdf_with_report_progress, export_pdf_with_report_progress_cancel, gray_pdf, item_exported, layer_exported, merge_pdfs, print_color,
@@ -171,8 +172,11 @@ pub fn jpeg_quality(q: JpegQuality) -> u8 {
     }
 }
 
+/// The codecs of monochrome images: Flate, and the two [`finish`] turns it into.
+pub const MONO_CODECS: [MonoCodec; 3] = [MonoCodec::Zip, MonoCodec::CcittG4, MonoCodec::RunLength];
+
 /// The codecs this writer produces, by class: colour and greyscale images as JPEG or Flate
-/// (`auto`, `zip`, `jpeg`), monochrome images as Flate (`zip`). Anything else is refused, naming
+/// (`auto`, `zip`, `jpeg`), monochrome images as one of [`MONO_CODECS`]. Anything else is refused, naming
 /// the setting and the values it takes.
 pub fn check_compression(c: &CompressionSettings) -> Result<()> {
     const IMAGE_CODECS: [ImageCodec; 3] = [ImageCodec::Auto, ImageCodec::Zip, ImageCodec::Jpeg];
@@ -181,8 +185,9 @@ pub fn check_compression(c: &CompressionSettings) -> Result<()> {
             return Err(PdfError::Unsupported(format!("compression.{class}.compression `{}` can't be written: use auto, zip or jpeg", codec.id())));
         }
     }
-    if c.mono.compression != MonoCodec::Zip {
-        return Err(PdfError::Unsupported(format!("compression.mono.compression `{}` can't be written: use zip", c.mono.compression.id())));
+    if !MONO_CODECS.contains(&c.mono.compression) {
+        let ids = MONO_CODECS.map(MonoCodec::id).join(", ");
+        return Err(PdfError::Unsupported(format!("compression.mono.compression `{}` can't be written: use one of {ids}", c.mono.compression.id())));
     }
     Ok(())
 }

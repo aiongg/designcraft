@@ -156,6 +156,7 @@ fn export_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions) ->
         svgs: HashMap::new(),
         fonts: HashMap::new(),
         reverse_cmaps: HashMap::new(),
+        font_use: Default::default(),
         rgb_only: false,
         srgb: false,
         to_cmyk: None,

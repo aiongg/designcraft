@@ -107,6 +107,15 @@ pub(super) fn apply(id: &str, p: &Value, opts: &mut PdfOptions) -> Result<()> {
     opts.bookmarks = flag(id, p, "bookmarks", true)?;
     opts.hyperlinks = flag(id, p, "hyperlinks", true)?;
     flag(id, p, "includeHiddenSpreads", false)?;
+    // Accepted for spreads that have flattener settings of their own.
+    flag(id, p, "ignoreSpreadOverrides", false)?;
+    if let Some(v) = p.get("fontSubsetPercent").filter(|v| !v.is_null()) {
+        opts.font_subset_percent =
+            v.as_f64().filter(|v| (0.0..=100.0).contains(v)).ok_or_else(|| bad(id, "`fontSubsetPercent` must be a number from 0 to 100"))?;
+    }
+    if opts.standard.is_pdfx() {
+        output_intent(id, &opts.output.output_intent)?;
+    }
     opts.crop_oversized = choice(id, p, "oversized", &[("refuse", false), ("crop", true)])?.unwrap_or(false);
     let version = opts.version();
     let conversion = opts.output.conversion;
@@ -124,6 +133,16 @@ pub(super) fn apply(id: &str, p: &Value, opts: &mut PdfOptions) -> Result<()> {
         designcraft_pdf::check_security(&job.security, version).map_err(|e| bad(id, e.to_string()))?;
     }
     Ok(())
+}
+
+/// Refuses an output intent profile the colour settings don't know as a CMYK profile.
+fn output_intent(id: &str, name: &str) -> Result<()> {
+    use designcraft_color::cms::{ProfileKind, profiles};
+    let name = name.trim();
+    if name.is_empty() || name == designcraft_pdf::DOCUMENT_CMYK || profiles().iter().any(|p| p.kind == ProfileKind::Cmyk && p.name == name) {
+        return Ok(());
+    }
+    Err(bad(id, format!("`output.outputIntent` `{name}` is not a CMYK profile the colour settings know (load it with color.loadProfile first)")))
 }
 
 /// Visible Guides and Grids: `true` draws what a new window shows, an object says which of them the

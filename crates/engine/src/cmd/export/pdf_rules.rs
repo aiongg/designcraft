@@ -1,7 +1,7 @@
 //! Which Export PDF options a standard, a PDF version or another option rules out: one table for
 //! what `file.exportPdf` refuses, what the dialog disables and what `file.pdfOptions` lists.
 
-use designcraft_pdf::{ColorConversion, Compatibility, Standard};
+use designcraft_pdf::{ColorConversion, Compatibility, ProfileInclusion, Standard};
 
 use super::{Result, Value, bad, json, str_param};
 
@@ -85,7 +85,7 @@ pub fn unavailable(s: &PdfState) -> Vec<Unavailable> {
     if !converts {
         rule("output.destination", None, "A destination needs a color conversion.".into(), None);
     }
-    for (id, with_conversion) in PROFILES {
+    for (id, with_conversion) in PROFILES.into_iter().filter(|p| ProfileInclusion::from_id(p.0).is_some()) {
         let fits = if converts { with_conversion } else { id != "destination" };
         if !fits {
             let needs = if converts { "conversion none" } else { "a conversion" };
@@ -179,7 +179,9 @@ pub(super) fn options_value(p: &Value) -> Result<Value> {
             "view": ["fitPage", "fitWidth", "actual"],
             "oversized": ["refuse", "crop"],
             "fileSuffix": {"values": ["pageNumber"], "maxLength": super::pdf_options::MAX_SUFFIX},
-            "output.profiles": PROFILES.map(|p| p.0),
+            "output.profiles": PROFILES.iter().filter(|p| ProfileInclusion::from_id(p.0).is_some()).map(|p| p.0).collect::<Vec<_>>(),
+            "compression.mono.compression": designcraft_pdf::MONO_CODECS.map(|c| c.id()),
+            "fontSubsetPercent": {"min": 0, "max": 100},
             "security.printing": ["none", "low", "high"],
             "security.changes": ["none", "pages", "forms", "comments", "any"],
         },
