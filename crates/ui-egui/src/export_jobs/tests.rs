@@ -137,6 +137,38 @@ fn a_failed_export_keeps_its_options_but_no_password() {
     assert!(!dialog.fields.contains_key("openPassword") && dialog.fields["title"] == "Report");
 }
 
+/// Try Again of a failed PDF export asks about preflight errors first; not going on leaves the failed export as it was.
+#[test]
+fn trying_a_failed_pdf_export_again_is_preflighted() {
+    let ctx = egui::Context::default();
+    let mut app = app();
+    let text = "Words that do not fit the frame. ".repeat(40);
+    app.run("frame.create", json!({"rect": [72, 72, 200, 100], "content": "text", "text": text})).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("missing").join("a.pdf").to_string_lossy().into_owned();
+    let doc = uid(&app);
+    let failed = app.start_export(request(json!({})), path.clone(), doc).unwrap()["job"].as_u64().unwrap();
+    app.session.wait_for_exports();
+    app.poll_exports(&ctx);
+    app.ui.dialog = None;
+    std::fs::create_dir(dir.path().join("missing")).unwrap();
+    let asked = |app: &DesignApp| app.ui.dialog.as_ref().is_some_and(|d| d.id == crate::preflight_output::ALERT);
+
+    command(&mut app, "app.exportRetry", &json!({"id": failed})).unwrap();
+    assert!(asked(&app) && !std::path::Path::new(&path).exists());
+    crate::dialogs::cancel(&mut app);
+    app.poll_link_open(&ctx);
+    assert!(app.ui.dialog.is_none() && app.session.export_job(failed).is_some());
+
+    command(&mut app, "app.exportRetry", &json!({"id": failed})).unwrap();
+    assert!(asked(&app));
+    app.ui.dialog.as_mut().unwrap().fields.insert("action".into(), json!("continue"));
+    crate::dialogs::confirm(&mut app).unwrap();
+    app.settle_dialogs();
+    app.session.wait_for_exports();
+    assert!(std::path::Path::new(&path).exists() && app.session.export_job(failed).is_none());
+}
+
 /// A failed export run again after its flattener preset was renamed asks for it by the new name, in its options too.
 #[test]
 fn a_failed_export_follows_a_renamed_flattener_preset() {

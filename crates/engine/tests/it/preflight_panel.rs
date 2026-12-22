@@ -65,6 +65,41 @@ fn the_preflight_key_warns_about_errors_or_stops_the_output() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_background_pdf_export_is_preflighted_before_it_is_queued() {
+    let mut s = Session::new();
+    one_error_one_warning(&mut s);
+    let dir = folder("background");
+    let pdf = dir.join("out.pdf");
+    let export =
+        |s: &mut Session, gate: &str| s.execute("file.exportPdf", &json!({"path": pdf.to_string_lossy(), "background": true, "preflight": gate}));
+
+    assert!(export(&mut s, "block").unwrap_err().to_string().contains("1 errors"));
+    assert!(s.export_jobs().is_empty() && !pdf.exists(), "no job, nothing written");
+    run(&mut s, "file.exportPdf", json!({"dryRun": true, "preflight": "block"}));
+
+    // The refusal left the file free.
+    let job = export(&mut s, "warn").unwrap()["job"].as_u64().unwrap();
+    s.wait_for_exports();
+    let info = s.export_job(job).unwrap();
+    assert!(pdf.exists() && info.warnings[0].starts_with("Preflight"), "{info:?}");
+    assert_eq!(info.warnings.iter().filter(|w| w.starts_with("Preflight")).count(), 1, "{info:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_check_says_what_the_preflight_gate_would() {
+    let mut s = Session::new();
+    one_error_one_warning(&mut s);
+    for (gate, severity) in [(Value::Null, None), (json!("warn"), Some("warning")), (json!("block"), Some("error"))] {
+        let r = run(&mut s, "file.exportCheck", json!({"preflight": gate}));
+        let item = r["items"].as_array().unwrap().iter().find(|i| i["id"] == "preflight");
+        assert_eq!(item.and_then(|i| i["severity"].as_str()), severity, "{gate}: {r}");
+    }
+    assert!(s.execute("file.exportCheck", &json!({"preflight": "maybe"})).is_err());
+}
+
 /// The issues of `kind` in a result of `preflight.run`.
 fn of_kind(r: &Value, kind: &str) -> Vec<Value> {
     r["issues"].as_array().unwrap().iter().filter(|i| i["kind"] == kind).cloned().collect()

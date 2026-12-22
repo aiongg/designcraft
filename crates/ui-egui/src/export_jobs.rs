@@ -776,13 +776,40 @@ pub(crate) fn command(app: &mut DesignApp, id: &str, p: &Value) -> Result<Value,
                 app.put_up(dialog);
                 return Ok(Value::Null);
             }
-            if id == "app.exportElsewhere" {
-                return app
-                    .ask_save(&file_name(&path), Bound::App, move |app, path| app.replace_then_export(request, path, document, true, Some(number)));
-            }
-            app.replace_then_export(request, path, document, false, Some(number))
+            let ask = crate::dialogs::Dialog::new(crate::preflight_output::RETRY, json!({"command": id, "id": number}));
+            retry(app, ask)
         }
     }
+}
+
+/// Runs the failed export that `d`, a [`crate::preflight_output::RETRY`], names again: in its place, or in a file chosen
+/// now (`app.exportElsewhere`). A PDF export is preflighted first, as it was from its dialog.
+pub(crate) fn retry(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
+    let (command, number) = (d.s("command"), d.fields.get("id").and_then(Value::as_u64));
+    let failed = app.exports.failed.iter().find(|f| Some(f.id) == number);
+    let Some(failed) = failed else { return Err(format!("{command}: the failed export is no longer listed")) };
+    let (id, request, path, document) = (failed.id, failed.request.clone(), failed.path.clone(), failed.document);
+    // The check is of the active document. One that is gone is `replace_then_export`'s to report.
+    let at = app.session.documents().iter().position(|st| st.uid == document);
+    if let Some(index) = at.filter(|_| request.command == "file.exportPdf") {
+        app.run("file.activate", json!({"index": index}))?;
+        let open = app.ui.dialog.take();
+        match crate::preflight_output::hold(app, d) {
+            Ok(_) => app.ui.dialog = open,
+            Err(held) => {
+                if let Some(open) = open {
+                    let shown = std::mem::replace(&mut app.ui.dialog, Some(open));
+                    crate::dialogs::make_way(app);
+                    app.ui.dialog = shown;
+                }
+                return held;
+            }
+        }
+    }
+    if command == "app.exportElsewhere" {
+        return app.ask_save(&file_name(&path), Bound::App, move |app, path| app.replace_then_export(request, path, document, true, Some(id)));
+    }
+    app.replace_then_export(request, path, document, false, Some(id))
 }
 
 /// Dismisses finished exports.

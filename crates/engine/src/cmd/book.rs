@@ -1979,7 +1979,7 @@ pub fn specs() -> Vec<CommandSpec> {
             #[cfg(target_arch = "wasm32")]
             let preflight = None::<String>;
             let BookPdf { bytes, pages, skipped_hidden, mut warnings, missing_links, flattening, preset } = export_pdf(s, p)?;
-            warnings.extend(preflight);
+            warnings.splice(0..0, preflight);
             let mut out = json!({"bytes": bytes.len(), "pages": pages, "warnings": warnings, "missingLinks": missing_links, "flattening": {"chapters": flattening}});
             if let Some(preset) = preset {
                 preset.report(&mut out);

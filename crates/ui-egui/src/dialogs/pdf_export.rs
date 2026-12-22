@@ -18,7 +18,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Bound, Dialog, doc_unit, link_forms, load_color_profile, marks_bleed, page_numbering_param};
+use super::{Bound, Dialog, doc_unit, load_color_profile, marks_bleed, page_numbering_param};
 use crate::DesignApp;
 use crate::app::file_dialogs::with_path;
 use crate::export_jobs::{ExportDone, ExportEnd, ExportRequest};
@@ -253,8 +253,8 @@ fn refuse(app: &mut DesignApp, mut d: Dialog, message: String) -> Result<Value, 
     Err(message)
 }
 
-/// Export: checks what would be refused, asks for the passwords again and about missing links, remembers the settings
-/// and hands the export over. Whatever can't be exported keeps the dialog open.
+/// Export: checks what would be refused, asks for the passwords again, then about missing links and preflight errors,
+/// remembers the settings and hands the export over. Whatever can't be exported keeps the dialog open.
 pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
     if is_editor(&d) {
         return editor::save(app, d);
@@ -290,8 +290,8 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     if passwords_unconfirmed(&d) {
         return questions::ask_passwords(app, d);
     }
-    // Missing or modified links are said before the file is asked for, not after the export.
-    let d = match link_forms::hold_output(app, d) {
+    // Missing or modified links, then preflight errors, are said before the file is asked for, not after the export.
+    let d = match crate::preflight_output::hold_links_and_preflight(app, d) {
         Ok(d) => d,
         Err(held) => return held,
     };

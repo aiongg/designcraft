@@ -427,12 +427,46 @@ pub(super) fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
         refusal(s, &s.doc()?.doc, p)?;
     }
     let flatten = crate::flattener::resolve_preset(s, "file.exportPdf", p.get("flatten"))?;
+    let warning = preflight_gate(s, p)?;
     let source = super::pdf_job::Source { doc: &s.doc()?.doc, cache: &s.cache, flatten: flatten.as_ref() };
     let mut result = super::pdf_job::run(&source, p, &mut super::jobs::pdf_progress, &super::jobs::cancelled)?;
     if let Some(preset) = resolved.preset {
         preset.report(&mut result);
     }
+    if let (Some(warning), Some(warnings)) = (warning, result["warnings"].as_array_mut()) {
+        warnings.insert(0, warning.into());
+    }
     Ok(result)
+}
+
+/// What `preflight` asks of the export with `p` (its preset and stored settings applied): the
+/// warning for its result, or the refusal. A dry run writes nothing and isn't checked. What the
+/// export would refuse anyway is refused first.
+fn preflight_gate(s: &mut Session, p: &Value) -> Result<Option<String>> {
+    const ID: &str = "file.exportPdf";
+    if crate::cmd::preflight::Gate::read(ID, p)? == crate::cmd::preflight::Gate::Off {
+        return Ok(None);
+    }
+    let job = super::pdf_options::PdfJob::parse(ID, p)?;
+    if job.dry_run {
+        return Ok(None);
+    }
+    check_export_options(s, ID, p, s.doc()?.doc.page_count())?;
+    crate::cmd::preflight::gate(s, ID, p)
+}
+
+/// [`preflight_gate`] of an export about to be queued, from the params as given: a job would only
+/// fail after `{job}` was answered.
+pub(super) fn queued_preflight_gate(s: &mut Session, p: &Value) -> Result<Option<String>> {
+    if crate::cmd::preflight::Gate::read("file.exportPdf", p)? == crate::cmd::preflight::Gate::Off {
+        return Ok(None);
+    }
+    let stored = super::settings::Stored::Document(s, &s.doc()?.doc);
+    let resolved = super::settings::effective_params_with(stored, "file.exportPdf", designcraft_doc::OutputKind::PdfExport, p)?;
+    for (_, refusal) in REFUSALS {
+        refusal(s, &s.doc()?.doc, &resolved.params)?;
+    }
+    preflight_gate(s, &resolved.params)
 }
 
 /// The settings the `flatten` parameter of command `id` asks for ([`crate::flattener::resolve`]);
