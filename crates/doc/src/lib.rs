@@ -49,6 +49,7 @@ mod swatch_refs;
 pub mod table;
 pub mod time;
 pub mod vars;
+mod visibility;
 pub mod xref;
 
 use std::collections::BTreeMap;
