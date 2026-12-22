@@ -43,10 +43,10 @@ use super::selection::{clicked_parents, pick_parents, select_parents, selected_p
 use super::spread_drop::{PageDrop, SpreadDropTarget, TrailingDropTarget, apply_drop, single_spread_copyable};
 use super::state_icons::{self, Slots, StateIcon, paint_slots};
 use super::{
-    Act, BADGE, ByName, DIVIDER_H, FOOTER_H, LAYOUT_HEADER_H, MenuEntry, NEW_PARENT_H, NamedList, Naming, PageDrag, ParentRow, Plan, SELECTED_TINT,
-    ThumbOf, clear_page_selection, empty_entries, explicit_selection, layout_entries, layout_index, layout_size, open_layout_options, page_entries,
-    parent_menu_entries, select_by_name_entries, select_page_range, select_parent, select_single_page, select_spread_pages, selected_pages,
-    spread_range, thumb, tile_width, toggle_page_selection, truncate,
+    Act, BADGE, ByName, DIVIDER_H, FOOTER_H, LAYOUT_HEADER_H, MenuEntry, NEW_PARENT_H, NamedList, Naming, PageDrag, ParentRow, Plan, SCROLL_BAR_W,
+    SELECTED_TINT, ThumbOf, clear_page_selection, empty_entries, explicit_selection, layout_entries, layout_index, layout_size, open_layout_options,
+    page_entries, parent_menu_entries, select_by_name_entries, select_page_range, select_parent, select_single_page, select_spread_pages,
+    selected_pages, spread_range, thumb, tile_width, toggle_page_selection, truncate,
 };
 use crate::DesignApp;
 use crate::theme::Tokens;
@@ -841,7 +841,9 @@ fn parent_tiles(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
         }
         let (_, new) = ui.allocate_space(vec2(ui.available_width(), NEW_PARENT_H));
         let label = crate::i18n::tr(&lang, "New Parent").to_owned();
-        if Button::new(label).id_salt("pages_new_parent").variant(Variant::GHOST).show_at(ui, new).clicked() && !p.tiles_naming.held {
+        let plus = IconSpec::svg(crate::icons::id("plus"));
+        let button = Button::new(label).icon(plus).id_salt("pages_new_parent").variant(Variant::GHOST);
+        if button.show_at(ui, new).clicked() && !p.tiles_naming.held {
             new_parent(app);
         }
     });
@@ -927,15 +929,20 @@ fn pages(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &
     }
     p.pages_naming = Naming { held: by_name.held, reveal: named };
     let p = &*p;
-    let height = by_name.rect.height();
+    let view = by_name.rect.size();
     let scroll = if p.columns { Scroll::both() } else { Scroll::vertical() };
-    Stack::new().id_salt("pages_spreads").fill_width().scroll(scroll).room_height(height).show(ui, |ui, _| {
+    Stack::new().id_salt("pages_spreads").fill_width().scroll(scroll).room_height(view.y).show(ui, |ui, _| {
+        let top = ui.max_rect().min.y;
         ui.add_space(4.0);
         let trailing = if p.columns { layout_columns(app, ui, doc, p, drop) } else { spreads(app, ui, doc, p, 0..doc.spreads.len(), drop) };
         // Right-click on the empty part of the panel: the short menu.
-        let rest = ui.available_rect_before_wrap();
-        // A point short of the view, so the empty part never makes the region scroll that has nothing to scroll to.
-        let (_, empty) = ui.allocate_space(vec2(ui.available_width(), (rest.height() - 1.0).max(8.0)));
+        // It fills what the view has left, a point short of it, so that it never makes the region scroll that has nothing to
+        // scroll to. The room `ui` has is no measure of that: the region has no end along the axes it scrolls on.
+        // Layout columns can scroll on both, and each scroll bar takes room from the other axis.
+        let bar = if p.columns { SCROLL_BAR_W } else { 0.0 };
+        let left = view.y - bar - (ui.available_rect_before_wrap().min.y - top);
+        let across = if p.columns { ui.min_rect().width().max(view.x - bar) } else { ui.available_width() };
+        let (_, empty) = ui.allocate_space(vec2(across, (left - 1.0).max(8.0)));
         let out = PageCell::plain().id_salt("pages_empty").show_at(ui, empty);
         if let Some(line) = trailing {
             let visible_empty = empty.intersect(ui.clip_rect());
@@ -1031,8 +1038,8 @@ fn layout_header(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Docume
             let galley = painter.layout(name.clone(), crate::theme::semibold(11.0), strong, (rect.width() - 26.0).max(8.0));
             let galley =
                 if galley.rows.len() > 1 { painter.layout_no_wrap(truncate(&name, 14), crate::theme::semibold(11.0), strong) } else { galley };
-            painter.galley(rect.min + vec2(5.0, 5.0), galley, strong);
-            painter.text(rect.min + vec2(5.0, 20.0), egui::Align2::LEFT_TOP, size, egui::FontId::proportional(10.0), dim);
+            painter.galley(rect.min + vec2(6.0, 6.0), galley, strong);
+            painter.text(rect.min + vec2(6.0, 21.0), egui::Align2::LEFT_TOP, size, egui::FontId::proportional(10.0), dim);
         })
         .show_at(ui, rect);
     let label = crate::i18n::tr(&lang, "Layout Options").to_owned();
