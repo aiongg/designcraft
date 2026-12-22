@@ -219,8 +219,8 @@ fn idml_loss(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let ink_line = tr(app, "{} ink setting(s) of inks without a swatch").replace("{}", &inks.to_string());
     let removed = count("removedWords");
     let removed_line = tr(app, "{} removed dictionary word(s)").replace("{}", &removed.to_string());
-    let trap_presets = count("trapPresets");
-    let trap_line = tr(app, "{} trap preset(s)").replace("{}", &trap_presets.to_string());
+    let presets = count("presets");
+    let preset_line = tr(app, "{} embedded preset(s)").replace("{}", &presets.to_string());
     let trap_assignments = count("trapAssignments");
     let assignment_line = tr(app, "{} page(s) with a trap preset assigned").replace("{}", &trap_assignments.to_string());
     let compose_using = d.fields.get("composeUsing").and_then(Value::as_bool).unwrap_or(false);
@@ -248,8 +248,8 @@ fn idml_loss(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         if removed > 0 {
             Text::new(format!("•  {removed_line}")).shade(Shade::Muted).show(ui);
         }
-        if trap_presets > 0 {
-            Text::new(format!("•  {trap_line}")).shade(Shade::Muted).show(ui);
+        if presets > 0 {
+            Text::new(format!("•  {preset_line}")).shade(Shade::Muted).show(ui);
         }
         if trap_assignments > 0 {
             Text::new(format!("•  {assignment_line}")).shade(Shade::Muted).show(ui);
