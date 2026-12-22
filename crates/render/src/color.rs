@@ -267,7 +267,8 @@ pub fn color_of(c: &designcraft_color::Color, alpha: f32) -> peniko::Color {
 pub(crate) fn set_fill_paint(ctx: &mut RenderContext, doc: &Document, fill: &designcraft_doc::Fill, bounds: Rect) -> bool {
     let (swatch, tint) = (fill.swatch.as_str(), fill.tint);
     if let Some(g) = designcraft_color::swatch::resolve_gradient(&doc.swatches, swatch) {
-        // A print document's Lab stops are blended in its CMYK, as the PDF prints them.
+        // A print document's Lab stops are blended in its CMYK, as a print PDF that keeps inks prints them. One for
+        // sRGB or PDF/A blends them in RGB.
         let g = match doc.settings.intent {
             designcraft_doc::Intent::Print => g.lab_as_inks(&designcraft_color::cms::active()),
             _ => std::borrow::Cow::Borrowed(g),
