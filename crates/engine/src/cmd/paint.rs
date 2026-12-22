@@ -215,6 +215,14 @@ pub(crate) struct Filled {
 }
 
 impl Filled {
+    /// The fill of the first target.
+    pub(crate) fn first<'a>(&self, d: &'a Document) -> Option<&'a Fill> {
+        match self.images.first() {
+            Some(p) => p.item(d)?.graphic().map(|g| &g.fill),
+            None => self.objects.first()?.item(d).map(|it| &it.fill),
+        }
+    }
+
     /// Runs `f` on each target's fill in one edit.
     pub(crate) fn edit(self, s: &mut Session, f: impl Fn(&mut Fill)) -> Result<Value> {
         s.edit(|d, _| Ok(self.apply(d, f)))

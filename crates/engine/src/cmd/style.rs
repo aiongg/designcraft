@@ -19,6 +19,7 @@ mod save;
 pub(crate) mod shortcut;
 mod sort;
 pub(crate) mod swatch_list;
+mod swatch_tint;
 mod swatches;
 
 use color::{apply_color, apply_gradient, sample_color};
@@ -263,7 +264,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Color Swatch…",
             [],
             None,
-            "{name?, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1)|{model: lab|hsb, …} (as object.color), spot?: bool} | {name? (\"New Gradient Swatch\"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: a colour swatch's name | color?, opacity?: 0–100, midpoint?: 13–87}]}} → {name}",
+            "{name?, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1)|{model: lab|hsb, …} (as object.color), spot?: bool} | {name? (\"New Gradient Swatch\"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: a colour swatch's name | color?, opacity?: 0–100, midpoint?: 13–87}]}} | {name? (\"<base> <n>%\"), base: a listed colour swatch or [Black] or a tint swatch (its own base is taken and the tints are multiplied), tint: 0–1} → {name, base?, tint?} — the name is numbered when taken; `base` and `tint` are those of the tint swatch made",
             has_doc,
             create_swatch
         ),
@@ -272,7 +273,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Swatch",
             [],
             None,
-            "{swatch?: name, target?: fill|stroke} → {name} — the Swatches panel's New Swatch: `swatch` (default: the selection's fill or stroke) as a new swatch. An unnamed colour or gradient becomes a named one (a gradient: \"New Gradient Swatch\"), still applied; a named swatch is duplicated as swatch.duplicate does (→ {name, names}); with nothing selected and no `swatch`, a new colour swatch",
+            "{swatch?: name, target?: fill|stroke, text?: bool, cells?: bool, edges? (as table.setCell stroke edges), tint?: 0–1} → {name, names?, base?, tint?} — the Swatches panel's New Swatch: `swatch` (default: the selection's fill or stroke, with nothing selected that of new shapes) as a new swatch. A colour or tint swatch in front below full tint becomes a tint swatch \"<base> <n>%\" of the colour (→ base, tint), and each selected target with that paint takes it at full tint, so the page looks the same; an unnamed colour is listed first. At full tint, an unnamed colour or gradient becomes a named one (a gradient: \"New Gradient Swatch\"), still applied, and a named swatch is duplicated as swatch.duplicate does (→ names); with nothing selected and no `swatch`, a new colour swatch. `text`, `cells` and `edges` choose the selected text or table cells as in object.color; `tint` is the tint in front (default: the one read there; 1 for a `swatch` given without target, text or cells)",
             has_doc,
             new_swatch
         ),
@@ -411,7 +412,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add to Swatches",
             [],
             None,
-            "{swatch?: name (default: the selection's fill), target?: fill|stroke, name?: new name} — makes an unnamed colour a swatch",
+            "{swatch?: name, target?: fill|stroke, text?: bool, cells?: bool, edges? (as table.setCell stroke edges), tint?: 0–1, name?: new name, withTint?: bool (default true)} → {name, base?, tint?} — lists an unnamed colour (default: the selection's fill). A colour or tint swatch in front below full tint also gives a tint swatch, applied as swatch.new does (→ base, tint); `name` is then the unnamed colour's, or for a listed swatch the tint swatch's. `withTint: false` ignores the tint. `text`, `cells` and `edges` choose the selected text or table cells as in object.color; `tint` is the tint in front (default: the one read there; 1 for a `swatch` given without target, text or cells)",
             has_doc,
             add_to_swatches
         ),
