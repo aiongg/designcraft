@@ -29,7 +29,9 @@ pub(crate) struct PdfJob {
     /// The file name pattern of Create Separate PDF Files (see [`super::file_names`]); `None`
     /// writes one file.
     pub separate: Option<String>,
-    pub overwrite: bool,
+    /// The files that are there it may replace; `None`: any. Separate files, whose names the caller may not know, replace
+    /// none unless `overwrite` says so.
+    pub overwrite: Option<Vec<std::path::PathBuf>>,
     pub dry_run: bool,
     pub include: Include,
     pub thumbnails: bool,
@@ -90,11 +92,12 @@ impl PdfJob {
         let guides = guides(id, p)?;
         let security = security(id, p)?;
         let given = |key: &str| p.get("security").and_then(|s| s.get(key)).is_some_and(Value::is_string);
+        let separate = flag(id, p, "separateFiles", false)?.then_some(pattern);
         Ok(Self {
             empty_password: !security.protected() && (given("openPassword") || given("permissionsPassword")),
             on_failure: on_failure.unwrap_or_default(),
-            separate: flag(id, p, "separateFiles", false)?.then_some(pattern),
-            overwrite: flag(id, p, "overwrite", false)?,
+            overwrite: super::jobs::overwrite_param(id, p, separate.is_some())?,
+            separate,
             dry_run: flag(id, p, "dryRun", false)?,
             include: Include {
                 export_layers: choice(id, p, "exportLayers", &ExportLayers::IDS)?.unwrap_or_default(),

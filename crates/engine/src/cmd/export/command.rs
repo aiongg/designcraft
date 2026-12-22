@@ -126,7 +126,7 @@ pub(super) fn export_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         Some(Value::Object(o)) => o.clone(),
         Some(_) => return Err(bad(ID, format!("`options`: the params of {}", format.command))),
     };
-    if let Some(key) = ["path", "background"].into_iter().find(|k| options.contains_key(*k)) {
+    if let Some(key) = ["path", "background", "overwrite"].into_iter().find(|k| options.contains_key(*k)) {
         return Err(bad(ID, format!("give `{key}` beside `options`")));
     }
     let mut params = format.params(options);
@@ -138,6 +138,9 @@ pub(super) fn export_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     }
     if p.get("background").and_then(Value::as_bool) == Some(true) {
         params.insert("background".into(), json!(true));
+    }
+    if let Some(files) = p.get("overwrite") {
+        params.insert("overwrite".into(), files.clone());
     }
     // The callers check the keys of `file.export`, not of the command its options are for.
     let params = Value::Object(params);

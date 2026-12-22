@@ -219,6 +219,12 @@ fn a_background_export_writes_separate_files_too() {
     assert_eq!(names(dir.path()), ["job_1.pdf", "job_2.pdf", "job_3.pdf"]);
     let refused = job(json!({"separateFiles": true}));
     assert!(refused["state"] == json!("failed") && refused["error"].to_string().contains("overwrite"), "{refused}");
+    // The window names the files it asked about: one that is missing from its list is not replaced.
+    let file = |n: usize| dir.path().join(format!("job_{n}.pdf"));
+    let some = job(json!({"separateFiles": true, "overwrite": [file(1), file(2)]}));
+    assert!(some["state"] == json!("failed") && some["error"].to_string().contains("job_3.pdf"), "{some}");
+    let all = job(json!({"separateFiles": true, "overwrite": [file(1), file(2), file(3)]}));
+    assert_eq!(all["state"], json!("done"), "{all}");
 }
 
 /// The journal keeps a mark in the place of a password: running a protected export again asks for it, rather than

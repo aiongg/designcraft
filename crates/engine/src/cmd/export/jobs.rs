@@ -445,6 +445,8 @@ struct Job {
     snapshot: Snapshot,
     run: crate::cmd::Run,
     params: Value,
+    /// The files that are there it may replace; `None`: any.
+    replace: Option<Vec<PathBuf>>,
     colour: designcraft_color::cms::Context,
     /// The file access of the thread that started the job; `None`: no roots.
     roots: Option<Arc<crate::file_access::AutomationRoots>>,
@@ -572,29 +574,44 @@ fn failed(error: String) -> End {
 }
 
 fn export(job: Job) -> End {
-    let Job { shared, snapshot, run, params, .. } = job;
+    let Job { shared, snapshot, run, params, replace, .. } = job;
     let result = step(Step::Preparing).and_then(|()| run(&mut snapshot.into_session(), &params));
     match result {
         Err(EngineError::BadParams { msg, .. }) => failed(msg),
         Err(e) => failed(e.to_string()),
         Ok(result) if result["needsDecision"] == true => End::Done(result),
         Ok(_) if !shared.start_saving() => End::Cancelled,
-        Ok(result) => save(result),
+        Ok(result) => save(result, replace.as_deref()),
     }
 }
 
-/// Puts the files kept aside in place, all or none.
-fn save(result: Value) -> End {
+/// Puts the files kept aside in place, all or none. `replace`: the files that are there it may replace; `None`: any.
+fn save(result: Value, replace: Option<&[PathBuf]>) -> End {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let files = with_current(|c| std::mem::take(&mut c.staged)).unwrap_or_default();
         // A folder the user named has to exist: only those the export makes are among the files.
-        if let Err(e) = crate::io::put_all(Path::new(""), files, crate::io::Replace::Any) {
+        let replace = replace.map_or(crate::io::Replace::Any, crate::io::Replace::Only);
+        if let Err(e) = crate::io::put_all(Path::new(""), files, replace) {
             blame(ExportErrorKind::Write, None);
             return failed(e);
         }
     }
+    #[cfg(target_arch = "wasm32")]
+    let _ = replace;
     End::Done(result)
+}
+
+/// The files `overwrite` names, or `None` for any. Left out it means any, but none for `separate` files.
+pub(super) fn overwrite_param(id: &str, params: &Value, separate: bool) -> Result<Option<Vec<PathBuf>>> {
+    let wrong = || bad(id, "`overwrite`: true, false or the paths of the files to replace");
+    match params.get("overwrite") {
+        Some(Value::Bool(true)) => Ok(None),
+        None | Some(Value::Null) if !separate => Ok(None),
+        None | Some(Value::Null | Value::Bool(false)) => Ok(Some(Vec::new())),
+        Some(Value::Array(files)) => files.iter().map(|f| f.as_str().map(PathBuf::from).ok_or_else(wrong)).collect::<Result<_>>().map(Some),
+        Some(_) => Err(wrong()),
+    }
 }
 
 /// The session's background exports.
@@ -673,10 +690,15 @@ pub(crate) fn start(s: &mut Session, spec: &CommandSpec, params: &Value) -> Resu
         return Err(bad(id, "finish the gesture before exporting"));
     }
     crate::file_access::check_write(&path).map_err(|e| bad(id, e))?;
+    let replace = overwrite_param(id, params, params.get("separateFiles") == Some(&Value::Bool(true)))?;
     let snapshot = Snapshot::of(s)?;
     let mut params = params.clone();
     if let Some(p) = params.as_object_mut() {
         p.remove("background");
+        // Export PDF looks for the files itself, before it makes them.
+        if id != "file.exportPdf" {
+            p.remove("overwrite");
+        }
     }
     let open = open_files(s);
     let jobs = &mut s.export_jobs;
@@ -716,6 +738,7 @@ pub(crate) fn start(s: &mut Session, spec: &CommandSpec, params: &Value) -> Resu
         files: jobs.files.clone(),
         run: spec.run,
         params,
+        replace,
         colour: designcraft_color::cms::Context::for_document(&snapshot.document().color_profiles),
         roots: crate::file_access::current(),
         snapshot,

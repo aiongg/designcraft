@@ -158,8 +158,8 @@ pub(crate) fn run(
         (None, _) => (path.map(|path| vec![path.to_owned()]), vec![None]),
     };
     super::names::check_lengths(files.as_deref().unwrap_or_default()).map_err(|e| bad(ID, e))?;
-    if job.separate.is_some() && !job.overwrite && !job.dry_run {
-        refuse_existing(files.as_deref().unwrap_or_default())?;
+    if let (Some(agreed), false) = (&job.overwrite, job.dry_run) {
+        refuse_existing(files.as_deref().unwrap_or_default(), agreed)?;
     }
 
     let label = opts.standard.label();
@@ -337,13 +337,19 @@ fn add_new<T: PartialEq>(all: &mut Vec<T>, more: Vec<T>) {
     }
 }
 
-/// Refuses an export that would replace files nobody was asked about.
-fn refuse_existing(files: &[String]) -> Result<()> {
+/// Refuses an export that would replace files other than those `agreed` to.
+fn refuse_existing(files: &[String], agreed: &[std::path::PathBuf]) -> Result<()> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let agreed = crate::io::Replace::Only(agreed).agreed();
+    #[cfg(not(target_arch = "wasm32"))]
+    let covered = |file: &str| crate::io::write_target(std::path::Path::new(file)).is_ok_and(|target| agreed.covers(&target));
+    #[cfg(target_arch = "wasm32")]
+    let covered = |file: &str| agreed.iter().any(|one| one == std::path::Path::new(file));
     let mut there = Vec::new();
     for file in files {
         // Asked first: a file outside the automation roots isn't looked for.
         crate::file_access::check_write(file).map_err(EngineError::Other)?;
-        if std::path::Path::new(file).exists() {
+        if std::path::Path::new(file).exists() && !covered(file) {
             there.push(file.as_str());
         }
     }
