@@ -322,13 +322,23 @@ fn print_with_backend(
     let mut out = Value::Null;
     let (mut total_pages, mut total_bytes) = (0usize, 0usize);
     let mut titles = Vec::new();
-    // Once, for every job.
-    let (doc, mut warnings) = super::with_picture_layers(d);
-    // Every job's PDF first, so a failing one sends nothing.
-    let mut ready = Vec::new();
+    let mut runs = Vec::new();
     for (title, pages) in jobs {
         let base_pages = pages.as_deref().or(opts.pages.as_deref());
-        let resolved_pages = order.apply(base_pages, page_count)?;
+        runs.push((title, order.apply(base_pages, page_count)?));
+    }
+    // Once, for every job.
+    let (doc, mut warnings) = if dry {
+        (super::export::with_saved_pictures(d), Vec::new())
+    } else {
+        // `None`, every page, if it is for one of the jobs.
+        let pages = runs.iter().map(|(_, pages)| pages.as_deref()).collect::<Option<Vec<_>>>().map(|pages| pages.concat());
+        let pages = pages.map(|pages| if opts.spreads { super::export::with_their_spreads(d, &pages) } else { pages });
+        super::with_picture_layers(d, pages.as_deref(), &|| false)
+    };
+    // Every job's PDF first, so a failing one sends nothing.
+    let mut ready = Vec::new();
+    for (title, resolved_pages) in runs {
         let mut job = craft_print::Job { title: title.clone(), ..base_job.clone() };
         // The PDF that Export PDF writes with these settings, on the job's pages.
         let mut params = p.clone();

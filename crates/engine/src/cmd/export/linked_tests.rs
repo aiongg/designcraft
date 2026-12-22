@@ -266,3 +266,29 @@ fn a_modified_psd_exports_the_chosen_layers_of_the_file_on_disk() {
         assert!(warnings.contains("has changed"), "pdf={pdf}: {warnings}");
     }
 }
+
+/// A linked PSD that is missing shows its preview, or nothing without one, and not the layers chosen: every export says so
+/// by its name.
+#[test]
+fn a_missing_psd_is_reported_as_not_showing_the_chosen_layers() {
+    use super::picture_layers_tests::{RED, blue_over, choose, page};
+    let dir = Dir::new("psd-missing");
+    let file = dir.0.join("art.psd");
+    for preview in [true, false] {
+        let (mut s, asset) = linked_session(&file, &blue_over(RED));
+        let id = s.doc().unwrap().doc.placed_items().into_iter().find(|it| it.graphic().is_some()).unwrap().id;
+        choose(&mut s, id, &["Blue"]);
+        let a = Arc::make_mut(Arc::make_mut(&mut s.doc_mut().unwrap().doc).assets.get_mut(&asset).unwrap());
+        a.name = "lost.psd".into();
+        if !preview {
+            a.proxy = None;
+        }
+        std::fs::remove_file(&file).unwrap();
+        for pdf in [true, false] {
+            let (_, warnings) = page(&mut s, pdf);
+            assert!(warnings.contains("lost.psd: The linked file is missing, so its layers"), "preview={preview}, pdf={pdf}: {warnings}");
+        }
+        let idml = warnings(&s.execute("file.exportIdml", &json!({})).unwrap());
+        assert!(idml.contains("lost.psd: the layers chosen for it are not written"), "preview={preview}: {idml}");
+    }
+}

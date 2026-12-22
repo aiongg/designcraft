@@ -32,6 +32,16 @@ The reason stands in the dialog, over the list when no layers can be chosen and 
 
 The canvas draws the layers in the background, for the pages it shows, one picture at a time. Until a picture is done, it shows a light box, or a coarser picture of the same choice if there is one. Nothing else waits for that or starts it: the first-page picture stored in a saved document and a page rendered with `ui.render` show what is there by then. `ui.render` names each PSD that doesn't show its chosen layers in `warnings`. Exports draw the layers they need themselves before they render.
 
+## In exports
+
+- An export of some pages draws the layers only of the PSDs those pages show: their own, those of their parent pages, and those anchored in the text of their frames. It says nothing about the others. HTML and reflowable EPUB follow the content, whatever page it is on.
+- A warning names each picture that an export doesn't show as chosen, and says why: a reason above, layers that are only approximated or are damaged, a linked file that is missing or has no layers any more. When two graphics have the same name, it adds the link, or the number of an embedded one. An export of several files puts the file's path before it.
+- One export holds up to 4 GB of drawn pictures (512 MB in the browser). Past that, the saved picture is used, with a warning.
+- IDML holds the PSD itself and names the chosen layers beside it. When the file is missing or its layers can't be read, a warning says that the choice is not written.
+- A trial run of a print, a booklet or a batch export (`dryRun`) draws no layers. The preview of a page of another document, in Import Options, draws them, except in the browser.
+
 ## Automation
 
 `import.inspect` and `object.graphicLayers` list the layers and comps; the `import` parameter of `file.place`, `place.load` and `links.relink`, and `object.layerOptions`, choose them ([control-protocol.md](control-protocol.md)).
+
+`hidden` of `object.layerOptions` is the older form: one list for every selected graphic. It changes a PSD only when an entry is one of its layers; `useDefaults: true` resets every one. Choosing or resetting the layers of a PSD that came from IDML drops the layer options the IDML gave it.

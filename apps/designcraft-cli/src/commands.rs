@@ -335,7 +335,7 @@ fn run(a: &RunArgs, io: &mut Io) -> Result<(), CliError> {
             RunStep::Export(t) => handle_export(&mut s, &t.path, t.kind, (page, scale), &pdf_opts, &inputs, io)?,
             RunStep::AllPages(dir) => {
                 let dir = unicode(dir)?;
-                let (doc, warnings) = designcraft_engine::cmd::with_picture_layers(&s.doc().map_err(CliError::engine)?.doc);
+                let (doc, warnings) = designcraft_engine::cmd::with_picture_layers(&s.doc().map_err(CliError::engine)?.doc, None, &|| false);
                 std::fs::create_dir_all(dir).map_err(|source| CliError::File { path: dir.into(), source })?;
                 for p in 0..doc.page_count() {
                     // They are about the document: with its first page.
@@ -358,7 +358,7 @@ fn handle_export(
     io: &mut Io,
 ) -> Result<(), CliError> {
     if kind == Export::Image {
-        let (doc, warnings) = designcraft_engine::cmd::with_picture_layers(&s.doc().map_err(CliError::engine)?.doc);
+        let (doc, warnings) = designcraft_engine::cmd::with_picture_layers(&s.doc().map_err(CliError::engine)?.doc, Some(&[page]), &|| false);
         return export(s, (&doc, &warnings), path, (page, scale), inputs, io);
     }
     // The engine's commands take the path as JSON, which holds only text.

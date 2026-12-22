@@ -181,7 +181,7 @@ fn only_what_shows_on_the_page_is_previewed_and_placed() {
     d.item_mut(ids[2]).unwrap().hidden = true;
 
     let bytes = to_bytes(&d).unwrap();
-    let preview = LayoutSource::read("a.designcraft", &bytes, None).unwrap().preview(0, 80).unwrap();
+    let preview = LayoutSource::read("a.designcraft", &bytes, None).unwrap().preview(0, 80, &|| false).unwrap();
     assert_eq!((preview.width, preview.height), (80, 40));
     assert!(preview.pixel(20, 20)[0] < 100 && preview.pixel(70, 20)[0] > 200, "the left half is drawn, the right half isn't");
 

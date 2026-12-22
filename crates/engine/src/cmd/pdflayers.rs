@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use designcraft_doc::{ItemId, SourceKey};
+use designcraft_doc::{Content, ItemId, SourceKey};
 use serde_json::{Value, json};
 use web_time::Instant;
 
@@ -157,7 +157,7 @@ fn layer_options(s: &mut Session, p: &Value) -> Result<Value> {
     // be rewritten at all. Resetting to the file defaults needs no variant and is always allowed.
     let mut choices: HashMap<SourceKey, Option<Vec<String>>> = HashMap::new();
     let mut next = Vec::new();
-    for graphic in &graphics {
+    for graphic in graphics.iter().filter(|graphic| use_defaults || graphic.file.is_meant(&hidden)) {
         let kept = match choices.get(&graphic.key) {
             _ if use_defaults => None,
             Some(kept) => kept.clone(),
@@ -168,6 +168,9 @@ fn layer_options(s: &mut Session, p: &Value) -> Result<Value> {
             }
         };
         next.push((graphic, kept));
+    }
+    if let Some(layer) = hidden.first().filter(|_| next.is_empty()) {
+        return Err(bad(ID, format!("no selected graphic has a layer named \"{layer}\"")));
     }
     let mut r = give_layers(s, next)?;
     r["hidden"] = json!(hidden);
@@ -225,8 +228,9 @@ fn change_layers(s: &mut Session, graphics: &[Layered], choice: &LayerChoice) ->
     give_layers(s, next)
 }
 
-/// Has each graphic hide the layers beside it, in one undo step; `None`: it shows them as its file does. →
-/// `{ids, approximate, approximated}`.
+/// Has each graphic hide the layers beside it, in one undo step; `None`: it shows them as its file does. A PSD then has
+/// no layer options kept from an import any more: they would be a second choice, reported by preflight and written to IDML.
+/// → `{ids, approximate, approximated}`.
 fn give_layers(s: &mut Session, next: Vec<(&Layered, Option<Vec<String>>)>) -> Result<Value> {
     let ids: Vec<u64> = next.iter().map(|(graphic, _)| graphic.id.0).collect();
     let left_out = {
@@ -244,6 +248,11 @@ fn give_layers(s: &mut Session, next: Vec<(&Layered, Option<Vec<String>>)>) -> R
         for (graphic, hidden) in next {
             if let Some(it) = d.item_mut(graphic.id) {
                 it.set_own_layers(graphic.file.own(hidden));
+                if !graphic.file.is_pdf()
+                    && let Content::Graphic(g) = &mut it.content
+                {
+                    g.layer_options = None;
+                }
             }
         }
         Ok(r)
@@ -285,7 +294,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Object Layer Options…",
             ["Object"],
             None,
-            "{ids?, hidden: [layer], useDefaults?: bool, comp?: name, layers?: [{name | key, visible}]} — hide layers of placed PDFs and PSDs; useDefaults:false makes [] explicitly all on; legacy [] restores file defaults. An entry of `hidden` is a PDF layer's name, or a PSD layer's key or name. In place of these two, `comp` shows the layers that the PSD layer comp of that name shows, in every graphic that has one, and `layers` then shows and hides layers in every graphic that has one of them; the layers it doesn't name stay as they are. A name is for every layer called so, a `key` (object.graphicLayers) for one, and wins over a name → {ids: the graphics changed, approximate, approximated (as object.graphicLayers), hidden?, useDefaults? (as given)}",
+            "{ids?, hidden: [layer], useDefaults?: bool, comp?: name, layers?: [{name | key, visible}]} — hide layers of placed PDFs and PSDs; useDefaults:false makes [] explicitly all on; legacy [] restores file defaults. An entry of `hidden` is a PDF layer's name, or a PSD layer's key or name; a PSD that has none of the entries stays as it is, and is left out of `ids`. In place of these two, `comp` shows the layers that the PSD layer comp of that name shows, in every graphic that has one, and `layers` then shows and hides layers in every graphic that has one of them; the layers it doesn't name stay as they are. A name is for every layer called so, a `key` (object.graphicLayers) for one, and wins over a name → {ids: the graphics changed, approximate, approximated (as object.graphicLayers), hidden?, useDefaults? (as given)}",
             has_selection,
             layer_options
         ),
