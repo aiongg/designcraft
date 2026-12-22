@@ -129,6 +129,7 @@ impl DesignApp {
                 self.paste_notice(dropped, v.get("warnings"))
             }
             Ok(v) if id == "layout.pages.applyParent" => self.unflowed_notice(v),
+            Ok(v) if id == "type.toggleGridAlign" => self.grid_align_notice(v),
             Ok(v) => self.row_start_notice(id, v),
         }
         self.note_dropped_actions(&r, status_before);
@@ -234,6 +235,18 @@ impl DesignApp {
         let pages = designcraft_doc::page_range::format_page_range(&st.doc, &pages, designcraft_doc::page_range::PageNumbering::Absolute);
         let text = crate::i18n::tr(&self.ui.language, "Primary frame missing on the new parent: pages {pages}.").replace("{pages}", &pages);
         self.status_announced(text);
+    }
+
+    /// Says that Type › Align to Grid turned the alignment on or off, and where it doesn't reach the text: the change is
+    /// away from the focus, which stays in the text.
+    fn grid_align_notice(&mut self, result: &Value) {
+        let on = result["aligned"] == true;
+        let said = crate::i18n::tr(&self.ui.language, if on { "Align to Baseline Grid on" } else { "Align to Baseline Grid off" });
+        let said = match crate::panels::properties::grid_note(self) {
+            Some(note) => format!("{said}. {note}"),
+            None => said.to_owned(),
+        };
+        self.status_announced(said);
     }
 
     /// A Start Row change from a shortcut happens away from focus: say it in the status bar.

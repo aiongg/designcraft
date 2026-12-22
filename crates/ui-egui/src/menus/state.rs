@@ -186,6 +186,7 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
         "list.bullets" | "list.numbers" => {
             app.session.selection_has_list(if id == "list.bullets" { designcraft_doc::ListType::Bullets } else { designcraft_doc::ListType::Numbers })
         }
+        "type.toggleGridAlign" => app.session.selection_grid_aligned(),
         "window.controlBar" => app.ui.control_bar && app.ui.hidden_panels == 0,
         "window.controlBarMode" => {
             let table = crate::selection_context::control_bar_mode(app) == crate::state::ControlBarMode::Table;

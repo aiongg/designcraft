@@ -176,11 +176,12 @@ pub(crate) const SECTIONS: &[Section] = &[
             "H&J Violations",
             "Custom Tracking/Kerning",
             "Substituted Fonts",
+            "Substituted Glyphs",
             "Missing Glyphs",
             "Draw Missing Glyphs from Fallback Fonts",
         ],
         composition_page,
-        &["highlightKeeps", "highlightHj", "highlightCustomTracking", "highlightSubstitutedFonts", "glyphFallback"],
+        &["highlightKeeps", "highlightHj", "highlightCustomTracking", "highlightSubstitutedFonts", "highlightSubstitutedGlyphs", "glyphFallback"],
     ),
     page(
         "units",
@@ -1147,6 +1148,7 @@ fn composition(ui: &mut Ui, d: &mut Dialog, lang: &str) {
         check(ui, d, "highlightHj", &tr("H&J Violations"));
         check(ui, d, "highlightCustomTracking", &tr("Custom Tracking/Kerning"));
         check(ui, d, "highlightSubstitutedFonts", &tr("Substituted Fonts"));
+        check(ui, d, "highlightSubstitutedGlyphs", &tr("Substituted Glyphs"));
     });
     if d.fields.contains_key("glyphFallback") {
         // Only this row is the document's: the scope line sits over it, not over the page.

@@ -51,6 +51,7 @@ pub(super) fn screen_options(app: &DesignApp, layout: &CanvasLayout, preview: bo
         tag_markers: !preview && app.ui.tag_markers,
         highlight_keeps: !preview && app.session.prefs.highlight_keeps,
         highlight_custom_tracking: !preview && app.session.prefs.highlight_custom_tracking,
+        highlight_substituted_glyphs: !preview && app.session.prefs.highlight_substituted_glyphs,
         quality: app.ui.display_quality,
         rich_black: app.ui.rich_black,
         overprint_preview: app.ui.overprint_preview,
@@ -83,6 +84,7 @@ pub struct DisplayKey {
     show_added_text: bool,
     highlight_keeps: bool,
     highlight_custom_tracking: bool,
+    highlight_substituted_glyphs: bool,
 }
 
 pub(super) fn display_key(app: &DesignApp) -> DisplayKey {
@@ -102,6 +104,7 @@ pub(super) fn display_key(app: &DesignApp) -> DisplayKey {
         show_added_text: prefs.show_added_text,
         highlight_keeps: prefs.highlight_keeps,
         highlight_custom_tracking: prefs.highlight_custom_tracking,
+        highlight_substituted_glyphs: prefs.highlight_substituted_glyphs,
     }
 }
 

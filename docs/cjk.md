@@ -110,7 +110,11 @@ working (tsume removes the side bearings before mojikumi runs).
   keep the tiered rating: the table limits what the characters take, and layout puts what the
   mojikumi and letter spacing cannot take into the word spaces.
 - Korean: the Japanese composer with word-based breaking (spaces) by default; per-paragraph
-  option for character-based breaking.
+  option for character-based breaking. Justified Korean text under a Japanese composer fills one
+  line after another and opens its word spaces, never closing them (#3000, #3002; a reporter's
+  200-page book, character-based breaking, matched InDesign's lines 91% of the time with both,
+  16% without; word-based breaking is not measured). Documents with composition revision 1 keep
+  total fit and word spaces that shrink.
 
 ### Vertical text, properly
 

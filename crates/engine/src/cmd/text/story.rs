@@ -167,6 +167,25 @@ fn mixed_para_attrs(doc: &designcraft_doc::Document, targets: &[Target]) -> Vec<
     mixed.into_iter().collect()
 }
 
+impl Session {
+    /// The composers of the selected paragraphs, each once: a composer and whether the paragraph's
+    /// World-Ready attribute is on.
+    pub fn selection_composers(&self) -> Vec<(designcraft_doc::Composer, bool)> {
+        let Some(st) = self.active() else { return Vec::new() };
+        let mut out = Vec::new();
+        for t in format_targets(self) {
+            let composers = super::format::para_values(&st.doc, &t, |p| p.composer, |p| p.composer);
+            let ready = super::format::para_values(&st.doc, &t, |p| p.world_ready, |p| p.world_ready);
+            for found in composers.into_iter().zip(ready).map(|(composer, ready)| (composer.1, ready.1)) {
+                if !out.contains(&found) {
+                    out.push(found);
+                }
+            }
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod story_options_tests {
     use super::*;

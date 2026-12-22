@@ -36,6 +36,7 @@ mod layer_merge_descendants;
 mod list_deletes;
 #[cfg(not(target_arch = "wasm32"))]
 mod output_settings;
+mod para_grid;
 mod para_rules;
 mod param_keys;
 mod paste_levels;

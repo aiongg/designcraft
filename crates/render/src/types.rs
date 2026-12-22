@@ -50,6 +50,9 @@ pub struct RenderOptions {
     pub highlight_hj: bool,
     pub highlight_keeps: bool,
     pub highlight_custom_tracking: bool,
+    /// Violet behind characters a fallback font draws because the text's own font lacks them
+    /// (screen view).
+    pub highlight_substituted_glyphs: bool,
     /// Conditional text indicators: an underline in each condition's colour (screen view).
     pub condition_indicators: bool,
     /// Editorial note anchors (screen view).
