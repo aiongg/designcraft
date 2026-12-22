@@ -92,7 +92,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Copy Swatches to Document",
             [],
             None,
-            "{names: [string], from?: document (default the active one), to: document (its index among the open ones, or its [uid, epoch] (ui.inspect))} → {added: [names there], reused: [names], renamed: {name: name there}, unknown: [names]} — with the swatches they are made from; one that document defines alike is reused, one it defines differently comes in as \"<name> 2\"; an unnamed color or gradient is listed there, a gradient as \"New Gradient Swatch\"; special swatches are skipped; one undo step in that document",
+            "{names: [string], from?: document (default the active one), to: document (its index among the open ones, or its [uid, epoch] (ui.inspect))} → {added: [names there], reused: [names], renamed: {name: name there}, unknown: [names]} — with the swatches they are made from; one that document defines alike is reused, one it defines differently comes in as \"<name> 2\", or is that one when it is there already; an unnamed color or gradient is listed there, a gradient as \"New Gradient Swatch\"; special swatches are skipped; one undo step in that document",
             has_doc,
             copy
         ),
@@ -357,9 +357,14 @@ fn list_unnamed(
     Ok(changed)
 }
 
+/// What one command brought in from other documents, by their index: a swatch it names twice comes in
+/// once, under one name.
+pub(crate) type Brought = BTreeMap<usize, SwatchAdoption>;
+
 /// The name in `d` of the swatch `v.swatch`, brought in from the open document `v.from` with what it is
-/// made from (as `swatch.copy` does); `None` when `v` names no other document.
-pub(crate) fn bring_swatch(s: &Session, d: &mut Document, v: &Value, id: &str) -> Result<Option<String>> {
+/// made from (as `swatch.copy` does); `None` when `v` names no other document. `brought` is the
+/// command's, shared by all its calls.
+pub(crate) fn bring_swatch(s: &Session, d: &mut Document, v: &Value, id: &str, brought: &mut Brought) -> Result<Option<String>> {
     let Some(from) = v.get("from").filter(|v| !v.is_null()) else { return Ok(None) };
     let from = document_param(s, id, Some(from))?;
     if s.active_index() == Some(from) {
@@ -370,9 +375,9 @@ pub(crate) fn bring_swatch(s: &Session, d: &mut Document, v: &Value, id: &str) -
     if src.swatch(name).is_none() {
         return Err(crate::EngineError::Other(crate::cmd::paint::SWATCH_GONE.into()));
     }
-    let mut op = SwatchAdoption::new(SwatchClash::Number);
-    d.adopt_swatches(&src.swatches, BTreeSet::from([name.to_string()]), &mut op);
-    Ok(Some(op.renamed.remove(name).unwrap_or_else(|| name.to_string())))
+    let op = brought.entry(from).or_insert_with(|| SwatchAdoption::new(SwatchClash::Number));
+    d.adopt_swatches(&src.swatches, BTreeSet::from([name.to_string()]), op);
+    Ok(Some(op.renamed.get(name).cloned().unwrap_or_else(|| name.to_string())))
 }
 
 fn copy(s: &mut Session, p: &Value) -> Result<Value> {
@@ -397,7 +402,7 @@ fn copy(s: &mut Session, p: &Value) -> Result<Value> {
     let mut op = SwatchAdoption::new(SwatchClash::Number);
     let mut done = there.adopt_swatches(&src.swatches, known.clone(), &mut op);
     let listed = list_unnamed(&mut there, &known, &mut op, &mut done)?;
-    done.reused.retain(|n| src.swatch(n).is_some_and(|w| !w.locked));
+    done.reused.retain(|n| there.swatch(n).is_some_and(|w| !w.locked));
     if there.swatches != s.documents()[to].doc.swatches {
         s.in_document(to, |s| -> Result<()> {
             let st = s.doc()?;
