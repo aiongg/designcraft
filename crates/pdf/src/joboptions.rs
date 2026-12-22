@@ -1,17 +1,20 @@
-//! Adobe PDF settings (`.joboptions`), read as data.
+//! PDF job options (`.joboptions`), the settings files print providers hand out, read as data.
 //!
 //! The format is PostScript-like: `<< /Key value … >> setdistillerparams`, with names (`/Name`),
 //! numbers, `true`/`false`, strings in brackets (`(text)`, with `\050` octal escapes and nested
-//! brackets), arrays (`[ … ]`) and nested dicts. Adobe files hold the real settings in the first
-//! `<< … >>` block; blocks after it (page device settings) are ignored. [`parse`] never panics:
-//! bad input is an error.
+//! brackets) or in hex (`<FEFF…>`), arrays (`[ … ]`) and nested dicts. The settings are in the first
+//! `<< … >>` block; blocks after it (page device settings) are ignored. Nothing in a file is run:
+//! a `{ … }` procedure is only a value. [`parse`] never panics: bad input is an error.
 //!
-//! [`to_preset`] turns the parsed data into Export PDF fields.
+//! [`to_preset`] turns the parsed data into the options of a PDF export preset.
+//!
+//! The keys and their values follow Adobe's public "PDF Creation Settings"
+//! (<https://opensource.adobe.com/dc-acrobat-sdk-docs/library/pdfcreation/index.html>, 2 May 2023).
 
 use std::collections::BTreeMap;
 
 mod preset;
-pub use preset::{ImportedPreset, to_preset};
+pub use preset::{Imported, to_preset};
 
 /// Files larger than this are refused: a real settings file is under 10 KB.
 pub const MAX_BYTES: usize = 1_000_000;
@@ -27,6 +30,8 @@ pub enum Value {
     Bool(bool),
     /// `(text)` with escapes resolved.
     Str(String),
+    /// `{ … }`: PostScript code, whose text isn't kept.
+    Code,
     Array(Vec<Value>),
     Dict(BTreeMap<String, Value>),
 }
@@ -35,7 +40,7 @@ pub enum Value {
 pub enum JobOptionsError {
     #[error("the file is larger than 1 MB, so it is not a PDF settings file")]
     TooLarge,
-    #[error("no settings block (<< … >>) was found, so this is not a .joboptions file")]
+    #[error("no settings block (<< … >>) was found, so this is not a job-options file")]
     NoDict,
     #[error("the settings are cut off or malformed near byte {0}")]
     Malformed(usize),
@@ -47,67 +52,47 @@ pub struct JobOptions {
     root: BTreeMap<String, Value>,
 }
 
+/// The blocks of `/OtherNamespaces` with settings of a page layout export, by the second text of
+/// their `/Namespace`: the settings the design applications share, then the layout one's own.
+const NAMESPACES: [&str; 2] = ["CreativeSuite", "InDesign"];
+
+/// The name of the block `map` of `/OtherNamespaces`; `None` without a `/Namespace`.
+fn namespace(map: &BTreeMap<String, Value>) -> Option<&str> {
+    match map.get("Namespace")? {
+        Value::Array(items) => match items.get(1)? {
+            Value::Str(s) | Value::Name(s) => Some(s),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 impl JobOptions {
-    /// The value of `key`: at the top level if it is there, else the first match inside a nested
-    /// dict or array (InDesign keeps bleed, marks and tagging in a dict inside `/OtherNamespaces`).
-    pub fn get(&self, key: &str) -> Option<&Value> {
-        find(&self.root, key)
+    /// The blocks the settings are in, in the order they are looked up: the file's own, then the
+    /// [`NAMESPACES`] of `/OtherNamespaces`, then those without a name. A block of another
+    /// application may use a key for something else, so its settings are not read.
+    fn blocks(&self) -> Vec<&BTreeMap<String, Value>> {
+        let others = self.other_blocks();
+        let named = NAMESPACES.iter().flat_map(|name| others.iter().filter(move |map| namespace(map) == Some(*name)));
+        let nameless = others.iter().filter(|map| namespace(map).is_none());
+        std::iter::once(&self.root).chain(named.chain(nameless).copied()).collect()
     }
 
-    pub fn flag(&self, key: &str) -> Option<bool> {
-        match self.get(key)? {
-            Value::Bool(b) => Some(*b),
-            _ => None,
-        }
-    }
-
-    pub fn number(&self, key: &str) -> Option<f64> {
-        match self.get(key)? {
-            Value::Num(n) => Some(*n),
-            _ => None,
-        }
-    }
-
-    /// A `/Name` value, without the slash.
-    pub fn name(&self, key: &str) -> Option<&str> {
-        match self.get(key)? {
-            Value::Name(n) => Some(n),
-            _ => None,
-        }
-    }
-
-    /// A `(string)` value.
-    pub fn text(&self, key: &str) -> Option<&str> {
-        match self.get(key)? {
-            Value::Str(s) => Some(s),
-            _ => None,
-        }
-    }
-
-    /// The names in an array value (`/CheckCompliance [ /PDFX3:2002 ]`); empty if `key` is not one.
-    pub fn names(&self, key: &str) -> Vec<&str> {
-        match self.get(key) {
-            Some(Value::Array(items)) => items
-                .iter()
-                .filter_map(|v| match v {
-                    Value::Name(n) => Some(n.as_str()),
-                    _ => None,
-                })
-                .collect(),
+    fn other_blocks(&self) -> Vec<&BTreeMap<String, Value>> {
+        match self.root.get("OtherNamespaces") {
+            Some(Value::Array(items)) => items.iter().filter_map(|v| if let Value::Dict(map) = v { Some(map) } else { None }).collect(),
             _ => Vec::new(),
         }
     }
-}
 
-fn find<'a>(map: &'a BTreeMap<String, Value>, key: &str) -> Option<&'a Value> {
-    map.get(key).or_else(|| map.values().find_map(|v| find_in(v, key)))
-}
+    /// The names of the blocks that are not read.
+    fn foreign_blocks(&self) -> Vec<&str> {
+        self.other_blocks().into_iter().filter_map(namespace).filter(|name| !NAMESPACES.contains(name)).collect()
+    }
 
-fn find_in<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    match value {
-        Value::Dict(map) => find(map, key),
-        Value::Array(items) => items.iter().find_map(|v| find_in(v, key)),
-        _ => None,
+    /// The value of `key` in the first block that has it.
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.blocks().into_iter().find_map(|map| map.get(key))
     }
 }
 
@@ -116,6 +101,10 @@ pub fn parse(text: &str) -> Result<JobOptions, JobOptionsError> {
     if text.len() > MAX_BYTES {
         return Err(JobOptionsError::TooLarge);
     }
+    read(text)
+}
+
+fn read(text: &str) -> Result<JobOptions, JobOptionsError> {
     let mut parser = Parser { lex: Lexer { bytes: text.as_bytes(), at: 0 } };
     loop {
         match parser.lex.token()? {
@@ -141,7 +130,7 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<JobOptions, JobOptionsError> {
         [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
         _ => String::from_utf8_lossy(bytes).into_owned(),
     };
-    parse(&text)
+    read(&text)
 }
 
 #[derive(Debug)]
@@ -153,10 +142,11 @@ enum Tok {
     Name(String),
     Str(String),
     Word(String),
+    Code,
 }
 
 fn is_delim(c: u8) -> bool {
-    c.is_ascii_whitespace() || matches!(c, b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'/' | b'%')
+    c.is_ascii_whitespace() || matches!(c, b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%')
 }
 
 struct Lexer<'a> {
@@ -203,6 +193,10 @@ impl Lexer<'_> {
                 Tok::ArrClose
             }
             b'(' => Tok::Str(self.string(start)?),
+            b'{' => {
+                self.code(start)?;
+                Tok::Code
+            }
             b'/' => {
                 self.at += 1;
                 Tok::Name(self.run(self.at))
@@ -224,8 +218,36 @@ impl Lexer<'_> {
         String::from_utf8_lossy(self.bytes.get(from..self.at).unwrap_or_default()).into_owned()
     }
 
-    /// A `<hex>` string. Adobe writes its localised descriptions as UTF-16BE (`<FEFF…>`); other
-    /// hex is read as UTF-8. Characters that are not hex digits are skipped.
+    /// Skips a `{ … }` procedure and the ones in it.
+    fn code(&mut self, start: usize) -> Result<(), JobOptionsError> {
+        let mut depth = 0usize;
+        loop {
+            let Some(c) = self.peek(0) else { return Err(JobOptionsError::Malformed(start)) };
+            match c {
+                // A brace in a string or a comment is text.
+                b'(' => {
+                    self.string(self.at)?;
+                    continue;
+                }
+                b'%' => {
+                    while self.peek(0).is_some_and(|c| c != b'\n' && c != b'\r') {
+                        self.at += 1;
+                    }
+                    continue;
+                }
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                _ => {}
+            }
+            self.at += 1;
+            if depth == 0 {
+                return Ok(());
+            }
+        }
+    }
+
+    /// A `<hex>` string: UTF-16 with a byte order mark (`<FEFF…>`), else UTF-8. Characters that are
+    /// not hex digits are skipped.
     fn hex_string(&mut self, start: usize) -> Result<String, JobOptionsError> {
         self.at += 1;
         let mut bytes: Vec<u8> = Vec::new();
@@ -245,20 +267,11 @@ impl Lexer<'_> {
         if let Some(h) = high {
             bytes.push(h << 4);
         }
-        Ok(match bytes.strip_prefix(&[0xFE, 0xFF]) {
-            Some(utf16) => {
-                let units = utf16.chunks(2).map(|pair| match pair {
-                    [a, b] => u16::from_be_bytes([*a, *b]),
-                    [a] => u16::from_be_bytes([*a, 0]),
-                    _ => 0,
-                });
-                char::decode_utf16(units).map(|r| r.unwrap_or('\u{FFFD}')).collect()
-            }
-            None => String::from_utf8_lossy(&bytes).into_owned(),
-        })
+        Ok(decoded(&bytes))
     }
 
-    /// A `(string)`: nested brackets balance, `\ddd` is an octal byte, `\x` is `x`.
+    /// A `(string)`: nested brackets balance, `\ddd` is an octal byte, `\` at the end of a line
+    /// joins it with the next, `\x` is `x`.
     fn string(&mut self, start: usize) -> Result<String, JobOptionsError> {
         self.at += 1;
         let mut depth = 1usize;
@@ -274,6 +287,12 @@ impl Lexer<'_> {
                         b'n' => out.push(b'\n'),
                         b'r' => out.push(b'\r'),
                         b't' => out.push(b'\t'),
+                        b'\n' => {}
+                        b'\r' => {
+                            if self.peek(0) == Some(b'\n') {
+                                self.at += 1;
+                            }
+                        }
                         b'0'..=b'7' => {
                             let mut v = u32::from(e - b'0');
                             for _ in 0..2 {
@@ -304,8 +323,20 @@ impl Lexer<'_> {
                 _ => out.push(c),
             }
         }
-        Ok(String::from_utf8_lossy(&out).into_owned())
+        Ok(decoded(&out))
     }
+}
+
+/// The text of a string's bytes: UTF-16BE after its byte order mark, else UTF-8 with bad bytes
+/// replaced.
+fn decoded(bytes: &[u8]) -> String {
+    let Some(utf16) = bytes.strip_prefix(&[0xFE, 0xFF]) else { return String::from_utf8_lossy(bytes).into_owned() };
+    let units = utf16.chunks(2).map(|pair| match pair {
+        [a, b] => u16::from_be_bytes([*a, *b]),
+        [a] => u16::from_be_bytes([*a, 0]),
+        _ => 0,
+    });
+    char::decode_utf16(units).map(|r| r.unwrap_or('\u{FFFD}')).collect()
 }
 
 struct Parser<'a> {
@@ -354,6 +385,7 @@ impl Parser<'_> {
             }
             Tok::Name(n) => Ok(Value::Name(n)),
             Tok::Str(s) => Ok(Value::Str(s)),
+            Tok::Code => Ok(Value::Code),
             Tok::Word(w) => Ok(match w.as_str() {
                 "true" => Value::Bool(true),
                 "false" => Value::Bool(false),
