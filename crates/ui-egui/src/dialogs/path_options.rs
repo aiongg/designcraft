@@ -334,3 +334,6 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     }
     result
 }
+
+#[cfg(test)]
+mod tests;
