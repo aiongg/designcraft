@@ -2,12 +2,27 @@
 
 A library is a file of objects to use again: each item holds one object, or several that are placed together, with their text, styles, swatches and pictures. The file ends in `.dclib`. Several libraries can be open; one of them is in front.
 
+## The Library panel
+
+*Window › Library* shows a tab for each open library. *File › New Library…*, *File › Open* and a `.dclib` file dropped on the window lead there; the end of the Window menu lists the open libraries.
+
+- **Views and order**: Thumbnail, Large Thumbnail and List, and five orders, in the panel menu. They are kept for each library file; the file's own order never changes.
+- **Adding**: New Library Item adds the selected objects, and so does letting go of moved objects over the panel or a tab: they go back to where they were. With Alt (Option) held, the name, type and description are asked for first. The panel menu adds the objects of the page in view and snippet files.
+- **Placing**: Enter or Place Item(s) puts the selected items where their objects were, on the spread in view. Dragged onto the canvas, they land with their middle at the pointer. Items marked XML can go into an element: drag them onto it in the Structure list of the Tags panel, or select it there and choose Place Item(s) in Selected Element.
+- **Copying and moving**: drag items onto another tab, with Alt (Option) to move them, or use Copy to Library and Move to Library in the panel menu and the menu of an item.
+- **Information**: a double click opens the name, type and description of an item.
+- **Subset**: Show Library Subset searches names, descriptions, types and dates. It lasts until Show All or until the library is closed. Dates are days in UTC, as everywhere in the panel.
+- **Deleting** asks first and can't be undone. A read-only library offers no changes.
+
+In the browser a library is in memory: Save Library… in the panel menu downloads it, and closing one with changes that were not downloaded asks first.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `library.new`, `library.open` | Create a library, or open one from its file or its text. Both put it in front and answer its number, `library`. |
 | `library.libraries`, `library.activate`, `library.close` | List the open libraries, bring one to the front, close one. |
+| `library.defaults` | The name and type the selected objects would get as an item. |
 | `library.save`, `library.json` | Give a library in memory a file, or get its text. |
 | `library.add`, `library.addPage`, `library.addFile` | Add the selection, the objects of a page (together or one by one) or a snippet file. |
 | `library.list` | The items, in any order and with any filter. |

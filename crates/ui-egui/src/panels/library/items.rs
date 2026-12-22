@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, IconId, ItemSource, Selection, SizeHint};
 use craft_theme::variant::Tone;
 use craft_ui_widgets::contract::{
-    Bind, CollectionEvent, CollectionResponse, ColumnSpec, ListDrag, Props as _, SelectMode, Show as _, ShowCollection as _, Sizing,
+    Bind, CollectionEvent, CollectionResponse, ColumnSpec, DragPayload, ListDrag, Props as _, SelectMode, Show as _, ShowCollection as _, Sizing,
 };
 use craft_ui_widgets::display::Divider;
 use craft_ui_widgets::list::{ListRow, ThumbAspect, ThumbPoints, ThumbSize};
@@ -277,7 +277,7 @@ fn tile<'r>(app: &DesignApp, front: &Front, item: &LibraryItem, large: bool, lan
         tile = tile.detail(tr(lang, kind_label(item.kind)).to_owned());
     }
     if item.xml {
-        tile = tile.badge(TileBadge::new(BadgeSlot::StartTop, BadgeKind::Text("XML".to_owned().into()), Tone::Neutral, None));
+        tile = tile.badge(TileBadge::new(BadgeSlot::StartTop, BadgeKind::Text("XML".into()), Tone::Neutral, None));
     }
     match picture(app, front, item) {
         Some(texture) => {
@@ -315,7 +315,7 @@ fn list(
         .id(front.list_id())
         .deletable(true)
         .sizing(Sizing::Fill)
-        .drag_payload(payload(front.handle))
+        .carry(DragPayload::new(payload(front.handle)))
         .selection(Bind::bound(selection));
     if let Some(item) = &front.reveal {
         table = table.reveal(item.clone());
@@ -343,7 +343,7 @@ fn row<'r>(app: &DesignApp, front: &Front, item: &LibraryItem, lang: &str) -> Li
         None => {
             let icon = kind_icon(item.kind);
             row.thumb_inked(size, move |cx, slot, ink| {
-                cx.icon(slot.shrink(slot.width() * 0.15), &icon.clone().color(ink));
+                cx.icon(slot.shrink(slot.width() * 0.15), &icon.color(ink));
                 false
             })
         }

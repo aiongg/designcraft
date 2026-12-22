@@ -13,7 +13,7 @@ use crate::panels::action_menu;
 pub(crate) type Entry = action_menu::Entry<Run>;
 pub(crate) type Part = action_menu::Part<Run>;
 
-pub(super) const SELECT_OBJECTS: &str = "Select objects first";
+const SELECT_OBJECTS: &str = "Select objects first";
 pub(super) const ONE_ITEM: &str = "Select one item";
 const SOME_ITEMS: &str = "Select items first";
 const OPEN_DOCUMENT: &str = "Open a document to place items";
