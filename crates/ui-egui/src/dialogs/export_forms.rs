@@ -98,7 +98,7 @@ fn pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
     let standards = captioned(&lang, &[("none", "None"), ("x1a", "PDF/X-1a:2003"), ("x4", "PDF/X-4"), ("a2b", "PDF/A-2b")]);
-    let flatteners = crate::flattener_choice::rows(app);
+    let flatteners = crate::flattener_choice::rows_for(app, d.fields.get("flatten"));
     // A book's pages are in several documents, whose transparency isn't known here.
     let numbering = super::typed_page_numbering(app);
     let transparency = d.b("book") || crate::flattener_choice::pages_have_transparency(app, ui.ctx(), &d.s("pages"), numbering);
@@ -425,7 +425,7 @@ fn print(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     #[cfg(target_arch = "wasm32")]
     let sides = captioned(&lang, &[("default", "Printer default"), ("off", "One-sided"), ("longEdge", "Long edge"), ("shortEdge", "Short edge")]);
     let standards = captioned(&lang, &[("none", "None"), ("x1a", "PDF/X-1a:2003"), ("x4", "PDF/X-4")]);
-    let flatteners = crate::flattener_choice::rows(app);
+    let flatteners = crate::flattener_choice::rows_for(app, d.fields.get("flatten"));
     // A choice of layouts is judged by the whole document: nothing transparent in it, nothing in them.
     let pages = if d.s("range") == "range" { d.s("pages") } else { "all".to_owned() };
     let transparency = crate::flattener_choice::pages_have_transparency(app, ui.ctx(), &pages, super::typed_page_numbering(app));

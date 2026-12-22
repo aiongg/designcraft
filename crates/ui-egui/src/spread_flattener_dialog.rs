@@ -42,7 +42,7 @@ fn own_settings(spread: &Spread) -> Option<FlattenerSettings> {
 }
 
 fn settings_of(d: &Dialog) -> FlattenerSettings {
-    d.fields.get(SETTINGS).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
+    crate::flattener_options_dialog::shown_settings(d.fields.get(SETTINGS))
 }
 
 /// The settings of the preset with the select value `value`; `None` for no preset or one that is gone.
