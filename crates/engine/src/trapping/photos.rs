@@ -5,14 +5,21 @@
 //! opaque fill, stroke or text is over it there. What is over an image without hiding it, transparent or
 //! overprinting, is part of the image. An image of one color, as a shadow is, counts as artwork, and so does one
 //! printed only in inks that trapping looks through, such as a varnish: what is under it stays what it was.
+//!
+//! A placed 1-bit image, and a greyscale one with a swatch, is not an image in that list but an ink color painted
+//! through a mask, as a feathered shape is. The document tells which of those are images and which have one bit
+//! ([`Sheet::inked`]); a 1-bit image is where it has ink, and its white shows what is under it. An image inside a
+//! placed PDF is never known as a 1-bit one.
 
-use craft_prepress::flatten::kurbo::{self, BezPath, PathEl, Point};
+use std::sync::Arc;
+
+use craft_prepress::flatten::kurbo::{self, Affine, BezPath, PathEl, Point};
 use craft_prepress::flatten::pdf::{ReadOptions, read_page};
-use craft_prepress::flatten::{BlendMode, FillRule, GroupItem, ImageItem, ImageSpace, Item};
-use craft_prepress::{Fallback, Plates};
+use craft_prepress::flatten::{BlendMode, FillItem, FillRule, GroupItem, ImageItem, ImageSpace, Item, MaskKind, Paint};
+use craft_prepress::{Fallback, InkColor, InkId, Plates};
 use designcraft_doc::Document;
 
-use super::plates::clear_inks;
+use super::plates::{Sheet, clear_inks};
 
 /// The label of images past the last number: [`designcraft_trap`] traps them as artwork, whose label is 0.
 const TOO_MANY: u16 = u16::MAX;
@@ -20,16 +27,76 @@ const TOO_MANY: u16 = u16::MAX;
 /// How far flattened curves may lie from the true ones, in points.
 const TOLERANCE: f64 = 0.02;
 
+/// How far the corners of an image in the PDF may lie from where the document has them, in points.
+const SAME_PLACE: f64 = 0.05;
+
 /// The images of a page and what hides parts of them, in painting order.
 #[derive(Clone, Debug, Default)]
 pub struct Photos {
     layers: Vec<Layer>,
     /// How many images there are. Their labels count from 1.
     count: usize,
-    /// The labels of the images with two colors.
+    /// The labels of the 1-bit images.
     one_bit: Vec<u16>,
     /// Which of the page's inks trapping looks through.
     clear: Vec<bool>,
+    /// The document's images that the page paints through a mask and that haven't been met yet, in painting order.
+    inked: Vec<Inked>,
+}
+
+/// An image of the document that the page paints through a mask.
+#[derive(Clone, Copy, Debug)]
+struct Inked {
+    /// In points from the page's top left corner.
+    corners: [Point; 4],
+    one_bit: bool,
+}
+
+impl Inked {
+    /// Whether `path` is the outline of the whole image.
+    fn is_outlined_by(&self, path: &BezPath) -> bool {
+        let points: Option<Vec<Point>> = path
+            .elements()
+            .iter()
+            .filter(|el| !matches!(el, PathEl::ClosePath))
+            .map(|el| match el {
+                PathEl::MoveTo(p) | PathEl::LineTo(p) => Some(*p),
+                _ => None,
+            })
+            .take(6)
+            .collect();
+        let near = |a: &Point, b: &Point| (*a - *b).hypot() <= SAME_PLACE;
+        points.is_some_and(|points| {
+            points.len() < 6
+                && points.iter().all(|p| self.corners.iter().any(|c| near(p, c)))
+                && self.corners.iter().all(|c| points.iter().any(|p| near(p, c)))
+        })
+    }
+}
+
+/// Where a 1-bit image has ink.
+#[derive(Clone, Debug)]
+struct Bits {
+    /// 255 is ink. A reduced image has values between.
+    samples: Arc<[u8]>,
+    size: (u32, u32),
+    /// From the page to the samples.
+    to_samples: Affine,
+}
+
+impl Bits {
+    fn new(mask: &ImageItem) -> Self {
+        let scale = Affine::scale_non_uniform(f64::from(mask.size.0), f64::from(mask.size.1));
+        Self { samples: mask.samples.clone(), size: mask.size, to_samples: scale * mask.transform.inverse() }
+    }
+
+    fn has_ink(&self, at: Point) -> bool {
+        let at = self.to_samples * at;
+        // A cast saturates, and NaN is 0.
+        let place = |v: f64, count: u32| (v as usize).min((count as usize).saturating_sub(1));
+        let index = place(at.y, self.size.1) * self.size.0 as usize + place(at.x, self.size.0);
+        self.samples.get(index).is_some_and(|v| *v >= 128)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -40,6 +107,8 @@ struct Layer {
     outlines: Vec<Outline>,
     /// What holds the layer, in points.
     bounds: kurbo::Rect,
+    /// The layer is only where these have ink.
+    bits: Option<Bits>,
 }
 
 /// A path's straight pieces, in points from the page's top left corner.
@@ -106,9 +175,9 @@ fn common(a: &[(f64, f64)], b: &[(f64, f64)]) -> Vec<(f64, f64)> {
 }
 
 impl Layer {
-    fn new(label: u16, outlines: Vec<Outline>) -> Self {
+    fn new(label: u16, outlines: Vec<Outline>, bits: Option<Bits>) -> Self {
         let bounds = outlines.iter().map(Outline::bounds).reduce(|all, outline| all.intersect(outline)).unwrap_or_default();
-        Self { label, outlines, bounds }
+        Self { label, outlines, bounds, bits }
     }
 
     fn spans(&self, y: f64) -> Vec<(f64, f64)> {
@@ -123,23 +192,33 @@ impl Layer {
             // The first pixel whose middle isn't left of the edge. A cast saturates, and a range past the row's end is cut.
             let pixel = |x: f64| ((x * scale - 0.5).ceil().max(0.0) as usize).min(labels.len());
             let (from, to) = (pixel(from), pixel(to));
-            if let Some(pixels) = labels.get_mut(from..to) {
-                pixels.fill(self.label);
+            let Some(pixels) = labels.get_mut(from..to) else { continue };
+            match &self.bits {
+                None => pixels.fill(self.label),
+                Some(bits) => {
+                    let middle = |x: usize| Point::new((x as f64 + 0.5) / scale, (y + 0.5) / scale);
+                    let inked = pixels.iter_mut().zip(from..).filter(|(_, x)| bits.has_ink(middle(*x)));
+                    inked.for_each(|(pixel, _)| *pixel = self.label);
+                }
             }
         }
     }
 }
 
 impl Photos {
-    /// The images of page `page` (from 0) of `pdf`, made from `doc` and separated with `fallback`; or why they can't be told.
-    pub fn read(doc: &Document, pdf: &[u8], page: usize, fallback: Fallback) -> Result<Self, String> {
+    /// The images of page `page` (from 0) of `pdf`, which shows `sheet` of `doc` and is separated with `fallback`; or why
+    /// they can't be told.
+    pub fn read(doc: &Document, sheet: &Sheet, pdf: &[u8], page: usize, fallback: Fallback) -> Result<Self, String> {
         let options = ReadOptions { fallback, ..ReadOptions::default() };
         let (list, report) = read_page(pdf, page, &options).map_err(|e| e.to_string())?;
         if report.unreadable_images > 0 {
             return Err("it has images that can't be read".into());
         }
-        let mut photos = Self { clear: clear_inks(doc, &list.inks), ..Self::default() };
+        let on_page = |p: designcraft_geom::Point| Point::new(p.x - sheet.origin.x, p.y - sheet.origin.y);
+        let inked = sheet.inked.iter().map(|image| Inked { corners: image.corners.map(on_page), one_bit: image.one_bit }).collect();
+        let mut photos = Self { clear: clear_inks(doc, &list.inks), inked, ..Self::default() };
         photos.add(&list.items, &mut Vec::new(), true);
+        photos.inked = Vec::new();
         Ok(photos)
     }
 
@@ -148,9 +227,14 @@ impl Photos {
         for item in items {
             match item {
                 Item::Image(image) => self.add_image(image, clips, opaque),
-                Item::Fill(fill) if opaque && !fill.overprint.fill => self.hide(&fill.path, fill.rule, clips),
-                Item::Text(text) if opaque && !text.overprint.fill => self.hide(&text.outlines, FillRule::NonZero, clips),
+                Item::Fill(fill) if opaque && !fill.overprint.fill => self.hide(&fill.path, fill.rule, clips, None),
+                Item::Text(text) if opaque && !text.overprint.fill => self.hide(&text.outlines, FillRule::NonZero, clips, None),
                 Item::Group(group) => {
+                    if let Some((one_bit, fill, mask)) = self.take_inked(group) {
+                        let opaque = opaque && group.opacity >= 1.0 && group.blend == BlendMode::Normal;
+                        self.add_inked(one_bit, fill, mask, clips, opaque);
+                        continue;
+                    }
                     let clip = group.clip.as_ref().map(|clip| Outline::new(clip, group.clip_rule));
                     let clipped = clip.is_some();
                     clips.extend(clip);
@@ -166,34 +250,67 @@ impl Photos {
 
     fn add_image(&mut self, image: &ImageItem, clips: &[Outline], opaque: bool) {
         let square = image.transform * kurbo::Shape::to_path(&kurbo::Rect::new(0.0, 0.0, 1.0, 1.0), TOLERANCE);
-        let colors = colors(image);
-        if colors < 2 || self.is_clear(&image.space) {
+        let is_clear = matches!(&image.space, ImageSpace::Inks(inks) if self.are_clear(inks.iter()));
+        if is_flat(image) || is_clear {
             // Artwork, which hides the images under it when nothing shows through it.
             if opaque && image.smask.is_none() && !image.overprint.fill {
-                self.hide(&square, FillRule::NonZero, clips);
+                self.hide(&square, FillRule::NonZero, clips, None);
             }
             return;
         }
-        self.count += 1;
-        let label = u16::try_from(self.count).unwrap_or(TOO_MANY);
-        if colors == 2 && label != TOO_MANY {
-            self.one_bit.push(label);
-        }
-        self.layers.push(Layer::new(label, outlines(&square, FillRule::NonZero, clips)));
+        self.show(outlines(&square, FillRule::NonZero, clips), None);
     }
 
-    fn is_clear(&self, space: &ImageSpace) -> bool {
-        matches!(space, ImageSpace::Inks(inks) if inks.iter().all(|ink| self.clear.get(ink.index()) == Some(&true)))
+    /// Whether `group` paints one of the document's images through a mask: whether that is a 1-bit one, its paint and its mask.
+    fn take_inked<'a>(&mut self, group: &'a GroupItem) -> Option<(bool, &'a FillItem, &'a ImageItem)> {
+        let mask = group.mask.as_ref().filter(|mask| mask.kind == MaskKind::Luminosity && mask.transfer.is_none())?;
+        let Item::Fill(fill) = only(&group.children)? else { return None };
+        let Item::Image(image) = only(&mask.group.children)? else { return None };
+        if image.space != ImageSpace::Gray {
+            return None;
+        }
+        let at = self.inked.iter().position(|inked| inked.is_outlined_by(&fill.path))?;
+        Some((self.inked.remove(at).one_bit, fill, image))
+    }
+
+    /// An image that is `fill` through `mask`. The white of a greyscale one is a fill of its own before it.
+    fn add_inked(&mut self, one_bit: bool, fill: &FillItem, mask: &ImageItem, clips: &[Outline], opaque: bool) {
+        let bits = one_bit.then(|| Bits::new(mask));
+        let is_clear = matches!(&fill.paint, Paint::Solid(InkColor::Tints(tints)) if self.are_clear(tints.iter().map(|(ink, _)| ink)));
+        // A 1-bit image is one in any case, also when every pixel is black.
+        if is_clear || (!one_bit && is_flat(mask)) {
+            if opaque && !fill.overprint.fill {
+                self.hide(&fill.path, fill.rule, clips, bits);
+            }
+            return;
+        }
+        let label = self.show(outlines(&fill.path, fill.rule, clips), bits);
+        if one_bit && label != TOO_MANY {
+            self.one_bit.push(label);
+        }
+    }
+
+    /// Adds an image and gives it the next label.
+    fn show(&mut self, outlines: Vec<Outline>, bits: Option<Bits>) -> u16 {
+        self.count += 1;
+        let label = u16::try_from(self.count).unwrap_or(TOO_MANY);
+        self.layers.push(Layer::new(label, outlines, bits));
+        label
+    }
+
+    /// Whether trapping looks through all of `inks`.
+    fn are_clear<'a>(&self, mut inks: impl Iterator<Item = &'a InkId>) -> bool {
+        inks.all(|ink| self.clear.get(ink.index()) == Some(&true))
     }
 
     /// Notes what hides the images it is painted over; nothing where there is none.
-    fn hide(&mut self, path: &BezPath, rule: FillRule, clips: &[Outline]) {
+    fn hide(&mut self, path: &BezPath, rule: FillRule, clips: &[Outline], bits: Option<Bits>) {
         let over = |bounds: kurbo::Rect| self.layers.iter().any(|layer| layer.label != 0 && meets(layer.bounds, bounds));
         // Its control points' box first, which takes no flattening.
         if self.count == 0 || !over(path.control_box()) {
             return;
         }
-        let layer = Layer::new(0, outlines(path, rule, clips));
+        let layer = Layer::new(0, outlines(path, rule, clips), bits);
         if over(layer.bounds) {
             self.layers.push(layer);
         }
@@ -204,7 +321,7 @@ impl Photos {
         self.count
     }
 
-    /// The labels of images that have two colors: one-bit images, for the trap rules.
+    /// The labels of the 1-bit images.
     pub fn one_bit(&self) -> &[u16] {
         &self.one_bit
     }
@@ -238,8 +355,17 @@ fn is_plain(group: &GroupItem) -> bool {
     group.opacity >= 1.0 && group.blend == BlendMode::Normal && group.mask.is_none()
 }
 
-/// How many colors the image has, counted up to three.
-fn colors(image: &ImageItem) -> usize {
+/// The one item that `items` come to, inside any groups that do no more than clip.
+fn only(items: &[Item]) -> Option<&Item> {
+    match items {
+        [Item::Group(group)] if is_plain(group) => only(&group.children),
+        [item] => Some(item),
+        _ => None,
+    }
+}
+
+/// Whether the image has no more than one color.
+fn is_flat(image: &ImageItem) -> bool {
     let components = match &image.space {
         ImageSpace::Gray => 1,
         ImageSpace::Rgb => 3,
@@ -247,14 +373,13 @@ fn colors(image: &ImageItem) -> usize {
         ImageSpace::Inks(inks) => inks.len().max(1),
     };
     let mut pixels = image.samples.chunks_exact(components);
-    let Some(first) = pixels.next() else { return 0 };
-    let Some(second) = pixels.find(|pixel| *pixel != first) else { return 1 };
-    if pixels.any(|pixel| pixel != first && pixel != second) { 3 } else { 2 }
+    pixels.next().is_none_or(|first| pixels.all(|pixel| pixel == first))
 }
 
 #[cfg(test)]
 mod tests {
-    use craft_prepress::{Options, Process, plates};
+    use craft_prepress::flatten::{Mask, Overprint};
+    use craft_prepress::{Conversion, InkSet, Options, Process, plates};
     use designcraft_doc::build::NewDocument;
     use designcraft_doc::inks::InkType;
     use designcraft_geom::{Point as At, Rect};
@@ -290,6 +415,10 @@ mod tests {
         Document::new(&NewDocument::default())
     }
 
+    fn sheet() -> Sheet {
+        Sheet { areas: Vec::new(), origin: At::ZERO, size: (40.0, 40.0), inked: Vec::new() }
+    }
+
     /// The labels at one pixel a point.
     fn labels(more: &str) -> Vec<u16> {
         labels_in(&blank(), more)
@@ -298,7 +427,7 @@ mod tests {
     fn labels_in(doc: &Document, more: &str) -> Vec<u16> {
         let pdf = page(more);
         let plates = plates(&pdf, 0, 72.0, &Options::default()).unwrap();
-        Photos::read(doc, &pdf, 0, Fallback::default()).unwrap().labels(&plates, 0).unwrap()
+        Photos::read(doc, &sheet(), &pdf, 0, Fallback::default()).unwrap().labels(&plates, 0).unwrap()
     }
 
     #[test]
@@ -318,8 +447,8 @@ mod tests {
         assert_eq!(at(&flat, 20, 30), 0, "an image of one colour is artwork");
         let second = labels("q 10 0 0 8 25 6 cm /Two Do Q");
         assert!(at(&second, 24, 30) == 1 && at(&second, 26, 30) == 2 && at(&second, 33, 30) == 2, "another image has its own number");
-        let two = Photos::read(&blank(), &page("q 10 0 0 8 25 6 cm /Two Do Q"), 0, Fallback::default()).unwrap();
-        assert_eq!((two.count(), two.one_bit()), (2, &[2][..]));
+        let two = Photos::read(&blank(), &sheet(), &page("q 10 0 0 8 25 6 cm /Two Do Q"), 0, Fallback::default()).unwrap();
+        assert!(two.count() == 2 && two.one_bit().is_empty(), "two colours don't make it a 1-bit image");
     }
 
     #[test]
@@ -345,11 +474,11 @@ mod tests {
             let settings = TrapSettings { width_default: 2.0, width_black: 2.0, objects_to_images, placement, ..TrapSettings::default() };
             let effective = Effective { preset: "P".into(), settings: Some(settings), fault: None, default_unreadable: false };
             let areas = vec![SheetArea { page: 1, rect: Rect::new(0.0, 0.0, 40.0, 40.0), effective }];
-            let sheet = Sheet { areas, origin: At::ZERO, size: (40.0, 40.0) };
+            let sheet = Sheet { areas, origin: At::ZERO, size: (40.0, 40.0), inked: Vec::new() };
             let page = plates(&pdf, 0, 72.0, &Options::default()).unwrap();
             let mut planes = vec![Vec::new(); page.planes.len()];
             let band = craft_prepress::Band { top: 0, page_height: page.height, plates: page };
-            let mut step = BandTrapper::new(&doc, &sheet, Photos::read(&doc, &pdf, 0, Fallback::default()).unwrap());
+            let mut step = BandTrapper::new(&doc, &sheet, Photos::read(&doc, &sheet, &pdf, 0, Fallback::default()).unwrap());
             step.band(&band, |rows| {
                 planes.iter_mut().zip(&rows.plates.planes).for_each(|(plane, rows)| plane.extend_from_slice(rows));
                 Ok(())
@@ -364,5 +493,171 @@ mod tests {
         assert!([28, 29].iter().all(|x| ink(&choke, Process::Cyan, *x) > 250) && ink(&choke, Process::Cyan, 27) == 0, "the box runs into the photo");
         assert!([12, 13].iter().all(|x| ink(&choke, Process::Yellow, *x) > 250) && ink(&choke, Process::Yellow, 11) == 0, "also one on it");
         assert_eq!(choke[Process::Black.index()], before[Process::Black.index()], "the photo stays as it is");
+    }
+
+    const SIDE: usize = 24;
+
+    /// What a random page is made of, each in a square of 8 cells a side, from its top left corner in pixels.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Kind {
+        Box,
+        Photo,
+        /// Eight bits a pixel, and only two colours.
+        TwoColours,
+        Flat,
+        OneBit,
+        /// A 1-bit image without a white pixel.
+        AllBlack,
+        /// A greyscale image with a swatch.
+        Tinted,
+        /// A shape through a mask that the document doesn't know as an image, as a feathered frame is.
+        Feathered,
+    }
+
+    const KINDS: [Kind; 8] =
+        [Kind::Box, Kind::Photo, Kind::TwoColours, Kind::Flat, Kind::OneBit, Kind::AllBlack, Kind::Tinted, Kind::Feathered];
+
+    /// What cell (`x`, `y`) of the figure `seed` has: its darkness.
+    fn cell(kind: Kind, seed: u64, x: usize, y: usize) -> u8 {
+        let n = (seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> ((x + 8 * y) % 53)) as usize;
+        match kind {
+            Kind::Photo | Kind::Tinted => [40, 120, 200][(x + y) % 3],
+            Kind::TwoColours => if (x + y).is_multiple_of(2) { 0 } else { 255 },
+            // The corners differ, so that a turned image is noticed.
+            Kind::OneBit | Kind::Feathered => if (x, y) == (0, 0) || ((x, y) != (7, 0) && n % 2 == 1) { 255 } else { 0 },
+            Kind::Box | Kind::Flat | Kind::AllBlack => 255,
+        }
+    }
+
+    /// Random pages of every kind of image over and under each other, turned, clipped and in groups, against a model that
+    /// asks of each pixel what is on top there.
+    #[test]
+    fn generated_pages_have_the_labels_a_pixel_by_pixel_model_gives() {
+        let mut state = 7_u64;
+        let mut next = |below: usize| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            ((state >> 33) as usize) % below
+        };
+        let mut seen = [0_usize; KINDS.len()];
+        for page in 0..400 {
+            let mut items = Vec::new();
+            let mut photos = Photos::default();
+            let mut expected = vec![0_u16; SIDE * SIDE];
+            let (mut count, mut one_bit) = (0_u16, Vec::new());
+            for _ in 0..1 + next(5) {
+                let at = next(KINDS.len());
+                let (kind, seed, scale) = (KINDS[at], next(1 << 30) as u64, 1 + next(2));
+                let (left, top, turn) = (next(SIDE - 4), next(SIDE - 4), next(8));
+                let clip = (next(3) == 0).then(|| (next(SIDE), next(SIDE), 4 + next(12), 4 + next(12)));
+                let side = 8 * scale;
+                // From the image's unit square to the page: turned by quarters, and mirrored from the fourth on.
+                let mut to_page = Affine::translate((-0.5, -0.5));
+                if turn >= 4 {
+                    to_page = Affine::scale_non_uniform(-1.0, 1.0) * to_page;
+                }
+                to_page = [Affine::IDENTITY, Affine::new([0.0, 1.0, -1.0, 0.0, 0.0, 0.0]), Affine::scale(-1.0), Affine::new([0.0, -1.0, 1.0, 0.0, 0.0, 0.0])]
+                    [turn % 4]
+                    * to_page;
+                // A feathered shape where an image is would be taken for it.
+                let off = if kind == Kind::Feathered { 0.3 } else { 0.0 };
+                let middle = (left as f64 + side as f64 / 2.0 + off, top as f64 + side as f64 / 2.0 + off);
+                to_page = Affine::translate(middle) * Affine::scale(side as f64) * to_page;
+
+                let samples: Vec<u8> = (0..64).map(|i| cell(kind, seed, i % 8, i / 8)).collect();
+                let image = ImageItem {
+                    space: ImageSpace::Gray,
+                    size: (8, 8),
+                    samples: samples.into(),
+                    transform: to_page,
+                    smask: None,
+                    overprint: Overprint::default(),
+                    jpeg: None,
+                };
+                let square = to_page * kurbo::Shape::to_path(&kurbo::Rect::new(0.0, 0.0, 1.0, 1.0), TOLERANCE);
+                let fill = Item::Fill(FillItem {
+                    path: square.clone(),
+                    rule: FillRule::NonZero,
+                    paint: Paint::Solid(InkColor::Tints(vec![(InkId::process(Process::Cyan), 1.0)])),
+                    overprint: Overprint::default(),
+                });
+                let group = |children: Vec<Item>| GroupItem {
+                    opacity: 1.0,
+                    blend: BlendMode::Normal,
+                    isolated: true,
+                    knockout: false,
+                    clip: None,
+                    clip_rule: FillRule::NonZero,
+                    mask: None,
+                    actual_text: None,
+                    children,
+                };
+                let mut drawn = match kind {
+                    Kind::Box => vec![fill],
+                    Kind::Photo | Kind::TwoColours | Kind::Flat => vec![Item::Image(image)],
+                    Kind::OneBit | Kind::AllBlack | Kind::Tinted | Kind::Feathered => {
+                        // The document's corners start anywhere, a hair off.
+                        let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| to_page * Point::new(x, y) + kurbo::Vec2::new(0.01, -0.01));
+                        if kind != Kind::Feathered {
+                            photos.inked.push(Inked { corners, one_bit: kind != Kind::Tinted });
+                        }
+                        let mask = Mask {
+                            kind: MaskKind::Luminosity,
+                            group: group(vec![Item::Group(group(vec![Item::Image(image)]))]),
+                            backdrop: None,
+                            transfer: None,
+                        };
+                        let masked = Item::Group(GroupItem { mask: Some(Box::new(mask)), ..group(vec![Item::Group(group(vec![fill.clone()]))]) });
+                        if kind == Kind::Tinted { vec![fill, masked] } else { vec![masked] }
+                    }
+                };
+                if let Some((x, y, w, h)) = clip {
+                    let path = kurbo::Shape::to_path(&kurbo::Rect::new(x as f64, y as f64, (x + w) as f64, (y + h) as f64), TOLERANCE);
+                    drawn = vec![Item::Group(GroupItem { clip: Some(path), ..group(drawn) })];
+                }
+                items.extend(drawn);
+
+                let is_image = !matches!(kind, Kind::Box | Kind::Flat | Kind::Feathered);
+                let is_one_bit = matches!(kind, Kind::OneBit | Kind::AllBlack);
+                count += u16::from(is_image);
+                if is_one_bit {
+                    one_bit.push(count);
+                }
+                for (i, label) in expected.iter_mut().enumerate() {
+                    let (x, y) = (i % SIDE, i / SIDE);
+                    let shown = clip.is_none_or(|(cx, cy, w, h)| (cx..cx + w).contains(&x) && (cy..cy + h).contains(&y));
+                    if !shown || kind == Kind::Feathered || !(left..left + side).contains(&x) || !(top..top + side).contains(&y) {
+                        continue;
+                    }
+                    // The cell under the pixel, turned back by hand.
+                    let (mut u, mut v) = ((x - left) / scale, (y - top) / scale);
+                    for _ in 0..turn % 4 {
+                        (u, v) = (v, 7 - u);
+                    }
+                    if turn >= 4 {
+                        u = 7 - u;
+                    }
+                    if !is_one_bit || cell(kind, seed, u, v) == 255 {
+                        *label = if is_image { count } else { 0 };
+                        seen[at] += 1;
+                    }
+                }
+            }
+            photos.add(&items, &mut Vec::new(), true);
+            let plates = Plates {
+                inks: InkSet::new(),
+                unseparated: Vec::new(),
+                width: SIDE as u32,
+                height: SIDE as u32,
+                dpi: 72.0,
+                conversion: Conversion::DeviceFormulas,
+                planes: Vec::new(),
+            };
+            let labels = photos.labels(&plates, 0).unwrap_or_else(|| vec![0; SIDE * SIDE]);
+            assert_eq!(photos.one_bit(), one_bit, "page {page}");
+            let wrong = (0..SIDE * SIDE).find(|i| labels[*i] != expected[*i]);
+            assert!(wrong.is_none(), "page {page}: pixel {:?} of {items:#?}", wrong.map(|i| (i % SIDE, i / SIDE, labels[i], expected[i])));
+        }
+        let feathered = KINDS.iter().position(|kind| *kind == Kind::Feathered).unwrap();
+        assert!(seen.iter().enumerate().all(|(at, n)| (at == feathered) == (*n == 0)), "every kind shows: {seen:?}");
     }
 }

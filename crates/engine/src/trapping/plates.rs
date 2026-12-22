@@ -6,7 +6,7 @@ use craft_prepress::{Alternate, Band, Ink, InkSet, Plates, neutral_density_from_
 use designcraft_doc::Document;
 use designcraft_doc::inks::InkType;
 use designcraft_geom::Point;
-use designcraft_pdf::PageSheet;
+use designcraft_pdf::{InkedImage, PageSheet};
 use designcraft_pdf::inks::DocInk;
 use designcraft_trap::{MAX_TRAP_INKS, TrapArea, TrapError, TrapInk, TrapInkType, TrapJob, TrapStats, Trapper, trap_width};
 use serde_json::{Value, json};
@@ -121,6 +121,9 @@ pub struct Sheet {
     pub origin: Point,
     /// The page's width and height in points.
     pub size: (f64, f64),
+    /// The sheet's images that its page paints as an ink through a mask ([`designcraft_pdf::inked_images`]). Without them the
+    /// page is trapped as if they were artwork.
+    pub inked: Vec<InkedImage>,
 }
 
 /// The widest plate, in pixels, which craft-prepress lowers the resolution to.
@@ -137,7 +140,7 @@ pub fn plate_size((width, height): (f64, f64), dpi: f64) -> ((u32, u32), f64) {
 
 impl Sheet {
     /// What traps the PDF page `page` of `doc`: the preset of its page, or of each page of a spread. The marks around
-    /// the page and its bleed or slug are left as they are.
+    /// the page and its bleed or slug are left as they are. [`Sheet::inked`] is empty.
     pub fn of(doc: &Document, page: &PageSheet) -> Self {
         let shown = page.slug.unwrap_or(page.bleed);
         let areas = match page.pages[..] {
@@ -145,7 +148,7 @@ impl Sheet {
             [abs] => doc.page(abs).map(|p| SheetArea { page: abs + 1, rect: shown, effective: effective(doc, p) }).into_iter().collect(),
             _ => sheet_areas(doc, page.spread).into_iter().map(|area| SheetArea { rect: area.rect.intersect(shown), ..area }).collect(),
         };
-        Self { areas, origin: page.media.origin(), size: (page.media.width(), page.media.height()) }
+        Self { areas, origin: page.media.origin(), size: (page.media.width(), page.media.height()), inked: Vec::new() }
     }
 
     /// Whether any part has a preset that makes traps on plates of `dpi`.
@@ -328,7 +331,7 @@ mod tests {
         // Two pages of 6 pt whose sheet starts 3 pt above and left of them; only the right one is trapped.
         let wide = TrapSettings { width_default: 0.5, ..TrapSettings::default() };
         let areas = vec![area(2, -3.0, 6.0, None), area(3, 6.0, 15.0, Some(wide))];
-        let sheet = Sheet { areas, origin: Point::new(-3.0, -3.0), size: (18.0, 12.0) };
+        let sheet = Sheet { areas, origin: Point::new(-3.0, -3.0), size: (18.0, 12.0), inked: Vec::new() };
         let doc = Document::new(&NewDocument::default());
         let mut trapper = BandTrapper::new(&doc, &sheet, Photos::default());
         let mut yellow = Vec::new();
@@ -378,7 +381,8 @@ mod tests {
         let warnings = width_warnings(&settings, 150.0);
         assert_eq!(warnings, ["trap width 0.25 pt is under one pixel at 150 dpi; no trap made (use at least 288 dpi)"]);
         let black = |width_black| Some(TrapSettings { width_black, ..settings.clone() });
-        let sheet = |width_black| Sheet { areas: vec![area(1, 0.0, 9.0, black(width_black))], origin: Point::ZERO, size: (9.0, 9.0) };
+        let sheet =
+            |width_black| Sheet { areas: vec![area(1, 0.0, 9.0, black(width_black))], origin: Point::ZERO, size: (9.0, 9.0), inked: Vec::new() };
         assert!(sheet(0.5).traps(150.0), "black still gets its trap");
         assert!(!sheet(0.0).traps(150.0));
     }
@@ -387,7 +391,7 @@ mod tests {
     fn an_estimate_grows_with_the_page_and_refuses_one_past_the_memory() {
         let sheet = |size, width| {
             let settings = TrapSettings { width_default: width, width_black: width, ..TrapSettings::default() };
-            Sheet { areas: vec![area(1, 0.0, 1e6, Some(settings))], origin: Point::ZERO, size }
+            Sheet { areas: vec![area(1, 0.0, 1e6, Some(settings))], origin: Point::ZERO, size, inked: Vec::new() }
         };
         let letter = Estimate::new(&sheet((612.0, 792.0), 0.25), 600.0, 4).unwrap();
         assert!(letter.memory <= MEMORY && letter.bands > 1, "{letter:?}");
