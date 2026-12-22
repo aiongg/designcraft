@@ -3291,6 +3291,77 @@ fn converting_exports_warn_about_placed_vectors_and_convert_the_media_placeholde
     assert!(!rgb(&s), "no RGB left:\n{}", s.chars().take(2500).collect::<String>());
 }
 
+/// A placed PDF's spot inks print on plates of their own whatever the ink settings say, so an export
+/// names those the document converts, moves or has as a process swatch, and no varnish.
+#[test]
+fn exports_name_the_placed_inks_the_ink_settings_do_not_reach() {
+    type Setup<'a> = &'a dyn Fn(&mut Document);
+    let gold = Color::cmyk(0.0, 0.2, 0.6, 0.1);
+    let placed = export_pdf(&doc_with_text("x"), &Cache::new(), &PdfOptions::default()).unwrap();
+    let document = |inks: &[String]| {
+        let mut d = doc_with_text("x");
+        place(&mut d, placed.clone(), (10, 10));
+        for asset in d.assets.values_mut() {
+            std::sync::Arc::make_mut(asset).spots =
+                inks.iter().map(|name| designcraft_doc::PlacedSpot { name: name.clone(), color: gold }).collect();
+        }
+        d
+    };
+    let warning = |d: &Document| {
+        let of = |warnings: Vec<String>| warnings.into_iter().find(|w| w.contains("keeps its own spot inks"));
+        let pages = of(export_pdf_with_report(d, &Cache::new(), &PdfOptions::default()).unwrap().warnings);
+        assert_eq!(of(export_booklet(d, &Cache::new(), &BookletOptions::default()).unwrap().warnings), pages, "a booklet warns alike");
+        pages
+    };
+    let swatch = |d: &mut Document, name: &str, color_type: ColorType| {
+        d.swatches.push(Swatch { value: SwatchValue::Color { color: gold, color_type }, ..Swatch::color(name, gold) });
+    };
+    let cases: [(&str, Setup<'_>, &[&str]); 7] = [
+        ("no swatch", &|_| {}, &[]),
+        ("a spot swatch on its own plate", &|d| swatch(d, "Gold", ColorType::Spot), &[]),
+        ("a process swatch", &|d| swatch(d, "Gold", ColorType::Process), &["Gold"]),
+        (
+            "a converted ink",
+            &|d| {
+                swatch(d, "Gold", ColorType::Spot);
+                d.inks.to_process.push("Gold".into());
+            },
+            &["Gold"],
+        ),
+        (
+            "an ink on another plate",
+            &|d| {
+                swatch(d, "Gold", ColorType::Spot);
+                swatch(d, "Bronze", ColorType::Spot);
+                d.inks.aliases.push(("Gold".into(), "Bronze".into()));
+            },
+            &["Gold"],
+        ),
+        ("all spots converted", &|d| d.inks.all_to_process = true, &["Silver", "Gold"]),
+        (
+            "all spots converted, a varnish",
+            &|d| {
+                swatch(d, "Gold", ColorType::Spot);
+                d.inks.set("Gold", |ink| ink.varnish = true);
+                d.inks.all_to_process = true;
+            },
+            &["Silver"],
+        ),
+    ];
+    for (case, setup, named) in cases {
+        let mut d = document(&["Silver".into(), "Gold".into()]);
+        setup(&mut d);
+        let names = named.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+        let expected = (!named.is_empty()).then(|| format!("Placed content keeps its own spot inks ({names}); they aren't converted."));
+        assert_eq!(warning(&d), expected, "{case}");
+    }
+
+    let mut many = document(&(0..11).map(|i| format!("Ink {i:02}")).collect::<Vec<_>>());
+    many.inks.all_to_process = true;
+    let w = warning(&many).unwrap();
+    assert!(w.contains("`Ink 07` and 3 more)") && !w.contains("Ink 08"), "{w}");
+}
+
 /// A fill level is a transparency group of its own inside the object, and the stroke is drawn
 /// outside it at full opacity.
 #[test]

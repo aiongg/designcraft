@@ -73,6 +73,21 @@ pub fn spot_output<'a>(doc: &'a Document, set: &InkSet, name: &'a str) -> (&'a s
     (target, set.plate_of(id).is_none())
 }
 
+/// Whether spot ink `name` of a placed PDF, which always prints on a plate of its own name, prints
+/// otherwise than `doc` prints that ink itself: the swatch of that exact name is a process colour,
+/// or its ink (without such a swatch, every spot) is converted to process or aliased to another
+/// plate. A varnish never differs. `set` is `doc`'s [`ink_set`].
+pub(crate) fn placed_ink_differs(doc: &Document, set: &InkSet, name: &str) -> bool {
+    match doc.swatch(name).map(|w| &w.value) {
+        Some(SwatchValue::Color { color_type: ColorType::Spot, .. }) => {
+            let (ink, process) = spot_output(doc, set, name);
+            process || ink != name
+        }
+        Some(SwatchValue::Color { .. }) => true,
+        _ => doc.inks.all_to_process,
+    }
+}
+
 /// The first spot swatch that is ink `id`.
 fn swatch_of<'a>(doc: &'a Document, set: &InkSet, id: InkId) -> Option<&'a str> {
     doc.swatches.iter().filter(|w| is_spot(w)).find(|w| set.lookup(&w.name) == Some(id)).map(|w| w.name.as_str())
