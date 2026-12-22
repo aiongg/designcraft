@@ -81,6 +81,8 @@ struct LaidSpread {
     id: SpreadId,
     hidden: bool,
     pages: Vec<PageId>,
+    /// The bounds of its pages, on the spread.
+    bounds: Vec<DRect>,
 }
 
 /// A document's spreads as its views laid them out.
@@ -96,7 +98,12 @@ struct Laid {
 
 impl Laid {
     fn of(st: &DocState, from: Source) -> Self {
-        let laid = |sp: &designcraft_doc::Spread| LaidSpread { id: sp.id, hidden: sp.hidden, pages: sp.pages.iter().map(|p| p.id).collect() };
+        let laid = |sp: &designcraft_doc::Spread| LaidSpread {
+            id: sp.id,
+            hidden: sp.hidden,
+            pages: sp.pages.iter().map(|p| p.id).collect(),
+            bounds: sp.pages.iter().map(|p| p.bounds()).collect(),
+        };
         let spreads: Vec<LaidSpread> = st.doc.spreads.iter().map(|sp| laid(sp)).collect();
         let all = st.canvas_layout_with(false, true);
         let visible = if spreads.iter().any(|sp| sp.hidden) { st.canvas_layout_visible() } else { all.clone() };
@@ -234,10 +241,16 @@ fn followed(view: &View, rect: Rect, old: (&Laid, bool), new: (&Laid, bool)) -> 
     let (before, after) = (old.0.layout(old.1), new.0.layout(new.1));
     let slot = before.slots.get(slot_near_centre(view, rect, before)?)?;
     let SpreadRef::Doc(si) = slot.spread else { return None };
-    let pages = &old.0.spreads.get(si)?.pages;
-    let at = pages.iter().find_map(|page| new.0.spreads.iter().position(|sp| sp.pages.contains(page)))?;
+    let was = old.0.spreads.get(si)?;
+    // The first of its pages that is still there, and where.
+    let (k, at, pi) = was
+        .pages
+        .iter()
+        .enumerate()
+        .find_map(|(k, page)| new.0.spreads.iter().enumerate().find_map(|(at, sp)| Some((k, at, sp.pages.iter().position(|p| p == page)?))))?;
     if let Some(now) = after.slot(SpreadRef::Doc(at)) {
-        let delta = now.bounds.origin() - slot.bounds.origin();
+        let place = |slot: &SpreadSlot, bounds: &DRect| slot.xf.transform_rect_bbox(*bounds).origin();
+        let delta = place(now, new.0.spreads.get(at)?.bounds.get(pi)?) - place(slot, was.bounds.get(k)?);
         return (delta.x.is_finite() && delta.y.is_finite()).then(|| view.origin + delta);
     }
     let next = after.slots.iter().find(|s| matches!(s.spread, SpreadRef::Doc(i) if i > at)).or(after.slots.last())?;

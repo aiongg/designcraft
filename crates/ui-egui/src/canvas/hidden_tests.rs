@@ -87,6 +87,7 @@ fn unhiding_a_spread_whose_pages_regroup_keeps_the_view_and_says_so() {
     app.run("layout.spreadVisibility", json!({"pages": [5, 6], "hidden": false})).unwrap();
     assert!(app.session.active().unwrap().doc.spreads.len() < spreads, "the pages regrouped");
     assert!((below_middle(app, home(app)) - before).abs() < 0.01);
+    assert_eq!(current_page(app), Some(6), "the page beside it is not in its place");
     assert_eq!(app.ui.status, "Spread shown");
 
     app.run("layout.spreadVisibility", json!({"spreads": [1], "hidden": true})).unwrap();
