@@ -122,6 +122,8 @@ pub(crate) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     if let Some(why) = name_refusal(&d) {
         return refuse(app, d, None, why);
     }
+    // The control channel may have changed the draft since it was last shown.
+    separations::settle(app, &mut d);
     let name = d.s(NAME).trim().to_owned();
     let replace = presets::take_replace(&mut d, &name) || same_name(&d.s(EDITED), &name);
     if let Some((spec, why)) = presets::objection(&d) {

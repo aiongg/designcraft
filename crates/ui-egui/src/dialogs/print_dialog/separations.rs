@@ -228,7 +228,13 @@ pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
         return None;
     }
     let separations = mode(d) == "separations";
-    let document_all = super::document(app, d)?.doc.inks.all_to_process;
+    let Some(document_all) = super::document(app, d).map(|state| state.doc.inks.all_to_process) else {
+        // A preset edited while no document is open: the box starts off, which is no choice of the preset's.
+        if !d.fields.contains_key(super::DOCUMENT) {
+            d.fields.insert(DOCUMENT_ALL.into(), json!(false));
+        }
+        return None;
+    };
     // The document's setting shows until the job has one of its own.
     let own = d.fields.get("allSpotsToProcess").and_then(Value::as_bool).filter(|_| own_all(d));
     d.fields.insert(DOCUMENT_ALL.into(), json!(document_all));

@@ -134,7 +134,7 @@ fn note(d: &mut Dialog, name: &str, settings: Map<String, Value>) {
 }
 
 /// Every setting back at its default; what is chosen for the job stays, as does a paper of the queue's own.
-fn reset(d: &mut Dialog) {
+fn reset(app: &DesignApp, d: &mut Dialog) {
     let queue_paper = d.fields.get("paperSize").filter(|_| matches!(paper_choice(d), PaperChoice::Media(_))).cloned();
     d.fields.retain(|key, _| stays(key));
     if let Value::Object(defaults) = defaults() {
@@ -145,6 +145,7 @@ fn reset(d: &mut Dialog) {
     if let Some(paper) = queue_paper {
         d.fields.insert("paperSize".into(), paper);
     }
+    marks_bleed::open(d, document(app, d).map(|state| &*state.doc));
 }
 
 /// Takes what the draft gives now as what its entry gives: a choice made outside the dialog is no change of a setting.
@@ -158,8 +159,7 @@ pub(super) fn note_shown(d: &mut Dialog) {
 /// Makes the settings of the draft those of the entry `name`, stored as `settings`: a setting that `settings` leaves out is
 /// at its default. Returns the keys of those that the dialog shows otherwise ([`skipped`]).
 pub(super) fn take(app: &DesignApp, d: &mut Dialog, name: &str, settings: Map<String, Value>) -> Vec<String> {
-    reset(d);
-    marks_bleed::open(d, document(app, d).map(|state| &*state.doc));
+    reset(app, d);
     let otherwise = settings::fill(&app.session, d, &settings);
     note(d, name, settings);
     otherwise.into_iter().map(|(key, _)| key).collect()
@@ -189,7 +189,7 @@ pub(super) fn choose(app: &mut DesignApp, d: &mut Dialog, name: &str) -> Result<
     let of_document = same_name(name, DOCUMENT_PRINT_SETTINGS) && document(app, d).is_some();
     let (shown, skipped) = if let Some(settings) = stored(app, d).filter(|_| of_document) {
         edited(d);
-        reset(d);
+        reset(app, d);
         // Says itself what of them can't be used.
         settings::recall(app, d);
         note(d, DOCUMENT_PRINT_SETTINGS, settings);
