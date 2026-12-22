@@ -228,3 +228,26 @@ fn the_preflight_key_stops_the_export_of_a_book_with_errors() {
     run(&mut s, "file.save", json!({}));
     export(&mut s, "block", "1-3").unwrap();
 }
+
+/// The report names every document in book order, with why one was not checked, and is never written over the book.
+#[test]
+fn a_report_covers_every_document_and_replaces_none() {
+    let (dir, mut s, paths) = book();
+    std::fs::remove_file(&paths[0]).unwrap();
+    let e = s.execute("book.preflight", &json!({"report": {"path": paths[1]}})).unwrap_err().to_string();
+    assert!(e.contains("belongs to the book"), "{e}");
+    assert_eq!(run(&mut s, "book.preflightResult", json!({})), Value::Null, "refused before anything is checked");
+
+    let path = dir.path().join("check.txt");
+    let r = run(&mut s, "book.preflight", json!({"report": {"path": path}}));
+    assert_eq!(r["report"]["path"], json!(path));
+    let text = std::fs::read_to_string(&path).unwrap();
+    let at = |what: &str| text.find(what).unwrap_or_else(|| panic!("{what}: {text}"));
+    assert!(at("clean.designcraft\n") < at("error.designcraft\n") && at("error.designcraft\n") < at("Overset text"), "{text}");
+    assert!(at("Overset text") < at("warning.designcraft\n") && at("warning.designcraft\n") < at("Empty text frame"), "{text}");
+    at("Documents not checked: 1");
+
+    let r = run(&mut s, "book.preflight", json!({"report": {"format": "pdf"}}));
+    let pdf = designcraft_engine::cmd::base64_decode(r["report"]["base64"].as_str().unwrap());
+    assert!(designcraft_render::pdf_page_count(&pdf).is_some_and(|n| n > 0));
+}
