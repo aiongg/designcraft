@@ -52,7 +52,7 @@ fn type_x(h: &mut Harness<'_, State>, text: &str) {
 }
 
 fn focused(h: &Harness<'_, State>) -> String {
-    let named: Vec<String> = h.query_all_by(|n| n.is_focused()).filter_map(|n| n.label()).collect();
+    let named: Vec<String> = h.query_all_by(|n| n.is_focused()).filter_map(|n| n.accesskit_node().label()).collect();
     named.last().cloned().unwrap_or_default()
 }
 

@@ -2064,7 +2064,7 @@ impl Tool for SelectionTool {
                                 return vec![Action::Exec("selection.set".into(), anchor_selection(cx, &points, ev.mods.shift))];
                             }
                         }
-                        let mut ids = marquee_ids(cx, self.direct, r);
+                        let ids = marquee_ids(cx, self.direct, r);
                         let guides = if ids.is_empty() { guides_crossing(cx, r) } else { vec![] };
                         if guides.is_empty() {
                             vec![Action::Exec("selection.set".into(), json!({"ids": ids, "add": ev.mods.shift}))]

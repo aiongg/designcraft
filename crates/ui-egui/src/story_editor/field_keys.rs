@@ -53,12 +53,13 @@ impl egui::Plugin for FieldKeys {
         "designcraft_story_editor_keys"
     }
 
-    fn input_hook(&mut self, _ctx: &egui::Context, input: &mut RawInput) {
+    fn input_hook(&mut self, ctx: &egui::Context, input: &mut RawInput) {
         // What no pass ran is dropped: a paste must not come later, out of nowhere.
         self.taken.remove(&input.viewport_id);
         // The body arms the window again in each pass it has the focus.
         let Some(armed) = self.armed.remove(&input.viewport_id) else { return };
-        let taken = take(&armed, input);
+        let held = ctx.input_for(input.viewport_id, |i| i.modifiers);
+        let taken = take(&armed, held, input);
         self.taken.insert(input.viewport_id, (armed.window, taken));
     }
 }
@@ -85,8 +86,8 @@ fn command(armed: &Armed, key: egui::Key, modifiers: egui::Modifiers) -> Option<
     }
 }
 
-/// Takes the document's keys out of `input`, in order.
-fn take(armed: &Armed, input: &mut RawInput) -> Vec<Taken> {
+/// Takes the document's keys out of `input`, in order. `held` is the modifiers held before it.
+fn take(armed: &Armed, mut held: egui::Modifiers, input: &mut RawInput) -> Vec<Taken> {
     let mut taken = Vec::new();
     // An input method that is composing keeps its keys.
     if input.events.iter().any(|event| matches!(event, Event::Ime(_))) {
@@ -94,16 +95,20 @@ fn take(armed: &Armed, input: &mut RawInput) -> Vec<Taken> {
     }
     // egui sends a clipboard event for a chord with more keys too, which stands for another command (Fit Frame to Content,
     // Paste in Place): only the plain chords, and Shift with Paste, are the clipboard's.
-    let held = Mods::from_egui(&input.modifiers, armed.platform);
-    let shifted = held.cmd && held.shift;
-    let paste = armed.edits && !held.alt;
-    let copy = paste && !shifted;
     input.events.retain(|event| {
+        let mods = Mods::from_egui(&held, armed.platform);
+        let shifted = mods.cmd && mods.shift;
+        let paste = armed.edits && !mods.alt;
+        let copy = paste && !shifted;
         let took = match event {
             Event::Copy if copy => Some(Taken::Copy),
             Event::Cut if copy => Some(Taken::Cut),
             Event::Paste(text) if paste => Some(Taken::Paste(text.clone(), shifted)),
             Event::Key { key, pressed: true, modifiers, .. } => command(armed, *key, *modifiers),
+            Event::ModifiersChanged(now) => {
+                held = *now;
+                None
+            }
             _ => None,
         };
         let keep = took.is_none();
