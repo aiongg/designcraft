@@ -1358,6 +1358,7 @@ fn duplicate_placed_with_story_map(
         }
     }
     retarget_copied_buttons(dst, src, &item_ids, &story_map, buttons, &mut field_names.buttons);
+    field_names.links.retarget(dst, src, &item_ids, &story_map, &field_names.buttons.source);
     // Objects from another document keep their named swatches (#1743) and text styles; a chord
     // a style here holds stays with it.
     let adopted = dst.adopt_styles_and_swatches(src, &out);
@@ -1415,6 +1416,8 @@ pub(in crate::cmd) struct CopiedFieldNames {
     taken: Option<HashSet<String>>,
     renamed: HashMap<String, String>,
     buttons: CopiedButtons,
+    /// What the copies of linked content follow.
+    links: super::content::copies::CopiedLinks,
 }
 
 impl CopiedFieldNames {
@@ -1430,8 +1433,17 @@ impl CopiedFieldNames {
     }
 }
 
-/// `result` with `droppedActions` when the copies lost button actions.
+/// `result` with `droppedActions` when the copies lost button actions, and a warning when linked content lost its
+/// link.
 pub(in crate::cmd) fn with_dropped_actions(mut result: Value, copy: &CopiedFieldNames) -> Value {
+    if let (Some(fields), Some(note)) = (result.as_object_mut(), super::content::copies::without_link(copy.links.dropped())) {
+        match fields.get_mut("warnings").and_then(Value::as_array_mut) {
+            Some(warnings) => warnings.push(json!(note)),
+            None => {
+                fields.insert("warnings".into(), json!([note]));
+            }
+        }
+    }
     if let Some(fields) = result.as_object_mut().filter(|_| copy.dropped_actions() > 0) {
         fields.insert("droppedActions".into(), json!(copy.dropped_actions()));
     }
@@ -1449,7 +1461,14 @@ pub(in crate::cmd) enum CopySource {
     /// never saved), by the name `anchors` gives its anchor. A relative path to another file, which names it from
     /// `from_dir` (the source's folder; `None` when it was never saved), is rewritten to name the same file from
     /// `to_doc`, the file copied into.
-    OtherDocument { document: Option<String>, anchors: HashMap<u64, String>, from_dir: Option<std::path::PathBuf>, to_doc: Option<String> },
+    /// `link` is the source as linked content names it; `None` when it can't be named.
+    OtherDocument {
+        document: Option<String>,
+        anchors: HashMap<u64, String>,
+        from_dir: Option<std::path::PathBuf>,
+        to_doc: Option<String>,
+        link: Option<Box<designcraft_doc::DocRef>>,
+    },
 }
 
 /// The button side of one copy operation, gathered across its calls: a call may copy one object, and a button
@@ -1471,17 +1490,34 @@ impl CopySource {
     /// Objects copied from `src`, another document saved at `path` (`None`: never saved), into the document saved
     /// at `dst_path`.
     pub(in crate::cmd) fn other(src: &Document, path: Option<&str>, dst_path: Option<&str>) -> Self {
-        Self::other_with_anchors(anchor_names(src), path, dst_path)
+        Self::other_with_anchors(anchor_names(src), &src.link_id, path, dst_path)
     }
 
     /// [`CopySource::other`] for a source known by its anchors, id to name.
-    fn other_with_anchors(anchors: HashMap<u64, String>, path: Option<&str>, dst_path: Option<&str>) -> Self {
+    fn other_with_anchors(anchors: HashMap<u64, String>, link_id: &str, path: Option<&str>, dst_path: Option<&str>) -> Self {
+        let link = path.filter(|_| !link_id.is_empty()).map(|p| {
+            let file = std::path::absolute(p).unwrap_or_else(|_| p.into());
+            let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let path = Some(file.to_string_lossy().into_owned());
+            Box::new(designcraft_doc::DocRef { id: link_id.to_string(), name, path, path_relative: None })
+        });
         CopySource::OtherDocument {
             document: path.map(|p| super::buttons::document_ref(p, dst_path)),
             anchors,
             from_dir: path.and_then(|p| std::path::absolute(p).ok()).and_then(|p| p.parent().map(std::path::Path::to_path_buf)),
             to_doc: dst_path.map(str::to_string),
+            link,
         }
+    }
+
+    /// This source, which is open as `st`: links can name it, saved or not.
+    pub(in crate::cmd) fn open_as(mut self, st: &crate::DocState) -> Self {
+        if let CopySource::OtherDocument { link, .. } = &mut self
+            && !st.doc.link_id.is_empty()
+        {
+            *link = Some(Box::new(super::content::identity::doc_ref(st)));
+        }
+        self
     }
 }
 
@@ -1511,7 +1547,7 @@ pub(super) fn duplicate_from_other_with_story_map(
 /// keeps its document's creation time and title, and an open document with both (the active one first: a file open
 /// twice has two) gives its file and anchors; with none, it is a document that was never saved.
 pub(in crate::cmd) fn clip_source(s: &Session) -> CopySource {
-    let unknown = || CopySource::OtherDocument { document: None, anchors: HashMap::new(), from_dir: None, to_doc: None };
+    let unknown = || CopySource::OtherDocument { document: None, anchors: HashMap::new(), from_dir: None, to_doc: None, link: None };
     let Some(clip) = &s.clipboard else { return unknown() };
     let to_doc = s.active().and_then(|a| a.path.as_deref());
     if let Some(origin) = s.clip_origin.as_ref().filter(|o| o.is_of(clip)) {
@@ -1520,10 +1556,13 @@ pub(in crate::cmd) fn clip_source(s: &Session) -> CopySource {
         }
         // The clipping's relative paths and anchors are as they were at the copy, even if the source has been saved
         // elsewhere since.
-        return CopySource::other_with_anchors(origin.anchors.clone(), origin.path.as_deref(), to_doc);
+        let source = CopySource::other_with_anchors(origin.anchors.clone(), &clip.doc.link_id, origin.path.as_deref(), to_doc);
+        // Linked content follows the document as it is now, when it is still open.
+        let open = s.docs.iter().find(|st| st.uid == origin.uid && st.identity_epoch == origin.epoch && st.doc.link_id == clip.doc.link_id);
+        return open.into_iter().fold(source, |source, st| source.open_as(st));
     }
     match open_source(s, clip) {
-        Some(st) => CopySource::other(&st.doc, st.path.as_deref(), to_doc),
+        Some(st) => CopySource::other(&st.doc, st.path.as_deref(), to_doc).open_as(st),
         None => unknown(),
     }
 }
@@ -1756,6 +1795,7 @@ pub(in crate::cmd) fn retarget_pasted_buttons(
         }
     }
     retarget_copied_buttons(dst, src, ids, stories, buttons, &mut op.buttons);
+    op.links.retarget(dst, src, ids, stories, &op.buttons.source);
 }
 
 /// Point the button actions of the copies one operation made within a document at the copies of what they name
@@ -1773,6 +1813,7 @@ pub(in crate::cmd) fn retarget_buttons_of_copies(
     let found: Vec<_> = dst.placed_items().into_iter().filter(|i| copies.contains(&i.id)).filter_map(|i| Some((i.id, i.button.clone()?))).collect();
     let mut op = CopiedButtons { anchors: anchors.clone(), ..CopiedButtons::default() };
     retarget_copied_buttons(dst, src, ids, stories, found, &mut op);
+    super::content::copies::CopiedLinks::default().retarget(dst, src, ids, stories, &CopySource::SameDocument);
 }
 
 /// [`renumber`] for an item `depth` groups deep. `adopt` is false inside a story copy, whose asset references the copy
@@ -2194,7 +2235,7 @@ fn transform_resize(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Fit a frame's placed graphic to the frame again after the frame's path changed, when the frame
 /// has Auto-Fit on.
-fn refit(it: &mut Item) {
+pub(in crate::cmd) fn refit(it: &mut Item) {
     let r = it.inner_bounds();
     if let Content::Graphic(g) = &mut it.content
         && let Some(xf) = g.fitted(r, g.auto_fit)
@@ -2205,7 +2246,7 @@ fn refit(it: &mut Item) {
 
 /// A Flex Layout container takes the new box (its objects keep their size; the layout places them),
 /// and a side whose length changes becomes Fixed, as dragging a container's handle does in InDesign.
-fn resize_container(it: &mut Item, m: Affine) {
+pub(in crate::cmd) fn resize_container(it: &mut Item, m: Affine) {
     let before = it.inner_bounds();
     let inner = it.xf.inverse() * m * it.xf;
     bake(it, inner);

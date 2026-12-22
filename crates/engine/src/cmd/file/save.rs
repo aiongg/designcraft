@@ -9,8 +9,11 @@ use super::open::document_fonts;
 use super::place::image_place_tests;
 use super::{Arc, Document, EngineError, Result, Session, Value, bad, json, str_param};
 
-/// Undo and redo swap whole documents; the saved file's title stays as it is now.
+/// Undo and redo swap whole documents; the saved file's title and the id links name it by stay as they are now.
 pub(crate) fn keep_title(now: &Document, to: &mut Arc<Document>) {
+    if to.link_id != now.link_id {
+        Arc::make_mut(to).link_id.clone_from(&now.link_id);
+    }
     if to.title != now.title {
         Arc::make_mut(to).title.clone_from(&now.title);
     }
@@ -25,6 +28,9 @@ pub(super) fn file_save(s: &mut Session, p: &Value) -> Result<Value> {
         .ok_or_else(|| bad("file.save", "missing `path` (document has never been saved)"))?;
     // Before anything about the document changes: a refused save leaves it as it was.
     crate::file_access::check_write(&path).map_err(EngineError::Other)?;
+    // Before the paths are prepared: what the links bring in is saved too.
+    let links = crate::cmd::content::update_before_save(s)?;
+    let st = s.doc_mut()?;
     // Prepare paths for the destination without changing the live document until persistence succeeds.
     let destination = std::path::Path::new(&path);
     let from = st.path.as_deref().map(std::path::Path::new);
@@ -39,18 +45,24 @@ pub(super) fn file_save(s: &mut Session, p: &Value) -> Result<Value> {
             false
         }
     });
+    // Links elsewhere keep naming the file this document leaves behind.
+    let new_identity = !saved.link_id.is_empty() && st.path.as_deref().is_some_and(|p| !same_file(p, &path));
+    if new_identity {
+        saved.link_id = crate::cmd::content::identity::new_link_id();
+    }
     crate::cmd::datamerge::refresh_relative_paths(&mut saved, destination);
     // Proxies the background job hasn't made yet are made here, on this thread: the save is
     // synchronous. The document keeps them.
     let proxied = crate::cmd::native_links::with_proxies(&saved, || false);
     let proxies_made = proxied.is_some();
     let saved = proxied.unwrap_or(saved);
-    let changed = links_changed || proxies_made || title_changed || saved.data_merge != st.doc.data_merge;
+    let changed = links_changed || proxies_made || title_changed || new_identity || saved.data_merge != st.doc.data_merge;
     let saved = if changed { Arc::new(saved) } else { st.doc.clone() };
     let mut warnings = crate::cmd::native_links::web_save_warnings(&saved);
     let allow_loss = p.get("allowLoss").and_then(Value::as_bool).unwrap_or(false);
     let (bytes, written) = bytes_for_path(&saved, &path, &s.cache, allow_loss)?;
     warnings.extend(written);
+    warnings.extend(links);
     #[cfg(not(target_arch = "wasm32"))]
     let (disk_version, _) = s.write_document_disk_version(&path, &bytes)?;
     let st = s.doc_mut()?;
@@ -82,6 +94,11 @@ pub(super) fn file_save(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"path": path, "bytes": bytes.len(), "warnings": warnings}))
 }
 
+/// Do `a` and `b` name one file? Only when one is written does the document keep its link id.
+fn same_file(a: &str, b: &str) -> bool {
+    std::path::Path::new(a) == std::path::Path::new(b) || crate::io::same_file(a, b)
+}
+
 /// `file.saveACopy`: the document written to `path` without changing which file it is or its
 /// unsaved state. With `embedLinks`, every linked file is copied in: a document that opens
 /// anywhere.
@@ -98,6 +115,10 @@ pub(super) fn file_save_a_copy(s: &mut Session, p: &Value) -> Result<Value> {
     let mut copy = crate::cmd::native_links::for_save(&st.doc, from).unwrap_or_else(|| (*st.doc).clone());
     if let Some(title) = title_from_path(destination) {
         copy.title = title;
+    }
+    // The copy is a document of its own, unless it replaces this document's file.
+    if !copy.link_id.is_empty() && !st.path.as_deref().is_some_and(|p| same_file(p, &path)) {
+        copy.link_id = crate::cmd::content::identity::new_link_id();
     }
     crate::cmd::datamerge::refresh_relative_paths(&mut copy, destination);
     if embed {
@@ -180,6 +201,10 @@ pub(super) fn file_revert(s: &mut Session, _: &Value) -> Result<Value> {
         d.font_scope = font_scope;
         if let Some(title) = title_from_path(std::path::Path::new(&path)) {
             d.title = title;
+        }
+        // Links made to it since keep finding it.
+        if d.link_id.is_empty() {
+            d.link_id.clone_from(&s.doc()?.doc.link_id);
         }
         let links = crate::cmd::native_links::resolve(&mut d, Some(std::path::Path::new(&path)), true);
         let uid = s.doc()?.uid;

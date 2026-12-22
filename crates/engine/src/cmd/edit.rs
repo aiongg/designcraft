@@ -195,6 +195,8 @@ fn copy_text(s: &mut Session) -> Result<Option<String>> {
         .unwrap_or_else(|| '\u{FFFC}'.to_string());
     // Anchored text frames take their stories along, and graphics their files.
     let source = text_source(&st.doc, &slice);
+    let mut slice = slice;
+    super::content::copies::name_source(&mut slice, &super::content::identity::doc_ref(st));
     let slice = Arc::new(slice);
     s.copied_table = lone.filter(|_| t.cell.is_none()).map(|table| crate::clipboard::TableCopy {
         slice: slice.clone(),
@@ -254,6 +256,7 @@ pub(crate) fn adopt_text(d: &mut designcraft_doc::Document, slice: &mut designcr
         names.story(st, 0);
     }
     d.adopt_anchored_from(slice, src);
+    super::content::copies::settle_text(d, slice, src);
     let adopted = d.adopt_text_styles_and_swatches(src, slice);
     super::style::drop_adopted_taken_shortcuts(d, &adopted);
     // Those styles come with what they name, and name the copied hidden swatches under the
