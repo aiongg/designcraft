@@ -16,6 +16,7 @@ use craft_ui_widgets::list::ThumbAspect;
 use craft_ui_widgets::primitives::IconSpec;
 use craft_ui_widgets::text::NumberField;
 use designcraft_doc::{ImportOptions, PdfCrop};
+use designcraft_engine::cmd::clip_source::{self, ClipChoice};
 use egui::{Color32, ColorImage, Rect, Ui, pos2};
 use serde_json::json;
 #[cfg(not(target_arch = "wasm32"))]
@@ -40,6 +41,23 @@ impl Request {
     fn same_picture(&self, other: &Self) -> bool {
         self.page == other.page && self.options == other.options && self.hidden == other.hidden
     }
+}
+
+/// A clipping path to make of the picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Clip {
+    pub(super) choice: ClipChoice,
+    /// The picture's natural size.
+    pub(super) size: (f64, f64),
+}
+
+/// What the dialog wants to know of its file.
+#[derive(Clone, Debug, PartialEq)]
+struct Question {
+    /// What the preview shows; `None` while it is off.
+    view: Option<Request>,
+    /// The clipping path chosen.
+    clip: Option<Clip>,
 }
 
 /// Draws with `draw`, which asks its argument whether to stop: once `newest` is another request than `own`. `None`: it was
@@ -107,6 +125,12 @@ impl Drawable {
         Ok((ColorImage::from_rgba_premultiplied([width, height], &drawn.pixels), left))
     }
 
+    /// Why the picture can't have `clip`, in English; `None` when it can. It takes the channel's pixels to tell.
+    fn clip_problem(&self, clip: Clip) -> Option<String> {
+        let Self::Graphic(bytes) = self else { return None };
+        clip_source::build(bytes, clip.size, clip.choice).err()
+    }
+
     /// What the crop of `request` keeps of its page.
     fn kept(&self, request: &Request) -> Option<[f64; 4]> {
         let Self::Graphic(bytes) = self else { return None };
@@ -121,6 +145,14 @@ impl Drawable {
     }
 }
 
+/// An answer to a [`Question`].
+#[cfg(not(target_arch = "wasm32"))]
+enum Answer {
+    View(Drawn),
+    /// A clipping path, and why there is none ([`Drawable::clip_problem`]).
+    Clip(Clip, Option<String>),
+}
+
 /// What came of a request.
 struct Drawn {
     request: Request,
@@ -133,20 +165,20 @@ struct Drawn {
 /// The thread that draws. It ends when this goes, and so does what it is drawing.
 #[cfg(not(target_arch = "wasm32"))]
 struct Worker {
-    /// Each request with its number.
-    requests: std::sync::mpsc::Sender<(u64, Request)>,
-    results: std::sync::mpsc::Receiver<Drawn>,
-    /// The number of the request that counts; 0 for none.
+    /// Each question with its number.
+    questions: std::sync::mpsc::Sender<(u64, Question)>,
+    answers: std::sync::mpsc::Receiver<Answer>,
+    /// The number of the question that counts; 0 for none.
     newest: std::sync::Arc<AtomicU64>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Worker {
-    /// Has `request` drawn next, in place of the one that is being drawn. Whether the thread is there to do it.
-    fn ask(&self, request: Request) -> bool {
+    /// Has `question` answered next, in place of what is being drawn. Whether the thread is there to do it.
+    fn ask(&self, question: Question) -> bool {
         let number = self.newest.load(Ordering::Acquire).saturating_add(1);
         self.newest.store(number, Ordering::Release);
-        self.requests.send((number, request)).is_ok()
+        self.questions.send((number, question)).is_ok()
     }
 }
 
@@ -169,37 +201,51 @@ pub(crate) struct Preview {
     worker: Option<Worker>,
     #[cfg(target_arch = "wasm32")]
     drawable: Option<Result<Drawable, String>>,
-    asked: Option<Request>,
+    asked: Option<Question>,
     /// The request on show, with what its crop keeps.
     shown: Option<(Request, Option<[f64; 4]>)>,
     texture: Option<egui::TextureHandle>,
     /// What the picture on show leaves out.
     left: LeftOut,
     unavailable: Option<String>,
+    /// The clipping path tried last, and why the picture can't have it.
+    pub(super) clip: Option<(Clip, Option<String>)>,
     /// What was read out last: the page turned to, why OK is off, the note on the choices and what the Layers tab says.
     pub(super) said_page: Option<u32>,
     pub(super) said_reason: String,
-    pub(super) said_note: Option<&'static str>,
+    pub(super) said_note: String,
     pub(super) said_layers: String,
 }
 
-/// Reads the file and draws the newest request each time, until the preview is gone. `newest` is the number of the
-/// request that counts: a drawing that is told of a newer one ends without a result.
+/// Reads the file and answers the newest question each time, until the preview is gone. `newest` is the number of the
+/// question that counts: a drawing that is told of a newer one ends without a result. A clipping path is told of before the
+/// picture is drawn, and once while it stays chosen.
 #[cfg(not(target_arch = "wasm32"))]
 fn serve(
     source: &Source,
     document: bool,
-    requests: &std::sync::mpsc::Receiver<(u64, Request)>,
-    results: &std::sync::mpsc::Sender<Drawn>,
+    questions: &std::sync::mpsc::Receiver<(u64, Question)>,
+    answers: &std::sync::mpsc::Sender<Answer>,
     newest: &AtomicU64,
     repaint: impl Fn(),
 ) {
     let drawable = Drawable::open(source, document);
     let mut before: Option<Request> = None;
-    while let Ok((mut own, mut request)) = requests.recv() {
-        while let Ok(newer) = requests.try_recv() {
-            (own, request) = newer;
+    let mut tried: Option<Clip> = None;
+    while let Ok((mut own, mut question)) = questions.recv() {
+        while let Ok(newer) = questions.try_recv() {
+            (own, question) = newer;
         }
+        if let (Some(clip), Ok(drawable)) = (question.clip.filter(|clip| tried != Some(*clip)), &drawable) {
+            tried = Some(clip);
+            let problem = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drawable.clip_problem(clip)))
+                .unwrap_or_else(|_| Some("The clipping path can't be made.".into()));
+            if answers.send(Answer::Clip(clip, problem)).is_err() {
+                return;
+            }
+            repaint();
+        }
+        let Some(request) = question.view else { continue };
         let failed = |reason: String| Drawn { request: request.clone(), picture: Some(Err(reason)), kept: None };
         let drawn = match &drawable {
             // A page that makes a decoder panic costs its preview, not the thread.
@@ -212,7 +258,7 @@ fn serve(
         // The picture before stays on show until the newer request is drawn.
         let Some(drawn) = drawn else { continue };
         before = Some(request);
-        if results.send(drawn).is_err() {
+        if answers.send(Answer::View(drawn)).is_err() {
             return;
         }
         repaint();
@@ -234,9 +280,10 @@ impl Preview {
             texture: None,
             left: LeftOut::default(),
             unavailable: None,
+            clip: None,
             said_page: None,
             said_reason: String::new(),
-            said_note: None,
+            said_note: String::new(),
             said_layers: String::new(),
         }
     }
@@ -251,40 +298,52 @@ impl Preview {
         if app.ui.place_options.show_preview { self.left } else { LeftOut::default() }
     }
 
-    /// Asks for `request` unless it was asked for last.
-    fn ask(&mut self, ctx: &egui::Context, request: Request) {
-        if self.asked.as_ref() == Some(&request) {
+    /// Why the picture can't have the clipping path `clip`, in English; `None` too while that isn't known.
+    pub(super) fn clip_problem(&self, clip: Clip) -> Option<&str> {
+        self.clip.as_ref().filter(|(tried, _)| *tried == clip)?.1.as_deref()
+    }
+
+    /// Asks `question` unless it was asked last or asks nothing.
+    fn ask(&mut self, ctx: &egui::Context, question: Question) {
+        if self.asked.as_ref() == Some(&question) || (question.view.is_none() && question.clip.is_none()) {
             return;
         }
         let Some(source) = &self.source else { return };
         #[cfg(not(target_arch = "wasm32"))]
         {
             if self.worker.is_none() {
-                let (request_tx, request_rx) = std::sync::mpsc::channel();
-                let (result_tx, result_rx) = std::sync::mpsc::channel();
+                let (question_tx, question_rx) = std::sync::mpsc::channel();
+                let (answer_tx, answer_rx) = std::sync::mpsc::channel();
                 let newest = std::sync::Arc::new(AtomicU64::new(0));
                 let (source, document, repaint, counts) = (source.clone(), self.document, ctx.clone(), newest.clone());
                 let spawned = std::thread::Builder::new()
                     .name("import-preview".into())
-                    .spawn(move || serve(&source, document, &request_rx, &result_tx, &counts, || repaint.request_repaint()));
+                    .spawn(move || serve(&source, document, &question_rx, &answer_tx, &counts, || repaint.request_repaint()));
                 match spawned {
-                    Ok(_) => self.worker = Some(Worker { requests: request_tx, results: result_rx, newest }),
+                    Ok(_) => self.worker = Some(Worker { questions: question_tx, answers: answer_rx, newest }),
                     Err(e) => self.unavailable = Some(e.to_string()),
                 }
             }
-            if self.worker.as_ref().is_some_and(|worker| !worker.ask(request.clone())) {
+            if self.worker.as_ref().is_some_and(|worker| !worker.ask(question.clone())) {
                 self.unavailable = Some("the page can't be drawn".into());
             }
-            self.asked = Some(request);
+            self.asked = Some(question);
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let drawn = match self.drawable.get_or_insert_with(|| Drawable::open(source, self.document)) {
-                Ok(drawable) => drawable.draw(request.clone(), self.shown.as_ref().map(|(shown, _)| shown), &|| false),
-                Err(e) => Drawn { request: request.clone(), picture: Some(Err(e.clone())), kept: None },
-            };
-            self.asked = Some(request);
-            self.take(ctx, drawn);
+            let drawable = self.drawable.get_or_insert_with(|| Drawable::open(source, self.document));
+            let untried = question.clip.filter(|clip| self.clip.as_ref().is_none_or(|(tried, _)| tried != clip));
+            if let (Some(clip), Ok(drawable)) = (untried, &*drawable) {
+                self.clip = Some((clip, drawable.clip_problem(clip)));
+            }
+            let drawn = question.view.clone().map(|request| match &*drawable {
+                Ok(drawable) => drawable.draw(request, self.shown.as_ref().map(|(shown, _)| shown), &|| false),
+                Err(e) => Drawn { request, picture: Some(Err(e.clone())), kept: None },
+            });
+            self.asked = Some(question);
+            if let Some(drawn) = drawn {
+                self.take(ctx, drawn);
+            }
         }
     }
 
@@ -305,11 +364,14 @@ impl Preview {
         self.shown = Some((drawn.request, drawn.kept));
     }
 
-    /// Takes what the thread has drawn. The order matters: a result may stand on the picture before it.
+    /// Takes the thread's answers. The order matters: a result may stand on the picture before it.
     #[cfg(not(target_arch = "wasm32"))]
     fn poll(&mut self, ctx: &egui::Context) {
-        while let Some(drawn) = self.worker.as_ref().and_then(|worker| worker.results.try_recv().ok()) {
-            self.take(ctx, drawn);
+        while let Some(answer) = self.worker.as_ref().and_then(|worker| worker.answers.try_recv().ok()) {
+            match answer {
+                Answer::View(drawn) => self.take(ctx, drawn),
+                Answer::Clip(clip, problem) => self.clip = Some((clip, problem)),
+            }
         }
     }
 
@@ -321,25 +383,32 @@ impl Preview {
         if let Some(on) = check.events.committed().copied() {
             app.ui.place_options.show_preview = on;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll(ui.ctx());
+        self.document = facts.document();
+        let view = if on { self.view(d, facts) } else { None };
+        // A clipping path that can't be made is told of with the preview off too.
+        self.ask(ui.ctx(), Question { view, clip: image::clip(d) });
         if on {
-            self.picture(ui, d, facts, &lang);
+            self.picture(ui, facts, &lang);
         }
         if facts.paged() && facts.pages > 1 {
             page_number(ui, d, facts, &lang);
         }
     }
 
-    fn picture(&mut self, ui: &mut Ui, d: &Dialog, facts: &Facts, lang: &str) {
-        #[cfg(not(target_arch = "wasm32"))]
-        self.poll(ui.ctx());
-        self.document = facts.document();
-        // A page number the file doesn't have leaves the last page on show.
-        if let Ok(page) = previewed_page(d, facts) {
-            let mut options = ImportOptions { pdf_transparent: !facts.pdf() || d.b("transparent"), ..ImportOptions::STORED };
-            image::read_into(d, &mut options);
-            let crop = crop(d).filter(|_| facts.pdf());
-            self.ask(ui.ctx(), Request { page, crop, options, hidden: layers::hidden(d) });
-        }
+    /// What the choices show.
+    fn view(&self, d: &Dialog, facts: &Facts) -> Option<Request> {
+        let Ok(page) = previewed_page(d, facts) else {
+            // A page number the file doesn't have leaves the last page on show.
+            return self.asked.as_ref().and_then(|asked| asked.view.clone());
+        };
+        let mut options = ImportOptions { pdf_transparent: !facts.pdf() || d.b("transparent"), ..ImportOptions::STORED };
+        image::read_into(d, &mut options);
+        Some(Request { page, crop: crop(d).filter(|_| facts.pdf()), options, hidden: layers::hidden(d) })
+    }
+
+    fn picture(&self, ui: &mut Ui, facts: &Facts, lang: &str) {
         if let Some(reason) = &self.unavailable {
             line(ui, &tr(lang, "Preview unavailable: {reason}").replace("{reason}", reason));
             return;
@@ -449,13 +518,16 @@ mod tests {
     fn a_newer_request_ends_a_drawing_without_a_failure() {
         let source = Source::Bytes { name: "a.psd".into(), bytes: Arc::new(layered_psd()) };
         let drawn = |own: u64, newest: u64| {
-            let (requests, waiting) = mpsc::channel();
-            let (done, results) = mpsc::channel();
+            let (questions, waiting) = mpsc::channel();
+            let (done, answers) = mpsc::channel();
             let request = Request { page: 0, crop: None, options: ImportOptions::STORED, hidden: Some(vec!["Logo".into()]) };
-            requests.send((own, request)).unwrap();
-            drop(requests);
+            questions.send((own, Question { view: Some(request), clip: None })).unwrap();
+            drop(questions);
             serve(&source, false, &waiting, &done, &AtomicU64::new(newest), || {});
-            results.try_recv().ok().map(|drawn: Drawn| drawn.picture.unwrap())
+            answers.try_recv().ok().map(|answer| match answer {
+                Answer::View(drawn) => drawn.picture.unwrap(),
+                Answer::Clip(..) => panic!("no clipping path was asked for"),
+            })
         };
         assert!(drawn(1, 2).is_none());
         assert!(drawn(1, 0).is_none());

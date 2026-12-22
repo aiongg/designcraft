@@ -210,6 +210,49 @@ fn ok_places_with_the_defaults_of_an_unopened_image_tab() {
     assert_eq!(read(&[], on_colour).png_background, PngBackground::None, "the file names no colour");
 }
 
+/// The dialog says why the channel chosen gives no clipping path, with the preview off too, and stops saying it once
+/// nothing is clipped to that channel. OK stays on.
+#[test]
+fn a_channel_that_gives_no_clipping_path_says_why_before_ok() {
+    let folder = tempfile::tempdir().unwrap();
+    // The channel's samples follow the grey ones, from byte 8 on.
+    let filled = |marked: bool, level: u8| {
+        let mut file = tiff(marked);
+        file[8..8 + 64 * 32 * 2].chunks_exact_mut(2).for_each(|pixel| pixel[1] = level);
+        file
+    };
+    let prefix = "No clipping path: ";
+    for (bytes, preview, says) in [
+        (filled(false, 0), true, Some("is empty")),
+        (filled(false, 0), false, Some("is empty")),
+        (filled(false, 255), true, Some("covers the whole picture")),
+        (tiff(false), true, None),
+        // The clipping path is used, whatever the channel holds.
+        (filled(true, 0), true, None),
+    ] {
+        let mut app = kit::app(1, false);
+        app.ui.place_options.show_preview = preview;
+        ask(&mut app, &folder, "cut.tif", &bytes, json!({"tab": "image", "alpha": 0}));
+        let mut h = kit::harness(app);
+        for _ in 0..500 {
+            kit::steps(&mut h, 1);
+            if h.state().import_preview.as_ref().is_some_and(|preview| preview.clip.is_some()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(h.state().import_preview.as_ref().unwrap().clip.is_some(), "the clipping path is tried");
+        kit::steps(&mut h, 3);
+        let said = |h: &Harness<'_, DesignApp>, part: &str| h.query_all_by_label_contains(part).next().is_some();
+        assert_eq!(said(&h, prefix), says.is_some());
+        let Some(says) = says else { continue };
+        assert!(said(&h, says));
+        assert!(!kit::disabled(&h, BUTTON, "OK", 0));
+        kit::pick(&mut h, "Alpha Channel", "None");
+        assert!(!said(&h, prefix));
+    }
+}
+
 /// A gamma out of range turns OK off and says why, until it is corrected or not used; what can't be chosen says why.
 #[test]
 fn a_gamma_out_of_range_turns_ok_off() {

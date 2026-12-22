@@ -35,6 +35,7 @@ With **Show Import Options** on, a dialog opens for each PDF, .ai, PSD, TIFF, JP
 - **Previewed Page**, **All** or **Range** chooses the pages; typing a range such as `3, 1-2` chooses Range. Up and Down in the page number, or the arrows beside it, turn the preview. Several pages load the place cursor in the order given, at most 1000 at a time; with a frame to place into, the first page fills it and the others go to the cursor, after the files that wait there. OK is off while a page doesn't exist, and the dialog says why.
 - **Crop to** is the box of the page to show, for a PDF or .ai file. The pages of a document keep their own sizes.
 - **Transparent Background**, off, puts white behind the page of a PDF or .ai file.
+- **Apply Saved Clipping Path** and **Alpha Channel** clip a PSD, TIFF or JPEG (which has no channels) as it is placed. When the choice gives no clipping path, as with an empty channel, the dialog says why, and OK places the picture unclipped.
 - **Show Preview** shows the page with the crop outlined.
 
 Several files ask one at a time, in their order. OK places the file and Cancel skips it; either goes on to the next file. A file that can't be placed is left out too, and named with the reason at the end. A file you place or drop while a dialog is open waits its turn after the others. Closing the document ends them all.
