@@ -148,6 +148,8 @@ impl<'d> Diff<'d> {
         self.same(AT, "stories", a.stories.values().len(), b.stories.values().len());
         self.same(AT, "hyperlinks", a.hyperlinks.len(), b.hyperlinks.len());
         self.same(AT, "facing pages", a.settings.facing_pages, b.settings.facing_pages);
+        self.same(AT, "chapter number", a.chapter_label(), b.chapter_label());
+        self.same(AT, "chapter numbering", format!("{:?}", a.settings.chapter_source), format!("{:?}", b.settings.chapter_source));
         for (i, side) in ["top", "bottom", "inside", "outside"].iter().enumerate() {
             self.near(AT, &format!("bleed {side}"), a.settings.bleed[i], b.settings.bleed[i], NEAR);
             self.near(AT, &format!("slug {side}"), a.settings.slug[i], b.settings.slug[i], NEAR);

@@ -1,4 +1,4 @@
-use super::common::pkg_root;
+use super::common::{p, pkg_root, with_props};
 use super::spread::margin_el;
 use super::{El, Ex, PARA_BUILTINS, document, escape_id, names, num, st};
 use craft_idml::model::{CompositeFontDefinition, CompositeFontEntryDefinition, FontDefinition, FontFamilyDefinition, FontsPart};
@@ -161,6 +161,12 @@ impl<'a> Ex<'a> {
         root.push(crate::xml::from_craft(
             craft_idml::model::StoryPreference { optical_margin_alignment: false, optical_margin_size: 12.0, vertical: false, right_to_left: false }
                 .to_el(),
+        ));
+        // Numbering & Section Options › Document Chapter Numbering.
+        let source = names::CHAPTER_SOURCE.iter().find(|(source, _)| *source == s.chapter_source).map_or("", |(_, name)| *name);
+        root.push(with_props(
+            El::new("ChapterNumberPreference").attr("ChapterNumber", s.chapter_number.max(1)).attr("ChapterNumberSource", source),
+            vec![p("ChapterNumberFormat", "string", names::chapter_format_out(s.chapter_style))],
         ));
         document(&root)
     }

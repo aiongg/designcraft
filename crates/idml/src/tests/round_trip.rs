@@ -483,6 +483,27 @@ fn one_change_is_found_and_named() {
     assert!(tried.iter().all(|n| *n > 3), "every change was tried: {tried:?}");
 }
 
+/// The chapter number a document starts at, its style and where it comes from come back, and a
+/// document that lost them differs.
+#[test]
+fn chapter_numbering_comes_back() {
+    use designcraft_doc::{ChapterSource, NumberStyle};
+    for (number, style, source) in [
+        (4, NumberStyle::UpperRoman, ChapterSource::UserDefined),
+        (12, NumberStyle::ArabicThreeDigits, ChapterSource::SameAsPrevious),
+        (3, NumberStyle::LowerLetters, ChapterSource::Automatic),
+    ] {
+        let plain = small_doc();
+        let mut d = plain.clone();
+        (d.settings.chapter_number, d.settings.chapter_style, d.settings.chapter_source) = (number, style, source);
+        let back = import_idml(&export_idml(&d)).unwrap();
+        let s = &back.settings;
+        assert_eq!((s.chapter_number, s.chapter_style, s.chapter_source), (number, style, source));
+        assert!(round_trip_diff(&d, &back).is_empty());
+        assert!(round_trip_diff(&d, &plain).iter().any(|f| f.property == "chapter number"));
+    }
+}
+
 /// Conditions come back on the text that has them whatever is in their names, from our files and
 /// from those that escape an id once more; text that loses one is a difference.
 #[test]
