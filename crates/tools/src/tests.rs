@@ -34,6 +34,10 @@ fn color_theme_tool_tells_clicks_areas_and_exact_colours_apart() {
     let id = add_rect(&mut d, r);
     let locked = add_rect(&mut d, Rect::new(300.0, 100.0, 400.0, 200.0));
     d.item_mut(locked).unwrap().locked = true;
+    // Filled, so a click inside is on the object.
+    for id in [id, locked] {
+        d.item_mut(id).unwrap().fill.swatch = "Black".into();
+    }
     let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
     let at = |x: f64, y: f64| l.to_canvas(SpreadRef::Doc(0), Point::new(x, y));
     let gesture = |cx: &ToolContext, mods: Mods, by: f64| {
