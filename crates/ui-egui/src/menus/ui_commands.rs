@@ -158,6 +158,8 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "Flattener Preview Preset…",
         None,
         "{} — choose the preset the Flattener Preview panel flattens with (view.flattenerPreview {preset})",
+    ),
+    (
         "app.spreadFlattenerSettings",
         "Custom Spread Flattener Settings…",
         None,

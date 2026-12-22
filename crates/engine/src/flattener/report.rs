@@ -65,7 +65,7 @@ impl FlatRegion {
     }
 }
 
-/// An object that flattening draws into regions, wholly or in part. A parent item is listed once
+/// An object that involves transparency, or that flattening draws into regions, wholly or in part. A parent item is listed once
 /// for each page that shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AffectedItem {
@@ -406,10 +406,8 @@ pub(crate) fn rgb_regions(doc: &Document, regions: Vec<FlatRegion>, mut spread: 
 /// `spread` with `regions` and the objects they change. `areas`: its flattened pages.
 fn with_regions(doc: &Document, stack: &[Drawn<'_>], regions: Vec<FlatRegion>, areas: &[Rect], mut spread: SpreadFlattening) -> SpreadFlattening {
     let Some(settings) = spread.settings else { return spread };
-    if regions.is_empty() && areas.is_empty() {
-        return spread;
-    }
-    spread.flattened = true;
+    let page = doc.spreads.get(spread.spread).map_or(Rect::ZERO, |sp| sp.bounds());
+    spread.flattened = !regions.is_empty() || !areas.is_empty();
     let inks = designcraft_pdf::inks::ink_set(doc);
     // The regions each object is drawn into: those it meets with a transparent object above it, or
     // itself, meeting them too.
@@ -427,7 +425,8 @@ fn with_regions(doc: &Document, stack: &[Drawn<'_>], regions: Vec<FlatRegion>, a
         .zip(&into)
         .filter_map(|(s, regions)| {
             let on_flattened_page = areas.iter().any(|area| s.rect.intersect(*area).area() > 0.0);
-            affected(doc, &inks, s, regions, on_flattened_page, &settings)
+            let listed = s.item.involves_transparency() && s.rect.intersect(page).area() > 0.0;
+            affected(doc, &inks, s, regions, on_flattened_page, &settings).filter(|_| listed || on_flattened_page || !regions.is_empty())
         })
         .collect();
     spread.regions = regions;
@@ -474,7 +473,8 @@ fn any(it: &Item, f: &dyn Fn(&Item) -> bool) -> bool {
     f(it) || designcraft_pdf::drawn_children(it).any(|c| designcraft_pdf::item_exported(c) && any(c, f))
 }
 
-/// The entry of an object drawn into `regions`; `None` when flattening leaves it as it is.
+/// The entry of an object drawn into `regions`, or transparent; `None` for another one that
+/// flattening leaves as it is.
 fn affected(
     doc: &Document,
     inks: &craft_prepress::InkSet,
@@ -491,10 +491,10 @@ fn affected(
     let outlined_text = text && (cut || (settings.outline_text && on_flattened_page));
     // The flattener outlines the strokes of every page it flattens.
     let outlined_strokes = stroke && (cut || on_flattened_page);
-    if regions.is_empty() && !outlined_text && !outlined_strokes {
+    let transparent = it.involves_transparency();
+    if regions.is_empty() && !outlined_text && !outlined_strokes && !transparent {
         return None;
     }
-    let transparent = it.involves_transparency();
     let pictures = || regions.iter().filter(|r| r.kind == RegionKind::Raster);
     let eps = |x: &Item| x.graphic().and_then(|g| doc.assets.get(&g.asset)).is_some_and(|a| a.mime == "application/postscript");
     let thin = |x: &Item| x.stroke.overprint && !x.stroke.is_none() && pictures().any(|r| r.ppi.is_some_and(|ppi| x.stroke.weight < 72.0 / ppi));

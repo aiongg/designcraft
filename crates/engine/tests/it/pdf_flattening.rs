@@ -2,6 +2,7 @@
 
 use std::sync::atomic::AtomicBool;
 
+use craft_pdf::cos::{Dict, Document, ObjRef, Object};
 use designcraft_doc::FlattenerSettings;
 use designcraft_engine::flattener::{RasterReason, RegionKind, SpreadFlattening, report_spread};
 use designcraft_engine::{Session, cmd::base64_decode};
@@ -172,7 +173,7 @@ fn the_preview_reports_what_the_export_does() {
     for blend in ["cmyk", "rgb"] {
         let mut s = page();
         let [yellow, cyan, text] = glass(&mut s);
-        s.execute("edit.blendSpace", &json!({"space": blend})).unwrap();
+        s.execute("edit.transparencyBlendSpace", &json!({"space": blend})).unwrap();
         let preview = s.execute("file.flattenerPreview", &json!({"flatten": "medium"})).unwrap();
         let (pdf, export) = flattening(&mut s, json!({"flatten": "medium"}));
         for key in ["regions", "transparent", "affected", "picturesOnly"] {
@@ -191,7 +192,7 @@ fn the_preview_reports_what_the_export_does() {
 #[test]
 fn an_rgb_document_flattens_to_rgb_pictures() {
     let mut s = page();
-    s.execute("edit.blendSpace", &json!({"space": "rgb"})).unwrap();
+    s.execute("edit.transparencyBlendSpace", &json!({"space": "rgb"})).unwrap();
     s.execute("swatch.create", &json!({"name": "Gold", "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}})).unwrap();
     filled(&mut s, [20.0, 20.0, 100.0, 100.0], "Gold");
     let frame = s.execute("frame.create", &json!({"rect": [30, 30, 90, 60], "content": "text", "text": "Under", "caret": false})).unwrap();
@@ -208,4 +209,107 @@ fn an_rgb_document_flattens_to_rgb_pictures() {
     assert_eq!(r["flattening"]["totals"]["regionsVector"], json!(0));
     let warnings = r["warnings"].to_string();
     assert!(warnings.contains("Gold") && warnings.contains(&format!("ids {}", frame["id"])), "{warnings}");
+}
+
+/// What a file says apart from its bytes: enough of its objects to see what flattening kept.
+struct Read {
+    doc: Document,
+    pages: Vec<ObjRef>,
+}
+
+impl Read {
+    fn new(pdf: Vec<u8>) -> Self {
+        let doc = Document::open(std::sync::Arc::new(pdf)).unwrap();
+        let catalog = doc.dict(&Object::Ref(doc.root().unwrap())).unwrap();
+        let tree = doc.dict(catalog.get(b"Pages").unwrap()).unwrap();
+        let pages = tree.get(b"Kids").unwrap().as_array().unwrap().iter().filter_map(Object::as_ref).collect();
+        Self { doc, pages }
+    }
+
+    fn page(&self, i: usize) -> Dict {
+        self.doc.dict(&Object::Ref(self.pages[i])).unwrap()
+    }
+
+    fn contents(&self, i: usize) -> Vec<u8> {
+        match &*self.doc.resolve(self.page(i).get(b"Contents").unwrap()) {
+            Object::Stream(s) => s.decoded().unwrap(),
+            other => panic!("the contents of page {i} are {other:?}"),
+        }
+    }
+
+    fn annotations(&self, i: usize) -> usize {
+        self.page(i).get(b"Annots").map_or(0, |a| self.doc.resolve(a).as_array().unwrap().len())
+    }
+
+    fn catalog_has(&self, key: &[u8]) -> bool {
+        self.doc.dict(&Object::Ref(self.doc.root().unwrap())).unwrap().contains(key)
+    }
+
+    /// Every dictionary that is an object of its own.
+    fn dicts(&self) -> Vec<Dict> {
+        self.doc.scan_objects().filter_map(|(_, o)| o.as_dict().cloned()).collect()
+    }
+
+    /// References of the structure tree to content of page `i`.
+    fn tagged_content(&self, i: usize) -> usize {
+        let on_page = |d: &Dict| d.reference(b"Pg") == Some(self.pages[i]);
+        let mut n = 0;
+        for element in self.dicts().iter().filter(|d| d.contains(b"S") && d.contains(b"P")) {
+            let Some(kids) = element.get(b"K").map(|k| self.doc.resolve(k)) else { continue };
+            let one = std::slice::from_ref(&*kids);
+            for kid in kids.as_array().map_or(one, Vec::as_slice) {
+                n += match kid {
+                    Object::Int(_) => usize::from(on_page(element)),
+                    Object::Dict(d) if d.name(b"Type") == Some(b"MCR") => usize::from(on_page(if d.contains(b"Pg") { d } else { element })),
+                    _ => 0,
+                };
+            }
+        }
+        n
+    }
+
+    /// Parent tree entries that no page or annotation asks for.
+    fn stray_parents(&self) -> usize {
+        let dicts = self.dicts();
+        let asked: Vec<i64> = dicts.iter().flat_map(|d| [d.int(b"StructParents"), d.int(b"StructParent")]).flatten().collect();
+        let root = dicts.iter().find_map(|d| d.get(b"ParentTree")).expect("a tagged file");
+        let tree = self.doc.dict(root).unwrap();
+        let nums = self.doc.resolve(tree.get(b"Nums").unwrap());
+        nums.as_array().unwrap().chunks(2).filter(|pair| !asked.contains(&pair[0].as_int().unwrap())).count()
+    }
+}
+
+/// Flattening replaces the contents of the pages with transparency and nothing else: links,
+/// bookmarks and the other page stay as the unflattened export has them, the replaced contents
+/// are gone, and the structure tree doesn't point to them.
+#[test]
+fn flattening_replaces_page_contents_and_keeps_the_rest_of_the_file() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 2, "facingPages": false, "width": 240, "height": 240})).unwrap();
+    let [_, _, above] = glass(&mut s);
+    s.execute("hyperlink.create", &json!({"url": "https://example.com/", "ids": [above]})).unwrap();
+    s.execute("bookmark.add", &json!({"name": "Start", "page": 1})).unwrap();
+    let other = json!({"spread": {"kind": "doc", "index": 1}, "rect": [20, 20, 200, 60], "content": "text", "text": "Page two", "caret": false});
+    s.execute("frame.create", &other).unwrap();
+
+    let params = |flatten: Value| json!({"tagged": true, "created": 0, "flatten": flatten});
+    let live = Read::new(export(&mut s, params(json!(false))).unwrap().0);
+    let (pdf, warned) = export(&mut s, params(json!("low"))).unwrap();
+    let xref = pdf.windows(9).rposition(|w| w == b"startxref").unwrap();
+    let table = std::str::from_utf8(&pdf[xref + 9..]).unwrap().split_whitespace().next().unwrap().parse::<usize>().unwrap();
+    assert!(pdf[table..].starts_with(b"xref"), "a classic cross-reference table");
+    let flat = Read::new(pdf);
+
+    assert_eq!(flat.contents(1), live.contents(1), "the page without transparency");
+    assert_ne!(flat.contents(0), live.contents(0));
+    assert!(live.annotations(0) > 0 && flat.annotations(0) == live.annotations(0), "the link");
+    assert!(flat.catalog_has(b"Outlines") && live.catalog_has(b"Outlines"), "the bookmark");
+    let old = live.contents(0);
+    let kept = flat.doc.scan_objects().filter(|(_, o)| matches!(&**o, Object::Stream(s) if s.decoded().is_ok_and(|d| d == old))).count();
+    assert_eq!(kept, 0, "the replaced contents are not in the file");
+
+    assert!(live.tagged_content(0) > 0 && live.tagged_content(1) > 0 && live.stray_parents() == 0, "the live file is tagged");
+    assert_eq!((flat.tagged_content(0), flat.stray_parents()), (0, 0), "nothing points to the replaced contents");
+    assert_eq!(flat.tagged_content(1), live.tagged_content(1));
+    assert!(warned.contains("page(s) 1 are no longer tagged"), "{warned}");
 }
