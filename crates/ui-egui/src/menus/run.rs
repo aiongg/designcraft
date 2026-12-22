@@ -1520,6 +1520,15 @@ fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.ui.color_sliders_tandem = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.color_sliders_tandem);
             Ok(json!({"on": app.ui.color_sliders_tandem}))
         }
+        "app.gradientStop" => crate::gradient_stop::select_command(app, p),
+        "app.gradientStopSwatch" => match p.get("swatch").and_then(Value::as_str) {
+            Some(name) => crate::gradient_stop::take_swatch(app, name),
+            None => Err("missing swatch".to_owned()),
+        },
+        "app.gradientPanelOptions" => {
+            app.ui.gradient_panel_options = p.get("show").and_then(Value::as_bool).unwrap_or(!app.ui.gradient_panel_options);
+            Ok(json!({"show": app.ui.gradient_panel_options}))
+        }
         "app.formattingAffectsText" => {
             app.ui.formatting_affects_text = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.formatting_affects_text);
             Ok(json!({"on": app.ui.formatting_affects_text}))

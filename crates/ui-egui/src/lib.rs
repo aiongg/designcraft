@@ -30,6 +30,7 @@ pub mod dialogs;
 pub mod dock;
 pub mod effects_dialog;
 pub mod export_batch_dialog;
+pub mod gradient_stop;
 pub mod i18n;
 mod icon_data;
 pub mod icons;

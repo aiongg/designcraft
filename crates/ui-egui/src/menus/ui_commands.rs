@@ -439,6 +439,24 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "{on?: bool} — the Color panel's CMYK, RGB and Lab sliders move together, in proportion, without Shift; toggles without `on` → {on}",
     ),
     (
+        "app.gradientStop",
+        "Select Gradient Stop",
+        None,
+        "{index?: from 0, midpoint?: bool (the one after stop `index`), done?: bool} — selects a marker on the Gradient panel's ramp; a stop is armed: the next swatch clicked in the Swatches panel colours it, until `done` or another selection → {index, midpoint, armed}",
+    ),
+    (
+        "app.gradientStopSwatch",
+        "Color Gradient Stop with Swatch",
+        None,
+        "{swatch: a colour or tint swatch's name or [Paper]} — the stop selected on the Gradient panel's ramp takes the swatch, as Alt-click on it in the Swatches panel → as object.gradient",
+    ),
+    (
+        "app.gradientPanelOptions",
+        "Show Gradient Panel Options",
+        None,
+        "{show?: bool} — the Gradient panel's Gradient Fill box, Type, Location, Opacity and Angle; toggles without `show` → {show}",
+    ),
+    (
         "color.defaultFillStroke",
         "Default Fill and Stroke",
         Some("D"),
