@@ -15,9 +15,9 @@ use serde_json::Value;
 
 use crate::edit::{ItemLoc, SpreadRef};
 use crate::ids::{ItemId, StoryId};
-use crate::item::{Content, Item, Transparency};
+use crate::item::{Content, Item, TextFrameOptions, Transparency};
 use crate::items::ItemFlags;
-use crate::page::{Page, Spread};
+use crate::page::Spread;
 use crate::story::Story;
 use crate::{Document, Table};
 
@@ -146,6 +146,13 @@ impl Item {
         self.overrides = to;
     }
 
+    /// For an override that shows other text than its parent item from now on: a thread's.
+    pub fn keep_own_text(&mut self) {
+        if let Some(f) = self.follows.as_mut() {
+            (f.content, f.story) = (None, None);
+        }
+    }
+
     /// For a copy of the item whose text is the copy `to` of the item's story `from`.
     pub fn retarget_follow_story(&mut self, from: StoryId, to: StoryId) {
         if let Some(f) = self.follows.as_mut() {
@@ -173,7 +180,8 @@ impl Item {
             FollowGroup::Corners => self.corners = parent.corners,
             FollowGroup::TextFrame => {
                 if let (Some(to), Some(from)) = (self.text_frame_mut(), parent.text_frame()) {
-                    to.options = from.options.clone();
+                    // The mark of a parent page's primary text frame is each frame's own.
+                    to.options = TextFrameOptions { primary: to.options.primary, ..from.options.clone() };
                 }
             }
             FollowGroup::Lock => self.locked = parent.locked,
@@ -207,14 +215,9 @@ pub struct OverrideCopy {
     pub page: Option<usize>,
     /// Index on the spread of the page the copy is on.
     pub on: Option<usize>,
-}
-
-impl Page {
-    /// Where, in the spread, the top left corner of the parent page this page shows is. Everything that places a parent
-    /// item, or the copy that overrides it, asks this.
-    pub fn parent_items_origin(&self) -> Vec2 {
-        Vec2::new(self.x, 0.0)
-    }
+    /// The index of the parent spread the parent item is on, and that of its page there. `None` when it isn't a
+    /// top-level item of a parent spread.
+    pub parent: Option<(usize, usize)>,
 }
 
 impl Spread {
@@ -315,7 +318,10 @@ impl Plain<'_> {
             Content::Unassigned => {}
             // The graphic's text wrap is copied once, as the frame's is.
             Content::Graphic(g) => g.wrap = Default::default(),
-            Content::Text(t) => t.story = self.nested_story(t.story, depth)?,
+            Content::Text(t) => {
+                t.options.primary = false;
+                t.story = self.nested_story(t.story, depth)?;
+            }
             Content::Group { items } => {
                 for child in items.iter_mut() {
                     *child = Arc::new(self.item(child, depth + 1)?);
@@ -390,6 +396,11 @@ impl Document {
     pub fn override_copies(&self, r: SpreadRef) -> Vec<OverrideCopy> {
         let Some(sp) = self.spread(r).filter(|sp| sp.items.has_any(ItemFlags::OVERRIDE)) else { return Vec::new() };
         let mut out = Vec::new();
+        let places = self.parent_item_places();
+        let page_of = |(si, k): &(usize, usize)| {
+            let parent = self.parents.get(*si)?;
+            parent.page_of_parent_item(parent.items.get(*k)?).map(|(at, _)| (*si, at))
+        };
         let mut stack: Vec<(&Item, Affine, Vec<usize>)> = Vec::new();
         for (k, top) in sp.items.iter().enumerate() {
             stack.push((&**top, Affine::IDENTITY, vec![k]));
@@ -401,7 +412,7 @@ impl Document {
                 let on = sp.page_at_x(outer.transform_rect_bbox(it.bounds()).center().x);
                 let hides = |page: &usize| sp.pages.get(*page).is_some_and(|pg| pg.overridden.contains(&of));
                 let page = on.filter(hides).or_else(|| (0..sp.pages.len()).find(hides));
-                out.push(OverrideCopy { id: it.id, of, loc: ItemLoc { spread: r, path }, page, on });
+                out.push(OverrideCopy { id: it.id, of, loc: ItemLoc { spread: r, path }, page, on, parent: places.get(&of).and_then(page_of) });
             }
         }
         out
@@ -426,7 +437,7 @@ impl Document {
             FollowGroup::Content => self.content_value(it),
             FollowGroup::Transform => value(&(&it.shape, &it.path, Affine::translate(-origin?) * it.xf)),
             FollowGroup::Corners => value(&it.corners),
-            FollowGroup::TextFrame => value(&it.text_frame().map(|t| &t.options)),
+            FollowGroup::TextFrame => value(&it.text_frame().map(|t| TextFrameOptions { primary: false, ..t.options.clone() })),
             FollowGroup::Lock => value(&it.locked),
             FollowGroup::Transparency => value(&(it.opacity, it.blend, it.isolate, it.knockout, of(|t| value(&(t.opacity, t.blend)))?)),
             FollowGroup::Effects => value(&(&it.effects, of(|t| value(&t.effects))?)),
@@ -454,10 +465,42 @@ impl Document {
     /// The hash of `group` on `copy`; `None` when its values can't be compared with the parent item's: the place of a copy
     /// in a group, or on a spread where no page hides the parent item.
     pub fn copy_hash(&self, copy: &OverrideCopy, group: FollowGroup) -> Option<u64> {
-        let it = self.item_at(&copy.loc)?;
         let top = copy.loc.path.len() == 1;
-        let page = copy.page.filter(|_| top).and_then(|p| self.spread(copy.loc.spread)?.pages.get(p));
-        self.group_hash(it, group, page.map(Page::parent_items_origin))
+        let page = copy.page.filter(|_| top && group == FollowGroup::Transform);
+        let origin = page.and_then(|page| self.parent_page_origin(copy.loc.spread, page, copy.parent));
+        self.group_hash(self.item_at(&copy.loc)?, group, origin)
+    }
+
+    /// Where, in spread `r`, the top left corner of the parent page `parent` (its spread and its page there) shows on page
+    /// `page`. When the page doesn't show that one, such as after it changed sides: where the other page of the same
+    /// parent shows, or else the page's frontmost parent page.
+    fn parent_page_origin(&self, r: SpreadRef, page: usize, parent: Option<(usize, usize)>) -> Option<Vec2> {
+        let shown = self.shown_parent_pages_moved(r, page);
+        let of = |test: &dyn Fn(usize, usize) -> bool| shown.iter().rfind(|(si, at, _)| test(*si, *at));
+        let (si, at) = parent.unzip();
+        let found = of(&|s, a| Some(s) == si && Some(a) == at).or_else(|| of(&|s, _| Some(s) == si)).or_else(|| shown.last());
+        match found {
+            Some((si, at, shift)) => Some(Vec2::new(self.parents.get(*si)?.pages.get(*at)?.x, 0.0) + *shift),
+            None => Some(Vec2::new(self.spread(r)?.pages.get(page)?.x, 0.0)),
+        }
+    }
+
+    /// How far from its place on the page `copy`'s parent item shows: the parent offsets of the page and of the parent
+    /// pages in front of the item's.
+    pub fn parent_offset_of(&self, copy: &OverrideCopy) -> Option<Vec2> {
+        let page = copy.page?;
+        let x = self.spread(copy.loc.spread)?.pages.get(page)?.x;
+        Some(self.parent_page_origin(copy.loc.spread, page, copy.parent)? - Vec2::new(x, 0.0))
+    }
+
+    /// Whether `copy` has the outline and the place on its page that `was`, itself in `before`, had there, wherever the page
+    /// shows its parent.
+    pub fn stands_where(&self, copy: &OverrideCopy, before: &Document, was: &OverrideCopy) -> bool {
+        let place = |d: &Document, copy: &OverrideCopy| {
+            let x = d.spread(copy.loc.spread)?.pages.get(copy.page.filter(|_| copy.loc.path.len() == 1)?)?.x;
+            d.group_hash(d.item_at(&copy.loc)?, FollowGroup::Transform, Some(Vec2::new(x, 0.0)))
+        };
+        place(self, copy).is_some_and(|h| place(before, was) == Some(h))
     }
 
     /// The hash of `group` on the parent item at `place` ([`Self::parent_item_places`]).
@@ -467,11 +510,27 @@ impl Document {
         self.group_hash(it, group, sp.page_of_parent_item(it).map(|(_, origin)| origin))
     }
 
+    /// Whether `it` shows the document's primary story. That one runs through the pages' frames whatever the text in the
+    /// parent pages' frames is, so none of its frames follows a parent item in its content.
+    fn in_primary_story(&self, it: &Item) -> bool {
+        self.settings.primary_story.is_some_and(|story| it.text_frame().is_some_and(|t| t.story == story))
+    }
+
+    /// Whether the thread of the text frame `copy` is a copy of its parent item's: each of its frames overrides another
+    /// frame. A story that runs over the pages of a document passes the same parent frame again and again.
+    fn copies_thread(&self, copy: &OverrideCopy, (si, k): (usize, usize)) -> bool {
+        let frames = |it: &Item| self.story(it.text_frame()?.story).map(|st| st.frames.as_slice());
+        let parent = self.parents.get(si).and_then(|sp| sp.items.get(k)).map(|it| &**it);
+        let (Some(own), Some(parent)) = (self.item_at(&copy.loc).and_then(frames), parent.and_then(frames)) else { return true };
+        let mut seen = HashSet::new();
+        own.len() <= parent.len() && own.iter().all(|f| self.item(*f).and_then(|it| it.overrides).is_some_and(|of| seen.insert(of)))
+    }
+
     /// Whether `copy` follows its parent item in `group`: it holds the values it last took.
     pub fn follows(&self, copy: &OverrideCopy, group: FollowGroup) -> bool {
         let Some(it) = self.item_at(&copy.loc) else { return false };
         let Some(f) = it.follows.as_ref() else { return false };
-        let other_story = group == FollowGroup::Content && it.text_frame().map(|t| t.story) != f.story;
+        let other_story = group == FollowGroup::Content && (it.text_frame().map(|t| t.story) != f.story || self.in_primary_story(it));
         !other_story && f.get(group).is_some_and(|was| self.copy_hash(copy, group) == Some(was))
     }
 
@@ -489,8 +548,23 @@ impl Document {
     /// Lets `copy` go on following in `group` from the values it has now: the program changed them, not the user.
     pub fn go_on_following(&mut self, copy: &OverrideCopy, group: FollowGroup) {
         let hash = self.copy_hash(copy, group);
-        if let Some(f) = self.item_mut_at(&copy.loc).and_then(|it| it.follows.as_mut()) {
-            *f.slot(group) = hash;
+        self.set_followed(copy, group, hash);
+    }
+
+    /// Makes the values of `group` `copy`'s own.
+    pub fn stop_following_in(&mut self, copy: &OverrideCopy, group: FollowGroup) {
+        self.set_followed(copy, group, None);
+    }
+
+    fn set_followed(&mut self, copy: &OverrideCopy, group: FollowGroup, hash: Option<u64>) {
+        let Some(it) = self.item_mut_at(&copy.loc) else { return };
+        let Some(f) = it.follows.as_mut() else { return };
+        *f.slot(group) = hash;
+        if f.content.is_none() {
+            f.story = None;
+        }
+        if f.groups().is_empty() {
+            it.follows = None;
         }
     }
 
@@ -511,7 +585,8 @@ impl Document {
     /// Makes `copy` follow its parent item in `groups` and in no other, from the values it has.
     pub fn follow(&mut self, copy: &OverrideCopy, groups: impl IntoIterator<Item = FollowGroup>) {
         let mut f = Follows::default();
-        for group in groups {
+        let primary = self.item_at(&copy.loc).is_some_and(|it| self.in_primary_story(it));
+        for group in groups.into_iter().filter(|group| !(primary && *group == FollowGroup::Content)) {
             *f.slot(group) = self.copy_hash(copy, group);
         }
         let Some(it) = self.item_mut_at(&copy.loc) else { return };
@@ -525,7 +600,9 @@ impl Document {
         for r in self.spread_refs().collect::<Vec<_>>() {
             for copy in self.override_copies(r).into_iter().filter(&which) {
                 let Some(place) = parents.get(&copy.of) else { continue };
-                let groups: Vec<_> = FollowGroup::ALL.into_iter().filter(|g| self.same_as_parent(&copy, *place, *g)).collect();
+                let own_text = self.item_at(&copy.loc).is_some_and(|it| self.in_primary_story(it)) || !self.copies_thread(&copy, *place);
+                let same = |g: &FollowGroup| !(own_text && *g == FollowGroup::Content) && self.same_as_parent(&copy, *place, *g);
+                let groups: Vec<_> = FollowGroup::ALL.into_iter().filter(same).collect();
                 self.follow(&copy, groups);
             }
         }
@@ -556,10 +633,11 @@ impl Document {
         let (at, from) = parent.page_of_parent_item(it)?;
         let sp = self.spread(r)?;
         let shows = |page: usize| self.shown_parent_pages(r, page).contains(&(si, at));
+        sp.pages.get(page)?;
         let hides = |page: usize| sp.pages.get(page).is_some_and(|pg| pg.overridden.contains(&it.id));
         let moved = || (0..sp.pages.len()).filter(|p| *p != page && !hides(*p) && shows(*p)).min_by_key(|p| p.abs_diff(page));
         let page = if shows(page) { page } else { moved().unwrap_or(page) };
-        Some((page, sp.pages.get(page)?.parent_items_origin() - from))
+        Some((page, self.parent_page_origin(r, page, Some((si, at)))? - from))
     }
 
     /// The ids of the parent items, also those in groups.

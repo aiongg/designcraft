@@ -206,3 +206,74 @@ fn placed_text_autoflows_through_the_parents_frame_on_the_pages_it_adds() {
     assert_eq!((&r["overset"], &r["story"]), (&json!(false), &json!(sid.0)));
     assert_overrides(&doc(&s), sid);
 }
+
+/// The groups `frame` follows its parent's frame in.
+fn follows(d: &Document, frame: ItemId) -> Vec<&'static str> {
+    d.item(frame).unwrap().follows.as_ref().map(|f| f.groups().iter().map(|g| g.name()).collect()).unwrap_or_default()
+}
+
+fn parent_frames(d: &Document, parent: usize) -> Vec<u64> {
+    d.parents[parent].items.iter().map(|it| it.id.0).collect()
+}
+
+/// A change of the parent's primary text frames reaches the frames of the pages, and the text flows once, in the same
+/// undo step. The text itself is the thread's: what is typed on the parent stays there.
+#[test]
+fn the_pages_frames_follow_the_parents_primary_frames_in_all_but_the_text() {
+    for facing in [true, false] {
+        let (mut s, sid) = new_document(json!({"pages": 4, "facingPages": facing, "primaryTextFrame": true}));
+        type_words(&mut s, sid, 500);
+        let before = doc(&s);
+        for f in &before.story(sid).unwrap().frames {
+            let groups = follows(&before, *f);
+            assert!(groups.len() == 7 && !groups.contains(&"content"), "{groups:?}");
+        }
+        let (frames, undo) = (parent_frames(&before, 0), s.doc().unwrap().history.undo.len());
+        s.execute("object.textFrameOptions", &json!({"ids": frames, "columns": 2, "inset": 90})).unwrap();
+        let d = doc(&s);
+        assert_eq!(s.doc().unwrap().history.undo.len(), undo + 1);
+        assert!(d.page_count() > before.page_count(), "smaller frames need more pages");
+        assert_overrides(&d, sid);
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert!(Arc::ptr_eq(&doc(&s), &before));
+
+        let on_parent = before.item(ItemId(frames[0])).unwrap().text_frame().unwrap().story;
+        s.execute("story.setText", &json!({"story": on_parent.0, "text": "Body text here"})).unwrap();
+        assert_eq!(doc(&s).story(sid).unwrap().text, before.story(sid).unwrap().text);
+
+        // Without its mark the parent's frame is still the one the pages' frames follow.
+        s.execute("object.primaryTextFrame", &json!({"ids": frames, "on": false})).unwrap();
+        s.execute("object.fill", &json!({"ids": frames, "swatch": "[Paper]"})).unwrap();
+        let d = doc(&s);
+        for f in &d.story(sid).unwrap().frames {
+            let it = d.item(*f).unwrap();
+            assert_eq!((it.fill.swatch.as_str(), it.text_frame().unwrap().options.primary), ("[Paper]", false));
+        }
+    }
+}
+
+/// A frame on a page that changed sides, and one that took the place of another parent's, follow the parent's frame they
+/// override now. The first keeps the place it has until that one changes.
+#[test]
+fn a_relinked_frame_follows_the_parents_frame_it_overrides_now() {
+    let margins = json!({"top": 36, "bottom": 36, "inside": 90, "outside": 36});
+    let (mut s, sid) = new_document(json!({"pages": 5, "facingPages": true, "margins": margins, "primaryTextFrame": true}));
+    type_words(&mut s, sid, 300);
+    s.execute("layout.pages.delete", &json!({"pages": [0]})).unwrap();
+    let parents = parent_frames(&doc(&s), 0);
+    s.execute("object.effects", &json!({"ids": parents, "opacity": 0.5})).unwrap();
+    let d = doc(&s);
+    for f in &d.story(sid).unwrap().frames {
+        let it = d.item(*f).unwrap();
+        let (parent, shift) = d.primary_frame_for_page(d.page_of_item(*f).unwrap()).unwrap();
+        assert_eq!((it.overrides, it.opacity), (Some(parent), 0.5));
+        assert!((it.bounds().x0 - d.item(parent).unwrap().bounds().x0 - shift.x).abs() < 1e-6);
+        assert_eq!(follows(&d, *f).len(), 7);
+    }
+
+    add_parent_b(&mut s, 20.0);
+    s.execute("layout.pages.applyParent", &json!({"pages": "all", "parent": "B"})).unwrap();
+    let parents = parent_frames(&doc(&s), 1);
+    s.execute("transform.move", &json!({"ids": parents, "dx": 0, "dy": 12})).unwrap();
+    assert_overrides(&doc(&s), sid);
+}

@@ -155,3 +155,88 @@ fn dragging_the_overlays_edge_moves_the_parents_items_in_one_step() {
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(offset(&s, 0), [0.0; 2]);
 }
+
+fn override_on(s: &mut Session, page: usize) -> ItemId {
+    let r = run(s, "layout.overrideParentItems", json!({"page": page}));
+    ItemId(r["ids"][0].as_u64().unwrap())
+}
+
+fn at(s: &Session, id: ItemId) -> Point {
+    s.doc().unwrap().doc.item(id).unwrap().bounds().origin()
+}
+
+fn follows_place(s: &Session, id: ItemId) -> bool {
+    let it = s.doc().unwrap().doc.item(id).unwrap();
+    it.follows.as_ref().is_some_and(|f| f.groups().contains(&designcraft_doc::FollowGroup::Transform))
+}
+
+/// PAG-P05-S15: a local override moves with what its page shows of the parent, in the same step, and goes on following.
+/// One that was moved by hand stays.
+#[test]
+fn overrides_that_follow_their_place_move_with_the_parents_items() {
+    let (mut s, square) = session();
+    let [first, second] = [0, 1].map(|page| override_on(&mut s, page));
+    run(&mut s, "transform.move", json!({"ids": [second.0], "dx": 10, "dy": 0}));
+    let undo = steps(&s);
+    run(&mut s, "layout.parentOffset", json!({"pages": [1], "dx": 20, "dy": -5}));
+    assert_eq!((at(&s, first), at(&s, second)), (Point::new(120.0, 95.0), Point::new(110.0, 100.0)));
+    assert!(follows_place(&s, first) && steps(&s) == undo + 1);
+
+    run(&mut s, "object.fill", json!({"ids": [square.0], "swatch": "[Paper]"}));
+    let fill = |s: &Session, id: ItemId| s.doc().unwrap().doc.item(id).unwrap().fill.swatch.clone();
+    assert_eq!((fill(&s, first), fill(&s, second)), ("[Paper]".to_owned(), "[Paper]".to_owned()));
+    assert_eq!(at(&s, first), Point::new(120.0, 95.0), "a change of the parent item keeps the page's offset");
+    assert!(follows_place(&s, first) && !follows_place(&s, second));
+    run(&mut s, "transform.move", json!({"ids": [square.0], "dx": 1, "dy": 1}));
+    assert_eq!((at(&s, first), at(&s, second)), (Point::new(121.0, 96.0), Point::new(110.0, 100.0)));
+
+    // A drag previews from where it began, and Escape leaves nothing behind.
+    s.begin_interaction("Parent Position").unwrap();
+    for x in [30, 50] {
+        s.preview("layout.parentOffset", json!({"pages": [1], "x": x})).unwrap();
+        assert_eq!(at(&s, first), Point::new(101.0 + f64::from(x), 96.0));
+    }
+    s.cancel_interaction();
+    assert_eq!(at(&s, first), Point::new(121.0, 96.0));
+
+    run(&mut s, "layout.parentOffset", json!({"pages": [1, 2], "reset": true}));
+    assert_eq!((at(&s, first), at(&s, second)), (Point::new(101.0, 101.0), Point::new(110.0, 100.0)));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(at(&s, first), Point::new(121.0, 96.0));
+}
+
+/// An override moved by hand before its own page's offset changes stays, and is the page's own from then on.
+#[test]
+fn an_override_moved_by_hand_stays_when_its_pages_offset_changes() {
+    let (mut s, square) = session();
+    let copy = override_on(&mut s, 0);
+    run(&mut s, "object.fill", json!({"ids": [copy.0], "swatch": "[Paper]"}));
+    run(&mut s, "transform.move", json!({"ids": [copy.0], "dx": 10, "dy": 0}));
+    run(&mut s, "layout.parentOffset", json!({"pages": [1], "dx": 20}));
+    assert_eq!(at(&s, copy), Point::new(110.0, 100.0));
+    assert!(!follows_place(&s, copy));
+    run(&mut s, "transform.move", json!({"ids": [square.0], "dx": 40, "dy": 0}));
+    assert_eq!(at(&s, copy), Point::new(110.0, 100.0));
+}
+
+/// An override of an item of the parent's base stands where the page showed the item, with the offsets of the page and of
+/// the parent page in between, and moves with the page's.
+#[test]
+fn an_override_of_a_base_item_moves_with_the_offsets_along_the_chain() {
+    let (mut s, square) = session();
+    run(&mut s, "layout.parentOffset", json!({"pages": [1], "x": 30, "y": 10}));
+    run(&mut s, "layout.parents.fromSpread", json!({"pages": [0]}));
+    run(&mut s, "layout.pages.applyParent", json!({"pages": [1], "parent": "B"}));
+    run(&mut s, "layout.parentOffset", json!({"pages": [2], "x": 5}));
+    let shown = |s: &Session| {
+        let d = &s.doc().unwrap().doc;
+        d.shown_parent_items(SpreadRef::Doc(1), 0).iter().find(|i| i.item.id == square).map(|i| i.item.bounds().origin() + i.shift)
+    };
+    let place = shown(&s).unwrap();
+    assert_eq!(place, Point::new(135.0, 110.0));
+    let copy = override_on(&mut s, 1);
+    assert_eq!(at(&s, copy), place);
+    assert!(follows_place(&s, copy));
+    run(&mut s, "layout.parentOffset", json!({"pages": [2], "x": 0}));
+    assert_eq!(at(&s, copy), Point::new(130.0, 110.0));
+}

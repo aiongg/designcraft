@@ -424,12 +424,13 @@ impl Random {
     }
 }
 
-/// Edits of a parent item and of its overrides on two facing pages of two spreads, in any order, against a model that
-/// knows small numbers only: when the parent item changes, each field an override follows either still has the value it
-/// last took and takes the new one, or has another and is the page's own from then on.
+/// Edits of a parent item and of its overrides on two facing pages of two spreads, in any order, and of the pages' parent
+/// offsets, against a model that knows small numbers only: when the parent item changes, each field an override follows
+/// either still has the value it last took and takes the new one, or has another and is the page's own from then on. When
+/// a page's offset changes the same goes for the place alone.
 #[test]
 fn generated_edits_leave_each_override_with_what_it_follows() {
-    let (mut took, mut kept) = (0, 0);
+    let (mut took, mut kept, mut moved) = (0, 0, 0);
     for case in 0..60 {
         let mut r = Random(case + 1);
         let mut s = session(5, true);
@@ -440,6 +441,7 @@ fn generated_edits_leave_each_override_with_what_it_follows() {
         }
         let mut parent = [0_i64; 6];
         let mut copies: [Option<Local>; 2] = [None, None];
+        let mut offsets = [0_i64; 2];
         let mut log = Vec::new();
         for _ in 0..16 {
             let (page, field) = (r.below(2), r.below(6));
@@ -464,7 +466,25 @@ fn generated_edits_leave_each_override_with_what_it_follows() {
                 (2..=5, None) => {
                     log.push(format!("override on {page}"));
                     let id = ids(&run(&mut s, OVERRIDE, json!({"page": [1, 3][page]})))[0];
-                    copies[page] = Some(Local { id, now: parent, took: parent, follows: [true; 6] });
+                    let mut now = parent;
+                    now[1] += offsets[page];
+                    copies[page] = Some(Local { id, now, took: now, follows: [true; 6] });
+                }
+                (6, _) if value != offsets[page] => {
+                    log.push(format!("offset {value} on {page}"));
+                    let before = doc(&s).clone();
+                    run(&mut s, "layout.parentOffset", json!({"pages": [[2, 4][page]], "x": value * 10}));
+                    run(&mut s, "edit.undo", json!({}));
+                    assert!(before == *doc(&s), "case {case}: one undo step\n{log:#?}");
+                    run(&mut s, "edit.redo", json!({}));
+                    let by = value - std::mem::replace(&mut offsets[page], value);
+                    if let Some(copy) = copies[page].as_mut().filter(|copy| copy.follows[1]) {
+                        copy.follows[1] = copy.now[1] == copy.took[1];
+                        if copy.follows[1] {
+                            (copy.now[1], copy.took[1]) = (copy.now[1] + by, copy.took[1] + by);
+                            moved += 1;
+                        }
+                    }
                 }
                 _ if value != parent[field] => {
                     log.push(format!("{name} {value} on the parent"));
@@ -474,11 +494,12 @@ fn generated_edits_leave_each_override_with_what_it_follows() {
                     assert!(before == *doc(&s), "case {case}: one undo step\n{log:#?}");
                     run(&mut s, "edit.redo", json!({}));
                     parent[field] = value;
-                    for copy in copies.iter_mut().flatten() {
+                    for (copy, offset) in copies.iter_mut().zip(offsets).filter_map(|(copy, offset)| Some((copy.as_mut()?, offset))) {
                         for f in (0..6).filter(|f| copy.follows[*f]).collect::<Vec<_>>() {
                             copy.follows[f] = copy.now[f] == copy.took[f];
                             if copy.follows[f] {
-                                (copy.now[f], copy.took[f]) = (parent[f], parent[f]);
+                                let new = parent[f] + if f == 1 { offset } else { 0 };
+                                (copy.now[f], copy.took[f]) = (new, new);
                                 took += 1;
                             } else {
                                 kept += 1;
@@ -508,5 +529,5 @@ fn generated_edits_leave_each_override_with_what_it_follows() {
             doc(&s).check().unwrap();
         }
     }
-    assert!(took > 500 && kept > 30, "the cases reach both: {took} taken, {kept} kept");
+    assert!(took > 400 && kept > 30 && moved > 15, "the cases reach all: {took} taken, {kept} kept, {moved} moved");
 }
