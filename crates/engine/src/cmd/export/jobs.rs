@@ -25,7 +25,7 @@ use crate::cmd::{CommandSpec, bad};
 use crate::snapshot::Snapshot;
 use crate::{EngineError, Result, Session};
 
-/// Finished jobs remembered; the oldest goes first.
+/// Finished jobs remembered; the oldest goes first. One that failed stays until it is dismissed: nobody may have seen it.
 const MAX_FINISHED: usize = 50;
 
 const CANCELLED: &str = "export cancelled";
@@ -636,9 +636,10 @@ impl Jobs {
     }
 
     fn drop_old(&mut self) {
-        let mut over = self.list.iter().filter(|s| s.lock().state.finished()).count().saturating_sub(MAX_FINISHED);
+        let goes = |s: &Arc<Shared>| matches!(s.lock().state, JobState::Done | JobState::Cancelled);
+        let mut over = self.list.iter().filter(|s| goes(s)).count().saturating_sub(MAX_FINISHED);
         self.list.retain(|s| {
-            let old = over > 0 && s.lock().state.finished();
+            let old = over > 0 && goes(s);
             over -= usize::from(old);
             !old
         });

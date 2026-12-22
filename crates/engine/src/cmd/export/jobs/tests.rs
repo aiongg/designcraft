@@ -198,6 +198,23 @@ fn no_command_opens_a_file_an_export_is_to_write() {
     s.wait_for_exports();
 }
 
+/// However many exports follow, one that failed is there to be found; the others make way.
+#[test]
+fn a_failure_is_remembered_until_it_is_dismissed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session_with_pages(1);
+    let path = file(&dir, "a.html");
+    let failed = queue_run(&mut s, &path, |_, _| Err(EngineError::Other("unreadable image".into())));
+    let fine = queue_run(&mut s, &path, |_, _| Ok(json!({})));
+    for _ in 0..=MAX_FINISHED {
+        s.wait_for_exports();
+        queue_run(&mut s, &path, |_, _| Ok(json!({})));
+    }
+    assert!(s.export_job(failed).is_some() && s.export_job(fine).is_none());
+    s.wait_for_exports();
+    s.execute("file.export.dismiss", &json!({"id": failed})).unwrap();
+}
+
 /// A user preset named in a queued export is read when the export starts, not when its turn comes.
 #[test]
 fn a_waiting_export_keeps_the_presets_it_started_with() {

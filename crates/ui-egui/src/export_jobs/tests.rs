@@ -214,7 +214,11 @@ fn only_closing_its_progress_cancels_a_foreground_export() {
     app.session.prefs.export_in_background = false;
     let gate = Gate::hold(&path, ExportStep::Preparing);
     let doc = uid(&app);
+    // A dialog that shows a choice before OK.
+    let opened = std::mem::replace(&mut app.ui.language, "de".into());
+    app.ui.dialog = Some(Dialog::new("preferences", json!({"openedLanguage": opened})));
     let id = app.start_export(request(json!({})), path.clone(), doc).unwrap()["job"].as_u64().unwrap();
+    assert_eq!(app.ui.language, opened, "the dialog in its way was cancelled, not dropped");
     gate.reached();
     let cancelling = |app: &DesignApp| app.session.export_job(id).unwrap().cancelling;
     let shown = |app: &DesignApp| app.ui.dialog.as_ref().unwrap().id.clone();

@@ -166,13 +166,17 @@ impl DesignApp {
             return self.end_export(ExportDone { request, path, document, end }, None);
         }
         params["background"] = json!(true);
+        // Before the export takes the document: a preview in it is no part of it.
+        let foreground = !in_background(self);
+        if foreground && self.ui.dialog.is_some() {
+            crate::dialogs::make_way(self);
+        }
         let started = self.run(request.command, params);
         let Some(id) = started.as_ref().ok().and_then(|r| r["job"].as_u64()) else {
             return self.end_export(ExportDone { request, path, document, end: ended(started) }, None);
         };
-        if !in_background(self) {
+        if foreground {
             self.exports.foreground = Some(id);
-            self.ui.dialog = None;
         }
         self.exports.runs.push(Run { id, request, path, document });
         self.keep_foreground_export();
@@ -283,7 +287,7 @@ impl DesignApp {
                 {
                     dialog.fields.insert("status".into(), json!(e));
                     dialog.announce_status = true;
-                    self.ui.dialog = Some(dialog);
+                    self.put_up(dialog);
                 }
                 Err(e.clone())
             }
@@ -351,6 +355,14 @@ impl DesignApp {
         self.exports.quit = None;
         self.exports.failed_in_quit = None;
         self.cancel_quit();
+    }
+
+    /// Opens `dialog`, ending the one that is open as its Cancel does.
+    fn put_up(&mut self, dialog: Dialog) {
+        if self.ui.dialog.is_some() {
+            crate::dialogs::make_way(self);
+        }
+        self.ui.dialog = Some(dialog);
     }
 
     /// Shows the progress dialog of the foreground export whenever no other dialog is up: one that took its place says
@@ -475,7 +487,7 @@ impl DesignApp {
             let count = self.session.export_jobs().iter().filter(|j| !j.state.finished()).count();
             self.exports.quit = Some(QuitWait::Asking);
             self.exports.failed_in_quit = None;
-            self.ui.dialog = Some(Dialog::new(crate::dialogs::export::QUIT, json!({"count": count, "cancelExports": false})));
+            self.put_up(Dialog::new(crate::dialogs::export::QUIT, json!({"count": count, "cancelExports": false})));
         }
         true
     }
@@ -495,7 +507,7 @@ impl DesignApp {
         let mut fields = serde_json::to_value(job).unwrap_or_default();
         fields["again"] = json!(again);
         fields["options"] = json!(self.exports.failed.iter().any(|f| f.id == job.id && f.request.dialog.is_some()));
-        self.ui.dialog = Some(Dialog::new(crate::dialogs::export::DETAILS, fields));
+        self.put_up(Dialog::new(crate::dialogs::export::DETAILS, fields));
     }
 
     /// The file name an export of the active document proposes: the document's name, or with Use
@@ -657,7 +669,7 @@ pub(crate) fn ask_before_closing(app: &mut DesignApp, index: usize) -> bool {
         return false;
     }
     let fields = json!({"uid": st.uid, "title": st.title(), "cancelExport": false});
-    app.ui.dialog = Some(Dialog::new(crate::dialogs::export::CLOSE, fields));
+    app.put_up(Dialog::new(crate::dialogs::export::CLOSE, fields));
     true
 }
 
@@ -703,7 +715,7 @@ pub(crate) fn command(app: &mut DesignApp, id: &str, p: &Value) -> Result<Value,
                 app.run("file.activate", json!({"index": index}))?;
                 dialog.fields.insert(EXPORT_PATH.into(), json!(path));
                 dialog.fields.remove("status");
-                app.ui.dialog = Some(dialog);
+                app.put_up(dialog);
                 return Ok(Value::Null);
             }
             if id == "app.exportElsewhere" {

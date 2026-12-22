@@ -257,6 +257,11 @@ fn a_failed_background_export_fails_the_script() {
     assert!(report["error"].as_str().is_some_and(|e| e.contains("a.html")), "{report}");
     let run = cli().args(["run", "--sample", "--cmd", &format!("file.export={}", export("missing/b.html"))]).output().unwrap();
     assert!(!run.status.success());
+    // A step that fails ends the run, not the export before it.
+    let run = cli().args(["run", "--sample", "--cmd", &format!("file.export={}", export("before.html")), "--cmd", "no.such={}"]).output().unwrap();
+    assert!(!run.status.success() && dir.join("before.html").exists());
+    let wrote = String::from_utf8_lossy(&run.stdout).lines().any(|l| l.contains("\"wrote\"") && l.contains("before.html"));
+    assert!(wrote, "{run:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
