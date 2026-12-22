@@ -406,7 +406,7 @@ fn document_setup(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
                 }
             });
         });
-        // Adjust Layout sets `adjustLayout` and accepts at once.
+        // Adjust Layout sets `adjustLayout` and accepts at once; OK leaves it out.
         Row::new().id_salt("document_setup_adjust").fill_width().show(ui, |ui, _| {
             Icon::new(IconSpec::svg(crate::icons::id("info"))).id_salt("document_setup_info").show(ui);
             message(ui, &tr("Adjust page elements to document changes"));
@@ -705,7 +705,9 @@ mod tests {
         assert_eq!(sent.len(), 1, "{sent:?}");
         let p = &sent[0].1;
         assert_eq!(p["margins"]["top"], 10.0);
-        assert_eq!(p["adjustLayout"], false);
+        // PAG-P08 rule 23: without the parameter the setting decides, and it is off here.
+        assert!(p.get("adjustLayout").is_none(), "OK leaves the adjustment to the document's setting");
+        assert!(!h.state().session.doc().unwrap().doc.settings.layout_adjustment.enabled);
         assert!(p["width"].as_f64().unwrap() > p["height"].as_f64().unwrap());
     }
 

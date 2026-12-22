@@ -212,9 +212,10 @@ impl<'a> PageCell<'a> {
         self
     }
 
-    /// A drag that starts on the cell carries `payload`, shown as the badge `name`.
-    pub(super) fn drags(mut self, payload: PageDrag, name: impl Into<Label>) -> Self {
-        self.drag = Some((payload, name.into()));
+    /// A drag that starts on the cell carries `payload`, shown as the badge `name`. None starts while `naming` holds the
+    /// press for Select by Name.
+    pub(super) fn drags(mut self, naming: Naming, payload: PageDrag, name: impl Into<Label>) -> Self {
+        self.drag = (!naming.held).then(|| (payload, name.into()));
         self
     }
 
@@ -767,12 +768,10 @@ fn parent_tile(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document
     let mut icon = ParentIcon::new(app, &ctx, doc, p, row, ui.is_rect_visible(tile));
     let short = row.prefix.clone().unwrap_or_else(|| row.label.clone());
     let (hover_fill, ink) = (t.hover, t.text_strong);
-    let mut cell = described(PageCell::button(row.label.clone()), std::mem::take(&mut icon.told));
+    let cell = described(PageCell::button(row.label.clone()), std::mem::take(&mut icon.told));
     let held = p.tiles_naming.held;
-    if !held {
-        cell = cell.drags(PageDrag::Parent { parent: id, pages: p.selected_pages.clone() }, row.label.clone());
-    }
     let out = cell
+        .drags(p.tiles_naming, PageDrag::Parent { parent: id, pages: p.selected_pages.clone() }, row.label.clone())
         .id_salt(("pages_parent", id.map(|id| id.0)))
         .chosen(active)
         .fills_selection(Vec2::ZERO, 0)
@@ -849,6 +848,9 @@ fn pages(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &
             act.run(app, doc, &p.layouts);
         }
     });
+    if p.pages_naming.held {
+        *drop = None;
+    }
     by_name.end(ui);
 }
 
@@ -1124,12 +1126,9 @@ fn page(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &P
     let told = Told { selected, targeted: p.target == Some(abs), label, icons }.words(&app.ui.language);
     let label = label.and_then(|(label, from)| Some((LabelBar::new(label, &Tokens::get(&ctx))?, from)));
     let tex = (p.thumbnails && ui.is_rect_visible(at)).then_some(id).flatten().and_then(|id| thumb(app, &ctx, ThumbOf::Page(id), p.th));
-    let mut cell = described(PageCell::button(format!("Page {name}")), told);
     let held = p.pages_naming.held;
-    if !held {
-        cell = cell.drags(PageDrag::Pages(drag_pages), badge);
-    }
-    let out = cell
+    let out = described(PageCell::button(format!("Page {name}")), told)
+        .drags(p.pages_naming, PageDrag::Pages(drag_pages), badge)
         .id_salt(("pages_page", abs))
         .chosen(selected)
         .takes(takes_parent, false)
@@ -1236,9 +1235,11 @@ fn spread_badge(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
     let at = Rect::from_center_size(center, vec2(galley.size().x + 7.0, 12.5));
     let len = doc.spreads.get(si).map_or(1, |sp| sp.pages.len());
     let dragged = if len > 1 { crate::i18n::count_label(&app.ui.language, "pages", len) } else { label.clone() };
-    let mut cell = PageCell::button(spoken.unwrap_or_else(|| label.clone()))
-        .id_salt(("pages_spread_label", si))
-        .drags(PageDrag::Pages((first..first.saturating_add(len)).collect()), dragged);
+    let mut cell = PageCell::button(spoken.unwrap_or_else(|| label.clone())).id_salt(("pages_spread_label", si)).drags(
+        p.pages_naming,
+        PageDrag::Pages((first..first.saturating_add(len)).collect()),
+        dragged,
+    );
     if galley.elided {
         cell = cell.tooltip(label);
     }

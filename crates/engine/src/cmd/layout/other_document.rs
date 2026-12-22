@@ -200,7 +200,7 @@ pub(super) fn copy_pages(d: &mut Document, src: &Document, pages: &[usize], at: 
         let Some(from) = src.page(abs) else { continue };
         // The other pages of its spread keep their objects and guides when its width changes.
         if let Some((si, pi)) = page_loc_by_id(d, id) {
-            super::pages::resize_spread_page(d, SpreadRef::Doc(si), pi, Some(from.width), Some(from.height), 0);
+            super::pages::resize_spread_page(d, SpreadRef::Doc(si), pi, (Some(from.width), Some(from.height)), 0, None);
         }
         let Some((si, pi)) = page_loc_by_id(d, id) else { continue };
         let pg = &mut Arc::make_mut(&mut d.spreads[si]).pages[pi];

@@ -45,10 +45,10 @@ impl Serialize for PageLabel {
     }
 }
 
-/// For a `color_label` field: a name this build doesn't know reads as no label, so the document
-/// still opens.
+/// For a `color_label` field: anything but a name this build knows reads as no label, so the
+/// document still opens.
 pub(crate) fn read<'de, D: Deserializer<'de>>(d: D) -> Result<Option<PageLabel>, D::Error> {
-    Ok(Option::<String>::deserialize(d)?.and_then(|n| PageLabel::named(&n)))
+    Ok(serde_json::Value::deserialize(d)?.as_str().and_then(PageLabel::named))
 }
 
 /// Where a page's shown label comes from.
@@ -89,6 +89,8 @@ impl Document {
 mod tests {
     use std::sync::Arc;
 
+    use serde_json::json;
+
     use super::*;
     use crate::SpreadId;
     use crate::build::NewDocument;
@@ -123,7 +125,7 @@ mod tests {
     }
 
     #[test]
-    fn labels_survive_saving_and_an_unknown_name_reads_as_none_set() {
+    fn labels_survive_saving_and_a_damaged_one_reads_as_none_set() {
         let d = Document::new(&NewDocument::default());
         let mut page = d.spreads[0].pages[0].clone();
         let unlabelled = serde_json::to_value(&page).unwrap();
@@ -133,8 +135,10 @@ mod tests {
             let back: Page = serde_json::from_value(serde_json::to_value(&page).unwrap()).unwrap();
             assert_eq!(back.color_label, label);
         }
-        let mut odd = unlabelled;
-        odd["colorLabel"] = "Mauve".into();
-        assert_eq!(serde_json::from_value::<Page>(odd).unwrap().color_label, None);
+        for damaged in [json!("Mauve"), json!(""), json!(null), json!(5), json!(true), json!(["Red"]), json!({"a": 1})] {
+            let mut odd = unlabelled.clone();
+            odd["colorLabel"] = damaged.clone();
+            assert_eq!(serde_json::from_value::<Page>(odd).unwrap().color_label, None, "{damaged}");
+        }
     }
 }

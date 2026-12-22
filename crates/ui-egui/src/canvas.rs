@@ -73,9 +73,10 @@ use text_overlay::{draw_text_selection, hidden_character_marks};
 use tool_overlays::draw_tool_overlays;
 use view::present_fit;
 pub use view::{
-    PageBox, PageStep, apply_view_request, apply_view_shifts, can_go_through_history, current_page, current_parent_page, current_slot,
-    current_spread, current_spread_page, drop_point, fit, go_through_history, go_to_destination, go_to_page, go_to_spread_rect, keep_views_in_place,
-    page_box, page_box_go, page_target, set_zoom, show_page, show_parent, show_spread, step_ends, step_page, step_spread, view_centre, zoom_at,
+    PageBox, PageStep, apply_view_request, apply_view_shifts, can_go_through_history, current_page, current_parent, current_parent_page,
+    current_slot, current_spread, current_spread_page, drop_point, fit, go_through_history, go_to_destination, go_to_page, go_to_spread_rect,
+    keep_views_in_place, page_box, page_box_go, page_target, set_zoom, show_page, show_parent, show_spread, step_ends, step_page, step_spread,
+    view_centre, zoom_at,
 };
 pub(crate) use view::{page_in_view, target_page, targeted_page};
 

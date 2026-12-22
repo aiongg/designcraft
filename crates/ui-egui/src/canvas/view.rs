@@ -59,6 +59,9 @@ pub fn show_spread(app: &mut DesignApp, r: SpreadRef) {
     let Some(st) = app.session.active() else { return };
     let Some(b) = st.canvas_layout().slot(r).map(|s| s.bounds) else { return };
     clear_target(app);
+    if matches!(r, SpreadRef::Parent(_)) {
+        crate::panels::pages::canvas_took_parent(app);
+    }
     match app.canvas_rect {
         Some(rect) => fit_bounds(app, rect, b),
         None => {
@@ -155,6 +158,9 @@ pub(super) fn target_pressed_page(app: &mut DesignApp, p: Point, picked: Option<
     let page = st.doc.spread(sr).and_then(|sp| sp.pages.iter().min_by(|a, b| gap(a).total_cmp(&gap(b)))).map(|pg| pg.id);
     if let Some(page) = page {
         target_page(app, page);
+        if matches!(sr, SpreadRef::Parent(_)) {
+            crate::panels::pages::canvas_took_parent(app);
+        }
     }
 }
 
@@ -222,26 +228,32 @@ pub fn apply_view_shifts(app: &mut DesignApp) {
     hidden::settle(app);
 }
 
-/// The spread under the view centre (a parent spread while parents are edited).
+/// The targeted page's spread, else the one under the view centre (a parent spread while parents
+/// are edited).
 pub fn current_spread(app: &DesignApp) -> Option<SpreadRef> {
     let st = app.session.active()?;
     let layout = st.canvas_layout();
     Some(layout.slots.get(current_slot(app, &layout)?)?.spread)
 }
 
-/// The spread nearest the view centre and the centre in that spread's coordinates.
+/// The current spread and the point, in its coordinates, that stands for the middle of the view:
+/// that middle while it is over the spread, else the centre of the targeted page.
 pub fn view_centre(app: &DesignApp) -> Option<(SpreadRef, Point)> {
     let st = app.session.active()?;
     let layout = st.canvas_layout();
-    let slot = layout.slots.get(current_slot(app, &layout)?)?;
     let v = app.view()?;
     let r = app.canvas_rect?;
+    if let Some(h) = held_target(app, &layout).filter(|h| !h.in_middle) {
+        let spread = layout.slots.get(h.slot)?.spread;
+        return Some((spread, st.doc.spread(spread)?.pages.get(h.page)?.bounds().center()));
+    }
+    let slot = layout.slots.get(slot_near_centre(v, r, &layout)?)?;
     let c = Point::new(v.origin.x + r.width() as f64 / 2.0 / v.zoom, v.origin.y + r.height() as f64 / 2.0 / v.zoom);
     Some((slot.spread, slot.to_spread(c)))
 }
 
-/// Where a file dropped on the window lands: the spread under the pointer, or under the view
-/// centre when the pointer isn't over the canvas, and that point in spread coordinates.
+/// Where a file dropped on the window lands: the spread under the pointer and that point in its
+/// coordinates, or [`view_centre`] when the pointer isn't over the canvas.
 pub fn drop_point(app: &DesignApp, screen: Option<Pos2>) -> Option<(SpreadRef, Point)> {
     let rect = app.canvas_rect?;
     let Some(pos) = screen.filter(|p| rect.contains(*p)) else { return view_centre(app) };
@@ -281,7 +293,16 @@ pub fn current_spread_page(app: &DesignApp) -> Option<(SpreadRef, usize)> {
     Some((slot.spread, pg))
 }
 
-/// The selected parent page, or the parent page under the view centre.
+/// The parent (index in `doc.parents`) of the targeted parent page, else the one under the view
+/// centre, while parents are edited: what the page box and the Pages panel show as current. A page
+/// the Page tool holds selected doesn't count.
+pub fn current_parent(app: &DesignApp) -> Option<usize> {
+    let (SpreadRef::Parent(i), _) = current_spread_page(app)? else { return None };
+    Some(i)
+}
+
+/// The parent page a command on the selected page acts on: the one the Page tool selected, else the
+/// current one.
 pub fn current_parent_page(app: &DesignApp) -> Option<(usize, usize)> {
     let (SpreadRef::Parent(si), pi) = page_target(app)? else { return None };
     Some((si, pi))
@@ -310,8 +331,8 @@ pub fn page_box(app: &DesignApp) -> Option<PageBox> {
     let pages = st.doc.page_count();
     let mut names: Vec<String> = (0..pages).map(|i| app.session.page_label(i)).collect();
     names.extend(st.doc.parents.iter().map(|p| p.parent.as_ref().map(|i| i.label()).unwrap_or_default()));
-    let current = match current_parent_page(app) {
-        Some((pi, _)) => pages + pi,
+    let current = match current_parent(app) {
+        Some(pi) => pages + pi,
         None => current_page(app).unwrap_or(0).min(pages.saturating_sub(1)),
     };
     Some(PageBox { names, current, pages, parents: st.doc.parents.iter().map(|p| p.id).collect() })
@@ -399,12 +420,7 @@ pub enum PageStep {
 fn step_position(app: &DesignApp) -> Option<(usize, usize)> {
     let st = app.session.active()?;
     Some(if st.editing_parents {
-        // Not `current_parent_page`: a parent page the Page tool holds selected would pin the steps.
-        let cur = match current_spread_page(app) {
-            Some((SpreadRef::Parent(i), _)) => i,
-            _ => 0,
-        };
-        (cur, st.doc.parents.len())
+        (current_parent(app).unwrap_or(0), st.doc.parents.len())
     } else {
         (current_page(app).unwrap_or(0), st.doc.page_count())
     })
@@ -447,6 +463,7 @@ pub fn step_page(app: &mut DesignApp, step: PageStep) -> Option<String> {
         let id = app.session.active()?.doc.parents.get(to)?.id;
         let (page, label) = parent_page_and_label(app, id)?;
         centre_spread_page(app, SpreadRef::Parent(to), 0);
+        crate::panels::pages::canvas_took_parent(app);
         if let Some(page) = page {
             target_page(app, page);
         }
@@ -706,8 +723,8 @@ pub fn apply_view_request(app: &mut DesignApp, p: &Value) {
     if let Some(r) = p.get("showSpread").and_then(|v| serde_json::from_value::<SpreadRef>(v.clone()).ok()) {
         show_spread(app, r);
     }
-    // Power Zoom (Hand tool, Alt-press): zoom out to the spread, aim a view-sized rectangle, zoom
-    // back in where it was released.
+    // Power Zoom (Hand tool, Alt-press): zoom out to the spread in the middle of the view, aim a
+    // view-sized rectangle, zoom back in where it was released.
     if let Some(phase) = p.get("powerZoom").and_then(Value::as_str) {
         let at = p.get("at").and_then(Value::as_array).map(|a| Point::new(a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0)));
         match phase {
@@ -715,7 +732,13 @@ pub fn apply_view_request(app: &mut DesignApp, p: &Value) {
                 if let (Some(v), Some(rect)) = (app.view().copied(), app.canvas_rect) {
                     let centre = Xf::new(rect, &v).to_canvas(rect.center());
                     app.power_zoom = Some((v.zoom, at.unwrap_or(centre)));
-                    fit(app, rect, "spread");
+                    let middle = app.session.active().map(|st| st.canvas_layout()).and_then(|layout| {
+                        let slot = layout.slots.get(slot_near_centre(&v, rect, &layout)?)?;
+                        Some(slot.bounds)
+                    });
+                    if let Some(bounds) = middle {
+                        fit_bounds(app, rect, bounds);
+                    }
                 }
             }
             "move" => {
