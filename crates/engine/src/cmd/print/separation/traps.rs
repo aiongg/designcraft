@@ -4,7 +4,7 @@
 use craft_prepress::{Band, Fallback};
 use designcraft_compose::Cache;
 use designcraft_doc::Document;
-use designcraft_pdf::{PdfOptions, inked_images, page_sheets};
+use designcraft_pdf::{PdfOptions, sheet_images, page_sheets};
 use serde_json::{Value, json};
 
 use crate::trapping;
@@ -26,8 +26,8 @@ pub(in crate::cmd::print) fn sheets(doc: &Document, opts: &PdfOptions, pages: Op
 pub(in crate::cmd::print) fn sheets_with_images(doc: &Document, cache: &Cache, opts: &PdfOptions, pages: Option<&[usize]>) -> Result<Vec<Sheet>> {
     let mut sheets = sheets(doc, opts, pages)?;
     let opts = PdfOptions { pages: pages.map(<[usize]>::to_vec), ..opts.clone() };
-    let images = inked_images(doc, cache, &opts).map_err(|e| e.to_string())?;
-    sheets.iter_mut().zip(images).for_each(|(sheet, images)| sheet.inked = images);
+    let images = sheet_images(doc, cache, &opts).map_err(|e| e.to_string())?;
+    sheets.iter_mut().zip(images).for_each(|(sheet, images)| sheet.images = images);
     Ok(sheets)
 }
 

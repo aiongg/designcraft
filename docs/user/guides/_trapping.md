@@ -30,7 +30,7 @@ These options of a trap preset are for placed images:
 - **Trap Objects To Images:** traps where an object touches an image.
 - **Trap Images To Images:** traps where two images touch.
 - **Trap Images Internally:** traps between the colors inside an image. It is off at first, because it can spoil a photo.
-- **Trap 1-Bit Images:** traps around 1-bit images, where every pixel is either ink or nothing. They don't use **Trap Placement**, and the option doesn't reach 1-bit images inside a placed PDF.
+- **Trap 1-Bit Images:** traps around images with one bit per pixel, such as scanned line art. They don't use **Trap Placement**, and the option doesn't reach 1-bit images inside a placed PDF.
 
 Some things on the page count as objects, not as images, so the image options change nothing between them and other objects:
 
