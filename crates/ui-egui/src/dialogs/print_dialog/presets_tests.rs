@@ -257,20 +257,15 @@ fn the_manager_gives_the_dialog_back() {
 fn the_summary_names_a_presets_unknown_option() {
     const WARNING: &str = "Warning: preset option `futureOption` isn't available in this version";
     let mut app = kit::app(2, false);
-    save(&mut app, "Later", &json!({"copies": 2, "futureOption": true}));
+    save(&mut app, "Later", &json!({"copies": 237, "futureOption": true}));
     app.ui.dialog = Some(super::draft(&mut app, json!({"preset": "Later", "section": "summary"})));
     let mut h = kit::harness(app);
     assert!(says(&h, WARNING));
-    // The row's caption is a node of its own, with its text as its value.
-    let copies = |h: &egui_kittest::Harness<'_, DesignApp>| {
-        let mut values = h.query_all_by_label_contains("Copies").filter_map(|node| node.value());
-        values.find(|value| value != "Copies").unwrap_or_default()
-    };
-    assert_eq!(copies(&h), "2");
-    h.state_mut().ui.dialog.as_mut().unwrap().set_field("copies", json!(4));
+    assert!(says(&h, "237"), "the preset's copies");
+    h.state_mut().ui.dialog.as_mut().unwrap().set_field("copies", json!(481));
     kit::steps(&mut h, 2);
     assert!(says(&h, WARNING) && held(h.state(), kit::draft(&h)).is_none());
-    assert_eq!(copies(&h), "4", "the draft's own settings count");
+    assert!(says(&h, "481") && !says(&h, "237"), "the draft's own settings count");
     h.state_mut().ui.dialog.as_mut().unwrap().set_field("preset", json!(DOCUMENT_PRINT_SETTINGS));
     kit::steps(&mut h, 2);
     assert!(!says(&h, WARNING));
