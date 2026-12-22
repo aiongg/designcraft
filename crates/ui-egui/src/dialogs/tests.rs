@@ -1773,10 +1773,13 @@ fn pdf_export_defaults() {
     assert!(!d.fields.keys().any(|key| key.to_lowercase().contains("password")), "no password is there until one is typed");
     assert_eq!(d.fields["preset"].as_str(), Some("Desktop Printing"));
     assert_eq!(d.fields["standard"].as_str(), Some("none"));
-    // The defaults are the Desktop Printing preset's.
-    let mut preset = d.clone();
+    // The defaults are the Desktop Printing preset's, in the draft as the dialog opens it: the offset in the document's
+    // unit, with its exact points beside it.
+    let mut opened = d.clone();
+    marks_bleed::open(&mut opened, None);
+    let mut preset = opened.clone();
     apply_pdf_preset(&mut preset, "Desktop Printing");
-    assert_eq!(preset.fields, d.fields);
+    assert_eq!(preset.fields, opened.fields);
     assert_eq!(d.fields["colorPpi"].as_str(), Some("300"));
     assert_eq!(d.fields["monoAbove"].as_str(), Some("1800"));
     assert_eq!(d.fields["flatten"].as_str(), Some(""));
