@@ -288,11 +288,6 @@ fn version(r: &Reader, standard: Standard) -> (Option<Compatibility>, bool) {
         version = standard.default_version();
         why = Some(format!(" for {}", standard.label()));
     }
-    // The writer makes PDF 1.3 only of a standard that flattens the whole file.
-    if version == Compatibility::Pdf13 && !standard.flattens() {
-        version = Compatibility::Pdf14;
-        why = Some(", with its transparency flattened".to_owned());
-    }
     if let Some(why) = why {
         r.note(KEY, format!("PDF {} is written as PDF {}{why}", shown(&level.to_string()), version.id()));
     }
