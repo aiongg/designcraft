@@ -10,7 +10,7 @@ use crate::DesignApp;
 use craft_behavior::ColumnWidth;
 use craft_ui_panels::sections::{GroupBox, Section};
 use craft_ui_widgets::buttons::Button;
-use craft_ui_widgets::choice::Segmented;
+use craft_ui_widgets::choice::{Checkbox, Segmented};
 use craft_ui_widgets::contract::{Bind, Entry, Pad, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::{Icon, Shade, Text};
 use craft_ui_widgets::form::FieldGroup;
@@ -294,9 +294,45 @@ const BLEED_COLUMNS: &[ColumnWidth] = &[
     ColumnWidth::Content,
 ];
 
+/// Document Setup's draft flag for "Use current composition rules".
+pub(super) const USE_CURRENT_RULES: &str = "useCurrentCompositionRules";
+
+/// What the current composition rules change in a document of revision 1, a clause each for the
+/// hint under "Use current composition rules". A change gated on
+/// [`designcraft_doc::Document::composition_revision`] adds its clause here.
+const COMPOSITION_CHANGES: &[&str] = &["paragraph rules, borders and shading follow the text and its font, and Keep In Frame moves the text down"];
+
+/// The hint under "Use current composition rules", naming `changes`.
+fn composition_hint(lang: &str, changes: &[&str]) -> String {
+    if changes.is_empty() {
+        return crate::i18n::tr(lang, "No composition rules differ yet.").to_owned();
+    }
+    let clauses: Vec<&str> = changes.iter().map(|clause| crate::i18n::tr(lang, clause)).collect();
+    crate::i18n::tr(lang, "Changes how some text composes in documents made with earlier versions: {changes}.")
+        .replace("{changes}", &clauses.join("; "))
+}
+
+/// "Use current composition rules" and its hint. Only a document with earlier rules (`earlier`)
+/// can change it, and only to on.
+fn composition_rules(ui: &mut Ui, d: &mut Dialog, lang: &str, earlier: bool) {
+    let hint = composition_hint(lang, COMPOSITION_CHANGES);
+    let description = if earlier { hint.clone() } else { crate::i18n::tr(lang, "This document already uses the current rules").to_owned() };
+    let on = !earlier || d.b(USE_CURRENT_RULES);
+    let out = Checkbox::new(Bind::given(on))
+        .label(crate::i18n::tr(lang, "Use current composition rules").to_owned())
+        .description(description)
+        .id_salt("document_setup_composition_rules")
+        .enabled(earlier)
+        .show(ui);
+    if let Some(next) = out.events.committed().copied().filter(|next| *next != on) {
+        d.fields.insert(USE_CURRENT_RULES.into(), json!(next));
+    }
+    message(ui, &hint);
+}
+
 /// File › Document Setup: intent, pages, start page, binding and the facing pages and primary text frame flags, then Page
-/// Size, Margins, Bleed and Slug and Adjust Layout. Adjust Layout accepts the dialog at once with `adjustLayout` set, so the
-/// objects follow the new size.
+/// Size, Margins, Bleed and Slug, the composition rules and Adjust Layout. Adjust Layout accepts the dialog at once with
+/// `adjustLayout` set, so the objects follow the new size.
 fn document_setup(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
@@ -318,6 +354,7 @@ fn document_setup(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
     ];
     let facing = d.b("facingPages");
     let (inside, outside) = if facing { ("Inside:", "Outside:") } else { ("Left:", "Right:") };
+    let earlier_rules = super::has_earlier_composition_rules(app);
     let mut adjust = false;
     Stack::new().id_salt("document_setup").fill_width().show(ui, |ui, _| {
         FieldGroup::new(tr("Document Setup")).id_salt("document_setup_fields").show(ui, |ui, _| {
@@ -406,6 +443,7 @@ fn document_setup(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
                 }
             });
         });
+        Stack::new().id_salt("document_setup_composition").fill_width().show(ui, |ui, _| composition_rules(ui, d, &lang, earlier_rules));
         // Adjust Layout sets `adjustLayout` and accepts at once.
         Row::new().id_salt("document_setup_adjust").fill_width().show(ui, |ui, _| {
             Icon::new(IconSpec::svg(crate::icons::id("info"))).id_salt("document_setup_info").show(ui);

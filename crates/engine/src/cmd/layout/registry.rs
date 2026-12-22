@@ -459,7 +459,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Document Setup…",
             ["File"],
             Some("Cmd+Alt+P"),
-            "{width?, height?, pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (unlocked objects and ruler guides follow the new page size and margins; locked items, items on locked layers and locked guides keep their size and their place on the page)} → the document setup (margins: the first page's)",
+            "{width?, height?, pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (unlocked objects and ruler guides follow the new page size and margins; locked items, items on locked layers and locked guides keep their size and their place on the page), compositionRevision?: 2 (as doc.setCompositionRevision sets it)} → the document setup (margins: the first page's; compositionRevision: which composition rules lay out its text)",
             has_doc,
             |s, p| {
                 const ID: &str = "layout.documentSetup";
@@ -475,6 +475,9 @@ pub fn specs() -> Vec<CommandSpec> {
                 let intent: Option<designcraft_doc::Intent> = p.get("intent").and_then(|v| serde_json::from_value(v.clone()).ok());
                 let pages = p.get("pages").and_then(Value::as_u64).map(|n| n.clamp(1, 9999) as usize);
                 let adjust = p.get("adjustLayout").and_then(Value::as_bool).unwrap_or(false);
+                let current = s.doc()?.doc.composition_revision();
+                let revision =
+                    p.get("compositionRevision").map(|v| crate::cmd::composition::requested_revision(ID, current, Some(v), false)).transpose()?;
                 s.edit(|d, _| {
                     let before_state = adjust.then(|| {
                         let before = margin_boxes(d);
@@ -496,6 +499,9 @@ pub fn specs() -> Vec<CommandSpec> {
                     }
                     if let Some(b) = slug {
                         d.settings.slug = b;
+                    }
+                    if let Some(r) = revision {
+                        d.settings.composition_revision = r;
                     }
                     if let Some(i) = intent {
                         d.settings.intent = i;

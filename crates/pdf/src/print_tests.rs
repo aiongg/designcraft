@@ -145,7 +145,7 @@ fn output_intent_is_the_cmyk_working_space() {
 }
 
 /// The overprint entries of every ExtGState that has them: (`/op`, `/OP`, `/OPM`).
-fn overprint_states(bytes: &[u8]) -> Vec<(bool, bool, i32)> {
+pub(crate) fn overprint_states(bytes: &[u8]) -> Vec<(bool, bool, i32)> {
     let pdf = Pdf::new(bytes.to_vec()).unwrap();
     pdf.objects()
         .into_iter()

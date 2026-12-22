@@ -770,6 +770,13 @@ pub struct DocSettings {
     /// Documents saved before the setting existed read as on, the way they were drawn.
     #[serde(default = "yes")]
     pub glyph_fallback: bool,
+    /// Which composition rules lay out the document's text; read it through
+    /// [`Document::composition_revision`]. 1 is what the current release draws: files without the
+    /// key read as 1, and so do ones whose value isn't a positive whole number. New documents take
+    /// [`CURRENT_COMPOSITION_REVISION`]. A value above that, from a file a later version saved,
+    /// is kept.
+    #[serde(default = "first_composition_revision", deserialize_with = "lenient_composition_revision")]
+    pub composition_revision: u32,
     /// What the rulers measure from before the zero point moves it.
     pub ruler_origin: RulerOrigin,
     /// The rulers' zero point: points right of and below the ruler origin (`ruler_origin`).
@@ -801,6 +808,20 @@ pub struct DocSettings {
 
 fn is_true(b: &bool) -> bool {
     *b
+}
+
+/// The composition rules this version lays out new documents with
+/// ([`DocSettings::composition_revision`]).
+pub const CURRENT_COMPOSITION_REVISION: u32 = 2;
+
+fn first_composition_revision() -> u32 {
+    1
+}
+
+/// Reads any JSON value, so a malformed revision can't keep the document from opening.
+fn lenient_composition_revision<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<u32, D::Error> {
+    let stored = serde_json::Value::deserialize(d)?;
+    Ok(stored.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0).unwrap_or_else(first_composition_revision))
 }
 
 fn is_origin(p: &[f64; 2]) -> bool {
@@ -971,6 +992,7 @@ impl Default for DocSettings {
             overprint_black: true,
             track_changes: false,
             glyph_fallback: false,
+            composition_revision: CURRENT_COMPOSITION_REVISION,
             ruler_origin: RulerOrigin::Spread,
             zero_point: [0.0, 0.0],
             zero_point_locked: false,
@@ -1780,6 +1802,14 @@ pub struct Bookmark {
 }
 
 impl Document {
+    /// Which composition rules the document's text is laid out with
+    /// ([`DocSettings::composition_revision`]): 1 is what the current release draws. A change that
+    /// can move text in the documents it saved goes behind `composition_revision() >= 2`. A value
+    /// above [`CURRENT_COMPOSITION_REVISION`] passes every such gate.
+    pub fn composition_revision(&self) -> u32 {
+        self.settings.composition_revision
+    }
+
     /// The table of contents whose text is `story`.
     pub fn toc_of_story(&self, story: StoryId) -> Option<&Toc> {
         self.tocs.iter().find(|t| t.story == story)

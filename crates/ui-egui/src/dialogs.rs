@@ -31,6 +31,9 @@ mod link_tests;
 mod object_format;
 mod options;
 pub(crate) mod paragraph_forms;
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
+mod paragraph_preview_tests;
 pub(crate) mod preferences;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod print_controls;
@@ -2732,8 +2735,8 @@ fn text_frame_preview(app: &mut DesignApp, d: &mut Dialog) {
 
 /// A dialog's preview goes from the document it was shown in, also when another document is
 /// active now. An interaction begun there since the preview, which replaced the preview's own,
-/// stays open.
-pub(crate) fn end_dialog_preview(app: &mut DesignApp, d: &mut Dialog) {
+/// stays open. Returns whether a preview was taken off.
+pub(crate) fn end_dialog_preview(app: &mut DesignApp, d: &mut Dialog) -> bool {
     let uid = d.fields.get(PREVIEW_DOC).and_then(Value::as_u64).or_else(|| app.session.active().map(|st| st.uid));
     // After Undo or Redo ended the preview, the document is still named but its interaction (if
     // any) is not the preview's.
@@ -2745,6 +2748,7 @@ pub(crate) fn end_dialog_preview(app: &mut DesignApp, d: &mut Dialog) {
     if ours && let Some(uid) = uid {
         app.session.cancel_interaction_of(uid);
     }
+    ours
 }
 
 /// Takes a dialog's preview off the page while Preview stays on (a field OK would refuse, or every
@@ -3394,6 +3398,9 @@ pub fn open_document_setup(app: &mut DesignApp) {
     // The size as shown: OK sends it only when edited, so resized pages and parents keep theirs.
     f["widthShown"] = f["width"].clone();
     f["heightShown"] = f["height"].clone();
+    if has_earlier_composition_rules(app) {
+        f[document_forms::USE_CURRENT_RULES] = json!(false);
+    }
     let mut d = Dialog::new("documentSetup", f);
     d.unit = units;
     app.ui.dialog = Some(d);
@@ -3487,6 +3494,12 @@ fn setup_measure(d: &Dialog, key: &str) -> Option<f64> {
     d.m(key).filter(|v| v.is_finite())
 }
 
+/// Whether the active document composes with earlier rules than a new one, so Document Setup
+/// offers the current ones.
+fn has_earlier_composition_rules(app: &DesignApp) -> bool {
+    app.session.active().is_some_and(|s| s.doc.composition_revision() < designcraft_doc::CURRENT_COMPOSITION_REVISION)
+}
+
 /// Document Setup's OK: `layout.documentSetup` with what was typed; a value that can't be read is
 /// refused before anything changes. The margins (the first page's, shown) go to every page only
 /// when they were edited, and so does the size, so pages keep their own margins and sizes otherwise.
@@ -3512,7 +3525,16 @@ fn confirm_document_setup(app: &mut DesignApp, d: &Dialog) -> Result<Value, Stri
     if edited {
         p["margins"] = json!({"top": margins[0], "bottom": margins[1], "inside": margins[2], "outside": margins[3]});
     }
-    app.run("layout.documentSetup", p)
+    let update_rules = d.b(document_forms::USE_CURRENT_RULES) && has_earlier_composition_rules(app);
+    if update_rules {
+        p["compositionRevision"] = json!(designcraft_doc::CURRENT_COMPOSITION_REVISION);
+    }
+    let setup = app.run("layout.documentSetup", p)?;
+    if update_rules {
+        let said = crate::i18n::tr(&app.ui.language, "Composition rules updated").to_owned();
+        app.status_announced(said);
+    }
+    Ok(setup)
 }
 
 /// Seed and open the Adjust Layout dialog from the active document's setup.
@@ -4299,7 +4321,11 @@ pub fn cancel(app: &mut DesignApp) {
         && d.fields.contains_key(PREVIEWED)
     {
         // A previewing dialog names the document its preview is in.
-        end_dialog_preview(app, d);
+        let restored = end_dialog_preview(app, d);
+        if restored && let Some(ctx) = &app.egui_ctx {
+            let said = crate::i18n::tr(&app.ui.language, "Preview removed");
+            craft_ui::runtime::access::announce(ctx, said, craft_ui::runtime::access::Politeness::Polite);
+        }
     }
     app.cancel_pdf_import();
     // The open's profile alert keeps its defaults; what the open queued behind it shows now.
@@ -4437,10 +4463,12 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
             | "hyphenation"
             | "paragraphStyleOptions"
             | "characterStyleOptions"
+            | "paragraphRules"
             | CORNER_OPTIONS
             | STEP_AND_REPEAT
             | crate::effects_dialog::ID
-    ) {
+    ) || shows_paragraph_boxes(&d)
+    {
         d = refuse_ok_during_interaction(app, d)?;
     }
     if matches!(d.id.as_str(), "paragraphStyleOptions" | "characterStyleOptions") && d.fields.contains_key(PREVIEWED) {
@@ -4695,29 +4723,18 @@ fn confirm_part2(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         trap_assign_form::ID => trap_assign_form::confirm(app, d),
         trap_forms::OPTIONS_ID | trap_forms::DELETE_ID | trap_forms::LOAD_ID => trap_forms::confirm(app, d),
         "paragraphLocal" => {
-            let attrs: Map<String, Value> = d.fields.iter().filter_map(|(k, v)| k.strip_prefix("p.").map(|a| (a.to_string(), v.clone()))).collect();
+            let attrs = paragraph_edits(&d);
+            if shows_paragraph_boxes(&d) {
+                return confirm_previewed_attrs(app, d, attrs);
+            }
             if attrs.is_empty() {
                 return Ok(Value::Null);
             }
             app.run("type.para", json!({"attrs": attrs}))
         }
         "hyphenation" => {
-            // The preview goes from its document; the edits are made once, as one undo step. The
-            // dialog keeps that document, so a refused value does not move the preview elsewhere.
-            let mut d = d;
-            if d.fields.contains_key(PREVIEWED) {
-                take_off_dialog_preview(app, &mut d);
-            }
             let attrs = hyphenation_edits(&d);
-            if attrs.is_empty() {
-                return Ok(Value::Null);
-            }
-            app.run("type.para", json!({"attrs": attrs})).inspect_err(|e| {
-                // The dialog stays open, with the reason, to be corrected.
-                app.status(e.clone());
-                d.fields.insert("status".into(), json!(e));
-                app.ui.dialog = Some(d);
-            })
+            confirm_previewed_attrs(app, d, attrs)
         }
         "justification" => {
             let current = d.fields.get("current").cloned().unwrap_or_default();
@@ -4737,10 +4754,7 @@ fn confirm_part2(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         }
         "paragraphRules" => {
             let attrs = rule_edits(&d, "");
-            if attrs.is_empty() {
-                return Ok(Value::Null);
-            }
-            app.run("type.para", json!({"attrs": attrs}))
+            confirm_previewed_attrs(app, d, attrs)
         }
         "characterStyleOptions" => {
             let name = d.s("name");
@@ -6610,9 +6624,57 @@ fn hyphenation_edits(d: &Dialog) -> Map<String, Value> {
     HYPH_ATTRS.iter().filter_map(|k| d.fields.get(*k).map(|v| (k.to_string(), v.clone()))).collect()
 }
 
-/// Preview on: the edits show on the page (redone when a field changes) without an undo step;
-/// off, the paragraphs go back.
+/// The Hyphenation dialog's preview ([`para_attrs_preview`]).
 fn hyphenation_preview(app: &mut DesignApp, d: &mut Dialog) {
+    let attrs = hyphenation_edits(d);
+    para_attrs_preview(app, d, "Hyphenation", attrs);
+}
+
+/// The attributes edited in the dialog of the Paragraph Style Options sections (`p.<attribute>`).
+fn paragraph_edits(d: &Dialog) -> Map<String, Value> {
+    d.fields.iter().filter_map(|(k, v)| k.strip_prefix("p.").map(|a| (a.to_string(), v.clone()))).collect()
+}
+
+/// Whether the dialog is Paragraph Borders and Shading: `paragraphLocal` also hosts sections that
+/// have no preview.
+fn shows_paragraph_boxes(d: &Dialog) -> bool {
+    d.id == "paragraphLocal" && !matches!(d.s("section").as_str(), "span" | "keep" | "nested" | "grep" | "bullets")
+}
+
+/// The preview of Paragraph Rules or Paragraph Borders and Shading. Until something is edited
+/// there is none. Returns the reason when the edits were refused just now.
+fn paragraph_dialog_preview(app: &mut DesignApp, d: &mut Dialog, title: &str) -> Option<String> {
+    let attrs = if d.id == "paragraphRules" { rule_edits(d, "") } else { paragraph_edits(d) };
+    if attrs.is_empty() && d.b("preview") && !d.fields.contains_key(PREVIEW_DOC) {
+        return None;
+    }
+    let refused = |d: &Dialog| d.fields.get(PREVIEW_FAILED).cloned();
+    let before = refused(d);
+    para_attrs_preview(app, d, title, attrs);
+    (refused(d).is_some() && refused(d) != before).then(|| d.s("status"))
+}
+
+/// OK in a dialog that previews `type.para` attributes: the preview goes from its document and the
+/// edits are made once, as one undo step. The dialog keeps that document, so a refused value does
+/// not move the preview elsewhere.
+fn confirm_previewed_attrs(app: &mut DesignApp, mut d: Dialog, attrs: Map<String, Value>) -> Result<Value, String> {
+    if d.fields.contains_key(PREVIEWED) {
+        take_off_dialog_preview(app, &mut d);
+    }
+    if attrs.is_empty() {
+        return Ok(Value::Null);
+    }
+    app.run("type.para", json!({"attrs": attrs})).inspect_err(|e| {
+        // The dialog stays open, with the reason, to be corrected.
+        app.status(e.clone());
+        d.fields.insert("status".into(), json!(e));
+        app.ui.dialog = Some(d);
+    })
+}
+
+/// Preview on: the edits show on the page (redone when a field changes) without an undo step, in
+/// an interaction named `title`; off, the paragraphs go back.
+fn para_attrs_preview(app: &mut DesignApp, d: &mut Dialog, title: &str, attrs: Map<String, Value>) {
     let shown = d.fields.get(PREVIEWED).cloned();
     if !d.b("preview") {
         if shown.is_some() || d.fields.contains_key(PREVIEW_DOC) {
@@ -6624,7 +6686,7 @@ fn hyphenation_preview(app: &mut DesignApp, d: &mut Dialog) {
         clear_preview_replaced(d);
         return;
     }
-    let params = json!({"attrs": hyphenation_edits(d)});
+    let params = json!({"attrs": attrs});
     if preview_in_other_document(app, d) || shown.as_ref() == Some(&params) {
         return;
     }
@@ -6637,7 +6699,7 @@ fn hyphenation_preview(app: &mut DesignApp, d: &mut Dialog) {
         return;
     }
     if shown.is_none()
-        && let Err(e) = app.session.begin_interaction("Hyphenation")
+        && let Err(e) = app.session.begin_interaction(title)
     {
         d.fields.insert("status".into(), json!(e.to_string()));
         return;
@@ -6662,7 +6724,7 @@ fn hyphenation_preview(app: &mut DesignApp, d: &mut Dialog) {
     }
 }
 
-/// The hyphenation settings a preview was refused for (not tried again until they change, or until
+/// The paragraph settings a preview was refused for (not tried again until they change, or until
 /// the status line no longer shows the reason they were refused with).
 const PREVIEW_FAILED: &str = "previewFailed";
 

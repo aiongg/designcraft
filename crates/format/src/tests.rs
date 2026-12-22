@@ -527,6 +527,35 @@ fn documents_saved_before_glyph_fallback_keep_their_fallback_fonts() {
     assert!(load(&serde_json::to_vec(&v).unwrap()).unwrap().settings.glyph_fallback);
 }
 
+/// A file without the setting, or with a value that isn't a revision, reads as revision 1; every
+/// readable value, a later version's included, is saved as it was read.
+#[test]
+fn a_stored_composition_revision_is_kept_and_anything_else_reads_as_the_first() {
+    let new = Document::new(&NewDocument::default());
+    assert!(new.composition_revision() > 1, "a new document differs from a file without the setting");
+    let stored = |value: Option<Value>| {
+        let mut v = serde_json::to_value(&new).unwrap();
+        let settings = v["settings"].as_object_mut().unwrap();
+        settings.remove("compositionRevision").unwrap();
+        if let Some(value) = value {
+            settings.insert("compositionRevision".into(), value);
+        }
+        load(&serde_json::to_vec(&v).unwrap()).unwrap()
+    };
+    let saved_as = |d: &Document| load(&save(d).unwrap()).unwrap().composition_revision();
+    assert_eq!(saved_as(&new), new.composition_revision());
+    assert_eq!(stored(None).composition_revision(), 1);
+    for bad in [json!(0), json!(-3), json!(2.5), json!("two"), json!(null), json!(true), json!([2]), json!({"a": 2}), json!(u64::from(u32::MAX) + 1)]
+    {
+        let d = stored(Some(bad.clone()));
+        assert_eq!((d.composition_revision(), saved_as(&d)), (1, 1), "{bad}");
+    }
+    for kept in [1, 2, 9, u32::MAX] {
+        let d = stored(Some(json!(kept)));
+        assert_eq!((d.composition_revision(), saved_as(&d)), (kept, kept));
+    }
+}
+
 /// A saved tab list over the limits loads repaired, as an imported one does: a non-finite
 /// position (saved as `null`) dropped, positions clamped, leaders cut, the count capped.
 #[test]

@@ -330,6 +330,8 @@ impl From<craft_pdf::write::WriteError> for PdfError {
 }
 
 #[cfg(test)]
+mod para_rule_tests;
+#[cfg(test)]
 mod print_tests;
 #[cfg(test)]
 mod rtl_tests;
