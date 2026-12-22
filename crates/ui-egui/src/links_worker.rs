@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use std::{hash::Hash, hash::Hasher};
 
 use designcraft_compose::Cache;
-use designcraft_doc::{AssetId, Document, Fingerprint};
+use designcraft_doc::{AssetId, Document, Fingerprint, SourceKey};
 use designcraft_engine::cmd::LinkListChecks;
 use serde_json::Value;
 
@@ -93,11 +93,20 @@ struct Done {
     pin: Weak<Document>,
     /// The checked rows; `None` when the check was stopped.
     rows: Option<Vec<Value>>,
+    held: Held,
     verified: Vec<(AssetId, Fingerprint)>,
     /// How long the check took and when it ended, on the worker's clock: the result may wait to
     /// be read (the panel can be hidden meanwhile).
     took: Duration,
     finished: Instant,
+}
+
+/// Which bytes each graphic of a document has, by asset. A key is never reused for other bytes,
+/// so details found for one state of the document hold for another where the keys are the same.
+type Held = HashMap<AssetId, SourceKey>;
+
+fn held_by(doc: &Document) -> Held {
+    doc.assets.iter().map(|(id, asset)| (*id, asset.data.key())).collect()
 }
 
 enum Poll {
@@ -163,12 +172,13 @@ impl Worker {
                     let (key, pin, started) = (snapshot.key, Arc::downgrade(&snapshot.doc), Instant::now());
                     let mut checks = std::mem::take(&mut *pool.lock().unwrap_or_else(PoisonError::into_inner));
                     let rows = run(&snapshot, &mut checks, &stop);
+                    let held = held_by(&snapshot.doc);
                     let verified = checks.take_verified();
                     pool.lock().unwrap_or_else(PoisonError::into_inner).absorb(checks);
                     // Before the result is sent: whoever receives it finds the document no longer
                     // held here (an edited document isn't kept alive by its check).
                     drop(snapshot);
-                    let done = Done { token, key, pin, rows, verified, took: started.elapsed(), finished: Instant::now() };
+                    let done = Done { token, key, pin, rows, held, verified, took: started.elapsed(), finished: Instant::now() };
                     if done_tx.send(done).is_err() {
                         break;
                     }
@@ -205,7 +215,9 @@ const DETAIL_KEYS: [&str; 4] = ["colorSpace", "profile", "actualPpi", "createdAt
 
 /// The document's rows with what the last check found for the same link (the same graphic or
 /// story, at the same path): its status, where that waits for the files, and the details it has.
-fn with_statuses(document: &[Value], checked: Option<&[Value]>) -> Vec<Value> {
+/// Details of a graphic are left out unless `same_bytes` says that it has the bytes that were
+/// checked: an update puts other bytes behind the same path.
+fn with_statuses(document: &[Value], checked: Option<&[Value]>, same_bytes: impl Fn(AssetId) -> bool) -> Vec<Value> {
     let Some(checked) = checked else { return document.to_vec() };
     let link = |row: &Value| (row["asset"].as_u64(), row["story"].as_u64(), row["path"].as_str().map(str::to_owned));
     let found: HashMap<_, &Value> = checked.iter().map(|row| (link(row), row)).collect();
@@ -215,12 +227,13 @@ fn with_statuses(document: &[Value], checked: Option<&[Value]>) -> Vec<Value> {
             let mut row = row.clone();
             let Some(checked) = found.get(&link(&row)) else { return row };
             let waits = row["status"] == "checking";
+            let current = row["asset"].as_u64().is_none_or(|id| same_bytes(AssetId(id)));
             if let Some(fields) = row.as_object_mut() {
                 if waits {
                     fields.insert("status".into(), checked["status"].clone());
                 }
                 // A detail left out isn't known yet, unlike a null one.
-                for key in DETAIL_KEYS {
+                for key in DETAIL_KEYS.into_iter().filter(|_| current) {
                     if let Some(value) = checked.get(key) {
                         fields.insert(key.into(), value.clone());
                     }
@@ -237,6 +250,7 @@ struct Checked {
     /// As in [`Done`]: `key` names this document only while its allocation is kept.
     _pin: Weak<Document>,
     rows: Vec<Value>,
+    held: Held,
     /// Whether `rows` were asked for with their details.
     details: bool,
     finished: Instant,
@@ -317,6 +331,7 @@ impl State {
                         key: done.key,
                         _pin: done.pin,
                         rows,
+                        held: done.held,
                         details,
                         finished: done.finished,
                         due: done.finished + refresh_after(done.took),
@@ -435,7 +450,9 @@ impl State {
             return Arc::clone(rows);
         }
         let document = self.structure.as_ref().map_or(&[][..], |structure| &structure.rows);
-        let rows = Arc::new(with_statuses(document, checked.map(|checked| checked.rows.as_slice())));
+        let same_bytes =
+            |id: AssetId| checked.is_some_and(|checked| checked.held.get(&id).copied() == snapshot.doc.assets.get(&id).map(|asset| asset.data.key()));
+        let rows = Arc::new(with_statuses(document, checked.map(|checked| checked.rows.as_slice()), same_bytes));
         self.shown = Some((checked_at, Arc::clone(&rows)));
         rows
     }
@@ -552,7 +569,16 @@ mod tests {
     }
 
     fn done(token: u64, key: Key, rows: Vec<Value>) -> Done {
-        Done { token, key, pin: Weak::new(), rows: Some(rows), verified: Vec::new(), took: Duration::ZERO, finished: Instant::now() }
+        Done {
+            token,
+            key,
+            pin: Weak::new(),
+            rows: Some(rows),
+            held: Held::new(),
+            verified: Vec::new(),
+            took: Duration::ZERO,
+            finished: Instant::now(),
+        }
     }
 
     #[test]
@@ -988,7 +1014,7 @@ mod tests {
                 pool,
                 Box::new(move |snapshot, checks, stop| {
                     let _ = handed.send(checks.len());
-                    designcraft_engine::cmd::list_document_links(&snapshot.doc, &snapshot.cache, None, checks, stop)
+                    designcraft_engine::cmd::list_document_links(&snapshot.doc, &snapshot.cache, None, checks, stop, snapshot.details)
                 }),
             )
         });
@@ -1050,11 +1076,56 @@ mod tests {
         // Graphic 3 was relinked since: what was found is of another file.
         let checked = [row(1, "modified"), json!({"asset": 3, "path": "/elsewhere/3.png", "status": "ok"}), row(2, "ok")];
 
-        let rows = with_statuses(&document, Some(&checked));
+        let rows = with_statuses(&document, Some(&checked), |_| true);
 
         let status: Vec<_> = rows.iter().map(|row| row["status"].as_str().unwrap()).collect();
         assert_eq!(status, ["modified", "checking", "embedded", "checking"]);
-        assert_eq!(with_statuses(&document, None), document);
+        assert_eq!(with_statuses(&document, None, |_| true), document);
+    }
+
+    /// An update puts other bytes behind the same path: what the old ones said is gone at once, not
+    /// when the next check ends. An edit that leaves the graphic alone keeps it.
+    #[test]
+    fn details_stay_with_the_bytes_they_were_read_from() {
+        let ctx = egui::Context::default();
+        let gate = Gate::new();
+        let blocked = gate.clone();
+        let (mut state, _) = state(
+            |_| vec![row(1, "checking")],
+            move |snapshot, _| {
+                if snapshot.key.document != 1 {
+                    blocked.wait();
+                }
+                let mut row = row(1, "ok");
+                row["profile"] = json!("Some RGB");
+                Some(vec![row])
+            },
+        );
+        let graphic = |bytes: &[u8]| designcraft_doc::Asset {
+            id: AssetId(1),
+            data: designcraft_doc::AssetData::embedded(bytes.to_vec()),
+            ..Default::default()
+        };
+        let mut placed = Document::new(&Default::default());
+        placed.assets.insert(AssetId(1), Arc::new(graphic(b"old")));
+        let mut updated = placed.clone();
+        updated.assets.insert(AssetId(1), Arc::new(graphic(b"new")));
+        let of = |document, doc: &Document| Snapshot { doc: Arc::new(doc.clone()), details: true, ..snapshot(key(1, document)) };
+
+        let mut rows = state.rows(&ctx, of(1, &placed));
+        for _ in 0..1000 {
+            if !state.checking() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+            rows = state.rows(&ctx, of(1, &placed));
+        }
+        assert_eq!(rows.values[0]["profile"], "Some RGB");
+        let edited = state.rows(&ctx, of(2, &placed));
+        assert_eq!(edited.values[0]["profile"], "Some RGB", "the same bytes in an edited document");
+        let changed = state.rows(&ctx, of(3, &updated));
+        assert!(changed.values[0].get("profile").is_none(), "other bytes: not known yet");
+        gate.open();
     }
 
     /// Details asked for are looked for at once, not when the check's interval ends, and stay

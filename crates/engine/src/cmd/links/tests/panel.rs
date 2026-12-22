@@ -172,10 +172,21 @@ fn path_text_gives_the_stored_path_in_each_form() {
             r.map(|r| r["text"].as_str().unwrap().to_string()).map_err(|e| e.to_string())
         })
     };
+    // Each reads the same on every system.
     let mut cases = vec![
         (r"C:\jobs\q.png", ["C:/jobs/q.png", r"C:\jobs\q.png", r"C:\jobs"]),
         (r"C:\q.png", ["C:/q.png", r"C:\q.png", r"C:\"]),
         (r"\\server\art\q.png", ["//server/art/q.png", r"\\server\art\q.png", r"\\server\art"]),
+        // The long spelling of the two.
+        (r"\\?\C:\jobs\q.png", ["C:/jobs/q.png", r"C:\jobs\q.png", r"C:\jobs"]),
+        (r"\\?\unc\server\art\q.png", ["//server/art/q.png", r"\\server\art\q.png", r"\\server\art"]),
+        // What only means something as it is written stays so in every form.
+        (r"\\?\Volume{12}\q.png", [r"\\?\Volume{12}\q.png", r"\\?\Volume{12}\q.png", r"\\?\Volume{12}\"]),
+        (r"\\?\Volume{12}\art\q.png", [r"\\?\Volume{12}\art\q.png", r"\\?\Volume{12}\art\q.png", r"\\?\Volume{12}\art"]),
+        (r"C:art\q.png", [r"C:art\q.png", r"C:art\q.png", "C:art"]),
+        ("file://host/art/q.png", ["file://host/art/q.png", "file://host/art/q.png", "file://host/art"]),
+        // Relative, in a document that isn't saved.
+        (r"art\p.png", ["art/p.png", r"art\p.png", "art"]),
     ];
     if cfg!(unix) {
         cases.extend([
@@ -183,7 +194,6 @@ fn path_text_gives_the_stored_path_in_each_form() {
             ("/p.png", ["/p.png", "/p.png", "/"]),
             // A `\` is part of a name here.
             (r"/home/u/a\b.png", [r"/home/u/a\b.png", r"/home/u/a\b.png", "/home/u"]),
-            // Relative, in a document that isn't saved: as stored.
             ("art/p.png", ["art/p.png", "art/p.png", "art"]),
         ]);
     }
@@ -191,11 +201,32 @@ fn path_text_gives_the_stored_path_in_each_form() {
         link(&mut s, stored);
         assert_eq!(forms(&mut s), expected.map(|t| Ok(t.to_string())), "{stored}");
     }
+    link(&mut s, "C:q.png");
+    let [full, _, folder] = forms(&mut s);
+    assert_eq!(full.as_deref(), Ok("C:q.png"));
+    assert!(folder.is_err_and(|e| e.contains("names no folder")));
     for stored in ["", " ", "\0", "a\0b.png", "two\nlines.png"] {
         link(&mut s, stored);
         assert!(forms(&mut s).iter().all(|r| r.is_err()), "{stored:?}: {:?}", forms(&mut s));
     }
-    for stored in ["/", "//", r"\\", r"\\?\", r"\\?\UNC\", "C:", r"C:\", "C:q.png", "file:", "file:///", "/home/u/art/", "..", "é"] {
+    for stored in [
+        "/",
+        "//",
+        r"\\",
+        r"\\?\",
+        r"\\?\UNC\",
+        r"\\?\a",
+        r"\\.\",
+        r"\\.\COM1",
+        "C:",
+        r"C:\",
+        "file:",
+        "file:///",
+        "file://host",
+        "/home/u/art/",
+        "..",
+        "é",
+    ] {
         link(&mut s, stored);
         for text in forms(&mut s).into_iter().flatten() {
             assert!(!text.is_empty(), "{stored:?}");
@@ -203,8 +234,10 @@ fn path_text_gives_the_stored_path_in_each_form() {
     }
     if cfg!(unix) {
         s.doc_mut().unwrap().path = Some("/home/u/doc/book.designcraft".into());
-        link(&mut s, "art/p.png");
-        assert_eq!(forms(&mut s)[0].as_deref(), Ok("/home/u/doc/art/p.png"), "resolved against the document's folder");
+        for relative in ["art/p.png", r"art\p.png"] {
+            link(&mut s, relative);
+            assert_eq!(forms(&mut s)[0].as_deref(), Ok("/home/u/doc/art/p.png"), "resolved against the document's folder");
+        }
     }
 }
 
@@ -241,6 +274,8 @@ fn a_list_of_graphics_is_updated_embedded_and_unembedded_as_one_step() {
             (json!({"assets": []}), "empty"),
             (json!({"assets": a.0}), "list of ids"),
             (json!({"assets": [c.0], "asset": c.0}), "can't be given with"),
+            // Null is not given: the list alone counts, and is refused for what it holds.
+            (json!({"assets": [999_999], "asset": null, "story": null}), "no such graphic"),
         ] {
             let e = error(&mut s, command, params);
             assert!(e.contains(why), "{command}: {e}");
@@ -256,7 +291,7 @@ fn a_list_of_graphics_is_updated_embedded_and_unembedded_as_one_step() {
     s.execute("links.update", &json!({"assets": [a.0, b.0]})).unwrap();
     assert_eq!(statuses(&mut s), ["ok", "ok", "ok"]);
 
-    s.execute("links.embed", &json!({"assets": [a.0, b.0]})).unwrap();
+    s.execute("links.embed", &json!({"assets": [a.0, b.0], "asset": null})).unwrap();
     assert_eq!(statuses(&mut s), ["embedded", "embedded", "ok"]);
     let e = error(&mut s, "links.pathText", json!({"asset": a.0, "form": "full"}));
     assert!(e.contains("has no file path"), "also with the link record Unembed uses: {e}");
@@ -268,6 +303,36 @@ fn a_list_of_graphics_is_updated_embedded_and_unembedded_as_one_step() {
     assert_eq!(statuses(&mut s), ["embedded", "embedded", "ok"], "one step");
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(statuses(&mut s), ["ok", "ok", "ok"], "one step");
+}
+
+/// An Unembed that can't write one of its files takes back those it wrote for the others, and
+/// leaves alone a file it found there with the right bytes.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_failed_unembed_leaves_no_files_behind() {
+    let dir = TempDir::new("unembed-partly");
+    let mut s = session(json!({}));
+    let ids = [("there.png", 10), ("new.png", 11), ("bad.png", 12)].map(|(name, width)| place_bytes(&mut s, name, &png(width, 10)).1);
+    std::fs::write(dir.0.join("there.png"), png(10, 10)).unwrap();
+    s.edit(|d, _| {
+        // Longer than any file system takes.
+        Arc::make_mut(d.assets.get_mut(&ids[2]).unwrap()).name = format!("{}.png", "x".repeat(4000));
+        Ok(())
+    })
+    .unwrap();
+    let before = Arc::clone(&s.doc().unwrap().doc);
+    let list: Vec<u64> = ids.iter().map(|id| id.0).collect();
+    let params = |list: &[u64]| json!({"assets": list, "dir": dir.0.to_string_lossy()});
+    let files = || {
+        let mut names: Vec<_> = std::fs::read_dir(&dir.0).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    };
+    s.execute("links.unembed", &params(&list)).unwrap_err();
+    assert!(Arc::ptr_eq(&before, &s.doc().unwrap().doc));
+    assert_eq!(files(), ["there.png"]);
+    s.execute("links.unembed", &params(&list[..2])).unwrap();
+    assert_eq!(files(), ["new.png", "there.png"], "kept once it succeeds");
 }
 
 /// Go To reaches a graphic anchored in text by its item or its asset: the object itself where
@@ -311,4 +376,78 @@ fn go_to_reaches_graphics_in_text() {
     for command in ["links.relink", "links.unlink"] {
         assert!(error(&mut s, command, json!({"item": shown.0, "path": "x.png"})).contains("anchored in text"), "{command}");
     }
+}
+
+/// A graphic in a table cell or a footnote shows like one in the story's own text: `links.list`
+/// gives its page and `links.info` its use, and Go To reaches it. That holds through a frame that
+/// is itself anchored there, whose own place in the text decides whether it is overset. The
+/// picture of a graphic cell is no item: it has no id, and Go To selects the frame showing it.
+#[test]
+fn graphics_in_cells_and_footnotes_are_placements_too() {
+    let mut s = session(json!({"pages": 2, "facingPages": false}));
+    let created = s.execute("frame.create", &json!({"spread": 1, "rect": [36, 36, 400, 500], "content": "text"})).unwrap();
+    let (frame, story) = (ItemId(created["id"].as_u64().unwrap()), created["story"].as_u64().unwrap());
+    s.execute("text.insert", &json!({"text": "Intro"})).unwrap();
+    let table = s.execute("table.insert", &json!({"rows": 1, "cols": 3})).unwrap()["table"].as_u64().unwrap();
+    let picture = json!({"story": story, "table": table, "row": 0, "col": 2, "base64": super::super::super::file::base64_encode(&png(14, 10)), "name": "cell.png"});
+    let picture = AssetId(s.execute("table.placeGraphic", &picture).unwrap()["asset"].as_u64().unwrap());
+    let anchor = |s: &mut Session, id: ItemId, text: Value| {
+        let mut params = text;
+        params["ids"] = json!([id.0]);
+        params["pos"] = json!(0);
+        s.execute("anchored.insert", &params).unwrap();
+    };
+    let cell = |col: usize| json!({"story": story, "table": table, "row": 0, "col": col});
+    let (in_cell, _) = place_bytes(&mut s, "in-cell.png", &png(10, 10));
+    anchor(&mut s, in_cell, cell(0));
+
+    // In a frame anchored in the next cell.
+    let inner = s.execute("frame.create", &json!({"spread": 0, "rect": [36, 36, 96, 96], "content": "text", "text": "Inner"})).unwrap();
+    let (inner, inner_story) = (ItemId(inner["id"].as_u64().unwrap()), inner["story"].clone());
+    let (nested, _) = place_bytes(&mut s, "nested.png", &png(11, 10));
+    anchor(&mut s, nested, json!({"story": inner_story}));
+    anchor(&mut s, inner, cell(1));
+
+    // In a footnote.
+    let (noted, noted_asset) = place_bytes(&mut s, "noted.png", &png(12, 10));
+    s.edit(|d, _| {
+        let loc = d.find(noted).unwrap();
+        let item = (*d.spread_mut(loc.spread).unwrap().items.remove(loc.path[0])).clone();
+        let st = d.story_mut(StoryId(story)).unwrap();
+        let note = st.insert_note(5, "Note", Default::default()).unwrap();
+        let note = st.notes.iter_mut().find(|n| n.id == note).unwrap();
+        Arc::make_mut(note).text.insert_object(0, designcraft_doc::AnchoredObject::new(item, Default::default()));
+        Ok(())
+    })
+    .unwrap();
+
+    for id in [in_cell, nested, noted] {
+        let info = s.execute("links.info", &json!({"item": id.0})).unwrap();
+        let used = &info["uses"][0];
+        assert_eq!((&used["id"], &used["page"], &used["anchored"]), (&json!(id.0), &json!("2"), &json!(true)), "{info}");
+        let r = s.execute("links.goTo", &json!({"item": id.0})).unwrap();
+        assert!(r.get("overset").is_none(), "{r}");
+        assert_eq!(if id == in_cell { &r["frame"] } else { &r["ids"][0] }, &json!(frame.0), "{r}");
+    }
+    let r = s.execute("links.goTo", &json!({"asset": noted_asset.0})).unwrap();
+    assert_eq!(r["ids"], json!([frame.0]));
+
+    let used = row(&mut s, picture)["uses"][0].clone();
+    assert_eq!((&used["id"], &used["page"], &used["cell"]), (&Value::Null, &json!("2"), &cell(2)), "{used}");
+    assert!(used["ppi"].as_f64().is_some_and(|ppi| ppi > 0.0), "{used}");
+    assert_eq!(s.execute("links.goTo", &json!({"asset": picture.0})).unwrap()["ids"], json!([frame.0]));
+
+    // Too low for the table and its footnote's line: nothing of it is laid out.
+    s.edit(|d, _| {
+        let st = d.story_mut(StoryId(story)).unwrap();
+        st.insert(0, &"Before it all. ".repeat(900));
+        Ok(())
+    })
+    .unwrap();
+    for id in [in_cell, nested, noted] {
+        let r = s.execute("links.goTo", &json!({"item": id.0})).unwrap();
+        assert_eq!((&r["ids"], &r["overset"]), (&json!([frame.0]), &json!(true)), "{r}");
+    }
+    let r = s.execute("links.goTo", &json!({"asset": picture.0})).unwrap();
+    assert_eq!((&r["ids"], &r["overset"]), (&json!([frame.0]), &json!(true)), "{r}");
 }

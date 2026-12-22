@@ -23,9 +23,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use designcraft_compose::Cache;
 use designcraft_doc::{
-    Asset, AssetData, AssetId, Content, Document, Fingerprint, Item, ItemId, LinkedSource, SpreadRef, Storage, Story, StoryId, TextFileLink,
+    Asset, AssetData, AssetId, Content, Document, Fingerprint, Graphic, Item, ItemId, LayerId, LinkedSource, Spread, SpreadRef, Storage, Story,
+    StoryId, TextFileLink,
 };
-use designcraft_geom::{Affine, Point};
+use designcraft_geom::{Affine, Rect};
 use serde_json::{Value, json};
 
 use super::{CommandSpec, bad, bool_or, cmd, has_doc, str_param};
@@ -33,14 +34,14 @@ use crate::{EngineError, Result, Session};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!(query "links.list", "Links", [], None, "{details?: bool (default false)} → [{asset, name, path, storage: linked|embedded (where a save keeps the bytes), status: ok|modified|missing|embedded|checking (a linked file still being hashed), refused?: why a missing link isn't followed (a path on another computer, a device), pixels, pdfCrop (placed PDFs: the box shown), pdfPage (placed PDFs: the page shown, 1-based), autoEmbedded?: true (a bitmap of at most 48 KiB placed from disk, kept in the document while following its file; storage embedded, status the file's), type (PNG, JPEG, TIFF, GIF, BMP, WebP, HEIC, PSD, PDF, SVG, EPS, else the extension), bytes (the file's size, or null), modifiedAt (the file's recorded time in ms since 1970, or null), uses: [{id, page, pageIndex (0-based, for ordering by page), pasteboard?: true (it touches no page; page is the nearest one), parent? (the parent spread it is on, whose items have no page), ppi (across the image, whatever its rotation; null for a PDF or SVG), ppiY? (down the image, when it differs by more than 1), scale: [across, down] (1 is 100 %), name (the object's own, or \"\"), layer, anchored, anchoredIn? (the first words of the story it is anchored in), layers?: [{name, visible}] when the placement overrides the file's layer visibility (Object Layer Options)}]}], then linked text files: [{story, name, path, status (also tooLarge: unchanged size, too big to check), edited (the story was changed in the layout), type: Text, bytes, modifiedAt, uses: [{id, page, pageIndex, name, layer, anchored, anchoredIn?}]}]; details adds createdAt (ms since 1970, or null) to each row and, to a graphic whose bytes are in memory, colorSpace (Gray, RGB, CMYK, Lab or Indexed as the file stores it, or null), profile (the embedded profile's description, or null) and actualPpi ([across, down] as the file records it, or null): a linked file isn't read for them, so they are left out until the graphic was drawn or loaded", has_doc, |s, p| Ok(Value::Array(session_rows(s, bool_or(p, "details", false))?))),
+        cmd!(query "links.list", "Links", [], None, "{details?: bool (default false)} → [{asset, name, path, storage: linked|embedded (where a save keeps the bytes), status: ok|modified|missing|embedded|checking (a linked file still being hashed), refused?: why a missing link isn't followed (a path on another computer, a device), pixels, pdfCrop (placed PDFs: the box shown), pdfPage (placed PDFs: the page shown, 1-based), autoEmbedded?: true (a bitmap of at most 48 KiB placed from disk, kept in the document while following its file; storage embedded, status the file's), type (PNG, JPEG, TIFF, GIF, BMP, WebP, HEIC, PSD, PDF, SVG, EPS, else the extension), bytes (the file's size, or null), modifiedAt (the file's recorded time in ms since 1970, or null), uses: [{id (null for the picture of a graphic cell, which is no item), page (for a graphic in text, of the frame showing it; null when overset), pageIndex (0-based, for ordering by page), pasteboard?: true (it touches no page; page is the nearest one), parent? (the parent spread it is on, whose items have no page), ppi (across the image, whatever its rotation; null for a PDF or SVG), ppiY? (down the image, when it differs by more than 1), scale: [across, down] (1 is 100 %), name (the object's own, or \"\"), layer, anchored (it is in text: a story's, a table cell's or a footnote's), anchoredIn? (the first words of that story), cell?: {story, table, row, col} (of a graphic cell), layers?: [{name, visible}] when the placement overrides the file's layer visibility (Object Layer Options)}]}], then linked text files: [{story, name, path, status (also tooLarge: unchanged size, too big to check), edited (the story was changed in the layout), type: Text, bytes, modifiedAt, uses: [{id, page, pageIndex, name, layer, anchored, anchoredIn?}]}]; details adds createdAt (ms since 1970, or null) to each row and, to a graphic whose bytes are in memory, colorSpace (Gray, RGB, CMYK, Lab or Indexed as the file stores it, or null), profile (the embedded profile's description, or null) and actualPpi ([across, down] as the file records it, or null): a linked file isn't read for them, so they are left out until the graphic was drawn or loaded", has_doc, |s, p| Ok(Value::Array(session_rows(s, bool_or(p, "details", false))?))),
         cmd!(query "links.info", "Link Information", [], None, "{asset|item|story (exactly one, an id)} → that link's row of links.list with its details; for item, a placed graphic on a page or anchored in text, `uses` holds that placement alone", has_doc, info::info),
         cmd!(
             query "links.pathText",
             "Copy Link Path",
             [],
             None,
-            "{asset|item|story (exactly one, an id), form: full|platform|folder} → {text} — the path a link stores, as one line of text; the file needn't be there. full: absolute, with / between folders on every system; platform: as this system writes it (\\ on Windows); folder: the folder holding the file, written like platform. A relative path is resolved against the document's folder, and given as stored while the document is unsaved. Fails for an embedded graphic, also one that remembers the file it was embedded from",
+            "{asset|item|story (exactly one, an id), form: full|platform|folder} → {text} — the path a link stores, as one line of text; the file needn't be there. full: absolute, with / between folders on every system; platform: as this system writes it (\\ on Windows); folder: the folder holding the file, written like platform. A relative path is resolved against the document's folder; while the document is unsaved it stays relative. What names no file by itself is given as stored, in every form: a path relative to a drive's current folder (C:q.png), a file URL of another computer, a volume or device path (\\\\?\\Volume{…}\\q.png). Fails for an embedded graphic, also one that remembers the file it was embedded from",
             has_doc,
             path_text::path_text
         ),
@@ -97,7 +98,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Unembed Link…",
             ["Window", "Links"],
             None,
-            "{asset | assets: [ids], dir?} — link an embedded graphic to a file instead of keeping it in the document: its original file when that still holds the same bytes, else a file written into `dir` (an existing one with the same bytes is reused), whatever its size → {path}; with `assets` every one in one undo step, or none → {paths: [{asset, path}]}. Not on the web",
+            "{asset | assets: [ids], dir?} — link an embedded graphic to a file instead of keeping it in the document: its original file when that still holds the same bytes, else a file written into `dir` (an existing one with the same bytes is reused), whatever its size → {path}; with `assets` every one in one undo step, or none → {paths: [{asset, path}]}; when one can't be written, the files written for the others are removed again. Not on the web",
             can_unembed,
             unembed
         ),
@@ -120,7 +121,7 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             search::find_missing
         ),
-        cmd!(noundo "links.goTo", "Go To Link", ["Window", "Links"], None, "{asset|item|story (exactly one, an id)} → {ids, frame?, overset?: true} — selects all frames showing an asset (its first placement in text when it has none on a page), one placed graphic, or the linked text. A graphic in text is selected as an anchored object, with `frame` the frame showing it; where that can't be selected (locked, in a footnote, in a frame that is itself anchored) the frame on the page is. In overset text, a frame of its story is selected and `overset` is true", has_doc, go_to::go_to),
+        cmd!(noundo "links.goTo", "Go To Link", ["Window", "Links"], None, "{asset|item|story (exactly one, an id)} → {ids, frame?, overset?: true} — selects all frames showing an asset (its first placement in text when it has none on a page), one placed graphic, or the linked text. A graphic in text is selected as an anchored object, with `frame` the frame showing it; where that can't be selected (locked, in a footnote, in a frame that is itself anchored, the picture of a graphic cell) the frame on the page is. In overset text, a frame of its story is selected and `overset` is true", has_doc, go_to::go_to),
     ]
 }
 
@@ -129,10 +130,12 @@ fn asset_param(p: &Value, cmd: &str) -> Result<AssetId> {
 }
 
 /// The `assets` list of `cmd`: graphics of `d`, each once, in the order given; `None` when it
-/// isn't given. An empty list is refused rather than taken for every graphic.
+/// isn't given. A null `assets`, `asset` or `story` isn't given. An empty list is refused rather
+/// than taken for every graphic.
 fn assets_param(d: &Document, p: &Value, cmd: &str) -> Result<Option<Vec<AssetId>>> {
-    let Some(list) = p.get("assets") else { return Ok(None) };
-    if p.get("asset").is_some() || p.get("story").is_some() {
+    let given = |key: &str| p.get(key).filter(|v| !v.is_null());
+    let Some(list) = given("assets") else { return Ok(None) };
+    if given("asset").is_some() || given("story").is_some() {
         return Err(bad(cmd, "`assets` can't be given with `asset` or `story`"));
     }
     let list = list.as_array().ok_or_else(|| bad(cmd, "`assets` must be a list of ids"))?;
@@ -1024,13 +1027,22 @@ fn file_name(path: &str) -> String {
     std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string())
 }
 
-/// A graphic showing an asset: the item, its page, the transform from its parent's space to the
-/// spread, and the story it is anchored in, if any.
+/// A graphic showing an asset, on a spread or in text.
 struct Shown<'a> {
-    item: &'a Item,
+    graphic: &'a Graphic,
+    /// `None` for the picture of a graphic cell, which is no item.
+    item: Option<&'a Item>,
+    /// That cell: its table, row and column.
+    cell: Option<(u64, usize, usize)>,
+    /// The layer it is on: the item's, or for a cell the frame's that shows it.
+    layer: Option<LayerId>,
     page: Option<usize>,
-    parent_xf: Affine,
+    /// The space the graphic is placed in (its item's, or its cell's) → the spread.
+    xf: Affine,
+    /// The story whose text it is in, if any.
     story: Option<StoryId>,
+    /// The item on a spread that shows it: itself, or the frame of its text; `None` when overset.
+    on_spread: Option<ItemId>,
     off_page: Option<OffPage>,
 }
 
@@ -1042,67 +1054,32 @@ enum OffPage {
     Parent(String),
 }
 
-/// The frame whose text lays out the anchored object `k` of a composed story, and its origin
-/// there; `None` when the object is overset.
-fn laid_out_in(cs: &designcraft_compose::ComposedStory, k: usize) -> Option<(ItemId, Point)> {
-    cs.frames.iter().find_map(|ft| ft.objects.iter().find(|p| p.index == k).map(|p| (ft.frame, p.origin)))
+impl OffPage {
+    /// Where what covers `bounds` on `sp` is, when that is on none of its document pages.
+    fn of(sp: &Spread, bounds: Rect) -> Option<Self> {
+        match &sp.parent {
+            Some(parent) => Some(OffPage::Parent(parent.label())),
+            None => (!sp.pages.iter().any(|page| page.bounds().overlaps(bounds))).then_some(OffPage::Pasteboard),
+        }
+    }
 }
 
-/// The frame laying out the anchored object (or the object inside one) `id` of a story; `None` for
-/// an item no story holds as an anchored object, and when overset.
+/// The frame laying out the anchored object (or the object inside one) `id`, in a story's text,
+/// its table cells or its footnotes; `None` for an item no story holds, and when overset.
 pub(crate) fn anchored_host(d: &Document, cache: &Cache, id: ItemId) -> Option<ItemId> {
-    d.stories.values().find_map(|st| {
-        let k = st.objects.iter().position(|o| {
-            let mut found = false;
-            o.item.walk(&mut |i| found |= i.id == id);
-            found
-        })?;
-        laid_out_in(&cache.get(d, st.id, None), k).map(|(host, _)| host)
-    })
+    in_text::host_of(d, cache, id).map(|(host, _)| host)
 }
 
-/// The page frame `id` shows on: its spread's page, or for a frame anchored in a story the page
-/// of the frame laying it out, through any number of anchored hosts. `None` when an anchored
-/// host is overset.
+/// The page frame `id` shows on: its spread's page, or for a frame anchored in text the page of
+/// the frame laying it out, through any number of anchored hosts. `None` when an anchored host is
+/// overset.
 fn page_of_frame(d: &Document, cache: &Cache, id: ItemId) -> Option<usize> {
-    let mut id = id;
-    // Anchoring can't loop; the limit only bounds a damaged document.
-    for _ in 0..64 {
-        if let Some(page) = d.page_of_item(id) {
-            return Some(page);
-        }
-        id = anchored_host(d, cache, id)?;
-    }
-    None
+    in_text::on_spread(d, cache, id).and_then(|(frame, _)| d.page_of_item(frame))
 }
 
-/// Where an asset shows: frames on spreads (see [`uses`]) and anchored or inline objects, whose
-/// page and position come from the frame their story lays them out in.
+/// Where an asset shows: frames on spreads (see [`uses`]), and graphics in text (anchored
+/// objects and graphic cells), whose page and position come from the frame laying them out.
 fn shown<'a>(d: &'a Document, cache: &Cache, aid: AssetId) -> Vec<Shown<'a>> {
-    // Pre-order over `root` and its descendants with an explicit stack (a deep group tree must not
-    // exhaust the call stack); `visit` gets each item and its parent's transform.
-    fn preorder<'a>(root: &'a Item, xf: Affine, mut visit: impl FnMut(&'a Item, Affine)) {
-        visit(root, xf);
-        let mut stack = vec![(root.children().iter(), xf * root.xf)];
-        while let Some((kids, xf)) = stack.last_mut() {
-            let Some(it) = kids.next() else {
-                stack.pop();
-                continue;
-            };
-            let xf = *xf;
-            visit(it, xf);
-            stack.push((it.children().iter(), xf * it.xf));
-        }
-    }
-    fn walk<'a>(it: &'a Item, xf: Affine, aid: AssetId, page: Option<usize>, story: StoryId, out: &mut Vec<Shown<'a>>) {
-        preorder(it, xf, |it, xf| {
-            if let Content::Graphic(g) = &it.content
-                && g.asset == aid
-            {
-                out.push(Shown { item: it, page, parent_xf: xf, story: Some(story), off_page: None });
-            }
-        });
-    }
     // One walk with the group transforms and the spread's first page carried along; a lookup of each
     // placement (`Document::find`, `page_of_item`) searched the whole document per placement.
     let mut out: Vec<Shown> = Vec::new();
@@ -1118,45 +1095,86 @@ fn shown<'a>(d: &'a Document, cache: &Cache, aid: AssetId) -> Vec<Shown<'a>> {
             SpreadRef::Parent(_) => None,
         };
         for top in &sp.items {
-            preorder(top, Affine::IDENTITY, |it, xf| {
-                if let Content::Graphic(g) = &it.content
-                    && g.asset == aid
+            in_text::preorder(top, Affine::IDENTITY, |it, xf| {
+                if let Content::Graphic(graphic) = &it.content
+                    && graphic.asset == aid
                 {
                     // Spread space: a placement inside a moved group is on the page the group puts it on.
                     let bounds = it.transform_bounds_under(xf);
-                    let page = first.map(|f| f + sp.page_at_x(bounds.center().x).unwrap_or(0));
-                    let off_page = match &sp.parent {
-                        Some(parent) => Some(OffPage::Parent(parent.label())),
-                        None => (!sp.pages.iter().any(|page| page.bounds().overlaps(bounds))).then_some(OffPage::Pasteboard),
-                    };
-                    out.push(Shown { item: it, page, parent_xf: xf, story: None, off_page });
+                    out.push(Shown {
+                        graphic,
+                        item: Some(it),
+                        cell: None,
+                        layer: Some(it.layer),
+                        page: first.map(|f| f + sp.page_at_x(bounds.center().x).unwrap_or(0)),
+                        xf: xf * it.xf,
+                        story: None,
+                        on_spread: Some(it.id),
+                        off_page: OffPage::of(sp, bounds),
+                    });
                 }
             });
         }
     }
     for st in d.stories.values() {
-        let mut composed = None;
-        for (k, o) in st.objects.iter().enumerate() {
-            let mut found = false;
-            o.item.walk(&mut |i| found |= matches!(&i.content, Content::Graphic(g) if g.asset == aid));
-            if !found {
-                continue;
-            }
-            let cs = composed.get_or_insert_with(|| cache.get(d, st.id, None));
-            let placed = laid_out_in(cs, k);
-            // Overset: no page; the resolution of the object as it would show.
-            let (page, xf) = match placed {
-                Some((fid, origin)) => {
-                    let frame_xf =
-                        d.find(fid).map_or(Affine::IDENTITY, |loc| d.parent_xf(&loc)) * d.item(fid).map_or(Affine::IDENTITY, |i| d.text_xf(i));
-                    (page_of_frame(d, cache, fid), frame_xf * Affine::translate(origin.to_vec2()))
-                }
-                None => (None, Affine::IDENTITY),
+        let held = in_text::graphics_of(st, aid);
+        if held.is_empty() {
+            continue;
+        }
+        let laid_out = in_text::laid_out(d, cache, st.id, &held.iter().map(|h| h.held).collect());
+        // Many graphics may share a frame.
+        let mut hosts: BTreeMap<ItemId, Option<Host>> = BTreeMap::new();
+        for h in held {
+            let own = h.item.map_or(Affine::IDENTITY, |it| it.xf);
+            // Overset, or in a frame that is: no page; the resolution of the object as it would show.
+            let mut u = Shown {
+                graphic: h.graphic,
+                item: h.item,
+                cell: match h.held {
+                    in_text::Held::Picture(table, row, col) => Some((table, row, col)),
+                    in_text::Held::Item(_) => None,
+                },
+                layer: h.item.map(|it| it.layer),
+                page: None,
+                xf: own,
+                story: Some(st.id),
+                on_spread: None,
+                off_page: None,
             };
-            walk(&o.item, xf, aid, page, st.id, &mut out);
+            if let Some((frame, local)) = laid_out.get(&h.held)
+                && let Some(host) = hosts.entry(*frame).or_insert_with(|| Host::of(d, cache, *frame))
+            {
+                u.on_spread = Some(host.on_spread);
+                u.page = d.page_of_item(host.on_spread);
+                u.xf = host.text * *local * own;
+                u.off_page = d.find(host.on_spread).and_then(|loc| {
+                    let bounds = d.item_at(&loc)?.transform_bounds_under(d.parent_xf(&loc));
+                    OffPage::of(d.spread(loc.spread)?, bounds)
+                });
+                u.layer = u.layer.or(Some(host.layer));
+            }
+            out.push(u);
         }
     }
     out
+}
+
+/// A frame laying out graphics of its text.
+struct Host {
+    /// The frame on a spread that shows it: itself, or the one it is anchored in.
+    on_spread: ItemId,
+    /// Its text → the spread.
+    text: Affine,
+    layer: LayerId,
+}
+
+impl Host {
+    /// `None` when `frame` is itself in overset text.
+    fn of(d: &Document, cache: &Cache, frame: ItemId) -> Option<Self> {
+        let (on_spread, xf) = in_text::on_spread(d, cache, frame)?;
+        let it = d.item(frame).or_else(|| d.anchored_item(frame))?;
+        Some(Host { on_spread, text: xf * d.text_xf(it), layer: it.layer })
+    }
 }
 
 /// What a check of a document's links remembers between runs: the linked text files and images
@@ -1361,10 +1379,10 @@ fn story_row(of: &RowsOf, st: &Arc<Story>, l: &TextFileLink, files: Option<&mut 
             let page = page_of_frame(d, cache, *id);
             let mut out = json!({"id": id.0, "page": page.map(|p| d.page_name(p)), "pageIndex": page, "scale": null});
             match d.item(*id) {
-                Some(it) => details::add_item(&mut out, d, it, None),
+                Some(it) => details::describe(&mut out, d, &it.name, Some(it.layer), None),
                 None => {
                     if let Some((sid, it)) = d.anchored_items().into_iter().find(|(_, it)| it.id == *id) {
-                        details::add_item(&mut out, d, it, Some(sid));
+                        details::describe(&mut out, d, &it.name, Some(it.layer), Some(sid));
                     }
                 }
             }
@@ -2055,9 +2073,10 @@ fn embedded(a: &Asset, document: Option<&Path>, cmd: &str) -> Result<Asset> {
 }
 
 /// The file in `folder` named like the original (or `name` with an extension for `mime`) that
-/// holds `bytes`: an existing one with exactly these bytes, else a new one written there.
+/// holds `bytes`: an existing one with exactly these bytes, else a new one written there and
+/// added to `created`.
 #[cfg(not(target_arch = "wasm32"))]
-fn write_into(folder: &Path, name: &str, mime: &str, bytes: &[u8]) -> Result<std::path::PathBuf> {
+fn write_into(folder: &Path, name: &str, mime: &str, bytes: &Arc<Vec<u8>>, created: &mut CreatedFiles) -> Result<std::path::PathBuf> {
     const ID: &str = "links.unembed";
     if !crate::io::is_dir(folder) {
         return Err(bad(ID, format!("{}: not a folder", folder.display())));
@@ -2084,6 +2103,7 @@ fn write_into(folder: &Path, name: &str, mime: &str, bytes: &[u8]) -> Result<std
         let candidate = if n == 0 { folder.join(&file) } else { folder.join(format!("{stem}-{n}.{ext}")) };
         if !crate::io::exists(&candidate) {
             crate::io::write_file(&candidate, bytes).map_err(EngineError::Other)?;
+            created.0.push((candidate.clone(), Arc::clone(bytes)));
             return Ok(candidate);
         }
         if file_holds(&candidate, bytes) {
@@ -2119,9 +2139,10 @@ fn unembed(s: &mut Session, p: &Value) -> Result<Value> {
             let a = st.doc.assets.get(id).ok_or_else(|| bad(ID, "no such graphic"))?;
             targets.push((a, unembed_target(a, document, p, ID)?));
         }
+        let mut created = CreatedFiles::default();
         let mut linked = Vec::new();
         for (a, (bytes, to)) in targets {
-            linked.push(unembedded(a, bytes, to, document)?);
+            linked.push(unembedded(a, bytes, to, document, &mut created)?);
         }
         let paths: Vec<Value> = linked.iter().map(|a| json!({"asset": a.id.0, "path": a.link})).collect();
         let r = s.edit(|d, _| {
@@ -2131,6 +2152,9 @@ fn unembed(s: &mut Session, p: &Value) -> Result<Value> {
                 _ => json!({"paths": paths}),
             })
         });
+        if r.is_ok() {
+            created.keep();
+        }
         s.link_checks.images.clear();
         designcraft_doc::asset_data::links_changed();
         r
@@ -2189,12 +2213,40 @@ fn unembed_target<'a>(a: &Asset, document: Option<&Path>, p: &'a Value, cmd: &st
     Ok((bytes, to))
 }
 
-/// `a` linked to a file holding its `bytes`, written now when that is to be one in a folder.
+/// The files a command wrote, with their bytes: removed again when it is dropped before
+/// [`CreatedFiles::keep`], so a command that fails partway leaves none behind.
 #[cfg(not(target_arch = "wasm32"))]
-fn unembedded(a: &Asset, bytes: Arc<Vec<u8>>, to: UnembedTo, document: Option<&Path>) -> Result<Asset> {
+#[derive(Default)]
+struct CreatedFiles(Vec<(std::path::PathBuf, Arc<Vec<u8>>)>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl CreatedFiles {
+    fn keep(mut self) {
+        self.0.clear();
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for CreatedFiles {
+    fn drop(&mut self) {
+        for (path, bytes) in &self.0 {
+            // Another program may have saved something else there since.
+            if file_holds(path, bytes)
+                && let Err(e) = crate::io::remove_file(path)
+            {
+                log::warn!("{}: can't be removed again: {e}", path.display());
+            }
+        }
+    }
+}
+
+/// `a` linked to a file holding its `bytes`, written now when that is to be one in a folder; a
+/// file that wasn't there before is added to `created`.
+#[cfg(not(target_arch = "wasm32"))]
+fn unembedded(a: &Asset, bytes: Arc<Vec<u8>>, to: UnembedTo, document: Option<&Path>, created: &mut CreatedFiles) -> Result<Asset> {
     let target = match to {
         UnembedTo::Original(original) => original,
-        UnembedTo::Folder(dir) => write_into(dir, &a.name, &a.mime, &bytes)?,
+        UnembedTo::Folder(dir) => write_into(dir, &a.name, &a.mime, &bytes, created)?,
     };
     let file = FileLink::of(&target, super::datamerge::fingerprint_of(&target));
     let mut linked = a.clone();
@@ -2272,6 +2324,7 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
 
 mod details;
 mod go_to;
+mod in_text;
 mod info;
 mod metadata;
 mod others;
