@@ -324,6 +324,8 @@ fn what_changes_before_the_file_is_read_out_is_said_after_it() {
             said.into_iter().filter(|text| text == "a.pdf" || text == FILE_CHANGED || text.starts_with("Page ")).collect()
         };
         h.state_mut().place_paths(vec![path.to_string_lossy().to_string()]).unwrap();
+        // The queue opens the dialog in one frame, and the next one draws it: only then has it a page it opened on.
+        assert!(frame(&mut h).is_empty());
         for fields in [first, second] {
             assert!(frame(&mut h).is_empty(), "{expected:?}: too early");
             let fields = fields.as_object().unwrap().clone();
