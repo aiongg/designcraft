@@ -182,3 +182,29 @@ fn a_folder_of_files_nothing_follows_is_replaced() {
     run(&mut s, "file.package", json!({"dir": dir.path(), "folderName": "Job", "overwrite": true}));
     assert!(!photo.exists() && job.join("Annual.designcraft").is_file());
 }
+
+/// Copy Link(s) To replaces a file of the same name and keeps its mode, but never writes through a link that has the name.
+#[cfg(unix)]
+#[test]
+fn copy_links_to_keeps_the_mode_of_a_file_and_never_writes_through_a_link() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let art = file(dir.path(), "art.svg", SVG);
+    let mut s = Session::new();
+    run(&mut s, "file.new", json!({}));
+    place(&mut s, &art);
+
+    let old = file(dir.path(), "Files/art.svg", "old");
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let kept = file(dir.path(), "kept.svg", "kept");
+    let link = dir.path().join("Redirected/art.svg");
+    std::fs::create_dir(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&kept, &link).unwrap();
+    assert!(s.execute("links.copyTo", &json!({"dir": link.parent()})).is_err());
+    assert_eq!(std::fs::read(&kept).unwrap(), b"kept");
+    assert_eq!(std::fs::read_link(&link).unwrap(), kept);
+
+    run(&mut s, "links.copyTo", json!({"dir": old.parent()}));
+    assert_eq!(std::fs::read(&old).unwrap(), SVG.as_bytes());
+    assert_eq!(std::fs::metadata(&old).unwrap().permissions().mode() & 0o777, 0o640);
+}

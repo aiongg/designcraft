@@ -881,8 +881,8 @@ fn package_refuses_redirected_destinations() {
     assert!(s.execute("file.package", &json!({"dir": package.to_string_lossy(), "idml": false})).is_err());
     assert!(!outside.join("Annual.designcraft").exists());
     std::fs::remove_file(package.join("Links")).unwrap();
-    std::fs::create_dir(package.join("Links")).unwrap();
 
+    // Nothing but the link is in the way.
     let kept = outside.join("kept.designcraft");
     std::fs::write(&kept, b"kept").unwrap();
     symlink(&kept, package.join("Annual.designcraft")).unwrap();
