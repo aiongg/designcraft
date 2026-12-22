@@ -4,14 +4,14 @@
 use std::collections::HashSet;
 
 use designcraft_compose::FrameText;
-use designcraft_doc::{AnchoredSel, Content, Document, Item, ItemId, SpreadRef};
+use designcraft_doc::{AnchoredSel, Content, Document, Fitting, Graphic, Item, ItemId, SpreadRef};
 use designcraft_geom::units::format_measure_prec;
-use designcraft_geom::{Affine, Rect, Unit};
+use designcraft_geom::{Affine, Point, Rect, Shape as _, Unit};
 use designcraft_render::{ImageColor, ImageFileOptions, MAX_PAGE_PIXELS, MAX_SIDE, Renderer, TiffCompression};
 
 use super::formats::write_file;
-use super::jobs::{ExportErrorKind, Step, blame, staged, step};
-use super::names::{NameParts, file_names};
+use super::jobs::{ExportErrorKind, Step, blame, staged, step_named};
+use super::names::{NameParts, check_lengths, file_names};
 use super::pdf::pages_param;
 use super::{Result, Session, Value, bad, json};
 use crate::cmd::preflight;
@@ -263,8 +263,14 @@ fn inline_total(id: &str, so_far: usize, bytes: usize, limit: usize) -> Result<u
         return Err(bad(
             id,
             format!(
-                "these images come to more than {} MiB of base64, which is all this export returns at once: give it a `path` to write the files to, or export fewer pages",
-                limit >> 20
+                "these images come to more than {} MiB of base64, which is all this export returns at once: {}",
+                limit >> 20,
+                // The web has no files to write to, and exports one image at a time.
+                if cfg!(target_arch = "wasm32") {
+                    "choose a lower resolution or a compressed format"
+                } else {
+                    "give it a `path` to write the files to, or export fewer pages"
+                }
             ),
         ));
     }
@@ -356,6 +362,8 @@ struct Plan {
     /// What the targets are called in file names.
     names: Vec<NameParts>,
     suffix: String,
+    /// The resolution asked for, `images` resolved.
+    ppi: f64,
     quality: u8,
     progressive: bool,
     compression: TiffCompression,
@@ -430,80 +438,164 @@ fn size_text((width, height): (f64, f64), unit: Unit) -> String {
     format!("{}x{h}", w.strip_suffix(unit.suffix()).unwrap_or(&w)).replace(' ', "")
 }
 
-/// The highest resolution, in ppi, of the placed raster images `targets` draw, at the size each is
-/// placed. `drawn` limits it to those objects.
+/// The part of the outline `shape` inside the box `to` of the space `xf` maps from: both are convex,
+/// so what is left is too.
+fn cut(shape: &[Point], to: Rect, xf: Affine) -> Vec<Point> {
+    if xf.determinant().abs() < 1e-12 {
+        return Vec::new();
+    }
+    let into = xf.inverse();
+    let mut left: Vec<Point> = shape.iter().map(|p| into * *p).collect();
+    // How far inside each edge of the box a point is.
+    let edges: [fn(Rect, Point) -> f64; 4] = [|r, p| p.x - r.x0, |r, p| r.x1 - p.x, |r, p| p.y - r.y0, |r, p| r.y1 - p.y];
+    for inside in edges {
+        let from = std::mem::take(&mut left);
+        for (at, a) in from.iter().enumerate() {
+            let b = from[(at + 1) % from.len()];
+            let (in_a, in_b) = (inside(to, *a), inside(to, b));
+            if in_a >= 0.0 {
+                left.push(*a);
+            }
+            if (in_a >= 0.0) != (in_b >= 0.0) {
+                left.push(a.lerp(b, in_a / (in_a - in_b)));
+            }
+        }
+    }
+    left.into_iter().map(|p| xf * p).collect()
+}
+
+fn outline(r: Rect) -> [Point; 4] {
+    [Point::new(r.x0, r.y0), Point::new(r.x1, r.y0), Point::new(r.x1, r.y1), Point::new(r.x0, r.y1)]
+}
+
+fn has_area(shape: &[Point]) -> bool {
+    let twice: f64 = shape.iter().zip(shape.iter().cycle().skip(1)).map(|(a, b)| a.x * b.y - b.x * a.y).sum();
+    twice.abs() > 1e-6
+}
+
+/// The highest resolution, in ppi, of the placed raster images that show in `targets`, at the size
+/// each is placed. `drawn` limits it to those objects.
+///
+/// An image counts when something of it is left once everything that clips it has been taken off:
+/// its frame, frames it is pasted into, table cells, and the area exported. A frame that is no
+/// rectangle clips by its box here.
 fn highest_image_ppi(s: &Session, doc: &Document, targets: &[Target], drawn: Option<&HashSet<ItemId>>) -> Option<f64> {
     struct Search<'a> {
         s: &'a Session,
         doc: &'a Document,
         drawn: Option<&'a HashSet<ItemId>>,
+        /// What clips the objects looked at: boxes, each with the transform from its space.
+        clips: Vec<(Rect, Affine)>,
         best: Option<f64>,
     }
     impl Search<'_> {
-        /// `area`: the part of the spread exported; `None` inside text, which is where its frame is.
-        fn item(&mut self, it: &Item, parent: Affine, area: Option<Rect>, depth: usize) {
+        /// `g`, placed in the space of `xf` by the object `owner`.
+        fn image(&mut self, g: &Graphic, xf: Affine, owner: ItemId) {
+            if self.drawn.is_some_and(|d| !d.contains(&owner)) {
+                return;
+            }
+            // The pixels of a vector graphic are only its preview's, and a video shows none.
+            let raster = |mime: &str| {
+                !matches!(mime, "application/pdf" | "image/svg+xml" | "application/postscript") && designcraft_doc::media_kind(mime).is_none()
+            };
+            let Some((across, _)) = self.doc.assets.get(&g.asset).filter(|a| raster(&a.mime)).and_then(|a| a.pixels) else { return };
+            let placed = xf * g.xf;
+            let mut shape: Vec<Point> = outline(Rect::new(0.0, 0.0, g.size.0, g.size.1)).map(|p| placed * p).to_vec();
+            for (to, space) in &self.clips {
+                shape = cut(&shape, *to, *space);
+            }
+            if let Some((region, _)) = g.clip_region() {
+                shape = cut(&shape, region.bounding_box(), xf);
+            }
+            let [xx, yx, ..] = placed.as_coeffs();
+            let inches = xx.hypot(yx) * g.size.0 / 72.0;
+            if inches > 0.0 && has_area(&shape) {
+                let ppi = f64::from(across) / inches;
+                self.best = Some(self.best.map_or(ppi, |best| best.max(ppi)));
+            }
+        }
+
+        /// `on`: the page a parent item is shown on, which composes its text.
+        fn item(&mut self, it: &Item, parent: Affine, on: Option<usize>, depth: usize) {
             if depth >= 64 || it.hidden || it.nonprinting {
                 return;
             }
             let xf = parent * it.xf;
-            let shown = area.is_none_or(|a| {
-                let seen = a.intersect(xf.transform_rect_bbox(it.inner_bounds()));
-                seen.width() > 0.0 && seen.height() > 0.0
-            });
-            if shown {
-                match &it.content {
-                    Content::Graphic(g) if self.drawn.is_none_or(|d| d.contains(&it.id)) => {
-                        let asset = self.doc.assets.get(&g.asset);
-                        // The pixels of a vector graphic are only its preview's.
-                        let vector = |mime: &str| matches!(mime, "application/pdf" | "image/svg+xml" | "application/postscript");
-                        let [xx, yx, ..] = (xf * g.xf).as_coeffs();
-                        let inches = xx.hypot(yx) * g.size.0 / 72.0;
-                        if let Some((across, _)) = asset.filter(|a| !vector(&a.mime)).and_then(|a| a.pixels)
-                            && inches > 0.0
-                        {
-                            let ppi = f64::from(across) / inches;
-                            self.best = Some(self.best.map_or(ppi, |best| best.max(ppi)));
-                        }
-                    }
-                    Content::Text(tf) => {
-                        let composed = self.s.cache.get(self.doc, tf.story, None);
-                        if let Some(text) = composed.frame(it.id) {
-                            self.text(text, xf, depth + 1);
-                        }
-                    }
-                    _ => {}
+            let frame = (it.inner_bounds(), xf);
+            match &it.content {
+                Content::Graphic(g) => {
+                    let poster = it.media.is_some().then(|| it.drawn_graphic(&self.doc.assets)).flatten();
+                    self.clips.push(frame);
+                    self.image(poster.as_ref().unwrap_or(g), xf, it.id);
+                    self.clips.pop();
                 }
+                Content::Text(tf) if tf.options.path.is_none() => {
+                    let composed = self.s.cache.get(self.doc, tf.story, on);
+                    if let Some(text) = composed.frame(it.id) {
+                        self.text(text, xf * self.doc.text_local(it), it.id, None, depth + 1);
+                    }
+                }
+                _ => {}
+            }
+            let clips = it.has_nested_items();
+            if clips {
+                self.clips.push(frame);
             }
             for child in it.shown_children() {
-                self.item(child, xf, area, depth + 1);
+                self.item(child, xf, on, depth + 1);
+            }
+            if clips {
+                self.clips.pop();
             }
         }
 
-        /// The objects in `text`, at the scale of `xf`; where they are makes no difference.
-        fn text(&mut self, text: &FrameText, xf: Affine, depth: usize) {
+        /// The images in `text`, which `owner` shows: in anchored objects, table cells and
+        /// footnotes. `within`: the cell it is the text of, which clips the tables in it.
+        fn text(&mut self, text: &FrameText, xf: Affine, owner: ItemId, within: Option<(Rect, Affine)>, depth: usize) {
             if depth >= 64 {
                 return;
             }
             for o in &text.objects {
-                self.item(&o.object.item, xf, None, depth + 1);
+                self.item(&o.object.item, xf * Affine::translate(o.origin.to_vec2()), None, depth + 1);
             }
-            let cells = text.tables.iter().flat_map(|t| t.cells.iter().map(|c| &c.text));
-            for inner in cells.chain(text.notes.iter().map(|n| &n.text)).filter_map(|t| t.frames.first()) {
-                self.text(inner, xf, depth + 1);
+            let outside = self.clips.len();
+            self.clips.extend(within);
+            for cell in text.tables.iter().flat_map(|t| &t.cells) {
+                let around = self.clips.len();
+                self.clips.extend(cell.clip_contents.then_some((cell.rect, xf)));
+                if let Some(g) = &cell.graphic {
+                    let crop = cell.clip_contents && g.auto_fit == Fitting::FillProportionally;
+                    self.clips.extend(crop.then_some((cell.clip, xf)));
+                    self.image(g, xf * Affine::translate((cell.clip.x0, cell.clip.y0)), owner);
+                } else if let Some(inner) = cell.text.frames.first() {
+                    self.text(inner, xf * cell.text_xf(), owner, Some((cell.rect, xf)), depth + 1);
+                }
+                self.clips.truncate(around);
+            }
+            self.clips.truncate(outside);
+            for n in &text.notes {
+                if let Some(inner) = n.text.frames.first() {
+                    self.text(inner, xf * Affine::translate(n.origin.to_vec2()), owner, None, depth + 1);
+                }
             }
         }
     }
-    let mut search = Search { s, doc, drawn, best: None };
+    let mut search = Search { s, doc, drawn, clips: Vec::new(), best: None };
     let printed = |it: &Item| doc.layer(it.layer).is_none_or(|l| l.visible && l.printable);
     for t in targets {
         let Some(sp) = doc.spread(t.spread) else { continue };
+        search.clips = vec![(t.rect, Affine::IDENTITY)];
         for it in sp.items.iter().filter(|it| printed(it)) {
-            search.item(it, Affine::IDENTITY, Some(t.rect), 0);
+            search.item(it, Affine::IDENTITY, None, 0);
         }
         // Objects exported on their own have no parent items around them.
         for page in (0..sp.pages.len()).filter(|_| drawn.is_none()) {
+            let on = match t.spread {
+                SpreadRef::Doc(si) => Some(doc.first_page_of_spread(si) + page),
+                SpreadRef::Parent(_) => None,
+            };
             for shown in doc.shown_parent_items(t.spread, page).iter().filter(|p| printed(p.item)) {
-                search.item(shown.item, Affine::translate((shown.dx, 0.0)), Some(t.rect), 0);
+                search.item(shown.item, Affine::translate((shown.dx, 0.0)), on, 0);
             }
         }
     }
@@ -754,19 +846,16 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
     let names = targets
         .iter()
         .map(|t| {
-            let page = match (t.pages.first(), t.pages.last()) {
-                (Some(a), Some(b)) if by_name && a != b => format!("{}-{}", st.doc.page_name(*a), st.doc.page_name(*b)),
-                (Some(a), _) if by_name => st.doc.page_name(*a),
-                _ => t.label.clone(),
-            };
+            let page = if by_name && !t.pages.is_empty() { pages_named(&st.doc, &t.pages) } else { t.label.clone() };
             NameParts { page, size: size_text(t.size, unit) }
         })
         .collect();
     let warnings = plan_warnings;
-    Ok(Plan {
+    let plan = Plan {
         targets,
         names,
         suffix,
+        ppi,
         quality,
         progressive,
         compression,
@@ -778,20 +867,80 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
         warnings,
         drawn,
         skipped_hidden,
-    })
+    };
+    if let Some(path) = &plan.path {
+        check_lengths(&plan.files(path)).map_err(|e| bad(id, e))?;
+    }
+    Ok(plan)
+}
+
+/// `pages` as the document names them: `iv`, or the first and last of a spread, `iv-v`.
+fn pages_named(doc: &Document, pages: &[usize]) -> String {
+    match pages {
+        [] => String::new(),
+        [page] => doc.page_name(*page),
+        [first, .., last] => format!("{}-{}", doc.page_name(*first), doc.page_name(*last)),
+    }
+}
+
+/// An image export split into exports of one image each, for a caller that takes the images as
+/// bytes and can't hold them all at once.
+pub struct ImageParts {
+    /// The file of each image and the params that export only it.
+    pub parts: Vec<(String, Value)>,
+    /// What the whole export says besides its images: `skippedHidden`, and `warnings` about what is
+    /// left out of it.
+    pub summary: Value,
+}
+
+/// [`image_files`] with the params that export each of them alone. Together they give the images
+/// the export of `p` gives.
+pub fn image_export_parts(s: &Session, command: &'static str, p: &Value) -> Result<ImageParts> {
+    let plan = plan(s, p, command, image_kind(command)?)?;
+    let files = plan.files(plan.path.as_deref().unwrap_or("image"));
+    let mut common = p.as_object().cloned().unwrap_or_default();
+    common.remove("path");
+    if p.get("ppi").is_some_and(Value::is_string) {
+        // Found over all the images: one alone may have a lower one.
+        common.insert("ppi".into(), json!(plan.ppi));
+    }
+    let parts = plan
+        .targets
+        .iter()
+        .zip(files)
+        .map(|(t, file)| {
+            let mut part = common.clone();
+            if let Some(items) = &t.only {
+                part.remove("selection");
+                part.insert("items".into(), items.iter().map(|i| i.0).collect());
+            } else if t.only_anchored.is_none()
+                && !p.get("area").is_some_and(|a| !a.is_null())
+                && let Some(page) = t.pages.first()
+            {
+                // By position, which one page of a spread stands for.
+                part.remove("pageNumbering");
+                part.insert("pages".into(), json!([page + 1]));
+            }
+            (file, Value::Object(part))
+        })
+        .collect();
+    Ok(ImageParts { parts, summary: json!({"skippedHidden": plan.skipped_hidden, "warnings": plan.warnings}) })
+}
+
+fn image_kind(command: &str) -> Result<Kind> {
+    match command {
+        "file.exportPng" => Ok(Kind::Png),
+        "file.exportJpeg" => Ok(Kind::Jpeg),
+        "file.exportTiff" => Ok(Kind::Tiff),
+        _ => Err(bad(command, "not an image export")),
+    }
 }
 
 /// The files the image export `command` (`file.exportPng`, …) writes with `p`, in order, once its
 /// options are checked: the same refusals as running it, and nothing is rendered or written.
 /// Without a `path` they are named beside `image`.
 pub fn image_files(s: &Session, command: &'static str, p: &Value) -> Result<Vec<String>> {
-    let kind = match command {
-        "file.exportPng" => Kind::Png,
-        "file.exportJpeg" => Kind::Jpeg,
-        "file.exportTiff" => Kind::Tiff,
-        _ => return Err(bad(command, "not an image export")),
-    };
-    let plan = plan(s, p, command, kind)?;
+    let plan = plan(s, p, command, image_kind(command)?)?;
     Ok(plan.files(plan.path.as_deref().unwrap_or("image")))
 }
 
@@ -860,7 +1009,8 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
     for (at, t) in targets.iter().enumerate() {
         let made = (|| -> Result<Value> {
             let (label, subject) = (&t.label, &t.subject);
-            step(Step::Page { number: at + 1, of: targets.len() })?;
+            let pages = if t.pages.is_empty() { t.label.clone() } else { pages_named(&st.doc, &t.pages) };
+            step_named(Step::Page { number: at + 1, of: targets.len() }, &pages)?;
             // Paper is artwork: a transparent background (or selection export) means not drawing
             // it either, or every page would be an opaque rectangle of paper colour.
             let opts = designcraft_render::RenderOptions {
@@ -1401,6 +1551,11 @@ mod tests {
             assert!(dir.join(&name).is_file(), "{name}");
         }
         assert!(s.execute("file.exportPng", &json!({"suffix": "x".repeat(80), "ppi": 72})).is_ok());
+        // Too long for a file system, with the suffix: refused before a page is written.
+        let long = dir.join(format!("{}.png", "n".repeat(250))).to_string_lossy().into_owned();
+        let err = s.execute("file.exportPng", &json!({"path": long, "ppi": 72, "suffix": "-page-^#"})).unwrap_err().to_string();
+        assert!(err.contains("too long"), "{err}");
+        assert!(!dir.read_dir().unwrap().any(|f| f.unwrap().file_name().to_string_lossy().starts_with("nnn")));
         for (suffix, says) in [(json!("x".repeat(10_000)), "limited to 80 characters"), (json!(5), "suffix must be text")] {
             let err = s.execute("file.exportPng", &json!({"suffix": suffix})).unwrap_err().to_string();
             assert!(err.contains(says), "{err}");
@@ -1494,6 +1649,211 @@ mod tests {
         assert_eq!(ppi(&mut s, json!({"area": [50, 0, 200, 100]})), soft, "outside the area");
         let default = s.execute("file.imagePreview", &json!({"format": "png"})).unwrap()["ppi"].as_f64().unwrap();
         assert_eq!(ppi(&mut s, json!({"pages": "2"})), default);
+    }
+
+    /// The same image, 200 ppi at the size it is placed, in every place an image can be: it sets
+    /// the resolution exactly when something of it shows on the page exported.
+    #[test]
+    fn an_image_counts_wherever_it_shows_and_only_there() {
+        use designcraft_doc::{
+            AnchorPosition, AnchoredObject, Content, Document, Item, ItemId, OBJECT_MARK, ParaFormat, Shape, SpreadRef, Story, Table,
+        };
+        use designcraft_geom::{Affine, Point, Rect, shapes};
+        use std::sync::Arc;
+
+        const PAGE: SpreadRef = SpreadRef::Doc(0);
+        /// A frame of `items`: a group, or with a rectangle a frame they are pasted into.
+        fn holder(d: &mut Document, frame: Option<Rect>, items: Vec<Item>) -> Item {
+            let (shape, path) = match frame {
+                Some(r) => (Shape::Rectangle, shapes::rectangle(r)),
+                None => (Shape::Group, Default::default()),
+            };
+            let mut it = Item::new(ItemId(d.alloc()), d.default_layer(), shape, path);
+            it.content = Content::Group { items: items.into_iter().map(Arc::new).collect() };
+            it
+        }
+        fn at(mut it: Item, x: f64, y: f64) -> Item {
+            it.xf = Affine::translate((x, y)) * it.xf;
+            it
+        }
+        fn anchor(text: &mut Story, item: Item, right: Option<f64>) {
+            let position = match right {
+                None => AnchorPosition::Inline { y_offset: 0.0 },
+                Some(x_offset) => AnchorPosition::Custom {
+                    x_relative: Default::default(),
+                    y_relative: Default::default(),
+                    x_offset,
+                    y_offset: 0.0,
+                    object_point: 0,
+                    ref_point: 0,
+                    keep_within_column: false,
+                    spine_relative: false,
+                },
+            };
+            text.insert(0, &OBJECT_MARK.to_string());
+            text.insert_object(0, AnchoredObject { item, position, caption_id: None });
+        }
+        /// Puts `it`, whose bounds start at the origin, where `case` says.
+        fn put(d: &mut Document, case: &str, mut it: Item) {
+            let (_, sid) = d.add_text_frame(PAGE, Rect::new(10.0, 10.0, 90.0, 190.0), d.default_layer(), "a", ParaFormat::default()).unwrap();
+            let (outer, inner) = (d.alloc(), d.alloc());
+            let mut table = Table::new(outer, 1, 1, 0, 0, 70.0);
+            let alone = match case {
+                "a frame" => at(it, 20.0, 20.0),
+                "a group" => at(holder(d, None, vec![it]), 20.0, 20.0),
+                "a group at half size" => {
+                    let mut group = holder(d, None, vec![it]);
+                    group.xf = Affine::translate((20.0, 20.0)) * Affine::scale(0.5);
+                    group
+                }
+                "a frame it is pasted into" => holder(d, Some(Rect::new(100.0, 100.0, 150.0, 150.0)), vec![at(it, 130.0, 130.0)]),
+                "a frame it is pasted into, cropped away" => holder(d, Some(Rect::new(100.0, 100.0, 150.0, 150.0)), vec![at(it, 200.0, 100.0)]),
+                "a turned frame it is pasted into, beside it" => {
+                    // In the corner of the box around the turned frame, which the frame doesn't reach.
+                    let turn = Affine::rotate_about(std::f64::consts::FRAC_PI_4, Point::new(200.0, 100.0));
+                    let mut child = at(it, 128.0, 28.0);
+                    child.xf = turn.inverse() * child.xf;
+                    let mut frame = holder(d, Some(Rect::new(150.0, 50.0, 250.0, 150.0)), vec![child]);
+                    frame.xf = turn;
+                    frame
+                }
+                "a frame that shows another part of the graphic's plane" => {
+                    if let Content::Graphic(g) = &mut it.content {
+                        g.xf = Affine::translate((100.0, 0.0)) * g.xf;
+                    }
+                    at(it, 20.0, 20.0)
+                }
+                "the pasteboard" => at(it, 310.0, 20.0),
+                "a hidden frame" => {
+                    it.hidden = true;
+                    at(it, 20.0, 20.0)
+                }
+                "a frame that doesn't print" => {
+                    it.nonprinting = true;
+                    at(it, 20.0, 20.0)
+                }
+                "a parent page" => {
+                    d.insert_item(SpreadRef::Parent(0), at(it, 20.0, 20.0), None).unwrap();
+                    return;
+                }
+                _ => {
+                    let story = d.story_mut(sid).unwrap();
+                    match case {
+                        "text" => anchor(story, it, None),
+                        "text, outside the frame" => anchor(story, it, Some(140.0)),
+                        "a frame anchored in text" => {
+                            // Pasted into a frame that is itself anchored.
+                            let mut frame = Item::new(ItemId(9_000), it.layer, Shape::Rectangle, shapes::rectangle(Rect::new(0.0, 0.0, 40.0, 40.0)));
+                            frame.content = Content::Group { items: vec![Arc::new(it)] };
+                            anchor(story, frame, None);
+                        }
+                        "a footnote" => {
+                            let id = story.insert_note(1, "note", ParaFormat::default()).unwrap();
+                            anchor(&mut story.note_mut(id).unwrap().text, it, None);
+                        }
+                        "a cell's text" => {
+                            anchor(&mut table.cells[0].text, it, None);
+                            story.insert_table(0, table);
+                        }
+                        "a clipping cell, past its edge" => {
+                            table.cells[0].clip_text = true;
+                            anchor(&mut table.cells[0].text, it, Some(150.0));
+                            story.insert_table(0, table);
+                        }
+                        "a graphic cell" => {
+                            let Content::Graphic(g) = &it.content else { panic!("a placed image") };
+                            table.cells[0].graphic = Some(g.clone());
+                            story.insert_table(0, table);
+                        }
+                        "a graphic cell of a nested table" => {
+                            let Content::Graphic(g) = &it.content else { panic!("a placed image") };
+                            let mut within = Table::new(inner, 1, 1, 0, 0, 50.0);
+                            within.cells[0].graphic = Some(g.clone());
+                            table.cells[0].text.insert_table(0, within);
+                            story.insert_table(0, table);
+                        }
+                        _ => panic!("no case {case}"),
+                    }
+                    return;
+                }
+            };
+            d.insert_item(PAGE, alone, None).unwrap();
+        }
+
+        let png = designcraft_images::png_from_rgba(100, 100, vec![128; 100 * 100 * 4]).unwrap();
+        let out = super::DEFAULT_PPI;
+        for (case, ppi) in [
+            ("a frame", 200.0),
+            ("a group", 200.0),
+            ("a group at half size", 400.0),
+            ("a frame it is pasted into", 200.0),
+            ("a parent page", 200.0),
+            ("text", 200.0),
+            ("text, outside the frame", 200.0),
+            ("a frame anchored in text", 200.0),
+            ("a footnote", 200.0),
+            ("a cell's text", 200.0),
+            ("a graphic cell", 200.0),
+            ("a graphic cell of a nested table", 200.0),
+            ("a frame it is pasted into, cropped away", out),
+            ("a turned frame it is pasted into, beside it", out),
+            ("a frame that shows another part of the graphic's plane", out),
+            ("a clipping cell, past its edge", out),
+            ("the pasteboard", out),
+            ("a hidden frame", out),
+            ("a frame that doesn't print", out),
+        ] {
+            let mut s = Session::new();
+            s.execute("file.new", &json!({"pages": 2, "facingPages": false, "width": 300, "height": 200})).unwrap();
+            // The placed original stays on page 2, which is not exported.
+            let p = json!({"name": "a.png", "base64": crate::cmd::base64_encode(&png), "spread": 1, "x": 10, "y": 10, "width": 36});
+            let id = ItemId(s.execute("file.place", &p).unwrap()["id"].as_u64().unwrap());
+            let mut item = s.doc().unwrap().doc.item(id).unwrap().clone();
+            let corner = item.transform_bounds_under(Affine::IDENTITY).origin();
+            item.xf = Affine::translate(-corner.to_vec2()) * item.xf;
+            s.edit(move |d, _| {
+                item.id = ItemId(d.alloc());
+                put(d, case, item);
+                Ok(())
+            })
+            .unwrap();
+            let r = s.execute("file.imagePreview", &json!({"format": "png", "pages": "1", "ppi": "images"})).unwrap();
+            assert_eq!(r["ppi"].as_f64(), Some(ppi), "in {case}: {r}");
+        }
+    }
+
+    /// The parts of an export, each exported alone, are the files and images of the whole.
+    #[test]
+    fn the_parts_of_an_export_are_its_images() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 4, "facingPages": true, "width": 60, "height": 40})).unwrap();
+        let png = designcraft_images::png_from_rgba(100, 100, vec![90; 100 * 100 * 4]).unwrap();
+        let mut ids = Vec::new();
+        // At another size on each spread, so the resolution of one is not that of all.
+        for (spread, width) in [(0, 30), (1, 40)] {
+            let p = json!({"name": "a.png", "base64": crate::cmd::base64_encode(&png), "spread": spread, "x": 5, "y": 5, "width": width});
+            ids.push(s.execute("file.place", &p).unwrap()["id"].clone());
+        }
+        s.execute("selection.set", &json!({"ids": ids})).unwrap();
+        for p in [
+            json!({"ppi": 72}),
+            json!({"ppi": "images", "pages": "2-4", "suffix": "-^#"}),
+            json!({"ppi": 72, "spreads": true, "pages": "1,3", "pageNumbering": "section"}),
+            json!({"ppi": "images", "selection": true}),
+            json!({"ppi": 72, "area": [0, 0, 20, 20]}),
+        ] {
+            let whole = s.execute("file.exportPng", &p).unwrap();
+            let split = super::image_export_parts(&s, "file.exportPng", &p).unwrap();
+            let files: Vec<_> = split.parts.iter().map(|(file, _)| file.clone()).collect();
+            assert_eq!(files, super::image_files(&s, "file.exportPng", &p).unwrap(), "{p}");
+            let mut images = Vec::new();
+            for (_, part) in split.parts {
+                let one = s.execute("file.exportPng", &part).unwrap()["images"].as_array().unwrap().clone();
+                assert_eq!(one.len(), 1, "{part}");
+                images.extend(one);
+            }
+            assert_eq!(images, *whole["images"].as_array().unwrap(), "{p}");
+        }
     }
 
     /// Pages on hidden spreads stay out, and are counted, unless they are asked for.
