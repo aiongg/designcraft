@@ -173,8 +173,9 @@ fn jobs_hold_the_pages_a_model_picks() {
                 per_job: dice.one_in(3).then(|| 1 + dice.roll(5)),
             };
             let parents: Option<&[&str]> = [None, None, None, Some(&[][..]), Some(&["B-Side"][..])][dice.roll(5)];
+            let sequence = ["all", "odd", "even"][case.sequence];
             let mut p = json!({
-                "spreads": spreads, "printBlankPages": case.keep_blank, "sequence": ["all", "odd", "even"][case.sequence], "reverseOrder": case.reverse,
+                "spreads": spreads, "printBlankPages": case.keep_blank, "sequence": sequence, "reverseOrder": case.reverse,
             });
             if let Some(names) = parents {
                 p["parentPages"] = if names.is_empty() { json!(true) } else { json!([" b-side "]) };

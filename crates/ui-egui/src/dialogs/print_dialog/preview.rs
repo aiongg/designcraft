@@ -480,6 +480,7 @@ impl PreviewModel {
             rows,
             unit,
             message: None,
+            refused: None,
         }
     }
 
