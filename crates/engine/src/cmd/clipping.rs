@@ -321,7 +321,8 @@ fn make(
             (ClippingKind::AlphaChannel, name, index, Levels::Alpha(which))
         }
     };
-    let (path, warning) = outline(&plane(asset, bytes, levels)?, placing, &options)?;
+    let plane = plane(asset, bytes, levels)?;
+    let (path, warning) = outline(&plane, placing, &options)?;
     let source_index = index.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1);
     Ok((ClippingPath { path, kind, source_name: name, source_index, ..options }, warning))
 }

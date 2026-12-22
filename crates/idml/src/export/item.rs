@@ -3,6 +3,26 @@ use designcraft_doc::{Level, Transparency};
 use super::common::{affine_s, bool_s, color_percent, p, tint_value, uid, with_props};
 use super::{Affine, ColumnsKind, Content, El, Ex, Item, Node, OBJECT_BUILTINS, PathData, Shape, TextFrameOptions, base64_encode, names, num, pt};
 
+/// Where the gradients of `it` start, how long they are and their angle: its fill's and its stroke's.
+fn gradients(el: &mut El, it: &Item) {
+    if let Some([x0, y0, x1, y1]) = it.fill.gradient_vector {
+        // Gradient Swatch tool vector: start, length and angle in the item's space.
+        el.set("GradientFillStart", format!("{} {}", num(x0), num(y0)));
+        el.set("GradientFillLength", num((x1 - x0).hypot(y1 - y0)));
+        el.set("GradientFillAngle", num((-(y1 - y0)).atan2(x1 - x0).to_degrees()));
+    } else if let Some(a) = it.fill.gradient_angle {
+        el.set("GradientFillAngle", num(a));
+    }
+    // The same on the stroke.
+    if let Some([x0, y0, x1, y1]) = it.stroke.gradient_vector {
+        el.set("GradientStrokeStart", format!("{} {}", num(x0), num(y0)));
+        el.set("GradientStrokeLength", num((x1 - x0).hypot(y1 - y0)));
+        el.set("GradientStrokeAngle", num((-(y1 - y0)).atan2(x1 - x0).to_degrees()));
+    } else if let Some(a) = it.stroke.gradient_angle {
+        el.set("GradientStrokeAngle", num(a));
+    }
+}
+
 impl<'a> Ex<'a> {
     pub(super) fn item_el(&mut self, it: &Item, xf: Affine) -> El {
         let d = self.d;
@@ -65,22 +85,7 @@ impl<'a> Ex<'a> {
         el.set("FillColor", self.sw(&it.fill.swatch));
         el.set("FillTint", tint_value(it.fill.tint));
         el.set("OverprintFill", bool_s(it.fill.overprint));
-        if let Some([x0, y0, x1, y1]) = it.fill.gradient_vector {
-            // Gradient Swatch tool vector: start, length and angle in the item's space.
-            el.set("GradientFillStart", format!("{} {}", num(x0), num(y0)));
-            el.set("GradientFillLength", num((x1 - x0).hypot(y1 - y0)));
-            el.set("GradientFillAngle", num((-(y1 - y0)).atan2(x1 - x0).to_degrees()));
-        } else if let Some(a) = it.fill.gradient_angle {
-            el.set("GradientFillAngle", num(a));
-        }
-        // The same on the stroke.
-        if let Some([x0, y0, x1, y1]) = it.stroke.gradient_vector {
-            el.set("GradientStrokeStart", format!("{} {}", num(x0), num(y0)));
-            el.set("GradientStrokeLength", num((x1 - x0).hypot(y1 - y0)));
-            el.set("GradientStrokeAngle", num((-(y1 - y0)).atan2(x1 - x0).to_degrees()));
-        } else if let Some(a) = it.stroke.gradient_angle {
-            el.set("GradientStrokeAngle", num(a));
-        }
+        gradients(&mut el, it);
         self.stroke_attrs(&mut el, &it.stroke);
         // Corner options: map path-order corners to the named corners by geometry. An item without
         // corners whose object style chain sets some writes None, so an import does not give it
