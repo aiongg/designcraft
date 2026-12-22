@@ -357,7 +357,7 @@ mod tests {
         let stop = |offset: f32, color| GradientStop { offset, color, opacity: 1.0, midpoint: 0.5, swatch: None };
         let gradient = Gradient { stops: vec![stop(0.0, wild[0]), stop(1.0, wild[1])], ..Default::default() };
         let mut hidden = |name: &str, value| {
-            doc.swatches.push(Swatch { name: name.into(), value, locked: false, named: false, hidden: true });
+            doc.swatches.push(Swatch { name: name.into(), value, locked: false, named: false, hidden: true, imported: false });
         };
         hidden("Wild ink", SwatchValue::Color { color: wild[0], color_type: ColorType::Process });
         hidden("Wild fade", SwatchValue::Gradient { gradient });

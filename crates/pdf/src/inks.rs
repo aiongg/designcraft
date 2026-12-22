@@ -313,6 +313,7 @@ mod tests {
             locked: false,
             named: true,
             hidden: false,
+            imported: false,
         });
     }
 

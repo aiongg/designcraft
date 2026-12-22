@@ -363,6 +363,7 @@ fn an_adopted_cell_style_follows_a_renamed_hidden_swatch() {
         locked: false,
         named: false,
         hidden: true,
+        imported: false,
     };
     let red = Color::rgb(1.0, 0.0, 0.0);
     let (mut s, _, _) = table(2, 2);
@@ -404,6 +405,7 @@ fn an_adopted_cell_style_keeps_its_hidden_swatch_when_the_copied_cell_overrides_
         locked: false,
         named: false,
         hidden: true,
+        imported: false,
     };
     let (red, blue) = (Color::rgb(1.0, 0.0, 0.0), Color::rgb(0.0, 0.0, 1.0));
     let (mut s, _, _) = table(2, 2);

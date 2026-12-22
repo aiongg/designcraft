@@ -1512,6 +1512,8 @@ fn relinked_from(
     if !update {
         a.pdf_recorded_box = None;
     }
+    // `a` still has the old file's name here.
+    (a.spots, a.spot_notes) = super::file::spots_of(link_file_name(label), bytes, a.page);
     let cropped = super::file::crop_pdf_from(&mut a, bytes);
     let eps = designcraft_images::is_eps(bytes).then(|| designcraft_images::eps_size(bytes)).flatten();
     let natural = cropped.unwrap_or_else(|| super::file::natural_size(bytes, eps, a.page, px));

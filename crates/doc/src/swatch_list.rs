@@ -189,7 +189,7 @@ impl SwatchList<'_> {
             }
             let copy = Styles::unique_name(|n| taken.contains(n), &format!("{name} copy"));
             taken.insert(copy.clone());
-            copies.push((name.clone(), Swatch { name: copy, value, locked: false, named: true, hidden: false }));
+            copies.push((name.clone(), Swatch { name: copy, value, locked: false, named: true, hidden: false, imported: false }));
         }
         Ok(copies)
     }
@@ -487,6 +487,7 @@ pub fn repaired_swatches(list: Vec<Swatch>) -> Vec<Swatch> {
             continue;
         }
         w.locked = false;
+        w.imported = false;
         out.push(w);
     }
     // Dropping one tint can leave another without its base; `resolve` follows the whole chain.
@@ -638,7 +639,7 @@ impl Document {
             },
         };
         let kept = || self.swatches.iter().filter(move |w| !gone.contains(w.name.as_str()));
-        let made = Swatch { name: String::new(), value, locked: false, named: false, hidden: true };
+        let made = Swatch { name: String::new(), value, locked: false, named: false, hidden: true, imported: false };
         if let Some(same) = kept().filter(|w| w.hidden).chain(new.iter()).find(|w| w.same_definition(&made)) {
             return same.name.clone();
         }

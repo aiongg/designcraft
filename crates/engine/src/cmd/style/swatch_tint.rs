@@ -59,7 +59,7 @@ fn push_tint(d: &mut Document, base: &str, tint: f32, name: Option<&str>) -> Str
     let name = name.map_or_else(|| tint_name(base, tint), str::to_string);
     let name = Styles::unique_name(|n| d.swatch(n).is_some(), &name);
     let value = SwatchValue::Tint { base: base.to_string(), tint };
-    d.swatches.push(Swatch { name: name.clone(), value, locked: false, named: true, hidden: false });
+    d.swatches.push(Swatch { name: name.clone(), value, locked: false, named: true, hidden: false, imported: false });
     name
 }
 

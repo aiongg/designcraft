@@ -111,7 +111,7 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Swatch>, AseError> {
             _ => continue,
         };
         let color_type = if b.u16().unwrap_or(2) == 1 { ColorType::Spot } else { ColorType::Process };
-        out.push(Swatch { name, value: SwatchValue::Color { color, color_type }, locked: false, named: true, hidden: false });
+        out.push(Swatch { name, value: SwatchValue::Color { color, color_type }, locked: false, named: true, hidden: false, imported: false });
     }
     Ok(out)
 }
@@ -175,6 +175,7 @@ mod tests {
                 locked: false,
                 named: true,
                 hidden: false,
+                imported: false,
             },
             Swatch {
                 name: "PANTONE-ish 1".into(),
@@ -182,6 +183,7 @@ mod tests {
                 locked: false,
                 named: true,
                 hidden: false,
+                imported: false,
             },
             Swatch {
                 name: "Plum".into(),
@@ -189,8 +191,9 @@ mod tests {
                 locked: false,
                 named: true,
                 hidden: false,
+                imported: false,
             },
-            Swatch { name: "[Paper]".into(), value: SwatchValue::Paper { color: Color::WHITE }, locked: true, named: true, hidden: false },
+            Swatch { name: "[Paper]".into(), value: SwatchValue::Paper { color: Color::WHITE }, locked: true, named: true, hidden: false, imported: false },
         ];
         let bytes = write(&sw);
         let back = read(&bytes).unwrap();
@@ -239,6 +242,7 @@ mod tests {
             locked: false,
             named: true,
             hidden: false,
+            imported: false,
         };
         let sw = vec![gray; MAX_COLORS + 1];
         assert_eq!(read(&write(&sw)).err(), Some(AseError::TooManyColors));
@@ -253,6 +257,7 @@ mod tests {
             locked: false,
             named: true,
             hidden: false,
+            imported: false,
         }];
         let back = read(&write(&sw)).unwrap();
         assert_eq!(back.len(), 1, "the swatch must survive the round trip");
@@ -298,6 +303,7 @@ mod tests {
             locked: false,
             named: true,
             hidden: false,
+            imported: false,
         };
         let mut list = vec![sw("Ok", Color::Rgb { r: 0.1, g: 0.2, b: 0.3 })];
         for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {

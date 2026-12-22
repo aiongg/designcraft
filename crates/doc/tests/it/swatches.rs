@@ -61,7 +61,7 @@ fn swatch(all: &[Made], i: usize) -> Swatch {
         },
         _ => SwatchValue::Color { color, color_type: if m.spot { ColorType::Spot } else { ColorType::Process } },
     };
-    Swatch { name: name(i), value, locked: false, named: true, hidden: m.hidden }
+    Swatch { name: name(i), value, locked: false, named: true, hidden: m.hidden, imported: false }
 }
 
 const GROUPS: usize = 2;

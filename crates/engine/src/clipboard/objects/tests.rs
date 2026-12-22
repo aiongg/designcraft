@@ -13,7 +13,7 @@ use super::{from_objects, to_objects};
 use crate::clipboard::ClipSnapshot;
 
 fn swatch(name: &str, value: SwatchValue) -> Swatch {
-    Swatch { name: name.into(), value, locked: false, named: true, hidden: false }
+    Swatch { name: name.into(), value, locked: false, named: true, hidden: false, imported: false }
 }
 
 fn item(d: &mut Document, shape: Shape, path: PathData, xf: Affine) -> Item {

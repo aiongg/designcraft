@@ -41,6 +41,7 @@ pub mod presets;
 pub mod ruby;
 pub mod selection;
 mod slice;
+mod spot_sync;
 pub mod stories;
 pub mod story;
 pub mod structure;
@@ -57,7 +58,7 @@ use std::sync::Arc;
 
 pub use anchored::{AnchorPosition, AnchoredObject, OBJECT_MARK};
 pub use asset_data::{AssetData, LinkedSource, SourceKey, Unavailable, WeakAssetData};
-pub use assets::{AssetIndex, find_same_asset, insert_asset, remap_story_assets, story_asset_refs};
+pub use assets::{AssetIndex, find_same_asset, insert_asset, learn_spots, remap_story_assets, story_asset_refs};
 pub use attrs::*;
 pub use datamerge::{
     DataField, DataFieldKind, DataMerge, DataSource, Delimiter, DelimiterOrigin, Fingerprint, MergeOptions, Placeholder, PlaceholderAnchor,
@@ -84,6 +85,7 @@ pub use notes::{
 pub use output::{DocOutput, OutputKind, OutputParams, PdfExportOutput, PrintOutput};
 pub use page::*;
 pub use selection::*;
+pub use spot_sync::SyncedSpots;
 pub use stories::StoryMap;
 pub use story::*;
 pub use structure::{
@@ -1122,6 +1124,13 @@ pub struct Asset {
     /// (`designcraft_render::shown_box`); a file that changed since is measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pdf_recorded_box: Option<[f64; 4]>,
+    /// The spot inks the file paints with, read when it was placed
+    /// ([`Document::sync_placed_spots`] makes swatches of them).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spots: Vec<PlacedSpot>,
+    /// What couldn't be read of its spot inks, for the command that places it to report.
+    #[serde(skip)]
+    pub spot_notes: Vec<String>,
 }
 
 /// An asset's bytes for output ([`Asset::output_bytes`]) and what to tell the user about them.
