@@ -19,7 +19,8 @@ fn a_stored_custom_key_wins_over_a_breaks_default() {
     native_frame(&mut app, &ctx, vec![], None);
     assert_eq!(super::shortcut_of(&app, "app.insertColumnBreak"), None);
     assert!(super::shortcut_of(&app, "app.insertFrameBreak").is_some(), "the other breaks keep theirs");
-    let press = egui::Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND | Modifiers::ALT };
+    let press =
+        egui::Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND | Modifiers::ALT };
     native_frame(&mut app, &ctx, vec![press], None);
     assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("preferences"));
     assert_eq!(story_text(&app, &frame["story"]), "ab");
