@@ -392,7 +392,7 @@ fn left_out_warning(doc: &Document, sheets: &[Sheet], opts: &PdfOptions, failed:
     })
 }
 
-/// The version krilla writes for `opts`.
+/// The PDF version the pages are first written as.
 fn written_version(opts: &PdfOptions) -> PdfVersion {
     match opts.version() {
         // PDF/X-1a starts as the PDF/X-4 print file, then is flattened.
