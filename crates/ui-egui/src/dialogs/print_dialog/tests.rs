@@ -523,12 +523,27 @@ fn separations_screen_and_choose_inks_for_the_job() {
     kit::click(&mut h, CHECK, "Negative", 0);
     kit::steps(&mut h, 1);
     assert!(says(&h, "Film: wrong reading (mirrored), negative"));
+
+    assert_eq!(print_params(kit::draft(&h))["trapping"], "off");
+    kit::pick_named_like(&mut h, "Trapping", 0, "Application Built-In");
+    kit::steps(&mut h, 2);
+    assert!(says(&h, "MB of memory"));
+    kit::click(&mut h, CHECK, "Show Trapping Checklist", 0);
+    kit::steps(&mut h, 2);
+    assert!(says(&h, "Color: Ready") && says(&h, "Ink settings: "));
     kit::click(&mut h, BUTTON, "Save", 0);
     crate::dialogs::open_print(h.state_mut());
     let d = h.state().ui.dialog.as_ref().unwrap();
     assert!(d.s("status").is_empty(), "every stored choice is used: {}", d.s("status"));
     assert_eq!((d.s("colorMode"), d.s("flip"), d.b("negative")), ("separations".to_owned(), "horizontal".to_owned(), true));
-    assert!(d.b("allSpotsToProcess"));
+    assert!(d.b("allSpotsToProcess") && d.s("trapping") == "builtIn");
+
+    kit::steps(&mut h, 2);
+    go(&mut h, "Output");
+    kit::pick_named_like(&mut h, "Color", 0, "Composite CMYK");
+    kit::steps(&mut h, 2);
+    assert!(says(&h, "Trapping applies to separations only."));
+    assert!(print_params(kit::draft(&h)).get("trapping").is_none(), "a composite print isn't refused for the stored choice");
 }
 
 /// The Ink Manager opened from Print gives the draft back, on OK and on Cancel, and the ink list shows its edits.
