@@ -1481,6 +1481,8 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     if let LinkSelector::Item(iid) = selector {
+        // A picture waiting in the place cursor is a use of its asset too: it stays the file it is.
+        let loaded = s.loaded_assets();
         // Validate the target and source asset before reading or allocating anything. A failed
         // item check must leave both the asset map and the document id counter untouched.
         let (aid, old_mime, only_use, fresh, natural, chosen) = {
@@ -1489,7 +1491,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
             let g = it.graphic().ok_or_else(|| bad("links.relink", "item is not a placed graphic"))?;
             let a = st.doc.assets.get(&g.asset).ok_or_else(|| bad("links.relink", "placed graphic refers to a missing asset"))?;
             let aid = g.asset;
-            let only_use = st.doc.asset_ref_count(aid) == Some(1);
+            let only_use = st.doc.asset_ref_count(aid) == Some(1) && !loaded.contains(&aid);
             let (fresh, natural) = relinked_file(a, Path::new(&path), st.path.as_deref().map(Path::new), false, import.as_ref())?;
             let chosen = import::Chosen::of(import.as_ref(), &fresh, natural)?;
             (aid, a.mime.clone(), only_use, fresh, natural, chosen)
@@ -1538,7 +1540,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
             chosen.give(it);
 
             // Repeated placement-only relinks must not accumulate unused intermediate assets.
-            if replacement_id != aid && !d.used_assets().contains(&aid) {
+            if replacement_id != aid && !loaded.contains(&aid) && !d.used_assets().contains(&aid) {
                 d.assets.remove(&aid);
             }
             let mut r = json!({"name": name, "warnings": chosen.warnings(), "item": iid.0, "asset": replacement_id.0});
