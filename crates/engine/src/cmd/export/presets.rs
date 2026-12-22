@@ -168,13 +168,8 @@ pub fn pdf_preset(name: &str) -> Option<OutputParams> {
     built_in(name).map(Preset::params)
 }
 
-/// The parameters of the built-in preset `name`, [`DEFAULT_PRESET`] included, whatever the user saved under that name.
-pub(super) fn built_in_settings(name: &str) -> Option<OutputParams> {
-    pdf_preset(name).or_else(|| same_name(name.trim(), DEFAULT_PRESET).then(OutputParams::default))
-}
-
 /// The names of the built-in presets, for a refusal.
-pub(super) fn preset_names() -> String {
+fn preset_names() -> String {
     std::iter::once(DEFAULT_PRESET).chain(PRESETS.iter().map(|p| p.name)).collect::<Vec<_>>().join(", ")
 }
 

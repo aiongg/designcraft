@@ -2,6 +2,8 @@
 
 use designcraft_doc::{Document, RulerOrigin, SpreadRef};
 use designcraft_geom::Rect;
+#[cfg(not(target_arch = "wasm32"))]
+use designcraft_pdf::Standard;
 use designcraft_pdf::sheets::{PageBox, Paper, SheetPlan, TOLERANCE, plan_sheets};
 use designcraft_pdf::{PageSheet, PdfOptions, page_sheets};
 use serde_json::{Value, json};
@@ -30,6 +32,28 @@ pub(in crate::cmd::print) struct Sheets<'a> {
     stock: Stock,
     /// Who says whether there is paper of a custom size, and which margins it has; `None`: nobody may be asked.
     printer: Option<Printer>,
+    /// The sheets are saved as a PDF, so no printer's margins or paper matter.
+    for_file: bool,
+}
+
+/// The pages of a job's PDF, in its order, and what of each goes into the plan.
+#[derive(Default)]
+pub(in crate::cmd::print) struct SheetPages {
+    pages: Vec<PageSheet>,
+    boxes: Vec<PageBox>,
+    right_to_left: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SheetPages {
+    /// Adds the pages of another document. The job goes from right to left when its first document does.
+    pub(in crate::cmd::print) fn append(&mut self, next: Self) {
+        if self.pages.is_empty() {
+            self.right_to_left = next.right_to_left;
+        }
+        self.pages.extend(next.pages);
+        self.boxes.extend(next.boxes);
+    }
 }
 
 /// One job laid out: its pages, what of each goes into the plan, and the plan.
@@ -61,31 +85,41 @@ impl<'a> Sheets<'a> {
         if !keys.active() {
             return Ok(None);
         }
-        Self::of_printer(id, p, keys, (ask == Ask::Printer).then(|| printer(id, p, backend)))
+        let sheets = Self::of_printer(id, p, keys, (ask == Ask::Printer).then(|| printer(id, p, backend)))?;
+        Ok(sheets.map(|sheets| Self { for_file: ask == Ask::File, ..sheets }))
     }
 
     /// The sheets of the job `p` whose paper `printer` is asked about.
     pub(super) fn of_printer(id: &'a str, p: &Value, keys: &'a SheetKeys, printer: Option<Printer>) -> Result<Option<Self>> {
-        Ok(Stock::find(id, p, keys, printer.as_ref())?.map(|stock| Self { id, keys, stock, printer }))
+        Ok(Stock::find(id, p, keys, printer.as_ref())?.map(|stock| Self { id, keys, stock, printer, for_file: false }))
     }
 
     /// The pages `opts` exports of `doc`, turned over as `film` says, on their sheets, with what to know of them.
     /// `printed` are the pages the PDF has, by their place among the exported ones, when it isn't one each: a page has as many
     /// plates as inks.
     pub(in crate::cmd::print) fn lay_out(&self, doc: &Document, opts: &PdfOptions, film: Film, printed: Option<&[usize]>) -> Result<Laid> {
+        self.plan(self.pages(doc, opts, film, printed)?)
+    }
+
+    /// The pages of [`lay_out`](Self::lay_out) before they go on sheets.
+    pub(in crate::cmd::print) fn pages(&self, doc: &Document, opts: &PdfOptions, film: Film, printed: Option<&[usize]>) -> Result<SheetPages> {
         let mut pages = page_sheets(doc, opts).map_err(|e| bad(self.id, e.to_string()))?;
         if let Some(printed) = printed {
             pages = printed.iter().filter_map(|&page| pages.get(page).cloned()).collect();
         }
-        let boxes: Vec<PageBox> = pages.iter().map(|page| self.page_box(doc, page, film)).collect();
+        let boxes = pages.iter().map(|page| self.page_box(doc, page, film)).collect();
+        Ok(SheetPages { pages, boxes, right_to_left: doc.settings.right_to_left_binding })
+    }
+
+    fn plan(&self, SheetPages { pages, boxes, right_to_left }: SheetPages) -> Result<Laid> {
         let (stock, mut plan) = self.on_paper(&|stock: &Stock| {
-            let mut setup = self.keys.setup(doc.settings.right_to_left_binding);
+            let mut setup = self.keys.setup(right_to_left);
             setup.paper = stock.paper.clone();
             setup.margins = stock.margins.unwrap_or_default();
             setup.tight = stock.tight;
             plan_sheets(&boxes, &setup).map_err(|e| bad(self.id, e.to_string()))
         })?;
-        if !self.keys.fitted() && stock.margins.is_none() {
+        if !self.for_file && !self.keys.fitted() && stock.margins.is_none() {
             let unknown = if stock.paper == Paper::Page { SHEETS_AS_PAGES } else { MARGINS_UNKNOWN };
             plan.warnings.push(unknown.to_owned());
         }
@@ -136,7 +170,7 @@ impl<'a> Sheets<'a> {
 
     /// Whether the number of sheets is known: over how many a page is tiled depends on what the printer reaches of each.
     pub(in crate::cmd::print) fn count_known(&self) -> bool {
-        !self.keys.tiled() || self.stock.margins.is_some()
+        self.for_file || !self.keys.tiled() || self.stock.margins.is_some()
     }
 
     fn page_box(&self, doc: &Document, page: &PageSheet, film: Film) -> PageBox {
@@ -214,13 +248,25 @@ impl Sheets<'_> {
         pdf: &mut crate::cmd::export::PrintPdf,
         job: &mut craft_print::Job,
     ) -> Result<Made> {
-        let laid = self.lay_out(doc, opts, film, printed)?;
+        self.put(self.pages(doc, opts, film, printed)?, opts.standard, pdf, job)
+    }
+
+    /// Puts the pages of `pdf`, which are `pages` and were made for `standard`, on their sheets, and asks for the paper in
+    /// `job`, as [`make`](Self::make) does.
+    pub(in crate::cmd::print) fn put(
+        &self,
+        pages: SheetPages,
+        standard: Standard,
+        pdf: &mut crate::cmd::export::PrintPdf,
+        job: &mut craft_print::Job,
+    ) -> Result<Made> {
+        let laid = self.plan(pages)?;
         let stock = laid.stock;
         let [width, height] = laid.plan.sheets.first().map(|sheet| sheet.size).unwrap_or_default();
         let bytes = std::mem::take(&mut pdf.bytes);
         pdf.bytes = designcraft_pdf::sheets::export_sheets(bytes, &laid.boxes, &laid.plan, &job.title).map_err(|e| bad(self.id, e.to_string()))?;
         pdf.warnings.extend(laid.plan.warnings);
-        if opts.standard != designcraft_pdf::Standard::None {
+        if standard != Standard::None {
             pdf.warnings.push("Paper, scale and tiling: the printed pages don't keep the PDF standard".to_owned());
         }
         if !stock.told

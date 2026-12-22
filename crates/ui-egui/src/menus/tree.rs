@@ -262,6 +262,9 @@ pub(super) fn menu_items(app: &DesignApp, ui: &mut egui::Ui, items: &[Item], pat
                     if sub == OPEN_RECENT {
                         recent_menu_items(app, ui, pick);
                     }
+                    if sub == PRINT_PRESETS {
+                        print_preset_menu_items(app, ui, pick);
+                    }
                     hidden += menu_items(app, ui, &with_live_items(app, &sub, children), &sub, pick);
                 });
             }
@@ -378,6 +381,53 @@ fn recent_menu_items(app: &DesignApp, ui: &mut egui::Ui, pick: &mut Option<Pick>
             }
             Item::Sub(..) => {}
         }
+    }
+}
+
+/// The File › Print Presets submenu, whose presets come before its fixed item.
+pub const PRINT_PRESETS: &str = "File/Print Presets";
+
+/// How many characters of a preset's name the menu shows.
+const SHOWN_NAME: usize = 40;
+
+/// File › Print Presets' presets (`file.printWithPreset {name}`): the default one, then the user's, then a separator. Their
+/// names are not translated.
+pub fn print_preset_items(app: &DesignApp) -> Vec<Item> {
+    let preset = |name: String| Item::Cmd { label: name.clone(), id: "file.printWithPreset".into(), params: json!({"name": name}), shortcut: None };
+    designcraft_engine::cmd::print_preset_names(&app.session).into_iter().map(preset).chain([Item::Sep]).collect()
+}
+
+/// The rows of [`print_preset_items`]. A long name is cut, with all of it as the tooltip. Reports the one that ran.
+pub(crate) fn print_preset_rows(app: &DesignApp, ui: &mut egui::Ui) -> Option<(String, Value)> {
+    use craft_ui::contract::{Props as _, Show as _};
+    use craft_ui::display::Divider;
+    use craft_ui::menu::MenuItem;
+    let mut ran = None;
+    for item in print_preset_items(app) {
+        match item {
+            Item::Cmd { label, id, params, .. } => {
+                let cut = label.chars().count() > SHOWN_NAME;
+                let shown = if cut { format!("{}…", label.chars().take(SHOWN_NAME).collect::<String>().trim_end()) } else { label.clone() };
+                let mut row = MenuItem::new(row_label(&shown)).id_salt(("print_preset", label.clone())).enabled(menu_item_enabled(app, &id, &params));
+                if cut {
+                    row = row.tooltip(label);
+                }
+                if row.show(ui).ran {
+                    ran = Some((id, params));
+                }
+            }
+            Item::Sep => {
+                Divider::horizontal().show(ui);
+            }
+            Item::Sub(..) => {}
+        }
+    }
+    ran
+}
+
+fn print_preset_menu_items(app: &DesignApp, ui: &mut egui::Ui, pick: &mut Option<Pick>) {
+    if let Some((id, params)) = print_preset_rows(app, ui) {
+        *pick = Some(Pick::Run(id, params));
     }
 }
 

@@ -7,16 +7,16 @@
 use craft_ui::patterns::form_dialogs::{DialogFields, Enable, FieldValue, Param, ParamKind};
 use craft_ui::runtime::env::Label;
 use craft_ui_widgets::choice::Checkbox;
-use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft_ui_widgets::contract::{Bind, Politeness, Props as _, Show as _, ShowContainer as _, announce};
 use craft_ui_widgets::layout_components::Row;
 use designcraft_doc::Document;
 use designcraft_doc::page_range::{PageNumbering, format_page_range};
-use designcraft_engine::cmd::{page_sizes, print_range};
+use designcraft_engine::cmd::{is_print_sequence_refusal, page_sizes, print_range};
 use designcraft_geom::format_measure;
 use serde_json::{Value, json};
 
 use super::host::choice;
-use super::{SectionSpec, print_choice, seed_field};
+use super::{SectionSpec, print_choice, scope, seed_field};
 use crate::DesignApp;
 use crate::dialogs::{Dialog, typed_page_numbering};
 use crate::i18n::tr;
@@ -25,7 +25,9 @@ const ID: &str = "general";
 /// The 0-based page that was current when the dialog opened; missing when none was.
 const CURRENT_PAGE: &str = "_currentPage";
 /// The guides the check box prints, as `file.print` takes them.
-const GUIDES: &str = "_guides";
+pub(super) const GUIDES: &str = "_guides";
+/// Why the chosen Sequence leaves no page, as the preview was told; missing while it leaves some.
+const NO_PAGE: &str = "_sequenceRefusal";
 /// The button that fills the range with every page of one size.
 const SAME_SIZE: &str = "sameSize";
 
@@ -73,6 +75,29 @@ pub(super) fn note_current_page(app: &DesignApp, d: &mut Dialog) {
     }
 }
 
+/// Keeps `refusal`, why the job would be refused, for the line under Sequence when it is about that, and reads a new line out.
+pub(super) fn note_refusal(lang: &str, ctx: &egui::Context, d: &mut Dialog, refusal: Option<&str>) {
+    let refusal = refusal.filter(|why| is_print_sequence_refusal(why));
+    if d.fields.get(NO_PAGE).and_then(Value::as_str) == refusal {
+        return;
+    }
+    match refusal {
+        Some(why) => d.fields.insert(NO_PAGE.into(), json!(why)),
+        None => d.fields.remove(NO_PAGE),
+    };
+    if let Some(line) = no_page(lang, d) {
+        announce(ctx, line, Politeness::Polite);
+    }
+    // The rows of this pass were made without it.
+    ctx.request_repaint();
+}
+
+/// The line under Sequence that says why it leaves no page.
+fn no_page(lang: &str, d: &Dialog) -> Option<String> {
+    let why = d.fields.get(NO_PAGE)?.as_str()?;
+    Some(format!("{} {}", tr(lang, "Error:"), tr(lang, why)))
+}
+
 fn current_page(d: &Dialog) -> Option<usize> {
     d.fields.get(CURRENT_PAGE).and_then(Value::as_u64).and_then(|page| usize::try_from(page).ok())
 }
@@ -92,8 +117,12 @@ pub(super) fn settle_params(app: &DesignApp, d: &Dialog, params: &mut Value) {
     }
 }
 
-/// Whether the document pages chosen have several sizes, so that Print each page size as its own job is offered.
+/// Whether the document pages chosen have several sizes, so that Print each page size as its own job is offered. For a book it
+/// always is: its documents are not read for this.
 fn sizes_differ(app: &DesignApp, d: &Dialog) -> bool {
+    if scope::is_book(d) {
+        return true;
+    }
     if prints_parents(d) {
         return false;
     }
@@ -173,6 +202,9 @@ fn chosen(app: &DesignApp, d: &Dialog) -> Option<Result<Vec<usize>, String>> {
 /// The line under the range: how many pages (or spreads) it names and how it names them, or what is wrong with it.
 fn range_note(app: &DesignApp, d: &Dialog) -> Option<String> {
     let text = |s: &str| tr(&app.ui.language, s).to_owned();
+    if scope::is_book(d) {
+        return None;
+    }
     if prints_parents(d) {
         return Some(text("Range is not used for parent pages"));
     }
@@ -243,7 +275,10 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
         Param::new("collate", tr(&app.ui.language, "Collate").to_owned(), ParamKind::bool(true)),
     ];
     rows.extend(page_rows(app, d));
-    rows.extend(order_rows(&app.ui.language));
+    let [heading, sequence, reverse, spreads] = order_rows(&app.ui.language);
+    rows.extend([heading, sequence]);
+    rows.extend(no_page(&app.ui.language, d).map(|why| Param::content_line("sequenceError", why)));
+    rows.extend([reverse, spreads]);
     rows.extend(option_rows(app, d));
     rows
 }
@@ -252,6 +287,12 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
 fn page_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
     let lang = app.ui.language.as_str();
     let text = |s: &str| tr(lang, s).to_owned();
+    let separate_sizes = || Param::new("separateSizes", text("Print each page size as its own job"), ParamKind::bool(false));
+    let parents = || Param::new("parentPages", text("Print Parent Pages"), ParamKind::bool(false));
+    // Every page of a book's documents prints; the header says of which.
+    if scope::is_book(d) {
+        return vec![separate_sizes(), parents()];
+    }
     // The notes are worked out from the document, so only while they show.
     let shown = d.s("section") == ID;
     let doc = super::document(app, d).map(|st| &st.doc);
@@ -317,8 +358,8 @@ fn page_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
         );
     }
     let mixed = shown && sizes_differ(app, d);
-    rows.push(Param::new("separateSizes", text("Print each page size as its own job"), ParamKind::bool(false)).shown(mixed));
-    let mut parents = Param::new("parentPages", text("Print Parent Pages"), ParamKind::bool(false));
+    rows.push(separate_sizes().shown(mixed));
+    let mut parents = parents();
     if doc.is_none_or(|doc| doc.parents.is_empty()) {
         parents = parents.tooltip(text("The document has no parent pages"));
         parents.enable = Enable::Off;
@@ -432,7 +473,7 @@ fn params(d: &Dialog, p: &mut Value) {
     p["collate"] = d.fields.get("collate").filter(|v| !v.is_null()).cloned().unwrap_or(json!(true));
     p["pages"] = Value::Null;
     if prints_parents(d) {
-        p["parentPages"] = d.fields.get("parentPages").cloned().unwrap_or_default();
+        p["parentPages"] = scope::parents(d).or_else(|| d.fields.get("parentPages").cloned()).unwrap_or_default();
     } else {
         match d.s("range").as_str() {
             "range" => p["pages"] = json!(d.s("pages")),

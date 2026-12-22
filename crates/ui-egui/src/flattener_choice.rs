@@ -128,7 +128,7 @@ pub(crate) fn follow_rename(app: &mut DesignApp, params: &Value, renamed: &Value
     app.exports.rename_flattener(&old, &new);
 }
 
-/// The choice of the flattener preset `old` in the dialog `open` and in those under it becomes `new`.
+/// The choice of the flattener preset `old` in the dialog `open` and in those it goes back to becomes `new`.
 pub(crate) fn rename_in_dialogs(mut open: Option<&mut Dialog>, old: &str, new: &str) {
     while let Some(d) = open {
         let key = match d.id.as_str() {
@@ -139,6 +139,7 @@ pub(crate) fn rename_in_dialogs(mut open: Option<&mut Dialog>, old: &str, new: &
             d.fields.insert(key.into(), json!(new));
         }
         crate::dialogs::rename_flattener_held(d, old, new);
+        rename_in_dialogs(d.held.as_deref_mut(), old, new);
         open = d.under.as_deref_mut();
     }
 }

@@ -33,10 +33,10 @@ use designcraft_doc::presets::{PresetEntry, same_name};
 use designcraft_doc::{FlattenerSettings, PdfExportOutput};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use crate::cmd::bad;
 use crate::cmd::export_batch::ExportJob;
+use crate::cmd::{PrintOutput, bad};
 use crate::preflight_profile::PreflightProfile;
 use crate::trapping::TrapSettings;
 use crate::{Result, Session};
@@ -80,7 +80,7 @@ impl Default for Place {
 /// added still read.
 pub trait PresetKind: Clone + PartialEq + Default + Serialize + DeserializeOwned + Send + Sync + 'static {
     /// The kind id: the preset folder's name and the files' `format`. Ids kept for kinds that
-    /// later packages register: `pdfExport`, `print`, `colorSettings`, `pageSize`, `motion` and
+    /// later packages register: `pdfExport`, `colorSettings`, `pageSize`, `motion` and
     /// `textImport.spreadsheet`.
     const ID: &'static str;
     /// English, plural: "Document Presets".
@@ -93,6 +93,9 @@ pub trait PresetKind: Clone + PartialEq + Default + Serialize + DeserializeOwned
     const ONE_IN_DOCUMENT: bool = false;
     /// A user preset may take a built-in's name and shadow it.
     const BUILTIN_OVERRIDE: bool = false;
+    /// The word after the name of an imported preset that may not keep it (a built-in's, one [`Self::check_name`] refuses);
+    /// empty for a number alone.
+    const IMPORTED_WORD: &'static str = "";
     /// The built-in presets, in the order lists show them.
     fn builtins() -> Vec<(String, Self)>;
     /// A name no user preset may take besides the built-ins' own, such as a short id that means a
@@ -108,6 +111,14 @@ pub trait PresetKind: Clone + PartialEq + Default + Serialize + DeserializeOwned
     /// stored pass through it too, and one it refuses is hidden: what only a new preset must meet
     /// is for [`PresetKind::check_new`].
     fn check(&mut self) -> std::result::Result<(), String> {
+        Ok(())
+    }
+    /// Why no user preset of this kind may take `name`, on top of the rules for every kind.
+    fn check_name(_name: &str) -> std::result::Result<(), String> {
+        Ok(())
+    }
+    /// Why `preset.save` refuses settings that [`Self::check`] reads: a kind that keeps what it can't use refuses it here.
+    fn check_saved(&self, _s: &Session) -> std::result::Result<(), String> {
         Ok(())
     }
     /// Why `preset.save` can't take these settings, called before [`PresetKind::check`].
@@ -222,8 +233,13 @@ pub trait KindOps: Sync {
     fn get(&self, s: &Session, cmd: &str, name: &str, source: Option<Source>) -> Result<Listed>;
     /// `settings` decoded as the kind and checked, as stored: for an import or an embed.
     fn normalise(&self, cmd: &str, settings: &Value) -> Result<Value>;
-    /// Saves a user preset; `replace: false` refuses a name a user preset has. Returns the name.
-    fn save(&self, s: &mut Session, cmd: &str, name: &str, settings: &Value, replace: bool) -> Result<String>;
+    /// `name` trimmed when a user preset may have it, or why not.
+    fn check_name(&self, name: &str) -> std::result::Result<String, String>;
+    /// Whether a user preset may take a built-in's name.
+    fn shadows_builtins(&self) -> bool;
+    /// Saves a user preset; `replace: false` refuses a name a user preset has. The members of `kept` then take the place of
+    /// those of `settings`, null for one left out, also where [`PresetKind::check_saved`] refuses them. Returns the name.
+    fn save(&self, s: &mut Session, cmd: &str, name: &str, settings: &Value, replace: bool, kept: Map<String, Value>) -> Result<String>;
     /// Saves an entry of the active document (kinds that travel); `replace: false` refuses a name an
     /// entry has. An entry that holds the same settings already stays as it is, without an edit.
     /// Returns the name.
@@ -276,6 +292,7 @@ static KINDS: &[&dyn KindOps] = &[
     &Kind::<NewDocument>::NEW,
     &Kind::<ExportJob>::NEW,
     &Kind::<ColorSettings>::NEW,
+    &Kind::<PrintOutput>::NEW,
     &Kind::<FlattenerSettings>::NEW,
     &Kind::<PdfExportOutput>::NEW,
     &Kind::<TrapSettings>::NEW,
@@ -286,6 +303,7 @@ static KINDS: &[&dyn KindOps] = &[
     &Kind::<NewDocument>::NEW,
     &Kind::<ExportJob>::NEW,
     &Kind::<ColorSettings>::NEW,
+    &Kind::<PrintOutput>::NEW,
     &Kind::<FlattenerSettings>::NEW,
     &Kind::<PdfExportOutput>::NEW,
     &Kind::<TrapSettings>::NEW,
@@ -637,6 +655,8 @@ fn bad_name(name: &str) -> String {
 /// name, so print's `[Default]` can be edited. A name the kind reserves ([`PresetKind::reserved`]) is
 /// refused too.
 pub fn user_name<T: PresetKind>(name: &str) -> std::result::Result<String, String> {
+    // The kind's own reason first: some names it keeps are none a file could have.
+    T::check_name(name.trim())?;
     let name = checked_name(name)?;
     let built_in = builtin::<T>(&name).is_some();
     let shadows = T::BUILTIN_OVERRIDE && built_in && !T::reserved(&name);
@@ -983,9 +1003,30 @@ impl<T: PresetKind> KindOps for Kind<T> {
         serde_json::to_value(&v).map_err(|e| bad(cmd, e.to_string()))
     }
 
-    fn save(&self, s: &mut Session, cmd: &str, name: &str, settings: &Value, replace: bool) -> Result<String> {
-        let v: T = serde_json::from_value(settings.clone()).map_err(|e| bad(cmd, bad_settings(&e)))?;
+    fn check_name(&self, name: &str) -> std::result::Result<String, String> {
+        user_name::<T>(name)
+    }
+
+    fn shadows_builtins(&self) -> bool {
+        T::BUILTIN_OVERRIDE
+    }
+
+    fn save(&self, s: &mut Session, cmd: &str, name: &str, settings: &Value, replace: bool, kept: Map<String, Value>) -> Result<String> {
+        let read = |settings: Value| serde_json::from_value::<T>(settings).map_err(|e| bad(cmd, bad_settings(&e)));
+        let mut v = read(settings.clone())?;
         v.check_new(s).map_err(|e| bad(cmd, e))?;
+        v.check().and_then(|()| v.check_saved(s)).map_err(|e| bad(cmd, e))?;
+        if !kept.is_empty() {
+            let mut whole = settings.as_object().cloned().unwrap_or_default();
+            for (key, value) in kept {
+                if value.is_null() {
+                    whole.remove(&key);
+                } else {
+                    whole.insert(key, value);
+                }
+            }
+            v = read(Value::Object(whole))?;
+        }
         save::<T>(s, name, v, replace).map_err(|e| bad(cmd, e))
     }
 

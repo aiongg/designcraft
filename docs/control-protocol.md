@@ -112,7 +112,18 @@ Booklets: `file.printBooklet` writes or prints imposed pages: `type` (`saddleSti
 `sequence`, `reverseOrder`, and the job options of `file.print` with `print: true`. `file.bookletPlan` takes the same
 parameters except `path` and writes nothing: it returns the printer spreads (`cells` are page numbers, `rects` where
 they lie on the sheet and `visible` what is drawn of each: cut at the fold and at margins too small for it, in points),
-each part's sheet, and `conflicts`; one of level `error` is why `file.printBooklet` would refuse.
+each part's sheet, and `conflicts`; one of level `error` is why `file.printBooklet` would refuse, and
+its result has the others as `warnings` and, for level `info`, as `notes`.
+
+`app.printBooklet` without `path` and `print` opens the Print Booklet dialog (`ui.dialog.open {id: "printBooklet"}` does too).
+Its fields for `ui.dialog.set`: `type`, `pages` (as typed), `spaceBetween`, `bleedBetween`, `creep`, `signatureSize`,
+`autoMargins`, `marginTop`, `marginBottom`, `marginLeft`, `marginRight`, `printBlankSpreads`, `scaleToFit`, `paper` (a listed
+size, `custom` with `paperWidth` and `paperHeight`, or empty for the printer spread's size), `orientation` (empty: the printer
+spread's), `printer`, `copies`, `duplex`, `pane` (`preview` or `summary`) and `spread` (the printer spread shown, from 1). A
+bare number in a measure is in the document's ruler unit. `settingsFrom` says where the print settings come from: `document`,
+`preset` (named by `preset`) or `custom` (the object `staged`, with `file.print`'s keys). `ui.dialog.confirm` prints when a
+printer is chosen and exports otherwise; `action` set to `print` or `export` first decides it. The dialog's Print Settings
+(`printBookletSettings`) goes back to Print Booklet on confirm and on cancel.
 
 Soft proof: `view.proofSetup {target?, intent?, simulatePaper?, simulateBlack?, preserveCmyk?, preserveRgb?}` sets the
 condition the window proofs with. `target` is `workingCmyk` (the document's CMYK), `srgb`, `monitorRgb`, `legacyMacRgb`,

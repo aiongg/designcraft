@@ -14,10 +14,11 @@ use serde_json::{Map, Value};
 
 use super::marks_bleed::MARK_MEMBERS;
 use super::pdf::{PRINTS_OTHERWISE, check_export_options, check_pdf_options, exported_part, members_of, without_nulls};
-use super::presets::{DESCRIPTION, built_in_settings, find, not_available, preset_names, unknown_preset};
+use super::presets::{DESCRIPTION, find, not_available, pdf_preset, unknown_preset};
 use super::{EngineError, Result, Session, bad};
 use crate::cmd::book::unmergeable;
 use crate::cmd::output_scope;
+use crate::cmd::print::presets::Named;
 use crate::cmd::print::{color, paper, separation};
 use crate::presets::Source;
 
@@ -111,7 +112,7 @@ pub const PRINT_KEYS: &[&str] = &[
 
 /// Keys chosen for one job or one machine, never stored. `media` is `file.print`'s paper key;
 /// `file.exportPdf`'s interactive-media flag of the same name is in [`PDF_KEYS`].
-pub(super) const PER_JOB_KEYS: &[&str] = &[
+pub(crate) const PER_JOB_KEYS: &[&str] = &[
     "path",
     "parentPages",
     "separateSizes",
@@ -343,7 +344,8 @@ pub(crate) fn effective_params(s: &Session, id: &str, kind: OutputKind, p: &Valu
 /// 1. `pageNumbering`, see [`page_numbering`];
 /// 2. `preset`: the PDF preset of that name, matched without case, without its description and the
 ///    options this build doesn't have; a built-in, or for an export one of the user's (see
-///    [`find`]);
+///    [`find`]) and for a print the print preset of that name. No print preset has a built-in PDF
+///    preset's name, so the order hides none;
 /// 3. `useDocumentSettings: true`: the settings of `kind` in `stored` (none stored: nothing);
 /// 4. the explicit keys of `p` over that base: an object merges into the base's object of the
 ///    same key member by member, at any depth; another value replaces; `null` removes the key,
@@ -446,6 +448,19 @@ pub(crate) fn book_params(s: &Session, p: &Value, merges: bool) -> Result<Resolv
     })
 }
 
+/// `book.print`'s parameters for `p`, see [`effective_params_with`]. A preset's `tagged` is left out: pages merged from
+/// several documents keep no tags.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn book_print_params(s: &Session, p: &Value) -> Result<Value> {
+    const ID: &str = "book.print";
+    book_page_numbering(ID, p)?;
+    let resolved = resolve(Stored::Book(s), ID, OutputKind::Print, p, |_, base| {
+        base.remove("tagged");
+        Ok(())
+    })?;
+    Ok(resolved.params)
+}
+
 /// [`effective_params_with`], with `adjust` applied to a preset's settings before `p`'s keys merge over them.
 fn resolve(
     stored: Stored<'_>,
@@ -484,7 +499,13 @@ fn resolve(
         (Some((mut preset, settings)), false) => {
             let mut base = match preset.source {
                 Source::BuiltIn => settings,
-                _ => stored_base(stored.session(), kind, id, &settings, given, &format!("the PDF preset `{}`", preset.name))?,
+                _ => {
+                    let what = match kind {
+                        OutputKind::PdfExport => "PDF",
+                        OutputKind::Print => "print",
+                    };
+                    stored_base(stored.session(), kind, id, &settings, given, &format!("the {what} preset `{}`", preset.name))?
+                }
             };
             adjust(&mut preset, &mut base)?;
             used = Some(preset);
@@ -508,11 +529,14 @@ fn resolve(
     Ok(Resolved { params: Value::Object(merged), preset: used })
 }
 
-/// The preset `name` of command `id`, and its settings of `kind` that this build has. The user's
-/// presets are for exports: they hold options a print doesn't take.
+/// The preset `name` of command `id`, and its settings of `kind` that this build has. A print takes
+/// a built-in PDF preset or a print preset; the user's PDF presets hold options it doesn't take.
 fn preset_settings(s: &Session, id: &str, kind: OutputKind, name: &str) -> Result<(PresetUse, Map<String, Value>)> {
     if kind == OutputKind::Print {
-        let mut settings = built_in_settings(name).ok_or_else(|| bad(id, format!("unknown PDF preset `{name}` (one of {})", preset_names())))?;
+        let Some(mut settings) = pdf_preset(name) else {
+            let Named { name, source, settings, ignored } = Named::get(s, id, name)?;
+            return Ok((PresetUse { name, source, ignored, unmerged: Vec::new() }, settings));
+        };
         settings.0.retain(|k, _| !super::pdf_options::NOT_PRINTED.contains(&k.as_str()) && !PRINTS_OTHERWISE.contains(&k.as_str()));
         return Ok((PresetUse { name: name.to_owned(), source: Source::BuiltIn, ignored: Vec::new(), unmerged: Vec::new() }, settings.0));
     }

@@ -303,19 +303,21 @@ fn user_presets_keep_clear_of_built_in_names_and_the_name_limit() {
         let count = |s: &Session| kind.list(s, false).len();
         let before = count(&s);
 
-        for name in [builtin.name.to_uppercase(), builtin.name.to_lowercase(), "[Mine]".to_owned()] {
-            assert!(kind.save(&mut s, "test", &name, &settings, true).is_err(), "{}: `{name}`", kind.id());
+        // The user may have a `[Default]` of their own for printing, which stands for the built-in one.
+        let builtin_names = [builtin.name.to_uppercase(), builtin.name.to_lowercase()].into_iter().filter(|_| kind.id() != "print");
+        for name in builtin_names.chain(["[Mine]".to_owned()]) {
+            assert!(kind.save(&mut s, "test", &name, &settings, true, Default::default()).is_err(), "{}: `{name}`", kind.id());
         }
         assert_eq!(count(&s), before, "{}", kind.id());
 
-        kind.save(&mut s, "test", "Mine A", &settings, true).unwrap();
-        kind.save(&mut s, "test", "Mine B", &settings, true).unwrap();
+        kind.save(&mut s, "test", "Mine A", &settings, true, Default::default()).unwrap();
+        kind.save(&mut s, "test", "Mine B", &settings, true, Default::default()).unwrap();
         let names = ["Mine A".to_owned(), builtin.name.clone(), "Mine B".to_owned()];
         assert!(kind.delete(&mut s, "test", &names, Source::User).is_err(), "{}", kind.id());
         assert_eq!(count(&s), before + 2, "{}: nothing deleted", kind.id());
 
         let long = "é".repeat(100);
-        kind.save(&mut s, "test", &long, &settings, true).unwrap();
+        kind.save(&mut s, "test", &long, &settings, true, Default::default()).unwrap();
         let first = kind.duplicate(&mut s, "test", &long, None, None).unwrap();
         let second = kind.duplicate(&mut s, "test", &long, None, None).unwrap();
         assert_ne!(first, second, "{}", kind.id());

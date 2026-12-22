@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 use super::color::{ColorMode, ColorPlan};
 use super::graphics::{Fonts, SendData};
 use super::paper::{Ask, Laid, SHEETS_AS_PAGES, SheetKeys, Sheets};
-use super::selection::{self, JobList};
+use super::pdf_file::PdfFile;
+use super::selection::{self, JobList, Jobs};
 use super::separation::Film;
 use super::{PageOrder, build_job, groups, run};
 use crate::cmd::{bad, export, str_param};
@@ -115,8 +116,13 @@ pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
     })
 }
 
-fn layout(s: &Session, given: &Value) -> Result<Value> {
-    let p = &selection::params(s, given)?;
+fn layout(s: &mut Session, given: &Value) -> Result<Value> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if given.get("documents").is_some() {
+        return super::book::print_layout(s, given);
+    }
+    let (file, p) = PdfFile::split("file.print", &selection::params(s, given)?)?;
+    let p = &p;
     let colors = ColorPlan::parse("file.print", p)?;
     let p = &colors.apply(p);
     let keys = SheetKeys::parse("file.print", p)?;
@@ -129,47 +135,89 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
     Fonts::parse("file.print", p)?;
     let run::Checked { per_job, separation, .. } = run::check(p, &job)?;
     let film = separation.film;
-    // With `paperSize` the caller has asked the printer, and only one that is named is asked here.
-    let named = str_param(p, "printer").is_some_and(|name| !name.trim().is_empty());
-    let ask = if named && p.get("paperSize").is_none_or(Value::is_null) { Ask::Printer } else { Ask::Nobody };
-    let sheets = Sheets::find("file.print", p, &keys, ask, craft_print::backend())?;
-    let printers_own = if sheets.is_none() { paper(ID, p)? } else { None };
-    let jobs = selection::visible_jobs(doc, &s.cache, p, &opts, &order)?;
+    let to_file = file.is_some();
+    let on_paper = Sheets::find("file.print", p, &keys, ask(p, to_file), craft_print::backend())?;
+    let printers_own = if on_paper.is_none() { paper(ID, p)? } else { None };
+    let mut jobs = selection::visible_jobs(doc, &s.cache, p, &opts, &order)?;
     // The browser prints nothing, so there `file.print` doesn't come this far.
     #[cfg(not(target_arch = "wasm32"))]
     separation.inks("file.print", &colors.document(doc))?;
-    let mut out = match sheets {
+    let list = std::mem::take(&mut jobs.list);
+    let cx = LayoutCx { colors: &colors, keys: &keys, job: &job, to_file, film, jobs: &jobs };
+    match on_paper {
         Some(sheets) => {
             let mut laid = Vec::new();
-            for (_, pages) in jobs.list.into_iter().flat_map(|(title, pages)| groups::split(doc, title, pages, per_job, opts.spreads)) {
+            for (_, pages) in list.into_iter().flat_map(|(title, pages)| groups::split(doc, title, pages, per_job, opts.spreads)) {
                 laid.push(sheets.lay_out(doc, &PdfOptions { pages, ..opts.clone() }, film, None)?);
             }
-            planned(doc, p, &sheets, &laid)?
+            describe(doc, p, &cx, Placed::Planned(&sheets, &laid))
         }
-        None => {
-            let shrink = matches!(job.scaling, craft_print::Scaling::ShrinkToFit);
-            fitted_by_printer(doc, p, &job_sheets(doc, &opts, jobs.list)?, printers_own.as_ref(), shrink, film)?
-        }
+        None => describe(doc, p, &cx, Placed::Fitted(&job_sheets(doc, &opts, list)?, printers_own.as_ref())),
+    }
+}
+
+/// Whom to ask about the paper of the print `p`: only a printer that is named, and not when `paperSize` says that the caller
+/// has asked it.
+pub(super) fn ask(p: &Value, to_file: bool) -> Ask {
+    let named = str_param(p, "printer").is_some_and(|name| !name.trim().is_empty());
+    match named && p.get("paperSize").is_none_or(Value::is_null) {
+        _ if to_file => Ask::File,
+        true => Ask::Printer,
+        false => Ask::Nobody,
+    }
+}
+
+/// The settings of a print that say how its sheets are laid out.
+pub(super) struct LayoutCx<'a> {
+    pub(super) colors: &'a ColorPlan,
+    pub(super) keys: &'a SheetKeys,
+    pub(super) job: &'a craft_print::Job,
+    /// The print is saved as a PDF.
+    pub(super) to_file: bool,
+    pub(super) film: Film,
+    /// What the print leaves out; its `list` isn't read.
+    pub(super) jobs: &'a Jobs,
+}
+
+/// What puts the pages of a print on its paper.
+pub(super) enum Placed<'a> {
+    /// The printer; these are the pages, and its paper when that is known.
+    Fitted(&'a [PageSheet], Option<&'a PrintPaper>),
+    /// The engine, on the sheets of these jobs.
+    Planned(&'a Sheets<'a>, &'a [Laid]),
+}
+
+/// The layout of the sheet that `p` shows of those of `doc`.
+pub(super) fn describe(doc: &Document, p: &Value, cx: &LayoutCx<'_>, placed: Placed<'_>) -> Result<Value> {
+    let LayoutCx { colors, keys, film, jobs, .. } = *cx;
+    let mut out = match placed {
+        Placed::Planned(sheets, laid) => planned(doc, p, sheets, laid, cx.to_file)?,
+        Placed::Fitted(sheets, paper) => fitted_by_printer(doc, p, sheets, paper, cx)?,
     };
     if let Some(warnings) = out["warnings"].as_array_mut() {
         warnings.extend(keys.warnings().into_iter().map(Value::from));
     }
-    out["outputMode"] = json!(output_mode(&colors));
+    out["outputMode"] = json!(output_mode(colors));
     out["flip"] = json!({"horizontal": film.horizontal, "vertical": film.vertical});
     out["sheets"][0]["position"] = json!(keys.position_id());
     out["skippedHidden"] = json!(jobs.skipped_hidden);
     out["skippedBlank"] = json!(jobs.skipped_blank.iter().map(|&page| selection::position(doc, page)).collect::<Vec<_>>());
     out["sizes"] = json!(jobs.sizes);
+    // Of a book print, the document these are the sheets of.
+    out["document"] = Value::Null;
     Ok(out)
 }
 
 /// The layout of a job that goes out as the PDF of its pages, which the printer puts on its paper, `given_paper` when that is
 /// known.
-fn fitted_by_printer(doc: &Document, p: &Value, sheets: &[PageSheet], given_paper: Option<&PrintPaper>, shrink: bool, film: Film) -> Result<Value> {
+fn fitted_by_printer(doc: &Document, p: &Value, sheets: &[PageSheet], given_paper: Option<&PrintPaper>, cx: &LayoutCx<'_>) -> Result<Value> {
+    let (film, to_file) = (cx.film, cx.to_file);
+    let shrink = matches!(cx.job.scaling, craft_print::Scaling::ShrinkToFit);
     let shown = shown_sheet(p, sheets.len())?;
     let sheet = sheets.get(shown).ok_or_else(|| bad(ID, "nothing to print"))?;
     let mut warnings = Vec::new();
-    if given_paper.is_none() {
+    // A PDF file has no paper: its pages are the sheets.
+    if given_paper.is_none() && !to_file {
         warnings.push(PAPER_UNKNOWN);
     }
     let on_paper = given_paper.map(|paper| paper.turned_for(sheet.media));
@@ -201,7 +249,7 @@ fn fitted_by_printer(doc: &Document, p: &Value, sheets: &[PageSheet], given_pape
 }
 
 /// The layout of the jobs `laid`, whose pages the engine puts on `sheets`.
-fn planned(doc: &Document, p: &Value, sheets: &Sheets<'_>, laid: &[Laid]) -> Result<Value> {
+fn planned(doc: &Document, p: &Value, sheets: &Sheets<'_>, laid: &[Laid], to_file: bool) -> Result<Value> {
     let count = laid.iter().map(|job| job.plan.sheets.len()).sum();
     let shown = shown_sheet(p, count)?;
     // The job of the sheet shown, and the sheet's place in it.
@@ -218,7 +266,7 @@ fn planned(doc: &Document, p: &Value, sheets: &Sheets<'_>, laid: &[Laid]) -> Res
     let mut entry = if thumbnails { thumbnails_entry(doc, job, sheet) } else { planned_entry(doc, job, at, sheet)? };
     let [width, height] = sheet.size;
     let mut warnings: Vec<String> = Vec::new();
-    if sheets.source() == "document" {
+    if sheets.source() == "document" && !to_file {
         warnings.push(PAPER_UNKNOWN.to_owned());
     }
     for warning in laid.iter().flat_map(|job| &job.plan.warnings) {

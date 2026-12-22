@@ -22,8 +22,28 @@ pub(in crate::cmd::print) fn sheets(doc: &Document, opts: &PdfOptions, pages: Op
 }
 
 /// What trapping `sheets` takes at most, `None` when none is trapped; or why one can't be.
-pub(in crate::cmd::print) fn estimate(doc: &Document, sheets: &[Sheet], dpi: f64) -> Result<Option<Estimate>> {
+fn estimate(doc: &Document, sheets: &[Sheet], dpi: f64) -> Result<Option<Estimate>> {
     Ok(most_needed(doc, sheets, dpi)?.map(|need| need.estimate))
+}
+
+/// What trapping the document pages `pages` (as [`sheets`] takes them) of `doc`, whose inks are those of `ink_doc`, takes at
+/// most; or the refusal of command `id` when one can't be trapped.
+pub(in crate::cmd::print) fn of_pages(
+    id: &str,
+    (doc, ink_doc): (&Document, &Document),
+    opts: &PdfOptions,
+    pages: Option<&[usize]>,
+    dpi: f64,
+) -> crate::Result<Option<Estimate>> {
+    sheets(doc, opts, pages).and_then(|sheets| estimate(ink_doc, &sheets, dpi)).map_err(|e| crate::cmd::bad(id, e))
+}
+
+/// The one of two estimates that needs more memory.
+pub(in crate::cmd::print) fn larger(most: Option<Estimate>, next: Option<Estimate>) -> Option<Estimate> {
+    match (most, next) {
+        (Some(most), Some(next)) => Some(if next.memory > most.memory { next } else { most }),
+        (most, next) => most.or(next),
+    }
 }
 
 /// Traps the plates of one page on their way to its [`PageSink`](super::plates::PageSink).

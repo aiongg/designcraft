@@ -202,7 +202,7 @@ fn the_dialog_opens_on_the_stored_paper() {
     app.run("document.outputSettings", json!({"kind": "print", "settings": settings})).unwrap();
     crate::dialogs::open_print(&mut app);
     let d = app.ui.dialog.as_ref().unwrap();
-    assert_eq!(d.s("status"), "");
+    assert_eq!(d.s(super::host::NOTICE), "");
     let kept = stored_form(&print_params(d));
     for (key, value) in settings.as_object().unwrap() {
         assert_eq!(&kept[key], value, "`{key}`");

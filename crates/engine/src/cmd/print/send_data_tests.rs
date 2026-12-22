@@ -441,7 +441,7 @@ fn a_layout_without_a_page_of_the_sequence_is_no_job() {
     }
     let refused = json!({"layouts": ["Wide"], "separateJobs": true, "sequence": "odd"});
     let why = print_with(&mut s, &refused, |_, _| panic!("nothing to spool")).unwrap_err().to_string();
-    assert!(why.contains("no pages match"), "{why}");
+    assert!(why.contains("leaves no page"), "{why}");
 }
 
 /// A frame stands in for a picture that can't be decoded, so nothing says it was skipped.

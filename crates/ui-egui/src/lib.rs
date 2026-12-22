@@ -263,6 +263,8 @@ pub struct DesignApp {
     pub(crate) print_dialog: dialogs::print_dialog::host::Runtime,
     /// What Print's Job Check found in the placed files.
     pub(crate) placed_files: dialogs::print_dialog::placed_files::State,
+    /// File › Print Booklet's plan and preview, while its draft is the open dialog.
+    pub(crate) print_booklet: dialogs::print_booklet::Runtime,
     /// The canvas cache and rect of the pane in `pane` (the other pane's are in `other_pane`).
     pub canvas: CanvasCache,
     /// Native link checks run separately because an unavailable network share may block for an

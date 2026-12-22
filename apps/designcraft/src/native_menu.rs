@@ -28,7 +28,7 @@ pub struct NativeMenu {
     /// Keyboard Shortcuts dialog records keys (the menu then has no key equivalents, so the keys
     /// reach the dialog): the menu is rebuilt when any of them changes.
     shown_for: (String, bool, bool),
-    /// File › Open Recent and File › PDF Presets, rebuilt when what they list changes.
+    /// File › Open Recent, File › PDF Presets and File › Print Presets, rebuilt when what they list changes.
     live: Vec<LiveMenu>,
     /// The commands with key equivalents and the shortcut each was given: the menu is rebuilt
     /// when one changes, so a shortcut moved to another command leaves its old item.
@@ -153,7 +153,7 @@ impl NativeMenu {
         }
     }
 
-    /// Put the current recent files and PDF presets at the top of their submenus when they changed.
+    /// Put the current recent files, PDF presets and print presets at the top of their submenus when they changed.
     fn refresh_live(&mut self, app: &DesignApp) {
         for menu in &mut self.live {
             let rows = (menu.rows)(app);
@@ -268,6 +268,7 @@ fn build(
                 let rows: Option<(&'static str, fn(&DesignApp) -> Vec<Item>)> = match path.as_str() {
                     menus::OPEN_RECENT => Some(("dc-recent", menus::recent_items)),
                     menus::PDF_PRESETS => Some(("dc-pdf-preset", menus::pdf_preset_items)),
+                    menus::PRINT_PRESETS => Some(("dc-print-preset", menus::print_preset_items)),
                     _ => None,
                 };
                 if let Some((prefix, rows)) = rows {
