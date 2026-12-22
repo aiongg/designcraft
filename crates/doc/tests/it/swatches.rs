@@ -8,7 +8,7 @@ use designcraft_doc::build::NewDocument;
 use designcraft_doc::geom::{Rect, shapes};
 use designcraft_doc::{
     CharAttrs, ColorGroup, Document, Item, ItemId, MAX_GROUP_NAME, ParaFormat, ParagraphStyle, Shape, SpreadRef, StoryId, SwatchAdoption,
-    SwatchOrder, SwatchReplacement, Table,
+    SwatchClash, SwatchOrder, SwatchReplacement, Table,
 };
 use proptest::prelude::*;
 
@@ -257,6 +257,33 @@ proptest! {
         prop_assert_eq!(&d, &once);
         prop_assert!(done.added.is_empty());
         prop_assert_eq!(again.renamed, op.renamed, "under the same names");
+    }
+
+    /// Swatches that replace the ones here look as they did where they came from, in the places those
+    /// had. Only what is one of them or made from one changes its look, and tints keep a colour.
+    #[test]
+    fn replacing_swatches_keep_their_look_and_their_place(theirs in prop::collection::vec(made(), 1..8), mine in prop::collection::vec(made(), 0..8)) {
+        let (src, mut d) = (with_swatches(&theirs), with_swatches(&mine));
+        let was = d.clone();
+        let mut op = SwatchAdoption::new(SwatchClash::Replace);
+        let done = d.adopt_swatches(&src.swatches, (0..theirs.len()).map(name).collect(), &mut op);
+        let used: BTreeSet<String> = was.swatches.iter().flat_map(Swatch::references).collect();
+        for (i, n) in (0..theirs.len()).map(|i| (i, name(i))) {
+            let here = op.renamed.get(&n).unwrap_or(&n);
+            prop_assert_eq!(look(&d, here), look(&src, &n), "{} came in as {}", n, here);
+            if mine.get(i).is_none_or(|m| !m.hidden) && !used.contains(&n) {
+                prop_assert_eq!(here, &n, "nothing stands in the way of its own name");
+            }
+        }
+        let names = |d: &Document| d.swatches.iter().map(|w| w.name.clone()).collect::<Vec<_>>();
+        prop_assert_eq!(&names(&d)[..was.swatches.len()], &names(&was)[..]);
+        prop_assert_eq!(d.swatches.len(), was.swatches.len() + done.added.len());
+        for w in &was.swatches {
+            let changes = done.replaced.contains(&w.name) || w.references().iter().any(|n| done.replaced.contains(n));
+            prop_assert!(changes || look(&d, &w.name) == look(&was, &w.name), "{}", w.name);
+            prop_assert!(!w.hidden || !done.replaced.contains(&w.name), "an unnamed colour is an object's own");
+        }
+        prop_assert!(d.swatches.iter().all(|w| !matches!(w.value, SwatchValue::Tint { .. }) || w.color_type(&d.swatches).is_some()));
     }
 
     /// Sorting is stable against a model that sorts by a word and a number, or by the colour's parts as whole
