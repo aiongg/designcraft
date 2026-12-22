@@ -128,7 +128,7 @@ fn a_typed_label_selects_a_page_and_leaves_the_target_and_the_tool() {
 }
 
 /// Armed from a parent's menu, as a list and as tiles: a typed name selects the parent without opening it, and the
-/// name of the New Parent row, which makes a parent when it is picked, selects nothing.
+/// first letter of [None] and of the New Parent row, which makes a parent when it is picked, leaves the selected one.
 #[test]
 fn a_typed_name_selects_a_parent_and_never_makes_or_opens_one() {
     for vertical in [true, false] {
@@ -139,11 +139,12 @@ fn a_typed_name_selects_a_parent_and_never_makes_or_opens_one() {
         let mut h = open(app);
         let parents: Vec<SpreadId> = h.state().session.doc().unwrap().doc.parents.iter().map(|parent| parent.id).collect();
 
+        select_parent(h.state_mut(), parents.first().copied());
         click(&mut h, "A-Parent", PointerButton::Secondary, Modifiers::NONE);
         click(&mut h, SELECT_BY_NAME, PointerButton::Primary, Modifiers::NONE);
         assert!(armed(&mut h), "the menu's row arms them (list: {vertical})");
         key(&mut h, Key::N, Some("n"));
-        assert_eq!(selected_parent(h.state()), None, "list: {vertical}");
+        assert_eq!(selected_parent(h.state()), parents.first().copied(), "list: {vertical}");
 
         // Longer than the framework keeps typed letters as one name.
         steps(&mut h, 80);
