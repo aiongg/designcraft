@@ -944,6 +944,7 @@ mod framework {
     /// selection and the keyboard focus with it. A double click opens the Effects dialog at the row's level on Transparency;
     /// on the fx badge, or Enter, on the level's first applied effect. The badge is a drag handle: a click on it is a click
     /// on the row. Delete clears the selected levels' effects, and a right click or the Menu key asks for the row's menu.
+    /// The list reports no double click on a drag handle, so [`ends_double_click`] finds a badge's.
     fn level_list(app: &DesignApp, ui: &mut Ui, rows: &LevelRows, scene: &Scene) -> LevelPick {
         use craft_behavior::{Selection, SelectionModel as _};
         use craft_ui_widgets::contract::{CollectionEvent, SelectMode, ShowCollection as _, Sizing};
@@ -969,15 +970,17 @@ mod framework {
                 let Some((_, shown, name, fx)) = rows.0.iter().find(|row| row.0 == *key) else { return ListRow::spacer() };
                 let row = ListRow::new(shown.clone()).accessible_name(name.clone());
                 let Some(level) = level(key).filter(|_| *fx) else { return row };
-                badges.push(item.part_opener(BADGE.part()));
+                badges.push((level, item.part_opener(BADGE.part())));
                 row.trailing_part(BADGE, TrailingFace::Strong("fx".into()), badge.clone())
                     .part_drag(RowDragSpot::Trailing(BADGE), FxDrag::of(scene, level))
             });
-        let on_badge = badges.iter().any(|badge| out.opener(*badge).is_some_and(|badge| badge.clicked()));
-        let page = (out.activation_clicks == 2 && !on_badge).then_some("transparency");
+        let clicked = badges.iter().find(|(_, badge)| out.opener(*badge).is_some_and(craft_ui_widgets::contract::clicked)).map(|(level, _)| *level);
+        let doubled = ends_double_click(ui, clicked.is_some());
+        let page = (out.activation_clicks == 2).then_some("transparency");
         let mut pick = LevelPick {
             menu: out.menu.is_some().then(|| out.response.clone()),
             rows: out.shown.iter().filter_map(|row| Some((level(&row.key)?, row.rect))).collect(),
+            open: clicked.filter(|_| doubled).map(|level| (None, level)),
             ..LevelPick::default()
         };
         let mut changed = false;
@@ -1008,6 +1011,21 @@ mod framework {
             pick.chosen = Some((selected, primary, selection.anchor.as_deref().and_then(level)));
         }
         pick
+    }
+
+    /// Whether the click a badge reports in this pass, if it is `clicked`, is the second of a double click. Asked in every
+    /// pass: a press and its release that come in one pass are reported in two, so the click count waits from the press.
+    fn ends_double_click(ui: &Ui, clicked: bool) -> bool {
+        if !effects_drag::is_drawn(ui) {
+            return false;
+        }
+        let pressed = egui::Id::unique("effects-press-clicks");
+        // Read before this pass's press replaces it: a press is never reported as a click in its own pass.
+        let clicks: Option<u32> = ui.data(|d| d.get_temp(pressed));
+        if let Some(press) = craft_ui_widgets::runtime::pointer::press_state(ui.ctx()).press {
+            ui.data_mut(|d| d.insert_temp(pressed, press.clicks));
+        }
+        clicked && clicks == Some(2)
     }
 
     /// Makes `level` the current one: among several selected rows, else the only one selected.
@@ -2696,7 +2714,8 @@ mod framework_panel_tests {
     }
 
     /// The fx menu lists the nine effects, checked where the current level has them, and its button names those. Choosing
-    /// one opens the dialog on that level's page with the effect on in the draft; the document waits for OK.
+    /// one opens the dialog on that level's page with the effect on in the draft and in the preview; the document waits for
+    /// OK.
     #[test]
     fn the_fx_menu_names_the_current_levels_effects() {
         let mut app = document();
@@ -2724,11 +2743,17 @@ mod framework_panel_tests {
                 steps(&mut h, 3);
             }
         }
+        let before = undo_steps(&h);
         click(&mut h, Role::MenuItemCheckBox, "Satin…");
         let d = h.state().ui.dialog.as_ref().expect("the Effects dialog");
         assert_eq!((d.fields["level"].clone(), d.fields["page"].clone()), (json!("fill"), json!("satin")));
         assert_eq!(d.fields["fx"]["satin"]["on"], json!(true));
-        assert!(!item(&h, id).levels.fill.effects.satin.on, "not on the page before the dialog shows its preview");
+        // Preview is on when the dialog opens, so the page shows the effect, and Cancel takes it off.
+        assert!(item(&h, id).levels.fill.effects.satin.on, "previewed");
+        assert_eq!(undo_steps(&h), before, "the document waits for OK");
+        crate::dialogs::cancel(h.state_mut());
+        assert!(!item(&h, id).levels.fill.effects.satin.on);
+        assert_eq!(undo_steps(&h), before);
     }
 
     #[test]

@@ -566,7 +566,11 @@ pub(crate) mod test_window {
         fn input_hook(&mut self, ctx: &egui::Context, _: &mut egui::RawInput) {
             let input = self.0.lock().ok().and_then(|slot| slot.clone());
             if let Some(input) = input {
-                let _fired = craft_ui_widgets::runtime::frame::take_output(ctx);
+                // Once a frame, as the shipping window takes it: egui calls this hook again for a pass it runs again, and
+                // what the discarded pass said aloud (`FrameOutput::announcements`) stays for the test to read.
+                if ctx.current_pass_index() == 0 {
+                    let _fired = craft_ui_widgets::runtime::frame::take_output(ctx);
+                }
                 craft_ui_widgets::runtime::frame::set_input(ctx, input);
             }
         }

@@ -1936,7 +1936,7 @@ fn show_options_shows_and_hides_the_effects_panels_group_options() {
 /// a drop that changes nothing makes no undo step.
 #[test]
 fn dropping_a_dragged_fx_badge_moves_copies_or_clears_effects() {
-    use crate::panels::properties::effects_drag::drag_kit::{drop_badge, level_row};
+    use crate::panels::properties::effects_drag::drag_kit::{drop_held, grab, level_row};
     use designcraft_doc::Level::{Fill, Object, Stroke};
     use egui::Modifiers;
     const REMOVE: &str = "Remove effects from the selected target";
@@ -1960,12 +1960,16 @@ fn dropping_a_dragged_fx_badge_moves_copies_or_clears_effects() {
         h.state_mut().ui.status.clear();
         ln::steps(&mut h, 2);
         let undo = ln::undo_steps(&h);
+        grab(&mut h, "Stroke:");
+        ln::steps(&mut h, 1);
+        // Where the target is once the drag runs: dragging an unselected row's badge selects the row, whose shadow settings
+        // then show above Remove Effects.
         let to = match target {
             "" => egui::pos2(160.0, 1900.0),
             REMOVE => h.get_by_label(REMOVE).rect().center(),
             row => level_row(&h, row).1.center(),
         };
-        drop_badge(&mut h, "Stroke:", to, if alt { Modifiers::ALT } else { Modifiers::NONE });
+        drop_held(&mut h, to, if alt { Modifiers::ALT } else { Modifiers::NONE });
         assert_eq!(shadows(&h, id), after, "{what}");
         let fill = ln::item(&h, id).transparency(Fill).unwrap();
         assert!((fill.opacity - 0.4).abs() < 1e-6 && fill.blend == designcraft_color::BlendMode::Multiply, "{what}: the fill's own settings stay");
@@ -2003,7 +2007,7 @@ fn an_fx_badge_held_over_a_level_says_what_a_drop_does() {
 }
 
 /// A double click on a level row opens the Effects dialog at that level on Transparency, on its fx badge at the level's
-/// first effect; one click only selects the row.
+/// first effect, whether a click's press and release come in one frame or in two; one click only selects the row.
 #[test]
 fn a_double_click_on_a_level_row_opens_transparency_and_on_its_badge_the_effect() {
     use crate::panels::properties::effects_drag::drag_kit::{button, events, grab, level_row, steps};
@@ -2019,7 +2023,8 @@ fn a_double_click_on_a_level_row_opens_transparency_and_on_its_badge_the_effect(
     events(&mut h, [button(away, false, Modifiers::NONE)]);
     steps(&mut h, 4);
     let row = level_row(&h, "Stroke:").1;
-    for (at, page) in [(egui::pos2(row.left() + 12.0, row.center().y), "transparency"), (badge, "dropShadow")] {
+    let body = egui::pos2(row.left() + 12.0, row.center().y);
+    for (at, page, quick) in [(body, "transparency", true), (badge, "dropShadow", true), (badge, "dropShadow", false)] {
         h.state_mut().ui.select_effects_level(Level::Object);
         ln::click_at(&mut h, at);
         assert!(h.state().ui.dialog.is_none(), "one click opens nothing");
@@ -2027,12 +2032,17 @@ fn a_double_click_on_a_level_row_opens_transparency_and_on_its_badge_the_effect(
         // Past the double-click time, so these two clicks count from one.
         steps(&mut h, 4);
         events(&mut h, [Event::PointerMoved(at)]);
-        for _ in 0..2 {
-            events(&mut h, [button(at, true, Modifiers::NONE), button(at, false, Modifiers::NONE)]);
+        let (down, up) = (button(at, true, Modifiers::NONE), button(at, false, Modifiers::NONE));
+        let frames =
+            if quick { vec![vec![down.clone(), up.clone()], vec![down, up]] } else { vec![vec![down.clone()], vec![up.clone(), down], vec![up]] };
+        for frame in frames {
+            events(&mut h, frame);
         }
         steps(&mut h, 2);
-        let dialog = h.state_mut().ui.dialog.take().unwrap_or_else(|| panic!("{page}: the dialog opens"));
+        let dialog = h.state().ui.dialog.as_ref().unwrap_or_else(|| panic!("{page}, in one frame {quick}: the dialog opens"));
         assert_eq!((dialog.s("page").as_str(), dialog.s("level").as_str()), (page, "stroke"));
+        // Cancel, so that the preview goes with the dialog: with one left open, no dialog opens.
+        crate::dialogs::cancel(h.state_mut());
         steps(&mut h, 4);
     }
 }

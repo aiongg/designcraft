@@ -59,7 +59,7 @@ pub(crate) fn nothing_to_copy(app: &DesignApp, level: Level, group: bool) -> Str
 }
 
 /// Whether this run of the panel is the one drawn: a measuring run takes no drop, since its rects are elsewhere.
-fn is_drawn(ui: &Ui) -> bool {
+pub(super) fn is_drawn(ui: &Ui) -> bool {
     !ui.is_sizing_pass() && !craft_ui_widgets::runtime::measure::active(ui.ctx())
 }
 
@@ -273,6 +273,11 @@ pub(crate) mod drag_kit {
     /// Drags the badge of `level`'s row to `to` and lets go there with `mods` held.
     pub(crate) fn drop_badge(h: &mut Window, level: &str, to: Pos2, mods: Modifiers) {
         grab(h, level);
+        drop_held(h, to, mods);
+    }
+
+    /// Moves the drag to `to` and lets go there with `mods` held.
+    pub(crate) fn drop_held(h: &mut Window, to: Pos2, mods: Modifiers) {
         hold_over(h, to, mods);
         events(h, [button(to, false, mods)]);
         events(h, [Event::ModifiersChanged(Modifiers::NONE)]);
