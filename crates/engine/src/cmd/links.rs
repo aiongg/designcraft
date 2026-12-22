@@ -768,7 +768,7 @@ fn may_read_link(a: &Asset, document: Option<&Path>) -> bool {
 /// Whether `a`'s bytes are the document's own copy, with no file to compare them with: embedded
 /// with no link, or with the link record Embed keeps (it has a hash; a copy saved before linked
 /// storage has none, and is compared with its file). An auto-embedded copy follows its file.
-fn embedded_copy(a: &Asset) -> bool {
+pub(crate) fn embedded_copy(a: &Asset) -> bool {
     a.storage == Storage::Embedded && !a.auto_embedded && (a.link.is_none() || a.link_hash.is_some())
 }
 
@@ -2165,7 +2165,7 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     r
 }
 
-mod facts;
+pub(crate) mod facts;
 mod others;
 mod search;
 mod size;

@@ -3,9 +3,9 @@
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
-#[cfg(not(target_arch = "wasm32"))]
 use std::io::Write;
 
+use super::disk;
 use crate::{EngineError, Result};
 
 pub(super) fn path_error(path: &Path, message: impl std::fmt::Display) -> EngineError {
@@ -39,7 +39,7 @@ fn ensure_real_directory(path: &Path, ancestor: bool) -> Result<()> {
             {
                 ensure_real_directory(parent, true)?;
             }
-            if let Err(e) = std::fs::create_dir(path)
+            if let Err(e) = disk::create_dir(path)
                 && e.kind() != std::io::ErrorKind::AlreadyExists
             {
                 return Err(path_error(path, e));
@@ -112,7 +112,6 @@ impl OutputRoot {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn temporary_file(&self, path: &Path, permissions: Option<std::fs::Permissions>) -> Result<tempfile::NamedTempFile> {
         let parent = path.parent().ok_or_else(|| path_error(path, "output file has no parent directory"))?;
         self.validate_directory(parent)?;
@@ -126,6 +125,7 @@ impl OutputRoot {
             // effective mode (0644 with the usual 022, 0664 with 002).
             builder.permissions(std::fs::Permissions::from_mode(0o666)); // NOSONAR
         }
+        disk::step("create a file").map_err(|e| path_error(path, e))?;
         let file = builder.tempfile_in(parent).map_err(|e| path_error(path, e))?;
         #[cfg(unix)]
         if let Some(permissions) = permissions {
@@ -140,23 +140,21 @@ impl OutputRoot {
     }
 
     pub(super) fn write(&self, path: &Path, bytes: &[u8]) -> Result<()> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (path, bytes);
-            return Err(EngineError::Other("package files are unavailable on the web".into()));
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let existed = self.validate_file_entry(path)?;
-            let permissions = if existed { Some(std::fs::symlink_metadata(path).map_err(|e| path_error(path, e))?.permissions()) } else { None };
-            let mut file = self.temporary_file(path, permissions)?;
-            file.write_all(bytes).map_err(|e| path_error(path, e))?;
-            // Recheck immediately before replacement. If a name is raced after this check,
-            // persist replaces that directory entry rather than following it.
-            self.validate_file_entry(path)?;
-            file.persist(path).map_err(|e| path_error(path, e.error))?;
-            Ok(())
-        }
+        let existed = self.validate_file_entry(path)?;
+        let permissions = if existed { Some(std::fs::symlink_metadata(path).map_err(|e| path_error(path, e))?.permissions()) } else { None };
+        let file = self.temporary_file(path, permissions)?;
+        self.persist(file, bytes, path)
+    }
+
+    /// Fills `file` with `bytes` and gives it its name.
+    fn persist(&self, mut file: tempfile::NamedTempFile, bytes: &[u8], path: &Path) -> Result<()> {
+        disk::step("write a file").and_then(|()| file.write_all(bytes)).map_err(|e| path_error(path, e))?;
+        // Recheck immediately before replacement. If a name is raced after this check,
+        // persist replaces that directory entry rather than following it.
+        self.validate_file_entry(path)?;
+        disk::step("name a file").map_err(|e| path_error(path, e))?;
+        file.persist(path).map_err(|e| path_error(path, e.error))?;
+        Ok(())
     }
 
     /// Write `bytes`, the contents of the file `from` as they were loaded, to `to` with the
@@ -174,20 +172,10 @@ impl OutputRoot {
             }
             return Err(path_error(to, "the font file changed on disk after it was loaded, and this is that file; package to another folder"));
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = bytes;
-            return Err(EngineError::Other("package files are unavailable on the web".into()));
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let permissions = Some(std::fs::metadata(from).map_err(|e| path_error(from, e))?.permissions());
-            let mut target = self.temporary_file(to, permissions)?;
-            target.write_all(bytes).map_err(|e| path_error(to, e))?;
-            self.validate_file_entry(to)?;
-            target.persist(to).map_err(|e| path_error(to, e.error))?;
-            Ok(())
-        }
+        // What was loaded is copied even when its file has gone since.
+        let permissions = std::fs::metadata(from).ok().map(|m| m.permissions());
+        let file = self.temporary_file(to, permissions)?;
+        self.persist(file, bytes, to)
     }
 }
 

@@ -41,10 +41,32 @@ pub(in crate::cmd) fn safe_component(name: &str, fallback: &str) -> String {
     safe
 }
 
+/// [`safe_component`] of a file name: one that is too long keeps its extension.
+pub(super) fn safe_file_name(name: &str, fallback: &str) -> String {
+    let safe = safe_component(name, fallback);
+    let ext = std::path::Path::new(name.trim()).extension().and_then(|e| e.to_str()).filter(|e| e.len() <= 16);
+    let Some(ext) = ext.map(|e| safe_component(e, "")).filter(|e| !e.is_empty()) else { return safe };
+    let ext = format!(".{ext}");
+    if safe.ends_with(&ext) {
+        return safe;
+    }
+    let mut end = safe.len().min(MAX_OUTPUT_COMPONENT_BYTES - ext.len());
+    while !safe.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{ext}", &safe[..end])
+}
+
+/// A portable single path component made from a name someone typed: a separator in it is a
+/// character like the others, where the name of a file is what follows the last one.
+pub(super) fn typed_component(name: &str, fallback: &str) -> String {
+    safe_component(&name.replace(['/', '\\'], "_"), fallback)
+}
+
 /// A file name for asset `a` in a Links folder, unique among `taken`.
 pub(super) fn link_name(name: &str, id: AssetId, taken: &mut Taken) -> String {
     let fallback = format!("asset-{}", id.0);
-    unique_name(safe_component(name, &fallback), taken)
+    unique_name(safe_file_name(name, &fallback), taken)
 }
 
 /// The names given out so far, and the next number to try for each base name (so a thousand
@@ -71,6 +93,20 @@ pub(super) fn unique_name(base: String, taken: &mut Taken) -> String {
     taken.next.insert(base, k);
     taken.names.push(n.clone());
     n
+}
+
+/// `base`, or `base` numbered ("Chapter 2"), such that no document of the package has it
+/// (`documents`: the document file names given out).
+pub(super) fn unique_base(base: &str, documents: &mut Taken) -> String {
+    let file = unique_name(format!("{base}.designcraft"), documents);
+    file.strip_suffix(".designcraft").map_or_else(|| base.to_string(), str::to_string)
+}
+
+/// The report's file name: `name` as typed, with one `.txt`.
+pub(super) fn report_name(name: &str) -> String {
+    let name = name.trim();
+    let stem = name.len().checked_sub(4).filter(|at| name.get(*at..).is_some_and(|ext| ext.eq_ignore_ascii_case(".txt"))).map_or(name, |at| &name[..at]);
+    format!("{}.txt", typed_component(stem, "Instructions"))
 }
 
 /// `name` with a font extension when it has none: font services name their files as they like,
