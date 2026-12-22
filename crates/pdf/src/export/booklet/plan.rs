@@ -315,6 +315,9 @@ pub struct BookletSpread {
     pub shifts: Vec<f64>,
     /// Each cell's page area on the sheet, in points.
     pub rects: Vec<Rect>,
+    /// What is drawn of each page within its rectangle in `rects`: all of it, unless creep moves it
+    /// past the fold, where it is cut. Without the bleed. `None` for a blank cell.
+    pub visible: Vec<Option<Rect>>,
 }
 
 /// The printer spreads of a booklet in printing order.
@@ -463,7 +466,7 @@ fn plan_part(
         gap,
         pages,
     };
-    let spreads = imposed.into_iter().map(|spread| place_spread(&part, index, spread, creep, nested)).collect::<Result<_>>()?;
+    let spreads = imposed.into_iter().map(|spread| place_spread(opts, &part, index, spread, creep, nested)).collect::<Result<_>>()?;
     Ok(Some((part, spreads)))
 }
 
@@ -592,7 +595,14 @@ fn lay_on_paper(opts: &BookletOptions, trim: (f64, f64), content: (f64, f64), fo
 }
 
 /// `spread` of part `index`, its cells moved by creep and placed on the sheet.
-fn place_spread(part: &BookletPart, index: usize, spread: impose::Spread, creep: f64, nested: usize) -> Result<BookletSpread> {
+fn place_spread(
+    opts: &BookletOptions,
+    part: &BookletPart,
+    index: usize,
+    spread: impose::Spread,
+    creep: f64,
+    nested: usize,
+) -> Result<BookletSpread> {
     let shifts = if spread.face.is_some() {
         let toward = creep_shift(creep, nested, spread.sheet).map_err(|e| PdfError::Unsupported(e.to_string()))?;
         vec![toward, 0.0 - toward]
@@ -605,6 +615,14 @@ fn place_spread(part: &BookletPart, index: usize, spread: impose::Spread, creep:
         let x = part.cell_x(cell, shift);
         matrix.transform_rect_bbox(Rect::new(x, 0.0, x + width, height))
     };
+    let cut = spine_reach(opts, part, &shifts).min(0.0);
+    let visible = |(cell, page): (usize, &Option<usize>)| {
+        page.as_ref()?;
+        let x = part.cell_x(cell, shifts.get(cell).copied().unwrap_or(0.0));
+        let left = if cell == 0 { x } else { x - cut };
+        let right = if cell + 1 == spread.cells.len() { x + width } else { x + width + cut };
+        Some(matrix.transform_rect_bbox(Rect::new(left, 0.0, right, height)))
+    };
     Ok(BookletSpread {
         part: index,
         signature: spread.signature,
@@ -612,8 +630,17 @@ fn place_spread(part: &BookletPart, index: usize, spread: impose::Spread, creep:
         face: spread.face,
         cells: spread.cells.iter().map(|cell| cell.and_then(|p| part.pages.get(p).copied())).collect(),
         rects: shifts.iter().enumerate().map(rect).collect(),
+        visible: spread.cells.iter().enumerate().map(visible).collect(),
         shifts,
     })
+}
+
+/// How far past its edge at the spine a page moved by `shifts` is drawn: the bleed between pages, but
+/// at most to the middle of the gap. Negative when the page itself is cut there.
+fn spine_reach(opts: &BookletOptions, part: &BookletPart, shifts: &[f64]) -> f64 {
+    // The left cell of a folded sheet moves right toward the spine.
+    let toward = shifts.first().copied().unwrap_or(0.0);
+    opts.bleed_between.min(part.gap / 2.0 - toward)
 }
 
 /// `v` with at most two decimals, for messages.
@@ -638,9 +665,7 @@ pub(super) fn cell_area(
     let page = doc.spreads.get(si)?.pages.get(pi)?;
     let bleed = used_bleed(doc, &opts.pdf);
     let (outer_left, outer_right) = bleed_lr(page.side, bleed);
-    // The left cell of a folded sheet moves right toward the spine. Negative: the page itself is cut.
-    let toward = spread.shifts.first().copied().unwrap_or(0.0);
-    let spine = opts.bleed_between.min(part.gap / 2.0 - toward);
+    let spine = spine_reach(opts, part, &spread.shifts);
     let left = if cell == 0 { outer_left } else { spine };
     let right = if cell + 1 == spread.cells.len() { outer_right } else { spine };
     let trim = page.bounds();
