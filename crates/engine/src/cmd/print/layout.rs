@@ -115,9 +115,7 @@ fn layout(s: &mut Session, given: &Value) -> Result<Value> {
     let run::Checked { per_job, separation, .. } = run::check(p, &job)?;
     let film = separation.film;
     let to_file = file.is_some();
-    // With `paperSize` the caller has asked the printer.
-    let ask = if to_file || p.get("paperSize").is_some_and(|size| !size.is_null()) { Ask::Nobody } else { Ask::Printer };
-    let on_paper = Sheets::find("file.print", p, &keys, ask, craft_print::backend())?;
+    let on_paper = Sheets::find("file.print", p, &keys, ask(p, to_file), craft_print::backend())?;
     let mut jobs = selection::visible_jobs(doc, p, &opts, &order)?;
     let list = std::mem::take(&mut jobs.list);
     let cx = LayoutCx { colors: &colors, keys: &keys, job: &job, to_file, film, jobs: &jobs };
@@ -131,6 +129,12 @@ fn layout(s: &mut Session, given: &Value) -> Result<Value> {
         }
         None => describe(doc, p, &cx, Placed::Fitted(&job_sheets(doc, &opts, list)?)),
     }
+}
+
+/// Whom to ask about the paper of the print `p`: nobody for a file, or when `paperSize` says that the caller has asked the
+/// printer.
+pub(super) fn ask(p: &Value, to_file: bool) -> Ask {
+    if to_file || p.get("paperSize").is_some_and(|size| !size.is_null()) { Ask::Nobody } else { Ask::Printer }
 }
 
 /// The settings of a print that say how its sheets are laid out.

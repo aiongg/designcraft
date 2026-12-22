@@ -23,6 +23,8 @@ mod tests;
 
 pub use job::tile_zero_point;
 pub(super) use job::{Laid, Sheets};
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use job::SheetPages;
 pub(super) use stock::Ask;
 
 /// The sides a paper may have, in points.

@@ -3,6 +3,8 @@
 use designcraft_doc::{Document, RulerOrigin, SpreadRef};
 use designcraft_geom::Rect;
 use designcraft_pdf::sheets::{PageBox, Paper, SheetPlan, plan_sheets};
+#[cfg(not(target_arch = "wasm32"))]
+use designcraft_pdf::Standard;
 use designcraft_pdf::{PageSheet, PdfOptions, page_sheets};
 use serde_json::{Value, json};
 
@@ -22,6 +24,26 @@ pub(in crate::cmd::print) struct Sheets<'a> {
     stock: Stock,
     #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "the web build sends no job"))]
     ask: Ask,
+}
+
+/// The pages of a job's PDF, in its order, and what of each goes into the plan.
+#[derive(Default)]
+pub(in crate::cmd::print) struct SheetPages {
+    pages: Vec<PageSheet>,
+    boxes: Vec<PageBox>,
+    right_to_left: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SheetPages {
+    /// Adds the pages of another document. The job goes from right to left when its first document does.
+    pub(in crate::cmd::print) fn append(&mut self, next: Self) {
+        if self.pages.is_empty() {
+            self.right_to_left = next.right_to_left;
+        }
+        self.pages.extend(next.pages);
+        self.boxes.extend(next.boxes);
+    }
 }
 
 /// One job laid out: its pages, what of each goes into the plan, and the plan.
@@ -58,12 +80,21 @@ impl<'a> Sheets<'a> {
     /// The pages `opts` exports of `doc`, turned over as `film` says, on their sheets. `printed` are the pages the PDF has, by
     /// their place among the exported ones, when it isn't one each: a page has as many plates as inks.
     pub(in crate::cmd::print) fn lay_out(&self, doc: &Document, opts: &PdfOptions, film: Film, printed: Option<&[usize]>) -> Result<Laid> {
+        self.plan(self.pages(doc, opts, film, printed)?)
+    }
+
+    /// The pages of [`lay_out`](Self::lay_out) before they go on sheets.
+    pub(in crate::cmd::print) fn pages(&self, doc: &Document, opts: &PdfOptions, film: Film, printed: Option<&[usize]>) -> Result<SheetPages> {
         let mut pages = page_sheets(doc, opts).map_err(|e| bad(self.id, e.to_string()))?;
         if let Some(printed) = printed {
             pages = printed.iter().filter_map(|&page| pages.get(page).cloned()).collect();
         }
-        let boxes: Vec<PageBox> = pages.iter().map(|page| self.page_box(doc, page, film)).collect();
-        let mut setup = self.keys.setup(doc.settings.right_to_left_binding);
+        let boxes = pages.iter().map(|page| self.page_box(doc, page, film)).collect();
+        Ok(SheetPages { pages, boxes, right_to_left: doc.settings.right_to_left_binding })
+    }
+
+    fn plan(&self, SheetPages { pages, boxes, right_to_left }: SheetPages) -> Result<Laid> {
+        let mut setup = self.keys.setup(right_to_left);
         setup.paper = self.stock.paper.clone();
         setup.margins = self.stock.margins.unwrap_or_default();
         let plan = plan_sheets(&boxes, &setup).map_err(|e| bad(self.id, e.to_string()))?;
@@ -152,7 +183,21 @@ impl Sheets<'_> {
         job: &mut craft_print::Job,
         backend: Option<craft_print::Backend>,
     ) -> Result<Made> {
-        let laid = self.lay_out(doc, opts, film, printed)?;
+        self.put(self.pages(doc, opts, film, printed)?, opts.standard, p, pdf, job, backend)
+    }
+
+    /// Puts the pages of `pdf`, which are `pages` and were made for `standard`, on their sheets, and asks for the paper in
+    /// `job`.
+    pub(in crate::cmd::print) fn put(
+        &self,
+        pages: SheetPages,
+        standard: Standard,
+        p: &Value,
+        pdf: &mut designcraft_pdf::ExportReport,
+        job: &mut craft_print::Job,
+        backend: Option<craft_print::Backend>,
+    ) -> Result<Made> {
+        let laid = self.plan(pages)?;
         let [width, height] = laid.plan.sheets.first().map(|sheet| sheet.size).unwrap_or_default();
         let mut stock = self.stock.clone();
         if self.ask == Ask::Printer && matches!(stock.paper, Paper::Custom(_)) {
@@ -162,7 +207,7 @@ impl Sheets<'_> {
         let bytes = std::mem::take(&mut pdf.bytes);
         pdf.bytes = designcraft_pdf::sheets::export_sheets(bytes, &laid.boxes, &laid.plan, &job.title).map_err(|e| bad(self.id, e.to_string()))?;
         pdf.warnings.extend(laid.plan.warnings);
-        if opts.standard != designcraft_pdf::Standard::None {
+        if standard != Standard::None {
             pdf.warnings.push("Paper, scale and tiling: the printed pages don't keep the PDF standard".to_owned());
         }
         if stock.told {
