@@ -387,6 +387,17 @@ const SELECT_UNUSED: PanelMenuEntry =
 
 const OPTIONS: PanelMenuEntry = PanelMenuEntry { id: "options", label: "Swatch Options…", command: options, enabled: has_options };
 
+fn one_swatch(s: &PanelState) -> Option<Reason> {
+    (s.names.len() != 1 || !s.groups.is_empty()).then_some("Select one swatch")
+}
+
+const FIND_COLOR: PanelMenuEntry = PanelMenuEntry {
+    id: "find-color",
+    label: "Find This Color…",
+    command: |s| Act::Run("app.findColor", json!({ "swatch": s.names.first() })),
+    enabled: one_swatch,
+};
+
 pub(super) const ADD_PLACED_SPOTS: &str = "swatch.addPlacedSpots";
 
 const LIST_ENTRIES: &[PanelMenuEntry] = &[
@@ -422,6 +433,7 @@ const SORT_ENTRIES: &[PanelMenuEntry] = &[
 
 const DIALOG_ENTRIES: &[PanelMenuEntry] = &[
     OPTIONS,
+    FIND_COLOR,
     PanelMenuEntry { id: "color-theme", label: "Color Theme…", command: |_| Act::Open("swatch.addColorTheme"), enabled: always },
     PanelMenuEntry { id: "ink-manager", label: "Ink Manager…", command: |_| Act::Run("app.inkManager", json!({})), enabled: always },
     PanelMenuEntry { id: "load", label: "Load Swatches…", command: |_| Act::Run("app.loadSwatches", json!({})), enabled: always },

@@ -2,7 +2,7 @@
 //! objects and text (with its tables and notes) pasted from another document bring the swatches
 //! they name.
 
-use std::cell::RefCell;
+use std::cell::{Cell as Shared, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -12,8 +12,8 @@ use crate::attrs::{CharAttrs, ParaAttrs};
 use crate::item::{Fill, Item, Stroke, TextFrameOptions};
 use crate::story::Story;
 use crate::styles::{AltFillsAttrs, AltStrokesAttrs, CellStrokeAttrs};
-use crate::table::{AltFills, AltStrokes, Cell, CellStroke, Table, TableOptions};
-use crate::{Document, ItemId};
+use crate::table::{AltFills, AltStrokes, Cell, CellStroke, DiagonalLines, Table, TableOptions};
+use crate::{Document, ItemId, NewObjectColors, NoteRule, StyleKind, Styles};
 
 /// The paragraph and character styles a paste or copy from another document brought in, by name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -77,8 +77,25 @@ pub struct AdoptedSwatches {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SwatchSite {
-    /// A page or parent item, a text, table or note, or the footnote rule.
-    Object,
+    /// The fill of a page or parent item, or of a member of a group there.
+    Fill,
+    /// Its stroke, or the gap of it.
+    Stroke,
+    /// One of its effects.
+    Effect,
+    /// The column rule of a text frame.
+    Frame,
+    /// The colour of its greyscale or bitmap image.
+    Graphic,
+    /// A table or one of its cells.
+    Table,
+    /// Characters.
+    Text,
+    /// A paragraph's rules, shading and border.
+    Paragraph,
+    /// Any of the places of an item anchored in text.
+    Anchored,
+    FootnoteRule,
     /// A paragraph, character, object, cell or table style.
     Style,
     /// The colours new objects are drawn with.
@@ -90,6 +107,34 @@ pub enum SwatchSite {
     MixedInkGroup,
     /// The Ink Manager's settings.
     Ink,
+}
+
+impl SwatchSite {
+    /// Whether [`SwatchUsage::objects`] counts the place: an item, a text, table or note, or the footnote rule.
+    fn in_objects(self) -> bool {
+        use SwatchSite as S;
+        matches!(self, S::Fill | S::Stroke | S::Effect | S::Frame | S::Graphic | S::Table | S::Text | S::Paragraph | S::Anchored | S::FootnoteRule)
+    }
+}
+
+/// What a swatch colours where it is named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SwatchPart {
+    /// The fill of an object, characters or a cell, which can be a gradient.
+    Fill,
+    /// The stroke of an object or characters, which can be a gradient.
+    Stroke,
+    /// Anything else, which takes a colour only: a stroke's gap, an effect, a cell's edge, a rule, an image.
+    Detail,
+}
+
+/// One place that names a swatch, as [`Document::map_swatch_slots`] meets it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SwatchSlot {
+    pub site: SwatchSite,
+    pub part: SwatchPart,
+    /// False for the colour of something switched off: an effect or a rule that isn't on, a stroke of no weight.
+    pub on: bool,
 }
 
 /// What uses a swatch ([`Document::swatch_usage`]).
@@ -171,27 +216,50 @@ fn collect_names(n: &Names, st: &Story, depth: u32, frames: &mut BTreeSet<crate:
 
 /// Visits every swatch name in what it walks, as `visit` (which may change it) says.
 struct Names<'a> {
-    visit: &'a dyn Fn(&mut String),
+    visit: &'a dyn Fn(SwatchSlot, &mut String),
+    /// Where the walk is.
+    site: Shared<SwatchSite>,
+    /// The walk is in an item anchored in text.
+    anchored: Shared<bool>,
 }
 
-impl Names<'_> {
+impl<'a> Names<'a> {
+    fn new(visit: &'a dyn Fn(SwatchSlot, &mut String)) -> Self {
+        Names { visit, site: Shared::new(SwatchSite::Swatch), anchored: Shared::new(false) }
+    }
+
+    fn at(&self, site: SwatchSite) {
+        self.site.set(if self.anchored.get() { SwatchSite::Anchored } else { site });
+    }
+
     /// Rename the swatch references in every paragraph, character, object, cell and table style.
-    fn styles(&self, styles: &mut crate::styles::Styles) {
+    fn styles(&self, styles: &mut Styles) {
+        self.named_styles(styles, &|_, _| {});
+    }
+
+    /// [`Self::styles`], telling `begin` the kind and name of each style before what it names.
+    fn named_styles(&self, styles: &mut Styles, begin: &dyn Fn(StyleKind, &str)) {
         let n = self;
+        n.at(SwatchSite::Style);
         for p in &mut styles.paragraph {
+            begin(StyleKind::Paragraph, &p.name);
             n.para(&mut p.para);
             n.chars(&mut p.chars);
         }
         for c in &mut styles.character {
+            begin(StyleKind::Character, &c.name);
             n.chars(&mut c.chars);
         }
         for o in &mut styles.object {
+            begin(StyleKind::Object, &o.name);
             n.object_style(o);
         }
         for c in &mut styles.cell {
+            begin(StyleKind::Cell, &c.name);
             n.cell_style(c);
         }
         for t in &mut styles.table {
+            begin(StyleKind::Table, &t.name);
             n.table_style(t);
         }
     }
@@ -212,7 +280,9 @@ impl Names<'_> {
     }
 
     fn cell_style(&self, c: &mut crate::styles::CellStyle) {
-        self.o(&mut c.fill);
+        if let Some(fill) = &mut c.fill {
+            self.paint(SwatchPart::Fill, true, fill);
+        }
         if let Some(s) = &mut c.stroke {
             self.cell_stroke(s);
         }
@@ -237,8 +307,15 @@ impl Names<'_> {
         self.alt_stroke_attrs(&mut t.column_strokes);
     }
 
+    fn paint(&self, part: SwatchPart, on: bool, v: &mut String) {
+        (self.visit)(SwatchSlot { site: self.site.get(), part, on }, v);
+    }
+    /// A colour that can't be a gradient.
+    fn detail(&self, on: bool, v: &mut String) {
+        self.paint(SwatchPart::Detail, on, v);
+    }
     fn s(&self, v: &mut String) {
-        (self.visit)(v);
+        self.detail(true, v);
     }
     fn o(&self, v: &mut Option<String>) {
         if let Some(v) = v {
@@ -246,41 +323,43 @@ impl Names<'_> {
         }
     }
     fn fill(&self, f: &mut Fill) {
-        self.s(&mut f.swatch);
+        self.paint(SwatchPart::Fill, true, &mut f.swatch);
     }
     fn stroke(&self, s: &mut Stroke) {
-        self.s(&mut s.swatch);
-        self.s(&mut s.gap_swatch);
+        let on = s.weight > 0.0;
+        self.paint(SwatchPart::Stroke, on, &mut s.swatch);
+        self.detail(on, &mut s.gap_swatch);
     }
     fn frame(&self, o: &mut TextFrameOptions) {
-        self.s(&mut o.column_rule_color);
+        self.detail(o.column_rule, &mut o.column_rule_color);
     }
     fn chars(&self, c: &mut CharAttrs) {
-        for v in [
-            &mut c.fill,
-            &mut c.stroke,
-            &mut c.underline_color,
-            &mut c.strikethrough_color,
-            &mut c.kenten_fill,
-            &mut c.kenten_stroke,
-            &mut c.ruby_fill,
-            &mut c.ruby_stroke,
-        ] {
+        for (part, v) in [(SwatchPart::Fill, &mut c.fill), (SwatchPart::Stroke, &mut c.stroke)] {
+            if let Some(v) = v {
+                self.paint(part, true, v);
+            }
+        }
+        for v in [&mut c.underline_color, &mut c.strikethrough_color, &mut c.kenten_fill, &mut c.kenten_stroke, &mut c.ruby_fill, &mut c.ruby_stroke]
+        {
             self.o(v);
         }
     }
     fn para(&self, p: &mut ParaAttrs) {
         for r in [&mut p.rule_above, &mut p.rule_below].into_iter().flatten() {
-            self.s(&mut r.color);
-            self.s(&mut r.gap_color);
+            self.detail(r.on, &mut r.color);
+            self.detail(r.on, &mut r.gap_color);
         }
         self.o(&mut p.shading_color);
         self.o(&mut p.border_color);
         self.o(&mut p.border_gap_color);
     }
     fn cell_stroke(&self, s: &mut CellStroke) {
-        self.s(&mut s.color);
-        self.s(&mut s.gap_color);
+        self.cell_stroke_if(true, s);
+    }
+    fn cell_stroke_if(&self, on: bool, s: &mut CellStroke) {
+        let on = on && s.weight > 0.0;
+        self.detail(on, &mut s.color);
+        self.detail(on, &mut s.gap_color);
     }
     fn alt_fills(&self, f: &mut AltFills) {
         self.s(&mut f.first_color);
@@ -307,42 +386,59 @@ impl Names<'_> {
         if depth > MAX_ITEM_DEPTH {
             return;
         }
-        self.fill(&mut it.fill);
-        self.stroke(&mut it.stroke);
-        self.effects(&mut it.effects);
-        self.item_rest(it, depth);
-    }
-
-    fn effects(&self, e: &mut crate::item::Effects) {
-        for c in [
-            &mut e.drop_shadow.color,
-            &mut e.inner_shadow.color,
-            &mut e.outer_glow.color,
-            &mut e.inner_glow.color,
-            &mut e.satin.color,
-            &mut e.bevel.highlight,
-            &mut e.bevel.shadow,
-        ] {
-            self.s(c);
-        }
-    }
-
-    /// What [`Self::item`] visits after its fill, stroke and effects.
-    fn item_rest(&self, it: &mut Item, depth: u32) {
-        if let Some(tf) = it.text_frame_mut() {
-            self.frame(&mut tf.options);
-        }
-        // The swatch a greyscale or bitmap image is coloured with (#2306).
-        if let crate::item::Content::Graphic(g) = &mut it.content {
-            self.fill(&mut g.fill);
-        }
+        self.own(it);
         if let Some(kids) = it.children_mut() {
             for k in kids {
                 self.item(Arc::make_mut(k), depth + 1);
             }
         }
     }
+
+    /// What `it` names itself, without its members and its text.
+    fn own(&self, it: &mut Item) {
+        self.at(SwatchSite::Fill);
+        self.fill(&mut it.fill);
+        self.at(SwatchSite::Stroke);
+        self.stroke(&mut it.stroke);
+        self.at(SwatchSite::Effect);
+        self.effects(&mut it.effects);
+        if let Some(tf) = it.text_frame_mut() {
+            self.at(SwatchSite::Frame);
+            self.frame(&mut tf.options);
+        }
+        // The swatch a greyscale or bitmap image is coloured with (#2306).
+        if let crate::item::Content::Graphic(g) = &mut it.content {
+            self.at(SwatchSite::Graphic);
+            self.s(&mut g.fill.swatch);
+        }
+    }
+
+    fn effects(&self, e: &mut crate::item::Effects) {
+        for (on, c) in [
+            (e.drop_shadow.on, &mut e.drop_shadow.color),
+            (e.inner_shadow.on, &mut e.inner_shadow.color),
+            (e.outer_glow.on, &mut e.outer_glow.color),
+            (e.inner_glow.on, &mut e.inner_glow.color),
+            (e.satin.on, &mut e.satin.color),
+            (e.bevel.on, &mut e.bevel.highlight),
+            (e.bevel.on, &mut e.bevel.shadow),
+        ] {
+            self.detail(on, c);
+        }
+    }
+    fn new_object(&self, o: &mut NewObjectColors) {
+        self.at(SwatchSite::NewObject);
+        let on = o.stroke_weight > 0.0;
+        self.paint(SwatchPart::Fill, true, &mut o.fill);
+        self.paint(SwatchPart::Stroke, on, &mut o.stroke);
+        self.detail(on, &mut o.gap_swatch);
+    }
+    fn footnote_rule(&self, r: &mut NoteRule) {
+        self.at(SwatchSite::FootnoteRule);
+        self.detail(r.on, &mut r.color);
+    }
     fn table(&self, t: &mut Table) {
+        self.at(SwatchSite::Table);
         self.table_options(&mut t.options);
         for c in &mut t.cells {
             self.cell(c);
@@ -363,31 +459,94 @@ impl Names<'_> {
     }
     /// One cell's fill, strokes and image (its text is visited separately).
     fn cell(&self, c: &mut Cell) {
-        self.s(&mut c.fill);
+        self.paint(SwatchPart::Fill, true, &mut c.fill);
         for s in &mut c.strokes {
             self.cell_stroke(s);
         }
-        self.cell_stroke(&mut c.diagonal.stroke);
+        self.cell_stroke_if(c.diagonal.lines != DiagonalLines::None, &mut c.diagonal.stroke);
         if let Some(g) = &mut c.graphic {
-            self.fill(&mut g.fill);
+            self.s(&mut g.fill.swatch);
         }
+    }
+    /// The tables of `st`, and those in their cells and in its notes, as deep as the walks here go.
+    fn tables(&self, st: &mut Story, depth: u32) {
+        if depth > MAX_ITEM_DEPTH {
+            return;
+        }
+        for t in st.tables.values_mut() {
+            let t = Arc::make_mut(t);
+            self.table(t);
+            for c in &mut t.cells {
+                self.tables(&mut c.text, depth + 1);
+            }
+        }
+        for note in &mut st.notes {
+            self.tables(&mut Arc::make_mut(note).text, depth + 1);
+        }
+        st.rev = st.rev.wrapping_add(1);
     }
     /// One story's own text, objects and tables (cell and note text are visited separately).
     fn story(&self, st: &mut Story) {
         for f in &mut st.paras {
+            self.at(SwatchSite::Paragraph);
             self.para(&mut f.para);
+            self.at(SwatchSite::Text);
             self.chars(&mut f.chars);
         }
+        self.at(SwatchSite::Text);
         for r in &mut st.chars {
             self.chars(&mut r.format.over);
         }
         for o in &mut st.objects {
+            self.anchored.set(true);
             self.item(&mut Arc::make_mut(o).item, 0);
+            self.anchored.set(false);
         }
         for t in st.tables.values_mut() {
             self.table(Arc::make_mut(t));
         }
         st.rev = st.rev.wrapping_add(1);
+    }
+}
+
+impl Item {
+    /// Visits, and lets `visit` change, every swatch this item names itself: not its members' and not its text's.
+    pub fn map_swatches(&mut self, visit: &mut dyn FnMut(SwatchSlot, &mut String)) {
+        let visit = RefCell::new(visit);
+        Names::new(&|slot: SwatchSlot, v: &mut String| (*visit.borrow_mut())(slot, v)).own(self);
+    }
+}
+
+impl ParaAttrs {
+    /// Visits, and lets `visit` change, the swatches of the rules, shading and border.
+    pub fn map_swatches(&mut self, visit: &mut dyn FnMut(SwatchSlot, &mut String)) {
+        let visit = RefCell::new(visit);
+        let at_slot = |slot: SwatchSlot, v: &mut String| (*visit.borrow_mut())(slot, v);
+        let n = Names::new(&at_slot);
+        n.at(SwatchSite::Paragraph);
+        n.para(self);
+    }
+}
+
+impl Story {
+    /// Visits, and lets `visit` change, every swatch that the tables in this text name, with the tables in their cells
+    /// and in its notes.
+    pub fn map_table_swatches(&mut self, visit: &mut dyn FnMut(SwatchSlot, &mut String)) {
+        let visit = RefCell::new(visit);
+        Names::new(&|slot: SwatchSlot, v: &mut String| (*visit.borrow_mut())(slot, v)).tables(self, 0);
+    }
+}
+
+impl Styles {
+    /// Visits, and lets `visit` change, every swatch the styles name, with the kind and name of the style.
+    pub fn map_swatches(&mut self, visit: &mut dyn FnMut(StyleKind, &str, SwatchSlot, &mut String)) {
+        let visit = RefCell::new(visit);
+        let style = RefCell::new((StyleKind::Paragraph, String::new()));
+        let at_style = |slot: SwatchSlot, v: &mut String| {
+            let style = style.borrow();
+            (*visit.borrow_mut())(style.0, &style.1, slot, v);
+        };
+        Names::new(&at_style).named_styles(self, &|kind, name| *style.borrow_mut() = (kind, name.to_string()));
     }
 }
 
@@ -434,25 +593,29 @@ impl Document {
 
     /// [`Document::map_swatch_refs`], telling `visit` where each name is.
     pub fn map_swatch_refs_at(&mut self, visit: &mut dyn FnMut(SwatchSite, &mut String)) {
-        let site = std::cell::Cell::new(SwatchSite::Swatch);
+        self.map_swatch_slots(&mut |slot, v| visit(slot.site, v));
+    }
+
+    /// [`Document::map_swatch_refs`], telling `visit` where each name is and what it colours.
+    pub fn map_swatch_slots(&mut self, visit: &mut dyn FnMut(SwatchSlot, &mut String)) {
         let visit = RefCell::new(visit);
-        let at_site = |v: &mut String| (*visit.borrow_mut())(site.get(), v);
-        let n = Names { visit: &at_site };
+        let at_slot = |slot: SwatchSlot, v: &mut String| (*visit.borrow_mut())(slot, v);
+        let n = Names::new(&at_slot);
         for w in &mut self.swatches {
             w.map_references(&mut |v| n.s(v));
         }
-        site.set(SwatchSite::ColorGroup);
+        n.at(SwatchSite::ColorGroup);
         for g in &mut self.color_groups {
             for w in &mut g.swatches {
                 n.s(w);
             }
         }
-        site.set(SwatchSite::MixedInkGroup);
+        n.at(SwatchSite::MixedInkGroup);
         for g in &mut self.mixed_ink_groups {
             g.children.iter_mut().for_each(|w| n.s(w));
             g.map_spots(&mut |v| n.s(v));
         }
-        site.set(SwatchSite::Ink);
+        n.at(SwatchSite::Ink);
         for w in &mut self.inks.to_process {
             n.s(w);
         }
@@ -465,14 +628,9 @@ impl Document {
                 n.s(&mut ink.name);
             }
         }
-        site.set(SwatchSite::NewObject);
-        n.s(&mut self.settings.new_object.fill);
-        n.s(&mut self.settings.new_object.stroke);
-        n.s(&mut self.settings.new_object.gap_swatch);
-        site.set(SwatchSite::Style);
+        n.new_object(&mut self.settings.new_object);
         n.styles(self.styles_mut());
-        site.set(SwatchSite::Object);
-        n.s(&mut self.footnote_options.rule.color);
+        n.footnote_rule(&mut self.footnote_options.rule);
         for sp in self.spreads.iter_mut().chain(self.parents.iter_mut()) {
             for it in &mut Arc::make_mut(sp).items {
                 n.item(Arc::make_mut(it), 0);
@@ -488,19 +646,29 @@ impl Document {
         }
     }
 
+    /// Visits, and lets `visit` change, the swatches that what comes later takes: the colours new objects are drawn with
+    /// and the footnote rule's.
+    pub fn map_default_swatches(&mut self, visit: &mut dyn FnMut(SwatchSlot, &mut String)) {
+        let visit = RefCell::new(visit);
+        let at_slot = |slot: SwatchSlot, v: &mut String| (*visit.borrow_mut())(slot, v);
+        let n = Names::new(&at_slot);
+        n.new_object(&mut self.settings.new_object);
+        n.footnote_rule(&mut self.footnote_options.rule);
+    }
+
     /// How often objects and styles name each swatch. The walk works on a copy of every item, text
     /// and style, so this is for a command, not for every frame.
     fn swatch_ref_counts(&self) -> HashMap<String, (usize, usize)> {
         let mut counts: HashMap<String, (usize, usize)> = HashMap::new();
         self.clone().map_swatch_refs_at(&mut |site, v| {
-            if !matches!(site, SwatchSite::Object | SwatchSite::Style) {
+            if !site.in_objects() && site != SwatchSite::Style {
                 return;
             }
             if !counts.contains_key(v.as_str()) {
                 counts.insert(v.clone(), (0, 0));
             }
             if let Some((objects, styles)) = counts.get_mut(v.as_str()) {
-                *(if site == SwatchSite::Object { objects } else { styles }) += 1;
+                *(if site.in_objects() { objects } else { styles }) += 1;
             }
         });
         counts
@@ -568,12 +736,12 @@ impl Document {
     /// are left out.
     pub fn swatches_of_items(&self, items: &[&Item]) -> HashSet<String> {
         let used = RefCell::new(HashSet::new());
-        let collect = |v: &mut String| {
+        let collect = |_: SwatchSlot, v: &mut String| {
             if !used.borrow().contains(v.as_str()) {
                 used.borrow_mut().insert(v.clone());
             }
         };
-        let n = Names { visit: &collect };
+        let n = Names::new(&collect);
         let mut stories = BTreeSet::new();
         for it in items {
             frame_stories(it, 0, &mut stories);
@@ -683,10 +851,10 @@ impl Document {
     /// name and `items` may have changed, and the styles adopted.
     fn adopt_names(&mut self, src: &Document, items: &mut [Item], slice: Option<&mut Story>, swatches: &mut SwatchAdoption) -> (bool, AdoptedStyles) {
         let used = RefCell::new(BTreeSet::new());
-        let collect = |v: &mut String| {
+        let collect = |_: SwatchSlot, v: &mut String| {
             used.borrow_mut().insert(v.clone());
         };
-        let n = Names { visit: &collect };
+        let n = Names::new(&collect);
         let mut stories = BTreeSet::new();
         for it in items.iter() {
             frame_stories(it, 0, &mut stories);
@@ -723,8 +891,8 @@ impl Document {
         self.adopt_swatches(&src.swatches, used.into_inner(), swatches);
         let changed = !swatches.renamed.is_empty();
         if changed {
-            let rename = |v: &mut String| swatches.follow(v);
-            let r = Names { visit: &rename };
+            let rename = |_: SwatchSlot, v: &mut String| swatches.follow(v);
+            let r = Names::new(&rename);
             for it in items.iter_mut() {
                 r.item(it, 0);
             }
@@ -766,17 +934,17 @@ impl Document {
         since.cell.retain(|s| !before.cell.iter().any(|b| b.name == s.name));
         since.table.retain(|s| !before.table.iter().any(|b| b.name == s.name));
         let used = RefCell::new(BTreeSet::new());
-        let collect = |v: &mut String| {
+        let collect = |_: SwatchSlot, v: &mut String| {
             used.borrow_mut().insert(v.clone());
         };
         // Collecting changes nothing, but the walk takes what it visits mutably.
-        Names { visit: &collect }.styles(&mut since);
+        Names::new(&collect).styles(&mut since);
         self.adopt_swatches(&src.swatches, used.into_inner(), swatches);
         if swatches.renamed.is_empty() {
             return;
         }
-        let rename = |v: &mut String| swatches.follow(v);
-        let n = Names { visit: &rename };
+        let rename = |_: SwatchSlot, v: &mut String| swatches.follow(v);
+        let n = Names::new(&rename);
         let styles = self.styles_mut();
         for p in styles.paragraph.iter_mut().filter(|s| before.para(&s.name).is_none()) {
             n.para(&mut p.para);

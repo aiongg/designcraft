@@ -201,4 +201,6 @@ same letters after `~` in a regular expression. Codes marked "find" are refused 
 `glyph: {family, style, char|unicode|gid}` finds one character in one font, and `changeGlyph` with
 `find.change` replaces it. Object search (`find.objects`, `find.nextObject`, `find.changeObjects`)
 takes `attrs` (dotted paths such as `"stroke.weight"` or `"effects.dropShadow.distance"`),
-`effectsOn` and `objectStyle`.
+`effectsOn` and `objectStyle`. With `color: {"swatch": "Brand"}` the same three find a swatch wherever
+it is used: in objects, styles, and with `text` and `defaults` also in text and in the colors of new
+objects; `change: {"color": {"swatch": "Accent"}}` puts another in its place as one undo step.

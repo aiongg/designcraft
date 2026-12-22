@@ -254,6 +254,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ),
     ("app.findChange", "Find/Change…", Some("Cmd+F"), "{}"),
     (
+        "app.findColor",
+        "Find This Color…",
+        None,
+        "{swatch?: name (default: the swatch picked last in the Swatches panel)} — opens Find/Change on the Object page with Find Color set to it and says how much uses it (find.objects with color)",
+    ),
+    (
         "app.loadGlyphInFind",
         "Load Selected Glyph In Find",
         None,

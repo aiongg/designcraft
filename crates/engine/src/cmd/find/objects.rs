@@ -464,7 +464,7 @@ fn set_effect_on(fx: &mut Effects, name: &str, on: bool) {
 
 /// The string `p[key]`, absent or null as `None`. Any other value is refused: dropped, it would
 /// leave the criterion out and match every object.
-fn text_param<'a>(p: &'a Value, key: &str, cmd: &str) -> Result<Option<&'a str>> {
+pub(super) fn text_param<'a>(p: &'a Value, key: &str, cmd: &str) -> Result<Option<&'a str>> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s)),
@@ -530,6 +530,17 @@ impl Criteria {
             effects_on: parse_effects_on(p.get("effectsOn"), cmd, "effectsOn")?,
             object_style: owned("objectStyle")?,
         })
+    }
+
+    /// Whether every object meets them.
+    pub(super) fn is_empty(&self) -> bool {
+        let Criteria { fill, stroke, weight, opacity, kind, layer, label, attrs, effects_on, object_style } = self;
+        [fill, stroke, kind, label, object_style].iter().all(|v| v.is_none())
+            && weight.is_none()
+            && opacity.is_none()
+            && layer.is_none()
+            && attrs.is_empty()
+            && effects_on.is_empty()
     }
 
     fn kind_of(it: &Item) -> &'static str {

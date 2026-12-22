@@ -20,6 +20,7 @@ pub mod delete_swatch;
 pub(crate) mod document_forms;
 pub(crate) mod export_forms;
 pub(crate) mod eyedropper_form;
+pub(crate) mod find_color;
 pub(crate) mod find_forms;
 mod find_glyph;
 pub(crate) mod find_missing;
@@ -4259,6 +4260,10 @@ pub fn cancel(app: &mut DesignApp) {
     if let Some(under) = d.as_ref().and_then(import_swatches::under) {
         app.ui.dialog = Some(under);
     }
+    // Find/Change comes back from under New Color Swatch.
+    if let Some(under) = d.as_ref().and_then(|d| find_color::under(d, swatch_forms::last_added(d))) {
+        app.ui.dialog = Some(under);
+    }
     // New Mixed Ink Group comes back from under its question.
     if let Some(under) = d.as_ref().and_then(mixed_ink_groups::under) {
         app.ui.dialog = Some(under);
@@ -5634,6 +5639,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             }
             r
         }
+        "findChange" if find_color::wants_new_swatch(&d) => find_color::open_new_swatch(app, d),
         "findChange" => {
             // OK changes all; Object has no change of its own here, nor Glyph until its Change Glyph is complete.
             let result = match find_mode(&d) {
