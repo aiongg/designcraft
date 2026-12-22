@@ -214,7 +214,7 @@ pub fn update_links(app: &mut DesignApp, target: Value) {
         let _ = run_update_links(app, target);
     } else {
         let files = edited.join(", ");
-        app.ui.dialog = Some(crate::dialogs::Dialog::new("updateLink", json!({"target": target, "files": files})));
+        crate::dialogs::replace_dialog(app, crate::dialogs::Dialog::new("updateLink", json!({"target": target, "files": files})));
     }
 }
 

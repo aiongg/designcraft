@@ -570,7 +570,7 @@ pub(crate) fn run(app: &mut DesignApp, run: Run) {
         }
         Run::Unlink { key, ask: Some(name) } => {
             let uid = app.session.active().map_or(0, |st| st.uid);
-            app.ui.dialog = Some(relink_forms::unlink_question(uid, key, &name));
+            crate::dialogs::replace_dialog(app, relink_forms::unlink_question(uid, key, &name));
         }
         Run::Unlink { key, ask: None } => {
             // Its error is already in the status line.

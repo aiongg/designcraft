@@ -81,7 +81,7 @@ pub(crate) fn open(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
         #[cfg(target_arch = "wasm32")]
         d.fields.insert("error".into(), json!("This graphic's file isn't loaded."));
     }
-    app.ui.dialog = Some(d);
+    super::replace_dialog(app, d);
     Ok(json!({"asset": asset.0}))
 }
 
