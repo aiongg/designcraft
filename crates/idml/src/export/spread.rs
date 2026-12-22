@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 
-use super::common::{bool_s, uid};
+use super::common::{bool_s, p, uid, with_props};
 use super::{Affine, Document, El, Ex, PageSide, Spread, names, num};
 
 /// The IDML spread origin in our spread coordinates.
@@ -65,6 +65,9 @@ impl<'a> Ex<'a> {
                 _ => "1 0 0 1 0 0",
             },
         );
+        if let (false, Some(flatten)) = (master, sp.flatten) {
+            flattening(&mut el, flatten);
+        }
         let based_on = sp.parent.as_ref().and_then(|i| i.based_on);
         // The spread's local copies of parent items: (parent item, copy, page the copy is on).
         let mut copies = Vec::new();
@@ -134,6 +137,23 @@ impl<'a> Ex<'a> {
             el.push(e);
         }
         el
+    }
+}
+
+/// Pages › Spread Flattening. A spread that follows the output's preset states nothing.
+fn flattening(el: &mut El, flatten: designcraft_doc::SpreadFlatten) {
+    match flatten {
+        designcraft_doc::SpreadFlatten::None => el.set("FlattenerOverride", "None"),
+        designcraft_doc::SpreadFlatten::Custom { settings } => {
+            el.set("FlattenerOverride", "Custom");
+            let own = El::new("FlattenerPreference")
+                .attr("LineArtAndTextResolution", settings.line_art_ppi)
+                .attr("GradientAndMeshResolution", settings.gradient_ppi)
+                .attr("ClipComplexRegions", bool_s(settings.clip_complex_regions))
+                .attr("ConvertAllStrokesToOutlines", bool_s(settings.outline_strokes))
+                .attr("ConvertAllTextToOutlines", bool_s(settings.outline_text));
+            el.push(with_props(own, vec![p("RasterVectorBalance", "double", settings.raster_vector_balance.to_string())]));
+        }
     }
 }
 

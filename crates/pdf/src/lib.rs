@@ -85,13 +85,27 @@ pub use export::{
     merge_pdfs, placed_images, print_color, sheet_areas, sheet_sizes, sheet_spreads, shown_parent_items, spot_inks,
 };
 pub use finish::{Finish, Finished, Protection, Thumbnail, finish};
-pub use flatten::{PageFlattening, PageRegion, RasterReason, RegionKind, analyze_page, has_transparency, spots_within, to_pdf13};
+pub use flatten::{PageFlattening, PageRegion, RasterReason, RegionKind, analyze_page, has_transparency, layers_flattened, spots_within, to_pdf13};
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
 pub use pdfx1a::check_pdfx1a;
 pub use pdfx3::check_pdfx3;
 pub use profiles::{ProfilePolicy, check_profiles};
 pub use transitions::{add_blend_space, add_catalog_entries, add_page_entries, add_transitions, first_page_ref};
 pub use version::mark_pdf13;
+
+/// What keeps `pdf` from meeting `standard`, by this crate's checkers. None for PDF/A, which is written only when it is
+/// met, and without a standard.
+pub fn standard_issues(standard: Standard, pdf: &[u8]) -> Vec<String> {
+    let mut issues = match standard {
+        Standard::PdfX4 => check_pdfx4(pdf),
+        Standard::PdfX1a => check_pdfx1a(pdf),
+        Standard::PdfX3 => check_pdfx3(pdf),
+        Standard::None | Standard::PdfA2b => Vec::new(),
+    };
+    // A checker's `warning: …` is no miss of the standard.
+    issues.retain(|issue| !issue.starts_with("warning: "));
+    issues
+}
 
 /// PDF standard to target.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

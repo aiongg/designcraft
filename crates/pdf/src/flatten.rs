@@ -240,12 +240,15 @@ pub(crate) fn flatten_pages(
         warnings.push(format!("transparency flattened: the text and graphics of page(s) {} are no longer tagged", names(&replaced.untagged)));
     }
     if !replaced.layered.is_empty() {
-        warnings.push(format!(
-            "transparency flattened: page(s) {} show their layers as they are when the file opens, and no longer switch with them",
-            names(&replaced.layered)
-        ));
+        let pages: Vec<String> = replaced.layered.iter().map(|p| label(*p)).collect();
+        warnings.push(layers_flattened(&pages.iter().map(String::as_str).collect::<Vec<_>>()));
     }
     Ok((replaced.bytes, done))
+}
+
+/// The warning that the layers of `pages`, by name, no longer switch where transparency was flattened.
+pub fn layers_flattened(pages: &[&str]) -> String {
+    format!("transparency flattened: page(s) {} show their layers as they are when the file opens, and no longer switch with them", pages.join(", "))
 }
 
 /// The page (from 0) `e` is about, if it is about one, and what is wrong.

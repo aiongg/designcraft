@@ -496,6 +496,8 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) | Some(Value::Bool(false)) => None,
         Some(Value::Bool(true)) => Some(json!({})),
         Some(o @ Value::Object(_)) => {
+            // The callers check the keys of `file.package`, not those inside `pdf`.
+            crate::check_params("file.exportPdf", o)?;
             // `pageNumbering`, `preset` and `useDocumentSettings` resolve here; the packaged copy has the document's
             // sections and stored settings.
             let resolved = super::export::effective_params_with(
@@ -511,7 +513,7 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
             super::export::page_limit("file.package", &st.doc, &o)?;
             Some(o)
         }
-        Some(v) => return Err(bad("file.package", format!("`pdf` is true, false or PDF export options, not {v}"))),
+        Some(_) => return Err(bad("file.package", "`pdf` is true, false or PDF export options")),
     };
     let root = OutputRoot::new(dir.clone())?;
     let display_title = st.doc.title.clone();
@@ -578,6 +580,10 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
         let pdf = super::export::pdf_report(s, &packed, &s.cache, &params)?;
         root.write(&path, &pdf.bytes)?;
         warnings.extend(super::export::page_limit("file.package", &packed, &params)?);
+        let (_, hidden) = super::export::page_counts(&packed, &params)?;
+        if hidden > 0 {
+            warnings.push(format!("The PDF leaves out {hidden} page(s) on hidden spreads"));
+        }
         warnings.extend(pdf.warnings);
         missing_links = missing_links::values(&pdf.missing_links);
         warnings.extend(preset.iter().flat_map(super::export::PresetUse::warnings));

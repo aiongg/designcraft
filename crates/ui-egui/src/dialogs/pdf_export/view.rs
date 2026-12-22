@@ -731,9 +731,13 @@ impl Host<'_> {
             }
         });
         let title = self.tr("Include");
+        let linkless = self.ruled_out("hyperlinks", settings);
         group(ui, "include", &title, |ui| {
             self.flag(ui, "bookmarks", "Bookmarks", None);
-            self.flag(ui, "hyperlinks", "Hyperlinks", None);
+            self.flag(ui, "hyperlinks", "Hyperlinks", linkless.as_deref());
+            if let Some(reason) = &linkless {
+                note(ui, reason);
+            }
             self.flag(ui, "guides", "Visible Guides and Grids", None);
             self.flag(ui, "includeHiddenSpreads", "Include Hidden Spreads", None);
         });
@@ -747,8 +751,12 @@ impl Host<'_> {
         if !self.facts.book && !self.facts.editor {
             let title = self.tr("Standard");
             let none = (settings.standard == Standard::None).then(|| self.tr("Choose a standard first."));
+            let none = none.or_else(|| self.ruled_out("onStandardFailure", settings));
             group(ui, "standard", &title, |ui| {
                 self.flag(ui, "askStandard", "Ask when a file doesn't meet the standard", none.as_deref());
+                if let Some(reason) = &none {
+                    note(ui, reason);
+                }
             });
         }
     }

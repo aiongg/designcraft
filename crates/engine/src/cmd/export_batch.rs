@@ -326,10 +326,21 @@ struct Planned {
 }
 
 /// The files `job` writes, in order: for each version, a PDF per layout (or one for all), or an
-/// image per page.
-fn plan(s: &Session, job: &ExportJob, date: &str) -> Result<Vec<Planned>> {
+/// image per page. Pages on hidden spreads are left out, with a warning for each layout that has some.
+fn plan(s: &Session, job: &ExportJob, date: &str) -> Result<(Vec<Planned>, Vec<String>)> {
     let d = &s.doc()?.doc;
-    let groups = layout_pages(ID, d, &job.layouts)?;
+    let mut groups = layout_pages(ID, d, &job.layouts)?;
+    let mut warnings = Vec::new();
+    for (layout, pages) in &mut groups {
+        let (shown, hidden) = d.visible_pages(Some(pages.as_slice()));
+        if hidden > 0 {
+            warnings.push(format!("{hidden} page(s) of layout `{layout}` are on hidden spreads and were left out"));
+            *pages = shown;
+        }
+    }
+    if !warnings.is_empty() && groups.iter().all(|(_, p)| p.is_empty()) {
+        return Err(bad(ID, "every page of the chosen layouts is on a hidden spread"));
+    }
     if groups.iter().all(|(_, p)| p.is_empty()) {
         return Err(bad(ID, "the chosen layouts have no pages"));
     }
@@ -378,7 +389,7 @@ fn plan(s: &Session, job: &ExportJob, date: &str) -> Result<Vec<Planned>> {
             return Err(bad(ID, format!("the export would write more than {MAX_FILES} files")));
         }
     }
-    Ok(out)
+    Ok((out, warnings))
 }
 
 /// The `file.exportPdf` parameters of a PDF version for `pages` (absolute, 0-based).
@@ -454,10 +465,16 @@ fn export_batch(s: &mut Session, p: &Value) -> Result<Value> {
         None => today(),
     };
     let dir = str_param(p, "dir").map(str::to_string);
-    let planned = plan(s, &job, &date)?;
+    let (planned, mut warnings) = plan(s, &job, &date)?;
+    // A page no PDF can hold stops the export before it writes a file.
+    let st = s.doc()?;
+    for f in &planned {
+        if let Some(v) = job.versions.get(f.version).filter(|v| v.format == ExportFormat::Pdf) {
+            super::export::page_limit(ID, &st.doc, &pdf_params(v, &f.pages, &st.doc.title))?;
+        }
+    }
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let mut files = Vec::with_capacity(planned.len());
-    let mut warnings: Vec<String> = Vec::new();
     let mut inline = 0usize;
     for f in &planned {
         let v = job.versions.get(f.version).ok_or_else(|| bad(ID, "no such version"))?;
