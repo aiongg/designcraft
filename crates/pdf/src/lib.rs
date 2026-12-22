@@ -56,6 +56,7 @@
 
 mod color_out;
 mod export;
+mod finish;
 mod gradient_inks;
 pub mod inks;
 mod links;
@@ -73,6 +74,7 @@ pub use export::{
     BookletKind, BookletOptions, GrayPage, booklet_pairs, drawn_children, export_booklet, export_pdf, export_pdf_with_report, gray_pdf,
     item_exported, layer_exported, merge_pdfs, print_color, sheet_spreads, shown_parent_items,
 };
+pub use finish::{Finish, Finished, Protection, Thumbnail, finish};
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
 pub use pdfx1a::check_pdfx1a;
 pub use transitions::{add_blend_space, add_catalog_entries, add_page_entries, add_transitions, first_page_ref};
@@ -150,8 +152,8 @@ impl Default for Marks {
 }
 
 pub use craft_pdf::settings::{
-    ColorConversion, CompressionSettings, DOCUMENT_CMYK, Downsample, ImageCodec, ImageCompression, JpegQuality, MonoCodec, MonoCompression,
-    OutputSettings,
+    Changes, ColorConversion, Compatibility, CompressionSettings, DOCUMENT_CMYK, Downsample, ImageCodec, ImageCompression, JpegQuality, MonoCodec,
+    MonoCompression, OutputSettings, Printing, ProfileInclusion, SecuritySettings,
 };
 
 /// The JPEG quality (1–100) an Image Quality choice is written at.
@@ -259,12 +261,48 @@ pub struct PdfOptions {
     pub tagged: bool,
     /// Interactive PDF: placed video and sound are embedded and play in Screen annotations.
     pub media: bool,
+    /// Write the bookmarks as the file's outline.
+    pub bookmarks: bool,
+    /// Write hyperlinks as link annotations; without them the text and frames are drawn all the same.
+    pub hyperlinks: bool,
+    /// Create PDF Layers: each of these layers is an optional content group (top layer first), and what
+    /// is drawn on it is inside the group. `None` writes the layers as plain page content. Which layers
+    /// are drawn at all is the document's own choice (visible and printable).
+    pub layers: Option<std::sync::Arc<Vec<LayerGroup>>>,
+    /// Visible Guides and Grids: hairlines drawn over the pages they cross, as artifacts.
+    pub guides: std::sync::Arc<Vec<GuideLine>>,
+    /// A font is embedded whole when at least this share (0–100 %) of its glyphs is used: 100 subsets
+    /// every font that isn't used completely.
+    pub font_subset_percent: f64,
+    /// A font with at most this many glyphs is embedded whole, whatever [`Self::font_subset_percent`] says.
+    pub font_subset_threshold: u32,
+    /// Crop Image Data to Frames: leave out the pixels of a placed image that no frame shows.
+    pub crop_to_frames: bool,
     /// PDF/X-1a: the resolution (pixels per inch) craft-prepress's flattener rasterizes complex
     /// transparent regions at.
     pub flatten_dpi: f32,
     /// Soft drop shadows drawn as their shadow color through a coverage mask, by item id (spread
     /// items only). Items without one draw the simple offset silhouette.
     pub shadows: std::sync::Arc<std::collections::HashMap<designcraft_doc::ItemId, ShadowMask>>,
+}
+
+/// A document layer written as an optional content group ([`PdfOptions::layers`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayerGroup {
+    pub layer: designcraft_doc::LayerId,
+    pub name: String,
+    /// Whether the group is on when the file opens.
+    pub visible: bool,
+}
+
+/// One guide or grid line of a spread, in spread coordinates ([`PdfOptions::guides`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GuideLine {
+    pub spread: usize,
+    pub from: designcraft_geom::Point,
+    pub to: designcraft_geom::Point,
+    /// The line's colour on screen.
+    pub rgb: [u8; 3],
 }
 
 /// A soft drop shadow's coverage over `rect` (spread coordinates): `width` × `height` greys,
@@ -294,6 +332,13 @@ impl Default for PdfOptions {
             created: None,
             tagged: false,
             media: false,
+            bookmarks: true,
+            hyperlinks: true,
+            layers: None,
+            guides: Default::default(),
+            font_subset_percent: 100.0,
+            font_subset_threshold: 0,
+            crop_to_frames: false,
             flatten_dpi: 300.0,
             shadows: Default::default(),
         }
@@ -306,6 +351,9 @@ pub struct ExportReport {
     pub bytes: Vec<u8>,
     pub pages: usize,
     pub warnings: Vec<String>,
+    /// What keeps the file from meeting its standard, without the standard's name; each is a
+    /// warning too.
+    pub standard_issues: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]

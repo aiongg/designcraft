@@ -521,6 +521,7 @@ fn export_with_form_fields(
     }
     let mut bytes = writer.finish().map_err(PdfError::from)?;
     let mut warnings = ex.warnings;
+    let mut standard_issues = Vec::new();
     if ex.has_optional_content {
         bytes = crate::optional_content::register(&bytes)?;
     }
@@ -540,12 +541,13 @@ fn export_with_form_fields(
     }
     bytes = crate::default_cmyk::attach(bytes, cmyk_icc.as_deref(), cms, opts.standard, &mut warnings)?;
     if opts.standard == Standard::PdfX4 {
-        for issue in crate::pdfx::check_pdfx4(&bytes) {
-            warnings.push(format!("PDF/X-4: {issue}"));
-        }
+        standard_issues = crate::pdfx::check_pdfx4(&bytes);
+        warnings.extend(standard_issues.iter().map(|issue| format!("PDF/X-4: {issue}")));
     }
     if opts.standard == Standard::PdfX1a {
         bytes = crate::pdfx1a::flatten_x1a(&bytes, opts.flatten_dpi, &page_graphics(doc, &sheets), &mut warnings)?;
+        // The flattener has made each of these a warning.
+        standard_issues = crate::pdfx1a::check_pdfx1a(&bytes);
     }
     if display_doc_title {
         // Apply after standard conversion too: PDF/X-1a writes a new catalog when flattening.
@@ -555,7 +557,7 @@ fn export_with_form_fields(
         }
     }
     warnings.dedup();
-    Ok(ExportReport { bytes, pages: sheets.len(), warnings })
+    Ok(ExportReport { bytes, pages: sheets.len(), warnings, standard_issues })
 }
 
 /// Each sheet's name and the names of the graphics placed on it, for PDF/X-1a's errors.
