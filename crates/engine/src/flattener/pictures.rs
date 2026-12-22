@@ -116,6 +116,8 @@ enum Look {
     Opaque,
     /// Only the exported page shows it: vector artwork, an image with an alpha channel that is
     /// opaque throughout (the PDF writer can still give it a soft mask), a file that can't be read.
+    /// A PDF without transparency too: it is placed as an isolated group, and what overprints in one
+    /// (100% black does by default) has to be flattened.
     Unsure,
     Transparent,
 }
@@ -147,7 +149,7 @@ impl<'a> TransparentArt<'a> {
                 if designcraft_pdf::has_transparency(&bytes) {
                     Look::Transparent
                 } else {
-                    Look::Opaque
+                    Look::Unsure
                 }
             }
             Ok(bytes) => match designcraft_images::alpha(&bytes) {

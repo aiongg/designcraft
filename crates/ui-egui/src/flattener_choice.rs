@@ -367,6 +367,22 @@ mod tests {
         id
     }
 
+    /// Places a PDF of one black object: solid black overprints, a tint of it doesn't.
+    fn place_pdf(app: &mut DesignApp, opacity: f64, tint: f64) {
+        let mut source = kit::app(1, false);
+        let id = black_frame(&mut source, opacity);
+        source.run("object.fill", json!({"swatch": "[Black]", "tint": tint, "ids": [id]})).unwrap();
+        let pdf = source.run("file.exportPdf", json!({})).unwrap()["base64"].as_str().unwrap().to_owned();
+        place(app, "a.pdf", &pdf);
+    }
+
+    /// Whether the note finds something to flatten in `app`'s document, and whether its export flattens it.
+    fn noted_and_flattened(app: &mut DesignApp) -> (Option<bool>, bool) {
+        let noted = super::pages_have_transparency(app, &egui::Context::default(), "all", PageNumbering::Absolute);
+        let exported = app.run("file.exportPdf", json!({"flatten": "high"})).unwrap();
+        (noted, exported["flattening"]["spreads"][0]["flattened"].as_bool().unwrap())
+    }
+
     /// A text frame with an object anchored in its text, or in a footnote of it.
     fn anchor(app: &mut DesignApp, in_note: bool, clear: bool) {
         let story =
@@ -400,12 +416,7 @@ mod tests {
                 black_frame(app, if clear { 0.5 } else { 1.0 });
             }),
             ("a placed image", |app, clear| place(app, "a.png", &png(clear))),
-            ("a placed PDF", |app, clear| {
-                let mut source = kit::app(1, false);
-                black_frame(&mut source, if clear { 0.5 } else { 1.0 });
-                let pdf = source.run("file.exportPdf", json!({})).unwrap()["base64"].as_str().unwrap().to_owned();
-                place(app, "a.pdf", &pdf);
-            }),
+            ("a placed PDF", |app, clear| place_pdf(app, if clear { 0.5 } else { 1.0 }, 0.5)),
             ("a placed SVG", |app, clear| {
                 let opacity = if clear { 0.5 } else { 1.0 };
                 let svg = format!(
@@ -435,12 +446,15 @@ mod tests {
                     let mut app = kit::app(1, false);
                     app.run("edit.transparencyBlendSpace", json!({"space": blend})).unwrap();
                     draw(&mut app, clear);
-                    let noted = super::pages_have_transparency(&app, &egui::Context::default(), "all", PageNumbering::Absolute);
-                    let exported = app.run("file.exportPdf", json!({"flatten": "high"})).unwrap();
-                    let flattened = exported["flattening"]["spreads"][0]["flattened"].as_bool().unwrap();
-                    assert_eq!((noted, flattened), (Some(clear), clear), "{what}, {blend}, transparent: {clear}");
+                    assert_eq!(noted_and_flattened(&mut app), (Some(clear), clear), "{what}, {blend}, transparent: {clear}");
                 }
             }
+            // Overprinting in a placed PDF can need flattening without any transparency in the file.
+            let mut app = kit::app(1, false);
+            app.run("edit.transparencyBlendSpace", json!({"space": blend})).unwrap();
+            place_pdf(&mut app, 1.0, 1.0);
+            let (noted, flattened) = noted_and_flattened(&mut app);
+            assert_eq!(noted, Some(flattened), "a placed PDF that overprints, {blend}");
         }
     }
 
