@@ -619,33 +619,30 @@ pub(crate) fn pdf_preset_compression(preset: &str) -> Map<String, Value> {
     pdf_compression_fields(params.0.get("compression"))
 }
 
-/// The Compression fields standing for a `compression` option: each class's downsampling, resolution, threshold and
-/// compression, and colour and grey's quality.
+/// The Compression fields standing for a `compression` option, those it names: each class's downsampling, resolution,
+/// threshold and compression, and colour and grey's quality. A value the command can't read goes as it is.
 fn pdf_compression_fields(compression: Option<&Value>) -> Map<String, Value> {
-    let text = |c: &Value, k: &str| c.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-    // A resolution as the fields show it: 300, not 300.0.
-    let number = |c: &Value, k: &str| c.get(k).and_then(Value::as_f64).map(|n| n.to_string()).unwrap_or_default();
     let mut fields = Map::new();
     for (class, _) in PDF_IMAGE_CLASSES {
         let Some(c) = compression.and_then(|c| c.get(class)) else { continue };
-        fields.insert(format!("{class}Downsample"), json!(text(c, "downsample")));
-        fields.insert(format!("{class}Compression"), json!(text(c, "compression")));
-        // Left out where they don't apply: the row then keeps its own.
-        for (leaf, key) in [("ppi", "Ppi"), ("abovePpi", "Above")] {
-            if c.get(leaf).is_some() {
-                fields.insert(format!("{class}{key}"), json!(number(c, leaf)));
+        let leaves = [("downsample", "Downsample"), ("ppi", "Ppi"), ("abovePpi", "Above"), ("compression", "Compression"), ("quality", "Quality")];
+        for (leaf, key) in leaves.into_iter().filter(|(leaf, _)| class != "mono" || *leaf != "quality") {
+            if let Some(value) = c.get(leaf).filter(|v| !v.is_null()) {
+                fields.insert(format!("{class}{key}"), number_as_text(value));
             }
-        }
-        if class != "mono" && c.get("quality").is_some() {
-            fields.insert(format!("{class}Quality"), json!(text(c, "quality")));
         }
     }
     for key in ["compressText", "cropToFrames"] {
-        if let Some(on) = compression.and_then(|c| c.get(key)) {
+        if let Some(on) = compression.and_then(|c| c.get(key)).filter(|v| !v.is_null()) {
             fields.insert(key.into(), on.clone());
         }
     }
     fields
+}
+
+/// A number as the fields show it (300, not 300.0); any other value as it is.
+fn number_as_text(v: &Value) -> Value {
+    v.as_f64().map_or_else(|| v.clone(), |n| json!(n.to_string()))
 }
 
 /// The fields for the `file.exportPdf` options `p`, those they name.
@@ -660,9 +657,8 @@ fn fields_of(p: &Map<String, Value>) -> Map<String, Value> {
     if let Some(flatten) = p.get("flatten") {
         fields.insert("flatten".into(), if flatten.is_boolean() || flatten.is_null() { json!("") } else { flatten.clone() });
     }
-    let text = |v: &Value| v.as_f64().map_or_else(|| v.clone(), |n| json!(n.to_string()));
-    if let Some(percent) = p.get("fontSubsetPercent") {
-        fields.insert("fontSubsetPercent".into(), text(percent));
+    if let Some(percent) = p.get("fontSubsetPercent").filter(|v| !v.is_null()) {
+        fields.insert("fontSubsetPercent".into(), number_as_text(percent));
     }
     let inner = |object: &str, key: &str| p.get(object).and_then(|o| o.get(key)).filter(|v| !v.is_null());
     let output = ["profiles", "outputIntent", "outputCondition", "outputConditionId", "registry", "destination"].map(|key| (key, key));
@@ -732,10 +728,12 @@ fn command_defaults() -> Map<String, Value> {
 /// The options `p` of a preset in the forms the fields take: the command reads several alike.
 fn in_field_forms(p: &Map<String, Value>) -> Map<String, Value> {
     let mut p = p.clone();
-    // A resolution without a threshold downsamples above one and a half times itself.
+    // A resolution without a threshold downsamples above one and a half times itself. Past the range a threshold can be
+    // typed in, the field stays empty, which stands for the same.
     for class in p.get_mut("compression").and_then(Value::as_object_mut).into_iter().flat_map(|c| c.values_mut()).filter_map(Value::as_object_mut) {
-        if let Some(ppi) = class.get("ppi").and_then(Value::as_f64).filter(|_| !class.contains_key("abovePpi")) {
-            class.insert("abovePpi".into(), json!((ppi * 1.5).min(2400.0)));
+        if let Some(ppi) = class.get("ppi").and_then(Value::as_f64).filter(|_| class.get("abovePpi").is_none_or(Value::is_null)) {
+            let above = ppi * 1.5;
+            class.insert("abovePpi".into(), if above <= 2400.0 { json!(above) } else { json!("") });
         }
     }
     // A resolution is flattener settings of its own.

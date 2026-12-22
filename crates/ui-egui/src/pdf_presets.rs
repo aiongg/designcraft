@@ -147,7 +147,7 @@ mod tests {
         let mut app = app();
         let preferences = |app: &mut DesignApp| {
             app.ui.language = "de".into();
-            app.ui.dialog = Some(crate::dialogs::Dialog::new("preferences", json!({"openedLanguage": "en"})));
+            app.ui.dialog = Some(crate::dialogs::Dialog::new("preferences", json!({"openedLanguage": "sv"})));
         };
         let state = |app: &DesignApp| (app.ui.dialog.as_ref().map(|d| d.id.clone()).unwrap_or_default(), app.ui.language.clone());
 
@@ -157,13 +157,13 @@ mod tests {
         assert_eq!(state(&app), ("preferences".into(), "de".into()));
 
         app.run(EXPORT_WITH_PRESET, json!({"name": "PDF/X-4", "review": true})).unwrap();
-        assert_eq!(state(&app), ("pdfExport".into(), "en".into()));
+        assert_eq!(state(&app), ("pdfExport".into(), "sv".into()));
 
         preferences(&mut app);
         let file = json!({"format": "pdfExport", "version": 1, "output": {"conversion": "destination", "destination": "Press Hall 7"}});
         let base64 = designcraft_engine::cmd::base64_encode(file.to_string().as_bytes());
         app.run("preset.import", json!({"kind": "pdfExport", "name": "Hall.json", "base64": base64})).unwrap();
         app.run(EXPORT_WITH_PRESET, json!({"name": "Hall"})).unwrap_err();
-        assert_eq!(state(&app), ("pdfExport".into(), "en".into()));
+        assert_eq!(state(&app), ("pdfExport".into(), "sv".into()));
     }
 }

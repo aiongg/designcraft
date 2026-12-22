@@ -7,7 +7,7 @@ use std::sync::Arc;
 use designcraft_doc::{Asset, AssetData, AssetId, Content, Document, ItemId, PdfCrop, Storage};
 use serde_json::{Value, json};
 
-use super::{ImageChecks, LinkSelector, embed, file_name, image_status, link_selector, session_rows};
+use super::{ImageChecks, LinkSelector, embed, file_name, image_status, link_selector, session_rows, sought_missing};
 use crate::cmd::bad;
 use crate::{Result, Session};
 
@@ -121,10 +121,17 @@ fn unlinked(a: &Asset, document: Option<&Path>, images: &mut ImageChecks) -> Res
 }
 
 /// `links.summary {}`: the graphics whose files are missing and the graphics and text files that
-/// changed, by the statuses of `links.list`, and how many are still being checked. An
+/// changed, by the statuses of `links.list`, and how many are still being checked. A graphic
+/// still being checked is missing when no file is where its link says ([`sought_missing`]). An
 /// auto-embedded graphic whose file is missing isn't listed: the document has its bytes.
 pub(super) fn summary(s: &mut Session, _: &Value) -> Result<Value> {
     let rows = session_rows(s)?;
+    let st = s.doc()?;
+    let document = st.path.as_deref().map(Path::new);
+    let gone = |asset: &Value| {
+        let asset = asset.as_u64().and_then(|id| st.doc.assets.get(&AssetId(id)));
+        asset.is_some_and(|a| sought_missing(a, "checking", document))
+    };
     let mut missing = Vec::new();
     let mut modified = Vec::new();
     let mut checking = 0usize;
@@ -132,6 +139,7 @@ pub(super) fn summary(s: &mut Session, _: &Value) -> Result<Value> {
         let name = row.get("name").cloned().unwrap_or(Value::Null);
         let auto_embedded = row.get("autoEmbedded").and_then(Value::as_bool) == Some(true);
         match (row.get("status").and_then(Value::as_str), row.get("asset"), row.get("story")) {
+            (Some("checking"), Some(asset), _) if gone(asset) => missing.push(json!({"asset": asset, "name": name})),
             (Some("checking"), ..) => checking += 1,
             (Some("missing"), Some(asset), _) if !auto_embedded => missing.push(json!({"asset": asset, "name": name})),
             (Some("modified"), Some(asset), _) => modified.push(json!({"asset": asset, "name": name})),
