@@ -29,9 +29,11 @@ use craft_ui_widgets::runtime::drag::{self, DragPreview, DropZone};
 use craft_ui_widgets::runtime::env::{Direction, Label, with_env};
 use craft_ui_widgets::style::{ComponentStyle, Flags, FocusLook, StyleColor, StyleCx, TypeRole, Variant};
 use designcraft_doc::SpreadId;
+use egui::text::{LayoutJob, TextWrapping};
 use egui::{Color32, Pos2, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use serde_json::json;
 
+use super::flow::{HEAD_H, flow};
 use super::{
     Act, BADGE, DIVIDER_H, FOOTER_H, LAYOUT_HEADER_H, MenuEntry, NEW_PARENT_H, PageDrag, PageDrop, ParentRow, Plan, SELECTED_TINT, ThumbOf,
     apply_drop, clear_page_selection, empty_entries, explicit_selection, is_noop_move, layout_entries, layout_index, layout_size,
@@ -959,8 +961,8 @@ fn layout_header(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Docume
     }
 }
 
-/// The document's spreads `range`, each a row centred on its spine, returning the trailing outer edge `(x, y0, y1)` of
-/// its last spread when visible.
+/// The document's spreads `range`, one to a row or side by side ([`flow`]), returning the trailing outer edge
+/// `(x, y0, y1)` of its last spread when visible.
 fn spreads(
     app: &mut DesignApp,
     ui: &mut Ui,
@@ -970,35 +972,44 @@ fn spreads(
     drop: &mut Option<PageDrop>,
 ) -> Option<(f32, f32, f32)> {
     let followed_id = egui::Id::unique("pages_panel_followed");
-    let center = ui.available_width() / 2.0;
-    // One scale for the whole document: each row is as tall as its spread's tallest page.
+    // One scale for the whole document: each spread is as tall as its tallest page.
     let scale = p.scale(doc);
     let copyable = single_spread_copyable(ui.ctx(), doc);
     let page_count = doc.page_count();
     let can_reorder = doc.supports_multi_page_move();
     let mut last_edge = None;
-    for (si, sp) in doc.spreads.iter().enumerate().take(range.end).skip(range.start) {
-        let first = doc.first_page_of_spread(si);
-        let row_h = sp.pages.iter().map(|pg| pg.height as f32 * scale).fold(0.0, f32::max).max(p.th * 0.25);
+    let (width, gap) = (ui.available_width(), ui.spacing().item_spacing.y);
+    let flow = flow(doc, range.clone(), (scale, p.th * 0.25), width, gap, p.opts.pages_vertical);
+    if flow.cells.is_empty() {
+        return None;
+    }
+    let (_, area) = ui.allocate_space(vec2(width, flow.height));
+    for cell in flow.cells {
+        let (si, first) = (cell.si, cell.first);
+        let Some(sp) = doc.spreads.get(si) else { continue };
+        let shown = cell.rect.translate(area.min.to_vec2());
+        // The spread's drops land anywhere in `row`.
+        let row = cell.zone.translate(area.min.to_vec2());
+        let spine_at = area.min.x + cell.spine;
+        let row_h = cell.thumbs_h;
         let spine = sp.spine_x() as f32;
-        let (_, row) = ui.allocate_space(vec2(ui.available_width(), 8.0 + row_h + 22.0));
-        let top = row.min.y + 8.0;
+        let top = shown.min.y + HEAD_H;
         if p.cur_spread == Some(si) && !p.editing_parents {
             let key = (p.uid, p.cur);
             if ui.data(|d| d.get_temp::<(u64, usize)>(followed_id)) != Some(key) {
                 // The scroll region around brings the current spread into view, once for each page the panel follows.
-                PageCell::plain().id_salt(("pages_follow", si)).following().show_at(ui, row);
+                PageCell::plain().id_salt(("pages_follow", si)).following().show_at(ui, shown);
                 ui.data_mut(|d| d.insert_temp(followed_id, key));
             }
         }
-        // Only the rows in view are shown: their thumbnails, markers and menus.
-        if !ui.is_rect_visible(row) {
+        // Only the spreads in view are shown: their thumbnails, markers and menus.
+        if !ui.is_rect_visible(shown) {
             continue;
         }
         let mut slots = Vec::with_capacity(sp.pages.len());
         for (pi, pg) in sp.pages.iter().enumerate() {
             let abs = first + pi;
-            let x0 = row.min.x + center + (pg.x as f32 - spine) * scale;
+            let x0 = spine_at + (pg.x as f32 - spine) * scale;
             let at = Rect::from_min_size(pos2(x0, top), vec2(pg.width as f32 * scale, pg.height as f32 * scale));
             slots.push((abs, at));
             // The parent's prefix, in the outer top corner (black on white).
@@ -1008,10 +1019,12 @@ fn spreads(
                 .map(|pp| (pp.parent.as_ref().map(|i| i.prefix.clone()).unwrap_or_default(), pg.side == designcraft_doc::PageSide::Left));
             page(app, ui, doc, p, Thumbnail { abs, si, at, prefix }, drop);
             if abs == 0 || doc.sections.iter().any(|s| s.start == abs) {
-                section_marker(app, ui, p, abs, pos2(at.center().x, row.min.y + 4.0));
+                section_marker(app, ui, p, abs, pos2(at.center().x, shown.min.y + 4.0));
             }
         }
-        spread_badge(app, ui, doc, p, (si, first), pos2(row.min.x + center, top + row_h + 11.0));
+        // Side by side, a label keeps to its own cell.
+        let (label_x, room) = if p.opts.pages_vertical { (spine_at, f32::INFINITY) } else { (shown.center().x, shown.width() - 4.0) };
+        spread_badge(app, ui, doc, p, (si, first), pos2(label_x, top + row_h + 11.0), room);
         if !slots.is_empty() {
             slots.sort_by(|a, b| a.1.min.x.total_cmp(&b.1.min.x));
             let rtl_spread = match (slots.first(), slots.last()) {
@@ -1151,16 +1164,22 @@ fn section_marker(app: &mut DesignApp, ui: &mut Ui, p: &Plan, abs: usize, center
 }
 
 /// A spread's label under its thumbnails, with the badge on the spread of the current page; a click selects its pages
-/// and goes to the spread (Shift/Cmd adjusts selection without navigating).
-fn spread_badge(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &Plan, (si, first): (usize, usize), center: Pos2) {
+/// and goes to the spread (Shift/Cmd adjusts selection without navigating). A label wider than `room` is cut short and
+/// shown whole in its tooltip.
+fn spread_badge(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &Plan, (si, first): (usize, usize), center: Pos2, room: f32) {
     let label = spread_label(app, doc, first, doc.spreads[si].pages.len());
     // White on the badge; the theme's text colour elsewhere, so it reads on a light panel.
     let badge = p.cur_spread == Some(si) && !p.editing_parents;
     let ink = if badge { Color32::WHITE } else { Tokens::get(ui.ctx()).text_strong };
-    let galley = ui.painter().layout_no_wrap(label.clone(), crate::theme::semibold(11.0), ink);
+    let mut job = LayoutJob::simple_singleline(label.clone(), crate::theme::semibold(11.0), ink);
+    job.wrap = TextWrapping::truncate_at_width(room - 7.0);
+    let galley = ui.painter().layout_job(job);
     let at = Rect::from_center_size(center, vec2(galley.size().x + 7.0, 12.5));
-    let out = PageCell::button(label)
-        .id_salt(("pages_spread_label", si))
+    let mut cell = PageCell::button(label.clone()).id_salt(("pages_spread_label", si));
+    if galley.elided {
+        cell = cell.tooltip(label);
+    }
+    let out = cell
         .painted(move |painter, rect, _| {
             if badge {
                 painter.rect_filled(rect, 0.0, BADGE);

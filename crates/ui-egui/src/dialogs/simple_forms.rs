@@ -66,8 +66,17 @@ fn tr(app: &DesignApp, s: &str) -> String {
 
 /// A check box over the bool draft field `key`.
 fn check(ui: &mut Ui, d: &mut Dialog, key: &str, label: String, enabled: bool) {
+    check_in(ui, d, key, label, None, enabled);
+}
+
+/// [`check`], described to a screen reader by the `group` it is in, where another group has a check box of the same name.
+fn check_in(ui: &mut Ui, d: &mut Dialog, key: &str, label: String, group: Option<&str>, enabled: bool) {
     let mut on = d.b(key);
-    let out = Checkbox::new(Bind::given(on)).label(label).id_salt(("simple_check", key)).enabled(enabled).show(ui);
+    let mut shown = Checkbox::new(Bind::given(on)).label(label).id_salt(("simple_check", key)).enabled(enabled);
+    if let Some(group) = group {
+        shown = shown.description(group);
+    }
+    let out = shown.show(ui);
     for event in out.events {
         event.apply(&mut on);
     }
@@ -380,26 +389,37 @@ fn insert_pages(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
     None
 }
 
-/// As InDesign's: Pages, Parents, Panel Layout.
+/// Icons, Pages, Parents, Panel Layout.
 fn pages_panel_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     use crate::panels::pages::{IconSize, PanelResize};
     let sizes: Vec<(String, String)> = IconSize::ALL.iter().map(|s| (s.key().to_owned(), tr(app, s.label()))).collect();
     let resizes: Vec<(String, String)> = PanelResize::ALL.iter().map(|r| (r.key().to_owned(), tr(app, r.label()))).collect();
-    let (pages, parents, layout) = (tr(app, "Pages"), tr(app, "Parents"), tr(app, "Panel Layout"));
+    let (icons, pages, parents, layout) = (tr(app, "Icons"), tr(app, "Pages"), tr(app, "Parents"), tr(app, "Panel Layout"));
+    let shown = [
+        ("iconTransparency", tr(app, "Transparency")),
+        ("iconTransition", tr(app, "Page Transitions")),
+        ("iconRotated", tr(app, "Rotated Spread View")),
+    ];
     let (size, thumbnails, vertically, resize) = (tr(app, "Size:"), tr(app, "Show Thumbnails"), tr(app, "Show Vertically"), tr(app, "Resize:"));
     let layouts = [("pagesOnTop", tr(app, "Pages on Top")), ("parentsOnTop", tr(app, "Parents on Top"))];
     Stack::new().id_salt("simple_pages_panel").fill_width().show(ui, |ui, _| {
+        GroupBox::new(icons.clone(), None).id_salt("simple_icons_group").show(ui, |ui, _| {
+            for (key, caption) in &shown {
+                check(ui, d, key, caption.clone(), true);
+            }
+        });
         GroupBox::new(pages.clone(), None).id_salt("simple_pages_group").show(ui, |ui, _| {
             Field::new(size.clone()).id_salt("simple_page_size").show(ui, |ui, _| choice(ui, d, "pageSize", size.clone(), &sizes, true));
             // Extra Small pages have no room for a thumbnail.
             let room = d.s("pageSize") != "extraSmall";
-            check(ui, d, "pageThumbnails", thumbnails.clone(), room);
+            check_in(ui, d, "pagesVertical", vertically.clone(), Some(&pages), true);
+            check_in(ui, d, "pageThumbnails", thumbnails.clone(), Some(&pages), room);
         });
         GroupBox::new(parents.clone(), None).id_salt("simple_parents_group").show(ui, |ui, _| {
             Field::new(size.clone()).id_salt("simple_parent_size").show(ui, |ui, _| choice(ui, d, "parentSize", size.clone(), &sizes, true));
             let room = d.s("parentSize") != "extraSmall";
-            check(ui, d, "parentThumbnails", thumbnails.clone(), room);
-            check(ui, d, "parentsVertical", vertically.clone(), true);
+            check_in(ui, d, "parentsVertical", vertically.clone(), Some(&parents), true);
+            check_in(ui, d, "parentThumbnails", thumbnails.clone(), Some(&parents), room);
         });
         GroupBox::new(layout.clone(), None).id_salt("simple_layout_group").show(ui, |ui, _| {
             let before = d.s("layout");
@@ -1163,8 +1183,11 @@ mod tests {
         assert_eq!(dialog(&h).s("pageSize"), "jumbo");
         click(&mut h, Role::RadioButton, "Pages on Top");
         assert_eq!(dialog(&h).s("layout"), "pagesOnTop");
-        click(&mut h, Role::CheckBox, "Show Vertically");
-        assert_eq!(dialog(&h).b("parentsVertical"), !was.parents_vertical);
+        let vertical: Vec<_> = h.query_all_by_role_and_label(Role::CheckBox, "Show Vertically").map(|n| n.accesskit_node().description()).collect();
+        assert_eq!(vertical, [Some("Pages".to_owned()), Some("Parents".to_owned())], "a screen reader tells the two apart");
+        let parents = h.query_all_by_role_and_label(Role::CheckBox, "Show Vertically").nth(1).unwrap().rect().center();
+        click_at(&mut h, parents);
+        assert_eq!((dialog(&h).b("pagesVertical"), dialog(&h).b("parentsVertical")), (was.pages_vertical, !was.parents_vertical));
         pick(&mut h, "Resize:", "Proportional");
         assert_eq!(h.state().ui.pages_panel, was, "the draft changes nothing until OK");
         click(&mut h, Role::Button, "OK");

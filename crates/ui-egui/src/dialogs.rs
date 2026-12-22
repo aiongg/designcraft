@@ -5502,6 +5502,10 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         "pagesPanelOptions" => {
             use crate::panels::pages::{IconSize, PanelResize};
             let o = &mut app.ui.pages_panel;
+            o.icon_transparency = d.b("iconTransparency");
+            o.icon_transition = d.b("iconTransition");
+            o.icon_rotated = d.b("iconRotated");
+            o.pages_vertical = d.b("pagesVertical");
             o.page_size = IconSize::from_key(&d.s("pageSize")).unwrap_or(o.page_size);
             o.page_thumbnails = d.b("pageThumbnails");
             o.parent_size = IconSize::from_key(&d.s("parentSize")).unwrap_or(o.parent_size);

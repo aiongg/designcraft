@@ -111,7 +111,13 @@ impl PanelResize {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PanelOptions {
+    /// Which state icons the thumbnails show.
+    pub icon_transparency: bool,
+    pub icon_transition: bool,
+    pub icon_rotated: bool,
     pub page_size: IconSize,
+    /// One spread to a row; off, spreads lie side by side and wrap.
+    pub pages_vertical: bool,
     pub page_thumbnails: bool,
     pub parent_size: IconSize,
     pub parent_thumbnails: bool,
@@ -123,7 +129,11 @@ pub struct PanelOptions {
 impl Default for PanelOptions {
     fn default() -> Self {
         PanelOptions {
+            icon_transparency: true,
+            icon_transition: true,
+            icon_rotated: true,
             page_size: IconSize::Medium,
+            pages_vertical: true,
             page_thumbnails: true,
             parent_size: IconSize::Small,
             parent_thumbnails: true,
@@ -455,7 +465,8 @@ pub fn open_panel_options(app: &mut DesignApp) {
     app.ui.dialog = Some(crate::dialogs::Dialog::new(
         "pagesPanelOptions",
         json!({
-            "pageSize": o.page_size.key(), "pageThumbnails": o.page_thumbnails,
+            "iconTransparency": o.icon_transparency, "iconTransition": o.icon_transition, "iconRotated": o.icon_rotated,
+            "pageSize": o.page_size.key(), "pagesVertical": o.pages_vertical, "pageThumbnails": o.page_thumbnails,
             "parentSize": o.parent_size.key(), "parentThumbnails": o.parent_thumbnails, "parentsVertical": o.parents_vertical,
             "layout": if o.pages_on_top { "pagesOnTop" } else { "parentsOnTop" }, "resize": o.resize.key(),
         }),
@@ -571,6 +582,7 @@ pub(crate) fn open_parent_options(app: &mut DesignApp, doc: &designcraft_doc::Do
     app.ui.dialog = Some(d);
 }
 
+mod flow;
 mod framework;
 mod menu;
 mod selection;
