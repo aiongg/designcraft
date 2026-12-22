@@ -111,7 +111,7 @@ step.
 | Command | Params | What it does |
 |---|---|---|
 | `links.copyInfo` | `{form: full\|platform\|folder}` | Copies the paths of the selected rows to the clipboard, one per line in the list's order, as `links.pathText` writes them |
-| `links.fileInfo` | `{}` | Opens File Information, read-only, for the selected row that has the focus |
+| `links.fileInfo` | `{asset?: id}` | Opens File Information, read-only, for that graphic, or without `asset` for the row last selected |
 | `links.showInfo` | `{on?: bool}` | Shows or hides Link Info under the list (toggles without `on`) |
 | `links.panelOptions` | `{rowSize?: small\|regular\|large, thumbName?: bool, thumbInfo?: bool, columns?: [ids]}` | Without parameters, opens Links Panel Options. With any, sets them without the dialog and returns `{rowSize, thumbName, thumbInfo, columns}`. `columns` lists the columns to show, in order: `name` (required), `status`, `page`, `layer`, `type`, `colorSpace`, `actualPpi`, `effectivePpi`, `size`, `modified`; the others are hidden. A wrong value or an unknown key is an error that names the key, and nothing changes. Needs no document |
 

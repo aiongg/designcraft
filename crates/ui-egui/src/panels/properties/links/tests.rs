@@ -770,6 +770,7 @@ fn links_update_of_graphics_and_an_edited_story_asks_before_anything_changes() {
     std::fs::write(&note, "From the file").unwrap();
     std::fs::write(dir.path().join("one.png"), png(20, 200)).unwrap();
     let before = pixels(&app, assets[0]);
+    let steps = undo(&app);
 
     menu::run(&mut app, Run::Update(json!({"assets": [assets[0].0], "stories": [story.0]})));
     assert_eq!(app.ui.dialog.as_ref().map(|d| (d.id.as_str(), d.s("files"))), Some(("updateLink", "note.txt".to_owned())));
@@ -777,6 +778,7 @@ fn links_update_of_graphics_and_an_edited_story_asks_before_anything_changes() {
     crate::dialogs::confirm(&mut app).unwrap();
     assert_eq!(text(&app, story), "From the file");
     assert_ne!(pixels(&app, assets[0]), before);
+    assert_eq!(undo(&app), steps + 1, "the graphic and the text are one undo step");
 }
 
 #[test]

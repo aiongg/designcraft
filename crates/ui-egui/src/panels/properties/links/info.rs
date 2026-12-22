@@ -13,7 +13,7 @@ use egui::{Rect, pos2};
 use serde_json::Value;
 
 use super::columns::{self, Column};
-use super::rows::{LinkStatus, Model, Use, pair, ppi_text, size_text, text, time_text, uses_of};
+use super::rows::{LOW_PPI, LinkStatus, Model, Use, pair, ppi_text, size_text, text, time_text, uses_of, value_of};
 use super::{LinkKey, proxy_thumb};
 use crate::DesignApp;
 use crate::i18n::{tr, tr_context};
@@ -50,22 +50,6 @@ pub(super) fn details_wanted(app: &DesignApp) -> bool {
 pub(crate) fn lead_link(app: &mut DesignApp, doc: DocKey) -> Option<LinkKey> {
     let picked = app.ui.lists.links.of(doc);
     picked.lead().filter(|key| picked.contains(key)).or_else(|| picked.keys().last()).copied()
-}
-
-/// The `links.list` value the row `key` is made from; `asset` is the graphic of that row.
-fn value_of(values: &[Value], key: LinkKey, asset: Option<AssetId>) -> Option<&Value> {
-    let mut left: Vec<&Value> = values.iter().rev().collect();
-    while let Some(value) = left.pop() {
-        let found = match key {
-            LinkKey::Story(story) => value["story"].as_u64() == Some(story.0),
-            LinkKey::Asset(_) | LinkKey::Item(_) => asset.is_some_and(|asset| value["asset"].as_u64() == Some(asset.0)),
-        };
-        if found {
-            return Some(value);
-        }
-        left.extend(value["children"].as_array().into_iter().flatten().rev());
-    }
-    None
 }
 
 /// The section for the selected rows, in a panel `room` points high. Nothing while Link Information is off.
@@ -197,7 +181,7 @@ pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGro
 
     let mut uses = uses_of(value, lang);
     if let LinkKey::Item(item) = key {
-        uses.retain(|used| used.id == item);
+        uses.retain(|used| used.id == Some(item));
     }
     let short = text(&value["type"]);
     let kind = type_words(&short).map_or_else(|| tr(lang, "{type} file").replace("{type}", &short), |words| tr(lang, words).to_owned());
@@ -237,12 +221,17 @@ pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGro
         };
         let ppi = |ppi: (f64, f64)| format!("{} ppi", ppi_text(ppi));
         let effective: Vec<(f64, f64)> = uses.iter().filter_map(|used| used.ppi).collect();
+        let mut shown = over_uses(&effective, ppi, |low, high| format!("{low:.0}–{high:.0} ppi"));
+        // The table has no tone for a value: the words flag it, as the column's icon does.
+        if effective.iter().any(|(x, y)| x.min(*y) < LOW_PPI) {
+            shown = shown.map(|text| format!("{text} · {}", tr(lang, "Low resolution")));
+        }
         image.extend([
             row("Pixel Size", pixels),
             row("Color Space", Some(text(&value["colorSpace"]))),
             row("Profile", profile),
             row("Actual PPI", pair(&value["actualPpi"]).map(ppi)),
-            row("Effective PPI", over_uses(&effective, ppi, |low, high| format!("{low:.0}–{high:.0} ppi"))),
+            row("Effective PPI", shown),
         ]);
     }
     let scales: Vec<(f64, f64)> = uses.iter().filter_map(|used| used.scale).collect();

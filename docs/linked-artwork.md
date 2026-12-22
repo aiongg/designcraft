@@ -105,7 +105,7 @@ With link badges shown (View › Extras), a click on a frame's badge acts on its
 ### Not supported
 
 - DesignCraft never writes metadata into a linked file.
-- Placements in table cells and footnotes are not listed. A graphic placed only there has a row without a page or placements.
+- The picture of a graphic cell has no row of its own: its page shows on the graphic's row, and Go To Link selects the frame showing the table. A graphic anchored in a cell's text or in a footnote is listed like any other anchored graphic.
 - A linked file's own links are not listed.
 
 ## Links panel commands

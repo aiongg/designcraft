@@ -205,8 +205,7 @@ fn relink_from_folder(app: &mut DesignApp, from: Option<u64>, assets: Option<Vec
     })
 }
 
-/// Update Link from the Links panel or the menu (`{asset}`, `{assets}`, `{story}`, `{stories}` beside or
-/// without `assets`, or `{}` for all): asks
+/// Update Link from the Links panel or the menu, with the parameters of `links.update` (`{}` for all): asks
 /// first when a linked text story edited in the layout would lose those edits, as InDesign's
 /// Links panel does. The `links.update` command itself doesn't ask (as in InDesign scripting).
 pub fn update_links(app: &mut DesignApp, target: Value) {
@@ -243,19 +242,7 @@ pub(crate) fn edited_linked_stories(app: &mut DesignApp, target: &Value) -> Vec<
 /// Run `links.update`; its first warning goes to the status bar. The command takes the listed graphics in one undo
 /// step, but one story at a time: each of `target`'s `stories` is a run, and an undo step, of its own.
 pub(crate) fn run_update_links(app: &mut DesignApp, target: Value) -> Result<Value, String> {
-    let r = match target.get("stories").and_then(Value::as_array) {
-        None => app.run("links.update", target)?,
-        Some(stories) => {
-            let graphics = target.get("assets").map(|assets| json!({"assets": assets}));
-            let (mut updated, mut warnings) = (0, Vec::new());
-            for part in graphics.into_iter().chain(stories.iter().map(|story| json!({"story": story}))) {
-                let r = app.run("links.update", part)?;
-                updated += r["updated"].as_u64().unwrap_or(0);
-                warnings.extend(r["warnings"].as_array().into_iter().flatten().cloned());
-            }
-            json!({"updated": updated, "warnings": warnings})
-        }
-    };
+    let r = app.run("links.update", target)?;
     if let Some(w) = r["warnings"].as_array().and_then(|w| w.first()).and_then(Value::as_str) {
         app.status(w.to_string());
     }

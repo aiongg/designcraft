@@ -7,7 +7,7 @@ use craft_ui_widgets::menu::{Menu, MenuItem};
 use designcraft_doc::AssetId;
 use serde_json::{Value, json};
 
-use super::rows::{Model, Row};
+use super::rows::{Model, Row, value_of};
 use super::{LinkKey, navigate};
 use crate::DesignApp;
 use crate::dialogs::relink_forms;
@@ -157,7 +157,7 @@ struct Pick<'a> {
 impl<'a> Pick<'a> {
     fn of(row: &'a Row, values: &'a [Value]) -> Self {
         static UNLISTED: Value = Value::Null;
-        let value = value_of(values, row).unwrap_or(&UNLISTED);
+        let value = value_of(values, row.key, row.asset).unwrap_or(&UNLISTED);
         let status = value["status"].as_str().unwrap_or_default();
         let anchored =
             |item: u64| value["uses"].as_array().into_iter().flatten().any(|used| used["id"].as_u64() == Some(item) && used["anchored"] == true);
@@ -170,22 +170,6 @@ impl<'a> Pick<'a> {
             edited: value["edited"] == true,
         }
     }
-}
-
-/// The `links.list` value of the link `row` shows, also inside another link's `children`.
-fn value_of<'v>(values: &'v [Value], row: &Row) -> Option<&'v Value> {
-    let mut left: Vec<&Value> = values.iter().collect();
-    while let Some(value) = left.pop() {
-        let found = match row.key {
-            LinkKey::Story(story) => value["story"].as_u64() == Some(story.0),
-            LinkKey::Asset(_) | LinkKey::Item(_) => row.asset.is_some_and(|asset| value["asset"].as_u64() == Some(asset.0)),
-        };
-        if found {
-            return Some(value);
-        }
-        left.extend(value["children"].as_array().into_iter().flatten());
-    }
-    None
 }
 
 /// The selected rows an action takes and those it skips.
@@ -419,9 +403,6 @@ impl<'a> Actions<'a> {
             (assets, stories) => json!({"assets": assets, "stories": stories}),
         };
         let mut notes = self.reach(&sifted);
-        if sifted.stories.len() + usize::from(!sifted.assets.is_empty()) > 1 {
-            notes.push(self.tr("Each linked text file is updated in an undo step of its own"));
-        }
         if self.picks.iter().any(|pick| pick.edited) {
             notes.push(self.tr("This story was edited in the layout: you'll be asked before those edits are replaced"));
         }

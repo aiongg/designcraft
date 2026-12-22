@@ -80,7 +80,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Update Link",
             ["Window", "Links"],
             None,
-            "{asset? | assets?: [ids] | story?} — reload modified links from their files (all when none is given; those of `assets` that aren't modified are left alone, and an unknown id changes nothing); a linked text file is imported again into its story with the import options it was placed with, replacing edits made in the layout; an auto-embedded graphic is read again: still at most 48 KiB it stays auto-embedded, larger it links → {updated, warnings}",
+            "{asset? | story? | assets?: [ids], stories?: [ids]} — reload modified links from their files in one undo step (all when none is given; the listed ones that aren't modified are left alone, and an unknown id changes nothing); a linked text file is imported again into its story with the import options it was placed with, replacing edits made in the layout; an auto-embedded graphic is read again: still at most 48 KiB it stays auto-embedded, larger it links → {updated, warnings}",
             has_doc,
             update
         ),
@@ -133,20 +133,27 @@ fn asset_param(p: &Value, cmd: &str) -> Result<AssetId> {
 /// isn't given. A null `assets`, `asset` or `story` isn't given. An empty list is refused rather
 /// than taken for every graphic.
 fn assets_param(d: &Document, p: &Value, cmd: &str) -> Result<Option<Vec<AssetId>>> {
+    let Some(ids) = ids_param(p, "assets", cmd)? else { return Ok(None) };
+    ids.into_iter().map(|id| graphic_asset(d, AssetId(id), cmd).map(|a| a.id)).collect::<Result<_>>().map(Some)
+}
+
+/// The ids `key` lists, each once; `None` when it isn't given. An empty list is an error, not
+/// "all", and so is a list beside the `asset` or `story` that names one link.
+fn ids_param(p: &Value, key: &str, cmd: &str) -> Result<Option<Vec<u64>>> {
     let given = |key: &str| p.get(key).filter(|v| !v.is_null());
-    let Some(list) = given("assets") else { return Ok(None) };
+    let Some(list) = given(key) else { return Ok(None) };
     if given("asset").is_some() || given("story").is_some() {
-        return Err(bad(cmd, "`assets` can't be given with `asset` or `story`"));
+        return Err(bad(cmd, format!("`{key}` can't be given with `asset` or `story`")));
     }
-    let list = list.as_array().ok_or_else(|| bad(cmd, "`assets` must be a list of ids"))?;
+    let not_ids = || bad(cmd, format!("`{key}` must be a list of ids"));
+    let list = list.as_array().ok_or_else(not_ids)?;
     if list.is_empty() {
-        return Err(bad(cmd, "`assets` is empty; give at least one graphic"));
+        return Err(bad(cmd, format!("`{key}` is empty; give at least one id")));
     }
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for v in list {
-        let id = v.as_u64().map(AssetId).ok_or_else(|| bad(cmd, "`assets` must be a list of ids"))?;
-        graphic_asset(d, id, cmd)?;
+        let id = v.as_u64().ok_or_else(not_ids)?;
         if seen.insert(id) {
             out.push(id);
         }
@@ -2270,16 +2277,20 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let document = document.as_deref().map(Path::new);
     let listed = assets_param(&d, p, "links.update")?;
+    let listed_stories = ids_param(p, "stories", "links.update")?;
+    for id in listed_stories.iter().flatten() {
+        linked_story(&d, StoryId(*id), "links.update")?;
+    }
     let LinkListChecks { text: checks, images, .. } = &mut s.link_checks;
-    let only_story = story_param(p);
+    let only_stories = listed_stories.or_else(|| story_param(p).map(|id| vec![id.0]));
     let only_assets = listed.or_else(|| p.get("asset").and_then(Value::as_u64).map(|id| vec![AssetId(id)]));
-    let all = only_assets.is_none() && only_story.is_none();
+    let all = only_assets.is_none() && only_stories.is_none();
     // A link craft-docpath refuses is missing, so it is never read or refreshed.
     let resolved = |link: &str| crate::io::document_path(link, document).ok();
     let texts: Vec<(StoryId, String, std::path::PathBuf)> = d
         .stories
         .values()
-        .filter(|st| all || only_story == Some(st.id))
+        .filter(|st| all || only_stories.as_ref().is_some_and(|ids| ids.contains(&st.id.0)))
         .filter_map(|st| {
             let l = st.file_link.as_ref().filter(|l| text_status(l, checks, document) == "modified")?;
             Some((st.id, l.path.clone(), resolved(&l.path)?))

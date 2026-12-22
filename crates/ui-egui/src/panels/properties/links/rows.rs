@@ -16,7 +16,7 @@ use super::columns::Column;
 use crate::i18n::tr;
 
 /// Below this effective resolution a graphic is flagged as low for print.
-const LOW_PPI: f64 = 150.0;
+pub(super) const LOW_PPI: f64 = 150.0;
 
 /// The state of a link, as the Status column shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -245,7 +245,8 @@ impl Row {
 
 /// One entry of a `links.list` row's `uses`.
 pub(super) struct Use {
-    pub(super) id: ItemId,
+    /// `None` for the picture of a table cell, which is no object.
+    pub(super) id: Option<ItemId>,
     pub(super) name: String,
     pub(super) page: String,
     page_index: Option<usize>,
@@ -269,13 +270,13 @@ pub(super) fn pair(value: &Value) -> Option<(f64, f64)> {
 }
 
 impl Use {
-    fn of(value: &Value, lang: &str) -> Option<Self> {
+    fn of(value: &Value, lang: &str) -> Self {
         let anchored = value["anchored"] == true;
         let pasteboard = value["pasteboard"] == true;
         let page = match (value["parent"].as_str(), value["page"].as_str()) {
             (Some(parent), _) => parent.to_owned(),
             (None, Some(page)) if !pasteboard => page.to_owned(),
-            _ if anchored => tr(lang, "Overset").to_owned(),
+            _ if anchored && value["page"].is_null() => tr(lang, "Overset").to_owned(),
             _ => tr(lang, "PB").to_owned(),
         };
         let layer = match value["anchoredIn"].as_str() {
@@ -284,8 +285,8 @@ impl Use {
             _ => text(&value["layer"]),
         };
         let ppi = value["ppi"].as_f64().map(|x| (x, value["ppiY"].as_f64().unwrap_or(x)));
-        Some(Use {
-            id: ItemId(value["id"].as_u64()?),
+        Use {
+            id: value["id"].as_u64().map(ItemId),
             name: text(&value["name"]),
             page,
             // The page beside a graphic on the pasteboard isn't its own: it sorts with those on no page.
@@ -294,13 +295,29 @@ impl Use {
             ppi,
             scale: pair(&value["scale"]),
             anchored,
-        })
+        }
     }
+}
+
+/// The `links.list` value the row `key` is made from; `asset` is the graphic of that row.
+pub(super) fn value_of(values: &[Value], key: LinkKey, asset: Option<AssetId>) -> Option<&Value> {
+    let mut left: Vec<&Value> = values.iter().rev().collect();
+    while let Some(value) = left.pop() {
+        let found = match key {
+            LinkKey::Story(story) => value["story"].as_u64() == Some(story.0),
+            LinkKey::Asset(_) | LinkKey::Item(_) => asset.is_some_and(|asset| value["asset"].as_u64() == Some(asset.0)),
+        };
+        if found {
+            return Some(value);
+        }
+        left.extend(value["children"].as_array().into_iter().flatten().rev());
+    }
+    None
 }
 
 /// The uses of a `links.list` value in page order; what is on no page comes last.
 pub(super) fn uses_of(value: &Value, lang: &str) -> Vec<Use> {
-    let mut uses: Vec<Use> = value["uses"].as_array().into_iter().flatten().filter_map(|used| Use::of(used, lang)).collect();
+    let mut uses: Vec<Use> = value["uses"].as_array().into_iter().flatten().map(|used| Use::of(used, lang)).collect();
     uses.sort_by_key(|used| used.page_index.unwrap_or(usize::MAX));
     uses
 }
@@ -322,7 +339,8 @@ fn row_of(value: &Value, lang: &str) -> Option<Row> {
     let file = text(&value["name"]);
     let status = LinkStatus::of(value);
     let tip = value["refused"].as_str().map_or_else(|| tr(lang, status.tip()).to_owned(), str::to_owned);
-    let group = asset.is_some() && uses.len() > 1;
+    // The picture of a table cell is a use but no object: it has no row of its own.
+    let group = asset.is_some() && uses.iter().filter(|used| used.id.is_some()).count() > 1;
     let first = uses.first();
     let name = first.filter(|_| !group).map(|used| used.name.as_str()).filter(|name| !name.is_empty()).unwrap_or(&file).to_owned();
     // A group stands on a layer only when all its placements do.
@@ -343,22 +361,23 @@ fn row_of(value: &Value, lang: &str) -> Option<Row> {
         effective_ppi: uses.iter().filter_map(|used| used.ppi).min_by(|a, b| lower(*a).total_cmp(&lower(*b))),
         bytes: value["bytes"].as_u64(),
         modified: value["modifiedAt"].as_i64(),
-        uses: uses.iter().map(|used| used.id).collect(),
+        uses: uses.iter().filter_map(|used| used.id).collect(),
         accessible: String::new(),
         children: Vec::new(),
         file,
     };
     if group {
-        row.children = uses.into_iter().map(|used| placement(&row, used)).collect();
+        row.children = uses.into_iter().filter_map(|used| placement(&row, used)).collect();
     }
     row.children.extend(value["children"].as_array().into_iter().flatten().filter_map(|nested| row_of(nested, lang)));
     Some(row)
 }
 
 /// The row of one placement in the group of graphic `row`. What belongs to the file stands on the group's row.
-fn placement(row: &Row, used: Use) -> Row {
-    Row {
-        key: LinkKey::Item(used.id),
+fn placement(row: &Row, used: Use) -> Option<Row> {
+    let id = used.id?;
+    Some(Row {
+        key: LinkKey::Item(id),
         asset: row.asset,
         name: if used.name.is_empty() { row.file.clone() } else { used.name },
         file: row.file.clone(),
@@ -374,10 +393,10 @@ fn placement(row: &Row, used: Use) -> Row {
         effective_ppi: used.ppi,
         bytes: None,
         modified: None,
-        uses: vec![used.id],
+        uses: vec![id],
         accessible: String::new(),
         children: Vec::new(),
-    }
+    })
 }
 
 /// The last `depth` folders of `path`, "studio-a" or "job/studio-a"; empty for a file name alone.
