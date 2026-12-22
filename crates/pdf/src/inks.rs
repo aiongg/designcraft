@@ -273,6 +273,8 @@ fn same_color(a: Color, b: Color) -> bool {
         (Color::Cmyk { c, m, y, k }, Color::Cmyk { c: c2, m: m2, y: y2, k: k2 }) => [c, m, y, k].map(q) == [c2, m2, y2, k2].map(q),
         (Color::Rgb { r, g, b }, Color::Rgb { r: r2, g: g2, b: b2 }) => [r, g, b].map(q) == [r2, g2, b2].map(q),
         (Color::Gray { k }, Color::Gray { k: k2 }) => q(k) == q(k2),
+        // In percent of L's range.
+        (Color::Lab { l, a, b }, Color::Lab { l: l2, a: a2, b: b2 }) => [l, a, b].map(|v| q(v / 100.0)) == [l2, a2, b2].map(|v| q(v / 100.0)),
         _ => false,
     }
 }

@@ -25,6 +25,7 @@ pub(super) enum RowMode {
     Cmyk,
     Rgb,
     Gray,
+    Lab,
     None,
     Registration,
 }
@@ -39,6 +40,7 @@ pub(super) fn row_marks(sw: &designcraft_color::swatch::Swatch) -> RowMarks {
                 Color::Cmyk { .. } => RowMode::Cmyk,
                 Color::Rgb { .. } => RowMode::Rgb,
                 Color::Gray { .. } => RowMode::Gray,
+                Color::Lab { .. } => RowMode::Lab,
             };
             RowMarks { not_editable, kind: Some(*color_type), mode: Some(mode) }
         }
@@ -63,6 +65,7 @@ pub(super) fn row_label(lang: &str, name: &str, marks: RowMarks) -> String {
         Some(RowMode::Cmyk) => parts.push(tr("CMYK")),
         Some(RowMode::Rgb) => parts.push(tr("RGB")),
         Some(RowMode::Gray) => parts.push(tr("Gray")),
+        Some(RowMode::Lab) => parts.push(tr("Lab")),
         Some(RowMode::None | RowMode::Registration) | None => {}
     }
     if marks.not_editable {
@@ -110,7 +113,8 @@ fn paint_color_type(p: &egui::Painter, r: egui::Rect, kind: ColorType, ink: egui
     }
 }
 
-/// The colour mode: CMYK's four inks meeting in the middle, RGB's three primaries, a grey ramp,
+/// The colour mode: CMYK's four inks meeting in the middle, RGB's three primaries, a grey ramp, Lab's
+/// two colour axes (green to red across, yellow to blue down) as a diamond on grey,
 /// [None]'s red slash and [Registration]'s target.
 fn paint_mode(p: &egui::Painter, r: egui::Rect, mode: RowMode, ink: egui::Color32) {
     let sq = egui::Rect::from_center_size(r.center(), vec2(11.0, 11.0));
@@ -144,6 +148,16 @@ fn paint_mode(p: &egui::Painter, r: egui::Rect, mode: RowMode, ink: egui::Color3
                     0.0,
                     egui::Color32::from_gray(255 - 70 * k),
                 );
+            }
+            p.rect_stroke(sq, 0.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Outside);
+        }
+        RowMode::Lab => {
+            p.rect_filled(sq, 0.0, egui::Color32::from_gray(170));
+            let ends = [sq.center_top(), sq.right_center(), sq.center_bottom(), sq.left_center()];
+            // Between yellow and red, red and blue, blue and green, green and yellow.
+            let hues = [rgb(240, 140, 40), rgb(200, 50, 150), rgb(30, 130, 190), rgb(130, 180, 50)];
+            for (k, colour) in hues.into_iter().enumerate() {
+                p.add(egui::Shape::convex_polygon(vec![ends[k], ends[(k + 1) % 4], c], colour, egui::Stroke::NONE));
             }
             p.rect_stroke(sq, 0.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Outside);
         }
@@ -208,6 +222,7 @@ enum Mark {
     Cmyk,
     Rgb,
     Gray,
+    Lab,
     NoColor,
     Registration,
     Blank,
@@ -222,6 +237,7 @@ impl Glyph for Mark {
             Mark::Cmyk => paint_mode(painter, rect, RowMode::Cmyk, color),
             Mark::Rgb => paint_mode(painter, rect, RowMode::Rgb, color),
             Mark::Gray => paint_mode(painter, rect, RowMode::Gray, color),
+            Mark::Lab => paint_mode(painter, rect, RowMode::Lab, color),
             Mark::NoColor => paint_mode(painter, rect, RowMode::None, color),
             Mark::Registration => paint_mode(painter, rect, RowMode::Registration, color),
             Mark::Blank => {}
@@ -241,6 +257,8 @@ static RGB: Mark = Mark::Rgb;
 
 static GRAY: Mark = Mark::Gray;
 
+static LAB: Mark = Mark::Lab;
+
 static NO_COLOR: Mark = Mark::NoColor;
 
 static REGISTRATION: Mark = Mark::Registration;
@@ -258,6 +276,7 @@ pub(super) fn with_marks<'r>(mut row: ListRow<'r>, lang: &str, marks: RowMarks) 
         Some(RowMode::Cmyk) => row.trailing_icon(IconSpec::glyph(&CMYK), tr(lang, "CMYK").to_owned()),
         Some(RowMode::Rgb) => row.trailing_icon(IconSpec::glyph(&RGB), tr(lang, "RGB").to_owned()),
         Some(RowMode::Gray) => row.trailing_icon(IconSpec::glyph(&GRAY), tr(lang, "Gray").to_owned()),
+        Some(RowMode::Lab) => row.trailing_icon(IconSpec::glyph(&LAB), tr(lang, "Lab").to_owned()),
         Some(RowMode::None) => row.trailing_icon(IconSpec::glyph(&NO_COLOR), tr(lang, "None").to_owned()),
         Some(RowMode::Registration) => row.trailing_icon(IconSpec::glyph(&REGISTRATION), tr(lang, "Registration").to_owned()),
         None => row.trailing_space(blank()),

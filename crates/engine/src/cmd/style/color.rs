@@ -1,4 +1,4 @@
-use super::swatches::{parse_color, value_name};
+use super::swatches::{read_color, value_name};
 use super::{CharAttrs, Result, Session, Styles, Swatch, SwatchValue, Value, bad, json, str_param};
 
 fn gradient_json(name: &str, g: &designcraft_color::Gradient) -> Value {
@@ -32,15 +32,21 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
                 // A swatch dropped on a stop gives it the swatch's color (a tint's mixed in) and
                 // its inks for print.
                 // A stop naming a swatch that's gone keeps the color given with it.
-                let color = st.get("color").and_then(parse_color);
+                let color = st.get("color").map(read_color);
                 let (color, swatch) = match st.get("swatch").and_then(Value::as_str) {
                     Some(name) => {
                         match doc.resolve_color(name, 1.0).filter(|_| designcraft_color::swatch::resolve_gradient(&doc.swatches, name).is_none()) {
                             Some(c) => (c, Some(name.to_string())),
-                            None => (color.ok_or_else(|| bad("object.gradient", format!("`{name}` isn't a color swatch")))?, None),
+                            None => match color {
+                                Some(Ok(c)) => (c, None),
+                                _ => return Err(bad("object.gradient", format!("`{name}` isn't a color swatch"))),
+                            },
                         }
                     }
-                    None => (color.ok_or_else(|| bad("object.gradient", "a stop needs a color or a swatch"))?, None),
+                    None => match color {
+                        Some(c) => (c.map_err(|e| bad("object.gradient", format!("a stop needs a color or a swatch: {e}")))?, None),
+                        None => return Err(bad("object.gradient", "a stop needs a color or a swatch")),
+                    },
                 };
                 let pct = |k: &str, d: f64| st.get(k).and_then(Value::as_f64).unwrap_or(d).clamp(0.0, 100.0) as f32 / 100.0;
                 v.push(GradientStop {
@@ -200,7 +206,8 @@ fn gradient_cells(s: &mut Session, edit: &GradientEdit, angle: Option<f64>) -> R
 }
 
 pub(super) fn apply_color(s: &mut Session, p: &Value) -> Result<Value> {
-    let color = p.get("color").and_then(parse_color).ok_or_else(|| bad("object.color", "missing or bad color"))?;
+    let color = p.get("color").ok_or_else(|| bad("object.color", "missing or bad color"))?;
+    let color = read_color(color).map_err(|e| bad("object.color", e))?;
     let stroke = str_param(p, "target") == Some("stroke");
     let named = p.get("ids").is_some() || p.get("id").is_some();
     // Formatting Affects Container with cells selected: the cells' fill or the chosen edges' stroke.
@@ -276,7 +283,7 @@ fn color_cells(s: &mut Session, p: &Value, color: designcraft_color::Color, stro
 }
 
 /// A process swatch holding this colour to the precision its name shows (whole CMYK percents,
-/// 0-255 RGB), else a new unnamed one (hidden from the Swatches panel until Add to Swatches):
+/// 0-255 RGB, whole Lab units), else a new unnamed one (hidden from the Swatches panel until Add to Swatches):
 /// values a fraction of a percent apart would otherwise add hidden "C=0 M=50 Y=100 K=0 2" twins.
 fn color_swatch(d: &mut designcraft_doc::Document, color: designcraft_color::Color) -> String {
     if let Some(n) = existing_color_swatch(d, color) {

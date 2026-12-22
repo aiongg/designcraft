@@ -1,6 +1,6 @@
 //! Colour, paint and blend-mode types for DesignCraft.
 //!
-//! Colours keep the model the user picked them in (RGB, CMYK, Gray, HSB is a UI view of RGB), so
+//! Colours keep the model the user picked them in (RGB, CMYK, Gray, Lab; HSB is a UI view of RGB), so
 //! documents don't drift when converting back and forth. Rendering asks for [`Color::to_rgba`].
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
@@ -18,13 +18,31 @@ pub use swatch::{ColorType, Swatch, SwatchValue, default_swatches};
 
 use serde::{Deserialize, Serialize};
 
-/// A colour in its authoring model. Components are 0..=1.
+/// A colour in its authoring model. Components are 0..=1, except [`Color::Lab`]'s.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "model", rename_all = "lowercase")]
 pub enum Color {
-    Rgb { r: f32, g: f32, b: f32 },
-    Cmyk { c: f32, m: f32, y: f32, k: f32 },
-    Gray { k: f32 },
+    Rgb {
+        r: f32,
+        g: f32,
+        b: f32,
+    },
+    Cmyk {
+        c: f32,
+        m: f32,
+        y: f32,
+        k: f32,
+    },
+    Gray {
+        k: f32,
+    },
+    /// CIE L*a*b* (D50): `l` 0..=100, `a` and `b` -128..=127. The values stay as entered; display
+    /// and output convert them ([`cms::Lab::stored`]).
+    Lab {
+        l: f32,
+        a: f32,
+        b: f32,
+    },
 }
 
 impl Default for Color {
@@ -49,16 +67,21 @@ impl Color {
     pub fn gray(k: f32) -> Self {
         Color::Gray { k }
     }
+    /// A stored Lab colour. [`cms::Cms::from_lab`] converts Lab to RGB instead.
+    pub fn lab(l: f32, a: f32, b: f32) -> Self {
+        Color::Lab { l, a, b }
+    }
 
     /// Display (sRGB) colour through the active colour settings ([`cms::active`]): RGB is
     /// converted from the working RGB space, CMYK through the working CMYK profile (relative
-    /// colorimetric). Grey is ink percentage (0 = white).
+    /// colorimetric). Grey is ink percentage (0 = white); Lab needs no profile.
     pub fn to_rgb(&self) -> [f32; 3] {
         match *self {
             Color::Rgb { r, g, b } if cms::rgb_is_srgb() => [r, g, b],
             Color::Cmyk { c, m, y, k } if cms::cmyk_is_device() => cms::naive_cmyk_to_rgb([c, m, y, k]),
             // InDesign's Gray is ink percentage: 0 = white, 1 = black.
             Color::Gray { k } => [1.0 - k; 3],
+            Color::Lab { l, a, b } => cms::lab::lab_to_srgb(cms::Lab::stored(l, a, b)),
             _ => cms::active().display_rgb(self),
         }
     }
@@ -68,6 +91,7 @@ impl Color {
             Color::Rgb { r, g, b } => [r, g, b],
             Color::Cmyk { c, m, y, k } => cms::naive_cmyk_to_rgb([c, m, y, k]),
             Color::Gray { k } => [1.0 - k; 3],
+            Color::Lab { l, a, b } => cms::lab::lab_to_srgb(cms::Lab::stored(l, a, b)),
         }
     }
     /// CIE Lab (D50) through the active colour settings.
@@ -103,9 +127,13 @@ impl Color {
             }
         }
     }
-    /// HSB with hue in degrees 0..360, saturation and brightness 0..1.
+    /// HSB of the display RGB: hue in degrees 0..360, saturation and brightness 0..1.
     pub fn to_hsb(&self) -> [f32; 3] {
-        let [r, g, b] = self.to_rgb();
+        Self::hsb_of(self.to_rgb())
+    }
+    /// HSB of RGB numbers as they are, whatever RGB space they are in: the inverse of
+    /// [`Color::from_hsb`].
+    pub fn hsb_of([r, g, b]: [f32; 3]) -> [f32; 3] {
         let max = r.max(g).max(b);
         let min = r.min(g).min(b);
         let d = max - min;
@@ -195,6 +223,7 @@ impl Color {
             Color::Rgb { .. } => "RGB",
             Color::Cmyk { .. } => "CMYK",
             Color::Gray { .. } => "Grayscale",
+            Color::Lab { .. } => "Lab",
         }
     }
 }

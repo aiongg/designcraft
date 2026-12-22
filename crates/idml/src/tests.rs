@@ -1293,6 +1293,20 @@ fn round_trips_small_document() {
 }
 
 #[test]
+fn lab_swatches_stay_lab_through_a_round_trip() {
+    use designcraft_color::ColorType;
+    let mut d = Document::new(&NewDocument::default());
+    let colors = [("Plum", ColorType::Process, Color::lab(60.0, 40.5, -30.25)), ("Varnish", ColorType::Spot, Color::lab(12.0, -128.0, 127.0))];
+    for (name, color_type, color) in colors {
+        d.swatches.push(Swatch { value: SwatchValue::Color { color, color_type }, ..Swatch::color(name, color) });
+    }
+    let back = import_idml(&export_idml(&d)).unwrap();
+    for (name, color_type, color) in colors {
+        assert_eq!(back.swatch(name).unwrap().value, SwatchValue::Color { color, color_type }, "{name}");
+    }
+}
+
+#[test]
 fn gradient_stops_keep_their_swatches_through_a_round_trip() {
     use designcraft_color::{ColorType, Gradient, GradientKind, GradientStop};
     let mut d = Document::new(&NewDocument::default());
