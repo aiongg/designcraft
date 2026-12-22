@@ -16,46 +16,63 @@ fn gradient_json(name: &str, g: &designcraft_color::Gradient) -> Value {
     json!({"swatch": name, "kind": if g.kind == designcraft_color::GradientKind::Radial { "radial" } else { "linear" }, "stops": stops})
 }
 
+/// The `kind` of a gradient in `cmd`'s params.
+fn gradient_kind(p: &Value, cmd: &str) -> Result<Option<designcraft_color::GradientKind>> {
+    match str_param(p, "kind") {
+        Some("radial") => Ok(Some(designcraft_color::GradientKind::Radial)),
+        Some("linear") => Ok(Some(designcraft_color::GradientKind::Linear)),
+        Some(k) => Err(bad(cmd, format!("unknown kind {k}"))),
+        None => Ok(None),
+    }
+}
+
+/// The `stops` of a gradient in `cmd`'s params.
+fn gradient_stops(doc: &designcraft_doc::Document, stops: &[Value], cmd: &str) -> Result<Vec<designcraft_color::GradientStop>> {
+    let mut v = Vec::new();
+    for st in stops {
+        // A swatch dropped on a stop gives it the swatch's color (a tint's mixed in) and
+        // its inks for print.
+        // A stop naming a swatch that's gone keeps the color given with it.
+        let color = st.get("color").and_then(parse_color);
+        let (color, swatch) = match st.get("swatch").and_then(Value::as_str) {
+            Some(name) => match doc.resolve_color(name, 1.0).filter(|_| designcraft_color::swatch::resolve_gradient(&doc.swatches, name).is_none()) {
+                Some(c) => (c, Some(name.to_string())),
+                None => (color.ok_or_else(|| bad(cmd, format!("`{name}` isn't a color swatch")))?, None),
+            },
+            None => (color.ok_or_else(|| bad(cmd, "a stop needs a color or a swatch"))?, None),
+        };
+        let pct = |k: &str, d: f64| st.get(k).and_then(Value::as_f64).unwrap_or(d).clamp(0.0, 100.0) as f32 / 100.0;
+        v.push(designcraft_color::GradientStop {
+            offset: pct("location", 0.0),
+            color,
+            opacity: pct("opacity", 100.0),
+            midpoint: pct("midpoint", 50.0).clamp(0.13, 0.87),
+            swatch,
+        });
+    }
+    if v.len() < 2 {
+        return Err(bad(cmd, "a gradient needs at least two stops"));
+    }
+    Ok(v)
+}
+
+/// The gradient `{kind?, stops}` of `cmd`'s params.
+pub(crate) fn gradient_param(doc: &designcraft_doc::Document, p: &Value, cmd: &str) -> Result<designcraft_color::Gradient> {
+    let stops = p.get("stops").and_then(Value::as_array).ok_or_else(|| bad(cmd, "a gradient needs stops"))?;
+    let edit = GradientEdit { kind: gradient_kind(p, cmd)?, stops: Some(gradient_stops(doc, stops, cmd)?), reverse: false };
+    Ok(edit.apply(None))
+}
+
+/// The gradient swatch equal to `g`, else a new unnamed one.
+pub(crate) fn gradient_swatch_of(d: &mut designcraft_doc::Document, g: &designcraft_color::Gradient) -> String {
+    gradient_swatch(d, String::new(), None, g)
+}
+
 pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
-    use designcraft_color::{GradientKind, GradientStop};
-    let kind = match str_param(p, "kind") {
-        Some("radial") => Some(GradientKind::Radial),
-        Some("linear") => Some(GradientKind::Linear),
-        Some(k) => return Err(bad("object.gradient", format!("unknown kind {k}"))),
-        None => None,
-    };
+    const ID: &str = "object.gradient";
+    let kind = gradient_kind(p, ID)?;
     let stops = match p.get("stops").and_then(Value::as_array) {
-        Some(a) => {
-            let doc = &s.doc()?.doc;
-            let mut v = Vec::new();
-            for st in a {
-                // A swatch dropped on a stop gives it the swatch's color (a tint's mixed in) and
-                // its inks for print.
-                // A stop naming a swatch that's gone keeps the color given with it.
-                let color = st.get("color").and_then(parse_color);
-                let (color, swatch) = match st.get("swatch").and_then(Value::as_str) {
-                    Some(name) => {
-                        match doc.resolve_color(name, 1.0).filter(|_| designcraft_color::swatch::resolve_gradient(&doc.swatches, name).is_none()) {
-                            Some(c) => (c, Some(name.to_string())),
-                            None => (color.ok_or_else(|| bad("object.gradient", format!("`{name}` isn't a color swatch")))?, None),
-                        }
-                    }
-                    None => (color.ok_or_else(|| bad("object.gradient", "a stop needs a color or a swatch"))?, None),
-                };
-                let pct = |k: &str, d: f64| st.get(k).and_then(Value::as_f64).unwrap_or(d).clamp(0.0, 100.0) as f32 / 100.0;
-                v.push(GradientStop {
-                    offset: pct("location", 0.0),
-                    color,
-                    opacity: pct("opacity", 100.0),
-                    midpoint: pct("midpoint", 50.0).clamp(0.13, 0.87),
-                    swatch,
-                });
-            }
-            if v.len() < 2 {
-                return Err(bad("object.gradient", "a gradient needs at least two stops"));
-            }
-            Some(v)
-        }
+        Some(a) => Some(gradient_stops(&s.doc()?.doc, a, ID)?),
         None => None,
     };
     let reverse = p.get("reverse").and_then(Value::as_bool).unwrap_or(false);
@@ -76,17 +93,21 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
         }
         return gradient_cells(s, &edit, angle);
     }
-    let ids = crate::cmd::targets(s, p)?;
+    let d = &s.doc()?.doc;
+    let objects = crate::cmd::paint::paint_targets(s, p, ID)?.gradient_objects(d)?;
+    if (from.is_some() || to.is_some()) && objects.iter().any(|o| o.is_anchored(d)) {
+        return Err(bad(ID, "a gradient vector applies to objects on a page; use angle for an anchored object"));
+    }
     s.edit(|d, _| {
         let mut out = Value::Null;
-        for id in &ids {
-            let Some(it) = d.item(*id) else { continue };
-            let cur_name = if stroke { it.stroke.swatch.clone() } else { it.fill.swatch.clone() };
+        for target in &objects {
+            let Some(it) = target.item(d) else { continue };
+            let (xf, cur_name) = (it.xf, if stroke { it.stroke.swatch.clone() } else { it.fill.swatch.clone() });
             let cur = designcraft_color::swatch::resolve_gradient(&d.swatches, &cur_name).cloned();
             let g = edit.apply(cur.as_ref());
             let name = gradient_swatch(d, cur_name, cur.as_ref(), &g);
-            let inv = d.find(*id).map(|l| d.parent_xf(&l)).zip(d.item(*id).map(|i| i.xf)).map(|(pxf, xf)| (pxf * xf).inverse());
-            let Some(it) = d.item_mut(*id) else { continue };
+            let inv = d.find(target.id()).map(|l| (d.parent_xf(&l) * xf).inverse());
+            let Some(it) = target.item_mut(d) else { continue };
             // The fill's or the stroke's paint: swatch, tint, angle, vector.
             let (swatch, tint, g_angle, g_vector) = if stroke {
                 (&mut it.stroke.swatch, &mut it.stroke.tint, &mut it.stroke.gradient_angle, &mut it.stroke.gradient_vector)
@@ -202,7 +223,7 @@ fn gradient_cells(s: &mut Session, edit: &GradientEdit, angle: Option<f64>) -> R
 pub(super) fn apply_color(s: &mut Session, p: &Value) -> Result<Value> {
     let color = p.get("color").and_then(parse_color).ok_or_else(|| bad("object.color", "missing or bad color"))?;
     let stroke = str_param(p, "target") == Some("stroke");
-    let named = p.get("ids").is_some() || p.get("id").is_some();
+    let named = ["ids", "id", "anchored"].iter().any(|k| p.get(k).is_some());
     // Formatting Affects Container with cells selected: the cells' fill or the chosen edges' stroke.
     if !named && p.get("cells").and_then(Value::as_bool).unwrap_or(false) && s.doc()?.selection.cells.is_some() {
         return color_cells(s, p, color, stroke);
@@ -222,15 +243,39 @@ pub(super) fn apply_color(s: &mut Session, p: &Value) -> Result<Value> {
             Ok(json!({"swatch": name, "newObject": true}))
         });
     }
-    let (ids, texts) = if text { (vec![], crate::cmd::text::format_targets_pub(s)) } else { (crate::cmd::targets(s, p)?, vec![]) };
+    let texts = if text { crate::cmd::text::format_targets_pub(s) } else { vec![] };
     if text && texts.is_empty() {
         return Err(bad("object.color", "select the text to colour"));
+    }
+    if !text {
+        // Checked before the edit: a refused colour leaves no new swatch behind.
+        use crate::cmd::paint::FillPaint;
+        let targets = crate::cmd::paint::paint_targets(s, p, "object.color")?;
+        let d = &s.doc()?.doc;
+        if stroke {
+            let objects = targets.stroked(d)?;
+            return s.edit(|d, _| {
+                let name = color_swatch(d, color);
+                for it in &objects {
+                    if let Some(it) = it.item_mut(d) {
+                        (it.stroke.swatch, it.stroke.tint) = (name.clone(), 1.0);
+                    }
+                }
+                Ok(json!({"swatch": name}))
+            });
+        }
+        let filled = targets.filled(d, FillPaint::Colour)?;
+        return s.edit(|d, _| {
+            let name = color_swatch(d, color);
+            let mut out = filled.apply(d, |fill| (fill.swatch, fill.tint) = (name.clone(), 1.0));
+            out["swatch"] = json!(name);
+            Ok(out)
+        });
     }
     // A caret: the colour is for the next typing (once the swatch exists).
     let caret = matches!(texts.as_slice(), [t] if t.range.is_empty());
     let r = s.edit(|d, _| {
         let name = color_swatch(d, color);
-        color_items(d, &ids, &name, stroke);
         if !caret {
             let a = if stroke {
                 CharAttrs { stroke: Some(name.clone()), stroke_tint: Some(1.0), ..Default::default() }
@@ -278,7 +323,7 @@ fn color_cells(s: &mut Session, p: &Value, color: designcraft_color::Color, stro
 /// A process swatch holding this colour to the precision its name shows (whole CMYK percents,
 /// 0-255 RGB), else a new unnamed one (hidden from the Swatches panel until Add to Swatches):
 /// values a fraction of a percent apart would otherwise add hidden "C=0 M=50 Y=100 K=0 2" twins.
-fn color_swatch(d: &mut designcraft_doc::Document, color: designcraft_color::Color) -> String {
+pub(crate) fn color_swatch(d: &mut designcraft_doc::Document, color: designcraft_color::Color) -> String {
     if let Some(n) = existing_color_swatch(d, color) {
         return n;
     }
@@ -310,20 +355,6 @@ fn existing_color_swatch(d: &designcraft_doc::Document, color: designcraft_color
                 .find(|w| process(w).is_some_and(|c| std::mem::discriminant(&c) == std::mem::discriminant(&color) && value_name(c) == shown))
         })
         .map(|w| w.name.clone())
-}
-
-fn color_items(d: &mut designcraft_doc::Document, ids: &[designcraft_doc::ItemId], name: &str, stroke: bool) {
-    for id in ids {
-        if let Some(it) = d.item_mut(*id) {
-            if stroke {
-                it.stroke.swatch = name.to_string();
-                it.stroke.tint = 1.0;
-            } else {
-                it.fill.swatch = name.to_string();
-                it.fill.tint = 1.0;
-            }
-        }
-    }
 }
 
 /// The Eyedropper on a placed image: the colour the page shows under the pointer, as an unnamed

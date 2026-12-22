@@ -1,3 +1,4 @@
+mod apply_paint;
 #[cfg(not(target_arch = "wasm32"))]
 mod book_export;
 #[cfg(not(target_arch = "wasm32"))]
