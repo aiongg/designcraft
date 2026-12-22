@@ -113,10 +113,7 @@ impl SwatchSite {
     /// Whether [`SwatchUsage::objects`] counts the place: an item, a text, table or note, or the footnote rule.
     fn in_objects(self) -> bool {
         use SwatchSite as S;
-        matches!(
-            self,
-            S::Fill | S::Stroke | S::Effect | S::Frame | S::Graphic | S::Table | S::Text | S::Paragraph | S::Anchored | S::FootnoteRule
-        )
+        matches!(self, S::Fill | S::Stroke | S::Effect | S::Frame | S::Graphic | S::Table | S::Text | S::Paragraph | S::Anchored | S::FootnoteRule)
     }
 }
 
@@ -342,14 +339,8 @@ impl<'a> Names<'a> {
                 self.paint(part, true, v);
             }
         }
-        for v in [
-            &mut c.underline_color,
-            &mut c.strikethrough_color,
-            &mut c.kenten_fill,
-            &mut c.kenten_stroke,
-            &mut c.ruby_fill,
-            &mut c.ruby_stroke,
-        ] {
+        for v in [&mut c.underline_color, &mut c.strikethrough_color, &mut c.kenten_fill, &mut c.kenten_stroke, &mut c.ruby_fill, &mut c.ruby_stroke]
+        {
             self.o(v);
         }
     }
