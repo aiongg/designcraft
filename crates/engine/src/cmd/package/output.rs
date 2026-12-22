@@ -172,40 +172,10 @@ impl OutputRoot {
     /// permissions of `from`. The file isn't opened again: what is at its path now may be
     /// something else (a link put there since), and the package must hold what the document used.
     pub(super) fn copy(&self, from: &Path, bytes: &[u8], to: &Path) -> Result<()> {
-        if self.validate_file_entry(to)?
-            && std::fs::canonicalize(to).is_ok_and(|target| std::fs::canonicalize(from).is_ok_and(|source| source == target))
-        {
-            // The destination is the font's own file: nothing to write while it still holds what
-            // was loaded. Overwriting it with the loaded bytes would undo a change made since, and
-            // leaving it would package that change instead of the font the document used.
-            if same_contents(to, bytes) {
-                return Ok(());
-            }
-            return Err(path_error(to, "the font file changed on disk after it was loaded, and this is that file; package to another folder"));
-        }
+        self.validate_file_entry(to)?;
         // What was loaded is copied even when its file has gone since.
         let permissions = std::fs::metadata(from).ok().map(|m| m.permissions());
         let file = self.temporary_file(to, permissions)?;
         self.persist(file, bytes, to)
     }
-}
-
-/// Whether the file at `path` holds exactly `bytes` (read only as far as they go).
-fn same_contents(path: &Path, bytes: &[u8]) -> bool {
-    use std::io::Read;
-    let Ok(mut file) = std::fs::File::open(path) else { return false };
-    if file.metadata().map_or(true, |m| m.len() != bytes.len() as u64) {
-        return false;
-    }
-    // Fixed-size chunks: no second font-sized buffer.
-    let mut chunk = [0u8; 64 * 1024];
-    for expected in bytes.chunks(chunk.len()) {
-        let got = &mut chunk[..expected.len()];
-        if file.read_exact(got).is_err() || got != expected {
-            return false;
-        }
-    }
-    // A file that grew since the length check is not the same.
-    let mut extra = [0u8; 1];
-    matches!(file.read(&mut extra), Ok(0))
 }

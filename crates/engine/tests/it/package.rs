@@ -252,3 +252,25 @@ fn a_placed_pdf_that_was_not_looked_through_says_so() {
         }
     }
 }
+
+/// An embedded image that only non-printing content uses stays in the packaged document and in its IDML copy when such
+/// content's files are left out, so it does not count as left out.
+#[test]
+fn an_embedded_image_is_never_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let photo = file(dir.path(), "photo.png", png(200, 99));
+    let mut s = Session::new();
+    run(&mut s, "file.new", json!({"title": "Hidden"}));
+    let placed = place(&mut s, &photo);
+    run(&mut s, "links.embed", json!({"asset": placed["asset"]}));
+    let st = s.doc_mut().unwrap();
+    let id = designcraft_doc::ItemId(placed["id"].as_u64().unwrap());
+    std::sync::Arc::make_mut(&mut st.doc).item_mut(id).unwrap().nonprinting = true;
+    st.bump_revision();
+    let out = dir.path().join("Out");
+    let made = run(&mut s, "file.package", json!({"dir": out, "includeHidden": false}));
+    assert_eq!(made["leftOut"]["links"], 0, "{made}");
+    let idml = std::fs::read(out.join("Hidden.idml")).unwrap();
+    let copy = designcraft_idml::import_idml_with(&idml, &|_| None).unwrap();
+    assert!(!copy.assets.is_empty() && copy.assets.values().all(|a| !a.data.is_empty()));
+}

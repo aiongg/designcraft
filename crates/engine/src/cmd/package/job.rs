@@ -192,6 +192,8 @@ struct Prepared {
     cache: Arc<Cache>,
     _fonts: Option<Arc<FontScope>>,
     used: Used,
+    /// How many files only hidden or nonprinting content uses, when that is left out.
+    left_links: usize,
     /// The files to copy into `Links`.
     links: Vec<AssetId>,
     rows: Vec<Value>,
@@ -477,7 +479,10 @@ impl PackageJob {
         let unsure: Vec<String> =
             unsure.map(|name| format!("{name} was not looked at completely; it may use other fonts it does not embed")).collect();
         warnings.extend(unsure.iter().cloned());
-        let mut left_out: Vec<String> = used.left_out.iter().filter_map(|id| doc.assets.get(id)).map(|a| a.name.clone()).collect();
+        // An embedded image is in the packaged document all the same.
+        let left_links = linked_assets(&doc, &used.left_out);
+        let mut left_out: Vec<String> = left_links.iter().filter_map(|id| doc.assets.get(id)).map(|a| a.name.clone()).collect();
+        let left_links = left_out.len();
         let left_fonts = if contents.include_hidden { Vec::new() } else { left_out_fonts(&doc, &cache, &used) };
         left_out.extend(left_fonts);
         let shown = file.and_then(Path::file_name).map_or_else(|| "not saved".to_owned(), |n| n.to_string_lossy().into_owned());
@@ -501,15 +506,15 @@ impl PackageJob {
             issues,
             left_out,
         };
-        Ok(Prepared { doc, path, cache, _fonts: fonts_scope, used, links, rows, fonts, section, warnings, pdf })
+        Ok(Prepared { doc, path, cache, _fonts: fonts_scope, used, left_links, links, rows, fonts, section, warnings, pdf })
     }
 
     /// Writes a document and its files into the staging folder.
     fn write(&self, stage: &Staging, out: &mut Written, base: &str, m: &mut Prepared, progress: &Progress) -> Result<()> {
         let (root, contents) = (&stage.root, self.options.contents);
         let (links_before, fonts_before, of) = (out.links.files.len(), out.fonts.files.len(), m.links.len());
-        out.left_links += m.used.left_out.len();
-        out.left_fonts += m.section.left_out.len() - m.used.left_out.len();
+        out.left_links += m.left_links;
+        out.left_fonts += m.section.left_out.len() - m.left_links;
         let relink = if contents.update_links { Relink::Beside(LINKS_FOLDER) } else { Relink::Keep };
         let mut next = |n: usize| progress.step(Step::Links { at: n + 1, of });
         let linked = out.links.copy(root, &m.doc, &m.links, relink, &mut next).map_err(during("Links"))?;
@@ -549,8 +554,8 @@ impl PackageJob {
             // The images are in Links beside it: link them there, without embedded copies. One the
             // document embeds has no file there, so it stays embedded whatever file it came from.
             let mut linked = packed.clone();
-            for id in &m.used.assets {
-                if let Some(a) = linked.assets.get_mut(id).filter(|a| embedded_copy(a)) {
+            for a in linked.assets.values_mut() {
+                if embedded_copy(a) {
                     Arc::make_mut(a).set_link(None, None);
                 }
             }
