@@ -47,45 +47,12 @@ pub(super) fn take(app: &mut DesignApp, ctx: &egui::Context, at: Pos2) -> bool {
     false
 }
 
-/// Writes the selection as a snippet file of its own and hands it to the system's drag, after which it is removed.
+/// Hands the selection, as a snippet file, to the drag of the system.
 #[cfg(not(target_arch = "wasm32"))]
 fn start(app: &mut DesignApp) -> Result<(), String> {
     let written = app.session.execute("snippet.export", &serde_json::json!({"format": "idms"})).map_err(|e| e.to_string())?;
     let bytes = designcraft_engine::cmd::base64_decode(written["base64"].as_str().unwrap_or_default());
-    let folder = std::env::temp_dir().join("designcraft-snippets");
-    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    remove_leftovers(&folder);
-    let path = write_new(&folder, &designcraft_engine::cmd::snippet_name(&app.session), &bytes).map_err(|e| e.to_string())?;
+    let name = format!("{}.{}", designcraft_engine::cmd::snippet_name(&app.session), designcraft_engine::cmd::SNIPPET_EXTENSION);
     let begin = app.services.begin_file_drag.as_mut().ok_or("no file drag")?;
-    let file = path.clone();
-    let remove = move || drop(std::fs::remove_file(&file));
-    begin(&path, Box::new(remove)).inspect_err(|_| drop(std::fs::remove_file(&path)))
-}
-
-/// Writes `bytes` to `name`.idms in `folder`, or to the first free `name 2.idms`, `name 3.idms`….
-#[cfg(not(target_arch = "wasm32"))]
-fn write_new(folder: &std::path::Path, name: &str, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
-    use std::io::Write;
-    let extension = designcraft_engine::cmd::SNIPPET_EXTENSION;
-    let mut n = 1u32;
-    loop {
-        let path = folder.join(if n == 1 { format!("{name}.{extension}") } else { format!("{name} {n}.{extension}") });
-        match std::fs::File::create_new(&path) {
-            Ok(mut file) => return file.write_all(bytes).map(|()| path),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 10_000 => n += 1,
-            Err(e) => return Err(e),
-        }
-    }
-}
-
-/// Removes the files a drag of an earlier run left in `folder`. One of today may still be carried by another window.
-#[cfg(not(target_arch = "wasm32"))]
-fn remove_leftovers(folder: &std::path::Path) {
-    const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
-    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-        let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > DAY);
-        if old {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
+    begin(&name, bytes)
 }

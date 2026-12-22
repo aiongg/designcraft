@@ -82,9 +82,9 @@ pub type WindowFrameFn = Box<dyn FnMut()>;
 /// the window's `inner_rect`. `None` when the system doesn't say.
 pub type PointerFn = Box<dyn Fn() -> Option<egui::Pos2>>;
 
-/// Starts a drag of the system that carries a copy of the file at the path, to a folder or another window. It returns once
-/// the drag has begun, or says why it can't; the second argument is called when the drag is over, however it ended.
-pub type BeginFileDragFn = Box<dyn FnMut(&std::path::Path, Box<dyn FnOnce()>) -> Result<(), String>>;
+/// Starts a drag of the system that carries a file of this name and these bytes, to a folder or another window. It returns
+/// once the drag has begun, or says why it can't. A platform that needs a file on the disk for it makes and removes it.
+pub type BeginFileDragFn = Box<dyn FnMut(&str, Vec<u8>) -> Result<(), String>>;
 
 /// Makes the capture a screen colour pick reads instead of the platform's: a fixed one in tests.
 pub type ScreenCaptureFn = Box<dyn Fn() -> Box<dyn craft_color_ui::ui::CaptureSource>>;
