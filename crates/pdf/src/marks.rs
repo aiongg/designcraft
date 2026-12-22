@@ -103,7 +103,7 @@ fn lay_out(marks: &Marks, trim: Rect, bleed: Rect, gap: f64) -> Result<Layout, c
 
 /// The width the marks' lines are drawn at.
 fn weight(marks: &Marks) -> f64 {
-    marks.weight.max(Marks::MIN_WEIGHT).min(Marks::MAX_WEIGHT)
+    marks.weight.clamp(Marks::MIN_WEIGHT, Marks::MAX_WEIGHT)
 }
 
 /// Two strokes at each corner of `at`, on the lines of its sides, running outward for `len` from `gap` past `trim`.
