@@ -217,6 +217,45 @@ fn type_attributes_reach_another_document_as_they_looked() {
     assert_eq!(look(d, target, 0).1.tracking, look(&source, lone_story, 0).1.tracking);
 }
 
+/// A swatch that clashes is numbered once, however many targets one apply has and however many times the loaded
+/// Eyedropper is used.
+#[test]
+fn a_clashing_swatch_from_another_document_comes_in_once() {
+    let mut s = session();
+    let brand = |s: &mut Session, m: u32| exec(s, "swatch.create", json!({"name": "Brand", "color": {"c": 0, "m": m, "y": m, "k": 0}}));
+    brand(&mut s, 100);
+    let shape = rect(&mut s, 50.0, "Brand");
+    let (frame, story) = text(&mut s, 200.0, "Title");
+    exec(&mut s, "text.select", json!({"story": story.0, "anchor": 0, "focus": 5}));
+    exec(&mut s, "type.char", json!({"attrs": {"fill": "Brand"}}));
+    exec(&mut s, "file.new", json!({"facingPages": false}));
+    brand(&mut s, 80);
+    let named = |s: &Session| doc(s).swatches.iter().filter(|w| w.name.starts_with("Brand")).count();
+
+    let shapes = [50.0, 150.0, 250.0, 350.0].map(|x| rect(&mut s, x, "[Paper]"));
+    exec(&mut s, "eyedropper.pickUp", json!({"from": shape.0, "doc": 0, "apply": false}));
+    exec(&mut s, "eyedropper.apply", json!({"to": [shapes[0].0, shapes[1].0, shapes[2].0]}));
+    exec(&mut s, "eyedropper.apply", json!({"to": shapes[3].0}));
+    assert_eq!(named(&s), 2, "this document's and the source's");
+    let fill = item(&s, shapes[0]).fill.swatch.clone();
+    assert_ne!(fill, "Brand");
+    assert!(shapes.iter().all(|id| item(&s, *id).fill.swatch == fill));
+
+    // Three table cells at once, then a text of its own.
+    let r = exec(&mut s, "frame.create", json!({"rect": [50, 200, 450, 300], "content": "text"}));
+    let table = exec(&mut s, "table.insert", json!({"rows": 1, "cols": 3}))["table"].as_u64().unwrap();
+    exec(&mut s, "table.select", json!({"rows": [0, 0], "cols": [0, 2]}));
+    exec(&mut s, "eyedropper.pickUp", json!({"from": {"frame": frame.0, "point": [55, 208]}, "doc": 0, "apply": true}));
+    let (_, own) = text(&mut s, 350.0, "Own");
+    exec(&mut s, "text.select", json!({"story": own.0, "anchor": 0, "focus": 3}));
+    exec(&mut s, "eyedropper.apply", json!({}));
+    assert_eq!(named(&s), 2);
+    let cells = doc(&s).story(StoryId(r["story"].as_u64().unwrap())).unwrap().find_table(table).unwrap();
+    assert_eq!(cells.cells.len(), 3);
+    assert!(cells.cells.iter().all(|c| c.text.char_format_at(0).over.fill.as_deref() == Some(fill.as_str())));
+    assert_eq!(look(doc(&s), own, 0).1.fill, fill);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Generated cases against a model: each attribute of the target is the source's when its option was on at every step that
 // can restrict it, and its own otherwise.

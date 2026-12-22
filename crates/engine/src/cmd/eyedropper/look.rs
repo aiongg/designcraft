@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use designcraft_color::Color;
-use designcraft_doc::{Document, Effects, Fill, Item, ItemId, LayerId, Levels, NewObjectColors, Shape, Stroke, SwatchAdoption, SwatchClash};
+use designcraft_doc::{Document, Effects, Fill, Item, ItemId, LayerId, Levels, NewObjectColors, Shape, Stroke, SwatchAdoption};
 
 use super::Slot;
 use super::options::{Attr, Attrs};
@@ -103,7 +103,7 @@ impl Look {
     }
 
     /// This look with its swatches brought into `d` from `library`, the source's swatches.
-    fn adopted(&self, d: &mut Document, library: &Document, clash: SwatchClash) -> Look {
+    fn adopted(&self, d: &mut Document, library: &Document, swatches: &mut SwatchAdoption) -> Look {
         let mut look = self.clone();
         // The sampled colour stands in below; the swatch under it isn't wanted.
         match look.sampled {
@@ -111,7 +111,7 @@ impl Look {
             Some((Slot::Stroke, _)) => look.item.stroke.swatch = designcraft_color::swatch::NONE.into(),
             None => {}
         }
-        d.adopt_item_styles_and_swatches(library, std::slice::from_mut(&mut look.item), &mut SwatchAdoption::new(clash));
+        d.adopt_item_styles_and_swatches(library, std::slice::from_mut(&mut look.item), swatches);
         match look.sampled {
             Some((Slot::Fill, c)) if look.on.has(Attr::FillColor) => look.item.fill.swatch = crate::cmd::style::color_swatch(d, c),
             Some((Slot::Stroke, c)) if look.on.has(Attr::StrokeColor) => look.item.stroke.swatch = crate::cmd::style::color_swatch(d, c),
@@ -129,8 +129,8 @@ impl Look {
     }
 
     /// Give objects `ids` of `d` these attributes. Whether any of them changed.
-    pub(super) fn apply(&self, d: &mut Document, library: &Document, clash: SwatchClash, ids: &[ItemId]) -> bool {
-        let look = self.adopted(d, library, clash);
+    pub(super) fn apply(&self, d: &mut Document, library: &Document, swatches: &mut SwatchAdoption, ids: &[ItemId]) -> bool {
+        let look = self.adopted(d, library, swatches);
         let mut changed = false;
         for id in ids {
             let Some(mut it) = d.item(*id).cloned() else { continue };
@@ -144,8 +144,8 @@ impl Look {
     }
 
     /// Give the colours and stroke new objects are drawn with these attributes. Whether they changed.
-    pub(super) fn apply_to_new_objects(&self, d: &mut Document, library: &Document, clash: SwatchClash) -> bool {
-        let look = self.adopted(d, library, clash);
+    pub(super) fn apply_to_new_objects(&self, d: &mut Document, library: &Document, swatches: &mut SwatchAdoption) -> bool {
+        let look = self.adopted(d, library, swatches);
         let old = d.settings.new_object.clone();
         let mut it = plain_item();
         let NewObjectColors {
@@ -205,7 +205,13 @@ impl Look {
 
     /// The fill's or the stroke's swatch and, when it is copied, its tint, for text: the swatch as `d` has it, brought in
     /// from `library`. None when this look has no colour there.
-    pub(super) fn text_color(&self, d: &mut Document, library: &Document, clash: SwatchClash, slot: Slot) -> Option<(String, Option<f32>)> {
+    pub(super) fn text_color(
+        &self,
+        d: &mut Document,
+        library: &Document,
+        swatches: &mut SwatchAdoption,
+        slot: Slot,
+    ) -> Option<(String, Option<f32>)> {
         let (color, tint) = slot.attrs();
         if !self.on.has(color) {
             return None;
@@ -217,9 +223,8 @@ impl Look {
         let name = match self.sampled {
             Some((s, c)) if s == slot => crate::cmd::style::color_swatch(d, c),
             _ => {
-                let mut op = SwatchAdoption::new(clash);
-                d.adopt_swatches(&library.swatches, BTreeSet::from([swatch.clone()]), &mut op);
-                op.renamed.get(swatch).unwrap_or(swatch).clone()
+                d.adopt_swatches(&library.swatches, BTreeSet::from([swatch.clone()]), swatches);
+                swatches.renamed.get(swatch).unwrap_or(swatch).clone()
             }
         };
         Some((name, self.on.has(tint).then_some(amount)))

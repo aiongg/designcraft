@@ -8,9 +8,11 @@ mod options;
 mod tests;
 mod type_look;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use designcraft_doc::{CellAddr, CharAttrs, CharFormat, Document, ItemId, Selection, SpreadRef, StoryId, SwatchClash, TextSel};
+use designcraft_color::Swatch;
+use designcraft_doc::{CellAddr, CharAttrs, CharFormat, Document, ItemId, Selection, SpreadRef, StoryId, SwatchAdoption, SwatchClash, TextSel};
 use designcraft_geom::Point;
 use designcraft_tools::EyedropperLoad;
 use serde_json::{Value, json};
@@ -109,6 +111,46 @@ impl Loaded {
     /// The source document's own swatches are used as they are now; another's come in under the clash rule.
     fn clash(&self, s: &Session) -> SwatchClash {
         if s.active().is_some_and(|d| d.uid == self.doc) { SwatchClash::Keep } else { SwatchClash::Number }
+    }
+
+    /// The adoption one operation on the active document brings its swatches in with. A swatch an earlier click brought in
+    /// under a numbered name keeps that name, so clicking object after object doesn't number it again.
+    fn adoption(&self, s: &Session) -> Result<SwatchAdoption> {
+        let d = &s.doc()?.doc;
+        let mut op = SwatchAdoption::new(self.clash(s));
+        let mut seen = HashSet::new();
+        // What a swatch is made from comes before it, so it is compared by the names those have here.
+        let mut todo: Vec<(&Swatch, bool)> = self.library.swatches.iter().map(|w| (w, false)).collect();
+        while let Some((w, ready)) = todo.pop() {
+            if !ready {
+                if seen.insert(w.name.as_str()) {
+                    todo.push((w, true));
+                    todo.extend(w.references().iter().filter_map(|n| self.library.swatch(n)).map(|w| (w, false)));
+                }
+                continue;
+            }
+            let Some(here) = d.swatch(&w.name) else { continue };
+            if here.locked || w.is_special() || op.clash == SwatchClash::Keep && !w.hidden {
+                continue;
+            }
+            let mut w = w.clone();
+            w.map_references(&mut |n| {
+                if let Some(new) = op.renamed.get(n.as_str()) {
+                    n.clone_from(new);
+                }
+            });
+            if here.same_definition(&w) {
+                continue;
+            }
+            let numbered = |name: &str| {
+                let n = name.strip_prefix(w.name.as_str()).and_then(|rest| rest.strip_prefix(' '));
+                n.is_some_and(|n| n.parse::<usize>().is_ok())
+            };
+            if let Some(before) = d.swatches.iter().find(|x| numbered(&x.name) && x.same_definition(&w)) {
+                op.renamed.insert(w.name.clone(), before.name.clone());
+            }
+        }
+        Ok(op)
     }
 
     fn on(&self) -> Attrs {
@@ -512,7 +554,7 @@ fn locked(d: &Document, id: ItemId) -> bool {
 
 /// Give objects `ids` the look, leaving out the locked ones and the one it came from.
 fn apply_to_objects(s: &mut Session, l: &Loaded, look: &Look, ids: &[ItemId], select: bool) -> Result<Applied> {
-    let clash = l.clash(s);
+    let mut swatches = l.adoption(s)?;
     let st = s.doc()?;
     let from_here = st.uid == l.doc;
     let source = |id: ItemId| from_here && matches!(l.source, Source::Object(src) | Source::Graphic(src) if src == id);
@@ -525,7 +567,7 @@ fn apply_to_objects(s: &mut Session, l: &Loaded, look: &Look, ids: &[ItemId], se
         return if others.is_empty() { Ok((0, None)) } else { Err(EngineError::Other(LOCKED.into())) };
     }
     let mut d = (*st.doc).clone();
-    let changed = look.apply(&mut d, &l.library, clash, &open);
+    let changed = look.apply(&mut d, &l.library, &mut swatches, &open);
     finish(s, d, changed, select.then(|| Selection::items(open.clone())))?;
     Ok(applied_to_objects(open.len()))
 }
@@ -538,14 +580,14 @@ fn apply_color_to_text(s: &mut Session, l: &Loaded, look: &Look, slot: Slot) -> 
             Slot::Stroke => NO_STROKE.into(),
         }));
     }
-    let clash = l.clash(s);
+    let mut swatches = l.adoption(s)?;
     let targets = super::text::format_targets_pub(s);
     let mut d = (*s.doc()?.doc).clone();
-    let swatches = d.swatches.len();
-    let (swatch, tint) = look.text_color(&mut d, &l.library, clash, slot).ok_or_else(|| EngineError::Other(NONE_CHOSEN.into()))?;
+    let swatches_before = d.swatches.len();
+    let (swatch, tint) = look.text_color(&mut d, &l.library, &mut swatches, slot).ok_or_else(|| EngineError::Other(NONE_CHOSEN.into()))?;
     if matches!(targets.as_slice(), [t] if t.range.is_empty()) {
         // A caret: the colour is for the next typing, once its swatch exists.
-        let added = d.swatches.len() != swatches;
+        let added = d.swatches.len() != swatches_before;
         finish(s, d, added, None)?;
         let (color_key, tint_key) = if slot == Slot::Fill { ("fill", "fillTint") } else { ("stroke", "strokeTint") };
         let mut attrs = serde_json::Map::from_iter([(color_key.to_string(), json!(swatch))]);
@@ -575,7 +617,7 @@ fn apply_color_to_text(s: &mut Session, l: &Loaded, look: &Look, slot: Slot) -> 
 
 /// Give `targets` the type attributes in `on`.
 fn apply_to_text(s: &mut Session, l: &Loaded, look: &TypeLook, on: Attrs, targets: &[Target], selection: Option<Selection>) -> Result<Applied> {
-    let clash = l.clash(s);
+    let mut swatches = l.adoption(s)?;
     let st = s.doc()?;
     // A story is locked with its first frame.
     let frame = |t: &Target| st.doc.story(t.story).and_then(|story| story.frames.first().copied());
@@ -585,7 +627,7 @@ fn apply_to_text(s: &mut Session, l: &Loaded, look: &TypeLook, on: Attrs, target
     let mut d = (*st.doc).clone();
     let mut changed = false;
     for t in targets {
-        changed |= look.apply(&mut d, &l.library, clash, t, on);
+        changed |= look.apply(&mut d, &l.library, &mut swatches, t, on);
     }
     if changed {
         s.typing_format = None;
@@ -602,9 +644,9 @@ fn apply_to_selection(s: &mut Session, l: &Loaded, slot: Slot) -> Result<Applied
         Load::Object(look) if !sel.items.is_empty() => apply_to_objects(s, l, look, &sel.items, false),
         Load::Object(look) if sel.text.is_some() || sel.cells.is_some() => apply_color_to_text(s, l, look, slot),
         Load::Object(look) => {
-            let clash = l.clash(s);
+            let mut swatches = l.adoption(s)?;
             let mut d = (*s.doc()?.doc).clone();
-            let changed = look.apply_to_new_objects(&mut d, &l.library, clash);
+            let changed = look.apply_to_new_objects(&mut d, &l.library, &mut swatches);
             finish(s, d, changed, None)?;
             Ok((0, changed.then(|| "New objects take its fill and stroke".into())))
         }

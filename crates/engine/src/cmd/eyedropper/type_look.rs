@@ -9,7 +9,7 @@
 use std::ops::Range;
 
 use designcraft_doc::story::{BASIC_PARAGRAPH, CharFormat, CharRun, NO_CHAR_STYLE, ParaFormat};
-use designcraft_doc::{CharAttrs, CharProps, Document, ParaAttrs, ParaProps, Story, StoryId, Styles, SwatchAdoption, SwatchClash};
+use designcraft_doc::{CharAttrs, CharProps, Document, ParaAttrs, ParaProps, Story, StoryId, Styles, SwatchAdoption};
 
 use super::options::{Attr, Attrs, char_option, para_option};
 use crate::cmd::text::Target;
@@ -67,9 +67,9 @@ impl TypeLook {
     }
 
     /// Give `target` of `d` the attributes in `on`: its characters the character attributes, and the paragraphs it touches
-    /// the paragraph attributes. The styles and swatches they name come from `library`, the source's. Whether the text
-    /// changed.
-    pub fn apply(&self, d: &mut Document, library: &Document, clash: SwatchClash, target: &Target, on: Attrs) -> bool {
+    /// the paragraph attributes. The styles and swatches they name come from `library`, the source's; `swatches` is
+    /// shared by the targets of one operation. Whether the text changed.
+    pub fn apply(&self, d: &mut Document, library: &Document, swatches: &mut SwatchAdoption, target: &Target, on: Attrs) -> bool {
         let on = self.on.and(on);
         let (para_on, char_on) = (para_fields(on), char_fields(on));
         // As a text of its own, which takes the names its styles and swatches have in this document.
@@ -84,7 +84,7 @@ impl TypeLook {
             vec![ParaFormat { style: if para_style { self.para_style.as_str() } else { BASIC_PARAGRAPH }.into(), para, ..Default::default() }];
         let style = if char_style { self.char_style.as_str() } else { NO_CHAR_STYLE }.into();
         look.chars = vec![CharRun { len: 1, format: CharFormat { style, over: chars } }];
-        d.adopt_text_styles_and_swatches(library, &mut look, &mut SwatchAdoption::new(clash));
+        d.adopt_text_styles_and_swatches(library, &mut look, swatches);
         let (Some(look_para), Some(look_chars)) = (look.paras.first(), look.chars.first().map(|r| &r.format)) else { return false };
         // A style neither document has isn't applied.
         let para_style = para_style && d.styles.para(&look_para.style).is_some();
