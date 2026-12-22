@@ -81,6 +81,7 @@ pub(in crate::cmd) fn conveyor_place(s: &mut Session, p: &Value) -> Result<Value
         map_styles: bool_or(p, "mapStyles", options.map_styles),
     };
     let result = place(s, &entry, &how, ID)?;
+    s.content_notes = result["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
     match after {
         AfterPlacing::Remove => s.conveyor.remove(i),
         AfterPlacing::Multiple => {}

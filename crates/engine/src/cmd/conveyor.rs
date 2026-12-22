@@ -94,6 +94,13 @@ pub struct Conveyor {
     next_id: u64,
 }
 
+/// The document an entry's snippet holds, as [`Entry::snippet`] gives it; `None` when it can't be read. On any thread.
+pub fn read_snippet(bytes: &[u8]) -> Option<Document> {
+    let mut d = super::file_from(bytes).ok()?;
+    super::native_links::resolve(&mut d, None, false);
+    Some(d)
+}
+
 impl Entry {
     /// The entry's objects, as a document of its own holds them, and their ids in it: what a thumbnail shows.
     pub fn snippet(&self) -> (Arc<Vec<u8>>, Vec<ItemId>) {

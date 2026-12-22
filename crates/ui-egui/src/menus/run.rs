@@ -506,18 +506,6 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.ui.show_full_menus = false;
             Ok(Value::Null)
         }
-        "app.placeAndLink" => {
-            let target = app.session.active().and_then(|d| {
-                let id = *d.selection.items.first()?;
-                let it = d.doc.item(id)?;
-                let loc = d.doc.find(id)?;
-                Some((it.text_frame()?.story, it.bounds(), loc.spread))
-            });
-            let Some((sid, b, sr)) = target else { return Some(Err("select a text frame".into())) };
-            Ok(app
-                .run("story.placeAndLink", json!({"story": sid.0, "rect": [b.x0 + 24.0, b.y0 + 24.0, b.x1 + 24.0, b.y1 + 24.0], "spread": sr}))
-                .unwrap_or(Value::Null))
-        }
         "app.fittingOptions" => match crate::dialogs::fitting_form::dialog(app) {
             Ok(dialog) => {
                 app.ui.dialog = Some(dialog);
@@ -1486,6 +1474,9 @@ fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             Ok(json!({"on": on}))
         }
         "links.panelOptions" => crate::dialogs::links_options::run(app, p),
+        "app.contentConveyor" | "app.collectSelection" | "app.loadConveyor" | "app.linkOptions" | "app.customStyleMapping" => {
+            crate::content_links::commands::run(app, id, p)
+        }
         "links.searchChosenFolder" => {
             let on = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.relink_search_folder);
             app.ui.relink_search_folder = on;

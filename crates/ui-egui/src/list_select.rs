@@ -256,7 +256,7 @@ impl ListSelections {
     /// The selectors of the Links panel's selected rows that the document `st` still has, in pick order.
     pub(crate) fn selected_links(&self, st: &designcraft_engine::DocState) -> Vec<Value> {
         let picked = self.links.keys_of(Some((st.uid, st.identity_epoch)));
-        picked.iter().filter(|link| link.is_in(&st.doc)).map(|link| link.selector()).collect()
+        picked.iter().filter(|link| link.is_in(&st.doc)).map(|link| link.report()).collect()
     }
 
     /// `ui.inspect`'s `listSelections`: the rows of `doc` in pick order (style and swatch names, layer ids, link selectors) that the

@@ -1454,6 +1454,7 @@ fn floating_size(panel: &str) -> egui::Vec2 {
         // Tall enough for the panel strip, the controls (on two rows where Leader and Align On wrap) and the whole ruler.
         "tabs" => egui::vec2(560.0, 210.0),
         crate::story_editor::PANEL => egui::vec2(560.0, 520.0),
+        crate::panels::conveyor::PANEL => egui::vec2(440.0, 360.0),
         _ => egui::vec2(280.0, 360.0),
     }
 }

@@ -54,6 +54,9 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if id == "links.fileInfo" {
         return Some(app.session.active().is_some());
     }
+    if let Some(available) = crate::content_links::commands::available(app, id) {
+        return Some(available);
+    }
     if id == "app.layerOptions" {
         return Some(designcraft_engine::cmd::selection_can_have_layers(&app.session));
     }

@@ -916,6 +916,8 @@ pub struct Session {
     pub(crate) pending_caption: Option<PendingCaption>,
     /// Something to say about the last place from the cursor, whose result nobody reads; the UI takes it.
     pub place_note: Option<&'static str>,
+    /// What to tell the user about the item the Content Placer placed last, whose result nobody reads; the UI takes it.
+    pub content_notes: Vec<String>,
     /// The snippet placed last from File › Place or its cursor; the UI takes it to say what became of it.
     pub placed_snippet: Option<PlacedSnippet>,
     pub(crate) untitled: u32,
@@ -1036,6 +1038,7 @@ impl Session {
             loaded_queue: Default::default(),
             pending_caption: None,
             place_note: None,
+            content_notes: Vec::new(),
             placed_snippet: None,
             transforms: Default::default(),
             text_drag: false,

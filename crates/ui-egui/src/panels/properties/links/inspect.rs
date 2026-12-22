@@ -29,12 +29,13 @@ pub(crate) fn report(app: &DesignApp) -> Value {
     if let Some(st) = app.session.active() {
         let view = app.ui.links_views.get((st.uid, st.identity_epoch));
         let sort = view.and_then(|view| view.sort.as_ref());
-        let model = Model::new(&values(app, st), sort, &app.ui.language);
+        let rows_of = crate::content_links::known_with_content(app, &values(app, st));
+        let model = Model::new(&rows_of, sort, &app.ui.language);
         let none = HashSet::new();
         let lines = model.lines(view.map_or(&none, |view| &view.open), app.ui.links_row_size.height());
         for line in (0..lines.len()).filter_map(|at| lines.get(at)) {
             let mut row = json!({
-                "key": line.row.key.selector(),
+                "key": line.row.key.report(),
                 "name": line.row.name,
                 "status": line.row.status.as_ref().map(|(status, _)| status.id()),
                 "depth": line.depth,

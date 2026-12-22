@@ -5,23 +5,22 @@ use std::sync::Arc;
 
 use craft_behavior::{ColumnWidth, IconId, Selection};
 use craft_theme::variant::Tone;
-use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::contract::{
     Bind, CollectionEvent, ColumnEvent, ColumnSpec, Lazy, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
 };
-use craft_ui_widgets::display::{Badge, Divider, Icon, Shade, Spinner, Text};
+use craft_ui_widgets::display::{Divider, Icon, Shade, Spinner, Text};
 use craft_ui_widgets::list::{CellStatus, ListRow, RowEvent, ThumbAspect, ThumbPoints, ThumbSize};
 use craft_ui_widgets::menu::{Menu, MenuItem};
 use craft_ui_widgets::primitives::IconSpec;
 use craft_ui_widgets::runtime::measure;
-use craft_ui_widgets::style::{DataColor, TypeRole, Variant};
+use craft_ui_widgets::style::{DataColor, TypeRole};
 use craft_ui_widgets::table::Table;
-use designcraft_doc::{Document, StoryId};
+use designcraft_doc::Document;
 use egui::{Color32, Rect, pos2};
 
 use super::columns::{self, Column, next_sort};
 use super::menu::{self, Actions, Run};
-use super::pass::{self, Draft, LinkedStory, Listed, Outcome, Pass};
+use super::pass::{self, Draft, Listed, Outcome, Pass};
 use super::rows::{Line, LinkStatus, Model, Setup};
 use super::{LinkKey, RowSize, footer, info, proxy_thumb};
 use crate::DesignApp;
@@ -33,19 +32,18 @@ const THUMB_PAD: f32 = 4.0;
 /// The least width of the Name column.
 const NAME_MIN: f32 = 90.0;
 
-/// The panel under its keyboard handling: the linked stories, the list, its summary, the footer and the Link Info. `room`
+/// The panel under its keyboard handling: the list, its summary, the footer and the Link Info. `room`
 /// is the height of the panel. It runs to be measured and to be shown, so it has no effect of its own: what it changes
 /// or asks for is in what it returns.
 pub(super) fn links_body(app: &DesignApp, pass: &Pass, ui: &mut egui::Ui, room: f32) -> Outcome {
     let lang = pass.lang.as_str();
-    let update_story = linked_stories(ui, pass.listed.as_ref().map(|listed| listed.doc.0), &pass.stories, lang);
     let summary = |ui: &mut egui::Ui, empty: bool| {
         let role = if empty { TypeRole::Body } else { TypeRole::Caption };
         Text::new(pass.summary.clone()).role(role).shade(Shade::Muted).show(ui);
     };
     let Some(listed) = &pass.listed else {
         summary(ui, true);
-        return Outcome { draft: None, update_story };
+        return Outcome { draft: None };
     };
     let model = &*listed.model;
     let mut draft = listed.draft.clone();
@@ -54,7 +52,7 @@ pub(super) fn links_body(app: &DesignApp, pass: &Pass, ui: &mut egui::Ui, room: 
     }
     if model.rows.is_empty() {
         summary(ui, true);
-        return Outcome { draft: Some(draft), update_story };
+        return Outcome { draft: Some(draft) };
     }
     let (from_list, actions) = list(app, ui, listed, &mut draft, lang);
     summary(ui, false);
@@ -63,35 +61,7 @@ pub(super) fn links_body(app: &DesignApp, pass: &Pass, ui: &mut egui::Ui, room: 
     let from_footer = footer::show(ui, listed.doc, picked.lead().copied(), &actions);
     info::section(app, ui, listed, picked, room, lang);
     draft.run = from_list.or(from_footer);
-    Outcome { draft: Some(draft), update_story }
-}
-
-/// The stories placed with Place and Link in document `uid`, each with its Update while its parent has changed. Returns
-/// the story whose Update was pressed.
-fn linked_stories(ui: &mut egui::Ui, uid: Option<u64>, stories: &[LinkedStory], lang: &str) -> Option<StoryId> {
-    if stories.is_empty() {
-        return None;
-    }
-    let mut update = None;
-    Text::new(tr(lang, "Linked Stories").to_owned()).role(TypeRole::BodyStrong).show(ui);
-    for linked in stories {
-        ui.horizontal(|ui| {
-            let label = tr(lang, "Story {story} ← story {parent}")
-                .replace("{story}", &linked.story.0.to_string())
-                .replace("{parent}", &linked.parent.0.to_string());
-            Text::new(label).show(ui);
-            if linked.out_of_date {
-                Badge::new(tr(lang, "⚠ out of date").to_owned()).variant(Variant::look(craft_theme::Emphasis::Soft, Tone::Warn)).show(ui);
-                // The document and the story are in the id: a held press can't end on another story's button.
-                let id = ui.make_persistent_id(("links_linked_story", uid, linked.story.0));
-                if Button::new(tr(lang, "Update").to_owned()).id(id).show(ui).clicked() {
-                    update = Some(linked.story);
-                }
-            }
-        });
-    }
-    Divider::horizontal().show(ui);
-    update
+    Outcome { draft: Some(draft) }
 }
 
 fn column_specs(lang: &str) -> Vec<ColumnSpec> {
@@ -219,13 +189,11 @@ fn take_events(draft: &mut Draft, model: &Model, events: Vec<CollectionEvent<Lin
             CollectionEvent::Open(change) => {
                 let mut rows: Vec<_> = model.find(change.key).into_iter().collect();
                 while let Some(row) = rows.pop() {
-                    if let LinkKey::Asset(asset) = row.key
-                        && !row.children.is_empty()
-                    {
+                    if !row.children.is_empty() {
                         if change.open {
-                            view.open.insert(asset);
+                            view.open.insert(row.key);
                         } else {
-                            view.open.remove(&asset);
+                            view.open.remove(&row.key);
                         }
                     }
                     if change.all {
@@ -285,7 +253,12 @@ fn thumbnail<'r>(row: ListRow<'r>, line: &Line<'_>, look: &Look<'_>) -> ListRow<
     if look.measuring || measure::active(&look.ctx) {
         return row.thumb(size, |_, _| {});
     }
-    let story = matches!(line.row.key, LinkKey::Story(_));
+    let kind = match line.row.key {
+        LinkKey::Story(_) | LinkKey::LinkedStory(_) | LinkKey::PageStory(..) => IconId::new("text"),
+        LinkKey::LinkedItem(_) => IconId::new("link"),
+        LinkKey::Page(_) => crate::icons::id("panel-pages"),
+        LinkKey::Asset(_) | LinkKey::Item(_) | LinkKey::PageAsset(..) => IconId::new("image"),
+    };
     let proxy = line.row.asset.and_then(|asset| proxy_thumb(&look.ctx, look.uid, &look.doc, asset.0, height - THUMB_PAD));
     match proxy {
         Some(texture) => row.thumb(size, move |cx, slot| {
@@ -294,7 +267,7 @@ fn thumbnail<'r>(row: ListRow<'r>, line: &Line<'_>, look: &Look<'_>) -> ListRow<
             cx.picture(texture.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), 0.0);
         }),
         None => row.thumb_inked(size, move |cx, slot, ink| {
-            let icon = IconSpec::svg(IconId::new(if story { "text" } else { "image" }));
+            let icon = IconSpec::svg(kind);
             cx.icon(slot.shrink(slot.width() * 0.15), &icon.color(ink));
             false
         }),
@@ -321,7 +294,8 @@ fn status_cell<'r>(row: ListRow<'r>, line: &Line<'_>, look: &Look<'_>, selected:
         LinkStatus::Ok => return row,
         LinkStatus::Checking => return row.cell_field(column, Spinner::new().id_salt(("links_checking", line.row.key)), |_| {}),
         LinkStatus::Modified => (IconSpec::svg(IconId::new("warning")), Tone::Warn),
-        LinkStatus::Missing => (own("link-missing"), Tone::Bad),
+        LinkStatus::Missing | LinkStatus::MissingParent => (own("link-missing"), Tone::Bad),
+        LinkStatus::TextEdited | LinkStatus::Edited => (own("link-edited"), Tone::Neutral),
         LinkStatus::TooLarge => (own("link-unchecked"), Tone::Warn),
         LinkStatus::Embedded | LinkStatus::Kept => (own("link-embedded"), Tone::Neutral),
     };

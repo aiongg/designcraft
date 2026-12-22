@@ -1,5 +1,6 @@
 //! Clicks on the link badges the canvas draws: a Modified badge updates its graphic, a Missing one asks for the file to
-//! relink to, and a Linked one shows the placement's row in the Links panel.
+//! relink to, and a Linked one shows the placement's row in the Links panel. Linked content has the same badges for the
+//! state of its parent.
 //!
 //! The press belongs to the badge until its release, which acts where it lands on the same badge; elsewhere nothing
 //! happens. Shift, Alt and Cmd/Ctrl change nothing about a badge click, except Alt while text is edited, where the press
@@ -8,11 +9,11 @@
 use std::sync::Arc;
 
 use craft_ui_widgets::runtime::overlay::{OpenFilter, any_open, open_popups};
-use designcraft_doc::{AssetId, Document, ItemId, SpreadRef};
+use designcraft_doc::{Document, ItemId, SpreadRef};
 use egui::{Color32, Pos2, Rect};
 
 use super::column_guides::{COLUMN_DRAG, ColumnDrag};
-use super::frames::{LinkBadge, link_statuses, slot_link_badges};
+use super::frames::{LinkBadge, content_badges, link_statuses, slot_link_badges};
 use super::guides::{GUIDE_DRAG, GuideDrag, over_handle};
 use super::input::{
     context_menu_open, modal_open, press_count, primary_release_before_press, primary_release_pos, recent_primary_press, release_clicks,
@@ -20,7 +21,9 @@ use super::input::{
 use super::rulers::ZERO_POINT_DRAG;
 use super::scroll::{mods, navigation_space};
 use super::{CanvasLayout, Clicks, Cursor, DesignApp, ScreenMode, Xf, json};
+use crate::content_links::update::Content;
 use crate::i18n::tr;
+use crate::panels::properties::LinkKey;
 
 /// How far from a badge's centre (screen points) a press still hits it.
 const HIT_RADIUS: f32 = 9.0;
@@ -31,7 +34,8 @@ const LEAST_EDGE: f32 = 4.0 * HIT_RADIUS;
 /// The placement a badge marks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Marked {
-    pub(super) asset: AssetId,
+    /// The row of the Links panel it is about: a graphic, a linked object or a linked story.
+    pub(super) link: LinkKey,
     pub(super) item: ItemId,
     /// The spread it shows on: a parent item shows on every spread its parent page is applied to.
     pub(super) slot: SpreadRef,
@@ -78,13 +82,14 @@ pub(super) fn shown(app: &mut DesignApp, ctx: &egui::Context, clip: Rect, doc: &
         return out;
     }
     let status = link_statuses(app, ctx, doc);
+    let content = content_badges(app, ctx);
     let mut badges = Vec::new();
     for slot in &layout.slots {
         let clip = xf.rect(slot.pasteboard).intersect(clip);
         if !clip.is_positive() {
             continue;
         }
-        slot_link_badges(doc, slot, xf, &status, &mut badges);
+        slot_link_badges(doc, slot, xf, &status, &content, &mut badges);
         out.extend(badges.drain(..).map(|(at, kind, color, of)| Shown { clip, at, kind, color, of }));
     }
     out
@@ -128,7 +133,7 @@ fn free(app: &mut DesignApp, ui: &egui::Ui, xf: &Xf, p: Pos2) -> bool {
             || d.get_temp::<Pos2>(egui::Id::unique((ZERO_POINT_DRAG, pane))).is_some()
     });
     // The place cursor by its tool: it can wait for a click with no graphic loaded.
-    let tool = matches!(app.session.tool_id(), "hand" | "placeGun")
+    let tool = matches!(app.session.tool_id(), "hand" | "placeGun" | "contentCollector" | "contentPlacer")
         || app.session.tool_busy()
         || app.session.tool_composing()
         || app.ui.table_cursor.is_some()
@@ -216,10 +221,10 @@ fn finish(app: &mut DesignApp, ui: &egui::Ui, xf: &Xf, view: Rect, press: Press,
 
 /// What a click on the badge does.
 fn act(app: &mut DesignApp, on: Hit) {
-    let asset = on.of.asset;
+    let LinkKey::Asset(asset) = on.of.link else { return act_on_content(app, on) };
     match on.kind {
         LinkBadge::Modified => {
-            let name = name_of(app, asset);
+            let name = name_of(app, on.of.link);
             let updated = crate::panels::properties::update_links(app, json!({"assets": [asset.0]}));
             // Refused, or found up to date after all: nothing was updated. An update that warns has said so itself.
             if updated.is_some_and(|r| r["updated"] != 0 && crate::panels::properties::update_warnings(&r).is_none()) {
@@ -234,8 +239,34 @@ fn act(app: &mut DesignApp, on: Hit) {
     }
 }
 
-/// The file name of graphic `asset`, as the Links panel shows it.
-fn name_of(app: &DesignApp, asset: AssetId) -> String {
+/// [`act`] for linked content: the same as its row in the Links panel does.
+fn act_on_content(app: &mut DesignApp, on: Hit) {
+    let link = on.of.link;
+    let Some(id) = link.linked_content() else { return };
+    let elsewhere = content_row(app, id).is_some_and(|row| row["parent"]["documentId"].is_string());
+    match on.kind {
+        LinkBadge::Modified => {
+            crate::content_links::update::update(app, None, &Content::These(vec![id]));
+        }
+        // A parent of this document can't be looked for in a file, and a browser has no file to look in.
+        LinkBadge::Missing if elsewhere && app.services.open_async.is_none() && !cfg!(target_arch = "wasm32") => {
+            crate::panels::properties::relink_parent(app, link);
+        }
+        LinkBadge::Missing | LinkBadge::Linked => crate::panels::properties::show_link(app, link),
+    }
+}
+
+/// What the Links panel's row says of the linked object or story `id`.
+fn content_row(app: &DesignApp, id: u64) -> Option<serde_json::Value> {
+    crate::content_links::known(app).iter().find(|row| crate::content_links::id_of(row) == Some(id)).cloned()
+}
+
+/// The name of what `link` stands for, as the Links panel shows it: a graphic's file name, the name of linked content.
+fn name_of(app: &DesignApp, link: LinkKey) -> String {
+    let LinkKey::Asset(asset) = link else {
+        let row = link.linked_content().and_then(|id| content_row(app, id));
+        return row.and_then(|row| row["name"].as_str().map(str::to_owned)).unwrap_or_default();
+    };
     app.session.active().and_then(|st| st.doc.assets.get(&asset)).map(|a| a.name.clone()).unwrap_or_default()
 }
 
@@ -250,11 +281,12 @@ pub(super) fn hover(app: &mut DesignApp, ui: &egui::Ui, resp: &egui::Response, x
         }
         let text = match b.kind {
             LinkBadge::Modified => "{name}: Modified. Click to update",
+            LinkBadge::Missing if b.of.link.linked_content().is_some() => "{name}: Missing Parent",
             LinkBadge::Missing => "{name}: Missing. Click to relink",
             // Also a file whose check hasn't answered yet, so it doesn't say the link is up to date.
             LinkBadge::Linked => "{name}: Linked",
         };
-        resp.clone().on_hover_text_at_pointer(tr(&app.ui.language, text).replace("{name}", &name_of(app, b.of.asset)));
+        resp.clone().on_hover_text_at_pointer(tr(&app.ui.language, text).replace("{name}", &name_of(app, b.of.link)));
     }
     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     true

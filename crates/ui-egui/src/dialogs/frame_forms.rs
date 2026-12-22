@@ -174,7 +174,7 @@ pub(super) fn points(ui: &mut Ui, label: &str, salt: &str, current: Option<Ancho
 }
 
 /// `control`, turned off and saying why when there is a `reason`, an i18n key.
-pub(super) fn unless<C: Props>(control: C, reason: Option<&str>, lang: &str) -> C {
+pub(crate) fn unless<C: Props>(control: C, reason: Option<&str>, lang: &str) -> C {
     let Some(reason) = reason else { return control };
     let reason = crate::i18n::tr(lang, reason).to_string();
     control.enabled(false).description(reason.clone()).tooltip(TooltipSpec::new(reason.clone()).disabled_text(reason))

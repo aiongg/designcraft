@@ -86,7 +86,7 @@ pub(crate) fn update_question(app: &DesignApp, target: &Value, files: &str) -> D
 
 /// `Err`, also in the status line, when the document dialog `d` was opened over is no longer the active one, or was
 /// reverted since: the dialog's ids may name other things now, so nothing is changed.
-fn same_document(app: &mut DesignApp, d: &Dialog) -> Result<(), String> {
+pub(crate) fn same_document(app: &mut DesignApp, d: &Dialog) -> Result<(), String> {
     let active = app.session.active().map(|st| (st.uid, st.identity_epoch));
     if d.document.is_some() && active != d.document {
         let e = tr(app, "The document this dialog was opened for was closed, reverted or is no longer the active one; nothing was changed");

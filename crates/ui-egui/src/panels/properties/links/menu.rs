@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use super::rows::{Model, Row};
 use super::{LinkKey, navigate};
 use crate::DesignApp;
+use crate::content_links::update::Content;
 use crate::dialogs::relink_forms;
 use crate::i18n::tr;
 
@@ -19,6 +20,8 @@ const MISSING: &str = "The file is missing: relink the graphic first";
 const CHECKING: &str = "The file is still being checked";
 const ANCHORED: &str = "This placement is anchored in text and can't be changed on its own: choose the graphic's own row";
 const GRAPHICS_ONLY: &str = "This is for placed graphics, not for linked text files";
+const FILES_ONLY: &str = "This is for links to files, not for linked objects and stories or placed pages";
+const PARENT_MISSING: &str = "The parent is missing: relink it first";
 const TEXT_NOT_EMBEDDED: &str = "A linked text file can't be embedded: Unlink keeps its text in the document";
 
 /// What running an action does.
@@ -34,6 +37,14 @@ pub(crate) enum Run {
     },
     /// `links.update` with these parameters, asking first where edits would be lost.
     Update(Value),
+    /// An update that takes in linked content, with the files' part of it as in `Update`, asking once first where edits would
+    /// be lost.
+    UpdateContent {
+        files: Option<Value>,
+        content: Content,
+    },
+    /// Relink Parent… for a linked object or story.
+    RelinkParent(LinkKey),
     GoTo(LinkKey),
     Unembed(Vec<u64>),
     /// Unlink a row; `ask` names the file when its preview is all that would be kept.
@@ -181,6 +192,8 @@ struct Sifted {
     assets: Vec<u64>,
     /// The linked text files.
     stories: Vec<u64>,
+    /// The linked objects and stories, for an action that takes them.
+    content: Vec<u64>,
     /// Why the other rows are skipped, one reason a row.
     skipped: Vec<&'static str>,
     /// The files of the graphics chosen by one of several placements.
@@ -207,6 +220,7 @@ pub(crate) struct Actions<'a> {
     browser: bool,
     search_folder: bool,
     info_shown: bool,
+    document: bool,
     lang: String,
 }
 
@@ -222,6 +236,7 @@ impl<'a> Actions<'a> {
             browser: in_browser(app),
             search_folder: app.ui.relink_search_folder,
             info_shown: app.ui.links_info_shown,
+            document: app.session.active().is_some(),
             lang: app.ui.language.clone(),
         }
     }
@@ -250,8 +265,14 @@ impl<'a> Actions<'a> {
         self.picks.iter().filter(|pick| pick.row.asset.is_some())
     }
 
-    /// Splits the selected rows into those `skips` has no reason against and the others.
+    /// Splits the selected rows into those `skips` has no reason against and the others. What is no link to a file is
+    /// skipped.
     fn sift(&self, skips: impl Fn(&Pick<'a>) -> Option<&'static str>) -> Sifted {
+        self.sift_all(|pick| if pick.row.key.is_file() { skips(pick) } else { Some(FILES_ONLY) })
+    }
+
+    /// [`Self::sift`] for an action that linked content has too: `skips` answers for its rows as well.
+    fn sift_all(&self, skips: impl Fn(&Pick<'a>) -> Option<&'static str>) -> Sifted {
         let mut out = Sifted::default();
         for pick in &self.picks {
             if let Some(reason) = skips(pick) {
@@ -259,7 +280,9 @@ impl<'a> Actions<'a> {
                 continue;
             }
             let (ids, id) = match (pick.row.key, pick.row.asset) {
-                (LinkKey::Story(story), _) => (&mut out.stories, story.0),
+                (LinkKey::Story(story) | LinkKey::PageStory(_, story), _) => (&mut out.stories, story.0),
+                (LinkKey::LinkedItem(item), _) => (&mut out.content, item.0),
+                (LinkKey::LinkedStory(story), _) => (&mut out.content, story.0),
                 (_, Some(asset)) => (&mut out.assets, asset.0),
                 (_, None) => continue,
             };
@@ -275,7 +298,7 @@ impl<'a> Actions<'a> {
 
     /// `run`, or why no selected row is taken: the reason they share, else `mixed`.
     fn taken(&self, sifted: &Sifted, mixed: &str, run: Run) -> Result<Run, String> {
-        if !sifted.assets.is_empty() || !sifted.stories.is_empty() {
+        if !(sifted.assets.is_empty() && sifted.stories.is_empty() && sifted.content.is_empty()) {
             return Ok(run);
         }
         match sifted.skipped.as_slice() {
@@ -310,8 +333,12 @@ impl<'a> Actions<'a> {
     }
 
     fn relink(&self) -> Entry {
+        if self.picks.get(self.lead).is_some_and(|pick| pick.row.key.linked_content().is_some()) {
+            return self.relink_parent();
+        }
         let run = self.lead().and_then(|pick| match pick.row.key {
-            LinkKey::Story(_) if self.browser => Err(self.tr("A linked text file can't be relinked in the browser")),
+            LinkKey::Page(_) => Err(self.tr(FILES_ONLY)),
+            LinkKey::Story(_) | LinkKey::PageStory(..) if self.browser => Err(self.tr("A linked text file can't be relinked in the browser")),
             LinkKey::Item(_) if pick.anchored => Err(self.tr(ANCHORED)),
             LinkKey::Item(_) if self.browser => {
                 Err(self.tr("Needs the desktop app: in the browser, choose the graphic's own row to relink every placement"))
@@ -319,6 +346,18 @@ impl<'a> Actions<'a> {
             key => Ok(Run::Relink(key, pick.row.asset)),
         });
         Entry::new("relink", self.tr("Relink…"), run).notes(self.lead_note())
+    }
+
+    /// Relink Parent…: the parent's document is another file now.
+    fn relink_parent(&self) -> Entry {
+        let run = self.lead().and_then(|pick| {
+            if self.browser {
+                return Err(self.tr(relink_forms::NEEDS_DESKTOP));
+            }
+            let other = self.values.iter().find(|value| super::rows::is_row(value, pick.row.key)).is_some_and(|value| value["parent"]["documentId"].is_string());
+            if other { Ok(Run::RelinkParent(pick.row.key)) } else { Err(self.tr("Its parent is in this document")) }
+        });
+        Entry::new("relink_parent", self.tr("Relink Parent…"), run).notes(self.lead_note())
     }
 
     /// Relink to Folder… looks for the selected graphics when there are several, else for the document's.
@@ -345,7 +384,8 @@ impl<'a> Actions<'a> {
     /// Relink… as the footer has it: for several graphics it is Relink to Folder…, and a graphic without a file has none
     /// to replace. The panel menu still links such a graphic to a file.
     fn footer_relink(&self) -> (Entry, &'static str) {
-        let several = self.graphics().count() > 1;
+        let content = self.picks.get(self.lead).is_some_and(|pick| pick.row.key.linked_content().is_some());
+        let several = self.graphics().count() > 1 && !content;
         let (mut entry, icon) = if several { (self.relink_folder(), "folder") } else { (self.relink(), "link") };
         let embedded = |pick: &Pick<'a>| pick.status == "embedded";
         let no_file = if several { self.graphics().all(embedded) } else { self.picks.get(self.lead).is_some_and(embedded) };
@@ -384,14 +424,17 @@ impl<'a> Actions<'a> {
         Entry::new("find_missing", self.tr("Find Missing Links…"), run)
     }
 
-    /// A graphic is updated only when its file changed; a linked text file can always be imported again.
+    /// A graphic is updated only when its file changed; a linked text file can always be imported again, and linked content
+    /// taken from its parent again.
     fn update(&self) -> Entry {
-        let sifted = self.sift(|pick| match pick.status {
+        let sifted = self.sift_all(|pick| match (pick.row.key, pick.status) {
+            (LinkKey::Page(_), _) => Some(FILES_ONLY),
+            (LinkKey::LinkedItem(_) | LinkKey::LinkedStory(_), "missing") => Some(PARENT_MISSING),
             _ if pick.row.asset.is_none() => None,
-            "modified" => None,
-            "embedded" => Some(PART_OF_DOCUMENT),
-            "missing" => Some(MISSING),
-            "checking" => Some(CHECKING),
+            (_, "modified") => None,
+            (_, "embedded") => Some(PART_OF_DOCUMENT),
+            (_, "missing") => Some(MISSING),
+            (_, "checking") => Some(CHECKING),
             _ => Some("The link is up to date"),
         });
         let target = match (sifted.assets.as_slice(), sifted.stories.as_slice()) {
@@ -404,14 +447,24 @@ impl<'a> Actions<'a> {
         if self.picks.iter().any(|pick| pick.edited) {
             notes.push(self.tr("This story was edited in the layout: you'll be asked before those edits are replaced"));
         }
-        let run = self.taken(&sifted, "None of the selected files has changed", Run::Update(target));
+        let files = !(sifted.assets.is_empty() && sifted.stories.is_empty());
+        let update = if sifted.content.is_empty() {
+            Run::Update(target)
+        } else {
+            Run::UpdateContent { files: files.then_some(target), content: Content::These(sifted.content.clone()) }
+        };
+        let run = self.taken(&sifted, "None of the selected files has changed", update);
         Entry::new("update", self.tr("Update Link"), run).notes(notes)
     }
 
     /// Offered only when something changed, so it never replaces content the user hasn't seen flagged.
     fn update_all(&self) -> Entry {
-        let any = self.values.iter().any(|value| value["status"] == "modified");
-        let run = if any { Ok(Run::Update(json!({}))) } else { Err(self.tr("No linked file has changed")) };
+        let modified = |content: bool| self.values.iter().any(|value| value["status"] == "modified" && (value["contentLink"] == true) == content);
+        let run = match (modified(false), modified(true)) {
+            (false, false) => Err(self.tr("No linked file has changed")),
+            (true, false) => Ok(Run::Update(json!({}))),
+            (files, true) => Ok(Run::UpdateContent { files: files.then(|| json!({})), content: Content::Changed }),
+        };
         Entry::new("update_all", self.tr("Update All Links"), run).notes([self.tr("Reload every link whose file has changed")])
     }
 
@@ -453,6 +506,10 @@ impl<'a> Actions<'a> {
     fn unlink(&self) -> Entry {
         let run = self.lead().and_then(|pick| match pick.status {
             _ if pick.anchored => Err(self.tr(ANCHORED)),
+            _ if matches!(pick.row.key, LinkKey::Page(_)) => Err(self.tr(FILES_ONLY)),
+            _ if pick.row.key.linked_content().is_some() => {
+                Ok(Run::Command { feature: "Unlink", id: "content.unlink", params: pick.row.key.selector() })
+            }
             "embedded" => Err(self.tr("The graphic is embedded: it has no link to drop")),
             // Whether to ask first isn't known yet.
             "checking" if pick.row.asset.is_some() => Err(self.tr(CHECKING)),
@@ -476,6 +533,16 @@ impl<'a> Actions<'a> {
             None => Err(self.tr(GRAPHICS_ONLY)),
         });
         Entry::new("file_info", self.tr("File Information…"), run).notes(self.lead_note())
+    }
+
+    /// Link Options… for the linked objects and stories selected; without a document, for the links to come.
+    fn link_options(&self) -> Entry {
+        let sifted = self.sift_all(|pick| pick.row.key.linked_content().is_none().then_some(crate::dialogs::content_options::SELECT_LINKED));
+        let ids = &sifted.content;
+        let open = Run::Command { feature: "Link Options", id: "app.linkOptions", params: json!({"ids": ids}) };
+        let run = if ids.is_empty() && self.document { Err(self.tr(crate::dialogs::content_options::SELECT_LINKED)) } else { Ok(open) };
+        let notes = if ids.is_empty() { Vec::new() } else { self.reach(&sifted) };
+        Entry::new("link_options", self.tr("Link Options…"), run).notes(notes)
     }
 
     fn search_folder(&self) -> Entry {
@@ -522,6 +589,7 @@ impl<'a> Actions<'a> {
             Part::Rule,
             Part::Row(self.storage()),
             Part::Row(self.unlink()),
+            Part::Row(self.link_options()),
             Part::Rule,
             Part::Submenu(self.tr("Copy Info"), copies),
             Part::Submenu(self.tr("Utilities"), vec![self.file_info()]),
@@ -546,7 +614,7 @@ pub(crate) fn run(app: &mut DesignApp, run: Run) {
         // A browser hands over the chosen file's bytes, not its path: they arrive through the inbox.
         Run::Relink(_, Some(asset)) if in_browser(app) => app.request_files(&format!("relink:{}", asset.0)),
         Run::Relink(LinkKey::Item(item), Some(asset)) => super::relink_placement(app, item.0, asset.0),
-        Run::Relink(LinkKey::Story(story), _) => super::relink_link(app, story.0, true),
+        Run::Relink(LinkKey::Story(story) | LinkKey::PageStory(_, story), _) => super::relink_link(app, story.0, true),
         Run::Relink(_, Some(asset)) => super::relink_link(app, asset.0, false),
         Run::Relink(_, None) => {}
         Run::RelinkFolder { .. } if in_browser(app) => app.request_files("relinkFiles"),
@@ -558,6 +626,10 @@ pub(crate) fn run(app: &mut DesignApp, run: Run) {
         Run::Update(target) => {
             super::update_links(app, target);
         }
+        Run::UpdateContent { files, content } => {
+            crate::content_links::update::update(app, files, &content);
+        }
+        Run::RelinkParent(key) => super::relink_parent(app, key),
         Run::GoTo(key) => navigate::go_to_link(app, key),
         Run::Unembed(assets) => {
             #[cfg(not(target_arch = "wasm32"))]

@@ -11,9 +11,8 @@ use std::sync::Arc;
 
 use craft_ui_widgets::contract::{ColumnLayout, Politeness, announce};
 use craft_ui_widgets::runtime::{focus, measure};
-use designcraft_doc::{Document, StoryId};
+use designcraft_doc::Document;
 use egui::{Id, Rect, Ui};
-use serde_json::json;
 
 use super::menu::{self, Run};
 use super::navigate::{self, Followed};
@@ -41,21 +40,6 @@ pub(super) fn area_memory(doc: DocKey) -> Id {
 /// Where it is kept whether the row menu is open.
 pub(super) fn menu_memory(doc: DocKey) -> Id {
     list_id(doc).with("row-menu")
-}
-
-/// A story placed with Place and Link.
-pub(super) struct LinkedStory {
-    pub story: StoryId,
-    pub parent: StoryId,
-    /// The parent has changed since the story copied it, or is gone.
-    pub out_of_date: bool,
-}
-
-/// The linked stories of `doc`, as `story.links` lists them.
-fn linked_stories(doc: &Document) -> Vec<LinkedStory> {
-    let linked = doc.stories.values().filter_map(|story| story.link.map(|(parent, rev)| (story.id, parent, rev)));
-    let out_of_date = |parent: StoryId, rev: u64| doc.story(parent).is_none_or(|parent| parent.rev != rev);
-    linked.map(|(story, parent, rev)| LinkedStory { story, parent, out_of_date: out_of_date(parent, rev) }).collect()
 }
 
 /// What a run of the body works on and may change.
@@ -95,7 +79,8 @@ pub(super) struct Listed {
 
 impl Listed {
     fn of(app: &mut DesignApp, ui: &Ui, room: f32, measuring: bool, lang: &str) -> Option<Self> {
-        let (values, unavailable) = link_rows(app, ui, measuring)?;
+        let (files, unavailable) = link_rows(app, ui, measuring)?;
+        let values = crate::content_links::with_content(app, ui.ctx(), files, measuring);
         let st = app.session.active()?;
         let doc = (st.uid, st.identity_epoch);
         let mut view = app.ui.links_views.get(doc).cloned().unwrap_or_default();
@@ -150,14 +135,11 @@ fn keep_selection(picked: &mut ListSelection<LinkKey>, model: &Model) {
 #[derive(Default)]
 pub(super) struct Outcome {
     pub draft: Option<Draft>,
-    /// The linked story whose Update was pressed.
-    pub update_story: Option<StoryId>,
 }
 
 /// What one pass of the panel shows.
 pub(super) struct Pass {
     pub lang: String,
-    pub stories: Vec<LinkedStory>,
     /// The line under the list.
     pub summary: String,
     /// `None` without a document.
@@ -170,8 +152,7 @@ impl Pass {
         let lang = app.ui.language.clone();
         let listed = Listed::of(app, ui, room, measuring, &lang);
         let summary = listed.as_ref().map_or_else(|| Model::default().summary(&lang), |listed| listed.model.summary(&lang));
-        let stories = app.session.active().map(|st| linked_stories(&st.doc)).unwrap_or_default();
-        Pass { lang, stories, summary, listed }
+        Pass { lang, summary, listed }
     }
 
     /// Keeps what the run that showed the panel left, and does what the user asked for in it.
@@ -202,10 +183,6 @@ impl Pass {
             if let Some(run) = run {
                 menu::run(app, run);
             }
-        }
-        if let Some(story) = outcome.update_story {
-            // A refusal is already in the status line.
-            let _ = app.run("story.updateLink", json!({"story": story.0}));
         }
     }
 }

@@ -65,7 +65,7 @@ pub(super) fn file_save(s: &mut Session, p: &Value) -> Result<Value> {
     let allow_loss = p.get("allowLoss").and_then(Value::as_bool).unwrap_or(false);
     let (bytes, written) = bytes_for_path(&saved, &path, &s.cache, allow_loss)?;
     warnings.extend(written);
-    warnings.extend(links);
+    warnings.extend(links.iter().cloned());
     #[cfg(not(target_arch = "wasm32"))]
     let (disk_version, _) = s.write_document_disk_version(&path, &bytes)?;
     let st = s.doc_mut()?;
@@ -94,7 +94,11 @@ pub(super) fn file_save(s: &mut Session, p: &Value) -> Result<Value> {
             return Ok(json!({"path": path, "bytes": bytes.len(), "warnings": warnings, "bookTocWarning": warning}));
         }
     }
-    Ok(json!({"path": path, "bytes": bytes.len(), "warnings": warnings}))
+    let mut result = json!({"path": path, "bytes": bytes.len(), "warnings": warnings});
+    if !links.is_empty() {
+        result["linkWarnings"] = json!(links);
+    }
+    Ok(result)
 }
 
 /// Do `a` and `b` name one file? Only when one is written does the document keep its link id.

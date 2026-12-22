@@ -2,6 +2,7 @@
 
 pub mod cell_stroke;
 pub mod conditions;
+pub mod conveyor;
 mod font_menu;
 pub use font_menu::{FontMenu, FontPick, SAMPLES as FONT_SAMPLES, font_menu_header, font_menu_list};
 pub mod datamerge;

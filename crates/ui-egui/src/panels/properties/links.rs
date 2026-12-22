@@ -18,8 +18,9 @@ mod table;
 mod tests;
 pub(crate) use clip::copy_info;
 pub(crate) use info::lead_link;
+pub(crate) use rows::PARTS as LINK_PARTS;
 pub(crate) use inspect::report;
-pub(crate) use state::show_placement;
+pub(crate) use state::{show_link, show_placement};
 pub use state::{LinkKey, LinksViews, RowSize};
 
 /// Links: status (missing / modified / embedded), page and effective resolution of every placed
@@ -145,6 +146,19 @@ fn relink_target(app: &mut DesignApp, mut target: Value, asset: Option<u64>) {
             crate::dialogs::relink_forms::relink_status(app, &r);
         }
         Ok(Value::Null)
+    });
+    if let Err(e) = asked {
+        app.status_error("Relink", e);
+    }
+}
+
+/// Relink Parent…: asks where the document is now that holds the parent of the linked object or story `key`. Only that
+/// document is taken.
+pub(crate) fn relink_parent(app: &mut DesignApp, key: LinkKey) {
+    let target = key.selector();
+    let asked = app.ask_open("relinkParent", Bound::Document, move |app, path| {
+        app.run("content.relinkParent", crate::app::file_dialogs::with_path(&target, "path", path))
+            .inspect(|_| app.status_announced(crate::i18n::tr(&app.ui.language, "The parent was relinked")))
     });
     if let Err(e) = asked {
         app.status_error("Relink", e);

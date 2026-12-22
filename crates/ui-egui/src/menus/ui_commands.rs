@@ -154,7 +154,21 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "{preset: \"\"|high|medium|low} — PDF export rasterises spreads with transparency at 300 / 150 / 72 ppi",
     ),
     ("app.graphicCell", "Convert Cell to Graphic Cell…", None, "{path?} — pick an image for the target table cell"),
-    ("app.placeAndLink", "Place and Link", None, "{} — a linked copy of the selected frame's story, beside it"),
+    ("app.contentConveyor", "Content Conveyor", None, "{} — brings the Content Conveyor panel into view"),
+    ("app.collectSelection", "Collect Selection", None, "{} — conveyor.collect for the selection, or for the story of the insertion point → {count, added}"),
+    ("app.loadConveyor", "Load Conveyor…", None, "{} — opens the Load Conveyor dialog; conveyor.load does the same without it"),
+    (
+        "app.linkOptions",
+        "Link Options…",
+        None,
+        "{ids?: [ids of linked objects and stories] (default: those selected in the Links panel, else on the page), newLinks?: bool (the options new links start with; also what it opens without a document)} — opens the Link Options dialog; content.setOptions and prefs.set {linkOptions} do the same without it",
+    ),
+    (
+        "app.customStyleMapping",
+        "Custom Style Mapping…",
+        None,
+        "{source?: a document's link id (style.mapping.list)} — opens the Custom Style Mapping dialog; style.mapping.set does the same without it",
+    ),
     (
         "app.placeWithOptions",
         "Place with Import Options…",

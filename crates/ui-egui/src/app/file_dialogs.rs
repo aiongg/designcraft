@@ -801,6 +801,7 @@ fn open_filters(purpose: &str) -> &'static [OpenFilter] {
         "dtd" => &[OpenFilter { name: "DTD", extensions: &["dtd"] }],
         "library" => &[OpenFilter { name: "Object Library", extensions: &["dclib"] }],
         "relink" => RELINK_FILTERS.as_slice(),
+        "relinkParent" => &[OpenFilter { name: "DesignCraft", extensions: &["designcraft"] }],
         "dataMerge" => &[OpenFilter { name: "Data source (CSV, TSV, text, Excel)", extensions: &["csv", "tsv", "tab", "txt", "xlsx"] }],
         "place" => PLACE_FILTERS.as_slice(),
         // A document the Book panel adds, or a document to load styles from: a book is not one.

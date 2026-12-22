@@ -564,6 +564,8 @@ pub struct UiState {
     /// Links panel › Search for Missing Links in the Chosen Folder: Relink… also relinks the other
     /// missing graphics found from the chosen file, and Relink to Folder… relinks only missing ones.
     pub relink_search_folder: bool,
+    /// The Content Conveyor's options (Create Link, Map Styles, Collect All Threaded Frames, Place Options).
+    pub conveyor: designcraft_engine::cmd::conveyor::ConveyorOptions,
     /// The Links panel's columns: their order, widths and which are hidden. `None` until the user arranges them.
     pub links_columns: Option<craft_ui_widgets::contract::ColumnLayout>,
     /// Links Panel Options: the row height, and the thumbnails in the Name column and in Link Info.
@@ -891,6 +893,7 @@ impl Default for UiState {
             last_relink_folder: None,
             relink_search_folder: true,
             links_columns: None,
+            conveyor: Default::default(),
             links_row_size: Default::default(),
             links_thumb_name: true,
             links_thumb_info: true,

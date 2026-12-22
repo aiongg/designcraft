@@ -48,7 +48,8 @@ fn check_rules(d: &Document, kind: StyleKind, rules: &[StyleRule]) -> Result<()>
     Ok(())
 }
 
-fn set(s: &mut Session, p: &Value) -> Result<Value> {
+/// The rules `p` sets for one source and kind, checked against the active document.
+fn mapping_param(s: &Session, p: &Value) -> Result<StyleMapping> {
     let kind = str_param(p, "kind").and_then(StyleKind::parse).ok_or_else(|| bad(SET, "`kind` must be paragraph, character, object, cell or table"))?;
     let source = match p.get("source") {
         None | Some(Value::Null) => String::new(),
@@ -59,18 +60,38 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     check_rules(d, kind, &rules)?;
     // Content of this document has the empty source, whichever way it is named.
     let source = if source == d.link_id { String::new() } else { source };
-    let own = |m: &StyleMapping| m.source == source && m.kind == kind;
     let named = str_param(p, "sourceName").map(str::to_string);
     let open = || s.docs.iter().find(|st| !source.is_empty() && st.doc.link_id == source).map(crate::DocState::title);
-    let before = d.style_mappings.iter().find(|m| own(m)).map(|m| m.source_name.clone());
-    let source_name = named.or_else(open).or(before).unwrap_or_default();
-    let mut all: Vec<StyleMapping> = d.style_mappings.iter().filter(|m| !own(m)).cloned().collect();
-    let count = rules.len();
-    if count > 0 {
-        let at = d.style_mappings.iter().position(own).unwrap_or(all.len());
-        all.insert(at.min(all.len()), StyleMapping { source: source.clone(), source_name, kind, rules });
+    let before = || d.style_mappings.iter().find(|m| m.source == source && m.kind == kind).map(|m| m.source_name.clone());
+    let source_name = named.or_else(open).or_else(before).unwrap_or_default();
+    Ok(StyleMapping { source, source_name, kind, rules })
+}
+
+fn set(s: &mut Session, p: &Value) -> Result<Value> {
+    let given = match p.get("mappings").filter(|v| !v.is_null()) {
+        None => vec![mapping_param(s, p)?],
+        Some(list) => {
+            let list = list.as_array().ok_or_else(|| bad(SET, "`mappings` must be a list"))?;
+            list.iter().map(|p| mapping_param(s, p)).collect::<Result<Vec<_>>>()?
+        }
+    };
+    let count: usize = given.iter().map(|m| m.rules.len()).sum();
+    let before = &s.doc()?.doc.style_mappings;
+    let mut all = before.clone();
+    for new in given {
+        let at = all.iter().position(|m| m.source == new.source && m.kind == new.kind);
+        match (at, new.rules.is_empty()) {
+            (Some(at), true) => drop(all.remove(at)),
+            (Some(at), false) => {
+                if let Some(old) = all.get_mut(at) {
+                    *old = new;
+                }
+            }
+            (None, true) => {}
+            (None, false) => all.push(new),
+        }
     }
-    if all != d.style_mappings {
+    if all != *before {
         s.edit(|d, _| {
             d.style_mappings = all;
             Ok(())
@@ -101,7 +122,7 @@ fn list(s: &mut Session, _: &Value) -> Result<Value> {
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!("style.mapping.set", "Custom Style Mapping", [], None,
-            "{source?: the link id of the document the content comes from (content.links' parent.documentId, or style.mapping.list); empty or left out: this document, sourceName?, kind: paragraph|character|object|cell|table, rules: [{from, to, group?: bool (both are style groups: each style of `from` takes the one of its name in `to`)}] (at most 200; an empty list removes them)} — the styles that content linked or placed from there takes here, instead of the ones of its names; replaces that source's rules for the kind. A rule needs a style or group of this document to map to → {rules}",
+            "{source?: the link id of the document the content comes from (content.links' parent.documentId, or style.mapping.list); empty or left out: this document, sourceName?, kind: paragraph|character|object|cell|table, rules: [{from, to, group?: bool (both are style groups: each style of `from` takes the one of its name in `to`)}] (at most 200; an empty list removes them)} or {mappings: [several of these], all of them or none} — the styles that content linked or placed from there takes here, instead of the ones of its names; replaces that source's rules for the kind. A rule needs a style or group of this document to map to → {rules}",
             has_doc, set),
         cmd!(query "style.mapping.list", "Custom Style Mappings", [], None,
             "{} → {mappings: [{source, sourceName, kind, rules: [{from, to, group?}]}], sources: [{source, name, open}]} — the first source, with no name, is this document", has_doc, list),
