@@ -24,7 +24,7 @@ fn a_print_job_is_never_encrypted() {
         let e = print_with_backend(&mut s, &params, Some(craft_print::Backend::Cups), |_, _| panic!("{key} went to the printer")).unwrap_err();
         assert!(e.to_string().contains(key) && !e.to_string().contains("hunter2"), "{e}");
     }
-    let params = json!({"printer": "Office", "thumbnails": false, "security": null, "dryRun": true});
+    let params = json!({"printer": "Office", "fastWebView": false, "security": null, "dryRun": true});
     assert!(print_with_backend(&mut s, &params, Some(craft_print::Backend::Cups), |_, _| Ok(String::new())).is_ok());
     // A preset made for files prints, without what it sets for the file alone.
     let preset = json!({"preset": "Review Copy"});
@@ -502,7 +502,7 @@ fn refused_colors_send_nothing() {
         (json!({"colorMode": "cmyk", "standard": "a2b"}), "PDF/A"),
         (json!({"colorMode": "rgb", "standard": "x4"}), "PDF/X"),
         (json!({"colorMode": "cmyk", "colorManagement": {"intent": "perceptual"}}), "unknown `colorManagement.intent`"),
-        (json!({"colorMode": "cmyk", "output": "sRGB"}), "bad `output`"),
+        (json!({"colorMode": "cmyk", "output": "sRGB"}), "`output` must be an object"),
     ] {
         let refusal = print_with(&mut s, &params, |_, _| panic!("{params} must not spool")).unwrap_err().to_string();
         assert!(refusal.contains(says), "{params}: {refusal}");

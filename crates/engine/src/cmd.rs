@@ -24,7 +24,7 @@ pub(crate) use export::jobs as export_jobs;
 #[cfg(any(test, feature = "testing"))]
 pub use export::jobs::{Step as ExportStep, gate as export_gate};
 pub use export::{
-    DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, DEFAULT_PRESET as DEFAULT_PDF_PRESET, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE,
+    DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, DEFAULT_PRESET as DEFAULT_PDF_PRESET, MARK_MEMBERS, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE,
     Unknown as UnknownOutputSetting, check_export_pdf, check_pdf_preset, find_pdf_preset, from_params as output_settings_from_params,
     image_export_parts, image_export_size, image_files, pdf_preset, pdf_preset_description, pdf_presets, print_stored_keys, unusable_pdf_settings,
 };

@@ -52,8 +52,11 @@ pub(super) fn state(id: &str, p: &Value) -> Result<PdfState> {
     Ok(PdfState { standard, version, conversion, tagged: flag(id, p, "tagged", false)?, srgb: srgb_output(conversion, destination) })
 }
 
-/// The `standard` of `p`.
-fn standard_of(id: &str, p: &Value) -> Result<Standard> {
+/// The `standard` of `p`; `false` is none, as for `flatten` and `marks`: documents can hold it among their print settings.
+pub(super) fn standard_of(id: &str, p: &Value) -> Result<Standard> {
+    if p.get("standard") == Some(&Value::Bool(false)) {
+        return Ok(Standard::None);
+    }
     let Some(name) = text(id, p, "standard")? else { return Ok(Standard::None) };
     Standard::parse(name).ok_or_else(|| bad(id, format!("`standard` must be one of {}", STANDARDS.map(|s| s.0).join(", "))))
 }

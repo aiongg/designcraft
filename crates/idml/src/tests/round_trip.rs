@@ -335,7 +335,31 @@ fn dump(d: &Document) -> Vec<String> {
     out
 }
 
-/// A generated document is written without a problem and comes back equal, by both accounts.
+/// `d` with its fills as IDML has room for them. A percentage beside a tint swatch would take the place of the swatch's own
+/// tint in another reader, so a fill that weakens a tint swatch is written as the swatch's base colour at the strength both
+/// tints make together: it prints the same and no longer follows the tint swatch.
+fn with_weakened_tints_as_base_colours(d: &Document) -> Document {
+    let mut out = d.clone();
+    let flat = |swatch: &mut String, tint: &mut f32| {
+        if let Some(SwatchValue::Tint { base, tint: own }) = d.swatch(swatch).map(|s| &s.value)
+            && *tint < 1.0
+        {
+            (*swatch, *tint) = (base.clone(), own * *tint);
+        }
+    };
+    out.update_items(|_| true, |it| flat(&mut it.fill.swatch, &mut it.fill.tint));
+    for id in d.stories.keys() {
+        for table in out.story_mut(*id).unwrap().tables.values_mut() {
+            for cell in &mut std::sync::Arc::make_mut(table).cells {
+                flat(&mut cell.fill, &mut cell.fill_tint);
+            }
+        }
+    }
+    out
+}
+
+/// A generated document is written without a problem and comes back equal, by both accounts, but for the fills that weaken a
+/// tint swatch, which the comparison names.
 #[test]
 fn generated_documents_come_back_equal() {
     for seed in 0..80 {
@@ -343,13 +367,15 @@ fn generated_documents_come_back_equal() {
         let bytes = export_idml(&d);
         assert!(check(&bytes).problems.is_empty(), "seed {seed}: {:?}", check(&bytes).problems);
         let back = import_idml(&bytes).unwrap();
-        let (before, after) = (dump(&d), dump(&back));
+        let written = with_weakened_tints_as_base_colours(&d);
+        let (before, after) = (dump(&written), dump(&back));
         if let Some((a, b)) = before.iter().zip(&after).find(|(a, b)| a != b) {
             panic!("seed {seed}: {a} came back as {b}");
         }
         assert_eq!(before.len(), after.len(), "seed {seed}");
-        let found = round_trip_diff(&d, &back);
+        let found = round_trip_diff(&written, &back);
         assert!(found.is_empty(), "seed {seed}: {found:?}");
+        assert_eq!(round_trip_diff(&d, &back), round_trip_diff(&d, &written), "seed {seed}: the weakened tint swatches are named");
     }
 }
 

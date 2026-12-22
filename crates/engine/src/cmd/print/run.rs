@@ -183,6 +183,7 @@ pub(super) fn print_within(
     let (mut titles, mut warnings) = (Vec::new(), Vec::from_iter(note));
     warnings.extend(preflight);
     warnings.extend(colors.warnings().into_iter().map(str::to_owned));
+    warnings.extend(colors.lost_inks(d, &opts).map(str::to_owned));
     warnings.extend(selection::plate_warnings(p, &opts)?.into_iter().map(str::to_owned));
     warnings.extend(separation::left_out(base.as_ref(), p, &separation).map(str::to_owned));
     if jobs.mixed {

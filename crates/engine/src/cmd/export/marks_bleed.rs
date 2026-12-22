@@ -15,6 +15,8 @@ pub const MAX_MARK_OFFSET: f64 = 720.0;
 pub const MAX_MARK_WEIGHT: f64 = Marks::MAX_WEIGHT;
 pub const DEFAULT_MARK_WEIGHT: f64 = Marks::NONE.weight;
 pub const DEFAULT_MARK_OFFSET: f64 = Marks::NONE.offset;
+/// The members of a `marks` object.
+pub const MARK_MEMBERS: [&str; 8] = ["crop", "bleed", "registration", "colorBars", "pageInfo", "type", "weight", "offset"];
 
 /// Top, bottom, inside, outside, in points.
 type Edges = [f64; 4];
@@ -28,9 +30,8 @@ pub(super) fn marks_param(id: &str, p: &Value) -> Result<Marks> {
         Some(Value::Object(given)) => given,
         Some(_) => return Err(bad(id, "`marks` is true, false or an object")),
     };
-    const MEMBERS: [&str; 8] = ["crop", "bleed", "registration", "colorBars", "pageInfo", "type", "weight", "offset"];
-    if let Some(key) = given.keys().find(|key| !MEMBERS.contains(&key.as_str())) {
-        return Err(bad(id, format!("unknown `marks.{key}` (one of {})", MEMBERS.join(", "))));
+    if let Some(key) = given.keys().find(|key| !MARK_MEMBERS.contains(&key.as_str())) {
+        return Err(bad(id, format!("unknown `marks.{key}` (one of {})", MARK_MEMBERS.join(", "))));
     }
     let member = |key: &str| given.get(key).filter(|v| !v.is_null());
     let on = |key: &str| flag(id, given, key);

@@ -386,7 +386,7 @@ fn a_converting_mode_hides_no_bad_output() {
     let mut s = Session::new();
     s.execute("file.new", &json!({})).unwrap();
     for (output, says) in [
-        (json!("sRGB"), "bad `output`"),
+        (json!("sRGB"), "`output` must be an object"),
         (json!({"destination": "No Such Profile"}), "No Such Profile"),
         (json!({"conversion": "sideways"}), "output.conversion"),
         (json!({"trapped": true}), "trapped"),

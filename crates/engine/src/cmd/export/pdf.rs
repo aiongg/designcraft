@@ -264,10 +264,7 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
     let marks = marks_param(id, p)?;
     // Read by the job, which has no command to refuse them.
     text(id, p, "path")?;
-    let standard = match text(id, p, "standard")? {
-        Some(s) => Standard::parse(s).ok_or_else(|| bad(id, "`standard` must be one of none, x4, x1a, x3, a2b"))?,
-        None => Standard::None,
-    };
+    let standard = super::pdf_rules::standard_of(id, p)?;
     let compatibility = compatibility_param(id, p, standard)?;
     super::settings::ignore_spread_overrides(id, p)?;
     let created = match p.get("created") {
@@ -925,7 +922,7 @@ fn write_report(
         let opened = super::pdf_job::as_opened(&exported, &opts);
         let plates = for_plates(opts.clone());
         let mut r = print_pdf_with(&opened, cache, &plates, &flattening.job, progress, should_cancel)?;
-        if !flattening.job.is_empty() {
+        if !flattening.job.is_empty() && !designcraft_pdf::print_color(&opened, &plates) {
             r.warnings.push(crate::cmd::print::color::FLATTENED_INKS.into());
         }
         // The spots that print as process colours, as File › Print says it.

@@ -301,17 +301,16 @@ fn security(id: &str, p: &Value) -> Result<SecuritySettings> {
 }
 
 /// Options of `file.exportPdf` for the file on disk: protection, several files, the answer to a missed standard and
-/// what only a viewer shows. A preset used for printing goes without them.
-pub(super) const NOT_PRINTED: [&str; 8] =
-    ["security", "permissions", "separateFiles", "fileSuffix", "overwrite", "onStandardFailure", "thumbnails", "fastWebView"];
+/// what only a viewer shows. A preset used for printing goes without them. `thumbnails` isn't here: file.print has a key of
+/// that name, which it checks itself.
+pub(super) const NOT_PRINTED: [&str; 7] = ["security", "permissions", "separateFiles", "fileSuffix", "overwrite", "onStandardFailure", "fastWebView"];
 
 /// Refuses in the params `p` of command `id`, which prints the PDF, what makes no sense on paper or no printer can
-/// open: an encrypted file above all. A key that is null or false asks for nothing. Of `thumbnails` only `true` is an
-/// option of file.exportPdf.
+/// open: an encrypted file above all. A key that is null or false asks for nothing.
 pub(crate) fn refuse_for_print(id: &str, p: &Value) -> Result<()> {
     crate::passwords::refuse_misplaced(id, p)?;
-    let asked = |key: &str, v: &Value| if key == "thumbnails" { *v == Value::Bool(true) } else { !v.is_null() && *v != Value::Bool(false) };
-    match NOT_PRINTED.iter().find(|k| p.get(**k).is_some_and(|v| asked(k, v))) {
+    let asked = |v: &Value| !v.is_null() && *v != Value::Bool(false);
+    match NOT_PRINTED.iter().find(|k| p.get(**k).is_some_and(asked)) {
         Some(key) => Err(bad(id, format!("`{key}` is an option of file.exportPdf that printing doesn't take"))),
         None => Ok(()),
     }
