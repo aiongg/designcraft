@@ -2108,6 +2108,18 @@ fn keep_rule_baseline(doc: &Document, f: &FrameSpec, pp: &ParaProps, line_no: us
         .filter(|b| b.is_finite() && *b <= f.text_limit + 0.01)
 }
 
+/// Whether a line that opens a column of frame `ft` stands higher than the Rule Above of its
+/// paragraph asks for ([`makes_rule_room`]): the frame is too short to give the room.
+pub fn lacks_rule_room(doc: &Document, story: &Story, ft: &FrameText, opts: &TextFrameOptions) -> bool {
+    let mut column = None;
+    ft.lines.iter().any(|l| {
+        let opens = column.replace(l.column) != Some(l.column) && l.first_in_para;
+        let (Some(pf), Some(col)) = (story.paras.get(l.para).filter(|_| opens), ft.columns.get(l.column as usize)) else { return false };
+        let pp = doc.styles.resolve_para(pf).0;
+        makes_rule_room(doc, opts.first_baseline, &pp) && l.baseline < col.y0 - opts.inset[0] + pp.rule_above.offset + pp.rule_above.weight - 0.02
+    })
+}
+
 fn forced_break_start(forced: bool, has_more_lines: bool, break_char: Option<char>) -> Option<StartParagraph> {
     if forced && has_more_lines { break_char.and_then(break_start) } else { None }
 }

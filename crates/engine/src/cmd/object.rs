@@ -4933,6 +4933,7 @@ fn fitted_text_frame(d: &Document, id: ItemId, height: bool, width: bool, ref_pt
         }
         cache.get(&trial, tf.story, None)
     };
+    let lacks_room = |cs: &designcraft_compose::ComposedStory| cs.frame(id).is_some_and(|ft| designcraft_compose::lacks_rule_room(d, story, ft, &tf.options));
     let initial = compose(r);
     if initial.frame(id).is_none_or(|ft| ft.lines.is_empty()) && !initial.is_overset() {
         return Ok(None);
@@ -4941,7 +4942,7 @@ fn fitted_text_frame(d: &Document, id: ItemId, height: bool, width: bool, ref_pt
     // First fit the height at the existing width, then measure the complete text's width.
     // Recheck height after fitting width, since a small width change can change a line break.
     if height {
-        out = fit_text_height(out, id, (inset_b, descenders_inside.then_some(stroke_in)), anchors.y, &mut compose)?;
+        out = fit_text_height(out, id, (inset_b, descenders_inside.then_some(stroke_in)), anchors.y, &lacks_room, &mut compose)?;
     }
     if width && tf.options.columns <= 1 {
         let cs = compose(out);
@@ -5003,7 +5004,7 @@ fn fitted_text_frame(d: &Document, id: ItemId, height: bool, width: bool, ref_pt
             }
         }
         if height {
-            out = fit_text_height(out, id, (inset_b, descenders_inside.then_some(stroke_in)), anchors.y, &mut compose)?;
+            out = fit_text_height(out, id, (inset_b, descenders_inside.then_some(stroke_in)), anchors.y, &lacks_room, &mut compose)?;
         }
     }
     super::finite_rect("object.fit", out).map(Some)
@@ -5014,15 +5015,19 @@ fn fit_text_height(
     id: ItemId,
     (inset_bottom, descenders_inside): (f64, Option<f64>),
     anchor_y: FitSide,
+    lacks_room: &impl Fn(&designcraft_compose::ComposedStory) -> bool,
     compose: &mut impl FnMut(Rect) -> Arc<designcraft_compose::ComposedStory>,
 ) -> Result<Rect> {
     let mut low = 1.0;
     let limit = 20_000.0;
     // A frame is too small when the text is overset or, with the last line's descenders kept
     // inside the frame (`descenders_inside`, holding the stroke's width), when they reach past it.
+    // So is one without the room a rule above asks for, which a taller frame would give it.
+    let gives_room = !lacks_room(&compose(rect_with_height(rect, limit, anchor_y)));
     let mut too_small = |r: Rect| {
         let cs = compose(r);
         cs.is_overset()
+            || gives_room && lacks_room(&cs)
             || descenders_inside.is_some_and(|stroke| {
                 cs.frame(id).is_some_and(|ft| {
                     let last = ft.lines.iter().map(|l| l.baseline).reduce(f64::max);

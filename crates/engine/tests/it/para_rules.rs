@@ -34,3 +34,31 @@ fn switching_the_composition_revision_recomposes_the_open_document() {
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(state(&s), old);
 }
+
+/// Fit Frame to Content keeps the room Keep In Frame makes for a rule above, whichever way the text
+/// is aligned in the frame, so the text stays where it was in it.
+#[test]
+fn fitting_a_frame_keeps_the_room_for_its_rule_above() {
+    let first_baseline = |s: &Session, id: ItemId| {
+        let d = &s.doc().unwrap().doc;
+        let it = d.item(id).unwrap();
+        let cs = designcraft_compose::compose_story(d, it.text_frame().unwrap().story, &Default::default());
+        assert!(!cs.is_overset());
+        cs.frame(id).unwrap().lines[0].baseline - it.inner_bounds().y0
+    };
+    for align in ["top", "center", "bottom"] {
+        for kept in [false, true] {
+            let mut s = Session::new();
+            s.execute("file.new", &json!({})).unwrap();
+            let f = s.execute("frame.create", &json!({"rect": [72, 72, 372, 400], "content": "text", "text": "Kept rule\nSecond"})).unwrap();
+            let id = ItemId(f["id"].as_u64().unwrap());
+            s.execute("text.select", &json!({"story": f["story"], "anchor": 0, "focus": 1})).unwrap();
+            s.execute("type.para", &json!({"attrs": {"ruleAbove": {"on": true, "weight": 3, "offset": 40, "keepInFrame": kept}}})).unwrap();
+            s.execute("object.textFrameOptions", &json!({"ids": [id.0], "verticalJustification": align})).unwrap();
+            s.execute("object.fit", &json!({"mode": "fitFrameToContent", "axis": "height", "ids": [id.0]})).unwrap();
+            let fitted = s.doc().unwrap().doc.item(id).unwrap().inner_bounds().height();
+            assert!(fitted < 100.0, "{align}: {fitted}");
+            assert_eq!(first_baseline(&s, id) > 42.9, kept, "{align}, kept {kept}: {}", first_baseline(&s, id));
+        }
+    }
+}
