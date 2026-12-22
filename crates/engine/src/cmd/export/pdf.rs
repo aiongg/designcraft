@@ -75,11 +75,15 @@ fn settings_object<T: Default + serde::Serialize + serde::de::DeserializeOwned>(
 /// colour or grey class whose codec is `auto` and which names a quality is JPEG at it (one that
 /// names none is JPEG quality 90; see `PdfOptions::compress_images`).
 fn compression_param(id: &str, p: &Value, legacy_jpeg: bool) -> Result<CompressionSettings> {
-    let v = match p.get("compression") {
+    let mut v = match p.get("compression") {
         None | Some(Value::Null) => return Ok(CompressionSettings::default()),
         Some(v @ Value::Object(_)) => without_nulls(v),
         Some(v) => return Err(bad(id, format!("bad `compression`: {v} (an object with color, gray and mono classes)"))),
     };
+    // Not of craft-pdf's model: see `crop_to_frames`.
+    if let Some(o) = v.as_object_mut() {
+        o.remove("cropToFrames");
+    }
     for (class, c) in v.as_object().into_iter().flatten() {
         let path = format!("compression.{class}");
         match class.as_str() {
@@ -107,8 +111,18 @@ fn compression_param(id: &str, p: &Value, legacy_jpeg: bool) -> Result<Compressi
     Ok(settings)
 }
 
+/// Crop Image Data to Frames: `compression.cropToFrames`.
+fn crop_to_frames(id: &str, p: &Value) -> Result<bool> {
+    match p.get("compression").and_then(|c| c.get("cropToFrames")) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(on)) => Ok(*on),
+        Some(_) => Err(bad(id, "`compression.cropToFrames` must be true or false")),
+    }
+}
+
 /// The `output` parameter (Output), craft-pdf's settings model, as `designcraft_pdf::check_output`
 /// takes it.
+///
 /// The destination is a CMYK profile the colour settings already know (built in, or loaded with
 /// `color.loadProfile`), or sRGB, which writes every colour as RGB and no CMYK profile (placed
 /// PDF and SVG content keeps its own colours, and any CMYK profile they need): reading the
@@ -198,6 +212,7 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         compress_images,
         compress: compression.compress_text,
         compression,
+        crop_to_frames: crop_to_frames(id, p)?,
         output: output_param(id, p)?,
         title: str_param(p, "title").map(str::to_string),
         author: str_param(p, "author").map(str::to_string),

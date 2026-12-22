@@ -26,7 +26,8 @@
 //!   resolution (pixel width over the widest placement drawn; bicubic, average or subsample, with
 //!   colour weighted by alpha) and writes opaque colour and grey ones
 //!   as JPEG at the class's quality when its codec is `jpeg` ([`PdfOptions::compress_images`]:
-//!   quality 90 for `auto`); a JPEG is re-encoded only when downsampled or converted (below). CMYK
+//!   quality 90 for `auto`); a JPEG is re-encoded only when downsampled, cropped
+//!   ([`PdfOptions::crop_to_frames`]) or converted (below). CMYK
 //!   rasters keep their inks (TIFF, Photoshop, JPEG) and go in as CMYK JPEG when they are opaque
 //!   and the colour class's codec is `jpeg`, or `auto` with a JPEG source, else lossless; PDF/A takes them as RGB. PDF/X-4 and PDF/A images are written without interpolation.
 //!   In PDF/X-4 an RGB image without a PDF 1.6-compatible profile of its own carries sRGB
@@ -286,8 +287,8 @@ pub struct PdfOptions {
     /// the PDF 1.4 settings, and the caller flattens it and then calls [`mark_pdf13`].
     pub compatibility: Option<Compatibility>,
     /// Write colour and greyscale images whose class's codec is `auto` as JPEG quality 90 when
-    /// they have no transparency. A JPEG is passed through unchanged unless it is downsampled or
-    /// converted; a CMYK raster (placed, or converted into the Output destination) is never made
+    /// they have no transparency. A JPEG is passed through unchanged unless it is downsampled,
+    /// cropped or converted; a CMYK raster (placed, or converted into the Output destination) is never made
     /// JPEG by this alone.
     pub compress_images: bool,
     /// Compression: downsampling and codec per image class ([`check_compression`] lists the

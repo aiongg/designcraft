@@ -265,6 +265,21 @@ fn black_and_white_pictures_keep_their_pixels_in_every_codec() {
     }
 }
 
+/// A black-and-white scan saved as RGB reaches the codec too, from an export that asks for it.
+#[test]
+fn a_black_and_white_picture_in_an_rgb_file_is_coded() {
+    let mut d = document(1);
+    place(&mut d, 0, image::DynamicImage::ImageLuma8(black_and_white(40, 40)).into_rgb8());
+    for mono in [MonoCodec::CcittG4, MonoCodec::RunLength] {
+        let mut opts = PdfOptions { created: Some(0), ..Default::default() };
+        opts.compression.mono.compression = mono;
+        let pdf = export_pdf_with_report(&d, &Cache::new(), &opts).unwrap().bytes;
+        let done = finish(pdf, &Finish { mono, ..Default::default() }).unwrap();
+        let filter = if mono == MonoCodec::CcittG4 { &b"CCITTFaxDecode"[..] } else { b"RunLengthDecode" };
+        assert!(contains(&done.bytes, filter), "{mono:?}");
+    }
+}
+
 #[test]
 fn nothing_asked_changes_nothing_and_the_same_asked_gives_the_same_file() {
     let plain = export(&document(2));

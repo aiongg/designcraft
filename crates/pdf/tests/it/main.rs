@@ -2,6 +2,7 @@
 mod image_fixtures;
 
 mod button_actions;
+mod crop;
 mod finish;
 mod gradient_color_spaces;
 mod image_colour;
