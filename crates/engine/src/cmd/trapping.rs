@@ -70,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Load Trap Presets",
             [],
             None,
-            "{path?|base64?, name? (the file name; a preset file's stem names its preset), onConflict?: rename|replace|skip = rename} → {kind, added, replaced, renamed: [{from, to}], skipped, unchanged, errors: [{name, message}], warnings?}: adds the trap presets a DesignCraft document keeps, or the one in a preset file (.json), to the active document. The built-ins aren't loaded: a document's own `[Default]` is skipped, and a warning says so. IDML trap presets aren't read",
+            "{path?|base64?, name? (the file name; a preset file's stem names its preset), onConflict?: rename|replace|skip = rename, dryRun?: bool} → {kind, added, replaced, renamed: [{from, to}], skipped, unchanged, errors: [{name, message}], warnings?}: adds the trap presets a DesignCraft document keeps, or the one in a preset file (.json), to the active document. The built-ins aren't loaded: a document's own `[Default]` is skipped, and a warning says so. IDML trap presets aren't read. `dryRun: true` loads nothing and returns {conflicts: [names]}, the names the active document has with other settings",
             has_doc,
             load
         ),
@@ -303,12 +303,21 @@ fn idml_name(name: &str) -> bool {
     std::path::Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("idml"))
 }
 
+/// Whether `doc` has a preset `name` with other settings than the incoming ones.
+fn taken(doc: &Document, name: &str, incoming: &Value) -> bool {
+    trapping::entry(doc, name).is_some_and(|e| match (decode::<TrapSettings>(&e.settings), decode::<TrapSettings>(incoming)) {
+        (Some(held), Some(incoming)) => held != incoming,
+        _ => true,
+    })
+}
+
 fn load(s: &mut Session, p: &Value) -> Result<Value> {
     // Before the file is read: the answer is the same whatever is in it.
     if ["path", "name"].into_iter().filter_map(|key| str_param(p, key)).any(idml_name) {
         return Err(bad(LOAD, IDML));
     }
     let on_conflict = on_conflict_param(p, LOAD)?;
+    let dry_run = super::bool_or(p, "dryRun", false);
     let (file_name, bytes, document) = import_source(p, LOAD)?;
     if designcraft_idml::is_idml(&bytes) {
         return Err(bad(LOAD, IDML));
@@ -322,11 +331,22 @@ fn load(s: &mut Session, p: &Value) -> Result<Value> {
         if builtins.is_empty() && own.is_empty() {
             return Err(bad(LOAD, "No trap presets in that file"));
         }
+        if dry_run {
+            let doc = &s.doc()?.doc;
+            let taken = own.iter().filter(|e| taken(doc, &e.name, &e.settings)).map(|e| e.name.clone());
+            return Ok(json!({"conflicts": taken.collect::<Vec<_>>()}));
+        }
         left_out.extend(builtins.into_iter().map(|e| e.name));
         kind.import(s, LOAD, Incoming::Entries(&own), on_conflict, Source::Document)?
     } else {
         check_preset_file(LOAD, &file_name, &bytes)?;
         let stem = std::path::Path::new(&file_name).file_stem().and_then(|n| n.to_str()).unwrap_or_default();
+        if dry_run {
+            // The load says what is wrong with a file that holds no preset.
+            let settings = serde_json::from_slice(&bytes).unwrap_or_default();
+            let taken = !trapping::is_builtin(stem) && taken(&s.doc()?.doc, stem, &settings);
+            return Ok(json!({"conflicts": if taken { vec![stem.trim()] } else { Vec::new() }}));
+        }
         if trapping::is_builtin(stem) {
             left_out.push(stem.trim().to_owned());
             kind.import(s, LOAD, Incoming::Entries(&[]), on_conflict, Source::Document)?
