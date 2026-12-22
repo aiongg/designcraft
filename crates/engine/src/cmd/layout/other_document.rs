@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use designcraft_doc::{Content, Document, Item, ItemId, LayerId, PageId, SpreadId, SpreadRef, Story, StoryId, StyleKind};
+use designcraft_doc::vars::{TextVariable, VarKind};
 use designcraft_geom::Vec2;
 
 use super::registry::{apply_parent_pages, distinct_pages};
@@ -179,7 +180,8 @@ pub(super) fn copy_pages(d: &mut Document, src: &Document, pages: &[usize], at: 
     // The copies are made from a version of `src` whose copied objects name this document's layers.
     let copied_parents = parents_to_copy(d, src, &pages);
     let mut src = src.clone();
-    adopt_layers(d, &mut src, &pages, &copied_parents);
+    let used = adopt_layers(d, &mut src, &pages, &copied_parents);
+    let variables = crate::cmd::variables::adopt(d, &mut src, &used, COPY)?;
     let src = &src;
     // One operation for the parents and the pages, so a button on one can name an object on the other.
     let (parents, parent_items, mut stories) = adopt_parents(d, src, &pages, op)?;
@@ -245,7 +247,7 @@ pub(super) fn copy_pages(d: &mut Document, src: &Document, pages: &[usize], at: 
     let mut roots = new;
     let copies_of_parents: HashSet<SpreadId> = copied_parents.iter().filter_map(|id| parents.get(id).copied()).collect();
     roots.extend(d.parents.iter().filter(|sp| copies_of_parents.contains(&sp.id)).flat_map(|sp| sp.items.iter().map(|it| it.id)));
-    let dropped = adopt_styles(d, src, &roots)?;
+    let dropped = adopt_styles(d, src, &roots, &variables)?;
     let first = copies
         .first()
         .and_then(|(_, id)| d.pages().find(|(_, _, pg)| pg.id == *id).map(|(abs, _, _)| abs))
@@ -270,8 +272,9 @@ fn page_loc_by_id(d: &Document, id: PageId) -> Option<(usize, usize)> {
 
 /// Point the objects of `src` that are copied into `d` (on the spreads of `pages`, on the parents
 /// `parents`, and anchored in their text) at the layer of their layer's name in `d`, adding the
-/// layers they use that `d` has none of that name for (above its own, in `src`'s order).
-fn adopt_layers(d: &mut Document, src: &mut Document, pages: &[usize], parents: &[SpreadId]) {
+/// layers they use that `d` has none of that name for (above its own, in `src`'s order). Returns
+/// the stories of those objects.
+fn adopt_layers(d: &mut Document, src: &mut Document, pages: &[usize], parents: &[SpreadId]) -> HashSet<StoryId> {
     let theirs = src.layers.clone();
     let mut map: HashMap<LayerId, LayerId> = HashMap::new();
     let mut added: Vec<(usize, designcraft_doc::Layer)> = Vec::new();
@@ -358,6 +361,7 @@ fn adopt_layers(d: &mut Document, src: &mut Document, pages: &[usize], parents: 
     }
     added.sort_by_key(|(k, _)| *k);
     d.layers.splice(0..0, added.into_iter().map(|(_, l)| l));
+    seen
 }
 
 /// Change the objects anchored in `st`, in its tables and in its notes, down to [`MAX_DEPTH`] levels.
@@ -517,10 +521,16 @@ fn adopt_parents(d: &mut Document, src: &Document, pages: &[usize], op: &mut Cop
 
 /// The styles the objects `roots` of `d` (copied from `src`) use, with their text, tables and
 /// anchored objects: the ones `d` has no style of that name for come from `src`, with the styles
-/// they are based on or name and the swatches those use. Returns a sentence for each shortcut of an
+/// they are based on or name and the swatches those use. So do the ones the text variables
+/// `variables`, which came with the text, look for. Returns a sentence for each shortcut of an
 /// incoming cell or table style that was not kept.
-fn adopt_styles(d: &mut Document, src: &Document, roots: &[ItemId]) -> Result<Vec<String>> {
+fn adopt_styles(d: &mut Document, src: &Document, roots: &[ItemId], variables: &[TextVariable]) -> Result<Vec<String>> {
     let mut used = UsedStyles::default();
+    for v in variables {
+        if let VarKind::RunningHeader { style, character, .. } = &v.kind {
+            (if *character { &mut used.character } else { &mut used.paragraph }).insert(style.clone());
+        }
+    }
     let mut stories: Vec<StoryId> = Vec::new();
     for id in roots {
         if let Some(it) = d.item(*id) {

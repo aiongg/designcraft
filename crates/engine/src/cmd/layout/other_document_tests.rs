@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use designcraft_color::{Color, Swatch};
+use designcraft_doc::vars::{TextVariable, VAR_MAX, VarKind, var_char, var_index};
 use designcraft_doc::{CharAttrs, CharacterStyle, Document, Guide, LayerId, Margins, Orientation, ParaAttrs, ParaFormat, ParagraphStyle, SpreadRef};
 use designcraft_geom::Rect;
 use serde_json::json;
@@ -314,4 +315,69 @@ fn a_shortcut_an_incoming_table_style_loses_is_reported() {
     let styles = &s.documents()[1].doc.styles;
     assert!(styles.table.iter().any(|t| t.name == "Grid" && t.shortcut.is_empty()), "the table style came without its shortcut");
     assert!(styles.cell.iter().any(|c| c.name == "Holder" && !c.shortcut.is_empty()), "the style there keeps it");
+}
+
+/// Two documents whose variables stand at different places in their lists: the first has, on page 2, text with an
+/// instance of its own variable Edition (in a footnote too) and of a running header in the style Opener.
+fn documents_with_variables() -> Session {
+    let mut s = two_documents();
+    s.edit(|d, _| {
+        let header = VarKind::RunningHeader { style: "Opener".into(), use_: Default::default(), character: false };
+        d.styles_mut().paragraph.push(style("Opener", None, 20.0, None));
+        d.text_variables.push(TextVariable::new("Edition", VarKind::Custom { text: "Spring".into() }));
+        d.text_variables.push(TextVariable::new("Chapter", header));
+        let at = |name: &str| d.text_variables.iter().position(|v| v.name == name).and_then(var_char).unwrap();
+        let text = format!("Folio {}{}", at("Edition"), at("Chapter"));
+        let layer = d.default_layer();
+        let (_, story) = d.add_text_frame(SpreadRef::Doc(1), Rect::new(72.0, 500.0, 300.0, 600.0), layer, &text, ParaFormat::default())?;
+        let note = format!("Note {}", at("Edition"));
+        d.story_mut(story).unwrap().insert_note(0, &note, ParaFormat::default());
+        Ok(())
+    })
+    .unwrap();
+    s.set_active(1);
+    s.edit(|d, _| {
+        for name in ["Volume", "Printer", "Edition"] {
+            d.text_variables.push(TextVariable::new(name, VarKind::Custom { text: name.to_lowercase() }));
+        }
+        Ok(())
+    })
+    .unwrap();
+    s.set_active(0);
+    s
+}
+
+/// The names of the variables in `text`, in order.
+fn variables_in(d: &Document, text: &str) -> Vec<String> {
+    text.chars().filter_map(var_index).map(|i| d.text_variables[i].name.clone()).collect()
+}
+
+/// Text variables in moved text are the ones of the same names in the other document, with the style a new one looks for;
+/// a document with no room for a new one refuses the pages.
+#[test]
+fn moved_text_keeps_its_variables() {
+    let mut s = documents_with_variables();
+    let there = s.documents()[1].doc.text_variables.len();
+    s.execute("layout.pages.moveToDocument", &json!({"pages": "2", "document": 1, "deleteAfterMoving": false})).unwrap();
+    let d = &s.documents()[1].doc;
+    let st = d.stories.values().find(|st| st.text.contains("Folio")).unwrap();
+    assert_eq!(variables_in(d, &st.text), ["Edition", "Chapter"]);
+    assert_eq!(variables_in(d, &st.notes[0].text.text), ["Edition"]);
+    assert_eq!(d.text_variables.len(), there + 1, "only Chapter is new there");
+    assert!(d.styles.para("Opener").is_some(), "the style the running header looks for came along");
+
+    let mut s = documents_with_variables();
+    s.set_active(1);
+    s.edit(|d, _| {
+        for i in d.text_variables.len()..VAR_MAX {
+            d.text_variables.push(TextVariable::new(&format!("Filler {i}"), VarKind::ChapterNumber));
+        }
+        Ok(())
+    })
+    .unwrap();
+    s.set_active(0);
+    let before: Vec<_> = s.documents().iter().map(|st| st.doc.clone()).collect();
+    let e = s.execute("layout.pages.moveToDocument", &json!({"pages": "2", "document": 1})).unwrap_err().to_string();
+    assert!(e.contains("Chapter"), "{e}");
+    assert!(s.documents().iter().zip(&before).all(|(st, d)| Arc::ptr_eq(&st.doc, d)), "neither document changed");
 }
