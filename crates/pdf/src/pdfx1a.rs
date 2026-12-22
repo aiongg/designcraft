@@ -91,5 +91,10 @@ pub(crate) fn finish(pdf: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 pub fn check_pdfx1a(pdf: &[u8]) -> Vec<String> {
-    craft_prepress::pdfx1a::check_pdfx1a(pdf)
+    let mut issues = craft_prepress::pdfx1a::check_pdfx1a(pdf);
+    // craft-prepress looks at no annotations. It says itself when the file can't be read.
+    if let Ok(file) = craft_pdf::syntax::Pdf::new(pdf.to_vec()) {
+        issues.extend(crate::pdfx::interactive(&file));
+    }
+    issues
 }

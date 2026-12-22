@@ -399,7 +399,8 @@ fn resolve(
 /// presets are for exports: they hold options a print doesn't take.
 fn preset_settings(s: &Session, id: &str, kind: OutputKind, name: &str) -> Result<(PresetUse, Map<String, Value>)> {
     if kind == OutputKind::Print {
-        let settings = built_in_settings(name).ok_or_else(|| bad(id, format!("unknown PDF preset `{name}` (one of {})", preset_names())))?;
+        let mut settings = built_in_settings(name).ok_or_else(|| bad(id, format!("unknown PDF preset `{name}` (one of {})", preset_names())))?;
+        settings.0.retain(|k, _| !super::pdf_options::NOT_PRINTED.contains(&k.as_str()));
         return Ok((PresetUse { name: name.to_owned(), source: Source::BuiltIn, ignored: Vec::new(), unmerged: Vec::new() }, settings.0));
     }
     let (name, source, mut settings) = find(s, name).ok_or_else(|| bad(id, unknown_preset(s, name)))?;
