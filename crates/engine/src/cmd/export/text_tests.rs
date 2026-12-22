@@ -262,6 +262,8 @@ fn shadow_coverage_composites_back() {
 /// overprint stays `/op`; `flatten` sets the resolution.
 #[test]
 fn x1a_export_flattens_in_inks() {
+    // PDF/X-1a takes the working CMYK space's profile only as ICC v2, which other tests' spaces aren't.
+    let _settings = crate::colormgmt::lock_settings();
     let mut s = Session::new();
     s.execute("file.new", &json!({"pages": 1})).unwrap();
     s.execute("swatch.create", &json!({"name": "Gold", "color": {"c": 0, "m": 30, "y": 90, "k": 10}, "spot": true})).unwrap();

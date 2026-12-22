@@ -1372,6 +1372,8 @@ mod overset_tests {
     /// cleanly, and PDF/X-1a omits `/DefaultCMYK`.
     #[test]
     fn export_pdf_command_attaches_default_cmyk_according_to_standard() {
+        // PDF/X-1a takes the working CMYK space's profile only as ICC v2, which other tests' spaces aren't.
+        let _settings = crate::colormgmt::lock_settings();
         let mut s = Session::new();
         s.execute("file.new", &json!({"intent": "print"})).unwrap();
         s.execute("frame.create", &json!({"rect": [36, 36, 200, 200]})).unwrap();
