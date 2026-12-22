@@ -182,7 +182,7 @@ pub fn write_file(path: impl AsRef<Path>, bytes: &[u8]) -> Result<(), String> {
     written.map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// What a background export writes, kept aside until the export has succeeded.
+/// What an export writes, kept aside until the export has succeeded.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) enum Staged {
     /// A folder to make.
@@ -211,6 +211,29 @@ impl Staged {
         matches!(self, Staged::File(..))
     }
 
+    /// Keeps the file [`Staged::put`] would replace, under a second name in its folder. The writer
+    /// renames over a file and never writes into it, so a second name keeps the old contents.
+    fn replaces(&self) -> Result<Replaced, String> {
+        let Staged::File(path, _) = self else { return Ok(Replaced::Folder) };
+        check_replaceable(path)?;
+        let target = write_target(path)?;
+        if !target.existed {
+            return Ok(Replaced::Nothing(target.path));
+        }
+        let folder = target.path.parent().unwrap_or(Path::new("."));
+        tempfile::Builder::new()
+            .prefix(".designcraft-export-")
+            .make_in(folder, |kept| match std::fs::hard_link(&target.path, kept) {
+                // The name is taken: another one is tried.
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+                // Not every file system has second names.
+                Err(_) => std::fs::copy(&target.path, kept).map(drop),
+                Ok(()) => Ok(()),
+            })
+            .map(|kept| Replaced::File(target.path.clone(), kept.into_temp_path()))
+            .map_err(|e| format!("{}: {e}", path.display()))
+    }
+
     /// Puts it in place, replacing a file that is there.
     pub(crate) fn put(self) -> Result<(), String> {
         let (path, result) = match &self {
@@ -218,6 +241,102 @@ impl Staged {
             Staged::File(path, file) => (path, replace_with(path, file)),
         };
         result.map_err(|e| format!("{}: {e}", path.display()))
+    }
+}
+
+/// Would a file written to `path` replace something? Asked under the write authority, so a file the
+/// automation read roots don't cover counts, and so does what the file system won't tell about.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn would_replace(path: impl AsRef<Path>) -> Result<bool, String> {
+    let path = path.as_ref();
+    touch(path);
+    crate::file_access::check_write(path)?;
+    Ok(!std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound))
+}
+
+/// Can a file be put at `path`, over the one that is there or as a new one? Not over a folder or a
+/// device, nor over a file that can't be opened for writing (read-only, or locked by a program).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn check_replaceable(path: impl AsRef<Path>) -> Result<(), String> {
+    let path = path.as_ref();
+    crate::file_access::check_write(path)?;
+    match std::fs::metadata(path) {
+        Ok(meta) if !meta.is_file() => Err(format!("{}: what is there is not a file, so it can't be replaced", path.display())),
+        Ok(_) => writable(path).map_err(|e| format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Puts all of `files` in place in `folder`, which is made if it isn't there, or none of them: the
+/// files they replace are kept until the last one is in place, and put back when one fails. When an
+/// old file can't be put back, the error says where it is.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn put_all(folder: &Path, files: Vec<Staged>) -> Result<(), String> {
+    let made: Vec<&Path> = folder.ancestors().take_while(|f| !f.as_os_str().is_empty() && !f.exists()).collect();
+    let undo_folders = || {
+        for folder in &made {
+            // One that something else was put in stays.
+            let _ = std::fs::remove_dir(folder);
+        }
+    };
+    create_dir_all(folder).inspect_err(|_| undo_folders())?;
+    let mut replaced = Vec::with_capacity(files.len());
+    for file in &files {
+        match file.replaces() {
+            Ok(old) => replaced.push(old),
+            Err(e) => {
+                undo_folders();
+                return Err(e);
+            }
+        }
+    }
+    let mut failure = None;
+    let mut done = Vec::with_capacity(files.len());
+    for (file, old) in files.into_iter().zip(replaced) {
+        match file.put() {
+            Ok(()) => done.push(old),
+            Err(e) => {
+                failure = Some(e);
+                break;
+            }
+        }
+    }
+    let Some(mut failure) = failure else { return Ok(()) };
+    for old in done.into_iter().rev() {
+        if let Err(e) = old.put_back() {
+            failure = format!("{failure}; {e}");
+        }
+    }
+    undo_folders();
+    Err(failure)
+}
+
+/// What [`Staged::put`] replaces, kept so it can be put back.
+#[cfg(not(target_arch = "wasm32"))]
+enum Replaced {
+    /// There is no file at this path yet.
+    Nothing(PathBuf),
+    /// The file at this path, and a second name or a copy of it.
+    File(PathBuf, tempfile::TempPath),
+    /// A folder, which [`put_all`] makes itself.
+    Folder,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Replaced {
+    fn put_back(self) -> Result<(), String> {
+        match self {
+            Replaced::Folder => Ok(()),
+            Replaced::Nothing(path) => std::fs::remove_file(&path).map_err(|e| format!("{} could not be removed again: {e}", path.display())),
+            Replaced::File(path, old) => old.persist(&path).map_err(|e| {
+                let why = e.error.to_string();
+                match e.path.keep() {
+                    Ok(kept) => format!("{} was replaced, and its old contents are in {}: {why}", path.display(), kept.display()),
+                    Err(_) => format!("{} was replaced: {why}", path.display()),
+                }
+            }),
+        }
     }
 }
 
@@ -473,6 +592,48 @@ pub(crate) fn write_file_checked(path: impl AsRef<Path>, bytes: &[u8], verify: i
         verify().map_err(std::io::Error::other)
     })
     .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod put_tests {
+    use super::*;
+
+    /// A file that can't be put in place after others were: the folder is as it was, whether the
+    /// others replaced a file or were new, and a folder made for them is gone.
+    #[test]
+    fn files_are_put_in_place_together_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = |dir: &Path| {
+            let mut all: Vec<_> =
+                std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).map(|p| (p.clone(), std::fs::read(&p).unwrap_or_default())).collect();
+            all.sort();
+            all
+        };
+        let staged = |folder: &Path, broken: &str| -> Vec<Staged> {
+            ["a", "b", "c"]
+                .iter()
+                .map(|name| {
+                    let file = Staged::file(&folder.join(name), b"new").unwrap();
+                    if let Staged::File(_, kept) = &file
+                        && *name == broken
+                    {
+                        std::fs::remove_file(kept).unwrap();
+                    }
+                    file
+                })
+                .collect()
+        };
+        std::fs::write(dir.path().join("a"), b"old a").unwrap();
+        std::fs::write(dir.path().join("c"), b"old c").unwrap();
+        let before = state(dir.path());
+        put_all(dir.path(), staged(dir.path(), "c")).unwrap_err();
+        assert_eq!(state(dir.path()), before);
+        put_all(&dir.path().join("made/deep"), staged(&dir.path().join("made/deep"), "b")).unwrap_err();
+        assert_eq!(state(dir.path()), before);
+
+        put_all(dir.path(), staged(dir.path(), "")).unwrap();
+        assert!(state(dir.path()).len() == 3 && state(dir.path()).iter().all(|(_, bytes)| bytes == b"new"), "nothing kept is left");
+    }
 }
 
 #[cfg(test)]

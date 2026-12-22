@@ -4,7 +4,7 @@ use super::*;
 use crate::check::check_within;
 
 /// `bytes` with the XML of each part changed by `edit` (part name, text).
-fn edited(bytes: &[u8], edit: impl Fn(&str, String) -> String) -> Vec<u8> {
+pub(super) fn edited(bytes: &[u8], edit: impl Fn(&str, String) -> String) -> Vec<u8> {
     use std::io::Read;
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut parts = Vec::new();
