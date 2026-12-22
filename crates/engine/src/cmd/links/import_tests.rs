@@ -290,3 +290,80 @@ fn a_relink_gives_the_layers_and_the_clip_chosen_to_every_placement() {
     s.execute("links.relink", &as_stored).unwrap();
     assert_eq!(hiding(&s), [false; 2], "the layers the file shows are no choice");
 }
+
+/// The colour of the page at (`x`, 50).
+fn pixel(s: &Session, x: u32) -> [u8; 4] {
+    let mut renderer = designcraft_render::Renderer::new();
+    renderer.threads = 0;
+    let st = s.doc().unwrap();
+    renderer.render_page(&st.doc, &s.cache, 0, 1.0, false, &Default::default()).unwrap().pixel(x, 50)
+}
+
+/// An update keeps the layers each placement hides, or shows them as the new version saves them, as its import options
+/// say, in one undo step. The other options stay.
+#[test]
+fn an_update_keeps_the_layers_chosen_or_shows_the_file_s() {
+    const WHITE: [u8; 4] = [255; 4];
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    for (update, keeps) in [("keep", true), ("file", false)] {
+        let dir = TempDir::new(&format!("update-{update}"));
+        let a = write(&dir, "a.pdf", &two_layer_pdf());
+        let mut s = session();
+        let chosen = json!({"layers": [{"name": "Red", "visible": false}], "updateLayers": update, "transparentBackground": false});
+        let (id, _) = place(&mut s, &a, 0, chosen);
+        copy(&mut s, id);
+        let options = shown(&s, id).import_options().clone();
+        assert_eq!((hiding(&s), pixel(&s, 75)), (vec![true; 2], WHITE));
+
+        write(&dir, "a.pdf", &[two_layer_pdf(), b"\n".to_vec()].concat());
+        let before = steps(&s);
+        assert_eq!(s.execute("links.update", &json!({})).unwrap(), json!({"updated": 1, "warnings": []}));
+        assert_eq!((hiding(&s), steps(&s)), (vec![keeps; 2], before + 1), "{update}");
+        assert_eq!(pixel(&s, 75), if keeps { WHITE } else { RED }, "{update}");
+        assert_eq!(*shown(&s, id).import_options(), options, "{update}");
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(hiding(&s), [true; 2], "{update}: undone");
+    }
+}
+
+/// A hidden layer the new version lacks stays in the choice without effect: the picture shows, an export names the layer,
+/// and the choice counts again once the layer is back. A version without any layer can't be shown by a choice, which goes.
+#[test]
+fn a_hidden_layer_the_new_version_lacks_does_not_hide_the_picture() {
+    let dir = TempDir::new("update-lacks");
+    let a = write(&dir, "a.pdf", &two_layer_pdf());
+    let mut s = session();
+    let (id, _) = place(&mut s, &a, 0, json!({"layers": [{"name": "Red", "visible": false}]}));
+    let mut update = |bytes: &[u8]| {
+        write(&dir, "a.pdf", bytes);
+        let r = s.execute("links.update", &json!({})).unwrap();
+        assert_eq!(r["updated"], 1, "{r}");
+        let export = s.execute("file.exportPdf", &json!({})).unwrap();
+        let told = |r: &Value, what: &str| r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(what));
+        (pixel(&s, 75)[1] == 0, item(&s, id).pdf_hidden_layers.clone(), told(&r, "layers"), told(&export, "`Red`"))
+    };
+    let red = vec!["Red".to_string()];
+    assert_eq!(update(&[layered("Map"), b"\n".to_vec()].concat()), (true, red.clone(), false, true), "its layer is called Map");
+    assert_eq!(update(&two_layer_pdf()), (false, red, false, false), "Red is back, and hidden");
+    let flat = pdf(&[("/MediaBox[0 0 100 100]", "1 0 0 rg 0 0 100 100 re f")]);
+    assert_eq!(update(&flat), (true, Vec::new(), true, false), "a version without layers");
+}
+
+/// A page that is gone from one file doesn't stop the others from updating.
+#[test]
+fn a_vanished_page_is_told_and_the_others_update() {
+    let dir = TempDir::new("update-page");
+    let a = write(&dir, "a.pdf", &pdf(&[TRIMMED, TRIMMED]));
+    let b = write(&dir, "b.pdf", &pdf(&[TRIMMED]));
+    let mut s = session();
+    let (first, _) = place(&mut s, &a, 0, json!({"pages": 2}));
+    let (second, _) = place(&mut s, &b, 200, json!({}));
+    let old = shown(&s, first).data.key();
+    write(&dir, "a.pdf", &pdf(&[TRIMMED]));
+    write(&dir, "b.pdf", &pdf(&[("/MediaBox[0 0 50 40]", "")]));
+    let before = steps(&s);
+    let r = s.execute("links.update", &json!({})).unwrap();
+    assert_eq!((r["updated"].clone(), steps(&s)), (json!(1), before + 1), "{r}");
+    assert_eq!(r["warnings"], json!(["a.pdf: page 2 no longer exists"]));
+    assert_eq!((shown(&s, first).data.key(), shown(&s, second).pixels), (old, Some((50, 40))));
+}

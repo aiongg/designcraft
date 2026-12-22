@@ -314,7 +314,7 @@ impl Exporter<'_> {
         }
         let prepare = |choice| crate::optional_content::prepare(&bytes, choice);
         let (Ok(all), Ok(defaults)) = (prepare(Some(named)), prepare(None)) else { return false };
-        if !defaults.hidden.iter().all(|id| all.hidden.contains(id)) {
+        if !all.absent.is_empty() || !defaults.hidden.iter().all(|id| all.hidden.contains(id)) {
             return false;
         }
         let request = (asset, Some(hide.to_vec()));
@@ -428,6 +428,9 @@ impl Exporter<'_> {
         };
         if let Some(warning) = variant.warning {
             self.warn(format!("{}: {warning}", asset.name));
+        }
+        for layer in &variant.absent {
+            self.warn(format!("{}: the layer `{layer}` hidden in Object Layer Options is not in the placed PDF", asset.name));
         }
         let paper = asset.opaque_paper().then(|| device(&Color::rgb8(255, 255, 255), self.color_out()));
         self.warn_unconverted_vectors(&asset.name);

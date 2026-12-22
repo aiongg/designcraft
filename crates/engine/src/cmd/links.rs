@@ -65,8 +65,9 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             relink_files
         ),
+        // As for a folder relink: with nothing updated there is no undo step.
         cmd!(
-            "links.update",
+            on_document_change(|_, _| None) "links.update",
             "Update Link",
             ["Window", "Links"],
             None,
@@ -1437,9 +1438,13 @@ fn relinked_file(
     Ok((Arc::new(a), natural))
 }
 
-/// [`relinked_file`] without the natural size.
-fn relinked_asset(a: &designcraft_doc::Asset, read: &Path, document: Option<&Path>, update: bool) -> Result<Arc<designcraft_doc::Asset>> {
-    relinked_file(a, read, document, update, None).map(|(a, _)| a)
+/// `a` read again from its own file at `read` (Update); as an inner error, what to say of a file
+/// that no longer has the page `a` shows.
+fn relinked_asset(a: &Asset, read: &Path, document: Option<&Path>) -> Result<std::result::Result<Arc<Asset>, String>> {
+    match relinked_file(a, read, document, true, None) {
+        Ok((fresh, _)) => Ok(Ok(fresh)),
+        Err(e) => import::page_gone(a, read).map(Err).ok_or(e),
+    }
 }
 
 /// [`relinked_file`] from a file handed over as bytes with its name (the browser's file and
@@ -2167,6 +2172,7 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
         })
         .collect();
     let mut fresh = Vec::new();
+    let mut warnings = Vec::new();
     // The files are asked here, not the check the open of the document started: until that is in,
     // it says `checking`, and Update would do nothing to a file the Links panel shows as changed.
     for a in d
@@ -2176,7 +2182,10 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
         .filter(|a| image_status(a, document, images, None).0 == "modified")
     {
         if let Some(at) = update_source(a, document) {
-            fresh.push((a.id, relinked_asset(a, &at, document, true)?));
+            match relinked_asset(a, &at, document)? {
+                Ok(asset) => fresh.push((a.id, asset)),
+                Err(gone) => warnings.push(gone),
+            }
         }
     }
     let mut fresh_texts = Vec::new();
@@ -2186,13 +2195,14 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let n = fresh.len() + fresh_texts.len();
     if n == 0 {
-        return Ok(json!({"updated": 0}));
+        return Ok(if warnings.is_empty() { json!({"updated": 0}) } else { json!({"updated": 0, "warnings": warnings}) });
     }
+    let old = import::types_of(&d, fresh.iter().map(|(aid, _)| *aid));
     let r = s.edit(|d, _| {
         for (aid, a) in fresh {
             d.assets.insert(aid, a);
         }
-        let mut warnings = Vec::new();
+        warnings.extend(import::update_layers(d, &old, "links.update")?);
         for (sid, path, bytes, before) in &fresh_texts {
             warnings.extend(reimport(d, *sid, path, bytes, *before)?);
         }

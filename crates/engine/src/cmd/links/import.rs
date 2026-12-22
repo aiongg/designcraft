@@ -3,10 +3,11 @@
 //! File › Place.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 use std::sync::Arc;
 
 use designcraft_doc::assets::Placement;
-use designcraft_doc::{Asset, AssetId, Content, Document, Graphic, ImportOptions, Item, PdfCrop};
+use designcraft_doc::{Asset, AssetId, Content, Document, Graphic, ImportOptions, Item, PdfCrop, UpdateLayers};
 
 use super::too_deep;
 use crate::cmd::file::{default_crop, missing_box};
@@ -135,6 +136,40 @@ pub(super) fn keep_item_layers(it: &mut Item, new: &Asset, old: &str) {
 /// had. Fails, changing nothing, when a placement nests too deeply to be reached (`cmd` names the command).
 pub(super) fn keep_layers(d: &mut Document, old: &BTreeMap<AssetId, String>, cmd: &str) -> Result<()> {
     settle_layers(d, old, cmd, relinked_keeps).map(|_| ())
+}
+
+/// What to say of `a`, a placed PDF that can't be read again from its file at `read`, when that is because the file no
+/// longer has the page `a` shows.
+pub(super) fn page_gone(a: &Asset, read: &Path) -> Option<String> {
+    let (bytes, _) = super::reload(read).ok()?;
+    let pages = designcraft_render::is_pdf(&bytes).then(|| designcraft_render::pdf_page_count(&bytes)).flatten()?;
+    (a.page as usize >= pages).then(|| format!("{}: page {} no longer exists", a.name, u64::from(a.page) + 1))
+}
+
+/// The type of the file of each graphic of `ids`, for [`update_layers`] once they are read again.
+pub(super) fn types_of(d: &Document, ids: impl Iterator<Item = AssetId>) -> BTreeMap<AssetId, String> {
+    ids.filter_map(|id| Some((id, d.assets.get(&id)?.mime.clone()))).collect()
+}
+
+/// Updates the choices of layers of every placement of the graphics of `old`, each read again already, with the type of
+/// the file it had: a graphic that shows its layers as an updated file saves them ([`UpdateLayers::File`]) loses them, one
+/// imported with the document too. Else a choice stays, with the names the new version lacks, which hide nothing until a
+/// version has them again. It goes only when the new version can't be drawn that way, as one without any layer can't: the
+/// frame would be empty and the document couldn't be exported. → a warning for each graphic that lost a choice so. Fails,
+/// changing nothing, when a placement nests too deeply to be reached (`cmd` names the command).
+pub(super) fn update_layers(d: &mut Document, old: &BTreeMap<AssetId, String>, cmd: &str) -> Result<Vec<String>> {
+    let name = |d: &Document, id: &AssetId| d.assets.get(id).map(|a| a.name.clone()).unwrap_or_default();
+    let as_saved: BTreeSet<AssetId> =
+        old.keys().copied().filter(|id| d.assets.get(id).is_some_and(|a| a.import_options().update_layers == UpdateLayers::File)).collect();
+    let dropped = settle_layers(d, old, cmd, |new, was, hidden| {
+        let keeps = new.import_options().update_layers == UpdateLayers::Keep;
+        keeps && new.mime == was && new.data.load().is_ok_and(|bytes| graphic_layers::check_choice(&bytes, hidden, cmd).is_ok())
+    })?;
+    if !as_saved.is_empty() && d.has_graphic_layer_options() && !d.drop_layer_options(&as_saved) {
+        return Err(too_deep(cmd));
+    }
+    let lost = dropped.difference(&as_saved).filter(|id| old.get(id).is_some_and(|was| was == "application/pdf"));
+    Ok(lost.map(|id| format!("{}: the layers of the new version can't be chosen, so it shows them as the file does", name(d, id))).collect())
 }
 
 /// Drops the choice of layers of every placement of the graphics of `old` that `keeps` refuses, asked with the graphic as
