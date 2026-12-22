@@ -56,6 +56,7 @@ struct Editor {
 const EDITORS: &[(&str, Editor)] = &[
     ("document", Editor { new: new_document_preset, edit: edit_document_preset, copy: copy_document_preset }),
     ("exportJob", Editor { new: new_export_preset, edit: edit_export_preset, copy: copy_export_preset }),
+    (PdfExportOutput::ID, Editor { new: new_pdf_preset, edit: edit_pdf_preset, copy: copy_pdf_preset }),
     (FlattenerSettings::ID, Editor { new: new_flattener_preset, edit: edit_flattener_preset, copy: copy_flattener_preset }),
 ];
 
@@ -127,6 +128,22 @@ fn edit_flattener_preset(app: &mut DesignApp, name: &str) {
     }
 }
 
+/// From the selected preset's settings, or the command's defaults.
+fn new_pdf_preset(app: &mut DesignApp) {
+    let key = app.ui.dialog.as_ref().and_then(|d| selected_key(d, PdfExportOutput::ID));
+    crate::dialogs::pdf_export::open_new_preset(app, key.as_deref().and_then(parse_key).map(|(_, name)| name));
+}
+
+fn edit_pdf_preset(app: &mut DesignApp, name: &str) {
+    if let Err(e) = crate::dialogs::pdf_export::open_preset_edit(app, name) {
+        report(app, e);
+    }
+}
+
+fn copy_pdf_preset(app: &mut DesignApp, settings: &Value, name: &str) {
+    crate::dialogs::pdf_export::open_preset_copy(app, settings, name);
+}
+
 fn copy_flattener_preset(app: &mut DesignApp, settings: &Value, name: &str) {
     match serde_json::from_value::<FlattenerSettings>(settings.clone()) {
         Ok(settings) => crate::flattener_options_dialog::open_copy(app, &settings, name),
@@ -172,12 +189,18 @@ pub(crate) fn open(app: &mut DesignApp, kind: &str, select: Option<&str>, return
             set_selected(&mut dialog, kind.id(), Some(key_of(found)));
         }
     }
+    // Export PDF waits under the manager, as it is.
+    dialog.under = app.ui.dialog.take_if(|open| open.id == crate::dialogs::pdf_export::ID).map(Box::new);
     app.ui.dialog = Some(dialog);
     Ok(Value::Null)
 }
 
 /// Done, Escape or the close button: the manager closes, and Export Layouts opens again when it came from there.
 pub(crate) fn closed(app: &mut DesignApp, d: &Dialog) {
+    if let Some(under) = &d.under {
+        app.ui.dialog = Some((**under).clone());
+        return;
+    }
     if let Some(Value::Object(back)) = d.fields.get(RETURN_TO) {
         app.ui.dialog = Some(Dialog::new(crate::export_batch_dialog::ID, Value::Object(back.clone())));
     }
@@ -514,7 +537,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
         step(app);
     }
     // The control that opened an editor which comes back here gets the focus again, as after the delete question.
-    if let Some(from) = focused.filter(|_| app.ui.dialog.as_ref().is_some_and(|d| d.under.is_some())) {
+    if let Some(from) = focused.filter(|_| app.ui.dialog.as_ref().is_some_and(|d| d.id != ID && d.under.is_some())) {
         ctx.data_mut(|data| data.insert_temp(give_back, from));
     }
     if close && let Some(d) = app.ui.dialog.take_if(|d| d.id == ID) {
@@ -798,7 +821,10 @@ fn import_with(app: &mut DesignApp, params: Value) -> Result<Value, String> {
     match app.run("preset.import", params) {
         Ok(r) => {
             let message = import_summary(&app.ui.language, &r);
-            report(app, message);
+            // Loaded from Export PDF, the preset goes to that dialog.
+            if !crate::dialogs::pdf_export::preset_imported(app, &r, &message) {
+                report(app, message);
+            }
             Ok(r)
         }
         Err(e) => {

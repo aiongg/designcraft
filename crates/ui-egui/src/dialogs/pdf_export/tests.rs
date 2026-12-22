@@ -432,7 +432,9 @@ fn the_compression_rows_edit_their_class() {
     confirm(h.state_mut()).unwrap_err();
     assert_eq!(kit::draft(&h).id, ID, "the dialog stays open");
     kit::pick(&mut h, "Downsampling, Color Images", "No downsampling");
-    assert!(kit::disabled(&h, kit::FIELD, "Resolution (ppi), Color Images", 0) && !kit::disabled(&h, kit::FIELD, "Resolution (ppi), Grayscale Images", 0));
+    assert!(
+        kit::disabled(&h, kit::FIELD, "Resolution (ppi), Color Images", 0) && !kit::disabled(&h, kit::FIELD, "Resolution (ppi), Grayscale Images", 0)
+    );
 }
 
 /// The note about a destination that isn't loaded stays while the working CMYK stands in for it, whatever else is
@@ -888,3 +890,156 @@ fn book_export_offers_no_layouts_of_the_open_document() {
     assert!(h.query_all_by_label_contains("Page Range").next().is_some(), "the page range stays");
 }
 
+// Saved presets
+
+fn save_preset(app: &mut DesignApp, name: &str, settings: Value) {
+    app.run("preset.save", json!({"kind": "pdfExport", "name": name, "settings": settings})).unwrap();
+}
+
+/// A preset gives the same file picked in the dialog as exported by name, whatever it leaves out and in whichever form
+/// it has an option: what it doesn't name is the command's default, and an option without a row comes along.
+#[test]
+fn a_saved_preset_is_the_same_file_from_the_dialog_as_by_name() {
+    let mut app = kit::app(1, false);
+    app.run("frame.create", json!({"rect": [72, 72, 300, 200], "content": "text", "text": "Preset"})).unwrap();
+    for (i, settings) in [
+        json!({}),
+        json!({"marks": true, "bleed": true}),
+        json!({"marks": {"crop": true}, "standard": "x4", "compatibility": "1.5"}),
+        json!({"compression": {"color": {"downsample": "bicubic", "ppi": 150}, "compressText": false}}),
+        json!({"flatten": 150, "tagged": true}),
+        json!({"flatten": true, "output": {"conversion": "preserveNumbers", "profiles": "destination"}}),
+        json!({"media": true, "bookmarksPanel": true, "pageLayout": "twoUp", "bookmarks": false}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("Preset {i}");
+        save_preset(&mut app, &name, settings.clone());
+        open_pdf_export(&mut app);
+        app.ui.dialog.as_mut().unwrap().set_field("preset", json!(name));
+        let d = app.ui.dialog.take().unwrap();
+        assert!(d.s("preset") == name && !model::modified(&d), "{settings}");
+        let mut export = |mut params: Value| {
+            params["created"] = json!(1_700_000_000);
+            app.session.execute("file.exportPdf", &params).unwrap()["base64"].clone()
+        };
+        assert_eq!(export(pdf_export_params(&d)), export(json!({"preset": name})), "{settings}");
+    }
+}
+
+/// New… in the preset row saves the dialog's options without the page range and the passwords, and the dialog then
+/// holds the new preset. A name the store refuses is said, and the preset held stays.
+#[test]
+fn the_preset_row_saves_what_a_preset_keeps() {
+    use craft_pdf::settings::PdfPreset;
+    use craft_ui_patterns::patterns::form_dialogs::PdfPresetEvent;
+    let mut app = kit::app(3, false);
+    open_pdf_export(&mut app);
+    let d = app.ui.dialog.as_mut().unwrap();
+    d.set_field("preset", json!("Commercial Printing"));
+    for (key, value) in [("fastWebView", json!(true)), ("pages", json!("2")), ("openPassword", json!("tiger")), ("separateFiles", json!(true))] {
+        d.fields.insert(key.into(), value);
+    }
+    let created =
+        |name: &str| vec![PdfPresetEvent::Saved(Box::new(PdfPreset { name: name.into(), description: String::new(), settings: Default::default() }))];
+    super::presets::carry_out(&mut app, created("Custom"), "Commercial Printing");
+    let d = draft(&app);
+    assert!(d.s("preset") == "Commercial Printing" && d.s("status").contains("Custom"), "{}", d.s("status"));
+
+    super::presets::carry_out(&mut app, created("Shop"), "Commercial Printing");
+    let kept = app.session.execute("preset.get", &json!({"kind": "pdfExport", "name": "Shop"})).unwrap()["settings"].clone();
+    assert_eq!((&kept["fastWebView"], &kept["marks"]["crop"]), (&json!(true), &json!(true)));
+    assert!(["pages", "security", "separateFiles"].iter().all(|key| kept.get(*key).is_none()), "{kept}");
+    let d = draft(&app);
+    assert!(d.s("preset") == "Shop" && !model::modified(d) && d.s("pages") == "2");
+}
+
+/// The manager opened from the dialog leaves it as it was. A held preset renamed there is followed; one deleted there
+/// is no longer held, and the settings stay.
+#[test]
+fn a_held_preset_changed_in_the_manager_is_followed_or_let_go() {
+    let mut app = kit::app(1, false);
+    save_preset(&mut app, "Mine", json!({"standard": "x4"}));
+    open_pdf_export(&mut app);
+    app.ui.dialog.as_mut().unwrap().set_field("preset", json!("Mine"));
+    set(&mut app, "pages", json!("1"));
+    let mut h = kit::harness(app);
+    for (command, params, held) in [
+        ("preset.rename", json!({"kind": "pdfExport", "name": "Mine", "newName": "Ours"}), "Ours"),
+        ("preset.delete", json!({"kind": "pdfExport", "names": ["Ours"]}), "Custom"),
+    ] {
+        let app = h.state_mut();
+        app.run("app.managePresets", json!({"kind": "pdfExport"})).unwrap();
+        assert_ne!(draft(app).id, ID);
+        app.run(command, params).unwrap();
+        cancel(app);
+        kit::steps(&mut h, 3);
+        let d = kit::draft(&h);
+        assert_eq!((d.id.as_str(), d.s("preset"), d.s("standard"), d.s("pages")), (ID, held.to_owned(), "x4".to_owned(), "1".to_owned()));
+    }
+}
+
+/// Edit… in the manager changes a preset in place, over the settings it has; a new name leaves the old one. The editor
+/// is no export: it opens without a document.
+#[test]
+fn the_editor_saves_a_preset_and_returns_to_the_manager() {
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    save_preset(&mut app, "Mine", json!({"bleed": true, "description": "Old"}));
+    let mine =
+        |app: &mut DesignApp, name: &str| app.session.execute("preset.get", &json!({"kind": "pdfExport", "name": name})).unwrap()["settings"].clone();
+    let before = mine(&mut app, "Mine");
+    for name in ["Mine", "Other"] {
+        app.run("app.managePresets", json!({"kind": "pdfExport"})).unwrap();
+        super::open_preset_edit(&mut app, "Mine").unwrap();
+        set(&mut app, "fastWebView", json!(true));
+        set(&mut app, super::editor::DESCRIPTION, json!("New"));
+        set(&mut app, super::editor::NAME, json!(name));
+        if name == "Other" {
+            app.run("preset.save", json!({"kind": "pdfExport", "name": "Mine", "settings": before})).unwrap();
+        }
+        confirm(&mut app).unwrap();
+        assert_eq!(draft(&app).id, crate::presets_dialog::ID);
+        let saved = mine(&mut app, name);
+        assert_eq!((&saved["fastWebView"], &saved["bleed"], &saved["description"]), (&json!(true), &json!(true), &json!("New")));
+    }
+    assert_eq!(mine(&mut app, "Mine"), before);
+}
+
+/// "Keep these settings with the document" stores them once the file is written, one undo step and no password; Export
+/// PDF then opens on them.
+#[test]
+fn settings_kept_with_the_document_open_with_it() {
+    let (_dir, mut app, pdf) = app_with_folder();
+    open_pdf_export(&mut app);
+    app.ui.dialog.as_mut().unwrap().set_field("preset", json!("PDF/X-4"));
+    set(&mut app, super::KEEP, json!(true));
+    let stored = |app: &DesignApp| app.session.active().unwrap().doc.settings.output.pdf_export.is_some();
+    confirm(&mut app).unwrap();
+    assert!(!stored(&app), "not before the file is written");
+    finish(&mut app);
+    assert!(pdf.exists() && stored(&app));
+    app.ui.pdf_export = Default::default();
+    open_pdf_export(&mut app);
+    let d = draft(&app);
+    assert_eq!((d.s("preset").as_str(), d.s("standard").as_str()), (super::table::DOCUMENT_SETTINGS, "x4"));
+    assert!(!d.b(super::KEEP), "off again");
+    app.ui.dialog = None;
+    app.run("edit.undo", json!({})).unwrap();
+    assert!(!stored(&app));
+}
+
+/// The default preset is where a dialog never used before starts, and no later one.
+#[test]
+fn the_default_preset_starts_a_dialog_never_used() {
+    let (_dir, mut app, _) = app_with_folder();
+    save_preset(&mut app, "House", json!({"standard": "x4"}));
+    app.run("preset.setDefault", json!({"kind": "pdfExport", "name": "House"})).unwrap();
+    open_pdf_export(&mut app);
+    assert_eq!(draft(&app).s("preset"), "House");
+    app.ui.dialog.as_mut().unwrap().set_field("preset", json!("Commercial Printing"));
+    confirm(&mut app).unwrap();
+    finish(&mut app);
+    open_pdf_export(&mut app);
+    assert_eq!(draft(&app).s("preset"), "Commercial Printing");
+}

@@ -2,12 +2,11 @@
 //! export a menu row makes at once (`app.exportWithPreset`).
 
 use designcraft_doc::PdfExportOutput;
-use designcraft_engine::cmd::{check_export_pdf, find_pdf_preset};
+use designcraft_engine::cmd::find_pdf_preset;
 use designcraft_engine::presets::{self, Listed, Source};
 use serde_json::{Value, json};
 
 use crate::DesignApp;
-use crate::export_jobs::ExportRequest;
 use crate::menus::Item;
 
 /// The command of a File › PDF Presets row.
@@ -48,33 +47,9 @@ pub(crate) fn export(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     if app.session.active().is_none() {
         return Err("no document".into());
     }
-    if p.get("review").and_then(Value::as_bool) == Some(true) {
-        review(app, &name, None);
-        return Ok(Value::Null);
-    }
-    let params = json!({"preset": name});
-    if let Err(e) = check_export_pdf(&app.session, &params) {
-        let message = e.to_string();
-        review(app, &name, Some(&message));
-        return Err(message);
-    }
-    let request = ExportRequest { command: "file.exportPdf", params, extension: "pdf", dialog: None, files: None, done: None };
-    match p.get("path").and_then(Value::as_str) {
-        Some(path) => app.export_to(request, path.to_owned()),
-        None => app.hand_over_export(request),
-    }
-}
-
-/// Opens Export PDF with preset `name` applied, and `why` in its status line.
-fn review(app: &mut DesignApp, name: &str, why: Option<&str>) {
-    crate::dialogs::open_pdf_export(app);
-    let Some(d) = app.ui.dialog.as_mut() else { return };
-    d.fields.insert("preset".into(), json!(name));
-    crate::dialogs::apply_pdf_preset(d, name);
-    if let Some(why) = why {
-        d.fields.insert("status".into(), json!(why));
-        d.announce_status = true;
-    }
+    let review = p.get("review").and_then(Value::as_bool) == Some(true);
+    let path = p.get("path").and_then(Value::as_str).map(str::to_owned);
+    crate::dialogs::pdf_export::export_at_once(app, &name, path, review)
 }
 
 #[cfg(test)]

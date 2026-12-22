@@ -288,6 +288,21 @@ pub(super) fn check_settings(s: &Session, m: &Map<String, Value>, unknown: Unkno
     })
 }
 
+/// The settings of a preset that can't be used here, as `settings` keeps them: the options this
+/// version doesn't have, and the profiles and flattener presets this computer lacks, with their name.
+pub fn unusable_settings(s: &Session, settings: &OutputParams) -> Vec<String> {
+    let named = missing(s, &settings.0).into_iter().map(|(object, key, name)| match object {
+        Some(object) => format!("{object}.{key} ({name})"),
+        None => format!("{key} ({name})"),
+    });
+    not_available(&settings.0).into_iter().chain(named).collect()
+}
+
+/// Why `preset.save` would refuse `settings`.
+pub fn check_preset(s: &Session, settings: &OutputParams) -> std::result::Result<(), String> {
+    check_settings(s, &settings.0, Unknown::Refuse)
+}
+
 /// PDF export presets: the settings of Export PDF, by name.
 impl PresetKind for PdfExportOutput {
     const ID: &'static str = "pdfExport";

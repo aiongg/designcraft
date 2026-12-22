@@ -63,7 +63,9 @@ pub(crate) mod table_sort_form;
 pub(crate) mod table_style_forms;
 pub(crate) mod text_forms;
 pub use options::{open_color_group_options, open_layer_options, open_swatch_options};
-pub(crate) use pdf_export::model::{apply_pdf_preset, fill_legacy_pdf_compression, pdf_preset_params, pdf_presets};
+#[cfg(test)]
+use pdf_export::model::pdf_presets;
+pub(crate) use pdf_export::model::{fill_legacy_pdf_compression, pdf_preset_params};
 pub use pdf_export::{open_book_pdf_export, open_pdf_export};
 pub(crate) use table_forms::{
     default_style_dialog, open_alternating_fills, open_alternating_strokes, open_insert_tracks, open_table_options, open_with_default_style,
@@ -135,6 +137,9 @@ pub struct Dialog {
     /// The dialog this one was opened from, which shows again when this one closes (Flattener Preset Options).
     #[serde(skip)]
     pub(crate) under: Option<Box<Dialog>>,
+    /// The PDF export presets an Export PDF dialog lists (`pdfExport`).
+    #[serde(skip)]
+    pub(crate) pdf_presets: pdf_export::PresetTable,
     /// The export the question about its standard waits for (`pdfStandard`).
     #[serde(skip)]
     held_export: Option<Box<pdf_export::HeldExport>>,
@@ -253,6 +258,7 @@ impl Dialog {
             document: None,
             announce_status: false,
             under: None,
+            pdf_presets: Default::default(),
             held_export: None,
             move_pages_source: None,
             preferences: None,
@@ -3741,7 +3747,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         ),
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::title(&d.id)),
         relink_forms::EXTENSION | relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, relink_forms::title(&d.id)),
-        pdf_export::ID => crate::i18n::tr(&app.ui.language, "Export PDF"),
+        pdf_export::ID => crate::i18n::tr(&app.ui.language, pdf_export::title(d)),
         pdf_export::PASSWORDS_ID => crate::i18n::tr(&app.ui.language, "Confirm Passwords"),
         pdf_export::STANDARD_ID => crate::i18n::tr(&app.ui.language, "PDF Standard Not Met"),
         "epubExport" => crate::i18n::tr(&app.ui.language, "EPUB Export Options"),
@@ -4258,7 +4264,7 @@ pub fn cancel(app: &mut DesignApp) {
     if let Some(d) = d.as_ref().filter(|d| d.id == crate::presets_dialog::ID) {
         crate::presets_dialog::closed(app, d);
     }
-    if let Some(d) = d.as_mut().filter(|d| d.id == crate::ink_manager::ID || pdf_export::is_question(&d.id)) {
+    if let Some(d) = d.as_mut().filter(|d| d.id == crate::ink_manager::ID || pdf_export::is_question(&d.id) || pdf_export::is_editor(d)) {
         app.ui.dialog = d.under.take().map(|under| *under);
     }
     if let Some(d) = d.as_mut().filter(|d| d.id == crate::flattener_options_dialog::ID) {

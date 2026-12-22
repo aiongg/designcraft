@@ -24,8 +24,9 @@ pub(crate) use export::jobs as export_jobs;
 pub use export::jobs::{Step as ExportStep, gate as export_gate};
 pub(crate) use export::print_pdf;
 pub use export::{
-    DEFAULT_PRESET as DEFAULT_PDF_PRESET, Unknown as UnknownOutputSetting, check_export_pdf, find_pdf_preset,
+    DEFAULT_PRESET as DEFAULT_PDF_PRESET, Unknown as UnknownOutputSetting, check_export_pdf, check_pdf_preset, find_pdf_preset,
     from_params as output_settings_from_params, image_export_size, image_files, pdf_preset, pdf_preset_description, pdf_presets,
+    unusable_pdf_settings,
 };
 pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, export_formats, export_hints};
 pub use export::{PdfState, Unavailable, export_pdf_files, oversized_pages, pdf_unavailable};

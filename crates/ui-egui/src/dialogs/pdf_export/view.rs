@@ -13,13 +13,11 @@ use craft_pdf::settings::{ColorMode, CompressionSettings, PdfPreset, PdfSettings
 use craft_theme::variant::Tone;
 use craft_ui_panels::sections::{HeaderStrength, Section};
 use craft_ui_patterns::patterns::form_dialogs::{
-    PasswordSwitches, PdfExportDialog, PdfExportHost, PdfExportWords, PdfHostDifference, PdfSection,
+    PasswordSwitches, PdfExportDialog, PdfExportHost, PdfExportMode, PdfExportWords, PdfHostDifference, PdfSection, PresetDraft,
 };
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
-use craft_ui_widgets::contract::{
-    Bind, Entry, Politeness, Props, Show as _, ShowContainer as _, Sizing, TooltipSpec, announce, clicked,
-};
+use craft_ui_widgets::contract::{Bind, Entry, Politeness, Props, Show as _, ShowContainer as _, Sizing, TooltipSpec, announce, clicked};
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::form::{Field, FieldGroup};
 use craft_ui_widgets::layout_components::Row;
@@ -27,13 +25,17 @@ use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::runtime::env::{Direction, Label, WordsOverride, with_env};
 use craft_ui_widgets::text::TextField;
 use designcraft_color::cms;
+use designcraft_doc::PdfExportOutput;
 use designcraft_doc::page_range::PageNumbering;
-use designcraft_engine::cmd::{PdfState, Unavailable, pdf_unavailable};
+use designcraft_engine::cmd::{DEFAULT_PDF_PRESET, PdfState, Unavailable, pdf_unavailable};
+use designcraft_engine::presets::{PresetKind, Source};
 use egui::Ui;
 use serde_json::{Value, json};
 
+use super::editor;
 use super::model::{self, MERGE_OFF, PASSWORD_SWITCHES, PDF_IMAGE_CLASSES};
-use super::{FLATTEN_NOTE, ID, MERGE_LIFTED, MERGE_NOTE};
+use super::presets as dialog_presets;
+use super::{FLATTEN_NOTE, ID, KEEP, MERGE_LIFTED, MERGE_NOTE};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::dialogs::export_forms::marks_and_bleeds_group;
@@ -77,9 +79,16 @@ const OWN_GROUPS: [&str; 2] = ["marks", "artboards"];
 /// The name of a flattener preset that is settings of this export's own.
 const CUSTOM_FLATTENER: &str = "[Custom]";
 
+/// The word of the dialog's title, and what it says in the preset editor.
+const TITLE: &str = "pdfExportDialog.title";
+const EDITOR_TITLE: &str = "PDF Export Preset";
+
+/// The most characters of a preset's description shown.
+const DESCRIPTION_CHARS: usize = 300;
+
 /// The words of the shared dialog that name something else here, by their id.
 const WORDS: [(&str, &str); 8] = [
-    ("pdfExportDialog.title", "Export PDF"),
+    (TITLE, "Export PDF"),
     ("pdfExportDialog.save", "Export"),
     ("pdfExportDialog.viewAfterSaving", "View PDF after Exporting"),
     ("pdfExportDialog.createLayers", "Create PDF Layers"),
@@ -98,13 +107,10 @@ const LAYOUTS: [(&str, &str); 6] = [
     ("twoUpCover", "Two-Up (Cover Page)"),
     ("twoUpContinuous", "Two-Up Continuous"),
 ];
-const LAYERS: [(&str, &str); 3] =
-    [("all", "All Layers"), ("visible", "Visible Layers"), ("visibleAndPrintable", "Visible and Printable Layers")];
+const LAYERS: [(&str, &str); 3] = [("all", "All Layers"), ("visible", "Visible Layers"), ("visibleAndPrintable", "Visible and Printable Layers")];
 
-const DOWNSAMPLING: [(&str, &str); 4] =
-    [("none", "No downsampling"), ("average", "Average"), ("subsample", "Subsample"), ("bicubic", "Bicubic")];
-const QUALITIES: [(&str, &str); 5] =
-    [("maximum", "Maximum"), ("high", "High"), ("medium", "Medium"), ("low", "Low"), ("minimum", "Minimum")];
+const DOWNSAMPLING: [(&str, &str); 4] = [("none", "No downsampling"), ("average", "Average"), ("subsample", "Subsample"), ("bicubic", "Bicubic")];
+const QUALITIES: [(&str, &str); 5] = [("maximum", "Maximum"), ("high", "High"), ("medium", "Medium"), ("low", "Low"), ("minimum", "Minimum")];
 const IMAGE_CODECS: [(&str, &str); 3] = [("auto", "Automatic"), ("jpeg", "JPEG"), ("zip", "ZIP")];
 /// The names of the monochrome codecs and profile policies the engine lists.
 const MONO_CODECS: [(&str, &str); 4] = [("zip", "ZIP"), ("ccittG3", "CCITT Group 3"), ("ccittG4", "CCITT Group 4"), ("runLength", "Run Length")];
@@ -174,7 +180,9 @@ impl Report {
             mono_codecs: texts(&options["options"]["compression.mono.compression"]),
             ..Report::default()
         };
-        if d.b("book") {
+        if super::is_editor(d) {
+            report.refused = designcraft_engine::cmd::check_pdf_preset(&app.session, &editor::settings(d)).err();
+        } else if d.b("book") {
             report.refused = super::book_export_range(d).and_then(Result::err);
         } else {
             report.refused = designcraft_engine::cmd::check_export_pdf(&app.session, &params).err().map(|e| e.to_string());
@@ -254,6 +262,8 @@ struct Facts {
     locked: Option<String>,
     /// The pages show anything transparent.
     transparency: bool,
+    /// The dialog edits a preset: nothing that belongs to one export shows.
+    editor: bool,
     /// The system can open a file.
     viewer: bool,
 }
@@ -274,8 +284,9 @@ impl Facts {
             merges,
             // A range the engine rejects isn't known to be one document's pages, so nothing is offered for it either.
             locked: if merges { Some(tr(&lang, MERGE_NOTE).to_owned()) } else { range.and_then(Result::err) },
-            transparency: book || flattener_choice::pages_have_transparency(app, ctx, &d.s("pages"), numbering),
-            viewer: app.services.open_path.is_some(),
+            editor: super::is_editor(d),
+            transparency: book || super::is_editor(d) || flattener_choice::pages_have_transparency(app, ctx, &d.s("pages"), numbering),
+            viewer: app.services.open_path.is_some() && !super::is_editor(d),
         }
     }
 }
@@ -296,6 +307,8 @@ enum Action {
     LoadProfile,
     InkManager,
     CustomFlattener,
+    ManagePresets,
+    LoadJobOptions,
 }
 
 /// The app's rows and its say over the pattern's.
@@ -712,13 +725,45 @@ impl Host<'_> {
                 note(ui, reason);
             }
         });
-        if !self.facts.book {
+        if !self.facts.book && !self.facts.editor {
             let title = self.tr("Standard");
             let none = (settings.standard == Standard::None).then(|| self.tr("Choose a standard first."));
             group(ui, "standard", &title, |ui| {
                 self.flag(ui, "askStandard", "Ask when a file doesn't meet the standard", none.as_deref());
             });
         }
+    }
+
+    /// What the held preset is for, while the settings are the preset's.
+    fn description(&self, ui: &mut Ui) {
+        let Some(row) = self.d.pdf_presets.get(&self.d.s("preset")).filter(|_| !model::modified(self.d)) else { return };
+        let Some(text) = row.description.as_deref() else { return };
+        let text = if row.source == Source::BuiltIn { self.tr(text) } else { text.to_owned() };
+        let mut shown: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(DESCRIPTION_CHARS + 1).collect();
+        if shown.chars().count() > DESCRIPTION_CHARS {
+            shown.pop();
+            shown.push('\u{2026}');
+        }
+        note(ui, &shown);
+    }
+
+    /// The manager, a print provider's file, and the settings kept with the document.
+    fn presets(&mut self, ui: &mut Ui) {
+        let title = self.tr("Presets");
+        group(ui, "presets", &title, |ui| {
+            Row::new().id_salt("pdf_export_presets").show(ui, |ui, _| {
+                for (id, label, action) in
+                    [("manage", "Manage Presets\u{2026}", Action::ManagePresets), ("load", "Load Job Options\u{2026}", Action::LoadJobOptions)]
+                {
+                    if clicked(&Button::new(self.tr(label)).id_salt(("pdf_export_button", id)).show(ui)) {
+                        self.actions.push(action);
+                    }
+                }
+            });
+            if !self.facts.book {
+                self.flag(ui, KEEP, "Keep these settings with the document", None);
+            }
+        });
     }
 
     fn output(&mut self, ui: &mut Ui, settings: &PdfSettings) {
@@ -751,7 +796,12 @@ impl Host<'_> {
 impl PdfExportHost for Host<'_> {
     fn before(&mut self, ui: &mut Ui, section: PdfSection, settings: &mut PdfSettings) {
         match section {
-            PdfSection::General => self.pages(ui, settings),
+            PdfSection::General if self.facts.editor => {}
+            PdfSection::General => {
+                self.description(ui);
+                self.pages(ui, settings);
+            }
+            PdfSection::Security if self.facts.editor => note(ui, &self.tr("Passwords and permissions are not saved in presets.")),
             PdfSection::Advanced => {
                 note(ui, &self.tr("From that share on, every glyph of the font is embedded (not the complete font file)."));
                 if settings.standard.flattens() && settings.advanced.font_subset_percent < 100.0 {
@@ -770,6 +820,9 @@ impl PdfExportHost for Host<'_> {
 
     fn after(&mut self, ui: &mut Ui, section: PdfSection, settings: &mut PdfSettings) {
         match section {
+            // The editor has no artboards group for these rows to stand in the place of.
+            PdfSection::General if self.facts.editor => self.general(ui, settings),
+            PdfSection::General => self.presets(ui),
             PdfSection::Compression => {
                 let title = self.tr("Placed Images");
                 group(ui, "placed", &title, |ui| self.flag(ui, "cropToFrames", "Crop Image Data to Frames", None));
@@ -817,9 +870,8 @@ impl PdfExportHost for Host<'_> {
     }
 
     fn shows(&self, path: &str) -> bool {
-        // Presets of the user's own aren't kept yet, so there is nothing to make, rename or delete.
         let own = OWN_ROWS.contains(&path) || OWN_GROUPS.contains(&path);
-        let left_out = own || NOT_OFFERED.contains(&path) || path == "preset.manage";
+        let left_out = own || NOT_OFFERED.contains(&path) || (self.facts.editor && path.starts_with("security."));
         !left_out && (path != "viewAfterSaving" || self.facts.viewer)
     }
 
@@ -849,30 +901,58 @@ impl PdfExportHost for Host<'_> {
     }
 
     fn setting_lines(&self, _: &PdfSettings) -> Vec<(Label, String)> {
-        let pages = super::pdf_export_pages(self.d).unwrap_or_else(|| self.tr("All"));
-        let set = |key: &str| self.tr(if self.d.s(key).is_empty() { "none" } else { "set" });
-        vec![
+        let mut lines = vec![
             (Label::from(self.tr("Standard")), self.value_text("standard")),
             (Label::from(self.tr("Compatibility")), self.value_text("compatibility")),
+        ];
+        // The preset's options that have no row are in the export all the same.
+        if let Some(extras) = self.d.fields.get(model::EXTRAS).and_then(Value::as_object) {
+            let said: Vec<String> = extras.iter().map(|(key, value)| format!("{key}: {value}")).collect();
+            lines.push((Label::from(self.tr("Also set by the preset")), said.join(", ")));
+        }
+        if self.facts.editor {
+            return lines;
+        }
+        let pages = super::pdf_export_pages(self.d).unwrap_or_else(|| self.tr("All"));
+        let set = |key: &str| self.tr(if self.d.s(key).is_empty() { "none" } else { "set" });
+        lines.extend([
             (Label::from(self.tr("Pages")), pages),
             (Label::from(self.tr("Export As")), self.tr(if self.d.b("spreads") { "Spreads" } else { "Pages" })),
             (Label::from(self.tr("Open password")), set("openPassword")),
             (Label::from(self.tr("Permissions password")), set("permissionsPassword")),
-        ]
+        ]);
+        lines
     }
 }
 
 /// The rows the shared dialog's words are replaced by.
-fn word_rows(lang: &str) -> WordRows {
-    let words = WORDS.iter().filter_map(|(id, text)| PdfExportWords::word(id).map(|word| (word, *text)));
+fn word_rows(lang: &str, editor: bool) -> WordRows {
+    let words = WORDS
+        .iter()
+        .filter(|(id, _)| !editor || *id != TITLE)
+        .chain(editor.then_some(&(TITLE, EDITOR_TITLE)))
+        .filter_map(|(id, text)| PdfExportWords::word(id).map(|word| (word, *text)));
     words.fold(WordRows::new(), |rows, (word, text)| rows.row(word, tr(lang, text)))
 }
 
-/// The built-in presets as the shared dialog's settings. A merge of documents takes only those that set no standard.
-fn presets(facts: &Facts) -> Vec<PdfPreset> {
-    let drafts = model::pdf_presets().filter_map(|name| model::preset_draft(name).map(|draft| (name, draft)));
-    let taken = drafts.filter(|(_, draft)| facts.locked.is_none() || draft.s("standard") == "none");
-    taken.map(|(name, draft)| PdfPreset { name: name.to_owned(), description: String::new(), settings: model::settings(&draft) }).collect()
+/// The presets as the shared dialog's settings: those it lists as built in, which its row neither renames nor deletes,
+/// and the user's. A merge of documents takes only those that set no standard.
+fn presets(d: &Dialog, facts: &Facts) -> [Vec<PdfPreset>; 2] {
+    let mut lists = [Vec::new(), Vec::new()];
+    for row in d.pdf_presets.rows() {
+        // An editor compares with the first one, the command's defaults.
+        if facts.editor && row.source == Source::Document {
+            continue;
+        }
+        let draft = model::filled_with(&row.settings);
+        if facts.locked.is_some() && draft.s("standard") != "none" {
+            continue;
+        }
+        // The user's `[Default]` is changed and deleted in the manager.
+        let own = row.source == Source::User && row.name != DEFAULT_PDF_PRESET;
+        lists[usize::from(own)].push(PdfPreset { name: row.name.clone(), description: String::new(), settings: model::settings(&draft) });
+    }
+    lists
 }
 
 /// Whether this is the first pass of opening number `opening`.
@@ -886,6 +966,7 @@ fn first_pass(ctx: &egui::Context, opening: u64) -> bool {
 /// Draws the open dialog and carries out what the user did.
 pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
     let Some(mut d) = app.ui.dialog.clone().filter(|d| d.id == ID) else { return };
+    dialog_presets::refresh(app, &mut d);
     let lang = app.ui.language.clone();
     let opening = crate::dialogs::framework::opening(ctx, ID);
     let first = first_pass(ctx, opening);
@@ -894,7 +975,7 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
     let before = d.clone();
 
     let intents = profiles.others();
-    let presets = presets(&facts);
+    let [built_in, saved] = presets(&d, &facts);
     let status = d.s("status");
     // What is said elsewhere already: the note beside the destination, and what keeps Export off.
     let elsewhere = [d.s("destinationNote"), facts.report.refused.clone().unwrap_or_default()].contains(&status);
@@ -907,6 +988,13 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
     let [open, permissions] = PASSWORD_SWITCHES.map(|key| d.b(key));
     let mut switches = PasswordSwitches::default();
     (switches.open, switches.permissions) = (open, permissions);
+
+    // The name and description, in the preset editor.
+    let mut draft = facts.editor.then(|| {
+        let mut draft = PresetDraft::default();
+        (draft.name, draft.description) = (d.s(editor::NAME), d.s(editor::DESCRIPTION));
+        draft
+    });
 
     let direction = if crate::i18n::is_rtl(&lang) { Direction::Rtl } else { Direction::Ltr };
     let mut host = Host { lang: &lang, d: &mut d, facts: &facts, actions: Vec::new(), applied: None };
@@ -922,13 +1010,14 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
             |ui| {
                 with_env(
                     ui,
-                    |env| env.words = Some(WordsOverride::Overlay(word_rows(&lang))),
+                    |env| env.words = Some(WordsOverride::Overlay(word_rows(&lang, facts.editor))),
                     |ui| {
                         if !enabled {
                             ui.disable();
                         }
                         let mut dialog = PdfExportDialog::new("DesignCraft", Bind::bound(&mut settings))
-                            .builtin_presets(&presets)
+                            .builtin_presets(&built_in)
+                            .saved_presets(&saved)
                             .preset(before.s("preset"))
                             .chosen_preset(Bind::bound(&mut chosen))
                             .section(Bind::bound(&mut section))
@@ -945,6 +1034,12 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
                         if !status.is_empty() && !elsewhere && !merge_note {
                             dialog = dialog.refusal((Label::from(tr(&lang, &status).to_owned()), opened_with.clone()));
                         }
+                        if let Some(draft) = &mut draft {
+                            dialog = dialog
+                                .mode(PdfExportMode::PresetEditor)
+                                .preset_draft(Bind::bound(draft))
+                                .check_name(|typed| editor::name_error(&before, typed));
+                        }
                         dialog.show(ui)
                     },
                 )
@@ -956,6 +1051,10 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
 
     if !enabled {
         return;
+    }
+    if let Some(draft) = draft {
+        d.fields.insert(editor::NAME.into(), json!(draft.name));
+        d.fields.insert(editor::DESCRIPTION.into(), json!(draft.description));
     }
     let edited = settings != opened_with || d.fields != before.fields || applied.is_some();
     let shown_section = PdfSection::ALL.into_iter().zip(SECTIONS).find(|(known, _)| *known == section).map_or("general", |(_, id)| id);
@@ -975,7 +1074,7 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
     let chosen_again = ["standard", "compatibility", "colorConversion"].iter().any(|key| d.fields.get(*key) != before.fields.get(*key));
     let removed = if let Some(name) = &applied {
         // A preset fits together as it is, and holds no password.
-        model::apply_pdf_preset(&mut d, name);
+        dialog_presets::apply(&mut d, name);
         Some(tr(&lang, "Presets have none.").to_owned())
     } else if chosen_again {
         model::settle(&mut d).map(|reason| tr(&lang, &reason).to_owned())
@@ -988,6 +1087,15 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
     if edited {
         after_edit(ctx, &lang, &mut d, &before);
     }
+    if let Some(name) = &applied {
+        match dialog_presets::applied(&lang, &d, name) {
+            Ok(said) => announce(ctx, said, Politeness::Polite),
+            Err(said) => {
+                d.fields.insert("status".into(), json!(said));
+                d.announce_status = true;
+            }
+        }
+    }
     if std::mem::take(&mut d.announce_status) {
         let said = d.s("status");
         if !said.is_empty() {
@@ -997,6 +1105,11 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
 
     let custom = d.fields.get("flatten").filter(|flatten| flatten.is_object() || flatten.as_str().is_some_and(|name| !name.is_empty())).cloned();
     app.ui.dialog = Some(d);
+    if !shown.presets.is_empty() {
+        dialog_presets::carry_out(app, shown.presets, &before.s("preset"));
+        ctx.request_repaint();
+        return;
+    }
     if shown.held.is_some() {
         // Refused, it is open again with the reason, or another dialog asks something first.
         let _ = crate::dialogs::confirm(app);
@@ -1008,6 +1121,10 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
         let (id, params) = match action {
             Action::LoadProfile => ("app.loadExportProfile", json!({})),
             Action::InkManager => ("app.inkManager", json!({})),
+            Action::ManagePresets => {
+                ("app.managePresets", json!({"kind": PdfExportOutput::ID, "select": app.ui.dialog.as_ref().map(|d| d.s("preset"))}))
+            }
+            Action::LoadJobOptions => ("app.importPresets", json!({"kind": PdfExportOutput::ID})),
             Action::CustomFlattener => ("app.flattenerPresetOptions", json!({"custom": custom.unwrap_or_else(|| json!({}))})),
         };
         report(app, id, params);

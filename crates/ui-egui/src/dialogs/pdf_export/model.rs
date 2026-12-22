@@ -10,6 +10,7 @@ use craft_pdf::settings::{
     Changes, Choice, ColorConversion, Compatibility, Downsample, ImageCodec, ImageCompression, JpegQuality, MonoCompression, PdfSettings, Printing,
     Standard,
 };
+use designcraft_doc::{FlattenerSettings, OutputParams};
 use designcraft_engine::cmd::{PdfState, Unavailable, pdf_unavailable};
 use designcraft_engine::separations::Standard as EngineStandard;
 use serde_json::{Map, Value, json};
@@ -75,6 +76,12 @@ pub(super) const HOST_KEYS: [(&str, &str, &str); 36] = [
 
 /// What belongs to one export: no preset sets it.
 const JOB_KEYS: [&str; 6] = ["preset", "separateFiles", "fileSuffix", "viewAfter", "askStandard", "useDocName"];
+
+/// The options a preset can have and the dialog has no row for.
+const NO_ROW: [&str; 4] = ["bookmarksPanel", "compressImages", "ignoreSpreadOverrides", "media"];
+
+/// The field that carries the [`NO_ROW`] options of the preset the dialog was filled from.
+pub(super) const EXTRAS: &str = "presetExtras";
 
 /// The options a merge of several documents doesn't take beside tagging and passwords; the shared dialog's paths and the
 /// fields have one name.
@@ -525,6 +532,9 @@ pub(super) fn asked_params(d: &Dialog) -> Value {
     if let Some(security) = security_param(d) {
         params["security"] = security;
     }
+    for (key, value) in d.fields.get(EXTRAS).and_then(Value::as_object).into_iter().flatten() {
+        params[key] = value.clone();
+    }
     if d.b("cropOversized") {
         params["oversized"] = json!("crop");
     }
@@ -572,7 +582,8 @@ pub(in crate::dialogs) fn pdf_export_pages(d: &Dialog) -> Option<String> {
     (!pages.trim().is_empty() && pages != "all").then_some(pages)
 }
 
-/// The PDF presets a document can be exported with, by name (Custom aside): the engine's built-in presets.
+/// The names of the main built-in presets.
+#[cfg(test)]
 pub(crate) fn pdf_presets() -> impl Iterator<Item = &'static str> {
     designcraft_engine::cmd::pdf_presets().into_iter().map(|(name, _)| name)
 }
@@ -691,22 +702,82 @@ pub(crate) fn fill_legacy_pdf_compression(pdf: &mut Map<String, Value>) -> bool 
     true
 }
 
-/// The dialog as preset `name` fills it; `None` for a name no preset has.
-pub(super) fn preset_draft(name: &str) -> Option<Dialog> {
-    let params = designcraft_engine::cmd::pdf_preset(name)?;
-    let mut d = Dialog::new(ID, Value::Object(fields_of(&params.0)));
-    d.fields.insert("preset".into(), json!(name));
-    Some(d)
+/// The fields that stand for the options `file.exportPdf` takes when none is given.
+fn command_defaults() -> Map<String, Value> {
+    let mut fields = defaults().as_object().cloned().unwrap_or_default();
+    for key in ["colorDownsample", "grayDownsample", "monoDownsample"] {
+        fields.insert(key.into(), json!("none"));
+    }
+    for key in ["bleed", "tagged"] {
+        fields.insert(key.into(), json!(false));
+    }
+    fields
+}
+
+/// The options `p` of a preset in the forms the fields take: the command reads several alike.
+fn in_field_forms(p: &Map<String, Value>) -> Map<String, Value> {
+    let mut p = p.clone();
+    if let Some(on) = p.get("marks").and_then(Value::as_bool) {
+        p.insert("marks".into(), json!({"crop": on, "bleed": on, "pageInfo": on}));
+    }
+    // A resolution without a threshold downsamples above one and a half times itself.
+    for class in p.get_mut("compression").and_then(Value::as_object_mut).into_iter().flat_map(|c| c.values_mut()).filter_map(Value::as_object_mut) {
+        if let Some(ppi) = class.get("ppi").and_then(Value::as_f64).filter(|_| !class.contains_key("abovePpi")) {
+            class.insert("abovePpi".into(), json!((ppi * 1.5).min(2400.0)));
+        }
+    }
+    // A resolution is flattener settings of its own.
+    let ppi = p.get("flatten").and_then(|f| if f == &json!(true) { Some(300.0) } else { f.as_f64() });
+    if let Some(ppi) = ppi {
+        p.insert("flatten".into(), json!(FlattenerSettings::from_ppi(ppi)));
+    }
+    if let Some(shown) = p.get("guides").and_then(Value::as_object) {
+        let any = shown.values().any(|on| *on == Value::Bool(true));
+        p.insert("guides".into(), json!(any));
+    }
+    p
+}
+
+/// The dialog as the options `p` of a preset fill it, over the command's defaults.
+pub(super) fn filled_with(p: &OutputParams) -> Dialog {
+    let mut fields = command_defaults();
+    fields.extend(fields_of(&in_field_forms(&p.0)));
+    let extras: Map<String, Value> = p.0.iter().filter(|(key, _)| NO_ROW.contains(&key.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+    if !extras.is_empty() {
+        fields.insert(EXTRAS.into(), Value::Object(extras));
+    }
+    Dialog::new(ID, Value::Object(fields))
+}
+
+/// The dialog as preset `name` of `d`'s presets fills it; `None` for a name none has.
+pub(super) fn preset_draft(d: &Dialog, name: &str) -> Option<Dialog> {
+    let row = d.pdf_presets.get(name)?;
+    let mut filled = filled_with(&row.settings);
+    filled.fields.insert("preset".into(), json!(row.name));
+    Some(filled)
 }
 
 /// Fills every setting from preset `preset`: what it names, and any other option at its default. What belongs to the job
 /// stays ([`JOB_KEYS`], pages, title). [`CUSTOM`] and any unknown name
 /// change nothing.
-pub(crate) fn apply_pdf_preset(d: &mut Dialog, preset: &str) {
-    let Some(filled) = preset_draft(preset) else { return };
+pub(in crate::dialogs) fn apply_pdf_preset(d: &mut Dialog, preset: &str) {
+    let Some(filled) = preset_draft(d, preset) else { return };
+    let name = filled.fields.get("preset").cloned();
+    d.fields.remove(EXTRAS);
     d.fields.extend(filled.fields.into_iter().filter(|(key, _)| !JOB_KEYS.contains(&key.as_str())));
     clear_passwords(d);
-    d.fields.insert("preset".into(), json!(preset));
+    d.fields.extend(name.map(|name| ("preset".to_owned(), name)));
+}
+
+/// The options of the dialog a preset or the document keeps: not what belongs to one job, and no password.
+pub(super) fn kept_params(d: &Dialog) -> Value {
+    let mut params = pdf_export_params(d);
+    if let Some(params) = params.as_object_mut() {
+        for key in ["security", "oversized", "separateFiles", "fileSuffix", "overwrite"] {
+            params.remove(key);
+        }
+    }
+    params
 }
 
 /// The settings a preset is compared by: without the passwords and without viewing the file, which no preset holds.
@@ -719,7 +790,7 @@ pub(super) fn settings_of_job(d: &Dialog) -> PdfSettings {
 
 /// The [`HOST_KEYS`] whose value isn't the one preset `name` gives; none for a name no preset has.
 pub(super) fn host_differences(d: &Dialog, name: &str) -> Vec<(&'static str, &'static str, &'static str)> {
-    let Some(filled) = preset_draft(name) else { return Vec::new() };
+    let Some(filled) = preset_draft(d, name) else { return Vec::new() };
     HOST_KEYS.into_iter().filter(|(key, ..)| !same(d, &filled, key)).collect()
 }
 
@@ -741,7 +812,7 @@ fn same(a: &Dialog, b: &Dialog, key: &str) -> bool {
 /// Whether the values aren't those of the preset the dialog holds; false when it holds none.
 pub(super) fn modified(d: &Dialog) -> bool {
     let name = d.s("preset");
-    preset_draft(&name).is_some_and(|filled| settings_of_job(d) != settings_of_job(&filled) || !host_differences(d, &name).is_empty())
+    preset_draft(d, &name).is_some_and(|filled| settings_of_job(d) != settings_of_job(&filled) || !host_differences(d, &name).is_empty())
 }
 
 /// What the engine says of this book export's page range, for the documents' page counts the dialog was opened with:
@@ -770,7 +841,7 @@ pub(in crate::dialogs) fn book_chapter_counts(d: &Dialog) -> Vec<usize> {
 /// anything changed.
 pub(in crate::dialogs) fn keep_merge_options_off(d: &mut Dialog) -> bool {
     let before = d.fields.clone();
-    if pdf_preset_sets_standard(&d.s("preset")) {
+    if pdf_preset_sets_standard(d, &d.s("preset")) {
         d.fields.insert("preset".into(), json!(CUSTOM));
     }
     let off = defaults();
@@ -778,11 +849,12 @@ pub(in crate::dialogs) fn keep_merge_options_off(d: &mut Dialog) -> bool {
         d.fields.insert(key.into(), off[key].clone());
     }
     d.fields.insert("tagged".into(), json!(false));
+    d.fields.remove(EXTRAS);
     clear_passwords(d);
     d.fields != before
 }
 
 /// Whether picking `preset` sets a PDF standard.
-pub(in crate::dialogs) fn pdf_preset_sets_standard(preset: &str) -> bool {
-    preset_draft(preset).is_some_and(|d| d.s("standard") != "none")
+pub(in crate::dialogs) fn pdf_preset_sets_standard(d: &Dialog, preset: &str) -> bool {
+    preset_draft(d, preset).is_some_and(|d| d.s("standard") != "none")
 }

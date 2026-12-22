@@ -24,16 +24,23 @@ use crate::app::file_dialogs::with_path;
 use crate::export_jobs::{ExportDone, ExportEnd, ExportRequest};
 use crate::i18n::tr;
 
+mod editor;
 pub(crate) mod model;
+mod presets;
 mod questions;
+mod table;
 #[cfg(test)]
 mod tests;
 mod view;
 
+pub(super) use editor::is_editor;
+pub(crate) use editor::{open_copy as open_preset_copy, open_edit as open_preset_edit, open_new as open_new_preset};
 use model::{
     CONFIRMED, CUSTOM, book_chapter_counts, book_export_merges, book_export_range, keep_merge_options_off, pdf_export_pages, pdf_export_params,
 };
+pub(crate) use presets::{export_at_once, imported as preset_imported};
 pub(super) use questions::{HeldExport, PASSWORDS_FORM, PASSWORDS_ID, STANDARD_FORM, STANDARD_ID, confirm_passwords, confirm_standard};
+pub(crate) use table::Table as PresetTable;
 pub(super) use view::show;
 
 /// The `app.ui.dialog` id of the dialog.
@@ -47,16 +54,42 @@ pub(super) const MERGE_NOTE: &str = "Pages of several documents are merged, whic
 /// The range is inside one document again.
 const MERGE_LIFTED: &str = "The pages come from one document: the PDF standard, tagging and the presets that set a standard can be chosen again.";
 
+/// The field of "Keep these settings with the document".
+const KEEP: &str = "keepWithDocument";
+
 /// The longest side of a PDF page, in inches.
 const PAGE_LIMIT: f64 = 200.0;
 
-/// File › Export PDF…: the "Export PDF" options dialog, seeded from the persisted settings
+/// The dialog's title.
+pub(super) fn title(d: &Dialog) -> &'static str {
+    if is_editor(d) { "PDF Export Preset" } else { "Export PDF" }
+}
+
+/// File › Export PDF…: the "Export PDF" options dialog. It starts from the settings stored with the
+/// document, else as it was last used, else, never used, from the default PDF export preset.
+pub fn open_pdf_export(app: &mut DesignApp) {
+    let unused = app.ui.pdf_export == crate::PdfExportSettings::default();
+    open_as_last_used(app);
+    let default = designcraft_engine::presets::default::<designcraft_doc::PdfExportOutput>(&app.session).map(|(name, _)| name);
+    let Some(d) = app.ui.dialog.as_mut() else { return };
+    let document = d.pdf_presets.get(table::DOCUMENT_SETTINGS).map(|row| row.name.clone());
+    if let Some(name) = document.or(default.filter(|_| unused)) {
+        // What was said of the settings last used isn't about these.
+        for note in ["status", "destinationNote", FLATTEN_NOTE] {
+            d.fields.remove(note);
+        }
+        d.announce_status = false;
+        presets::apply(d, &name);
+    }
+}
+
+/// The "Export PDF" options dialog, seeded from the persisted settings
 /// (`UiState.pdf_export`). `pages` is per-job (not persisted); `flatten` falls back to the default
 /// flattener preset until the user has chosen a flattener in the dialog (`flatten_chosen`).
 /// `title` starts empty: a title given to the
 /// dialog is the PDF's title and names the file, and without one the file is named after the
 /// document and the PDF takes its title from File Info.
-pub fn open_pdf_export(app: &mut DesignApp) {
+fn open_as_last_used(app: &mut DesignApp) {
     let mut fields = serde_json::to_value(&app.ui.pdf_export).unwrap_or_else(|_| json!({}));
     let mut announce = false;
     if let Value::Object(m) = &mut fields {
@@ -65,7 +98,7 @@ pub fn open_pdf_export(app: &mut DesignApp) {
         // Changed since its preset was picked, the settings are still that preset's, modified.
         let held = m.remove("presetHeld");
         if app.ui.pdf_export.preset == CUSTOM
-            && let Some(held) = held.filter(|held| held.as_str().is_some_and(|name| designcraft_engine::cmd::pdf_preset(name).is_some()))
+            && let Some(held) = held.filter(|held| held.as_str().is_some_and(|name| !name.is_empty()))
         {
             m.insert("preset".into(), held);
         }
@@ -99,6 +132,7 @@ pub fn open_pdf_export(app: &mut DesignApp) {
     }
     let mut d = Dialog::new(ID, fields);
     d.announce_status = announce;
+    presets::start(app, &mut d);
     app.ui.dialog = Some(d);
 }
 
@@ -130,7 +164,7 @@ fn refresh_book_chapter_counts(app: &mut DesignApp, d: &mut Dialog) {
 /// merges them, which keeps no standard or tagging, so no preset that sets one: they start off then, and the form keeps
 /// them off while the range stays so.
 pub fn open_book_pdf_export(app: &mut DesignApp) {
-    open_pdf_export(app);
+    open_as_last_used(app);
     let counts = book_chapter_pages(app).unwrap_or_default();
     if let Some(d) = app.ui.dialog.as_mut() {
         d.fields.insert("book".into(), json!(true));
@@ -211,6 +245,9 @@ fn refuse(app: &mut DesignApp, mut d: Dialog, message: String) -> Result<Value, 
 /// Export: checks what would be refused, asks for the passwords again and about missing links, remembers the settings
 /// and hands the export over. Whatever can't be exported keeps the dialog open.
 pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
+    if is_editor(&d) {
+        return editor::save(app, d);
+    }
     // Resolutions that don't read are said in the dialog's words, rather than the command's.
     if let Some(e) = model::pdf_images_error(&d, &app.ui.language) {
         return refuse(app, d, e);
@@ -319,7 +356,8 @@ fn remember(app: &mut DesignApp, d: &Dialog) {
         }
         *value = if value.is_boolean() { json!(d.b(key)) } else { json!(d.s(key)) };
     }
-    let held = d.s("preset");
+    // The document's settings are read from it again.
+    let held = Some(d.s("preset")).filter(|held| held != table::DOCUMENT_SETTINGS).unwrap_or_else(|| CUSTOM.to_owned());
     // Readers of `preset` (File › Package, older versions) take its values by name, so it names one only while the
     // settings are that preset's.
     saved.insert("preset".into(), json!(if model::modified(d) { CUSTOM } else { held.as_str() }));
@@ -342,6 +380,9 @@ fn exported(app: &mut DesignApp, done: ExportDone) {
         ExportEnd::Written(result) => {
             if let Some(skipped) = result["skippedHidden"].as_u64().filter(|n| *n > 0) {
                 app.status(tr(&app.ui.language, "{n} pages on hidden spreads were left out.").replace("{n}", &skipped.to_string()));
+            }
+            if let Some(d) = request.dialog.as_ref().filter(|d| d.b(KEEP)) {
+                presets::keep_with_document(app, d, document);
             }
             if request.dialog.is_some_and(|d| d.b("viewAfter")) {
                 let first = result["files"].as_array().and_then(|files| files.first()).and_then(Value::as_str);
