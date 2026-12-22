@@ -134,7 +134,7 @@ pub(super) fn shapes(lang: &str) -> Vec<Choice<String>> {
 }
 
 /// The frequency `ink` prints at, typed or the document's.
-pub(super) fn frequency(ink: &Ink, entry: &Entry) -> Option<f64> {
+fn frequency(ink: &Ink, entry: &Entry) -> Option<f64> {
     if entry.frequency.trim().is_empty() { ink.frequency } else { number(&entry.frequency) }
 }
 

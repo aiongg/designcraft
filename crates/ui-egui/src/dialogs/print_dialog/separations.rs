@@ -551,20 +551,7 @@ pub(super) fn params(d: &Dialog, p: &mut Value) {
 pub(super) fn check(d: &Dialog) -> Option<String> {
     let mut job = json!({"colorMode": mode(d), "asBitmap": d.b("asBitmap")});
     params(d, &mut job);
-    check_print_separations(&job).err().map(|e| e.to_string()).or_else(|| too_fine(d))
-}
-
-/// Refuses a screen finer than the plates can draw, as `file.print` does, naming its ink.
-fn too_fine(d: &Dialog) -> Option<String> {
-    if mode(d) != "separations" || proof(d) {
-        return None;
-    }
-    let (inks, own, dpi) = (list(d), entries(d.fields.get("inks")), resolution(d));
-    inks.iter().find_map(|ink| {
-        let entry = own.iter().find(|entry| entry.is_for(ink, &inks)).cloned().unwrap_or_default();
-        let lpi = preparation::frequency(ink, &entry).filter(|lpi| entry.print.unwrap_or(ink.print) && *lpi > dpi / 2.0)?;
-        Some(format!("{}: {lpi} lpi is too high for {dpi} dpi", ink.name))
-    })
+    check_print_separations(&job).err().map(|e| e.to_string())
 }
 
 /// What to say through the polite live region when an edit turned `before` into `after`: which rows came
