@@ -2966,6 +2966,8 @@ dependencies = [
  "image",
  "kurbo",
  "log",
+ "serde",
+ "serde_json",
  "skrifa 0.47.0",
  "thiserror 2.0.21",
  "tiff",
