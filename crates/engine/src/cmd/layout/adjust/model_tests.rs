@@ -869,14 +869,14 @@ impl<'a> Check<'a> {
         let page = self.owner(si, from.center().x);
 
         if hidden {
-            let still = off && self.same_spreads() && was.iter().zip(&is).all(|(a, b)| shifted(a, b, 0.0, 0.0));
+            // Rule 21: it goes exactly as far as its page, on the pasteboard too.
             let follows = |i: usize| self.followed(i, spread, was.iter().zip(&is));
             let kept = match page {
-                Some(i) if !off => follows(i),
-                _ => still || pages.iter().any(|&i| follows(i)),
+                Some(i) => follows(i),
+                None => pages.iter().any(|&i| follows(i)),
             };
             if !kept {
-                return Err(format!("is hidden and went to {to:?}"));
+                return Err(format!("is hidden, went to {to:?} and didn't follow its page {page:?}"));
             }
             if !off {
                 let reached = page.filter(|_| on).and_then(|i| self.reached(&self.touched, i, from));
