@@ -292,9 +292,9 @@ fn x1a_export_flattens_in_inks() {
     assert!(text.contains("/GTS_PDFXConformance(PDF/X-1a:2003)"), "the conformance level");
     let warnings = r["warnings"].to_string();
     assert!(!warnings.contains("soft effects"), "the shadow isn't an RGB image of the object: {warnings}");
-    // The shadow is a soft mask, not a gradient: a picture at the preset's line art resolution.
+    // The shadow is a soft mask: a picture at the preset's gradient resolution.
     let ppi = |r: &serde_json::Value| r["flattening"]["totals"]["lowestPpi"].clone();
-    assert_eq!(ppi(&r), json!(300.0), "{}", r["flattening"]);
+    assert_eq!(ppi(&r), json!(72.0), "{}", r["flattening"]);
     let spaces = image_spaces(&pdf);
     assert!(spaces.iter().all(|cs| !cs.contains("RGB") && !cs.contains("ICC")), "{spaces:?}");
     assert!(spaces.iter().any(|cs| cs.starts_with("DeviceN") && cs.contains("Black") && cs.contains("Gold")), "the shadow over the spot: {spaces:?}");
@@ -306,7 +306,7 @@ fn x1a_export_flattens_in_inks() {
     assert!(text.contains("/FontFile"), "the text is still text");
     // The default resolution.
     let r = s.execute("file.exportPdf", &json!({"standard": "x1a"})).unwrap();
-    assert_eq!(ppi(&r), json!(1200.0), "{}", r["flattening"]);
+    assert_eq!(ppi(&r), json!(300.0), "{}", r["flattening"]);
 }
 
 #[test]

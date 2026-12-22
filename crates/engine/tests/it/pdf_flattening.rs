@@ -580,7 +580,8 @@ fn unclipped_pictures_are_reported() {
     let soft = filled(&mut s, [60.0, 60.0, 140.0, 140.0], "C=100 M=0 Y=0 K=0");
     s.execute("object.feather", &json!({"ids": [soft], "width": 8})).unwrap();
     for clip in [true, false] {
-        let (_, r) = flattening(&mut s, json!({"compatibility": "1.3", "flatten": {"lineArtPpi": 72, "clipComplexRegions": clip}}));
+        let (_, r) =
+            flattening(&mut s, json!({"compatibility": "1.3", "flatten": {"lineArtPpi": 72, "gradientPpi": 72, "clipComplexRegions": clip}}));
         let pictures: Vec<&Value> = r["spreads"][0]["regions"].as_array().unwrap().iter().filter(|r| r["kind"] == "raster").collect();
         assert!(!pictures.is_empty() && pictures.iter().all(|p| (p["unclipped"] == true) != clip), "{r}");
     }
