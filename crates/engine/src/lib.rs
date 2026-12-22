@@ -24,6 +24,7 @@ pub mod guard;
 pub mod io;
 pub mod links;
 pub mod math;
+pub mod paint_target;
 pub mod presets;
 pub mod profile;
 pub mod recovery;
@@ -1524,8 +1525,9 @@ impl Session {
             let named = if cmd::selection_reason(&e) { cmd::named_targets(spec, params) } else { None };
             let Some(ids) = named else { return Err(EngineError::Disabled(id.into(), e)) };
             let st = self.doc()?;
-            // Button commands also act on objects anchored in text; other handlers look up spreads only.
-            let anchored = id.starts_with("button.");
+            // Button commands and gradients also act on objects anchored in text; other handlers look
+            // up spreads only.
+            let anchored = id.starts_with("button.") || id == "object.gradient";
             if let Some(gone) = ids.iter().find(|i| st.doc.item(**i).is_none() && !(anchored && st.doc.anchored_item(**i).is_some())) {
                 return Err(EngineError::Disabled(id.into(), format!("no object with id {}", gone.0)));
             }

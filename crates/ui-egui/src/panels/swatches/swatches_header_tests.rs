@@ -3,7 +3,7 @@ use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::json;
 
 use super::list::{picked_swatch, set_tint};
-use super::show;
+use super::{names_swatch, show};
 use crate::DesignApp;
 
 fn harness(app: DesignApp) -> Harness<'static, DesignApp> {
@@ -38,8 +38,8 @@ fn swatches_go_to_the_fill_or_stroke_in_front_and_the_bottom_row_deletes_the_one
     h.get_by(|n| n.label().is_some_and(|l| crate::panels::swatches::names_swatch(&l, "C=0 M=100 Y=0 K=0"))).click();
     h.run_steps(2);
     assert_eq!(items(h.state())[0].fill.swatch, "C=0 M=100 Y=0 K=0");
-    // The proxy brings the stroke to the front; the next swatch is the stroke.
-    h.get_by_label("Fill").click();
+    // A click on the Stroke box brings it to the front; the next swatch is the stroke.
+    h.get_by_label("Stroke").click();
     h.run_steps(2);
     assert!(h.state().ui.stroke_front);
     h.get_by(|n| n.label().is_some_and(|l| crate::panels::swatches::names_swatch(&l, "C=100 M=0 Y=0 K=0"))).click();

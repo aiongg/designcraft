@@ -5852,7 +5852,11 @@ mod swatch_drop_tests {
             .query_by(|n| n.role() == Role::TreeItem && n.label().is_some_and(|l| crate::panels::swatches::names_swatch(&l, name)))
             .expect("the swatch's row")
             .rect();
-        let from = pos2(row.left() + 10.0, row.center().y);
+        drag(h, pos2(row.left() + 10.0, row.center().y), to);
+    }
+
+    /// A press at `from`, a drag in steps to `to` and the release there.
+    fn drag(h: &mut Harness<'_, DesignApp>, from: Pos2, to: Pos2) {
         event(h, Event::PointerMoved(from));
         event(h, Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
         for i in 1..=12 {
@@ -6291,6 +6295,70 @@ mod swatch_drop_tests {
         drag_swatch(&mut h, CYAN, to);
         assert_eq!(item(&h, id).fill.swatch, CYAN, "the object behind the group");
         assert_eq!(item(&h, designcraft_doc::ItemId(hidden)).fill, before.fill, "not the hidden member");
+    }
+
+    /// The Fill box dragged onto an object that is not selected gives it the box's swatch at the box's tint; the selection
+    /// and the object the box shows stay as they were.
+    #[test]
+    fn the_fill_box_dropped_on_an_unselected_object_gives_it_the_boxs_paint() {
+        let (mut app, target) = app();
+        let source = app.run("frame.create", json!({"rect": [320, 72, 420, 172], "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
+        app.run("object.fill", json!({"ids": [source], "swatch": CYAN, "tint": 0.3})).unwrap();
+        app.run("selection.set", json!({"ids": [source]})).unwrap();
+        let mut h = harness(app);
+        let undo = undo_len(&h);
+        let well = h.get_by_label("Fill").rect().center();
+        let to = on_screen(&h, item(&h, target).bounds().center());
+        drag(&mut h, well, to);
+        let fill = item(&h, target).fill;
+        assert_eq!((fill.swatch.as_str(), fill.tint), (CYAN, 0.3), "the box's swatch and tint");
+        assert_eq!(undo_len(&h), undo + 1, "one undo step");
+        assert_eq!(h.state().session.active().unwrap().selection.items, [designcraft_doc::ItemId(source)], "the selection stays");
+    }
+
+    /// Boxes of a selection whose fills differ show no one paint, so a drag from the Fill box carries nothing.
+    #[test]
+    fn a_mixed_fill_box_drags_nothing() {
+        let (mut app, target) = app();
+        let mut make = |rect: serde_json::Value, swatch: &str| {
+            let id = app.run("frame.create", json!({"rect": rect, "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
+            app.run("object.fill", json!({"ids": [id], "swatch": swatch})).unwrap();
+            id
+        };
+        let ids = [make(json!([320, 72, 420, 172]), CYAN), make(json!([320, 200, 420, 300]), "[Black]")];
+        app.run("selection.set", json!({"ids": ids})).unwrap();
+        let mut h = harness(app);
+        let (before, undo) = (item(&h, target), undo_len(&h));
+        let well = h.get_by_label("Fill").rect().center();
+        let to = on_screen(&h, before.bounds().center());
+        drag(&mut h, well, to);
+        assert_eq!(item(&h, target).fill, before.fill);
+        assert_eq!(undo_len(&h), undo, "no undo step");
+    }
+
+    /// Let go over an object anchored in text, the swatch colours that object and not the frame that holds the text
+    /// (#4238).
+    #[test]
+    fn a_swatch_dropped_on_an_anchored_object_colours_it_and_not_its_host() {
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let host = app.run("frame.create", json!({"rect": [72, 72, 400, 400], "content": "text", "text": "Before after"})).unwrap();
+        let inner = app.run("frame.create", json!({"rect": [450, 450, 530, 510], "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
+        app.run("anchored.insert", json!({"ids": [inner], "story": host["story"], "pos": 7})).unwrap();
+        app.run("selection.set", json!({"ids": []})).unwrap();
+        let mut h = harness(app);
+        let host = designcraft_doc::ItemId(host["id"].as_u64().unwrap());
+        let placed = {
+            let st = h.state().session.doc().unwrap();
+            designcraft_tools::anchored::placed(&st.doc, &h.state().session.cache, &st.canvas_layout(), None)
+        };
+        let to = on_screen(&h, placed[0].spread_rect.center());
+        let (before, undo) = (item(&h, host).fill, undo_len(&h));
+        drag_swatch(&mut h, CYAN, to);
+        let object = placed[0].sel.object(&h.state().session.doc().unwrap().doc).unwrap().item.clone();
+        assert_eq!(object.fill.swatch, CYAN, "the anchored object");
+        assert_eq!(item(&h, host).fill, before, "not the frame that holds its text");
+        assert_eq!(undo_len(&h), undo + 1, "one undo step");
     }
 
     /// Let go over the page where there is no object, nothing changes.
