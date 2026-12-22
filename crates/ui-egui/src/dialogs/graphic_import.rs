@@ -29,6 +29,7 @@ use egui::Ui;
 use serde_json::{Map, Value, json};
 
 pub(crate) use general::crop_label;
+pub(super) use image::unless;
 pub(crate) use preview::Preview;
 pub(crate) use relink::ask_relink;
 

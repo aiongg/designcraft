@@ -1292,6 +1292,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Clear Conveyor", "Rensa transportband"),
     ("Clear Transformations", "Rensa transformeringar"),
     ("Clipping Path…", "Klippbana…"),
+    ("Convert Clipping Path to Frame", "Konvertera klippbana till ram"),
     ("Close Book", "Stäng bok"),
     ("Close Library", "Stäng bibliotek"),
     ("Collect", "Samla"),

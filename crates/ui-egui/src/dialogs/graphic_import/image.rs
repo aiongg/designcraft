@@ -195,7 +195,7 @@ fn read_png(d: &Dialog, png: &Value, options: &mut ImportOptions) {
 // The form
 
 /// `control`, turned off and saying why when there is a `reason`, an i18n key.
-fn unless<C: Props>(control: C, reason: Option<&str>, lang: &str) -> C {
+pub(in crate::dialogs) fn unless<C: Props>(control: C, reason: Option<&str>, lang: &str) -> C {
     let Some(reason) = reason else { return control };
     let reason = tr(lang, reason).to_string();
     control.enabled(false).description(reason.clone()).tooltip(TooltipSpec::new(reason.clone()).disabled_text(reason))

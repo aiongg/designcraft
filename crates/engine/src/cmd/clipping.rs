@@ -68,6 +68,16 @@ fn has_clip(s: &Session) -> std::result::Result<(), String> {
     if s.active().is_some_and(clipped) { Ok(()) } else { Err(NO_CLIP.into()) }
 }
 
+/// Whether a placed picture is selected, for the menus. The file isn't read: one that can't be clipped is refused when
+/// the command runs.
+pub fn selection_has_picture(s: &Session) -> bool {
+    s.active().is_some_and(|st| {
+        let mime = |id: &ItemId| Some(st.doc.assets.get(&st.doc.item(*id)?.graphic()?.asset)?.mime.as_str());
+        let plays = |mime: &str| mime.starts_with("video/") || mime.starts_with("audio/");
+        st.selection.items.iter().filter_map(mime).any(|mime| !plays(mime))
+    })
+}
+
 /// Which of a file's paths or channels.
 #[derive(Clone, Debug, PartialEq)]
 enum Pick {

@@ -12,6 +12,7 @@ pub mod clip_source;
 mod clip_planes;
 mod clip_trace;
 mod clipping;
+pub use clipping::selection_has_picture;
 mod color_theme;
 mod colorsettings;
 pub(crate) mod imagecolor;

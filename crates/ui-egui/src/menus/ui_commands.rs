@@ -492,6 +492,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("window.nextDocument", "Next Document", Some("Cmd+F6"), "{}"),
     ("window.previousDocument", "Previous Document", Some("Cmd+Shift+F6"), "{}"),
     ("app.layerOptions", "Object Layer Options…", None, "{} — show or hide the layers of the selected placed graphics; refused when none has layers"),
+    (
+        "app.clippingPath",
+        "Clipping Path…",
+        None,
+        "{} — cut out the selected placed graphics by a path or channel of their files or by their edges (object.clippingPath)",
+    ),
     ("app.pdfPage", "Placed PDF Page…", None, "{} — choose which page or artboard the selected placed PDF shows"),
     (
         "app.layerOptionsDialog",

@@ -537,6 +537,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Clear Conveyor", "ניקוי מסוע תוכן"),
     ("Clear Transformations", "ניקוי שינויי צורה"),
     ("Clipping Path…", "נתיב חיתוך…"),
+    ("Convert Clipping Path to Frame", "המרת נתיב חיתוך למסגרת"),
     ("Close Book", "סגירת ספר"),
     ("Close Library", "סגירת ספרייה"),
     ("Collect", "איסוף"),
