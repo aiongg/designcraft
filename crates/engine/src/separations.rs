@@ -308,8 +308,8 @@ pub fn separate_trapped(doc: &Document, cache: &Cache, si: usize, area: Rect, dp
         let rect = part.rect.intersect(area);
         crate::trapping::SheetArea { rect, ..part }
     });
-    let inked = designcraft_pdf::inked_images(doc, cache, &opts).map_err(|e| failed(e.to_string()))?.pop().unwrap_or_default();
-    let traps = TrapSheet { areas: areas.collect(), origin: area.origin(), size: (area.width(), area.height()), inked };
+    let images = designcraft_pdf::sheet_images(doc, cache, &opts).map_err(|e| failed(e.to_string()))?.pop().unwrap_or_default();
+    let traps = TrapSheet { areas: areas.collect(), origin: area.origin(), size: (area.width(), area.height()), images };
     let made_at = f64::from(plates.dpi);
     for settings in traps.areas.iter().filter_map(|part| part.effective.settings.as_ref()) {
         for warning in width_warnings(settings, made_at) {
@@ -1050,7 +1050,7 @@ mod tests {
     }
 
     /// A 1-bit BMP of 32 by 32 pixels, all black.
-    fn black_bitmap() -> Vec<u8> {
+    fn black_bmp() -> Vec<u8> {
         let mut out = b"BM".to_vec();
         for v in [62 + 128_u32, 0, 62, 40, 32, 32] {
             out.extend(v.to_le_bytes());
@@ -1063,18 +1063,39 @@ mod tests {
         out
     }
 
-    /// A 1-bit image left of a yellow box, meeting at x = 200, plain and with a swatch: the PDF paints it as an ink through a mask.
+    /// A 1-bit TIFF without a palette, 32 pixels square and all black.
+    fn black_tiff() -> Vec<u8> {
+        // Width, height, bits, no compression, white is 0, where the pixels are, rows and bytes of them.
+        let entries = [(256_u16, 32_u32), (257, 32), (258, 1), (259, 1), (262, 0), (273, 8), (278, 32), (279, 128)];
+        let mut out = b"II*\0".to_vec();
+        out.extend(136_u32.to_le_bytes());
+        out.extend([255; 128]);
+        out.extend(8_u16.to_le_bytes());
+        for (tag, value) in entries {
+            let kind = if matches!(tag, 273 | 279) { 4_u16 } else { 3 };
+            out.extend(tag.to_le_bytes());
+            out.extend(kind.to_le_bytes());
+            out.extend(1_u32.to_le_bytes());
+            out.extend(value.to_le_bytes());
+        }
+        out.extend(0_u32.to_le_bytes());
+        out
+    }
+
+    /// A 1-bit image left of a yellow box, meeting at x = 200: plain and with a swatch, which the PDF paints as an ink through a
+    /// mask, and one with a palette, which it paints as an image.
     #[test]
     fn trap_1_bit_images_decides_the_edges_of_a_placed_1_bit_image() {
-        for swatch in [None, Some("C")] {
+        for (file, name, swatch) in [(black_tiff(), "bits.tif", None), (black_tiff(), "bits.tif", Some("C")), (black_bmp(), "bits.bmp", None)] {
+            let case = format!("{name}, swatch {swatch:?}");
             let mut s = Session::new();
             s.execute("file.new", &json!({})).unwrap();
             for (name, color) in [("Y", json!({"c": 0, "m": 0, "y": 100, "k": 0})), ("C", json!({"c": 100, "m": 0, "y": 0, "k": 0}))] {
                 s.execute("swatch.create", &json!({"name": name, "color": color})).unwrap();
             }
             let image = s.execute("frame.create", &json!({"rect": [150, 100, 200, 150], "content": "graphic"})).unwrap()["id"].clone();
-            let file = crate::cmd::base64_encode(&black_bitmap());
-            s.execute("file.place", &json!({"base64": file, "name": "bits.bmp", "frame": image})).unwrap();
+            let file = crate::cmd::base64_encode(&file);
+            s.execute("file.place", &json!({"base64": file, "name": name, "frame": image})).unwrap();
             s.execute("object.fit", &json!({"ids": [image], "mode": "fitContentToFrame"})).unwrap();
             if let Some(swatch) = swatch {
                 std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().doc).update_items(
@@ -1088,6 +1109,19 @@ mod tests {
             }
             let id = s.execute("frame.create", &json!({"rect": [200, 100, 250, 150]})).unwrap()["id"].clone();
             s.execute("object.fill", &json!({"swatch": "Y", "ids": [id]})).unwrap();
+            let area = Rect::new(180.0, 110.0, 220.0, 140.0);
+            let doc = &s.doc().unwrap().doc;
+            let (sheet, report, opts) = printed(doc, &s.cache, 0, &Print::default()).unwrap();
+            let pdf = cut_out(report.bytes, sheet, area).unwrap();
+            let images = designcraft_pdf::sheet_images(doc, &s.cache, &opts).unwrap().pop().unwrap();
+            let on_sheet = crate::trapping::plates::Sheet { areas: Vec::new(), origin: area.origin(), size: (40.0, 30.0), images };
+            let (fallback, _) = printing_condition(&designcraft_color::cms::active());
+            let photos = crate::trapping::photos::Photos::read(doc, &on_sheet, &pdf, 0, fallback).unwrap();
+            assert_eq!(photos.one_bit(), [1], "{case}: known as a 1-bit image, not as artwork; the document has {:?}", on_sheet.images);
+            if name == "bits.bmp" {
+                // Its black is made of all four inks, so it shares too much yellow with the box to need a trap.
+                continue;
+            }
             let mut trapped = |one_bit: bool, to_images: bool| {
                 let settings = json!({"widthDefault": 2, "widthBlack": 2, "oneBitImages": one_bit, "objectsToImages": to_images, "placement": "spread"});
                 s.execute("trap.presetSave", &json!({"name": "[Default]", "settings": settings})).unwrap();
@@ -1096,8 +1130,8 @@ mod tests {
                 let sheet = separate_trapped(doc, &s.cache, 0, area, 600.0, &Print::default()).unwrap();
                 tint(&sheet, "Yellow", 199.0, 125.0) > 250
             };
-            assert!(trapped(true, false), "{swatch:?}: the lighter yellow goes into the image, whatever Placement says");
-            assert!(!trapped(false, true), "{swatch:?}: the other switches aren't for it");
+            assert!(trapped(true, false), "{case}: the lighter yellow goes into the image, whatever Placement says");
+            assert!(!trapped(false, true), "{case}: the other switches aren't for it");
         }
     }
 }

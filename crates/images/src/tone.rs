@@ -11,13 +11,24 @@ pub enum Tone {
     Bitmap,
 }
 
-/// Whether `bytes` is a 1-bit (bitmap mode) raster: TIFF, PNG, PSD or BMP with one channel and
-/// one bit per sample. Header-only (never decodes pixels).
+/// Whether `bytes` is a 1-bit (bitmap mode) raster: TIFF, PNG or PSD with one channel, no palette
+/// and one bit per sample. Header-only (never decodes pixels).
 pub fn is_bitmap(bytes: &[u8]) -> bool {
     craft_image_codecs::inspect_raster(bytes)
         .ok()
         .flatten()
         .is_some_and(|info| info.channels == 1 && info.color_type == craft_image_codecs::RasterColorType::Bitmap)
+}
+
+/// Whether each pixel of the raster `bytes` is one bit in its file: a bitmap mode one ([`is_bitmap`]), and a BMP, PNG or TIFF
+/// that gives both values a color from a palette. Header-only.
+pub fn is_one_bit(bytes: &[u8]) -> bool {
+    if bytes.starts_with(b"BM") {
+        // The codecs report the pixels a BMP decodes to. The first header field is the header's size, 12 in the oldest form.
+        let depth_at = if bytes.get(14..18) == Some(&12_u32.to_le_bytes()[..]) { 24 } else { 28 };
+        return bytes.get(depth_at..depth_at + 2) == Some(&1_u16.to_le_bytes()[..]);
+    }
+    craft_image_codecs::inspect_raster(bytes).ok().flatten().is_some_and(|info| info.channels == 1 && info.bits_per_sample == 1)
 }
 
 /// The [`Tone`] of an image file, `None` when a swatch doesn't colour it.
@@ -176,6 +187,24 @@ mod tests {
         let bw_gif = [[0u8, 0, 0, 255], [255, 255, 255, 255], [0, 0, 0, 255], [255, 255, 255, 255]].concat();
         assert!(!is_bitmap(&encode(&bw_gif, 2, 2, ExtendedColorType::Rgba8, Gif)));
         assert!(!is_bitmap(b""));
+    }
+
+    #[test]
+    fn one_bit_files_are_known_with_and_without_a_palette() {
+        use image::ImageFormat::{Gif, Png};
+        let bmp = |header: u32, depth_at: usize, depth: u16| {
+            let mut bytes = [b"BM".to_vec(), vec![0; 52]].concat();
+            bytes[14..18].copy_from_slice(&header.to_le_bytes());
+            bytes[depth_at..depth_at + 2].copy_from_slice(&depth.to_le_bytes());
+            bytes
+        };
+        assert!(is_one_bit(&bmp(40, 28, 1)) && is_one_bit(&bmp(12, 24, 1)));
+        assert!(!is_one_bit(&bmp(40, 28, 8)) && !is_one_bit(&bmp(12, 24, 24)) && !is_one_bit(b"BM"));
+        assert!(is_one_bit(&png_1bit(8, 0b1010_0000)) && is_one_bit(&tiff_1bit(0b1010_0000)) && is_one_bit(&psd_header(1, 0)));
+        // Two colours in a deeper file.
+        assert!(!is_one_bit(&encode(&[0, 255, 0, 255], 2, 2, ExtendedColorType::L8, Png)));
+        let bw = [[0u8, 0, 0, 255], [255, 255, 255, 255], [0, 0, 0, 255], [255, 255, 255, 255]].concat();
+        assert!(!is_one_bit(&encode(&bw, 2, 2, ExtendedColorType::Rgba8, Gif)));
     }
 
     #[test]
