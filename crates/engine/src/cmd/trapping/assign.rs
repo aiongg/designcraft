@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
+use designcraft_doc::page_range::PageNumbering;
 use designcraft_doc::{Document, Page};
 use serde_json::{Value, json};
 
@@ -14,9 +14,6 @@ use crate::{Result, Session};
 
 const ASSIGN: &str = "trap.assign";
 const SHEET: &str = "trap.sheet";
-
-/// The refusal of a page range that names nothing.
-pub const NO_RANGE: &str = "type a page range, or choose All";
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -93,16 +90,7 @@ fn pages_param(doc: &Document, p: &Value) -> Result<Vec<usize>> {
         Some(Value::String(text)) => text,
         Some(_) => return Err(bad(ASSIGN, "`pages`: \"all\" or a page range such as \"2-4, 6\"")),
     };
-    // The range reader takes blank text for every page; here the user meant to type a range.
-    if text.trim().is_empty() {
-        return Err(bad(ASSIGN, NO_RANGE));
-    }
-    let mut pages = resolve_page_range(Some(doc), text, doc.page_count(), numbering).map_err(|e| bad(ASSIGN, e.to_string()))?;
-    if pages.is_empty() {
-        return Err(bad(ASSIGN, NO_RANGE));
-    }
-    pages.sort_unstable();
-    Ok(pages)
+    trapping::named_pages(doc, text, numbering).map_err(|e| bad(ASSIGN, e))
 }
 
 fn assign(s: &mut Session, p: &Value) -> Result<Value> {

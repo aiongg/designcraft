@@ -56,6 +56,7 @@ pub(crate) mod table_layout_kit;
 pub(crate) mod table_sort_form;
 pub(crate) mod table_style_forms;
 pub(crate) mod text_forms;
+pub(crate) mod trap_assign_form;
 pub(crate) mod trap_forms;
 pub use options::{open_color_group_options, open_layer_options, open_swatch_options};
 pub(crate) use table_forms::{
@@ -3741,6 +3742,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "paragraphStyleOptions" => crate::i18n::tr(&app.ui.language, "Paragraph Style Options"),
         id if framework::style_forms::IDS.contains(&id) => crate::i18n::tr(&app.ui.language, framework::style_forms::title(d)),
         id if table_style_forms::IDS.contains(&id) => crate::i18n::tr(&app.ui.language, table_style_forms::title(d)),
+        trap_assign_form::ID => crate::i18n::tr(&app.ui.language, trap_assign_form::TITLE),
         trap_forms::OPTIONS_ID | trap_forms::DELETE_ID | trap_forms::LOAD_ID => crate::i18n::tr(&app.ui.language, trap_forms::title(d)),
         "characterStyleOptions" if d.b("new") => crate::i18n::tr(&app.ui.language, "New Character Style"),
         "characterStyleOptions" => crate::i18n::tr(&app.ui.language, "Character Style Options"),
@@ -3843,6 +3845,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
         relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
         trap_forms::DELETE_ID => crate::i18n::tr(&app.ui.language, "Yes").to_string(),
+        trap_assign_form::ID => crate::i18n::tr(&app.ui.language, "Assign").to_string(),
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Update Anyway").to_string(),
         "findFont" => crate::i18n::tr(&app.ui.language, "Replace All").to_string(),
         "newDocument" => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Create")),
@@ -3853,7 +3856,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
     };
     let cancel_label = match d.id.as_str() {
         "newDocument" => "Close",
-        "findFont" => "Done",
+        "findFont" | trap_assign_form::ID => "Done",
         _ => "Cancel",
     };
     (ok_label, cancel_label)
@@ -4689,6 +4692,7 @@ fn confirm_part2(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     match d.id.as_str() {
         id if framework::style_forms::IDS.contains(&id) => framework::style_forms::confirm(app, d),
         id if table_style_forms::IDS.contains(&id) => table_style_forms::confirm(app, d),
+        trap_assign_form::ID => trap_assign_form::confirm(app, d),
         trap_forms::OPTIONS_ID | trap_forms::DELETE_ID | trap_forms::LOAD_ID => trap_forms::confirm(app, d),
         "paragraphLocal" => {
             let attrs: Map<String, Value> = d.fields.iter().filter_map(|(k, v)| k.strip_prefix("p.").map(|a| (a.to_string(), v.clone()))).collect();

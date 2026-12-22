@@ -72,19 +72,19 @@ fn active_document(app: &DesignApp) -> Option<(u64, u64)> {
 }
 
 /// A dialog bound to the active document.
-fn bound(app: &DesignApp, id: &str, fields: Value) -> Dialog {
+pub(super) fn bound(app: &DesignApp, id: &str, fields: Value) -> Dialog {
     let mut d = Dialog::new(id, fields);
     d.document = active_document(app);
     d
 }
 
 /// Why the dialog can't act: another document than the one it opened on is active.
-fn elsewhere(app: &DesignApp, d: &Dialog) -> Option<String> {
+pub(super) fn elsewhere(app: &DesignApp, d: &Dialog) -> Option<String> {
     (active_document(app) != d.document).then(|| tr(&app.ui.language, "The document this dialog opened on is no longer active.").to_owned())
 }
 
 /// Opens `d` again with `reason`, announced.
-fn keep_open(app: &mut DesignApp, mut d: Dialog, reason: &str) {
+pub(super) fn keep_open(app: &mut DesignApp, mut d: Dialog, reason: &str) {
     d.fields.insert("status".into(), json!(reason));
     d.announce_status = true;
     app.ui.dialog = Some(d);

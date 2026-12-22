@@ -20,6 +20,7 @@ use std::borrow::Cow;
 
 use super::styles::framework::{before_list, glyph_button, remember_opener};
 use crate::DesignApp;
+use crate::dialogs::trap_assign_form;
 use crate::dialogs::trap_forms::{self, BUILT_IN, NO_OPTIONS, SELECT_TO_DELETE, used_by};
 use crate::i18n::tr;
 use crate::list_select::DocKey;
@@ -33,6 +34,7 @@ const NEW: &str = "New Preset…";
 const DUPLICATE: &str = "Duplicate Preset";
 const DELETE: &str = "Delete Presets…";
 const LOAD: &str = "Load Trap Presets…";
+const ASSIGN: &str = "Assign Trap Preset…";
 const SELECT_UNUSED: &str = "Select All Unused";
 const SMALL_ROWS: &str = "Small Panel Rows";
 const OPTIONS: &str = "Preset Options…";
@@ -77,15 +79,14 @@ pub(crate) fn select(app: &mut DesignApp, names: Vec<String>) {
     app.ui.lists.trap_presets.of(key).set(names);
 }
 
-/// Why `row` can't run on the selection `picked`, in English.
-fn refusal(row: &str, document: bool, picked: &[String]) -> Option<&'static str> {
+/// Why `row` can't run on the selection `picked` of a document with `pages` pages (`None`: no document), in English.
+fn refusal(row: &str, pages: Option<usize>, picked: &[String]) -> Option<&'static str> {
     if row == SMALL_ROWS {
         return None;
     }
-    if !document {
-        return Some(NO_DOCUMENT);
-    }
+    let Some(pages) = pages else { return Some(NO_DOCUMENT) };
     match (row, picked) {
+        (ASSIGN, _) => (pages == 0).then_some(trap_assign_form::NO_PAGES),
         (DUPLICATE, [_]) => None,
         (DUPLICATE | OPTIONS, []) | (DUPLICATE | OPTIONS, [_, _, ..]) => Some(SELECT_ONE),
         (OPTIONS, [name]) => (name == NO_TRAP).then_some(NO_OPTIONS),
@@ -95,11 +96,15 @@ fn refusal(row: &str, document: bool, picked: &[String]) -> Option<&'static str>
     }
 }
 
+fn page_count(app: &DesignApp) -> Option<usize> {
+    app.session.active().map(|st| st.doc.page_count())
+}
+
 /// The panel's menu for the selection, in its groups.
 pub fn menu(app: &DesignApp) -> Vec<Vec<MenuEntry>> {
     let lang = &app.ui.language;
-    let (document, picked) = (app.session.active().is_some(), selected(app));
-    [&[NEW, DUPLICATE, DELETE][..], &[LOAD], &[SELECT_UNUSED, SMALL_ROWS], &[OPTIONS]]
+    let (pages, picked) = (page_count(app), selected(app));
+    [&[NEW, DUPLICATE, DELETE][..], &[LOAD], &[ASSIGN], &[SELECT_UNUSED, SMALL_ROWS], &[OPTIONS]]
         .into_iter()
         .map(|group| {
             group
@@ -108,7 +113,7 @@ pub fn menu(app: &DesignApp) -> Vec<Vec<MenuEntry>> {
                     row,
                     title: tr(lang, row).to_owned(),
                     checked: (row == SMALL_ROWS).then_some(app.ui.trap_presets_small_rows),
-                    refusal: refusal(row, document, &picked).map(|why| tr(lang, why).to_owned()),
+                    refusal: refusal(row, pages, &picked).map(|why| tr(lang, why).to_owned()),
                 })
                 .collect()
         })
@@ -159,6 +164,7 @@ pub(crate) fn command(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result
             let names = given.map(|names| names.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_else(|| selected(app));
             trap_forms::open_delete(app, &names)
         }
+        "app.trapAssign" => open_assign(app),
         "app.trapPresetsLoad" => trap_forms::pick_file(app, p.get("path").and_then(Value::as_str)),
         "app.trapPresetsSmallRows" => {
             app.ui.trap_presets_small_rows = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.trap_presets_small_rows);
@@ -175,7 +181,7 @@ pub(crate) fn command(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result
 /// Runs the menu row whose English label is `row` on the selection, or says why it can't.
 fn run_row(app: &mut DesignApp, row: &str) -> Result<Value, String> {
     let picked = selected(app);
-    if let Some(why) = refusal(row, app.session.active().is_some(), &picked) {
+    if let Some(why) = refusal(row, page_count(app), &picked) {
         let why = tr(&app.ui.language, why).to_owned();
         app.status_announced(why.clone());
         return Err(why);
@@ -185,6 +191,7 @@ fn run_row(app: &mut DesignApp, row: &str) -> Result<Value, String> {
         (DUPLICATE, Some(name)) => duplicate(app, name),
         (DELETE, _) => trap_forms::open_delete(app, &picked),
         (LOAD, _) => trap_forms::pick_file(app, None),
+        (ASSIGN, _) => open_assign(app),
         (SELECT_UNUSED, _) => {
             let unused = active(app).map(|(_, doc)| trapping::unused(&doc)).unwrap_or_default();
             if unused.is_empty() {
@@ -200,6 +207,14 @@ fn run_row(app: &mut DesignApp, row: &str) -> Result<Value, String> {
         (SMALL_ROWS, _) => app.run("app.trapPresetsSmallRows", json!({})),
         (OPTIONS, Some(name)) => trap_forms::open_options(app, Some(name)),
         _ => Err(format!("the Trap Presets panel menu has no row {row:?}")),
+    }
+}
+
+/// Assign Trap Preset, with the preset chosen that is selected alone.
+fn open_assign(app: &mut DesignApp) -> Result<Value, String> {
+    match selected(app).as_slice() {
+        [name] => trap_assign_form::open(app, Some(name)),
+        _ => trap_assign_form::open(app, None),
     }
 }
 
@@ -360,7 +375,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
                 } else if new.clicked() {
                     steps.push(Step::New);
                 }
-                let refusal = refusal(DELETE, true, &picked);
+                let refusal = refusal(DELETE, Some(doc.page_count()), &picked);
                 let label = tr("Delete");
                 let button = craft_ui_widgets::buttons::IconButton::new(craft_ui_widgets::primitives::IconSpec::svg(crate::icons::id("trash")))
                     .id_salt("trap_presets_delete")

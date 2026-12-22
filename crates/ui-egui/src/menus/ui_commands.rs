@@ -385,6 +385,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "{names?: [string] (default: the presets selected in the Trap Presets panel)} — asks before deleting trap presets, and for the preset that replaces those pages use",
     ),
     (
+        "app.trapAssign",
+        "Assign Trap Preset…",
+        None,
+        "{} — the dialog that assigns a trap preset to all pages or a range of them (trap.assign) and lists what the pages use; starts with the preset selected in the Trap Presets panel",
+    ),
+    (
         "app.trapPresetsLoad",
         "Load Trap Presets…",
         None,

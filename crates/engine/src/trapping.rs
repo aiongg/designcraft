@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_doc::presets::{PresetEntry, same_name};
 use designcraft_doc::{DocSettings, Document, Page, Spread};
 use designcraft_geom::Rect;
@@ -385,6 +386,23 @@ pub fn warning(position: usize, page: &Page, effective: &Effective) -> Option<St
 /// The [`warning`]s of the pages of `doc`, in page order.
 pub fn warnings(doc: &Document) -> Vec<String> {
     doc.pages().filter_map(|(abs, _, page)| warning(abs + 1, page, &effective(doc, page))).collect()
+}
+
+/// The refusal of a page range that names nothing.
+pub const NO_RANGE: &str = "type a page range, or choose All";
+
+/// The 0-based pages the typed range `text` names in `doc`, ascending, each once; or why it names
+/// none. Blank text is refused: the range reader takes it for every page.
+pub fn named_pages(doc: &Document, text: &str, numbering: PageNumbering) -> std::result::Result<Vec<usize>, String> {
+    if text.trim().is_empty() {
+        return Err(NO_RANGE.to_owned());
+    }
+    let mut pages = resolve_page_range(Some(doc), text, doc.page_count(), numbering).map_err(|e| e.to_string())?;
+    if pages.is_empty() {
+        return Err(NO_RANGE.to_owned());
+    }
+    pages.sort_unstable();
+    Ok(pages)
 }
 
 /// How many pages of `doc` have no preset assigned and so use [`DEFAULT`].
