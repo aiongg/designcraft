@@ -5482,7 +5482,7 @@ How to read an entry:
 **Add Tab**
 
 ```text
-{position (pt from the column's left edge), align?: left|center|right|char, leader? (≤ 8 characters), alignOn? (one character), style?} → {index, tabs} — a stop at the same position is replaced
+{position (pt from the column edge the lines start at), align?: left|center|right|char, leader? (≤ 8 characters), alignOn? (one character), style?} → {index, tabs} — a stop at the same position is replaced
 ```
 
 ### `type.tabs.change`
@@ -5501,12 +5501,28 @@ How to read an entry:
 {style?} → {tabs}
 ```
 
+### `type.tabs.cycle`
+
+**Cycle Tab Alignment**
+
+```text
+{index, style?} → {index, tabs} — the stop's next alignment: left, center, right, char, then left again
+```
+
 ### `type.tabs.get`
 
 **Get Tabs**
 
 ```text
-{style?} → {tabs, leftIndent, firstLineIndent, rightIndent, width, frame?, column?: [x0,y0,x1,y1] (frame inner space)} — the first selected paragraph's (or the style's) stops and indents, and the width of its text column
+{style?} → {tabs, leftIndent, firstLineIndent, rightIndent, width, defaultInterval (pt between the default stops, which follow the last tab stop), direction: ltr|rtl, vertical: bool, frame?, column?: [x0,y0,x1,y1] (the space of the frame's text, turned in a vertical frame)} — the first selected paragraph's (or the style's) stops and indents, and the width of its text column; positions count from the edge the lines start at (the right one for rtl)
+```
+
+### `type.tabs.indent`
+
+**Move Indent**
+
+```text
+{marker: first|left|right, position (pt from the column edge the lines start at, where the marker goes), style?} → {leftIndent, firstLineIndent, rightIndent} — the first-line marker stays in the column before the indent at the lines' end, the marker at their start carries it along, and the marker at their end stays between the start's and the column's edge
 ```
 
 ### `type.tabs.move`
@@ -5530,7 +5546,7 @@ How to read an entry:
 **Repeat Tab**
 
 ```text
-{index, width?, style?} → {index, tabs} — repeats the distance from the previous stop (or the left indent) to this one up to the column width less the right indent
+{index, width?, style?} → {index, tabs} — repeats the distance from the previous stop (or the indent the lines start at) to this one up to the column width less the indent at their end
 ```
 
 ### `type.tateChuYoko`
