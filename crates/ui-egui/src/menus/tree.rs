@@ -244,10 +244,8 @@ pub fn has_shown_item(app: &DesignApp, rest: &[Item]) -> bool {
 pub(super) fn menu_items(app: &DesignApp, ui: &mut egui::Ui, items: &[Item], path: &str, pick: &mut Option<Pick>) -> usize {
     use craft_ui::contract::Show as _;
     use craft_ui::display::Divider;
-    use craft_ui::menu::{Menu, MenuItem};
+    use craft_ui::menu::Menu;
     let mut hidden = 0;
-    // The Window menu ends with the Story Editor's windows, whose labels hold a story's text and are not translated.
-    let windows = if path == "Window" { crate::story_editor::window_items(app) } else { Vec::new() };
     for (i, it) in items.iter().enumerate() {
         match it {
             Item::Sep => {
@@ -272,20 +270,6 @@ pub(super) fn menu_items(app: &DesignApp, ui: &mut egui::Ui, items: &[Item], pat
                     *pick = Some(Pick::Run(id.clone(), params.clone()));
                 }
             }
-        }
-    }
-    for it in windows {
-        match it {
-            Item::Cmd { label, id, params, .. } => {
-                let row = MenuItem::new(row_label(&label)).check(checked(app, &id, &params) == Some(true));
-                if row.show(ui).ran {
-                    *pick = Some(Pick::Run(id, params));
-                }
-            }
-            Item::Sep => {
-                Divider::horizontal().show(ui);
-            }
-            Item::Sub(..) => {}
         }
     }
     hidden

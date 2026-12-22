@@ -234,6 +234,24 @@ mod framework {
         hidden
     }
 
+    /// The Window menu's last rows: the Story Editor's windows, whose labels hold a story's text and are not translated.
+    fn story_editor_rows(app: &DesignApp, ui: &mut egui::Ui, asks: Asks<'_>) {
+        for (k, it) in crate::story_editor::window_items(app).into_iter().enumerate() {
+            match it {
+                Item::Sep => {
+                    Divider::horizontal().show(ui);
+                }
+                Item::Cmd { label, id, params, .. } => {
+                    let on = menus::checked(app, &id, &params) == Some(true);
+                    if MenuItem::new(menus::row_label(&label)).id_salt(("story_editor", k)).check(on).show(ui).ran {
+                        asks.borrow_mut().push(Ask::Command(id, params));
+                    }
+                }
+                Item::Sub(..) => {}
+            }
+        }
+    }
+
     /// The menu bar: a title for each menu of the tree (the Windows and Linux in-window bar; macOS uses the native menu).
     fn menu_bar(app: &DesignApp, ui: &mut egui::Ui, asks: Asks<'_>) {
         let lang = app.ui.language.clone();
@@ -243,6 +261,9 @@ mod framework {
                 let label = crate::i18n::tr(&lang, menu).to_owned();
                 MenuTitle::new(label, move |ui: &mut egui::Ui| {
                     let hidden = rows(app, ui, &entries, menu, asks);
+                    if menu == "Window" {
+                        story_editor_rows(app, ui, asks);
+                    }
                     if hidden > 0 && !app.ui.show_full_menus {
                         Divider::horizontal().show(ui);
                         if MenuItem::new(crate::i18n::tr(&app.ui.language, "Show All Menu Items").to_owned()).id_salt("show_all").show(ui).ran {
