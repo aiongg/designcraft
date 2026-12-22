@@ -431,8 +431,10 @@ fn sdk_package_without_a_location_says_so_and_never_packages() {
     click(&mut h, Role::Button, "Package");
     let why = draft(&h).s("status");
     assert!(!why.is_empty());
-    let message = h.query_all_by(|node| node.value().as_deref() == Some(why.as_str())).next().expect("the reason is shown");
-    assert!(message.is_focused(), "and takes the focus");
+    // By its name: the live region and the status line say the same.
+    let message = h.query_all_by(|node| node.label().as_deref() == Some("Status") && node.value().as_deref() == Some(why.as_str())).next();
+    let focused: Vec<_> = h.query_all_by(|node| node.is_focused()).map(|node| (node.accesskit_node().label(), node.accesskit_node().value())).collect();
+    assert!(message.expect("the reason is shown").is_focused(), "the reason takes the focus, not {focused:?}");
     assert_quiet(&h, &before);
     h.state_mut().settle_dialogs();
     idle(&mut h, 3);

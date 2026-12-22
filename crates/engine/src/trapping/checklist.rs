@@ -3,6 +3,8 @@
 use std::collections::HashSet;
 
 use designcraft_doc::Document;
+use designcraft_doc::inks::InkType;
+use designcraft_pdf::inks::{DocInk, InkKind, ink_list};
 use designcraft_pdf::{PdfOptions, page_sheets};
 use serde::Serialize;
 
@@ -52,7 +54,7 @@ pub fn printed_sheets(doc: &Document, spreads: bool) -> Vec<Sheet> {
 /// Of `sheets` of `doc`, the one that takes most to trap on plates asked for at `dpi`; `None` when none is trapped. An
 /// error for a sheet that takes too much.
 pub fn most_needed(doc: &Document, sheets: &[Sheet], dpi: f64) -> Result<Option<Need>, String> {
-    let inks = designcraft_pdf::inks::ink_list(doc).iter().filter(|ink| ink.own_plate()).count();
+    let inks = ink_list(doc).iter().filter(|ink| ink.own_plate()).count();
     let mut seen = HashSet::new();
     let mut most: Option<Need> = None;
     for sheet in sheets.iter().filter(|sheet| sheet.traps(dpi)) {
@@ -160,15 +162,17 @@ fn presets(doc: &Document, sheets: &[Sheet], dpi: f64, out: &mut Vec<Item>) {
     }
 }
 
-/// Spot inks whose density or type nobody has chosen.
+/// The spot inks whose density nobody has typed. Transparent ones, varnishes among them, trap by no density. Nothing tells
+/// whether someone looked at a type left at its default, so a typed density is enough.
 fn inks(doc: &Document) -> Item {
-    let untouched = |name: &str| doc.inks.settings(name).is_none_or(|s| s.neutral_density.is_none() || s.ink_type.is_none());
-    let spots = designcraft_pdf::inks::ink_list(doc)
-        .into_iter()
-        .filter(|ink| !matches!(ink.kind, designcraft_pdf::inks::InkKind::Process(_)) && ink.own_plate() && ink.print && untouched(&ink.name));
-    let names: Vec<String> = spots.map(|ink| ink.name).collect();
+    let to_review = |ink: &DocInk| {
+        let is_spot = !matches!(ink.kind, InkKind::Process(_));
+        let typed = doc.inks.settings(&ink.name).is_some_and(|s| s.neutral_density.is_some());
+        is_spot && ink.own_plate() && ink.print && ink.ink_type != InkType::Transparent && !typed
+    };
+    let names: Vec<String> = ink_list(doc).into_iter().filter(to_review).map(|ink| ink.name).collect();
     let (state, text) = if names.is_empty() {
-        (State::Ready, "every spot ink has its density and type set".into())
+        (State::Ready, "no spot ink has a density to review".into())
     } else {
         (State::Check, format!("review the neutral density and type of {} in the Ink Manager", names.join(", ")))
     };

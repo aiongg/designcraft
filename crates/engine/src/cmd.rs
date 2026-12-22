@@ -117,7 +117,7 @@ pub use print::separation::{
     DEFAULT_PLATE_RESOLUTION as DEFAULT_PRINT_PLATE_RESOLUTION, PLATE_RESOLUTIONS as PRINT_PLATE_RESOLUTIONS,
     SCREEN_FREQUENCIES as PRINT_SCREEN_FREQUENCIES, SCREEN_PRESETS as PRINT_SCREEN_PRESETS, check_print_separations,
 };
-pub use designcraft_pdf::inks::{SIMULATE_NOTE, SIMULATE_NOTE_MORE, simulate_note};
+pub use designcraft_pdf::inks::{SIMULATE_NOTE, SIMULATE_NOTE_MORE, SIMULATE_NOTE_VARNISHES, simulate_note};
 pub use proof::{PROOF_KEYS, PROOF_NEEDS_COLOR_MANAGEMENT, proof_condition, proof_json};
 pub use style::{edit_swatches, swatch_files};
 mod qr;

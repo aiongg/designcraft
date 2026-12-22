@@ -126,6 +126,7 @@ impl<'r> Importer<'r> {
                 .filter(|d| default.is_none_or(|def| (d - def).abs() > 0.0005));
             let print = e.values.get("PrintInk") != Some("false");
             let number = |key: &str| e.values.get(key).and_then(|v| v.trim().parse::<f64>().ok());
+            // Transparent doesn't make an ink a varnish: die lines have that type too.
             let ink_type = e.values.get("InkType").and_then(|v| crate::INK_TYPES.iter().find(|(n, _)| *n == v)).map(|(_, t)| *t);
             let frequency = number("Frequency").and_then(checked_frequency).filter(|f| *f != crate::UNSET_FREQUENCY);
             // The angle every package holds for an unset ink was set all the same when the frequency beside it was.

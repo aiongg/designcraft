@@ -90,7 +90,7 @@ impl LinkCopies {
             if modified {
                 out.warnings.push(format!("the linked file `{}` has changed; the file on disk is copied", a.name));
             }
-            let hash = (self.by_content.is_some() || a.storage == Storage::Linked).then(|| crate::asset_io::content_hash(&bytes));
+            let hash = (self.by_content.is_some() || a.storage == Storage::Linked || a.auto_embedded).then(|| crate::asset_io::content_hash(&bytes));
             let copied = self.by_content.as_ref().zip(hash.as_ref()).and_then(|(known, hash)| known.get(hash).cloned());
             let name = match copied {
                 Some(name) => name,
@@ -126,14 +126,18 @@ impl LinkCopies {
             // The copy is the linked file now, and the original's size and time say nothing of
             // it. Its own are too recent to vouch for it yet: the first check compares the bytes
             // and keeps them (`remember_link_files`).
-            if na.storage == Storage::Linked {
-                // A linked original stays a link, to its copy, told by its hash until then. Its
-                // bytes are read from the copy (by its full path: the package's document reads its
-                // copies once opened beside them).
-                let fingerprint = Fingerprint { size: bytes.len() as u64, mtime: crate::cmd::links::UNVERIFIED_MTIME };
+            let fingerprint = Fingerprint { size: bytes.len() as u64, mtime: crate::cmd::links::UNVERIFIED_MTIME };
+            if na.storage == Storage::Linked || na.auto_embedded {
+                // One that follows its file follows the copy, told by its size and hash until then.
                 na.link_relative = matches!(relink, Relink::Beside(_)).then(|| link.clone());
                 na.link_hash = hash.clone();
                 na.set_link(Some(link), Some(fingerprint));
+            } else {
+                na.set_link(Some(link), None);
+            }
+            if na.storage == Storage::Linked {
+                // The bytes are read from the copy (by its full path: the package's document reads its
+                // copies once opened beside them).
                 na.data = na.data.with_source(LinkedSource {
                     path: full.to_string_lossy().into_owned(),
                     relative: None,
@@ -142,8 +146,6 @@ impl LinkCopies {
                     fingerprint: Some(fingerprint),
                     hash,
                 });
-            } else {
-                na.set_link(Some(link), None);
             }
             out.doc.assets.insert(*id, Arc::new(na));
         }

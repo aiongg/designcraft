@@ -11,7 +11,7 @@ use craft_cms::Intent;
 use craft_prepress::{Band, CmsConversion, Ink, InkId, InkSet, MAX_BANDED_PIXELS, Options, Output, Plates, Spot};
 use designcraft_color::cms;
 use designcraft_doc::Document;
-use designcraft_pdf::inks::{self, InkKind, with_lab_spots};
+use designcraft_pdf::inks::{InkKind, with_lab_spots};
 use designcraft_pdf::{DOCUMENT_CMYK, Mirror, RasterBudget, RasterPdf, RasterRows, RasterSpace};
 use serde_json::{Value, json};
 
@@ -20,7 +20,7 @@ use super::super::grayscale::{luma, page_name};
 use super::traps::PageTraps;
 use super::{DOT_SHAPES, Film, JobInk, PIXELS_PER_CELL, Pages, Separation, same_ink};
 use crate::halftone::{DotShape, Screen};
-use crate::separations::{lowered, printing_condition};
+use crate::separations::{clear_varnishes, lowered, printing_condition, varnish_plates};
 use crate::trapping::plates::Sheet;
 
 /// A refusal in plain text; the command that asked puts its name to it.
@@ -169,7 +169,7 @@ struct Page {
 /// A picture of the page as its plates print it, while its rows arrive.
 struct Picture {
     rows: RasterRows,
-    /// Which plates it shows, by [`InkId::index`].
+    /// Which plates it shows, by [`InkId::index`]: not a varnish, unless it is the only plate.
     shown: Vec<bool>,
     mixer: Mixer,
     /// The page's inks as the picture mixes them, where Use Standard Lab Values For Spots gives them other colours than
@@ -222,13 +222,9 @@ impl<'a> PageSink<'a> {
         let picture = match pages {
             Pages::Composite | Pages::Plates => None,
             Pages::Proof | Pages::Overprint => {
-                // A varnish is a clear coating: a picture of the inks together doesn't show it.
-                let varnishes: Vec<InkId> = inks::varnishes(self.maker.doc)
-                    .filter_map(|name| plates.inks.lookup(name))
-                    .filter(|id| plates.inks.get(*id).is_some_and(Ink::is_spot))
-                    .collect();
-                let shows = |id: &InkId| !varnishes.contains(id) && (pages == Pages::Overprint || printed.iter().any(|(on, _)| on == id));
-                let shown = plates.inks.iter().map(|(id, _)| shows(&id)).collect();
+                let mut shown: Vec<bool> =
+                    plates.inks.iter().map(|(id, _)| pages == Pages::Overprint || printed.iter().any(|(on, _)| *on == id)).collect();
+                clear_varnishes(&mut shown, &varnish_plates(self.maker.doc, &plates.inks));
                 let press = self.press.take().ok_or("the page has no printing condition")?;
                 let mode = if pages == Pages::Proof { ColorMode::Rgb } else { mode };
                 let inks = Some(with_lab_spots(self.maker.doc, plates.inks.clone())).filter(|inks| *inks != plates.inks);
@@ -424,8 +420,8 @@ fn ramp(spot: &Spot, press: &Output) -> Vec<[u8; 4]> {
     tints.composite_to(&[], press).as_chunks::<4>().0.to_vec()
 }
 
-/// The process plates' own numbers, with the spot plates `shown` marks printed over them, and those past its
-/// end: inks add, as [`Plates::composite_to`] adds them.
+/// The process plates' own numbers, with the spot plates `shown` marks, and those past its end, printed over
+/// them: inks add, as [`Plates::composite_to`] adds them.
 fn press_numbers(plates: &Plates, ramps: &[(InkId, Vec<[u8; 4]>)], shown: &[bool]) -> Vec<u8> {
     let [Some(c), Some(m), Some(y), Some(k)] = craft_prepress::Process::ALL.map(|p| plates.plane(InkId::process(p))) else { return Vec::new() };
     let mut out: Vec<[u8; 4]> = c.iter().zip(m).zip(y).zip(k).map(|(((c, m), y), k)| [*c, *m, *y, *k]).collect();

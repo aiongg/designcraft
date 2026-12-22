@@ -648,6 +648,13 @@ impl Document {
         self.inks.settings(name).is_some_and(|s| s.varnish) && self.swatch(name).is_some_and(is_spot_ink)
     }
 
+    /// The settings of ink `name`, the defaults when it has none, with the varnish flag only where it counts
+    /// ([`Document::is_varnish`]).
+    pub fn ink_settings(&self, name: &str) -> crate::InkSettings {
+        let stored = self.inks.settings(name).cloned().unwrap_or_else(|| crate::InkSettings::named(name));
+        crate::InkSettings { varnish: self.is_varnish(name), ..stored }
+    }
+
     /// Takes the inks of the swatches `gone` out of the Ink Manager; an ink printed on one of
     /// their plates prints on the plate `to` names, or on its own.
     fn drop_inks(&mut self, gone: &HashSet<&str>, to: impl Fn(&str) -> Option<String>) {

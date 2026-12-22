@@ -214,9 +214,9 @@ pub(crate) enum Pages {
     Composite,
     /// A page for each plate.
     Plates,
-    /// A picture of each page as its plates print it.
+    /// A picture of each page as its plates print it. A varnish is clear in it.
     Proof,
-    /// A picture of each page with every ink, where overprinting inks mix.
+    /// A picture of each page with every ink, where overprinting inks mix. A varnish is clear in it.
     Overprint,
 }
 

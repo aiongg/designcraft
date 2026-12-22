@@ -92,7 +92,8 @@ pub struct Unwritten {
     /// have no ink definition to hold them, aliases that a switch leaves unused, and Use Standard Lab
     /// Values For Spots.
     pub ink_settings: usize,
-    /// Spot swatches flagged as varnish: IDML has no place for the flag.
+    /// Spot swatches flagged as varnish: IDML has no place for the flag. Their trapping type is written, so a varnish
+    /// comes back as a spot of the type Transparent.
     pub varnishes: usize,
     /// Mixed inks and mixed ink groups that lose something: an ink that is off with its percentage or, in a
     /// damaged document, inks that can't be written.
@@ -157,9 +158,9 @@ pub(crate) fn unwritten_trap_assignments(d: &designcraft_doc::Document) -> usize
 
 /// How many ink aliases the IDML writer leaves out: all of them while All Spots to Process, or Use Ink
 /// Aliases turned off, leaves them unused. A package has neither switch, so written ones would take
-/// effect when it is opened.
+/// effect when it is opened. An alias of a varnish has no effect with either switch, so it is no loss.
 pub(crate) fn unwritten_aliases(d: &designcraft_doc::Document) -> usize {
-    if d.inks.uses_aliases() { 0 } else { d.inks.aliases.len() }
+    if d.inks.uses_aliases() { 0 } else { d.inks.aliases.iter().filter(|(from, _)| !d.is_varnish(from)).count() }
 }
 
 /// The screen angle an ink definition carries for an ink nobody set one for, which is not the

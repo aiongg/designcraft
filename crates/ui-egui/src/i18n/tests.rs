@@ -574,7 +574,11 @@ fn interface_strings() -> HashSet<&'static str> {
     // The Attributes panel's About overprint popover.
     keys.extend(crate::panels::properties::OVERPRINT_GUIDANCE);
     // The Print dialog's note under Simulate Overprint.
-    keys.extend([designcraft_engine::cmd::SIMULATE_NOTE, designcraft_engine::cmd::SIMULATE_NOTE_MORE]);
+    keys.extend([
+        designcraft_engine::cmd::SIMULATE_NOTE,
+        designcraft_engine::cmd::SIMULATE_NOTE_MORE,
+        designcraft_engine::cmd::SIMULATE_NOTE_VARNISHES,
+    ]);
     // The Color Theme panel lists the engine's variations and rules, and the ways a theme's colours are stored.
     keys.extend(designcraft_engine::cmd::color_theme::ThemeVariation::ALL.iter().map(|variation| variation.label()));
     keys.extend(designcraft_engine::cmd::color_theme::ThemeConversion::ALL.iter().map(|convert| convert.label()));

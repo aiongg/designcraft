@@ -4,8 +4,8 @@ use designcraft_color::{Color, ColorType, Gradient, GradientKind, GradientStop, 
 use designcraft_compose::Cache;
 use designcraft_doc::build::NewDocument;
 use designcraft_doc::{
-    CellStroke, CharAttrs, Document, Fill, Item, ItemId, ObjectStyle, ParaAttrs, ParaFormat, PathType, Rule, Shape, SpreadRef, StoryId,
-    Stroke, StrokeType, Table,
+    CellStroke, CharAttrs, Document, Fill, Item, ItemId, ObjectStyle, ParaAttrs, ParaFormat, PathType, Rule, Shape, SpreadRef, StoryId, Stroke,
+    StrokeStyleDef, StrokeType, Table,
 };
 use designcraft_engine::Session;
 use designcraft_engine::separations::{Print, separate};
@@ -99,10 +99,12 @@ enum Source {
     ObjectStyle,
     CellFill,
     TableBorder,
+    TableGap,
     Rule,
     RuleGap,
     Shading,
     Border,
+    BorderGap,
     FootnoteRule,
     Text,
     Underline,
@@ -110,22 +112,27 @@ enum Source {
 }
 
 impl Source {
-    const ALL: [Source; 14] = [
+    const ALL: [Source; 16] = [
         Source::Fill,
         Source::Stroke,
         Source::Gap,
         Source::ObjectStyle,
         Source::CellFill,
         Source::TableBorder,
+        Source::TableGap,
         Source::Rule,
         Source::RuleGap,
         Source::Shading,
         Source::Border,
+        Source::BorderGap,
         Source::FootnoteRule,
         Source::Text,
         Source::Underline,
         Source::PathText,
     ];
+
+    /// Every painter of a gap colour. The dashes over it always overprint, so its own flag decides alone.
+    const GAPS: [Source; 4] = [Source::Gap, Source::TableGap, Source::RuleGap, Source::BorderGap];
 
     fn has_attribute(self) -> bool {
         !matches!(self, Source::Text | Source::Underline | Source::PathText)
@@ -170,19 +177,24 @@ fn swatches() -> Vec<Swatch> {
     ]
 }
 
+/// The stroke style of what has a gap colour: more gap than dash.
+const GAPPED: &str = "Gapped";
+
 /// A page with every source painted in `paint`, with its overprint attribute `own`, over a cyan
 /// page or a bare one. Whatever else those sources draw is [None] or overprints.
 fn page(paint: Paint, own: bool, overprint_black: bool, cyan: bool) -> Document {
     let mut d = Document::new(&NewDocument { width: 400.0, height: 400.0, facing_pages: false, ..Default::default() });
     d.swatches.extend(swatches());
     d.settings.overprint_black = overprint_black;
+    d.stroke_styles.push(StrokeStyleDef { name: GAPPED.into(), kind: StrokeType::Dashed { pattern: vec![10.0, 30.0] } });
     d.inks.aliases = ["Spot on Black", "Varnish on Black"].map(|spot| (spot.into(), "Black".into())).into();
     d.inks.to_process = vec!["Varnish converted".into()];
     for s in &mut d.styles_mut().paragraph {
         s.chars.fill = Some(swatch::NONE.into());
     }
     let (color, tint) = paint.swatch();
-    d.footnote_options.rule = designcraft_doc::notes::NoteRule { weight: 10.0, width: 70.0, color: color.clone(), tint, overprint: own, ..Default::default() };
+    d.footnote_options.rule =
+        designcraft_doc::notes::NoteRule { weight: 10.0, width: 70.0, color: color.clone(), tint, overprint: own, ..Default::default() };
     let layer = d.default_layer();
     let rectangle = |d: &mut Document, r: Rect, edit: &dyn Fn(&mut Item)| {
         let mut it = Item::new(ItemId(d.alloc()), layer, Shape::Rectangle, shapes::rectangle(r));
@@ -193,6 +205,7 @@ fn page(paint: Paint, own: bool, overprint_black: bool, cyan: bool) -> Document 
     if cyan {
         rectangle(&mut d, Rect::new(0.0, 0.0, 400.0, 400.0), &|it| it.fill = Fill::swatch(CYAN));
     }
+    let gapped = StrokeType::Style { name: GAPPED.into() };
     let fill = Fill { tint, overprint: own, ..Fill::swatch(&color) };
     let stroke = Stroke { swatch: color.clone(), tint, overprint: own, weight: 20.0, ..Default::default() };
     for source in Source::ALL.into_iter().filter(|s| s.takes(paint)) {
@@ -213,7 +226,7 @@ fn page(paint: Paint, own: bool, overprint_black: bool, cyan: bool) -> Document 
                     swatch: MAGENTA.into(),
                     overprint: true,
                     weight: 20.0,
-                    kind: StrokeType::Dashed { pattern: vec![10.0, 30.0] },
+                    kind: gapped.clone(),
                     gap_swatch: color.clone(),
                     gap_tint: tint,
                     gap_overprint: own,
@@ -224,7 +237,7 @@ fn page(paint: Paint, own: bool, overprint_black: bool, cyan: bool) -> Document 
                 let style = ObjectStyle { name: "Painted".into(), fill: Some(fill.clone()), stroke: Some(stroke.clone()), ..Default::default() };
                 rectangle(&mut d, small, &|it| style.apply_to(it));
             }
-            Source::CellFill | Source::TableBorder => {
+            Source::CellFill | Source::TableBorder | Source::TableGap => {
                 let (_, story) = text(ParaAttrs::default(), CharAttrs::default());
                 let mut t = Table::new(77, 2, 1, 0, 0, 70.0);
                 let edge = CellStroke { weight: 0.0, ..Default::default() };
@@ -237,6 +250,18 @@ fn page(paint: Paint, own: bool, overprint_black: bool, cyan: bool) -> Document 
                 }
                 if source == Source::TableBorder {
                     t.options.border = CellStroke { weight: 8.0, color: color.clone(), tint, overprint: own, ..Default::default() };
+                }
+                if source == Source::TableGap {
+                    t.options.border = CellStroke {
+                        weight: 8.0,
+                        color: MAGENTA.into(),
+                        overprint: true,
+                        kind: gapped.clone(),
+                        gap_color: color.clone(),
+                        gap_tint: tint,
+                        gap_overprint: own,
+                        ..Default::default()
+                    };
                 }
                 d.story_mut(story).unwrap().insert_table(0, t);
             }
@@ -252,7 +277,7 @@ fn page(paint: Paint, own: bool, overprint_black: bool, cyan: bool) -> Document 
                     color: MAGENTA.into(),
                     tint: 1.0,
                     overprint: true,
-                    kind: StrokeType::Dashed { pattern: vec![10.0, 30.0] },
+                    kind: gapped.clone(),
                     gap_color: color.clone(),
                     gap_tint: tint,
                     gap_overprint: own,
@@ -277,6 +302,20 @@ fn page(paint: Paint, own: bool, overprint_black: bool, cyan: bool) -> Document 
                     border_tint: Some(tint),
                     border_weights: Some([6.0; 4]),
                     border_overprint: Some(own),
+                    ..Default::default()
+                };
+                text(para, CharAttrs::default());
+            }
+            Source::BorderGap => {
+                let para = ParaAttrs {
+                    border_on: Some(true),
+                    border_type: Some(gapped.clone()),
+                    border_color: Some(MAGENTA.into()),
+                    border_weights: Some([6.0; 4]),
+                    border_overprint: Some(true),
+                    border_gap_color: Some(color.clone()),
+                    border_gap_tint: Some(tint),
+                    border_gap_overprint: Some(own),
                     ..Default::default()
                 };
                 text(para, CharAttrs::default());
@@ -346,6 +385,31 @@ fn every_overprint_source_overprints_alike_on_screen_and_in_the_pdf() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A pattern too fine to lay out draws a solid line, which has no gaps: the gap colour isn't under
+/// it, where an overprinting line would show it.
+#[test]
+fn a_line_drawn_solid_for_its_fine_pattern_paints_no_gap_colour() {
+    let gap_in = |paint: Paint| {
+        let mut d = page(paint, false, false, false);
+        d.stroke_styles.iter_mut().find(|s| s.name == GAPPED).unwrap().kind = StrokeType::Dashed { pattern: vec![1e-6, 1e-6] };
+        d
+    };
+    let screen = |d: &Document| {
+        let mut r = Renderer::new();
+        r.threads = 0;
+        r.render_page(d, &Cache::new(), 0, 1.0, false, &RenderOptions { overprint_preview: true, ..Default::default() }).unwrap()
+    };
+    let spot = gap_in(Paint::Spot);
+    let (red, white) = (screen(&spot), screen(&gap_in(Paint::Paper)));
+    let sheet = separate(&spot, &Cache::new(), 0, 72.0, &Print::default()).unwrap();
+    let (gap, line) = (sheet.ink("Spot").unwrap(), sheet.ink("Magenta").unwrap());
+    for source in Source::GAPS {
+        assert!(points(source).any(|(x, y)| sheet.plates.tint(line, x, y).unwrap() > 200), "{source:?}: the line is drawn");
+        assert!(points(source).all(|(x, y)| red.pixel(x, y) == white.pixel(x, y)), "{source:?} on screen");
+        assert!(points(source).all(|(x, y)| sheet.plates.tint(gap, x, y).unwrap() == 0), "{source:?} in the PDF");
+    }
 }
 
 /// The sources are drawn at all: without this, one that paints nothing would pass as overprinting.

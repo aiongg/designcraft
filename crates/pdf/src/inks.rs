@@ -401,27 +401,34 @@ fn placed_inks(doc: &Document) -> std::collections::BTreeSet<&str> {
     used.iter().filter_map(|id| doc.assets.get(id)).flat_map(|a| plate_inks(a)).collect()
 }
 
-/// What [`simulate_note`] says of the spot inks in `{spots}`.
+/// What [`simulate_note`] says of the spot inks in `{spots}` that aren't varnishes.
 pub const SIMULATE_NOTE: &str = "Spot colors ({spots}) print as process colors. Do not use this for separations or final production.";
-/// The inks of [`SIMULATE_NOTE`] when there are more than it names.
+/// What it says of the varnishes in `{spots}`.
+pub const SIMULATE_NOTE_VARNISHES: &str = "Varnishes ({spots}) are clear, so this print doesn't show them.";
+/// The inks of either sentence when there are more than it names.
 pub const SIMULATE_NOTE_MORE: &str = "{names} and {count} more";
-/// How many inks [`SIMULATE_NOTE`] names.
+/// How many inks either sentence names.
 const SIMULATE_NOTE_NAMES: usize = 5;
 
 /// What the user should know of Simulate Overprint for `doc`: every ink prints as process colour, so
-/// the spot inks with a plate of their own don't stay spots. `None` when `doc` has none. `tr`
-/// translates [`SIMULATE_NOTE`] and [`SIMULATE_NOTE_MORE`].
+/// the spot inks with a plate of their own don't stay spots, and the varnishes among them don't show.
+/// `None` when `doc` has none. `tr` translates [`SIMULATE_NOTE`], [`SIMULATE_NOTE_VARNISHES`] and
+/// [`SIMULATE_NOTE_MORE`].
 pub fn simulate_note(doc: &Document, tr: impl Fn(&str) -> String) -> Option<String> {
     let rows = rows(doc, &ink_set(doc));
     let own_plate = |row: &&Row<'_>| !matches!(row.kind, InkKind::Process(_)) && row.plate.as_deref() == Some(row.name);
-    let spots: Vec<&str> = rows.iter().filter(own_plate).map(|row| row.name).collect();
-    let (named, more) = spots.split_at(spots.len().min(SIMULATE_NOTE_NAMES));
-    let names = match (named, more.len()) {
-        ([], _) => return None,
-        (_, 0) => named.join(", "),
-        (_, count) => tr(SIMULATE_NOTE_MORE).replace("{count}", &count.to_string()).replace("{names}", &named.join(", ")),
+    let (varnishes, spots): (Vec<&str>, Vec<&str>) = rows.iter().filter(own_plate).map(|row| row.name).partition(|name| doc.is_varnish(name));
+    let sentence = |text: &str, inks: &[&str]| {
+        let (named, more) = inks.split_at(inks.len().min(SIMULATE_NOTE_NAMES));
+        let names = match (named, more.len()) {
+            ([], _) => return None,
+            (_, 0) => named.join(", "),
+            (_, count) => tr(SIMULATE_NOTE_MORE).replace("{count}", &count.to_string()).replace("{names}", &named.join(", ")),
+        };
+        Some(tr(text).replace("{spots}", &names))
     };
-    Some(tr(SIMULATE_NOTE).replace("{spots}", &names))
+    let sentences: Vec<String> = [sentence(SIMULATE_NOTE, &spots), sentence(SIMULATE_NOTE_VARNISHES, &varnishes)].into_iter().flatten().collect();
+    (!sentences.is_empty()).then(|| sentences.join(" "))
 }
 
 /// Every ink of [`ink_list`] by name, with what the trapping sequence needs of it.
@@ -457,7 +464,7 @@ pub fn ink_list(doc: &Document) -> Vec<DocInk> {
     let mut colors: Vec<(usize, Color)> = Vec::new();
     let mut out: Vec<DocInk> = Vec::with_capacity(rows.len());
     for (row, (slot, sequence)) in rows.into_iter().zip(slots.iter().zip(trap_sequence(&slots))) {
-        let settings = doc.inks.settings(row.name).cloned().unwrap_or_else(|| InkSettings::named(row.name));
+        let settings = doc.ink_settings(row.name);
         let default = match (row.kind, row.spot) {
             (InkKind::Process(p), _) => Some(p.neutral_density()),
             (_, Some((id, color))) => Some(spot_density(&set, id, color, cms.get_or_insert_with(printing_cms))),
@@ -475,7 +482,7 @@ pub fn ink_list(doc: &Document) -> Vec<DocInk> {
             plate: row.plate,
             alias: row.spot.and_then(|(id, _)| alias_name(doc, &aliases, id)),
             to_process: row.spot.is_some() && doc.inks.to_process.iter().any(|n| n == row.name),
-            varnish: row.spot.is_some() && doc.is_varnish(row.name),
+            varnish: row.spot.is_some() && settings.varnish,
             duplicates: Vec::new(),
             more_duplicates: 0,
             ink_type: settings.resolved_ink_type(),
@@ -844,7 +851,8 @@ mod tests {
         });
     }
 
-    /// The note names the spots that lose a plate of their own, at most five of them.
+    /// The note names the spots that lose a plate of their own, at most five of them, and apart from them the varnishes,
+    /// which print as nothing.
     #[test]
     fn the_simulate_overprint_note_names_the_spots_with_a_plate() {
         let mut d = Document::new(&NewDocument::default());
@@ -860,7 +868,12 @@ mod tests {
             spot(&mut d, name, Color::Cmyk { c: 0.5, m: 0.0, y: 0.0, k: 0.0 });
         }
         assert!(note(&d).contains("(Gold, Navy, A, B, C and 1 more)"), "{}", note(&d));
+        d.inks.set("Navy", |ink| ink.varnish = true);
+        let both = note(&d);
+        assert!(both.contains("(Gold, A, B, C, D) print as process") && both.contains("Varnishes (Navy) are clear"), "{both}");
         d.inks.all_to_process = true;
+        assert!(note(&d).starts_with("Varnishes (Navy)"), "{}", note(&d));
+        d.inks.set("Navy", |ink| ink.varnish = false);
         assert_eq!(note(&d), "");
     }
 

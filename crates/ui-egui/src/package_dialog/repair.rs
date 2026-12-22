@@ -2,7 +2,9 @@
 //! each its own undo step. The dialog's lists are read again after each.
 
 use std::collections::HashSet;
+use std::sync::atomic::AtomicBool;
 
+use designcraft_engine::cmd::list_document_links;
 use serde_json::{Value, json};
 
 use super::lists::{self, is_here, link_key, needs_repair};
@@ -166,10 +168,15 @@ fn ask_for_file(app: &mut DesignApp, link: Value, asked: Option<Vec<Value>>) -> 
     })
 }
 
-/// The links of the active document with status `status`.
+/// The links of the active document with status `status`, going by the files as they are now: `links.list` waits for
+/// the check that goes on after a document was opened.
 fn links_with(app: &mut DesignApp, status: &str) -> Result<Vec<Value>, String> {
-    let rows = app.session.execute("links.list", &json!({})).map_err(|e| e.to_string())?;
-    Ok(rows.as_array().into_iter().flatten().filter(|row| row["status"] == status).map(target).collect())
+    let st = app.session.active().ok_or("no document is open")?;
+    let mut checks = std::mem::take(&mut app.package.checks);
+    let file = st.path.as_deref().map(std::path::Path::new);
+    let rows = list_document_links(&st.doc, &app.session.cache, file, &mut checks, &AtomicBool::new(false)).unwrap_or_default();
+    app.package.checks = checks;
+    Ok(rows.iter().filter(|row| row["status"] == status).map(target).collect())
 }
 
 /// Asks for the file of the first missing link that is not among `asked`.

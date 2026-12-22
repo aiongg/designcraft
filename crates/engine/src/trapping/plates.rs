@@ -7,6 +7,7 @@ use designcraft_doc::Document;
 use designcraft_doc::inks::InkType;
 use designcraft_geom::Point;
 use designcraft_pdf::PageSheet;
+use designcraft_pdf::inks::DocInk;
 use designcraft_trap::{MAX_TRAP_INKS, TrapArea, TrapError, TrapInk, TrapInkType, TrapJob, TrapStats, Trapper, trap_width};
 use serde_json::{Value, json};
 
@@ -66,6 +67,22 @@ pub fn width_warnings(settings: &TrapSettings, dpi: f64) -> Vec<String> {
     widths.into_iter().filter_map(warning).collect()
 }
 
+/// What trapping makes of an ink as the Ink Manager lists it: its type there, which is Transparent for a varnish until
+/// another is chosen. An ink that isn't listed is Normal.
+fn ink_type(listed: Option<&DocInk>) -> TrapInkType {
+    match listed.map(|ink| ink.ink_type).unwrap_or_default() {
+        InkType::Normal => TrapInkType::Normal,
+        InkType::Transparent => TrapInkType::Transparent,
+        InkType::Opaque => TrapInkType::Opaque,
+        InkType::OpaqueIgnore => TrapInkType::OpaqueIgnore,
+    }
+}
+
+/// Which of `inks`, a page's, trapping looks through, by their place in the set.
+pub(super) fn clear_inks(doc: &Document, inks: &InkSet) -> Vec<bool> {
+    self::inks(doc, inks).iter().map(|ink| ink.ink_type == TrapInkType::Transparent).collect()
+}
+
 /// How the inks of a page's plates trap: with the types, densities and sequence the Ink Manager shows. An ink
 /// it has no density for, such as a placed graphic's, has that of its look, and one it doesn't list comes last.
 fn inks(doc: &Document, plates: &InkSet) -> Vec<TrapInk> {
@@ -88,12 +105,7 @@ fn inks(doc: &Document, plates: &InkSet) -> Vec<TrapInk> {
         });
         TrapInk {
             density,
-            ink_type: match listed.map(|l| l.ink_type).unwrap_or_default() {
-                InkType::Normal => TrapInkType::Normal,
-                InkType::Transparent => TrapInkType::Transparent,
-                InkType::Opaque => TrapInkType::Opaque,
-                InkType::OpaqueIgnore => TrapInkType::OpaqueIgnore,
-            },
+            ink_type: ink_type(listed),
             order: listed.and_then(|l| l.sequence).and_then(|n| u16::try_from(n).ok()).unwrap_or(u16::MAX),
         }
     };

@@ -479,9 +479,12 @@ impl PackageJob {
         let unsure: Vec<String> =
             unsure.map(|name| format!("{name} was not looked at completely; it may use other fonts it does not embed")).collect();
         warnings.extend(unsure.iter().cloned());
-        // An embedded image is in the packaged document all the same.
-        let left_links = linked_assets(&doc, &used.left_out);
-        let mut left_out: Vec<String> = left_links.iter().filter_map(|id| doc.assets.get(id)).map(|a| a.name.clone()).collect();
+        // An embedded image is in the packaged document all the same, and a file that is placed twice
+        // is copied for the placement that counts.
+        let linked = |ids: &BTreeSet<AssetId>| linked_assets(&doc, ids).into_iter().filter_map(|id| doc.assets.get(&id)).collect::<Vec<_>>();
+        let mut listed: HashSet<String> = linked(&used.assets).into_iter().map(|a| content_of(a)).collect();
+        let left_links = linked(&used.left_out).into_iter().filter(|a| listed.insert(content_of(a)));
+        let mut left_out: Vec<String> = left_links.map(|a| a.name.clone()).collect();
         let left_links = left_out.len();
         let left_fonts = if contents.include_hidden { Vec::new() } else { left_out_fonts(&doc, &cache, &used) };
         left_out.extend(left_fonts);

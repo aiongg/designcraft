@@ -566,6 +566,30 @@ fn pictures_of_the_plates_follow_the_lab_switch() {
     }
 }
 
+/// No picture mixed from plates shows a varnish, in any colour mode or into another device's CMYK, unless it is of that
+/// plate alone. The plate itself prints.
+#[test]
+fn pictures_of_the_plates_draw_a_varnish_clear() {
+    let mut s = four_inks();
+    s.execute("ink.options", &json!({"ink": "Gold", "varnish": true})).unwrap();
+    let proof = json!({"colorMode": "separations", "separationsOutput": "proof", "plateResolution": 150});
+    let overprint = |mode: &str| json!({"colorMode": mode, "simulateOverprint": true, "plateResolution": 150});
+    let mut other_device = overprint("cmyk");
+    other_device["colorManagement"] = json!({"profile": designcraft_color::cms::GENERIC_CMYK});
+    for job in [proof.clone(), overprint("rgb"), overprint("gray"), overprint("cmyk"), other_device] {
+        let seen = Seen::new(&printed(&mut s, job.clone()).0, 0);
+        assert_eq!(seen.at(GOLD), seen.at(PAPER), "{job}");
+        assert_ne!(seen.at(MAGENTA), seen.at(PAPER), "{job}");
+    }
+
+    let mut alone = proof;
+    alone["inks"] = json!(["Cyan", "Magenta", "Yellow", "Black"].map(|ink| json!({"ink": ink, "print": false})));
+    assert!(!Seen::new(&printed(&mut s, alone).0, 0).paper(GOLD));
+    let (pdf, result) = printed(&mut s, json!({"colorMode": "separations", "plateResolution": 150}));
+    let plate = plates(&result, 0).iter().position(|ink| *ink == "Gold").expect("the varnish's plate");
+    assert!(Seen::new(&pdf, plate).dark(GOLD));
+}
+
 /// PRE-P04 S10: the first warning names the spots that lose their plates, as the Ink Manager has them.
 #[test]
 fn simulate_overprint_warns_first_about_the_spots_it_prints_as_process() {

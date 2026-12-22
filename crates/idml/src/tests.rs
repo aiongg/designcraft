@@ -1008,6 +1008,33 @@ fn ink_trapping_and_screens_round_trip() {
     }
 }
 
+/// A package has no varnish flag, but it has the ink's trapping type: Transparent for a varnish nobody chose a type for.
+/// What a varnish doesn't follow, its own alias and conversion, isn't written: without the flag it would take effect.
+#[test]
+fn a_varnish_keeps_its_trapping_type_and_its_plate() {
+    use designcraft_color::ColorType;
+    use designcraft_doc::inks::InkType;
+    let color = Color::cmyk(0.0, 0.0, 0.0, 0.1);
+    let mut d = Document::new(&NewDocument::default());
+    for name in ["Gloss", "Gold"] {
+        d.swatches.push(Swatch { value: SwatchValue::Color { color, color_type: ColorType::Spot }, ..Swatch::color(name, color) });
+    }
+    d.inks.to_process = vec!["Gloss".into()];
+    d.inks.aliases = vec![("Gloss".into(), "Gold".into()), ("Gold".into(), "Gloss".into())];
+    for (chosen, kept) in [(None, InkType::Transparent), (Some(InkType::Normal), InkType::Normal), (Some(InkType::Opaque), InkType::Opaque)] {
+        d.inks.set("Gloss", |s| (s.varnish, s.ink_type) = (true, chosen));
+        let (bytes, warnings) = export_idml_report(&d, &ExportOptions::default());
+        assert!(warnings.iter().any(|w| w.starts_with("1 varnish flag(s)")), "{warnings:?}");
+        let back = import_idml_with(&bytes, &|_| None).unwrap();
+        let gloss = back.ink_settings("Gloss");
+        assert_eq!((gloss.varnish, gloss.resolved_ink_type()), (false, kept), "{chosen:?}");
+        assert!(back.inks.to_process.is_empty());
+        assert_eq!(back.inks.aliases, [("Gold".to_owned(), "Gloss".to_owned())]);
+    }
+    d.inks.disable_aliases = true;
+    assert_eq!(crate::unwritten(&d).ink_settings, 1, "Gold's alias is lost; the varnish's had no effect");
+}
+
 /// An ink with a frequency keeps its angle, also one that equals what a package holds for an unset ink: inks on screens
 /// of their own don't come back on the same one.
 #[test]

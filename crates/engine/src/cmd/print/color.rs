@@ -267,7 +267,8 @@ impl ColorPlan {
     }
 
     /// `doc` with the inks this job prints. A composite device has no spot plates: spots print as
-    /// process colour in Composite CMYK, except where the pages are made from their plates.
+    /// process colour in Composite CMYK, except where the pages are made from their plates. A varnish
+    /// stays a spot ink in the PDF, as it does whatever converts the others.
     pub(crate) fn document(&self, doc: &Arc<Document>) -> Arc<Document> {
         let composite = self.mode == ColorMode::Cmyk && !self.from_plates;
         with_all_spots(doc, composite || self.all_spots(doc))

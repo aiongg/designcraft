@@ -102,10 +102,10 @@ impl InkSettings {
         InkSettings { name: name.to_string(), ..Self::default() }
     }
 
-    /// The type an ink has until one is chosen. The one place an ink's own nature decides it, such as a varnish being
-    /// [`InkType::Transparent`].
+    /// The type an ink has until one is chosen: a varnish is clear, any other ink [`InkType::Normal`]. Read it from
+    /// [`crate::Document::ink_settings`], which drops a varnish flag that doesn't count.
     pub fn default_ink_type(&self) -> InkType {
-        InkType::Normal
+        if self.varnish { InkType::Transparent } else { InkType::Normal }
     }
 
     /// The chosen type, else the default.
