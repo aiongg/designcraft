@@ -382,6 +382,9 @@ pub(crate) struct Follow<'a> {
     /// style isn't in it. When it is, the layers at or above its top layer come from them and the
     /// layers below keep their definitions before the change.
     pub pinned: Option<&'a designcraft_doc::Styles>,
+    /// A cell whose styles set no paragraph style keeps those of its paragraphs: they are its text's own, whatever its
+    /// styles set after the change.
+    pub keep_own_paragraphs: bool,
 }
 
 impl Follow<'_> {
@@ -398,9 +401,13 @@ impl Follow<'_> {
         matches!(self.cell, Some((gone, None)) if gone == style)
     }
 
-    /// Whether a cell with the chain `old` loses the deleted style's formatting but keeps its
-    /// paragraph styles: a delete that strips formatting, as [`strip_cell_styles`] does.
+    /// Whether a cell with the chain `old` keeps its paragraph styles through the move: when they are its own
+    /// ([`Self::keep_own_paragraphs`]), and where it loses the deleted style's formatting to a delete that strips
+    /// formatting, as [`strip_cell_styles`] does.
     fn keeps_paragraphs(&self, old: &designcraft_doc::CellChain) -> bool {
+        if self.keep_own_paragraphs && !old.defined().contains(&designcraft_doc::CellAttr::ParagraphStyle) {
+            return true;
+        }
         match self.cell {
             Some((gone, None)) if !self.keep_cell_look => old.styles.iter().any(|s| s.name == gone),
             _ => false,

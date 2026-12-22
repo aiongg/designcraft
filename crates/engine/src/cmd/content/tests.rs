@@ -3,7 +3,9 @@
 
 use std::path::Path;
 
-use designcraft_doc::{DocRef, ItemId, LinkedObject, StoryId};
+use designcraft_doc::{
+    CellStyle, CharAttrs, CharacterStyle, DocRef, Document, Fill, ItemId, LinkedObject, ObjectStyle, ParagraphStyle, StoryId, StyleKind, TableStyle,
+};
 use serde_json::{Value, json};
 
 use crate::Session;
@@ -529,6 +531,117 @@ fn saving_updates_the_links_that_ask_for_it() {
     assert!(!s.doc().unwrap().is_dirty(), "what it brought in is saved");
 }
 
+/// Gives `d` a style `name` of every kind that sets one size: of text, a tint in tenths, an inset, the space before.
+fn style_of_every_kind(d: &mut Document, name: &str, size: f64) {
+    let (name, styles) = (name.to_string(), d.styles_mut());
+    let chars = CharAttrs { size: Some(size), ..Default::default() };
+    styles.paragraph.push(ParagraphStyle { name: name.clone(), chars: chars.clone(), ..Default::default() });
+    styles.character.push(CharacterStyle { name: name.clone(), chars, ..Default::default() });
+    let fill = Fill { tint: size as f32 / 10.0, ..Fill::swatch("[Black]") };
+    styles.object.push(ObjectStyle { name: name.clone(), fill: Some(fill), ..Default::default() });
+    styles.cell.push(CellStyle { name: name.clone(), insets: Some([size; 4]), ..Default::default() });
+    styles.table.push(TableStyle { name, space_before: Some(size), ..Default::default() });
+}
+
+/// The sizes that the content of `every_kind_of_style_looks_as_it_is_here` shows, by kind: where it follows its style, and
+/// where it has its own.
+fn sizes_shown(s: &Session, ids: &[ItemId]) -> Vec<(StyleKind, f64, f64)> {
+    let d = &s.doc().unwrap().doc;
+    let story = |at: usize| d.story(d.item(ids[at]).unwrap().text_frame().unwrap().story).unwrap();
+    let text = |pos: usize| {
+        let (st, format) = (story(2), story(2).format_after(pos));
+        let of_paragraph = || d.styles.para(&st.paras[usize::from(pos > 4)].style).unwrap().chars.size;
+        format.over.size.or_else(|| d.styles.char_style(&format.style).and_then(|c| c.chars.size)).or_else(of_paragraph).unwrap()
+    };
+    let tint = |at: usize| (f64::from(d.item(ids[at]).unwrap().fill.tint) * 10.0).round();
+    let table = |at: usize| story(at).tables.values().next().unwrap();
+    let inset = |c: usize| table(3).cell(0, c).unwrap().insets[0];
+    let space = |at: usize| table(at).options.space_before;
+    vec![
+        (StyleKind::Paragraph, text(0), text(5)),
+        (StyleKind::Character, text(2), text(7)),
+        (StyleKind::Object, tint(0), tint(1)),
+        (StyleKind::Cell, inset(0), inset(1)),
+        (StyleKind::Table, space(3), space(4)),
+    ]
+}
+
+/// Content takes the look of the style it has here, by its name or by a rule, in every kind of style; formatting of its
+/// own stays. Without Map Styles it keeps the look it had. An update does the same.
+#[test]
+fn every_kind_of_style_looks_as_it_is_here() {
+    let mut s = Session::new();
+    new(&mut s, 1);
+    let mut ids = vec![rect(&mut s, [0.0, 0.0, 20.0, 20.0]), rect(&mut s, [30.0, 0.0, 50.0, 20.0])];
+    ids.push(frame(&mut s, [0.0, 30.0, 200.0, 90.0], "abcd\nefgh").0);
+    for y in [100.0, 300.0] {
+        let (id, story) = frame(&mut s, [0.0, y, 200.0, y + 150.0], "");
+        run(&mut s, "text.select", json!({"story": story, "anchor": 0, "focus": 0}));
+        run(&mut s, "table.insert", json!({"rows": 1, "cols": 2}));
+        ids.push(id);
+    }
+    let items: Vec<ItemId> = ids.iter().map(|id| ItemId(*id)).collect();
+    s.edit(|d, _| {
+        style_of_every_kind(d, "Look", 2.0);
+        let styles = d.styles.clone();
+        for (at, own) in [(0, false), (1, true)] {
+            let it = d.item_mut(items[at]).unwrap();
+            it.object_style = "Look".into();
+            styles.object_style("Look").unwrap().apply_to(it);
+            if own {
+                it.fill.tint = 0.5;
+            }
+        }
+        let stories: Vec<StoryId> = items[2..].iter().map(|id| d.item(*id).unwrap().text_frame().unwrap().story).collect();
+        let text = d.story_mut(stories[0]).unwrap();
+        text.paras.iter_mut().for_each(|p| p.style = "Look".into());
+        text.format_chars(2..4, |f| f.style = "Look".into());
+        text.format_chars(7..9, |f| f.style = "Look".into());
+        text.format_chars(5..9, |f| f.over.size = Some(5.0));
+        for (story, own) in [(stories[1], false), (stories[2], true)] {
+            let table = std::sync::Arc::make_mut(d.story_mut(story).unwrap().tables.values_mut().next().unwrap());
+            table.style = "Look".into();
+            table.options.space_before = if own { 5.0 } else { 2.0 };
+            for c in 0..2 {
+                let cell = table.cell_mut(0, c).unwrap();
+                cell.set_style("Look", true);
+                cell.insets = [if c == 1 { 5.0 } else { 2.0 }; 4];
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+    let source = s.doc().unwrap().doc.link_id.clone();
+    let shown = |size: f64| StyleKind::ALL.map(|kind| (kind, size, 5.0)).to_vec();
+    assert_eq!(sizes_shown(&s, &items), shown(2.0));
+    run(&mut s, "conveyor.collect", json!({"ids": ids, "set": true}));
+
+    new(&mut s, 1);
+    s.edit(|d, _| {
+        style_of_every_kind(d, "Look", 3.0);
+        style_of_every_kind(d, "Other", 4.0);
+        Ok(())
+    })
+    .unwrap();
+    for (map, rule, size) in [(true, false, 3.0), (false, false, 2.0), (true, true, 4.0)] {
+        if rule {
+            for kind in StyleKind::ALL {
+                run(&mut s, "style.mapping.set", json!({"source": source, "kind": kind.id(), "rules": [{"from": "Look", "to": "Other"}]}));
+            }
+        }
+        let case = format!("Map Styles {map}, rule {rule}");
+        let placed = run(&mut s, "conveyor.place", json!({"x": 0, "y": 0, "link": true, "mapStyles": map, "keep": true}))["ids"].clone();
+        let copies: Vec<ItemId> = placed.as_array().unwrap().iter().map(|id| ItemId(id.as_u64().unwrap())).collect();
+        assert_eq!(sizes_shown(&s, &copies), shown(size), "{case}");
+        let edits = |s: &mut Session| run(s, "content.links", json!({})).as_array().unwrap().iter().any(|row| row["localEdits"] != json!([]));
+        assert!(!edits(&mut s), "{case}: what came from a style is no local edit");
+        run(&mut s, "content.update", json!({"ids": placed}));
+        assert_eq!(sizes_shown(&s, &copies), shown(size), "{case}, updated");
+        run(&mut s, "edit.undo", json!({}));
+        run(&mut s, "edit.undo", json!({}));
+    }
+}
+
 /// `a` with styles Head (24 pt) and Quote, `b` active with Head at 12 pt; the story in `a` uses both.
 fn styled() -> (Session, u64) {
     let mut s = Session::new();
@@ -623,7 +736,7 @@ fn custom_rules_choose_the_styles_of_linked_content() {
 /// A rule for a group maps its styles by their names in the other group.
 #[test]
 fn a_group_rule_maps_the_styles_of_the_group() {
-    use designcraft_doc::{StyleKind, StyleMapping, StyleRule};
+    use designcraft_doc::{StyleMapping, StyleRule};
     let mut s = Session::new();
     new(&mut s, 1);
     for name in ["Web/Head", "Web/Deep/Head"] {
