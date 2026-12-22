@@ -61,7 +61,8 @@ pub struct PictureComp {
     pub shows: Vec<bool>,
 }
 
-/// Why a document's layers can't be listed, or not be chosen: the picture saved in the file shows.
+/// Why a document's layers can't be listed, or not be chosen: the picture saved in the file shows, or,
+/// when there is no file to read, its preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LayerProblem {
     /// Its colour mode or bit depth isn't drawn from layers.
@@ -72,6 +73,10 @@ pub enum LayerProblem {
     /// Drawing was stopped.
     TooLong,
     Damaged,
+    /// The linked file can't be had.
+    Missing,
+    /// The linked file isn't the one that was placed.
+    Changed,
 }
 
 impl LayerProblem {
@@ -83,6 +88,8 @@ impl LayerProblem {
             Self::TooLargeHere => "The file is too large to choose its layers in a browser. The picture saved in the file is shown.",
             Self::TooLong => "Drawing the chosen layers takes too long. The picture saved in the file is shown.",
             Self::Damaged => "The layers of the file can't be read. The picture saved in the file is shown.",
+            Self::Missing => "The linked file is missing, so its layers can't be drawn as chosen. Its preview is shown.",
+            Self::Changed => "The linked file has changed, so its layers can't be drawn as chosen until the link is updated. Its preview is shown.",
         }
     }
 }

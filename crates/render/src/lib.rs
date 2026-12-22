@@ -66,7 +66,7 @@ pub use pdf_raster::{
     pdf_page_box, pdf_page_count, pdf_page_png, pdf_page_png_checked, pdf_page_png_options_checked, pdf_page_size, pdf_page_sizes,
     pdf_pages_define_box, pdf_user_box, render_pdf_page, render_pdf_page_checked, shown_box, unreadable_reason,
 };
-pub use picture_layers::{PictureLayers, drawing_layers, picture_layers, take_layer_notes};
+pub use picture_layers::{LayersNotShown, PictureLayers, picture_layers, take_layer_notes};
 pub use placeable::placeable_size;
 pub(crate) use types::Frame;
 pub use types::{
@@ -202,6 +202,8 @@ pub struct Renderer {
     cmyk_ran: bool,
     /// Whether the last render drew an image still decoding in the background (a stand-in).
     images_pending: bool,
+    /// The placed PSDs the last render drew without the layers chosen for them.
+    layers_not_shown: Vec<LayersNotShown>,
     /// Drop shadow and outer glow images kept between renders.
     kept: fx::KeptEffects,
     /// Drawing a group's silhouette for its drop shadow or outer glow: objects without effects.
