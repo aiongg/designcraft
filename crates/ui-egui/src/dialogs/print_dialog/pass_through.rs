@@ -20,17 +20,8 @@ pub(super) const FIELD: &str = "passThrough";
 /// The colour rows, by key.
 const COLOR: [&str; 5] = ["colorMode", "colorHandling", "printerProfile", "preserveRgb", "preserveCmyk"];
 /// The other rows of settings that need DesignCraft to make the pages, by key.
-const PAGES: [&str; 9] = [
-    "asBitmap",
-    "bitmapResolution",
-    "simulateOverprint",
-    "flip",
-    "negative",
-    "inks",
-    "allSpotsToProcess",
-    "plateResolution",
-    "separationsOutput",
-];
+const PAGES: [&str; 9] =
+    ["asBitmap", "bitmapResolution", "simulateOverprint", "flip", "negative", "inks", "allSpotsToProcess", "plateResolution", "separationsOutput"];
 
 /// Whether the PDF goes to the printer as it is.
 pub(super) fn on(d: &Dialog) -> bool {

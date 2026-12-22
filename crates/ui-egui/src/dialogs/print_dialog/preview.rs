@@ -292,7 +292,19 @@ impl PreviewModel {
         let mode = tr(lang, mode_name(mode_id));
         let to_file = source.params.get("path").is_some();
         let label = source.paper.paper.as_ref().and_then(|paper| paper.label.clone());
-        let paper_name = label.unwrap_or_else(|| tr(lang, if known { "Paper" } else if to_file { "PDF file" } else { "Paper unknown" }).to_owned());
+        let paper_name = label.unwrap_or_else(|| {
+            tr(
+                lang,
+                if known {
+                    "Paper"
+                } else if to_file {
+                    "PDF file"
+                } else {
+                    "Paper unknown"
+                },
+            )
+            .to_owned()
+        });
         let on = |mark: &str| source.params["marks"] == true || source.params["marks"][mark] == true;
         let texts: Vec<&str> = list(&layout["warnings"]).iter().filter_map(Value::as_str).collect();
         // While the printer is asked, that its paper isn't known is no news. craft-print itself says that a sheet doesn't fit.

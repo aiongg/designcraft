@@ -9,8 +9,7 @@ use crate::cmd::bad;
 
 /// The keys of `file.print` that are about a printer or its queue. A setting that changes the pages of the PDF doesn't
 /// belong here: it applies to a file too.
-pub const PRINTER_KEYS: [&str; 9] =
-    ["printer", "copies", "collate", "duplex", "scaling", "media", "driverOptions", "passThrough", "pagesPerJob"];
+pub const PRINTER_KEYS: [&str; 9] = ["printer", "copies", "collate", "duplex", "scaling", "media", "driverOptions", "passThrough", "pagesPerJob"];
 
 /// The note for printer settings given with a file.
 pub(super) const PRINTER_ONLY: &str = "Copies, two-sided, paper and printer options do not apply to a PDF file.";

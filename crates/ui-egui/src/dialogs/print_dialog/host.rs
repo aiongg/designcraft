@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 
 use super::preview::{self, Preview};
 use super::{
-    ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, destination, forget_printer, general, image_quality, listed, marks_bleed, pass_through, pdf_preset,
-    separations, system_printer,
+    ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, destination, forget_printer, general, image_quality, listed, marks_bleed, pass_through,
+    pdf_preset, separations, system_printer,
 };
 use crate::DesignApp;
 use crate::dialogs::Dialog;

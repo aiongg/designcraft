@@ -72,7 +72,8 @@ pub(super) fn pick(app: &mut DesignApp, d: &mut Dialog, name: String) -> Option<
     }
     d.fields.remove("status");
     d.fields.remove("statusSection");
-    let said = if is_file { "Copies, paper and printer options unavailable: saving a PDF file" } else { "Copies, paper and printer options available" };
+    let said =
+        if is_file { "Copies, paper and printer options unavailable: saving a PDF file" } else { "Copies, paper and printer options available" };
     Some(tr(&app.ui.language, said).to_owned())
 }
 
@@ -150,8 +151,7 @@ fn save(app: &mut DesignApp, path: String, asked: (Value, Value)) -> Result<Valu
     };
     let stored = settings::store(app, &kept);
     let file = std::path::Path::new(&path).file_name().map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
-    let mut said =
-        tr(&app.ui.language, "Saved {pages} page(s) to {file}").replace("{pages}", &result["pages"].to_string()).replace("{file}", &file);
+    let mut said = tr(&app.ui.language, "Saved {pages} page(s) to {file}").replace("{pages}", &result["pages"].to_string()).replace("{file}", &file);
     if let Err(why) = stored {
         said = format!("{said}. {why}");
     }

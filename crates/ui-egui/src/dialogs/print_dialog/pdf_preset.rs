@@ -63,7 +63,9 @@ fn fill(d: &mut Dialog, mut preset: Map<String, Value>) {
     if carried.get("output").and_then(|output| output.get("destination")) == Some(&srgb) {
         carried.remove("output");
     }
-    carried.extend(preset.iter().filter(|(key, _)| !PRINT_SECTIONS.iter().any(|spec| spec.keys.contains(&key.as_str()))).map(|(k, v)| (k.clone(), v.clone())));
+    carried.extend(
+        preset.iter().filter(|(key, _)| !PRINT_SECTIONS.iter().any(|spec| spec.keys.contains(&key.as_str()))).map(|(k, v)| (k.clone(), v.clone())),
+    );
     if carried.is_empty() {
         d.fields.remove(CARRIED);
     } else {
