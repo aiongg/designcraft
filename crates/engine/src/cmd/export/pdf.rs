@@ -1,6 +1,7 @@
 use super::flatten::{flatten, interactive_effects_kept, rasterize_effects, rasterize_layered, shadow_masks, transparent, undecodable_in_effects};
 use super::formats::write_file;
 use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
+use crate::cmd::print::graphics::{Fonts, SendData};
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_pdf::{CompressionSettings, ImageCodec, ImageCompression, MonoCompression, OutputSettings};
 
@@ -171,6 +172,7 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
     };
     let compress_images = p.get("compressImages").and_then(Value::as_bool).unwrap_or(false);
     let compression = compression_param(id, p, compress_images)?;
+    let send = SendData::parse(id, p)?;
     Ok(PdfOptions {
         pages,
         spreads,
@@ -179,6 +181,9 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         standard,
         compress_images,
         compress: compression.compress_text,
+        placed_compression: send.placed_compression(&compression),
+        placeholder_graphics: send == SendData::None,
+        font_subset_percent: Fonts::parse(id, p)?.subset_percent(),
         compression,
         output: output_param(id, p)?,
         title: str_param(p, "title").map(str::to_string),
@@ -345,6 +350,9 @@ pub(crate) fn print_pdf(
     opts: &PdfOptions,
     ppi: Option<f64>,
 ) -> Result<designcraft_pdf::ExportReport> {
+    // Before the passes below draw any graphic into an image.
+    let placeholders = opts.placeholder_graphics.then(|| d.with_placeholder_graphics());
+    let d = placeholders.as_ref().unwrap_or(d);
     // PDF/X-1a: craft-prepress flattens the PDF in its inks; `ppi` sets its resolution.
     let x1a = opts.standard == Standard::PdfX1a;
     let mut opts = opts.clone();
