@@ -25,6 +25,7 @@ use crate::dialogs::Dialog;
 use crate::i18n::tr;
 
 mod preparation;
+pub(super) use preparation::placed_notes;
 
 /// The `file.print` keys these rows write.
 pub(super) const KEYS: [&str; 8] =
@@ -482,13 +483,15 @@ const SELECTED: &str = "inkSelected";
 
 fn inks_row(lang: &str, d: &Dialog) -> Param {
     let (lang, list, proof) = (lang.to_owned(), list(d), proof(d));
+    // The inks of placed files join the list when they have been read, which must not move the rows below it.
+    let least = if preparation::has_placed(d) { ROWS_SHOWN } else { 1 };
     Param::custom("inks", tr(&lang, "Inks").to_owned(), move |ui, fields, context| {
         let mut own = match fields.get("inks") {
             Some(FieldValue::Json(inks)) => entries(Some(inks)),
             _ => Vec::new(),
         };
         let before = own.clone();
-        let response = ink_table(&lang, ui, fields, &list, &mut own, proof);
+        let response = ink_table(&lang, ui, fields, (list.as_slice(), least), &mut own, proof);
         context.unparsed(!proof && own.iter().any(|entry| !frequency_fits(&entry.frequency) || !angle_fits(&entry.angle)));
         if own != before {
             fields.set("inks", FieldValue::Json(to_json(&own)));
@@ -509,9 +512,16 @@ fn angle_fits(typed: &str) -> bool {
 
 /// The ink list: a print toggle, the name, the type, and the screen's frequency, angle and dot shape. The
 /// fields show the document's values until something is typed, and the shape shows the job's. The table is
-/// one Tab stop: Up and Down move between inks, Space flips the selected one's toggle, and Right moves
+/// at least `least` rows tall, and one Tab stop: Up and Down move between inks, Space flips the selected one's toggle, and Right moves
 /// into its fields.
-fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[Ink], own: &mut Vec<Entry>, proof: bool) -> egui::Response {
+fn ink_table(
+    lang: &str,
+    ui: &mut egui::Ui,
+    fields: &mut DialogFields,
+    (list, least): (&[Ink], u16),
+    own: &mut Vec<Entry>,
+    proof: bool,
+) -> egui::Response {
     use columns::{ANGLE, FREQUENCY, NAME, PRINT, SHAPE, TYPE};
     use craft_behavior::{ColumnWidth, Selection, SelectionChange};
     use craft_ui_widgets::contract::{
@@ -562,7 +572,7 @@ fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[I
         .select(SelectMode::Single)
         // As a key of the Print column, Space would also be taken from the row's shape picker.
         .space(SpaceAction::ToggleCell)
-        .min_rows(1)
+        .min_rows(least)
         .max_rows(ROWS_SHOWN)
         .sizing(Sizing::FillWidth)
         .selection(Bind::given(Selection::single(selected)))

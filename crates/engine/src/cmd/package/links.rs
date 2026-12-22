@@ -123,7 +123,7 @@ impl LinkCopies {
             // A `..` left in it (Unix) was taken through any link before it when the file was
             // written, but may be taken by name when the link is read: store where the copy is.
             if full.components().any(|c| c == std::path::Component::ParentDir) {
-                full = std::fs::canonicalize(&self.dir).map_err(|e| path_error(&self.dir, e))?.join(&name);
+                full = root.resolved(&self.dir)?.join(&name);
             }
             let mut na = (**a).clone();
             let link = match relink {

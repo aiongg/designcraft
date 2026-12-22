@@ -30,8 +30,20 @@ const ALLOWED: &[(&str, &str)] = &[
         "the unsaved documents live in a folder the host application chooses (a command's own `dir` is checked in cmd/file.rs before it gets here)",
     ),
     (
-        "engine/src/cmd/package.rs",
-        "`OutputRoot` checks the folder against the write root before it creates anything and then only writes inside it. Its reads are of the font files that draw the document's text (installed fonts and the `Document Fonts` folder), never of a path a command names",
+        "engine/src/cmd/package/staging.rs",
+        "`Destination::find` checks the folder of a package against the write root before it looks at it, and `Destination::stage` the folder the staging folder is made in. What it looks through and deletes there are its own staging folders and the folder an `overwrite` replaces (`file_access::check_replace`), links not followed",
+    ),
+    (
+        "engine/src/cmd/package/output.rs",
+        "`OutputRoot` checks its folder against the write root before it creates anything and then only writes inside it. Its one look elsewhere is at the mode of a font file that is copied (an installed font, or one of the `Document Fonts` folder, whose loading was checked)",
+    ),
+    (
+        "engine/src/cmd/package/disk.rs",
+        "the steps of a package that change the disk, one function for each: only staging.rs and output.rs call them, with the paths they checked",
+    ),
+    (
+        "engine/src/cmd/package/guard.rs",
+        "lists the folder a package replaces, which `Destination::find` checked, links not followed. Of the paths in use, which documents and books name, it looks only at those the read or the write root reaches, and refuses a book's document outside the read root whether or not it is there",
     ),
     (
         "fonts/src/fontdb/system.rs",

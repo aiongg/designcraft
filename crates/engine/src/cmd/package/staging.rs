@@ -63,6 +63,11 @@ fn at(path: &Path) -> Result<Option<std::fs::Metadata>> {
     }
 }
 
+/// Whether something is at `path` itself; one that can't be looked at is not told of.
+pub(super) fn is_there(path: &Path) -> bool {
+    at(path).is_ok_and(|found| found.is_some())
+}
+
 impl Destination {
     /// The place of the package command `cmd` makes with `dir`, `folderName` and `overwrite`, or
     /// why it can't be there. Nothing is written.
@@ -396,7 +401,7 @@ impl Drop for Staging {
             return;
         }
         if let Err(e) = disk::twice(|| disk::remove_tree(&self.folder))
-            && self.folder.exists()
+            && is_there(&self.folder)
         {
             log::warn!("{} could not be deleted: {e}", self.folder.display());
         }

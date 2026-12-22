@@ -60,11 +60,13 @@ fn ask(app: &mut DesignApp, d: &Dialog, id: &'static str) -> Result<Value, Strin
     let job = job_params(app, d);
     let given = json!({"colorMode": job["colorMode"], "plateResolution": job["plateResolution"], "spreads": job["spreads"]});
     let state = app.session.active().map(|st| (st.uid, st.identity_epoch, st.revision));
-    let (Some((uid, epoch, revision)), Some(ctx)) = (state, app.egui_ctx.clone()) else { return Err(String::new()) };
-    let answer = trap_forms::kept(&ctx, id, (uid, epoch, revision, &given.to_string()), || {
-        app.session.execute(id, &given).map_err(|e| e.to_string())
-    });
-    (*answer).clone()
+    let ctx = app.egui_ctx.clone();
+    let mut answer = || app.session.execute(id, &given).map_err(|e| e.to_string());
+    match (state, ctx) {
+        (Some((uid, epoch, revision)), Some(ctx)) => (*trap_forms::kept(&ctx, id, (uid, epoch, revision, &given.to_string()), answer)).clone(),
+        // Before the window's first frame there is nowhere to keep it.
+        _ => answer(),
+    }
 }
 
 /// The memory the traps take, or why a page can't be trapped.

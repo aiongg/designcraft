@@ -68,6 +68,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
         rows.extend([ignore.disabled(), Param::content_line("overridesNote", tr("No spread has a flattening override."))]);
     }
     rows.push(Param::new("spotOverlapsToProcess", tr("Convert spot color overlaps to process"), ParamKind::bool(false)));
+    rows.extend(separations::placed_notes(lang, d));
     rows
 }
 

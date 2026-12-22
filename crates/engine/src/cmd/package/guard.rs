@@ -5,6 +5,10 @@
 //! book or one of its documents follows, by whatever way the path leads there. What can't be told
 //! counts as in use. The remaining gap is a program that writes to a file it already had open
 //! after the last look.
+//!
+//! Under automation roots the paths in use are looked at only where the roots reach: whoever asks
+//! for a package can choose the links of a document and the documents of a book, and whether it is
+//! refused must not tell if something is at a path outside.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, ErrorKind};
@@ -143,6 +147,13 @@ impl Guard {
             if !self.read.insert(file.clone()) {
                 continue;
             }
+            // Whether it is there is not told either: the answer is the same.
+            if crate::file_access::check_read(&file).is_err() {
+                let folder = self.folder.display();
+                return Err(EngineError::Other(format!(
+                    "{file} of the book is outside the folders automation may read, so {folder} may hold a file it uses; choose another folder name"
+                )));
+            }
             // One that is not there has no links to lose.
             if std::fs::symlink_metadata(&file).is_err_and(|e| e.kind() == ErrorKind::NotFound) {
                 continue;
@@ -175,8 +186,14 @@ impl Guard {
     }
 }
 
+/// Whether the automation roots reach `path`, its links followed.
+fn in_reach(path: &Path) -> bool {
+    crate::file_access::check_read(path).is_ok() || crate::file_access::check_write(path).is_ok()
+}
+
 /// Finds out whether the way to a file goes through a folder: the file is in it, or a link on the
-/// way is, which would go with the folder.
+/// way is, which would go with the folder. Under automation roots, a link outside them that leads
+/// to a link in the folder which leads out again is not seen.
 struct Ways {
     /// The folder with its links followed, and as it was given.
     folder: PathBuf,
@@ -203,6 +220,10 @@ impl Ways {
         if path.file_name().is_none() {
             return false;
         }
+        let by_name = path.starts_with(&self.folder) || path.starts_with(&self.shown);
+        if !in_reach(parent) && !in_reach(path) {
+            return by_name;
+        }
         let looked = std::fs::symlink_metadata(path).and_then(|m| Ok((m, std::fs::canonicalize(parent)?)));
         match looked {
             Ok((_, parent)) if parent.starts_with(&self.folder) => true,
@@ -210,7 +231,7 @@ impl Ways {
             Ok(_) => false,
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => false,
             // Can't be looked at: its name decides.
-            Err(_) => path.starts_with(&self.folder) || path.starts_with(&self.shown),
+            Err(_) => by_name,
         }
     }
 }
