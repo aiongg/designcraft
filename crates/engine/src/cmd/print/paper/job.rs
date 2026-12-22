@@ -44,6 +44,14 @@ impl<'a> Sheets<'a> {
         Ok(Stock::find(id, p, keys, ask, backend)?.map(|stock| Self { id, keys, stock }))
     }
 
+    /// Sheets of `stock`, about which the printer has given `answer`.
+    #[cfg(test)]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn on(id: &'a str, keys: &'a SheetKeys, mut stock: Stock, answer: super::stock::Answer) -> Self {
+        stock.tell(answer);
+        Self { id, keys, stock }
+    }
+
     /// The pages `opts` exports of `doc`, turned over as `film` says, on their sheets. `printed` are the pages the PDF has, by
     /// their place among the exported ones, when it isn't one each: a page has as many plates as inks.
     pub(in crate::cmd::print) fn lay_out(&self, doc: &Document, opts: &PdfOptions, film: Film, printed: Option<&[usize]>) -> Result<Laid> {
