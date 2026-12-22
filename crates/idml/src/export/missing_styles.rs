@@ -10,6 +10,8 @@ use super::{CHAR_BUILTINS, El, NO_CHAR_ID, NO_PARA_ID, Node, OBJECT_BUILTINS, PA
 /// Names a warning lists.
 const SHOWN: usize = 10;
 
+const STROKE: &str = "CustomStrokeStyle/";
+
 /// The kinds of style, each with the id of having none.
 const NONE: [(&str, &str); 6] = [
     ("ParagraphStyle/", NO_PARA_ID),
@@ -18,7 +20,7 @@ const NONE: [(&str, &str); 6] = [
     ("CellStyle/", "CellStyle/$ID/[None]"),
     ("TableStyle/", "TableStyle/$ID/[Basic Table]"),
     // `names::custom_stroke_self`; a stroke without its style is drawn solid.
-    ("CustomStrokeStyle/", "StrokeStyle/$ID/Solid"),
+    (STROKE, "StrokeStyle/$ID/Solid"),
 ];
 
 /// The styles generating a table of contents makes when they aren't there. A TOC style that names
@@ -100,7 +102,9 @@ impl StyleIds {
         if let Some(plain) = self.plain_strokes.get(id) {
             return Some(plain.clone());
         }
-        self.missing.insert(names::unescape_id(id.strip_prefix(kind).unwrap_or(id)));
+        let name = names::unescape_id(id.strip_prefix(kind).unwrap_or(id));
+        // The id of a stroke style has its name; the others have the IDML name, with groups in it.
+        self.missing.insert(if kind == STROKE { name } else { names::style_name_in(&[], &name) });
         Some(none.to_string())
     }
 

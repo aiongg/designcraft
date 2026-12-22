@@ -397,12 +397,12 @@ fn missing_styles_are_written_as_no_style() {
     s.format_chars(4..6, |f| f.style = "Lost 2".into());
     first_item(&mut d).object_style = "Lost 3".into();
     let mut based = d.styles.paragraph[0].clone();
-    (based.name, based.based_on, based.next_style) = ("Orphan".into(), Some("Lost: 1".into()), Some("Lost 4".into()));
+    (based.name, based.based_on, based.next_style) = ("Orphan".into(), Some("Lost: 1".into()), Some("Lost/4: 50%".into()));
     std::sync::Arc::make_mut(&mut d.styles).paragraph.push(based);
 
     let (bytes, warnings) = crate::export_idml_report(&d, &ExportOptions::default());
     assert!(check(&bytes).problems.is_empty(), "{:?}", check(&bytes).problems);
-    assert!(warnings.iter().any(|w| ["Lost: 1", "Lost 2", "Lost 3", "Lost 4"].iter().all(|name| w.contains(name))), "{warnings:?}");
+    assert!(warnings.iter().any(|w| ["Lost: 1", "Lost 2", "Lost 3", "Lost/4: 50%"].iter().all(|name| w.contains(name))), "{warnings:?}");
     let back = import_idml(&bytes).unwrap();
     let found = round_trip_diff(&d, &back);
     assert!(!found.is_empty() && found.iter().all(|f| f.property.ends_with(" style") && f.before.starts_with("Lost")), "{found:?}");
