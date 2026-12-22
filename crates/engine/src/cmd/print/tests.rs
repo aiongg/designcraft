@@ -619,11 +619,12 @@ fn text_as_black_is_black_in_rgb_and_gray_pages() {
 }
 
 /// What a sent file holds: the operands of the first page's RGB and CMYK fills, in any colour space of three or four
-/// components, and the colour spaces of the file's pictures.
+/// components, and the colour spaces of the file's pictures, with whether all their pixels are neutral.
 struct Held {
     rgb: Vec<Vec<f32>>,
     cmyk: Vec<Vec<f32>>,
     pictures: Vec<String>,
+    neutral: bool,
 }
 
 fn held(pdf: &[u8]) -> Held {
@@ -632,7 +633,7 @@ fn held(pdf: &[u8]) -> Held {
     let content = pdf.pages()[0].page_stream().unwrap().to_vec();
     let text = String::from_utf8_lossy(&content);
     let tokens: Vec<&str> = text.split_whitespace().collect();
-    let mut held = Held { rgb: Vec::new(), cmyk: Vec::new(), pictures: Vec::new() };
+    let mut held = Held { rgb: Vec::new(), cmyk: Vec::new(), pictures: Vec::new(), neutral: true };
     for (at, _) in tokens.iter().enumerate().filter(|(_, t)| matches!(**t, "rg" | "k" | "sc" | "scn")) {
         let mut color: Vec<f32> = tokens[..at].iter().rev().map_while(|t| t.parse().ok()).collect();
         color.reverse();
@@ -643,8 +644,10 @@ fn held(pdf: &[u8]) -> Held {
         }
     }
     let streams = pdf.objects().into_iter().filter_map(|o| o.into_stream());
-    let images = streams.filter(|s| s.dict().get::<Name<'_>>(b"Subtype").is_some_and(|n| n.as_str() == "Image"));
-    held.pictures.extend(images.filter_map(|s| s.dict().get::<Name<'_>>(b"ColorSpace").map(|n| n.as_str().to_owned())));
+    for image in streams.filter(|s| s.dict().get::<Name<'_>>(b"Subtype").is_some_and(|n| n.as_str() == "Image")) {
+        held.pictures.extend(image.dict().get::<Name<'_>>(b"ColorSpace").map(|n| n.as_str().to_owned()));
+        held.neutral &= image.decoded().unwrap().chunks_exact(3).all(|pixel| pixel[0] == pixel[1] && pixel[1] == pixel[2]);
+    }
     held
 }
 
@@ -768,12 +771,13 @@ fn a_job_says_what_its_file_holds() {
         let what = format!("{p}: {sent:?}, {} RGB and {:?} CMYK fills, pictures {:?}", held.rgb.len(), held.cmyk, held.pictures);
         match (sent.pictures, &sent.pages) {
             (Some(pictures), _) => {
-                let (space, id, profile) = match pictures {
-                    Pictures::Gray => ("DeviceGray", "grayPictures", Value::Null),
-                    Pictures::Rgb => ("DeviceRGB", "rgbPictures", json!(SRGB)),
+                // Grey pages are written as RGB pictures of neutral pixels.
+                let (neutral, id, profile) = match pictures {
+                    Pictures::Gray => (true, "grayPictures", Value::Null),
+                    Pictures::Rgb => (false, "rgbPictures", json!(SRGB)),
                     other => panic!("{what}: no job here is made from plates, {other:?}"),
                 };
-                assert!(held.rgb.is_empty() && held.cmyk.is_empty() && held.pictures == [space], "{what}");
+                assert!(held.rgb.is_empty() && held.cmyk.is_empty() && held.pictures == ["DeviceRGB"] && held.neutral == neutral, "{what}");
                 assert_eq!((&said["writtenAs"], &said["destination"]), (&json!(id), &profile), "{what}");
             }
             (None, pages) => {
