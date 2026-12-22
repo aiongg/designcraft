@@ -98,7 +98,7 @@ fn go_to_page_opens_a_parent_and_the_page_steps_then_walk_the_parents() {
     app.run("layout.parents.new", json!({"prefix": "B", "name": "Chapter Opener"})).unwrap();
     go_to_page(app, 2);
     let before = *app.view().unwrap();
-    for page in [json!("x"), json!(0), json!(-1), json!(1.5), json!(5), json!(u64::MAX)] {
+    for page in [json!("x"), json!(0), json!(-1), json!(1.5), json!(5), json!(5.0), json!(1e300), json!(u64::MAX)] {
         assert!(app.run("view.goToPage", json!({"page": page})).is_err(), "{page}");
     }
     assert_eq!((current_page(app), app.view().unwrap().origin), (Some(2), before.origin), "a refused page goes nowhere");
@@ -114,6 +114,9 @@ fn go_to_page_opens_a_parent_and_the_page_steps_then_walk_the_parents() {
         assert_eq!(current_parent_page(app).map(|(i, _)| i), Some(parent), "{command}");
     }
     assert_eq!(app.view().unwrap().zoom, zoom);
+    // A whole number is a position however JSON writes it.
+    app.run("view.goToPage", json!({"page": 1.0})).unwrap();
+    assert_eq!(current_page(app), Some(0));
     app.run("view.goToPage", json!({"page": "3"})).unwrap();
     h.run_steps(2);
     assert!(!h.state().session.active().unwrap().editing_parents);
@@ -135,6 +138,27 @@ fn a_paste_lands_on_the_targeted_page_away_from_the_middle() {
     let doc = &h.state().session.active().unwrap().doc;
     let pasted = doc.spreads[si].items.iter().last().unwrap().bounds().center();
     assert!(page7.contains(pasted), "{pasted:?} on {page7:?}");
+}
+
+/// With only a part of the targeted page in view, what has no place of its own goes to the middle of that part; with the
+/// page in the middle of the view, to that middle.
+#[test]
+fn the_middle_of_the_view_is_on_the_part_of_the_target_it_shows() {
+    let mut h = zoomed_out(8);
+    let (si, page3) = page_bounds(h.state(), 2);
+    let app = h.state_mut();
+    go_to_page(app, 2);
+    app.run("view.zoom", json!({"zoom": 2.0})).unwrap();
+    let centre = view_centre(app).unwrap();
+    assert!((centre.1 - page3.center()).hypot() < 1.0, "{centre:?}");
+    // The facing page 2 in the middle of the view, a strip of page 3 at its right.
+    let r = app.canvas_rect.unwrap();
+    let width = r.width() as f64 / 2.0;
+    app.view_mut().unwrap().origin.x -= page3.width() / 2.0 + width / 4.0;
+    assert_eq!(current_page(app), Some(2), "its spread is still in the middle");
+    let (sr, at) = view_centre(app).unwrap();
+    assert_eq!(sr, SpreadRef::Doc(si));
+    assert!(page3.x0 < at.x && at.x < page3.x0 + width / 4.0, "{at:?} in the strip of {page3:?}");
 }
 
 /// A page of A stays selected by the Page tool while Next Page goes on to B: the page box names B, and the panel's
@@ -170,4 +194,207 @@ fn power_zoom_starts_from_the_spread_in_the_middle() {
     let middle = v.origin + designcraft_geom::Vec2::new(r.width() as f64 / 2.0 / v.zoom, r.height() as f64 / 2.0 / v.zoom);
     let over = app.session.active().unwrap().canvas_layout().spread_containing(middle, 0.0).map(|(sr, _)| sr);
     assert_eq!(over, Some(SpreadRef::Doc(page_bounds(app, 3).0)));
+}
+
+/// A way to change which parent is shown or picked, or to leave it as it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    /// A click on a row, an arrow key in the list and Select by Name all pick the row.
+    PickRow,
+    OpenRow,
+    PageBox,
+    GoToPage,
+    NextPage,
+    PreviousPage,
+    LastPage,
+    NextSpread,
+    PreviousSpread,
+    GoToRow,
+    PageTool,
+    Deselect,
+    Press,
+    Scroll,
+    Zoom,
+    GoBack,
+    AddAndUndo,
+    Redo,
+    Delete,
+    LeaveAndOpen,
+}
+
+impl Way {
+    const ALL: [Way; 20] = [
+        Way::PickRow,
+        Way::OpenRow,
+        Way::PageBox,
+        Way::GoToPage,
+        Way::NextPage,
+        Way::PreviousPage,
+        Way::LastPage,
+        Way::NextSpread,
+        Way::PreviousSpread,
+        Way::GoToRow,
+        Way::PageTool,
+        Way::Deselect,
+        Way::Press,
+        Way::Scroll,
+        Way::Zoom,
+        Way::GoBack,
+        Way::AddAndUndo,
+        Way::Redo,
+        Way::Delete,
+        Way::LeaveAndOpen,
+    ];
+
+    /// Goes this way from parent `cur` of `count`, to another one where it can. The parent it must lead to; `None` where
+    /// the readers only have to agree.
+    fn go(self, app: &mut DesignApp, cur: usize, count: usize) -> Option<usize> {
+        let to = (cur + 1) % count;
+        let id = app.session.active().unwrap().doc.parents[to].id;
+        let sr = SpreadRef::Parent(to);
+        match self {
+            Way::PickRow => crate::panels::pages::select_parent(app, Some(id)),
+            Way::OpenRow => {
+                crate::panels::pages::select_parent(app, Some(id));
+                app.run("layout.parents.edit", json!({"on": true, "parent": id.0})).unwrap();
+            }
+            Way::PageBox => {
+                let b = page_box(app).unwrap();
+                page_box_go(app, &b, b.pages + to);
+            }
+            Way::GoToPage => {
+                let label = app.session.active().unwrap().doc.parents[to].parent.as_ref().unwrap().label();
+                app.run("view.goToPage", json!({"page": label})).unwrap();
+            }
+            Way::NextPage | Way::NextSpread => {
+                app.run(if self == Way::NextPage { "view.nextPage" } else { "view.nextSpread" }, json!({})).unwrap();
+                return Some((cur + 1).min(count - 1));
+            }
+            Way::PreviousPage | Way::PreviousSpread => {
+                app.run(if self == Way::PreviousPage { "view.previousPage" } else { "view.previousSpread" }, json!({})).unwrap();
+                return Some(cur.saturating_sub(1));
+            }
+            Way::LastPage => {
+                app.run("view.lastPage", json!({})).unwrap();
+                return Some(count - 1);
+            }
+            Way::GoToRow => go_to_spread_rect(app, sr, DRect::new(100.0, 100.0, 200.0, 120.0)),
+            Way::PageTool => {
+                let page = app.session.active().unwrap().doc.parents[to].pages.len() - 1;
+                app.run("layout.selectParentPage", json!({"parent": id.0, "page": page})).unwrap();
+            }
+            Way::Deselect => {
+                app.run("edit.deselectAll", json!({})).unwrap();
+                return None;
+            }
+            Way::Press => {
+                // Far enough out to see it.
+                app.run("view.fitSpread", json!({})).unwrap();
+                app.run("view.zoom", json!({"zoom": 0.08})).unwrap();
+                let at = app.session.active().unwrap().canvas_layout().to_canvas(sr, Point::new(50.0, 50.0));
+                super::view::target_pressed_page(app, at, None);
+            }
+            Way::Scroll => {
+                let st = app.session.active().unwrap();
+                let kept = app.view_key().and_then(|k| app.page_targets.get(&k)).is_some_and(|t| t.kept);
+                let stays = kept || st.selection.parent_page.is_some();
+                let centre = app.session.active().unwrap().canvas_layout().slot(sr).unwrap().bounds.center();
+                let r = app.canvas_rect.unwrap();
+                let v = app.view_mut().unwrap();
+                v.origin = centre - designcraft_geom::Vec2::new(r.width() as f64 / 2.0 / v.zoom, r.height() as f64 / 2.0 / v.zoom);
+                return Some(if stays { cur } else { to });
+            }
+            Way::Zoom => {
+                app.run("view.zoomIn", json!({})).unwrap();
+                return None;
+            }
+            Way::GoBack => {
+                app.run("view.goBack", json!({})).unwrap();
+                return Some(cur);
+            }
+            Way::AddAndUndo => {
+                app.run("layout.parents.new", json!({})).unwrap();
+                app.run("edit.undo", json!({})).unwrap();
+                return None;
+            }
+            Way::Redo => {
+                let _ = app.run("edit.redo", json!({}));
+                return None;
+            }
+            Way::Delete => {
+                app.run("layout.parents.new", json!({})).unwrap();
+                app.run("layout.parents.delete", json!({"id": app.session.active().unwrap().doc.parents[cur].id.0})).unwrap();
+                return None;
+            }
+            Way::LeaveAndOpen => {
+                let left = app.session.active().unwrap().doc.parents[cur].id;
+                app.run("layout.parents.edit", json!({"on": false})).unwrap();
+                let doc = app.session.active().unwrap().doc.clone();
+                assert_eq!(crate::panels::pages::target_parent(app, &doc), Some(left), "the row stays selected after leaving");
+                app.run("layout.parents.edit", json!({"on": true, "parent": id.0})).unwrap();
+            }
+        }
+        Some(to)
+    }
+}
+
+/// While parents are edited, the selected row, the page box, the page steps, what the Page tool's readers take and Margins
+/// and Columns name one parent, after any way to change it that follows any other.
+#[test]
+fn every_reader_names_the_same_parent_whatever_changed_it() {
+    /// The parent all of them name.
+    fn agreed(app: &mut DesignApp, after: &str) -> usize {
+        let doc = app.session.active().unwrap().doc.clone();
+        let current = current_parent(app).unwrap_or_else(|| panic!("a parent is current {after}"));
+        let row = crate::panels::pages::target_parent(app, &doc).and_then(|id| doc.parent_index(id));
+        let b = page_box(app).unwrap();
+        crate::dialogs::open_margins_and_columns(app);
+        let margins = app.ui.dialog.take().and_then(|d| d.fields.get("parent").and_then(Value::as_u64)).map(|i| i as usize);
+        let page_tool = page_target(app).map(|(sr, _)| sr);
+        assert_eq!(
+            (row, b.current, margins, page_tool),
+            (Some(current), b.pages + current, Some(current), Some(SpreadRef::Parent(current))),
+            "row, page box, Margins and Columns, Page tool; {after}"
+        );
+        current
+    }
+
+    let mut h = zoomed_out(2);
+    let app = h.state_mut();
+    for name in ["Two", "Three"] {
+        app.run("layout.parents.new", json!({"name": name})).unwrap();
+    }
+    app.run("layout.parents.edit", json!({"on": true})).unwrap();
+    h.run_steps(2);
+
+    // Every way after every other, itself included: each unordered pair there and back.
+    let mut walk = Vec::new();
+    for (i, a) in Way::ALL.into_iter().enumerate() {
+        walk.push(a);
+        for b in Way::ALL.into_iter().skip(i + 1) {
+            walk.extend([a, b]);
+        }
+    }
+    walk.push(Way::ALL[0]);
+    let followed: std::collections::HashSet<_> = walk.windows(2).map(|w| (w[0] as usize, w[1] as usize)).collect();
+    assert_eq!(followed.len(), Way::ALL.len() * Way::ALL.len(), "the walk has every pair");
+
+    let mut last = None;
+    for way in walk {
+        let after = format!("after {last:?} and {way:?}");
+        let app = h.state_mut();
+        let cur = agreed(app, &format!("before {way:?}, {after}"));
+        let count = app.session.active().unwrap().doc.parents.len();
+        let expected = way.go(app, cur, count);
+        let reached = agreed(app, &after);
+        if let Some(expected) = expected {
+            assert_eq!(reached, expected, "{after}");
+        }
+        if matches!(last, Some(Way::PickRow | Way::PageTool)) && matches!(way, Way::Scroll | Way::Zoom) {
+            assert_eq!(reached, cur, "a picked parent stays, {after}");
+        }
+        h.step();
+        assert_eq!(agreed(h.state_mut(), &format!("a pass {after}")), reached, "the pass keeps it, {after}");
+        last = Some(way);
+    }
 }
