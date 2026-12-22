@@ -66,10 +66,12 @@ pub(super) struct PanelState {
     mixed: bool,
     /// `names` holds gradients beside colours.
     gradients_and_colors: bool,
+    /// No document is open: the items act on the default swatches.
+    pub(super) defaults: bool,
 }
 
 impl PanelState {
-    pub(super) fn new(swatches: &[Swatch], names: Vec<String>, mixed: bool, options: Option<String>) -> Self {
+    pub(super) fn new(swatches: &[Swatch], names: Vec<String>, mixed: bool, options: Option<String>, defaults: bool) -> Self {
         let found: Vec<&Swatch> = names.iter().filter_map(|name| swatches.iter().find(|w| w.name == *name)).collect();
         let of = |test: &dyn Fn(&Swatch) -> bool| found.iter().filter(|w| test(w)).map(|w| w.name.clone()).collect::<Vec<_>>();
         let gradients = found.iter().filter(|w| w.kind().class() == SwatchClass::Gradient).count();
@@ -79,6 +81,7 @@ impl PanelState {
             options,
             mixed,
             gradients_and_colors: gradients != 0 && gradients != found.len(),
+            defaults,
             names,
         }
     }
@@ -94,6 +97,12 @@ type Reason = &'static str;
 fn always(_: &PanelState) -> Option<Reason> {
     None
 }
+
+/// Why an item is off with no document open.
+pub(super) const NEEDS_DOCUMENT: Reason = "Open a document first";
+
+/// The items that also act on the default swatches.
+const FOR_DEFAULTS: &[&str] = &["duplicate", "delete", "merge", "all-name", "selected-name", "all-value", "selected-value"];
 
 const SELECT_FIRST: Reason = "Select a swatch first";
 
@@ -154,6 +163,8 @@ pub(super) enum MenuRow {
     Separator,
     /// The display sizes, one of them chosen.
     Sizes,
+    /// Reset Default Swatches, with no document open.
+    ResetDefaults,
     /// Move to Color Group, with the top level and each group.
     ColorGroups,
     /// Copy to Document, with each other open document; nothing when there is none.
@@ -230,6 +241,7 @@ pub(super) const PANEL_MENU: &[MenuRow] = &[
     MenuRow::Sizes,
     MenuRow::Separator,
     MenuRow::Entries(DIALOG_ENTRIES),
+    MenuRow::ResetDefaults,
 ];
 
 pub(super) const SWATCH_ROW_MENU: &[MenuRow] = &[
@@ -271,7 +283,8 @@ fn entries(ui: &mut Ui, lang: &str, state: &PanelState, entries: &[PanelMenuEntr
     let mut chosen = None;
     for entry in entries {
         let item = MenuItem::new(tr(lang, entry.label).to_owned()).id_salt(entry.id);
-        let item = match (entry.enabled)(state) {
+        let off = if state.defaults && !FOR_DEFAULTS.contains(&entry.id) { Some(NEEDS_DOCUMENT) } else { (entry.enabled)(state) };
+        let item = match off {
             Some(reason) => item.disabled_reason(tr(lang, reason).to_owned()),
             None => item,
         };
@@ -306,19 +319,29 @@ pub(super) fn draw(ui: &mut Ui, cx: &MenuCx<'_>, state: &PanelState, rows: &[Men
                     }
                 }
             }
+            MenuRow::ResetDefaults => {
+                if state.defaults && named_item(ui, tr(lang, "Reset Default Swatches").to_owned(), "reset-defaults") {
+                    chosen = Some(super::defaults::reset());
+                }
+            }
             MenuRow::ColorGroups => {
                 // Special swatches stay where they are.
                 let to = |group: Option<&str>| Act::Run("swatch.moveToGroup", json!({ "swatches": state.ordinary, "group": group }));
-                let _ = Menu::submenu_row_enabled(ui, tr(lang, "Move to Color Group").to_owned(), !state.ordinary.is_empty(), |ui, _| {
-                    if named_item(ui, tr(lang, "(Top Level)").to_owned(), "top-level") {
-                        chosen = Some(to(None));
-                    }
-                    for g in cx.groups {
-                        if named_item(ui, g.name.clone(), ("group", &g.name)) {
-                            chosen = Some(to(Some(&g.name)));
+                let _ = Menu::submenu_row_enabled(
+                    ui,
+                    tr(lang, "Move to Color Group").to_owned(),
+                    !state.ordinary.is_empty() && !state.defaults,
+                    |ui, _| {
+                        if named_item(ui, tr(lang, "(Top Level)").to_owned(), "top-level") {
+                            chosen = Some(to(None));
                         }
-                    }
-                });
+                        for g in cx.groups {
+                            if named_item(ui, g.name.clone(), ("group", &g.name)) {
+                                chosen = Some(to(Some(&g.name)));
+                            }
+                        }
+                    },
+                );
             }
             MenuRow::Documents if cx.documents.is_empty() => {}
             MenuRow::Documents => {
@@ -362,6 +385,9 @@ pub(super) fn run(app: &mut DesignApp, acts: Vec<Act>) {
 
 impl Act {
     fn run(self, app: &mut DesignApp) {
+        if app.session.active().is_none() {
+            return super::defaults::run(app, self);
+        }
         match self {
             Act::Run(id, params) => {
                 execute(app, id, params);
@@ -429,11 +455,11 @@ impl Act {
 }
 
 /// Runs a command; a refusal goes to the status line and the live region.
-fn execute(app: &mut DesignApp, id: &str, params: Value) -> Option<Value> {
+pub(super) fn execute(app: &mut DesignApp, id: &str, params: Value) -> Option<Value> {
     app.run(id, params).map_err(|e| app.status_announced(e)).ok()
 }
 
-fn say(app: &mut DesignApp, text: &str) {
+pub(super) fn say(app: &mut DesignApp, text: &str) {
     let text = tr(&app.ui.language, text).to_owned();
     app.status_announced(text);
 }
@@ -446,17 +472,21 @@ fn names_in(result: &Value) -> impl Iterator<Item = &str> {
 }
 
 /// Selects the listed swatches `names`, the last of them in front.
-fn select<'n>(app: &mut DesignApp, names: impl IntoIterator<Item = &'n str>) {
-    let Some(st) = app.session.active() else { return };
-    let (identity, keys) = ((st.uid, st.identity_epoch), names.into_iter().filter_map(|name| row_key(&st.doc, name)).collect());
+pub(super) fn select<'n>(app: &mut DesignApp, names: impl IntoIterator<Item = &'n str>) {
+    let (doc, identity) = super::defaults::shown(app);
+    let keys = names.into_iter().filter_map(|name| row_key(&doc, name)).collect();
     app.ui.lists.swatches.of(identity).set(keys);
 }
 
-/// Selects the swatches just made, and says so when a spot colour got a second plate.
 fn select_new(app: &mut DesignApp, made: &Value) {
-    select(app, names_in(made));
-    let spot = |name: &str| app.session.active().and_then(|st| st.doc.swatch(name)).is_some_and(|w| w.kind() == SwatchKind::Spot);
-    if names_in(made).any(spot) {
+    select_made(app, &names_in(made).map(str::to_owned).collect::<Vec<_>>());
+}
+
+/// Selects the swatches just made, and says so when a spot colour got a second plate.
+pub(super) fn select_made(app: &mut DesignApp, made: &[String]) {
+    select(app, made.iter().map(String::as_str));
+    let (doc, _) = super::defaults::shown(app);
+    if made.iter().any(|name| doc.swatch(name).is_some_and(|w| w.kind() == SwatchKind::Spot)) {
         say(app, "A copy of a spot color prints on its own plate.");
     }
 }

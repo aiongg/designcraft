@@ -6,18 +6,20 @@ use craft_ui_widgets::contract::{
     ActivateOn, Bind, CollectionEvent, CollectionResponse, DropAt, DropKind, DropPlace, ListDrag, Props as _, ReorderKeys, ReorderRule, RowHeight,
     Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
 };
-use craft_ui_widgets::display::{Divider, Text};
+use craft_ui_widgets::display::{Divider, Shade, Text};
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::list::{List, ListRow, RowEvent, ThumbAspect, ThumbPoints, ThumbSize};
 use craft_ui_widgets::menu::Menu;
 use craft_ui_widgets::primitives::{ContentPainterCx, IconSpec};
 use craft_ui_widgets::runtime::env::{Env, UnitKind};
+use craft_ui_widgets::style::TypeRole;
 use craft_ui_widgets::text::NumberField;
 use craft_ui_widgets::tile_grid::{CaptionPlace, GridEvent, Tile, TileGrid, TilePartEvent};
 use designcraft_doc::Document;
 use egui::{Rect, Ui, Vec2};
 use serde_json::json;
 
+use super::defaults;
 use super::marks::{FOLDER, paint_corner, row_label, with_marks};
 use super::menu::{self, Act, MenuCx, PanelState, SWATCH_ROW_MENU};
 use super::rows::{self, RowKey, RowKind, Rows, SwatchRow, group_open, set_group_open, swatch_names};
@@ -62,9 +64,7 @@ pub(super) fn set_tint(app: &mut DesignApp, percent: f64) -> Result<serde_json::
 ///
 /// The pinned footer is adapted from AlPaka1234's (storytold/designcraft#4706).
 pub fn show(app: &mut DesignApp, ui: &mut Ui) {
-    let Some(st) = app.session.active() else { return };
-    let doc = st.doc.clone();
-    let identity = (st.uid, st.identity_epoch);
+    let (doc, identity) = defaults::shown(app);
     let target = crate::panels::color_target_or_defaults(app);
     let list_id = ui.scope_id().with(("swatches-list", identity, app.ui.swatches_view.size.chips_only()));
     // A flyout measures its content, so there the list asks for the height of all its rows. In a panel too short for the
@@ -84,7 +84,7 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
         stack.fill()
     };
     let shown = stack.show(ui, |ui, _| {
-        let header = header(app, ui, target.as_ref());
+        let header = if identity == defaults::NO_DOCUMENT { no_document(app, ui) } else { header(app, ui, target.as_ref()) };
         // After the header: a click there on the Fill or Stroke box brings it to the front.
         let front = target.as_ref().map(|(fill, _, stroke, _)| if app.ui.stroke_front { stroke } else { fill });
         let mut acts = list(app, ui, &doc, identity, list_id, front.map(String::as_str), measuring || short);
@@ -110,13 +110,12 @@ fn panel_state(app: &mut DesignApp, doc: &Document, identity: DocKey, front: Opt
     let mixed = !names.is_empty() && keys.iter().any(|key| key.swatch().is_none());
     let listed = front.filter(|name| doc.swatch(name).is_some_and(|w| !w.hidden)).map(str::to_owned);
     let options = names.last().cloned().or(listed);
-    PanelState::new(&doc.swatches, names, mixed, options)
+    PanelState::new(&doc.swatches, names, mixed, options, identity == defaults::NO_DOCUMENT)
 }
 
-/// Whether a colour drag is a paint the list may add. Its own rows move by its reorder, and another document's mean
-/// nothing here.
-fn is_paint(drag: &ColorDrag, _: &DropAt<RowKey>) -> bool {
-    drag.source().is_none()
+/// Whether a colour drag is a paint the list of `identity` may add: any but its own rows, which move by its reorder.
+fn takes_paint(identity: DocKey) -> impl Fn(&ColorDrag, &DropAt<RowKey>) -> bool {
+    move |drag, _| drag.rows_of(identity).is_none()
 }
 
 /// The swatch list in the display size chosen, `natural` as tall as its rows, else filling its room and scrolling. What
@@ -189,8 +188,8 @@ fn tree(
         .reorder(ReorderRule::new().into_groups().keys(ReorderKeys::AltArrows))
         .can_drag(|key: &RowKey| key.swatch().is_some())
         .accepts(|drag: &ListDrag<RowKey>, _: Option<&RowKey>, insert: usize| rows.takes(&drag.keys, insert))
-        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Onto, is_paint))
-        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Between, is_paint))
+        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Onto, takes_paint(identity)))
+        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Between, takes_paint(identity)))
         .selection(selection)
         .show_items(ui, rows, &mut |_, icx| {
             let Some(data) = rows.get(icx.at) else { return ListRow::spacer() };
@@ -241,8 +240,8 @@ fn grid(
         .drag_payload(move |drag: &ListDrag<RowKey>| rows_drag(identity, drag))
         .reorder(ReorderRule::new().keys(ReorderKeys::AltArrows))
         .accepts(|drag: &ListDrag<RowKey>, _: Option<&RowKey>, insert: usize| rows.takes(&drag.keys, insert))
-        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Onto, is_paint))
-        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Between, is_paint))
+        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Onto, takes_paint(identity)))
+        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Between, takes_paint(identity)))
         .selection(selection)
         .show_items(ui, &tiles, &mut |key, _| match tiles.of(key) {
             Some((key, swatch)) => tile(lang, key.name(), swatch),
@@ -342,6 +341,9 @@ fn after<E>(
 /// folds a group; Shift and Cmd clicks only select. With Cmd+Shift+Alt a click selects its swatch alone, and a double
 /// click opens its options, without applying it.
 fn activated(app: &mut DesignApp, ui: &Ui, frame: &Frame<'_>, key: &RowKey, clicks: u8) -> Option<Act> {
+    if frame.identity == defaults::NO_DOCUMENT {
+        return None;
+    }
     let options_only = style_gesture(ui.ctx()) == Some(StyleGesture::OptionsOnly);
     let applying = applies(ui.ctx());
     match key {
@@ -410,7 +412,13 @@ fn row_menu(app: &DesignApp, ui: &mut Ui, frame: &Frame<'_>, list: &egui::Respon
     let state = key.as_ref().and_then(|key| {
         let name = key.swatch()?.to_owned();
         let mixed = picked.contains(key) && picked.keys().iter().any(|key| key.swatch().is_none());
-        Some(PanelState::new(&frame.doc.swatches, swatch_names(&picked.targets(key, |key| Some(key.clone()))), mixed, Some(name)))
+        Some(PanelState::new(
+            &frame.doc.swatches,
+            swatch_names(&picked.targets(key, |key| Some(key.clone()))),
+            mixed,
+            Some(name),
+            frame.identity == defaults::NO_DOCUMENT,
+        ))
     });
     let others = app.session.documents().iter().filter(|st| (st.uid, st.identity_epoch) != frame.identity);
     let documents: Vec<(DocKey, String)> = others.map(|st| ((st.uid, st.identity_epoch), st.title())).collect();
@@ -433,6 +441,9 @@ fn rename(app: &mut DesignApp, identity: (u64, u64), from: &RowKey, to: &str) {
     if to.is_empty() || to == name.as_str() {
         return;
     }
+    if identity == defaults::NO_DOCUMENT {
+        return defaults::rename(app, name, to);
+    }
     match app.run("swatch.options", json!({"name": name, "to": to})) {
         // A selected row stays selected under its new name.
         Ok(r) => {
@@ -441,6 +452,12 @@ fn rename(app: &mut DesignApp, identity: (u64, u64), from: &RowKey, to: &str) {
         }
         Err(e) => app.status_error("Swatch Options", e),
     }
+}
+
+/// What stands in the header's place with no document open. Its height.
+fn no_document(app: &DesignApp, ui: &mut Ui) -> f32 {
+    let text = tr(&app.ui.language, "No document is open: these swatches are used by new documents.").to_owned();
+    Text::new(text).role(TypeRole::Caption).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui).rect.height()
 }
 
 /// The top row, as InDesign's: the Fill and Stroke boxes, Formatting Affects

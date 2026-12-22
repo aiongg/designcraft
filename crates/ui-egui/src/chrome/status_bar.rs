@@ -26,7 +26,7 @@ pub fn status_bar(app: &mut DesignApp, ui: &mut egui::Ui) {
 /// Preflight menu, and the same refusal to run anything for a click that a longer press turns into something else.
 mod framework {
     use super::{DesignApp, json, panels};
-    use crate::widgets::color_drag::{ColorDrag, copy_rows, refuse_foreign};
+    use crate::widgets::color_drag::{ColorDrag, copy_rows, refuse_rows_behind};
     use craft_behavior::{SelectionChange, keyed};
     use craft_ui_widgets::bars::{Bar, BarKind};
     use craft_ui_widgets::buttons::{Button, IconButton};
@@ -101,10 +101,10 @@ mod framework {
             }
             // The strip shows a tab that a drag it doesn't take rests on. Swatch rows are copied from the active document,
             // so while they are dragged from it the strip takes them and it stays in front.
-            let rows = dragging::<ColorDrag>(ui.ctx()).is_some_and(|(drag, _)| drag.source().is_some() && drag.source() == shown_doc);
+            let rows = dragging::<ColorDrag>(ui.ctx()).is_some_and(|(drag, _)| drag.rows_source().is_some() && drag.rows_source() == shown_doc);
             if rows {
                 strip = strip.takes_drop(DropKind::new(DropPlace::Onto, |drag: &ColorDrag, at| {
-                    at.key().is_some_and(|over| drag.source().is_some_and(|(uid, _)| uid != *over))
+                    at.key().is_some_and(|over| drag.rows_source().is_some_and(|(uid, _)| uid != *over))
                 }));
             }
             strip.show_items(ui, &source, &mut |key, _| {
@@ -149,7 +149,7 @@ mod framework {
             && end.op.is_none()
             && band.response.rect.contains(end.at)
         {
-            refuse_foreign(app, &end.payload);
+            refuse_rows_behind(app, &end.payload);
         }
     }
 

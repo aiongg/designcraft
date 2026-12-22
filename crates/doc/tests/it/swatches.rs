@@ -172,7 +172,9 @@ proptest! {
             used.extend(more);
         }
         let unused: BTreeSet<String> = (0..all.len()).filter(|&i| !all[i].hidden).map(name).filter(|n| !used.contains(n)).collect();
-        prop_assert_eq!(&u.d.unused_swatches().into_iter().collect::<BTreeSet<_>>(), &unused);
+        // The colours every new document starts with are unused too.
+        let found: BTreeSet<String> = u.d.unused_swatches().into_iter().filter(|n| names.contains(n)).collect();
+        prop_assert_eq!(&found, &unused);
         let mut d = u.d.clone();
         prop_assert!(d.delete_swatches(&unused.into_iter().collect::<Vec<_>>(), None).is_ok(), "unused swatches need no replacement");
     }
