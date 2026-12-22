@@ -1,7 +1,7 @@
 //! Visible Guides and Grids ([`PdfOptions::guides`]): hairlines over a page's artwork.
 
 use super::common::{device, rects_overlap, to_path};
-use super::*;
+use super::{Artifact, ArtifactType, BezPath, Color, ContentTag, Exporter, HashMap, Rect, Sheet, Stroke, Surface, krilla};
 use crate::GuideLine;
 
 /// The width of a guide, in points.
