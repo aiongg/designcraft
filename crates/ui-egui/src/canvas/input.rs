@@ -7,8 +7,8 @@ use super::rulers::zero_point_drag;
 use super::scroll::{mods, navigation_space, pan, spring_zoom_input, spring_zoom_mode, wheel_alt};
 use super::view::zoom_at;
 use super::{
-    Clicks, Cursor, DVec2, DesignApp, Item, Mods, Point, PointerEvent, PointerKind, Pos2, Rect, ScreenMode, Stroke, StrokeKind, ToolKey, Xf, json,
-    pos2, vec2,
+    Clicks, Cursor, DVec2, DesignApp, Mods, Point, PointerEvent, PointerKind, Pos2, Rect, ScreenMode, Stroke, StrokeKind, ToolKey, Xf, json, pos2,
+    vec2,
 };
 
 /// Whether the pointer this canvas's window last saw is in another of the app's windows: a
@@ -150,9 +150,13 @@ pub(super) fn context_menu(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
 fn context_target(app: &mut DesignApp, p: Point, zoom: f64) -> crate::menus::ContextMenu {
     use crate::menus::ContextMenu;
     if app.session.wants_text() {
-        // As the Type tool's click finds the frame: an empty unfilled frame counts by its area.
-        let text_frame =
-            hit_point_at(app, p, zoom).filter(|(id, _)| app.session.active().and_then(|st| st.doc.item(*id)).is_some_and(Item::is_text_frame));
+        // As the Type tool's click finds the frame: an empty unfilled frame counts by its area,
+        // and a text frame inside a group counts too.
+        let text_frame = hit_point_at(app, p, zoom).and_then(|(id, sp)| {
+            let st = app.session.active()?;
+            let frame = designcraft_doc::hit_descendant(st.doc.item(id)?, sp, 4.0 / zoom.max(1e-6), &|c| c.is_text_frame())?;
+            (!st.doc.ancestor_locked(frame)).then_some((frame, sp))
+        });
         if let Some((id, sp)) = text_frame {
             // A press in the selected text keeps it for dragging; end that press without a move.
             if app.run("text.placeCaret", json!({"frame": id.0, "point": [sp.x, sp.y]})).is_ok_and(|r| r["dragging"] == json!(true)) {
@@ -165,11 +169,16 @@ fn context_target(app: &mut DesignApp, p: Point, zoom: f64) -> crate::menus::Con
         }
         return ContextMenu::Text;
     }
-    let Some((id, _)) = pick_at(app, p, zoom) else { return ContextMenu::Canvas };
+    let Some((id, sp)) = pick_at(app, p, zoom) else { return ContextMenu::Canvas };
     let direct = app.session.tool_id() == "directSelection";
-    let Some((target, selected)) = app.session.active().map(|st| {
-        let target = if direct { id } else { st.doc.top_level_of(id).unwrap_or(id) };
-        (target, st.selection.contains(target))
+    let Some((target, selected)) = app.session.active().and_then(|st| {
+        let target = if direct {
+            // As a Direct Selection click picks it: the item inside the group, not the group.
+            st.doc.pick_leaf(id, sp, 4.0 / zoom.max(1e-6))
+        } else {
+            Some(st.doc.top_level_of(id).unwrap_or(id))
+        };
+        target.map(|t| (t, st.selection.contains(t)))
     }) else {
         return ContextMenu::Canvas;
     };

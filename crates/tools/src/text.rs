@@ -1,4 +1,4 @@
-//! Type tool (T): click in a frame to place the caret, drag in a frame to select text, drag on
+//! Type tool (T): click in a frame, also one inside a group, to place the caret, drag in a frame to select text, drag on
 //! empty canvas to draw a new text frame, click on empty canvas to deselect. Keys move the caret / delete; typing goes through
 //! `text.insert` (sent by the UI as text input). Dragging a table's row or column border resizes
 //! it (`table.resizeBorder`); with Alt pressed during the drag it adds or removes rows or columns
@@ -11,7 +11,7 @@
 //! undo step) or clears it (the preview goes, leaving no undo step). A delete-surrounding batch
 //! is one `text.deleteSurrounding` instead; the engine runs it through the command pipeline.
 
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 
 use designcraft_compose as compose;
 use designcraft_doc::{ItemId, SpreadRef, StoryId, TextSel};
@@ -117,79 +117,42 @@ fn select_cursor(d: Vec2) -> Cursor {
     }
 }
 
-enum FrameEdge {
-    Hit(EdgeHit),
-    Occluded,
-    Miss,
-}
-
-fn edge_at_frame(
+/// The table selection edge near canvas point `pos` of a table that text frame `it` lays out.
+fn edge_in(
     cx: &ToolContext,
-    sr: SpreadRef,
     it: &designcraft_doc::Item,
     pos: Point,
     stories: &mut std::collections::HashMap<StoryId, std::sync::Arc<compose::ComposedStory>>,
-) -> FrameEdge {
-    let Some(sid) = it.text_frame().map(|tf| tf.story) else { return FrameEdge::Miss };
-    let Some(story) = cx.doc.story(sid) else { return FrameEdge::Miss };
+) -> Option<EdgeHit> {
+    let sid = it.text_frame()?.story;
+    let story = cx.doc.story(sid)?;
     if story.tables.is_empty() {
-        return FrameEdge::Miss;
-    }
-    let xf = cx.layout.xf(sr) * cx.doc.text_xf(it);
-    let det = xf.determinant().abs();
-    if !(det.is_finite() && det > 1e-12) {
-        return FrameEdge::Miss;
-    }
-    let inv = xf.inverse();
-    let local = inv * pos;
-    let cs = stories.entry(sid).or_insert_with(|| cx.cache.get(cx.doc, sid, None));
-    let Some(fi) = cs.frames.iter().position(|f| f.frame == it.id) else {
-        return FrameEdge::Miss;
-    };
-    if let Some(hit) = compose::hit_table_edge(cs, fi, &story.tables, local, cx.tol(EDGE_OUTER_PX) / det.sqrt()) {
-        let d_inner = match hit.edge {
-            compose::TableEdge::Column(_) => Vec2::new(0.0, 1.0),
-            compose::TableEdge::Row(_) => Vec2::new(if hit.rtl { -1.0 } else { 1.0 }, 0.0),
-            compose::TableEdge::Table => Vec2::new(if hit.rtl { -1.0 } else { 1.0 }, 1.0),
-        };
-        let origin = xf * Point::ORIGIN;
-        let d = (xf * Point::new(d_inner.x, d_inner.y)) - origin;
-        return FrameEdge::Hit(EdgeHit { frame: it.id, story: sid, hit, inv, cursor: select_cursor(d) });
-    }
-    if cs.frames[fi].tables.iter().any(|t| t.rect.contains(local)) {
-        return FrameEdge::Occluded;
-    }
-    FrameEdge::Miss
-}
-
-/// The table selection edge (top edge, start edge, or top-start corner) near canvas point `pos`.
-fn edge_at(cx: &ToolContext, pos: Point) -> Option<EdgeHit> {
-    let (sr, sp) = cx.layout.spread_at(pos)?;
-    let spread = cx.doc.spread(sr)?;
-    let has_tables = spread.items.iter().any(|it| it.text_frame().and_then(|tf| cx.doc.story(tf.story)).is_some_and(|s| !s.tables.is_empty()));
-    if !has_tables {
         return None;
     }
-    let is_parent = matches!(sr, SpreadRef::Parent(_));
-    let hit_tol = cx.tol(4.0);
-    let mut items: Vec<&designcraft_doc::Item> = spread.items.iter().map(std::sync::Arc::as_ref).collect();
-    items.sort_by_key(|it| cx.doc.layer_rank(it.layer));
-    let mut stories = std::collections::HashMap::new();
-    for it in items.into_iter().rev() {
-        let layer = cx.doc.layer(it.layer);
-        if it.hidden || layer.is_some_and(|l| !l.visible || l.locked) || (is_parent && it.locked) {
-            continue;
-        }
-        match edge_at_frame(cx, sr, it, pos, &mut stories) {
-            FrameEdge::Hit(hit) => return Some(hit),
-            FrameEdge::Occluded => return None,
-            FrameEdge::Miss => {}
-        }
-        if designcraft_doc::edit_hit(it, sp, hit_tol) {
-            return None;
-        }
+    let xf = cx.item_canvas_xf(it.id)? * cx.doc.text_xf(it);
+    let det = xf.determinant().abs();
+    if !(det.is_finite() && det > 1e-12) {
+        return None;
     }
-    None
+    let inv = xf.inverse();
+    let cs = stories.entry(sid).or_insert_with(|| cx.cache.get(cx.doc, sid, None));
+    let fi = cs.frames.iter().position(|f| f.frame == it.id)?;
+    let hit = compose::hit_table_edge(cs, fi, &story.tables, inv * pos, cx.tol(EDGE_OUTER_PX) / det.sqrt())?;
+    let d_inner = match hit.edge {
+        compose::TableEdge::Column(_) => Vec2::new(0.0, 1.0),
+        compose::TableEdge::Row(_) => Vec2::new(if hit.rtl { -1.0 } else { 1.0 }, 0.0),
+        compose::TableEdge::Table => Vec2::new(if hit.rtl { -1.0 } else { 1.0 }, 1.0),
+    };
+    let d = (xf * Point::new(d_inner.x, d_inner.y)) - (xf * Point::ORIGIN);
+    Some(EdgeHit { frame: it.id, story: sid, hit, inv, cursor: select_cursor(d) })
+}
+
+/// The table selection edge (top edge, start edge, or top-start corner) near canvas point `pos`, in
+/// a locked frame too: selecting changes nothing in it.
+fn edge_at(cx: &ToolContext, pos: Point) -> Option<EdgeHit> {
+    let at = cx.layout.spread_at(pos)?;
+    let mut stories = std::collections::HashMap::new();
+    table_part_on(cx, at, pos, true, &mut |it| edge_in(cx, it, pos, &mut stories))
 }
 
 fn edge_anchor(cx: &ToolContext, story: StoryId, table: u64, axis: EdgeAxis, idx: usize, shift: bool) -> (usize, usize) {
@@ -243,12 +206,27 @@ struct BorderDrag {
 }
 
 /// The first table part `part` finds at canvas point `pos`, asking the frames of the spread there
-/// frontmost first. A table wider than its frame overflows it, so a frame with tables is asked even
-/// where `pos` lies outside its outline. An item under `pos`, or a table body there, hides what lies
-/// behind it. A part found in a locked frame gives `None` and also hides what lies behind it.
+/// frontmost first, those inside groups too. A table wider than its frame overflows it, so a frame
+/// with tables is asked even where `pos` lies outside its outline. An item under `pos`, or a table
+/// body there, hides what lies behind it. A part found in a locked frame or group gives `None` and
+/// also hides what lies behind it.
 fn table_part_at<T>(cx: &ToolContext, pos: Point, mut part: impl FnMut(&designcraft_doc::Item) -> Option<T>) -> Option<T> {
-    let tol = cx.tol(4.0);
-    let (sr, sp) = cx.layout.spread_containing(pos, tol)?;
+    let at = cx.layout.spread_containing(pos, cx.tol(4.0))?;
+    table_part_on(cx, at, pos, false, &mut part)
+}
+
+/// [`table_part_at`] with `pos` as the spread and the point on it `(sr, sp)`. With `in_locked`, a
+/// part of a frame that is itself locked is found too; one in a locked group never is.
+fn table_part_on<T>(
+    cx: &ToolContext,
+    (sr, sp): (SpreadRef, Point),
+    pos: Point,
+    in_locked: bool,
+    part: &mut dyn FnMut(&designcraft_doc::Item) -> Option<T>,
+) -> Option<T> {
+    if cx.doc.stories.iter().all(|(_, s)| s.tables.is_empty()) {
+        return None;
+    }
     let spread = cx.doc.spread(sr)?;
     let is_parent = matches!(sr, SpreadRef::Parent(_));
     let mut items: Vec<&designcraft_doc::Item> = spread.items.iter().map(std::sync::Arc::as_ref).collect();
@@ -258,14 +236,55 @@ fn table_part_at<T>(cx: &ToolContext, pos: Point, mut part: impl FnMut(&designcr
         if it.hidden || layer.is_some_and(|l| !l.visible || l.locked) || (is_parent && it.locked) {
             continue;
         }
-        if let Some(found) = part(it) {
-            return (!it.locked).then_some(found);
-        }
-        if designcraft_doc::edit_hit(it, sp, tol) || over_table_body(cx, it, pos) {
-            return None;
+        if let ControlFlow::Break(found) = table_part_of(cx, it, sp, pos, in_locked, part) {
+            return found;
         }
     }
     None
+}
+
+/// [`table_part_on`] for one item, `p` being `pos` in the space `it` sits in: goes on to the item
+/// behind unless `it` has the part or hides what lies behind it. Inside a group only text frames
+/// are asked: a member in front of one doesn't hide it, as for a click ([`text_target`]).
+fn table_part_of<T>(
+    cx: &ToolContext,
+    it: &designcraft_doc::Item,
+    p: Point,
+    pos: Point,
+    in_locked: bool,
+    part: &mut dyn FnMut(&designcraft_doc::Item) -> Option<T>,
+) -> ControlFlow<Option<T>> {
+    let hit = || designcraft_doc::edit_hit(it, p, cx.tol(4.0));
+    if matches!(it.content, designcraft_doc::Content::Group { .. }) {
+        // A frame shows the items pasted into it only inside its own outline.
+        if !it.is_group() && !hit() {
+            return ControlFlow::Continue(());
+        }
+        let inner = it.xf.inverse() * p;
+        let members: Vec<_> = it.shown_children().filter(|c| !c.hidden && (c.is_text_frame() || !c.children().is_empty())).collect();
+        for c in members.into_iter().rev() {
+            if let ControlFlow::Break(found) = table_part_of(cx, c, inner, pos, in_locked, part) {
+                return ControlFlow::Break(found.filter(|_| !it.locked));
+            }
+        }
+    } else if let Some(found) = part(it) {
+        return ControlFlow::Break((in_locked || !it.locked).then_some(found));
+    }
+    if hit() || over_table_body(cx, it, pos) { ControlFlow::Break(None) } else { ControlFlow::Continue(()) }
+}
+
+/// The frame a plain press at canvas point `pos` types in, and whether it is a text frame: the
+/// frontmost item there, or in a group the frontmost text frame there, whatever lies in front of it
+/// in the group. A locked text frame counts (as in InDesign), one inside a locked group doesn't. An
+/// empty frame, which a click can turn into a text frame, counts when it is unlocked and in no group.
+fn text_target(cx: &ToolContext, pos: Point) -> Option<(ItemId, bool)> {
+    if let Some((_, frame)) = cx.hit_text_frame(pos) {
+        return (!cx.doc.ancestor_locked(frame)).then_some((frame, true));
+    }
+    let (_, id) = cx.hit(pos)?;
+    let it = cx.doc.item(id)?;
+    let empty = !matches!(it.content, designcraft_doc::Content::Graphic(_) | designcraft_doc::Content::Group { .. });
+    (empty && !it.locked).then_some((id, false))
 }
 
 /// Whether canvas point `pos` lies on a table that text frame `it` lays out, inside the frame or
@@ -682,27 +701,21 @@ impl TypeTool {
             self.cell_drag = Some((fid.0, sp));
             return vec![];
         }
-        // Text frames take the caret (locked ones too, as in InDesign); an empty frame
-        // becomes one, unless it's locked: then the press draws a new text frame over it.
-        if let Some((_, id)) = cx.hit(ev.pos)
-            && let Some(it) = cx.doc.item(id)
-            && !matches!(it.content, designcraft_doc::Content::Graphic(_) | designcraft_doc::Content::Group { .. })
-            && (it.is_text_frame() || !it.locked)
-        {
+        if let Some((id, takes_text)) = text_target(cx, ev.pos) {
             let sp = cx.layout.spread_at(ev.pos).map(|(_, p)| p).unwrap_or(ev.pos);
             let clicks = ev.click_count();
+            // An empty frame that clicks leave alone (Preferences › Type): no caret goes in it and
+            // the selection stays; a drag draws a new text frame over it.
+            if !takes_text && !cx.type_converts_frames {
+                return vec![];
+            }
             // Whole rows/columns selected: wait to see whether this is a drag.
             if clicks == 1 && !ev.mods.shift && whole_rows_or_cols(cx) {
                 self.cell_drag = Some((id.0, sp));
                 return vec![];
             }
-            // An empty frame that clicks leave alone (Preferences › Type): no caret goes in it and
-            // the selection stays; a drag draws a new text frame over it.
-            if !it.is_text_frame() && !cx.type_converts_frames {
-                return vec![];
-            }
             // An empty frame: wait to see whether this is a click or a drag.
-            if clicks == 1 && !ev.mods.shift && !it.is_text_frame() {
+            if clicks == 1 && !ev.mods.shift && !takes_text {
                 self.convert = Some((id.0, sp));
                 return vec![];
             }
@@ -722,8 +735,9 @@ impl TypeTool {
             let cmd = if ev.mods.shift { "text.extendTo" } else { "text.placeCaret" };
             return vec![Action::Exec(cmd.into(), json!({"frame": id.0, "point": [sp.x, sp.y]}))];
         }
-        // Nothing under the press: wait to see whether this is a click or a drag.
-        self.deselect = cx.hit(ev.pos).is_none();
+        // Nothing under the press, or a group with no text there: wait to see whether this is a
+        // click or a drag.
+        self.deselect = cx.hit(ev.pos).is_none_or(|(_, id)| cx.doc.item(id).is_some_and(designcraft_doc::Item::is_group));
         vec![]
     }
 

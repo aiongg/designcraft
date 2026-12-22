@@ -312,6 +312,14 @@ impl ToolContext<'_> {
         designcraft_doc::hit_descendant(it, sp, self.tol(4.0), &|c| c.is_text_frame()).map(|f| (sr, f))
     }
 
+    /// The item a Direct Selection click at `p` picks: as [`Self::pick`], but the member under the
+    /// pointer rather than its group ([`designcraft_doc::Document::pick_leaf`]).
+    pub fn pick_leaf(&self, p: Point) -> Option<(SpreadRef, ItemId)> {
+        let (sr, id) = self.pick(p)?;
+        let (_, sp) = self.layout.spread_at(p)?;
+        self.doc.pick_leaf(id, sp, self.tol(4.0)).map(|leaf| (sr, leaf))
+    }
+
     /// The parent item showing (not yet overridden) on the document page under `p` that a
     /// selection click picks (see [`designcraft_doc::edit_pick`]): (absolute page, parent item).
     pub fn hit_parent_on_page(&self, p: Point) -> Option<(usize, ItemId)> {

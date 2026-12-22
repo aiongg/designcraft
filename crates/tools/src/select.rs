@@ -1317,7 +1317,10 @@ impl SelectionTool {
             self.drag = Drag::Pending { start: p, hit: true, content: false };
             return vec![Action::Exec("layout.overrideParentItems".into(), json!({"page": page, "ids": [id.0]}))];
         }
-        match cx.pick(p) {
+        // Direct Selection picks the item under the pointer inside groups too; one in a locked
+        // group stays out of reach (an item's own lock is as for the Selection tool).
+        let hit = if self.direct { cx.pick_leaf(p) } else { cx.pick(p) };
+        match hit {
             Some((sr, id)) => {
                 let id = if self.direct { id } else { cx.doc.top_level_of(id).unwrap_or(id) };
                 let mut out = vec![];
@@ -1968,12 +1971,13 @@ impl Tool for SelectionTool {
                         for slot in &cx.layout.slots {
                             let Some(sp) = cx.doc.spread(slot.spread) else { continue };
                             for it in &sp.items {
-                                let orig = slot.xf.transform_rect_bbox(crate::layout::item_visible_bounds(it).unwrap_or_else(|| it.bounds()));
-                                let Some(b) = clip_rect(orig, slot.pasteboard) else { continue };
-                                let visible_x = orig.x0 == orig.x1 || b.x0 < b.x1;
-                                let visible_y = orig.y0 == orig.y1 || b.y0 < b.y1;
                                 let locked = it.locked || cx.doc.layer(it.layer).is_some_and(|l| l.locked || !l.visible);
-                                if !locked && !it.hidden && visible_x && visible_y && b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 && b.y1 > r.y0 {
+                                if locked || it.hidden {
+                                    continue;
+                                }
+                                if self.direct && it.is_group() {
+                                    collect_direct_marquee_ids(cx, it, slot.pasteboard, r, &mut ids);
+                                } else if marquee_touches(it, slot.xf, slot.pasteboard, r) {
                                     ids.push(Value::from(it.id.0));
                                 }
                             }
@@ -2182,7 +2186,7 @@ impl Tool for SelectionTool {
         if self.direct {
             let over_content = matches!(self.drag, Drag::None)
                 && anchor_at(cx, p).is_none()
-                && cx.pick(p).is_some_and(|(_, id)| cx.doc.item(id).is_some_and(holds_content));
+                && cx.pick_leaf(p).is_some_and(|(_, id)| cx.doc.item(id).is_some_and(holds_content));
             return if over_content { Cursor::Hand } else { Cursor::ArrowHollow };
         }
         if let Some(l) = self.loaded.and_then(|l| l.resolve(cx.doc)) {
@@ -2275,6 +2279,32 @@ fn edit_text_at(cx: &ToolContext, p: Point) -> Option<Vec<Action>> {
     }
     let (_, sp) = cx.layout.spread_at(p).unwrap_or((SpreadRef::Doc(0), p));
     Some(vec![Action::SwitchTool("type".into()), Action::Exec("text.placeCaret".into(), json!({"frame": id.0, "point": [sp.x, sp.y]}))])
+}
+
+/// Whether the marquee `r` (canvas) touches what shows of `it` inside its spread's pasteboard. `xf`
+/// takes the space `it` sits in to the canvas.
+fn marquee_touches(it: &Item, xf: Affine, pasteboard: Rect, r: Rect) -> bool {
+    let orig = xf.transform_rect_bbox(crate::layout::item_visible_bounds(it).unwrap_or_else(|| it.bounds()));
+    let Some(b) = clip_rect(orig, pasteboard) else { return false };
+    let visible_x = orig.x0 == orig.x1 || b.x0 < b.x1;
+    let visible_y = orig.y0 == orig.y1 || b.y0 < b.y1;
+    visible_x && visible_y && b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 && b.y1 > r.y0
+}
+
+/// Add the items inside group `it` that the marquee `r` touches (Direct Selection reaches into
+/// groups): hidden items and groups, and everything in a locked group, are skipped. Only the
+/// children that show count, as for a click.
+fn collect_direct_marquee_ids(cx: &ToolContext, it: &Item, pasteboard: Rect, r: Rect, ids: &mut Vec<Value>) {
+    if it.hidden || it.locked {
+        return;
+    }
+    if it.is_group() {
+        for c in it.shown_children() {
+            collect_direct_marquee_ids(cx, c, pasteboard, r, ids);
+        }
+    } else if cx.item_canvas_xf(it.id).is_some_and(|xf| marquee_touches(it, xf, pasteboard, r)) {
+        ids.push(Value::from(it.id.0));
+    }
 }
 
 #[cfg(test)]
