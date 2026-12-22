@@ -38,7 +38,7 @@ use crate::theme::Tokens;
 const HEIGHT: f32 = 280.0;
 /// The room around the drawing.
 const INSET: f32 = 12.0;
-/// How far a crop mark stands from the trim edge and how long it is, in screen points.
+/// How far a crop mark stands from the trim edge at least and how long it is, in screen points.
 const MARK_GAP: f32 = 3.0;
 const MARK_LENGTH: f32 = 8.0;
 /// Between two lines of the hatch.
@@ -533,8 +533,12 @@ const INK: Color32 = Color32::from_rgb(0x40, 0x40, 0x40);
 fn paint_marks(painter: &egui::Painter, view: &View, place: Place) {
     let trim = place.rect(view.trim.translate(-view.canvas.min.to_vec2()));
     let ink = Stroke::new(1.0, INK);
+    // In print too, the marks start outside the bleed, equally far on every side.
+    let bleed = view.bleed.map_or(trim, |bleed| place.rect(bleed.translate(-view.canvas.min.to_vec2())));
+    let reach = [trim.top() - bleed.top(), bleed.bottom() - trim.bottom(), trim.left() - bleed.left(), bleed.right() - trim.right()];
+    let gap = reach.into_iter().fold(MARK_GAP, f32::max);
     let line = |from: Pos2, along: Vec2| {
-        painter.line_segment([from + along * MARK_GAP, from + along * (MARK_GAP + MARK_LENGTH)], ink);
+        painter.line_segment([from + along * gap, from + along * (gap + MARK_LENGTH)], ink);
     };
     if view.crop {
         for (corner, out) in [
@@ -558,14 +562,14 @@ fn paint_marks(painter: &egui::Painter, view: &View, place: Place) {
             line(middle, out);
         }
         if view.registration {
-            let at = middle + out * (MARK_GAP + MARK_LENGTH / 2.0);
+            let at = middle + out * (gap + MARK_LENGTH / 2.0);
             painter.circle_stroke(at, MARK_LENGTH / 4.0, ink);
             painter.line_segment([at - vec2(MARK_LENGTH / 2.0, 0.0), at + vec2(MARK_LENGTH / 2.0, 0.0)], ink);
             painter.line_segment([at - vec2(0.0, MARK_LENGTH / 2.0), at + vec2(0.0, MARK_LENGTH / 2.0)], ink);
         }
     }
     if view.information {
-        let from = trim.left_bottom() + vec2(MARK_LENGTH, MARK_GAP + 2.0);
+        let from = trim.left_bottom() + vec2(MARK_LENGTH, gap + 2.0);
         painter.line_segment([from, from + vec2(MARK_LENGTH * 4.0, 0.0)], ink);
     }
 }
