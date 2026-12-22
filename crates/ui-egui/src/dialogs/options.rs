@@ -166,8 +166,7 @@ pub(super) fn confirm_swatch_options(app: &mut DesignApp, d: &Dialog) -> Result<
             }
         }
     }
-    let texts = if d.s("kind") == mixed_inks::KIND { mixed_inks::CONVERTED } else { mixed_inks::LEFT_WITHOUT_SPOT };
-    mixed_inks::report_conversion(app, &r, texts);
+    mixed_inks::report_conversion(app, &r);
     Ok(r)
 }
 

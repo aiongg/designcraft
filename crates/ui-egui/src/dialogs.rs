@@ -33,7 +33,7 @@ pub(crate) mod link_forms;
 #[cfg(test)]
 mod link_tests;
 pub(crate) mod mixed_ink_groups;
-pub(crate) mod mixed_inks;
+mod mixed_inks;
 pub mod new_color_group;
 mod object_format;
 mod options;

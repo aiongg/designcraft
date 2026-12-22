@@ -31,7 +31,7 @@ use super::swatch_forms::{Mode, measuring, text_param};
 use crate::DesignApp;
 use crate::effects_dialog::form::{choose, edited};
 use crate::i18n;
-use crate::panels::swatches::{counted, shown};
+use crate::panels::swatches::{converted_words, shown};
 use crate::rtl::isolate;
 
 /// The draft's `kind` of a mixed ink.
@@ -47,12 +47,6 @@ const PROCESS: &str = "process";
 
 pub(super) const NO_SPOT_COLOR: &str = "Add a spot color first";
 pub(super) const CONVERSION_NOTE: &str = "Colors may shift and the number of plates may change.";
-
-/// What [`report_conversion`] says of swatches the user converted: of one, and of several.
-pub(crate) const CONVERTED: (&str, &str) = ("Converted 1 swatch.", "Converted {n} swatches.");
-/// What it says of mixed inks whose last spot ink became a process colour.
-pub(super) const LEFT_WITHOUT_SPOT: (&str, &str) =
-    ("1 mixed ink without a spot ink became a process color.", "{n} mixed inks without a spot ink became process colors.");
 
 // ---------- inks ----------
 
@@ -398,27 +392,15 @@ pub(super) fn state_line(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, why: Opti
 
 // ---------- conversion to process ----------
 
-/// Reports what a command's `converted` and `spotPlatesLost` name in the status line and the live region: `texts` for the
-/// swatches converted, then the plates nothing uses any more. Says nothing when it converted none.
-pub(crate) fn report_conversion(app: &mut DesignApp, done: &Value, texts: (&str, &str)) {
-    let converted = names(done, "converted").len();
+/// Reports the swatches a command `converted` and the plates nothing uses any more (`spotPlatesLost`) in the status line
+/// and the live region. Says nothing when it converted none.
+pub(super) fn report_conversion(app: &mut DesignApp, done: &Value) {
+    let names = |key: &str| done.get(key).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let converted = names("converted").len();
     if converted > 0 {
-        let text = conversion_text(&app.ui.language, converted, &names(done, "spotPlatesLost"), texts);
+        let lost: Vec<String> = names("spotPlatesLost").iter().filter_map(Value::as_str).map(str::to_owned).collect();
+        let text = converted_words(&app.ui.language, converted, &lost);
         app.status_announced(text);
-    }
-}
-
-fn names<'a>(done: &'a Value, key: &str) -> Vec<&'a str> {
-    done.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect()
-}
-
-fn conversion_text(lang: &str, converted: usize, lost: &[&str], (one, many): (&str, &str)) -> String {
-    let text = counted(lang, one, many, converted);
-    let plates = lost.iter().map(|name| isolate(name)).collect::<Vec<_>>().join(", ");
-    match lost.len() {
-        0 => text,
-        1 => format!("{text} {}", i18n::tr(lang, "The {name} plate is no longer used.").replace("{name}", &plates)),
-        _ => format!("{text} {}", i18n::tr(lang, "These plates are no longer used: {names}.").replace("{names}", &plates)),
     }
 }
 

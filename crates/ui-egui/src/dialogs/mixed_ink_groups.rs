@@ -43,7 +43,7 @@ use crate::DesignApp;
 use crate::color_entry::srgba;
 use crate::effects_dialog::form::edited;
 use crate::i18n;
-use crate::panels::swatches::{counted, shown};
+use crate::panels::swatches::{RowKey, counted, shown};
 use crate::rtl::isolate;
 
 pub(crate) const NEW_ID: &str = "newMixedInkGroup";
@@ -647,7 +647,7 @@ fn confirm_options(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> 
     match apply_options(app, &d, convert) {
         Ok(done) => {
             if convert {
-                mixed_inks::report_conversion(app, &done, mixed_inks::CONVERTED);
+                mixed_inks::report_conversion(app, &done);
             }
             Ok(done)
         }
@@ -663,10 +663,15 @@ fn apply_options(app: &mut DesignApp, d: &Dialog, convert: bool) -> Result<Value
     if let Some(why) = options_refusal(d) {
         return Err(Refusal::new(tr(app, why)));
     }
-    match options_params(app, d)? {
-        Some(p) => run(app, "swatch.mixedInkGroup", p),
-        None => Ok(Value::Null),
+    let Some(p) = options_params(app, d)? else { return Ok(Value::Null) };
+    let done = run(app, "swatch.mixedInkGroup", p)?;
+    // A selected group stays selected in the Swatches panel under its new name.
+    let from = d.s("group");
+    if let Some(to) = done.get("group").and_then(Value::as_str).filter(|to| *to != from) {
+        let (_, doc) = shown(app);
+        app.ui.lists.swatches.of(doc).rename(&RowKey::MixedGroup(from), RowKey::MixedGroup(to.to_owned()));
     }
+    Ok(done)
 }
 
 /// OK of the group dialogs, and Continue of the question. A refusal keeps the dialog open with its reason.
