@@ -103,13 +103,16 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
         let objects = counted(overprinting, "object", "objects");
         notes.info("overprint", format!("{objects} {verb} what is beneath. Overprint is kept on the plates."))["count"] = json!(overprinting);
     }
-    if !trapping::AVAILABLE {
-        let presets = trapping::stored(d);
+    let presets = trapping::stored(d);
+    if trapping::AVAILABLE {
+        let text = "Plates are trapped only when Trapping is Application Built-In in the Output section of Print, each page with its trap preset.";
+        notes.info("trapping", text)["count"] = json!(presets);
+    } else {
         let unused = match presets {
             0 => String::new(),
             n => format!(" The {} of this document {} no effect.", counted(n, "trap preset", "trap presets"), if n == 1 { "has" } else { "have" }),
         };
-        notes.info("trapping", format!("This version does not trap; plates are made without trapping.{unused}"))["count"] = json!(presets);
+        notes.info("trapping", format!("The web version does not print, so it makes no traps.{unused}"))["count"] = json!(presets);
     }
     flattener(flattens, standard, &mut notes);
     let Notes { mut warnings, info } = notes;

@@ -18,6 +18,7 @@ use super::selection::{self, Jobs};
 use super::separation::Pages;
 use super::{PageOrder, bitmap, bool_opt, build_job, groups, run, scope};
 use crate::cmd::{export, str_param};
+use crate::trapping::effective;
 use crate::{Result, Session};
 
 /// One line: a stable key, its label and its value. Both texts are English, with lengths in the
@@ -311,6 +312,7 @@ fn lines_separation(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
             if separation.pages == Pages::Plates {
                 lines.push(Line::new("screening", "Screening", separation.screening(&inks)));
             }
+            lines.push(Line::new("trapping", "Trapping", trapping(cx)));
         }
     }
     if separation.pages == Pages::Plates || separation.mode == ColorMode::Gray {
@@ -319,6 +321,16 @@ fn lines_separation(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         lines.push(Line::new("film", "Film", separation.film.reading()));
     }
     Ok(lines)
+}
+
+/// The Trapping menu's choice, and how many of the printed pages have a preset that traps them.
+fn trapping(cx: &SummaryCx<'_>) -> String {
+    if !cx.checked.separation.traps {
+        return "Off".into();
+    }
+    let pages: Vec<usize> = cx.sheets.iter().flat_map(|sheet| sheet.pages.iter().copied()).collect();
+    let trapped = pages.iter().filter(|&&page| cx.doc.page(page).is_some_and(|page| effective(cx.doc, page).trapped())).count();
+    format!("Application Built-In, {trapped} of {} pages", pages.len())
 }
 
 fn lines_graphics(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {

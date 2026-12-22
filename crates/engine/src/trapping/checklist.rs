@@ -2,21 +2,13 @@
 
 use std::collections::HashSet;
 
-use designcraft_doc::{Document, Page};
-use designcraft_geom::{Point, Rect};
+use designcraft_doc::Document;
+use designcraft_pdf::{PdfOptions, page_sheets};
 use serde::Serialize;
 
-use super::plates::{Estimate, Sheet, width_warnings};
-use super::{AVAILABLE, Effective, SheetArea, UNAVAILABLE, effective, warnings};
+use super::plates::{Estimate, Sheet, plate_size, width_warnings};
+use super::{AVAILABLE, Effective, UNAVAILABLE, warnings};
 use crate::presets::PresetKind as _;
-
-/// The plate resolutions a job can ask for, in dpi.
-pub const RESOLUTIONS: std::ops::RangeInclusive<f64> = 150.0..=2400.0;
-/// The plate resolution of a job that asks for none.
-pub const DEFAULT_RESOLUTION: f64 = 600.0;
-
-/// The widest plate and the most pixels of one, which craft-prepress lowers the resolution to.
-const MAX_PLATE_WIDTH: f64 = 8192.0;
 
 /// How far something is ready for trapping.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -40,72 +32,78 @@ pub struct Item {
     pub text: String,
 }
 
-/// The size in pixels of plates of a `width` by `height` pt page asked for at `dpi`, and the dpi they are made at.
-pub fn plate_size(width: f64, height: f64, dpi: f64) -> ((u32, u32), f64) {
-    let (width, height) = (width.max(1.0), height.max(1.0));
-    let most = f64::from(craft_prepress::MAX_BANDED_PIXELS);
-    let scale = (dpi / 72.0).min(MAX_PLATE_WIDTH / width).min((most / (width * height)).sqrt());
-    let pixels = |side: f64| (side * scale).floor().max(1.0) as u32;
-    ((pixels(width), pixels(height)), scale * 72.0)
-}
-
 /// What trapping one page takes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Need {
-    /// The page's 1-based position.
+    /// The 1-based position of the page, or of the first page of the spread.
     pub page: usize,
     /// The resolution its plates are made at.
     pub dpi: f64,
     pub estimate: Estimate,
 }
 
-/// `page` on a sheet of its own, with the document's bleed or slug on every side.
-fn single(doc: &Document, position: usize, page: &Page, effective: Effective) -> Sheet {
-    let outset = doc.settings.bleed.iter().chain(&doc.settings.slug).copied().filter(|v| v.is_finite()).fold(0.0, f64::max);
-    let trim = page.bounds();
-    let rect = Rect::new(0.0, 0.0, trim.width() + 2.0 * outset, trim.height() + 2.0 * outset);
-    Sheet { areas: vec![SheetArea { page: position, rect, effective }], origin: Point::ZERO }
+/// The sheets of a print of `doc` with its bleed, a page or, with `spreads`, a spread each.
+pub fn printed_sheets(doc: &Document, spreads: bool) -> Vec<Sheet> {
+    let opts = PdfOptions { spreads, bleed: true, ..PdfOptions::default() };
+    // Only a page too large for a PDF has none: the print refuses it too.
+    page_sheets(doc, &opts).unwrap_or_default().iter().map(|page| Sheet::of(doc, page)).collect()
 }
 
-/// The page of `doc` that takes most to trap on plates of `dpi`, each page printed on its own; `None` when none is
-/// trapped. An error for a page that takes too much.
-pub fn most_needed(doc: &Document, dpi: f64) -> Result<Option<Need>, String> {
+/// Of `sheets` of `doc`, the one that takes most to trap on plates asked for at `dpi`; `None` when none is trapped. An
+/// error for a sheet that takes too much.
+pub fn most_needed(doc: &Document, sheets: &[Sheet], dpi: f64) -> Result<Option<Need>, String> {
     let inks = designcraft_pdf::inks::ink_list(doc).iter().filter(|ink| ink.own_plate()).count();
     let mut seen = HashSet::new();
     let mut most: Option<Need> = None;
-    for (abs, _, page) in doc.pages() {
-        let effective = effective(doc, page);
-        let size = page.bounds().size();
-        // Pages of one size and preset take the same.
-        if !effective.trapped() || !seen.insert((size.width.to_bits(), size.height.to_bits(), effective.preset.clone())) {
+    for sheet in sheets.iter().filter(|sheet| sheet.traps(dpi)) {
+        let Some(page) = sheet.areas.first().map(|area| area.page) else { continue };
+        // Sheets of one size and the same presets take the same.
+        let presets: Vec<String> = sheet.areas.iter().map(|area| area.effective.preset.clone()).collect();
+        if !seen.insert((sheet.size.0.to_bits(), sheet.size.1.to_bits(), presets)) {
             continue;
         }
-        let sheet = single(doc, abs + 1, page, effective);
-        let Some(area) = sheet.areas.first() else { continue };
-        let (pixels, dpi) = plate_size(area.rect.width(), area.rect.height(), dpi);
-        let estimate = Estimate::new(&sheet, dpi, pixels, inks).map_err(|e| format!("page {}: {e}", abs + 1))?;
+        let estimate = Estimate::new(sheet, dpi, inks).map_err(|e| format!("page {page}: {e}"))?;
         if most.is_none_or(|most| estimate.memory > most.estimate.memory) {
-            most = Some(Need { page: abs + 1, dpi, estimate });
+            most = Some(Need { page, dpi: plate_size(sheet.size, dpi).1, estimate });
         }
     }
     Ok(most)
 }
 
-/// The checklist for `doc` on plates of `dpi`, in which preflight found `errors` errors.
-pub fn checklist(doc: &Document, dpi: f64, errors: usize) -> Vec<Item> {
+/// What the checklist is made for.
+#[derive(Clone, Copy, Debug)]
+pub struct Job {
+    /// Whether it prints separations, the only output that is trapped.
+    pub separations: bool,
+    pub spreads: bool,
+    /// The plate resolution asked for.
+    pub dpi: f64,
+    /// The errors preflight found.
+    pub errors: usize,
+}
+
+/// The checklist for printing `doc` as `job`.
+pub fn checklist(doc: &Document, job: Job) -> Vec<Item> {
+    let Job { separations, spreads, dpi, errors } = job;
     let item = |id, label: &str, state, text: String| Item { id, label: label.to_owned(), state, text };
     let mut out = Vec::new();
     if !AVAILABLE {
         out.push(item("engine", "Trapping", State::NotReady, UNAVAILABLE.to_owned()));
     }
+    out.push(if separations {
+        item("colorMode", "Color", State::Ready, "separations".into())
+    } else {
+        item("colorMode", "Color", State::NotReady, "choose Separations: composite output is never trapped".into())
+    });
     out.push(match errors {
         0 => item("preflight", "Document", State::Ready, "preflight finds no errors".into()),
         1 => item("preflight", "Document", State::Check, "preflight finds 1 error".into()),
         n => item("preflight", "Document", State::Check, format!("preflight finds {n} errors")),
     });
-    presets(doc, dpi, &mut out);
+    let sheets = printed_sheets(doc, spreads);
+    presets(doc, &sheets, dpi, &mut out);
     out.push(inks(doc));
-    out.push(match most_needed(doc, dpi) {
+    out.push(match most_needed(doc, &sheets, dpi) {
         Ok(Some(need)) => {
             let megabytes = need.estimate.memory.div_ceil(1 << 20);
             item("memory", "Memory", State::Ready, format!("needs about {megabytes} MB, most for page {}", need.page))
@@ -123,17 +121,17 @@ pub fn checklist(doc: &Document, dpi: f64, errors: usize) -> Vec<Item> {
 }
 
 /// A line for each preset a page uses, one for the pages whose preset can't be used, and one for the widths.
-fn presets(doc: &Document, dpi: f64, out: &mut Vec<Item>) {
-    let mut used: Vec<Effective> = Vec::new();
+fn presets(doc: &Document, sheets: &[Sheet], dpi: f64, out: &mut Vec<Item>) {
+    let mut used: Vec<&Effective> = Vec::new();
     let mut lowest = dpi;
-    for (_, _, page) in doc.pages() {
-        let effective = effective(doc, page);
-        if effective.trapped() {
-            let size = page.bounds().size();
-            lowest = lowest.min(plate_size(size.width, size.height, dpi).1);
-        }
-        if !used.iter().any(|u| u.preset == effective.preset) {
-            used.push(effective);
+    for sheet in sheets {
+        for area in &sheet.areas {
+            if area.effective.trapped() {
+                lowest = lowest.min(plate_size(sheet.size, dpi).1);
+            }
+            if !used.iter().any(|used| used.preset == area.effective.preset) {
+                used.push(&area.effective);
+            }
         }
     }
     let mut under_a_pixel = Vec::new();
@@ -152,7 +150,7 @@ fn presets(doc: &Document, dpi: f64, out: &mut Vec<Item>) {
     if !faults.is_empty() {
         out.push(Item { id: "assignments", label: "Page assignments".into(), state: State::Check, text: faults.join("; ") });
     }
-    if used.iter().any(Effective::trapped) {
+    if used.iter().any(|used| used.trapped()) {
         let (state, text) = if under_a_pixel.is_empty() {
             (State::Ready, format!("{lowest:.0} dpi is enough for the trap widths"))
         } else {

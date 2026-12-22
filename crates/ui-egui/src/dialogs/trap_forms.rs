@@ -40,8 +40,10 @@ pub(crate) const LOAD: Form = Form::new(load).width(420.0).fixed_size();
 
 /// What the panel and the options say while this version doesn't trap: of the document's presets, and of the user's,
 /// which no document gets by itself.
-const NO_ENGINE: &str = "Note: trapping isn't built into this version yet. Presets are saved with the document but change no output.";
-const NO_ENGINE_USER: &str = "Note: trapping isn't built into this version yet. Trap presets change no output.";
+const NO_ENGINE: &str = "Note: the web version doesn't print separations, the only output that is trapped. Presets are saved with the document but change no output here.";
+const NO_ENGINE_USER: &str = "Note: the web version doesn't print separations, the only output that is trapped. Trap presets change no output here.";
+/// What they say where separations are trapped.
+const TRAPPED: &str = "Used when separations print with Trapping set to Application Built-In in the Output section of Print. Composite output and PDF export are never trapped.";
 /// The prefix of the draft fields that hold edited settings.
 const EDIT: &str = "s.";
 /// The widest trap the built-in engine makes, in points.
@@ -57,16 +59,13 @@ pub(crate) fn title(d: &Dialog) -> &'static str {
     }
 }
 
-/// The line that says the document's trap presets change no output, while that is so.
+/// The line that says which output the document's trap presets change.
 pub(crate) fn engine_note(ui: &mut Ui, lang: &str) {
     note_line(ui, lang, NO_ENGINE);
 }
 
 fn note_line(ui: &mut Ui, lang: &str, note: &str) {
-    if trapping::AVAILABLE {
-        return;
-    }
-    let note = tr(lang, note).to_owned();
+    let note = tr(lang, if trapping::AVAILABLE { TRAPPED } else { note }).to_owned();
     Row::new().id_salt("trap_engine_note").fill_width().show(ui, |ui, _| {
         Icon::new(IconSpec::svg(crate::icons::id("info"))).id_salt("trap_engine_note_icon").show(ui);
         let shown = Text::new(note.clone()).role(TypeRole::Caption).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);

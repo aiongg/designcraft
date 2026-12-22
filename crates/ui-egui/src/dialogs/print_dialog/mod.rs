@@ -30,6 +30,7 @@ mod summary;
 #[cfg(test)]
 mod tests;
 mod textures;
+mod trapping;
 
 /// The dialog's id.
 pub(crate) const ID: &str = "print";
@@ -168,6 +169,8 @@ pub(super) fn defaults() -> Value {
         "flip": "none",
         "negative": false,
         "simulateOverprint": false,
+        "trapping": "off",
+        "trapChecklist": false,
         "compressImages": false,
         "sendData": "all",
         "outputResolution": DEFAULT_PRINT_OUTPUT_RESOLUTION,

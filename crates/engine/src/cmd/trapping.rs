@@ -26,7 +26,7 @@ const LOAD: &str = "trap.presetLoad";
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(query "trap.status", "Trapping Status", [], None,
-        "{} → {engine: none|builtIn (what traps separated output: `none` means trap presets are saved but change no output), presets: how many the active document has of its own, unreadable?: how many more it holds that this version can't read}",
+        "{} → {engine: none|builtIn (what traps separations printed with file.print's `trapping`; composite output and PDF export are never trapped. `none`, on the web, which doesn't print: trap presets are saved but change no output), presets: how many the active document has of its own, unreadable?: how many more it holds that this version can't read}",
         always, |s, _| {
             let presets = s.active().map_or(0, |st| trapping::rows(&st.doc).iter().filter(|r| !r.built_in).count());
             let unreadable = s.active().map_or(0, |st| trapping::unreadable(&st.doc));
@@ -118,7 +118,7 @@ fn row(usage: &trapping::Usage, r: &trapping::Row) -> Value {
     v
 }
 
-/// `result` with the warning that nothing traps yet, while that is so.
+/// `result` with the warning that nothing traps, where that is so.
 fn saved(mut result: Value) -> Value {
     if !trapping::AVAILABLE {
         warn(&mut result, trapping::UNAVAILABLE.to_owned());

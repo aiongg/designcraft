@@ -45,7 +45,7 @@ const PENDING_PROFILE: &str = "_pendingProfile";
 static OPENINGS: AtomicU64 = AtomicU64::new(0);
 
 /// [`designcraft_engine::trapping::UNAVAILABLE`] as a sentence.
-const NO_TRAPPING: &str = "Trapping isn't built into this version yet: trap presets change no output.";
+const NO_TRAPPING: &str = "The web version doesn't print separations, the only output that is trapped: trap presets change no output here.";
 
 /// How a dialog changes a preset of a kind in its own dialog: `new` with nothing chosen, `edit` on the named user
 /// preset so its Save Preset replaces it, `copy` on the settings of a built-in's or a document's preset with a free

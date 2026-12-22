@@ -74,6 +74,7 @@ pub const PRINT_KEYS: &[&str] = &[
     "plateResolution",
     "dotShape",
     "separationsOutput",
+    "trapping",
     "simulateOverprint",
     "paper",
     "orientation",

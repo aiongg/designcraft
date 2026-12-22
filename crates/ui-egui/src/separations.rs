@@ -36,12 +36,12 @@ pub struct Separations {
     /// doesn't print one ignores it.
     pub hidden: Vec<String>,
     /// Show Traps: the plates as they are after trapping. Off until chosen, and with the preview;
-    /// always off while [`designcraft_engine::trapping::AVAILABLE`] is false.
+    /// always off while [`designcraft_engine::trapping::PREVIEWED`] is false.
     pub traps: bool,
 }
 
 /// Why Show Traps can't be turned on, while that is so.
-pub(crate) const NO_TRAPS: &str = "Trapping isn't built into this version yet";
+pub(crate) const NO_TRAPS: &str = "This version doesn't show traps in the preview yet; they are made when separations print with Trapping on";
 
 /// The percentages Ink Limit and Rich Black start from when they are chosen: the last ones used.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -17,9 +17,11 @@ use serde_json::{Value, json};
 
 use super::super::color::ColorMode;
 use super::super::grayscale::{luma, page_name};
+use super::traps::PageTraps;
 use super::{DOT_SHAPES, Film, JobInk, PIXELS_PER_CELL, Pages, Separation, same_ink};
 use crate::halftone::{DotShape, Screen};
 use crate::separations::{lowered, printing_condition};
+use crate::trapping::plates::Sheet;
 
 /// A refusal in plain text; the command that asked puts its name to it.
 type Result<T> = std::result::Result<T, String>;
@@ -34,6 +36,8 @@ pub(crate) struct Made {
     pub(crate) sources: Vec<usize>,
     /// What `file.print` reports of each page of the job, for plates and proofs.
     pub(crate) reports: Vec<Value>,
+    /// What it reports of the traps of each page.
+    pub(crate) traps: Vec<Value>,
     pub(crate) warnings: Vec<String>,
 }
 
@@ -85,32 +89,42 @@ pub(crate) struct PlateMaker<'a> {
 }
 
 impl PlateMaker<'_> {
-    /// The pages for those of `pdf`, which `names` names, in a PDF titled `title`.
-    pub(crate) fn make(&self, pdf: &[u8], title: &str, names: &[String]) -> Result<Made> {
+    /// The pages for those of `pdf`, which `names` names, in a PDF titled `title`. `sheets` says what traps each page of
+    /// `pdf`, in a job with traps.
+    pub(crate) fn make(&self, pdf: &[u8], title: &str, names: &[String], sheets: Option<&[Sheet]>) -> Result<Made> {
         let sizes = designcraft_render::PrintPages::open(pdf).map_err(|e| format!("cannot read print pages: {e}"))?.sizes();
         let (fallback, _) = printing_condition(&cms::for_document(&self.doc.color_profiles));
         let options = Options { overprint: true, fallback };
         let mut out = RasterPdf::default();
-        let (mut reports, mut warnings, mut sources) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut reports, mut traps, mut warnings, mut sources) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        // A list for other pages than these would trap them with each other's presets.
+        let sheets = sheets.map(|sheets| if sheets.len() == sizes.len() { sheets } else { &[] });
         for (index, points) in sizes.into_iter().enumerate() {
             let name = page_name(names, index);
             let mut sink = PageSink::new(self, press(pdf, index, &options)?);
-            // Bands reach the sink from the top down and unscreened. A step that changes them, as
-            // trapping does, goes between: it may hold bands back, if it hands on every one, in
-            // order, before `finish`.
+            // Bands reach the sink from the top down and unscreened. The traps go in between: that step holds
+            // rows back and hands on every one, in order, before `finish`.
+            let mut step = PageTraps::new(self.doc, sheets, pdf, index, self.settings.dpi, &options.fallback);
             let mut sunk = Ok(());
             craft_prepress::plates_in_bands(pdf, index, self.settings.dpi as f32, &options, |band| {
-                sunk = sink.band(&band);
+                sunk = step.band(&band, |band| sink.band(band));
                 if sunk.is_ok() { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
             })
             .map_err(|e| format!("page {name} can't be separated: {e}"))?;
             sunk.map_err(|e| format!("page {name}: {e}"))?;
+            let trapped = step.finish().map_err(|e| format!("page {name}: {e}"))?;
+            traps.extend(trapped.report);
             let done = sink.finish(&mut out, points).map_err(|e| format!("page {name}: {e}"))?;
             sources.resize(out.pages(), index);
-            for warning in done.warnings {
+            for warning in done.warnings.into_iter().chain(trapped.warnings) {
                 let warning = format!("page {name} {warning}");
                 if !warnings.contains(&warning) {
                     warnings.push(warning);
+                }
+            }
+            for note in trapped.notes {
+                if !warnings.contains(&note) {
+                    warnings.push(note);
                 }
             }
             if let Some(mut report) = done.report {
@@ -120,7 +134,7 @@ impl PlateMaker<'_> {
         }
         let pages = out.pages();
         let pdf = if pages == 0 { None } else { Some(out.finish(title).map_err(|e| e.to_string())?) };
-        Ok(Made { pdf, pages, sources, reports, warnings })
+        Ok(Made { pdf, pages, sources, reports, traps, warnings })
     }
 }
 
