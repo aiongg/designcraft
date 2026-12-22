@@ -1,6 +1,6 @@
 //! Spreads, pages, margins, columns, guides; parent ("master") spreads; sections.
 
-use designcraft_geom::Rect;
+use designcraft_geom::{Rect, Vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::attrs::NumberStyle;
@@ -31,16 +31,26 @@ pub struct Columns {
     /// Custom column positions (after dragging column guides); `None` = evenly spaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub positions: Option<Vec<f64>>,
+    /// Column Direction › Vertical: the columns are bands across the margin box, stacked from top to bottom, and the
+    /// page's baseline grid is drawn upright. Positions are then measured down from the top margin.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vertical: bool,
 }
 
 impl Default for Columns {
     fn default() -> Self {
-        Columns { count: 1, gutter: 12.0, positions: None }
+        Columns { count: 1, gutter: 12.0, positions: None, vertical: false }
     }
 }
 
 /// The most columns a page can have, as in InDesign.
 pub const MAX_COLUMNS: u32 = 216;
+
+/// The longest side a page can have, in points: 216 in.
+pub const MAX_PAGE_SIDE: f64 = 15552.0;
+
+/// Past this side, 200 in, a page may not print or export: commands that set a page size say so.
+pub const LARGE_PAGE_SIDE: f64 = 14400.0;
 
 /// How far, in points, the first and last custom column positions may sit from the margin box's
 /// edges: room for float noise in files and page arithmetic, far less than any dragged guide.
@@ -62,7 +72,8 @@ pub fn valid_column_positions(positions: &[f64], count: u32, margin_width: f64) 
 }
 
 impl Columns {
-    /// The custom positions when they are valid for a margin box `margin_width` wide (see
+    /// The custom positions when they are valid for columns across `margin_width`, the page's
+    /// [`Page::column_extent`] (see
     /// [`valid_column_positions`]). Anything else means the columns are evenly spaced: a stored set
     /// that no longer fits (a page resized after the drag, a hostile file) is not drawn.
     pub fn valid_positions(&self, margin_width: f64) -> Option<&[f64]> {
@@ -109,8 +120,12 @@ impl Columns {
     /// they stay ascending. Count and gutter stay; positions that are not valid (see
     /// [`Columns::valid_positions`]) become `None`, the even split, which mirrors onto itself.
     pub fn mirrored(&self, margin_width: f64) -> Columns {
+        // Bands stacked from top to bottom are the same on both sides of the spine.
+        if self.vertical {
+            return self.clone();
+        }
         let positions = self.valid_positions(margin_width).map(|p| p.iter().rev().map(|&v| inside(margin_width - v, margin_width)).collect());
-        Columns { count: self.count, gutter: self.gutter, positions }
+        Columns { count: self.count, gutter: self.gutter, positions, vertical: false }
     }
 }
 
@@ -198,6 +213,10 @@ pub struct Page {
     /// Page tool › Show Parent Page Overlay: the parent page's size drawn over this page.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub show_parent_overlay: bool,
+    /// How far the parent's items are moved on this page from where the parent has them, in points
+    /// to the right and down ([`Page::parent_shift`]).
+    #[serde(default, skip_serializing_if = "is_no_offset")]
+    pub parent_offset: [f64; 2],
     /// Window › Interactive › Page Transitions (the spread's first page holds the spread's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transition: Option<PageTransition>,
@@ -212,6 +231,10 @@ pub struct Page {
 
 fn is_zero_u8(v: &u8) -> bool {
     *v == 0
+}
+
+fn is_no_offset(v: &[f64; 2]) -> bool {
+    *v == [0.0; 2]
 }
 
 /// A page transition for interactive PDF.
@@ -320,6 +343,11 @@ impl Page {
         }
         self.x = x;
     }
+    /// [`Page::parent_offset`] as a movement; none for one that is no number.
+    pub fn parent_shift(&self) -> Vec2 {
+        let [x, y] = self.parent_offset.map(|v| if v.is_finite() { v } else { 0.0 });
+        Vec2::new(x, y)
+    }
     pub fn bounds(&self) -> Rect {
         Rect::new(self.x, 0.0, self.x + self.width, self.height)
     }
@@ -342,7 +370,7 @@ impl Page {
         if (self.side == PageSide::Left) == (src.side == PageSide::Left) {
             src.columns.clone()
         } else {
-            src.columns.mirrored(src.margin_rect().width())
+            src.columns.mirrored(src.column_extent())
         }
     }
     /// The live area inside the margins.
@@ -351,11 +379,20 @@ impl Page {
         let b = self.bounds();
         Rect::new(b.x0 + l, b.y0 + self.margins.top, (b.x1 - r).max(b.x0 + l), (b.y1 - self.margins.bottom).max(b.y0 + self.margins.top))
     }
-    /// Column rects within the margins: the custom positions when the column guides have been
-    /// dragged and still fit the margin box (see [`valid_column_positions`]), otherwise an even
-    /// split.
+    /// How far the columns reach together: across the margin box, or down it when they are stacked.
+    pub fn column_extent(&self) -> f64 {
+        let m = self.margin_rect();
+        if self.columns.vertical { m.height() } else { m.width() }
+    }
+    /// Column rects within the margins, from left to right, or from top to bottom when they are stacked: the custom
+    /// positions when the column guides have been dragged and still fit the margin box (see
+    /// [`valid_column_positions`]), otherwise an even split.
     pub fn column_rects(&self) -> Vec<Rect> {
         let m = self.margin_rect();
+        if self.columns.vertical {
+            let edges = self.columns.edges(m.height());
+            return edges.as_chunks::<2>().0.iter().map(|&[a, b]| Rect::new(m.x0, m.y0 + a, m.x1, m.y0 + b)).collect();
+        }
         let w = m.width();
         match self.columns.valid_positions(w) {
             Some(p) => p.as_chunks::<2>().0.iter().map(|&[a, b]| Rect::new(m.x0 + inside(a, w), m.y0, m.x0 + inside(b, w), m.y1)).collect(),
@@ -624,7 +661,7 @@ mod tests {
             height: 792.0,
             x,
             margins: Margins { top: 36.0, bottom: 36.0, inside: 54.0, outside: 36.0 },
-            columns: Columns { count: 2, gutter: 12.0, positions: None },
+            columns: Columns { count: 2, gutter: 12.0, positions: None, vertical: false },
             local_margins: false,
             parent: None,
             side,
@@ -636,7 +673,20 @@ mod tests {
             view_rotation: 0,
             color_label: None,
             show_parent_overlay: false,
+            parent_offset: [0.0; 2],
         }
+    }
+
+    /// A page without a parent offset or stacked columns is stored without them, as pages were before they had either.
+    #[test]
+    fn the_parent_offset_and_the_column_direction_are_stored_only_when_set() {
+        let plain = page(PageSide::Single, 0.0);
+        let stored = serde_json::to_value(&plain).unwrap();
+        assert!(stored.get("parentOffset").is_none() && stored["columns"].get("vertical").is_none(), "{stored}");
+        assert_eq!(serde_json::from_value::<Page>(stored).unwrap(), plain);
+        let mut set = plain;
+        (set.parent_offset, set.columns.vertical) = ([30.0, -10.0], true);
+        assert_eq!(serde_json::from_value::<Page>(serde_json::to_value(&set).unwrap()).unwrap(), set);
     }
 
     #[test]
@@ -697,7 +747,7 @@ mod tests {
 
         // A count outside 1..=216 has no valid positions, however many are given.
         for count in [0, 217, u32::MAX] {
-            let c = Columns { count, gutter: 0.0, positions: Some(vec![0.0, w]) };
+            let c = Columns { count, gutter: 0.0, positions: Some(vec![0.0, w]), vertical: false };
             assert!(c.valid_positions(w).is_none(), "{count}");
         }
     }
@@ -707,7 +757,7 @@ mod tests {
     #[test]
     fn with_gutter_moved_moves_a_gutter_pair_and_clamps() {
         // Three columns across 450 with gutter 15: 0 140 155 295 310 450.
-        let c = Columns { count: 3, gutter: 15.0, positions: None };
+        let c = Columns { count: 3, gutter: 15.0, positions: None, vertical: false };
         let even = c.edges(450.0);
         assert_eq!(even, vec![0.0, 140.0, 155.0, 295.0, 310.0, 450.0]);
 
@@ -728,7 +778,7 @@ mod tests {
         assert_eq!(c.with_gutter_moved(450.0, 2, 100.0), None);
         assert_eq!(c.with_gutter_moved(450.0, usize::MAX, 100.0), None);
         assert_eq!(c.with_gutter_moved(450.0, 0, f64::NAN), None);
-        assert_eq!(Columns { count: 1, gutter: 12.0, positions: None }.with_gutter_moved(450.0, 0, 100.0), None);
+        assert_eq!(Columns { count: 1, gutter: 12.0, positions: None, vertical: false }.with_gutter_moved(450.0, 0, 100.0), None);
         assert_eq!(c.with_gutter_moved(f64::NAN, 0, 100.0), None);
     }
 
@@ -736,11 +786,11 @@ mod tests {
     /// invalid set becomes the even split.
     #[test]
     fn mirrored_columns_reflect_across_the_margin_box() {
-        let two = Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 130.0, 540.0]) };
+        let two = Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 130.0, 540.0]), vertical: false };
         assert_eq!(two.mirrored(540.0), Columns { positions: Some(vec![0.0, 410.0, 440.0, 540.0]), ..two.clone() });
         assert_eq!(two.mirrored(540.0).mirrored(540.0), two);
 
-        let three = Columns { count: 3, gutter: 10.0, positions: Some(vec![0.0, 50.0, 60.0, 200.0, 210.0, 300.0]) };
+        let three = Columns { count: 3, gutter: 10.0, positions: Some(vec![0.0, 50.0, 60.0, 200.0, 210.0, 300.0]), vertical: false };
         let m = three.mirrored(300.0);
         assert_eq!(m.positions, Some(vec![0.0, 90.0, 100.0, 240.0, 250.0, 300.0]));
         assert!(m.valid_positions(300.0).is_some());
@@ -755,7 +805,7 @@ mod tests {
 
         // A left page takes a right page's columns mirrored, a page on the same side as they are.
         let mut r = page(PageSide::Right, 612.0);
-        r.columns = Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 130.0, 522.0]) };
+        r.columns = Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 130.0, 522.0]), vertical: false };
         let l = page(PageSide::Left, 0.0);
         assert_eq!(l.columns_from(&r).positions, Some(vec![0.0, 392.0, 422.0, 522.0]));
         assert_eq!(page(PageSide::Right, 0.0).columns_from(&r), r.columns);

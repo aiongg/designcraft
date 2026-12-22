@@ -223,6 +223,15 @@ impl BaselineGrid {
             GridRelative::TopMargin => self.start + page.margins.top,
         }
     }
+
+    /// [`Self::origin`] of the upright grid of a page with stacked columns, measured from the page's right edge to the
+    /// left, as upright lines follow each other: `start` from the edge or from the right margin.
+    pub fn origin_from_right(&self, page: &page::Page) -> f64 {
+        match self.relative_to {
+            GridRelative::TopOfPage => self.start,
+            GridRelative::TopMargin => self.start + page.left_right_margins().1,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

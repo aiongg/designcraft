@@ -371,6 +371,39 @@ pub fn current_page(app: &DesignApp) -> Option<usize> {
     Some(app.session.active()?.doc.first_page_of_spread(si) + pi)
 }
 
+/// The page the Page tool has selected on the canvas shown. Only this one takes the tool's page settings.
+pub fn selected_page(app: &DesignApp) -> Option<(SpreadRef, usize)> {
+    let st = app.session.active()?;
+    st.canvas_layout().selected_page(&st.doc, &st.selection)
+}
+
+/// Shows the page the Page tool selected by key and says its name.
+pub(super) fn follow_selected_page(app: &mut DesignApp, ctx: &egui::Context) {
+    let Some((sr, pi)) = selected_page(app) else { return };
+    let Some(st) = app.session.active() else { return };
+    let said = match sr {
+        SpreadRef::Doc(si) => {
+            let name = app.session.page_label(st.doc.first_page_of_spread(si) + pi);
+            crate::i18n::tr(&app.ui.language, "Page {page} selected").replace("{page}", &name)
+        }
+        SpreadRef::Parent(_) => {
+            let label = st.doc.spread(sr).and_then(|sp| sp.parent.as_ref()).map(|i| i.label()).unwrap_or_default();
+            crate::i18n::tr(&app.ui.language, "Page {page} of parent {parent} selected")
+                .replace("{page}", &(pi + 1).to_string())
+                .replace("{parent}", &label)
+        }
+    };
+    let page = st.canvas_layout().spread_page_rect(&st.doc, sr, pi);
+    let inside = page.zip(app.view().copied()).zip(app.canvas_rect).is_some_and(|((page, v), r)| {
+        let (w, h) = (r.width() as f64 / v.zoom, r.height() as f64 / v.zoom);
+        page.x0 >= v.origin.x && page.y0 >= v.origin.y && page.x1 <= v.origin.x + w && page.y1 <= v.origin.y + h
+    });
+    if !inside {
+        centre_spread_page(app, sr, pi);
+    }
+    craft_ui_widgets::contract::announce(ctx, said, craft_ui_widgets::contract::Politeness::Polite);
+}
+
 /// The Page tool selection, or the current page, without crossing canvas modes.
 pub fn page_target(app: &DesignApp) -> Option<(SpreadRef, usize)> {
     let st = app.session.active()?;

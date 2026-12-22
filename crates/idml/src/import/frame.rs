@@ -35,7 +35,9 @@ pub(super) fn margins_of(m: &craft_idml::model::MarginPreference) -> (Margins, C
     let count = m.column_count().unwrap_or(1.0).clamp(1.0, f64::from(designcraft_doc::MAX_COLUMNS)) as u32;
     let gutter = m.column_gutter().unwrap_or(12.0);
     let positions = m.column_positions(2 * count as usize + 1).and_then(|pos| custom_columns(&pos, count, gutter));
-    (margins, Columns { count, gutter, positions })
+    // Any other value, or none, is side by side.
+    let vertical = m.values.get("ColumnDirection") == Some("Vertical");
+    (margins, Columns { count, gutter, positions, vertical })
 }
 
 pub(super) fn margins_of_el(m: &El) -> (Margins, Columns) {
@@ -53,16 +55,16 @@ fn custom_columns(pos: &[f64], count: u32, gutter: f64) -> Option<Vec<f64>> {
     if !designcraft_doc::valid_column_positions(pos, count, width) {
         return None;
     }
-    let even = Columns { count, gutter, positions: None }.edges(width);
+    let even = Columns { count, gutter, positions: None, vertical: false }.edges(width);
     // The tolerance only absorbs float noise in InDesign's arithmetic; a dragged guide moves far more.
     pos.iter().zip(&even).any(|(a, b)| (a - b).abs() > 1e-4).then(|| pos.to_vec())
 }
 
-/// `columns` with custom positions only when they fit the margin box of a `page_width`-wide page
-/// with these margins (the box's width doesn't depend on which side of the spine it is).
-pub(super) fn fit_columns(mut columns: Columns, margins: &Margins, page_width: f64) -> Columns {
-    let width = (page_width - margins.inside - margins.outside).max(0.0);
-    if columns.valid_positions(width).is_none() {
+/// `columns` with custom positions only when they fit the margin box of a page of `size` (width, height)
+/// with these margins (the box's size doesn't depend on which side of the spine it is).
+pub(super) fn fit_columns(mut columns: Columns, margins: &Margins, (width, height): (f64, f64)) -> Columns {
+    let extent = if columns.vertical { height - margins.top - margins.bottom } else { width - margins.inside - margins.outside };
+    if columns.valid_positions(extent.max(0.0)).is_none() {
         columns.positions = None;
     }
     columns

@@ -938,6 +938,15 @@ fn the_page_tool_has_its_own_control_panel() {
     // Pages don't move within their spread, so there is no "Objects Move with Page" option.
     assert!(h.query_by_label("Objects Move with Page").is_none());
     assert_eq!(crate::panels::properties::preset_name(252.0, 144.0), "US Business Card");
+    // Only a page selected on the canvas takes the settings: not the one in view, nor one picked in the Pages panel.
+    let hint = "Click a page to select it.";
+    let off = |h: &egui_kittest::Harness<'static, test_window::Window>| {
+        h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Show Parent Page Overlay").accesskit_node().is_disabled()
+    };
+    assert!(off(&h) && h.query_by_label(hint).is_some());
+    h.state_mut().app.run("layout.selectPage", serde_json::json!({"page": 1})).unwrap();
+    h.run_steps(4);
+    assert!(!off(&h) && h.query_by_label(hint).is_none());
     h.get_by_label("Show Parent Page Overlay").click();
     h.run_steps(4);
     assert!(h.state().app.session.doc().unwrap().doc.spreads[0].pages[0].show_parent_overlay);
@@ -1624,9 +1633,12 @@ fn parent_resize_panel(properties: bool) {
             app,
         );
         h.run_steps(3);
+        let a = before.parents[0].id.0;
+        h.state_mut().run("layout.selectParentPage", json!({"parent": a, "page": 0})).unwrap();
+        h.run_steps(3);
         edit_parent_resize_field(&mut h, "33p4", "500 pt");
         let d = &h.state().session.doc().unwrap().doc;
-        assert_eq!(d.parents[0].pages[0].width, 500.0, "the parent page in view must change");
+        assert_eq!(d.parents[0].pages[0].width, 500.0, "the selected parent page must change");
         assert_eq!(d.spreads, before.spreads);
         assert_eq!(d.parents[1], before.parents[1]);
         let b = before.parents[1].id.0;

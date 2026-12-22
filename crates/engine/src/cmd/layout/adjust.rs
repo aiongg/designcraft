@@ -93,7 +93,8 @@ pub(crate) fn margin_boxes(d: &Document) -> Vec<PageBox> {
                     bounds,
                     margin: pg.margin_rect(),
                     bleed: Rect::new(bounds.x0 - left, bounds.y0 - top, bounds.x1 + right, bounds.y1 + bottom),
-                    columns: pg.column_rects().iter().map(|c| (c.x0, c.x1)).collect(),
+                    // Stacked columns are all as wide as the margin box.
+                    columns: pg.column_rects().iter().map(|c| (c.x0, c.x1)).take(if pg.columns.vertical { 1 } else { usize::MAX }).collect(),
                     guide_positions: pg.guides.iter().map(|g| g.position).collect(),
                 }
             })

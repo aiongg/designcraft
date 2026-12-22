@@ -110,7 +110,7 @@ fn activate_inner(app: &mut DesignApp, id: &str, params: &Value) {
         return;
     }
     if params.is_null() && id == "layout.marginsAndColumns" {
-        crate::dialogs::open_margins_and_columns(app);
+        crate::dialogs::margins_form::open(app);
         return;
     }
     if params.is_null() && id == "layout.adjustment" {

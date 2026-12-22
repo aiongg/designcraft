@@ -64,7 +64,7 @@ pub(crate) fn parent_items(d: &Document, page: usize) -> Option<Vec<(ItemId, Vec
     if d.shown_parent_pages(sr, pi).is_empty() {
         return None;
     }
-    Some(d.shown_parent_items(sr, pi).into_iter().map(|s| (s.item.id, Vec2::new(s.dx, 0.0))).collect())
+    Some(d.shown_parent_items(sr, pi).into_iter().map(|s| (s.item.id, s.shift)).collect())
 }
 
 /// Put local copies of `picked` (from [`parent_items`]) on document page `page`, each hiding the

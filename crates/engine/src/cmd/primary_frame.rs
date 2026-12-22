@@ -23,8 +23,8 @@ pub(super) fn continue_on_page(d: &mut Document, page: usize, before: ItemId) ->
     if !d.item(before).and_then(|it| it.overrides).is_some_and(|o| primary.contains_key(&o)) {
         return Ok(None);
     }
-    let Some((parent, dx)) = d.primary_frame_for_page(page) else { return Ok(None) };
-    let Some(frame) = override_primary_frame(d, page, (parent, Vec2::new(dx, 0.0)))? else { return Ok(None) };
+    let Some(parent) = d.primary_frame_for_page(page) else { return Ok(None) };
+    let Some(frame) = override_primary_frame(d, page, parent)? else { return Ok(None) };
     // The page shows the text of the thread, not the text the parent's frame holds.
     if let Some(sid) = d.item(frame).and_then(|it| it.text_frame()).map(|t| t.story) {
         let mut empty = Story::new(sid);
@@ -86,7 +86,7 @@ pub(super) fn apply_parent(d: &mut Document, pages: &[usize], parent: Option<Spr
             }
         }
         match flowing {
-            Some(((to, dx), (frame, from))) => replace_frame(d, page, (frame, sid), from, (to, Vec2::new(dx, 0.0)))?,
+            Some((to, (frame, from))) => replace_frame(d, page, (frame, sid), from, to)?,
             None => unflowed.push(page),
         }
     }

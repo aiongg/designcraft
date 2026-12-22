@@ -1,4 +1,5 @@
 use super::adjust::{AdjustMode, AdjustOptions, LayoutSnapshot, adjust_layout, adjust_mode, with_report};
+use super::page_dims::{parse_page_dim, with_size_warnings};
 use super::{Result, SpreadId, Value, bad, json};
 
 /// A parent spread named by prefix, label (`A-Parent`) or index.
@@ -108,12 +109,7 @@ pub(super) fn parent_pages_param(cmd: &str, p: &Value) -> Result<Option<usize>> 
 
 /// A page dimension parameter (`width` or `height`) in points: finite, `0 < size ≤ 216 in`.
 fn parent_dim_param(cmd: &str, p: &Value, key: &str) -> Result<Option<f64>> {
-    let Some(v) = p.get(key).filter(|v| !v.is_null()) else { return Ok(None) };
-    let x = v
-        .as_f64()
-        .filter(|x| x.is_finite() && *x > 0.0 && *x <= 15552.0)
-        .ok_or_else(|| bad(cmd, format!("{key}: page size out of range (0 < size ≤ 216 in)")))?;
-    Ok(Some(x))
+    if p.get(key).is_some_and(Value::is_null) { Ok(None) } else { parse_page_dim(cmd, p, key) }
 }
 
 /// A named page-size preset from `PRESETS` (case-insensitive).
@@ -179,7 +175,7 @@ pub(super) fn new_parent(s: &mut crate::Session, p: &Value) -> Result<Value> {
         if let (Some(src), Some(sp)) = (&src, d.parents.iter_mut().find(|x| x.id == id)) {
             for pg in &mut std::sync::Arc::make_mut(sp).pages {
                 let columns = pg.columns_from(src);
-                if columns.valid_positions(pg.margin_rect().width()).is_some() {
+                if columns.valid_positions(pg.column_extent()).is_some() {
                     pg.columns.positions = columns.positions;
                 }
             }
@@ -341,14 +337,7 @@ pub(in crate::cmd) fn parent_page_target(d: &designcraft_doc::Document, p: &Valu
 pub(super) fn parent_page_size(s: &mut crate::Session, p: &Value) -> Result<Value> {
     const ID: &str = "layout.parentPageSize";
     let (si, pi) = parent_page_target(&s.doc()?.doc, p, ID)?;
-    let size = |key| {
-        p.get(key)
-            .map(|v| {
-                v.as_f64().filter(|v| v.is_finite() && *v > 0.0 && *v <= 15552.0).ok_or_else(|| bad(ID, "page size out of range (0 < size ≤ 216 in)"))
-            })
-            .transpose()
-    };
-    let (w, h) = (size("width")?, size("height")?);
+    let (w, h) = (parse_page_dim(ID, p, "width")?, parse_page_dim(ID, p, "height")?);
     if w.is_none() && h.is_none() {
         return Err(bad(ID, "give width or height"));
     }
@@ -365,8 +354,8 @@ pub(super) fn parent_page_size(s: &mut crate::Session, p: &Value) -> Result<Valu
         d.sync_parent_margins();
         let opts = AdjustOptions::from(&d.settings.layout_adjustment);
         let adjusted = before.map(|b| adjust_layout(ID, d, &b, &opts)).transpose()?;
-        let adapted = rules.finish(d);
-        Ok(with_report(super::with_adapted(json!({"parent": d.parents[si].id.0, "page": pi}), adapted), mode, adjusted))
+        let result = super::with_adapted(json!({"parent": d.parents[si].id.0, "page": pi}), rules.finish(d));
+        Ok(with_size_warnings(with_report(result, mode, adjusted), w, h))
     })
 }
 
@@ -647,7 +636,7 @@ mod parent_tests {
     fn a_new_parent_keeps_dragged_columns() {
         let mut s = crate::Session::new();
         s.execute("file.new", &json!({"pages": 1})).unwrap();
-        let dragged = designcraft_doc::Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 130.0, 540.0]) };
+        let dragged = designcraft_doc::Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 130.0, 540.0]), vertical: false };
         // There is no command for dragging a column guide yet, so set what an import would leave.
         s.edit(|d, _| {
             let pg = &mut std::sync::Arc::make_mut(&mut d.spreads[0]).pages[0];

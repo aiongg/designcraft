@@ -695,7 +695,7 @@ fn canvas_events(app: &mut DesignApp, ui: &egui::Ui, wants_text: bool, vi: desig
             }
             egui::Event::Key { key, pressed: true, modifiers, .. } => {
                 let before = table_selection(app);
-                tool_key(app, key, modifiers, vi);
+                tool_key(app, key, modifiers, vi, Some(ui.ctx()));
                 announce_table_move(app, ui.ctx(), before);
             }
             _ => {}
@@ -770,8 +770,14 @@ fn announce_table_move(app: &DesignApp, ctx: &egui::Context, before: TableSelect
 }
 
 /// A key for the active tool (caret movement, nudging, Backspace); Escape it leaves alone
-/// deselects.
-fn tool_key(app: &mut DesignApp, key: egui::Key, modifiers: egui::Modifiers, vi: designcraft_engine::ViewInfo) {
+/// deselects. A page the Page tool selects by it is shown and named, for `ctx`'s screen reader.
+fn tool_key(
+    app: &mut DesignApp,
+    key: egui::Key,
+    modifiers: egui::Modifiers,
+    vi: designcraft_engine::ViewInfo,
+    ctx: Option<&egui::Context>,
+) {
     let k = match key {
         egui::Key::ArrowLeft => ToolKey::Left,
         egui::Key::ArrowRight => ToolKey::Right,
@@ -791,7 +797,12 @@ fn tool_key(app: &mut DesignApp, key: egui::Key, modifiers: egui::Modifiers, vi:
     let m = Mods { shift: modifiers.shift, alt: modifiers.alt, cmd: modifiers.command, ctrl: modifiers.ctrl, space: false };
     // An Escape the tool did not take deselects, as everywhere else, only with no gesture in progress.
     let busy = app.session.tool_busy();
+    let page_tool = app.session.tool_id() == "page";
+    let page_before = page_tool.then(|| super::view::selected_page(app));
     let handled = app.session.tool_key(k, m, vi).unwrap_or(false);
+    if let Some(ctx) = ctx.filter(|_| page_before.is_some_and(|before| before != super::view::selected_page(app))) {
+        super::view::follow_selected_page(app, ctx);
+    }
     if !handled && k == ToolKey::Escape && !busy {
         let _ = app.run("edit.deselectAll", json!({}));
     }
@@ -833,7 +844,8 @@ pub(crate) fn forwarded_keys(app: &mut DesignApp, events: Vec<egui::Event>, modi
             }
             (egui::Event::Key { key, pressed: true, modifiers, .. }, _) => {
                 let before = table_selection(app);
-                tool_key(app, key, modifiers, vi);
+                let ctx = app.egui_ctx.clone();
+                tool_key(app, key, modifiers, vi, ctx.as_ref());
                 announce_table_change_later(app, before);
                 continue;
             }

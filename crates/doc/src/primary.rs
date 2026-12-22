@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::ids::ItemId;
 use crate::item::Item;
 use crate::{Document, ParaFormat, SpreadRef};
+use designcraft_geom::Vec2;
 
 impl Item {
     /// Whether this is marked as a primary text frame. The mark means something only on an object
@@ -40,21 +41,19 @@ impl Document {
         self.parents.iter().enumerate().flat_map(frames).collect()
     }
 
-    /// The primary text frame document page `page` gets from its parent, and the x offset from its
+    /// The primary text frame document page `page` gets from its parent, and how far it moves from its
     /// parent spread to the page's spread. A parent without one of its own passes on the frame of
     /// the parent it is based on. The page's own overrides and its Hide Parent Items don't matter.
-    pub fn primary_frame_for_page(&self, page: usize) -> Option<(ItemId, f64)> {
+    pub fn primary_frame_for_page(&self, page: usize) -> Option<(ItemId, Vec2)> {
         let (si, pi) = self.page_loc(page)?;
-        let sr = SpreadRef::Doc(si);
-        let x = self.spread(sr)?.pages.get(pi)?.x;
         // Front to back; what a parent page overrides of the parents behind it doesn't show.
         let mut overridden = Vec::new();
-        for (ppi, ppage) in self.shown_parent_pages(sr, pi).into_iter().rev() {
+        for (ppi, ppage, shift) in self.shown_parent_pages_moved(SpreadRef::Doc(si), pi).into_iter().rev() {
             let Some(parent) = self.parents.get(ppi) else { continue };
             let Some(pg) = parent.pages.get(ppage) else { continue };
             let on_page = |it: &Item| parent.pages.len() < 2 || parent.page_at_x(it.bounds().center().x) == Some(ppage);
             if let Some(it) = parent.items.iter().rfind(|it| it.is_primary_text_frame() && on_page(it) && !overridden.contains(&it.id)) {
-                return Some((it.id, x - pg.x));
+                return Some((it.id, shift));
             }
             overridden.extend(pg.overridden.iter().copied());
         }

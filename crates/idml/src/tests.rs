@@ -9,6 +9,7 @@ use super::*;
 
 mod assets;
 mod clipping;
+mod column_direction;
 mod decorations;
 mod facing_ltr;
 mod frame_grid;
@@ -18,6 +19,7 @@ mod liquid_guides;
 mod object_styles;
 mod override_pairs;
 mod page_numbers;
+mod parent_offset;
 mod rtl_binding;
 mod spread_rotation;
 mod variables;

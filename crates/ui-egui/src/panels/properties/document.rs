@@ -99,7 +99,7 @@ fn margins_and_columns(app: &mut DesignApp, d: &designcraft_doc::Document, sprea
     }
     // The dialog acts on the page in view, so not when the view didn't get there.
     if !app.hidden_spreads.alert_open() {
-        crate::menus::activate(app, "layout.marginsAndColumns", &Value::Null);
+        crate::dialogs::margins_form::open_on_page(app);
     }
 }
 
@@ -267,15 +267,23 @@ mod framework {
             return;
         }
         ui.add_space(3.0);
-        // Preset and orientation, then W and H: this page alone.
-        let mut size = preset_row(ui, &lang, "page", pg.width, pg.height);
-        ui.add_space(3.0);
-        let b = block(ui, 2.0 * FIELD_H + 5.0);
-        if let Some(s) = size_fields(ui, &lang, "page", b, (pg.width, pg.height), u) {
-            size = Some(s);
-        }
+        // Preset and orientation, then W and H: this page alone. The Page tool sets the page it selected, never the one
+        // that happens to be in view.
+        let settable = app.session.tool_id() != "page" || crate::canvas::selected_page(app).is_some();
+        let size = ui
+            .add_enabled_ui(settable, |ui| {
+                let picked = preset_row(ui, &lang, "page", pg.width, pg.height);
+                ui.add_space(3.0);
+                let b = block(ui, 2.0 * FIELD_H + 5.0);
+                size_fields(ui, &lang, "page", b, (pg.width, pg.height), u).or(picked)
+            })
+            .inner;
         if let Some(s) = size {
             set_page_size(app, &d, spread, page, s);
+        }
+        if !settable {
+            ui.add_space(3.0);
+            caption(ui, None, crate::i18n::tr(&lang, "Click a page to select it."));
         }
         if matches!(spread, designcraft_doc::SpreadRef::Parent(_)) {
             margin_section(app, ui);

@@ -37,7 +37,8 @@ pub(super) fn column_guide_at(app: &DesignApp, xf: &Xf, p: Pos2) -> Option<(Spre
     let tol = 3.0 / xf.zoom.max(1e-9);
     let hit = st.doc.spread(r)?.pages.iter().enumerate().find_map(|(pi, pg)| {
         let m = pg.margin_rect();
-        if sp.y < m.y0 - tol || sp.y > m.y1 + tol {
+        // The guides of stacked columns don't move.
+        if pg.columns.vertical || sp.y < m.y0 - tol || sp.y > m.y1 + tol {
             return None;
         }
         pg.column_rects().windows(2).enumerate().find_map(|(gi, w)| match w {

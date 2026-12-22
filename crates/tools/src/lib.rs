@@ -17,6 +17,7 @@ mod frame;
 mod gradient;
 pub mod layout;
 mod nav;
+pub mod parent_overlay;
 pub use nav::{LOCK_OFFSET_PX, PIN_OFFSET_PX, PLACE_DRAG_MIN};
 mod pen;
 mod pencil;
@@ -307,7 +308,7 @@ impl ToolContext<'_> {
             .find(|s| {
                 let it = s.item;
                 let layer = self.doc.layer(it.layer);
-                let at = sp - designcraft_geom::Vec2::new(s.dx, 0.0);
+                let at = sp - s.shift;
                 !it.locked && !it.hidden && !layer.is_some_and(|l| !l.visible || l.locked) && designcraft_doc::edit_pick(it, at, self.tol(4.0))
             })
             .map(|s| (page, s.item.id))

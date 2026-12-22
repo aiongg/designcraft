@@ -89,10 +89,11 @@ fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
                     let (label, label_from) = d.page_color_label(p);
                     json!({"index": abs, "name": d.page_name(abs), "bounds": [p.x, 0.0, p.x + p.width, p.height], "side": p.side,
                         "parent": p.parent.and_then(|pid| d.parents.iter().find(|x| x.id == pid)).and_then(|x| x.parent.as_ref()).map(|i| i.label()),
-                        "showParentItems": p.show_parent_items, "overridden": p.overridden,
+                        "showParentItems": p.show_parent_items, "parentOffset": p.parent_offset, "overridden": p.overridden,
                         "margins": p.margins, "columns": p.columns.count, "gutter": p.columns.gutter,
+                        "columnDirection": if p.columns.vertical { "vertical" } else { "horizontal" },
                         "colorLabel": label.map(|l| l.name()), "colorLabelFrom": label_from.name(),
-                        "customColumns": p.columns.valid_positions(p.margin_rect().width()).is_some(),
+                        "customColumns": p.columns.valid_positions(p.column_extent()).is_some(),
                         "columnRects": p.column_rects().iter().map(|r| [r.x0, r.y0, r.x1, r.y1]).collect::<Vec<_>>()})
                 }).collect::<Vec<_>>(),
                 "items": sp.items.iter().map(|i| item_json(i)).collect::<Vec<_>>(),

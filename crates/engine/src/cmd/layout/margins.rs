@@ -1,6 +1,6 @@
 use super::adjust::place::{Held, transform_item};
 use super::parents::parent_spread_index;
-use super::{Margins, Result, Session, Value, bad, has_doc, json};
+use super::{Result, Session, Value, bad, has_doc, json};
 
 /// The deepest nesting of groups and of notes and cells in stories that font scaling looks into.
 const MAX_ADJUST_DEPTH: usize = 64;
@@ -396,47 +396,20 @@ fn push_run(out: &mut Vec<designcraft_doc::CharRun>, len: usize, format: designc
     }
 }
 
-/// Apply the `margins`, `columns` and `gutter` params of `layout.marginsAndColumns` to one page.
-pub(super) fn set_margins_columns(pg: &mut designcraft_doc::Page, p: &Value) {
-    let width_before = pg.margin_rect().width();
-    match p.get("margins") {
-        Some(Value::Number(n)) => pg.margins = Margins::uniform(n.as_f64().unwrap_or(36.0)),
-        Some(v @ Value::Object(_)) => {
-            if let Ok(m) = serde_json::from_value(v.clone()) {
-                pg.margins = m;
-            }
-        }
-        _ => {}
-    }
-    scale_columns(pg, width_before);
-    // A new count or gutter re-divides the columns evenly: dragged column positions are what
-    // the new value replaces. The dialog always sends both, so an unchanged value keeps them.
-    if let Some(c) = p.get("columns").and_then(Value::as_u64) {
-        let c = u32::try_from(c).unwrap_or(u32::MAX).clamp(1, 216);
-        if c != pg.columns.count {
-            pg.columns.count = c;
-            pg.columns.positions = None;
-        }
-    }
-    if let Some(g) = p.get("gutter").and_then(Value::as_f64).filter(|g| g.is_finite()) {
-        let g = g.max(0.0);
-        if (g - pg.columns.gutter).abs() > GUTTER_TOLERANCE {
-            pg.columns.gutter = g;
-            pg.columns.positions = None;
-        }
-    }
-}
+/// Margin boxes that differ by less, in points, are the same size: measures go through a dialog's rounded text.
+const SAME_EXTENT: f64 = 0.01;
 
-/// Dragged column positions are measured across the margin box. When the box was
-/// `width_before` wide and now has another width, they scale with it, as InDesign's do; a set
-/// that doesn't scale into a valid one goes back to the even split rather than stay hidden.
-pub(super) fn scale_columns(pg: &mut designcraft_doc::Page, width_before: f64) {
-    let width = pg.margin_rect().width();
-    if (width - width_before).abs() <= GUTTER_TOLERANCE {
+/// Dragged column positions are measured across the margin box, or down it for stacked columns
+/// ([`designcraft_doc::Page::column_extent`]). When that was `extent_before` and is another length
+/// now, they scale with it, as InDesign's do; a set that doesn't scale into a valid one goes back
+/// to the even split rather than stay hidden.
+pub(super) fn scale_columns(pg: &mut designcraft_doc::Page, extent_before: f64) {
+    let extent = pg.column_extent();
+    if (extent - extent_before).abs() <= SAME_EXTENT {
         return;
     }
     let Some(positions) = pg.columns.positions.as_mut() else { return };
-    let factor = width / width_before;
+    let factor = extent / extent_before;
     if factor.is_finite() && factor > 0.0 {
         positions.iter_mut().for_each(|p| *p *= factor);
         // The ends sit exactly on the margins whatever the rounding.
@@ -444,25 +417,21 @@ pub(super) fn scale_columns(pg: &mut designcraft_doc::Page, width_before: f64) {
             *first = 0.0;
         }
         if let Some(last) = positions.last_mut() {
-            *last = width;
+            *last = extent;
         }
     }
-    if pg.columns.valid_positions(width).is_none() {
+    if pg.columns.valid_positions(extent).is_none() {
         pg.columns.positions = None;
     }
 }
 
-/// Gives `pg` the page width `width`, scaling its dragged columns with the margin box.
-pub(super) fn set_page_width(pg: &mut designcraft_doc::Page, width: f64) {
-    let before = pg.margin_rect().width();
-    pg.width = width;
+/// Gives `pg` the width and height given, scaling its dragged columns with the margin box.
+pub(super) fn set_page_size(pg: &mut designcraft_doc::Page, width: Option<f64>, height: Option<f64>) {
+    let before = pg.column_extent();
+    pg.width = width.unwrap_or(pg.width);
+    pg.height = height.unwrap_or(pg.height);
     scale_columns(pg, before);
 }
-
-/// How far a gutter may differ from the page's and still count as unchanged, in points. The
-/// dialog shows the gutter in the ruler unit, rounded (inches to four decimals: up to 0.0036 pt
-/// off), so an OK that leaves the field alone sends back a slightly different number.
-const GUTTER_TOLERANCE: f64 = 0.01;
 
 /// Column guides can be dragged: a document is open and View › Grids & Guides › Lock Column
 /// Guides is off.
@@ -493,6 +462,9 @@ pub(super) fn move_column_guide(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(CMD, "column guides are locked"));
         }
         let pg = d.spread_mut(r).ok_or_else(|| bad(CMD, "no such spread"))?.pages.get_mut(page).ok_or_else(|| bad(CMD, "no such page"))?;
+        if pg.columns.vertical {
+            return Err(bad(CMD, "the page's columns are stacked (column direction vertical): their guides don't move"));
+        }
         let m = pg.margin_rect();
         let count = pg.columns.count;
         if gutter.checked_add(1).is_none_or(|g| g >= count as usize) {
@@ -566,7 +538,7 @@ mod adjust_tests {
         let drag = |s: &mut Session| {
             s.edit(|d, _| {
                 let pg = &mut std::sync::Arc::make_mut(&mut d.spreads[0]).pages[0];
-                pg.columns = designcraft_doc::Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 130.0, 540.0]) };
+                pg.columns = designcraft_doc::Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 130.0, 540.0]), vertical: false };
                 Ok(())
             })
             .unwrap();
@@ -608,7 +580,7 @@ mod adjust_tests {
     const DRAGGED: [f64; 4] = [0.0, 100.0, 130.0, 540.0];
 
     fn dragged() -> designcraft_doc::Columns {
-        designcraft_doc::Columns { count: 2, gutter: 12.0, positions: Some(DRAGGED.to_vec()) }
+        designcraft_doc::Columns { count: 2, gutter: 12.0, positions: Some(DRAGGED.to_vec()), vertical: false }
     }
 
     /// `positions` are [`DRAGGED`] scaled from its 540 pt margin box to one `width` wide.

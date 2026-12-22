@@ -885,6 +885,35 @@ fn the_page_tool_draws_liquid_guides_from_the_rulers() {
     assert!(!g[1].liquid);
 }
 
+/// The arrow keys take the Page tool from page to page, and the view with it; Escape selects none.
+#[test]
+fn the_page_tools_arrow_keys_select_pages_and_show_them() {
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({"pages": 4, "facingPages": false})).unwrap();
+    app.session.set_tool("page");
+    let mut h = harness(app);
+    let selected = |h: &Harness<'_, DesignApp>| h.state().session.doc().unwrap().selection.page;
+    for (key, page) in [
+        (egui::Key::ArrowRight, 0),
+        (egui::Key::ArrowRight, 1),
+        (egui::Key::ArrowRight, 2),
+        (egui::Key::ArrowRight, 3),
+        (egui::Key::ArrowRight, 3),
+        (egui::Key::ArrowLeft, 2),
+    ] {
+        h.key_press(key);
+        h.run_steps(2);
+        assert_eq!(selected(&h), Some(page));
+        let app = h.state();
+        let at = app.session.active().unwrap().canvas_layout().page_rect(&app.session.doc().unwrap().doc, page).unwrap().center();
+        let r = app.canvas_rect.unwrap();
+        assert!(r.contains(Xf::new(r, app.view().unwrap()).to_screen(at)), "page {page} is in view");
+    }
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert_eq!(selected(&h), None);
+}
+
 /// Dragging a column guide with the Selection tool moves its gutter (one undo step); with
 /// column guides locked the same drag leaves the columns alone.
 #[test]
@@ -1010,8 +1039,9 @@ fn column_guides_are_picked_only_where_a_drag_can_move_them() {
     h.state_mut().run("layout.parents.edit", json!({"on": false})).unwrap();
     h.run_steps(2);
 
-    // Gutters wider than the margin box: the even split cannot be moved.
-    h.state_mut().run("layout.marginsAndColumns", json!({"pages": [0], "columns": 2, "gutter": 1000})).unwrap();
+    // Gutters wider than the margin box of a page made narrower: the even split cannot be moved.
+    h.state_mut().run("layout.marginsAndColumns", json!({"pages": [0], "columns": 2, "gutter": 400})).unwrap();
+    h.state_mut().run("layout.pageSize", json!({"pages": [1], "width": 300})).unwrap();
     h.run_steps(2);
     let x = h.state().session.active().unwrap().doc.spreads[0].pages[0].column_rects()[0].x1;
     assert!(hit(&h, SpreadRef::Doc(0), x).is_none());

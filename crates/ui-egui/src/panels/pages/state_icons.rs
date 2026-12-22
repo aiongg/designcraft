@@ -160,11 +160,10 @@ pub(super) fn page_states(doc: &Document, sr: SpreadRef) -> Vec<PageState> {
     }
     if !is_parent {
         for (at, page) in sp.pages.iter().enumerate().filter(|(_, p)| p.parent.is_some()) {
-            states[at].transparency |= doc.shown_parent_items(sr, at).iter().any(|shown| {
-                let bounds = shown.item.bounds();
-                shows_transparency(doc, shown.item)
-                    && reaches(page, designcraft_geom::Rect::new(bounds.x0 + shown.dx, bounds.y0, bounds.x1 + shown.dx, bounds.y1))
-            });
+            states[at].transparency |= doc
+                .shown_parent_items(sr, at)
+                .iter()
+                .any(|shown| shows_transparency(doc, shown.item) && reaches(page, shown.item.bounds() + shown.shift));
         }
     }
     states

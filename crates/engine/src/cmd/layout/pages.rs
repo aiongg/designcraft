@@ -1,5 +1,6 @@
 use super::adjust::{AdjustMode, AdjustOptions, LayoutSnapshot, adjust_layout, adjust_mode, with_report};
-use super::margins::set_page_width;
+use super::margins::set_page_size;
+use super::page_dims::{parse_page_dim, with_size_warnings};
 use super::{Result, Value, bad, json, str_param};
 use crate::cmd::liquid::{Adaptation, Adapted};
 
@@ -16,7 +17,7 @@ pub(super) fn page_size(s: &mut crate::Session, p: &Value) -> Result<Value> {
     if pages.is_empty() || pages.iter().any(|x| *x == 0 || *x > n) {
         return Err(bad(ID, "give `pages` (1-based)"));
     }
-    let (mut w, mut h) = (p.get("width").and_then(Value::as_f64), p.get("height").and_then(Value::as_f64));
+    let (mut w, mut h) = (parse_page_dim(ID, p, "width")?, parse_page_dim(ID, p, "height")?);
     if let Some(name) = str_param(p, "preset") {
         let pr = designcraft_doc::build::PRESETS
             .iter()
@@ -37,7 +38,8 @@ pub(super) fn page_size(s: &mut crate::Session, p: &Value) -> Result<Value> {
         resize_pages_from(d, &owners, &pages, (w, h), anchor, &mut Follow { before: before.as_ref(), rules: &mut rules });
         let opts = AdjustOptions::from(&d.settings.layout_adjustment);
         let adjusted = before.map(|b| adjust_layout(ID, d, &b, &opts)).transpose()?;
-        Ok(with_report(with_adapted(json!({"pages": pages.len()}), rules.finish(d)), mode, adjusted))
+        let result = with_report(with_adapted(json!({"pages": pages.len()}), rules.finish(d)), mode, adjusted);
+        Ok(with_size_warnings(result, w, h))
     })
 }
 
@@ -195,12 +197,7 @@ pub(super) fn resize_spread_pages(
     let Some(sp) = d.spread_mut(sr) else { return };
     let old: Vec<(designcraft_doc::PageId, designcraft_geom::Rect)> = sp.pages.iter().map(|pg| (pg.id, pg.bounds())).collect();
     for pg in &mut sp.pages {
-        if let Some(w) = w {
-            set_page_width(pg, w);
-        }
-        if let Some(h) = h {
-            pg.height = h;
-        }
+        set_page_size(pg, w, h);
     }
     sp.relayout();
     let shifts: Vec<designcraft_geom::Vec2> =
@@ -240,12 +237,7 @@ pub(super) fn resize_spread_page_of(
     let Some(pg) = sp.pages.get_mut(pi) else { return };
     let dw = w.map_or(0.0, |w| w - pg.width);
     let dh = h.map_or(0.0, |h| h - pg.height);
-    if let Some(w) = w {
-        set_page_width(pg, w);
-    }
-    if let Some(h) = h {
-        pg.height = h;
-    }
+    set_page_size(pg, w, h);
     let left = pg.side == designcraft_doc::PageSide::Left;
     sp.relayout();
     // Relayout resets the origin; retain prior edits and grow left pages away from the spine.

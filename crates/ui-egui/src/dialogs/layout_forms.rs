@@ -1,6 +1,6 @@
-//! Margins and Columns and Create Guides on the framework's form components. Each form edits the same `Dialog` draft
-//! the native bodies (`margins_and_columns_dialog`, `create_guides_dialog`) edit, and the live preview is the same
-//! `layout_dialog_preview`: Preview shows the change on the page without an undo step and OK makes it once.
+//! Create Guides on the framework's form components, with the controls it shares with Margins and Columns. The live
+//! preview of both is `layout_dialog_preview`: Preview shows the change on the page without an undo step and OK makes it
+//! once.
 
 use craft_ui_panels::sections::GroupBox;
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
@@ -10,16 +10,14 @@ use craft_ui_widgets::form::{Field, FieldGroup};
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::runtime::env::Message;
-use craft_ui_widgets::text::{TextField, link_toggle};
+use craft_ui_widgets::text::TextField;
 use egui::Ui;
 use serde_json::{Value, json};
 
 use super::framework::Form;
-use super::{Dialog, MARGIN_FIELDS, layout_dialog_preview, link_margins};
+use super::{Dialog, layout_dialog_preview};
 use crate::DesignApp;
 
-/// Layout › Margins and Columns.
-pub(crate) const MARGINS_AND_COLUMNS: Form = Form::new(margins_and_columns);
 /// Layout › Create Guides.
 pub(crate) const CREATE_GUIDES: Form = Form::new(create_guides);
 
@@ -28,67 +26,6 @@ pub(crate) const CREATE_GUIDES: Form = Form::new(create_guides);
 enum Fit {
     Margins,
     Page,
-}
-
-/// Margins (Top and Bottom, Inside and Outside, with the link between them), Columns (Number, Gutter), Adjust Layout,
-/// what the change applies to, and Preview beside the options. Measures are in the ruler unit and take arithmetic
-/// ("0.4375 in*2").
-fn margins_and_columns(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
-    let lang = app.ui.language.clone();
-    let tr = |s: &'static str| crate::i18n::tr(&lang, s).to_owned();
-    let facing = app.session.active().is_none_or(|s| s.doc.settings.facing_pages);
-    let all_pages = !d.fields.contains_key("parent");
-    // Linked when the dialog opens with four equal margins.
-    if !d.fields.contains_key("link") {
-        let first = d.s("marginTop");
-        let same = MARGIN_FIELDS.iter().all(|(k, _, _)| d.s(k) == first);
-        d.fields.insert("link".into(), json!(same));
-    }
-    link_margins(d);
-    Stack::new().id_salt("margins_form").fill_width().show(ui, |ui, _| {
-        Row::new().id_salt("margins_body").fill_width().show(ui, |ui, _| {
-            Stack::new().id_salt("margins_options").show(ui, |ui, _| {
-                GroupBox::new(tr("Margins"), None).id_salt("margins_group").show(ui, |ui, _| {
-                    Row::new().id_salt("margins_sides").fill_width().show(ui, |ui, _| {
-                        FieldGroup::new(tr("Margins")).id_salt("margins_vertical").show(ui, |ui, _| {
-                            for (key, facing_label, single_label) in &MARGIN_FIELDS[..2] {
-                                let label = tr(if facing { facing_label } else { single_label });
-                                Field::new(label.clone()).id_salt(("margin_field", *key)).show(ui, |ui, _| measure_field(ui, d, key, &label));
-                            }
-                        });
-                        let linked = d.b("link");
-                        let out = link_toggle(tr("Make all settings the same"), Bind::given(linked)).id_salt("margins_link").show(ui);
-                        let mut next = linked;
-                        for event in &out.events {
-                            event.apply(&mut next);
-                        }
-                        if next != linked {
-                            d.fields.insert("link".into(), json!(next));
-                        }
-                        FieldGroup::new(tr("Margins")).id_salt("margins_horizontal").show(ui, |ui, _| {
-                            for (key, facing_label, single_label) in &MARGIN_FIELDS[2..] {
-                                let label = tr(if facing { facing_label } else { single_label });
-                                Field::new(label.clone()).id_salt(("margin_field", *key)).show(ui, |ui, _| measure_field(ui, d, key, &label));
-                            }
-                        });
-                    });
-                });
-                GroupBox::new(tr("Columns"), None).id_salt("columns_group").show(ui, |ui, _| {
-                    Row::new().id_salt("columns_fields").fill_width().show(ui, |ui, _| {
-                        let number = crate::i18n::tr_context(&lang, "Number:", "count").to_owned();
-                        Field::new(number.clone()).id_salt("columns_number_field").show(ui, |ui, _| text_field(ui, d, "columns", &number));
-                        let gutter = tr("Gutter:");
-                        Field::new(gutter.clone()).id_salt("columns_gutter_field").show(ui, |ui, _| measure_field(ui, d, "gutter", &gutter));
-                    });
-                });
-                checkbox(ui, d, "adjustLayout", &tr("Adjust Layout"));
-                target_row(ui, d, &lang, all_pages);
-            });
-            checkbox(ui, d, "preview", &tr("Preview"));
-        });
-        preview_and_status(app, ui, d, "layout.marginsAndColumns", "Margins and Columns");
-    });
-    None
 }
 
 /// Rows and Columns side by side (Number, Gutter), Options (Fit Guides to: Margins or Page, Remove Existing Ruler
@@ -117,7 +54,7 @@ fn create_guides(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
                     fit_to(ui, d, &tr("Fit Guides to:"), &tr("Margins"), &tr("Page"));
                     checkbox(ui, d, "removeExisting", &tr("Remove Existing Ruler Guides"));
                 });
-                target_row(ui, d, &lang, false);
+                target_row(ui, d, &lang);
             });
             checkbox(ui, d, "preview", &tr("Preview"));
         });
@@ -127,7 +64,7 @@ fn create_guides(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
 }
 
 /// Runs the live preview over the draft, then shows its status line (the reason a measure was refused).
-fn preview_and_status(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, command: &str, label: &str) {
+pub(super) fn preview_and_status(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, command: &str, label: &str) {
     layout_dialog_preview(app, d, command, label);
     if let Some(status) = d.fields.get("status").and_then(Value::as_str) {
         Text::new(crate::i18n::tr(&app.ui.language, status).to_owned()).shade(Shade::Muted).show(ui);
@@ -136,8 +73,17 @@ fn preview_and_status(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, command:
 
 /// A plain text field: the draft holds what is typed, and the command reads it when OK runs.
 fn text_field(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
+    text_field_showing(ui, d, key, label, None);
+}
+
+/// [`text_field`] that says `placeholder` while it is empty.
+pub(super) fn text_field_showing(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, placeholder: Option<String>) {
     let current = d.s(key);
-    let out = TextField::new(label.to_owned(), Bind::given(current.clone())).id_salt(("layout_text", key)).limit(None::<usize>).show(ui);
+    let mut field = TextField::new(label.to_owned(), Bind::given(current.clone())).id_salt(("layout_text", key)).limit(None::<usize>);
+    if let Some(placeholder) = placeholder {
+        field = field.placeholder(placeholder);
+    }
+    let out = field.show(ui);
     let mut next = current.clone();
     for event in out.events {
         event.apply(&mut next);
@@ -155,6 +101,18 @@ fn measure_field(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
 /// [`measure_field`] marked invalid with `refused` under it (in the `Field` around it) unless that is empty. Returns the
 /// text field's id, for a focus request.
 pub(super) fn checked_measure_field(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, refused: &str) -> Option<egui::Id> {
+    measure_field_showing(ui, d, key, label, refused, None)
+}
+
+/// [`checked_measure_field`] that says `placeholder` while it is empty.
+pub(super) fn measure_field_showing(
+    ui: &mut Ui,
+    d: &mut Dialog,
+    key: &str,
+    label: &str,
+    refused: &str,
+    placeholder: Option<String>,
+) -> Option<egui::Id> {
     let current = d.s(key);
     // The step halves before the field, as the dialog's number fields have.
     let (mut stepped, mut events, mut field) = (None, None, None);
@@ -165,7 +123,11 @@ pub(super) fn checked_measure_field(ui: &mut Ui, d: &mut Dialog, key: &str, labe
         let value = Bind::given(current.clone()).check_with(refused.to_owned(), |refused: &String, _: &String| {
             if refused.is_empty() { Validity::Ok } else { Validity::Error(Message::new(refused.clone())) }
         });
-        let out = TextField::new(label.to_owned(), value).id_salt(("layout_measure", key)).limit(None::<usize>).show(ui);
+        let mut text = TextField::new(label.to_owned(), value).id_salt(("layout_measure", key)).limit(None::<usize>);
+        if let Some(placeholder) = placeholder.clone() {
+            text = text.placeholder(placeholder);
+        }
+        let out = text.show(ui);
         field = Some(out.response.id);
         events = Some(out.events);
     });
@@ -189,7 +151,7 @@ pub(super) fn checked_measure_field(ui: &mut Ui, d: &mut Dialog, key: &str, labe
     field
 }
 
-fn checkbox(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
+pub(super) fn checkbox(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
     let on = d.b(key);
     let out = Checkbox::new(Bind::given(on)).label(label.to_owned()).id_salt(("layout_check", key)).show(ui);
     let mut next = on;
@@ -222,16 +184,13 @@ fn fit_to(ui: &mut Ui, d: &mut Dialog, caption: &str, margins: &str, page: &str)
     });
 }
 
-/// Apply to: the page, its spread or every page, with the page it refers to spelled out so a wrong target is visible
+/// Apply to: the page or its spread, with the page it refers to spelled out so a wrong target is visible
 /// before the dialog is confirmed.
-fn target_row(ui: &mut Ui, d: &mut Dialog, lang: &str, all_pages: bool) {
+fn target_row(ui: &mut Ui, d: &mut Dialog, lang: &str) {
     let tr = |s: &'static str| crate::i18n::tr(lang, s).to_owned();
-    let parent = d.fields.contains_key("parent") || matches!(d.fields.get("spread"), Some(v) if v["kind"] == "parent");
+    let parent = d.fields.get("spread").is_some_and(|v| v["kind"] == "parent");
     let spread = if parent { tr("Both pages of the parent spread") } else { tr("Both pages of the spread") };
-    let mut entries = vec![Entry::new("page".to_owned(), tr("This page")), Entry::new("spread".to_owned(), spread)];
-    if all_pages {
-        entries.push(Entry::new("all".to_owned(), tr("All pages")));
-    }
+    let entries = [Entry::new("page".to_owned(), tr("This page")), Entry::new("spread".to_owned(), spread)];
     let label = tr("Apply to:");
     let current = d.s("target");
     Field::new(label.clone()).id_salt("layout_target_field").show(ui, |ui, _| {

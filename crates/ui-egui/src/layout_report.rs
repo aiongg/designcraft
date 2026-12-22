@@ -5,6 +5,9 @@ use crate::DesignApp;
 use crate::i18n::tr;
 use serde_json::Value;
 
+/// Said of a page over 200 in on a side.
+pub(crate) const LARGE_PAGE: &str = "A page over 200 in on a side may not print or export.";
+
 /// `one` for a single object and `many` for any other number, with `{n}` filled in.
 fn counted(lang: &str, n: u64, one: &str, many: &str) -> String {
     tr(lang, if n == 1 { one } else { many }).replace("{n}", &n.to_string())
@@ -75,13 +78,16 @@ pub(crate) fn sentence(lang: &str, adjusted: &Value) -> String {
 }
 
 impl DesignApp {
-    /// Says what an adjustment and page rules did in the command whose result is `result`, if either ran.
+    /// Says what an adjustment and page rules did in the command whose result is `result`, if either ran, and that it
+    /// made a page over 200 in on a side.
     pub(crate) fn layout_adjusted_notice(&mut self, result: &Value) {
         let lang = &self.ui.language;
         let counts = |key: &str| result.get(key).filter(|counts| counts.is_object());
         let adjusted = counts("adjusted").map(|adjusted| sentence(lang, adjusted));
         let adapted = counts("adapted").map(|adapted| rules_sentence(lang, adapted));
-        let said: Vec<String> = adjusted.into_iter().chain(adapted).collect();
+        let warnings = result.get("warnings").and_then(Value::as_array);
+        let large = warnings.is_some_and(|w| w.iter().any(|code| code == "pageSizeOver200in")).then(|| tr(lang, LARGE_PAGE).to_string());
+        let said: Vec<String> = adjusted.into_iter().chain(adapted).chain(large).collect();
         if !said.is_empty() {
             self.status_announced(said.join(" "));
         }

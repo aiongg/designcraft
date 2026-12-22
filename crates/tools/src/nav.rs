@@ -3,6 +3,7 @@
 use designcraft_geom::{Point, Rect};
 use serde_json::json;
 
+use crate::parent_overlay::OverlayDrag;
 use crate::{Action, Cursor, Mods, Overlay, PointerEvent, PointerKind, Tool, ToolContext};
 
 /// Hand tool: drag to pan. Alt-press starts Power Zoom: the view zooms out to the spread, the
@@ -430,10 +431,13 @@ fn proportional(a: Point, b: Point, size: (f64, f64)) -> (designcraft_geom::Rect
 
 /// Page tool (Shift+P): click a page to select it; drag one of its handles to preview its liquid
 /// page rule (the page springs back on release), Alt-drag to resize it, Shift to keep its
-/// proportions; double-click a page for exact sizes.
+/// proportions; double-click a page for exact sizes. Dragging an edge of its parent page overlay
+/// moves what the page shows of its parent.
 #[derive(Default)]
 pub struct PageTool {
     drag: Option<PageDrag>,
+    /// The parent page overlay being dragged.
+    overlay: Option<OverlayDrag>,
     /// The pin or lock under the pointer (for its tooltip).
     hover: Option<(LiquidControl, Point)>,
 }
@@ -595,7 +599,9 @@ impl PageTool {
             _ => 0.0,
         };
         let (w0, h0) = d.size;
-        let (mut w, mut h) = ((w0 + dx).max(1.0), (h0 + dy).max(1.0));
+        const LEAST: f64 = 1.0;
+        let most = designcraft_doc::MAX_PAGE_SIDE;
+        let (mut w, mut h) = ((w0 + dx).clamp(LEAST, most), (h0 + dy).clamp(LEAST, most));
         if shift {
             // The axis being dragged (the larger change at a corner) sets the scale.
             let k = match (col == 1, row == 1) {
@@ -604,15 +610,59 @@ impl PageTool {
                 _ if (w / w0 - 1.0).abs() >= (h / h0 - 1.0).abs() => w / w0,
                 _ => h / h0,
             };
-            (w, h) = ((w0 * k).max(1.0), (h0 * k).max(1.0));
+            // Neither side leaves its range, so the page keeps its proportions there too.
+            let k = k.max((LEAST / w0).max(LEAST / h0)).min((most / w0).min(most / h0));
+            (w, h) = (w0 * k, h0 * k);
         }
         (w, h)
     }
 }
 
+/// The command that selects page `page` of spread `sr` with the Page tool.
+fn select_page_command(doc: &designcraft_doc::Document, sr: designcraft_doc::SpreadRef, page: usize) -> Option<Action> {
+    Some(match sr {
+        designcraft_doc::SpreadRef::Doc(si) => Action::Exec("layout.selectPage".into(), json!({"page": doc.first_page_of_spread(si) + page + 1})),
+        designcraft_doc::SpreadRef::Parent(si) => {
+            Action::Exec("layout.selectParentPage".into(), json!({"parent": doc.parents.get(si)?.id.0, "page": page}))
+        }
+    })
+}
+
+/// Selects the page after the selected one on the canvas, or before it; past the end nothing changes. With none
+/// selected, the first page (or the last, going back).
+fn step_page(cx: &ToolContext, forward: bool) -> Vec<Action> {
+    let pages: Vec<_> = cx
+        .layout
+        .slots
+        .iter()
+        .flat_map(|slot| (0..cx.doc.spread(slot.spread).map_or(0, |sp| sp.pages.len())).map(move |page| (slot.spread, page)))
+        .collect();
+    let now = cx.layout.selected_page(cx.doc, cx.selection).and_then(|at| pages.iter().position(|p| *p == at));
+    let next = match (now, forward) {
+        (Some(i), true) => i + 1,
+        (Some(i), false) => i.wrapping_sub(1),
+        (None, true) => 0,
+        (None, false) => pages.len().wrapping_sub(1),
+    };
+    let step = pages.get(next).and_then(|(sr, page)| select_page_command(cx.doc, *sr, *page));
+    vec![step.unwrap_or(Action::Handled)]
+}
+
 impl Tool for PageTool {
     fn id(&self) -> &'static str {
         "page"
+    }
+    fn key(&mut self, cx: &ToolContext, key: crate::ToolKey, mods: Mods) -> Vec<Action> {
+        use crate::ToolKey;
+        match key {
+            // Without a drag, Escape deselects the page as it deselects everything else.
+            ToolKey::Escape if self.busy() => {
+                (self.drag, self.overlay) = (None, None);
+                vec![Action::Cancel]
+            }
+            ToolKey::Left | ToolKey::Right if mods == Mods::default() && !self.busy() => step_page(cx, key == ToolKey::Right),
+            _ => vec![],
+        }
     }
     fn pointer(&mut self, cx: &ToolContext, ev: &PointerEvent) -> Vec<Action> {
         match ev.kind {
@@ -633,6 +683,10 @@ impl Tool for PageTool {
                         alt: ev.mods.alt,
                     });
                     return vec![Action::Begin("Resize Page".into())];
+                }
+                self.overlay = OverlayDrag::at(cx, ev.pos);
+                if self.overlay.is_some() {
+                    return vec![Action::Begin("Move Parent Items".into())];
                 }
                 // An object-based page's object: a click on a pin or lock toggles it.
                 if let Some((id, l, c)) = Self::control_at(cx, ev.pos) {
@@ -662,6 +716,9 @@ impl Tool for PageTool {
                 vec![Action::Exec("layout.selectPage".into(), json!({"page": page.map(|p| p + 1), "ids": ids}))]
             }
             PointerKind::Drag => {
+                if let Some(overlay) = self.overlay.as_mut() {
+                    return overlay.drag(cx, ev);
+                }
                 let Some(d) = self.drag.as_mut() else { return vec![] };
                 d.cur = ev.pos;
                 d.alt |= ev.mods.alt;
@@ -685,7 +742,7 @@ impl Tool for PageTool {
                 // Alt-drag resizes; a plain drag previews the liquid rule and springs back.
                 Some(d) if d.alt || ev.mods.alt => vec![Action::Commit],
                 Some(_) => vec![Action::Cancel],
-                None => vec![],
+                None => self.overlay.take().map_or_else(Vec::new, OverlayDrag::release),
             },
             PointerKind::DoubleClick => {
                 // Exact sizes: the Page Size dialog for the page.
@@ -719,6 +776,7 @@ impl Tool for PageTool {
                 v.push(Overlay::Tip { p, text: c.tip(&l).into() });
             }
         }
+        v.extend(self.overlay.and_then(|overlay| overlay.readout(cx)));
         if let Some(d) = self.drag {
             v.push(Overlay::Measure {
                 p: d.cur,
@@ -741,11 +799,12 @@ impl Tool for PageTool {
             Some(3 | 5) => Cursor::ResizeH,
             Some(0 | 8) => Cursor::ResizeNwSe,
             Some(_) => Cursor::ResizeNeSw,
+            None if self.overlay.is_some() || OverlayDrag::at(cx, p).is_some() => Cursor::Move,
             None => Cursor::Arrow,
         }
     }
     fn busy(&self) -> bool {
-        self.drag.is_some()
+        self.drag.is_some() || self.overlay.is_some()
     }
 }
 

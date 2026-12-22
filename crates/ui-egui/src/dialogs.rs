@@ -11,6 +11,7 @@ use crate::DesignApp;
 use crate::app::file_dialogs::{Bound, with_path};
 use designcraft_engine::cmd::prefs::DOCUMENT_DEFAULT_KEYS;
 
+mod adjust_options;
 mod cell_options_form;
 pub(crate) mod char_sections;
 mod color_forms;
@@ -29,6 +30,7 @@ mod layout_forms;
 pub(crate) mod link_forms;
 #[cfg(test)]
 mod link_tests;
+pub(crate) mod margins_form;
 mod object_format;
 mod options;
 pub(crate) mod paragraph_forms;
@@ -36,6 +38,7 @@ pub(crate) mod preferences;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod print_controls;
 pub(crate) mod relink_forms;
+mod setup_size;
 pub(crate) mod special_codes;
 mod special_forms;
 pub(crate) mod style_cjk;
@@ -1530,7 +1533,7 @@ mod color_theme_tests {
         layout_dialog_preview(&mut app, &mut d, "layout.createGuides", "Create Guides");
         let began = app.session.active().unwrap().interaction.as_ref().unwrap().revision;
         app.run("edit.cancelPreview", json!({})).unwrap();
-        let params = layout_dialog_params(&d).unwrap();
+        let params = layout_dialog_params("en", &d).unwrap();
         app.run("edit.preview", json!({"label": "Create Guides", "command": "layout.createGuides", "params": params})).unwrap();
         let it = app.session.active().unwrap().interaction.as_ref().unwrap();
         assert_eq!((it.label.as_str(), it.revision), ("Create Guides", began), "the same label and revision");
@@ -3208,114 +3211,19 @@ fn target_description(app: &DesignApp, spread: SpreadRef, page: usize) -> String
     }
 }
 
-/// Layout › Margins and Columns…: the margins and columns of the page in view (or of the parent
-/// spread while parents are edited), shown and typed in the document's ruler unit.
-pub fn open_margins_and_columns(app: &mut DesignApp) {
-    end_open_dialog_preview(app);
-    let unit = doc_unit(app);
-    let parent = crate::canvas::current_parent_page(app);
-    let cur = crate::canvas::current_page(app).unwrap_or(0);
-    let Some(st) = app.session.active() else { return };
-    let page = match parent {
-        Some((pi, qi)) => st.doc.parents.get(pi).and_then(|s| s.pages.get(qi)),
-        None => st.doc.page(cur),
-    };
-    let Some(pg) = page else { return };
-    let fm = |v: f64| json!(format_measure(v, unit));
-    // The pages of the spread in view: both pages of a facing spread.
-    let spread_pages: Vec<usize> = match parent {
-        Some((pi, _)) => (0..st.doc.parents.get(pi).map_or(0, |s| s.pages.len())).collect(),
-        None => st.doc.page_loc(cur).map_or_else(Vec::new, |(si, _)| {
-            let first = st.doc.first_page_of_spread(si);
-            (first..first + st.doc.spreads.get(si).map_or(0, |s| s.pages.len())).collect()
-        }),
-    };
-    let where_ = match parent {
-        Some((pi, qi)) => target_description(app, SpreadRef::Parent(pi), qi),
-        None => format!("page {}", app.session.page_label(cur)),
-    };
-    let mut f = json!({
-        "columns": pg.columns.count, "gutter": fm(pg.columns.gutter),
-        "marginTop": fm(pg.margins.top), "marginBottom": fm(pg.margins.bottom),
-        "marginInside": fm(pg.margins.inside), "marginOutside": fm(pg.margins.outside),
-        "adjustLayout": st.doc.settings.layout_adjustment.enabled, "layoutAdjustment": st.doc.settings.layout_adjustment.enabled,
-        "page": cur, "spreadPages": spread_pages,
-        "target": if parent.is_some() { "spread" } else { "page" }, "where": where_,
-    });
-    if let Some((pi, qi)) = parent {
-        f["parent"] = json!(pi);
-        f["parentPage"] = json!(qi);
-    }
-    let mut d = Dialog::new("marginsAndColumns", f);
-    d.unit = unit;
-    replace_dialog(app, d);
-}
-
-/// The margin fields of Margins and Columns: (key, label on a facing page, label on a single one).
-const MARGIN_FIELDS: [(&str, &str, &str); 4] = [
-    ("marginTop", "Top:", "Top:"),
-    ("marginBottom", "Bottom:", "Bottom:"),
-    ("marginInside", "Inside:", "Left:"),
-    ("marginOutside", "Outside:", "Right:"),
-];
-
-/// Linked margins: a margin changed since the dialog last looked (typed, or set over the control
-/// channel) is all four.
-fn link_margins(d: &mut Dialog) {
-    let now: Vec<String> = MARGIN_FIELDS.iter().map(|(k, _, _)| d.s(k)).collect();
-    let seen: Vec<String> = d.fields.get("_margins").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_else(|| now.clone());
-    let mut now = now;
-    if d.b("link")
-        && let Some(i) = now.iter().zip(&seen).position(|(a, b)| a != b)
-    {
-        let v = now[i].clone();
-        for (k, _, _) in &MARGIN_FIELDS {
-            d.fields.insert((*k).into(), json!(v));
-        }
-        now = vec![v; MARGIN_FIELDS.len()];
-    }
-    d.fields.insert("_margins".into(), json!(now));
-}
-
 /// The command params of the Margins and Columns or Create Guides dialog. A measure that does
 /// not parse is an error to show, never a silent 0.
-fn layout_dialog_params(d: &Dialog) -> Result<Value, String> {
-    let measure =
-        |key: &str, what: &str| d.m(key).filter(|x| x.is_finite() && *x >= 0.0).ok_or_else(|| format!("Enter a valid {what}, e.g. 12 or 12 mm."));
-    if d.id == "createGuides" {
-        let (row_gutter, column_gutter) = (measure("rowGutter", "gutter")?, measure("columnGutter", "gutter")?);
-        let mut p = json!({"rows": d.n("rows").unwrap_or(0.0).max(0.0) as u64, "columns": d.n("columns").unwrap_or(0.0).max(0.0) as u64,
-            "rowGutter": row_gutter, "columnGutter": column_gutter, "fitTo": d.s("fitTo"),
-            "removeExisting": d.b("removeExisting"), "spread": d.fields.get("spread").cloned().unwrap_or(json!(0))});
-        // Without `page` the command covers every page of the spread.
-        if d.s("target") != "spread" {
-            p["page"] = d.fields.get("page").cloned().unwrap_or(json!(0));
-        }
-        return Ok(p);
+fn layout_dialog_params(lang: &str, d: &Dialog) -> Result<Value, String> {
+    if d.id != "createGuides" {
+        return margins_form::params(lang, d);
     }
-    let mut v = Map::new();
-    for (k, key) in [("top", "marginTop"), ("bottom", "marginBottom"), ("inside", "marginInside"), ("outside", "marginOutside")] {
-        v.insert(k.into(), json!(measure(key, &format!("{k} value"))?));
-    }
-    let gutter = measure("gutter", "gutter value")?;
-    let mut p = json!({"margins": v, "columns": d.n("columns").unwrap_or(1.0).max(1.0) as u64, "gutter": gutter});
-    // Left on where Layout Adjustment is enabled, the box asks for nothing more than that: pages with a page rule keep to it.
-    let adjust = d.b("adjustLayout");
-    if !(adjust && d.b("layoutAdjustment")) {
-        p["adjustLayout"] = json!(adjust);
-    }
-    let spread_pages: Vec<u64> =
-        d.fields.get("spreadPages").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
-    if let Some(pi) = d.fields.get("parent").and_then(Value::as_u64) {
-        p["parent"] = json!(pi);
-        p["pages"] =
-            if d.s("target") == "page" { json!([d.fields.get("parentPage").and_then(Value::as_u64).unwrap_or(0)]) } else { json!(spread_pages) };
-    } else {
-        match d.s("target").as_str() {
-            "all" => {}
-            "spread" if !spread_pages.is_empty() => p["pages"] = json!(spread_pages),
-            _ => p["pages"] = json!([d.fields.get("page").and_then(Value::as_u64).unwrap_or(0)]),
-        }
+    let gutter = |key: &str| d.m(key).filter(|x| x.is_finite() && *x >= 0.0).ok_or("Enter a valid gutter, e.g. 12 or 12 mm.");
+    let mut p = json!({"rows": d.n("rows").unwrap_or(0.0).max(0.0) as u64, "columns": d.n("columns").unwrap_or(0.0).max(0.0) as u64,
+        "rowGutter": gutter("rowGutter")?, "columnGutter": gutter("columnGutter")?, "fitTo": d.s("fitTo"),
+        "removeExisting": d.b("removeExisting"), "spread": d.fields.get("spread").cloned().unwrap_or(json!(0))});
+    // Without `page` the command covers every page of the spread.
+    if d.s("target") != "spread" {
+        p["page"] = d.fields.get("page").cloned().unwrap_or(json!(0));
     }
     Ok(p)
 }
@@ -3332,7 +3240,7 @@ fn layout_dialog_preview(app: &mut DesignApp, d: &mut Dialog, cmd: &str, label: 
         clear_preview_replaced(d);
         return;
     }
-    let params = match layout_dialog_params(d) {
+    let params = match layout_dialog_params(&app.ui.language, d) {
         Ok(p) => p,
         Err(e) => {
             d.fields.insert("status".into(), json!(e));
@@ -3363,7 +3271,7 @@ pub fn open_document_setup(app: &mut DesignApp) {
     let units = app.session.active().map(|s| s.doc.settings.horizontal_units).unwrap_or(Unit::Picas);
     let fm = |v: &Value| json!(format_measure(v.as_f64().unwrap_or(0.0), units));
     let mut f = json!({"intent": cur["intent"], "pages": cur["pages"], "startPage": cur["startPage"], "facingPages": cur["facingPages"],
-        "binding": cur["binding"], "width": fm(&cur["width"]), "height": fm(&cur["height"]), "units": units,
+        "binding": cur["binding"], "units": units,
         "primaryTextFrame": cur["primaryTextFrame"]});
     for (k, values) in [
         ("margin", ["top", "bottom", "inside", "outside"].map(|e| cur["margins"][e].clone())),
@@ -3378,11 +3286,12 @@ pub fn open_document_setup(app: &mut DesignApp) {
     }
     // The margins as shown: OK applies them to every page only when they were edited.
     f["marginsShown"] = json!(SETUP_EDGES.map(|e| f[format!("margin{e}")].clone()));
-    // The size as shown: OK sends it only when edited, so resized pages and parents keep theirs.
-    f["widthShown"] = f["width"].clone();
-    f["heightShown"] = f["height"].clone();
     let mut d = Dialog::new("documentSetup", f);
     d.unit = units;
+    if let Some(st) = app.session.active() {
+        let pages: Vec<&designcraft_doc::Page> = st.doc.spreads.iter().flat_map(|sp| &sp.pages).collect();
+        setup_size::open(&mut d, &pages);
+    }
     app.ui.dialog = Some(d);
 }
 
@@ -3481,10 +3390,6 @@ fn confirm_document_setup(app: &mut DesignApp, d: &Dialog) -> Result<Value, Stri
     let measure = |key: &str| setup_measure(d, key).ok_or_else(|| format!("{key}: not a measure"));
     let edges = |group: &str| -> Result<Vec<f64>, String> { SETUP_EDGES.iter().map(|e| measure(&format!("{group}{e}"))).collect() };
     let count = |key: &str| d.n(key).filter(|n| n.is_finite() && *n >= 1.0).map(|n| n as u64).ok_or_else(|| format!("{key}: a whole number from 1"));
-    let size = |key: &str| -> Result<Option<f64>, String> {
-        let v = measure(key)?;
-        Ok((d.fields.get(key) != d.fields.get(&format!("{key}Shown"))).then_some(v))
-    };
     let margins = edges("margin")?;
     let shown = d.fields.get("marginsShown").and_then(Value::as_array);
     let edited = SETUP_EDGES.iter().enumerate().any(|(i, e)| shown.and_then(|s| s.get(i)) != d.fields.get(&format!("margin{e}")));
@@ -3493,15 +3398,21 @@ fn confirm_document_setup(app: &mut DesignApp, d: &Dialog) -> Result<Value, Stri
     // Only the Adjust Layout button asks for an adjustment; OK leaves it to the document's Layout Adjustment setting.
     if let Some(adjust) = d.fields.get("adjustLayout").and_then(Value::as_bool) {
         p["adjustLayout"] = json!(adjust);
+        if let Some(options) = app.ui.adjust_options.as_ref().filter(|_| adjust) {
+            adjust_options::add(&mut p, options);
+        }
     }
-    if let Some(w) = size("width")? {
-        p["width"] = json!(w);
-    }
-    if let Some(h) = size("height")? {
-        p["height"] = json!(h);
+    let size = setup_size::sent(d)?;
+    for (key, side) in ["width", "height"].into_iter().zip(size) {
+        if let Some(side) = side {
+            p[key] = json!(side);
+        }
     }
     if edited {
         p["margins"] = json!({"top": margins[0], "bottom": margins[1], "inside": margins[2], "outside": margins[3]});
+    }
+    if setup_size::asks_about_large(app, d, size) {
+        return Ok(Value::Null);
     }
     app.run("layout.documentSetup", p)
 }
@@ -3634,14 +3545,9 @@ fn confirm_adjust_layout(app: &mut DesignApp, d: &Dialog) -> Result<Value, Strin
         !auto_margins && SETUP_EDGES.iter().enumerate().any(|(i, e)| margins_shown.and_then(|s| s.get(i)) != d.fields.get(&format!("margin{e}")));
     let bleed_shown = d.fields.get("bleedShown").and_then(Value::as_array);
     let bleed_edited = SETUP_EDGES.iter().enumerate().any(|(i, e)| bleed_shown.and_then(|s| s.get(i)) != d.fields.get(&format!("bleed{e}")));
-    let adjust_font_size = d.b("adjustFontSize");
-    let font_limits = adjust_font_size && d.b("fontSizeLimits");
-    let mut p = json!({
-        "autoAdjustMargins": auto_margins,
-        "adjustFontSize": adjust_font_size,
-        "fontSizeLimits": font_limits,
-        "adjustLockedContent": d.b("adjustLockedContent"),
-    });
+    adjust_options::remember(app, d);
+    let mut p = json!({"autoAdjustMargins": auto_margins});
+    adjust_options::add(&mut p, &adjust_options::params(&lang, d)?);
     if width_edited {
         let w = measure("width")?;
         if !(1.0..=15552.0).contains(&w) {
@@ -3672,21 +3578,6 @@ fn confirm_adjust_layout(app: &mut DesignApp, d: &Dialog) -> Result<Value, Strin
             return Err(tr("Bleed out of range"));
         }
         p["bleed"] = json!(bleed);
-    }
-    if font_limits {
-        let font = |key: &str, default: f64| match d.fields.get(key) {
-            None => Ok(default),
-            Some(_) => d.n(key).or_else(|| d.pt(key)).filter(|v| v.is_finite()).ok_or_else(|| format!("{key}: not a font size")),
-        };
-        let min_fs = font("minFontSize", 6.0)?;
-        let max_fs = font("maxFontSize", 324.0)?;
-        if min_fs < designcraft_doc::MIN_TYPE_SIZE || max_fs > designcraft_doc::MAX_TYPE_SIZE || min_fs > max_fs {
-            return Err(tr("Font size limits must satisfy {lowest} <= min <= max <= {highest} pt")
-                .replace("{lowest}", &designcraft_doc::MIN_TYPE_SIZE.to_string())
-                .replace("{highest}", &designcraft_doc::MAX_TYPE_SIZE.to_string()));
-        }
-        p["minFontSize"] = json!(min_fs);
-        p["maxFontSize"] = json!(max_fs);
     }
     // Nothing that sets a size, margin or bleed was edited: the options alone change nothing, so
     // OK reads the setup (a query) instead of running an edit that dirties the document.
@@ -3726,6 +3617,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "colorTheme" => crate::i18n::tr(&app.ui.language, "Color Theme"),
         "documentSetup" => crate::i18n::tr(&app.ui.language, "Document Setup"),
         "adjustLayout" => crate::i18n::tr(&app.ui.language, "Adjust Layout"),
+        setup_size::LARGE => crate::i18n::tr(&app.ui.language, "Document Setup"),
         "fileInfo" => crate::i18n::tr(&app.ui.language, "File Info"),
         // On a page that doesn't start a section yet, InDesign titles it New Section.
         "numberingSection" if d.b("newSection") => crate::i18n::tr(&app.ui.language, "New Section"),
@@ -3841,6 +3733,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         framework::parent_forms::MOVE_ALERT => crate::i18n::tr(&app.ui.language, "Move").to_string(),
         relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Update Anyway").to_string(),
+        setup_size::LARGE => crate::i18n::tr(&app.ui.language, "Use Size").to_string(),
         "findFont" => crate::i18n::tr(&app.ui.language, "Replace All").to_string(),
         "newDocument" => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Create")),
         crate::export_batch_dialog::ID => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Export…")),
@@ -4276,6 +4169,13 @@ pub fn cancel(app: &mut DesignApp) {
         app.session.reset_find_scope();
     }
     let mut d = app.ui.dialog.take();
+    if let Some(question) = d.take_if(|d| d.id == setup_size::LARGE) {
+        app.ui.dialog = Some(setup_size::after_question(question, false));
+        return;
+    }
+    if let Some(d) = d.as_ref().filter(|d| d.id == "adjustLayout") {
+        adjust_options::remember(app, d);
+    }
     if d.as_ref().is_some_and(|d| d.id == find_missing::DIALOG_ID) {
         app.find_missing = None;
     }
@@ -4465,10 +4365,11 @@ fn confirm_part1(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 take_off_dialog_preview(app, &mut d);
             }
             let cmd = if d.id == "createGuides" { "layout.createGuides" } else { "layout.marginsAndColumns" };
-            let r = layout_dialog_params(&d).and_then(|p| app.run(cmd, p));
+            let r = layout_dialog_params(&app.ui.language, &d).and_then(|p| app.run(cmd, p));
             if let Err(e) = &r {
                 // A value that does not parse, or a refused one, keeps the dialog open to be fixed.
                 d.fields.insert("status".into(), json!(e));
+                d.announce_status = true;
                 app.ui.dialog = Some(d);
             }
             r
@@ -4624,27 +4525,21 @@ fn confirm_part1(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             // On an error the dialog stays open to be corrected.
             let r = confirm_document_setup(app, &d);
             if let Err(e) = &r {
-                app.status(e.clone());
                 let mut d = d;
-                // The Adjust Layout button asked for this attempt only: OK on the corrected dialog doesn't.
-                d.fields.remove("adjustLayout");
-                app.ui.dialog = Some(d);
+                setup_size::forget_attempt(&mut d);
+                reopen_refused(app, d, e);
             }
             r
         }
+        setup_size::LARGE => {
+            app.ui.dialog = Some(setup_size::after_question(d, true));
+            confirm(app)
+        }
         "adjustLayout" => {
             // On an error the dialog stays open to be corrected.
-            let mut d = d;
             let r = confirm_adjust_layout(app, &d);
             if let Err(e) = &r {
-                app.status(e.clone());
-                // The dialog's error line is not where focus is: say it aloud.
-                if let Some(ctx) = &app.egui_ctx {
-                    use craft_ui::runtime::access::{Politeness, announce};
-                    announce(ctx, e.clone(), Politeness::Assertive);
-                }
-                d.fields.insert("error".into(), json!(e));
-                app.ui.dialog = Some(d);
+                reopen_refused(app, d, e);
             }
             r
         }
@@ -4671,6 +4566,18 @@ fn confirm_part1(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         }
         _ => confirm_part2(app, d),
     }
+}
+
+/// Shows the refused dialog `d` again with the reason in its error line. The line is not where focus is, so it is said
+/// aloud too.
+fn reopen_refused(app: &mut DesignApp, mut d: Dialog, reason: &str) {
+    app.status(reason);
+    if let Some(ctx) = &app.egui_ctx {
+        use craft_ui::runtime::access::{Politeness, announce};
+        announce(ctx, reason.to_owned(), Politeness::Assertive);
+    }
+    d.fields.insert("error".into(), json!(reason));
+    app.ui.dialog = Some(d);
 }
 
 /// One slice of the dialogs' Apply; later slices take the ids this one doesn't.

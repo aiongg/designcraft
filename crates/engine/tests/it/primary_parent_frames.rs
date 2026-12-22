@@ -51,11 +51,11 @@ fn assert_overrides(d: &Document, sid: StoryId) {
     for (page, f) in frames.iter().enumerate() {
         assert_eq!(d.page_of_item(*f), Some(page), "the thread runs in page order");
         let it = d.item(*f).unwrap();
-        let (parent, dx) = d.primary_frame_for_page(page).unwrap();
+        let (parent, shift) = d.primary_frame_for_page(page).unwrap();
         assert_eq!(it.overrides, Some(parent), "page {page}");
         let from = d.item(parent).unwrap();
         let (a, b) = (it.bounds(), from.bounds());
-        assert!((a.x0 - b.x0 - dx).abs() < 1e-6 && (a.width() - b.width()).abs() < 1e-6 && (a.y0 - b.y0).abs() < 1e-6, "page {page}");
+        assert!((a.x0 - b.x0 - shift.x).abs() < 1e-6 && (a.width() - b.width()).abs() < 1e-6 && (a.y0 - b.y0 - shift.y).abs() < 1e-6, "page {page}");
         assert_eq!(it.text_frame().unwrap().options.columns, from.text_frame().unwrap().options.columns);
         assert!(from.is_primary_text_frame() && !it.is_primary_text_frame());
         let (si, pi) = d.page_loc(page).unwrap();

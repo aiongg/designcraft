@@ -222,7 +222,7 @@ impl<'a> Exporter<'a> {
             for s in shown.iter().filter(|s| s.item.layer == layer.id) {
                 // Parent items compose per page (page numbers, running heads).
                 self.page = Some(abs);
-                self.item(s.item, Affine::translate((s.dx, 0.0)), 1.0);
+                self.item(s.item, Affine::translate(s.shift), 1.0);
                 self.page = None;
             }
             for it in &sp.items {

@@ -55,7 +55,7 @@ fn each_top_item(doc: &Document, sr: SpreadRef, opts: &RenderOptions, mut visit:
         }
         for (pi, items) in shown.iter().enumerate() {
             for s in items.iter().filter(|s| s.item.layer == layer.id) {
-                visit(s.item, Affine::translate((s.dx, 0.0)), shown_on(pi));
+                visit(s.item, Affine::translate(s.shift), shown_on(pi));
             }
         }
         for it in &sp.items {
