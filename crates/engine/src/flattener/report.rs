@@ -9,7 +9,7 @@ use designcraft_color::SwatchValue;
 use designcraft_compose::Cache;
 use designcraft_doc::{Document, FlattenerSettings, Item, ItemId, LayerId, SpreadRef, Story};
 use designcraft_geom::{Rect, Vec2};
-use designcraft_pdf::{Compatibility, PageFlattening, PageRegion, PdfOptions, RasterReason, RegionKind};
+use designcraft_pdf::{PageFlattening, PageRegion, PdfOptions, RasterReason, RegionKind};
 use serde_json::{Value, json};
 
 use super::overprints::{ConvertedOverprint, converted_overprints};
@@ -318,16 +318,16 @@ impl FlattenerReport {
         })
     }
 
-    /// What to tell the user about it, in a file of `version`.
-    pub fn warnings(&self, version: Compatibility) -> Vec<String> {
-        let mut out = self.flattened_warnings(version);
+    /// What to tell the user about it.
+    pub fn warnings(&self) -> Vec<String> {
+        let mut out = self.flattened_warnings();
         out.extend(self.converted_warning());
         out.extend(self.overprint_warning());
         out
     }
 
     /// The warnings about the spreads that were flattened.
-    fn flattened_warnings(&self, version: Compatibility) -> Vec<String> {
+    fn flattened_warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
         let flattened: Vec<&SpreadFlattening> = self.spreads.iter().filter(|s| s.flattened).collect();
         if flattened.is_empty() {
@@ -342,12 +342,9 @@ impl FlattenerReport {
         }
         let in_inks = || flattened.iter().filter(|s| !s.pictures_only).flat_map(|s| &s.affected);
         let outlined = named(in_inks().filter(|a| a.outlined_text));
-        // Outlines keep their words as replacement text of marked content, which PDF 1.5 added.
-        let unsearchable = if matches!(version, Compatibility::Pdf13 | Compatibility::Pdf14) && !outlined.is_empty() {
-            format!(". In PDF {} outlined text can't be searched or copied; from PDF 1.5 on it can", version.id())
-        } else {
-            String::new()
-        };
+        // From PDF 1.5 on the outlines carry their words as /ActualText, but poppler, PDFium, MuPDF and
+        // Ghostscript read that only where glyphs are shown.
+        let unsearchable = if outlined.is_empty() { "" } else { ". In most PDF readers, outlined text can't be searched or copied" };
         if flattened.iter().any(|s| s.settings.is_some_and(|x| x.outline_text) && !s.pictures_only) {
             out.push(format!(
                 "all text on the flattened pages was converted to outlines (Convert All Text to Outlines): {} frame(s){unsearchable}",
