@@ -79,12 +79,14 @@ impl Document {
         for (page, f) in on_pages {
             let Some((parent, _)) = self.primary_frame_for_page(page) else { continue };
             if let Some(it) = self.item_mut(f) {
-                it.overrides = Some(parent);
+                it.retarget_override(Some(parent));
             }
             if let Some((si, pi)) = self.page_loc(page) {
                 Arc::make_mut(&mut self.spreads[si]).pages[pi].overridden.push(parent);
             }
         }
+        // They are what the parent's frames are, but for the text.
+        self.follow_where_equal(|_| true);
     }
 
     /// A margin-sized text frame on each of `pages` (a spread and a page in it), threaded in that
@@ -109,7 +111,8 @@ impl Document {
 
     /// A facing page that changes sides shows the other page of its parent spread: its frame that
     /// overrides the primary text frame there overrides the one of the page it shows now. The
-    /// frame itself stays as it is.
+    /// frame itself stays as it is. What the user hasn't changed on it follows the new one, from the
+    /// next change of that on.
     pub fn relink_primary_frames(&mut self) {
         let primary = self.primary_parent_frames();
         if primary.is_empty() {
@@ -131,7 +134,7 @@ impl Document {
             first_page += sp.pages.len();
             for (id, pi, from, to) in relink {
                 if let Some(it) = self.item_mut(id) {
-                    it.overrides = Some(to);
+                    it.retarget_override(Some(to));
                 }
                 for o in Arc::make_mut(&mut self.spreads[si]).pages[pi].overridden.iter_mut().filter(|o| **o == from) {
                     *o = to;

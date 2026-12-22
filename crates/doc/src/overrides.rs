@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::edit::{ItemLoc, SpreadRef};
 use crate::ids::{ItemId, StoryId};
-use crate::item::{Content, Item, Transparency};
+use crate::item::{Content, Item, TextFrameOptions, Transparency};
 use crate::items::ItemFlags;
 use crate::page::{Page, Spread};
 use crate::story::Story;
@@ -146,6 +146,13 @@ impl Item {
         self.overrides = to;
     }
 
+    /// For an override that shows other text than its parent item from now on: a thread's.
+    pub fn keep_own_text(&mut self) {
+        if let Some(f) = self.follows.as_mut() {
+            (f.content, f.story) = (None, None);
+        }
+    }
+
     /// For a copy of the item whose text is the copy `to` of the item's story `from`.
     pub fn retarget_follow_story(&mut self, from: StoryId, to: StoryId) {
         if let Some(f) = self.follows.as_mut() {
@@ -173,7 +180,8 @@ impl Item {
             FollowGroup::Corners => self.corners = parent.corners,
             FollowGroup::TextFrame => {
                 if let (Some(to), Some(from)) = (self.text_frame_mut(), parent.text_frame()) {
-                    to.options = from.options.clone();
+                    // The mark of a parent page's primary text frame is each frame's own.
+                    to.options = TextFrameOptions { primary: to.options.primary, ..from.options.clone() };
                 }
             }
             FollowGroup::Lock => self.locked = parent.locked,
@@ -315,7 +323,10 @@ impl Plain<'_> {
             Content::Unassigned => {}
             // The graphic's text wrap is copied once, as the frame's is.
             Content::Graphic(g) => g.wrap = Default::default(),
-            Content::Text(t) => t.story = self.nested_story(t.story, depth)?,
+            Content::Text(t) => {
+                t.options.primary = false;
+                t.story = self.nested_story(t.story, depth)?;
+            }
             Content::Group { items } => {
                 for child in items.iter_mut() {
                     *child = Arc::new(self.item(child, depth + 1)?);
@@ -426,7 +437,7 @@ impl Document {
             FollowGroup::Content => self.content_value(it),
             FollowGroup::Transform => value(&(&it.shape, &it.path, Affine::translate(-origin?) * it.xf)),
             FollowGroup::Corners => value(&it.corners),
-            FollowGroup::TextFrame => value(&it.text_frame().map(|t| &t.options)),
+            FollowGroup::TextFrame => value(&it.text_frame().map(|t| TextFrameOptions { primary: false, ..t.options.clone() })),
             FollowGroup::Lock => value(&it.locked),
             FollowGroup::Transparency => value(&(it.opacity, it.blend, it.isolate, it.knockout, of(|t| value(&(t.opacity, t.blend)))?)),
             FollowGroup::Effects => value(&(&it.effects, of(|t| value(&t.effects))?)),
@@ -467,11 +478,27 @@ impl Document {
         self.group_hash(it, group, sp.page_of_parent_item(it).map(|(_, origin)| origin))
     }
 
+    /// Whether `it` shows the document's primary story. That one runs through the pages' frames whatever the text in the
+    /// parent pages' frames is, so none of its frames follows a parent item in its content.
+    fn in_primary_story(&self, it: &Item) -> bool {
+        self.settings.primary_story.is_some_and(|story| it.text_frame().is_some_and(|t| t.story == story))
+    }
+
+    /// Whether the thread of the text frame `copy` is a copy of its parent item's: each of its frames overrides another
+    /// frame. A story that runs over the pages of a document passes the same parent frame again and again.
+    fn copies_thread(&self, copy: &OverrideCopy, (si, k): (usize, usize)) -> bool {
+        let frames = |it: &Item| self.story(it.text_frame()?.story).map(|st| st.frames.as_slice());
+        let parent = self.parents.get(si).and_then(|sp| sp.items.get(k)).map(|it| &**it);
+        let (Some(own), Some(parent)) = (self.item_at(&copy.loc).and_then(frames), parent.and_then(frames)) else { return true };
+        let mut seen = HashSet::new();
+        own.len() <= parent.len() && own.iter().all(|f| self.item(*f).and_then(|it| it.overrides).is_some_and(|of| seen.insert(of)))
+    }
+
     /// Whether `copy` follows its parent item in `group`: it holds the values it last took.
     pub fn follows(&self, copy: &OverrideCopy, group: FollowGroup) -> bool {
         let Some(it) = self.item_at(&copy.loc) else { return false };
         let Some(f) = it.follows.as_ref() else { return false };
-        let other_story = group == FollowGroup::Content && it.text_frame().map(|t| t.story) != f.story;
+        let other_story = group == FollowGroup::Content && (it.text_frame().map(|t| t.story) != f.story || self.in_primary_story(it));
         !other_story && f.get(group).is_some_and(|was| self.copy_hash(copy, group) == Some(was))
     }
 
@@ -511,7 +538,8 @@ impl Document {
     /// Makes `copy` follow its parent item in `groups` and in no other, from the values it has.
     pub fn follow(&mut self, copy: &OverrideCopy, groups: impl IntoIterator<Item = FollowGroup>) {
         let mut f = Follows::default();
-        for group in groups {
+        let primary = self.item_at(&copy.loc).is_some_and(|it| self.in_primary_story(it));
+        for group in groups.into_iter().filter(|group| !(primary && *group == FollowGroup::Content)) {
             *f.slot(group) = self.copy_hash(copy, group);
         }
         let Some(it) = self.item_mut_at(&copy.loc) else { return };
@@ -525,7 +553,9 @@ impl Document {
         for r in self.spread_refs().collect::<Vec<_>>() {
             for copy in self.override_copies(r).into_iter().filter(&which) {
                 let Some(place) = parents.get(&copy.of) else { continue };
-                let groups: Vec<_> = FollowGroup::ALL.into_iter().filter(|g| self.same_as_parent(&copy, *place, *g)).collect();
+                let own_text = self.item_at(&copy.loc).is_some_and(|it| self.in_primary_story(it)) || !self.copies_thread(&copy, *place);
+                let same = |g: &FollowGroup| !(own_text && *g == FollowGroup::Content) && self.same_as_parent(&copy, *place, *g);
+                let groups: Vec<_> = FollowGroup::ALL.into_iter().filter(same).collect();
                 self.follow(&copy, groups);
             }
         }
