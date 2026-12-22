@@ -7,7 +7,7 @@ use super::common::{device, to_path};
 use super::*;
 use crate::PrintedGuides;
 
-/// The weight of every line, in points.
+/// The weight of every line, in points on the sheet.
 const WEIGHT: f32 = 0.25;
 
 /// A line over a page, in spread space.
@@ -60,7 +60,7 @@ pub fn page_guide_lines(doc: &Document, si: usize, pi: usize, which: PrintedGuid
     }
     for (i, holder) in spread.pages.iter().enumerate() {
         // A parent page shows no guides of the parent it is based on, laid out for print or not.
-        let inherited: Vec<Guide> = if spread.parent.is_none() { doc.parent_guides(holder).collect() } else { Vec::new() };
+        let inherited: Vec<Guide> = if doc.is_laid_parent(si) { Vec::new() } else { doc.parent_guides(holder).collect() };
         for guide in holder.guides.iter().chain(&inherited).filter(|g| (i == pi || g.spread) && g.visible_in(doc)) {
             let vertical = guide.orientation == Orientation::Vertical;
             let span = if vertical { (area.y0, area.y1) } else { (area.x0, area.x1) };
@@ -71,13 +71,15 @@ pub fn page_guide_lines(doc: &Document, si: usize, pi: usize, which: PrintedGuid
 }
 
 impl Exporter<'_> {
-    /// Draws the guides the export asks for on page `pi` of spread `si`.
-    pub(super) fn guides(&mut self, s: &mut Surface, si: usize, pi: usize) {
+    /// Draws the guides the export asks for on page `pi` of spread `si`, which goes on its sheet at `scale`; the lines keep
+    /// their weight there.
+    pub(super) fn guides(&mut self, s: &mut Surface, si: usize, pi: usize, scale: f64) {
         let lines = page_guide_lines(self.doc, si, pi, self.opts.guides);
         let Some(page) = self.doc.spreads.get(si).and_then(|sp| sp.pages.get(pi)).filter(|_| !lines.is_empty()) else { return };
         let Some(clip) = to_path(&page.bounds().to_path(0.1)) else { return };
         s.push_clip_path(&clip, &FillRule::NonZero);
         s.set_fill(None);
+        let on_sheet = |points: f32| points / scale as f32;
         for line in lines {
             let mut path = BezPath::new();
             path.move_to(line.from);
@@ -85,8 +87,8 @@ impl Exporter<'_> {
             let Some(path) = to_path(&path) else { continue };
             let [r, g, b] = line.color.map(|c| f32::from(c) / 255.0);
             let color = device(&Color::rgb(r, g, b), self.color_out());
-            let dash = line.dashed.then(|| StrokeDash { array: vec![6.0, 3.0], offset: 0.0 });
-            s.set_stroke(Some(Stroke { paint: color.into(), width: WEIGHT, dash, ..Default::default() }));
+            let dash = line.dashed.then(|| StrokeDash { array: vec![on_sheet(6.0), on_sheet(3.0)], offset: 0.0 });
+            s.set_stroke(Some(Stroke { paint: color.into(), width: on_sheet(WEIGHT), dash, ..Default::default() }));
             s.draw_path(&path);
         }
         s.set_stroke(None);
