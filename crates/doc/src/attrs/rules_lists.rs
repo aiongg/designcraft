@@ -36,6 +36,13 @@ pub struct Rule {
     pub gap_overprint: bool,
 }
 
+/// Whether a rule in `color` has no tint of its own: Text Color takes the text's, and [None],
+/// [Paper] and [Registration] have none.
+pub fn rule_color_ignores_tint(color: &str) -> bool {
+    use designcraft_color::swatch::{NONE, PAPER, REGISTRATION};
+    [TEXT_COLOR, NONE, PAPER, REGISTRATION].contains(&color)
+}
+
 /// The heaviest paragraph rule (points).
 pub const MAX_RULE_WEIGHT: f64 = 1000.0;
 

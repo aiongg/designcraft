@@ -22,7 +22,7 @@ use egui::Ui;
 use serde_json::{Value, json};
 
 /// Paragraph Borders and Shading, Span Columns, Keep Options, Nested Styles, GREP Styles and Bullets and Numbering.
-pub(crate) const PARAGRAPH_LOCAL: Form = Form::new(paragraph_local);
+pub(crate) const PARAGRAPH_LOCAL: Form = Form::new(paragraph_local).footer(borders_preview);
 
 /// How far the Keep Lines Together choices stand in from the check box they follow, in points.
 const KEEP_INDENT: f32 = 22.0;
@@ -56,9 +56,40 @@ fn paragraph_local(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
                 d.fields.insert("section".into(), json!(next));
             }
             border_shading(lang, ui, d, &a, &doc, current == "border");
+            if let Some(status) = d.fields.get("status").and_then(Value::as_str).map(str::to_owned) {
+                message(ui, crate::i18n::tr(lang, &status), true);
+            }
         }
     });
     None
+}
+
+/// Preview belongs to the Border and Shading tabs; the other sections of the dialog have none.
+fn borders_preview(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
+    if super::shows_paragraph_boxes(d) {
+        preview_footer(app, ui, d, "Paragraph Borders and Shading");
+    }
+}
+
+/// The Preview check box in the footer of a paragraph dialog, before the buttons, and the preview it turns on: the edits show on
+/// the page in an interaction named `title` until OK, Cancel or the check box takes them off.
+pub(super) fn preview_footer(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, title: &str) {
+    let lang = app.ui.language.clone();
+    let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
+    let unset = Value::Null;
+    let (was_on, status) = (d.b("preview"), d.s("status"));
+    check(ui, d, &Attrs::new("", &unset), "preview", &tr("Preview"), true);
+    let on = d.b("preview");
+    if on != was_on {
+        announce(ui.ctx(), tr(if on { "Preview on" } else { "Preview off" }), Politeness::Polite);
+    }
+    if let Some(refused) = super::paragraph_dialog_preview(app, d, title) {
+        announce(ui.ctx(), tr(&refused), Politeness::Polite);
+    }
+    // The status line is in the body, which is drawn before the footer.
+    if d.s("status") != status {
+        ui.ctx().request_repaint();
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
