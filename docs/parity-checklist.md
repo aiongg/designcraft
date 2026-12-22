@@ -306,6 +306,7 @@ Open P0 items: Vector/page formats (PDF/AI/SVG/EPS place), Export to PDF (print)
 | Output & production | Export RTF/TXT/Tagged text | P2 | D |
 | Output & production | Export XML | P2 | D |
 | Output & production | Separations / Flattener / Ink limit preview | P2 | D |
+| Output & production | Trap presets | P2 | P | partial (window) |
 | XML & automation | Tags panel, Structure | P2 | D |
 | XML & automation | Import/Export XML | P2 | D |
 | XML & automation | Data Merge | P2 | D |
