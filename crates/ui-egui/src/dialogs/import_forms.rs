@@ -393,25 +393,24 @@ fn contact_sheet(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
 // ---------------------------------------------------------------------------------------------------------------------
 // Place PDF
 
+/// The caption (an i18n key) of the PDF crop box named `name` (`PdfCrop::name`).
+pub(crate) fn crop_label(name: &str) -> &'static str {
+    match name {
+        "contentVisible" => "Bounding Box (Visible Layers Only)",
+        "contentAll" => "Bounding Box (All Layers)",
+        "trim" => "Trim",
+        "bleed" => "Bleed",
+        "art" => "Art",
+        "media" => "Media",
+        _ => "Crop",
+    }
+}
+
 fn pdf_import(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.as_str();
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
-    let crops: Vec<(String, String)> = designcraft_doc::PdfCrop::ALL
-        .map(designcraft_doc::PdfCrop::name)
-        .into_iter()
-        .map(|name| {
-            let caption = match name {
-                "contentVisible" => "Bounding Box (Visible Layers Only)",
-                "contentAll" => "Bounding Box (All Layers)",
-                "trim" => "Trim",
-                "bleed" => "Bleed",
-                "art" => "Art",
-                "media" => "Media",
-                _ => "Crop",
-            };
-            (name.to_owned(), tr(caption))
-        })
-        .collect();
+    let crops: Vec<(String, String)> =
+        designcraft_doc::PdfCrop::ALL.map(designcraft_doc::PdfCrop::name).into_iter().map(|name| (name.to_owned(), tr(crop_label(name)))).collect();
     let artboards = d.b("artboards");
     let replace = d.b("replace");
     let page_label = tr(if artboards { "Artboard (1\u{2013}{count}):" } else { "Page (1\u{2013}{count}):" })

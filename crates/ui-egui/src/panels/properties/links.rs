@@ -1,8 +1,10 @@
 use super::{DesignApp, FIELD_H, Tokens, Value, block, divider, json, sel_info, sub, units};
 use crate::app::file_dialogs::Bound;
 
+mod clip;
 mod columns;
 mod footer;
+mod info;
 pub(crate) mod menu;
 mod navigate;
 mod rows;
@@ -10,6 +12,8 @@ mod state;
 mod table;
 #[cfg(test)]
 mod tests;
+pub(crate) use clip::copy_info;
+pub(crate) use info::lead_link;
 pub(crate) use state::show_placement;
 pub use state::{LinkKey, LinksViews, RowSize};
 
@@ -25,12 +29,20 @@ pub fn links_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
             crate::dialogs::cancel(app);
         }
     }
-    table::links_body(app, ui)
+    // The panel scrolls itself, so its height is known here: inside a scrolling body no height bounds it.
+    let room = info::panel_room(ui);
+    use craft_ui_widgets::contract::{Props as _, ShowContainer as _};
+    craft_ui_widgets::layout_components::Stack::new()
+        .id_salt("links_panel_body")
+        .fill_width()
+        .scroll(craft_ui_widgets::contract::Scroll::vertical())
+        .show(ui, |ui, _| table::links_body(app, ui, room));
 }
 
 /// The placed graphics and linked text files the Links panel lists, and whether their statuses could not be checked;
 /// `None` without a document.
 fn link_rows(app: &mut DesignApp, ui: &egui::Ui) -> Option<(std::sync::Arc<Vec<Value>>, bool)> {
+    let details = info::details_wanted(app);
     let st = app.session.active()?;
     // Whether a linked file is still there and unchanged is asked of the file system, and a
     // network path may take an operating-system timeout to answer: native builds list the links
@@ -43,7 +55,7 @@ fn link_rows(app: &mut DesignApp, ui: &egui::Ui) -> Option<(std::sync::Arc<Vec<V
             doc: std::sync::Arc::clone(&doc),
             cache: std::sync::Arc::clone(&app.session.cache),
             document: st.path.as_ref().map(std::path::PathBuf::from),
-            details: false,
+            details,
         };
         let refresh = app.links_worker.rows(ui.ctx(), snapshot);
         // A file the check read and found unchanged isn't read again, in this session or the next.
@@ -59,12 +71,13 @@ fn link_rows(app: &mut DesignApp, ui: &egui::Ui) -> Option<(std::sync::Arc<Vec<V
     let rows = {
         let key = egui::Id::unique("links_panel");
         let now = ui.input(|i| i.time);
-        let rev = (st.uid, st.revision);
-        let cached: Option<(f64, (u64, u64), Vec<Value>)> = ui.data(|d| d.get_temp(key));
+        let rev = (st.uid, st.revision, details);
+        let cached: Option<(f64, (u64, u64, bool), Vec<Value>)> = ui.data(|d| d.get_temp(key));
         match cached {
             Some((at, r, rows)) if r == rev && now - at < 0.5 => rows,
             _ => {
-                let rows = app.session.execute("links.list", &json!({})).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                let rows =
+                    app.session.execute("links.list", &json!({"details": details})).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
                 ui.data_mut(|d| d.insert_temp(key, (now, rev, rows.clone())));
                 rows
             }

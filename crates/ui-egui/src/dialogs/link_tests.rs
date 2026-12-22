@@ -4,6 +4,7 @@ use super::*;
 use crate::DesignApp;
 use crate::app::link_open::LinkProblems;
 use designcraft_engine::FindMissingLinks;
+use egui_kittest::kittest::Queryable as _;
 
 /// A saved document in `dir` that links `art.png` beside it (too large to be embedded on placing).
 fn linked_document(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -126,4 +127,47 @@ fn pdf_export_asks_about_a_link_changed_after_its_row_was_shown() {
     open_pdf_export(&mut app);
     confirm(&mut app).unwrap();
     assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some(link_forms::OUTPUT), "asked before the file");
+}
+
+/// File Information of a linked file that isn't in memory opens at once and reads it away from the window's thread; a
+/// file that has gone is answered with the engine's reason, and a dialog closed meanwhile gets nothing.
+#[test]
+fn file_information_reads_a_file_that_is_not_in_memory_after_it_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, image) = linked_document(dir.path());
+    let app = opened(&doc, false);
+    let asset = app.session.active().unwrap().doc.assets.values().find(|a| a.link.is_some()).unwrap().clone();
+    let mut h = table_layout_kit::harness(app);
+    let open = |h: &mut egui_kittest::Harness<'_, DesignApp>| {
+        asset.data.evict();
+        h.state_mut().run("links.fileInfo", json!({"asset": asset.id.0})).unwrap();
+        let d = h.state().ui.dialog.as_ref().unwrap();
+        assert!(d.id == link_file_info::ID && !d.fields.contains_key("groups") && !d.fields.contains_key("error"), "still reading");
+    };
+    let answered = |h: &mut egui_kittest::Harness<'_, DesignApp>| {
+        for _ in 0..400 {
+            table_layout_kit::steps(h, 1);
+            let d = h.state().ui.dialog.as_ref().unwrap();
+            if d.fields.contains_key("groups") || d.fields.contains_key("error") {
+                table_layout_kit::steps(h, 2);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the file was never read");
+    };
+    open(&mut h);
+    answered(&mut h);
+    assert!(h.query_by_label("This file has no metadata.").is_some());
+
+    open(&mut h);
+    cancel(h.state_mut());
+    table_layout_kit::steps(&mut h, 3);
+    assert!(h.state().ui.dialog.is_none(), "closing it drops the read");
+
+    std::fs::remove_file(&image).unwrap();
+    open(&mut h);
+    answered(&mut h);
+    let d = h.state().ui.dialog.as_ref().unwrap();
+    assert!(d.s("error").contains("the graphic has no data to read"), "{:?}", d.fields);
 }

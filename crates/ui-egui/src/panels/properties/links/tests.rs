@@ -905,3 +905,36 @@ fn links_panel_menu_opens_by_key_runs_a_row_and_gives_the_focus_back() {
     assert_eq!(h.state().ui.relink_search_folder, !before);
     assert!(menu_row(&h, SEARCH).is_none() && focus::has(&h.ctx, opener), "a row closes the menu and the button has the focus");
 }
+
+/// Copy Info takes the paths of every selected row in the order the list shows them; a graphic without a file is left out,
+/// and alone it is refused with the reason in the status line.
+#[test]
+fn ui_links_copy_info_copies_the_selected_paths_in_the_order_shown() {
+    let (mut app, _, _) = graphics();
+    let (clip, services) = crate::test_clipboard::fake_clipboard(Some("before"), None);
+    app.services = services;
+    let mut h = harness(app);
+    let steps = undo(h.state());
+    pick(&mut h, "embedded.svg");
+    let refused = h.state_mut().run("links.copyInfo", json!({"form": "full"})).unwrap_err();
+    assert!(refused.contains("no file path") && h.state().ui.status.contains(&refused), "{refused}");
+    assert!(h.state_mut().run("links.copyInfo", json!({"form": "short"})).is_err());
+    assert_eq!(clip.borrow().text.as_deref(), Some("before"), "nothing was copied");
+
+    // Names from Z to A: the second folder's file comes first.
+    press_header(&mut h, "Name");
+    press_header(&mut h, "Name");
+    pick(&mut h, "photo.svg — studio-a");
+    for pressed in [true, false] {
+        frame(&mut h, Some(Event::Key { key: Key::A, physical_key: None, pressed, repeat: false, modifiers: Modifiers::COMMAND }));
+    }
+    frame(&mut h, Some(Event::ModifiersChanged(Modifiers::NONE)));
+    idle(&mut h, 3);
+    assert_eq!(picked(&h).len(), 3);
+    assert!(h.query_by_label("3 links selected").is_some(), "Link Info says it shows one of them");
+    let copied = h.state_mut().run("links.copyInfo", json!({"form": "full"})).unwrap();
+    assert_eq!(copied["copied"], 2);
+    assert_eq!(clip.borrow().text.as_deref(), Some("studio-b/photo.svg\nstudio-a/photo.svg"));
+    assert!(h.state().ui.status.contains('2'), "{}", h.state().ui.status);
+    assert_eq!(undo(h.state()), steps, "copying is no edit");
+}

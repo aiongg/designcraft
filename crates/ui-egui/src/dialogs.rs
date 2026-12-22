@@ -25,6 +25,7 @@ pub(crate) mod frame_forms;
 pub(crate) mod framework;
 pub(crate) mod import_forms;
 mod layout_forms;
+pub(crate) mod link_file_info;
 pub(crate) mod link_forms;
 #[cfg(test)]
 mod link_tests;
@@ -128,6 +129,10 @@ pub struct Dialog {
     /// documents or reordering pages rejects cleanly without touching another target.
     #[serde(skip)]
     pub(crate) move_pages_source: Option<MovePagesSource>,
+    /// File Information's read of a file that wasn't in memory, while it runs.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub(crate) link_file_read: Option<link_file_info::Reading>,
     /// What the Preferences window keeps between passes: the picked page, the search and the opening values.
     #[serde(skip)]
     preferences: Option<Box<preferences::Shell>>,
@@ -247,6 +252,8 @@ impl Dialog {
             document: None,
             announce_status: false,
             move_pages_source: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            link_file_read: None,
             preferences: None,
             #[cfg(windows)]
             print_driver: Default::default(),
@@ -3704,6 +3711,9 @@ fn confirm_adjust_layout(app: &mut DesignApp, d: &Dialog) -> Result<Value, Strin
 
 /// The dialog's localized window title.
 pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
+    if d.id == link_file_info::ID {
+        return link_file_info::title(app, d);
+    }
     let alert_title = d.s("title");
     let title = match d.id.as_str() {
         "alert" => crate::i18n::tr(&app.ui.language, &alert_title),
@@ -3824,7 +3834,7 @@ pub(crate) fn has_cancel(d: &Dialog) -> bool {
     match d.id.as_str() {
         "alert" => false,
         "profileAlert" => colormgmt_forms::asks_paste(d),
-        id if link_forms::is_link_dialog(id) => false,
+        id if link_forms::is_link_dialog(id) || id == link_file_info::ID => false,
         _ => true,
     }
 }
@@ -3839,6 +3849,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         "closeDocument" => crate::i18n::tr(&app.ui.language, "  Save  ").to_string(),
         "updateLink" => crate::i18n::tr(&app.ui.language, "  Update  ").to_string(),
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
+        link_file_info::ID => crate::i18n::tr(&app.ui.language, "Close").to_string(),
         relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Update Anyway").to_string(),
         "findFont" => crate::i18n::tr(&app.ui.language, "Replace All").to_string(),
@@ -5694,7 +5705,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             app.run("xref.insert", params)
         }
         "footnoteOptions" => confirm_footnote_options(app, d),
-        "alert" => Ok(Value::Null),
+        "alert" | link_file_info::ID => Ok(Value::Null),
         crate::effects_dialog::ID => crate::effects_dialog::confirm(app, &d),
         crate::export_batch_dialog::ID => crate::export_batch_dialog::confirm(app, &d),
         // Done: the manager has nothing to apply; it goes back to Export Layouts when it came from there.

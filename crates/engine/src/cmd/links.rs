@@ -2280,6 +2280,7 @@ mod search;
 mod size;
 mod unlink;
 
+pub use metadata::link_metadata;
 pub use search::{FILES_PER_ROOT, MissingLink, MissingSearch, default_search_roots, search_missing};
 #[cfg(test)]
 mod tests;

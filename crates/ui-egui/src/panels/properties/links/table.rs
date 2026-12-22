@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use super::columns::{self, Column, next_sort};
 use super::menu::{self, Actions, Run};
 use super::rows::{Line, LinkStatus, Model};
-use super::{LinkKey, RowSize, footer, link_rows, navigate, proxy_thumb};
+use super::{LinkKey, RowSize, footer, info, link_rows, navigate, proxy_thumb};
 use crate::DesignApp;
 use crate::i18n::{tr, tr_context};
 use crate::list_select::{DocKey, NameSelect, SELECT_BY_NAME, applies, multi_table};
@@ -33,8 +33,9 @@ const THUMB_PAD: f32 = 4.0;
 /// The least width of the Name column.
 const NAME_MIN: f32 = 90.0;
 
-/// The panel under its keyboard handling: the linked stories, the list, its summary and the footer.
-pub(super) fn links_body(app: &mut DesignApp, ui: &mut egui::Ui) {
+/// The panel under its keyboard handling: the linked stories, the list, its summary, the footer and the Link Info. `room`
+/// is the height of the panel.
+pub(super) fn links_body(app: &mut DesignApp, ui: &mut egui::Ui, room: f32) {
     let lang = app.ui.language.clone();
     linked_stories(app, ui, &lang);
     let listed = link_rows(app, ui);
@@ -60,6 +61,7 @@ pub(super) fn links_body(app: &mut DesignApp, ui: &mut egui::Ui) {
     let lead = app.ui.lists.links.of(doc).lead().copied();
     let actions = Actions::of(app, Some(doc), &values, &model);
     let from_footer = footer::show(ui, doc, lead, &actions);
+    info::section(app, ui, doc, &model, &values, room);
     if let Some(run) = from_list.or(from_footer) {
         menu::run(app, run);
     }

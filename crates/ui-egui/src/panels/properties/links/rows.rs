@@ -32,7 +32,7 @@ pub(crate) enum LinkStatus {
 }
 
 impl LinkStatus {
-    fn of(row: &Value) -> Self {
+    pub(super) fn of(row: &Value) -> Self {
         match row["status"].as_str() {
             Some("missing") => LinkStatus::Missing,
             Some("modified") => LinkStatus::Modified,
@@ -138,12 +138,12 @@ fn lower((x, y): (f64, f64)) -> f64 {
 }
 
 /// "144", or "144 × 72" when the two directions differ by more than 1.
-fn ppi_text((x, y): (f64, f64)) -> String {
+pub(super) fn ppi_text((x, y): (f64, f64)) -> String {
     if (x - y).abs() > 1.0 { format!("{x:.0} × {y:.0}") } else { format!("{x:.0}") }
 }
 
 /// "980 B", "12 KB", "3.4 MB".
-fn size_text(bytes: u64) -> String {
+pub(super) fn size_text(bytes: u64) -> String {
     use craft_i18n::{FileSize, Format, SizeUnit, Words};
     const STYLE: FileSize = FileSize::DECIMAL.unit_decimals(SizeUnit::Kilo, 0).byte_symbol();
     static FORMAT: OnceLock<Format> = OnceLock::new();
@@ -151,7 +151,7 @@ fn size_text(bytes: u64) -> String {
 }
 
 /// `ms` since the epoch in local time, "2026-12-19 14:05".
-fn time_text(ms: i64) -> String {
+pub(super) fn time_text(ms: i64) -> String {
     let at = craft_i18n::DateTime::from_unix(ms.div_euclid(1000), craft_i18n::TimeZone::Local);
     format!("{:04}-{:02}-{:02} {:02}:{:02}", at.date.year, at.date.month, at.date.day, at.hour, at.minute)
 }
@@ -232,17 +232,28 @@ impl Row {
 }
 
 /// One entry of a `links.list` row's `uses`.
-struct Use {
-    id: ItemId,
-    name: String,
-    page: String,
+pub(super) struct Use {
+    pub(super) id: ItemId,
+    pub(super) name: String,
+    pub(super) page: String,
     page_index: Option<usize>,
     layer: String,
-    ppi: Option<(f64, f64)>,
+    pub(super) ppi: Option<(f64, f64)>,
+    /// How large it shows along the image's own axes; 1 is its natural size.
+    pub(super) scale: Option<(f64, f64)>,
+    pub(super) anchored: bool,
 }
 
-fn text(value: &Value) -> String {
+pub(super) fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
+}
+
+/// The two numbers of `[x, y]`.
+pub(super) fn pair(value: &Value) -> Option<(f64, f64)> {
+    match value.as_array().map(Vec::as_slice) {
+        Some([x, y]) => x.as_f64().zip(y.as_f64()),
+        _ => None,
+    }
 }
 
 impl Use {
@@ -269,8 +280,17 @@ impl Use {
             page_index: value["pageIndex"].as_u64().filter(|_| !pasteboard).and_then(|page| usize::try_from(page).ok()),
             layer,
             ppi,
+            scale: pair(&value["scale"]),
+            anchored,
         })
     }
+}
+
+/// The uses of a `links.list` value in page order; what is on no page comes last.
+pub(super) fn uses_of(value: &Value, lang: &str) -> Vec<Use> {
+    let mut uses: Vec<Use> = value["uses"].as_array().into_iter().flatten().filter_map(|used| Use::of(used, lang)).collect();
+    uses.sort_by_key(|used| used.page_index.unwrap_or(usize::MAX));
+    uses
 }
 
 /// "3", or "1 (+2)" with the uses after the first.
@@ -286,16 +306,10 @@ fn page_of(uses: &[Use]) -> String {
 fn row_of(value: &Value, lang: &str) -> Option<Row> {
     let asset = value["asset"].as_u64().map(AssetId);
     let key = asset.map(LinkKey::Asset).or_else(|| value["story"].as_u64().map(|id| LinkKey::Story(StoryId(id))))?;
-    let mut uses: Vec<Use> = value["uses"].as_array().into_iter().flatten().filter_map(|used| Use::of(used, lang)).collect();
-    // Page order; what is on no page comes last.
-    uses.sort_by_key(|used| used.page_index.unwrap_or(usize::MAX));
+    let uses = uses_of(value, lang);
     let file = text(&value["name"]);
     let status = LinkStatus::of(value);
     let tip = value["refused"].as_str().map_or_else(|| tr(lang, status.tip()).to_owned(), str::to_owned);
-    let actual_ppi = match value["actualPpi"].as_array().map(Vec::as_slice) {
-        Some([x, y]) => x.as_f64().zip(y.as_f64()),
-        _ => None,
-    };
     let group = asset.is_some() && uses.len() > 1;
     let first = uses.first();
     let name = first.filter(|_| !group).map(|used| used.name.as_str()).filter(|name| !name.is_empty()).unwrap_or(&file).to_owned();
@@ -313,7 +327,7 @@ fn row_of(value: &Value, lang: &str) -> Option<Row> {
         layer,
         kind: text(&value["type"]),
         color_space: text(&value["colorSpace"]),
-        actual_ppi,
+        actual_ppi: pair(&value["actualPpi"]),
         effective_ppi: uses.iter().filter_map(|used| used.ppi).min_by(|a, b| lower(*a).total_cmp(&lower(*b))),
         bytes: value["bytes"].as_u64(),
         modified: value["modifiedAt"].as_i64(),
@@ -464,6 +478,17 @@ impl Model {
             LinkKey::Item(item) => self.row_showing(item),
             LinkKey::Asset(_) | LinkKey::Story(_) => None,
         }
+    }
+
+    /// Every row's key from top to bottom, as with all groups open.
+    pub fn in_order(&self) -> Vec<LinkKey> {
+        let mut keys = Vec::new();
+        let mut left: Vec<&Row> = self.rows.iter().rev().collect();
+        while let Some(row) = left.pop() {
+            keys.push(row.key);
+            left.extend(row.children.iter().rev());
+        }
+        keys
     }
 
     pub fn find(&self, key: LinkKey) -> Option<&Row> {
