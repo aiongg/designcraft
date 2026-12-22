@@ -20,7 +20,7 @@ Shortcuts on this page use Ctrl. On macOS, use Cmd instead of Ctrl.
    - **Output**: color conversion, the destination profile, which profiles the file carries, and the output intent of a PDF/X file.
    - **Advanced**: when a font is embedded with every glyph, and the transparency flattener.
    - **Security**: passwords, and what a reader may do.
-   - **Summary**: every setting that differs from the preset, and warnings. **Save Summary…** writes the settings to a text file.
+   - **Summary**: what to check before you export (see [Check before you export](#check-before-you-export)), every setting that differs from the preset, and warnings. **Save Summary…** writes the settings to a text file.
 4. Click **Export**, then choose where to save. The file name starts as your document's title. Turn off **Use Document Name as Output Filename** to start with the name you last used.
 
 An option you can't use with the chosen standard or version is greyed, and says why.
@@ -42,7 +42,11 @@ In the image columns, the values are the resolution that images are downsampled 
 
 Every preset except **PDF/X-1a:2003** keeps transparency live; PDF/X-1a:2003 flattens it at high resolution. DesignCraft remembers your last settings for next time, but never a password.
 
-The list also has **[Default]** (every option at its default) and **PDF/X-3:2003**, a print exchange file made like PDF/X-1a:2003.
+The list also has:
+
+- **[Default]**: every option at its default.
+- **PDF/X-3:2003**: a print exchange file made like PDF/X-1a:2003.
+- **Review Copy**: a small file for people who comment on it, with bookmarks and links. Images are kept at 150 ppi (JPEG, Medium), colors are converted to sRGB, and there are no marks and no bleed, so the pages have the layout's size.
 
 ### Save your own presets
 
@@ -70,6 +74,19 @@ DesignCraft never takes passwords from such a file, and doesn't write job-option
 ### Keep the settings with a document
 
 Turn on **Keep these settings with the document** in **General** and export. The next time you open **Export PDF** for that document, it starts with them, listed as **Current Document Settings**.
+
+## Check before you export
+
+**Summary** starts with **Check Before Export**. It lists what to fix, and what to know, for the use your settings fit: **Print**, **Screen** or **Review**. Choose another use under **Check For**. The section's name shows how many items are to be fixed: **Summary (3 to fix)**.
+
+- **Every use**: images whose linked file is missing, and options that the export would refuse.
+- **Print**: linked images that changed after you placed them, bleed that the document doesn't have, and options without effect.
+- **Screen**: images with more resolution than a screen shows, bookmarks and links, passwords, and spot colors. **Estimate Size** makes the file in memory and says about how large it will be.
+- **Review**: permissions that stop reviewers from commenting, and page ranges or spreads that keep comments from finding their page.
+
+Many items have a button that fixes them or opens the place to do it. **Export PDF** shows again when you close what it opened.
+
+The list stops no export. A file with missing images is still written: DesignCraft draws an image's preview in its place, or leaves it out when it has none, and warns you for each page. Before the export it asks once, and **Find Missing Links…** there takes you to the missing files.
 
 ## Separate files
 

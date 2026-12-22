@@ -134,6 +134,7 @@ Kind: **F** feature · **U** UI/UX · **T** typography · **FF** file format · 
   alternate layout or combined, in a folder per version, saved as export presets
   (`file.saveExportPreset`). PDF export presets of the user's own (`preset.*` with kind `pdfExport`,
   File ▸ PDF Presets), and a print provider's `.joboptions` file imported as one.
+  A check before the export for print, screen and review files (`file.exportCheck`).
 - **Estimate:** 30–60 h. **Doc:** [file-format-parity.md](file-format-parity.md)
 
 ### 28. Placed-PDF font repair for PDF/X-4 (FF)
