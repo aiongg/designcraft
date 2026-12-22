@@ -87,6 +87,8 @@ fn lay_out(marks: &Marks, trim: Rect, bleed: Rect, gap: f64) -> Result<Layout, c
         offset: 0.0,
         length: MARK_LEN,
         line_width: weight(marks),
+        // The Japanese style's second strokes and centre marks are drawn below.
+        ..MarkOptions::default()
     };
     let shared = craft_prepress::Marks::new(page, reach, &options)?;
     let at = |(x, y): (f64, f64)| Point::new(trim.x0 + x, trim.y0 + y);

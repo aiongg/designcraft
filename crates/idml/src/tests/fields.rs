@@ -27,10 +27,11 @@ const _: fn(&Document) = |v| {
         footnote_options: _,
         xref_formats: _,
         // Written but for the part named here, which the losses name.
-        stroke_styles: _, // renamed built-in types
-        inks: _,          // settings of inks without a swatch, All Spots to Process
-        tocs: _,          // Entire Book
-        toc_styles: _,    // Entire Book
+        stroke_styles: _,    // renamed built-in types
+        inks: _,             // settings of inks without a swatch, All Spots to Process
+        mixed_ink_groups: _, // inks that are off
+        tocs: _,             // Entire Book
+        toc_styles: _,       // Entire Book
         // Not written; the losses name them.
         file_info: _,
         xml: _,
@@ -52,6 +53,7 @@ const _: fn(&Document) = |v| {
         modified: _,       // set anew
         next_id: _,        // ids are given anew
         id_floor: _,       // ids are given anew
+        laid_parents: _,   // of a copy made to print parent pages
         font_scope: _,     // of the session
     } = v;
 };
@@ -252,6 +254,8 @@ const _: fn(&CharAttrs) = |v| {
         skew: _,
         stroke: _,
         stroke_tint: _,
+        fill_gradient: _,
+        stroke_gradient: _,
         stroke_weight: _,
         stroke_behind_fill: _,
         capitalization: _,

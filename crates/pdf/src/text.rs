@@ -12,7 +12,7 @@
 //! ActualText with the transform in force where its span ends (losing a span over several runs)
 //! and reverses the characters of one in a right-to-left line.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -27,7 +27,6 @@ use krilla::paint::{Fill, FillRule, Paint, Stroke};
 use krilla::surface::Surface;
 use krilla::tagging::{Artifact, ArtifactType, ContentTag, SpanTag};
 use krilla::text::{Font, GlyphId, KrillaGlyph};
-use skrifa::raw::TableProvider as _;
 
 use crate::export::{Exporter, ParaTag, solid_fill, tf, to_path};
 
