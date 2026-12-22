@@ -344,10 +344,9 @@ fn randomize(it: &mut Item, r: &mut Rng) {
 fn generated_objects_take_exactly_the_chosen_attributes() {
     let mut s = session();
     exec(&mut s, "swatch.create", json!({"name": "Blue", "color": {"c": 100, "m": 60, "y": 0, "k": 0}}));
-    exec(&mut s, "object.gradient", {
-        let id = rect(&mut s, 400.0, "[Black]");
-        json!({"ids": [id.0], "stops": [{"location": 0, "color": "#ff0000"}, {"location": 100, "color": "#0000ff"}]})
-    });
+    let id = rect(&mut s, 400.0, "[Black]");
+    let stops = json!([{"location": 0, "color": "#ff0000"}, {"location": 100, "color": "#0000ff"}]);
+    exec(&mut s, "object.gradient", json!({"ids": [id.0], "stops": stops}));
     s.edit(|d, _| {
         let made = d.swatches.last_mut().unwrap();
         (made.name, made.named, made.hidden) = ("Fade".into(), true, false);

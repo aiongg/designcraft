@@ -83,7 +83,7 @@ enum Source {
         story: StoryId,
         cell: Option<CellAddr>,
         para: usize,
-        format: CharFormat,
+        format: Box<CharFormat>,
     },
 }
 
@@ -429,7 +429,7 @@ fn type_load(s: &Session, d: &Document, (story, at, cell): (StoryId, usize, Opti
     let on = chosen(mode.text(s))?;
     let text = d.text_story(story, cell).ok_or(designcraft_doc::DocError::NoStory(story))?;
     let look = TypeLook::of(d, text, at, on).ok_or(designcraft_doc::DocError::NoStory(story))?;
-    Ok((Load::Text(Box::new(look)), Source::Text { story, cell, para: text.para_at(at), format: text.char_format_at(at).clone() }))
+    Ok((Load::Text(Box::new(look)), Source::Text { story, cell, para: text.para_at(at), format: Box::new(text.char_format_at(at).clone()) }))
 }
 
 /// The attributes of object `id`, its front colour replaced by `sampled`.
@@ -647,7 +647,7 @@ fn is_source(s: &Session, l: &Loaded, to: &Place) -> bool {
         (Place::Text { frame, point }, Source::Text { story, cell, para, format }) => super::text::char_under(s, *frame, *point, "eyedropper.apply")
             .is_ok_and(|(at_story, at, at_cell)| {
                 (at_story, at_cell) == (*story, *cell)
-                    && st.doc.text_story(at_story, at_cell).is_some_and(|t| t.para_at(at) == *para && t.char_format_at(at) == format)
+                    && st.doc.text_story(at_story, at_cell).is_some_and(|t| t.para_at(at) == *para && t.char_format_at(at) == &**format)
             }),
         (Place::Text { frame, .. }, _) => object(*frame),
     }
