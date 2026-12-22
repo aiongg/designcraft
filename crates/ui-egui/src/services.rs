@@ -82,6 +82,10 @@ pub type WindowFrameFn = Box<dyn FnMut()>;
 /// the window's `inner_rect`. `None` when the system doesn't say.
 pub type PointerFn = Box<dyn Fn() -> Option<egui::Pos2>>;
 
+/// Starts a drag of the system that carries a copy of the file at the path, to a folder or another window. It returns once
+/// the drag has begun, or says why it can't; the second argument is called when the drag is over, however it ended.
+pub type BeginFileDragFn = Box<dyn FnMut(&std::path::Path, Box<dyn FnOnce()>) -> Result<(), String>>;
+
 /// Makes the capture a screen colour pick reads instead of the platform's: a fixed one in tests.
 pub type ScreenCaptureFn = Box<dyn Fn() -> Box<dyn craft_color_ui::ui::CaptureSource>>;
 
@@ -146,6 +150,9 @@ pub struct Services {
     /// read on a worker thread while the UI keeps running, with "Opening …" in the status line.
     /// Off: they open within the command, as scripts' opens always do.
     pub open_in_background: bool,
+    /// Drags a file out of the window. `None` where the system or the window library has no such drag: objects dragged
+    /// past the edge then stay in the window.
+    pub begin_file_drag: Option<BeginFileDragFn>,
     /// The capture a screen colour pick reads; `None` captures the screen through the platform.
     pub screen_capture: Option<ScreenCaptureFn>,
 }

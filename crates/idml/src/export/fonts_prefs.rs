@@ -10,7 +10,7 @@ impl<'a> Ex<'a> {
         self.fonts.entry(family.to_string()).or_default().insert(style.to_string());
     }
 
-    pub(super) fn fonts_part(&mut self) -> Vec<u8> {
+    pub(super) fn fonts_part(&mut self) -> craft_xml::El {
         let mut fonts_part = FontsPart::default();
         for f in &self.d.styles.composite_fonts {
             let mut entries = Vec::new();
@@ -55,7 +55,7 @@ impl<'a> Ex<'a> {
             fonts_part.families.push(FontFamilyDefinition { self_id: fid, name: fam.clone(), fonts: faces });
         }
         self.fonts = fonts;
-        craft_idml::part_xml(&fonts_part.to_el())
+        fonts_part.to_el()
     }
 
     // ---------- Preferences.xml ----------

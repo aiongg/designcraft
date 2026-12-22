@@ -91,6 +91,7 @@ pub mod reference;
 mod rulers;
 mod scripts;
 mod select;
+mod snippet_source;
 pub mod spelling;
 mod states;
 mod strokes;
@@ -470,6 +471,7 @@ pub use paste_image::{
     VECTOR_EXTENSIONS, check_pasted_base64, check_pasted_size, is_image_file, is_readable_vector, pasted_pixels, pasted_png,
 };
 pub use paste_svg::is_svg_markup;
+pub use snippet_source::{SNIPPET_EXTENSION, SnippetSource, default_name as snippet_name};
 pub(crate) use place_text::autoflow as place_text_autoflow;
 
 /// Test-only commands: scaffolding the engine's own tests need, never in a shipped build or in another

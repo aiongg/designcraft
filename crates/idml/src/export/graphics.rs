@@ -51,7 +51,7 @@ impl<'a> Ex<'a> {
         num((f64::from(d) * 1000.0).round() / 1000.0)
     }
 
-    pub(super) fn graphic_part(&mut self) -> Vec<u8> {
+    pub(super) fn graphic_part(&mut self) -> craft_xml::El {
         let d = self.d;
         let mut graphic = GraphicPart::default();
         // Specials (always present).
@@ -170,7 +170,7 @@ impl<'a> Ex<'a> {
         for s in STROKE_STYLES {
             graphic.stroke_styles.push(StrokeDefinition::Named { self_id: format!("StrokeStyle/$ID/{s}"), name: format!("$ID/{s}") });
         }
-        craft_idml::part_xml(&graphic.to_el())
+        graphic.to_el()
     }
 }
 

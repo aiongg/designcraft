@@ -54,7 +54,7 @@ fn choosing_idml_makes_save_suggest_and_write_idml() {
     assert_eq!(std::path::Path::new(&suggested).file_name().unwrap(), "Brochure.designcraft", "{suggested}");
 }
 
-/// OK sends the four Links options with the rest of Preferences, in its one `prefs.set`.
+/// OK sends the four Links options and the snippets' position with the rest of Preferences, in its one `prefs.set`.
 #[test]
 fn link_options_apply_on_ok() {
     use designcraft_engine::{FindMissingLinks, RelinkFolder};
@@ -67,12 +67,13 @@ fn link_options_apply_on_ok() {
         ("relinkFolder", json!("recent")),
         ("findMissingLinks", json!("ask")),
         ("checkLinksOnOpen", json!(false)),
+        ("snippetImportOriginalLocation", json!(true)),
     ] {
         d.fields.insert(key.into(), value);
     }
     crate::dialogs::confirm(&mut app).unwrap();
     let prefs = &app.session.prefs;
-    assert!(!prefs.relink_preserves_dimensions && !prefs.check_links_on_open);
+    assert!(!prefs.relink_preserves_dimensions && !prefs.check_links_on_open && prefs.snippet_import_original_location);
     assert_eq!((prefs.relink_folder, prefs.find_missing_links), (RelinkFolder::Recent, FindMissingLinks::Ask));
 }
 

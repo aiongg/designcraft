@@ -6,17 +6,19 @@ use std::sync::Arc;
 use designcraft_doc::{AssetId, ClippingPath, Content, Document, Item, ItemId, OwnLayers};
 use designcraft_tools::{LoadedCursor, LoadedKind};
 
-use crate::cmd::LayoutSource;
+use crate::cmd::{LayoutSource, SnippetSource};
 
 /// The undo step of a graphic put in a new frame, an empty frame or a grid.
 pub const STEP_PLACE: &str = "Place";
 /// The undo step of a graphic that took another's place in its frame.
 pub const STEP_REPLACE: &str = "Replace";
+/// The undo step of the objects of a snippet.
+pub(crate) const STEP_SNIPPET: &str = "Place Snippet";
 /// The undo step of the file going into the place cursor, before anything is placed.
 pub(crate) const STEP_LOAD: &str = "Load Place Cursor";
 
 /// The undo steps Edit › Undo and Redo name in their menu rows ("Undo Replace").
-pub const NAMED_STEPS: [&str; 4] = [STEP_PLACE, STEP_REPLACE, "Place Caption", "Place Contact Sheet"];
+pub const NAMED_STEPS: [&str; 5] = [STEP_PLACE, STEP_REPLACE, STEP_SNIPPET, "Place Caption", "Place Contact Sheet"];
 
 /// What Import Options chose for a placement rather than for its file: every item made from the loaded graphic gets it.
 #[derive(Clone, Debug, Default)]
@@ -90,18 +92,52 @@ pub struct PendingCaption {
     pub size: (f64, f64),
 }
 
+/// What a placed snippet came to, for the window to say; `snippet.place` answers with the same.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlacedSnippet {
+    pub name: String,
+    pub items: usize,
+    /// How many styles and swatches the document defines in another way than the snippet.
+    pub conflicts: usize,
+    pub missing_fonts: Vec<String>,
+    pub locked_layers: Vec<String>,
+    /// What could not be read of the file, in English.
+    pub warnings: Vec<String>,
+}
+
+impl PlacedSnippet {
+    /// `result` is what placing `snippet` answered.
+    pub(crate) fn of(snippet: &SnippetSource, result: &serde_json::Value) -> Self {
+        let names = |key: &str| -> Vec<String> {
+            let list = result.get(key).and_then(serde_json::Value::as_array);
+            list.into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect()
+        };
+        let items = result.get("items").and_then(serde_json::Value::as_u64).and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+        PlacedSnippet {
+            name: snippet.name().to_string(),
+            items,
+            conflicts: names("conflicts").len(),
+            missing_fonts: names("missingFonts"),
+            locked_layers: names("lockedLayers"),
+            warnings: names("warnings"),
+        }
+    }
+}
+
 /// An item waiting in the place cursor.
 #[derive(Clone, Debug)]
 pub enum LoadedPlace {
     Graphic(LoadedGraphic),
     Page(LoadedPage),
+    /// The objects of a snippet. Nothing of it is in the document before it is placed.
+    Snippet(Arc<SnippetSource>),
 }
 
 impl LoadedPlace {
     pub fn as_graphic(&self) -> Option<LoadedGraphic> {
         match self {
             Self::Graphic(graphic) => Some(graphic.clone()),
-            Self::Page(_) => None,
+            Self::Page(_) | Self::Snippet(_) => None,
         }
     }
 
@@ -109,7 +145,7 @@ impl LoadedPlace {
     pub fn asset(&self) -> Option<AssetId> {
         match self {
             Self::Graphic(graphic) => Some(graphic.asset),
-            Self::Page(_) => None,
+            Self::Page(_) | Self::Snippet(_) => None,
         }
     }
 
@@ -118,6 +154,7 @@ impl LoadedPlace {
         match self {
             Self::Graphic(graphic) => doc.assets.get(&graphic.asset).map_or("", |a| a.name.as_str()),
             Self::Page(page) => page.source.name(),
+            Self::Snippet(snippet) => snippet.name(),
         }
     }
 
@@ -125,14 +162,16 @@ impl LoadedPlace {
     pub(crate) fn is_in(&self, doc: &Document) -> bool {
         match self {
             Self::Graphic(graphic) => doc.assets.contains_key(&graphic.asset),
-            Self::Page(_) => true,
+            Self::Page(_) | Self::Snippet(_) => true,
         }
     }
 
-    fn cursor(&self, count: usize) -> LoadedCursor {
+    /// `original`: a snippet goes where its objects were (the preference).
+    fn cursor(&self, count: usize, original: bool) -> LoadedCursor {
         match self {
             Self::Graphic(graphic) => LoadedCursor { kind: LoadedKind::Graphic { pages: graphic.pages }, size: graphic.size, count },
             Self::Page(page) => LoadedCursor { kind: LoadedKind::Page, size: page.size, count },
+            Self::Snippet(snippet) => LoadedCursor { kind: LoadedKind::Snippet { original }, size: snippet.size(), count },
         }
     }
 }
@@ -143,7 +182,7 @@ impl crate::Session {
         let count = self.loaded_queue.len().saturating_add(usize::from(self.loaded.is_some()));
         match self.waiting_caption() {
             Some(caption) => Some(LoadedCursor { kind: LoadedKind::Caption, size: caption.size, count }),
-            None => self.loaded.as_ref().map(|item| item.cursor(count)),
+            None => self.loaded.as_ref().map(|item| item.cursor(count, self.prefs.snippet_import_original_location)),
         }
     }
 

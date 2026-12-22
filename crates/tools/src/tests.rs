@@ -3611,6 +3611,31 @@ fn place_gun_alt_click_places_all_pages() {
     }
 }
 
+/// A snippet goes over the frame under the pointer, to where the button is released, and Alt turns its position round.
+#[test]
+fn place_gun_places_a_snippet_by_the_preference_or_with_alt_the_other_way() {
+    let mut d = Document::new(&NewDocument::default());
+    let id = add_rect(&mut d, Rect::new(0.0, 0.0, 200.0, 200.0));
+    d.item_mut(id).unwrap().fill.swatch = "[Black]".into();
+    let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
+    let mut cx = ctx(&d, &s, &c, &l);
+    for (original, alt, position) in [(false, false, "cursor"), (false, true, "original"), (true, false, "original"), (true, true, "cursor")] {
+        cx.loaded = Some(LoadedCursor { kind: LoadedKind::Snippet { original }, ..LoadedCursor::graphic((40.0, 20.0)) });
+        let mods = Mods { alt, ..Default::default() };
+        for to in [(50.0, 60.0), (120.0, 150.0)] {
+            let mut t = create("placeGun");
+            let _ = t.pointer(&cx, &PointerEvent { mods, ..PointerEvent::new(PointerKind::Down, 50.0, 60.0) });
+            let _ = t.pointer(&cx, &PointerEvent { mods, ..PointerEvent::new(PointerKind::Drag, to.0, to.1) });
+            let out = t.pointer(&cx, &PointerEvent { mods, ..PointerEvent::new(PointerKind::Up, to.0, to.1) });
+            let [Action::Exec(cmd, params)] = out.as_slice() else { panic!("{out:?}") };
+            assert_eq!((cmd.as_str(), params["position"].as_str()), ("place.drop", Some(position)), "{original} {alt}");
+            let expected = l.to_spread(SpreadRef::Doc(0), Point::new(to.0, to.1));
+            assert_eq!((params["x"].as_f64(), params["y"].as_f64()), (Some(expected.x), Some(expected.y)));
+            assert!(params["frame"].is_null() && params["rect"].is_null());
+        }
+    }
+}
+
 /// A locked frame is no target: the picture goes on the page at the point, as a drop there does.
 #[test]
 fn place_gun_places_over_a_locked_frame() {

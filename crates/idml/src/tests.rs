@@ -18,6 +18,7 @@ mod liquid_guides;
 mod object_styles;
 mod override_pairs;
 mod rtl_binding;
+mod snippet;
 mod spread_rotation;
 mod variables;
 mod wrap;

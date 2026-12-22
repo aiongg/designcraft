@@ -1,16 +1,20 @@
 //! The loaded place cursor: what hangs from the pointer while files wait to be placed.
 
 use designcraft_doc::{AssetId, Document};
-use designcraft_engine::{LoadedGraphic, LoadedPage, LoadedPlace};
+use designcraft_engine::cmd::SnippetSource;
+use designcraft_engine::{LoadedGraphic, LoadedPage, LoadedPlace, PlacedSnippet};
+use designcraft_geom::Point;
+use serde_json::json;
 
-use super::{Color32, Cursor, DesignApp, Pos2, Rect, Stroke, StrokeKind, marks, pos2, proxy_texture, vec2};
+use super::page_decor::dashed;
+use super::{Color32, Cursor, DesignApp, Pos2, Rect, Stroke, StrokeKind, Xf, marks, pos2, proxy_texture, vec2};
 
 /// Longest side of the thumbnail, in points.
 const THUMB: f32 = 128.0;
 
 /// Draws the item a click at `p` places, while `cursor` is the loaded one. While Alt is held over a file of several pages, the badge is a stack and the
 /// status line says what Alt-click does.
-pub(super) fn draw(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Painter, p: Pos2, cursor: Cursor) {
+pub(super) fn draw(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Painter, xf: &Xf, p: Pos2, cursor: Cursor) {
     if !matches!(cursor, Cursor::LoadedGraphic | Cursor::LoadedText) {
         return;
     }
@@ -33,6 +37,7 @@ pub(super) fn draw(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Pai
             }
         }
         Some(LoadedPlace::Page(page)) => draw_page(app, painter, p, &page),
+        Some(LoadedPlace::Snippet(snippet)) => draw_snippet(app, painter, xf, p, &snippet, snippet_goes_home(app, ctx)),
         None => {}
     }
 }
@@ -53,6 +58,99 @@ fn draw_page(app: &DesignApp, painter: &egui::Painter, p: Pos2, page: &LoadedPag
     painter.rect_filled(sheet, 0.0, Color32::from_white_alpha(225));
     painter.rect_stroke(sheet, 0.0, Stroke::new(1.0, marks::MEASURE_TEXT), StrokeKind::Inside);
     draw_text(painter, sheet.min + vec2(6.0, 14.0), label);
+}
+
+/// Whether the next click puts the loaded snippet where its objects were: the preference, or the other way while Alt is
+/// held.
+fn snippet_goes_home(app: &DesignApp, ctx: &egui::Context) -> bool {
+    app.session.prefs.snippet_import_original_location != ctx.input(|i| i.modifiers.alt)
+}
+
+/// What the next click does with the loaded snippet.
+fn snippet_hint(lang: &str, name: &str, home: bool) -> String {
+    let hint = if home { "{name} – Click to place at original location" } else { "{name} – Click to place at cursor" };
+    crate::i18n::tr(lang, hint).replace("{name}", name)
+}
+
+/// The dashed outline of the objects a click at `p` places, where they land, and what it does with them (`home`: they go
+/// where they were on their own spread).
+fn draw_snippet(app: &DesignApp, painter: &egui::Painter, xf: &Xf, p: Pos2, snippet: &SnippetSource, home: bool) {
+    let hint = snippet_hint(&app.ui.language, snippet.name(), home);
+    let count = loaded_label(app.session.loaded_queue.len().saturating_add(1), 0, 1);
+    let label = count.map_or_else(|| hint.clone(), |count| format!("{hint} {count}"));
+    let Some(st) = app.session.active() else { return };
+    let layout = st.canvas_layout();
+    if let Some((spread, at)) = layout.spread_at(xf.to_canvas(p))
+        && let Some(r) = snippet.landing(&st.doc, spread, (!home).then_some(at))
+    {
+        let corner = |x: f64, y: f64| xf.to_screen(layout.to_canvas(spread, Point::new(x, y)));
+        let corners = [corner(r.x0, r.y0), corner(r.x1, r.y0), corner(r.x1, r.y1), corner(r.x0, r.y1)];
+        for (from, to) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+            // White under navy, so the dashes read over any picture and page.
+            dashed(painter, *from, *to, Stroke::new(3.0, Color32::WHITE), 6.0, 4.0);
+            dashed(painter, *from, *to, Stroke::new(1.2, marks::MEASURE_TEXT), 6.0, 4.0);
+        }
+    }
+    draw_text(painter, p + vec2(20.0, 24.0), label);
+}
+
+/// Says, in the status line and aloud, what the next click does with a loaded snippet: once for each, and again when Alt
+/// changes it.
+pub(super) fn announce_snippet(app: &mut DesignApp, ctx: &egui::Context) {
+    let said = egui::Id::unique("place_snippet_announced");
+    let hint = match &app.session.loaded {
+        Some(LoadedPlace::Snippet(snippet)) if app.session.waiting_caption().is_none() => {
+            let waiting = app.session.loaded_queue.len();
+            Some((waiting, snippet_hint(&app.ui.language, snippet.name(), snippet_goes_home(app, ctx))))
+        }
+        _ => None,
+    };
+    let Some(hint) = hint else {
+        ctx.data_mut(|d| d.remove::<(usize, String)>(said));
+        return;
+    };
+    if ctx.data(|d| d.get_temp::<(usize, String)>(said)).as_ref() == Some(&hint) {
+        return;
+    }
+    // What the click before this one did is still to be said.
+    let text = match app.ui.status_announce.take() {
+        Some(before) if !before.is_empty() => format!("{before} {}", hint.1),
+        _ => hint.1.clone(),
+    };
+    ctx.data_mut(|d| d.insert_temp(said, hint));
+    app.status_announced(text);
+}
+
+/// Places the loaded snippet with the keyboard: with its top left where the visible area begins, or where its objects
+/// were, as the preference says, and the other way with Alt. `false` without a snippet.
+pub(super) fn place_snippet_by_key(app: &mut DesignApp, alt: bool) -> bool {
+    if !matches!(app.session.loaded, Some(LoadedPlace::Snippet(_))) || app.session.waiting_caption().is_some() {
+        return false;
+    }
+    let Some((spread, at)) = app.canvas_rect.and_then(|rect| super::drop_point(app, Some(rect.min))) else { return false };
+    let home = app.session.prefs.snippet_import_original_location != alt;
+    let position = if home { "original" } else { "cursor" };
+    if let Err(e) = app.run("place.drop", json!({"spread": spread, "x": at.x, "y": at.y, "position": position})) {
+        app.status_announced(e);
+    }
+    true
+}
+
+/// What the status line says once a snippet is placed.
+pub(crate) fn placed_message(lang: &str, placed: &PlacedSnippet) -> String {
+    let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
+    let mut said = vec![tr("Placed snippet {name}: {n} objects").replace("{n}", &placed.items.to_string()).replace("{name}", &placed.name)];
+    if placed.conflicts > 0 {
+        said.push(tr("{n} styles or swatches use this document's definitions").replace("{n}", &placed.conflicts.to_string()));
+    }
+    if !placed.locked_layers.is_empty() {
+        said.push(tr("Locked layers, whose objects are on the active layer: {names}").replace("{names}", &placed.locked_layers.join(", ")));
+    }
+    if !placed.missing_fonts.is_empty() {
+        said.push(tr("Missing fonts: {names}").replace("{names}", &placed.missing_fonts.join(", ")));
+    }
+    said.extend(placed.warnings.iter().cloned());
+    said.join(". ")
 }
 
 /// Says once, in the status line and aloud, that the next click places a caption.

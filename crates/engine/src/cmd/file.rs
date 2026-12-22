@@ -19,6 +19,7 @@ mod place_captions;
 mod place_incoming;
 mod place_layout;
 mod place_pages;
+mod place_snippet;
 mod registry;
 mod save;
 mod snippets;
@@ -61,3 +62,5 @@ mod place_pages_tests;
 mod place_replace_tests;
 #[cfg(test)]
 mod save_format_tests;
+#[cfg(test)]
+mod snippets_tests;

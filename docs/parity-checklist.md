@@ -312,7 +312,7 @@ Open P0 items: Vector/page formats (PDF/AI/SVG/EPS place), Export to PDF (print)
 | XML & automation | Scripts panel | P2 | D |
 | XML & automation | Script Label | P2 | D |
 | XML & automation | Content Collector/Placer | P2 | D |
-| XML & automation | Snippets | P1 | D |
+| XML & automation | Snippets | P1 | D | partial (window) |
 | XML & automation | Object Library | P2 | D |
 | View & navigation | Zoom commands | P0 | D |
 | View & navigation | Power Zoom | P2 | D |

@@ -152,6 +152,10 @@ pub const FOOTNOTE_MARKS_STYLE: &str = "style";
 pub const MAX_FOOTNOTE_MARKS_LABEL: usize =
     1024 + designcraft_doc::MAX_CUSTOM_MARKS * (64 + 6 * (designcraft_doc::MAX_MARK_CHARS + designcraft_doc::MAX_MARK_STYLE_CHARS));
 
+/// The document label of a snippet file: where the top left of the spread its objects come from is, `x y` in points from
+/// that spread's top left to the origin the objects are measured from ([`crate::spread_origin`]).
+pub const SNIPPET_ORIGIN_LABEL: &str = "designcraft.snippetOrigin";
+
 /// The TOC style label (a `KeyValuePair` under the style's `Properties`) that marks a style export
 /// made for one table of contents' own settings rather than from a saved TOC style. Its value is
 /// the saved TOC style that table was made from, or empty.

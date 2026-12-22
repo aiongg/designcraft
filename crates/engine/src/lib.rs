@@ -71,7 +71,7 @@ impl From<designcraft_doc::DocError> for EngineError {
 
 pub type Result<T> = std::result::Result<T, EngineError>;
 
-pub use place_cursor::{LoadedGraphic, LoadedPage, LoadedPlace, NAMED_STEPS, PendingCaption, PlacementChoices, STEP_PLACE, STEP_REPLACE};
+pub use place_cursor::{LoadedGraphic, LoadedPage, LoadedPlace, NAMED_STEPS, PendingCaption, PlacedSnippet, PlacementChoices, STEP_PLACE, STEP_REPLACE};
 
 #[derive(Clone, Debug)]
 pub struct HistoryEntry {
@@ -546,6 +546,9 @@ pub struct Prefs {
     pub relink_preserves_dimensions: bool,
     /// Preferences › File Handling › Default Relink Folder: where the relink file pickers start.
     pub relink_folder: RelinkFolder,
+    /// Preferences › File Handling › Position at (Snippet Import): the objects of a snippet go where they were on
+    /// their own spread, not to the pointer.
+    pub snippet_import_original_location: bool,
     /// Preferences › File Handling › Find Missing Links When Opening.
     pub find_missing_links: FindMissingLinks,
     /// Preferences › File Handling › Check Links When Opening Documents: missing and modified
@@ -801,6 +804,7 @@ impl Default for Prefs {
             link_text_files: false,
             relink_preserves_dimensions: true,
             relink_folder: RelinkFolder::Original,
+            snippet_import_original_location: false,
             find_missing_links: FindMissingLinks::Auto,
             check_links_on_open: true,
             recent_files: Vec::new(),
@@ -895,6 +899,8 @@ pub struct Session {
     pub(crate) pending_caption: Option<PendingCaption>,
     /// Something to say about the last place from the cursor, whose result nobody reads; the UI takes it.
     pub place_note: Option<&'static str>,
+    /// The snippet placed last from File › Place or its cursor; the UI takes it to say what became of it.
+    pub placed_snippet: Option<PlacedSnippet>,
     pub(crate) untitled: u32,
     /// Transforms applied to the current selection, oldest first (Transform Again / Sequence
     /// Again), with the selection they were applied to and whether the last one came from a
@@ -1011,6 +1017,7 @@ impl Session {
             loaded_queue: Default::default(),
             pending_caption: None,
             place_note: None,
+            placed_snippet: None,
             transforms: Default::default(),
             text_drag: false,
             text_unit: None,

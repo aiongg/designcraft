@@ -195,6 +195,9 @@ impl DesignApp {
         if let Some(note) = self.session.place_note.take() {
             self.status_announced(crate::i18n::tr(&self.ui.language, note));
         }
+        if let Some(placed) = self.session.placed_snippet.take() {
+            self.status_announced(canvas::placed_snippet_message(&self.ui.language, &placed));
+        }
         canvas::apply_view_shifts(self);
         // New documents get a fitted view.
         if let Some(st) = self.session.active() {

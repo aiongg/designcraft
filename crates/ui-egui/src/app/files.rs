@@ -1,4 +1,5 @@
 use super::import_queue::{CANT_OPEN, CANT_PLACE, Placement, Source, Way, merge};
+use super::place_formats::is_snippet_name;
 use super::{DesignApp, ImportRequest, ImportedFile, Value, canvas, dialogs, file_dialogs, json, shortcut_import};
 #[cfg(test)]
 use super::{Services, Session};
@@ -512,7 +513,8 @@ impl DesignApp {
         if designcraft_textimport::is_text_file(path) {
             return to(Way::Drop, self.text_drop(pointer), false);
         }
-        if let Some(frame) = canvas::drop_frame(self, pointer).filter(|_| frame_free) {
+        // A snippet goes over what is there: no frame takes it.
+        if let Some(frame) = canvas::drop_frame(self, pointer).filter(|_| frame_free && !is_snippet_name(path)) {
             return to(Way::Drop, json!({"frame": frame.0}), true);
         }
         if is_cursor_image(path) && self.session.loaded.is_some() {
@@ -574,6 +576,10 @@ impl DesignApp {
             }
             Way::Drop => {
                 merge(&mut params, json!({"replace": false}));
+                // A point says where the pointer was; the preference may send a snippet to where its objects were.
+                if is_snippet_name(&file) && self.session.prefs.snippet_import_original_location {
+                    merge(&mut params, json!({"position": "original"}));
+                }
                 return self.open_named_file("file.place", params, file);
             }
             Way::Place => {}
@@ -943,11 +949,11 @@ pub(super) fn graphic_warnings(cmd: &str, result: &Value, lang: &str) -> Option<
     (!warnings.is_empty()).then(|| warnings.iter().map(|warning| crate::i18n::tr(lang, warning)).collect::<Vec<_>>().join(" "))
 }
 
-/// Graphics that can wait in the place cursor, several at a time: raster images, SVG, PSD and
-/// EPS. A PDF or AI file is loaded by itself, with its pages on offer; text, media
+/// Files that can wait in the place cursor, several at a time: raster images, SVG, PSD, EPS and
+/// snippets. A PDF or AI file is loaded by itself, with its pages on offer; text, media
 /// and documents aren't loaded.
 pub(crate) fn is_cursor_image(name: &str) -> bool {
-    designcraft_render::placeable_by_name(name).is_some_and(|f| !f.paged)
+    designcraft_render::placeable_by_name(name).is_some_and(|f| !f.paged) || is_snippet_name(name)
 }
 
 /// Files that open as documents (when dropped or picked) rather than being placed: DesignCraft,

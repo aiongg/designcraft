@@ -14,6 +14,7 @@ use super::place_captions::{Caption, add_beside, offer, overlap_note};
 use super::place_incoming::{Incoming, missing_box, read_pages};
 use super::place_layout;
 use super::place_pages::drop_all;
+use super::place_snippet;
 use crate::cmd::file_kind::{FileKind, has_artboards};
 use crate::cmd::graphic_layers::FileLayers;
 use crate::cmd::import_param::ImportParam;
@@ -59,9 +60,8 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     if color.is_some() && p.get("loadCursor").and_then(Value::as_bool) == Some(true) {
         return Err(bad("file.place", "colorProfile and renderingIntent apply to an image placed at once, not one loaded into the place cursor"));
     }
-    // Pages of another layout document: the objects of each, as one group.
-    if !graphic_only && kind.is_document() {
-        return place_layout::place_document(s, p, import.as_ref(), &name, &bytes);
+    if !graphic_only && kind.holds_objects() {
+        return place_objects(s, p, import.as_ref(), (kind, &name, &bytes));
     }
     // A file placed from a path links to it unless `embed`.
     let embed = p.get("embed").and_then(Value::as_bool) == Some(true);
@@ -688,8 +688,9 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
     let import = ImportParam::parse(p, ID)?;
     if p.get("files").is_none() {
         let source = read_source(p)?;
-        if FileKind::of(&source.name, &source.bytes).is_document() {
-            return place_layout::load_document(s, p, import.as_ref(), &source);
+        let kind = FileKind::of(&source.name, &source.bytes);
+        if kind.holds_objects() {
+            return load_objects(s, p, import.as_ref(), kind, &source);
         }
         let incoming = read_graphic(s, source, &Value::Null, import.as_ref(), document.as_deref(), ID)?;
         let warnings = incoming.warnings.clone();
@@ -724,8 +725,9 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
             continue;
         }
         // Options that don't fit the file are the caller's mistake, not a damaged file.
-        let file = if FileKind::of(&name, &source.bytes).is_document() {
-            place_layout::entry(s, str_param(entry, "path"), import, &source, ID)?.map(Loading::Layout)
+        let kind = FileKind::of(&name, &source.bytes);
+        let file = if kind.holds_objects() {
+            objects_entry(s, str_param(entry, "path"), import, (kind, &source), ID)?
         } else {
             match read_graphic(s, source, &Value::Null, import, document.as_deref(), ID).and_then(|file| check_pages(&file, ID).map(|()| file)) {
                 Err(e) if import.is_some() => return Err(e),
@@ -770,6 +772,37 @@ fn read_graphic(
     let said = incoming.pages.first().map(|(asset, _)| crate::cmd::eps::place_warnings(s, asset));
     incoming.warnings.extend(said.into_iter().flatten());
     Ok(incoming)
+}
+
+/// `file.place` of a file of objects: a page of another layout document, whose objects land as one group, or a snippet.
+fn place_objects(s: &mut Session, p: &Value, import: Option<&ImportParam>, (kind, name, bytes): (FileKind, &str, &[u8])) -> Result<Value> {
+    match kind {
+        FileKind::Snippet => place_snippet::place_file(s, p, name, bytes),
+        _ => place_layout::place_document(s, p, import, name, bytes),
+    }
+}
+
+/// `place.load` of one such file.
+fn load_objects(s: &mut Session, p: &Value, import: Option<&ImportParam>, kind: FileKind, source: &Source) -> Result<Value> {
+    match kind {
+        FileKind::Snippet => place_snippet::load_file(s, p, import, source),
+        _ => place_layout::load_document(s, p, import, source),
+    }
+}
+
+/// One such file among several for the place cursor. The outer error is a mistake in `import`, the inner one says why the
+/// file can't be placed.
+fn objects_entry(
+    s: &Session,
+    path: Option<&str>,
+    import: Option<&ImportParam>,
+    (kind, source): (FileKind, &Source),
+    command: &str,
+) -> Result<Result<Loading>> {
+    Ok(match kind {
+        FileKind::Snippet => place_snippet::entry(path, import, source, command)?.map(|snippet| Loading::Snippet(Arc::new(snippet))),
+        _ => place_layout::entry(s, path, import, source, command)?.map(Loading::Layout),
+    })
 }
 
 /// What went wrong, without the command that says it.
@@ -819,6 +852,7 @@ fn load_file(s: &mut Session, file: Incoming, caption: bool, append: bool, comma
 enum Loading {
     Graphic(Incoming),
     Layout(place_layout::Pages),
+    Snippet(Arc<crate::cmd::SnippetSource>),
 }
 
 impl Loading {
@@ -827,6 +861,7 @@ impl Loading {
         match self {
             Loading::Graphic(file) => file.pages.len(),
             Loading::Layout(file) => file.pages.len(),
+            Loading::Snippet(_) => 1,
         }
     }
 
@@ -834,6 +869,7 @@ impl Loading {
         match self {
             Loading::Graphic(file) => &file.warnings,
             Loading::Layout(file) => &file.warnings,
+            Loading::Snippet(snippet) => snippet.warnings(),
         }
     }
 }
@@ -859,12 +895,19 @@ fn load_files(s: &mut Session, files: Vec<Loading>, caption: bool, append: bool,
                         queue.extend(queue_pages(d, file.pages, (file.on_offer, caption), &file.choices));
                     }
                     Loading::Layout(file) => queue.extend(file.entries()),
+                    Loading::Snippet(snippet) => queue.push_back(crate::LoadedPlace::Snippet(snippet)),
                 }
             }
             Ok(())
         })?;
     } else {
-        queue.extend(files.into_iter().filter_map(|file| if let Loading::Layout(file) = file { Some(file.entries()) } else { None }).flatten());
+        for file in files {
+            match file {
+                Loading::Graphic(_) => {}
+                Loading::Layout(file) => queue.extend(file.entries()),
+                Loading::Snippet(snippet) => queue.push_back(crate::LoadedPlace::Snippet(snippet)),
+            }
+        }
     }
     let assets = queue.iter().filter_map(crate::LoadedPlace::asset).collect();
     prepare_placed(s, pending);
@@ -926,6 +969,10 @@ pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(crate::LoadedPlace::Page(page)) = &s.loaded {
         let page = page.clone();
         return place_layout::drop_page(s, p, &page);
+    }
+    if let Some(crate::LoadedPlace::Snippet(snippet)) = &s.loaded {
+        let snippet = Arc::clone(snippet);
+        return place_snippet::drop_snippet(s, p, &snippet);
     }
     let loaded = s.loaded.as_ref().and_then(crate::LoadedPlace::as_graphic).ok_or_else(|| bad("place.drop", "nothing loaded in the place cursor"))?;
     let crate::LoadedGraphic { asset: aid, size: (nw, nh), .. } = loaded;

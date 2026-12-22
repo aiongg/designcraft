@@ -147,8 +147,18 @@ fn caption_waits(cx: &ToolContext) -> bool {
     cx.loaded.is_some_and(|l| l.kind == crate::LoadedKind::Caption)
 }
 
-fn page_waits(cx: &ToolContext) -> bool {
-    cx.loaded.is_some_and(|l| l.kind == crate::LoadedKind::Page)
+/// A page of a document or a snippet, which lands over what is on the page and goes into nothing.
+fn objects_wait(cx: &ToolContext) -> bool {
+    cx.loaded.is_some_and(|l| matches!(l.kind, crate::LoadedKind::Page | crate::LoadedKind::Snippet { .. }))
+}
+
+/// Where the loaded snippet goes, for `place.drop`: as the preference says, and the other way with Alt held.
+/// `None` without a snippet.
+fn snippet_position(cx: &ToolContext, mods: Mods) -> Option<&'static str> {
+    match cx.loaded?.kind {
+        crate::LoadedKind::Snippet { original } => Some(if original == mods.alt { "cursor" } else { "original" }),
+        _ => None,
+    }
 }
 
 /// The columns and rows of a grid that gives each of `count` images a cell of a `width` × `height` area, the cells
@@ -195,6 +205,12 @@ impl Tool for PlaceGun {
                 if caption_waits(cx) {
                     return Self::caption(cx, a, ev.pos, click);
                 }
+                // A snippet keeps its size, so a drag places it where the button is released.
+                if let Some(position) = snippet_position(cx, ev.mods) {
+                    let Some((sr, at)) = cx.layout.spread_at(ev.pos) else { return vec![] };
+                    let params = json!({"spread": crate::spread_json(sr), "x": at.x, "y": at.y, "position": position});
+                    return vec![Action::Exec("place.drop".into(), params)];
+                }
                 // Alt-click places every page of the file at the point, whatever is under it.
                 if click
                     && ev.mods.alt
@@ -215,7 +231,7 @@ impl Tool for PlaceGun {
                 let Some((sr, sa)) = cx.layout.spread_at(a) else { return vec![] };
                 let b = cx.layout.to_spread(sr, ev.pos);
                 if click
-                    && !page_waits(cx)
+                    && !objects_wait(cx)
                     && let Some((_, id)) = cx.hit(a)
                     && cx.doc.takes_picture(id)
                 {
@@ -320,14 +336,18 @@ impl Tool for PlaceGun {
         let Some(a) = self.start else {
             // Hovering with an image loaded: the dashed outline of the cell a click places into,
             // so the target shows by its outline as well as its colour.
-            let (Some(loaded), Some(h)) = (cx.loaded, self.hover) else { return vec![] };
-            if matches!(loaded.kind, crate::LoadedKind::Caption | crate::LoadedKind::Page) {
+            let Some(h) = self.hover.filter(|_| cx.loaded.is_some()) else { return vec![] };
+            if caption_waits(cx) || objects_wait(cx) {
                 return vec![];
             }
             return cell_drop_at(cx, h)
                 .map(|cell| vec![crate::Overlay::Path { path: cell.outline, role: crate::OverlayRole::PlaceTarget, dashed: true }])
                 .unwrap_or_default();
         };
+        // A snippet isn't drawn a frame: its outline follows the pointer to where it is released.
+        if snippet_position(cx, Mods::default()).is_some() {
+            return vec![];
+        }
         // Under the drag threshold the release is a click (actual size where it was pressed):
         // no frame is drawn yet, the loaded cursor shows what lands.
         let click = (self.cur - a).hypot() < cx.tol(3.0);
@@ -374,7 +394,8 @@ Y: {pct}"
         // Under the drag threshold no frame is drawn yet (the release is a click), so the
         // thumbnail stays, as the overlay does. With no graphic loaded there's no thumbnail to
         // show: the crosshair throughout.
-        let drawing = cx.loaded.is_none() || self.start.is_some_and(|a| (self.cur - a).hypot() >= cx.tol(3.0));
+        let dragged = self.start.is_some_and(|a| (self.cur - a).hypot() >= cx.tol(3.0));
+        let drawing = cx.loaded.is_none() || (dragged && snippet_position(cx, Mods::default()).is_none());
         match drawing {
             true => Cursor::Crosshair,
             false if caption_waits(cx) => Cursor::LoadedText,
