@@ -13,10 +13,12 @@
 //!   blurring it: what is painted grows by an exact distance transform of its coverage, so a
 //!   transparent part of an image casts nothing along its frame. The shadow's opacity rides on
 //!   the filter colour's alpha.
+//!   With Object Knocks Out Shadow, the object's shape is cleared out of the finished shadow.
 //! - Inner shadow: the inverse of the offset shape, blurred, clipped to the shape, on top.
 //! - Inner glow, bevel and emboss, satin: built like the inner shadow (an offset inverse of the
-//!   shape, blurred and clipped) with screen / multiply blending; satin shows where two offset
-//!   copies' coverages differ.
+//!   shape, blurred and clipped) with their blend modes; satin shows where two offset copies'
+//!   coverages differ. A bevel's bands outside the shape are drawn below the object as a shadow
+//!   that the object knocks out.
 //! - In a group, the effects inside it follow the coverage of what its objects paint together.
 //! - Feather: the object is masked by its shape inset by half the width and blurred, so the
 //!   edge fades from ~0 at the path to full strength `width` inside. The basic, directional and
@@ -72,7 +74,7 @@ pub(crate) fn outset_scaled(it: &Item, scale: f64) -> f64 {
     effects_outset(&it.effects, scale) + levels_outset(it, scale)
 }
 
-/// How far the shadows and glows of the fill, stroke, text and graphic levels reach outside the
+/// How far the shadows, glows and outer bevels of the fill, stroke, text and graphic levels reach outside the
 /// geometry. The object's own shadow and glow are cast by what the levels paint, so they reach this
 /// much further again.
 fn levels_outset(it: &Item, scale: f64) -> f64 {
@@ -91,7 +93,25 @@ fn effects_outset(e: &Effects, scale: f64) -> f64 {
         let g = &e.outer_glow;
         o = o.max(bound(g.size).abs() * 1.6 + 1.0 + extra(g.size, g.spread));
     }
+    if bevels_outside(e) {
+        o = o.max(bevel::outer_reach(&e.bevel));
+    }
     o
+}
+
+/// Whether `e` has a bevel with a band outside the shape.
+fn bevels_outside(e: &Effects) -> bool {
+    e.bevel.on && (e.bevel.style.highlight_outside() || e.bevel.style.shadow_outside())
+}
+
+/// Whether any of `e` is drawn below its object ([`Renderer::draw_below`]).
+pub(crate) fn casts_below(e: &Effects) -> bool {
+    e.drop_shadow.on || e.outer_glow.on || bevels_outside(e)
+}
+
+/// Whether `it` is drawn as its objects together, without a body of its own.
+fn drawn_as_group(it: &Item) -> bool {
+    it.is_group() || !it.children().is_empty() && !it.has_nested_items()
 }
 
 /// The levels inside the object level, each drawn as its own layer round its part of the body.
@@ -255,6 +275,12 @@ impl Renderer {
         matches!(self.proxy, Some(Level::Stroke | Level::Text))
     }
 
+    /// Whether the effects along `it`'s edge have an inside to be drawn in: a closed shape, a group's objects, or
+    /// what a Stroke or Text level paints, which an open path has too.
+    fn has_inside(&self, it: &Item) -> bool {
+        drawn_as_group(it) || it.path.is_closed() || self.proxy_paints_coverage()
+    }
+
     /// Draw an item with soft effects: below-effects, the (feathered) body, inner shadow.
     pub(crate) fn draw_item_fx(&mut self, ctx: &mut RenderContext, f: &Frame, it: &Item, bp: &BezPath, xf: Affine, page: ShownOn) {
         let e = &it.effects;
@@ -265,9 +291,7 @@ impl Renderer {
         self.draw_below(ctx, f, Caster { it, bp, xf, page }, reach.inflate(margin, margin));
         let fading = fades(it);
         self.draw_faded(ctx, f, it, bp, xf, page);
-        // The inner effects of an open path's own shape have no inside; a Stroke or Text level's
-        // follow what it paints, which an open path has too.
-        if !it.path.is_closed() && !self.proxy_paints_coverage() {
+        if !self.has_inside(it) {
             return;
         }
         // The feathers fade the inner effects with the object: each one is faded in its own
@@ -575,10 +599,21 @@ type KeptKey = (ItemId, Option<Level>, ShownOn, Slot, Option<u8>);
 pub(crate) enum Slot {
     OuterGlow,
     DropShadow,
+    BevelHighlight,
+    BevelShadow,
+}
+
+/// What of an object casts an effect below it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Cast {
+    /// The object's own feathers fade it.
+    faded: bool,
+    /// Its shape: its parts and objects at full strength whatever their opacity, without their effects.
+    shape: bool,
 }
 
 /// What an effect image looks like apart from the object: its offset (spread space), blur,
-/// growth and colour.
+/// growth and colour, and what of the object casts it.
 #[derive(Clone, Copy, PartialEq)]
 struct Look {
     slot: Slot,
@@ -586,6 +621,7 @@ struct Look {
     sigma: f64,
     grow: f64,
     paint: [f32; 4],
+    cast: Cast,
 }
 
 /// One kept effect image and what it was drawn from.

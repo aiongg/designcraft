@@ -800,21 +800,8 @@ pub fn specs() -> Vec<CommandSpec> {
             "{isolate?: bool, knockout?: bool, ids?} — Effects panel: Isolate Blending, Knockout Group",
             has_selection,
             |s, p| {
-                let iso = p.get("isolate").and_then(Value::as_bool);
-                let ko = p.get("knockout").and_then(Value::as_bool);
-                set_flag(
-                    s,
-                    p,
-                    move |i| {
-                        if let Some(v) = iso {
-                            i.isolate = v;
-                        }
-                        if let Some(v) = ko {
-                            i.knockout = v;
-                        }
-                    },
-                    false,
-                )
+                let options = effects::transfer::GroupOptions::read(p);
+                set_flag(s, p, move |i| options.apply(i), false)
             }
         ),
         cmd!(query "object.findByLabel", "Find by Script Label", [], None, "{label} → ids of objects whose label is `label`", has_doc, |s, p| {

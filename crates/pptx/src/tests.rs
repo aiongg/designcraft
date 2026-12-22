@@ -138,6 +138,29 @@ fn fill_level_opacity_stays_an_editable_shape() {
     assert!(crate::needs_raster(&d, &item(&d)));
 }
 
+/// PowerPoint draws a shadow under a translucent fill and has one softness of glow: an object that asks otherwise goes
+/// out as an image, the others stay editable.
+#[test]
+fn a_shadow_or_glow_powerpoint_has_no_form_of_needs_a_raster() {
+    use designcraft_doc::GlowTechnique;
+    for (opacity, knockout, technique, raster) in [
+        (0.4, false, GlowTechnique::Softer, false),
+        (0.4, true, GlowTechnique::Softer, true),
+        (1.0, true, GlowTechnique::Softer, false),
+        (1.0, false, GlowTechnique::Precise, true),
+    ] {
+        let mut d = Document::new(&NewDocument::default());
+        let a = rect_item(&mut d, Rect::new(72.0, 72.0, 172.0, 122.0), Shape::Rectangle);
+        edit(&mut d, a, |it| {
+            it.levels.fill.opacity = opacity;
+            (it.effects.drop_shadow.on, it.effects.drop_shadow.knockout) = (true, knockout);
+            (it.effects.outer_glow.on, it.effects.outer_glow.technique) = (true, technique);
+        });
+        let it = d.spreads[0].items.iter().find(|it| it.id == a).unwrap().clone();
+        assert_eq!(crate::needs_raster(&d, &it), raster, "opacity {opacity}, knockout {knockout}, {technique:?}");
+    }
+}
+
 /// A dashed table edge with no pattern of its own is written with the pattern a dashed frame
 /// gets (three weights on, two off), not PowerPoint's fixed `dash` preset, so it matches the
 /// PDF and the screen.

@@ -309,9 +309,14 @@ pub(crate) fn overprints(f: &Frame, swatch: &str, tint: f32, flag: bool) -> bool
 pub(crate) fn spread_blends(doc: &Document, sp: &designcraft_doc::Spread) -> bool {
     let blends = |it: &Item| {
         let mut any = false;
-        // A screened glow or a shadow with a blend mode blends with the objects below too, not the paper.
+        // A screened glow, a shadow with a blend mode or a bevel outside the shape blends with the objects below too,
+        // not the paper.
         let fx_blends = |e: &designcraft_doc::Effects| {
-            (e.outer_glow.on && e.outer_glow.mode != Default::default()) || (e.drop_shadow.on && e.drop_shadow.mode != Default::default())
+            let b = &e.bevel;
+            (e.outer_glow.on && e.outer_glow.mode != DcBlend::Normal)
+                || (e.drop_shadow.on && e.drop_shadow.mode != DcBlend::Normal)
+                || (b.on && b.style.highlight_outside() && b.highlight_mode != DcBlend::Normal)
+                || (b.on && b.style.shadow_outside() && b.shadow_mode != DcBlend::Normal)
         };
         // A level with a blend mode, or whose shadow or glow has one, blends with the objects below
         // as well when the object itself doesn't make a layer.

@@ -77,6 +77,9 @@ pub fn enabled(app: &DesignApp, id: &str) -> bool {
     if matches!(id, "window.panel.window" | "window.workspace.lock") {
         return false;
     }
+    if id == "effects.globalLight" {
+        return enabled(app, "object.globalLight");
+    }
     match designcraft_engine::find_command(id) {
         Some(c) => (c.enabled)(&app.session).is_ok(),
         None => true,

@@ -322,6 +322,15 @@ fn multithreaded_effects_match_single_threaded() {
         it.effects.drop_shadow.on = true;
         it.opacity = 0.8;
     }
+    docs.push(d.clone());
+    {
+        let e = &mut d.item_mut(id).unwrap().effects;
+        (e.drop_shadow.knockout, e.drop_shadow.honors_effects) = (true, true);
+        (e.bevel.on, e.bevel.style) = (true, designcraft_doc::BevelStyle::OuterBevel);
+        for noise in [&mut e.drop_shadow.noise, &mut e.outer_glow.noise, &mut e.inner_shadow.noise, &mut e.feather_options.noise] {
+            *noise = 50.0;
+        }
+    }
     docs.push(d);
     for (i, d) in docs.iter().enumerate() {
         let a = render_with(d, 0);
@@ -1171,4 +1180,333 @@ fn an_open_paths_stroke_level_inner_glow_lightens_the_stroke() {
         }
     }
     assert!(lit > 0, "the inner glow lightens the stroke");
+}
+
+/// A black shadow at full strength that falls `distance` away from a light at `angle`.
+fn black_shadow(angle: f64, distance: f64) -> designcraft_doc::DropShadow {
+    designcraft_doc::DropShadow { on: true, color: "[Black]".into(), opacity: 1.0, angle, distance, size: 0.0, ..Default::default() }
+}
+
+/// With Object Knocks Out Shadow a half-transparent object, or a group with one in it, looks where it lies as it does
+/// without a shadow. The shadow beside it stays as it is.
+#[test]
+fn a_knocked_out_shadow_does_not_show_through_a_translucent_object() {
+    let r = Rect::new(30.0, 30.0, 110.0, 110.0);
+    for (group, threads) in [(false, 0), (false, 3), (true, 0), (true, 3)] {
+        let mut d = doc();
+        let id = if group { group_of(&mut d, &[r]) } else { rect_item(&mut d, r, "C=100 M=0 Y=0 K=0") };
+        let it = d.item_mut(id).unwrap();
+        match &mut it.content {
+            designcraft_doc::Content::Group { items } => std::sync::Arc::make_mut(&mut items[0]).opacity = 0.5,
+            _ => it.levels.fill.opacity = 0.5,
+        }
+        let plain = render_with(&d, threads);
+        let mut shadowed = |knockout| {
+            d.item_mut(id).unwrap().effects.drop_shadow = designcraft_doc::DropShadow { knockout, size: 6.0, ..black_shadow(135.0, 20.0) };
+            render_with(&d, threads)
+        };
+        let (under, out) = (shadowed(false), shadowed(true));
+        let what = format!("group {group}, {threads} threads");
+        assert!(lum(under.pixel(80, 80)) + 60 < lum(plain.pixel(80, 80)), "{what}: the shadow shows through");
+        assert!(lum(out.pixel(118, 80)) < WHITE - 60, "{what}: the shadow beside the object");
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let inside = (31..109).contains(&x) && (31..109).contains(&y);
+                let beside = !(29..111).contains(&x) || !(29..111).contains(&y);
+                let want = if inside { &plain } else { &under };
+                if inside || beside {
+                    assert!(lum(out.pixel(x, y)).abs_diff(lum(want.pixel(x, y))) <= 6, "{what}: at {x},{y}");
+                }
+            }
+        }
+    }
+}
+
+/// With Shadow Honors Other Effects a feather fades the shadow as it fades the object: here towards the right.
+#[test]
+fn a_shadow_that_honors_other_effects_fades_with_the_object() {
+    let r = Rect::new(30.0, 20.0, 110.0, 60.0);
+    for (group, spread) in [(false, 0.0), (false, 100.0), (true, 0.0)] {
+        let mut d = doc();
+        let id = if group { group_of(&mut d, &[r]) } else { rect_item(&mut d, r, "[Black]") };
+        let e = &mut d.item_mut(id).unwrap().effects;
+        if group {
+            e.gradient_feather = designcraft_doc::GradientFeather { on: true, start: 1.0, end: 0.0, ..Default::default() };
+        } else {
+            e.directional_feather = designcraft_doc::DirectionalFeather { on: true, widths: [0.0, 0.0, 0.0, 40.0], ..Default::default() };
+        }
+        // Straight below the object, at 90..130, grown by up to 2 pt.
+        let mut shadow = |honors_effects| {
+            let size = if spread > 0.0 { 2.0 } else { 0.0 };
+            d.item_mut(id).unwrap().effects.drop_shadow = designcraft_doc::DropShadow { honors_effects, size, spread, ..black_shadow(90.0, 70.0) };
+            render(&d)
+        };
+        let (off, on) = (shadow(false), shadow(true));
+        let what = format!("group {group}, spread {spread}");
+        assert!(lum(off.pixel(104, 110)) < 150, "{what}: disregarded, the shadow is whole: {:?}", off.pixel(104, 110));
+        assert!(lum(on.pixel(104, 110)) > lum(off.pixel(104, 110)) + 200, "{what}: honored, it fades: {:?}", on.pixel(104, 110));
+        assert!(lum(on.pixel(32, 110)).abs_diff(lum(off.pixel(32, 110))) < 60, "{what}: where the object is whole its shadow is");
+    }
+}
+
+/// A Precise outer glow keeps closer to the edge than a Softer one.
+#[test]
+fn a_precise_outer_glow_stays_near_the_edge() {
+    let glow = |technique| {
+        let mut d = doc();
+        let id = rect_item(&mut d, Rect::new(50.0, 50.0, 110.0, 110.0), "[Black]");
+        d.item_mut(id).unwrap().effects.outer_glow = designcraft_doc::OuterGlow {
+            on: true,
+            color: "[Black]".into(),
+            opacity: 1.0,
+            size: 14.0,
+            mode: designcraft_color::BlendMode::Normal,
+            technique,
+            ..Default::default()
+        };
+        render(&d)
+    };
+    let (soft, precise) = (glow(designcraft_doc::GlowTechnique::Softer), glow(designcraft_doc::GlowTechnique::Precise));
+    assert!(lum(precise.pixel(110, 80)) < WHITE - 60, "a glow at the edge: {:?}", precise.pixel(110, 80));
+    assert!(lum(precise.pixel(118, 80)) > lum(soft.pixel(118, 80)) + 30, "{:?} against {:?}", precise.pixel(118, 80), soft.pixel(118, 80));
+}
+
+/// A grey square (50..110) with a bevel lit from the left, on a grey page. With `opacity`, its fill's.
+fn beveled(opacity: f32, threads: u16, bevel: impl FnOnce(&mut designcraft_doc::Bevel)) -> Rendered {
+    let mut d = doc();
+    d.swatches.push(designcraft_color::swatch::Swatch::color("Grey", designcraft_color::Color::rgb8(128, 128, 128)));
+    rect_item(&mut d, Rect::new(0.0, 0.0, 160.0, 160.0), "Grey");
+    let id = rect_item(&mut d, Rect::new(50.0, 50.0, 110.0, 110.0), "Grey");
+    let it = d.item_mut(id).unwrap();
+    it.levels.fill.opacity = opacity;
+    let b = &mut it.effects.bevel;
+    (b.on, b.global_light, b.angle, b.size) = (true, false, 180.0, 10.0);
+    (b.highlight_opacity, b.shadow_opacity) = (1.0, 1.0);
+    bevel(b);
+    render_with(&d, threads)
+}
+
+/// Each bevel style puts its light band on the lit side and its dark one on the other, inside or outside the edge;
+/// pointing down, they change sides. Bands outside leave a translucent object's inside alone too.
+#[test]
+fn bevel_styles_place_their_bands_inside_or_outside_the_edge() {
+    use designcraft_doc::{BevelDirection, BevelStyle};
+    // The bands (1 light, -1 dark) at the left edge, outside and inside it, then at the right, inside and outside it.
+    for (style, bands) in [
+        (BevelStyle::InnerBevel, [0, 1, -1, 0]),
+        (BevelStyle::OuterBevel, [1, 0, 0, -1]),
+        (BevelStyle::Emboss, [1, 0, -1, 0]),
+        (BevelStyle::PillowEmboss, [0, 1, 0, -1]),
+    ] {
+        for (direction, turn) in [(BevelDirection::Up, 1), (BevelDirection::Down, -1)] {
+            for (opacity, threads) in [(1.0, 0), (1.0, 3), (0.5, 0)] {
+                let what = format!("{style:?} {direction:?}, opacity {opacity}, {threads} threads");
+                let plain = beveled(opacity, threads, |b| b.on = false);
+                let img = beveled(opacity, threads, |b| (b.style, b.direction) = (style, direction));
+                let change = |x| i64::from(lum(img.pixel(x, 80))) - i64::from(lum(plain.pixel(x, 80)));
+                for (x, band) in [47, 52, 107, 112].into_iter().zip(bands) {
+                    let v = change(x) * turn * if band == 0 { 1 } else { band };
+                    assert!(if band == 0 { v.abs() < 70 } else { v > 110 }, "{what}: {} at x {x}, a band of {band}", change(x));
+                }
+                assert!(change(80).abs() <= 3, "{what}: the middle stays");
+                if style == BevelStyle::OuterBevel {
+                    assert!((52..108).all(|x| change(x).abs() <= 3), "{what}: nothing inside the edge");
+                }
+            }
+        }
+    }
+}
+
+/// Soften blurs the hard edge of a band that Chisel Hard leaves.
+#[test]
+fn soften_blurs_a_hard_bevel() {
+    let step = |soften: f64| {
+        let img = beveled(1.0, 0, |b| (b.technique, b.soften) = (designcraft_doc::BevelTechnique::ChiselHard, soften));
+        (52..62).map(|x| lum(img.pixel(x, 80)).abs_diff(lum(img.pixel(x + 1, 80)))).max().unwrap()
+    };
+    assert!(step(0.0) > step(8.0) + 100, "{} against {}", step(0.0), step(8.0));
+}
+
+/// The reach reported for an outer bevel, which repaints and exports go by, holds all of it.
+#[test]
+fn an_outer_bevel_stays_within_its_reported_reach() {
+    let mut d = doc();
+    let id = rect_item(&mut d, Rect::new(70.0, 70.0, 90.0, 90.0), "[Black]");
+    let it = d.item_mut(id).unwrap();
+    let b = &mut it.effects.bevel;
+    (b.on, b.global_light, b.angle, b.altitude) = (true, false, 180.0, 0.0);
+    (b.style, b.size, b.depth, b.soften, b.shadow_opacity) = (designcraft_doc::BevelStyle::OuterBevel, 10.0, 400.0, 16.0, 1.0);
+    let reach = designcraft_render::effect_outset(it);
+    let img = render(&d);
+    assert!(lum(img.pixel(100, 80)) < WHITE - 60, "the shadow outside: {:?}", img.pixel(100, 80));
+    assert!(90.0 + reach < f64::from(SIZE), "the page shows what lies past the reach: {reach}");
+    for x in (90.0 + reach).ceil() as u32..SIZE {
+        assert!(lum(img.pixel(x, 80)) >= WHITE - 3, "painted {reach} pt past the edge, at x {x}");
+    }
+}
+
+/// A bevel of any style needs a closed shape: an open line draws as without one.
+#[test]
+fn an_open_path_takes_no_bevel() {
+    use designcraft_doc::BevelStyle;
+    let line = |style: Option<BevelStyle>| {
+        let mut d = doc();
+        let id = ItemId(d.alloc());
+        let path = shapes::line(designcraft_geom::Point::new(20.0, 80.0), designcraft_geom::Point::new(140.0, 80.0));
+        let mut it = Item::new(id, d.default_layer(), Shape::GraphicLine, path);
+        it.stroke = designcraft_doc::Stroke { swatch: designcraft_color::swatch::BLACK.into(), weight: 16.0, ..Default::default() };
+        it.effects.bevel.on = style.is_some();
+        it.effects.bevel.style = style.unwrap_or_default();
+        d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
+        render(&d)
+    };
+    let plain = line(None);
+    for style in [BevelStyle::InnerBevel, BevelStyle::OuterBevel, BevelStyle::Emboss, BevelStyle::PillowEmboss] {
+        assert!(line(Some(style)).pixels == plain.pixels, "{style:?}");
+    }
+}
+
+/// Satin blends in its mode: magenta over cyan is darkest multiplied, which is how satin starts, and lightest screened.
+#[test]
+fn satin_blends_in_its_mode() {
+    use designcraft_color::BlendMode;
+    let satin = |mode: Option<BlendMode>| {
+        let mut d = doc();
+        let id = rect_item(&mut d, Rect::new(20.0, 20.0, 120.0, 120.0), "C=100 M=0 Y=0 K=0");
+        let s = &mut d.item_mut(id).unwrap().effects.satin;
+        (s.on, s.color, s.opacity, s.angle, s.distance, s.size) = (true, "C=0 M=100 Y=0 K=0".into(), 1.0, 0.0, 40.0, 0.0);
+        s.mode = mode.unwrap_or(s.mode);
+        // The copies lie 20 pt to each side, so one of them covers the left 20 pt.
+        lum(render(&d).pixel(30, 70))
+    };
+    let [start, multiply, normal, screen] = [None, Some(BlendMode::Multiply), Some(BlendMode::Normal), Some(BlendMode::Screen)].map(satin);
+    assert_eq!(start, multiply);
+    assert!(multiply + 60 < normal && normal + 60 < screen, "{multiply}, {normal}, {screen}");
+}
+
+/// [`render_with`] at `zoom`.
+fn render_at(d: &Document, zoom: f64) -> Rendered {
+    let mut r = Renderer::new();
+    r.threads = 0;
+    let opts = RenderOptions { background: Some([255, 255, 255, 255]), ..Default::default() };
+    let side = (f64::from(SIZE) * zoom) as u32;
+    r.render(d, &Cache::new(), &[Placed { spread: SpreadRef::Doc(0), xf: Affine::IDENTITY }], (side, side), Affine::scale(zoom), &opts)
+}
+
+/// Noise lightens a black shadow cell by cell and never darkens it. The cells lie on the page, not on the screen: a
+/// closer view shows the same ones, larger, and they move with the object.
+#[test]
+fn noise_grains_a_shadow_alike_at_every_zoom() {
+    // A hard black shadow well clear of its object: its middle is flat without noise.
+    let shadow = |noise: f64, x: f64| {
+        let mut d = doc();
+        let id = rect_item(&mut d, Rect::new(10.0 + x, 10.0, 50.0 + x, 50.0), "[Paper]");
+        let s = &mut d.item_mut(id).unwrap().effects.drop_shadow;
+        (s.on, s.angle, s.distance, s.size, s.opacity, s.noise) = (true, 180.0, 60.0, 0.0, 1.0, noise);
+        d
+    };
+    // The shadow covers x = 70 to 110, y = 10 to 50 (page points).
+    let patch = |img: &Rendered, zoom: u32, x0: u32| -> Vec<u32> {
+        (20 * zoom..40 * zoom).flat_map(|y| ((x0 + 80) * zoom..(x0 + 100) * zoom).map(move |x| (x, y))).map(|(x, y)| lum(img.pixel(x, y))).collect()
+    };
+    let flat = patch(&render_at(&shadow(0.0, 0.0), 2.0), 2, 0);
+    let grained = render_at(&shadow(60.0, 0.0), 2.0);
+    let near = patch(&grained, 2, 0);
+    let spread = |v: &[u32]| v.iter().max().unwrap() - v.iter().min().unwrap();
+    assert!(spread(&flat) < 5 && spread(&near) > 150, "{} and {}", spread(&flat), spread(&near));
+    assert!(flat.iter().zip(&near).all(|(a, b)| b + 5 >= *a), "noise only takes away from the shadow");
+    // At four times the size each cell is 2 x 2 pixels of the same tone as the one pixel it was.
+    let closer = render_at(&shadow(60.0, 0.0), 4.0);
+    for (x, y) in (160..200).flat_map(|x| (40..80).map(move |y| (x, y))) {
+        for (dx, dy) in [(0, 0), (1, 1)] {
+            let (a, b) = (lum(grained.pixel(x, y)), lum(closer.pixel(2 * x + dx, 2 * y + dy)));
+            assert!(a.abs_diff(b) <= 6, "({x}, {y}): {a} and {b}");
+        }
+    }
+    assert_eq!(patch(&render_at(&shadow(60.0, 20.0), 2.0), 2, 20), near, "the grain moves with the object");
+}
+
+/// Every effect with Noise shows it, and a feather only in its fade: the opaque middle stays whole.
+#[test]
+fn noise_reaches_each_effect_and_leaves_a_feathers_middle_whole() {
+    use designcraft_doc::Effects;
+    let cases: [(&str, fn(&mut Effects, f64)); 6] = [
+        ("drop shadow", |e, n| (e.drop_shadow.on, e.drop_shadow.noise) = (true, n)),
+        ("inner shadow", |e, n| (e.inner_shadow.on, e.inner_shadow.noise) = (true, n)),
+        ("outer glow", |e, n| {
+            (e.outer_glow.on, e.outer_glow.noise) = (true, n);
+            (e.outer_glow.color, e.outer_glow.mode) = ("[Black]".into(), Default::default());
+        }),
+        ("inner glow", |e, n| (e.inner_glow.on, e.inner_glow.noise) = (true, n)),
+        ("basic feather", |e, n| (e.feather, e.feather_options.noise) = (20.0, n)),
+        ("directional feather", |e, n| {
+            (e.directional_feather.on, e.directional_feather.widths, e.directional_feather.noise) = (true, [0.0, 30.0, 0.0, 0.0], n);
+        }),
+    ];
+    for (name, set) in cases {
+        let draw = |noise: f64| {
+            let mut d = doc();
+            let id = rect_item(&mut d, Rect::new(30.0, 30.0, 130.0, 130.0), "C=100 M=0 Y=0 K=0");
+            set(&mut d.item_mut(id).unwrap().effects, noise);
+            render_at(&d, 2.0)
+        };
+        let (plain, grained) = (draw(0.0), draw(80.0));
+        let changed = plain.pixels.iter().zip(&grained.pixels).filter(|(a, b)| a.abs_diff(**b) > 10).count();
+        assert!(changed > 200, "{name}: {changed} values changed");
+        // (100, 80) on the page: outside the shadows' and the glows' reach, and past both fades.
+        assert_eq!(plain.pixel(200, 160), grained.pixel(200, 160), "{name}: the middle");
+    }
+}
+
+/// A bevel lit from the left: how light it is just inside its left edge and just inside its right one.
+fn bevel_edges(set: impl Fn(&mut Document, ItemId)) -> (u32, u32) {
+    let img = bevelled(set);
+    (lum(img.pixel(32, 80)), lum(img.pixel(127, 80)))
+}
+
+fn bevelled(set: impl Fn(&mut Document, ItemId)) -> Rendered {
+    let mut d = doc();
+    let id = rect_item(&mut d, Rect::new(30.0, 30.0, 130.0, 130.0), "C=100 M=0 Y=0 K=0");
+    let b = &mut d.item_mut(id).unwrap().effects.bevel;
+    (b.on, b.size, b.angle, b.global_light, b.highlight_opacity, b.shadow_opacity) = (true, 12.0, 180.0, false, 1.0, 1.0);
+    set(&mut d, id);
+    render(&d)
+}
+
+/// The lower the light, the more a bevel's lit side differs from its other one; from straight above they are alike.
+/// With Use Global Light the document's altitude counts, not the bevel's.
+#[test]
+fn a_bevel_flattens_as_its_light_rises() {
+    let relief = |own: f64, global: Option<f64>| {
+        let (lit, dark) = bevel_edges(|d, id| {
+            let b = &mut d.item_mut(id).unwrap().effects.bevel;
+            (b.altitude, b.global_light) = (own, global.is_some());
+            d.settings.global_light = 180.0;
+            d.settings.global_altitude = global.unwrap_or(d.settings.global_altitude);
+        });
+        i64::from(lit) - i64::from(dark)
+    };
+    let (low, high, above) = (relief(10.0, None), relief(60.0, None), relief(90.0, None));
+    assert!(low > high + 30 && high > above + 30, "{low}, {high}, {above}");
+    assert!(above.abs() <= 6, "no side is lit: {above}");
+    assert_eq!(relief(10.0, Some(60.0)), high);
+}
+
+/// Technique sets how gradually the highlight ends, and the highlight takes its blend mode: white has nothing to
+/// multiply.
+#[test]
+fn a_bevels_technique_hardens_its_edge() {
+    use designcraft_doc::BevelTechnique::{ChiselHard, ChiselSoft, Smooth};
+    // How many pixels from the left edge inwards are neither the plain fill nor the full highlight.
+    let between = |technique| {
+        let img = bevelled(|d, id| d.item_mut(id).unwrap().effects.bevel.technique = technique);
+        let row: Vec<u32> = (30..80).map(|x| lum(img.pixel(x, 80))).collect();
+        let (fill, full) = (row[49], *row.iter().max().unwrap());
+        row.iter().filter(|v| **v > fill + 10 && **v + 10 < full).count()
+    };
+    let (smooth, soft, hard) = (between(Smooth), between(ChiselSoft), between(ChiselHard));
+    assert!(smooth > soft && soft > hard, "{smooth}, {soft}, {hard}");
+    let (screened, _) = bevel_edges(|_, _| {});
+    let (multiplied, _) = bevel_edges(|d, id| d.item_mut(id).unwrap().effects.bevel.highlight_mode = designcraft_color::BlendMode::Multiply);
+    assert!(screened > multiplied + 60, "{screened} and {multiplied}");
 }

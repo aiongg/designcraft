@@ -45,9 +45,8 @@ pub const PAGES: [(&str, &str); 10] = [
     ("gradientFeather", "Gradient Feather"),
 ];
 
-/// The first effect a level has, in the dialog's order: the page a level row of the Effects panel
-/// opens on (Enter or a double click). None without effects.
-pub fn first_page(e: &designcraft_doc::Effects) -> Option<&'static str> {
+/// The effects a level has, as their pages in the dialog's order.
+pub fn applied_pages(e: &designcraft_doc::Effects) -> Vec<&'static str> {
     let on = [
         ("dropShadow", e.drop_shadow.on),
         ("innerShadow", e.inner_shadow.on),
@@ -59,13 +58,32 @@ pub fn first_page(e: &designcraft_doc::Effects) -> Option<&'static str> {
         ("directionalFeather", e.directional_feather.on),
         ("gradientFeather", e.gradient_feather.on),
     ];
-    on.iter().find(|p| p.1).map(|p| p.0)
+    on.iter().filter(|p| p.1).map(|p| p.0).collect()
+}
+
+/// The first effect a level has, in the dialog's order: the page a level row of the Effects panel
+/// opens on (Enter or a double click). None without effects.
+pub fn first_page(e: &designcraft_doc::Effects) -> Option<&'static str> {
+    applied_pages(e).first().copied()
 }
 
 /// The pages whose feathers fade from the frame's edge on the Stroke and Text levels.
 const FEATHER_PAGES: [&str; 3] = ["feather", "directionalFeather", "gradientFeather"];
 /// The note those pages show while the Stroke or Text level is shown.
 pub(crate) const FEATHER_NOTE: &str = "On the Stroke and Text levels, feathers fade from the frame's edge.";
+
+/// The pages whose effects run along the edge of a closed shape.
+const EDGE_PAGES: [&str; 4] = ["innerShadow", "innerGlow", "bevel", "satin"];
+/// The note those pages show while no object the dialog edits is one.
+const CLOSED_SHAPE_NOTE: &str = "This effect needs a closed shape.";
+
+/// Whether every object the dialog edits is an open path, on which the effects of [`EDGE_PAGES`] draw nothing.
+fn all_open_paths(app: &DesignApp, d: &Dialog) -> bool {
+    let Some(st) = form::dialog_doc(app, d) else { return false };
+    let ids = d.fields.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64);
+    let mut items = ids.filter_map(|id| st.doc.item(designcraft_doc::ItemId(id))).peekable();
+    items.peek().is_some() && items.all(|it| !it.is_group() && !it.path.is_closed())
+}
 
 /// A level's name: a group's object level is its Group.
 pub(crate) fn level_label(level: Level, group: bool) -> &'static str {
@@ -328,6 +346,12 @@ pub(crate) fn effects_json(e: &designcraft_doc::Effects) -> Value {
             fx[k] = v;
         }
     }
+    // The document leaves these out at values that are not zero, so a control can't show them as unset.
+    let b = &e.bevel;
+    fx["bevel"]["altitude"] = json!(b.altitude);
+    fx["bevel"]["technique"] = json!(b.technique);
+    fx["bevel"]["highlightMode"] = json!(b.highlight_mode);
+    fx["bevel"]["shadowMode"] = json!(b.shadow_mode);
     fx
 }
 
@@ -610,7 +634,7 @@ fn set(d: &mut Dialog, path: &[&str], value: Value) {
 }
 
 /// `deg` turned into the dial's range, −180 (exclusive) to 180°.
-fn wrap_angle(deg: f64) -> f64 {
+pub(crate) fn wrap_angle(deg: f64) -> f64 {
     let a = (deg + 180.0).rem_euclid(360.0) - 180.0;
     if a <= -180.0 { 180.0 } else { a }
 }

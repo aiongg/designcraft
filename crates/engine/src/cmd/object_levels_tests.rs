@@ -1,4 +1,5 @@
-//! Transparency per level through the commands: level targets, mixed values and Clear Effects.
+//! Transparency per level through the commands: level targets, mixed values, Clear Effects, effects
+//! copied and moved, the group options and the caution for blend modes on spot colors.
 
 use designcraft_doc::{Item, ItemId, Level, StoryId, Transparency};
 use serde_json::json;
@@ -174,4 +175,199 @@ fn clear_effects_removes_them_and_opaque_resets_transparency() {
     let it = item(&s);
     assert!(it.effects.any());
     assert_eq!((it.opacity, it.blend), (0.5, designcraft_color::BlendMode::Multiply));
+}
+
+#[test]
+fn effects_go_to_another_level_without_its_opacity_and_blend() {
+    let mut s = new_doc();
+    let id = frame(&mut s, 0.0);
+    s.execute(
+        "object.effects",
+        &json!({"ids": [id.0], "levels": {
+            "stroke": {"opacity": 0.8, "effects": {"dropShadow": {"on": true, "distance": 13}}},
+            "fill": {"opacity": 0.4, "blend": "multiply", "effects": {"innerGlow": {"on": true}}},
+        }}),
+    )
+    .unwrap();
+    s.execute("edit.deselectAll", &json!({})).unwrap();
+    let (stroke, fill) = (level(&s, id, Level::Stroke), level(&s, id, Level::Fill));
+    let steps = undo_steps(&s);
+    let params = |moves: bool| json!({"from": id.0, "level": "stroke", "toLevel": "fill", "move": moves});
+
+    assert_eq!(s.execute("object.transferEffects", &params(false)).unwrap(), json!({"changed": 1}));
+    assert_eq!(level(&s, id, Level::Fill), Transparency { effects: stroke.effects.clone(), ..fill.clone() }, "all the fill's effects are replaced");
+    assert_eq!(level(&s, id, Level::Stroke), stroke, "a copy leaves the source");
+    assert_eq!(undo_steps(&s), steps + 1);
+    s.execute("object.transferEffects", &params(false)).unwrap();
+    assert_eq!(undo_steps(&s), steps + 1, "the same effects again change nothing");
+    s.execute("edit.undo", &json!({})).unwrap();
+
+    assert_eq!(s.execute("object.transferEffects", &params(true)).unwrap(), json!({"changed": 1}));
+    assert_eq!(level(&s, id, Level::Fill), Transparency { effects: stroke.effects.clone(), ..fill.clone() });
+    assert_eq!(level(&s, id, Level::Stroke), Transparency { effects: Default::default(), ..stroke.clone() }, "a move clears the source");
+    assert_eq!(undo_steps(&s), steps + 1, "one undo step");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!((level(&s, id, Level::Stroke), level(&s, id, Level::Fill)), (stroke.clone(), fill), "undo restores both");
+
+    let onto_itself = json!({"from": id.0, "level": "stroke", "move": true});
+    assert_eq!(s.execute("object.transferEffects", &onto_itself).unwrap(), json!({"changed": 0}));
+    assert_eq!((level(&s, id, Level::Stroke), undo_steps(&s)), (stroke, steps), "moved onto its own level it stays");
+}
+
+#[test]
+fn effects_go_to_the_objects_that_have_the_level_and_are_not_locked() {
+    let mut s = new_doc();
+    let text = |s: &mut Session, x: f64| {
+        let r = s.execute("frame.create", &json!({"rect": [x, 100, x + 50.0, 150], "content": "text", "text": "Words"})).unwrap();
+        ItemId(r["id"].as_u64().unwrap())
+    };
+    let (from, other) = (text(&mut s, 0.0), text(&mut s, 60.0));
+    let (shape, locked) = (frame(&mut s, 0.0), frame(&mut s, 60.0));
+    let shadow = json!({"dropShadow": {"on": true}});
+    s.execute("object.effects", &json!({"ids": [from.0], "levels": {"fill": {"effects": shadow}, "text": {"effects": shadow}}})).unwrap();
+    s.execute("object.opacity", &json!({"ids": [other.0], "level": "fill", "opacity": 0.3})).unwrap();
+    s.execute("object.lock", &json!({"ids": [locked.0]})).unwrap();
+    let steps = undo_steps(&s);
+
+    let r = s.execute("object.transferEffects", &json!({"from": from.0, "level": "fill", "to": [shape.0, other.0, locked.0, other.0]})).unwrap();
+    assert_eq!(r, json!({"changed": 2}));
+    let source = level(&s, from, Level::Fill);
+    assert!(source.effects.any() && level(&s, shape, Level::Fill).effects == source.effects);
+    assert_eq!(level(&s, other, Level::Fill), Transparency { opacity: 0.3, ..source }, "it keeps its own opacity");
+    assert!(!level(&s, locked, Level::Fill).effects.any());
+    // A shape has no text level: skipped beside a frame that has one.
+    let r = s.execute("object.transferEffects", &json!({"from": from.0, "level": "text", "to": [shape.0, other.0]})).unwrap();
+    assert_eq!(r, json!({"changed": 1}));
+    assert_eq!(undo_steps(&s), steps + 2, "one undo step for each call");
+
+    let before = s.doc().unwrap().doc.clone();
+    for (params, why) in [
+        (json!({"from": from.0, "level": "text", "to": [shape.0]}), "no target has the Text level"),
+        (json!({"from": from.0, "level": "fill", "to": [locked.0]}), "locked"),
+        (json!({"from": from.0, "level": "fill", "to": [shape.0], "move": true}), "move works within one object"),
+        (json!({"from": shape.0, "level": "text", "to": [from.0]}), "has no Text level"),
+        (json!({"from": 999_999, "level": "fill", "to": [shape.0]}), "item 999999 has no Fill level"),
+        (json!({"from": from.0, "level": "fill", "to": [shape.0, 999_999]}), "999999"),
+        (json!({"from": from.0, "level": "fill", "to": [shape.0, "x"]}), "to must be a list of object ids"),
+        (json!({"from": from.0, "level": "fill", "to": [shape.0], "toLevel": "gap"}), "unknown level"),
+        (json!({"from": from.0}), "level is required"),
+        (json!({"level": "fill"}), "from must be an object id"),
+    ] {
+        let e = s.execute("object.transferEffects", &params).unwrap_err().to_string();
+        assert!(e.contains(why), "{params}: {e}");
+    }
+    assert!(std::sync::Arc::ptr_eq(&before, &s.doc().unwrap().doc), "a refused call changes nothing");
+}
+
+/// A gradient feather dragged with the tool is a line in its object's coordinates: on another
+/// object it lies where it lay on the first.
+#[test]
+fn a_dragged_gradient_feather_keeps_its_place_in_the_box_of_another_object() {
+    let mut s = new_doc();
+    let a = frame(&mut s, 0.0);
+    let b = s.execute("frame.create", &json!({"rect": [200, 300, 300, 325]})).unwrap()["id"].as_u64().unwrap();
+    let feather = json!({"gradientFeather": {"on": true, "vector": [10, 0, 40, 50]}});
+    s.execute("object.effects", &json!({"ids": [a.0], "effects": feather})).unwrap();
+    s.execute("object.transferEffects", &json!({"from": a.0, "level": "object", "to": [b]})).unwrap();
+    let place = |id: ItemId| {
+        let it = s.doc().unwrap().doc.item(id).unwrap();
+        let (r, [x0, y0, x1, y1]) = (it.inner_bounds(), it.effects.gradient_feather.vector.unwrap());
+        [(x0 - r.x0) / r.width(), (y0 - r.y0) / r.height(), (x1 - r.x0) / r.width(), (y1 - r.y0) / r.height()].map(|v| (v * 1000.0).round())
+    };
+    assert_eq!(place(ItemId(b)), place(a));
+}
+
+#[test]
+fn object_effects_sets_the_group_options_of_groups_only() {
+    let mut s = new_doc();
+    let (a, b, alone) = (frame(&mut s, 0.0), frame(&mut s, 60.0), frame(&mut s, 120.0));
+    let group = ItemId(s.execute("object.group", &json!({"ids": [a.0, b.0]})).unwrap()["id"].as_u64().unwrap());
+    let options = |s: &Session, id: ItemId| s.doc().unwrap().doc.item(id).map(|it| (it.isolate, it.knockout)).unwrap();
+    let steps = undo_steps(&s);
+    let r = s.execute("object.effects", &json!({"ids": [group.0, alone.0], "isolate": true})).unwrap();
+    assert_eq!(r["changed"], 1, "the rectangle doesn't count");
+    assert_eq!((options(&s, group), options(&s, alone)), ((true, false), (false, false)));
+    s.execute("object.effects", &json!({"ids": [group.0], "levels": {"object": {"opacity": 0.5}}, "isolate": false, "knockout": true})).unwrap();
+    assert_eq!((options(&s, group), level(&s, group, Level::Object).opacity), ((false, true), 0.5));
+    assert_eq!(undo_steps(&s), steps + 2, "the opacity and the options are one undo step");
+    let r = s.execute("object.effects", &json!({"ids": [alone.0], "isolate": true})).unwrap();
+    assert_eq!((r["changed"].as_u64(), undo_steps(&s)), (Some(0), steps + 2), "nothing to set on a rectangle");
+    assert!(s.execute("object.effects", &json!({"ids": [group.0], "isolate": "yes"})).is_err());
+}
+
+/// A session with the spot swatches "Brand Gold" and "Brand Blue" and the process swatch "Brick".
+fn new_doc_with_spots() -> Session {
+    let mut s = new_doc();
+    for (name, spot, c) in [("Brand Gold", true, 0), ("Brand Blue", true, 100), ("Brick", false, 10)] {
+        s.execute("swatch.create", &json!({"name": name, "spot": spot, "color": {"c": c, "m": 40, "y": 80, "k": 10}})).unwrap();
+    }
+    s
+}
+
+/// (level, effect, mode, spots) of each entry of a result's `warnings` or `cautions`.
+fn cautions(list: &serde_json::Value) -> Vec<(String, Option<String>, String, Vec<String>)> {
+    let text = |v: &serde_json::Value| v.as_str().unwrap().to_string();
+    let entry = |c: &serde_json::Value| {
+        let spots = c["spots"].as_array().unwrap().iter().map(text).collect();
+        (text(&c["level"]), c.get("effect").map(text), text(&c["mode"]), spots)
+    };
+    list.as_array().unwrap().iter().map(entry).collect()
+}
+
+#[test]
+fn a_blend_mode_that_can_spoil_a_spot_color_is_set_with_a_warning() {
+    use designcraft_color::BlendMode;
+    let mut s = new_doc_with_spots();
+    let (gold, brick) = (frame(&mut s, 0.0), frame(&mut s, 60.0));
+    s.execute("object.fill", &json!({"ids": [gold.0], "swatch": "Brand Gold"})).unwrap();
+    s.execute("object.stroke", &json!({"ids": [gold.0], "swatch": "[Black]", "weight": 2})).unwrap();
+    s.execute("object.fill", &json!({"ids": [brick.0], "swatch": "Brick"})).unwrap();
+    let both = json!([gold.0, brick.0]);
+    let warning = |level: &str, mode: &str| (level.to_string(), None::<String>, mode.to_string(), vec!["Brand Gold".to_string()]);
+
+    for mode in BlendMode::ALL {
+        let r = s.execute("object.opacity", &json!({"ids": both, "blend": mode.label(), "level": "fill"})).unwrap();
+        assert_eq!(level(&s, gold, Level::Fill).blend, mode, "the mode is set all the same");
+        let found = cautions(&r["warnings"]);
+        if matches!(mode.label(), "Difference" | "Exclusion" | "Hue" | "Saturation" | "Color" | "Luminosity") {
+            assert_eq!(found, [warning("fill", mode.label())], "the process fill has none");
+            assert_eq!(r["warnings"][0]["item"], gold.0);
+        } else {
+            assert!(found.is_empty(), "{mode:?}: {found:?}");
+        }
+        let read = s.execute("object.blendCaution", &json!({"ids": both, "level": "fill"})).unwrap();
+        assert_eq!(read["cautions"], r["warnings"], "the query reads the same");
+        assert_eq!(read["advice"] == json!(["differenceBlendSpace"]), matches!(mode, BlendMode::Difference | BlendMode::Exclusion), "{mode:?}");
+    }
+    let r =
+        s.execute("object.effects", &json!({"ids": [gold.0], "levels": {"stroke": {"blend": "luminosity"}, "object": {"blend": "hue"}}})).unwrap();
+    assert_eq!(cautions(&r["warnings"]), [warning("object", "Hue")], "the stroke is black");
+
+    // A mode asked about isn't set.
+    let before = s.doc().unwrap().doc.clone();
+    let r = s.execute("object.blendCaution", &json!({"ids": both, "level": "fill", "blend": "Difference"})).unwrap();
+    assert_eq!(cautions(&r["cautions"]), [warning("fill", "Difference")]);
+    let r = s.execute("object.blendCaution", &json!({"ids": [brick.0], "level": "fill", "blend": "exclusion"})).unwrap();
+    assert_eq!(r, json!({"cautions": [], "advice": ["differenceBlendSpace"]}), "the advice doesn't need a spot color");
+    assert!(std::sync::Arc::ptr_eq(&before, &s.doc().unwrap().doc));
+
+    s.execute("ink.options", &json!({"ink": "Brand Gold", "toProcess": true})).unwrap();
+    let r = s.execute("object.blendCaution", &json!({"ids": both, "level": "fill", "blend": "Difference"})).unwrap();
+    assert!(cautions(&r["cautions"]).is_empty(), "converted to process");
+}
+
+#[test]
+fn an_effects_own_mode_is_cautioned_with_its_color() {
+    let mut s = new_doc_with_spots();
+    let id = frame(&mut s, 0.0);
+    s.execute("object.fill", &json!({"ids": [id.0], "swatch": "Brick"})).unwrap();
+    let mut shadow = |on: bool, mode: &str, color: &str| {
+        let r = s.execute("object.effects", &json!({"ids": [id.0], "effects": {"dropShadow": {"on": on, "mode": mode, "color": color}}})).unwrap();
+        cautions(&r["warnings"])
+    };
+    let expected = [("object".to_string(), Some("dropShadow".to_string()), "Color".to_string(), vec!["Brand Blue".to_string()])];
+    assert_eq!(shadow(true, "Color", "Brand Blue"), expected);
+    assert!(shadow(true, "Multiply", "Brand Blue").is_empty());
+    assert!(shadow(true, "Color", "[Black]").is_empty());
+    assert!(shadow(false, "Color", "Brand Blue").is_empty(), "an effect that is off");
 }

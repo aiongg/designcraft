@@ -9,7 +9,7 @@ use vello_cpu::peniko;
 use vello_cpu::{Pixmap, RenderContext};
 
 use super::shadows::dilate;
-use super::{Caster, Inside, Painted, bound, mask_area, moved_frame};
+use super::{Cast, Caster, Inside, Painted, bevel, bound, mask_area, moved_frame};
 use crate::{Frame, Renderer};
 
 /// The coverage of what a group's objects paint together, drawn once ([`Renderer::group_silhouette`]).
@@ -87,8 +87,8 @@ pub(crate) fn inner_spread(e: &Effects) -> f64 {
         o = o.max(size(e.satin.distance) / 2.0 + size(e.satin.size) * 1.6);
     }
     if e.bevel.on {
-        // The shift is half the size at 100 % depth, up to 1.16 times that for a light level with the page.
-        o = o.max(size(e.bevel.size) * (1.6 + 0.6 * (e.bevel.depth / 100.0).clamp(0.01, 10.0)));
+        // The bands inside the edge have the shift and blur of those outside it.
+        o = o.max(bevel::outer_reach(&e.bevel));
     }
     o
 }
@@ -128,7 +128,7 @@ impl Renderer {
         let o = mask_area(area, window, 0.0)?;
         // Objects outside the view but within the margin are drawn too.
         let wide = moved_frame(f, Vec2::ZERO, spread + 2.0 * f.px);
-        let image = self.draw_offscreen(&wide, &o, None, |me, c, fr| me.draw_silhouette(c, fr, who));
+        let image = self.draw_offscreen(&wide, &o, None, |me, c, fr| me.draw_silhouette(c, fr, who, Cast::default()));
         if image.data().iter().all(|p| p.a == 0) {
             return None;
         }

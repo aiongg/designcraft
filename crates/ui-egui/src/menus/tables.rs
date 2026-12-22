@@ -399,6 +399,8 @@ pub const MENUS: &[(&str, &[&str])] = &[
             "cmd:object.satin",
             "cmd:object.feather",
             "cmd:object.directionalFeather",
+            "-",
+            "ui:effects.globalLight",
             "<",
             "cmd:object.cornerOptions",
             "-",

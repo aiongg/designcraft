@@ -2,8 +2,8 @@
 //! which shows the same effect pages. Every control edits the dialog's draft only; OK and Cancel stay the host's.
 
 use super::{
-    FEATHER_NOTE, FEATHER_PAGES, GLOBAL_ALTITUDE, GLOBAL_LIGHT, OPENED, PAGES, is_on, level_label, mark_switched, num, preview, set, show_level,
-    summary, switch, turn_on,
+    CLOSED_SHAPE_NOTE, EDGE_PAGES, FEATHER_NOTE, FEATHER_PAGES, GLOBAL_ALTITUDE, GLOBAL_LIGHT, OPENED, PAGES, all_open_paths, is_on, level_label,
+    mark_switched, num, preview, set, show_level, summary, switch, turn_on,
 };
 use crate::DesignApp;
 use crate::dialogs::Dialog;
@@ -220,7 +220,7 @@ fn section(ui: &mut Ui, title: String, mut fields: impl FnMut(&mut Ui)) {
 }
 
 /// A labelled field holding one control.
-fn field(ui: &mut Ui, label: &str, mut control: impl FnMut(&mut Ui)) {
+pub(crate) fn field(ui: &mut Ui, label: &str, mut control: impl FnMut(&mut Ui)) {
     Field::new(label.to_owned()).show(ui, |ui, _| control(ui));
 }
 
@@ -265,26 +265,29 @@ fn flag(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str) {
 /// editing it then changes that one, for every effect that uses it. The dial and the field both edit it.
 fn angle(cx: &PageCx, ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, own: bool) {
     let value = if own { num(d, path) } else { cx.light.0 };
-    let salt = path.join(".");
-    let mut next = None;
-    ui.add_enabled_ui(own || cx.light_editable, |ui| {
-        Row::new().id_salt(("fx_angle", salt.clone())).show(ui, |ui, _| {
-            let dial = AngleDial::new(Bind::given(value)).label(label.to_owned()).id_salt(("fx_dial", salt.clone())).show(ui);
-            if let Some(v) = edited(dial.events, value) {
-                next = Some(v);
-            }
-            if let Some(v) = number(ui, ("fx_degrees", salt.clone()), label, value, UnitKind::Degrees, -180.0..=180.0, 1) {
-                next = Some(v);
-            }
-        });
-    });
-    if let Some(v) = next.map(super::wrap_angle) {
+    let edit = ui.add_enabled_ui(own || cx.light_editable, |ui| dial(ui, &path.join("."), label, value));
+    if let Some(v) = edit.inner.map(super::wrap_angle) {
         if own {
             set(d, path, json!(v));
         } else {
             d.fields.insert(GLOBAL_LIGHT.into(), json!(v));
         }
     }
+}
+
+/// An angle in degrees edited by a dial and by typing, both named `label`; the new value once either changes it.
+pub(crate) fn dial(ui: &mut Ui, salt: &str, label: &str, value: f64) -> Option<f64> {
+    let mut next = None;
+    Row::new().id_salt(("fx_angle", salt.to_owned())).show(ui, |ui, _| {
+        let dial = AngleDial::new(Bind::given(value)).label(label.to_owned()).id_salt(("fx_dial", salt.to_owned())).show(ui);
+        if let Some(v) = edited(dial.events, value) {
+            next = Some(v);
+        }
+        if let Some(v) = number(ui, ("fx_degrees", salt.to_owned()), label, value, UnitKind::Degrees, -180.0..=180.0, 1) {
+            next = Some(v);
+        }
+    });
+    next
 }
 
 /// A number edited by a slider and by typing, both named `label`; the new value once either changes it.
@@ -459,6 +462,12 @@ pub(crate) fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
         field(ui, &tr("Settings for:"), |ui| {
             if let Some(to) = level(ui, "fx_level", &tr("Settings for:"), &levels, &current, levels.len() > 1) {
                 show_level(d, &to);
+                let name = levels.iter().find(|l| l.0 == to).map_or("", |l| l.1.as_str());
+                craft_ui_widgets::contract::announce(
+                    ui.ctx(),
+                    format!("{} {name}", tr("Settings for:")),
+                    craft_ui_widgets::contract::Politeness::Polite,
+                );
             }
         });
         Row::new().id_salt("effects_columns").show(ui, |ui, _| {
@@ -496,6 +505,10 @@ pub(crate) fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<b
                 // Feathers on the Stroke and Text levels fade from the frame's edge, not the stroke's or the glyphs'.
                 if FEATHER_PAGES.contains(&shown.as_str()) && matches!(level.as_str(), "stroke" | "text") {
                     Text::new(tr(FEATHER_NOTE)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+                }
+                // The Stroke and Text levels' effects follow what they paint, which an open path has too.
+                if EDGE_PAGES.contains(&shown.as_str()) && !matches!(level.as_str(), "stroke" | "text") && all_open_paths(view, d) {
+                    Text::new(tr(CLOSED_SHAPE_NOTE)).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
                 }
             });
         });

@@ -1,6 +1,6 @@
 //! Bevel and emboss, and satin.
 
-use designcraft_doc::{BevelTechnique, DEFAULT_LIGHT_ALTITUDE, Effects};
+use designcraft_doc::{Bevel, BevelDirection, BevelTechnique, DEFAULT_LIGHT_ALTITUDE, Document, Effects, MAX_SOFTEN};
 use designcraft_geom::{Affine, Rect, Vec2};
 use vello_cpu::peniko::{self, BlendMode, Compose, Mix};
 use vello_cpu::{RenderContext, kurbo};
@@ -24,12 +24,13 @@ impl Renderer {
             let off = offset(st.angle, st.distance / 2.0);
             let sigma = bound(st.size).max(0.0) / 2.0;
             let paint = color_of(&c, st.opacity.clamp(0.0, 1.0));
+            let mix = crate::blend_mode(st.mode).mix;
             let invert = st.invert;
             if painted.is_some() {
                 // With a graphic or a group, the painted coverage is drawn once offscreen and the two shifted
                 // copies are compared there, pixel by pixel, so a partly transparent pixel that
                 // both copies cover equally gets no satin.
-                self.with_blended_filters(ctx, f, inside, sigma, Mix::Multiply, None, |me, c, fr| {
+                self.with_blended_filters(ctx, f, inside, sigma, mix, None, |me, c, fr| {
                     // The copies' shift on the device.
                     let shift = fr.view * off.to_point() - fr.view * kurbo::Point::ZERO;
                     let spread = (sigma * 3.0) / fr.px + shift.hypot() + 2.0;
@@ -67,7 +68,7 @@ impl Renderer {
                     c.pop_layer();
                 });
             } else {
-                self.with_blended_filters(ctx, f, inside, sigma, Mix::Multiply, None, |_, c, fr| {
+                self.with_blended_filters(ctx, f, inside, sigma, mix, None, |_, c, fr| {
                     // One copy of the shape in the satin colour, moved by `by`.
                     let copy = |c: &mut RenderContext, by: Vec2| {
                         c.set_transform(fr.view * Affine::translate(by) * xf);
@@ -93,27 +94,65 @@ impl Renderer {
         }
     }
 
-    /// Bevel and Emboss, inside the object.
+    /// Bevel and Emboss, as far as it lies inside the object: the highlight, the shadow, both or neither, as its style
+    /// says. The rest is drawn below the object ([`Renderer::draw_below`]).
     pub(super) fn bevel(&mut self, ctx: &mut RenderContext, f: &Frame, e: &Effects, inside: Inside) {
         let doc = f.doc;
-        // Bevel and Emboss (inner bevel): highlight from the lit side, shadow from the other.
+        // The highlight from the lit side, the shadow from the other.
         if e.bevel.on {
             let b = &e.bevel;
-            let height = altitude_factor(doc.light_altitude(b.altitude, b.global_light));
-            let off = offset(doc.light_angle(b.angle, b.global_light), bound(b.size) * (b.depth / 100.0).clamp(0.01, 10.0) * 0.5 * height);
-            let sigma = bound(b.size).max(0.0) / 2.0 * edge_blur(b.technique);
+            let Shading { off, sigma } = Shading::of(doc, b);
             let edge = |off, paint, mode| Edge { off, sigma, choke: 0.0, paint, mix: crate::blend_mode(mode).mix, grain: None };
-            if let Some(c) = doc.resolve_color(&b.highlight, 1.0) {
+            if !b.style.highlight_outside()
+                && let Some(c) = doc.resolve_color(&b.highlight, 1.0)
+            {
                 // The inverse shape moved away from the light lights the edges facing it.
                 let paint = color_of(&c, b.highlight_opacity.clamp(0.0, 1.0));
                 self.inner_edge(ctx, f, inside, edge(off, paint, b.highlight_mode));
             }
-            if let Some(c) = doc.resolve_color(&b.shadow, 1.0) {
+            if !b.style.shadow_outside()
+                && let Some(c) = doc.resolve_color(&b.shadow, 1.0)
+            {
                 let paint = color_of(&c, b.shadow_opacity.clamp(0.0, 1.0));
                 self.inner_edge(ctx, f, inside, edge(-off, paint, b.shadow_mode));
             }
         }
     }
+}
+
+/// What a bevel's four bands (highlight and shadow, inside and outside the shape's edge) share.
+pub(super) struct Shading {
+    /// How far the shape moves for the highlight inside and the shadow outside: away from the light, or towards it
+    /// for a bevel pointing down. The other two bands move it the other way.
+    pub(super) off: Vec2,
+    pub(super) sigma: f64,
+}
+
+impl Shading {
+    pub(super) fn of(doc: &Document, b: &Bevel) -> Shading {
+        let height = altitude_factor(doc.light_altitude(b.altitude, b.global_light));
+        let off = offset(doc.light_angle(b.angle, b.global_light), depth_length(b) * height);
+        let off = match b.direction {
+            BevelDirection::Up => off,
+            BevelDirection::Down => -off,
+        };
+        Shading { off, sigma: band_blur(b) }
+    }
+}
+
+/// How far a bevel's bands reach with the light at the default height.
+fn depth_length(b: &Bevel) -> f64 {
+    bound(b.size) * (b.depth / 100.0).clamp(0.01, 10.0) * 0.5
+}
+
+/// The blur of a bevel's bands: the technique's share of the size's, with Soften's added.
+fn band_blur(b: &Bevel) -> f64 {
+    (bound(b.size).max(0.0) / 2.0 * edge_blur(b.technique)).hypot(b.soften.clamp(0.0, MAX_SOFTEN) / 2.0)
+}
+
+/// How far a bevel's bands outside the shape reach past it, wherever the light is.
+pub(super) fn outer_reach(b: &Bevel) -> f64 {
+    band_blur(b) * 3.2 + depth_length(b).abs() * altitude_factor(0.0) + 1.0
 }
 
 /// How far a light at `altitude` degrees above the page moves a bevel's highlight and shadow, against
