@@ -8,6 +8,7 @@ pub mod book;
 mod buttons;
 pub(crate) mod captions;
 pub(crate) mod changes;
+pub mod clip_source;
 mod color_theme;
 mod colorsettings;
 pub(crate) mod imagecolor;
