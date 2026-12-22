@@ -104,10 +104,12 @@ impl DesignApp {
         let status_before = std::mem::take(&mut self.ui.status);
         match &r {
             Err(e) => {
-                self.status(e.clone());
+                // A refused break is said in the user's language.
+                self.status(if id == "text.insertBreak" { crate::i18n::tr(&self.ui.language, e).to_owned() } else { e.clone() });
                 // A refused paste happens away from the keyboard focus: say it aloud too.
-                if matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteInto" | "edit.pasteSvg") {
-                    self.ui.status_announce = Some(e.clone());
+                // A refused break leaves the text and the caret as they were, so nothing else tells of it.
+                if matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteInto" | "edit.pasteSvg" | "text.insertBreak") {
+                    self.ui.status_announce = Some(self.ui.status.clone());
                 }
             }
             // What was copied goes to the system clipboard too, whichever way Copy was chosen.
@@ -130,6 +132,11 @@ impl DesignApp {
             }
             Ok(v) if id == "layout.pages.applyParent" => self.unflowed_notice(v),
             Ok(v) if id == "type.toggleGridAlign" => self.grid_align_notice(v),
+            // The document keeps its earlier composition rules, which don't end a line there.
+            Ok(v) if id == "text.insertBreak" && v.get("notApplied").is_some() => {
+                let said = "This document uses earlier composition rules; the break takes effect after Document Setup › Use current composition rules.";
+                self.status_announced(crate::i18n::tr(&self.ui.language, said).to_owned());
+            }
             Ok(v) => self.row_start_notice(id, v),
         }
         self.note_dropped_actions(&r, status_before);
@@ -262,7 +269,7 @@ impl DesignApp {
 fn row_start_message(id: &str, result: &Value) -> Option<&'static str> {
     let start = match id {
         "table.setKeepOptions" => result.get("start")?,
-        "text.insert" => result.get("startRow").and(result.get("start"))?,
+        "text.insert" | "text.insertBreak" => result.get("startRow").and(result.get("start"))?,
         _ => return None,
     };
     Some(match start.as_str()? {

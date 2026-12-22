@@ -1761,6 +1761,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Delete Type from Path", "מחיקת טקסט מנתיב"),
     ("Detect Edges", "זיהוי קצוות"),
     ("Discretionary Hyphen", "מקף מותנה"),
+    ("Discretionary Line Break", "מעבר שורה מותנה"),
     ("Document CMYK", "CMYK של המסמך"),
     ("Document RGB", "RGB של המסמך"),
     ("Double Left Quotation Marks", "מירכאות כפולות שמאליות"),

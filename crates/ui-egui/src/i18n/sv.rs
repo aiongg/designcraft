@@ -1682,6 +1682,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("DesignCraft on GitHub", "DesignCraft på GitHub"),
     ("Detect Edges", "Identifiera kanter"),
     ("Discretionary Hyphen", "Mjukt bindestreck"),
+    ("Discretionary Line Break", "Mjuk radbrytning"),
     ("Document CMYK", "Dokument-CMYK"),
     ("Document Endnote Options", "Alternativ för dokumentets slutnoter"),
     ("Document Footnote Options", "Alternativ för dokumentets fotnoter"),

@@ -4925,6 +4925,14 @@ How to read an entry:
 {text, raw?: bool (no typographer's quotes)} — replaces the selected text; a lone break character in a body cell of a table in a story's text sets the row's Start Row instead
 ```
 
+### `text.insertBreak`
+
+**Insert Break Character**
+
+```text
+{kind: column|frame|page|oddPage|evenPage|paragraph|forcedLine|discretionaryLine} — replaces the selected text with that break. Column, frame and page breaks end their paragraph, and the text after one goes on in the next column, in the next threaded frame, or in the next threaded frame on a later (odd, even) page; with none there it is overset, and no page or frame is added. In a body cell of a table in a story's text they set the row's Start Row instead; in header and footer rows, nested tables, footnotes and text on a path they are refused, and in the endnote frame every break is. → {inserted: the character's name, offset: its byte offset in the story's, cell's or footnote's text, notApplied?: [{reason}] where a discretionary line break has no effect because the document keeps its earlier composition rules}, or the row's keep options with startRow
+```
+
 ### `text.move`
 
 **Move Caret**

@@ -60,6 +60,9 @@ pub struct Spacing {
     pub optical_size: Option<f64>,
     /// Korean text breaks between syllables instead of at spaces.
     pub korean_char_breaks: bool,
+    /// Lines may end after a zero-width space, whose glyph's `break_after` says where: the glyph
+    /// before one that ends the line hangs as if it ended the line itself.
+    pub zero_width_breaks: bool,
     /// JIS X 4051 禁則処理 type: 0: minimum adjustment (調整量優先); 1: push in first (追い込み
     /// 優先, the default); 2: push out first (追い出し優先); 3: push out only (追い出しのみ).
     pub kinsoku_priority: u8,
@@ -90,6 +93,7 @@ impl Default for Spacing {
             optical: false,
             optical_size: None,
             korean_char_breaks: false,
+            zero_width_breaks: false,
             kinsoku_priority: 1,
             kinsoku_cjk: false,
         }
@@ -454,6 +458,15 @@ fn right_hang(g: &Glyph, track: f64, sp: &Spacing) -> f64 {
     g.cjk_hang.max(track).max(hang_right(g, sp)) - g.moji.end
 }
 
+/// [`right_hang`] of a line that ends with `g`, `visible` being the last glyph with width up to `g`:
+/// a discretionary line break leaves the hang to it, as line layout does.
+fn end_hang(g: &Glyph, visible: Option<&Glyph>, track: f64, sp: &Spacing) -> f64 {
+    if sp.zero_width_breaks && g.ch == designcraft_doc::story::DISCRETIONARY_LINE_BREAK {
+        return visible.map_or(track, |v| v.cjk_hang.max(track).max(hang_right(v, sp)));
+    }
+    right_hang(g, track, sp)
+}
+
 /// May a line break after the dot at glyph `i`, as in a web address? It takes three letters right
 /// before the dot and two right after it, so that abbreviations ("e.g.", "U.S.A.", "Ph.D.") and
 /// decimals stay whole.
@@ -549,7 +562,7 @@ fn items(text: &str, glyphs: &[Glyph], hyph_after: &[u8], emergency_after: &[boo
         if g.ch != SOFT_HYPHEN {
             last_plain = Some(g);
         }
-        let prev_hang = if i > 0 { right_hang(&glyphs[i - 1], track_hang(last_visible, sp, false), sp) } else { 0.0 };
+        let prev_hang = if i > 0 { end_hang(&glyphs[i - 1], last_visible, track_hang(last_visible, sp, false), sp) } else { 0.0 };
         if is_visible(g) {
             last_visible = Some(g);
         }
@@ -643,7 +656,7 @@ fn items(text: &str, glyphs: &[Glyph], hyph_after: &[u8], emergency_after: &[boo
                 || g.break_after.unwrap_or_else(|| cjk_break(g, &glyphs[i + 1], sp))
             {
                 let mut p = Item::penalty(0.0, 0.0, false);
-                p.hang = right_hang(g, track, sp);
+                p.hang = end_hang(g, last_visible, track, sp);
                 p.edge_elastic = crate::mojikumi::end_elastic(g, sp.justify, !sp.push_out_only());
                 push_inword(&mut it, &mut ig, p, i + 1, sp);
             } else if hyph_after[i] > 0 {
@@ -668,15 +681,15 @@ fn items(text: &str, glyphs: &[Glyph], hyph_after: &[u8], emergency_after: &[boo
     // keeps its node alive past the fill. Both end items come from the last glyph the line
     // shows: spaces hanging at the paragraph end are skipped and hang no glyph.
     let last = (0..n).rev().find(|&i| !hangs[i]);
-    let end_hang = last.map_or(0.0, |i| right_hang(&glyphs[i], track_hang(last_visible, sp, true), sp));
+    let last_hang = last.map_or(0.0, |i| end_hang(&glyphs[i], last_visible, track_hang(last_visible, sp, true), sp));
     let end_elastic = last.map_or([0.0; 2], |i| crate::mojikumi::end_elastic(&glyphs[i], sp.justify, !sp.push_out_only()));
     let mut fill = Item::glue(0.0, INF, 0.0);
-    fill.hang = end_hang;
+    fill.hang = last_hang;
     fill.edge_elastic = end_elastic;
     it.push(fill);
     ig.push(n);
     let mut p = Item::penalty(0.0, -INF, false);
-    p.hang = end_hang;
+    p.hang = last_hang;
     p.edge_elastic = end_elastic;
     it.push(p);
     ig.push(n);
@@ -1328,7 +1341,10 @@ pub fn greedy(
                     .checked_sub(1)
                     .filter(|&j| j >= start)
                     .and_then(|j| glyphs.get(j))
-                    .map_or(0.0, |p| right_hang(p, track_hang(glyphs[start..i].iter().rev().find(|v| is_visible(v)), sp, false), sp));
+                    .map_or(0.0, |p| {
+                        let visible = glyphs[start..i].iter().rev().find(|v| is_visible(v));
+                        end_hang(p, visible, track_hang(visible, sp, false), sp)
+                    });
                 if x - hang_before <= w + glyph_fit_eps(glyphs[start..i].last()) {
                     last_natural = last_ok;
                 }
@@ -1337,7 +1353,8 @@ pub fn greedy(
                 i += 1;
                 continue;
             }
-            let hang_r = right_hang(g, track_hang(glyphs[start..=i].iter().rev().find(|v| is_visible(v)), sp, i + 1 == n), sp);
+            let visible = glyphs[start..=i].iter().rev().find(|v| is_visible(v));
+            let hang_r = end_hang(g, visible, track_hang(visible, sp, i + 1 == n), sp);
             let adv = if g.ch == '\t' { tab(line, x, i) } else { g.adv };
             let end_shrink = crate::mojikumi::end_elastic(g, sp.justify, !sp.push_out_only())[1];
             let available = shrink + sp.box_elastic(g, glyphs.get(i + 1)).1.iter().sum::<f64>() + end_shrink;

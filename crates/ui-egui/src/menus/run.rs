@@ -1372,6 +1372,9 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         },
         "app.insertCurrentPageNumber" => app.run("text.insert", json!({"text": "\u{e000}", "raw": true})),
         "app.insertIndentToHere" => app.run("text.insert", json!({"text": designcraft_doc::INDENT_HERE.to_string(), "raw": true})),
+        "app.insertColumnBreak" => app.run("text.insertBreak", json!({"kind": "column"})),
+        "app.insertFrameBreak" => app.run("text.insertBreak", json!({"kind": "frame"})),
+        "app.insertPageBreak" => app.run("text.insertBreak", json!({"kind": "page"})),
         "app.insertEmSpace" | "app.insertEnSpace" => {
             if !menu_enabled(app, id) {
                 return Some(Err("place the insertion point in text to insert a space".into()));

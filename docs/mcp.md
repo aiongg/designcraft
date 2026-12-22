@@ -303,7 +303,7 @@ see `ui_inspect` → `canvasRect`).
 
 Positions in a story's text are **UTF-8 byte offsets**, not character counts: `anchor` / `focus` of `text.select`,
 `start` / `end` of `story.replaceRange` and of `find.find` matches, the `pos` that `text.placeCaret`, `text.insert`
-and `text.move` return, a story's `length` in `get_story` and `inspect_document`, its `overset` position in
+and `text.move` return, the `offset` that `text.insertBreak` returns, a story's `length` in `get_story` and `inspect_document`, its `overset` position in
 `get_story`, `from` / `to` of `story.counts`, and `from` / `to` of `story.marks` and the `pos`, `start` and `end` it returns.
 A character outside ASCII takes 2 to 4 bytes (é 2, — and は 3), so the story `はただ商店` has length 15
 and its second character starts at 3. An offset inside a character snaps back to the start of that character, except
