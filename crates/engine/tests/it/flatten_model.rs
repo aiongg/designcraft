@@ -180,6 +180,17 @@ fn sides(region: &Value) -> [f64; 4] {
     ["x", "y", "width", "height"].map(|k| region[k].as_f64().unwrap_or(f64::NAN))
 }
 
+/// Which of `items`, bottom to top, flattening cuts: those that are transparent, and those with a cut
+/// one `over` them. So a cut reaches an opaque object also through another opaque one, while an
+/// object on top of the cut ones stays whole.
+fn cut<T>(items: &[T], transparent: impl Fn(&T) -> bool, over: impl Fn(&T, &T) -> bool) -> Vec<bool> {
+    let mut cut = vec![false; items.len()];
+    for i in (0..items.len()).rev() {
+        cut[i] = transparent(&items[i]) || (i + 1..items.len()).any(|j| cut[j] && over(&items[j], &items[i]));
+    }
+    cut
+}
+
 /// What is wrong in the export's report of the page's spread.
 fn report_problems(objects: &[Object], ids: &[u64], spread: &Value) -> Vec<String> {
     let (Some(regions), Some(_), Some(_)) = (spread["regions"].as_array(), spread["transparent"].as_array(), spread["affected"].as_array()) else {
@@ -197,17 +208,21 @@ fn report_problems(objects: &[Object], ids: &[u64], spread: &Value) -> Vec<Strin
         problems.push(format!("`transparent` is {}, not {transparent:?} (top-level ids {ids:?})", spread["transparent"]));
     }
 
+    // What must be listed is reckoned from what each object paints; what may be listed from the
+    // boxes of whole objects, by which the report goes. Isolate Blending counts there, as the
+    // flattener cuts such a group when something in it overprints.
+    let parts: Vec<(usize, &Object)> = objects.iter().enumerate().flat_map(|(i, o)| o.parts().into_iter().map(move |p| (i, p))).collect();
+    let part_cut = cut(&parts, |(_, p)| p.is_transparent(), |(_, a), (_, b)| page_cells().any(|c| a.paints(c) && b.paints(c)));
+    let may_be_cut = cut(objects, |o| o.is_transparent() || o.isolates(), |a, b| cases::overlap(a.bounds(), b.bounds()));
     let affected = id_list(&spread["affected"]);
     for (i, (object, id)) in with_ids().enumerate() {
-        let above = || objects.iter().skip(i + 1).filter(|o| o.is_transparent());
-        let under = page_cells().any(|cell| object.paints(cell) && above().any(|o| o.paints(cell)));
+        let is_cut = object.on_page() && parts.iter().zip(&part_cut).any(|((of, _), cut)| *of == i && *cut);
         let listed = affected.contains(&id);
-        if (under || transparent.contains(&id)) && !listed {
+        if is_cut && !listed {
             problems.push(format!("`affected` lacks object {} (id {id}): {affected:?}, top-level ids {ids:?}", i + 1));
         }
-        let near = objects.iter().any(|o| o.is_transparent() && cases::overlap(o.bounds(), object.bounds()));
-        if listed && !near {
-            problems.push(format!("`affected` has object {} (id {id}), which no transparent object reaches", i + 1));
+        if listed && !may_be_cut[i] {
+            problems.push(format!("`affected` has object {} (id {id}), which flattening leaves whole", i + 1));
         }
     }
     if let Some(id) = affected.iter().find(|id| !ids.contains(id)) {
@@ -216,7 +231,7 @@ fn report_problems(objects: &[Object], ids: &[u64], spread: &Value) -> Vec<Strin
 
     let covered =
         |[px, py]: [f64; 2]| regions.iter().map(sides).any(|[x, y, width, height]| (x..=x + width).contains(&px) && (y..=y + height).contains(&py));
-    let missed = page_cells().find(|c| objects.iter().any(|o| o.is_transparent() && o.paints(*c)) && !covered(middle(*c)));
+    let missed = page_cells().find(|c| parts.iter().any(|(_, p)| p.is_transparent() && p.paints(*c)) && !covered(middle(*c)));
     if let Some(cell) = missed {
         problems.push(format!("no region covers {:?} pt, which a transparent object paints", middle(cell)));
     }
