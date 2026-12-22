@@ -557,9 +557,8 @@ fn summarize(s: &mut Session, given: &Value) -> Result<Value> {
         book: Some(summary::BookFacts { documents: printed.len(), bleed: printed.iter().all(|member| member.has_bleed) }),
     };
     let mut out = summary::describe(&cx)?;
-    if let Some(warnings) = out["warnings"].as_array_mut() {
-        warnings.splice(0..0, notes.into_iter().map(Value::from));
-    }
+    let described = out["warnings"].as_array().cloned().unwrap_or_default();
+    out["warnings"] = notes.into_iter().map(Value::from).chain(described).collect();
     Ok(out)
 }
 
