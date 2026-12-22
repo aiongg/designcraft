@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::place::{Source, crop_pdf_in, crops_pdf, eps_size, natural_size};
 use super::{bad, str_param};
-use crate::cmd::clip_source;
+use crate::cmd::clip_source::{self, ClipChoice};
 use crate::cmd::file_kind::{FileKind, has_artboards};
 use crate::cmd::import_param::ImportParam;
 use crate::cmd::native_links::Pending;
@@ -34,9 +34,16 @@ pub(super) struct Incoming {
 }
 
 /// The pages, crop and other import options `import` and the older `pdfPage` and `pdfCrop` of `p` ask for of the
-/// graphic file `source`, which links to its file relative to `document`. The file is parsed once for the sizes of all
-/// its pages, and its bytes are kept once for all their assets.
-pub(super) fn read_pages(source: Source, p: &Value, import: Option<&ImportParam>, document: Option<&Path>, command: &str) -> Result<Incoming> {
+/// graphic file `source`, which links to its file relative to `document`. `clip` is the command's own, which wins over
+/// the one of `import`; without either the path the file marks clips the picture. The file is parsed once for the sizes
+/// of all its pages, and its bytes are kept once for all their assets.
+pub(super) fn read_pages(
+    source: Source,
+    p: &Value,
+    (import, clip): (Option<&ImportParam>, Option<ClipChoice>),
+    document: Option<&Path>,
+    command: &str,
+) -> Result<Incoming> {
     let bytes = Arc::clone(&source.bytes);
     let name = source.name.clone();
     if let Some(import) = import {
@@ -80,13 +87,11 @@ pub(super) fn read_pages(source: Source, p: &Value, import: Option<&ImportParam>
         import.apply(&mut asset);
         choices.layers_chosen = import.chooses_layers();
         choices.hidden_layers = import.hidden_layers(&bytes)?;
-        if let Some(clip) = import.clip() {
-            match clip_source::build(&bytes, whole, clip) {
-                Ok(clip) => choices.clip = clip.map(Arc::new),
-                Err(reason) => warnings.push(reason),
-            }
-        }
     }
+    let clip = clip.or(import.and_then(ImportParam::clip)).unwrap_or_default();
+    let (clip, warning) = clip_source::build_or_warn(&bytes, whole, clip);
+    choices.clip = clip;
+    warnings.extend(warning);
     if let Some(pages) = &pages {
         let pages: Vec<u32> = pages.iter().map(|(page, _)| *page).collect();
         warnings.extend(missing_box(&bytes, &pages, pdf_crop).map(str::to_string));

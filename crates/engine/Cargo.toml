@@ -42,6 +42,9 @@ craft-file-formats = { workspace = true }
 craft-csv = { workspace = true }
 craft-indd = { workspace = true }
 craft-objects = { workspace = true }
+# Clipping Path › Inset Frame.
+craft-geom = { workspace = true }
+craft-pathops = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

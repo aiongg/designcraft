@@ -90,6 +90,11 @@ impl FileKind {
         }
     }
 
+    /// Whether a file of this kind is placed as a picture, which can have a clipping path.
+    pub(crate) fn is_picture(self) -> bool {
+        !self.is_document() && !matches!(self, Self::Text | Self::Media)
+    }
+
     pub(crate) fn is_document(self) -> bool {
         matches!(self, Self::DesignCraft | Self::Idml | Self::Indd)
     }

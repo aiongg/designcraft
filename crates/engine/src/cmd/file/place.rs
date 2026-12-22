@@ -14,6 +14,7 @@ use super::place_captions::{Caption, add_beside, offer, overlap_note};
 use super::place_incoming::{Incoming, missing_box, read_pages};
 use super::place_layout;
 use super::place_pages::drop_all;
+use crate::cmd::clip_source::{self, ClipChoice};
 use crate::cmd::file_kind::{FileKind, has_artboards};
 use crate::cmd::import_param::ImportParam;
 use crate::cmd::links::{FileLink, flat_raster, give_placed};
@@ -27,6 +28,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     let replace = switch(p, "replace", true, "file.place")?;
     switch(p, "newFrame", false, "file.place")?;
     let import = ImportParam::parse(p, "file.place")?;
+    let clip = ClipChoice::param(p, "file.place")?;
     // The file's size and time before it is read (a linked text file remembers them).
     let mut before = None;
     let (bytes, name, link) = if let Some(b) = str_param(p, "base64") {
@@ -53,6 +55,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(import) = &import {
         import.check(kind, "file.place")?;
     }
+    ClipChoice::check(clip, kind, "file.place")?;
     // Image Color Settings given with the place; refused for anything but a raster image.
     let color = imagecolor::place_color(&bytes, str_param(p, "colorProfile"), str_param(p, "renderingIntent")).map_err(|e| bad("file.place", e))?;
     if color.is_some() && p.get("loadCursor").and_then(Value::as_bool) == Some(true) {
@@ -93,7 +96,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
         .transpose()?;
     let color = color.or_else(|| policy_color(&bytes));
     let file = link.as_deref().map(|l| FileLink::of(std::path::Path::new(l), before));
-    let incoming = read_pages(Source { bytes: bytes.into(), name, file, embed }, p, import.as_ref(), document.as_deref(), "file.place")?;
+    let incoming = read_pages(Source { bytes: bytes.into(), name, file, embed }, p, (import.as_ref(), clip), document.as_deref(), "file.place")?;
     if incoming.pages.len() > 1 {
         return place_several(s, p, incoming);
     }
@@ -683,12 +686,15 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
     let caption = Caption::param(s, p, Caption::None, ID)?.for_cursor(p, ID)?;
     s.step_label = Some(STEP_LOAD);
     let import = ImportParam::parse(p, ID)?;
+    let clip = ClipChoice::param(p, ID)?;
     if p.get("files").is_none() {
         let source = read_source(p)?;
-        if FileKind::of(&source.name, &source.bytes).is_document() {
+        let kind = FileKind::of(&source.name, &source.bytes);
+        ClipChoice::check(clip, kind, ID)?;
+        if kind.is_document() {
             return place_layout::load_document(s, p, import.as_ref(), &source);
         }
-        let incoming = read_pages(source, &Value::Null, import.as_ref(), document.as_deref(), ID)?;
+        let incoming = read_pages(source, &Value::Null, (import.as_ref(), clip), document.as_deref(), ID)?;
         let warnings = incoming.warnings.clone();
         let r = load_file(s, incoming, caption, append, ID)?;
         return Ok(with_warnings(r, &warnings));
@@ -705,6 +711,7 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
         // A file's own options stand in for the ones given for all of them.
         let own = ImportParam::parse(entry, ID)?;
         let import = own.as_ref().or(import.as_ref());
+        let clip = ClipChoice::param(entry, ID)?.or(clip.filter(|_| own.as_ref().and_then(ImportParam::clip).is_none()));
         let mut source = match (read_source(entry), str_param(entry, "path")) {
             (Ok(source), _) => source,
             (Err(e), Some(path)) => {
@@ -721,10 +728,12 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
             continue;
         }
         // Options that don't fit the file are the caller's mistake, not a damaged file.
-        let file = if FileKind::of(&name, &source.bytes).is_document() {
+        let kind = FileKind::of(&name, &source.bytes);
+        ClipChoice::check(clip, kind, ID)?;
+        let file = if kind.is_document() {
             place_layout::entry(s, str_param(entry, "path"), import, &source, ID)?.map(Loading::Layout)
         } else {
-            match read_pages(source, &Value::Null, import, document.as_deref(), ID).and_then(|file| check_pages(&file, ID).map(|()| file)) {
+            match read_pages(source, &Value::Null, (import, clip), document.as_deref(), ID).and_then(|file| check_pages(&file, ID).map(|()| file)) {
                 Err(e) if import.is_some() => return Err(e),
                 file => file.map(Loading::Graphic),
             }
@@ -905,11 +914,33 @@ fn validate_place_cursor(s: &mut Session, command: &str) -> Result<()> {
 pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     validate_place_cursor(s, "place.drop")?;
     s.step_label = Some(STEP_PLACE);
+    let clip = ClipChoice::param(p, "place.drop")?;
     if let Some(crate::LoadedPlace::Page(page)) = &s.loaded {
         let page = page.clone();
+        ClipChoice::check(clip, FileKind::DesignCraft, "place.drop")?;
         return place_layout::drop_page(s, p, &page);
     }
-    let loaded = s.loaded.as_ref().and_then(crate::LoadedPlace::as_graphic).ok_or_else(|| bad("place.drop", "nothing loaded in the place cursor"))?;
+    let loaded = s.loaded.as_ref().and_then(crate::LoadedPlace::as_graphic);
+    let mut loaded = loaded.ok_or_else(|| bad("place.drop", "nothing loaded in the place cursor"))?;
+    let warning = match clip {
+        Some(clip) => reclip(s, &mut loaded, clip)?,
+        None => None,
+    };
+    let r = drop_graphic(s, p, loaded)?;
+    Ok(with_warnings(r, warning.as_slice()))
+}
+
+/// Has `loaded` placed with `clip` rather than with the clipping path it was loaded with. → what to say about it.
+fn reclip(s: &Session, loaded: &mut crate::LoadedGraphic, clip: ClipChoice) -> Result<Option<String>> {
+    let asset = s.doc()?.doc.assets.get(&loaded.asset).ok_or_else(|| bad("place.drop", "the loaded graphic is no longer in the document"))?;
+    let (clip, warning) = clip_source::build_or_warn(&crate::cmd::asset_bytes("place.drop", asset)?, loaded.size, clip);
+    let choices = loaded.choices.as_deref().cloned().unwrap_or_default();
+    loaded.choices = Some(Arc::new(PlacementChoices { clip, ..choices }));
+    Ok(warning)
+}
+
+/// [`place_drop`] of a graphic.
+fn drop_graphic(s: &mut Session, p: &Value, loaded: crate::LoadedGraphic) -> Result<Value> {
     let crate::LoadedGraphic { asset: aid, size: (nw, nh), .. } = loaded;
     let choices = loaded.choices.clone();
     let choices = choices.as_deref();

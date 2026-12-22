@@ -9,6 +9,9 @@ mod buttons;
 pub(crate) mod captions;
 pub(crate) mod changes;
 pub mod clip_source;
+mod clip_planes;
+mod clip_trace;
+mod clipping;
 mod color_theme;
 mod colorsettings;
 pub(crate) mod imagecolor;
@@ -179,7 +182,7 @@ pub const CANT_GROUP_SELECTION: &str = "select two or more objects on one spread
 
 /// Whether `reason` only concerns the selection, so a call that names its objects runs anyway.
 pub(crate) fn selection_reason(reason: &str) -> bool {
-    reason == NOTHING_SELECTED || reason == CANT_GROUP_SELECTION
+    [NOTHING_SELECTED, CANT_GROUP_SELECTION, clipping::NO_CLIP].contains(&reason)
 }
 pub fn has_selection(s: &Session) -> std::result::Result<(), String> {
     has_doc(s)?;
@@ -245,6 +248,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(endnotes::specs());
         v.extend(editorial::specs());
         v.extend(object::specs());
+        v.extend(clipping::specs());
         v.extend(anchors::specs());
         v.extend(wrap_path::specs());
         v.extend(articles::specs());
