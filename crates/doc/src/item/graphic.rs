@@ -17,6 +17,36 @@ pub enum Fitting {
     CenterContent,
 }
 
+/// Frame Fitting Options: those of a graphic ([`Graphic::fitting_options`]), or those an object style gives.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FittingOptions {
+    /// Auto-Fit's fitting; `None`: Auto-Fit is off.
+    pub fitting: Fitting,
+    /// Content-Aware Fit, with Fill Proportionally ([`Graphic::content_aware`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub content_aware: bool,
+    /// Align From (0–8, row-major).
+    pub align: u8,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub center_in_frame: bool,
+    /// Crop Amount: top, left, bottom, right.
+    pub crop: [f64; 4],
+}
+
+impl Default for FittingOptions {
+    fn default() -> Self {
+        Self { fitting: Fitting::None, content_aware: false, align: center_ref(), center_in_frame: false, crop: [0.0; 4] }
+    }
+}
+
+impl FittingOptions {
+    /// Whether Auto-Fit fits by Content-Aware Fit.
+    pub fn is_content_aware(&self) -> bool {
+        self.content_aware && self.fitting == Fitting::FillProportionally
+    }
+}
+
 /// The least width and height (points) the area content is fitted into may have.
 pub const MIN_FITTING_SIDE: f64 = 0.1;
 
@@ -418,9 +448,24 @@ impl Graphic {
         Some((region, true))
     }
 
-    /// Whether Auto-Fit fits this graphic by Content-Aware Fit.
-    pub fn is_content_aware(&self) -> bool {
-        self.content_aware && self.auto_fit == Fitting::FillProportionally
+    /// The Frame Fitting Options of this graphic's frame.
+    pub fn fitting_options(&self) -> FittingOptions {
+        FittingOptions {
+            fitting: self.auto_fit,
+            content_aware: self.content_aware,
+            align: self.fit_align,
+            center_in_frame: self.center_in_frame,
+            crop: self.crop,
+        }
+    }
+
+    /// Takes the Frame Fitting Options `o`; the graphic stays where it is.
+    pub fn set_fitting_options(&mut self, o: FittingOptions) {
+        self.auto_fit = o.fitting;
+        self.content_aware = o.content_aware;
+        self.fit_align = o.align;
+        self.center_in_frame = o.center_in_frame;
+        self.crop = o.crop;
     }
 
     /// The area the graphic is fitted into: `frame` (the frame's inner rect) grown by the crop

@@ -33,7 +33,7 @@ mod file_info;
 mod file_kind;
 pub(crate) mod find;
 mod fitting;
-pub use fitting::{NO_ROOM, fitting_name};
+pub use fitting::{NO_ROOM, fitting_json, fitting_name};
 pub(crate) mod history;
 pub(crate) use edit::spread_png;
 pub use edit::{ClipboardFormats, CopiedObjects, CopiedTable, copied_objects, copied_table};

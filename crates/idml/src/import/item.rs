@@ -50,6 +50,23 @@ fn svg_viewbox_size(data: &[u8]) -> Option<(f64, f64)> {
     }
 }
 
+/// The Frame Fitting Options a `FrameFittingOption` element gives.
+pub(super) fn fitting_options(el: &El) -> designcraft_doc::FittingOptions {
+    use designcraft_doc::Fitting;
+    let given = craft_idml::model::FrameFittingOption::from_el(&crate::xml::to_craft(el));
+    let fitting = given.fitting_on_empty_frame.as_deref().map_or(Fitting::None, names::fitting_in);
+    designcraft_doc::FittingOptions {
+        fitting: match (given.auto_fit, fitting) {
+            (false, _) => Fitting::None,
+            (true, Fitting::None) => Fitting::FillProportionally,
+            (true, fitting) => fitting,
+        },
+        align: given.alignment.as_deref().map_or(4, names::anchor_in),
+        crop: given.crop.map(|v| v.unwrap_or(0.0)),
+        ..Default::default()
+    }
+}
+
 impl<'r> Importer<'r> {
     pub(super) fn item(&mut self, e: &El, parent: Affine) -> Option<Item> {
         let model_item = craft_idml::model::PageItem::from_el(&crate::xml::to_craft(e))?;
@@ -444,16 +461,7 @@ impl<'r> Importer<'r> {
                         gr.fill = fill;
                     }
                     if let (Some(ff), Content::Graphic(gr)) = (self.with_style(e, "FrameFittingOption"), &mut item.content) {
-                        let fitting = craft_idml::model::FrameFittingOption::from_el(&crate::xml::to_craft(&ff));
-                        gr.crop = fitting.crop.map(|v| v.unwrap_or(0.0));
-                        gr.fit_align = fitting.alignment.as_deref().map_or(4, names::anchor_in);
-                        if fitting.auto_fit {
-                            gr.auto_fit =
-                                fitting.fitting_on_empty_frame.as_deref().map_or(designcraft_doc::Fitting::FillProportionally, names::fitting_in);
-                            if gr.auto_fit == designcraft_doc::Fitting::None {
-                                gr.auto_fit = designcraft_doc::Fitting::FillProportionally;
-                            }
-                        }
+                        gr.set_fitting_options(fitting_options(&ff));
                     }
                 } else {
                     // Page items pasted into this frame (Paste Into).

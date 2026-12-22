@@ -27,7 +27,7 @@ pub use effects::{
     OuterGlow, Satin,
 };
 pub use graphic::{
-    ClippingKind, ClippingPath, ExportOptions, FieldKind, Fitting, FormField, GRAPHIC_LAYER_RENDERING_WARNING, Graphic, GraphicLayerOptions,
+    ClippingKind, ClippingPath, ExportOptions, FieldKind, Fitting, FittingOptions, FormField, GRAPHIC_LAYER_RENDERING_WARNING, Graphic, GraphicLayerOptions,
     ImageColor, ImageProfile, LiveCaption, MAX_CLIP_ANCHORS, MIN_FITTING_SIDE, MediaOptions, ObjectDisplay, ObjectLiquid, media_kind, media_mime,
 };
 pub use paint::{

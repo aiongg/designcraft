@@ -3,12 +3,12 @@
 
 use std::sync::Arc;
 
-use designcraft_doc::{AnchoredSel, AutoSize, Content, DocError, Document, Fitting, Graphic, Item, ItemId};
+use designcraft_doc::{AnchoredSel, AutoSize, Content, DocError, Document, Fitting, FittingOptions, Graphic, Item, ItemId, ObjectStyle};
 use designcraft_geom::{Affine, PathData, Rect, shapes};
 use serde_json::{Value, json};
 
 use super::anchored::{check_unlocked, is_locked, valid_graphic_transform};
-use super::content_fit::{self, Fallback};
+use super::content_fit::{self, Fallback, Pictures};
 use super::object::fitted_text_frame;
 use super::{bad, has_selection, str_param, targets};
 use crate::{EngineError, Result, Session};
@@ -54,14 +54,14 @@ impl Choice {
         }
     }
 
-    /// The fitting Auto-Fit applies to `g`.
-    fn of(g: &Graphic) -> Self {
-        if g.is_content_aware() { Self::ContentAware } else { Self::Plain(g.auto_fit) }
+    /// The fitting Auto-Fit applies with the options `o`.
+    fn of(o: &FittingOptions) -> Self {
+        if o.is_content_aware() { Self::ContentAware } else { Self::Plain(o.fitting) }
     }
 
-    /// Makes this the fitting Auto-Fit applies to `g`.
-    fn store(self, g: &mut Graphic) {
-        (g.auto_fit, g.content_aware) = match self {
+    /// Makes this the fitting Auto-Fit applies with the options `o`.
+    fn store(self, o: &mut FittingOptions) {
+        (o.fitting, o.content_aware) = match self {
             Self::Plain(fitting) => (fitting, false),
             Self::ContentAware => (Fitting::FillProportionally, true),
         };
@@ -78,9 +78,9 @@ impl Choice {
     }
 }
 
-/// The name of the fitting Auto-Fit applies to `g`, as `object.fittingOptions` takes it.
-pub fn fitting_name(g: &Graphic) -> &'static str {
-    Choice::of(g).name()
+/// The name of the fitting Auto-Fit applies with the options `o`, as `object.fittingOptions` takes it.
+pub fn fitting_name(o: &FittingOptions) -> &'static str {
+    Choice::of(o).name()
 }
 
 /// Why a command leaves a frame as it is.
@@ -360,22 +360,17 @@ struct Options {
 }
 
 impl Options {
-    fn parse(p: &Value) -> Result<Self> {
+    fn parse(cmd: &str, p: &Value) -> Result<Self> {
         let flag = |key: &str| {
             let given = p.get(key).filter(|v| !v.is_null());
-            given.map(|v| v.as_bool().ok_or_else(|| bad(OPTIONS, format!("{key} must be true or false")))).transpose()
+            given.map(|v| v.as_bool().ok_or_else(|| bad(cmd, format!("{key} must be true or false")))).transpose()
         };
-        let fitting = str_param(p, "fitting").map(|f| Choice::parse(f).ok_or_else(|| bad(OPTIONS, format!("unknown fitting `{f}`")))).transpose()?;
-        let centre = flag("centerInFrame")?;
-        if centre == Some(true) && fitting == Some(Choice::ContentAware) {
-            return Err(bad(OPTIONS, "Center In Frame doesn't apply to Content-Aware Fit"));
-        }
         Ok(Self {
             auto: flag("autoFit")?,
-            fitting,
+            fitting: str_param(p, "fitting").map(|f| Choice::parse(f).ok_or_else(|| bad(cmd, format!("unknown fitting `{f}`")))).transpose()?,
             align: p.get("align").and_then(Value::as_u64).map(|v| v.min(8) as u8),
-            centre,
-            crop: crop_param(p)?,
+            centre: flag("centerInFrame")?,
+            crop: crop_param(cmd, p)?,
         })
     }
 
@@ -384,48 +379,56 @@ impl Options {
         self.auto == Some(false) && self.fitting.is_none() && self.align.is_none() && self.centre.is_none() && self.crop == [None; 4]
     }
 
-    /// `g` in `frame` with these options, fitted again unless its fitting is None, and why
-    /// Content-Aware Fit couldn't look at its picture.
-    fn applied(&self, d: &Document, g: &Graphic, frame: Rect) -> Result<(Graphic, Option<Fallback>)> {
-        let mut next = g.clone();
-        next.fit_align = self.align.unwrap_or(g.fit_align);
-        next.center_in_frame = self.centre.unwrap_or(g.center_in_frame);
+    /// The fitting to apply now to a frame with the options `base`: the one given, else its own.
+    fn fitting_for(&self, base: &FittingOptions) -> Choice {
+        match (self.fitting.unwrap_or_else(|| Choice::of(base)), self.auto) {
+            // Auto-Fit on without a fitting fills the frame.
+            (Choice::Plain(Fitting::None), Some(true)) => Choice::Plain(Fitting::FillProportionally),
+            (fitting, _) => fitting,
+        }
+    }
+
+    /// `base` with these options.
+    fn over(&self, cmd: &str, base: FittingOptions) -> Result<FittingOptions> {
+        let mut next = base;
+        next.align = self.align.unwrap_or(base.align);
+        next.center_in_frame = self.centre.unwrap_or(base.center_in_frame);
         for (side, given) in next.crop.iter_mut().zip(self.crop) {
             *side = given.unwrap_or(*side);
         }
-        if self.crop != [None; 4] && next.crop != [0.0; 4] && next.fitting_area(frame).is_none() {
-            return Err(EngineError::Other(NO_ROOM.into()));
-        }
-        let wanted = self.fitting.unwrap_or_else(|| Choice::of(g));
-        let off = Choice::Plain(Fitting::None);
-        let fitting = match self.auto {
-            // Auto-Fit on without a fitting fills the frame.
-            Some(true) if wanted == off => Choice::Plain(Fitting::FillProportionally),
-            _ => wanted,
-        };
         match self.auto {
-            Some(true) => fitting.store(&mut next),
-            Some(false) => off.store(&mut next),
-            None if self.fitting.is_some() && g.auto_fit != Fitting::None => fitting.store(&mut next),
+            Some(true) => self.fitting_for(&base).store(&mut next),
+            Some(false) => Choice::Plain(Fitting::None).store(&mut next),
+            None if self.fitting.is_some() && base.fitting != Fitting::None => self.fitting_for(&base).store(&mut next),
             None => {}
         }
-        if next.is_content_aware() {
-            if self.centre == Some(true) {
-                return Err(bad(OPTIONS, "Center In Frame doesn't apply to Content-Aware Fit"));
-            }
-            next.center_in_frame = false;
+        if self.centre == Some(true) && (next.is_content_aware() || self.fitting == Some(Choice::ContentAware)) {
+            return Err(bad(cmd, "Center In Frame doesn't apply to Content-Aware Fit"));
+        }
+        next.center_in_frame &= !next.is_content_aware();
+        Ok(next)
+    }
+
+    /// `g` in `frame` with these options, fitted again unless its fitting is None, and why
+    /// Content-Aware Fit couldn't look at its picture.
+    fn applied(&self, d: &Document, g: &Graphic, frame: Rect) -> Result<(Graphic, Option<Fallback>)> {
+        let own = g.fitting_options();
+        let mut next = g.clone();
+        next.set_fitting_options(self.over(OPTIONS, own)?);
+        if self.crop != [None; 4] && next.crop != [0.0; 4] && next.fitting_area(frame).is_none() {
+            return Err(EngineError::Other(NO_ROOM.into()));
         }
         if self.only_turns_off() {
             return Ok((next, None));
         }
-        let (xf, why) = fitting.place(d, &next, frame);
+        let (xf, why) = self.fitting_for(&own).place(d, &next, frame);
         next.xf = xf.unwrap_or(next.xf);
         Ok((next, why))
     }
 }
 
 /// `n` for every side, or `[t, l, b, r]` with `null` for a side that stays.
-fn crop_param(p: &Value) -> Result<[Option<f64>; 4]> {
+fn crop_param(cmd: &str, p: &Value) -> Result<[Option<f64>; 4]> {
     let amount = |v: &Value| match v {
         Value::Null => Some(None),
         v => v.as_f64().filter(|n| n.abs() <= MAX_CROP).map(Some),
@@ -438,18 +441,18 @@ fn crop_param(p: &Value) -> Result<[Option<f64>; 4]> {
         },
         Some(all) => amount(all).map(|n| [n; 4]),
     };
-    given.ok_or_else(|| bad(OPTIONS, format!("crop must be n or [t, l, b, r], each from -{MAX_CROP} to {MAX_CROP}")))
+    given.ok_or_else(|| bad(cmd, format!("crop must be n or [t, l, b, r], each from -{MAX_CROP} to {MAX_CROP}")))
 }
 
 /// Frame Fitting Options: auto-fit, fitting, align from, center in frame, crop amounts.
 pub(super) fn options(s: &mut Session, p: &Value) -> Result<Value> {
-    let options = Options::parse(p)?;
+    let options = Options::parse(OPTIONS, p)?;
     let places = places(s, p, OPTIONS)?;
     let (mut content_aware, mut fallback) = (None, None);
     let out = change_each(s, &places, true, |d, it| {
         let Some(g) = it.graphic() else { return Ok(Err(Skip::NoGraphic)) };
         let (next, why) = options.applied(d, g, it.inner_bounds())?;
-        if next.is_content_aware() || options.fitting == Some(Choice::ContentAware) {
+        if next.fitting_options().is_content_aware() || options.fitting == Some(Choice::ContentAware) {
             fallback = fallback.or(why);
             content_aware = Some(fallback.is_none());
         }
@@ -463,22 +466,57 @@ pub(super) fn clear(s: &mut Session, p: &Value) -> Result<Value> {
     let places = places(s, p, CLEAR)?;
     let out = change_each(s, &places, false, |_, it| {
         let Some(g) = it.graphic() else { return Ok(Err(Skip::NoGraphic)) };
-        let cleared =
-            Graphic { auto_fit: Fitting::None, content_aware: false, center_in_frame: false, crop: [0.0; 4], fit_align: 4, ..g.clone() };
+        let mut cleared = g.clone();
+        cleared.set_fitting_options(FittingOptions::default());
         Ok(Ok((cleared != *g).then(|| Change::Graphic(Box::new(cleared)))))
     })?;
     Ok(out.json())
 }
 
-/// The Frame Fitting Options of `g`, as `document.inspect` reports them.
-pub(super) fn report(g: &Graphic) -> Value {
+/// The Frame Fitting Options `o` as `object.fittingOptions` takes them.
+pub fn fitting_json(o: &FittingOptions) -> Value {
     json!({
-        "autoFit": g.auto_fit != Fitting::None,
-        "fitting": fitting_name(g),
-        "contentAware": g.is_content_aware(),
-        "align": g.fit_align,
-        "centerInFrame": g.center_in_frame,
-        "crop": g.crop,
-        "display": g.display,
+        "autoFit": o.fitting != Fitting::None,
+        "fitting": fitting_name(o),
+        "align": o.align,
+        "centerInFrame": o.center_in_frame,
+        "crop": o.crop,
     })
+}
+
+/// The Frame Fitting Options and the display setting of `g`, as `document.inspect` reports them.
+pub(super) fn report(g: &Graphic) -> Value {
+    let options = g.fitting_options();
+    let mut out = fitting_json(&options);
+    out["contentAware"] = json!(options.is_content_aware());
+    out["display"] = json!(g.display);
+    out
+}
+
+/// `frameFitting` of an object style command: the options of `object.fittingOptions` over `base`, or null (the style
+/// sets none). A fitting without `autoFit` turns Auto-Fit on, and `none` turns it off.
+pub(crate) fn style_param(cmd: &str, p: &Value, base: Option<FittingOptions>) -> Result<Option<Option<FittingOptions>>> {
+    const KEYS: [&str; 5] = ["autoFit", "fitting", "align", "centerInFrame", "crop"];
+    let given = match p.get("frameFitting") {
+        None => return Ok(None),
+        Some(Value::Null) => return Ok(Some(None)),
+        Some(v) => v,
+    };
+    let keys = given.as_object().ok_or_else(|| bad(cmd, "`frameFitting` must be an object or null"))?;
+    if let Some(key) = keys.keys().find(|k| !KEYS.contains(&k.as_str())) {
+        return Err(bad(cmd, format!("frameFitting.{key} is not a Frame Fitting option ({})", KEYS.join(", "))));
+    }
+    let mut options = Options::parse(cmd, given)?;
+    options.auto = options.auto.or(options.fitting.map(|f| f != Choice::Plain(Fitting::None)));
+    options.over(cmd, base.unwrap_or_default()).map(|o| Some(Some(o)))
+}
+
+/// Gives `it` what object style `os` sets. A graphic whose Frame Fitting Options that changes is fitted again, when
+/// they turn Auto-Fit on.
+pub(crate) fn apply_style(os: &ObjectStyle, it: &mut Item, pictures: &Pictures) {
+    let before = it.graphic().map(Graphic::fitting_options);
+    os.apply_to(it);
+    if it.graphic().map(Graphic::fitting_options) != before {
+        pictures.refit(it);
+    }
 }

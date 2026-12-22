@@ -8,7 +8,7 @@ use craft_ui_widgets::contract::{Bind, Props, Show as _, ShowContainer as _, Too
 use craft_ui_widgets::form::FieldGroup;
 use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::pickers::ReferencePoint;
-use designcraft_doc::Graphic;
+use designcraft_doc::{Fitting, FittingOptions, Graphic};
 use designcraft_engine::cmd::{NO_ROOM, fitting_name};
 use egui::Ui;
 use serde_json::{Map, Value, json};
@@ -38,8 +38,8 @@ pub(crate) fn dialog(app: &DesignApp) -> Result<Dialog, String> {
     let mut d = Dialog::new(DIALOG_ID, Value::Object(Map::new()));
     (d.unit, d.vertical_unit) = (unit, Some(unit));
     let options: [(&str, &dyn Fn(&Graphic) -> Value); 4] = [
-        ("autoFit", &|g: &Graphic| json!(g.auto_fit != designcraft_doc::Fitting::None)),
-        ("fitting", &|g: &Graphic| json!(fitting_name(g))),
+        ("autoFit", &|g: &Graphic| json!(g.auto_fit != Fitting::None)),
+        ("fitting", &|g: &Graphic| json!(fitting_name(&g.fitting_options()))),
         ("align", &|g: &Graphic| json!(g.fit_align)),
         ("centerInFrame", &|g: &Graphic| json!(g.center_in_frame)),
     ];
@@ -81,7 +81,41 @@ fn unless<C: Props>(control: C, reason: Option<&str>) -> C {
 }
 
 fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
-    let lang = app.ui.language.as_str();
+    let no_room = no_room(app, d);
+    body(ui, d, &app.ui.language, no_room);
+    // Why OK was refused, when the crop amounts don't say it already.
+    let status = d.s("status");
+    if !status.is_empty() && status != NO_ROOM {
+        text_forms::message(ui, tr(&app.ui.language, &status), true);
+    }
+    None
+}
+
+/// The draft fields of the options `o`, with every value set.
+pub(crate) fn put(d: &mut Dialog, o: &FittingOptions) {
+    d.fields.insert("autoFit".into(), json!(o.fitting != Fitting::None));
+    d.fields.insert("fitting".into(), json!(fitting_name(o)));
+    d.fields.insert("align".into(), json!(o.align));
+    d.fields.insert("centerInFrame".into(), json!(o.center_in_frame));
+    for ((key, _), amount) in CROP.into_iter().zip(o.crop) {
+        d.set_measure(key, amount);
+    }
+}
+
+/// The draft's options as `object.fittingOptions` takes them, each of them given.
+pub(crate) fn given(d: &Dialog) -> Value {
+    let aware = d.s("fitting") == CONTENT_AWARE;
+    json!({
+        "autoFit": d.b("autoFit"),
+        "fitting": d.s("fitting"),
+        "align": d.n("align").map_or(4, |at| at.max(0.0) as u64),
+        "centerInFrame": d.b("centerInFrame") && !aware,
+        "crop": CROP.map(|(key, _)| d.m(key).unwrap_or(0.0)),
+    })
+}
+
+/// The controls of the options over the draft: the dialog's, and the page of Object Style Options.
+pub(crate) fn body(ui: &mut Ui, d: &mut Dialog, lang: &str, no_room: bool) {
     let tr = |s: &str| tr(lang, s).to_owned();
     let fittings = captioned(
         lang,
@@ -94,7 +128,6 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
             ("centerContent", "Center Content"),
         ],
     );
-    let no_room = no_room(app, d);
     Stack::new().id_salt("frame_fitting").fill_width().show(ui, |ui, _| {
         let auto = d.fields.get("autoFit").and_then(Value::as_bool);
         if let Some(on) = text_forms::toggle(ui, "frame_fitting_auto", &tr("Auto-Fit"), auto, true) {
@@ -125,12 +158,7 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
                 text_forms::message(ui, &tr(NO_ROOM), true);
             }
         });
-        let status = d.s("status");
-        if !status.is_empty() && status != NO_ROOM {
-            text_forms::message(ui, &tr(&status), true);
-        }
     });
-    None
 }
 
 fn align_from(ui: &mut Ui, d: &mut Dialog, label: &str, off: Option<&str>) {
@@ -205,7 +233,7 @@ pub(crate) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use designcraft_doc::{Fitting, ItemId};
+    use designcraft_doc::ItemId;
 
     /// Selected graphic frames, 200 × 200 pt each, with a 40 × 20 picture in each.
     fn frames(n: usize) -> (DesignApp, Vec<u64>) {

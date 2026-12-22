@@ -152,7 +152,7 @@ pub(crate) fn fill(g: &Graphic, frame: Rect, asset: Option<&Asset>) -> (Option<A
 
 /// The transform Auto-Fit gives `g`, which shows `asset`, in `frame`. `None` with Auto-Fit off.
 pub(crate) fn auto_fitted(g: &Graphic, frame: Rect, asset: Option<&Asset>) -> Option<Affine> {
-    if g.is_content_aware() { fill(g, frame, asset).0 } else { g.fitted(frame, g.auto_fit) }
+    if g.fitting_options().is_content_aware() { fill(g, frame, asset).0 } else { g.fitted(frame, g.auto_fit) }
 }
 
 /// The pictures of a document, for fitting its frames again while it is being changed.
