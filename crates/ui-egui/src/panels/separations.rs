@@ -181,7 +181,10 @@ impl EyeDrag {
     /// Moves the pointer to `to`; the hidden plates that follow when it passed another eye.
     fn drag_to(&mut self, to: egui::Pos2, eyes: &[Eye]) -> Option<Vec<String>> {
         let from = std::mem::replace(&mut self.at, to);
-        let new: Vec<&Eye> = eyes.iter().filter(|e| e.name != self.first && !self.passed.contains(&e.name) && e.rect.is_positive() && passes(from, to, e.rect)).collect();
+        let new: Vec<&Eye> = eyes
+            .iter()
+            .filter(|e| e.name != self.first && !self.passed.contains(&e.name) && e.rect.is_positive() && passes(from, to, e.rect))
+            .collect();
         if new.is_empty() {
             return None;
         }
