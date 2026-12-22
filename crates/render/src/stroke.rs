@@ -78,10 +78,11 @@ pub(crate) fn image_want(f: &Frame, asset: &designcraft_doc::Asset, g: &designcr
 /// for the original, which isn't decoded. Not under a fill: the proxy is in colour, so it would lose
 /// the swatch a greyscale or 1-bit image is coloured with. Nor for a graphic with Image Color Settings
 /// or a PNG its import options change: the proxy's pixels were decoded as stored, so they would show
-/// the wrong colours.
+/// the wrong colours. Nor for an EPS: its proxy may date from a build that couldn't draw the artwork.
 fn as_file(f: &Frame, asset: &designcraft_doc::Asset, g: &designcraft_doc::Graphic, width_pt: f64, on_screen: f64) -> Source {
     let proxy = asset.proxy.as_ref().filter(|p| {
         f.opts.proxies
+            && asset.mime != EPS_MIME
             && g.fill.is_none()
             && g.color.is_none()
             && !asset.import_options().changes_png()
@@ -138,6 +139,14 @@ fn layered_kind(asset: &designcraft_doc::Asset) -> LayeredKind {
         (_, true) => LayeredKind::Picture,
         _ => LayeredKind::None,
     }
+}
+
+/// The type of an EPS ([`designcraft_images::mime`]).
+const EPS_MIME: &str = "application/postscript";
+
+/// Whether `asset` is an EPS with a preview, going by its bytes in memory.
+fn holds_eps_preview(asset: &designcraft_doc::Asset) -> bool {
+    asset.mime == EPS_MIME && asset.data.resident().is_some_and(|b| designcraft_images::eps_preview(&b).is_some())
 }
 
 /// What a placed graphic draws.
@@ -463,7 +472,13 @@ impl Renderer {
         // A layer variant has no proxy: the asset's shows the file's default layers. With Image
         // Color Settings the proxy (decoded as stored) still stands in while the original decodes
         // or when its file is missing: an approximate preview beats an empty frame.
-        let proxy = asset.proxy.as_ref().filter(|_| want.bytes.key() == asset.data.key()).map(|p| (&p.data, images::Look::preview(asset)));
+        // An EPS has a stand-in of its own: the preview it holds.
+        let proxy = asset
+            .proxy
+            .as_ref()
+            .map(|p| (&p.data, images::Look::preview(asset)))
+            .or_else(|| holds_eps_preview(asset).then(|| (&asset.data, want.look.of_eps_preview())))
+            .filter(|_| want.bytes.key() == asset.data.key());
         let mut drawn = pixels(f, &want, proxy);
         // A proxy that can't be decoded (or was never stored) isn't the end of it: the file may be.
         let original = images::Want {

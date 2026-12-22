@@ -263,6 +263,9 @@ struct Structure {
     key: Key,
     _pin: Weak<Document>,
     rows: Vec<Value>,
+    /// While a row says `epsPending`: the [`designcraft_render::images::generation`] the rows are of.
+    /// It advances when an EPS has been converted.
+    images: Option<u64>,
 }
 
 struct InFlight {
@@ -437,9 +440,11 @@ impl State {
     /// The rows to draw: built again only when the document or its latest check changes.
     fn shown(&mut self, snapshot: &Snapshot) -> Arc<Vec<Value>> {
         let key = snapshot.key;
-        if self.structure.as_ref().is_none_or(|structure| structure.key != key) {
+        let images = designcraft_render::images::generation();
+        if self.structure.as_ref().is_none_or(|structure| structure.key != key || structure.images.is_some_and(|at| at != images)) {
             let rows = self.preview(snapshot);
-            self.structure = Some(Structure { key, _pin: Arc::downgrade(&snapshot.doc), rows });
+            let images = rows.iter().any(|row| row["epsPending"] == true).then_some(images);
+            self.structure = Some(Structure { key, _pin: Arc::downgrade(&snapshot.doc), rows, images });
             self.shown = None;
         }
         let checked_at = self.checked.get(&key.uid).map(|checked| checked.finished);

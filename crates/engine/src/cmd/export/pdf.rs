@@ -364,6 +364,10 @@ pub(crate) fn print_pdf(
     let base: &designcraft_doc::Document = flattened.as_ref().map_or(d, |f| &f.0);
     let (layered, layer_count) = if opts.standard == Standard::PdfA2b { rasterize_layered(base)? } else { (None, 0) };
     let base2: &designcraft_doc::Document = layered.as_ref().unwrap_or(base);
+    // PDF/A takes no placed PDFs, and an EPS's artwork goes in as one.
+    let (imaged, eps_warnings) =
+        if opts.standard == Standard::PdfA2b { crate::cmd::eps::with_images(base2) } else { (std::borrow::Cow::Borrowed(base2), Vec::new()) };
+    let base2: &designcraft_doc::Document = &imaged;
     let shadows = if x1a { shadow_masks(base2, cache, f64::from(opts.flatten_dpi)) } else { Default::default() };
     let (fx_doc, fx_count) = rasterize_effects(base2, cache, &shadows);
     let interactive_fx = interactive_effects_kept(base2, &shadows);
@@ -374,6 +378,7 @@ pub(crate) fn print_pdf(
     let boxed = crate::cmd::interchange::with_pdf_boxes(doc);
     let doc: &designcraft_doc::Document = &boxed;
     let mut r = designcraft_pdf::export_pdf_with_report(doc, cache, opts).map_err(|e| EngineError::Other(e.to_string()))?;
+    r.warnings.extend(eps_warnings);
     // Flattening and effect rasterization replace placements (and drop their layer choice), so
     // warn when the exported document has fewer placements with one than the source. A flattened
     // image also shows what it covers at the PDF's default layers, even where the copy keeps the

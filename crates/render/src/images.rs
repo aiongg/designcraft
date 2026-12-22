@@ -42,6 +42,8 @@ pub struct Look {
     /// The colour settings generation its named profile was resolved under: decodes with that
     /// profile belong to that generation, not to one that may have replaced the profile since.
     resolved_at: Option<u64>,
+    /// The TIFF preview in an EPS, not the EPS ([`Look::of_eps_preview`]).
+    eps_preview: bool,
 }
 
 impl Default for Look {
@@ -52,12 +54,12 @@ impl Default for Look {
 
 impl Look {
     /// An image without Image Color Settings and import options.
-    pub const STORED: Look = Look { read: ReadAs::STORED, hash: 0, resolved_at: None };
+    pub const STORED: Look = Look { read: ReadAs::STORED, hash: 0, resolved_at: None, eps_preview: false };
 
     /// The look of a graphic with Image Color Settings `color` whose asset has import `options`. A
     /// profile name that resolves to no profile reads the pixels with the document default.
     pub fn of(color: Option<&ImageColor>, options: &ImportOptions) -> Look {
-        let Some(c) = color else { return Look { read: ReadAs::imported(options), hash: options.png_key(), resolved_at: None } };
+        let Some(c) = color else { return Look { read: ReadAs::imported(options), hash: options.png_key(), ..Look::STORED } };
         let mut h = DefaultHasher::new();
         (c, options.png_key()).hash(&mut h);
         // Read before resolving: a change in between leaves the look stale, never mislabelled.
@@ -67,7 +69,8 @@ impl Look {
             ImageProfile::Embedded => (SourceChoice::Embedded, None),
             ImageProfile::Named(name) => (resolved_profile(name).map_or(SourceChoice::Default, SourceChoice::Profile), Some(generation)),
         };
-        Look { read: ReadAs { choice, intent: c.intent.map(Into::into), png: PngRead::of(options) }, hash: h.finish().max(1), resolved_at }
+        let read = ReadAs { choice, intent: c.intent.map(Into::into), png: PngRead::of(options) };
+        Look { read, hash: h.finish().max(1), resolved_at, eps_preview: false }
     }
 
     /// Pixels already in display sRGB (proxies, which are made from decoded pixels): read as sRGB,
@@ -78,7 +81,7 @@ impl Look {
             .get_or_init(|| {
                 let srgb = SourceChoice::Profile(Arc::new(designcraft_images::colour::Builtin::Srgb.profile().clone()));
                 // Any fixed hash but 0: these decodes are kept apart from the file read as stored.
-                Look { read: ReadAs { choice: srgb, intent: None, png: None }, hash: 0x7372_6762, resolved_at: None }
+                Look { read: ReadAs { choice: srgb, intent: None, png: None }, hash: 0x7372_6762, ..Look::STORED }
             })
             .clone()
     }
@@ -93,6 +96,19 @@ impl Look {
             }
             None => look,
         }
+    }
+
+    /// The TIFF preview an EPS holds, in this look: it stands in for the artwork while that is
+    /// converted.
+    pub(crate) fn of_eps_preview(&self) -> Look {
+        let mut h = DefaultHasher::new();
+        ("eps preview", self.hash).hash(&mut h);
+        Look { read: self.read.without_png(), hash: h.finish().max(1), resolved_at: self.resolved_at, eps_preview: true }
+    }
+
+    /// The part of the file `bytes` this look decodes.
+    fn part<'a>(&self, bytes: &'a [u8]) -> Option<&'a [u8]> {
+        if self.eps_preview { designcraft_images::eps_preview(bytes) } else { Some(bytes) }
     }
 
     /// The colour settings generation this look's decodes are cached under: the one its named
@@ -364,21 +380,23 @@ fn dims_from(id: SourceKey, bytes: &[u8], page: u32) -> Option<(u32, u32)> {
     Some(size)
 }
 
-/// The full-resolution pixel size of `data`, cached under `id` (loading it if need be: a failure
+/// The full-resolution pixel size of `data` as `look` reads it (loading it if need be: a failure
 /// is remembered).
-fn dims_of(data: &AssetData, id: SourceKey, page: u32) -> Option<(u32, u32)> {
+fn dims_of(data: &AssetData, look: &Look, page: u32) -> Option<(u32, u32)> {
+    let id = look.key(data.key());
     match known_dims(id, page) {
         Some(size) => Some(size),
         None if unavailable_now(data.key()).is_some() => None,
-        None => dims_from(id, &load_bytes(data, false)?, page),
+        None => dims_from(id, look.part(&load_bytes(data, false)?)?, page),
     }
 }
 
 /// [`dims_of`] without loading anything: `None` for linked bytes not in memory.
-fn dims_now(data: &AssetData, id: SourceKey, page: u32) -> Option<(u32, u32)> {
+fn dims_now(data: &AssetData, look: &Look, page: u32) -> Option<(u32, u32)> {
+    let id = look.key(data.key());
     match known_dims(id, page) {
         Some(size) => Some(size),
-        None => dims_from(id, &data.resident()?, page),
+        None => dims_from(id, look.part(&data.resident()?)?, page),
     }
 }
 
@@ -441,7 +459,7 @@ pub fn decoded_as(data: &AssetData, page: u32, look: &Look) -> Option<Arc<Pixmap
         return None;
     }
     let bytes = load_bytes(data, false)?;
-    let (pm, bitmap) = decode_full(id, &bytes, page, &look.read)?;
+    let (pm, bitmap) = decode_full(id, look.part(&bytes)?, page, &look.read)?;
     store(id, page, 0, pm.clone(), colour, bitmap);
     Some(pm)
 }
@@ -552,19 +570,20 @@ fn mip_gated(data: &AssetData, page: u32, width_pt: f64, on_screen: f64, gate: b
     let bytes = load_bytes(data, gate)?;
     // Encoded bytes this decode alone holds.
     let held = if gate && data.is_linked() && data.resident().is_none() { bytes.len() } else { 0 };
+    let bytes = look.part(&bytes)?;
     let mut zoom_in = false;
-    if let Some(size) = dims_from(id, &bytes, page) {
+    if let Some(size) = dims_from(id, bytes, page) {
         if let Some(entry) = cached(size) {
             return Some(entry);
         }
         let level = level_for(size, width_pt, on_screen);
-        if let Some(entry) = reduced(id, &bytes, page, level, gate.then_some(held), colour, &look.read) {
+        if let Some(entry) = reduced(id, bytes, page, level, gate.then_some(held), colour, &look.read) {
             return Some(entry);
         }
         zoom_in = (level + 1..=MAX_LEVEL).any(|l| is_cached((id, page, l)));
     }
-    let _reserved = gate.then(|| reserve((decode_sizes(&bytes, page).1.saturating_mul(3) / 2).saturating_add(held), id, None));
-    let (full, bitmap) = decode_full(id, &bytes, page, &look.read)?;
+    let _reserved = gate.then(|| reserve((decode_sizes(bytes, page).1.saturating_mul(3) / 2).saturating_add(held), id, None));
+    let (full, bitmap) = decode_full(id, bytes, page, &look.read)?;
     let level = level_for((u32::from(full.width()), u32::from(full.height())), width_pt, on_screen);
     if level == 0 {
         store(id, page, 0, full.clone(), colour, bitmap);
@@ -642,7 +661,7 @@ pub(crate) fn mip_now_entry_as(data: &AssetData, page: u32, width_pt: f64, on_sc
         return MipEntry::Failed;
     }
     // Linked bytes not in memory are left to the decode thread to load.
-    let level = dims_now(data, id, page).map(|size| level_for(size, width_pt, on_screen));
+    let level = dims_now(data, look, page).map(|size| level_for(size, width_pt, on_screen));
     // Only the exact level: building it from a finer one is left to the decode thread too.
     if let Some((l, (pm, bitmap))) = level.and_then(|l| lookup_entry((id, page, l)).map(|e| (l, e))) {
         if l == 0 {
@@ -683,10 +702,10 @@ pub(crate) fn defer() {
     DEFERRED.with(|d| d.set(true));
 }
 
-/// Advance [`generation`] (and run the waker): background work a deferred frame waited for is
-/// done.
+/// Advance [`generation`] (and run the waker): background work that a deferred frame or a panel
+/// waited for is done.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn advance() {
+pub fn advance() {
     background::advance();
 }
 
@@ -1284,7 +1303,7 @@ fn plan(wants: Vec<Want>) -> Vec<(usize, Vec<Want>)> {
         .iter()
         .filter_map(|(key, wanted)| {
             let w = wanted.first()?;
-            let size = dims_of(&w.bytes, key.0, w.page)?;
+            let size = dims_of(&w.bytes, &w.look, w.page)?;
             Some((*key, (size, wanted.iter().map(|w| level_for(size, w.width_pt, w.on_screen)).collect())))
         })
         .collect();
@@ -1879,7 +1898,7 @@ pub(crate) mod tests {
         assert_eq!((pm.width(), pm.height()), (256, 128));
         assert!(lookup((id, 0, 2)).is_some());
         assert!(lookup((id, 0, 0)).is_none(), "the full decode is not kept");
-        assert_eq!(dims_of(&bytes, id, 0), Some((1024, 512)));
+        assert_eq!(dims_of(&bytes, &Look::STORED, 0), Some((1024, 512)));
         // A coarser level comes from the cached one (halving stops at 64 px tall).
         let small = mip(&bytes, 0, 128.0, 0.25).unwrap();
         assert_eq!((small.width(), small.height()), (128, 64));

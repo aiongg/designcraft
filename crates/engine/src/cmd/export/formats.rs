@@ -257,9 +257,9 @@ fn story_export_doc<'a>(
 }
 
 /// HTML and reflowable EPUB read embedded bytes only: every used linked asset gets its output
-/// bytes embedded, a PNG its import options change is encoded as they show it, and EPS gets its
-/// preview. The session's own assets stay as they are.
-fn eps_previews(d: &designcraft_doc::Document) -> (Cow<'_, designcraft_doc::Document>, Vec<String>) {
+/// bytes embedded, a PNG its import options change is encoded as they show it, and an EPS becomes a
+/// picture of its artwork. The session's own assets stay as they are.
+fn web_assets(d: &designcraft_doc::Document) -> (Cow<'_, designcraft_doc::Document>, Vec<String>) {
     // Match the exporter's reading order and visible story content (including Article exclusions),
     // not every asset in the document: unused or hidden graphics must not prevent an export.
     let used = designcraft_epub::used_assets(d);
@@ -280,17 +280,24 @@ fn eps_previews(d: &designcraft_doc::Document) -> (Cow<'_, designcraft_doc::Docu
         let bytes = got.bytes;
         let eps = designcraft_images::is_eps(&bytes);
         // Embedded bytes the writers read as they are; a linked asset's bytes are read here
-        // (the writers only see embedded data), and EPS is replaced by its preview.
+        // (the writers only see embedded data), and an EPS is replaced by a picture of it.
         if !eps && !linked && !a.import_options().changes_png() {
             continue;
         }
         warnings.extend(got.warning);
         let data = if eps {
-            let png = designcraft_images::eps_png(&bytes);
-            if png.is_none() {
-                warnings.push(format!("{}: unusable EPS preview; graphic omitted", a.name));
+            match designcraft_render::eps_png(&bytes) {
+                Some(image) => {
+                    if image.reason.is_some() {
+                        warnings.push(designcraft_images::eps_stand_in_warning(&a.name, &bytes));
+                    }
+                    image.png
+                }
+                None => {
+                    warnings.push(format!("{}: unusable EPS preview; graphic omitted", a.name));
+                    Vec::new()
+                }
             }
-            png.unwrap_or_default()
         } else {
             bytes.as_ref().clone()
         };
@@ -328,7 +335,7 @@ pub(super) fn export_html(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let (pictured, picture_warnings) = with_pictures_of(&st.doc, &written_choices(&st.doc), &|| false);
     let paged = with_xref_pages(&pictured, &st.doc, &s.cache);
-    let (doc, mut warnings) = eps_previews(&paged);
+    let (doc, mut warnings) = web_assets(&paged);
     add_warnings(&mut warnings, picture_warnings);
     let text = designcraft_epub::export_html(&doc, &opts);
     warnings.extend(crate::cmd::buttons::export_warnings(&st.doc, designcraft_doc::ExportTarget::Html));
@@ -367,8 +374,10 @@ pub(super) fn export_pptx(s: &mut Session, p: &Value) -> Result<Value> {
         !threaded_within(&pictured, it, 0) && (it.export_options.rasterize || (auto && designcraft_pptx::needs_raster(&pictured, it)))
     });
     let doc: &designcraft_doc::Document = raster.as_ref().unwrap_or(&pictured);
-    let mut r = designcraft_pptx::export_pptx(doc, &s.cache, &opts).map_err(|e| EngineError::Other(e.to_string()))?;
+    let (doc, eps_warnings) = crate::cmd::eps::with_images(doc);
+    let mut r = designcraft_pptx::export_pptx(&doc, &s.cache, &opts).map_err(|e| EngineError::Other(e.to_string()))?;
     add_warnings(&mut r.warnings, picture_warnings);
+    add_warnings(&mut r.warnings, eps_warnings);
     if rasterized > 0 {
         r.warnings.push(format!("{rasterized} object(s) went in as images"));
     }
@@ -598,8 +607,8 @@ pub(super) fn export_epub(s: &mut Session, p: &Value) -> Result<Value> {
         };
     }
     let paged = with_xref_pages(epub_doc, &st.doc, &s.cache);
-    let (epub_doc, eps_warnings) = eps_previews(&paged);
-    add_warnings(&mut warnings, eps_warnings);
+    let (epub_doc, asset_warnings) = web_assets(&paged);
+    add_warnings(&mut warnings, asset_warnings);
     let bytes = designcraft_epub::export_epub(&epub_doc, &opts).map_err(|e| crate::EngineError::Other(e.to_string()))?;
     warnings.extend(
         designcraft_epub::images_without_alt(&epub_doc)

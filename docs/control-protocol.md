@@ -111,7 +111,8 @@ Document structure runs through `engine.execute` too: `xml.tags`, `xml.tag`, `xm
 Linked files work the same way: `links.list`, `links.summary` (what is missing, modified or still being checked),
 `links.relink` (`asset`, `item` or `story`; `findOthers`), `links.relinkFolder`, `links.findMissing`, `links.update`,
 `links.unlink`, `links.embed`, `links.unembed` and `links.goTo`, and to read about one link `links.info`,
-`links.pathText` and `links.metadata` ([linked-artwork.md](linked-artwork.md)). The window's
+`links.pathText` and `links.metadata` ([linked-artwork.md](linked-artwork.md)). The row of an EPS says how it is drawn:
+`epsMode`, `epsWarnings`, `substitutedFonts`, `epsReason` and, while the window still converts it, `epsPending`. The window's
 prompts over them are UI commands: `links.findMissingDialog` opens Find Missing Links (desktop, when a graphic is
 missing), `links.relinkExtensionDialog {asset?}` opens Relink File Extension (desktop), and
 `links.searchChosenFolder {on?}` sets Search for Missing Links in the Chosen Folder (toggles without `on`) and returns

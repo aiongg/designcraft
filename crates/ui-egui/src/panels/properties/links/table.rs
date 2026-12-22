@@ -307,9 +307,17 @@ fn status_cell<'r>(row: ListRow<'r>, line: &Line<'_>, look: &Look<'_>, selected:
     let column = Column::Status.key();
     let row = row.cell(column.clone(), "");
     let Some((status, tip)) = &line.row.status else { return row };
-    let row = row.cell_tip(column.clone(), tip.clone());
+    // A link that is fine leaves the icon to what is wrong with how an EPS is drawn.
+    let settled = matches!(status, LinkStatus::Ok | LinkStatus::Kept | LinkStatus::Embedded);
+    let warning = line.row.drawn.as_ref().filter(|drawn| settled && drawn.warning);
+    let tip = match warning {
+        Some(drawn) => format!("{}: {}\n{tip}", tr(look.lang, "Warning"), drawn.text),
+        None => tip.clone(),
+    };
+    let row = row.cell_tip(column.clone(), tip);
     let own = |name: &str| IconSpec::svg(crate::icons::id(name));
     let (icon, tone) = match status {
+        _ if warning.is_some() => (IconSpec::svg(IconId::new("warning")), Tone::Warn),
         LinkStatus::Ok => return row,
         LinkStatus::Checking => return row.cell_field(column, Spinner::new().id_salt(("links_checking", line.row.key)), |_| {}),
         LinkStatus::Modified => (IconSpec::svg(IconId::new("warning")), Tone::Warn),

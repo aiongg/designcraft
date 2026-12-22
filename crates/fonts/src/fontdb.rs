@@ -139,7 +139,7 @@ pub use document::is_document_font_name;
 pub(crate) use face::last_resort_face;
 pub use face::{
     DOCUMENT_FONTS_FOLDER, DocumentFonts, FALLBACK_FAMILY, FaceRef, FontFace, FontSource, MAX_DOCUMENT_FONT_BYTES, MAX_DOCUMENT_FONT_FILES,
-    MAX_DOCUMENT_FONTS_TOTAL, bundled,
+    MAX_DOCUMENT_FONTS_TOTAL, bundled, default_font_data,
 };
 #[cfg(test)]
 use face::{FontBytes, make_face};

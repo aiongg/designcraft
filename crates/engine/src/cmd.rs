@@ -19,6 +19,8 @@ mod datamerge;
 mod edit;
 mod editorial;
 mod endnotes;
+pub(crate) mod eps;
+pub use eps::{PlacedEps, take_placed_eps};
 mod export;
 pub use export::booklet_spread_is_landscape;
 pub(crate) use export::print_pdf;

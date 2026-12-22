@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::columns::{self, Column};
 use super::pass::Listed;
 use super::rows::{LOW_PPI, LinkStatus, Use, pair, ppi_text, size_text, text, time_text, uses_of};
-use super::{LinkKey, proxy_thumb};
+use super::{LinkKey, eps, proxy_thumb};
 use crate::DesignApp;
 use crate::i18n::{tr, tr_context};
 use crate::list_select::{DocKey, ListSelection};
@@ -204,7 +204,18 @@ pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGro
     }
 
     let mut image = Vec::new();
-    if matches!(short.as_str(), "PDF" | "SVG") {
+    if let Some(drawn) = eps::drawn(value, lang) {
+        image.push(row("Artwork", Some(drawn.text)));
+        let fonts = eps::replaced_fonts(value, lang);
+        if !fonts.is_empty() {
+            image.push(row("Fonts", Some(fonts.join("; "))));
+        }
+        let warnings = eps::other_warnings(value);
+        if !warnings.is_empty() {
+            image.push(row("Warnings", Some(warnings.join(" "))));
+        }
+    }
+    if matches!(short.as_str(), "PDF" | "SVG") || eps::is_vector(value) {
         image.push(row("Resolution", Some(tr(lang, "Vector: no resolution").to_owned())));
     } else {
         let pixels = pair(&value["pixels"]).map(|(w, h)| format!("{w} × {h} px"));

@@ -14,6 +14,7 @@ pub(crate) mod clipboard;
 mod commands;
 mod control;
 pub(crate) mod control_clipboard;
+mod eps_status;
 pub(crate) mod file_dialogs;
 mod files;
 mod frame;
@@ -93,7 +94,9 @@ impl DesignApp {
         Self::new_state(session, services)
     }
 
-    fn new_state(session: Session, services: Services) -> Self {
+    fn new_state(mut session: Session, services: Services) -> Self {
+        // A frame never waits for a placed EPS to be converted.
+        session.defer_eps = true;
         // The app owns the monotonic origin for recovery timing and frame pacing; `now_ms` itself
         // is process-global so screenshot deadlines stay comparable across hosts.
         let now = now_ms() / 1000.0;

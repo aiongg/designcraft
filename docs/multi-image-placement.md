@@ -80,7 +80,7 @@ Each source can instead supply `base64` and `name`, including on the web. `appen
 
 ### Import options
 
-`import.inspect {path}` (or `{base64, name}`) says what a file offers without placing it: its pages and their sizes, layers, alpha channels, saved paths and PNG settings. `import` in `file.place` and `place.load` chooses among them; in `place.load {files}` each file can have its own, which stands in for the one given for all.
+`import.inspect {path}` (or `{base64, name}`) says what a file offers without placing it: its pages and their sizes, layers, alpha channels, saved paths and PNG settings, and for an EPS its `boundingBox`, whether it `hasPreview`, and how it is drawn (`vector: {mode, warnings, substitutedFonts, reason?}`, [EPS artwork](linked-artwork.md#eps-artwork)). `import` in `file.place` and `place.load` chooses among them; in `place.load {files}` each file can have its own, which stands in for the one given for all.
 
 ```json
 {"command":"import.inspect","params":{"path":"/files/brochure.pdf"}}

@@ -235,14 +235,14 @@ Kind: **F** feature · **U** UI/UX · **T** typography · **FF** file format · 
   Embedded IDML applies variants inside table-cell and footnote text; endnote variants are prepared,
   but IDML endnote structures/artwork are not serialized yet. IDML layer variants are embedded
   copies; external-only export is rejected when choices would be lost.
-- **Missing:** EPS is shown through its preview only (no PostScript interpreter); positions
+- **Missing:** import options for EPS (proxy resolution, OPI links, the file's clipping path); positions
   and effects of PSD layer comps (a comp sets which layers show); the Clipping Path Options dialog (tracing into a clip that keeps the
   frame, Threshold/Tolerance/Inset Frame preview, picking an alpha channel or a path saved in a
   TIFF/PSD once the picture is placed); Text Wrap › Same As Clipping following an imported clipping path; Edit With and an Edit menu item for Edit Original (Edit Original itself is a Properties Quick Action); PDF placed as editable vectors (#227, #24);
   QuarkXPress import (#73); applying a swatch to a selected greyscale or bitmap image (Direct
   Selection + Swatches). A swatch already on the image (IDML `<Image FillColor>`) colours it on
   screen and in PDF and IDML export (#1094).
-- **Estimate:** 30–60 h (PostScript interpreter is a large separate project: +80–150 h).
+- **Estimate:** 30–60 h.
 
 ### 20. Performance on large documents (P)
 - **Missing:** the 8 ms keystroke budget in long stories: an edit that moves lines into other

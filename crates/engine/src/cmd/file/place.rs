@@ -94,7 +94,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
         .transpose()?;
     let color = color.or_else(|| policy_color(&bytes));
     let file = link.as_deref().map(|l| FileLink::of(std::path::Path::new(l), before));
-    let incoming = read_pages(Source { bytes: bytes.into(), name, file, embed }, p, import.as_ref(), document.as_deref(), "file.place")?;
+    let incoming = read_graphic(s, Source { bytes: bytes.into(), name, file, embed }, p, import.as_ref(), document.as_deref(), "file.place")?;
     if incoming.pages.len() > 1 {
         return place_several(s, p, incoming);
     }
@@ -163,8 +163,11 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     prepare_placed(s, pending);
     // Another Place gives up a caption still waiting for its click.
     s.end_caption();
-    if caption_on_click && let Some(id) = crate::cmd::id_param(&r, "id") {
-        offer(s, id);
+    if let Some(id) = crate::cmd::id_param(&r, "id") {
+        if caption_on_click {
+            offer(s, id);
+        }
+        crate::cmd::eps::placed(s, id);
     }
     Ok(with_outcome(r))
 }
@@ -688,7 +691,7 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
         if FileKind::of(&source.name, &source.bytes).is_document() {
             return place_layout::load_document(s, p, import.as_ref(), &source);
         }
-        let incoming = read_pages(source, &Value::Null, import.as_ref(), document.as_deref(), ID)?;
+        let incoming = read_graphic(s, source, &Value::Null, import.as_ref(), document.as_deref(), ID)?;
         let warnings = incoming.warnings.clone();
         let r = load_file(s, incoming, caption, append, ID)?;
         return Ok(with_warnings(r, &warnings));
@@ -724,7 +727,7 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
         let file = if FileKind::of(&name, &source.bytes).is_document() {
             place_layout::entry(s, str_param(entry, "path"), import, &source, ID)?.map(Loading::Layout)
         } else {
-            match read_pages(source, &Value::Null, import, document.as_deref(), ID).and_then(|file| check_pages(&file, ID).map(|()| file)) {
+            match read_graphic(s, source, &Value::Null, import, document.as_deref(), ID).and_then(|file| check_pages(&file, ID).map(|()| file)) {
                 Err(e) if import.is_some() => return Err(e),
                 file => file.map(Loading::Graphic),
             }
@@ -752,6 +755,21 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
         r["refused"] = json!(refused);
     }
     Ok(with_warnings(r, &warnings))
+}
+
+/// [`read_pages`], with what an EPS has to say about how it is drawn among the warnings.
+fn read_graphic(
+    s: &Session,
+    source: Source,
+    p: &Value,
+    import: Option<&ImportParam>,
+    document: Option<&std::path::Path>,
+    command: &str,
+) -> Result<Incoming> {
+    let mut incoming = read_pages(source, p, import, document, command)?;
+    let said = incoming.pages.first().map(|(asset, _)| crate::cmd::eps::place_warnings(s, asset));
+    incoming.warnings.extend(said.into_iter().flatten());
+    Ok(incoming)
 }
 
 /// What went wrong, without the command that says it.
@@ -1005,6 +1023,7 @@ fn finish_drop(s: &mut Session, id: ItemId, caption_on_click: bool, r: Value) ->
     if caption_on_click {
         offer(s, id);
     }
+    crate::cmd::eps::placed(s, id);
     advance_place_cursor(s);
     r
 }

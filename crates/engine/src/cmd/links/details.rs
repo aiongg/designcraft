@@ -39,9 +39,10 @@ fn hundredths(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
-/// Whether the graphic has no pixels to give a resolution: a placed PDF or SVG.
+/// Whether the graphic has no pixels to give a resolution: a placed PDF or SVG, or the artwork of an
+/// EPS.
 fn vector(a: &Asset) -> bool {
-    a.mime == "application/pdf" || a.mime == "image/svg+xml"
+    a.mime == "application/pdf" || a.mime == "image/svg+xml" || crate::cmd::eps::is_vector(a)
 }
 
 /// Add what the bytes of `a` say to its row, for bytes the document or the session holds: a

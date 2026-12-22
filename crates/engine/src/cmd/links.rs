@@ -32,7 +32,7 @@ use crate::{EngineError, Result, Session};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!(query "links.list", "Links", [], None, "{details?: bool (default false)} → [{asset, name, path, storage: linked|embedded (where a save keeps the bytes), status: ok|modified|missing|embedded|checking (a linked file still being hashed), refused?: why a missing link isn't followed (a path on another computer, a device), pixels, pdfCrop (placed PDFs: the box shown), pdfPage (placed PDFs: the page shown, 1-based), autoEmbedded?: true (a bitmap of at most 48 KiB placed from disk, kept in the document while following its file; storage embedded, status the file's), type (PNG, JPEG, TIFF, GIF, BMP, WebP, HEIC, PSD, PDF, SVG, EPS, else the extension), bytes (the file's size, or null), modifiedAt (the file's recorded time in ms since 1970, or null), uses: [{id (null for the picture of a graphic cell, which is no item), page (for a graphic in text, of the frame showing it; null when overset, and in an endnote), pageIndex (0-based, for ordering by page), pasteboard?: true (it touches no page; page is the nearest one), parent? (the parent spread it is on, whose items have no page), ppi (across the image, whatever its rotation; null for a PDF or SVG), ppiY? (down the image, when it differs by more than 1), scale: [across, down] (1 is 100 %), name (the object's own, or \"\"), layer, anchored (it is in text: a story's, a table cell's, a footnote's or an endnote's), anchoredIn? (the first words of that story), cell?: {story, table, row, col} (of a graphic cell), layers?: [{name, visible}] when the placement overrides the file's layer visibility (Object Layer Options)}]}], then linked text files: [{story, name, path, status (also tooLarge: unchanged size, too big to check), edited (the story was changed in the layout), type: Text, bytes, modifiedAt, uses: [{id, page, pageIndex, name, layer, anchored, anchoredIn?}]}]; details adds createdAt (ms since 1970, or null) to each row and, to a graphic whose bytes are in memory, colorSpace (Gray, RGB, CMYK, Lab or Indexed as the file stores it, or null), profile (the embedded profile's description, or null) and actualPpi ([across, down] as the file records it, or null): a linked file isn't read for them, so they are left out until the graphic was drawn or loaded", has_doc, |s, p| Ok(Value::Array(session_rows(s, bool_or(p, "details", false))?))),
+        cmd!(query "links.list", "Links", [], None, "{details?: bool (default false)} → [{asset, name, path, storage: linked|embedded (where a save keeps the bytes), status: ok|modified|missing|embedded|checking (a linked file still being hashed), refused?: why a missing link isn't followed (a path on another computer, a device), pixels, pdfCrop (placed PDFs: the box shown), pdfPage (placed PDFs: the page shown, 1-based), autoEmbedded?: true (a bitmap of at most 48 KiB placed from disk, kept in the document while following its file; storage embedded, status the file's), for an EPS whose file can be read: epsMode: vector|vectorWarnings (drawn from its artwork, with something replaced or missing in the second)|preview (drawn from the picture the file holds)|placeholder, epsReason?: why it isn't drawn from its artwork, epsWarnings: [text], substitutedFonts: [fonts the file names but doesn't hold], epsPending?: true (its artwork is still being converted, in a window; it shows its preview meanwhile), type (PNG, JPEG, TIFF, GIF, BMP, WebP, HEIC, PSD, PDF, SVG, EPS, else the extension), bytes (the file's size, or null), modifiedAt (the file's recorded time in ms since 1970, or null), uses: [{id (null for the picture of a graphic cell, which is no item), page (for a graphic in text, of the frame showing it; null when overset, and in an endnote), pageIndex (0-based, for ordering by page), pasteboard?: true (it touches no page; page is the nearest one), parent? (the parent spread it is on, whose items have no page), ppi (across the image, whatever its rotation; null for a PDF, an SVG or an EPS drawn from its artwork), ppiY? (down the image, when it differs by more than 1), scale: [across, down] (1 is 100 %), name (the object's own, or \"\"), layer, anchored (it is in text: a story's, a table cell's, a footnote's or an endnote's), anchoredIn? (the first words of that story), cell?: {story, table, row, col} (of a graphic cell), layers?: [{name, visible}] when the placement overrides the file's layer visibility (Object Layer Options)}]}], then linked text files: [{story, name, path, status (also tooLarge: unchanged size, too big to check), edited (the story was changed in the layout), type: Text, bytes, modifiedAt, uses: [{id, page, pageIndex, name, layer, anchored, anchoredIn?}]}]; details adds createdAt (ms since 1970, or null) to each row and, to a graphic whose bytes are in memory, colorSpace (Gray, RGB, CMYK, Lab or Indexed as the file stores it, or null), profile (the embedded profile's description, or null) and actualPpi ([across, down] as the file records it, or null): a linked file isn't read for them, so they are left out until the graphic was drawn or loaded", has_doc, |s, p| list_links(s, bool_or(p, "details", false))),
         cmd!(query "links.info", "Link Information", [], None, "{asset|item|story (exactly one, an id)} → that link's row of links.list with its details; for item, a placed graphic on a page or anchored in text, `uses` holds that placement alone", has_doc, info::info),
         cmd!(
             query "links.pathText",
@@ -627,7 +627,10 @@ pub(crate) fn link_to_file_under(
 ) {
     record_file(a, &bytes, file);
     a.link_hash = Some(hash);
-    link_recorded(a, bytes, key, document, |a, bytes| preview.or_else(|| proxy_of(a, bytes)));
+    // An EPS that isn't converted yet can take seconds: a save makes its proxy
+    // ([`super::native_links::with_proxies`]).
+    let slow = |bytes: &[u8]| designcraft_images::eps_facts(bytes, false).is_some_and(|facts| facts.pending);
+    link_recorded(a, bytes, key, document, |a, bytes| preview.or_else(|| if slow(bytes) { None } else { proxy_of(a, bytes) }));
 }
 
 /// [`link_to_file_under`] with the proxy left for the links worker
@@ -1134,6 +1137,12 @@ pub fn remember_link_files(s: &mut Session, doc: &Arc<Document>, files: &[(Asset
     fresh.len()
 }
 
+/// `links.list`, which says how each EPS is drawn: they are converted first ([`super::eps::settle`]).
+fn list_links(s: &mut Session, details: bool) -> Result<Value> {
+    super::eps::settle(s);
+    session_rows(s, details).map(Value::Array)
+}
+
 /// The rows of `links.list` for the session's document, with the files this session has read
 /// and the open check of the document.
 fn session_rows(s: &mut Session, details: bool) -> Result<Vec<Value>> {
@@ -1204,6 +1213,7 @@ fn asset_row(of: &RowsOf, places: &mut Places, a: &Asset, files: Option<&mut Lin
     if a.auto_embedded {
         row["autoEmbedded"] = Value::Bool(true);
     }
+    super::eps::add_to_row(&mut row, a);
     let status = match files {
         Some(files) => {
             let (status, file) = image_status(a, document, &mut files.images, open);
