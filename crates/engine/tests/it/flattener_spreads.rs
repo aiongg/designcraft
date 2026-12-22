@@ -314,3 +314,28 @@ fn exports_follow_the_overrides_unless_told_to_ignore_them() {
     }
     assert_eq!(serde_json::to_vec(doc(&s)).unwrap(), before, "exporting leaves the document alone");
 }
+
+/// A placed file can keep transparency of its own on a spread set to None. The parent text under it
+/// is output from a copy of the parent, and the report and the warnings name the parent's item.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_export_names_parent_items_by_their_own_ids() {
+    let mut s = pages(1);
+    glass(&mut s, on(0));
+    let placed = run(&mut s, "file.exportPdf", json!({}))["base64"].clone();
+
+    let mut s = pages(1);
+    let parent = json!({"kind": "parent", "index": 0});
+    // Its opacity is why the parent is copied.
+    glass(&mut s, parent.clone());
+    let text = run(&mut s, "frame.create", json!({"spread": parent, "rect": [30, 50, 130, 110], "content": "text", "text": "Under it"}));
+    let text = text["id"].as_u64().unwrap();
+    run(&mut s, "file.place", json!({"base64": placed, "name": "glass.pdf", "x": 0, "y": 0}));
+    set(&mut s, json!([0]), "none");
+
+    let r = run(&mut s, "file.exportPdf", json!({"compatibility": "1.3"}));
+    let affected = r["flattening"]["spreads"][0]["affected"].as_array().unwrap();
+    assert!(affected.contains(&json!(text)), "{}", r["flattening"]);
+    let warnings = r["warnings"].to_string();
+    assert!(warnings.contains(&format!("because they overlap transparency: ids {text}.")), "{warnings}");
+}

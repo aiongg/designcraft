@@ -2,7 +2,7 @@
 //! change. An export returns the report of its own flattening; Flattener Preview gets one from the
 //! same reading and cutting of the exported pages, without the pictures.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use designcraft_color::SwatchValue;
@@ -240,6 +240,18 @@ impl FlattenerReport {
     fn converted_spots(&self) -> Vec<&str> {
         let names: std::collections::BTreeSet<&str> = self.spreads.iter().flat_map(|s| &s.converted_spots).map(String::as_str).collect();
         names.into_iter().collect()
+    }
+
+    /// Names the objects by the ids they have in the user's document: `originals` has those of the
+    /// objects that are copies in the document that was output.
+    pub(crate) fn restore_ids(&mut self, originals: &HashMap<ItemId, ItemId>) {
+        let ids = self.spreads.iter_mut().flat_map(|s| {
+            let sources = s.regions.iter_mut().filter_map(|r| r.source.as_mut());
+            s.affected.iter_mut().map(|a| &mut a.id).chain(sources)
+        });
+        for id in ids {
+            *id = originals.get(id).copied().unwrap_or(*id);
+        }
     }
 
     /// The lowest resolution a picture was made at.
