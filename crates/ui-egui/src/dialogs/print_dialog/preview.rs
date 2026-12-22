@@ -1,18 +1,21 @@
 //! The preview under the Print dialog's section list: `file.printLayout`'s sheet as craft-print's [`PrintSheet`]. craft-print
 //! draws it and the pager; the pictures of the pages come from [`PageTextures`].
 
+use std::sync::Arc;
+
 use craft_print::ui::{HostedPrint, PrintSheet, SheetPage};
 use craft_ui::dialog::StackDialog as _;
 use craft_ui::runtime::env::Label;
 use craft_ui_widgets::contract::{Politeness, announce};
 use craft_ui_widgets::runtime::env::UnitKind;
+use designcraft_doc::Document;
 use designcraft_engine::EngineError;
-use designcraft_engine::cmd::PRINT_OVERFLOW_WARNINGS;
+use designcraft_engine::cmd::{PRINT_OVERFLOW_WARNINGS, print_drawn_document};
 use designcraft_geom::{Unit, format_measure};
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
-use super::textures::{PagePicture, PageTextures};
+use super::textures::{PagePicture, PageTextures, Pages};
 use super::{job_params, refusal, setup};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
@@ -23,7 +26,11 @@ use crate::i18n::tr;
 pub(super) const SHEET: &str = "previewSheet";
 
 /// The parameters that choose the job's pages: a change of one shows the first sheet again.
-const PAGE_KEYS: [&str; 6] = ["pages", "pageNumbering", "layouts", "sequence", "reverseOrder", "spreads"];
+const PAGE_KEYS: [&str; 9] =
+    ["pages", "pageNumbering", "layouts", "parentPages", "separateSizes", "printBlankPages", "sequence", "reverseOrder", "spreads"];
+
+/// The parameters that choose what of the document is drawn: a change of one needs new pictures.
+const DRAWN_KEYS: [&str; 3] = ["parentPages", "layers", "nonPrinting"];
 
 /// The most pixels a page's picture has along its longer side, and the steps smaller ones come in, so a small change of
 /// scale draws no new picture.
@@ -43,6 +50,8 @@ pub(super) struct Preview {
     shown: Option<(Source, PreviewModel)>,
     /// The values of [`PAGE_KEYS`] it was made from.
     choice: Option<[Value; PAGE_KEYS.len()]>,
+    /// The document as the job draws it, for the pictures.
+    drawn: Option<Drawn>,
     pictures: PageTextures,
     /// The size in pixels at which craft-print drew the paper.
     paper_px: Option<[u32; 2]>,
@@ -59,6 +68,21 @@ struct Source {
     language: String,
 }
 
+struct Drawn {
+    /// The open document and its revision, and the values of [`DRAWN_KEYS`].
+    from: ((u64, u64), [Value; DRAWN_KEYS.len()]),
+    doc: Arc<Document>,
+    version: u64,
+}
+
+impl Drawn {
+    /// The page (from 0) of `doc` that `file.printLayout` reports at `position`: parent pages are counted among themselves.
+    fn page(&self, position: usize) -> usize {
+        let parents = self.doc.laid_parent_pages();
+        if parents.is_empty() { position } else { parents.start + position }
+    }
+}
+
 impl Preview {
     /// Gives `hosted` the sheet the draft `d` stands for.
     pub(super) fn show_in(&mut self, app: &mut DesignApp, ctx: &egui::Context, d: &mut Dialog, hosted: &mut HostedPrint) {
@@ -71,16 +95,21 @@ impl Preview {
                 announce(ctx, news, Politeness::Polite);
             }
         }
-        let (Some((_, model)), Some(st)) = (&self.shown, app.session.active()) else {
+        let Some((_, model)) = &self.shown else {
             hosted.set_sheet(None::<PrintSheet>);
             return;
         };
         self.pictures.begin(ctx);
-        let pictures: Vec<PagePicture> = model
-            .pages
-            .iter()
-            .map(|page| self.pictures.get(st, &app.session.cache, page.position, picture_side(page.at, model.paper, self.paper_px), model.gray))
-            .collect();
+        let mut pictures = Vec::new();
+        if let Some(drawn) = &self.drawn {
+            let of = Pages { doc: &drawn.doc, cache: &app.session.cache, version: drawn.version };
+            for page in &model.pages {
+                let side = picture_side(page.at, model.paper, self.paper_px);
+                pictures.push(self.pictures.get(of, drawn.page(page.position), side, model.gray));
+            }
+        }
+        // A page without a picture shows its name.
+        pictures.resize(model.pages.len(), PagePicture::Drawing);
         self.pictures.finish(ctx);
         hosted.set_sheet(model.sheet(&app.ui.language, &pictures));
         let _ = hosted.set_json_field(ctx, "sheet", json!(model.number - 1));
@@ -147,10 +176,24 @@ impl Preview {
             }
         };
         if model.refused.is_none() {
+            self.draw_from(app, &source);
             // A number past the last sheet is the last one.
             d.fields.insert(SHEET.into(), json!(model.number));
         }
         self.shown = Some((source, model));
+    }
+
+    /// Keeps the document whose pages the job `source` draws. The layout has taken the parameters, so they are not refused here.
+    fn draw_from(&mut self, app: &DesignApp, source: &Source) {
+        let from = (source.doc, DRAWN_KEYS.map(|key| source.params.get(key).cloned().unwrap_or_default()));
+        if self.drawn.as_ref().is_some_and(|drawn| drawn.from == from) {
+            return;
+        }
+        let version = self.drawn.as_ref().map_or(0, |drawn| drawn.version + 1);
+        let doc = app.session.active().and_then(|st| print_drawn_document(&st.doc, &source.params).ok());
+        if let Some(doc) = doc {
+            self.drawn = Some(Drawn { from, doc, version });
+        }
     }
 }
 
@@ -166,7 +209,7 @@ fn picture_side(at: Rect, paper: Vec2, paper_px: Option<[u32; 2]>) -> u32 {
 /// A page on the sheet.
 #[derive(Debug, PartialEq)]
 struct PlacedPage {
-    /// Its position in the document, from 0.
+    /// Its position in the document, or among the parent pages when they print, from 0.
     position: usize,
     name: String,
     at: Rect,
@@ -187,6 +230,9 @@ struct PreviewModel {
     /// The bleed, when the sheet has any.
     bleed: Option<Rect>,
     crop_marks: bool,
+    registration_marks: bool,
+    /// The strokes in the middle of each side, which Japanese crop marks have.
+    center_marks: bool,
     page_information: bool,
     slug: Option<Rect>,
     /// A rectangle for each sheet of paper of a tiled page.
@@ -219,6 +265,8 @@ impl PreviewModel {
             gray: false,
             bleed: None,
             crop_marks: false,
+            registration_marks: false,
+            center_marks: false,
             page_information: false,
             slug: None,
             tiles: Vec::new(),
@@ -254,16 +302,21 @@ impl PreviewModel {
             .map(|((name, position), at)| PlacedPage { position: whole(position).saturating_sub(1), name: (*name).to_owned(), at })
             .collect();
         let (shown, count) = (whole(&sheet["number"]).max(1), whole(&layout["sheetCount"]).max(1));
-        let place = tr(lang, if names.len() > 1 { "sheet {n} of {count}: pages {names}" } else { "sheet {n} of {count}: page {names}" })
+        // Both pages of a parent spread have the parent's name.
+        let mut named = names.clone();
+        named.dedup();
+        let place = tr(lang, if named.len() > 1 { "sheet {n} of {count}: pages {names}" } else { "sheet {n} of {count}: page {names}" })
             .replace("{n}", &shown.to_string())
             .replace("{count}", &count.to_string())
-            .replace("{names}", &names.join("–"));
+            .replace("{names}", &named.join("–"));
         let mode_id = layout["outputMode"].as_str().unwrap_or_default();
         let mode = tr(lang, mode_name(mode_id));
         let label = source.paper.paper.as_ref().and_then(|paper| paper.label.clone());
         let label = label.or_else(|| paper["label"].as_str().map(|name| tr(lang, name).to_owned()));
         let paper_name = label.unwrap_or_else(|| tr(lang, if known { "Paper" } else { "Paper unknown" }).to_owned());
-        let on = |mark: &str| source.params["marks"] == true || source.params["marks"][mark] == true;
+        // Thumbnails print without marks.
+        let marked = sheet["thumbnails"].is_null();
+        let on = |mark: &str| marked && (source.params["marks"] == true || source.params["marks"][mark] == true);
         let texts: Vec<&str> = list(&layout["warnings"]).iter().filter_map(Value::as_str).collect();
         // While the printer is asked, that its paper isn't known is no news. craft-print itself says that a sheet doesn't fit.
         let warned = |text: &&str| known || !source.paper.waiting || PRINT_OVERFLOW_WARNINGS.contains(text);
@@ -286,6 +339,8 @@ impl PreviewModel {
             gray: mode_id == "gray",
             bleed: rect(&sheet["bleed"]).filter(|_| sheet["bleed"] != sheet["trim"]),
             crop_marks: on("crop"),
+            registration_marks: source.params["marks"]["registration"] == true,
+            center_marks: on("crop") && source.params["marks"]["type"] == "japanese",
             page_information: on("pageInfo"),
             slug: rect(&sheet["slug"]),
             tiles: rects(&sheet["tiles"]).collect(),
@@ -331,6 +386,8 @@ impl PreviewModel {
             .notes(self.notes.iter().map(|note| note.clone().into()).collect());
         sheet.printable = self.printable;
         sheet.marks.corner_crop = self.crop_marks;
+        sheet.marks.center_crop = self.center_marks;
+        sheet.marks.registration = self.registration_marks;
         sheet.marks.description = self.page_information;
         let mut rows = self.rows.clone();
         if pictures.contains(&PagePicture::Failed) {

@@ -16,7 +16,7 @@ use crate::cmd::print::{PageOrder, bool_opt, build_job};
 const ID: &str = "file.printBooklet";
 
 /// The `file.print` keys about the pages or the sheets that a booklet takes.
-const SHEET_KEYS: &[&str] = &["marks", "bleed", "output", "sequence", "reverseOrder", "printBlankPages"];
+const SHEET_KEYS: &[&str] = &["marks", "bleed", "output", "sequence", "reverseOrder", "printBlankPages", "layers", "nonPrinting", "guides"];
 /// The `file.print` keys about the print job that a booklet takes, with `print: true`.
 const JOB_KEYS: &[&str] = &["printer", "copies", "collate", "duplex", "colorMode", "grayscale", "driverOptions", "dryRun"];
 /// Keys chosen per job that aren't settings of the printed PDF, and the ones a booklet reads its own way: its `paper` and
@@ -134,8 +134,10 @@ fn request(s: &Session, p: &Value) -> Result<Request> {
             "the print job can't choose the paper: the printer uses its own paper setting, so set the same paper size on the printer",
         ));
     }
-    let look: serde_json::Map<String, Value> =
-        ["marks", "bleed", "output"].into_iter().filter_map(|k| Some((k.to_string(), p.get(k)?.clone()))).collect();
+    let look: serde_json::Map<String, Value> = ["marks", "bleed", "output", "layers", "nonPrinting", "guides"]
+        .into_iter()
+        .filter_map(|k| Some((k.to_string(), p.get(k)?.clone())))
+        .collect();
     let pdf = PdfOptions { pages: None, ..options_for(ID, &Value::Object(look), doc.page_count())? };
     let opts = BookletOptions {
         kind,
@@ -402,7 +404,8 @@ fn print_booklet_with(
     if let Some(mut job) = job {
         let mut bytes = bytes;
         if job.grayscale && !dry_run {
-            bytes = crate::cmd::print::gray_pages(&bytes, &job.title, Default::default()).map_err(|e| bad(ID, e.to_string()))?;
+            bytes = crate::cmd::print::gray_pages(&bytes, &job.title, Default::default(), &[], &designcraft_pdf::RasterBudget::new(usize::MAX))
+                .map_err(|e| bad(ID, e))?;
             // The pages are neutral now: the driver's grayscale request must not make the job refuse.
             job.grey_pages = true;
         }

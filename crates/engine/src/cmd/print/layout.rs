@@ -1,7 +1,10 @@
 //! `file.printLayout`: where a print job's sheets land on the paper, worked out from the page boxes of the PDF the job
 //! sends ([`page_sheets`]). Nothing is drawn, exported or sent.
 
-use designcraft_doc::{Document, OutputKind};
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use designcraft_doc::Document;
 use designcraft_geom::{Affine, Rect};
 use designcraft_pdf::sheets::{PaperSheet, TOLERANCE, cut, place_on_paper, turned_margins};
 use designcraft_pdf::{PageSheet, PdfOptions, page_sheets};
@@ -9,8 +12,9 @@ use serde_json::{Value, json};
 
 use super::color::{ColorMode, ColorPlan};
 use super::paper::{Ask, Laid, SheetKeys, Sheets};
+use super::selection::{self, JobList};
 use super::separation::Film;
-use super::{PageOrder, build_job, groups, run};
+use super::{PageOrder, build_job, groups, run, scope};
 use crate::cmd::{bad, export, str_param};
 use crate::{EngineError, Result, Session};
 
@@ -72,6 +76,18 @@ impl PrintPaper {
     }
 }
 
+/// The document whose pages a print with the parameters `p` draws, for a preview of them: `doc`, or a copy with the parent
+/// pages laid after its own ([`Document::laid_parent_pages`]) or with the layers and non-printing objects that print shown.
+/// Guides that print are not in it.
+pub fn drawn_document(doc: &Arc<Document>, p: &Value) -> Result<Arc<Document>> {
+    let printed = selection::printed_document(doc, p)?;
+    let scoped = match scope::scope("file.print", p)?.document(&printed) {
+        Cow::Borrowed(_) => None,
+        Cow::Owned(scoped) => Some(Arc::new(scoped)),
+    };
+    Ok(scoped.unwrap_or(printed))
+}
+
 /// `file.printLayout`. The parameters are read by the functions `file.print` reads them with, in the same order, so the
 /// ones that command refuses are refused here in the same words, under this command's name.
 pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
@@ -82,12 +98,12 @@ pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
 }
 
 fn layout(s: &Session, given: &Value) -> Result<Value> {
-    let p = &export::effective_params(s, "file.print", OutputKind::Print, given)?;
-    let doc = &s.doc()?.doc;
+    let p = &selection::params(s, given)?;
+    let doc = &selection::printed_document(&s.doc()?.doc, p)?;
     let colors = ColorPlan::parse("file.print", p)?;
     let keys = SheetKeys::parse("file.print", p)?;
     let p = &keys.page_params(p);
-    let opts = export::options(&colors.apply(p), doc.page_count())?;
+    let opts = export::options_for("file.print", &colors.apply(p), doc.page_count())?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, String::new(), craft_print::backend())?;
     let run::Checked { per_job, separation, .. } = run::check(p, &job)?;
@@ -95,18 +111,18 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
     // With `paperSize` the caller has asked the printer.
     let ask = if p.get("paperSize").is_none_or(Value::is_null) { Ask::Printer } else { Ask::Nobody };
     let sheets = Sheets::find("file.print", p, &keys, ask, craft_print::backend())?;
-    let (jobs, skipped_hidden) = run::visible_jobs(doc, p, &opts, &order)?;
+    let jobs = selection::visible_jobs(doc, p, &opts, &order)?;
     let mut out = match sheets {
         Some(sheets) => {
             let mut laid = Vec::new();
-            for (_, pages) in jobs.into_iter().flat_map(|(title, pages)| groups::split(doc, title, pages, per_job, opts.spreads)) {
+            for (_, pages) in jobs.list.into_iter().flat_map(|(title, pages)| groups::split(doc, title, pages, per_job, opts.spreads)) {
                 laid.push(sheets.lay_out(doc, &PdfOptions { pages, ..opts.clone() }, film, None)?);
             }
             planned(doc, p, &sheets, &laid)?
         }
         None => {
             let shrink = matches!(job.scaling, craft_print::Scaling::ShrinkToFit);
-            fitted_by_printer(doc, p, &job_sheets(doc, &opts, jobs)?, shrink, film)?
+            fitted_by_printer(doc, p, &job_sheets(doc, &opts, jobs.list)?, shrink, film)?
         }
     };
     if let Some(warnings) = out["warnings"].as_array_mut() {
@@ -115,7 +131,9 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
     out["outputMode"] = json!(output_mode(&colors));
     out["flip"] = json!({"horizontal": film.horizontal, "vertical": film.vertical});
     out["sheets"][0]["position"] = json!(keys.position_id());
-    out["skippedHidden"] = json!(skipped_hidden);
+    out["skippedHidden"] = json!(jobs.skipped_hidden);
+    out["skippedBlank"] = json!(jobs.skipped_blank.iter().map(|&page| selection::position(doc, page)).collect::<Vec<_>>());
+    out["sizes"] = json!(jobs.sizes);
     Ok(out)
 }
 
@@ -236,7 +254,7 @@ fn thumbnails_entry(doc: &Document, job: &Laid, sheet: &PaperSheet) -> Value {
         for &position in &page.pages {
             let Some(shown) = doc.page(position) else { continue };
             names.push(doc.page_name(position));
-            positions.push(position + 1);
+            positions.push(selection::position(doc, position));
             boxes.push(xywh(to_sheet.transform_rect_bbox(shown.bounds())));
         }
         cells.push(xywh(cell.clip));
@@ -282,7 +300,7 @@ fn percents(scales: impl Iterator<Item = f64>) -> Value {
 }
 
 /// The sheets of `jobs`, in the order they print.
-fn job_sheets(doc: &Document, opts: &PdfOptions, jobs: run::JobList) -> Result<Vec<PageSheet>> {
+fn job_sheets(doc: &Document, opts: &PdfOptions, jobs: JobList) -> Result<Vec<PageSheet>> {
     let mut sheets = Vec::new();
     for (_, pages) in jobs {
         let opts = PdfOptions { pages, ..opts.clone() };
@@ -299,11 +317,16 @@ fn shown_sheet(p: &Value, count: usize) -> Result<usize> {
     Ok((number.max(1.0) as usize).min(count).saturating_sub(1))
 }
 
+/// What must not be cut off: the page with its bleed, marks and slug.
+pub(super) fn extent(sheet: &PageSheet) -> Rect {
+    [sheet.slug, sheet.marks].into_iter().flatten().fold(sheet.bleed, |all, extent| all.union(extent))
+}
+
 /// The page or spread `sheet` where `to_paper` puts it, in points from the paper's top left corner. `areas` are the paper and
 /// the part of it that prints: what of the sheet misses them is its overflow, with the warning for it.
 fn sheet_entry(doc: &Document, sheet: &PageSheet, to_paper: Affine, areas: Option<(Rect, Rect)>) -> (Value, Option<&'static str>) {
     let on_paper = |r: Rect| to_paper.transform_rect_bbox(r);
-    let printed = on_paper(sheet.marks.unwrap_or(sheet.bleed));
+    let printed = on_paper(extent(sheet));
     let (overflow, warning) = match areas {
         None => (Vec::new(), None),
         Some((paper, printable)) => {
@@ -315,13 +338,12 @@ fn sheet_entry(doc: &Document, sheet: &PageSheet, to_paper: Affine, areas: Optio
     let page_boxes: Vec<_> = sheet.pages.iter().filter_map(|&page| doc.page(page)).map(|page| xywh(on_paper(page.bounds()))).collect();
     let entry = json!({
         "pages": sheet.pages.iter().map(|&page| doc.page_name(page)).collect::<Vec<_>>(),
-        "positions": sheet.pages.iter().map(|page| page + 1).collect::<Vec<_>>(),
+        "positions": sheet.pages.iter().map(|&page| selection::position(doc, page)).collect::<Vec<_>>(),
         "pageBoxes": page_boxes,
         "trim": xywh(on_paper(sheet.trim)),
         "bleed": xywh(on_paper(sheet.bleed)),
         "marks": sheet.marks.map(|marks| xywh(on_paper(marks))),
-        // PRT-P07: the slug area.
-        "slug": null,
+        "slug": sheet.slug.map(|slug| xywh(on_paper(slug))),
         "content": xywh(on_paper(sheet.media)),
         "tiles": null,
         "tile": null,

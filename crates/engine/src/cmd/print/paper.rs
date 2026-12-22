@@ -12,6 +12,7 @@ use designcraft_pdf::sheets::{
 use serde_json::{Map, Value, json};
 
 use super::color::ColorMode;
+use super::selection::SIZES_DIFFER;
 use super::separation::asks_for_proof;
 use crate::Result;
 use crate::cmd::bad;
@@ -61,7 +62,7 @@ pub(crate) struct SheetKeys {
     /// `tileZeroPoint`; `None`: where the document's rulers have it.
     zero: Option<[f64; 2]>,
     thumbnails: Option<u8>,
-    /// Marks or bleed are asked for and thumbnails leave them out.
+    /// Marks, bleed or slug are asked for and thumbnails leave them out.
     marks_dropped: bool,
 }
 
@@ -213,13 +214,14 @@ fn zero_point(id: &str, p: &Value) -> Result<Option<[f64; 2]>> {
     }
 }
 
-/// Whether `p` asks for marks or bleed.
+/// Whether `p` asks for marks, bleed or slug, whose sides may be amounts of their own.
 fn asks_for_marks(p: &Value) -> bool {
     let marks = match p.get("marks") {
-        Some(Value::Object(marks)) => ["crop", "bleed", "pageInfo"].iter().any(|mark| marks.get(*mark) == Some(&json!(true))),
-        marks => marks == Some(&json!(true)),
+        Some(Value::Object(marks)) => marks.values().any(|mark| *mark == Value::Bool(true)),
+        marks => marks == Some(&Value::Bool(true)),
     };
-    marks || p.get("bleed") == Some(&json!(true))
+    let area = |key: &str| !matches!(p.get(key), None | Some(Value::Null | Value::Bool(false)));
+    marks || area("bleed") || area("slug")
 }
 
 impl SheetKeys {
@@ -255,14 +257,15 @@ impl SheetKeys {
             || (self.position.is_some() && self.scale != ScaleMode::Fit)
     }
 
-    /// `p` as the job's pages are exported with it: thumbnails have neither marks nor bleed.
+    /// `p` as the job's pages are exported with it: thumbnails have no marks, bleed and slug.
     pub(super) fn page_params(&self, p: &Value) -> Value {
         let mut p = p.clone();
         if self.thumbnails.is_some()
             && let Some(p) = p.as_object_mut()
         {
-            p.insert("marks".into(), json!(false));
-            p.insert("bleed".into(), json!(false));
+            for key in ["marks", "bleed", "slug"] {
+                p.insert(key.into(), json!(false));
+            }
         }
         p
     }
@@ -271,7 +274,7 @@ impl SheetKeys {
     pub(super) fn warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
         if self.marks_dropped {
-            out.push("printer's marks and bleed aren't printed with thumbnails".to_owned());
+            out.push("printer's marks, bleed and slug aren't printed with thumbnails".to_owned());
         }
         if self.position.is_some()
             && let Some(why) = self.places_itself()
@@ -279,6 +282,11 @@ impl SheetKeys {
             out.push(format!("`position` has no effect with {why}"));
         }
         out
+    }
+
+    /// What to say of a job whose pages have several sizes.
+    pub(super) fn sizes_differ(&self) -> &'static str {
+        if self.active() { "The pages differ in size; the scale is applied to each" } else { SIZES_DIFFER }
     }
 
     /// What decides where the pages stand instead of `position`.

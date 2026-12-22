@@ -55,10 +55,10 @@ fn print_edits_the_draft_and_shows_a_refusal() {
     kit::pick_named_like(&mut h, "Two-sided", 0, "Short edge");
     kit::click(&mut h, RADIO, "Scale:", 0);
     go(&mut h, "Marks and Bleed");
-    kit::click(&mut h, CHECK, "Include document bleed", 0);
+    kit::click(&mut h, CHECK, "Use Document Bleed Settings", 0);
     kit::click(&mut h, CHECK, "Crop Marks", 0);
     kit::click(&mut h, CHECK, "Page Information", 0);
-    kit::type_and_commit_named_like(&mut h, "Weight", 0, "0.5 pt");
+    kit::pick_named_like(&mut h, "Weight", 0, "0.5 pt");
     kit::type_and_commit_named_like(&mut h, "Offset", 0, "8 pt");
     go(&mut h, "Output");
     kit::pick_named_like(&mut h, "Color", 0, "Composite Gray");
@@ -246,7 +246,11 @@ fn stored_settings_survive_the_dialog() {
         ("collate", &[json!(true), json!(false)]),
         ("duplex", &[json!("default"), json!("off"), json!("longEdge"), json!("shortEdge")]),
         ("scaling", &[json!("shrinkToFit"), json!("exact")]),
-        ("colorMode", &[json!("unchanged"), json!("gray"), json!("rgb"), json!("cmyk")]),
+        ("colorMode", &[json!("unchanged"), json!("gray"), json!("rgb"), json!("cmyk"), json!("separations")]),
+        ("inks", &[json!([{"ink": "Gold", "print": false}, {"ink": "Cyan", "frequency": 62.5, "angle": 15}])]),
+        ("allSpotsToProcess", &[json!(false), json!(true)]),
+        ("plateResolution", &[json!(150), json!(1200)]),
+        ("separationsOutput", &[json!("plates"), json!("proof")]),
         ("textAsBlack", &[json!(false), json!(true)]),
         (
             "colorManagement",
@@ -259,7 +263,8 @@ fn stored_settings_survive_the_dialog() {
         ),
         ("sequence", &[json!("all"), json!("odd"), json!("even")]),
         ("reverseOrder", &[json!(false), json!(true)]),
-        ("bleed", &[json!(false), json!(true)]),
+        ("bleed", &[json!(false), json!(true), json!([8.504, 0.0, 14.173, 432.0]), json!([3.0, 3.0, 3.0, 3.0])]),
+        ("slug", &[json!(true), json!([0.0, 40.0, 1.0 / 3.0, 10.0])]),
         (
             "marks",
             &[
@@ -268,6 +273,7 @@ fn stored_settings_survive_the_dialog() {
                 json!({"crop": true}),
                 json!({"crop": false, "bleed": true, "pageInfo": true, "weight": 0.1, "offset": 7.77}),
                 json!({"crop": true, "bleed": false, "pageInfo": false, "weight": 1.0 / 3.0, "offset": 25.4}),
+                json!({"registration": true, "colorBars": true, "type": "japanese", "offset": 720.0}),
             ],
         ),
         ("standard", &[json!("none"), json!("x1a"), json!("x4")]),
@@ -279,6 +285,11 @@ fn stored_settings_survive_the_dialog() {
         ("asBitmap", &[json!(false), json!(true)]),
         ("bitmapResolution", &[json!(150), json!(600)]),
         ("pagesPerJob", &[json!(1), json!(25)]),
+        // Their defaults are left out of the job.
+        ("printBlankPages", &[json!(false)]),
+        ("layers", &[json!("visible"), json!("all")]),
+        ("nonPrinting", &[json!(true)]),
+        ("guides", &[json!({"rulers": true, "baselineGrid": false}), json!({"rulers": true, "baselineGrid": true})]),
         ("compression", &[json!({"color": {"downsample": "bicubic", "ppi": 150}})]),
         ("tagged", &[json!(true)]),
     ];
@@ -286,8 +297,14 @@ fn stored_settings_survive_the_dialog() {
     let whole = |marks: &Value| {
         let on = marks == &json!(true);
         let member = |key: &str, default: Value| marks.get(key).cloned().unwrap_or(default);
-        json!({"crop": member("crop", json!(on)), "bleed": member("bleed", json!(on)), "pageInfo": member("pageInfo", json!(on)),
-            "weight": member("weight", json!(0.25)), "offset": member("offset", json!(6.0))})
+        let mut whole = json!({"crop": member("crop", json!(on)), "bleed": member("bleed", json!(on)), "pageInfo": member("pageInfo", json!(on)),
+            "weight": member("weight", json!(0.25)), "offset": member("offset", json!(6.0))});
+        for key in ["registration", "colorBars", "type"] {
+            if let Some(v) = marks.get(key) {
+                whole[key] = v.clone();
+            }
+        }
+        whole
     };
     for (round, unit) in designcraft_geom::Unit::ALL.into_iter().cycle().take(60).enumerate() {
         let mut given = json!({});
@@ -364,11 +381,11 @@ fn a_refused_print_shows_its_section_until_an_edit() {
     let mut h = kit::harness(app);
     go(&mut h, "Marks and Bleed");
     kit::click(&mut h, CHECK, "Crop Marks", 0);
-    kit::type_and_commit_named_like(&mut h, "Weight", 0, "abc");
+    kit::type_and_commit_named_like(&mut h, "Offset", 0, "abc");
     go(&mut h, "General");
     kit::click(&mut h, BUTTON, "Print", 0);
     kit::steps(&mut h, 2);
-    let why = "Enter the mark weight as a measure.";
+    let why = "Enter the mark offset as a measure.";
     assert_eq!(kit::draft(&h).s("section"), "marksAndBleed");
     assert!(kit::shows(&h, "Crop Marks"), "its rows show");
     assert!(says(&h, why));
@@ -456,6 +473,83 @@ fn a_printer_profile_goes_with_its_color_mode() {
     let d = kit::draft(&h);
     assert_eq!(d.s("printerProfile"), press);
     assert_eq!(print_params(d)["colorManagement"], json!({"handling": "printer"}));
+}
+
+/// Separations: the Screening menu and the ink list say the same thing, the job carries only what the user changed, the
+/// list follows Convert All Spots to Process and says so, and Save brings every choice back.
+#[test]
+fn separations_screen_and_choose_inks_for_the_job() {
+    let mut app = kit::app(1, false);
+    let gold = json!({"name": "Gold", "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}});
+    app.run("swatch.create", gold).unwrap();
+    let before = app.session.active().unwrap().doc.inks.clone();
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    go(&mut h, "Output");
+    kit::pick_named_like(&mut h, "Color", 0, "Separations");
+    kit::steps(&mut h, 2);
+    assert!(says(&h, "Film: right reading with the emulsion facing you, positive"));
+    assert!(print_params(kit::draft(&h)).get("inks").is_none(), "nothing is set for the job yet");
+
+    kit::pick_named_like(&mut h, "Screening", 0, "85 lpi / 1200 dpi");
+    kit::steps(&mut h, 2);
+    let params = print_params(kit::draft(&h));
+    let inks = params["inks"].as_array().unwrap();
+    assert!(inks.len() == 5 && inks.iter().all(|ink| ink["frequency"] == 85), "{params}");
+    assert_eq!(params["plateResolution"].as_f64(), Some(1200.0));
+
+    kit::type_and_commit(&mut h, "Frequency: Black", 0, "100");
+    kit::steps(&mut h, 2);
+    assert!(kit::picker_shows(&h, "Screening", "Custom"));
+    let set = |h: &egui_kittest::Harness<'_, DesignApp>, ink: &str| {
+        let params = print_params(kit::draft(h));
+        params["inks"].as_array().into_iter().flatten().find(|entry| entry["ink"] == ink).cloned()
+    };
+    assert_eq!((set(&h, "Black").unwrap()["frequency"].as_i64(), set(&h, "Cyan").unwrap()["frequency"].as_i64()), (Some(100), Some(85)));
+    kit::pick_named_like(&mut h, "Screening", 0, "Default");
+    kit::steps(&mut h, 2);
+    let params = print_params(kit::draft(&h));
+    assert!(params.get("inks").is_none(), "{params}");
+    assert_eq!(params["plateResolution"].as_f64(), Some(1200.0), "Default keeps the resolution");
+
+    let said = click_announcements(&mut h, Role::CheckBox, "Convert All Spots to Process");
+    kit::steps(&mut h, 2);
+    assert!(!kit::shows(&h, "Frequency: Gold") && kit::shows(&h, "Frequency: Cyan"), "Gold has no plate");
+    assert_eq!(print_params(kit::draft(&h))["allSpotsToProcess"], true);
+    assert!(said.iter().any(|said| said == "Ink list updated: 4 inks print"), "{said:?}");
+    assert_eq!(h.state().session.active().unwrap().doc.inks, before, "the document's inks are its own");
+
+    kit::pick_named_like(&mut h, "Flip", 0, "Horizontal");
+    kit::click(&mut h, CHECK, "Negative", 0);
+    kit::steps(&mut h, 1);
+    assert!(says(&h, "Film: wrong reading (mirrored), negative"));
+    kit::click(&mut h, BUTTON, "Save", 0);
+    crate::dialogs::open_print(h.state_mut());
+    let d = h.state().ui.dialog.as_ref().unwrap();
+    assert!(d.s("status").is_empty(), "every stored choice is used: {}", d.s("status"));
+    assert_eq!((d.s("colorMode"), d.s("flip"), d.b("negative")), ("separations".to_owned(), "horizontal".to_owned(), true));
+    assert!(d.b("allSpotsToProcess"));
+}
+
+/// The Ink Manager opened from Print gives the draft back, on OK and on Cancel, and the ink list shows its edits.
+#[test]
+fn the_ink_manager_returns_to_the_print_dialog() {
+    let mut app = kit::app(1, false);
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    kit::type_and_commit_named_like(&mut h, "Copies", 0, "3");
+    go(&mut h, "Output");
+    kit::pick_named_like(&mut h, "Color", 0, "Separations");
+    kit::steps(&mut h, 2);
+    for button in ["Cancel", "OK"] {
+        kit::click(&mut h, BUTTON, "Ink Manager…", 0);
+        kit::steps(&mut h, 3);
+        assert_eq!(kit::draft(&h).id, crate::ink_manager::ID);
+        kit::click(&mut h, BUTTON, button, 0);
+        kit::steps(&mut h, 3);
+        let d = kit::draft(&h);
+        assert_eq!((d.id.as_str(), d.s("copies"), d.s("colorMode")), ("print", "3".to_owned(), "separations".to_owned()), "{button}");
+    }
 }
 
 /// Settings kept in the older form open as Composite Gray, and a colour mode the PDF standard can't hold keeps the
@@ -546,4 +640,189 @@ fn graphics_and_page_groups_follow_the_choices_they_depend_on() {
     draft(&mut h, "collate", json!(false));
     assert_eq!(refusal(&h), None);
     assert_eq!(print_params(kit::draft(&h))["pagesPerJob"], 10);
+}
+
+/// A dialog on a document of `facing` pages in millimetres with its own bleed and slug, at Marks and Bleed.
+fn marks_section(facing: bool) -> egui_kittest::Harness<'static, DesignApp> {
+    let mut app = kit::app(2, facing);
+    app.session
+        .edit(|doc, _| {
+            doc.settings.horizontal_units = designcraft_geom::Unit::Millimeters;
+            (doc.settings.bleed, doc.settings.slug) = ([9.0, 9.0, 12.0, 5.0], [28.0; 4]);
+            Ok(())
+        })
+        .unwrap();
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    go(&mut h, "Marks and Bleed");
+    h
+}
+
+/// All Printer's Marks stands for the five marks: mixed while only some are on, and ticking it then turns them all on.
+/// Without a mark there is nothing to set.
+#[test]
+fn all_printers_marks_follows_and_sets_the_marks() {
+    const ALL: &str = "All Printer's Marks";
+    let mut h = marks_section(false);
+    let state = |h: &egui_kittest::Harness<'_, DesignApp>| h.get_by_role_and_label(Role::CheckBox, ALL).accesskit_node().toggled();
+    let on = |h: &egui_kittest::Harness<'_, DesignApp>| -> Vec<String> {
+        let marks = print_params(kit::draft(h))["marks"].clone();
+        marks.as_object().unwrap().iter().filter(|(_, v)| **v == true).map(|(key, _)| key.clone()).collect()
+    };
+    assert!(picker_disabled(&h, "Weight") && says(&h, "Select a mark"));
+    kit::click(&mut h, CHECK, ALL, 0);
+    assert_eq!(on(&h), ["bleed", "colorBars", "crop", "pageInfo", "registration"]);
+    assert!(!picker_disabled(&h, "Weight") && !says(&h, "Select a mark"));
+    kit::click(&mut h, CHECK, "Bleed Marks", 0);
+    assert_eq!((state(&h), on(&h).len()), (Some(egui::accesskit::Toggled::Mixed), 4));
+    kit::click(&mut h, CHECK, ALL, 0);
+    assert_eq!((state(&h), on(&h).len()), (Some(egui::accesskit::Toggled::True), 5));
+    kit::click(&mut h, CHECK, ALL, 0);
+    assert_eq!((state(&h), on(&h).len()), (Some(egui::accesskit::Toggled::False), 0));
+}
+
+/// The job's own bleed starts at nothing, not at the document's, which it leaves alone; linked sides change together; the
+/// document's slug is `true` until a side is changed.
+#[test]
+fn a_job_has_a_bleed_and_slug_of_its_own() {
+    let mut h = marks_section(true);
+    let edges = |h: &egui_kittest::Harness<'_, DesignApp>, key: &str| print_params(kit::draft(h))[key].clone();
+    let points = |v: &Value| -> Vec<f64> { v.as_array().unwrap().iter().map(|n| (n.as_f64().unwrap() * 100.0).round() / 100.0).collect() };
+    assert_eq!((edges(&h, "bleed"), edges(&h, "slug")), (json!(false), Value::Null));
+    kit::click(&mut h, CHECK, "Use Document Bleed Settings", 0);
+    assert_eq!(edges(&h, "bleed"), true);
+    kit::click(&mut h, CHECK, "Use Document Bleed Settings", 0);
+    assert_eq!(edges(&h, "bleed"), false, "the job's own starts at 0");
+    // The sides are equal, so they are linked.
+    kit::type_and_commit_named_like(&mut h, "Top", 0, "4 mm");
+    assert_eq!(points(&edges(&h, "bleed")), [11.34; 4]);
+    kit::click(&mut h, kit::TOGGLE, "Make all settings the same", 0);
+    kit::type_and_commit_named_like(&mut h, "Inside", 0, "1");
+    assert_eq!(points(&edges(&h, "bleed")), [11.34, 11.34, 2.83, 11.34], "a bare number is in the document's unit");
+    kit::click(&mut h, kit::TOGGLE, "Make all settings the same", 0);
+    assert_eq!(points(&edges(&h, "bleed")), [11.34; 4], "linking takes the top's value");
+
+    kit::click(&mut h, CHECK, "Include Slug Area", 0);
+    assert_eq!(edges(&h, "slug"), true);
+    h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("slugBottom".into(), json!("20 mm"));
+    assert_eq!(points(&edges(&h, "slug")), [28.0, 56.69, 28.0, 28.0]);
+    let settings = &h.state().session.active().unwrap().doc.settings;
+    assert_eq!((settings.bleed, settings.slug), ([9.0, 9.0, 12.0, 5.0], [28.0; 4]));
+}
+
+/// Amounts out of range keep the dialog open on the section, with the limit in the document's unit; the limit itself is
+/// taken, however the unit rounds it.
+#[test]
+fn marks_and_bleed_out_of_range_are_refused() {
+    let mut app = kit::app(1, false);
+    app.session
+        .edit(|doc, _| {
+            doc.settings.horizontal_units = designcraft_geom::Unit::Millimeters;
+            Ok(())
+        })
+        .unwrap();
+    let cases = [("marksOffset", "254.1", "254"), ("marksOffset", "-1", "254"), ("bleedTop", "153", "152.4"), ("slugInside", "153", "152.4")];
+    for (field, bad, limit) in cases {
+        crate::dialogs::open_print(&mut app);
+        let d = app.ui.dialog.as_mut().unwrap();
+        d.fields.insert("marksRegistration".into(), json!(true));
+        d.fields.insert("slug".into(), json!(true));
+        d.fields.insert(field.into(), json!(limit));
+        assert!(super::refusal(d).is_none(), "{field} takes {limit}: {:?}", super::refusal(d).map(|(_, why)| why));
+        let accepted = print_params(d);
+        d.fields.insert(field.into(), json!(bad));
+        assert!(crate::dialogs::confirm(&mut app).is_err());
+        let d = app.ui.dialog.as_ref().unwrap();
+        assert_eq!(d.s("section"), "marksAndBleed");
+        assert!(d.s("status").contains(&format!("{limit} mm")), "{field} {bad}: {}", d.s("status"));
+        app.session.execute("file.printSummary", &accepted).unwrap();
+    }
+}
+
+/// Six pages: 1, 2 and 5 of one size, 3 and 4 of another, 6 of a third.
+fn sizes_app() -> DesignApp {
+    let mut app = kit::app(6, false);
+    app.session
+        .edit(|doc, _| {
+            for (at, (width, height)) in [(2, (792.0, 1224.0)), (3, (792.0, 1224.0)), (5, (1000.0, 612.0))] {
+                let page = &mut std::sync::Arc::make_mut(&mut doc.spreads[at]).pages[0];
+                (page.width, page.height) = (width, height);
+            }
+            Ok(())
+        })
+        .unwrap();
+    app
+}
+
+/// Select pages of this size turns the first page of the range into every page of its size, again after another page is
+/// typed; pages of several sizes can go out as a job each.
+#[test]
+fn the_range_takes_every_page_of_one_size() {
+    let mut app = sizes_app();
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    assert!(kit::shows(&h, "Print each page size as its own job"));
+    kit::click(&mut h, RADIO, "Range:", 0);
+    for (typed, selected) in [("1", "1-2, 5"), ("3", "3-4")] {
+        kit::type_and_commit_named_like(&mut h, "Pages", 0, typed);
+        kit::click(&mut h, BUTTON, "Select pages of this size", 0);
+        assert_eq!(kit::draft(&h).s("pages"), selected);
+    }
+    assert!(says(&h, "2 pages") && says(&h, "Section page numbers"));
+    assert!(!kit::shows(&h, "Print each page size as its own job"), "the range has one size");
+}
+
+/// A range the engine refuses is said under the field and keeps the dialog open on General without a job.
+#[test]
+fn a_bad_range_prints_nothing() {
+    let mut app = kit::app(6, false);
+    crate::dialogs::open_print(&mut app);
+    let mut jobs = Vec::new();
+    for (range, why) in [("Chap9", "Chap9"), ("5-2", "backwards"), ("1;3", "file.printBooklet")] {
+        let d = app.ui.dialog.as_mut().unwrap();
+        d.fields.insert("range".into(), json!("range"));
+        d.fields.insert("pages".into(), json!(range));
+        d.fields.insert("section".into(), json!("setup"));
+        assert!(crate::dialogs::confirm(&mut app).is_err());
+        let d = app.ui.dialog.as_ref().expect("the dialog stays open");
+        assert_eq!(d.s("section"), "general");
+        assert!(d.s("status").contains(why), "{}", d.s("status"));
+        let mut job = print_params(d);
+        job["pageNumbering"] = json!("section");
+        jobs.push((job, d.s("status")));
+    }
+    assert!(app.session.journal.iter().all(|(command, _)| command != "file.print"), "no job was sent");
+    for (job, why) in jobs {
+        assert!(app.session.execute("file.print", &job).unwrap_err().to_string().contains(&why), "the command says the same");
+    }
+    let h = kit::harness(app);
+    assert!(says(&h, "Error:"));
+}
+
+/// Current Page is the page shown when the dialog opened, by position, and the range has no say in parent pages.
+#[test]
+fn current_page_and_parent_pages_replace_the_range() {
+    let mut app = kit::app(3, false);
+    crate::dialogs::open_print(&mut app);
+    let current = crate::canvas::current_page(&app).expect("a page is in view");
+    let mut h = kit::harness(app);
+    kit::click(&mut h, RADIO, &format!("Current Page: {}", current + 1), 0);
+    assert_eq!(print_params(kit::draft(&h))["pages"], format!("+{}", current + 1));
+
+    kit::click(&mut h, CHECK, "Print Parent Pages", 0);
+    assert!(says(&h, "Range is not used for parent pages"));
+    assert!(kit::disabled(&h, RADIO, "Range:", 0));
+    let params = print_params(kit::draft(&h));
+    assert_eq!((&params["parentPages"], &params["pages"]), (&json!(true), &Value::Null));
+
+    // The guides box stands for what the View menu shows when the job is made.
+    kit::click(&mut h, CHECK, "Print Visible Guides and Baseline Grids", 0);
+    let guides = |h: &egui_kittest::Harness<'_, DesignApp>| super::job_params(h.state(), kit::draft(h))["guides"].clone();
+    for (rulers, grid) in [(true, false), (false, true), (false, false)] {
+        h.state_mut().ui.guides = rulers;
+        h.state_mut().ui.baseline_grid = grid;
+        kit::steps(&mut h, 2);
+        assert_eq!(guides(&h), json!({"rulers": rulers, "baselineGrid": grid}));
+        assert_eq!(says(&h, "in the View menu to print them"), !rulers && !grid);
+    }
 }

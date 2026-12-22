@@ -6,6 +6,7 @@ use designcraft_pdf::sheets::{PageBox, Paper, SheetPlan, plan_sheets};
 use designcraft_pdf::{PageSheet, PdfOptions, page_sheets};
 use serde_json::{Value, json};
 
+use super::super::layout::extent;
 use super::super::separation::Film;
 use super::stock::Stock;
 #[cfg(not(target_arch = "wasm32"))]
@@ -72,7 +73,7 @@ impl<'a> Sheets<'a> {
         PageBox {
             size: [page.media.width(), page.media.height()],
             trim: page.trim - corner,
-            printed: page.marks.unwrap_or(page.bleed) - corner,
+            printed: extent(page) - corner,
             flip: [film.horizontal, film.vertical],
             zero: self.keys.zero.unwrap_or_else(|| tile_zero_point(doc, page.spread, page.trim)),
         }

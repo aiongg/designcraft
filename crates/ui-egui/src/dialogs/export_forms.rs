@@ -5,6 +5,7 @@
 use super::find_forms::picker;
 use super::frame_forms::{captioned, check, field, select, text, text_chars, text_chars_named};
 use super::framework::Form;
+use super::marks_bleed;
 use super::{
     Bound, Dialog, PDF_COLOR_CONVERSIONS, PDF_EXPORT_PRESETS, PDF_IMAGE_CLASSES, apply_pdf_preset, book_export_range, keep_merge_options_off,
     pdf_images_error, pdf_preset_sets_standard, set_epub_cover,
@@ -49,28 +50,10 @@ fn note(ui: &mut Ui, text: &str) {
     Text::new(text.to_owned()).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
 }
 
-/// Shared "Marks and Bleeds" group used by both Export PDF and Print.
-fn marks_and_bleeds_group(ui: &mut Ui, d: &mut Dialog, lang: &str, id_prefix: &str) {
-    let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
-    GroupBox::new(tr("Marks and Bleeds"), None).id_salt(format!("{id_prefix}_marks")).show(ui, |ui, _| {
-        check(ui, d, "bleed", &tr("Include document bleed"), true);
-        check(ui, d, "marksCrop", &tr("Crop Marks"), true);
-        check(ui, d, "marksBleed", &tr("Bleed Marks"), true);
-        check(ui, d, "marksPageInfo", &tr("Page Information"), true);
-        // Weight and Offset side by side, each a short measure.
-        Row::new().id_salt(format!("{id_prefix}_marks_fields")).show(ui, |ui, _| {
-            FieldGroup::new(tr("Marks and Bleeds")).id_salt(format!("{id_prefix}_marks_weight")).show(ui, |ui, _| {
-                field(ui, &tr("Weight:"), "marks_weight", |ui| {
-                    text_chars(ui, d, "marksWeight", &tr("Weight:"), true, MARK_CHARS);
-                });
-            });
-            FieldGroup::new(tr("Marks and Bleeds")).id_salt(format!("{id_prefix}_marks_offset")).show(ui, |ui, _| {
-                field(ui, &tr("Offset:"), "marks_offset", |ui| {
-                    text_chars(ui, d, "marksOffset", &tr("Offset:"), true, MARK_CHARS);
-                });
-            });
-        });
-    });
+/// The Marks and Bleeds group of Export PDF: the rows Print's Marks and Bleed section has.
+pub(super) fn marks_and_bleeds_group(ui: &mut Ui, d: &mut Dialog, lang: &str, id_prefix: &str) {
+    let title = crate::i18n::tr(lang, "Marks and Bleeds").to_owned();
+    GroupBox::new(title, None).id_salt(format!("{id_prefix}_marks")).show(ui, |ui, _| marks_bleed::show(ui, d, lang));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

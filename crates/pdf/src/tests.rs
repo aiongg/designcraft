@@ -157,13 +157,68 @@ fn boxes_bleed_and_marks() {
     assert!(s.contains("/MediaBox[0 0 630 810]"));
     assert!(s.contains("/BleedBox[0 0 630 810]"));
     let s = uncompressed(&d, PdfOptions { bleed: true, marks: Marks::ALL, pages: Some(vec![1]), ..Default::default() });
-    // margin = max(offset 6, bleed 9) + 18 + 6 = 33
-    assert!(s.contains("/MediaBox[0 0 678 858]"), "marks area");
+    // margin = max(offset 6, bleed 9) + 18 = 27
+    assert!(s.contains("/MediaBox[0 0 666 846]"), "marks area");
     assert!(s.contains("/All"), "registration colour");
     let bytes = export_pdf(&d, &Cache::new(), &PdfOptions { marks: Marks::ALL, pages: Some(vec![1]), ..Default::default() }).unwrap();
     let t = extract_text(&bytes);
     assert_eq!(t.len(), 1);
     assert!(t[0].contains("Page 2"), "{t:?}");
+}
+
+/// Marks and Bleeds › Use Document Bleed Settings off: the export's own top, bottom, inside and
+/// outside bleed, inside and outside following the page side.
+#[test]
+fn own_bleed_amounts_follow_the_page_side() {
+    let mut d = Document::new(&NewDocument { pages: 2, facing_pages: true, ..NewDocument::default() });
+    d.settings.bleed = [9.0; 4];
+    let own = |page| PdfOptions { bleed: true, bleed_override: Some([1.0, 2.0, 3.0, 4.0]), pages: Some(vec![page]), ..Default::default() };
+    // Page 1 is a right page: inside on the left.
+    let s = uncompressed(&d, own(0));
+    assert!(s.contains("/MediaBox[0 0 619 795]"), "{}", &s[..s.len().min(3000)]);
+    assert!(s.contains("/TrimBox[3 2 615 794]"));
+    // Page 2 is a left page: outside on the left.
+    let s = uncompressed(&d, own(1));
+    assert!(s.contains("/TrimBox[4 2 616 794]"));
+    // Without `bleed` the amounts are not used.
+    let s = uncompressed(&d, PdfOptions { bleed_override: Some([1.0, 2.0, 3.0, 4.0]), pages: Some(vec![0]), ..Default::default() });
+    assert!(s.contains("/MediaBox[0 0 612 792]"));
+    // Hostile amounts count as no bleed.
+    let s = uncompressed(
+        &d,
+        PdfOptions { bleed: true, bleed_override: Some([f64::NAN, -5.0, f64::INFINITY, 0.0]), pages: Some(vec![0]), ..Default::default() },
+    );
+    assert!(s.contains("/MediaBox[0 0 612 792]"));
+}
+
+/// Include Slug Area: the media box takes in the slug and what lies in it prints; the bleed box
+/// stays the bleed.
+#[test]
+fn slug_area_widens_the_media_box_and_prints() {
+    let mut d = doc_with_text("x");
+    d.settings.bleed = [9.0; 4];
+    d.settings.slug = [20.0, 30.0, 20.0, 20.0];
+    d.swatches.push(Swatch {
+        name: "Slug Ink".into(),
+        value: SwatchValue::Color { color: Color::cmyk(0.0, 0.5, 1.0, 0.0), color_type: ColorType::Spot },
+        locked: false,
+        named: true,
+        hidden: false,
+    });
+    // A job note in the slug, outside the bleed.
+    add_box(&mut d, Rect::new(-19.0, 805.0, 100.0, 815.0), "Slug Ink");
+    let with_slug = PdfOptions { bleed: true, slug: Slug::Document, pages: Some(vec![0]), ..Default::default() };
+    let s = uncompressed(&d, with_slug.clone());
+    assert!(s.contains("/MediaBox[0 0 652 842]"), "{}", &s[..s.len().min(3000)]);
+    assert!(s.contains("/TrimBox[20 30 632 822]"));
+    assert!(s.contains("/BleedBox[11 21 641 831]"));
+    assert!(s.contains("/Slug#20Ink"), "the slug's content prints");
+    let s = uncompressed(&d, PdfOptions { slug: Slug::Off, ..with_slug.clone() });
+    assert!(s.contains("/MediaBox[0 0 630 810]"));
+    assert!(!s.contains("/Slug#20Ink"), "without the slug area it is cut off");
+    // Printer's marks reach 27 pt: past the slug on three sides, not at the bottom.
+    let s = uncompressed(&d, PdfOptions { marks: Marks::ALL, ..with_slug });
+    assert!(s.contains("/MediaBox[0 0 666 849]"));
 }
 
 #[test]
@@ -3384,19 +3439,16 @@ fn rgb_numbers_convert_or_stay_into_srgb() {
     let adobe = designcraft_color::cms::ColorSettings { rgb: designcraft_color::cms::ADOBE_RGB.into(), ..Default::default() };
     let cms = designcraft_color::cms::Cms::new(&adobe).unwrap();
     let export = |d: &Document, conversion| {
-        let output = convert(conversion, Some(designcraft_color::cms::SRGB));
-        let opts = PdfOptions { output, compress: false, created: Some(0), ..Default::default() };
+        let opts = PdfOptions { output: convert(conversion, Some(designcraft_color::cms::SRGB)), ..Default::default() };
         crate::export::export_pdf_with_cms(d, &Cache::new(), &opts, &cms).unwrap().bytes
     };
-    let raw = {
-        let opts = PdfOptions { compress: false, created: Some(0), ..Default::default() };
-        String::from_utf8_lossy(&crate::export::export_pdf_with_cms(&d, &Cache::new(), &opts, &cms).unwrap().bytes).into_owned()
-    };
-    let fill = |s: &str| s.lines().find(|l| l.trim_end().ends_with(" rg")).map(str::to_string).expect("an RGB fill");
-    let kept = String::from_utf8_lossy(&export(&d, ColorConversion::PreserveNumbers)).into_owned();
-    let converted = String::from_utf8_lossy(&export(&d, ColorConversion::Destination)).into_owned();
-    assert_eq!(fill(&kept), fill(&raw), "the numbers stay");
-    assert_ne!(fill(&converted), fill(&raw), "the numbers convert");
+    let fills = |conversion| crate::x1a_tests::rgb_fills(&export(&d, conversion));
+    let own = fills(ColorConversion::None);
+    assert_eq!(own.len(), 1, "the box is the page's one RGB fill: {own:?}");
+    assert_eq!(fills(ColorConversion::PreserveNumbers), own, "the numbers stay");
+    let converted = fills(ColorConversion::Destination);
+    assert_eq!(converted.len(), 1);
+    assert_ne!(converted, own, "the numbers convert");
     d.swatches.push(Swatch::color("Ink", Color::cmyk(0.6, 0.3, 0.1, 0.05)));
     add_box(&mut d, Rect::new(200.0, 36.0, 300.0, 136.0), "Ink");
     assert!(!crate::default_cmyk::uses_device_cmyk(&export(&d, ColorConversion::PreserveNumbers)).unwrap());

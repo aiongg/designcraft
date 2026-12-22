@@ -291,8 +291,18 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     rows.extend(scale_rows(d, lang));
     rows.extend(tile_rows(app, d, lang));
     let counts = PRINT_THUMBNAILS_PER_SHEET.map(|count| (count.to_string(), Label::from(count.to_string())));
+    let thumbnails = Param::new("thumbnails", text("Thumbnails"), ParamKind::bool(false)).on_change(thumbnails_changed);
+    // Ticked before the color mode was chosen, they can still be turned off.
+    let plates = d.s("colorMode") == "separations" && d.s("separationsOutput") != "proof";
+    if plates && !d.b("thumbnails") {
+        rows.extend([
+            thumbnails.disabled(),
+            Param::content_line("thumbnailsNote", text("Thumbnails can't be printed as separations: each plate needs a sheet of its own.")),
+        ]);
+    } else {
+        rows.push(thumbnails);
+    }
     rows.extend([
-        Param::new("thumbnails", text("Thumbnails"), ParamKind::bool(false)).on_change(thumbnails_changed),
         Param::new("perSheet", text("Per sheet:"), ParamKind::choice(counts.into(), Some("4".to_owned()))).enabled_when("thumbnails", true),
     ]);
     if let Some(count) = d.fields.get(SHEETS).and_then(Value::as_u64) {

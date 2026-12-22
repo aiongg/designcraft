@@ -27,20 +27,25 @@ pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
     }
 }
 
-/// The members of `stored` the command accepts, each judged alone (`colorManagement` with the colour
-/// mode its profile is for, `tile` with the scale it needs), and why the first of the others was refused.
+/// The stored settings `key` is judged with: those that say whether it applies.
+fn judged_with(key: &str) -> &'static [&'static str] {
+    match key {
+        "colorManagement" | "simulateOverprint" => &["colorMode", "grayscale"],
+        "flip" | "negative" => &["colorMode", "grayscale", "separationsOutput"],
+        "inks" => &["colorMode", "plateResolution", "separationsOutput"],
+        "tile" => &["scaling", "scale"],
+        _ => &[],
+    }
+}
+
+/// The members of `stored` the command accepts, each judged by itself or with those of [`judged_with`], and why the first of the others was refused.
 fn usable(s: &Session, stored: &Map<String, Value>) -> (Map<String, Value>, Option<String>) {
     let mut kept = Map::new();
     let mut refused = None;
     for (key, value) in stored {
         let mut one = Map::new();
         one.insert(key.clone(), value.clone());
-        let beside: &[&str] = match key.as_str() {
-            "colorManagement" => &["colorMode", "grayscale"],
-            "tile" => &["scaling", "scale"],
-            _ => &[],
-        };
-        one.extend(stored.iter().filter(|(k, _)| beside.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())));
+        one.extend(stored.iter().filter(|(k, _)| judged_with(key).contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())));
         match output_settings_from_params(s, OutputKind::Print, "file.print", &Value::Object(one), UnknownOutputSetting::Refuse) {
             Ok(valid) => kept.extend(valid.0),
             Err(e) => refused = refused.or_else(|| Some(e.to_string())),

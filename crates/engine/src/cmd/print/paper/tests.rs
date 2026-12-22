@@ -196,7 +196,7 @@ fn thumbnails_of_a_long_document() {
     let mut p = json!({"thumbnails": {"perSheet": 4}, "paper": {"size": "letter"}, "marks": true, "bleed": true});
     let (sent, result) = printed(&mut s, &p);
     assert_eq!((sent.len(), &result["pages"], &result["sheets"]), (1, &json!(10), &json!(3)));
-    assert!(warned(&result, "marks and bleed aren't printed with thumbnails"), "{result}");
+    assert!(warned(&result, "aren't printed with thumbnails"), "{result}");
     p["previewSheet"] = json!(3);
     let layout = s.execute("file.printLayout", &p).unwrap();
     let sheet = &layout["sheets"][0];
