@@ -321,9 +321,24 @@ fn go_to_row(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
 
 fn go_to_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let (title, page) = (tr(app, "Go to Page"), tr(app, "Page"));
+    let help = match status(app, d) {
+        Some(refusal) => Help::Status(Tone::Bad, refusal.into()),
+        None => Help::Text(tr(app, "A page number or name, +n for an absolute position, or a parent prefix.").into()),
+    };
+    let typed = d.s("page");
+    let mut text = typed.clone();
     FieldGroup::new(title).show(ui, |ui, _| {
-        Field::new(page.clone()).id_salt("simple_go_to_page").show(ui, |ui, _| text_field(ui, d, "page", page.clone()));
+        Field::new(page.clone()).id_salt("simple_go_to_page").help(help).show(ui, |ui, _| {
+            let field = TextField::new(page.clone(), Bind::given(typed.clone())).id_salt(("simple_text", "page")).limit(None::<usize>);
+            for event in field.select_on_focus().show(ui).events {
+                event.apply(&mut text);
+            }
+        });
     });
+    if text != typed {
+        d.fields.remove("status");
+        d.fields.insert("page".into(), Value::String(text));
+    }
     None
 }
 
@@ -1108,6 +1123,13 @@ mod tests {
         type_into(&mut h, Role::TextInput, "Page", "3");
         click(&mut h, Role::Button, "Cancel");
         assert_eq!(crate::canvas::current_page(h.state()), Some(0), "Cancel does not go");
+        // A name that is neither a page nor a parent keeps the dialog open and says so.
+        h.state_mut().ui.dialog = Some(Dialog::new("goToPage", json!({})));
+        steps(&mut h, 3);
+        type_into(&mut h, Role::TextInput, "Page", "x");
+        click(&mut h, Role::Button, "OK");
+        assert!(shows(&h, "No page or parent \"x\""));
+        assert_eq!(crate::canvas::current_page(h.state()), Some(0));
         h.state_mut().ui.dialog = Some(Dialog::new("goToPage", json!({})));
         steps(&mut h, 3);
         type_into(&mut h, Role::TextInput, "Page", "3");

@@ -257,6 +257,38 @@ fn the_page_box_names_the_parent_in_view_and_lists_the_parents() {
     assert!(h.query_all_by(|n| n.role() == Role::ComboBox && n.label().as_deref() == Some("Seite")).next().is_some(), "the page box is Seite");
 }
 
+/// The arrows beside the page box point the way the pages lie: the next page is on the right with left-to-right binding
+/// and on the left with right-to-left binding.
+#[test]
+fn the_page_buttons_swap_sides_with_right_to_left_binding() {
+    use egui::accesskit::Role;
+    for (binding, next_on_left) in [("leftToRight", false), ("rightToLeft", true)] {
+        let mut app = app();
+        app.run("file.new", serde_json::json!({"pages": 3, "facingPages": true, "binding": binding})).unwrap();
+        let mut h = test_window::open(app, vec2(1200.0, 700.0));
+        let bar = status_bar_rect(&h);
+        let button = |h: &egui_kittest::Harness<'static, test_window::Window>, name: &str| {
+            let node = h
+                .query_all_by(|n| n.role() == Role::Button && n.label().as_deref() == Some(name))
+                .find(|n| bar.contains(n.rect().center()))
+                .unwrap_or_else(|| panic!("the status bar has {name}"));
+            (node.rect().center(), node.accesskit_node().is_disabled())
+        };
+        let ((next, next_off), (previous, previous_off)) = (button(&h, "Next Page"), button(&h, "Previous Page"));
+        assert_eq!(next.x < previous.x, next_on_left, "{binding}");
+        assert!(previous_off && !next_off, "{binding}: there is no page before the first");
+        for page in [1, 2] {
+            click_in(&mut h, next);
+            h.run_steps(3);
+            assert_eq!(crate::canvas::current_page(&h.state().app), Some(page), "{binding}");
+        }
+        assert!(button(&h, "Next Page").1, "{binding}: there is no page after the last");
+        click_in(&mut h, previous);
+        h.run_steps(3);
+        assert_eq!(crate::canvas::current_page(&h.state().app), Some(1), "{binding}");
+    }
+}
+
 /// As in InDesign, double-clicking the preflight count (or its light) shows the panel.
 #[test]
 fn double_clicking_the_status_bar_error_count_opens_the_preflight_panel() {
@@ -315,8 +347,8 @@ fn status_bar_zoom_field_edits_by_typing_and_picks_from_presets() {
     let (spin_rect, value, _) = status_zoom_nodes(&h, "Zoom");
     assert_eq!(value, "100%");
     assert!(bar.min.x <= spin_rect.min.x && spin_rect.max.x <= bar.max.x && spin_rect.width() > 40.0, "{spin_rect:?} inside {bar:?}");
-    let first_spread = h.get_by_label("First Spread").rect();
-    assert!(spin_rect.max.x <= first_spread.min.x + 1.0, "zoom field {spin_rect:?} must not overlap {first_spread:?}");
+    let first_page = h.get_by_label("First Page").rect();
+    assert!(spin_rect.max.x <= first_page.min.x + 1.0, "zoom field {spin_rect:?} must not overlap {first_page:?}");
 
     let type_zoom = |h: &mut egui_kittest::Harness<'static, test_window::Window>, text: &str, commit: Key| {
         let canvas = h.state().app.canvas_rect.expect("canvas rect");

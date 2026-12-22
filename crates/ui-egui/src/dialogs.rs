@@ -4546,19 +4546,21 @@ fn confirm_part1(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             app.run("layout.pages.insert", p)
         }
         "goToPage" => {
-            // A page name ("iv", "A-3"), a number, or "+n" for an absolute position.
+            // A page name ("iv", "A-3"), a number, "+n" for an absolute position, or a parent.
             let typed = match d.fields.get("page") {
                 Some(Value::String(s)) => s.clone(),
                 Some(v) => v.to_string(),
                 None => "1".into(),
             };
-            match app.session.resolve_page(&typed) {
-                Some(abs) => {
-                    crate::canvas::go_to_page(app, abs);
-                    Ok(Value::Null)
-                }
-                None => Err(format!("no page \"{typed}\"")),
+            let r = crate::canvas::go_to_destination(app, &typed);
+            // A name that is neither keeps the dialog open to be corrected.
+            if let Err(e) = &r {
+                app.status_announced(e.clone());
+                let mut d = d;
+                d.fields.insert("status".into(), json!(e));
+                app.ui.dialog = Some(d);
             }
+            r
         }
         "convertTextToTable" | "convertTableToText" => {
             let r = if d.id == "convertTextToTable" {

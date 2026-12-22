@@ -69,13 +69,13 @@ use text_overlay::{draw_dynamic_spelling, draw_hidden_characters};
 #[cfg(test)]
 use text_overlay::{draw_text_selection, hidden_character_marks};
 use tool_overlays::draw_tool_overlays;
-pub(crate) use view::page_in_view;
 use view::present_fit;
 pub use view::{
-    PageBox, apply_view_request, apply_view_shifts, can_go_through_history, current_page, current_parent_page, current_slot, current_spread,
-    current_spread_page, drop_point, fit, go_through_history, go_to_page, go_to_spread_rect, keep_views_in_place, page_box, page_box_go, page_target,
-    set_zoom, show_spread, step_spread, view_centre, zoom_at,
+    PageBox, PageStep, apply_view_request, apply_view_shifts, can_go_through_history, current_page, current_parent_page, current_slot,
+    current_spread, current_spread_page, drop_point, fit, go_through_history, go_to_destination, go_to_page, go_to_spread_rect, keep_views_in_place,
+    page_box, page_box_go, page_target, set_zoom, show_page, show_parent, show_spread, step_page, step_position, step_spread, view_centre, zoom_at,
 };
+pub(crate) use view::{page_in_view, targeted_page};
 
 pub const RULER: f32 = 15.0;
 /// Width of the view's scrollbars.
@@ -351,6 +351,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         swatch_drop::take(app, ui, rect, screen);
         view::follow_caret(app, ui.ctx(), rect);
     }
+    view::settle_target(app);
     if bars {
         scrollbars(app, ui, outer, screen, rect, &t);
     }
@@ -622,5 +623,7 @@ mod guide_selection_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod successor_tests;
+#[cfg(test)]
+mod target_tests;
 #[cfg(test)]
 mod tests;
