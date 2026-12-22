@@ -972,10 +972,13 @@ pub fn specs() -> Vec<CommandSpec> {
             "Primary Text Frame",
             ["Object"],
             None,
-            "{on?: bool (default: toggle), ids?} — the selected text frame's story becomes the primary story (Smart Text Reflow adds and removes pages for it)",
+            "{on?: bool (default: toggle), ids?} — the selected text frame's story becomes the primary story (Smart Text Reflow adds and removes pages for it); on a parent page, the frame becomes that page's primary text frame, which the primary story runs through on the pages the parent is applied to",
             has_selection,
             |s, p| {
                 let ids = targets(s, p)?;
+                if let Some(r) = super::primary_frame::mark_on_parent(s, &ids, p.get("on").and_then(Value::as_bool)) {
+                    return r;
+                }
                 let sid = ids
                     .iter()
                     .find_map(|id| s.doc().ok()?.doc.item(*id)?.text_frame().map(|t| t.story))

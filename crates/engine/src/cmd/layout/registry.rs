@@ -285,16 +285,16 @@ pub fn specs() -> Vec<CommandSpec> {
             "Apply Parent to Pages…",
             ["Layout", "Pages"],
             None,
-            "{pages: [0-based page indices] | 1-based range string (\"1-5, 8\", \"8-\", \"all\"), parent: id|\"A-Parent\"|\"A\"|null (null or \"[None]\" clears)} → {applied: how many pages took the parent}",
+            "{pages: [0-based page indices] | 1-based range string (\"1-5, 8\", \"8-\", \"all\"), parent: id|\"A-Parent\"|\"A\"|null (null or \"[None]\" clears)} → {applied: how many pages took the parent, unflowed: [0-based indices of the pages whose primary text frame stayed as it was, because the parent has none for that page]} — the primary story flows into the parent's primary text frame",
             has_doc,
             |s, p| {
-                const ID: &str = "layout.pages.applyParent";
+                const ID: &str = crate::cmd::primary_frame::APPLY_PARENT;
                 let pages = apply_parent_pages(ID, s.doc()?.doc.page_count(), p)?;
                 let applied = distinct_pages(&pages);
                 let parent = parent_ref(ID, &s.doc()?.doc, p.get("parent"))?.unwrap_or(None);
                 s.edit(|d, _| {
-                    d.apply_parent(&pages, parent)?;
-                    Ok(json!({"applied": applied}))
+                    let unflowed = crate::cmd::primary_frame::apply_parent(d, &pages, parent)?;
+                    Ok(json!({"applied": applied, "unflowed": unflowed}))
                 })
             }
         ),
@@ -1272,6 +1272,7 @@ fn configure_copied_spread_pages(d: &mut designcraft_doc::Document, sp: &designc
         // A copy on the other side of the spine has its dragged columns mirrored.
         let columns = pg.columns_from(src);
         (pg.width, pg.height, pg.margins, pg.columns, pg.liquid) = (src.width, src.height, src.margins, columns, src.liquid);
+        pg.overridden = src.overridden.clone();
         nsp.relayout();
     }
 }

@@ -38,6 +38,7 @@ pub mod output;
 pub mod page;
 pub mod page_range;
 pub mod presets;
+mod primary;
 pub mod ruby;
 pub mod selection;
 mod slice;

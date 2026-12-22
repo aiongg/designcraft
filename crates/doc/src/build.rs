@@ -11,7 +11,7 @@ use crate::ids::{ItemId, LayerId, PageId, SpreadId};
 use crate::item::Item;
 use crate::page::{Columns, Guide, Margins, Orientation, Page, PageSide, ParentInfo, Section, Spread};
 use crate::styles::Styles;
-use crate::{DataMerge, DocError, DocSettings, Document, Intent, LAYER_COLORS, Layer, ParaFormat, Result, SpreadRef};
+use crate::{DataMerge, DocError, DocSettings, Document, Intent, LAYER_COLORS, Layer, Result, SpreadRef};
 
 /// Maximum number of pages in a single parent spread (document spreads are not limited by it).
 pub const MAX_SPREAD_PAGES: usize = 10;
@@ -248,32 +248,6 @@ impl Document {
             d.add_primary_frames(nd.columns, nd.gutter);
         }
         d
-    }
-
-    /// Primary Text Frame: a margin-sized frame on every page, threaded into one story.
-    fn add_primary_frames(&mut self, columns: u32, gutter: f64) {
-        let layer = self.default_layer();
-        let mut prev: Option<ItemId> = None;
-        let mut story = None;
-        for page in 0..self.page_count() {
-            let Some((si, pi)) = self.page_loc(page) else { continue };
-            let r = self.spreads[si].pages[pi].margin_rect();
-            let Ok((fid, sid)) = self.add_text_frame(SpreadRef::Doc(si), r, layer, "", ParaFormat::default()) else { continue };
-            if let Some(it) = self.item_mut(fid)
-                && let Some(tf) = it.text_frame_mut()
-            {
-                tf.options.columns = columns.max(1);
-                tf.options.gutter = gutter;
-            }
-            match prev {
-                Some(p) => {
-                    let _ = self.thread(p, fid);
-                }
-                None => story = Some(sid),
-            }
-            prev = Some(fid);
-        }
-        self.settings.primary_story = story;
     }
 
     fn make_page(&mut self, parent: Option<SpreadId>, columns: u32, gutter: f64, margins: Margins) -> Page {
@@ -733,6 +707,7 @@ impl Document {
         }
         // Pages can change sides, and so parent pages.
         self.sync_parent_margins();
+        self.relink_primary_frames();
     }
 
     /// [`repaginate`](Self::repaginate), unless the pages are already where it would put them:
@@ -1505,6 +1480,7 @@ fn settle_sections(sections: Vec<Section>, left: usize) -> Vec<Section> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ParaFormat;
 
     #[test]
     fn new_facing_document_layout() {
