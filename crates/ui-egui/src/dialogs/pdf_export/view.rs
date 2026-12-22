@@ -12,7 +12,9 @@ use craft_i18n::{WordRows, WordSet as _};
 use craft_pdf::settings::{ColorMode, CompressionSettings, PdfPreset, PdfSettings, ProfileCatalog, ProfileKind, Standard};
 use craft_theme::variant::Tone;
 use craft_ui_panels::sections::{HeaderStrength, Section};
-use craft_ui_patterns::patterns::form_dialogs::{PasswordSwitches, PdfExportDialog, PdfExportHost, PdfExportWords, PdfHostDifference, PdfSection};
+use craft_ui_patterns::patterns::form_dialogs::{
+    PasswordSwitches, PdfExportDialog, PdfExportHost, PdfExportWords, PdfHostDifference, PdfHostSetting, PdfSection,
+};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
 use craft_ui_widgets::contract::{Bind, Entry, Politeness, Props, Show as _, ShowContainer as _, Sizing, TooltipSpec, announce, clicked};
@@ -74,7 +76,7 @@ const OWN_GROUPS: [&str; 2] = ["marks", "artboards"];
 const CUSTOM_FLATTENER: &str = "[Custom]";
 
 /// The words of the shared dialog that name something else here, by their id.
-const WORDS: [(&str, &str); 8] = [
+const WORDS: [(&str, &str); 9] = [
     ("pdfExportDialog.title", "Export PDF"),
     ("pdfExportDialog.save", "Export"),
     ("pdfExportDialog.viewAfterSaving", "View PDF after Exporting"),
@@ -83,6 +85,8 @@ const WORDS: [(&str, &str); 8] = [
     ("pdfExportDialog.cmykInEffect", "Destination or working CMYK"),
     ("pdfExportDialog.subsetBelow", "Subset fonts when less than"),
     ("pdfExportDialog.ofCharacters", "of their characters are used"),
+    // Overprint isn't offered.
+    ("pdfExportDialog.overprintFlattener", "Transparency Flattener"),
 ];
 
 const VIEWS: [(&str, &str); 4] = [("", "Default"), ("fitPage", "Fit Page"), ("fitWidth", "Fit Width"), ("actual", "Actual Size")];
@@ -852,16 +856,16 @@ impl PdfExportHost for Host<'_> {
             .collect()
     }
 
-    fn setting_lines(&self, _: &PdfSettings) -> Vec<(Label, String)> {
+    fn setting_lines(&self, _: &PdfSettings) -> Vec<PdfHostSetting> {
         let pages = super::pdf_export_pages(self.d).unwrap_or_else(|| self.tr("All"));
         let set = |key: &str| self.tr(if self.d.s(key).is_empty() { "none" } else { "set" });
         vec![
-            (Label::from(self.tr("Standard")), self.value_text("standard")),
-            (Label::from(self.tr("Compatibility")), self.value_text("compatibility")),
-            (Label::from(self.tr("Pages")), pages),
-            (Label::from(self.tr("Export As")), self.tr(if self.d.b("spreads") { "Spreads" } else { "Pages" })),
-            (Label::from(self.tr("Open password")), set("openPassword")),
-            (Label::from(self.tr("Permissions password")), set("permissionsPassword")),
+            PdfHostSetting::new(self.tr("Standard"), self.value_text("standard")),
+            PdfHostSetting::new(self.tr("Compatibility"), self.value_text("compatibility")),
+            PdfHostSetting::new(self.tr("Pages"), pages),
+            PdfHostSetting::new(self.tr("Export As"), self.tr(if self.d.b("spreads") { "Spreads" } else { "Pages" })),
+            PdfHostSetting::new(self.tr("Open password"), set("openPassword")),
+            PdfHostSetting::new(self.tr("Permissions password"), set("permissionsPassword")),
         ]
     }
 }
