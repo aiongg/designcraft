@@ -678,3 +678,277 @@ fn a_new_page_size_in_parent_options_adjusts_like_the_page_tool() {
     assert_eq!(run(&mut s, json!({"parent": "A", "width": 700, "adjustLayout": false})), (was, false));
     assert_eq!(run(&mut s, json!({"parent": "A", "name": "Other"})), (was, false));
 }
+
+/// Document Setup runs a parent page's own page rule on the parent's objects, as the Page tool does.
+#[test]
+fn a_parent_page_with_a_page_rule_follows_it_in_document_setup() {
+    for enabled in [false, true] {
+        let mut s = page();
+        s.execute("layout.adjustment", &json!({"enabled": enabled})).unwrap();
+        s.edit(|d, _| {
+            std::sync::Arc::make_mut(&mut d.parents[0]).pages[0].liquid = designcraft_doc::LiquidRule::ReCenter;
+            Ok(())
+        })
+        .unwrap();
+        let made = s.execute("frame.create", &json!({"spread": {"kind": "parent", "index": 0}, "rect": [36, 36, 564, 100]})).unwrap();
+        s.execute("layout.documentSetup", &json!({"width": 700})).unwrap();
+        near_rect(bounds(&s, ItemId(made["id"].as_u64().unwrap())), Rect::new(86.0, 36.0, 614.0, 100.0));
+    }
+}
+
+#[test]
+fn content_pasted_into_a_frame_follows_it_in_proportion() {
+    let mut s = page();
+    let id = frame(&mut s, [100.0, 100.0, 300.0, 200.0]);
+    // One object over the whole frame, and a turned one in it.
+    let [over, turned] = [[90.0, 90.0, 310.0, 210.0], [180.0, 130.0, 220.0, 150.0]].map(|r| frame(&mut s, r));
+    change(&mut s, turned, |it| it.xf = Affine::rotate_about(0.5, (200.0, 140.0)));
+    s.edit(|d, _| {
+        let items = [over, turned].map(|id| std::sync::Arc::new(d.item(id).unwrap().clone())).to_vec();
+        std::sync::Arc::make_mut(&mut d.spreads[0]).items.retain(|it| it.id == id);
+        d.item_mut(id).unwrap().content = Content::Group { items };
+        Ok(())
+    })
+    .unwrap();
+    let inside = |s: &Session| {
+        let d = &s.doc().unwrap().doc;
+        let it = d.item(id).unwrap();
+        (it.bounds(), [0, 1].map(|i| it.children()[i].bounds_under(it.xf).unwrap()))
+    };
+    let (frame_was, was) = inside(&s);
+    s.execute("layout.adjust", &json!({"width": 900})).unwrap();
+    let (frame_now, now) = inside(&s);
+    let k = frame_now.width() / frame_was.width();
+    assert!(k > 1.1);
+    near(frame_now.height(), frame_was.height());
+    for (was, now) in was.iter().zip(now) {
+        near(now.width(), k * was.width());
+        near(now.height(), k * was.height());
+        near(now.center().x - frame_now.center().x, k * (was.center().x - frame_was.center().x));
+    }
+    assert!(now[0].contains_rect(frame_now), "it goes on covering the frame");
+}
+
+#[test]
+fn mirrored_and_scaled_objects_land_where_a_plain_twin_does() {
+    let r = Rect::new(120.0, 100.0, 260.0, 220.0);
+    let spaces = [
+        Affine::new([-1.0, 0.0, 0.0, 1.0, 40.0, 0.0]),
+        Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, 900.0]),
+        Affine::new([2.0, 0.0, 0.0, 0.5, 30.0, -10.0]),
+        Affine::new([-1.0, 0.0, 0.0, -1.0, 500.0, 500.0]),
+    ];
+    for xf in spaces {
+        let mut s = page();
+        let [plain, turned] = [frame(&mut s, [r.x0, r.y0, r.x1, r.y1]), frame(&mut s, [r.x0, r.y0, r.x1, r.y1])];
+        for id in [plain, turned] {
+            place_image(&mut s, id, (140.0, 120.0), Affine::translate((r.x0, r.y0)));
+        }
+        change(&mut s, turned, |it| {
+            let back = xf.inverse();
+            it.path.transform(back);
+            it.xf = xf;
+            if let Content::Graphic(g) = &mut it.content {
+                g.xf = back * g.xf;
+            }
+        });
+        s.execute("layout.adjust", &json!({"width": 900, "height": 700})).unwrap();
+        near_rect(bounds(&s, turned), bounds(&s, plain));
+        let shown = |id: ItemId| {
+            let d = &s.doc().unwrap().doc;
+            let it = d.item(id).unwrap();
+            (it.xf * it.graphic().unwrap().xf).transform_rect_bbox(Rect::new(0.0, 0.0, 140.0, 120.0))
+        };
+
+        near_rect(shown(turned), shown(plain));
+    }
+}
+
+#[test]
+fn a_document_bound_right_to_left_adjusts_each_object_with_its_own_page() {
+    let mut s = open(json!({"pages": 3, "facingPages": true, "width": 600, "height": 800, "margins": {"top": 36, "bottom": 36, "inside": 50, "outside": 80}}));
+    s.execute("layout.documentSetup", &json!({"binding": "rightToLeft", "margins": {"top": 36, "bottom": 36, "inside": 50, "outside": 80}})).unwrap();
+    let boxes = |s: &Session| s.doc().unwrap().doc.spreads[1].pages.iter().map(|p| (p.id, p.margin_rect())).collect::<Vec<_>>();
+    let old = boxes(&s);
+    assert!(old[0].1.x0 > old[1].1.x0, "the first page is the right one");
+    let ids: Vec<ItemId> = old.iter().map(|(_, b)| frame_on(&mut s, 1, [b.x0, b.y0, b.x1, b.y1])).collect();
+    for (command, params) in [
+        ("layout.documentSetup", json!({"width": 700, "adjustLayout": true})),
+        ("layout.pageSize", json!({"pages": [2], "width": 700, "adjustLayout": true})),
+        ("layout.pageSize", json!({"pages": [3], "width": 700, "adjustLayout": true})),
+    ] {
+        s.execute(command, &params).unwrap();
+        for (id, (page, margins)) in ids.iter().zip(boxes(&s)) {
+            assert!(old.iter().any(|(p, _)| *p == page));
+            near_rect(bounds(&s, *id), margins);
+        }
+        undo(&mut s);
+    }
+}
+
+/// S03: an anchored object keeps its size and its place against its anchor or the page margin.
+#[test]
+fn anchored_objects_keep_their_offsets() {
+    use designcraft_doc::anchored::{AnchorAlign, AnchorRelative};
+    use designcraft_doc::{AnchorPosition, AnchoredObject, Shape};
+    let mut s = page();
+    let made = s.execute("frame.create", &json!({"rect": [36, 36, 564, 500], "content": "text", "text": "Some text"})).unwrap();
+    let (host, story) = (ItemId(made["id"].as_u64().unwrap()), StoryId(made["story"].as_u64().unwrap()));
+    // Its right edge 12 pt inside the right margin, on the line of its anchor.
+    let by_margin = AnchorPosition::Custom {
+        x_relative: AnchorRelative::PageMargin,
+        y_relative: AnchorRelative::Anchor,
+        x_offset: -12.0,
+        y_offset: 0.0,
+        object_point: 8,
+        ref_point: 2,
+        keep_within_column: false,
+        spine_relative: false,
+    };
+    let above = AnchorPosition::AboveLine { align: AnchorAlign::Left, space_before: 0.0, space_after: 0.0 };
+    s.edit(|d, _| {
+        for (at, position) in [(5, by_margin), (0, above)] {
+            let it = Item::new(ItemId(d.alloc()), d.default_layer(), Shape::Rectangle, shapes::rectangle(Rect::new(0.0, 0.0, 40.0, 30.0)));
+            d.story_mut(story).unwrap().insert_object(at, AnchoredObject::new(it, position));
+        }
+        Ok(())
+    })
+    .unwrap();
+    // Each object's place on the page, in the order of the text.
+    let placed = |s: &Session| {
+        let st = s.doc().unwrap();
+        let composed = s.cache.get(&st.doc, story, None);
+        let xf = st.doc.item(host).unwrap().xf;
+        let mut objects: Vec<_> = composed.frames[0].objects.iter().collect();
+        objects.sort_by_key(|o| o.index);
+        let boxes: Vec<Rect> = objects.iter().map(|o| Rect::from_origin_size(xf * o.origin, o.size)).collect();
+        (boxes, st.doc.page(0).unwrap().margin_rect(), st.doc.item(host).unwrap().bounds())
+    };
+    let options = |s: &Session| s.doc().unwrap().doc.story(story).unwrap().objects.iter().map(|o| o.position.clone()).collect::<Vec<_>>();
+    let (was, _, host_was) = placed(&s);
+    let positions = options(&s);
+    s.execute("layout.documentSetup", &json!({"width": 700, "adjustLayout": true})).unwrap();
+    let (now, margins, host_now) = placed(&s);
+    assert_eq!((was.len(), now.len()), (2, 2));
+    near(host_now.width(), host_was.width() + 100.0);
+    near(now[0].x0 - host_now.x0, was[0].x0 - host_was.x0);
+    near(now[1].x1, margins.x1 - 12.0);
+    for (was, now) in was.iter().zip(&now) {
+        near(now.width(), was.width());
+        near(now.height(), was.height());
+        near(now.y0, was.y0);
+    }
+    assert_eq!(options(&s), positions);
+}
+
+/// Five pages with a parent spread; on every page a frame, one over its right edge, and a page guide.
+fn off_fixture(facing: bool, liquid: bool, enabled: bool) -> Session {
+    let mut s = open(json!({"pages": 5, "facingPages": facing, "width": 600, "height": 800, "margins": 36}));
+    let doc = s.doc().unwrap().doc.clone();
+    let spreads = doc.spreads.iter().enumerate().map(|(i, sp)| (json!(i), sp));
+    let parents = doc.parents.iter().enumerate().map(|(i, sp)| (json!({"kind": "parent", "index": i}), sp));
+    for (at, sp) in spreads.chain(parents) {
+        for (pi, pg) in sp.pages.iter().enumerate() {
+            for (x0, x1) in [(100.0, 200.0), (540.0, 612.0)] {
+                s.execute("frame.create", &json!({"spread": at, "rect": [pg.x + x0, 100, pg.x + x1, 200]})).unwrap();
+            }
+            s.execute("guide.add", &json!({"spread": at, "page": pi, "orientation": "vertical", "position": pg.x + 150.0})).unwrap();
+        }
+    }
+    if liquid {
+        s.execute("liquid.pageRule", &json!({"rule": "scale", "pages": [2]})).unwrap();
+        s.execute("liquid.pageRule", &json!({"rule": "reCenter", "pages": [5]})).unwrap();
+    }
+    if enabled {
+        s.execute("layout.adjustment", &json!({"enabled": true})).unwrap();
+    }
+    s
+}
+
+fn off_commands(s: &Session) -> Vec<(&'static str, Value)> {
+    let parent = s.doc().unwrap().doc.parents[0].id.0;
+    vec![
+        ("layout.pageSize", json!({"pages": [2], "width": 700, "height": 900})),
+        ("layout.pageSize", json!({"pages": [3, 2], "width": 450})),
+        ("layout.parentPageSize", json!({"parent": parent, "page": 0, "width": 700})),
+        ("layout.documentSetup", json!({"width": 700})),
+        ("layout.documentSetup", json!({"width": 300, "height": 500})),
+        ("layout.documentSetup", json!({"width": 500, "facingPages": false})),
+        ("layout.documentSetup", json!({"width": 500, "facingPages": true})),
+        ("layout.documentSetup", json!({"width": 700, "startPage": 2})),
+        ("layout.documentSetup", json!({"width": 650, "binding": "rightToLeft"})),
+        ("layout.documentSetup", json!({"width": 650, "pages": 7, "bleed": 9, "margins": 50})),
+        ("layout.marginsAndColumns", json!({"margins": 72, "columns": 3})),
+        ("layout.pages.applyParent", json!({"pages": [1, 2], "parent": null})),
+    ]
+}
+
+/// Rule 25: with the setting off every object and page guide keeps its size and its distance from its own page.
+#[test]
+fn off_keeps_every_object_and_guide_at_its_place_on_its_page() {
+    type Places = std::collections::BTreeMap<u64, (u64, Rect)>;
+    let all = |s: &Session| s.doc().unwrap().doc.clone();
+    for facing in [true, false] {
+        let commands = off_commands(&off_fixture(facing, false, false));
+        for (command, params) in commands {
+            let mut s = off_fixture(facing, false, false);
+            let before = all(&s);
+            let mut items = Places::new();
+            let mut guides = std::collections::BTreeMap::new();
+            for sp in before.spreads.iter().chain(&before.parents) {
+                for it in &sp.items {
+                    let b = it.bounds();
+                    let pg = &sp.pages[sp.page_at_x(b.center().x).unwrap()];
+                    items.insert(it.id.0, (pg.id.0, b - designcraft_geom::Vec2::new(pg.x, 0.0)));
+                }
+                for pg in &sp.pages {
+                    guides.insert(pg.id.0, pg.guides.iter().map(|g| g.position - pg.x).collect::<Vec<_>>());
+                }
+            }
+            let r = s.execute(command, &params).unwrap();
+            assert!(r.get("adjusted").is_none(), "facing {facing}, {command} {params}: {r}");
+            let after = all(&s);
+            let mut seen = 0;
+            for sp in after.spreads.iter().chain(&after.parents) {
+                for it in &sp.items {
+                    let Some((page, was)) = items.get(&it.id.0) else { continue };
+                    let pg = sp.pages.iter().find(|p| p.id.0 == *page).unwrap_or_else(|| panic!("facing {facing}, {command} {params}: {:?} left its page", it.id));
+                    let now = it.bounds() - designcraft_geom::Vec2::new(pg.x, 0.0);
+                    assert!(
+                        (now.x0 - was.x0).abs() < 1e-6 && (now.x1 - was.x1).abs() < 1e-6 && (now.y0 - was.y0).abs() < 1e-6 && (now.y1 - was.y1).abs() < 1e-6,
+                        "facing {facing}, {command} {params}: {:?} went from {was:?} to {now:?}",
+                        it.id
+                    );
+                    seen += 1;
+                }
+                for pg in &sp.pages {
+                    let Some(was) = guides.get(&pg.id.0) else { continue };
+                    assert_eq!(was.len(), pg.guides.len());
+                    for (a, g) in was.iter().zip(&pg.guides) {
+                        assert!((g.position - pg.x - a).abs() < 1e-6, "facing {facing}, {command} {params}: guide {a} at {}", g.position - pg.x);
+                    }
+                }
+            }
+            assert_eq!(seen, items.len(), "facing {facing}, {command} {params}");
+        }
+    }
+}
+
+/// Rule 23: `adjustLayout: false` over an enabled setting gives exactly what the setting off gives, liquid pages included.
+#[test]
+fn off_by_the_command_equals_off_by_the_setting() {
+    for facing in [true, false] {
+        for liquid in [true, false] {
+            for (command, params) in off_commands(&off_fixture(facing, liquid, false)) {
+                let mut off = off_fixture(facing, liquid, false);
+                let mut on = off_fixture(facing, liquid, true);
+                off.execute(command, &params).unwrap();
+                let mut refused = params.clone();
+                refused["adjustLayout"] = json!(false);
+                on.execute(command, &refused).unwrap();
+                let (a, b) = (off.doc().unwrap().doc.clone(), on.doc().unwrap().doc.clone());
+                assert!(a.spreads == b.spreads && a.parents == b.parents, "facing {facing}, liquid {liquid}: {command} {params}");
+            }
+        }
+    }
+}
