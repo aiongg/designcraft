@@ -118,6 +118,7 @@ pub(crate) fn checked(app: &DesignApp, params: &Value) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::import_queue::Way;
 
     /// A refused call changes nothing, also when a good key comes before the bad one.
     #[test]
@@ -146,15 +147,18 @@ mod tests {
         assert_eq!(crate::menus::history_row_label(&app, "edit.undo").as_deref(), Some("Undo Place"));
 
         app.run("place.options", json!({"replaceSelected": false})).unwrap();
-        assert_eq!(app.place_file(json!({"base64": svg(20), "name": "new.svg"})).unwrap()["replaced"], false);
+        assert_eq!(app.place_file(Way::Place, json!({"base64": svg(20), "name": "new.svg"}), "new.svg".into()).unwrap()["replaced"], false);
         assert!(app.session.loaded.is_some(), "the picture waits in the place cursor");
-        assert_eq!(app.place_file(json!({"base64": svg(20), "name": "new.svg", "frame": frame})).unwrap()["replaced"], true);
+        assert_eq!(
+            app.place_file(Way::Place, json!({"base64": svg(20), "name": "new.svg", "frame": frame}), "new.svg".into()).unwrap()["replaced"],
+            true
+        );
         assert_eq!(crate::menus::history_row_label(&app, "edit.undo").as_deref(), Some("Undo Replace"));
         app.run("edit.undo", json!({})).unwrap();
         assert_eq!(crate::menus::history_row_label(&app, "edit.redo").as_deref(), Some("Redo Replace"));
 
         app.run("place.options", json!({"replaceSelected": true})).unwrap();
         app.run("selection.set", json!({"ids": [frame]})).unwrap();
-        assert_eq!(app.place_file(json!({"base64": svg(20), "name": "new.svg"})).unwrap()["replaced"], true);
+        assert_eq!(app.place_file(Way::Place, json!({"base64": svg(20), "name": "new.svg"}), "new.svg".into()).unwrap()["replaced"], true);
     }
 }

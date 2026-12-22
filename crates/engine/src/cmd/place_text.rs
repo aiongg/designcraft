@@ -593,10 +593,10 @@ fn add_flow_frame(
 /// text, and a cell can't hold a table, so a spreadsheet comes in as tabbed text whatever `table`
 /// says; the second value is the warning that says so when `table` asked for a table. Refuses a
 /// caret in a graphic cell, and options the document can't honour.
-fn sheet_options(s: &Session, p: &Value, spreadsheet: bool) -> Result<(designcraft_doc::SheetImport, Option<&'static str>)> {
+fn sheet_options(s: &Session, p: &Value, caret: Option<TextSel>, spreadsheet: bool) -> Result<(designcraft_doc::SheetImport, Option<&'static str>)> {
     let mut options = if spreadsheet { sheet::param(p, "file.place")? } else { designcraft_doc::SheetImport::default() };
     let mut forced = None;
-    if let Some(t) = s.doc()?.selection.text.filter(|t| t.cell.is_some()) {
+    if let Some(t) = caret.filter(|t| t.cell.is_some()) {
         if super::table::is_graphic_cell(&s.doc()?.doc, t.story, t.cell) {
             return Err(bad("file.place", super::table::GRAPHIC_CELL_HOLDS_NO_TEXT));
         }
@@ -621,7 +621,10 @@ pub(super) fn place_text(
     before: Option<designcraft_doc::Fingerprint>,
 ) -> Result<Value> {
     let spreadsheet = designcraft_textimport::is_spreadsheet(name, bytes);
-    let (options, forced) = sheet_options(s, p, spreadsheet)?;
+    // A frame of its own leaves the insertion point and the selected text alone, as it does the selected frame.
+    let own_frame = super::bool_or(p, "newFrame", false);
+    let caret = s.doc()?.selection.text.filter(|_| !own_frame);
+    let (options, forced) = sheet_options(s, p, caret, spreadsheet)?;
     let mut imp = designcraft_textimport::import_with(name, bytes, &options).map_err(|e| bad("file.place", e.to_string()))?;
     let remove = p.get("removeStyles").and_then(Value::as_bool).unwrap_or(false);
     if remove {
@@ -645,8 +648,7 @@ pub(super) fn place_text(
     };
     let autoflow_on = p.get("autoflow").and_then(Value::as_bool).unwrap_or(false);
     let st = s.doc()?;
-    let caret = st.selection.text;
-    let target = super::place_target::target(s, p, replace, super::place_target::Holds::Text)?;
+    let target = super::place_target::target(s, p, replace && !own_frame, super::place_target::Holds::Text)?;
     let frame = target.frame;
     let page = p.get("page").and_then(Value::as_u64).map(|v| (v as usize).saturating_sub(1));
     let rect = super::rect_param(p, "rect");

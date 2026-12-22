@@ -1505,7 +1505,7 @@ fn a_file_dropped_while_a_parent_is_open_lands_on_the_parent() {
     let _ = app.view_mut();
     let path = std::env::temp_dir().join(format!("designcraft-ui-{}-drop.png", std::process::id()));
     std::fs::write(&path, designcraft_render::Rendered { width: 10, height: 10, pixels: vec![200; 400] }.to_png()).unwrap();
-    let r = app.open_dropped(&path.to_string_lossy());
+    let r = app.open_dropped_at(&path.to_string_lossy(), Some(app.canvas_rect.unwrap().center()));
     let _ = std::fs::remove_file(&path);
     r.unwrap();
     assert!(app.session.loaded.is_none(), "the image is placed at once");

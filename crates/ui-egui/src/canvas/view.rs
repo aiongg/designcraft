@@ -142,11 +142,11 @@ pub fn view_centre(app: &DesignApp) -> Option<(SpreadRef, Point)> {
     Some((slot.spread, slot.to_spread(c)))
 }
 
-/// Where a file dropped on the window lands: the spread under the pointer, or under the view
-/// centre when the pointer isn't over the canvas, and that point in spread coordinates.
+/// Where a file dropped on the window lands: the spread under the pointer and that point in spread coordinates; `None`
+/// when the pointer isn't known or isn't over the canvas.
 pub fn drop_point(app: &DesignApp, screen: Option<Pos2>) -> Option<(SpreadRef, Point)> {
     let rect = app.canvas_rect?;
-    let Some(pos) = screen.filter(|p| rect.contains(*p)) else { return view_centre(app) };
+    let pos = screen.filter(|p| rect.contains(*p))?;
     let st = app.session.active()?;
     st.canvas_layout().spread_at(Xf::new(rect, app.view()?).to_canvas(pos))
 }
