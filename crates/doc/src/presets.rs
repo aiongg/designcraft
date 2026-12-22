@@ -52,13 +52,28 @@ impl DocPresets {
 
     /// Removes the entry of `kind` of the same name ([`same_name`]), and returns it. A kind
     /// left without entries is dropped.
+    ///
+    /// A damaged file can hold several entries of one name: all of them go, so that none takes the
+    /// place of the first, which is the one returned.
     pub fn remove(&mut self, kind: &str, name: &str) -> Option<PresetEntry> {
         let list = self.0.get_mut(kind)?;
         let at = list.iter().position(|e| same_name(&e.name, name))?;
         let entry = list.remove(at);
+        list.retain(|e| !same_name(&e.name, name));
         if list.is_empty() {
             self.0.remove(kind);
         }
         Some(entry)
+    }
+
+    /// Gives every entry of `kind` named `from` the name `to`, which no other entry may have.
+    /// Returns whether there was one.
+    pub fn rename(&mut self, kind: &str, from: &str, to: &str) -> bool {
+        let mut renamed = false;
+        for entry in self.0.get_mut(kind).into_iter().flatten().filter(|e| same_name(&e.name, from)) {
+            to.clone_into(&mut entry.name);
+            renamed = true;
+        }
+        renamed
     }
 }

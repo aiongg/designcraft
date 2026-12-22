@@ -220,6 +220,19 @@ macro_rules! cmd {
 }
 pub(crate) use cmd;
 
+/// `specs` for commands that can succeed without an edit: they keep user presets, find nothing to
+/// change or only look. The passes after a command (Smart Text Reflow, live captions, the undo
+/// step) then run only when the document changed; else they would settle work that was waiting in
+/// the open document and record it as this command's step.
+fn settle_only_edits(mut specs: Vec<CommandSpec>) -> Vec<CommandSpec> {
+    for spec in specs.iter_mut().filter(|spec| spec.undoable) {
+        if matches!(spec.success_passes, SuccessPasses::Always) {
+            spec.success_passes = SuccessPasses::IfDocumentChanged(|_, _| None);
+        }
+    }
+    specs
+}
+
 pub fn command_specs() -> &'static [CommandSpec] {
     static SPECS: std::sync::OnceLock<Vec<CommandSpec>> = std::sync::OnceLock::new();
     SPECS.get_or_init(|| {
@@ -229,7 +242,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(interchange::specs());
         v.extend(export::specs());
         v.extend(export_batch::specs());
-        v.extend(presets::specs());
+        v.extend(settle_only_edits(presets::specs()));
         v.extend(edit::specs());
         v.extend(history::specs());
         v.extend(paste_image::specs());
@@ -274,7 +287,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(tabs::specs());
         v.extend(style::specs());
         v.extend(prepress::specs());
-        v.extend(trapping::specs());
+        v.extend(settle_only_edits(trapping::specs()));
         v.extend(trapping::assign::specs());
         v.extend(load_styles::specs());
         v.extend(table::specs());

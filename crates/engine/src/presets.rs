@@ -94,6 +94,10 @@ pub trait PresetKind: Clone + PartialEq + Default + Serialize + DeserializeOwned
     fn document_override(_name: &str) -> bool {
         false
     }
+    /// What to tell whoever stores a preset of this kind, when this version does nothing with it.
+    fn no_effect() -> Option<&'static str> {
+        None
+    }
     /// Why `doc`'s entry `name` can't be deleted, when something in the document uses it.
     fn document_delete_refusal(_doc: &Document, _name: &str) -> Option<String> {
         None
@@ -136,6 +140,8 @@ pub trait KindOps: Sync {
     fn label(&self) -> &'static str;
     fn travels(&self) -> bool;
     fn max_user(&self) -> usize;
+    /// [`PresetKind::no_effect`].
+    fn no_effect(&self) -> Option<&'static str>;
     /// The manager's lines for `settings`; `None` when they are not settings of this kind.
     fn summary(&self, settings: &Value) -> Option<Vec<(&'static str, String)>>;
     /// Built-ins in their order, then the active document's entries (travelling kinds) in stored
@@ -175,7 +181,11 @@ pub trait KindOps: Sync {
     /// Imports a preset file or a document's entries into the user presets or the active
     /// document's entries (`into`), resolving names that are taken by `on_conflict`.
     fn import(&self, s: &mut Session, cmd: &str, incoming: Incoming<'_>, on_conflict: OnConflict, into: Source) -> Result<Imported>;
-    /// Copies user preset `name` into the active document, replacing an entry of that name.
+    /// The names of `incoming` that the active document has with other settings: what an import into
+    /// it resolves by its conflict rule. Presets the import can't read are left out. Changes nothing.
+    fn conflicts(&self, s: &mut Session, cmd: &str, incoming: Incoming<'_>) -> Result<Vec<String>>;
+    /// Copies user preset `name` into the active document, replacing an entry of that name, unless
+    /// this build can't read that one.
     /// Returns the name.
     fn embed(&self, s: &mut Session, cmd: &str, name: &str, source: Option<Source>) -> Result<String>;
     /// Removes the active document's entry `name`.
@@ -727,6 +737,10 @@ impl<T: PresetKind> KindOps for Kind<T> {
         T::MAX_USER
     }
 
+    fn no_effect(&self) -> Option<&'static str> {
+        T::no_effect()
+    }
+
     fn summary(&self, settings: &Value) -> Option<Vec<(&'static str, String)>> {
         decode::<T>(settings).map(|v| v.summary())
     }
@@ -871,6 +885,10 @@ impl<T: PresetKind> KindOps for Kind<T> {
         transfer::import::<T>(s, cmd, incoming, on_conflict, into)
     }
 
+    fn conflicts(&self, s: &mut Session, cmd: &str, incoming: Incoming<'_>) -> Result<Vec<String>> {
+        transfer::conflicts::<T>(s, cmd, incoming)
+    }
+
     fn embed(&self, s: &mut Session, cmd: &str, name: &str, source: Option<Source>) -> Result<String> {
         transfer::embed::<T>(s, cmd, name, source)
     }
@@ -933,12 +951,14 @@ fn rename_in_document<T: PresetKind>(s: &mut Session, cmd: &str, name: &str, new
         if list.iter().any(|e| !same_name(&e.name, name) && same_name(&e.name, &to)) {
             return Err(bad(cmd, format!("the document has a preset named `{to}`")));
         }
-        let entry = list.iter_mut().find(|e| same_name(&e.name, name)).ok_or_else(|| bad(cmd, not_found::<T>(name)))?;
-        if let Some(mut v) = decode::<T>(&entry.settings) {
-            v.set_name(&to);
-            entry.settings = serde_json::to_value(&v).map_err(|e| bad(cmd, e.to_string()))?;
+        let from = list.iter().find(|e| same_name(&e.name, name)).map(|e| e.name.clone()).ok_or_else(|| bad(cmd, not_found::<T>(name)))?;
+        for entry in list.iter_mut().filter(|e| same_name(&e.name, name)) {
+            if let Some(mut v) = decode::<T>(&entry.settings) {
+                v.set_name(&to);
+                entry.settings = serde_json::to_value(&v).map_err(|e| bad(cmd, e.to_string()))?;
+            }
         }
-        let from = std::mem::replace(&mut entry.name, to.clone());
+        d.presets.rename(T::ID, &from, &to);
         T::renamed_in_document(d, &from, &to);
         Ok(to.clone())
     })
