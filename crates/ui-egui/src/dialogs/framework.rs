@@ -258,6 +258,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::link_file_info::ID => Some(super::link_file_info::FORM),
         super::relink_forms::EXTENSION => Some(super::relink_forms::RELINK_EXTENSION),
         super::relink_forms::UNLINK_MISSING => Some(super::relink_forms::UNLINK_MISSING_FORM),
+        super::links_options::ID => Some(super::links_options::FORM),
         "newWorkspace" => Some(simple_forms::NEW_WORKSPACE),
         "frameSize" => Some(simple_forms::FRAME_SIZE),
         "goToRow" => Some(simple_forms::GO_TO_ROW),

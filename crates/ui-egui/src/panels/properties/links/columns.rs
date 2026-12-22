@@ -119,6 +119,11 @@ pub(crate) fn layout(saved: Option<&ColumnLayout>) -> ColumnLayout {
     out
 }
 
+/// The ids of the columns `layout` shows, in order.
+pub(crate) fn shown(layout: &ColumnLayout) -> Vec<&'static str> {
+    layout.order.iter().filter(|key| !layout.hidden.contains(key)).filter_map(Column::of).map(Column::id).collect()
+}
+
 /// The sort after a press on the header of `key`: its first direction, the other one, then none (the document's order).
 pub(crate) fn next_sort(current: Option<&ColumnSort>, key: &ColumnKey) -> Option<ColumnSort> {
     let first = Column::of(key).is_some_and(Column::starts_descending);

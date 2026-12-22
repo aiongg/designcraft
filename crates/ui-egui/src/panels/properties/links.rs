@@ -2,9 +2,10 @@ use super::{DesignApp, FIELD_H, Tokens, Value, block, divider, json, sel_info, s
 use crate::app::file_dialogs::Bound;
 
 mod clip;
-mod columns;
+pub(crate) mod columns;
 mod footer;
 mod info;
+mod inspect;
 pub(crate) mod menu;
 mod navigate;
 mod rows;
@@ -14,6 +15,7 @@ mod table;
 mod tests;
 pub(crate) use clip::copy_info;
 pub(crate) use info::lead_link;
+pub(crate) use inspect::report;
 pub(crate) use state::show_placement;
 pub use state::{LinkKey, LinksViews, RowSize};
 

@@ -938,3 +938,109 @@ fn ui_links_copy_info_copies_the_selected_paths_in_the_order_shown() {
     assert!(h.state().ui.status.contains('2'), "{}", h.state().ui.status);
     assert_eq!(undo(h.state()), steps, "copying is no edit");
 }
+
+/// The options the panel keeps in the preferences: the row size, both thumbnail flags, and the columns with their order
+/// and widths.
+fn options(app: &DesignApp) -> (RowSize, bool, bool, craft_ui_widgets::contract::ColumnLayout) {
+    let ui = &app.ui;
+    (ui.links_row_size, ui.links_thumb_name, ui.links_thumb_info, columns::layout(ui.links_columns.as_ref()))
+}
+
+fn click_role(h: &mut Harness<'_, DesignApp>, role: Role, label: &str) {
+    let rect = h.query_all_by_role_and_label(role, label).next().unwrap_or_else(|| panic!("no {role:?} named {label}")).rect();
+    click_at(h, rect);
+}
+
+/// Panel Options edits a draft: Cancel drops it, Reset puts the defaults into it, and OK gives the panel the draft's
+/// columns in the user's own order and widths.
+#[test]
+fn links_panel_options_dialog_changes_the_panel_only_on_ok_and_keeps_the_column_order() {
+    let (mut app, _, _) = graphics();
+    app.run("links.panelOptions", json!({"columns": ["type", "name", "status"]})).unwrap();
+    app.ui.links_columns.as_mut().unwrap().widths = vec![(columns::Column::Name.key(), 140.0)];
+    let mut h = harness(app);
+    h.set_size(vec2(900.0, 1000.0));
+    idle(&mut h, 3);
+    let own = options(h.state());
+    let steps = undo(h.state());
+
+    let edit = |h: &mut Harness<'_, DesignApp>| {
+        h.state_mut().run("links.panelOptions", json!({})).unwrap();
+        idle(h, 3);
+        let name = h.query_all_by_role_and_label(Role::CheckBox, "Name").next().expect("Name has a check");
+        assert!(name.accesskit_node().is_disabled(), "the Name column can't be hidden");
+        click_role(h, Role::RadioButton, "Large");
+        click_role(h, Role::CheckBox, "Show Thumbnail in Name Column");
+        click_role(h, Role::CheckBox, "Type");
+        click_role(h, Role::CheckBox, "Size");
+    };
+    edit(&mut h);
+    assert_eq!(options(h.state()), own, "the draft changes nothing until OK");
+    click_role(&mut h, Role::Button, "Cancel");
+    assert!(h.state().ui.dialog.is_none());
+    assert_eq!(options(h.state()), own);
+
+    edit(&mut h);
+    click_role(&mut h, Role::Button, "OK");
+    assert!(h.state().ui.dialog.is_none());
+    let (size, thumb_name, thumb_info, layout) = options(h.state());
+    assert_eq!((size, thumb_name, thumb_info), (RowSize::Large, false, true));
+    assert_eq!((&layout.order, &layout.widths), (&own.3.order, &own.3.widths));
+    assert!(header(&h, "Type").is_none() && header(&h, "Size").is_some() && header(&h, "Status").is_some());
+
+    h.state_mut().run("links.panelOptions", json!({})).unwrap();
+    idle(&mut h, 3);
+    click_role(&mut h, Role::Button, "Reset");
+    assert_eq!(options(h.state()), (size, thumb_name, thumb_info, layout), "Reset sets the dialog's controls only");
+    click_role(&mut h, Role::Button, "OK");
+    let (size, thumb_name, thumb_info, layout) = options(h.state());
+    assert_eq!((size, thumb_name, thumb_info), (RowSize::default(), true, true));
+    assert_eq!((&layout.order, &layout.widths), (&own.3.order, &own.3.widths));
+    let shows = |column: &columns::Column| !layout.hidden.contains(&column.key());
+    assert!(columns::Column::ALL.iter().all(|column| shows(column) == column.shown_by_default()));
+    assert_eq!(undo(h.state()), steps);
+}
+
+/// `ui.inspect`'s `linksPanel` lists what the panel would show, also before the panel was ever drawn.
+#[test]
+fn links_panel_report_lists_rows_groups_selection_columns_and_sort() {
+    let ctx = egui::Context::default();
+    let inspect = |app: &DesignApp| crate::control::inspect(app, &ctx);
+    let empty = inspect(&DesignApp::new(designcraft_engine::Session::new(), crate::Services::default()))["linksPanel"].clone();
+    assert_eq!((&empty["rows"], &empty["selected"], &empty["sort"]), (&json!([]), &json!([]), &Value::Null));
+    assert!(empty["columns"].as_array().is_some_and(|columns| !columns.is_empty()) && empty["rowSize"].is_string());
+
+    let (mut app, items, assets) = graphics();
+    {
+        let doc = Arc::make_mut(&mut app.session.doc_mut().unwrap().doc);
+        let Content::Graphic(second) = &mut doc.item_mut(items[1]).unwrap().content else { panic!("a graphic") };
+        second.asset = assets[0];
+        doc.item_mut(items[1]).unwrap().name = "Portrait".into();
+    }
+    let group = json!({"asset": assets[0].0});
+    let single = json!({"asset": assets[2].0});
+    let closed = inspect(&app)["linksPanel"].clone();
+    let keys = |report: &Value| report["rows"].as_array().unwrap().iter().map(|row| row["key"].clone()).collect::<Vec<_>>();
+    assert_eq!(keys(&closed), [group.clone(), single.clone()]);
+    assert_eq!((&closed["rows"][0]["open"], &closed["rows"][0]["status"]), (&json!(false), &json!("missing")));
+    assert_eq!((&closed["rows"][1]["status"], closed["rows"][1].get("open")), (&json!("embedded"), None));
+
+    // The panel opens the group for a placement selected on the canvas.
+    let mut h = harness(app);
+    h.state_mut().session.active_mut().unwrap().selection.items = vec![items[1]];
+    idle(&mut h, 3);
+    let app = h.state_mut();
+    app.run("links.panelOptions", json!({"columns": ["name", "type"]})).unwrap();
+    let doc = app.session.active().map(|st| (st.uid, st.identity_epoch)).unwrap();
+    app.ui.links_views.of(doc).sort = Some(craft_ui_widgets::contract::ColumnSort::new(columns::Column::Name.key(), false));
+    let all = inspect(app);
+    let open = &all["linksPanel"];
+    let (first, second) = (json!({"item": items[0].0}), json!({"item": items[1].0}));
+    assert_eq!(keys(open), [single, group, first, second.clone()], "sorted by name, the placements inside their group");
+    let depths: Vec<&Value> = open["rows"].as_array().unwrap().iter().map(|row| &row["depth"]).collect();
+    assert_eq!(depths, [0, 0, 1, 1]);
+    assert_eq!((&open["rows"][1]["open"], &open["rows"][3]["name"], &open["rows"][3]["status"]), (&json!(true), &json!("Portrait"), &Value::Null));
+    assert_eq!(open["selected"], json!([second]));
+    assert_eq!(open["selected"], all["listSelections"]["links"]);
+    assert_eq!((&open["columns"], &open["sort"]), (&json!(["name", "type"]), &json!({"column": "name", "descending": false})));
+}

@@ -44,6 +44,18 @@ impl LinkStatus {
         }
     }
 
+    /// The status `links.list` reports for it.
+    pub fn id(self) -> &'static str {
+        match self {
+            LinkStatus::Ok | LinkStatus::Kept => "ok",
+            LinkStatus::Modified => "modified",
+            LinkStatus::Missing => "missing",
+            LinkStatus::Embedded => "embedded",
+            LinkStatus::Checking => "checking",
+            LinkStatus::TooLarge => "tooLarge",
+        }
+    }
+
     /// The words of the state, in English.
     pub fn words(self) -> &'static str {
         match self {
