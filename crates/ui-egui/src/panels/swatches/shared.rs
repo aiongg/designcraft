@@ -1,4 +1,4 @@
-//! What more than one of the Swatches, Color and Gradient panels uses: the drag payloads, colours and gradient stops in command form, and the
+//! What more than one of the Swatches, Color and Gradient panels uses: colours and gradient stops in command form, and the
 //! selection on the gradient ramp.
 
 use serde_json::json;
@@ -21,15 +21,6 @@ pub(crate) fn picker_fields(color: Option<designcraft_color::Color>, stroke: boo
     }
     f
 }
-
-/// A swatch dragged out of the Swatches panel (the Gradient panel's ramp takes it as a stop).
-#[derive(Clone, Debug)]
-pub struct SwatchDrag(pub String);
-
-/// The selection's gradient dragged from the Gradient panel's thumbnail (its swatch name): the
-/// Swatches panel takes it as a new gradient swatch.
-#[derive(Clone, Debug)]
-pub struct GradientDrag(pub String);
 
 /// A colour in `object.gradient` form, keeping its model (CMYK stays CMYK).
 pub(super) fn color_json(c: &designcraft_color::Color) -> serde_json::Value {

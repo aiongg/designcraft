@@ -7,7 +7,6 @@ mod color_panel;
 mod gradient_panel;
 mod list;
 mod marks;
-mod proxy;
 mod shared;
 
 pub use color_panel::{ColorMode, color_panel};
@@ -18,7 +17,6 @@ pub(crate) use marks::names_swatch;
 pub(crate) use shared::picker_fields;
 #[cfg(test)]
 pub(super) use shared::{GRAD_SEL, RampSel};
-pub use shared::{GradientDrag, SwatchDrag};
 
 #[cfg(test)]
 mod color_panel_defaults_tests;
