@@ -656,7 +656,6 @@ fn counts_leave_out_what_did_not_change() {
     assert_eq!(r["adjusted"]["scaledText"], 0, "{r}");
 }
 
-
 #[test]
 fn an_auto_size_frame_follows_the_margins_and_keeps_the_height_of_its_text() {
     let mut s = page();
@@ -691,7 +690,6 @@ fn a_new_bleed_leaves_page_edge_guides_and_frames_on_the_edge() {
     near_rect(bounds(&s, id), Rect::new(0.0, 0.0, 600.0, 100.0));
 }
 
-
 #[test]
 fn a_full_page_background_stays_full_page_when_margins_start_at_the_edge() {
     let mut s = open(json!({"pages": 1, "facingPages": false, "width": 600, "height": 800, "margins": 0}));
@@ -705,6 +703,46 @@ fn a_full_page_background_stays_full_page_when_margins_start_at_the_edge() {
     near_rect(bounds(&s, background), page);
     near(guides(&s)[0], 0.0);
     near(bounds(&s, side).x0, 36.0);
+}
+
+/// The page size list gives A4 as 595.276 × 841.89 pt; 210 × 297 mm are 595.27559 × 841.88976 pt.
+#[test]
+fn a_full_page_background_stays_full_page_on_a_page_size_from_the_list() {
+    let mut s = open(json!({"pages": 1, "facingPages": false, "width": 612, "height": 792, "margins": 0}));
+    s.execute("layout.pageSize", &json!({"pages": [1], "width": 595.276, "height": 841.89})).unwrap();
+    let (w, h) = (210.0 * 72.0 / 25.4, 297.0 * 72.0 / 25.4);
+    let background = frame(&mut s, [0.0, 0.0, w, h]);
+    guide(&mut s, "vertical", w);
+    s.execute("layout.adjustment", &json!({"ignoreGuideAlignments": true})).unwrap();
+    s.execute("layout.marginsAndColumns", &json!({"margins": 36, "adjustLayout": true})).unwrap();
+    let (b, g) = (bounds(&s, background), guides(&s)[0]);
+    let off = [b.x0, b.y0, b.x1 - w, b.y1 - h, g - w];
+    assert!(off.iter().all(|d| d.abs() < 0.01), "background {b:?}, guide {g}");
+}
+
+#[test]
+fn a_neighbour_change_leaves_objects_that_only_touch_the_spine() {
+    let mut s = open(json!({"pages": 3, "facingPages": true, "width": 600, "height": 800, "margins": 0}));
+    let right = frame_on(&mut s, 1, [600.0, 100.0, 900.0, 200.0]);
+    let was = bounds(&s, right);
+    // Page 2 only.
+    let r = s.execute("layout.marginsAndColumns", &json!({"pages": [1], "margins": 72, "adjustLayout": true})).unwrap();
+    near_rect(bounds(&s, right), was);
+    assert_eq!((&r["adjusted"]["pages"], &r["adjusted"]["moved"], &r["adjusted"]["resized"]), (&json!(1), &json!(0), &json!(0)), "{r}");
+}
+
+/// Both ways round: the page a hair wider than the background, and a hair narrower.
+#[test]
+fn a_background_on_one_page_of_a_spread_stays_off_the_other_page() {
+    for off in [0.0004, -0.0004] {
+        let mut s = open(json!({"pages": 3, "facingPages": true, "width": 600, "height": 800, "margins": 0}));
+        let left = frame_on(&mut s, 1, [0.0, 0.0, 600.0 + off, 800.0]);
+        let right = frame_on(&mut s, 1, [600.0 - off, 0.0, 1200.0, 800.0]);
+        let was = [left, right].map(|id| bounds(&s, id));
+        s.execute("layout.marginsAndColumns", &json!({"margins": 36, "adjustLayout": true})).unwrap();
+        near_rect(bounds(&s, left), was[0]);
+        near_rect(bounds(&s, right), was[1]);
+    }
 }
 
 #[test]
