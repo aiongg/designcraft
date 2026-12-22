@@ -2,10 +2,10 @@
 //! the last pass over each (thumbnails, fast web view, passwords).
 
 use designcraft_doc::Document;
-use designcraft_pdf::{ExportReport, Failure, Finish, MAX_PAGE_SIDE, MonoCodec, PdfError, PdfOptions, Protection, SheetSize, Standard, Thumbnail};
+use designcraft_pdf::{Failure, Finish, MAX_PAGE_SIDE, MonoCodec, PdfError, PdfOptions, Protection, SheetSize, Standard, Thumbnail};
 
 use super::jobs::{self, ExportErrorKind, Step};
-use super::pdf::{content_warnings, document_options, pdf_report_with_progress};
+use super::pdf::{PrintPdf, content_warnings, document_options, pdf_report_with_progress};
 use super::pdf_options::{OnStandardFailure, PdfJob};
 use super::{EngineError, NameParts, Result, Session, Value, bad, file_names, json, str_param};
 
@@ -121,8 +121,8 @@ pub(crate) fn page_limit(id: &str, d: &Document, p: &Value) -> Result<Vec<String
 pub(crate) struct Source<'a> {
     pub doc: &'a Document,
     pub cache: &'a designcraft_compose::Cache,
-    /// What [`super::flatten_settings`] made of the params.
-    pub flatten: Option<&'a designcraft_doc::FlattenerSettings>,
+    /// What [`crate::flattener::resolve_preset`] made of the params.
+    pub flatten: Option<&'a crate::flattener::Resolved>,
 }
 
 /// Runs `file.exportPdf` with `p` (its `preset`, `useDocumentSettings` and `pageNumbering` applied
@@ -282,7 +282,7 @@ fn refuse_existing(files: &[String]) -> Result<()> {
 
 /// The last pass over the PDF of `opts`' pages in `d`: thumbnails, the codec of 1-bit images, fast web
 /// view and protection. No pass may follow: those before it read a classic, unencrypted file.
-pub(super) fn finish(d: &Document, cache: &designcraft_compose::Cache, opts: &PdfOptions, job: &PdfJob, r: &mut ExportReport) -> Result<()> {
+pub(super) fn finish(d: &Document, cache: &designcraft_compose::Cache, opts: &PdfOptions, job: &PdfJob, r: &mut PrintPdf) -> Result<()> {
     r.warnings.extend(job.warnings());
     let mono = opts.compression.mono.compression;
     if !job.thumbnails && !job.fast_web_view && !job.security.protected() && mono == MonoCodec::Zip {

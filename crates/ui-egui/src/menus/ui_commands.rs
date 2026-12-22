@@ -172,6 +172,18 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         None,
         "{name? | basedOn? | custom?} — edit the saved flattener preset `name`, or make a new one from the settings of `basedOn` (without either, from the defaults); `custom` (a `flatten` value) opens the settings alone over the open dialog, whose `flatten` field takes them on OK without a preset",
     ),
+    (
+        "app.flattenerPreviewPreset",
+        "Flattener Preview Preset…",
+        None,
+        "{} — choose the preset the Flattener Preview panel flattens with (view.flattenerPreview {preset})",
+    ),
+    (
+        "app.spreadFlattenerSettings",
+        "Custom Spread Flattener Settings…",
+        None,
+        "{spreads?: [0-based document spreads] (default: the spreads of the pages selected in the Pages panel, else the one in view)} — the dialog that flattens these spreads with settings of their own (layout.spreadFlattening with mode custom does the work)",
+    ),
     ("app.graphicCell", "Convert Cell to Graphic Cell…", None, "{path?} — pick an image for the target table cell"),
     ("app.placeAndLink", "Place and Link", None, "{} — a linked copy of the selected frame's story, beside it"),
     (
@@ -536,7 +548,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "view.flattenerPreview",
         "Flattener Preview",
         None,
-        "{on?: bool, highlight?: none|transparent|affected|rasterized, preset?: high|medium|low} — what the canvas highlights from the transparency flattener: objects that involve transparency, the objects export draws into the flattener's images, or the areas it rasterises, at the preset's resolution (default: the PDF export's preset, else medium); `on` alone (or nothing) turns the highlight on (objects that involve transparency) or off → {on, highlight, preset, ppi}",
+        "{on?: bool, highlight?: none|transparent|affected|rasterized|complexRegions|graphics|outlinedStrokes|outlinedText|rasterFill|eps, preset?: a flattener preset's name, high|medium|low, none (transparency stays live) or \"\" (the one Export PDF uses, else the default preset, else medium), autoRefresh?: bool (work the highlight out again by itself after a change), ignoreSpreadOverrides?: bool, refresh?: true (work out the spreads in view now), cancel?: true (stop a refresh)} — what the canvas highlights of what the transparency flattener does (file.flattenerPreview gives it as data); `on` alone (or nothing) turns the highlight on (objects that involve transparency) or off → {on, highlight, preset, settings, autoRefresh, ignoreSpreadOverrides, state: current|outOfDate|refreshing, progress: {done, total}|null}; a refresh runs on after the command returns: ask again until `state` is current",
     ),
     ("view.rotateSpread", "Rotate Spread", None, "{angle: 90 (clockwise) | -90 | 180 | 0 (clear)} — turn the view in quarter turns"),
     ("view.proofColors", "Proof Colors", None, "{on?: bool} — simulate the proof target on screen"),

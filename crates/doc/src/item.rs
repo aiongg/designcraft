@@ -398,6 +398,20 @@ impl Item {
             || self.graphic().is_some_and(|g| g.transparency.effects.any())
     }
 
+    /// Makes this object and everything in it opaque: every level at 100 % and Normal without
+    /// effects, and groups neither isolated nor knockout. What a placed file holds stays as it is.
+    pub fn clear_transparency(&mut self) {
+        self.set_transparency(Level::Object, Transparency::default());
+        self.set_transparency(Level::Graphic, Transparency::default());
+        *self.levels = Default::default();
+        (self.isolate, self.knockout) = (false, false);
+        for child in self.children_mut().into_iter().flatten() {
+            if child.involves_transparency() || child.isolate {
+                Arc::make_mut(child).clear_transparency();
+            }
+        }
+    }
+
     /// The text level, on a text frame only: a frame whose text has left keeps none that applies.
     pub fn text_level(&self) -> Option<&Transparency> {
         self.is_text_frame().then_some(&self.levels.text)

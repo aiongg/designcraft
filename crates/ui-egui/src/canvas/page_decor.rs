@@ -1,5 +1,5 @@
 use super::guides::MovingGuides;
-use super::marks::FLATTENER_HIGHLIGHT;
+use super::marks::{FLATTENER_FILL, FLATTENER_LINE};
 use super::render::c32;
 use super::rulers::hair;
 use super::{
@@ -260,55 +260,74 @@ fn draw_guide(cx: &GuideCtx, pr: DRect, g: &designcraft_doc::Guide, selected: bo
     }
 }
 
-/// Flattener Preview (View menu and Window › Output): the highlight the panel picks over each
-/// spread in view: objects that involve transparency, the objects export draws into the
-/// flattener's images, or the areas it rasterises, at the panel's preset.
-pub(super) fn draw_flattener_preview(app: &DesignApp, painter: &egui::Painter, xf: &Xf, doc: &std::sync::Arc<Document>, layout: &CanvasLayout) {
+/// Flattener Preview (View menu and Window › Output): what the panel highlights on each spread in
+/// view, from the last result for it ([`crate::flattener_preview`]), and a line saying what that is. Objects have
+/// a solid outline, regions a dashed one and hatching. A result that is out of date is faint.
+pub(super) fn draw_flattener_preview(app: &DesignApp, painter: &egui::Painter, xf: &Xf, doc: &Document, layout: &CanvasLayout, t: &Tokens) {
     use crate::state::FlattenerHighlight as H;
     let mode = app.ui.flattener_highlight;
-    let ppi = crate::panels::flattener::ppi(app);
+    let current = crate::flattener_preview::current(app);
     let clip = painter.clip_rect();
     for slot in &layout.slots {
-        let Some(sp) = doc.spread(slot.spread) else { continue };
         let slot_clip = xf.rect(slot.pasteboard).intersect(clip);
         if !slot_clip.is_positive() {
             continue;
         }
-        let painter = painter.with_clip_rect(slot_clip);
-        let reach = sp.items.iter().fold(sp.bounds(), |r, it| {
-            let out = designcraft_render::effect_outset(it) + it.stroke.extent();
-            r.union(it.bounds().inflate(out, out))
-        });
-        if !in_view(xf, slot_clip, slot.xf.transform_rect_bbox(reach), 0.0) {
-            continue;
-        }
-        let rects: Vec<DRect> = match (mode, slot.spread) {
-            (H::None, _) => return,
-            (_, SpreadRef::Doc(si)) => {
-                let p = crate::panels::flattener::spread_preview(painter.ctx(), doc, si, ppi);
-                match mode {
-                    H::Transparent => p.transparent.iter().map(|(_, r)| *r).collect(),
-                    H::Affected => p.affected.iter().map(|(_, r)| *r).collect(),
-                    _ => p.regions.clone(),
-                }
+        let (rects, stale) = match slot.spread {
+            SpreadRef::Doc(si) => {
+                let Some(shown) = crate::flattener_preview::shown(app, current.as_ref(), si) else { continue };
+                (crate::flattener_preview::marked(mode, &shown.preview).0, shown.stale)
             }
             // A parent spread isn't exported: only its objects that involve transparency.
-            (H::Transparent, _) => sp
-                .items
-                .iter()
-                .filter(|it| !it.hidden && it.involves_transparency())
-                .map(|it| {
-                    let out = designcraft_render::effect_outset(it) + it.stroke.extent();
-                    it.bounds().inflate(out, out)
-                })
-                .collect(),
-            _ => continue,
+            SpreadRef::Parent(_) if mode == H::Transparent => {
+                (designcraft_engine::flattener::transparent_objects(doc, slot.spread).into_iter().map(|(_, r)| r).collect(), false)
+            }
+            SpreadRef::Parent(_) => continue,
         };
+        let painter = painter.with_clip_rect(slot_clip);
         for r in rects {
             let r = slot.xf.transform_rect_bbox(r);
             if in_view(xf, slot_clip, r, 0.0) {
-                painter.rect_filled(xf.rect(r), 0.0, FLATTENER_HIGHLIGHT);
+                mark_flattened(&painter, xf.rect(r), mode.is_regions(), stale);
             }
         }
+    }
+    if let Some(text) = crate::flattener_preview::legend(app) {
+        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(11.0), t.readout_text);
+        let pad = egui::vec2(5.0, 3.0);
+        let size = galley.size() + pad * 2.0;
+        let plate = Rect::from_min_size(clip.left_bottom() + egui::vec2(8.0, -8.0 - size.y), size);
+        painter.rect_filled(plate, 3.0, t.readout_bg);
+        painter.galley(plate.min + pad, galley, t.readout_text);
+    }
+}
+
+/// Marks `r` (screen): a tint and an outline, and for a region dashes and diagonal lines, so the two
+/// differ without colour.
+fn mark_flattened(painter: &egui::Painter, r: Rect, region: bool, stale: bool) {
+    /// How far apart the hatch lines are, across and down.
+    const HATCH: f32 = 6.0;
+    let faded = |c: Color32| if stale { c.gamma_multiply(0.4) } else { c };
+    painter.rect_filled(r, 0.0, faded(FLATTENER_FILL));
+    let line = Stroke::new(2.0, faded(FLATTENER_LINE));
+    if !region {
+        painter.rect_stroke(r, 0.0, line, StrokeKind::Inside);
+        return;
+    }
+    let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()];
+    for (i, a) in corners.iter().enumerate() {
+        dashed(painter, *a, corners[(i + 1) % corners.len()], line, 6.0, 4.0);
+    }
+    // Lines x + y = c, over the part in view.
+    let r = r.intersect(painter.clip_rect());
+    if !r.is_positive() || !r.is_finite() {
+        return;
+    }
+    let thin = Stroke::new(1.0, line.color);
+    let mut c = ((r.min.x + r.min.y) / HATCH).ceil() * HATCH;
+    while c < r.max.x + r.max.y {
+        let (x0, x1) = (r.min.x.max(c - r.max.y), r.max.x.min(c - r.min.y));
+        painter.line_segment([egui::pos2(x0, c - x0), egui::pos2(x1, c - x1)], thin);
+        c += HATCH;
     }
 }

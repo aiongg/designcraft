@@ -1332,6 +1332,9 @@ fn duplicate_spreads(d: &mut designcraft_doc::Document, requested_spreads: &[usi
     for (sp, dst_ids) in &copied {
         copy_copied_spread_guides(d, sp, dst_ids);
     }
+    let copies =
+        requested_spreads.iter().zip(&copied).flat_map(|(&si, (_, dst_ids))| (src_doc.first_page_of_spread(si)..).zip(dst_ids.iter().copied()));
+    d.copy_spread_flattening(&src_doc, copies);
     // Pass 3: duplicate all copied items in a single batch so cross-spread threads and cross-references stay linked.
     let mut placed = Vec::new();
     for (sp, dst_ids) in &copied {
