@@ -32,6 +32,9 @@ pub const PDF_KEYS: &[&str] = &[
     "bookmarksPanel",
     "pageLayout",
     "view",
+    "thumbnails",
+    "fastWebView",
+    "includeHiddenSpreads",
 ];
 
 /// The `file.print` keys a document or preset keeps: the PDF keys that print (no interactive
@@ -78,6 +81,13 @@ const PER_JOB_KEYS: &[&str] = &[
     "driverOptions",
     "preset",
     "useDocumentSettings",
+    "separateFiles",
+    "fileSuffix",
+    "overwrite",
+    "oversized",
+    "onStandardFailure",
+    "security",
+    "permissions",
 ];
 
 /// The keys `kind` keeps.

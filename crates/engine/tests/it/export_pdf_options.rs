@@ -1,0 +1,208 @@
+//! `file.exportPdf`: which combinations are refused, which files are written, and protection.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use craft_pdf::cos::Document as Pdf;
+use designcraft_engine::Session;
+use serde_json::{Value, json};
+
+fn session(pages: usize) -> Session {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": pages, "facingPages": false})).unwrap();
+    s.execute("frame.create", &json!({"rect": [72, 72, 300, 200], "content": "text", "text": "Options"})).unwrap();
+    s
+}
+
+fn refusal(s: &mut Session, params: Value) -> String {
+    match s.execute("file.exportPdf", &params) {
+        Ok(_) => panic!("{params} is refused"),
+        Err(e) => e.to_string(),
+    }
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
+}
+
+fn page_count(path: &Path) -> usize {
+    designcraft_render::pdf_page_sizes(&std::fs::read(path).unwrap()).unwrap().len()
+}
+
+/// Every option `file.pdfOptions` says is refused for a combination is refused by the export, and
+/// writes nothing; the same option is taken where the catalogue doesn't list it.
+#[test]
+fn the_catalogue_and_the_export_refuse_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("out.pdf");
+    let mut s = session(1);
+    let ask = |key: &str, value: &Value| match key {
+        "view" => json!({"view": "fitPage"}),
+        "security" => json!({"security": {"openPassword": "open"}}),
+        "security.screenReader" => json!({"security": {"screenReader": false}}),
+        "output.profiles" => json!({"output": {"profiles": value}}),
+        key => panic!("no example for the refused option {key}"),
+    };
+    let mut refused = 0;
+    for (standard, version) in [("none", "1.4"), ("none", "1.5"), ("none", "1.7"), ("x1a", "1.4"), ("x4", "1.6"), ("a2b", "1.7")] {
+        for tagged in [false, true] {
+            let state = json!({"standard": standard, "compatibility": version, "tagged": tagged});
+            let options = s.execute("file.pdfOptions", &state).unwrap();
+            for rule in options["unavailable"].as_array().unwrap().iter().filter(|r| r["refused"] == true) {
+                let mut params = ask(rule["key"].as_str().unwrap(), &rule["value"]);
+                for (k, v) in state.as_object().unwrap() {
+                    params[k] = v.clone();
+                }
+                params["path"] = json!(path);
+                refusal(&mut s, params);
+                refused += 1;
+            }
+        }
+    }
+    assert!(refused > 0);
+    assert!(names(dir.path()).is_empty(), "a refused export writes nothing");
+    for allowed in [json!({"view": "fitPage"}), json!({"security": {"openPassword": "open"}})] {
+        assert!(s.execute("file.exportPdf", &allowed).is_ok(), "{allowed}");
+    }
+}
+
+#[test]
+fn separate_files_hold_one_page_each_and_replace_nothing_unasked() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Report.pdf");
+    let mut s = session(12);
+    // Two pages with one name.
+    s.execute("layout.section", &json!({"page": 12, "startNumber": 1})).unwrap();
+    let r = s.execute("file.exportPdf", &json!({"path": path, "separateFiles": true})).unwrap();
+    let files: Vec<&str> = r["files"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect();
+    assert_eq!(files.len(), 12);
+    assert_eq!(names(dir.path()).len(), 12, "every page has a file of its own, also where names repeat");
+    assert!(files.iter().all(|f| page_count(Path::new(f)) == 1));
+
+    let before = std::fs::read(files[0]).unwrap();
+    let again = json!({"path": path, "separateFiles": true, "pages": "1", "created": 0});
+    // One page alone takes the name given, which is free.
+    s.execute("file.exportPdf", &again).unwrap();
+    assert!(path.exists());
+    let many = json!({"path": path, "separateFiles": true, "created": 0});
+    assert!(refusal(&mut s, many.clone()).contains("overwrite"));
+    assert_eq!(std::fs::read(files[0]).unwrap(), before, "a refused export leaves the files");
+    let mut asked = many;
+    asked["overwrite"] = json!(true);
+    s.execute("file.exportPdf", &asked).unwrap();
+    assert_ne!(std::fs::read(files[0]).unwrap(), before);
+
+    // A suffix is text, its carets too, and never a folder.
+    let r = s.execute("file.exportPdf", &json!({"path": path, "separateFiles": true, "fileSuffix": "^S-", "pages": "1-2"})).unwrap();
+    assert!(r["files"][0].as_str().unwrap().contains("^S-"));
+    for suffix in [json!("../x"), json!("a\u{7}"), json!("x".repeat(41)), json!(3)] {
+        refusal(&mut s, json!({"path": path, "separateFiles": true, "fileSuffix": suffix}));
+    }
+}
+
+fn open(bytes: &[u8], password: Option<&str>) -> Option<Pdf> {
+    Pdf::open_with_password(Arc::new(bytes.to_vec()), password).ok()
+}
+
+#[test]
+fn passwords_open_the_file_and_stay_out_of_everything_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("secret.pdf");
+    let mut s = session(1);
+    for version in ["1.6", "1.7"] {
+        let security = json!({"openPassword": "open-1", "permissionsPassword": "owner-1", "printing": "low", "changes": "none", "copy": false});
+        let r = s.execute("file.exportPdf", &json!({"path": path, "compatibility": version, "security": security})).unwrap();
+        assert_eq!(r["encrypted"], json!(true));
+        assert!(!r.to_string().contains("open-1") && !r.to_string().contains("owner-1"), "{r}");
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(open(&bytes, None).is_none() && open(&bytes, Some("wrong")).is_none(), "{version}");
+        assert!(open(&bytes, Some("owner-1")).is_some(), "{version}");
+        let allowed = open(&bytes, Some("open-1")).unwrap().permissions().unwrap();
+        assert!(allowed.print() && !allowed.print_high_quality() && !allowed.modify() && !allowed.copy(), "{version}: {allowed:?}");
+        assert!(allowed.extract_for_accessibility(), "{version}: a screen reader still reads");
+    }
+    let journal = format!("{:?}", s.journal);
+    assert!(!journal.contains("open-1") && !journal.contains("owner-1"), "the journal holds no password");
+
+    let cases = [
+        json!({"security": {"openPassword": "same", "permissionsPassword": "same"}}),
+        json!({"security": {"openPassword": "p"}, "standard": "a2b"}),
+        json!({"security": {"openPassword": "p"}, "compatibility": "1.5"}),
+        json!({"security": {"openPassword": "p".repeat(40)}, "compatibility": "1.6"}),
+        json!({"security": {"openPassword": "p".repeat(100_000)}}),
+        json!({"security": {"openPassword": 31_337}}),
+        json!({"security": {"password": "p"}}),
+        json!({"security": "p"}),
+        json!({"security": {"copy": false}, "permissions": {"copyContent": true}}),
+    ];
+    for params in cases {
+        assert!(!refusal(&mut s, params).contains("31337"), "a refusal doesn't repeat a password");
+    }
+    let r = s.execute("file.exportPdf", &json!({"security": {"copy": false}})).unwrap();
+    assert!(r["warnings"].to_string().contains("Permissions need a password"), "{r}");
+    assert_eq!(r["encrypted"], json!(false));
+}
+
+#[test]
+fn a_file_that_misses_its_standard_is_written_only_when_that_is_wanted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("x.pdf");
+    let mut s = session(1);
+    let run = |s: &mut Session, choice: &str| {
+        s.execute("file.exportPdf", &json!({"path": path, "standard": "x4", "created": -1, "onStandardFailure": choice}))
+    };
+    let warned = run(&mut s, "warn").unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let misses = !warned["standardIssues"].is_null();
+    let asked = run(&mut s, "ask").unwrap();
+    assert_eq!(asked["needsDecision"] == json!(true), misses, "{asked}");
+    assert_eq!(path.exists(), !misses, "nothing is written before the answer");
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(run(&mut s, "cancel").is_err(), misses);
+    assert_eq!(path.exists(), !misses);
+}
+
+#[test]
+fn a_page_over_the_pdf_limit_is_refused_or_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("big.pdf");
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 15_000, "height": 800, "pages": 1, "facingPages": false, "margins": 0})).unwrap();
+    let e = refusal(&mut s, json!({"path": path}));
+    assert!(e.contains("200 x 200 in"), "{e}");
+    assert!(!path.exists());
+    let r = s.execute("file.exportPdf", &json!({"path": path, "oversized": "crop", "marks": true})).unwrap();
+    assert!(r["warnings"].to_string().contains("cropped"), "{r}");
+    let (width, height) = designcraft_render::pdf_page_sizes(&std::fs::read(&path).unwrap()).unwrap()[0];
+    assert!((width - designcraft_pdf::MAX_PAGE_SIDE).abs() < 0.01 && height < width, "{width} x {height}");
+}
+
+#[test]
+fn a_dry_run_reports_what_an_export_would_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dry.pdf");
+    let mut s = session(3);
+    let r = s.execute("file.exportPdf", &json!({"path": path, "separateFiles": true, "dryRun": true})).unwrap();
+    assert_eq!(r["pages"], json!(3));
+    assert!(names(dir.path()).is_empty());
+}
+
+/// The range counts every page; the pages on hidden spreads then go, and the others keep their names.
+#[test]
+fn hidden_spreads_stay_out_unless_asked_for() {
+    let mut s = session(6);
+    let doc = Arc::make_mut(&mut s.active_mut().unwrap().doc);
+    Arc::make_mut(&mut doc.spreads[2]).hidden = true;
+    for (pages, include, count) in [("all", false, 5), ("all", true, 6), ("2-4", false, 2), ("2-4", true, 3)] {
+        let r = s.execute("file.exportPdf", &json!({"pages": pages, "includeHiddenSpreads": include})).unwrap();
+        assert_eq!(r["pages"], json!(count), "{pages} {include}");
+        assert_eq!(r.get("skippedHidden").is_some(), !include, "{r}");
+    }
+    assert!(refusal(&mut s, json!({"pages": "3"})).contains("hidden spread"));
+
+    let dir = tempfile::tempdir().unwrap();
+    s.execute("file.exportPdf", &json!({"path": dir.path().join("a.pdf"), "separateFiles": true})).unwrap();
+    assert_eq!(names(dir.path()), ["a_1.pdf", "a_2.pdf", "a_4.pdf", "a_5.pdf", "a_6.pdf"]);
+}

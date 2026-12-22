@@ -21,6 +21,8 @@ mod compose_using;
 #[cfg(not(target_arch = "wasm32"))]
 mod distribute_locks;
 mod export_page_input;
+#[cfg(not(target_arch = "wasm32"))]
+mod export_pdf_options;
 mod find_codes;
 mod find_footnotes;
 mod find_objects;

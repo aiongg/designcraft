@@ -1,5 +1,4 @@
 use super::flatten::{flatten, interactive_effects_kept, rasterize_effects, rasterize_layered, shadow_masks, transparent, undecodable_in_effects};
-use super::formats::write_file;
 use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
 use designcraft_doc::FlattenerSettings;
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
@@ -189,7 +188,7 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
     };
     let compress_images = p.get("compressImages").and_then(Value::as_bool).unwrap_or(false);
     let compression = compression_param(id, p, compress_images)?;
-    Ok(PdfOptions {
+    let mut opts = PdfOptions {
         pages,
         spreads,
         bleed,
@@ -206,7 +205,27 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         media: p.get("media").and_then(Value::as_bool).unwrap_or(false),
         created,
         ..PdfOptions::default()
-    })
+    };
+    super::pdf_options::apply(id, p, &mut opts)?;
+    Ok(opts)
+}
+
+/// The options `p` asks for in an export of `d`, without the pages on hidden spreads unless
+/// `includeHiddenSpreads` asks for them, and how many pages that left out. The range is resolved
+/// first, so it always counts every page of the document.
+pub(super) fn document_options(d: &designcraft_doc::Document, p: &Value) -> Result<(PdfOptions, usize)> {
+    let mut opts = options(p, d.page_count())?;
+    if p.get("includeHiddenSpreads").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok((opts, 0));
+    }
+    let (pages, skipped) = d.visible_pages(opts.pages.as_deref());
+    if skipped > 0 {
+        if pages.is_empty() {
+            return Err(EngineError::Other("export: every page of the range is on a hidden spread".into()));
+        }
+        opts.pages = Some(pages);
+    }
+    Ok((opts, skipped))
 }
 
 /// Every page sharing a spread with one of `pages` (0-based), for an export that puts whole
@@ -237,7 +256,7 @@ pub(crate) fn content_warnings(d: &designcraft_doc::Document, cache: &designcraf
 /// The pages (0-based) whose problems an export with options `p` warns about, `None` for all:
 /// the selection widened to the spreads it touches when the export puts whole spreads on a sheet.
 fn warned_pages(d: &designcraft_doc::Document, p: &Value) -> Result<Option<Vec<usize>>> {
-    let opts = options(p, d.page_count())?;
+    let (opts, _) = document_options(d, p)?;
     Ok(opts.pages.as_deref().map(|pages| if opts.spreads { with_their_spreads(d, pages) } else { pages.to_vec() }))
 }
 
@@ -246,16 +265,9 @@ pub(super) fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
     if p.get("background").and_then(Value::as_bool) == Some(true) {
         return crate::export_job::start_pdf(s, p);
     }
-    let doc = s.doc()?.doc.clone();
-    let cache = s.cache.clone();
-    let r = pdf_export_report_with_progress(&doc, &cache, p, &mut |_| {}, &|| false)?;
-    match str_param(p, "path") {
-        Some(path) => {
-            write_file(path, &r.bytes)?;
-            Ok(json!({"path": path, "bytes": r.bytes.len(), "pages": r.pages, "warnings": r.warnings}))
-        }
-        None => Ok(json!({"base64": crate::cmd::base64_encode(&r.bytes), "bytes": r.bytes.len(), "pages": r.pages, "warnings": r.warnings})),
-    }
+    let flatten_with = flatten_settings(s, "file.exportPdf", p)?;
+    let source = super::pdf_job::Source { doc: &s.doc()?.doc, cache: &s.cache, flatten: flatten_with.as_ref() };
+    super::pdf_job::run(&source, p, &mut |_| {}, &|| false)
 }
 
 /// The PDF `file.exportPdf` writes for `p`, with its warnings: the print PDF
@@ -497,7 +509,7 @@ pub(crate) fn print_pdf_with_progress(
 /// dialog says it before asking where to save.
 pub fn check_export_pdf(s: &Session, p: &Value) -> Result<()> {
     let p = super::settings::effective_params(s, "file.exportPdf", designcraft_doc::OutputKind::PdfExport, p)?;
-    options(&p, s.doc()?.doc.page_count()).map(drop)
+    document_options(&s.doc()?.doc, &p).map(drop)
 }
 
 /// The PDF that File › Export PDF writes for `p`, with its warnings: the print PDF
@@ -527,7 +539,8 @@ pub(crate) fn pdf_report_with_progress(
     progress: &mut dyn FnMut(designcraft_pdf::ExportProgress),
     should_cancel: &dyn Fn() -> bool,
 ) -> Result<designcraft_pdf::ExportReport> {
-    let opts = options(p, doc.page_count())?;
+    let (opts, _) = document_options(doc, p)?;
+    let job = super::pdf_options::PdfJob::parse("file.exportPdf", p)?;
     let (cat, dest) = view_options("file.exportPdf", p)?;
     let mut r = print_pdf_with_progress(doc, cache, &opts, flatten_with, progress, should_cancel)?;
     let spreads = designcraft_pdf::sheet_spreads(doc, &opts);
@@ -560,6 +573,7 @@ pub(crate) fn pdf_report_with_progress(
             None => r.warnings.push("page transitions couldn't be added to this PDF".into()),
         }
     }
+    super::pdf_job::finish(doc, cache, &opts, &job, &mut r)?;
     Ok(r)
 }
 

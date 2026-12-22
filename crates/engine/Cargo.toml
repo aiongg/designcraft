@@ -54,6 +54,8 @@ unicode-segmentation = { workspace = true }
 zip = { workspace = true }
 # Content hashes of linked files (`asset_io::content_hash`).
 sha2 = "0.10"
+# The keys of password-protected PDFs; `wasm_js`: the browser's random source on the web.
+getrandom = { version = "0.4", features = ["wasm_js"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 craft-atomic = { workspace = true }

@@ -74,7 +74,7 @@ mod version;
 pub use export::{
     BookletKind, BookletOptions, GrayPage, booklet_pairs, drawn_children, export_booklet, export_pdf, export_pdf_with_report,
     export_pdf_with_report_progress, export_pdf_with_report_progress_cancel, gray_pdf, item_exported, layer_exported, merge_pdfs, print_color,
-    sheet_spreads, shown_parent_items,
+    sheet_sizes, sheet_spreads, shown_parent_items,
 };
 pub use finish::{Finish, Finished, Protection, Thumbnail, finish};
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
@@ -116,7 +116,7 @@ impl Standard {
     }
 
     /// The standard's name as a warning says it.
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::None => "PDF",
             Self::PdfX4 => "PDF/X-4",
@@ -216,6 +216,11 @@ pub fn check_output(o: &OutputSettings) -> Result<()> {
     Ok(())
 }
 
+/// Refuse passwords a file of PDF version `version` without a standard can't carry.
+pub fn check_security(s: &SecuritySettings, version: Compatibility) -> Result<()> {
+    s.check(craft_pdf::settings::Standard::None, version).map_err(|e| PdfError::Unsupported(e.message))
+}
+
 /// Whether Output converts into sRGB: the destination [`designcraft_color::cms::SRGB`] with
 /// either conversion (an RGB destination has no CMYK numbers to preserve).
 pub fn srgb_destination(o: &OutputSettings) -> bool {
@@ -226,6 +231,25 @@ pub fn srgb_destination(o: &OutputSettings) -> bool {
 /// conversion into sRGB outside PDF/X (whose output is CMYK).
 pub fn rgb_output(opts: &PdfOptions) -> bool {
     opts.standard == Standard::PdfA2b || (srgb_destination(&opts.output) && !opts.standard.is_pdfx())
+}
+
+/// The longest side of a PDF page, in points (200 in).
+pub const MAX_PAGE_SIDE: f64 = 14_400.0;
+
+/// An output page with its name(s) and its full size in points, bleed and marks included.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SheetSize {
+    pub label: String,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl SheetSize {
+    /// Whether the page is larger than a PDF page can be.
+    pub fn oversized(&self) -> bool {
+        // Unit conversions leave a page of exactly 200 in a hair over.
+        self.width.max(self.height) > MAX_PAGE_SIDE + 0.01
+    }
 }
 
 /// Export options.
@@ -285,6 +309,9 @@ pub struct PdfOptions {
     pub font_subset_threshold: u32,
     /// Crop Image Data to Frames: leave out the pixels of a placed image that no frame shows.
     pub crop_to_frames: bool,
+    /// Cut a page larger than [`MAX_PAGE_SIDE`], with its bleed and marks, to that size from its top
+    /// left corner. Without it such a page is written at its size ([`sheet_sizes`] tells).
+    pub crop_oversized: bool,
     /// PDF/X-1a: the resolution (pixels per inch) craft-prepress's flattener rasterizes complex
     /// transparent regions at.
     pub flatten_dpi: f32,
@@ -347,6 +374,7 @@ impl Default for PdfOptions {
             font_subset_percent: 100.0,
             font_subset_threshold: 0,
             crop_to_frames: false,
+            crop_oversized: false,
             flatten_dpi: 300.0,
             shadows: Default::default(),
         }

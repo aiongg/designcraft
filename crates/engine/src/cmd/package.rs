@@ -502,6 +502,8 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
                 o,
             )?;
             super::export::check_pdf_options(s, "file.exportPdf", &o, st.doc.page_count())?;
+            super::export::refuse_file_export_only("file.package", &o)?;
+            super::export::page_limit("file.package", &st.doc, &o)?;
             Some(o)
         }
         Some(v) => return Err(bad("file.package", format!("`pdf` is true, false or PDF export options, not {v}"))),
@@ -567,6 +569,7 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
         let path = package_output_path(&dir, &title, "pdf")?;
         let pdf = super::export::pdf_report(s, &packed, &s.cache, &params)?;
         root.write(&path, &pdf.bytes)?;
+        warnings.extend(super::export::page_limit("file.package", &packed, &params)?);
         warnings.extend(pdf.warnings);
         files.push(path);
     }

@@ -93,6 +93,18 @@ pub fn sheet_spreads(doc: &Document, opts: &PdfOptions) -> Vec<usize> {
     sheets(doc, opts).map(|v| v.iter().map(|s| s.spread).collect()).unwrap_or_default()
 }
 
+/// The size of each exported PDF page (in page order), before any cropping to the largest page.
+pub fn sheet_sizes(doc: &Document, opts: &PdfOptions) -> Result<Vec<crate::SheetSize>> {
+    let opts = PdfOptions { crop_oversized: false, ..opts.clone() };
+    let size = |s: Sheet| crate::SheetSize { width: s.media.width(), height: s.media.height(), label: s.label };
+    Ok(sheets(doc, &opts)?.into_iter().map(size).collect())
+}
+
+/// `r` without what lies beyond the largest page starting at `media`'s top left corner.
+fn within_largest_page(r: Rect, media: Rect) -> Rect {
+    r.intersect(Rect::new(media.x0, media.y0, media.x0 + crate::MAX_PAGE_SIDE, media.y0 + crate::MAX_PAGE_SIDE))
+}
+
 fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
     let count = doc.page_count();
     let pages: Vec<usize> = match &opts.pages {
@@ -135,7 +147,12 @@ fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
         } else {
             bleed
         };
-        out.push(Sheet { spread: si, trim, bleed, media, label });
+        out.push(if opts.crop_oversized {
+            let cut = |r| within_largest_page(r, media);
+            Sheet { spread: si, trim: cut(trim), bleed: cut(bleed), media: cut(media), label }
+        } else {
+            Sheet { spread: si, trim, bleed, media, label }
+        });
     }
     Ok(out)
 }
