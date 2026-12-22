@@ -306,11 +306,11 @@ fn object_effects_sets_the_group_options_of_groups_only() {
         r["levels"].as_array().unwrap().iter().find(|l| l["level"] == "object").cloned().unwrap()
     };
     let one = object(&[group.0, alone.0]);
-    assert_eq!((&one["isolateBlending"], &one["knockoutGroup"]), (&json!(false), &json!(true)), "{one}");
+    assert_eq!((&one["isolate"], &one["knockout"]), (&json!(false), &json!(true)), "{one}");
     let both = object(&[group.0, isolated]);
-    assert_eq!((&both["isolateBlending"], &both["knockoutGroup"]), (&json!(null), &json!(true)), "{both}");
-    assert_eq!((&both["mixed"]["isolateBlending"], &both["mixed"]["knockoutGroup"]), (&json!(true), &json!(false)), "{both}");
-    assert!(object(&[alone.0]).get("isolateBlending").is_none());
+    assert_eq!((&both["isolate"], &both["knockout"]), (&json!(null), &json!(true)), "{both}");
+    assert_eq!((&both["mixed"]["isolate"], &both["mixed"]["knockout"]), (&json!(true), &json!(false)), "{both}");
+    assert!(object(&[alone.0]).get("isolate").is_none());
 }
 
 /// A level with every setting of every effect at a value other than its default.

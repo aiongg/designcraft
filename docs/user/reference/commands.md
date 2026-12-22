@@ -2979,7 +2979,7 @@ How to read an entry:
 **Effects Levels**
 
 ```text
-{content?: bool (the placed graphic, as a Direct Selection of it; default: the selection's), values?: bool (false leaves out each level's values; default true), ids?} → {count, available: [level…] (the levels every target has, in Effects panel order), levels: [{level, opacity, blend, effects: [name…] (the effects turned on), values: {opacity, blend, effects: {dropShadow: {on, color, …}, …}} (every setting, of effects turned off too, as object.effects takes it for the level in its levels; a setting the targets differ in is left out), isolateBlending, knockoutGroup (on the object level when a target is a group: the groups' options, which object.effects takes as isolate and knockout), mixed: {opacity, blend, effects, isolateBlending, knockoutGroup}}…] (each level a target has; null where the targets differ)}
+{content?: bool (the placed graphic, as a Direct Selection of it; default: the selection's), values?: bool (false leaves out each level's values; default true), ids?} → {count, available: [level…] (the levels every target has, in Effects panel order), levels: [{level, opacity, blend, effects: [name…] (the effects turned on), values: {opacity, blend, effects: {dropShadow: {on, color, …}, …}} (every setting, of effects turned off too, as object.effects takes it for the level in its levels; a setting the targets differ in is left out), isolate, knockout (on the object level when a target is a group: the groups' options, as object.effects takes them), mixed: {opacity, blend, effects, isolateBlending, knockoutGroup}}…] (each level a target has; null where the targets differ)}
 ```
 
 ### `object.lock`
