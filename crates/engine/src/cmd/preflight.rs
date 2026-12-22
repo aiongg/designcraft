@@ -19,7 +19,6 @@ use crate::preflight_profile::{PreflightProfile, Rule, Severity, UNPLACED_STORY}
 use crate::{Result, Session};
 
 use overset::{Overset, Shown};
-use registration::Registration;
 
 mod gate;
 mod hyphenation;
@@ -493,9 +492,8 @@ pub fn check_document_with(
     let mut text = TextFound::default();
     composed_stories(d, cache, profile, &mut text, &mut out);
     let shown = Shown::new(d, cache);
-    let mut registration = Registration::new(d, profile);
-    if [Rule::Typography, Rule::Hyphenation, Rule::WhiteOverprint, Rule::MissingFonts, Rule::Registration].into_iter().any(|r| profile.on(r)) {
-        story_text(d, cache, &shown, profile, registration.as_mut(), &mut text);
+    if [Rule::Typography, Rule::Hyphenation, Rule::WhiteOverprint, Rule::MissingFonts].into_iter().any(|r| profile.on(r)) {
+        story_text(d, cache, &shown, profile, &mut text);
     }
     if profile.on(Rule::Typography) {
         out.extend(ruby_kenten_issue(text.has_ruby, text.has_kenten));
@@ -525,8 +523,8 @@ pub fn check_document_with(
         out.push(Issue::new(Rule::LayerOverrides, "unsupportedGraphicLayers", designcraft_doc::GRAPHIC_LAYER_RENDERING_WARNING.into(), None, None));
     }
     rules::check(d, cache, &shown, profile, &mut out);
-    if let Some(registration) = registration {
-        registration.report(d, cache, &mut out);
+    if profile.on(Rule::Registration) {
+        registration::check(d, cache, profile, &mut out);
     }
     settle(profile, &mut out);
     scope::retain(d, cache, scope, &mut out);
@@ -584,16 +582,9 @@ fn composed_stories(d: &Document, cache: &Cache, profile: &PreflightProfile, fou
 }
 
 /// Paragraph and character settings of the text that shows, nested note and cell text included:
-/// its fonts, typography that is not applied, ruby and kenten, languages without hyphenation,
-/// white overprint and [Registration].
-fn story_text(
-    d: &Document,
-    cache: &Cache,
-    shown: &Shown,
-    profile: &PreflightProfile,
-    mut registration: Option<&mut Registration>,
-    found: &mut TextFound,
-) {
+/// its fonts, typography that is not applied, ruby and kenten, languages without hyphenation and
+/// white overprint.
+fn story_text(d: &Document, cache: &Cache, shown: &Shown, profile: &PreflightProfile, found: &mut TextFound) {
     super::fonts::for_each_story(d, &mut |story| {
         let Some(end) = shown.end(story) else { return };
         let ranges = story.para_ranges();
@@ -607,7 +598,7 @@ fn story_text(
                 break;
             }
             if deleted.get(pi) != Some(&true) {
-                walk.paragraph(pf, range, registration.as_deref_mut(), found);
+                walk.paragraph(pf, range, found);
             }
         }
     });
@@ -628,11 +619,7 @@ struct StoryWalk<'a> {
 }
 
 impl StoryWalk<'_> {
-    fn frames(&mut self, at: Range<usize>) -> Vec<Option<ItemId>> {
-        frames_of(self.cache, self.d, self.story, &mut self.shown, at)
-    }
-
-    fn paragraph(&mut self, pf: &ParaFormat, range: &Range<usize>, mut registration: Option<&mut Registration>, found: &mut TextFound) {
+    fn paragraph(&mut self, pf: &ParaFormat, range: &Range<usize>, found: &mut TextFound) {
         let d = self.d;
         let (para, base) = d.styles.resolve_para(pf);
         let has_rtl = |at: Range<usize>| self.story.text.get(at).is_some_and(|text| text.chars().any(designcraft_fonts::is_rtl));
@@ -673,14 +660,11 @@ impl StoryWalk<'_> {
             }
             let white = if self.profile.on(Rule::WhiteOverprint) { white_overprint::adornments(d, &props) } else { Vec::new() };
             if !white.is_empty() {
-                for frame in self.frames(at.clone()) {
+                for frame in frames_of(self.cache, d, self.story, &mut self.shown, at) {
                     let parts = found.white.entry(frame).or_default();
                     let new: Vec<_> = white.iter().filter(|part| !parts.contains(part)).copied().collect();
                     parts.extend(new);
                 }
-            }
-            if let Some(r) = registration.as_deref_mut().filter(|r| r.colors(&props, text)) {
-                r.text.extend(self.frames(at));
             }
         }
         if typography && any_shown {
