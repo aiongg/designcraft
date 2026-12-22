@@ -35,6 +35,9 @@ struct Request {
     notes: Vec<BookletConflict>,
 }
 
+/// Of these, the one that has values only a booklet takes (`duplex: "auto"`).
+const WIDER_KEYS: &[&str] = &["duplex"];
+
 /// Whether `p` asks for the booklet to be printed; `print` with a `path` is refused.
 fn print_requested(p: &Value) -> Result<bool> {
     let print = bool_opt(ID, p, "print", false)?;
@@ -67,13 +70,22 @@ fn request(s: &Session, p: &Value) -> Result<Request> {
     let doc = &s.doc()?.doc;
     let parts = parts_param(doc, p)?;
 
+    // The keys this command reads as `file.print` does, to be judged and merged with the stored ones as that command's. The
+    // others are this command's alone: a stored setting of the same name gives way to one, and `file.print` never sees it.
+    let as_print = |k: &str| (SHEET_KEYS.contains(&k) || JOB_KEYS.contains(&k)) && !WIDER_KEYS.contains(&k);
+    let source = |k: &str| matches!(k, "preset" | "useDocumentSettings");
+    let mut shared = p.as_object().cloned().unwrap_or_default();
     // Page ranges are read above, part by part.
-    let mut own = p.as_object().cloned().unwrap_or_default();
-    own.remove("pages");
-    own.remove("pageNumbering");
-    let mut params = effective_params(s, ID, OutputKind::Print, &Value::Object(own))?;
+    shared.remove("pages");
+    shared.remove("pageNumbering");
+    let mut own = serde_json::Map::new();
+    for (k, v) in shared.iter_mut().filter(|(k, _)| !as_print(k) && !source(k)) {
+        own.insert(k.clone(), v.take());
+    }
+    let mut params = effective_params(s, ID, OutputKind::Print, &Value::Object(shared))?;
     let mut notes = Vec::new();
     if let Some(m) = params.as_object_mut() {
+        m.extend(own);
         let mut dropped = Vec::new();
         m.retain(|k, v| {
             let converts = k == "colorMode" && !matches!(v.as_str(), Some("unchanged" | "gray"));

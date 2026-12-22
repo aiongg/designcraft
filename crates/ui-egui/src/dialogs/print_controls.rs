@@ -1,6 +1,8 @@
 //! What the Print dialog keeps of the printers outside its fields: the spooler's answers, and the settings of a Windows
 //! driver.
 
+#[cfg(windows)]
+use designcraft_engine::cmd::print_windows_margins;
 use designcraft_engine::cmd::{PrintPaper, print_paper_size};
 
 use super::Dialog;
@@ -58,14 +60,18 @@ pub(super) fn paper(d: &Dialog, choice: &PaperChoice) -> PaperDraft {
 fn named_paper(d: &Dialog, id: &str) -> PaperDraft {
     let Some((name, width, height)) = print_paper_size(id) else { return PaperDraft::default() };
     #[cfg(unix)]
-    let known = d.print_queue.paper(&PaperChoice::Named(id.to_owned()));
-    #[cfg(not(unix))]
-    let known = {
-        let _ = d;
-        PaperDraft::default()
+    let (margins, waiting) = {
+        let known = d.print_queue.paper(&PaperChoice::Named(id.to_owned()));
+        (known.paper.and_then(|paper| paper.margins_on([width, height])), known.waiting)
     };
-    let margins = known.paper.and_then(|paper| paper.margins);
-    PaperDraft { paper: Some(PrintPaper { width, height, label: Some(name.to_owned()), margins }), waiting: known.waiting, unread: false }
+    #[cfg(windows)]
+    let (margins, waiting) = d.print_driver.margins([width, height]);
+    #[cfg(not(any(unix, windows)))]
+    let (margins, waiting) = {
+        let _ = d;
+        (None, false)
+    };
+    PaperDraft { paper: Some(PrintPaper { width, height, label: Some(name.to_owned()), margins }), waiting, unread: false }
 }
 
 /// A question to the spooler, asked on a thread of its own: it may wait for a printer on the network. The last answer
@@ -169,9 +175,9 @@ pub(super) struct Spooler {
     /// The options of a queue's driver that no other setting of the dialog is for.
     #[cfg(unix)]
     pub(super) options: fn(&str) -> Option<Vec<craft_print::PrinterOption>>,
-    /// The default paper of a queue.
+    /// The papers of a queue, with their margins.
     #[cfg(windows)]
-    pub(super) default_paper: fn(&str) -> Option<Option<PrintPaper>>,
+    pub(super) catalog: fn(&str) -> Option<craft_print::WindowsPaperCatalog>,
 }
 
 impl Spooler {
@@ -184,7 +190,7 @@ impl Spooler {
         #[cfg(unix)]
         options: system_options,
         #[cfg(windows)]
-        default_paper: |printer| Some(PrintPaper::default_of(printer)),
+        catalog: craft_print::windows_paper_catalog,
     };
 
     /// A spooler without printers, so no test depends on the queues of the machine it runs on.
@@ -197,7 +203,7 @@ impl Spooler {
         #[cfg(unix)]
         options: |_| Some(Vec::new()),
         #[cfg(windows)]
-        default_paper: |_| Some(None),
+        catalog: |_| Some(craft_print::WindowsPaperCatalog::default()),
     };
 }
 
@@ -308,7 +314,10 @@ impl Papers {
             PaperChoice::Media(key) => papers.find(|((name, _), _)| name == key)?,
             PaperChoice::Named(id) => {
                 let (name, width, height) = print_paper_size(id)?;
-                let near = |size: &(f64, f64)| (size.0 - width).abs() <= 1.0 && (size.1 - height).abs() <= 1.0;
+                // A queue may list a paper lying on its side.
+                let any = Some([0.0; 4]);
+                let near =
+                    |size: &(f64, f64)| PrintPaper { width: size.0, height: size.1, label: None, margins: any }.margins_on([width, height]).is_some();
                 let mut same = papers.filter(|(_, size)| near(size)).peekable();
                 let first = same.peek().copied();
                 same.find(|((key, label), _)| key.eq_ignore_ascii_case(name) || label.eq_ignore_ascii_case(name)).or(first)?
@@ -473,38 +482,50 @@ pub(super) struct DriverDraft {
     requested: bool,
     pub(super) settings: Option<craft_print::DriverSettings>,
     pub(super) error: Option<String>,
-    /// The default paper of the queue of this name.
-    paper: Option<(String, Lookup<Option<PrintPaper>>)>,
+    /// The papers of the queue of this name.
+    papers: Option<(String, Lookup<craft_print::WindowsPaperCatalog>)>,
 }
 
 #[cfg(windows)]
 impl DriverDraft {
-    /// Asks about the default paper of `printer` when it isn't the queue asked about, and takes the answer when it has come.
-    pub(super) fn poll_paper(&mut self, ctx: &egui::Context, printer: &str, spooler: &Spooler) {
+    /// Asks for the papers of `printer` when it isn't the queue asked about, and takes the answer when it has come.
+    pub(super) fn poll_papers(&mut self, ctx: &egui::Context, printer: &str, spooler: &Spooler) {
         // The system's default queue, chosen by no name, can't be asked.
         if printer.is_empty() {
-            self.paper = None;
+            self.papers = None;
             return;
         }
-        if self.paper.as_ref().is_none_or(|(asked, _)| asked != printer) {
-            self.paper = Some((printer.to_owned(), Lookup::default()));
+        if self.papers.as_ref().is_none_or(|(asked, _)| asked != printer) {
+            self.papers = Some((printer.to_owned(), Lookup::default()));
         }
-        if let Some((_, paper)) = &mut self.paper {
-            paper.poll(ctx, printer, spooler.default_paper);
+        if let Some((_, papers)) = &mut self.papers {
+            papers.poll(ctx, printer, spooler.catalog);
         }
+    }
+
+    /// The queue's papers, as far as the driver has answered, and whether it has yet to.
+    fn catalog(&self) -> (Option<&craft_print::WindowsPaperCatalog>, bool) {
+        let asked = self.papers.as_ref().map(|(_, asked)| asked);
+        let known = asked.and_then(Lookup::last);
+        (known, known.is_none() && asked.is_some_and(Lookup::loading))
+    }
+
+    /// The margins of a sheet of `size` points, and whether the driver has yet to answer. Settings accepted in the driver's own
+    /// dialog don't change them: the job names its paper.
+    fn margins(&self, size: [f64; 2]) -> (Option<[f64; 4]>, bool) {
+        let (catalog, waiting) = self.catalog();
+        (catalog.and_then(|catalog| print_windows_margins(catalog, size)).flatten(), waiting)
     }
 
     /// The queue's default paper, as far as the driver has answered. Settings accepted in the driver's own dialog may name
     /// another paper, which is not read from them: then it is not known.
     fn paper(&self) -> PaperDraft {
-        match &self.paper {
-            _ if self.settings.is_some() => PaperDraft { unread: true, ..PaperDraft::default() },
-            Some((_, asked)) => {
-                let silent = asked.last().is_none();
-                PaperDraft { paper: asked.last().cloned().flatten(), waiting: silent && asked.loading(), unread: silent && asked.failed() }
-            }
-            None => PaperDraft::default(),
+        if self.settings.is_some() {
+            return PaperDraft { unread: true, ..PaperDraft::default() };
         }
+        let (catalog, waiting) = self.catalog();
+        let unread = catalog.is_none() && self.papers.as_ref().is_some_and(|(_, asked)| asked.failed());
+        PaperDraft { paper: catalog.and_then(PrintPaper::default_in), waiting, unread }
     }
 }
 

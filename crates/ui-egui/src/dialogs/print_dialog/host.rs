@@ -274,7 +274,7 @@ fn settle(lang: &str, d: &mut Dialog, ctx: &egui::Context, spooler: &Spooler) {
     #[cfg(windows)]
     {
         let printer = d.s("printer");
-        d.print_driver.poll_paper(ctx, &printer, spooler);
+        d.print_driver.poll_papers(ctx, &printer, spooler);
     }
 }
 

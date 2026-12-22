@@ -59,7 +59,7 @@ pub enum Paper {
 pub struct CustomPaper {
     pub width: Option<f64>,
     pub height: Option<f64>,
-    /// How far the page moves right.
+    /// The strip left blank along the left edge: the page stands in the area right of it.
     pub offset: f64,
     /// Blank paper fed after each page, added to the height.
     pub gap: f64,
@@ -144,9 +144,11 @@ pub struct SheetSetup {
     pub tile: Tile,
     /// How many pages each sheet shows in small, one of [`THUMBNAIL_COUNTS`]. `scale` and `tile` are not used then.
     pub thumbnails: Option<u8>,
-    /// The edges the printer can't print on, of the paper as it is named: left, top, right, bottom. Ones that leave
-    /// nothing of the paper are not used.
+    /// The edges the printer can't print on: left, top, right, bottom. Those of the paper as it is named, and for a custom
+    /// size those of the sheet as it is sent. Ones that leave nothing of the paper are not used.
     pub margins: [f64; 4],
+    /// An automatic side of a custom size holds the page alone, and `margins` are taken from it.
+    pub tight: bool,
     /// Thumbnails run from right to left.
     pub right_to_left: bool,
 }
@@ -210,6 +212,8 @@ pub enum SheetError {
     Size(f64, f64),
     #[error("the paper is too small for {0} thumbnails")]
     Thumbnails(u8),
+    #[error("`paper.offset` leaves no room for the page on the paper")]
+    Offset,
     #[error("a page has no size")]
     Page,
 }
@@ -243,8 +247,6 @@ struct Frame {
     /// The area that prints.
     area: Rect,
     offset: f64,
-    /// The width an automatic size added for the offset, which the content doesn't fill.
-    slack: f64,
     gap: f64,
     /// Upside down for the printer.
     half: bool,
@@ -253,13 +255,8 @@ struct Frame {
 }
 
 impl Frame {
-    /// The area content is placed in, before the offset moves it.
-    fn room(&self) -> Rect {
-        Rect { x1: self.area.x1 - self.slack, ..self.area }
-    }
-
-    /// The area a tile fills, right of the offset.
-    fn tile_area(&self) -> Rect {
+    /// The area pages, tiles and thumbnails stand in: what prints, right of the offset.
+    fn content_area(&self) -> Rect {
         Rect { x0: self.area.x0 + self.offset, ..self.area }
     }
 
@@ -312,13 +309,14 @@ impl Planner<'_> {
 
     /// The sheet of `page`; `landscape` overrides which way it stands.
     fn frame(&self, page: &PageBox, landscape: Option<bool>) -> Result<Frame, SheetError> {
-        let margins = self.setup.margins.map(|edge| if edge.is_finite() { edge.max(0.0) } else { 0.0 });
+        let mut margins = self.setup.margins.map(|edge| if edge.is_finite() { edge.max(0.0) } else { 0.0 });
+        let [x, y] = if self.setup.thumbnails.is_none() { self.scale().unwrap_or([1.0; 2]) } else { [1.0; 2] };
         let (paper, custom) = match &self.setup.paper {
-            Paper::Page => (page.size, None),
+            Paper::Page => ([page.size[0] * x, page.size[1] * y], None),
             Paper::Size(size) => (*size, None),
             Paper::Custom(custom) => {
-                let [left, top, right, bottom] = margins;
-                let [x, y] = if self.setup.thumbnails.is_none() { self.scale().unwrap_or([1.0; 2]) } else { [1.0; 2] };
+                margins = edges_as_read(margins, custom);
+                let [left, top, right, bottom] = if self.setup.tight { [0.0; 4] } else { margins };
                 let width = custom.width.unwrap_or(self.largest[0] * x + custom.offset + left + right);
                 let height = custom.height.unwrap_or(self.largest[1] * y + top + bottom);
                 ([width, height], Some(custom))
@@ -332,7 +330,8 @@ impl Planner<'_> {
             Some(false) => [short, long],
             None => paper,
         };
-        let mut edges = if size == paper { margins } else { turned_margins(margins, size[0] > size[1]) };
+        // A sheet of a custom size is the paper itself, however it stands.
+        let mut edges = if size == paper || custom.is_some() { margins } else { turned_margins(margins, size[0] > size[1]) };
         let half = self.setup.orientation.reversed();
         if half {
             let [left, top, right, bottom] = edges;
@@ -342,11 +341,13 @@ impl Planner<'_> {
         let area = Rect::new(edges[0], edges[1], size[0] - edges[2], size[1] - edges[3]);
         let area = if area.x1 > area.x0 && area.y1 > area.y0 { area } else { whole };
         let (offset, gap, quarter) = custom.map_or((0.0, 0.0, false), |custom| (custom.offset, custom.gap, custom.transverse));
-        let slack = if custom.is_some_and(|custom| custom.width.is_none()) && size == paper { offset } else { 0.0 };
-        if custom.is_some() && (size[0].max(size[1] + gap) > MAX_SHEET_SIDE || size[0].min(size[1]) <= 0.0) {
+        if !matches!(self.setup.paper, Paper::Size(_)) && (size[0].max(size[1] + gap) > MAX_SHEET_SIDE || size[0].min(size[1]) <= 0.0) {
             return Err(SheetError::Size(size[0], size[1] + gap));
         }
-        Ok(Frame { size, area, offset, slack, gap, half, quarter })
+        if offset > 0.0 && area.width() - offset <= TOLERANCE {
+            return Err(SheetError::Offset);
+        }
+        Ok(Frame { size, area, offset, gap, half, quarter })
     }
 
     /// A sheet for each page, or several for a tiled one.
@@ -376,9 +377,9 @@ impl Planner<'_> {
         Ok(plan)
     }
 
-    /// `page` shrunk to the area of the sheet that prints, in its middle.
+    /// `page` shrunk to the area it stands in, in its middle.
     fn fitted(&self, frame: &Frame, index: usize, page: &PageBox, plan: &mut SheetPlan) -> PaperSheet {
-        let area = frame.room();
+        let area = frame.content_area();
         let placed = place_on_paper((page.size[0], page.size[1]), Some((area.width(), area.height())), true);
         let (least, most) = plan.fit.unwrap_or((placed.scale, placed.scale));
         plan.fit = Some((least.min(placed.scale), most.max(placed.scale)));
@@ -391,35 +392,33 @@ impl Planner<'_> {
             }
             _ => {}
         }
-        let at = area.origin().to_vec2() + placed.at + Vec2::new(frame.offset, 0.0);
+        let at = area.origin().to_vec2() + placed.at;
         single(frame, index, page, Affine::translate(at) * Affine::scale(placed.scale), plan)
     }
 
     /// `page` at its scale and position, cut at the area of the sheet that prints.
     fn placed(&self, frame: &Frame, index: usize, page: &PageBox, [x, y]: [f64; 2], plan: &mut SheetPlan) -> PaperSheet {
-        let area = frame.room();
+        let area = frame.content_area();
         let content = [page.size[0] * x, page.size[1] * y];
-        // In the middle of the paper, as a printer centres a page; a size of the user's own was made for what is on it.
-        let middle = if matches!(self.setup.paper, Paper::Custom(_)) { area.center() } else { Point::new(frame.size[0] / 2.0, frame.size[1] / 2.0) };
+        let tiled = self.setup.tile != Tile::Off;
+        // In the middle of the paper, as a printer centres a page. A size of the user's own was made for what is on it, and
+        // beside tiled pages one that fits stands where none of it is cut.
+        let of_area = tiled || matches!(self.setup.paper, Paper::Custom(_));
+        let middle = if of_area { area.center() } else { Point::new(frame.size[0] / 2.0, frame.size[1] / 2.0) };
         let (centred_x, centred_y) = (middle.x - content[0] / 2.0, middle.y - content[1] / 2.0);
-        let at = match self.setup.position {
-            // Beside tiled pages, one that fits stands where none of it is cut.
-            _ if self.setup.tile != Tile::Off => {
-                let middle = frame.tile_area().center();
-                [middle.x - content[0] / 2.0 - frame.offset, middle.y - content[1] / 2.0]
-            }
+        let at = match if tiled { Position::Center } else { self.setup.position } {
             Position::Center => [centred_x, centred_y],
             Position::TopLeft => [area.x0, area.y0],
             Position::CenterHorizontally => [centred_x, area.y0],
             Position::CenterVertically => [area.x0, centred_y],
         };
-        let at = Affine::translate((at[0] + frame.offset, at[1]));
+        let at = Affine::translate((at[0], at[1]));
         single(frame, index, page, at * Affine::scale_non_uniform(x, y), plan)
     }
 
     /// Adds the tiles of `page` to `plan`; false when it isn't tiled, as it fits on the sheet.
     fn tiles(&self, frame: &Frame, index: usize, page: &PageBox, [x, y]: [f64; 2], plan: &mut SheetPlan) -> Result<bool, SheetError> {
-        let (area, content) = (frame.tile_area(), [page.size[0] * x, page.size[1] * y]);
+        let (area, content) = (frame.content_area(), [page.size[0] * x, page.size[1] * y]);
         let tile = [area.width(), area.height()];
         let (overlap, justified) = match self.setup.tile {
             Tile::Off => return Ok(false),
@@ -489,7 +488,7 @@ impl Planner<'_> {
             for (columns, rows) in grids(per_sheet) {
                 let frame = self.frame(self.first, landscape)?;
                 let side = |length: f64, count: usize| (length - GUTTER * (count - 1) as f64) / count as f64;
-                let cell = [side(frame.room().width(), columns), side(frame.room().height(), rows)];
+                let cell = [side(frame.content_area().width(), columns), side(frame.content_area().height(), rows)];
                 if cell[0] <= 0.0 || cell[1] <= 0.0 {
                     continue;
                 }
@@ -502,13 +501,13 @@ impl Planner<'_> {
         }
         let Some((_, frame, (columns, _), cell)) = best else { return Err(SheetError::Thumbnails(per_sheet)) };
         let mut plan = SheetPlan::default();
+        let area = frame.content_area();
         let pages: Vec<(usize, &PageBox)> = self.pages.iter().enumerate().collect();
         for on_sheet in pages.chunks(usize::from(per_sheet.max(1))) {
             let cells = on_sheet.iter().enumerate().map(|(at, (index, page))| {
                 let (column, row) = (at % columns, at / columns);
                 let column = if self.setup.right_to_left { columns - 1 - column } else { column };
-                let corner =
-                    Vec2::new(frame.area.x0 + frame.offset + column as f64 * (cell[0] + GUTTER), frame.area.y0 + row as f64 * (cell[1] + GUTTER));
+                let corner = Vec2::new(area.x0 + column as f64 * (cell[0] + GUTTER), area.y0 + row as f64 * (cell[1] + GUTTER));
                 let scale = fit(page.size, cell);
                 let size = [page.size[0] * scale, page.size[1] * scale];
                 let at = corner + Vec2::new((cell[0] - size[0]) / 2.0, (cell[1] - size[1]) / 2.0);
@@ -552,6 +551,13 @@ fn grids(count: u8) -> Vec<(usize, usize)> {
 /// sheet lies anticlockwise on portrait paper, a portrait one clockwise on landscape paper, as craft-print turns them.
 pub fn turned_margins([left, top, right, bottom]: [f64; 4], landscape: bool) -> [f64; 4] {
     if landscape { [bottom, left, top, right] } else { [top, right, bottom, left] }
+}
+
+/// The margins (left, top, right, bottom) of a sheet of `custom` as it is sent, as the edges of what is on it, before the sheet
+/// is turned for a transverse size. The gap takes what the printer leaves of the end it lies at.
+fn edges_as_read([left, top, right, bottom]: [f64; 4], custom: &CustomPaper) -> [f64; 4] {
+    let beside_gap = |edge: f64| (edge - custom.gap).max(0.0);
+    if custom.transverse { [top, beside_gap(right), bottom, left] } else { [left, top, right, beside_gap(bottom)] }
 }
 
 /// Where the tile at the zero point starts on the scaled page. A page turned over shows the part it would show otherwise,

@@ -83,10 +83,13 @@ pub use print::graphics::{
 pub use print::groups::{PAGES_PER_JOB as PRINT_PAGES_PER_JOB, check_print_parts};
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::job_options as print_job_options;
+#[cfg(windows)]
+pub use print::layout::windows_margins as print_windows_margins;
 pub use print::layout::{OVERFLOW_WARNINGS as PRINT_OVERFLOW_WARNINGS, PrintPaper, drawn_document as print_drawn_document};
 pub use print::paper::{
-    PAPER_SIDES as PRINT_PAPER_SIDES, PER_SHEET as PRINT_THUMBNAILS_PER_SHEET, SCALE_PERCENT as PRINT_SCALE_PERCENT, check_print_paper,
-    paper_names as print_paper_sizes, paper_size as print_paper_size, tile_zero_point as print_tile_zero_point,
+    MARGINS_UNKNOWN as PRINT_MARGINS_UNKNOWN, PAPER_SIDES as PRINT_PAPER_SIDES, PER_SHEET as PRINT_THUMBNAILS_PER_SHEET,
+    SCALE_PERCENT as PRINT_SCALE_PERCENT, check_print_paper, paper_names as print_paper_sizes, paper_size as print_paper_size,
+    tile_zero_point as print_tile_zero_point,
 };
 pub use print::selection::{PageSize, page_sizes, print_range};
 pub use print::separation::{

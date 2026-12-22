@@ -365,3 +365,38 @@ fn options_that_dont_apply_are_refused_or_said_to_be_ignored() {
         }
     }
 }
+
+/// The keys a booklet reads in its own way are its own to judge, also while a stored setting this build refuses is replaced by
+/// another key of the job.
+#[test]
+fn a_booklets_paper_is_not_judged_as_prints() {
+    use designcraft_doc::{OutputKind, OutputParams};
+    let mut s = document(4, json!({}));
+    let stored = json!({"output": {"conversion": "destination", "destination": "Not loaded here"}, "paper": {"size": "letter"}});
+    s.edit(|doc, _| {
+        doc.settings.output.set(OutputKind::Print, Some(OutputParams(stored.as_object().unwrap().clone())));
+        Ok(())
+    })
+    .unwrap();
+    let given = json!({"useDocumentSettings": true, "print": true, "output": {"destination": designcraft_color::cms::SRGB}});
+    for (key, own) in [
+        ("paper", json!("A4")),
+        ("paper", json!([842, 1191])),
+        ("orientation", json!("landscape")),
+        ("duplex", json!("auto")),
+        ("scaleToFit", json!(false)),
+    ] {
+        let mut p = given.clone();
+        p[key] = own;
+        let planned = plan(&mut s, p.clone());
+        if p["paper"] == "A4" {
+            let size = &planned["parts"][0]["sheetSize"];
+            assert!(size.to_string().contains("595") && size.to_string().contains("84"), "{planned}");
+        }
+    }
+    // Its wrong values are refused in its own words, and what stays stored is still refused.
+    let mut p = given.clone();
+    p["paper"] = json!("No such size");
+    assert!(refusal(&mut s, p).contains("no paper size `No such size`"));
+    assert!(refusal(&mut s, json!({"useDocumentSettings": true, "paper": "A4"})).contains("Not loaded here"));
+}
