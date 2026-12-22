@@ -627,9 +627,9 @@ fn a_flattened_page_shows_a_placed_pdf_with_its_layer_choice() {
     assert!(!designcraft_pdf::has_transparency(&pdf));
     let page = designcraft_render::render_pdf_page(&pdf, 0, 100).unwrap();
     // Premultiplied pixels: the hidden layer's half is bare or white.
-    let at = |x: u32| page.pixel(x, 60).unwrap();
-    assert!(at(25).blue() > at(25).red().saturating_add(60), "the shown layer: {:?}", at(25));
-    assert!(at(75).red().abs_diff(at(75).blue()) < 10, "the hidden layer: {:?}", at(75));
+    let at = |x: usize| page.data()[60 * usize::from(page.width()) + x];
+    assert!(at(25).b > at(25).r.saturating_add(60), "the shown layer: {:?}", at(25));
+    assert!(at(75).r.abs_diff(at(75).b) < 10, "the hidden layer: {:?}", at(75));
     assert!(out["warnings"].to_string().contains("no longer switch"), "{}", out["warnings"]);
 }
 
