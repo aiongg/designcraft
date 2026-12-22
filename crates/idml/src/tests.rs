@@ -18,6 +18,7 @@ mod index_sort;
 mod liquid_guides;
 mod object_styles;
 mod override_pairs;
+mod round_trip;
 mod rtl_binding;
 mod spread_rotation;
 mod variables;
