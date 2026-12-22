@@ -17,10 +17,10 @@ use craft_xml::Event;
 
 /// Problems listed one by one; the rest are only counted.
 const MAX_PROBLEMS: usize = 200;
+/// Parts that can't be read before the others are left alone.
+const MAX_UNREADABLE: usize = 100;
 /// Bytes of ids and unresolved references kept while the parts are read.
 const MAX_KEPT: usize = 512 << 20;
-/// What keeping one id or reference costs besides its text.
-const KEPT_ENTRY: usize = 96;
 /// Characters of a name or id from the file that a problem repeats.
 const MAX_SHOWN: usize = 80;
 
@@ -98,7 +98,8 @@ pub struct Checked {
 }
 
 /// Attributes that hold the `Self` of one element: those our importer resolves or our writer (or
-/// craft-idml's) fills with an id, and others that hold one in the files of other applications.
+/// craft-idml's) fills with an id, and others that were seen to hold one in sample files of other
+/// applications.
 const REFERENCES: &[&str] = &[
     // Styles.
     "AppliedParagraphStyle",
@@ -240,6 +241,11 @@ pub(crate) fn check_within(bytes: &[u8], limits: craft_idml::Limits, max_kept: u
             return found;
         }
     };
+    // One stream can stand for many parts then, each read in full.
+    if zip.has_overlapping_files().unwrap_or(false) {
+        found.add(ProblemKind::Package, "", "", "", "files of the archive share their data; it was not read".into());
+        return found;
+    }
     if !craft_idml::is_idml(bytes) {
         found.add(ProblemKind::Package, "mimetype", "", "", "the package does not start with an uncompressed IDML `mimetype` file".into());
     }
@@ -255,12 +261,26 @@ pub(crate) fn check_within(bytes: &[u8], limits: craft_idml::Limits, max_kept: u
     }
 
     let mut scan = Scan { found, parts: names, max_kept, xml: limits.xml, ..Scan::default() };
+    let mut failed = 0;
     for part in 0..scan.parts.len() {
         let name = scan.parts[part].clone();
         match zip.read(&name, limits.max_part_bytes) {
             Ok(Some(data)) => scan.part(part, &data),
             Ok(None) => {}
-            Err(e) => scan.unreadable(part, e.to_string()),
+            Err(e) => {
+                // The archive charges only what it read to the end; this may have been read almost as far.
+                let read = zip.declared_size(&name).filter(|size| *size <= limits.max_part_bytes).unwrap_or(0);
+                let budget = zip.budget_mut();
+                let _ = budget.charge(read.min(budget.remaining()));
+                scan.unreadable(part, e.to_string());
+                failed += 1;
+                if failed >= MAX_UNREADABLE && part + 1 < scan.parts.len() {
+                    scan.incomplete = true;
+                    let left = scan.parts.len() - part - 1;
+                    scan.found.add(ProblemKind::UnreadablePart, "", "", "", format!("too many parts can't be read; {left} were not tried"));
+                    break;
+                }
+            }
         }
     }
     scan.compare_part_lists();
@@ -290,16 +310,45 @@ fn shown(s: &str) -> String {
     }
 }
 
-/// A reference no id read so far answers.
-struct Reference {
-    /// The place among the references, so problems come in the order of the file.
-    order: usize,
+/// Where references are: an attribute, or a property. The ids in it share one.
+struct Place {
     part: usize,
     element: String,
     id: String,
     attr: String,
+}
+
+/// A [`Place`] being read, which is kept once a reference in it is.
+struct Here<'a> {
+    part: usize,
+    element: &'a str,
+    id: &'a str,
+    attr: &'a str,
+    kept: Option<Rc<Place>>,
+}
+
+impl<'a> Here<'a> {
+    fn new(part: usize, element: &'a str, id: &'a str, attr: &'a str) -> Here<'a> {
+        Here { part, element, id, attr, kept: None }
+    }
+}
+
+/// A reference no id read so far answers.
+struct Reference {
+    /// The place among the references, so problems come in the order of the file.
+    order: usize,
+    place: Rc<Place>,
     /// How many times the same id is referred to.
     count: usize,
+}
+
+/// What an allocation takes besides what it holds.
+const ALLOCATION: usize = 32;
+
+/// What one entry of a hash table takes, besides text it points to. A table that has just doubled
+/// has 16 places for 7 entries, and while it does, the 8 old ones are there too.
+const fn entry<T>() -> usize {
+    size_of::<T>() * 7 / 2 + ALLOCATION
 }
 
 /// Chains that must end: an element's id → the id it leads to.
@@ -392,7 +441,7 @@ impl Scan {
                 if el.name == "BasedOn" {
                     self.chain(&el.id, value.trim(), |c| &mut c.based_on);
                 }
-                self.refer(part, &el.name, &el.id, &el.name, value.trim());
+                self.refer(&mut Here::new(part, &el.name, &el.id, &el.name), value.trim());
             }
             Event::Text(text) | Event::CData(text) => {
                 let Some(el) = open.last_mut() else { return };
@@ -425,14 +474,13 @@ impl Scan {
             self.define(part, &name, own);
         }
         for (key, value) in &attrs {
+            let mut here = Here::new(part, &name, &id, key);
             if REFERENCE_LISTS.contains(&key.as_str()) {
-                for one in value.split_whitespace() {
-                    self.refer(part, &name, &id, key, one);
-                }
+                value.split_whitespace().for_each(|one| self.refer(&mut here, one));
             } else if key == CONDITIONS {
-                self.conditions(part, &name, &id, value);
+                condition_ids(value).filter(|one| !one.trim().is_empty()).for_each(|one| self.refer(&mut here, one));
             } else if is_reference(&name, key) {
-                self.refer(part, &name, &id, key, value);
+                self.refer(&mut here, value);
             }
         }
         if let (Some(own), Some(next)) = (own, get("NextTextFrame")) {
@@ -445,14 +493,15 @@ impl Scan {
         if reported {
             self.add(ProblemKind::IllegalCharacter, part, &name, &id, "an attribute holds a character XML does not allow".into());
         }
-        // `<Properties><BasedOn type="object">` holds a reference; other types hold a value.
-        let reference = (open.last().is_some_and(|o| o.name == "Properties") && get("type") == Some("object")).then(String::new);
+        // `<Properties><BasedOn type="object">` holds a reference; other types hold a value. So does
+        // a field of a list's records, as those of the nested, GREP and line styles.
+        let in_properties = open.last().is_some_and(|o| matches!(o.name.as_str(), "Properties" | "ListItem"));
+        let reference = (in_properties && get("type") == Some("object")).then(String::new);
         open.push(Open { name, id, reference, reported });
     }
 
-    /// Counts `text` towards what is kept; false when there is no room for it.
-    fn keep(&mut self, text: usize) -> bool {
-        let cost = text.saturating_add(KEPT_ENTRY);
+    /// Counts `cost` bytes towards what is kept; false when there is no room for them.
+    fn keep(&mut self, cost: usize) -> bool {
         if self.max_kept.saturating_sub(self.kept) < cost {
             if !self.incomplete {
                 self.found.add(
@@ -487,7 +536,11 @@ impl Scan {
             self.add(ProblemKind::MissingPart, 0, element, "", "the element names no part (`src`)".into());
             return;
         };
-        let times = self.listed.entry(percent_decode(src)).or_insert(0);
+        let src_decoded = percent_decode(src);
+        if !self.listed.contains_key(&src_decoded) && !self.keep(entry::<(String, usize)>().saturating_add(src_decoded.len())) {
+            return;
+        }
+        let times = self.listed.entry(src_decoded).or_insert(0);
         *times += 1;
         if *times == 2 {
             self.add(ProblemKind::DuplicatePart, 0, element, "", format!("{} is listed more than once", shown(src)));
@@ -506,12 +559,12 @@ impl Scan {
         if bad_escape(id) {
             self.add(ProblemKind::EscapedId, part, element, id, "the id holds a % that is not followed by two hexadecimal digits".into());
         }
-        if self.keep(id.len()) {
+        if self.keep(entry::<(String, bool)>().saturating_add(id.len())) {
             self.ids.insert(id.to_string(), false);
         }
     }
 
-    fn refer(&mut self, part: usize, element: &str, id: &str, attr: &str, value: &str) {
+    fn refer(&mut self, here: &mut Here, value: &str) {
         if names_no_element(value) || self.ids.contains_key(value) {
             return;
         }
@@ -519,23 +572,27 @@ impl Scan {
             r.count += 1;
             return;
         }
-        if self.keep(value.len()) {
-            let order = self.references.len();
-            let r = Reference { order, part, element: shown(element), id: shown(id), attr: shown(attr), count: 1 };
+        if !self.keep(entry::<(String, Reference)>().saturating_add(value.len())) {
+            return;
+        }
+        if here.kept.is_none() {
+            let place = Place { part: here.part, element: shown(here.element), id: shown(here.id), attr: shown(here.attr) };
+            let text = place.element.len() + place.id.len() + place.attr.len();
+            if !self.keep(size_of::<Place>() + 4 * ALLOCATION + text) {
+                return;
+            }
+            here.kept = Some(Rc::new(place));
+        }
+        if let Some(place) = &here.kept {
+            let r = Reference { order: self.references.len(), place: Rc::clone(place), count: 1 };
             self.references.insert(value.to_string(), r);
         }
     }
 
-    fn conditions(&mut self, part: usize, element: &str, id: &str, value: &str) {
-        for one in condition_ids(value) {
-            if !one.trim().is_empty() {
-                self.refer(part, element, id, CONDITIONS, one);
-            }
-        }
-    }
-
     fn chain(&mut self, from: &str, to: &str, which: fn(&mut Chains) -> &mut BTreeMap<String, String>) {
-        if !from.is_empty() && !names_no_element(to) && self.keep(from.len().saturating_add(to.len())) {
+        // The walk over the chains keeps two sets of them.
+        const COST: usize = entry::<(String, String)>() + 2 * entry::<&str>();
+        if !from.is_empty() && !names_no_element(to) && self.keep(COST.saturating_add(from.len()).saturating_add(to.len())) {
             which(&mut self.chains).entry(from.to_string()).or_insert_with(|| to.to_string());
         }
     }
@@ -562,25 +619,38 @@ impl Scan {
         if self.incomplete {
             return;
         }
-        let mut open: Vec<(String, Reference)> =
-            std::mem::take(&mut self.references).into_iter().filter(|(v, _)| !self.ids.contains_key(v)).collect();
-        if open.is_empty() {
-            return;
-        }
-        open.sort_unstable_by_key(|(_, r)| r.order);
-        let decoded: HashSet<String> = self.ids.keys().map(|id| percent_decode(id)).collect();
-        for (value, r) in open {
-            let times = if r.count > 1 { format!(" ({} times)", r.count) } else { String::new() };
-            if r.attr == CONDITIONS && condition_of(&value, |id| self.ids.contains_key(id).then_some(())).is_some() {
-                continue;
+        let mut references = std::mem::take(&mut self.references);
+        references.retain(|value, r| {
+            !self.ids.contains_key(value)
+                && !(r.place.attr == CONDITIONS && condition_of(value, |id| self.ids.contains_key(id).then_some(())).is_some())
+        });
+        // Only the first ones are listed; the ids are not copied to look at the rest.
+        let mut first: BTreeMap<usize, (&String, &Reference)> = BTreeMap::new();
+        for (value, r) in &references {
+            first.insert(r.order, (value, r));
+            if first.len() > MAX_PROBLEMS {
+                first.pop_last();
             }
-            let (kind, why) = if decoded.contains(&percent_decode(&value)) {
+        }
+        let mut decoded: HashMap<String, bool> = first.values().map(|(value, _)| (percent_decode(value), false)).collect();
+        if !decoded.is_empty() {
+            for id in self.ids.keys() {
+                if let Some(found) = decoded.get_mut(&percent_decode(id)) {
+                    *found = true;
+                }
+            }
+        }
+        for (value, r) in first.values() {
+            let times = if r.count > 1 { format!(" ({} times)", r.count) } else { String::new() };
+            let (kind, why) = if decoded.get(&percent_decode(value)) == Some(&true) {
                 (ProblemKind::EscapedId, "is written with other escapes than the id it means")
             } else {
                 (ProblemKind::DanglingReference, "names no element of the package")
             };
-            self.add(kind, r.part, &r.element, &r.id, format!("{} {}{times}: it {why}", r.attr, shown(&value)));
+            let place = &r.place;
+            self.add(kind, place.part, &place.element, &place.id, format!("{} {}{times}: it {why}", place.attr, shown(value)));
         }
+        self.found.more += references.len() - first.len();
     }
 
     /// Reports each chain that leads back to its start, once.

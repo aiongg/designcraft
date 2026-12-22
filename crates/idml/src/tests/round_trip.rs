@@ -483,6 +483,37 @@ fn one_change_is_found_and_named() {
     assert!(tried.iter().all(|n| *n > 3), "every change was tried: {tried:?}");
 }
 
+/// An item that is gone is the one reported, whether it had a name or not, and one that only lost
+/// its name is no other item.
+#[test]
+fn an_item_that_is_gone_is_the_one_reported() {
+    let add = |d: &mut Document, name: &str, x: f64| {
+        let id = ItemId(d.alloc());
+        let mut it = Item::new(id, d.default_layer(), Shape::Rectangle, shapes::rectangle(Rect::new(x, 50.0, x + 40.0, 90.0)));
+        it.name = name.into();
+        d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
+    };
+    let page = |items: &[(&str, f64)]| {
+        let mut d = Document::new(&NewDocument::default());
+        items.iter().for_each(|(name, x)| add(&mut d, name, *x));
+        d
+    };
+    let whole = page(&[("Logo", 50.0), ("", 150.0), ("", 250.0)]);
+    // What is there after, and which item is reported (none: only a name is gone).
+    let cases: [(&[(&str, f64)], Option<&str>); 4] = [
+        (&[("", 150.0), ("", 250.0)], Some("item 1 (Logo)")),
+        (&[("Logo", 50.0), ("", 250.0)], Some("item 2")),
+        // The one left has moved a little as well.
+        (&[("Logo", 50.0), ("", 251.0)], Some("item 2")),
+        (&[("", 50.0), ("", 150.0), ("", 250.0)], None),
+    ];
+    for (left, gone) in cases {
+        let found = round_trip_diff(&whole, &page(left));
+        let missing: Vec<&str> = found.iter().filter(|f| f.property == "item").map(|f| f.path.as_str()).collect();
+        assert!(missing.len() == usize::from(gone.is_some()) && gone.is_none_or(|gone| missing[0].ends_with(gone)), "{left:?}: {found:?}");
+    }
+}
+
 /// The chapter number a document starts at, its style and where it comes from come back, and a
 /// document that lost them differs.
 #[test]

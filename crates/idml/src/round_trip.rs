@@ -9,7 +9,7 @@
 //! Not compared: blend modes and effects, text wrap, stroke details past swatch, tint, weight and
 //! kind, tabs, rules and paragraph spacing, and the position of anchored objects.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use designcraft_color::SwatchValue;
 use designcraft_doc::{
@@ -43,7 +43,7 @@ pub struct Difference {
 }
 
 /// How `after`, which is `before` written to IDML and read back, differs from it. Items are
-/// matched by name where a name is used once on their page, else by their order.
+/// matched by name where a name is used once on their page, else by their kind and place.
 pub fn round_trip_diff(before: &Document, after: &Document) -> Vec<Difference> {
     let mut diff = Diff { a: before, b: after, out: Vec::new(), more: 0, work: VecDeque::new(), stories: HashMap::new(), used: HashSet::new() };
     diff.document();
@@ -258,7 +258,7 @@ impl<'d> Diff<'d> {
     /// Matches two lists of items and queues the pairs; an item without a partner is a difference.
     fn items(&mut self, path: &str, a: &[&'d Item], b: &[&'d Item], outer: (Affine, Affine), origin: Option<(f64, f64)>) {
         self.same(path, "items", a.len(), b.len());
-        for (i, k) in matched(a, b) {
+        for (i, k) in matched(a, b, outer) {
             match (i.and_then(|i| Some((i, *a.get(i)?))), k.and_then(|k| b.get(k).copied())) {
                 (Some((i, a)), Some(b)) => self.work.push_back(Work::Items(ItemPair { path: item_path(path, i, a), a, b, outer, origin })),
                 (Some((i, a)), None) => self.push(&item_path(path, i, a), "item", kind(a), ""),
@@ -661,29 +661,112 @@ fn own_names<'s>(names: impl Iterator<Item = &'s String>) -> BTreeSet<&'s str> {
     names.map(String::as_str).filter(|n| !n.starts_with('[')).collect()
 }
 
-/// Pairs of positions in `a` and `b`: items with a name of their own in both lists first, then
-/// the others in order.
-fn matched(a: &[&Item], b: &[&Item]) -> Vec<(Option<usize>, Option<usize>)> {
-    let unique = |items: &[&Item]| {
+/// What [`matched`] tells items apart by.
+struct Seen<'d> {
+    name: &'d str,
+    kind: String,
+    /// The middle of the item, its width and its height.
+    place: [f64; 4],
+}
+
+impl Seen<'_> {
+    /// The place to a tenth of a point, which every way of writing it keeps.
+    fn near(&self) -> [i64; 4] {
+        self.place.map(|v| (v * 10.0).round() as i64)
+    }
+
+    fn away(&self, other: &Seen) -> f64 {
+        (self.place[0] - other.place[0]).hypot(self.place[1] - other.place[1])
+    }
+}
+
+/// The items not paired yet.
+struct Pairs {
+    partner: Vec<Option<usize>>,
+    taken: Vec<bool>,
+}
+
+impl Pairs {
+    /// Pairs the items left that have the same `key`, in order.
+    fn by<'s, K: Eq + std::hash::Hash>(&mut self, a: &'s [Seen<'s>], b: &'s [Seen<'s>], key: impl Fn(&'s Seen<'s>) -> K) {
+        let mut waiting: HashMap<K, VecDeque<usize>> = HashMap::new();
+        for (k, it) in b.iter().enumerate().filter(|(k, _)| !self.taken[*k]) {
+            waiting.entry(key(it)).or_default().push_back(k);
+        }
+        for (i, it) in a.iter().enumerate() {
+            if self.partner[i].is_none()
+                && let Some(k) = waiting.get_mut(&key(it)).and_then(VecDeque::pop_front)
+            {
+                self.partner[i] = Some(k);
+                self.taken[k] = true;
+            }
+        }
+    }
+}
+
+/// Lists longer than this together are paired in order, not by how near the items are.
+const MAX_COMPARED: usize = 4_000_000;
+
+/// Pairs of positions in `a` and `b`. Items with a name used once in both lists belong together,
+/// then those of the same name (or both without one) and kind in the same place, then those of a
+/// kind in the same place whatever their names, or the same name whatever their kind. The others of
+/// one name and kind are paired in order when there are as many of each, else each with the
+/// nearest. What is left has no partner: it is gone, or was added.
+fn matched(a: &[&Item], b: &[&Item], outer: (Affine, Affine)) -> Vec<(Option<usize>, Option<usize>)> {
+    fn seen<'d>(items: &[&'d Item], outer: Affine) -> Vec<Seen<'d>> {
+        let place = |it: &Item| it.bounds_under(outer).map_or([0.0; 4], |r| [r.center().x, r.center().y, r.width(), r.height()]);
+        items.iter().map(|it| Seen { name: &it.name, kind: kind(it), place: place(it) }).collect()
+    }
+    let (a, b) = (seen(a, outer.0), seen(b, outer.1));
+    let once = |items: &[Seen]| {
         let mut at: HashMap<String, Option<usize>> = HashMap::new();
         for (i, it) in items.iter().enumerate().filter(|(_, it)| !it.name.is_empty()) {
-            at.entry(it.name.clone()).and_modify(|e| *e = None).or_insert(Some(i));
+            at.entry(it.name.to_string()).and_modify(|e| *e = None).or_insert(Some(i));
         }
         at
     };
-    let (named_a, named_b) = (unique(a), unique(b));
-    let mut partner: Vec<Option<usize>> = vec![None; a.len()];
-    let mut taken = vec![false; b.len()];
+    let (named_a, named_b) = (once(&a), once(&b));
+    let mut pairs = Pairs { partner: vec![None; a.len()], taken: vec![false; b.len()] };
     for (name, i) in &named_a {
         if let (Some(i), Some(Some(k))) = (i, named_b.get(name)) {
-            partner[*i] = Some(*k);
-            taken[*k] = true;
+            pairs.partner[*i] = Some(*k);
+            pairs.taken[*k] = true;
         }
     }
-    let mut rest = (0..b.len()).filter(|k| !taken[*k]).collect::<VecDeque<_>>();
-    let mut out: Vec<_> = partner.into_iter().enumerate().map(|(i, k)| (Some(i), k.or_else(|| rest.pop_front()))).collect();
-    out.extend(rest.into_iter().map(|k| (None, Some(k))));
-    out
+    pairs.by(&a, &b, |it| (it.name, it.kind.as_str(), it.near()));
+    pairs.by(&a, &b, |it| (it.kind.as_str(), it.near()));
+    pairs.by(&a, &b, |it| (it.name, it.near()));
+    // By name and kind: the items of each list that are left.
+    let mut alike: BTreeMap<(&str, &str), (Vec<usize>, Vec<usize>)> = BTreeMap::new();
+    for (i, it) in a.iter().enumerate().filter(|(i, _)| pairs.partner[*i].is_none()) {
+        alike.entry((it.name, it.kind.as_str())).or_default().0.push(i);
+    }
+    for (k, it) in b.iter().enumerate().filter(|(k, _)| !pairs.taken[*k]) {
+        alike.entry((it.name, it.kind.as_str())).or_default().1.push(k);
+    }
+    for (mut left, mut right) in alike.into_values() {
+        if left.len() != right.len() && left.len().saturating_mul(right.len()) <= MAX_COMPARED {
+            // Each of the shorter list takes the nearest of the longer one.
+            let nearest = |from: &[usize], to: &mut Vec<usize>, away: &dyn Fn(usize, usize) -> f64| -> Vec<usize> {
+                let one = |&at: &usize| {
+                    let best = (0..to.len()).min_by(|&x, &y| away(at, to[x]).total_cmp(&away(at, to[y])))?;
+                    Some(to.remove(best))
+                };
+                from.iter().filter_map(one).collect()
+            };
+            if left.len() < right.len() {
+                right = nearest(&left, &mut right, &|i, k| a[i].away(&b[k]));
+            } else {
+                left = nearest(&right, &mut left, &|k, i| a[i].away(&b[k]));
+            }
+        }
+        for (i, k) in left.into_iter().zip(right) {
+            pairs.partner[i] = Some(k);
+            pairs.taken[k] = true;
+        }
+    }
+    let added = (0..b.len()).filter(|k| !pairs.taken[*k]).map(|k| (None, Some(k)));
+    pairs.partner.iter().enumerate().map(|(i, k)| (Some(i), *k)).chain(added).collect()
 }
 
 fn item_path(path: &str, i: usize, it: &Item) -> String {

@@ -174,6 +174,12 @@ impl<'a> Ex<'a> {
     }
 }
 
+/// Is a stroke style of this kind an element of the package? The other kinds can't be named.
+pub(super) fn has_element(kind: &designcraft_doc::StrokeType) -> bool {
+    use designcraft_doc::StrokeType;
+    matches!(kind, StrokeType::Stripes { .. } | StrokeType::Dashed { .. } | StrokeType::Dotted)
+}
+
 const STROKE_STYLES: &[&str] = &[
     "Triple_Stroke",
     "ThickThinThick",
