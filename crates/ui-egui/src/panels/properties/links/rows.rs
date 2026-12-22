@@ -650,6 +650,20 @@ pub(crate) struct Line<'m> {
     pub open: bool,
 }
 
+/// What the columns are measured from beside the rows. The widths the user gave them aren't in it: a column is measured
+/// at its content's width whatever width it was given, and dragging an edge would measure every row in each pass.
+#[derive(Hash)]
+pub(crate) struct Setup<'a> {
+    /// A thumbnail stands before each name.
+    pub thumbnails: bool,
+    /// The columns shown, in order: only they are measured.
+    pub columns: Vec<&'static str>,
+    /// The column sorted by, whose header holds a mark, and whether it is descending.
+    pub sort: Option<(&'static str, bool)>,
+    /// The language of the headers.
+    pub lang: &'a str,
+}
+
 /// The lines of the list in display order.
 #[derive(Clone, Debug)]
 pub(crate) struct Lines<'m> {
@@ -675,10 +689,10 @@ impl<'m> Lines<'m> {
         }
     }
 
-    /// The lines with a thumbnail before each name when `on`, which moves the name.
-    pub fn thumbnails(mut self, on: bool) -> Self {
+    /// The lines as the list shows them, from `setup`.
+    pub fn shown_in(mut self, setup: &Setup<'_>) -> Self {
         let mut hasher = DefaultHasher::new();
-        (self.revision, on).hash(&mut hasher);
+        (self.revision, setup).hash(&mut hasher);
         self.revision = hasher.finish();
         self
     }
@@ -718,7 +732,7 @@ impl DisplayOrder<LinkKey> for Lines<'_> {
         self.lines.get(at).map(|line| Cow::Borrowed(line.row.name.as_str()))
     }
 
-    /// Everything a row is measured from: the list keeps its columns' widths while this stays.
+    /// Everything the rows and headers are measured from: the list keeps its columns' widths while this stays.
     fn revision(&self) -> Option<u64> {
         Some(self.revision)
     }
@@ -831,36 +845,49 @@ mod tests {
     /// that changes none must not.
     #[test]
     fn the_lines_have_another_revision_when_what_they_show_changes_and_only_then() {
-        let revision = |values: Vec<Value>, sort: Option<&ColumnSort>, open: &[u64], lang: &str, height: f32, thumbnails: bool| {
-            let open: HashSet<AssetId> = open.iter().copied().map(AssetId).collect();
-            Model::new(&Arc::new(values), sort, lang).lines(&open, height).thumbnails(thumbnails).revision()
-        };
+        const SHOWN: [&str; 2] = ["name", "status"];
+        let revision =
+            |values: Vec<Value>, sort: Option<&ColumnSort>, open: &[u64], height: f32, thumbnails: bool, columns: &[&'static str], lang: &str| {
+                let open: HashSet<AssetId> = open.iter().copied().map(AssetId).collect();
+                let sort_mark = sort.and_then(|sort| Some((Column::of(&sort.key)?.id(), sort.descending)));
+                let setup = Setup { thumbnails, columns: columns.to_vec(), sort: sort_mark, lang };
+                Model::new(&Arc::new(values), sort, lang).lines(&open, height).shown_in(&setup).revision()
+            };
         let edited = |at: usize, key: &str, value: Value| {
             let mut values = values();
             values[at][key] = value;
             values
         };
+        let listed = |values: Vec<Value>| revision(values, None, &[], 34.0, true, &SHOWN, "");
+        let sorted = |values: Vec<Value>, sort: Option<ColumnSort>| revision(values, sort.as_ref(), &[], 34.0, true, &SHOWN, "");
         let mut layer = values();
         layer[0]["uses"][1]["layer"] = json!("Photos");
         let by_name = next_sort(None, &Column::Name.key());
         let seen = [
-            revision(values(), None, &[], "", 34.0, true),
-            revision(edited(1, "status", json!("modified")), None, &[], "", 34.0, true),
+            listed(values()),
+            listed(edited(1, "status", json!("modified"))),
             // Both say "Up to date": only one has an icon.
-            revision(edited(1, "autoEmbedded", json!(true)), None, &[], "", 34.0, true),
-            revision(edited(1, "colorSpace", json!("CMYK")), None, &[], "", 34.0, true),
-            revision(layer, None, &[], "", 34.0, true),
-            revision(values(), by_name.as_ref(), &[], "", 34.0, true),
-            revision(values(), None, &[1], "", 34.0, true),
-            revision(values(), None, &[4], "", 34.0, true),
-            revision(values(), None, &[], "ru", 34.0, true),
-            revision(values(), None, &[], "", 22.0, true),
-            revision(values(), None, &[], "", 34.0, false),
+            listed(edited(1, "autoEmbedded", json!(true))),
+            listed(edited(1, "colorSpace", json!("CMYK"))),
+            listed(layer),
+            sorted(values(), by_name.clone()),
+            revision(values(), None, &[1], 34.0, true, &SHOWN, ""),
+            revision(values(), None, &[4], 34.0, true, &SHOWN, ""),
+            revision(values(), None, &[], 34.0, true, &SHOWN, "ru"),
+            revision(values(), None, &[], 22.0, true, &SHOWN, ""),
+            revision(values(), None, &[], 34.0, false, &SHOWN, ""),
+            revision(values(), None, &[], 34.0, true, &["name", "status", "layer"], ""),
+            revision(values(), None, &[], 34.0, true, &["status", "name"], ""),
         ];
         assert_eq!(seen.iter().collect::<HashSet<_>>().len(), seen.len(), "{seen:?}");
-        assert_eq!(revision(values(), None, &[], "", 34.0, true), seen[0], "the same links listed again");
+        assert_eq!(listed(values()), seen[0], "the same links listed again");
         // Only Link Info shows it.
-        assert_eq!(revision(edited(1, "createdAt", json!(1)), None, &[], "", 34.0, true), seen[0]);
+        assert_eq!(listed(edited(1, "createdAt", json!(1))), seen[0]);
+
+        // One link has one order: only the header's mark tells the sorts apart.
+        let one = || values().into_iter().take(1).collect::<Vec<Value>>();
+        let marks = [None, by_name.clone(), next_sort(by_name.as_ref(), &Column::Name.key())].map(|sort| sorted(one(), sort));
+        assert_eq!(marks.iter().collect::<HashSet<_>>().len(), marks.len(), "{marks:?}");
     }
 
     #[test]

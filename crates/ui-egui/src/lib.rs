@@ -156,7 +156,7 @@ struct PendingDrop {
     /// Which drop this file came with: files of one raw input share it, so drops that arrive
     /// before the same UI pass stay separate.
     batch: u64,
-    // A window without a canvas (e.g. a floating panel) has different placement semantics.
+    /// The window it was dropped on. Only the main window has a canvas.
     viewport: egui::ViewportId,
     generation: InputGeneration,
 }

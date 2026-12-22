@@ -5,7 +5,7 @@
 //! `store.of(doc).bound()`, call [`ListSelection::settle`] right after the list, and build its commands from
 //! [`ListSelection::keys`] or [`ListSelection::targets`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use craft_behavior::Selection;
@@ -179,10 +179,12 @@ impl<K: Clone + Eq + Hash> ListSelection<K> {
     /// The pick order after the list changed the items: keys still selected keep their place, new ones follow in the
     /// order the change listed them (a toggle appends, a range lists from its anchor).
     fn sync(&mut self) {
-        let items = &self.selection.items;
+        // By hash: Select All in a list of a thousand rows brings a thousand keys here in every pass.
+        let items: HashSet<&K> = self.selection.items.iter().collect();
         self.order.retain(|key| items.contains(key));
-        for key in items {
-            if !self.order.contains(key) {
+        let mut ordered: HashSet<K> = self.order.iter().cloned().collect();
+        for key in &self.selection.items {
+            if ordered.insert(key.clone()) {
                 self.order.push(key.clone());
             }
         }

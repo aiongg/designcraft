@@ -22,7 +22,7 @@ use egui::{Color32, Rect, pos2};
 use super::columns::{self, Column, next_sort};
 use super::menu::{self, Actions, Run};
 use super::pass::{self, Draft, LinkedStory, Listed, Outcome, Pass};
-use super::rows::{Line, LinkStatus, Model};
+use super::rows::{Line, LinkStatus, Model, Setup};
 use super::{LinkKey, RowSize, footer, info, proxy_thumb};
 use crate::DesignApp;
 use crate::i18n::{tr, tr_context};
@@ -148,8 +148,10 @@ fn list<'m>(app: &DesignApp, ui: &mut egui::Ui, listed: &'m Listed, draft: &mut 
         measuring: pass::measuring(ui),
         selected_ink: crate::theme::Tokens::get(ui.ctx()).on_row_selected,
     };
-    let lines = model.lines(&draft.view.open, look.size.height()).thumbnails(look.thumbnails);
     let saved = columns::layout(draft.columns.as_ref());
+    let sort = draft.view.sort.as_ref().and_then(|sort| Some((Column::of(&sort.key)?.id(), sort.descending)));
+    let setup = Setup { thumbnails: look.thumbnails, columns: columns::shown(&saved), sort, lang };
+    let lines = model.lines(&draft.view.open, look.size.height()).shown_in(&setup);
     let mut arranged = saved.clone();
     let list_id = pass::list_id(doc);
     let mut names = listed.names.clone();

@@ -1,0 +1,17 @@
+[package]
+name = "designcraft-psd-composite"
+description = "Flattens the layers of a parsed PSD or PSB file for a chosen set of visible layers, in the file's own colour mode, and reads its layer comps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-fill-blend = { workspace = true }
+craft-psd = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+craft-psd = { workspace = true, features = ["test-support"] }

@@ -293,7 +293,9 @@ impl DesignApp {
         // file keeps the pointer it was dropped at, or the system's from when it arrived. Separate
         // drops stay separate, so a single image still fills the frame it was dropped on.
         for batch in drops.chunk_by(|a, b| a.batch == b.batch) {
-            self.open_dropped_batch(batch.iter().map(|d| (d.path.clone(), d.pointer.or(d.system))).collect());
+            // A position in another window, such as a floating panel's, says nothing about the canvas.
+            let point = |d: &crate::PendingDrop| if d.viewport == egui::ViewportId::ROOT { d.pointer.or(d.system) } else { None };
+            self.open_dropped_batch(batch.iter().map(|d| (d.path.clone(), point(d))).collect());
         }
     }
 

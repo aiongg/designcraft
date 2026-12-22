@@ -198,7 +198,7 @@ fn check(routes: &[Route]) {
             for case in 0..8usize {
                 let [replace, ask, waiting] = [1, 2, 4].map(|bit| case & bit != 0);
                 // Each route and kind meets both, in half of its cases.
-                let captions = (r + k + case.count_ones() as usize) % 2 == 0;
+                let captions = (r + k + case.count_ones() as usize).is_multiple_of(2);
                 let options = matches!(route, WithOptions | BrowserWithOptions);
                 // The switch adds nothing to Place with Options, and without a dialog no pages are chosen.
                 if (options && ask) || (*kind == Kind::Paged(3) && !options && !ask) {
