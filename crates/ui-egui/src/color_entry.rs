@@ -610,9 +610,9 @@ pub(crate) fn document_rgb(shown: Srgba) -> [f32; 3] {
 /// The document colour that shows as `picked`, a colour of the screen, in the steps the fields of `mode` show: inks in
 /// CMYK mode, else the document's own RGB numbers.
 pub(crate) fn screen_color(mode: EntryMode, picked: Srgba) -> Color {
+    let cms = cms::active();
+    let shown = [picked.r, picked.g, picked.b].map(|v| v.clamp(0.0, 1.0));
     if mode == EntryMode::Cmyk {
-        let cms = cms::active();
-        let shown = [picked.r, picked.g, picked.b].map(|v| v.clamp(0.0, 1.0));
         let [c, m, y, k] = cms.srgb_to_cmyk(shown, cms.settings().intent).map(|v| (v * 100.0).round() / 100.0);
         Color::cmyk(c, m, y, k)
     } else {
