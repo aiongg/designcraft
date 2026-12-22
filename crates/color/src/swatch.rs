@@ -283,6 +283,22 @@ fn resolve_depth(swatches: &[Swatch], name: &str, tint: f32, depth: u8) -> Optio
     Some(apply_tint(base, tint))
 }
 
+/// How far apart each value of two Lab colours may be for them to share an unnamed swatch.
+const LAB_SAME: f32 = 0.05;
+
+/// Whether two colours can share an unnamed swatch: the same model with the same numbers, CMYK to a whole percent, RGB
+/// and grey to one step in 255, and Lab, whose values stay as entered, to within [`LAB_SAME`].
+pub fn same_unnamed(a: Color, b: Color) -> bool {
+    let same = |a: &[f32], b: &[f32], steps: f32| a.iter().zip(b).all(|(a, b)| (a * steps).round() == (b * steps).round());
+    match (a, b) {
+        (Color::Cmyk { c, m, y, k }, Color::Cmyk { c: c2, m: m2, y: y2, k: k2 }) => same(&[c, m, y, k], &[c2, m2, y2, k2], 100.0),
+        (Color::Rgb { r, g, b }, Color::Rgb { r: r2, g: g2, b: b2 }) => same(&[r, g, b], &[r2, g2, b2], 255.0),
+        (Color::Gray { k }, Color::Gray { k: k2 }) => same(&[k], &[k2], 255.0),
+        (Color::Lab { l, a, b }, Color::Lab { l: l2, a: a2, b: b2 }) => [l - l2, a - a2, b - b2].iter().all(|d| d.abs() <= LAB_SAME),
+        _ => false,
+    }
+}
+
 pub fn resolve_gradient<'a>(swatches: &'a [Swatch], name: &str) -> Option<&'a Gradient> {
     match &swatches.iter().find(|s| s.name == name)?.value {
         SwatchValue::Gradient { gradient } => Some(gradient),
