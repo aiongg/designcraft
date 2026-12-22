@@ -920,8 +920,8 @@ pub struct Session {
     /// The focus cell (row, column) of the cell range the last `table.extendSelection` made, with
     /// that range and the document revision after it. Any other selection change makes it stale.
     pub(crate) cell_focus: Option<(designcraft_doc::TableSel, u64, (usize, usize))>,
-    /// The open Object Library (File › New / Open Library).
-    pub library: Option<cmd::library::Library>,
+    /// The open Object Libraries (File › New / Open Library).
+    pub libraries: cmd::library::Libraries,
     /// The open book (File › Open Book).
     pub book: Option<cmd::book::Book>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1024,7 +1024,7 @@ impl Session {
             typing_format: None,
             line_end_caret: None,
             cell_focus: None,
-            library: None,
+            libraries: Default::default(),
             conveyor: Vec::new(),
             book: None,
             #[cfg(not(target_arch = "wasm32"))]

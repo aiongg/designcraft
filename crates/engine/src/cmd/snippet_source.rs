@@ -100,6 +100,11 @@ impl SnippetSource {
         (self.bounds.width(), self.bounds.height())
     }
 
+    /// The objects' union where the snippet has them.
+    pub(crate) fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
     /// How far the objects move on spread `spread` of `d` when the top left of their union goes to `at`, or, without it,
     /// when they go where they were on their own spread. `None` when `d` has no such spread.
     pub(crate) fn offset(&self, d: &Document, spread: SpreadRef, at: Option<Point>) -> Option<Vec2> {

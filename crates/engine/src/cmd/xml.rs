@@ -986,7 +986,8 @@ pub(super) fn adopt_elements(d: &mut Document, copied: Vec<CopiedElement>, paren
     d.materialize_structure();
     for (k, element) in copied.into_iter().enumerate() {
         ensure_tag(d, &element.tag);
-        let node = match d.xml.elements.iter().find(|(_, stored)| stored.content == element.content).map(|(id, _)| *id) {
+        let stored = d.xml.elements.iter().find(|(_, stored)| stored.content == element.content).map(|(id, _)| *id);
+        let node = match stored {
             Some(id) => id,
             // Its frames have no tag of their own.
             None => {

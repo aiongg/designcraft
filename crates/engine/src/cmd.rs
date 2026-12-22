@@ -261,6 +261,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(color_theme::specs());
         v.extend(changes::specs());
         v.extend(conditions::specs());
+        v.extend(library::commands::specs());
         v.extend(library::specs());
         v.extend(lists::specs());
         v.extend(linked::specs());

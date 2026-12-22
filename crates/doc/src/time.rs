@@ -26,6 +26,13 @@ pub fn utc_parts(secs: i64, nanos: u32) -> (i64, NaiveDateTime) {
     (y, d.and_time(t))
 }
 
+/// Days since 1970-01-01 of a date written `YYYY-MM-DD`. `None` for other text and for days that aren't in the calendar.
+pub fn iso_days(text: &str) -> Option<i64> {
+    let written = text.len() == 10 && text.bytes().enumerate().all(|(i, b)| if matches!(i, 4 | 7) { b == b'-' } else { b.is_ascii_digit() });
+    let date = NaiveDate::parse_from_str(text, "%Y-%m-%d").ok().filter(|_| written)?;
+    Some(i64::from(date.num_days_from_ce()) - 719_163)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1284,7 +1284,7 @@ mod framework_action_tests {
         let first = first.unwrap();
         app.run("conveyor.collect", json!({"ids": [first.0]})).unwrap();
         app.run("selection.set", json!({"ids": []})).unwrap();
-        assert!(app.session.library.as_ref().unwrap().path.is_none(), "this fixture can never write a library file");
+        assert!(app.session.libraries.front().unwrap().path.is_none(), "this fixture can never write a library file");
         (harness(app), first)
     }
 
@@ -1315,14 +1315,14 @@ mod framework_action_tests {
         let journal = h.state().app.session.journal.len();
         click(&mut h, &deletes[1]);
         assert_eq!(&h.state().app.session.journal[journal..], &[("library.remove".to_string(), json!({"index": 1}))]);
-        let items = &h.state().app.session.library.as_ref().unwrap().items;
+        let items = &h.state().app.session.libraries.front().unwrap().items;
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].description, "first", "the other same-named row remains");
         assert_eq!(h.state().app.session.active().unwrap().history.undo.len(), undo, "library removal keeps its existing non-document undo policy");
         idle(&mut h, 5);
         assert_eq!(h.state().app.session.journal.len(), journal + 1, "idle frames never delete the remaining row");
-        assert_eq!(h.state().app.session.library.as_ref().unwrap().items.len(), 1);
-        assert!(h.state().app.session.library.as_ref().unwrap().path.is_none());
+        assert_eq!(h.state().app.session.libraries.front().unwrap().items.len(), 1);
+        assert!(h.state().app.session.libraries.front().unwrap().path.is_none());
     }
 
     #[test]
@@ -1340,7 +1340,7 @@ mod framework_action_tests {
             click(&mut h, &add);
             idle(&mut h, 3);
             assert_eq!(h.state().app.session.journal.len(), journal);
-            assert!(h.state().app.session.library.as_ref().unwrap().items.is_empty());
+            assert!(h.state().app.session.libraries.front().unwrap().items.is_empty());
         }
         let (mut h, first) = fixture();
         let clear = only(&h, "Clear");
@@ -1356,15 +1356,15 @@ mod framework_action_tests {
         idle(&mut h, 2);
         let add = only(&h, "Add Selection");
         assert!(!add.facts.as_ref().unwrap().disabled);
-        let before = h.state().app.session.library.as_ref().unwrap().items.len();
+        let before = h.state().app.session.libraries.front().unwrap().items.len();
         let journal = h.state().app.session.journal.len();
         tab_to(&mut h, &add);
         key(&mut h, Key::Enter);
         assert_eq!(&h.state().app.session.journal[journal..], &[("library.add".to_string(), json!({}))]);
-        assert_eq!(h.state().app.session.library.as_ref().unwrap().items.len(), before + 1);
+        assert_eq!(h.state().app.session.libraries.front().unwrap().items.len(), before + 1);
         idle(&mut h, 5);
         assert_eq!(h.state().app.session.journal.len(), journal + 1);
-        assert_eq!(h.state().app.session.library.as_ref().unwrap().items.len(), before + 1);
+        assert_eq!(h.state().app.session.libraries.front().unwrap().items.len(), before + 1);
     }
 
     #[test]

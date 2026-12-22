@@ -91,7 +91,12 @@ pub(super) fn has_objects(s: &Session) -> std::result::Result<(), String> {
 pub(super) fn snippet_export(s: &mut Session, p: &Value) -> Result<Value> {
     let path = str_param(p, "path");
     let form = Form::param(p, path, EXPORT)?;
-    let Written { bytes, items, warnings } = selection_snippet(s, form, path)?;
+    delivered(selection_snippet(s, form, path)?, path)
+}
+
+/// Writes `written` to the file `path`, or answers with its bytes as `base64` when there is none.
+pub(crate) fn delivered(written: Written, path: Option<&str>) -> Result<Value> {
+    let Written { bytes, items, warnings } = written;
     let mut r = json!({"bytes": bytes.len(), "items": items, "warnings": warnings});
     match path {
         Some(path) => {
