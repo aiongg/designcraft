@@ -2788,6 +2788,7 @@ version = "0.23.0"
 dependencies = [
  "caseless",
  "craft-atomic",
+ "craft-cms",
  "craft-csv",
  "craft-docpath",
  "craft-file-formats",

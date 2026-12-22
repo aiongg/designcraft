@@ -19,6 +19,7 @@ use super::{EngineError, Result, Session, bad};
 pub const PDF_KEYS: &[&str] = &[
     "spreads",
     "bleed",
+    "slug",
     "marks",
     "standard",
     "compressImages",
@@ -39,6 +40,7 @@ pub const PDF_KEYS: &[&str] = &[
 pub const PRINT_KEYS: &[&str] = &[
     "spreads",
     "bleed",
+    "slug",
     "marks",
     "standard",
     "compressImages",
@@ -63,6 +65,22 @@ pub const PRINT_KEYS: &[&str] = &[
     "asBitmap",
     "bitmapResolution",
     "pagesPerJob",
+    "layers",
+    "nonPrinting",
+    "printBlankPages",
+    "guides",
+    "inks",
+    "flip",
+    "negative",
+    "plateResolution",
+    "separationsOutput",
+    "simulateOverprint",
+    "paper",
+    "orientation",
+    "position",
+    "scale",
+    "tile",
+    "thumbnails",
 ];
 
 /// Keys chosen for one job or one machine, never stored. `media` is `file.print`'s paper key;
@@ -73,6 +91,8 @@ pub(super) const PER_JOB_KEYS: &[&str] = &[
     "separateSizes",
     "passThrough",
     "tileZeroPoint",
+    "paperSize",
+    "imageable",
     "pages",
     "pageNumbering",
     "layouts",
@@ -145,8 +165,11 @@ pub fn from_params(s: &Session, kind: OutputKind, id: &str, v: &Value, unknown: 
     if kind == OutputKind::Print {
         let spreads = obj.get("spreads").and_then(Value::as_bool).unwrap_or(false);
         crate::cmd::print::PageOrder::parse(id, &obj, spreads)?;
+        crate::cmd::print::bool_opt(id, &obj, "printBlankPages", true)?;
         crate::cmd::print::bitmap::resolution(id, &obj)?;
         crate::cmd::print::groups::pages_per_job(id, &obj)?;
+        crate::cmd::print::separation::Separation::parse(id, &obj)?;
+        crate::cmd::print::paper::SheetKeys::parse(id, &obj)?;
         crate::cmd::print::build_job(id, &obj, String::new(), None)?;
     }
     Ok(OutputParams(m))
@@ -304,6 +327,7 @@ fn resolve(
         (None, false) => Map::new(),
     };
     crate::cmd::print::color::settle_stored(&mut merged, given);
+    crate::cmd::print::paper::settle_stored(&mut merged, given);
     for (k, v) in given {
         if k != "preset" && k != "useDocumentSettings" {
             merge_setting(&mut merged, k, v);
@@ -331,6 +355,7 @@ fn stored_base(s: &Session, kind: OutputKind, id: &str, stored: &Map<String, Val
     // this build doesn't know stays in the trial so it is still refused.
     let mut trial = stored.clone();
     crate::cmd::print::color::settle_stored(&mut trial, given);
+    crate::cmd::print::paper::settle_stored(&mut trial, given);
     for (k, v) in given {
         if k != "preset" && k != "useDocumentSettings" && keys(kind).contains(&k.as_str()) {
             merge_setting(&mut trial, k, v);

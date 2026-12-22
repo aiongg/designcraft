@@ -9,18 +9,49 @@ pub fn export_pdf(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<Ve
 }
 
 /// One output page: a document page or a spread, in spread coordinates.
-pub(crate) struct Sheet {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sheet {
+    /// The spread it shows (0-based).
     pub spread: usize,
+    /// The document pages it shows (0-based), in the order the spread lists them.
+    pub pages: Vec<usize>,
+    /// The page, or the pages of the spread together: the TrimBox.
     pub trim: Rect,
+    /// `trim` with the bleed the export draws: the BleedBox.
     pub bleed: Rect,
+    /// `trim` with the slug area and the bleed, when the export includes the slug: what lies in it prints.
+    pub slug: Option<Rect>,
+    /// What the marks reach, when any is on.
+    pub marks: Option<Rect>,
+    /// The whole output page: the MediaBox.
     pub media: Rect,
     /// Page name(s) for the page-information mark.
     pub label: String,
 }
 
+impl Sheet {
+    /// The part that page content is drawn in: the slug area when it is included, else the bleed.
+    pub(crate) fn shown(&self) -> Rect {
+        self.slug.unwrap_or(self.bleed)
+    }
+
+    /// Distance from the page to its marks: their offset, but never inside the bleed.
+    pub fn mark_start(&self, marks: &crate::Marks) -> f64 {
+        let (trim, bleed) = (self.trim, self.bleed);
+        mark_start(marks, [trim.y0 - bleed.y0, bleed.y1 - trim.y1, trim.x0 - bleed.x0, bleed.x1 - trim.x1])
+    }
+}
+
+/// How long a crop mark is, and how deep the band around the page that holds the marks.
 pub(crate) const MARK_LEN: f64 = 18.0;
-/// Room left between the end of the marks and the sheet's edge.
-pub(crate) const MARK_CLEARANCE: f64 = 6.0;
+
+/// The longest side of a PDF page, in points (200 in).
+const MAX_PAGE_SIDE: f64 = 14_400.0;
+
+/// `r` grown on each side (top, bottom, left, right).
+pub(super) fn outset(r: Rect, [top, bottom, left, right]: [f64; 4]) -> Rect {
+    Rect::new(r.x0 - left, r.y0 - top, r.x1 + right, r.y1 + bottom)
+}
 
 /// Whether a layer's items go into the PDF.
 pub fn layer_exported(layer: &designcraft_doc::Layer) -> bool {
@@ -88,7 +119,9 @@ pub(crate) fn exported_items(doc: &Document, si: usize) -> Vec<(Affine, &Item)> 
 /// page shows, on an exported layer, neither hidden nor non-printing, paints anything on the page.
 /// Painting is a fill or a stroke, a placed graphic, rules between text columns, or text that
 /// shows ([`story_paints`]); an object that only partly lies on the page counts. The text isn't
-/// composed here, so every frame of a story that paints counts. True for a page that doesn't exist.
+/// composed here, so every frame of a story that paints counts. Guides and marks don't count. True
+/// for a page that doesn't exist. For an export with another [`ExportScope`](crate::ExportScope),
+/// ask about the document that scope makes.
 pub fn page_is_blank(doc: &Document, si: usize, pi: usize) -> bool {
     let Some(sp) = doc.spreads.get(si) else { return true };
     let Some(page) = sp.pages.get(pi) else { return true };
@@ -216,10 +249,12 @@ pub(super) fn bleed_lr(side: PageSide, b: [f64; 4]) -> (f64, f64) {
 
 /// The spread each exported PDF page shows (in page order).
 pub fn sheet_spreads(doc: &Document, opts: &PdfOptions) -> Vec<usize> {
-    sheets(doc, opts).map(|v| v.iter().map(|s| s.spread).collect()).unwrap_or_default()
+    page_sheets(doc, opts).map(|v| v.iter().map(|s| s.spread).collect()).unwrap_or_default()
 }
 
-pub(super) fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
+/// The output pages an export of `doc` with `opts` writes, in order, with their boxes. The export itself takes them from
+/// here, so what is worked out from them agrees with the PDF.
+pub fn page_sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
     let count = doc.page_count();
     let pages: Vec<usize> = match &opts.pages {
         Some(v) => v.clone(),
@@ -232,12 +267,14 @@ pub(super) fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
         return Err(PdfError::BadPage(bad.saturating_add(1)));
     }
     let b = used_bleed(doc, opts);
+    let slug = opts.slug_amounts(doc);
     let mut out: Vec<Sheet> = Vec::new();
     let mut seen_spreads: Vec<usize> = Vec::new();
     for abs in pages {
         let (si, pi) = doc.page_loc(abs).ok_or(PdfError::BadPage(abs.saturating_add(1)))?;
         let sp: &Spread = &doc.spreads[si];
-        let (trim, l, r, label) = if opts.spreads {
+        // The sides of the pages at the left and right edges: inside and outside amounts follow them.
+        let (pages, trim, left_side, right_side, label) = if opts.spreads {
             if seen_spreads.contains(&si) {
                 continue;
             }
@@ -245,36 +282,50 @@ pub(super) fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
             let first = doc.first_page_of_spread(si);
             // The outer edges by position: a right-to-left spread lists its right page first.
             let outer = sp.outer_page_indices();
-            let (l, _) = outer.and_then(|(l, _)| sp.pages.get(l)).map(|p| bleed_lr(p.side, b)).unwrap_or((b[2], b[3]));
-            let (_, r) = outer.and_then(|(_, r)| sp.pages.get(r)).map(|p| bleed_lr(p.side, b)).unwrap_or((b[2], b[3]));
-            let names: Vec<String> = (0..sp.pages.len()).map(|i| doc.page_name(first + i)).collect();
-            (sp.bounds(), l, r, names.join("–"))
+            let left = outer.and_then(|(l, _)| sp.pages.get(l)).map_or(PageSide::Single, |p| p.side);
+            let right = outer.and_then(|(_, r)| sp.pages.get(r)).map_or(PageSide::Single, |p| p.side);
+            let pages: Vec<usize> = (first..first + sp.pages.len()).collect();
+            let names: Vec<String> = pages.iter().map(|&page| doc.page_name(page)).collect();
+            (pages, sp.bounds(), left, right, names.join("–"))
         } else {
             let p = &sp.pages[pi];
-            let (l, r) = bleed_lr(p.side, b);
-            (p.bounds(), l, r, doc.page_name(abs))
+            (vec![abs], p.bounds(), p.side, p.side, doc.page_name(abs))
         };
-        let bleed = Rect::new(trim.x0 - l, trim.y0 - b[0], trim.x1 + r, trim.y1 + b[1]);
-        let media = if opts.marks.any() {
-            let m = mark_start(&opts.marks, b) + MARK_LEN + MARK_CLEARANCE;
-            trim.inflate(m, m)
-        } else {
-            bleed
-        };
-        out.push(Sheet { spread: si, trim, bleed, media, label });
+        let by_side = |amounts: [f64; 4]| [amounts[0], amounts[1], bleed_lr(left_side, amounts).0, bleed_lr(right_side, amounts).1];
+        let (bleed, slug) = (by_side(b), slug.map(by_side));
+        let media = outset(trim, crate::marks::print_margins(&opts.marks, bleed, slug));
+        if media != trim && media.width().max(media.height()) > MAX_PAGE_SIDE {
+            return Err(PdfError::PageTooLarge);
+        }
+        out.push(Sheet {
+            spread: si,
+            pages,
+            trim,
+            bleed: outset(trim, bleed),
+            slug: slug.map(|slug| outset(trim, slug).union(outset(trim, bleed))),
+            marks: marks_extent(&opts.marks, trim, bleed),
+            media,
+            label,
+        });
     }
     Ok(out)
 }
 
-/// The bleed this export draws around a page (top, bottom, inside, outside): the document's, or
-/// none.
+/// The bleed this export draws around a page (top, bottom, inside, outside): the document's, its
+/// own, or none.
 pub(crate) fn used_bleed(doc: &Document, opts: &PdfOptions) -> [f64; 4] {
-    doc.settings.bleed.map(|v| if opts.bleed { v.max(0.0) } else { 0.0 })
+    opts.bleed_amounts(doc)
 }
 
 /// Distance from the trim edge where marks start: the offset, but never inside the bleed.
 pub(crate) fn mark_start(marks: &crate::Marks, bleed: [f64; 4]) -> f64 {
     bleed.iter().copied().fold(marks.offset.max(0.0), f64::max)
+}
+
+/// What `marks` reach around `trim`, none without a mark. `bleed` is on each side of the trim, in any order.
+pub(crate) fn marks_extent(marks: &crate::Marks, trim: Rect, bleed: [f64; 4]) -> Option<Rect> {
+    let reach = mark_start(marks, bleed) + MARK_LEN;
+    marks.any().then(|| trim.inflate(reach, reach))
 }
 
 /// Whether an export is CMYK print output: transparency blends in CMYK, in the document's CMYK
@@ -308,7 +359,8 @@ pub fn export_pdf_with_report(doc: &Document, cache: &Cache, opts: &PdfOptions) 
         let (doc, cache) = crate::text_as_black(doc, cache, black);
         return export_pdf_with_report(&doc, &cache, &PdfOptions { text_black: None, ..opts.clone() });
     }
-    write::guard(|| export_pdf_with_report_inner(doc, cache, opts, &designcraft_color::cms::for_document(&doc.color_profiles)))
+    let scoped = opts.scope.document(doc);
+    write::guard(|| export_pdf_with_report_inner(&scoped, cache, opts, &designcraft_color::cms::for_document(&doc.color_profiles)))
 }
 
 /// [`export_pdf_with_report`] with the colour settings of `cms` for the print output, rather than
@@ -347,7 +399,7 @@ fn add_form_fields(
     opts: &PdfOptions,
     interactive: bool,
 ) -> bool {
-    let fields = crate::forms::collect(doc, sheets);
+    let fields = if opts.form_fields { crate::forms::collect(doc, sheets) } else { Vec::new() };
     let media = if opts.media { crate::forms::collect_media(doc, sheets) } else { Vec::new() };
     let buttons = interactive && crate::forms::actions::any(doc, sheets);
     // The button pass also hides the widgets of form fields that start hidden.
@@ -443,7 +495,7 @@ fn never_shown_warnings(doc: &Document, sheets: &[Sheet]) -> Vec<String> {
 fn never_hidden_warnings(ex: &mut Exporter, doc: &Document, sheets: &[Sheet]) -> Vec<String> {
     let starts_off: std::collections::HashSet<designcraft_doc::ItemId> =
         crate::forms::actions::show_groups(doc, sheets).into_iter().filter(|&(_, visible)| !visible).map(|(id, _)| id).collect();
-    let views: Vec<(usize, Rect)> = sheets.iter().map(|sh| (sh.spread, sh.bleed)).collect();
+    let views: Vec<(usize, Rect)> = sheets.iter().map(|sh| (sh.spread, sh.shown())).collect();
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     ex.visit_drawn(&views, &mut |drawn| {
@@ -479,6 +531,31 @@ fn left_out_warning(doc: &Document, sheets: &[Sheet], opts: &PdfOptions, failed:
     })
 }
 
+/// The converter to the Output's CMYK destination, or `None` when the export keeps its colours or
+/// writes RGB (`srgb`: the destination is sRGB). A conversion the standard rules out is left out,
+/// with a warning.
+fn output_converter(
+    opts: &PdfOptions,
+    cms: &designcraft_color::cms::Cms,
+    srgb: bool,
+    warnings: &mut Vec<String>,
+) -> Result<Option<std::sync::Arc<crate::color_out::CmykConverter>>> {
+    match opts.standard {
+        Standard::PdfA2b if opts.output.conversion != crate::ColorConversion::None && !srgb => {
+            warnings.push("PDF/A: Output colour conversion was left out (PDF/A exports are RGB)".to_string());
+            Ok(None)
+        }
+        Standard::PdfA2b => Ok(None),
+        s if srgb => {
+            if s.is_pdfx() {
+                warnings.push(format!("{}: the sRGB destination was left out (PDF/X output is CMYK)", s.label()));
+            }
+            Ok(None)
+        }
+        _ => crate::color_out::CmykConverter::with_source(&opts.output, std::sync::Arc::new(cms.clone())),
+    }
+}
+
 /// `hide_field_text`: leave a form-field frame's text out of the page for its widget, and draw it
 /// instead when the fields can't be added (the export is redone once without this). The redo
 /// also writes buttons as links, without push-button fields or show/hide groups.
@@ -491,7 +568,7 @@ fn export_with_form_fields(
 ) -> Result<ExportReport> {
     crate::check_compression(&opts.compression)?;
     crate::check_output(&opts.output)?;
-    let sheets = sheets(doc, opts)?;
+    let sheets = page_sheets(doc, opts)?;
     let (version, archival) = match opts.standard {
         Standard::None => (PdfVersion::Pdf17, None),
         // PDF/X-1a starts as the PDF/X-4 print file, then is flattened.
@@ -503,20 +580,7 @@ fn export_with_form_fields(
     // Output: colour conversion to a CMYK destination; PDF/A stays RGB. Into sRGB the export
     // writes RGB only (`rgb_only`), which PDF/X can't be.
     let srgb = crate::srgb_destination(&opts.output);
-    let to_cmyk = match opts.standard {
-        Standard::PdfA2b if opts.output.conversion != crate::ColorConversion::None && !srgb => {
-            warnings.push("PDF/A: Output colour conversion was left out (PDF/A exports are RGB)".to_string());
-            None
-        }
-        Standard::PdfA2b => None,
-        s if srgb => {
-            if s.is_pdfx() {
-                warnings.push(format!("{}: the sRGB destination was left out (PDF/X output is CMYK)", s.label()));
-            }
-            None
-        }
-        _ => crate::color_out::CmykConverter::with_source(&opts.output, std::sync::Arc::new(cms.clone()))?,
-    };
+    let to_cmyk = output_converter(opts, cms, srgb, &mut warnings)?;
     let mut x1a_process = None;
     let (base, cmyk_icc) = if print_color(doc, opts) {
         // An output intent only for PDF/X, as in InDesign; a converting export blends in, and
@@ -553,7 +617,7 @@ fn export_with_form_fields(
         cache,
         composed: HashMap::new(),
         opts,
-        field_items: if hide_field_text && form_fields_exported(opts.standard) {
+        field_items: if hide_field_text && opts.form_fields && form_fields_exported(opts.standard) {
             crate::forms::field_items(doc, &sheets)
         } else {
             Default::default()
@@ -595,7 +659,7 @@ fn export_with_form_fields(
         text_area: None,
         para_tags: HashMap::new(),
     };
-    let views: Vec<(usize, Rect)> = sheets.iter().map(|sh| (sh.spread, sh.bleed)).collect();
+    let views: Vec<(usize, Rect)> = sheets.iter().map(|sh| (sh.spread, sh.shown())).collect();
     ex.placed_widths = ex.placed_widths_on(&views);
     if archival.is_some() {
         ex.warn("PDF/A: CMYK colours were converted to RGB (no CMYK output intent profile is available yet)");
@@ -627,14 +691,18 @@ fn export_with_form_fields(
         #[cfg(all(test, not(target_arch = "wasm32")))]
         unwind_tests::inject(&mut s);
         s.push_transform(&tf(Affine::translate(-sh.media.origin().to_vec2())));
-        ex.clip = sh.bleed;
-        if let Some(clip) = to_path(&sh.bleed.to_path(0.1)) {
+        ex.clip = sh.shown();
+        if let Some(clip) = to_path(&sh.shown().to_path(0.1)) {
             s.push_clip_path(&clip, &FillRule::NonZero);
             ex.spread(&mut s, sh.spread);
             s.pop();
         }
         if opts.tagged {
             s.start_tagged(ContentTag::Artifact(Artifact::new(ArtifactType::Page, None)));
+        }
+        let first = doc.first_page_of_spread(sh.spread);
+        for page in &sh.pages {
+            ex.guides(&mut s, sh.spread, page.saturating_sub(first));
         }
         ex.marks(&mut s, sh, &title, created);
         // Every glyph the pages use is drawn by now.

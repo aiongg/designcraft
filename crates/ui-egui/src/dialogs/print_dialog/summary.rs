@@ -34,7 +34,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
         rows.push(Param::section(tr(&text(&group["label"]))));
         for line in list(&group["lines"]) {
             let (key, value) = (text(&line["key"]), text(&line["value"]));
-            // The engine names a paper by its key; the queue's list has its label.
+            // The engine names a queue's own paper by its key; the queue's list has its label.
             let paper = if key == "media" { papers(d).iter().find(|(paper, _)| *paper == value) } else { None };
             let shown = match paper {
                 Some((_, label)) => label.clone(),

@@ -68,6 +68,6 @@ fn a_value_that_is_not_true_or_false_is_refused() {
         ("document.outputSettings", json!({"kind": "print", "settings": settings})),
     ] {
         let e = s.execute(id, &params).unwrap_err().to_string();
-        assert!(e.contains("`allSpotsToProcess` must be true or false"), "{id} {params}: {e}");
+        assert!(e.contains("`allSpotsToProcess` must be a boolean"), "{id} {params}: {e}");
     }
 }

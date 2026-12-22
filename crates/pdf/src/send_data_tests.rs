@@ -1,5 +1,5 @@
-//! What a print job leaves out or sends whole: placeholders, placed-image compression, complete
-//! fonts and picture pages.
+//! What a print job leaves out or sends whole: placeholders, placed-image compression and
+//! complete fonts.
 
 use std::sync::Arc;
 
@@ -19,23 +19,6 @@ fn png(side: u32) -> Vec<u8> {
 
 fn export(d: &Document, opts: &PdfOptions) -> ExportReport {
     export_pdf_with_report(d, &Cache::new(), opts).unwrap()
-}
-
-#[test]
-fn rgb_pages_hold_their_pixels_at_their_size() {
-    let pages = [(3u32, 2u32), (1, 4)].map(|(w, h)| {
-        let pixels: Vec<u8> = (0..w * h * 3).map(|n| (n * 11) as u8).collect();
-        RgbPage { points: (w as f32 * 10.0, h as f32 * 10.0), size: (w, h), pixels }
-    });
-    let want: Vec<Vec<u8>> = pages.iter().map(|page| page.pixels.clone()).collect();
-    let bytes = rgb_pdf(pages.into_iter().map(Ok), "Two pages").unwrap();
-    let mut images = image_xobjects(&bytes);
-    images.sort_by_key(|(_, samples)| samples.len());
-    let mut sorted = want;
-    sorted.sort_by_key(Vec::len);
-    assert_eq!(images, sorted.into_iter().map(|samples| ("DeviceRGB".to_string(), samples)).collect::<Vec<_>>());
-    let pdf = craft_pdf::syntax::Pdf::new(bytes).unwrap();
-    assert_eq!(pdf.pages().iter().map(|page| page.render_dimensions()).collect::<Vec<_>>(), [(30.0, 20.0), (10.0, 40.0)]);
 }
 
 #[test]

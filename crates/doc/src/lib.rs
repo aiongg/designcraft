@@ -40,6 +40,7 @@ pub mod page;
 pub mod page_range;
 mod placed_spots;
 pub mod presets;
+mod printed_parents;
 pub mod ruby;
 pub mod selection;
 mod slice;
@@ -216,7 +217,24 @@ impl Default for BaselineGrid {
     }
 }
 
+/// The most baseline grid lines drawn on a page: one per point of the tallest page (216 in).
+pub const MAX_BASELINES: usize = 216 * 72;
+
+/// Baseline grid lines inside a page, measured from its top: `start + n * increment` for n >= 0 (the bottom
+/// edge is not a line), `start` from [`BaselineGrid::origin`]. Lines above the page are skipped without
+/// walking them, however far up the start is.
+pub fn baseline_grid_lines(start: f64, increment: f64, height: f64) -> impl Iterator<Item = f64> {
+    let step = increment.max(1.0);
+    let first = if start < 0.0 { start.rem_euclid(step) } else { start };
+    (0..MAX_BASELINES).map(move |n| first + n as f64 * step).take_while(move |y| *y < height)
+}
+
 impl BaselineGrid {
+    /// The grid's lines on `page`, measured down from the page top.
+    pub fn lines(&self, page: &page::Page) -> impl Iterator<Item = f64> + use<> {
+        baseline_grid_lines(self.origin(page), self.increment, page.height)
+    }
+
     /// The first grid line on `page`, measured down from the page top: `start` from the top of
     /// the page or from its top margin. The other lines follow every `increment` below it.
     pub fn origin(&self, page: &page::Page) -> f64 {
@@ -1991,13 +2009,17 @@ impl Document {
         nums
     }
 
-    /// The displayed page name ("1", "iv", "A-3"…) for an absolute page index, per sections.
     /// The chapter number in its style (`3`, `III`, `c`, `03`).
     pub fn chapter_label(&self) -> String {
         self.settings.chapter_style.format(self.settings.chapter_number.max(1))
     }
 
+    /// The displayed page name ("1", "iv", "A-3"…) for an absolute page index, per sections. A parent page laid out for
+    /// print ([`Self::with_parent_pages`]) has its parent's name ("A-Parent").
     pub fn page_name(&self, abs: usize) -> String {
+        if let Some(parent) = self.laid_parent(abs) {
+            return parent.label();
+        }
         let Some(sec) = self.section_of(abs) else { return (abs + 1).to_string() };
         let num = sec.style.format(self.page_number(abs));
         if sec.include_prefix { format!("{}{}", sec.prefix, num) } else { num }

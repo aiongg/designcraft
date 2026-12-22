@@ -1,7 +1,9 @@
 use super::flatten::{flatten, interactive_effects_kept, rasterize_effects, rasterize_layered, shadow_masks, transparent, undecodable_in_effects};
 use super::formats::write_file;
-use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
+use super::marks_bleed::{bleed_param, marks_param, slug_param};
+use super::{EngineError, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
 use crate::cmd::print::graphics::{Fonts, SendData};
+use crate::cmd::print::scope;
 use designcraft_doc::FlattenerSettings;
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_pdf::{CompressionSettings, ImageCodec, ImageCompression, MonoCompression, OutputSettings};
@@ -146,18 +148,14 @@ fn all_spots_param(id: &str, p: &Value) -> Result<Option<bool>> {
     match p.get("allSpotsToProcess") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Bool(all)) => Ok(Some(*all)),
-        Some(_) => Err(bad(id, "`allSpotsToProcess` must be true or false")),
+        Some(_) => Err(bad(id, "`allSpotsToProcess` must be a boolean")),
     }
 }
 
 /// `doc` as job `p` of command `id` writes its inks: a copy with the Ink Manager's All Spots to
 /// Process replaced when `allSpotsToProcess` differs from it. The copy shares `doc`'s stories,
 /// spreads and styles, and no composition depends on inks, so both use one composition cache.
-pub(crate) fn job_document<'a>(
-    doc: &'a designcraft_doc::Document,
-    id: &str,
-    p: &Value,
-) -> Result<std::borrow::Cow<'a, designcraft_doc::Document>> {
+fn job_document<'a>(doc: &'a designcraft_doc::Document, id: &str, p: &Value) -> Result<std::borrow::Cow<'a, designcraft_doc::Document>> {
     Ok(match all_spots_param(id, p)? {
         Some(all) if all != doc.inks.all_to_process => {
             let mut copy = doc.clone();
@@ -176,21 +174,9 @@ pub(crate) fn options(p: &Value, page_count: usize) -> Result<PdfOptions> {
 pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfOptions> {
     let pages = pages_param(id, p, page_count)?;
     let spreads = p.get("spreads").and_then(Value::as_bool).unwrap_or(false);
-    let bleed = p.get("bleed").and_then(Value::as_bool).unwrap_or(false);
-    let marks = match p.get("marks") {
-        Some(Value::Bool(true)) => Marks::ALL,
-        Some(Value::Object(m)) => {
-            let b = |k: &str| m.get(k).and_then(Value::as_bool).unwrap_or(false);
-            Marks {
-                crop: b("crop"),
-                bleed: b("bleed"),
-                page_info: b("pageInfo"),
-                weight: m.get("weight").and_then(Value::as_f64).unwrap_or(0.25),
-                offset: m.get("offset").and_then(Value::as_f64).unwrap_or(6.0),
-            }
-        }
-        _ => Marks::NONE,
-    };
+    let (bleed, bleed_override) = bleed_param(id, p)?;
+    let slug = slug_param(id, p)?;
+    let marks = marks_param(id, p)?;
     let standard = match str_param(p, "standard") {
         Some(s) => Standard::parse(s).ok_or_else(|| bad(id, format!("unknown standard `{s}` (none, x4, x1a, a2b)")))?,
         None => Standard::None,
@@ -208,6 +194,8 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         pages,
         spreads,
         bleed,
+        bleed_override,
+        slug,
         marks,
         standard,
         compress_images,
@@ -222,6 +210,8 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         tagged: p.get("tagged").and_then(Value::as_bool).unwrap_or(false),
         media: p.get("media").and_then(Value::as_bool).unwrap_or(false),
         created,
+        scope: scope::scope(id, p)?,
+        guides: scope::guides(id, p)?,
         ..PdfOptions::default()
     })
 }
@@ -244,6 +234,7 @@ pub(crate) fn with_their_spreads(d: &designcraft_doc::Document, pages: &[usize])
 /// The selection is widened to the spreads it touches before the warnings are collected (noted
 /// in review).
 pub(crate) fn content_warnings(d: &designcraft_doc::Document, cache: &designcraft_compose::Cache, p: &Value) -> Result<Vec<String>> {
+    let d = &*options(p, d.page_count())?.scope.document(d);
     let pages = warned_pages(d, p)?;
     let mut out = crate::cmd::preflight::overset_warnings_in(d, cache, pages.as_deref());
     // Characters drawn as the font's missing-glyph box are in the file as boxes (#3339).
@@ -382,6 +373,11 @@ pub(crate) fn print_pdf(
         let (doc, cache) = designcraft_pdf::text_as_black(d, cache, black);
         return print_pdf(&doc, &cache, &PdfOptions { text_black: None, ..opts.clone() }, flatten_with);
     }
+    // Before anything looks at which objects print.
+    if opts.scope != Default::default() {
+        let scoped = opts.scope.document(d);
+        return print_pdf(&scoped, cache, &PdfOptions { scope: Default::default(), ..opts.clone() }, flatten_with);
+    }
     // Before the passes below draw any graphic into an image.
     let placeholders = opts.placeholder_graphics.then(|| d.with_placeholder_graphics());
     let d = placeholders.as_ref().unwrap_or(d);
@@ -397,7 +393,7 @@ pub(crate) fn print_pdf(
     let base: &designcraft_doc::Document = flattened.as_ref().map_or(d, |f| &f.0);
     let (layered, layer_count) = if opts.standard == Standard::PdfA2b { rasterize_layered(base)? } else { (None, 0) };
     let base2: &designcraft_doc::Document = layered.as_ref().unwrap_or(base);
-    let shadows = if x1a { shadow_masks(base2, cache, f64::from(opts.flatten_dpi)) } else { Default::default() };
+    let shadows = if x1a || opts.ink_shadows { shadow_masks(base2, cache, f64::from(opts.flatten_dpi)) } else { Default::default() };
     // The higher of both classes: an effects image has one resolution for all it shows.
     let placed_ppi = opts.placed_compression.as_ref().map(|c| c.color.ppi.max(c.gray.ppi));
     let (fx_doc, fx_count) = rasterize_effects(base2, cache, &shadows, placed_ppi);
@@ -432,6 +428,9 @@ pub(crate) fn print_pdf(
     }
     if fx_count > 0 {
         r.warnings.push(format!("{fx_count} object(s) with soft effects (shadows, glows, feathers, bevels) exported as images"));
+        if opts.ink_shadows {
+            r.warnings.push("Spot inks in the images of soft effects print as process colours, and nothing in them overprints".into());
+        }
     }
     if interactive_fx > 0 {
         r.warnings.push(format!("{interactive_fx} object(s) with buttons or form fields exported without their soft effects"));
