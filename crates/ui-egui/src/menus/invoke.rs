@@ -42,6 +42,11 @@ fn activate_inner(app: &mut DesignApp, id: &str, params: &Value) {
         let _ = crate::effects_dialog::open(app, page);
         return;
     }
+    if params.is_null() && id == "object.globalLight" {
+        // A refusal is on the status line, except with no document open.
+        let _ = crate::global_light_dialog::open(app);
+        return;
+    }
     if params.is_null() && id == "swatch.addColorTheme" {
         crate::dialogs::open_color_theme(app, json!({}));
         return;

@@ -1491,6 +1491,7 @@ impl DockPanels<String> for PanelContent<'_> {
         use crate::panels::properties::paragraph_menu;
         match panel.as_str() {
             "specialCharacters" => crate::panels::special_characters::menu_rows(),
+            "effects" => crate::panels::properties::effects_menu_rows(),
             "paragraph" => {
                 self.app.ui.paragraph_menu_asked = true;
                 let menu = match &self.app.ui.paragraph_menu {
