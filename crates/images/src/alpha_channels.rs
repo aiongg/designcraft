@@ -1,5 +1,5 @@
-//! The alpha channels saved in a picture: its own transparency, and the extra channels a PSD
-//! (or PSB) or a TIFF keeps beside its colours. Listing them reads the headers only.
+//! The alpha channels saved in a picture: its own transparency (of a PSD, a TIFF or a PNG), and the
+//! extra channels a PSD (or PSB) or a TIFF keeps beside its colours. Listing them reads the headers only.
 
 use craft_image_codecs::{ChannelLayout, DecodeWarning, ExtraSampleKind, Image, TiffBands};
 use craft_psd::{ColorMode, Compression, Header, ImageData, ImageResource, LayerInfoPlacement, PsdError, PsdFile, Version};
@@ -36,7 +36,7 @@ pub struct AlphaPlane {
 /// What a PSD's list of channel names calls the merged transparency.
 const TRANSPARENCY_NAME: &str = "Transparency";
 
-/// The alpha channels of a PSD, PSB or TIFF; other formats have none here. An error (in English)
+/// The alpha channels of a PSD, PSB, TIFF or PNG; other formats have none here. An error (in English)
 /// when the file is too damaged to tell.
 pub fn alpha_channels(bytes: &[u8]) -> Result<AlphaChannels, String> {
     if crate::is_psd(bytes) {
@@ -44,8 +44,13 @@ pub fn alpha_channels(bytes: &[u8]) -> Result<AlphaChannels, String> {
     } else if crate::tiff_reduced::is_tiff(bytes) {
         tiff_channels(bytes)
     } else {
-        Ok(AlphaChannels::default())
+        Ok(AlphaChannels { transparency: clear_png(bytes), channels: Vec::new() })
     }
+}
+
+/// Whether `bytes` are a PNG with transparency.
+fn clear_png(bytes: &[u8]) -> bool {
+    crate::png_facts(bytes).is_some_and(|png| png.transparency)
 }
 
 /// The values of one alpha channel, 8 bits each (deeper channels are scaled down). An error (in
@@ -56,6 +61,10 @@ pub fn alpha_plane(bytes: &[u8], which: AlphaSource) -> Result<AlphaPlane, Strin
         psd_plane(bytes, which)
     } else if crate::tiff_reduced::is_tiff(bytes) {
         tiff_plane(bytes, which)
+    } else if which == AlphaSource::Transparency && clear_png(bytes) {
+        let picture = crate::decode_rgba(bytes).ok_or("The picture is damaged or too large to read.")?;
+        let (width, height) = picture.dimensions();
+        Ok(AlphaPlane { width, height, data: picture.pixels().map(|p| p.0[3]).collect() })
     } else {
         Err(missing(which))
     }
