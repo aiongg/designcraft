@@ -37,6 +37,15 @@ pub(crate) fn entries(lang: &str, d: &Document, sr: SpreadRef, pi: usize) -> Vec
     LIQUID_RULES.iter().enumerate().map(entry).collect()
 }
 
+/// Every name an entry of [`entries`] can have, whatever the page.
+pub(crate) fn every_entry(lang: &str) -> Vec<Entry<usize>> {
+    let rules = LIQUID_RULES.iter().filter(|rule| **rule != LiquidRule::ControlledByParent);
+    let based = rules.map(|rule| tr(lang, "Based on Parent ({rule})").replace("{rule}", tr(lang, label(*rule))));
+    let plain = LIQUID_RULES.iter().map(|rule| tr(lang, label(*rule)).to_owned());
+    let names = plain.chain(based).chain(std::iter::once(tr(lang, "Based on Parent (no parent page)").to_owned()));
+    names.enumerate().map(|(i, name)| Entry::new(i, name)).collect()
+}
+
 /// The index of `rule` in [`LIQUID_RULES`].
 pub(crate) fn index_of(rule: LiquidRule) -> Option<usize> {
     LIQUID_RULES.iter().position(|r| *r == rule)
