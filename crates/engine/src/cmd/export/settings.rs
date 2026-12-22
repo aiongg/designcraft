@@ -49,6 +49,7 @@ pub const PRINT_KEYS: &[&str] = &[
     "collate",
     "duplex",
     "scaling",
+    "colorMode",
     "grayscale",
     "sequence",
     "reverseOrder",
@@ -279,6 +280,7 @@ fn resolve(
         },
         (None, false) => Map::new(),
     };
+    crate::cmd::print::color::settle_stored(&mut merged, given);
     for (k, v) in given {
         if k != "preset" && k != "useDocumentSettings" {
             merge_setting(&mut merged, k, v);
@@ -299,6 +301,7 @@ fn stored_base(kind: OutputKind, id: &str, stored: &Map<String, Value>, given: &
     // Only `given`'s keys of `kind` merge here: its per-job keys aren't settings, and a stored key
     // this build doesn't know stays in the trial so it is still refused.
     let mut trial = stored.clone();
+    crate::cmd::print::color::settle_stored(&mut trial, given);
     for (k, v) in given {
         if k != "preset" && k != "useDocumentSettings" && keys(kind).contains(&k.as_str()) {
             merge_setting(&mut trial, k, v);
