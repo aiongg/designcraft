@@ -758,7 +758,7 @@ pub fn to_preset(jo: &JobOptions) -> Imported {
         params.insert("createLayers".into(), json!(on && can));
     }
     if let Some(layers) = r.choice("ExportLayers", &[("ExportVisiblePrintableLayers", "visibleAndPrintable")]) {
-        params.insert("exportLayers".into(), json!(layers));
+        params.insert("layers".into(), json!(layers));
     }
     marks_and_bleed(r, &mut params);
     fonts(r, &mut params);

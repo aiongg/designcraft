@@ -496,8 +496,8 @@ fn page_range_scope_and_row_limit_match_an_independent_filter() {
             let r = run(
                 &mut s,
                 "preflight.run",
-                json!({"pages": range, "rowLimit": limit, "nonPrinting": nonprinting, "pasteboard": pasteboard,
-                    "layers": (["all", "visible", "visiblePrintable"][layer_scope])}),
+                json!({"pages": range, "rowLimit": limit, "includeNonPrinting": nonprinting, "pasteboard": pasteboard,
+                    "layers": (["all", "visible", "visibleAndPrintable"][layer_scope])}),
             );
             // Layer 1 is hidden and layer 2 doesn't print.
             let in_scope = |k: &&Known| {
@@ -749,7 +749,7 @@ fn registration_that_the_export_does_not_draw_is_not_reported() {
         run(&mut s, "file.new", json!({"pages": 1}));
         make(&mut s);
         assert_eq!(registration(&mut s, json!({})), 0, "{case}");
-        let all = json!({"layers": "all", "nonPrinting": true, "pasteboard": true});
+        let all = json!({"layers": "all", "includeNonPrinting": true, "pasteboard": true});
         assert_eq!(registration(&mut s, all), 0, "{case}, with every object in scope");
     }
 }

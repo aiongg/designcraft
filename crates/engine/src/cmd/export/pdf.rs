@@ -8,8 +8,8 @@ use super::pdf_job::page_limit;
 use super::pdf_options::{flag, number, text};
 use super::simulate_overprint::{for_plates, into_pictures, simulates_overprint};
 use super::{EngineError, PdfOptions, Result, Session, Standard, Value, bad, json};
+use crate::cmd::output_scope;
 use crate::cmd::print::graphics::{Fonts, SendData};
-use crate::cmd::print::scope;
 use crate::flattener::{FlattenJob, FlattenReason, FlattenerReport, SpreadFlattening};
 use designcraft_doc::FlattenerSettings;
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
@@ -222,8 +222,10 @@ fn job_document<'a>(doc: &'a designcraft_doc::Document, id: &str, p: &Value) -> 
 }
 
 /// Keys that `file.print` and `file.printBooklet` give a meaning of their own, not the one of
-/// `file.exportPdf`: which guides, how many pages on a sheet, and how a composite shows overprint.
-pub(super) const PRINTS_OTHERWISE: [&str; 3] = ["guides", "thumbnails", "simulateOverprint"];
+/// `file.exportPdf`: how many pages on a sheet, how a composite shows overprint, and whole fonts for the job. And those that
+/// mean the same but that a print draws by itself ([`PdfOptions::scope`], [`PdfOptions::guides`]): read as an export's too, they
+/// would apply twice.
+pub(super) const PRINTS_OTHERWISE: [&str; 6] = ["thumbnails", "simulateOverprint", "fonts", "layers", "includeNonPrinting", "guides"];
 
 /// Whether command `id` prints the PDF rather than writes it to a file.
 fn prints(id: &str) -> bool {
@@ -252,9 +254,9 @@ pub(crate) fn options(p: &Value, page_count: usize) -> Result<PdfOptions> {
 pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfOptions> {
     // Before anything that quotes a value.
     crate::passwords::refuse_misplaced(id, p)?;
-    let scope = scope::scope(id, p)?;
-    // The `guides` of an export are its own: `PdfJob` reads them.
-    let guides = if prints(id) { scope::guides(id, p)? } else { Default::default() };
+    // An export's layers, objects and guides are in its `PdfJob`, and it has no `fonts`.
+    let (scope, guides, fonts) =
+        if prints(id) { (output_scope::scope(id, p)?, output_scope::printed_guides(id, p)?, Fonts::parse(id, p)?) } else { Default::default() };
     let p = &*as_exported(id, p);
     let pages = pages_param(id, p, page_count)?;
     let (bleed, bleed_override) = bleed_param(id, p)?;
@@ -288,7 +290,7 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         compress: compression.compress_text,
         placed_compression: send.placed_compression(&compression),
         placeholder_graphics: send == SendData::None,
-        font_subset_percent: Fonts::parse(id, p)?.subset_percent(),
+        font_subset_percent: fonts.subset_percent(),
         compression,
         crop_to_frames: crop_to_frames(id, p)?,
         profiles: profiles_param(id, p, &output)?,
@@ -370,7 +372,10 @@ pub(crate) fn with_their_spreads(d: &designcraft_doc::Document, pages: &[usize])
 /// in review).
 pub(crate) fn content_warnings(d: &designcraft_doc::Document, cache: &designcraft_compose::Cache, p: &Value) -> Result<Vec<String>> {
     let white_box = crate::cmd::ink_notes::spot_warning(&export_guidance(d, cache, p)?);
-    let d = &*options(p, d.page_count())?.scope.document(d);
+    let include = super::pdf_options::PdfJob::parse("file.exportPdf", p)?.include;
+    let include = super::include::Include { guides: false, ..include };
+    let prepared = super::include::prepare(d, &include, &mut options(p, d.page_count())?);
+    let d = &*prepared;
     let pages = warned_pages(d, p)?;
     let mut out = crate::cmd::preflight::overset_warnings_in(d, cache, pages.as_deref());
     // Characters drawn as the font's missing-glyph box are in the file as boxes (#3339).

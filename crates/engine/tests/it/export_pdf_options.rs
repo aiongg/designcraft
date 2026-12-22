@@ -332,7 +332,7 @@ fn a_misplaced_password_never_gives_an_open_file() {
 #[test]
 fn a_value_of_the_wrong_type_is_refused_by_its_key() {
     let mut s = session(1);
-    let texts = ["path", "title", "author", "standard", "compatibility", "view", "pageLayout", "fileSuffix", "exportLayers"];
+    let texts = ["path", "title", "author", "standard", "compatibility", "view", "pageLayout", "fileSuffix", "layers"];
     let flags = [
         "spreads",
         "bleed",
@@ -440,7 +440,7 @@ fn a_thumbnail_does_not_show_a_layer_that_starts_hidden() {
     let doc = Arc::make_mut(&mut s.active_mut().unwrap().doc);
     doc.layers.iter_mut().find(|l| l.name == "Notes").unwrap().visible = false;
     let mut thumbnail = |layers: &str| {
-        let r = s.execute("file.exportPdf", &json!({"thumbnails": true, "createLayers": true, "exportLayers": layers})).unwrap();
+        let r = s.execute("file.exportPdf", &json!({"thumbnails": true, "createLayers": true, "layers": layers})).unwrap();
         let pdf = open(&designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap()), None).unwrap();
         let found = pdf.scan_objects().find_map(|(_, o)| o.as_dict().and_then(|d| d.reference(b"Thumb")));
         let image = pdf.get(found.expect("a thumbnail"));
@@ -463,7 +463,7 @@ fn flattened_layers_are_named_in_both_blend_spaces() {
         let glass = s.execute("frame.create", &json!({"rect": [200, 400, 400, 600]})).unwrap()["id"].clone();
         s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [glass]})).unwrap();
         s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
-        let r = s.execute("file.exportPdf", &json!({"createLayers": true, "exportLayers": "visible", "flatten": "high"})).unwrap();
+        let r = s.execute("file.exportPdf", &json!({"createLayers": true, "layers": "visible", "flatten": "high"})).unwrap();
         assert!(r["warnings"].to_string().contains("layers"), "{blend}: {}", r["warnings"]);
     }
 }
@@ -549,12 +549,12 @@ fn layer_choices_reach_the_file() {
     let doc = Arc::make_mut(&mut s.active_mut().unwrap().doc);
     doc.layers.iter_mut().find(|l| l.name == "Notes").unwrap().visible = false;
     let has_notes = |s: &mut Session, layers: &str| {
-        s.execute("file.exportPdf", &json!({"path": path, "createLayers": true, "exportLayers": layers})).unwrap();
+        s.execute("file.exportPdf", &json!({"path": path, "createLayers": true, "layers": layers})).unwrap();
         std::fs::read(&path).unwrap().windows(5).any(|w| w == b"Notes")
     };
     assert!(has_notes(&mut s, "all"));
     assert!(!has_notes(&mut s, "visible"));
-    let all = json!({"createLayers": true, "exportLayers": "all"});
+    let all = json!({"createLayers": true, "layers": "all"});
     let with = |key: &str, value: Value| {
         let mut p = all.clone();
         p[key] = value;

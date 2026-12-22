@@ -33,6 +33,7 @@ pub struct PreflightPrefs {
     pub embed_working: bool,
     pub on_open: OnOpen,
     pub layers: Layers,
+    #[serde(rename = "includeNonPrinting")]
     pub non_printing: bool,
     pub pasteboard: bool,
     /// Whether documents opened or created from now on are checked while they are edited, unless
@@ -374,7 +375,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             unembed
         ),
         cmd!(noundo "preflight.options", "Preflight Options", [], None,
-            "{workingProfile?: string|null, embedWorking?: bool, onOpen?: useEmbedded|useWorking, layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool, enableForAll?: bool, rowLimit?: 1-10000|null, checkBeforeOutput?: bool} → the options as stored; without parameters it only reads them. `workingProfile`: a built-in or a user profile, null for [Basic]; `embedWorking`: new documents keep a copy of it; `onOpen`: which profile a document opens with; `layers`, `nonPrinting`, `pasteboard`: the objects checked; `enableForAll`: whether documents opened or created later are checked while they are edited; `rowLimit`: the most issues of each kind the panel lists, null for all; `checkBeforeOutput`: whether the Export PDF, Print, Print Booklet and Package dialogs tell of errors before they go on (the Book panel's Export PDF… does not: book.preflight checks a book; a command takes `preflight` instead)",
+            "{workingProfile?: string|null, embedWorking?: bool, onOpen?: useEmbedded|useWorking, layers?: all|visible|visibleAndPrintable, includeNonPrinting?: bool, pasteboard?: bool, enableForAll?: bool, rowLimit?: 1-10000|null, checkBeforeOutput?: bool} → the options as stored; without parameters it only reads them. `workingProfile`: a built-in or a user profile, null for [Basic]; `embedWorking`: new documents keep a copy of it; `onOpen`: which profile a document opens with; `layers`, `includeNonPrinting`, `pasteboard`: the objects checked; `enableForAll`: whether documents opened or created later are checked while they are edited; `rowLimit`: the most issues of each kind the panel lists, null for all; `checkBeforeOutput`: whether the Export PDF, Print, Print Booklet and Package dialogs tell of errors before they go on (the Book panel's Export PDF… does not: book.preflight checks a book; a command takes `preflight` instead)",
             always, options),
     ]
 }
@@ -432,11 +433,12 @@ fn option<T: for<'de> Deserialize<'de>>(cmd: &str, p: &Value, key: &str, values:
 
 const TRUE_FALSE: &str = "true or false";
 
-/// `scope` with the `layers`, `nonPrinting` and `pasteboard` that `p` gives.
+/// `scope` with the `layers`, `includeNonPrinting` and `pasteboard` that `p` gives.
 pub(crate) fn scope_params(cmd: &str, p: &Value, scope: Scope) -> Result<Scope> {
+    crate::cmd::output_scope::refuse_misnamed(cmd, p, &["layers", "includeNonPrinting"])?;
     Ok(Scope {
-        layers: option(cmd, p, "layers", "all, visible or visiblePrintable", scope.layers)?,
-        non_printing: option(cmd, p, "nonPrinting", TRUE_FALSE, scope.non_printing)?,
+        layers: option(cmd, p, "layers", "all, visible or visibleAndPrintable", scope.layers)?,
+        non_printing: option(cmd, p, "includeNonPrinting", TRUE_FALSE, scope.non_printing)?,
         pasteboard: option(cmd, p, "pasteboard", TRUE_FALSE, scope.pasteboard)?,
     })
 }

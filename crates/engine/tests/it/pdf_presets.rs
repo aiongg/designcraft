@@ -132,10 +132,10 @@ fn a_merged_book_takes_presets_without_what_it_cannot_keep() {
         run(&mut s, "book.exportPdf", json!({"preset": p["name"]}));
     }
 
-    save(&mut s, "Proof", &json!({"fastWebView": true, "compatibility": "1.5", "createLayers": true, "exportLayers": "all", "bleed": true}));
+    save(&mut s, "Proof", &json!({"fastWebView": true, "compatibility": "1.5", "createLayers": true, "layers": "all", "bleed": true}));
     let named = |s: &mut Session, p: Value| -> Vec<bool> {
         let warnings = run(s, "book.exportPdf", p)["warnings"].to_string();
-        ["fastWebView", "compatibility", "createLayers", "exportLayers", "bleed"].map(|key| warnings.contains(key)).to_vec()
+        ["fastWebView", "compatibility", "createLayers", "layers", "bleed"].map(|key| warnings.contains(key)).to_vec()
     };
     assert_eq!(named(&mut s, json!({"preset": "Proof"})), [true, true, true, true, false]);
     assert_eq!(named(&mut s, json!({"preset": "Proof", "fastWebView": false})), [false, true, true, true, false], "the call turned it off");

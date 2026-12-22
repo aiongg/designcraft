@@ -32,7 +32,7 @@ const PAGE_KEYS: [&str; 9] =
     ["pages", "pageNumbering", "layouts", "parentPages", "separateSizes", "printBlankPages", "sequence", "reverseOrder", "spreads"];
 
 /// The parameters that choose what of the document is drawn: a change of one needs new pictures.
-const DRAWN_KEYS: [&str; 3] = ["parentPages", "layers", "nonPrinting"];
+const DRAWN_KEYS: [&str; 3] = ["parentPages", "layers", "includeNonPrinting"];
 
 /// The most pixels a page's picture has along its longer side, and the steps smaller ones come in, so a small change of
 /// scale draws no new picture.

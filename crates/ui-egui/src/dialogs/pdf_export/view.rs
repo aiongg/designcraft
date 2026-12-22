@@ -450,7 +450,7 @@ impl Host<'_> {
             "destination" => self.facts.destinations.iter().find(|(id, _)| *id == value).map_or(value, |(_, name)| name.clone()),
             "view" => caption_of(self.lang, &VIEWS, value),
             "pageLayout" => caption_of(self.lang, &LAYOUTS, value),
-            "exportLayers" => caption_of(self.lang, &LAYERS, value),
+            "layers" => caption_of(self.lang, &LAYERS, value),
             "marksType" => caption_of(self.lang, &MARK_TYPES, value),
             "colorCompression" | "grayCompression" => caption_of(self.lang, &IMAGE_CODECS, value),
             "monoCompression" => caption_of(self.lang, &MONO_CODECS, value),
@@ -765,7 +765,7 @@ impl Host<'_> {
         });
         let title = self.tr("Layers");
         group(ui, "layers", &title, |ui| {
-            self.choose(ui, "exportLayers", [self.tr("Export Layers:"), self.tr("Export Layers:")], &LAYERS, None);
+            self.choose(ui, "layers", [self.tr("Export Layers:"), self.tr("Export Layers:")], &LAYERS, None);
             if let Some(reason) = &layers {
                 note(ui, reason);
             }

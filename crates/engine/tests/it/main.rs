@@ -55,6 +55,8 @@ mod layer_merge_descendants;
 mod list_deletes;
 #[cfg(not(target_arch = "wasm32"))]
 mod mixed_inks;
+#[cfg(not(target_arch = "wasm32"))]
+mod option_names;
 mod output_settings;
 mod overprint;
 mod package;

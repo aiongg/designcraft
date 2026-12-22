@@ -71,6 +71,7 @@ mod notes;
 mod object;
 pub use object::text_frame_options_frames;
 pub(crate) use object::{MAX_FRAME_COLUMNS, duplicate_from};
+mod output_scope;
 mod overrides;
 mod package;
 pub mod paint;

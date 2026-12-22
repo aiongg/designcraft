@@ -212,7 +212,7 @@ fn of_job(app: &DesignApp, d: &Dialog, mut params: Value) -> Value {
         params["title"] = json!(title);
     }
     if d.b("guides") {
-        params["guides"] = json!({"guides": app.ui.guides, "baselineGrid": app.ui.baseline_grid, "documentGrid": app.ui.document_grid});
+        params["guides"] = json!({"rulers": app.ui.guides, "baselineGrid": app.ui.baseline_grid, "documentGrid": app.ui.document_grid});
     }
     if d.b("book") {
         // A book's pages are positions through the book, and it is always one file.

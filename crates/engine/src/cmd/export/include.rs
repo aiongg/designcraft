@@ -9,48 +9,21 @@ use std::sync::Arc;
 
 use designcraft_doc::{Content, Document, Item, LayerId, Orientation, Page, Spread, Story, StoryId, WrapMode};
 use designcraft_geom::{Point, Rect};
-use designcraft_pdf::{LayerGroup, LayoutGuideLine, PdfOptions};
+use designcraft_pdf::{LayerGroup, LayerSet, LayoutGuideLine, PdfOptions};
+
+use crate::cmd::output_scope::ShownGuides;
 
 /// How deep items, footnotes and cells are followed into each other: as deep as the PDF writer
 /// draws them.
 const NESTING: usize = 64;
 
-/// The layers an export writes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum ExportLayers {
-    All,
-    Visible,
-    #[default]
-    VisibleAndPrintable,
-}
-
-impl ExportLayers {
-    pub(crate) const IDS: [(&'static str, ExportLayers); 3] =
-        [("all", ExportLayers::All), ("visible", ExportLayers::Visible), ("visibleAndPrintable", ExportLayers::VisibleAndPrintable)];
-}
-
-/// Which guides and grids the layout shows. The window keeps these switches, not the document; the
-/// default is what a new window shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ShownGuides {
-    /// Margins, columns and ruler guides.
-    pub guides: bool,
-    pub baseline_grid: bool,
-    pub document_grid: bool,
-}
-
-impl Default for ShownGuides {
-    fn default() -> Self {
-        ShownGuides { guides: true, baseline_grid: false, document_grid: false }
-    }
-}
-
+/// What an export includes besides its pages.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Include {
-    pub export_layers: ExportLayers,
+    pub layers: LayerSet,
     /// Create PDF Layers.
     pub create_layers: bool,
-    /// Non-Printing Objects.
+    /// Non-Printing Objects: objects set not to print, on the layers drawn.
     pub non_printing: bool,
     /// Visible Guides and Grids: those of `shown`.
     pub guides: bool,
@@ -60,7 +33,7 @@ pub(crate) struct Include {
 impl Include {
     /// Whether the file has layers that start hidden.
     pub(crate) fn hides_layers(&self) -> bool {
-        self.create_layers && self.export_layers == ExportLayers::All
+        self.create_layers && self.layers == LayerSet::All
     }
 }
 
@@ -75,8 +48,8 @@ pub(crate) fn prepare<'a>(d: &'a Document, inc: &Include, opts: &mut PdfOptions)
     }
     let mut layers = d.layers.clone();
     for l in &mut layers {
-        l.visible |= inc.export_layers == ExportLayers::All;
-        l.printable |= l.visible && (inc.export_layers != ExportLayers::VisibleAndPrintable || inc.non_printing);
+        l.visible |= inc.layers == LayerSet::All;
+        l.printable |= l.visible && inc.layers != LayerSet::VisibleAndPrintable;
     }
     if inc.create_layers {
         let groups = layers.iter().zip(&d.layers).filter(|(l, _)| designcraft_pdf::layer_exported(l)).map(|(l, shown)| LayerGroup {
@@ -246,7 +219,7 @@ fn guide_lines(d: &Document, opts: &PdfOptions, shown: ShownGuides) -> Vec<Layou
             if shown.baseline_grid {
                 baseline_grid(d, p, &mut line);
             }
-            if shown.guides {
+            if shown.rulers {
                 page_guides(d, p, area, &mut line);
             }
         }
@@ -388,26 +361,21 @@ mod tests {
         d
     }
 
-    fn by_id(id: &str) -> Option<ExportLayers> {
-        ExportLayers::IDS.iter().find(|l| l.0 == id).map(|l| l.1)
-    }
-
     #[test]
     fn export_layers_chooses_what_is_drawn_and_which_groups_there_are() {
         let d = layered();
         let inks = ["InkText", "InkNotes", "InkDraft"];
         let shown = [("Text", true), ("Notes", true), ("Draft", false)];
-        for (id, layers) in [("visibleAndPrintable", 1), ("visible", 2), ("all", 3)] {
-            let inc = Include { export_layers: by_id(id).unwrap(), create_layers: true, ..Default::default() };
-            assert_eq!(drawn(&d, &Cache::new(), &inc, &inks), inks[..layers], "{id}");
+        for (set, layers) in [(LayerSet::VisibleAndPrintable, 1), (LayerSet::Visible, 2), (LayerSet::All, 3)] {
+            let inc = Include { layers: set, create_layers: true, ..Default::default() };
+            assert_eq!(drawn(&d, &Cache::new(), &inc, &inks), inks[..layers], "{set:?}");
             let mut opts = PdfOptions::default();
             prepare(&d, &inc, &mut opts);
             let groups: Vec<_> = opts.layers.iter().flat_map(|l| l.iter()).map(|g| (g.name.as_str(), g.visible)).collect();
-            assert_eq!(groups, shown[..layers], "{id}: the document's order, on as in the layout");
+            assert_eq!(groups, shown[..layers], "{set:?}: the document's order, on as in the layout");
         }
-        assert_eq!(by_id("printable"), None);
         let printing = Include { non_printing: true, ..Default::default() };
-        assert_eq!(drawn(&d, &Cache::new(), &printing, &inks), inks[..2], "a layer set not to print is drawn, a hidden one isn't");
+        assert_eq!(drawn(&d, &Cache::new(), &printing, &inks), inks[..1], "objects only: a layer set not to print stays out");
         let mut opts = PdfOptions::default();
         assert!(matches!(prepare(&d, &Include::default(), &mut opts), Cow::Borrowed(_)) && opts.layers.is_none());
     }
@@ -458,7 +426,7 @@ mod tests {
         shown.layers[2].visible = true;
         assert_ne!(lines(&shown), lines(&d), "the object wraps the text while its layer shows");
         let mut opts = PdfOptions::default();
-        let out = prepare(&d, &Include { export_layers: ExportLayers::All, ..Default::default() }, &mut opts);
+        let out = prepare(&d, &Include { layers: LayerSet::All, ..Default::default() }, &mut opts);
         assert_eq!(lines(&out), lines(&d));
     }
 
@@ -487,7 +455,7 @@ mod tests {
         let shown = lines(&d, ShownGuides::default());
         assert!(!shown.is_empty() && shown.iter().all(|l| l.spread == 1), "only the exported page's spread");
         assert!(shown.iter().any(|l| l.from.y == 111.0) && !shown.iter().any(|l| l.from.y == 222.0), "a guide on a layer with its guides off isn't");
-        let none = ShownGuides { guides: false, baseline_grid: false, document_grid: false };
+        let none = ShownGuides { rulers: false, baseline_grid: false, document_grid: false };
         assert!(lines(&d, none).is_empty());
         let grids = ShownGuides { baseline_grid: true, document_grid: true, ..none };
         let colors: HashSet<_> = lines(&d, grids).iter().map(|l| l.rgb).collect();

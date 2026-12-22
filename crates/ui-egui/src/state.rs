@@ -367,7 +367,7 @@ pub struct PdfExportSettings {
     pub fast_web_view: bool,
     pub create_layers: bool,
     /// Export Layers: `all`, `visible` or `visibleAndPrintable`.
-    pub export_layers: String,
+    pub layers: String,
     pub bookmarks: bool,
     pub hyperlinks: bool,
     pub guides: bool,
@@ -451,7 +451,7 @@ impl Default for PdfExportSettings {
             thumbnails: false,
             fast_web_view: false,
             create_layers: false,
-            export_layers: "visibleAndPrintable".into(),
+            layers: "visibleAndPrintable".into(),
             bookmarks: true,
             hyperlinks: true,
             guides: false,

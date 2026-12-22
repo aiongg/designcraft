@@ -17,7 +17,7 @@ use crate::cmd::print::{PageOrder, bool_opt, build_job};
 pub(super) const ID: &str = "file.printBooklet";
 
 /// The `file.print` keys about the pages or the sheets that a booklet takes.
-const SHEET_KEYS: &[&str] = &["marks", "bleed", "output", "sequence", "reverseOrder", "printBlankPages", "layers", "nonPrinting", "guides"];
+const SHEET_KEYS: &[&str] = &["marks", "bleed", "output", "sequence", "reverseOrder", "printBlankPages", "layers", "includeNonPrinting", "guides"];
 /// The `file.print` keys about the print job that a booklet takes, with `print: true`.
 const JOB_KEYS: &[&str] = &["printer", "copies", "collate", "duplex", "colorMode", "grayscale", "media", "driverOptions", "dryRun"];
 /// The other `file.print` keys a booklet takes, printed or not. It reads `paper` and `orientation` its own way, so `file.print`'s
@@ -159,7 +159,7 @@ fn request(s: &Session, p: &Value) -> Result<Request> {
             "the print job can't choose the paper: the printer uses its own paper setting, so set the same paper size on the printer",
         ));
     }
-    let look: serde_json::Map<String, Value> = ["marks", "bleed", "output", "layers", "nonPrinting", "guides", "title", "created"]
+    let look: serde_json::Map<String, Value> = ["marks", "bleed", "output", "layers", "includeNonPrinting", "guides", "title", "created"]
         .into_iter()
         .filter_map(|k| Some((k.to_string(), p.get(k)?.clone())))
         .collect();

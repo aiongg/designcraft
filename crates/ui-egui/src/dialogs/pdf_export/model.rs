@@ -42,7 +42,7 @@ pub(super) const HOST_KEYS: [(&str, &str, &str); 42] = [
     ("view", "general", "View"),
     ("pageLayout", "general", "Layout"),
     ("fullScreen", "general", "Open in Full Screen Mode"),
-    ("exportLayers", "general", "Export Layers"),
+    ("layers", "general", "Export Layers"),
     ("bookmarks", "general", "Bookmarks"),
     ("hyperlinks", "general", "Hyperlinks"),
     ("guides", "general", "Visible Guides and Grids"),
@@ -137,7 +137,7 @@ pub(in crate::dialogs) fn defaults() -> Value {
         ("thumbnails", json!(false)),
         ("fastWebView", json!(false)),
         ("createLayers", json!(false)),
-        ("exportLayers", json!("visibleAndPrintable")),
+        ("layers", json!("visibleAndPrintable")),
         ("bookmarks", json!(true)),
         ("hyperlinks", json!(true)),
         ("guides", json!(false)),
@@ -531,7 +531,7 @@ pub(super) fn asked_params(d: &Dialog) -> Value {
             params[key] = json!(!default);
         }
     }
-    for (key, default) in [("view", ""), ("pageLayout", ""), ("exportLayers", "visibleAndPrintable")] {
+    for (key, default) in [("view", ""), ("pageLayout", ""), ("layers", "visibleAndPrintable")] {
         let value = d.s(key);
         if !value.is_empty() && value != default {
             params[key] = json!(value);
@@ -649,7 +649,7 @@ fn number_as_text(v: &Value) -> Value {
 /// The fields for the `file.exportPdf` options `p`, those they name.
 fn fields_of(p: &Map<String, Value>) -> Map<String, Value> {
     let mut fields = pdf_compression_fields(p.get("compression"));
-    let same = ["standard", "compatibility", "spreads", "tagged", "view", "pageLayout", "exportLayers", "separateFiles", "fileSuffix"];
+    let same = ["standard", "compatibility", "spreads", "tagged", "view", "pageLayout", "layers", "separateFiles", "fileSuffix"];
     for key in same.into_iter().chain(FLAGS.map(|f| f.0)) {
         if let Some(value) = p.get(key).filter(|v| !v.is_null()) {
             fields.insert(key.into(), value.clone());
@@ -862,8 +862,8 @@ pub(in crate::dialogs) fn keep_merge_options_off(d: &mut Dialog) -> bool {
     }
     let off = defaults();
     // Without PDF layers to hide them in, hidden layers would show on the pages.
-    if d.b("createLayers") && d.s("exportLayers") == "all" {
-        d.fields.insert("exportLayers".into(), off["exportLayers"].clone());
+    if d.b("createLayers") && d.s("layers") == "all" {
+        d.fields.insert("layers".into(), off["layers"].clone());
     }
     for key in MERGE_OFF {
         d.fields.insert(key.into(), off[key].clone());

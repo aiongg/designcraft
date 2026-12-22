@@ -219,7 +219,7 @@ pub(super) fn options_value(p: &Value) -> Result<Value> {
         "standards": standards,
         "options": {
             "onStandardFailure": ["warn", "cancel", "ask"],
-            "exportLayers": super::include::ExportLayers::IDS.map(|l| l.0),
+            "layers": crate::cmd::output_scope::LAYERS.map(|l| l.0),
             "pageLayout": ["single", "continuous", "twoUp", "twoUpCover", "twoUpContinuous"],
             "view": ["fitPage", "fitWidth", "actual"],
             "oversized": ["refuse", "crop"],

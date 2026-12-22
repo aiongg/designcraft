@@ -199,8 +199,11 @@ pub fn check_keys(id: &str, doc: &'static str, params: &Value) -> Result<()> {
 }
 
 /// The parameter error of command `id` for `key`, which isn't one of `keys`: with the nearest of
-/// them, or all of them.
+/// them, or all of them; the option it means when it is a known wrong name.
 fn unknown(id: &str, key: &str, keys: &[&str]) -> crate::EngineError {
+    if let Some(why) = super::output_scope::misnamed(key, keys) {
+        return bad(id, why);
+    }
     bad(
         id,
         match nearest(key, keys) {
