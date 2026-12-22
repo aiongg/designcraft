@@ -1,7 +1,7 @@
 //! View › Proof Colors and View › Proof Setup: the window's soft proof. The condition and its rules are
 //! `designcraft_color::cms::ProofSetup` and `designcraft_engine::cmd::proof_condition`.
 
-use designcraft_color::cms::{self, ProofTarget};
+use designcraft_color::cms::{self, ProofSetup, ProofTarget};
 use designcraft_engine::cmd::{PROOF_NEEDS_COLOR_MANAGEMENT, proof_condition, proof_json};
 use serde_json::{Map, Value, json};
 
@@ -41,17 +41,26 @@ fn set_colors(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
 }
 
 /// `view.proofSetup`: the condition with the members `p` gives. A target turns the proof on.
-pub(crate) fn set_up(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
+fn set_up(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
+    let on = app.ui.proof_colors || names_target(p);
+    set_condition(app, p, on)
+}
+
+/// Whether `p` gives the condition a target, which needs colour management.
+fn names_target(p: &Value) -> bool {
+    p.get("target").is_some_and(|t| !t.is_null())
+}
+
+/// Changes the members of the condition that `p` gives, and turns the proof on the canvas `on` or off.
+pub(crate) fn set_condition(app: &mut DesignApp, p: &Value, on: bool) -> Result<Value, String> {
+    if names_target(p) && !available() {
+        return Err(PROOF_NEEDS_COLOR_MANAGEMENT.into());
+    }
     let mut p: Map<String, Value> = p.as_object().cloned().unwrap_or_default();
     if p.get("simulatePaper").and_then(Value::as_str) == Some("toggle") {
         p.insert("simulatePaper".into(), json!(!app.ui.proof_setup.simulate_paper));
     }
-    let targeted = p.get("target").is_some_and(|t| !t.is_null());
-    if targeted && !available() {
-        return Err(PROOF_NEEDS_COLOR_MANAGEMENT.into());
-    }
     app.ui.proof_setup = proof_condition(&app.ui.proof_setup, &p)?;
-    let on = targeted || app.ui.proof_colors;
     turn(app, on);
     let mut out = proof_json(&app.ui.proof_setup);
     out["on"] = json!(on);
@@ -94,6 +103,24 @@ fn missing_profile(app: &DesignApp) -> Option<String> {
     let target = &app.ui.proof_setup.target;
     let name = target.profile().filter(|_| !target.available())?;
     Some(tr(app, "\"{name}\" isn't available; proofing Document CMYK").replace("{name}", name))
+}
+
+/// The device `target` simulates, by the profile's own name or in the language `lang`; a profile that isn't loaded is
+/// marked.
+pub(crate) fn device_name(lang: &str, target: &ProofTarget) -> String {
+    let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
+    match target.profile() {
+        Some(name) if target.available() => name.to_owned(),
+        Some(name) => tr("{name} (not available)").replace("{name}", name),
+        None => tr(target.label()),
+    }
+}
+
+/// `proof` in one line: "Proof: <device>, <intent>, <options that are on>".
+pub(crate) fn condition_line(lang: &str, proof: &ProofSetup) -> String {
+    let settings = proof.parts().into_iter().skip(1).map(|part| crate::i18n::tr(lang, part).to_owned());
+    let parts: Vec<String> = std::iter::once(device_name(lang, &proof.target)).chain(settings).collect();
+    crate::i18n::tr(lang, "Proof: {device}").replace("{device}", &parts.join(", "))
 }
 
 /// "Proof: <device>" while the proof is on, the device the one the canvas shows.

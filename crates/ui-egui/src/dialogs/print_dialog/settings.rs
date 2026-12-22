@@ -23,15 +23,16 @@ pub(super) const KEPT: &str = "keptSettings";
 
 /// What the controls of the stored member `key` stand for in the job `params`; null for a member
 /// without a control. Members that are one choice in the dialog share their controls:
-/// - the colour keys: a profile is for the mode it was stored with, and a conversion in `output` gives
-///   way to a mode that converts;
+/// - the colour keys: a profile is for the mode it was stored with, a proof's resolution goes with the
+///   proof, and a conversion in `output` gives way to a mode or a proof that converts;
 /// - Paper Size names a size (`paper`) or the queue's own paper (`media`, which is never stored);
 /// - Scaling is `scaling` or, with percentages, `scale`;
 /// - Scale To Fit, tiles and thumbnails turn each other off.
 fn controls(params: &Value, key: &str) -> Value {
     match key {
         "colorMode" | "grayscale" | "colorManagement" => json!([params["colorMode"], params["colorManagement"]]),
-        "output" => json!(matches!(params["colorMode"].as_str(), Some("rgb" | "cmyk"))),
+        "proofResolution" => json!([params["colorMode"], params["colorManagement"], params["proofResolution"]]),
+        "output" => json!(matches!(params["colorMode"].as_str(), Some("rgb" | "cmyk")) || params["colorManagement"]["source"] == "proof"),
         "paper" => json!([params["paper"], params["media"]]),
         "scaling" | "scale" => json!([params["scaling"], params["scale"]]),
         "tile" | "thumbnails" => {
@@ -55,7 +56,9 @@ pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
     let shown = print_params(d);
     let kept: Map<String, Value> = refused.iter().map(|(key, _)| (key.clone(), controls(&shown, key))).collect();
     d.fields.insert(KEPT.into(), Value::Object(kept));
-    let whys: Vec<&str> = refused.iter().map(|(_, why)| why.as_str()).collect();
+    // The resolution of a proof that can't be used is refused for the proof's reason.
+    let told = |key: &str| key == "proofResolution" && refused.iter().any(|(other, _)| other == "colorManagement");
+    let whys: Vec<&str> = refused.iter().filter(|(key, _)| !told(key)).map(|(_, why)| why.as_str()).collect();
     let said = "Some saved print settings could not be used here. They stay saved with the document until you change them: {message}";
     super::say(d, crate::i18n::tr(&app.ui.language, said).replace("{message}", &whys.join("; ")));
 }
@@ -64,6 +67,7 @@ pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
 fn judged_with(key: &str) -> &'static [&'static str] {
     match key {
         "colorManagement" | "simulateOverprint" => &["colorMode", "grayscale"],
+        "proofResolution" => &["colorMode", "grayscale", "colorManagement"],
         "flip" | "negative" => &["colorMode", "grayscale", "separationsOutput"],
         "inks" => &["colorMode", "plateResolution", "separationsOutput"],
         "tile" => &["scaling", "scale"],

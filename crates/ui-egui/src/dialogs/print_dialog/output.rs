@@ -37,11 +37,18 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     rows.extend(separations::rows(lang, d));
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     let standards = [("none", "None"), ("x1a", "PDF/X-1a:2003"), ("x4", "PDF/X-4")];
+    let mut standard = Param::new("standard", tr("Standard:"), choice(lang, &standards, ParamKind::choice));
+    let mut note = None;
+    if color::proof(d) {
+        for (id, _) in standards.into_iter().skip(1) {
+            standard = standard.disabled_option(id, tr(color::NO_STANDARD));
+        }
+        note = Some(Param::content_line("standardNote", tr(color::NO_STANDARD)));
+    }
     let flatteners = [("", "None"), ("high", "High Resolution"), ("medium", "Medium Resolution"), ("low", "Low Resolution")];
-    rows.extend([
-        Param::new("standard", tr("Standard:"), choice(lang, &standards, ParamKind::choice)),
-        Param::new("flatten", tr("Transparency Flattener:"), choice(lang, &flatteners, ParamKind::choice)),
-    ]);
+    rows.push(standard);
+    rows.extend(note);
+    rows.push(Param::new("flatten", tr("Transparency Flattener:"), choice(lang, &flatteners, ParamKind::choice)));
     rows
 }
 

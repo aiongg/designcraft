@@ -4202,6 +4202,9 @@ pub fn cancel(app: &mut DesignApp) {
     if let Some(d) = d.as_ref().filter(|d| d.id == crate::presets_dialog::ID) {
         crate::presets_dialog::closed(app, d);
     }
+    if let Some(print) = d.as_mut().filter(|d| d.id == proof_form::ID).and_then(|d| d.held.take()) {
+        print_dialog::give_back(app, *print);
+    }
     crate::new_document::end_preview(app);
     if let Some(d) = d.as_mut()
         && d.fields.contains_key(PREVIEWED)

@@ -1186,3 +1186,141 @@ fn the_summary_leaves_names_alone() {
     let printer = rows.iter().find(|row| row.key == "summary.printer").expect("the printer's line");
     assert!(format!("{:?}", printer.kind).contains("\"None\""), "{:?}", printer.kind);
 }
+
+/// A proof is stored with its condition and its resolution, and the dialog opens on them whatever the window proofs by then.
+/// Storing with Print on Document takes them away.
+#[test]
+fn a_proof_is_stored_whole_and_document_takes_it_away() {
+    let _settings = designcraft_engine::colormgmt::lock_settings();
+    let mut app = kit::app(1, false);
+    app.ui.proof_setup.simulate_paper = true;
+    crate::dialogs::open_print(&mut app);
+    let proof_keys = |settings: &Value| ["source", "proof"].map(|key| settings["colorManagement"][key].clone());
+    let params = print_params(app.ui.dialog.as_ref().unwrap());
+    assert_eq!((proof_keys(&params), params.get("proofResolution")), ([Value::Null, Value::Null], None), "the document prints by default");
+
+    set(&mut app, "printSource", json!("proof"));
+    set(&mut app, "proofResolution", json!(150));
+    save(&mut app).unwrap();
+    let kept = stored(&mut app);
+    let window = designcraft_engine::cmd::proof_json(&app.ui.proof_setup);
+    assert_eq!((proof_keys(&kept), &kept["proofResolution"]), ([json!("proof"), window], &json!(150)), "the window's condition");
+
+    app.ui.proof_setup.set_target(designcraft_color::cms::ProofTarget::Srgb);
+    crate::dialogs::open_print(&mut app);
+    let d = app.ui.dialog.as_ref().unwrap();
+    assert_eq!(d.s("status"), "");
+    let params = print_params(d);
+    assert_eq!((proof_keys(&params), &params["proofResolution"]), (proof_keys(&kept), &json!(150)), "the stored condition, not the window's");
+    set(&mut app, "printSource", json!("document"));
+    save(&mut app).unwrap();
+    let kept = stored(&mut app);
+    assert_eq!((proof_keys(&kept), kept.get("proofResolution")), ([Value::Null, Value::Null], None));
+}
+
+/// Customize… edits the window's condition over the Print draft, which comes back as it was: with the new condition on OK,
+/// with its own on Cancel. Proof Colors stay off.
+#[test]
+fn customizing_the_proof_returns_to_the_print_dialog() {
+    use designcraft_color::cms::ProofTarget;
+
+    let _settings = designcraft_engine::colormgmt::lock_settings();
+    let mut app = kit::app(1, false);
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    kit::type_and_commit_named_like(&mut h, "Copies", 0, "3");
+    go(&mut h, "Color Management");
+    kit::click(&mut h, RADIO, "Proof", 0);
+    kit::steps(&mut h, 2);
+    for (button, target) in [("Cancel", ProofTarget::WorkingCmyk), ("OK", ProofTarget::Srgb)] {
+        kit::click(&mut h, BUTTON, "Customize…", 0);
+        kit::steps(&mut h, 3);
+        assert_eq!(kit::draft(&h).id, crate::dialogs::proof_form::ID);
+        kit::pick(&mut h, "Device to Simulate:", ProofTarget::Srgb.label());
+        kit::steps(&mut h, 2);
+        kit::click(&mut h, BUTTON, button, 0);
+        kit::steps(&mut h, 3);
+        let d = kit::draft(&h);
+        assert_eq!((d.id.as_str(), d.s("copies"), d.s("section")), ("print", "3".to_owned(), "colorManagement".to_owned()), "{button}");
+        assert_eq!(print_params(d)["colorManagement"]["proof"]["target"], target.id(), "{button}");
+        assert!(says(&h, target.label()), "{button}");
+        assert_eq!((&h.state().ui.proof_setup.target, h.state().ui.proof_colors), (&target, false), "{button}");
+    }
+}
+
+/// The condition can be edited to the end after the document was closed, but the Print draft of that document is gone.
+#[test]
+fn a_print_draft_goes_with_its_document() {
+    let _settings = designcraft_engine::colormgmt::lock_settings();
+    let mut app = kit::app(1, false);
+    app.run("file.new", json!({"pages": 2})).unwrap();
+    crate::dialogs::open_print(&mut app);
+    set(&mut app, "printSource", json!("proof"));
+    let mut d = app.ui.dialog.clone().unwrap();
+    (super::color::SECTION.action)(&mut app, &mut d, "customizeProof");
+    app.session.execute("file.close", &json!({})).unwrap();
+    assert!(app.session.active().is_some(), "another document is open");
+    set(&mut app, "target", json!("srgb"));
+    crate::dialogs::confirm(&mut app).unwrap();
+    assert_eq!(app.ui.proof_setup.target, designcraft_color::cms::ProofTarget::Srgb);
+    assert!(app.ui.dialog.is_none());
+}
+
+/// A stored proof this build can't print stays with the document until Print is changed: the profile it names is missing, or
+/// colour management is off.
+#[test]
+fn a_stored_proof_that_cant_print_stays_until_print_changes() {
+    let _settings = designcraft_engine::colormgmt::lock_settings();
+    for (enabled, target) in [(false, "srgb"), (true, "cmyk:Gone Press")] {
+        let mut app = kit::app(1, false);
+        app.run("color.settings", json!({"enabled": enabled})).unwrap();
+        let lost = json!({"source": "proof", "proof": {"target": target}});
+        store_unchecked(&mut app, &json!({"colorManagement": lost, "proofResolution": 150}));
+        crate::dialogs::open_print(&mut app);
+        let d = app.ui.dialog.as_ref().unwrap();
+        assert!(d.s("status").contains("colorManagement"), "{}", d.s("status"));
+        assert_eq!(d.s("printSource"), "document");
+        set(&mut app, "copies", json!(5));
+        save(&mut app).unwrap();
+        let kept = stored(&mut app);
+        assert_eq!((&kept["copies"], &kept["colorManagement"], &kept["proofResolution"]), (&json!(5), &lost, &json!(150)), "{target}");
+
+        crate::dialogs::open_print(&mut app);
+        set(&mut app, "printSource", json!("proof"));
+        if enabled {
+            save(&mut app).unwrap();
+            assert_eq!(stored(&mut app)["colorManagement"]["proof"]["target"], "workingCmyk", "the window's condition");
+        } else {
+            let why = save(&mut app).unwrap_err();
+            assert!(why.contains(designcraft_engine::cmd::PROOF_NEEDS_COLOR_MANAGEMENT), "{why}");
+            assert_eq!(stored(&mut app)["colorManagement"], lost, "a refusal stores nothing");
+        }
+    }
+}
+
+/// A setting a proof can't be printed with keeps the dialog open on its own section and stays as chosen, until it is changed.
+#[test]
+fn a_proof_and_a_setting_it_excludes_are_refused_together() {
+    let _settings = designcraft_engine::colormgmt::lock_settings();
+    let mut app = kit::app(1, false);
+    for (mode, key, value, allowed, section) in [
+        ("gray", "colorMode", json!("gray"), json!("rgb"), "output"),
+        ("cmyk", "colorMode", json!("cmyk"), json!("unchanged"), "output"),
+        ("separations", "colorMode", json!("separations"), json!("rgb"), "output"),
+        ("unchanged", "standard", json!("x4"), json!("none"), "output"),
+        ("rgb", "simulateOverprint", json!(true), json!(false), "output"),
+        ("rgb", "asBitmap", json!(true), json!(false), "advanced"),
+    ] {
+        crate::dialogs::open_print(&mut app);
+        for (key, value) in [("colorMode", json!(mode)), (key, value.clone()), ("printSource", json!("proof"))] {
+            set(&mut app, key, value);
+        }
+        let refused = save(&mut app);
+        assert!(refused.is_err(), "{key} {value}");
+        let d = app.ui.dialog.as_ref().unwrap();
+        assert_eq!((d.s("section"), &d.fields[key]), (section.to_owned(), &value), "{key}");
+        set(&mut app, key, allowed);
+        save(&mut app).unwrap_or_else(|why| panic!("{key}: {why}"));
+        app.run("document.outputSettings", json!({"kind": "print", "clear": true})).unwrap();
+    }
+}

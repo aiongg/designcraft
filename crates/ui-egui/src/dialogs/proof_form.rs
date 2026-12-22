@@ -5,6 +5,7 @@
 use super::Dialog;
 use super::frame_forms::{field, message};
 use super::framework::Form;
+use super::print_dialog;
 use crate::DesignApp;
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::contract::{Bind, Entry, Politeness, Props as _, Show as _, ShowContainer as _, announce};
@@ -39,6 +40,18 @@ pub(crate) fn open(app: &mut DesignApp) -> Result<Value, String> {
     Ok(Value::Null)
 }
 
+/// Opens the dialog on `condition`, the one the Print draft `print` has. It takes Print's place and gives the draft back when
+/// it closes.
+pub(super) fn open_from_print(app: &mut DesignApp, print: Dialog, condition: &ProofSetup) -> Result<(), String> {
+    if !crate::soft_proof::available() {
+        return Err(PROOF_NEEDS_COLOR_MANAGEMENT.into());
+    }
+    let mut d = Dialog::new(ID, proof_json(condition));
+    d.held = Some(Box::new(print));
+    app.ui.dialog = Some(d);
+    Ok(())
+}
+
 /// The dialog over the window's condition, with the members `fields` gives over it.
 pub(crate) fn dialog(app: &DesignApp, fields: &Value) -> Dialog {
     let mut d = Dialog::new(ID, proof_json(&app.ui.proof_setup));
@@ -46,6 +59,11 @@ pub(crate) fn dialog(app: &DesignApp, fields: &Value) -> Dialog {
         edit(&mut d, key, value.clone());
     }
     d
+}
+
+/// The condition `members` stand for, read as [`drafted`] reads the draft's.
+pub(super) fn condition(members: &Value) -> ProofSetup {
+    drafted(&Dialog::new(ID, members.clone()))
 }
 
 /// The condition the draft holds; a member that doesn't read keeps its default, and OK refuses it.
@@ -79,16 +97,21 @@ pub(super) fn edit(d: &mut Dialog, key: &str, value: Value) {
     d.fields.insert(key.into(), value);
 }
 
-/// OK: `view.proofSetup` with every member. A refusal keeps the dialog open with the reason, on the control it is about.
+/// OK: `view.proofSetup` with every member. Opened from Print, it leaves Proof Colors as they are and gives the draft back
+/// with the new condition. A refusal keeps the dialog open with the reason, on the control it is about.
 pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
     let condition: Map<String, Value> = PROOF_KEYS.iter().filter_map(|key| Some(((*key).to_owned(), d.fields.get(*key)?.clone()))).collect();
-    let done = crate::soft_proof::set_up(app, &Value::Object(condition));
+    let on = app.ui.proof_colors || d.held.is_none();
+    let done = crate::soft_proof::set_condition(app, &Value::Object(condition), on);
     if let Err(e) = &done {
         let about = PROOF_KEYS.into_iter().find(|key| e.contains(&format!("`{key}`")) || e.starts_with(&format!("unknown {key}")));
         d.fields.insert(FOCUS.into(), json!(about.unwrap_or("target")));
         d.fields.insert("status".into(), json!(e));
         d.announce_status = true;
         app.ui.dialog = Some(d);
+    } else if let Some(mut print) = d.held.take() {
+        print_dialog::set_proof(&mut print, proof_json(&app.ui.proof_setup));
+        print_dialog::give_back(app, *print);
     }
     done
 }

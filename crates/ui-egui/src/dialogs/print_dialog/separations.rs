@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::host::choice;
-use super::{print_choice, seed_field};
+use super::{color, print_choice, seed_field};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::i18n::tr;
@@ -36,6 +36,9 @@ const SCREENING_SHOWN: &str = "_screening";
 
 const OUTPUTS: [(&str, &str); 2] = [("plates", "Plates"), ("proof", "Proof of the plates")];
 const FLIPS: [(&str, &str); 4] = [("none", "None"), ("horizontal", "Horizontal"), ("vertical", "Vertical"), ("both", "Horizontal & Vertical")];
+
+/// Why a proof takes no Simulate Overprint.
+const NO_OVERPRINT: &str = "A proof prints only with Simulate Overprint off.";
 
 /// How many inks the list shows before it scrolls.
 const ROWS_SHOWN: u16 = 8;
@@ -155,6 +158,11 @@ fn takes_overprint(d: &Dialog) -> bool {
     matches!(mode(d).as_str(), "gray" | "rgb" | "cmyk")
 }
 
+/// Whether the job simulates overprint.
+fn overprints(d: &Dialog) -> bool {
+    takes_overprint(d) && d.b("simulateOverprint")
+}
+
 fn resolution(d: &Dialog) -> f64 {
     d.n("plateResolution").unwrap_or(DEFAULT_PRINT_PLATE_RESOLUTION)
 }
@@ -245,7 +253,11 @@ pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
         ]);
     } else {
         let overprint = Param::new("simulateOverprint", text("Simulate Overprint"), ParamKind::bool(false));
-        if takes_overprint(d) {
+        if color::proof(d) {
+            // One that is on stays within reach, to turn it off.
+            rows.push(if overprints(d) { overprint } else { overprint.disabled() });
+            rows.push(Param::content_line("overprintNote", text(NO_OVERPRINT)));
+        } else if takes_overprint(d) {
             rows.push(overprint);
             rows.push(resolution.enabled_when("simulateOverprint", true));
         } else {
@@ -495,8 +507,11 @@ pub(super) fn params(d: &Dialog, p: &mut Value) {
     }
 }
 
-/// Why these settings can't print, with the color mode and Print as Bitmap.
+/// Why these settings can't print, with the color mode, Print as Bitmap and a proof.
 pub(super) fn check(d: &Dialog) -> Option<String> {
+    if color::proof(d) && overprints(d) {
+        return Some(NO_OVERPRINT.to_owned());
+    }
     let mut job = json!({"colorMode": mode(d), "asBitmap": d.b("asBitmap")});
     params(d, &mut job);
     check_print_separations(&job).err().map(|e| e.to_string())
