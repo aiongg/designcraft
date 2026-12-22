@@ -13,6 +13,7 @@ fn session(size: (f64, f64), pages: usize, facing: bool) -> Session {
     s.execute("file.new", &json!({"width": size.0, "height": size.1, "pages": pages, "facingPages": facing})).unwrap();
     s.edit(|d, _| {
         d.settings.bleed = [9.0, 6.0, 0.0, 12.0];
+        d.settings.slug = [4.0, 40.0, 14.0, 3.0];
         let mut taller = 0.0;
         for spread in &mut d.spreads {
             for page in &mut std::sync::Arc::make_mut(spread).pages {
@@ -123,11 +124,14 @@ fn check_boxes(sheet: &Value, [media, bleed, trim]: [Rect; 3], on: OnPaper, cont
     assert!((pages.iter().map(|page| page.width()).sum::<f64>() - trim.width()).abs() < 0.01, "{context}: {sheet}");
 }
 
-/// The overflow of `sheet` is what of its bleed and marks misses the printable area.
+/// The overflow of `sheet` is what of its bleed, slug and marks misses the printable area; the three together are the
+/// page that is sent.
 fn check_overflow(sheet: &Value, on: OnPaper, context: &str) {
     let bleed = rect(&sheet["bleed"]);
-    let printed = if sheet["marks"].is_null() { bleed } else { rect(&sheet["marks"]) };
-    assert!(within(bleed, printed) && within(printed, rect(&sheet["content"])), "{context}: {sheet}");
+    let extents: Vec<Rect> = ["marks", "slug"].iter().filter(|key| !sheet[**key].is_null()).map(|key| rect(&sheet[*key])).collect();
+    assert!(extents.iter().all(|extent| within(bleed, *extent)), "{context}: {sheet}");
+    let printed = extents.into_iter().fold(bleed, |all, extent| all.union(extent));
+    assert!(near(printed, rect(&sheet["content"])), "{context}: {sheet}");
     let overflow = rects(&sheet["overflow"]);
     let shown = printed.intersect(on.printable());
     let shown = if shown.width() > 0.0 && shown.height() > 0.0 { shown.area() } else { 0.0 };
@@ -138,8 +142,8 @@ fn check_overflow(sheet: &Value, on: OnPaper, context: &str) {
     assert!(!on.shrink || overflow.is_empty(), "a sheet shrunk to fit fits: {context}: {sheet}");
 }
 
-/// Page sizes, spreads, order, marks, bleed, scaling, papers and margins: every rectangle is the box of the page the job
-/// sends, placed as a printer places it.
+/// Page sizes, spreads, order, marks, bleed, slug, scaling, papers and margins: every rectangle is the box of the page the
+/// job sends, placed as a printer places it.
 #[test]
 fn the_layout_is_the_sent_pdf_on_its_paper() {
     let marks = [
@@ -149,9 +153,18 @@ fn the_layout_is_the_sent_pdf_on_its_paper() {
         json!({"crop": true, "bleed": true, "pageInfo": true}),
     ];
     let mut jobs = Vec::new();
+    let areas = [
+        (json!(false), json!(false)),
+        (json!(true), json!(false)),
+        (json!(false), json!(true)),
+        (json!([1, 2, 30, 4]), json!(true)),
+        (json!(true), json!([0, 50, 5, 0])),
+    ];
     for marks in &marks {
-        for (spreads, bleed) in [(false, false), (false, true), (true, false), (true, true)] {
-            jobs.push(json!({"marks": marks, "spreads": spreads, "bleed": bleed, "reverseOrder": bleed}));
+        for (at, (bleed, slug)) in areas.iter().enumerate() {
+            for spreads in [false, true] {
+                jobs.push(json!({"marks": marks, "spreads": spreads, "bleed": bleed, "slug": slug, "reverseOrder": at % 2 == 1}));
+            }
         }
     }
     let (mut fitted, mut cut_off) = (0, 0);
@@ -171,7 +184,9 @@ fn the_layout_is_the_sent_pdf_on_its_paper() {
                 let layout = s.execute("file.printLayout", &p).unwrap();
                 assert_eq!(layout["sheetCount"], sent.len(), "{context}");
                 let sheet = &layout["sheets"][0];
-                assert_eq!(sheet["marks"].is_null(), job["marks"] == json!(false), "{context}");
+                for key in ["marks", "slug"] {
+                    assert_eq!(sheet[key].is_null(), job[key] == json!(false), "{key} of {context}");
+                }
                 check_boxes(sheet, sent[shown], on, &context);
                 check_overflow(sheet, on, &context);
                 let overflows = !rects(&sheet["overflow"]).is_empty();

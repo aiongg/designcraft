@@ -19,6 +19,7 @@ use super::{EngineError, Result, Session, bad};
 pub const PDF_KEYS: &[&str] = &[
     "spreads",
     "bleed",
+    "slug",
     "marks",
     "standard",
     "compressImages",
@@ -38,6 +39,7 @@ pub const PDF_KEYS: &[&str] = &[
 pub const PRINT_KEYS: &[&str] = &[
     "spreads",
     "bleed",
+    "slug",
     "marks",
     "standard",
     "compressImages",

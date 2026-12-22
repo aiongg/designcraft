@@ -130,9 +130,13 @@ pub(super) fn defaults() -> Value {
         "scaling": "shrinkToFit",
         "duplex": "default",
         "bleed": false,
+        "slug": false,
         "marksCrop": false,
         "marksBleed": false,
+        "marksRegistration": false,
+        "marksColorBars": false,
         "marksPageInfo": false,
+        "marksType": "default",
         "marksWeight": "0.25 pt",
         "marksOffset": "6 pt",
         "standard": "none",
@@ -167,6 +171,7 @@ fn open(app: &mut DesignApp, scope: Option<Value>) {
     let mut d = Dialog::new(ID, json!({"printers": printers["printers"], "defaultPrinter": printers["default"]}));
     d.unit = super::doc_unit(app);
     let of_book = scope.as_ref().is_some_and(|scope| scope["kind"] == "book");
+    super::marks_bleed::open(&mut d, app.session.active().filter(|_| !of_book).map(|st| &*st.doc));
     if !of_book {
         settings::recall(app, &mut d);
         general::note_current_page(app, &mut d);
@@ -312,10 +317,10 @@ fn refuse(app: &mut DesignApp, mut d: Dialog, spec: Option<&SectionSpec>, why: S
     Err(why)
 }
 
-/// The section whose parameter the refusal `why` names in backquotes, as commands do; `None` when
-/// it names none, or keys of several sections.
+/// The section whose parameter, or a member of it, the refusal `why` names in backquotes, as commands
+/// do; `None` when it names none, or keys of several sections.
 fn named_section(why: &str) -> Option<&'static SectionSpec> {
-    let quoted: Vec<&str> = why.split('`').skip(1).step_by(2).collect();
+    let quoted: Vec<&str> = why.split('`').skip(1).step_by(2).filter_map(|word| word.split('.').next()).collect();
     let mut named = PRINT_SECTIONS.iter().filter(|spec| quoted.iter().any(|word| spec.keys.contains(word)));
     named.next().filter(|_| named.next().is_none())
 }

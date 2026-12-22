@@ -515,7 +515,7 @@ fn outer_bleed(doc_pages: &Pages<'_>, opts: &BookletOptions, pages: &[usize], im
 /// The margins around the trimmed spread, given or automatic, and whether they cut off some of the
 /// marks, the bleed or the pages creep moves outward.
 fn margins_of(opts: &BookletOptions, bleed: [f64; 4], creep: f64, found: &mut Vec<BookletConflict>) -> Result<([f64; 4], bool)> {
-    let extent = crate::marks::print_margins(&opts.pdf.marks, bleed);
+    let extent = crate::marks::print_margins(&opts.pdf.marks, bleed, None);
     if extent.iter().any(|v| !(0.0..=MAX_MARGIN).contains(v)) {
         return Err(PdfError::Unsupported(format!("the marks and bleed need margins of more than {MAX_MARGIN} pt")));
     }

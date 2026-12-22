@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use designcraft_doc::Document;
-use designcraft_pdf::{PdfOptions, Standard, page_sheets};
+use designcraft_pdf::{PageSheet, PdfOptions, RasterBudget, Standard, page_sheets};
 use serde_json::{Value, json};
 
 use super::color::ColorPlan;
@@ -117,7 +117,7 @@ impl Settings {
         let colors = ColorPlan::parse(ID, &params)?;
         let params = colors.apply(&params);
         export::check_pdf_options(s, ID, &params, 1)?;
-        let opts = export::options(&params, 1)?;
+        let opts = export::options_for(ID, &params, 1)?;
         let order = PageOrder::parse(ID, &params, opts.spreads)?;
         let job = build_job(ID, &params, name, backend)?;
         let checked = run::check(&params, &job)?;
@@ -289,7 +289,9 @@ fn make(
         warnings.push(selection::SIZES_DIFFER.to_owned());
     }
     let dry = bool_opt(ID, &settings.params, "dryRun", false)?;
-    let mut press = Press::new(s, &settings, &plan, dry, warnings)?;
+    // Pictures of pages go into the PDFs, so they can hold no more than those.
+    let budget = RasterBudget::new(book::MAX_BOOK_CHAPTER_BYTES);
+    let mut press = Press::new(s, &settings, &plan, (&budget, dry), warnings)?;
     for (at, (member, pages)) in members.iter().zip(&pages).enumerate() {
         press.print(at, member, pages)?;
     }
@@ -308,6 +310,8 @@ struct Press<'a> {
     s: &'a Session,
     settings: &'a Settings,
     plan: &'a Plan,
+    /// What the compressed pictures of pages count towards.
+    budget: &'a RasterBudget,
     dry: bool,
     send: SendData,
     fonts: Fonts,
@@ -325,12 +329,19 @@ struct Press<'a> {
 }
 
 impl<'a> Press<'a> {
-    fn new(s: &'a Session, settings: &'a Settings, plan: &'a Plan, dry: bool, warnings: Vec<String>) -> Result<Self> {
+    fn new(
+        s: &'a Session,
+        settings: &'a Settings,
+        plan: &'a Plan,
+        (budget, dry): (&'a RasterBudget, bool),
+        warnings: Vec<String>,
+    ) -> Result<Self> {
         let job = |suffix: &str| craft_print::Job { title: format!("{}{suffix}", settings.job.title), ..settings.job.clone() };
         Ok(Self {
             s,
             settings,
             plan,
+            budget,
             dry,
             send: SendData::parse(ID, &settings.params)?,
             fonts: Fonts::parse(ID, &settings.params)?,
@@ -374,7 +385,8 @@ impl<'a> Press<'a> {
         let cache = designcraft_compose::Cache::new();
         let ink_doc = settings.colors.document(doc);
         let inks = separation.inks(ID, &ink_doc)?;
-        let plates = PlateMaker { doc: &ink_doc, settings: separation, inks: &inks, destination: settings.colors.plates_into(doc) };
+        let destination = settings.colors.plates_into(doc);
+        let plates = PlateMaker { doc: &ink_doc, settings: separation, inks: &inks, destination, budget: self.budget };
         let pictures = Pictures {
             doc,
             maker: plates,
@@ -526,6 +538,17 @@ impl Shown {
         let doc = s.book_pages.document(&first.file)?;
         Ok(Self { settings, notes, pages, plan, first, at, doc, own })
     }
+
+    /// The sheets of `doc` in the order they print.
+    fn sheets(&self) -> Result<Vec<PageSheet>> {
+        let doc = &selection::printed_document(&self.doc, &self.own)?;
+        let mut sheets = Vec::new();
+        for run in self.plan.jobs.iter().flat_map(|job| &job.runs).filter(|run| run.member == self.at) {
+            let opts = PdfOptions { pages: Some(run.pages.clone()), ..self.settings.opts.clone() };
+            sheets.extend(page_sheets(doc, &opts).map_err(|e| bad(ID, e.to_string()))?);
+        }
+        Ok(sheets)
+    }
 }
 
 /// `file.printSummary` with `documents`: the lines of the whole print, lengths in the ruler unit of its first document.
@@ -534,7 +557,9 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
 }
 
 fn summarize(s: &mut Session, given: &Value) -> Result<Value> {
-    let Shown { settings, notes, pages, plan, doc, .. } = Shown::read(s, given)?;
+    let shown = Shown::read(s, given)?;
+    let sheets = shown.sheets()?;
+    let Shown { settings, notes, pages, plan, doc, .. } = shown;
     let jobs = Jobs {
         list: Vec::new(),
         skipped_hidden: plan.left_out.iter().map(|left| left.hidden).sum(),
@@ -553,8 +578,12 @@ fn summarize(s: &mut Session, given: &Value) -> Result<Value> {
         order: &settings.order,
         job: &settings.job,
         jobs: &jobs,
-        sheets: plan.sheets,
-        book: Some(summary::BookFacts { documents: printed.len(), bleed: printed.iter().all(|member| member.has_bleed) }),
+        sheets: &sheets,
+        book: Some(summary::BookFacts {
+            documents: printed.len(),
+            sheets: plan.sheets,
+            bleed: printed.iter().all(|member| member.has_bleed),
+        }),
     };
     let mut out = summary::describe(&cx)?;
     let described = out["warnings"].as_array().cloned().unwrap_or_default();
@@ -564,13 +593,10 @@ fn summarize(s: &mut Session, given: &Value) -> Result<Value> {
 
 /// `file.printLayout` with `documents`: the sheets of the first document that prints.
 pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
-    let Shown { settings, plan, first, at, doc, own, .. } = Shown::read(s, given)?;
+    let shown = Shown::read(s, given)?;
+    let sheets = shown.sheets()?;
+    let Shown { settings, plan, first, at, doc, own, .. } = shown;
     let doc = &selection::printed_document(&doc, &own)?;
-    let mut sheets = Vec::new();
-    for run in plan.jobs.iter().flat_map(|job| &job.runs).filter(|run| run.member == at) {
-        let opts = PdfOptions { pages: Some(run.pages.clone()), ..settings.opts.clone() };
-        sheets.extend(page_sheets(doc, &opts).map_err(|e| bad(ID, e.to_string()))?);
-    }
     let left = plan.left_out.get(at).cloned().unwrap_or_default();
     // Its blank pages are counted from 1 there and from 0, with laid parent pages after the others, here.
     let start = doc.laid_parent_pages();

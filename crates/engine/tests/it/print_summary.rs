@@ -78,3 +78,31 @@ fn the_summary_names_the_colors_the_job_prints_in() {
         assert_eq!(summary.to_string(), job.to_string());
     }
 }
+
+/// The marks and bleed lines say what the job draws: whose bleed and slug it is, and how far the bleed pushes the marks; the
+/// warning about a missing bleed goes with a bleed of the job's own.
+#[test]
+fn the_summary_says_which_marks_bleed_and_slug_print() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"units": "points"})).unwrap();
+    let read = |s: &mut Session, p: Value| s.execute("file.printSummary", &p).unwrap();
+    let no_bleed = |summary: &Value| summary["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("no bleed"));
+    let line = |summary: &Value, key: &str| value(summary, "marksAndBleed", key);
+
+    let bare = read(&mut s, json!({"marks": {"crop": true}}));
+    assert_eq!((line(&bare, "marks"), line(&bare, "bleed"), line(&bare, "slug")), ("Crop".into(), "Off".into(), "Not printed".into()));
+    assert!(no_bleed(&bare));
+
+    let own = read(&mut s, json!({"marks": {"crop": true, "registration": true, "offset": 6}, "bleed": [9, 3, 3, 3], "slug": true}));
+    assert_eq!((line(&own, "marks"), line(&own, "bleed")), ("Crop, Registration".into(), "Own: 9 pt 3 pt 3 pt 3 pt".into()));
+    assert!(line(&own, "slug").starts_with("Document:"));
+    assert!(line(&own, "marksOffset").contains("raised to 9 pt"), "{}", line(&own, "marksOffset"));
+    assert!(!no_bleed(&own));
+
+    // A page that no PDF page can hold is refused, as the job is.
+    s.execute("file.new", &json!({"width": 13_500, "height": 500})).unwrap();
+    let wide = json!({"marks": {"crop": true, "offset": 720}});
+    let refused = s.execute("file.printSummary", &wide).unwrap_err().to_string();
+    assert!(refused.contains("larger than 200 in"), "{refused}");
+    assert_eq!(refused, s.execute("file.print", &json!({"marks": wide["marks"], "dryRun": true})).unwrap_err().to_string());
+}
