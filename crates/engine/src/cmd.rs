@@ -60,6 +60,7 @@ pub(crate) use object::MAX_FRAME_COLUMNS;
 pub use object::text_frame_options_frames;
 mod overrides;
 mod package;
+mod page_markers;
 pub mod params;
 mod paste_image;
 mod paste_svg;
@@ -254,6 +255,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(linked::specs());
         v.extend(native_links::specs());
         v.extend(marks::specs());
+        v.extend(page_markers::specs());
         v.extend(mathexpr::specs());
         v.extend(media::specs());
         v.extend(pdflayers::specs());
