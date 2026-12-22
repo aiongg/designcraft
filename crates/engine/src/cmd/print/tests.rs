@@ -502,7 +502,7 @@ fn refused_colors_send_nothing() {
         (json!({"colorMode": "cmyk", "standard": "a2b"}), "PDF/A"),
         (json!({"colorMode": "rgb", "standard": "x4"}), "PDF/X"),
         (json!({"colorMode": "cmyk", "colorManagement": {"intent": "perceptual"}}), "unknown `colorManagement.intent`"),
-        (json!({"colorMode": "cmyk", "output": "sRGB"}), "bad `output`"),
+        (json!({"colorMode": "cmyk", "output": "sRGB"}), "`output` must be an object"),
     ] {
         let refusal = print_with(&mut s, &params, |_, _| panic!("{params} must not spool")).unwrap_err().to_string();
         assert!(refusal.contains(says), "{params}: {refusal}");
