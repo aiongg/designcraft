@@ -31,6 +31,7 @@ mod scroll;
 mod swatch_drop;
 pub(crate) mod table_cursor;
 mod text_overlay;
+mod threads;
 mod tool_overlays;
 mod view;
 
@@ -39,7 +40,7 @@ use column_guides::{COLUMN_DRAG, ColumnDrag, column_guide_at, spread_x_across};
 pub(crate) use frames::item_canvas_xf;
 #[cfg(test)]
 use frames::{LinkBadge, frame_x, link_badges, overset_frames, overset_marks, ported_frames, text_frames_in};
-use frames::{draw_frames, draw_link_badge, draw_selection, draw_text_wraps, link_statuses, slot_link_badges};
+use frames::{draw_caret_frame_handles, draw_frames, draw_link_badge, draw_selection, draw_text_wraps, link_statuses, slot_link_badges};
 use guides::{GUIDE_DRAG, GUIDE_PRESS, GuideDrag, GuidePress, guide_readout, guide_spot, moving_guides, readout_at};
 #[cfg(test)]
 use guides::{guide_at, guide_drag_delta, guide_measure};
@@ -428,6 +429,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         return;
     }
     let sel_rect = draw_selection(app, &painter, &xf, &doc, &layout);
+    draw_caret_frame_handles(app, &painter, &xf);
     locked_rows::note_hidden_row(app, ui.ctx());
     // Where the pointer moved on to another of the app's windows, this window's last pointer
     // position is stale: no hover feedback or tool cursor there.
@@ -624,3 +626,6 @@ mod guide_selection_tests;
 mod successor_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
+mod type_frame_tests;

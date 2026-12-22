@@ -23,6 +23,12 @@ pub enum UiRequest {
     View {
         params: Value,
     },
+    /// Show a message on the status line and say it in the live region: English `text` with
+    /// `{name}` placeholders, filled from `params`.
+    Status {
+        text: String,
+        params: Value,
+    },
     /// Open a file picker for the given purpose (`place`, `open`, `saveAs`, `export`).
     Pick {
         purpose: String,
@@ -208,6 +214,7 @@ impl Session {
             snap: view.snap,
             unit: view.unit,
             stroke_in_front: view.stroke_in_front,
+            type_converts_frames: self.prefs.type_tool_converts_frames,
             loaded: self.loaded.map(|l| l.size),
         };
         Some(f(self, &cx))
@@ -222,13 +229,22 @@ impl Session {
         }
     }
 
-    /// Which selection tool a Cmd-held press borrows while another tool is chosen: whichever of
+    /// Which selection tool a Cmd-held press at `p` borrows while another tool is chosen: whichever of
     /// Selection and Direct Selection was chosen last. None for the selection tools themselves,
-    /// Hand, Zoom and a loaded place cursor, where Cmd means something else or nothing.
-    fn borrowed_selection_tool(&self) -> Option<&'static str> {
+    /// Hand, Zoom and a loaded place cursor, where Cmd means something else or nothing, and where a
+    /// Type tool selects, moves or resizes a frame itself
+    /// ([`designcraft_tools::type_frame::takes_press`]). `clicks` is the press's place in a run of presses.
+    fn borrowed_selection_tool(&mut self, p: designcraft_geom::Point, mods: Mods, clicks: u8, view: ViewInfo) -> Option<&'static str> {
+        let borrowed = self.last_selection_tool;
+        let direct = borrowed == "directSelection";
         match self.tool.id() {
             "selection" | "directSelection" | "hand" | "zoom" | "freeTransform" | "placeGun" => None,
-            _ => Some(self.last_selection_tool),
+            "type" | "verticalType"
+                if self.with_ctx(view, |_, cx| designcraft_tools::type_frame::takes_press(cx, p, mods, clicks, direct)).unwrap_or(false) =>
+            {
+                None
+            }
+            _ => Some(borrowed),
         }
     }
 
@@ -246,7 +262,7 @@ impl Session {
             && ev.mods.cmd
             && self.temp_tool.is_none()
             && !self.tool.busy()
-            && let Some(id) = self.borrowed_selection_tool()
+            && let Some(id) = self.borrowed_selection_tool(ev.pos, ev.mods, ev.click_count(), view)
         {
             self.temp_tool = Some(designcraft_tools::create(id));
         }
@@ -288,7 +304,7 @@ impl Session {
         if mods.cmd
             && self.temp_tool.is_none()
             && !self.tool.busy()
-            && let Some(id) = self.borrowed_selection_tool()
+            && let Some(id) = self.borrowed_selection_tool(p, mods, 1, view)
         {
             let borrowed = designcraft_tools::create(id);
             return self.with_ctx(view, |_, cx| borrowed.cursor(cx, p, mods)).unwrap_or_default();
@@ -307,6 +323,12 @@ impl Session {
 
     pub fn tool_busy(&self) -> bool {
         self.tool.busy()
+    }
+
+    /// The [`PointerEvent::time`] until which the tool waits to see whether the press is held still. The
+    /// canvas sends a drag event then, though the pointer hasn't moved.
+    pub fn tool_hold_until(&self) -> Option<f64> {
+        self.temp_tool.as_deref().unwrap_or(self.tool.as_ref()).hold_until()
     }
 
     pub fn wants_text(&mut self) -> bool {
@@ -396,6 +418,7 @@ impl Session {
                 Action::Dialog(id, params) => self.ui_requests.push(UiRequest::Dialog { id, params }),
                 Action::SwitchTool(id) => self.set_tool(&id),
                 Action::View(params) => self.ui_requests.push(UiRequest::View { params }),
+                Action::Status(text, params) => self.ui_requests.push(UiRequest::Status { text, params }),
                 Action::Handled => {}
             }
         }

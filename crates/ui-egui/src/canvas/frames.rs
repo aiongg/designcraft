@@ -1,7 +1,9 @@
+use super::guides::with_selection_ctx;
 use super::page_decor::dashed;
 use super::render::c32;
 use super::rulers::hair;
 use super::text_overlay::{draw_text_selection, forget_hidden_cell};
+use super::threads::draw_threads;
 use super::{
     Affine, CanvasLayout, Color32, Content, DRect, DesignApp, Document, Item, Point, Pos2, Rect, Selection, Stroke, StrokeKind, Xf, compose, in_view,
     pos2, vec2,
@@ -649,25 +651,26 @@ pub(super) fn draw_selection(app: &DesignApp, painter: &egui::Painter, xf: &Xf, 
             painter.rect_stroke(r, 0.0, Stroke::new(hair(painter), color), StrokeKind::Inside);
         }
     }
-    // Threads.
-    if app.ui.text_threads || sel.items.iter().any(|i| doc.item(*i).is_some_and(|x| x.is_text_frame())) {
-        for id in &sel.items {
-            let Some(sid) = doc.item(*id).and_then(|i| i.text_frame()).map(|t| t.story) else { continue };
-            let Some(story) = doc.story(sid) else { continue };
-            for w in story.frames.windows(2) {
-                // From the out port square to the in port square, where `draw_ports` draws them.
-                let (Some(a), Some(b)) = (
-                    designcraft_tools::thread::port_center(doc, layout, w[0], true, xf.zoom),
-                    designcraft_tools::thread::port_center(doc, layout, w[1], false, xf.zoom),
-                ) else {
-                    continue;
-                };
-                let col = doc.item(w[0]).map(|i| layer_color(doc, i)).unwrap_or(color);
-                painter.line_segment([xf.to_screen(a), xf.to_screen(b)], Stroke::new(1.0, col));
-            }
-        }
-    }
+    draw_threads(app, painter, xf, doc, layout, sel);
     text_rect.or(union)
+}
+
+/// With a Type tool and the caret in a frame, Cmd (Ctrl elsewhere) shows the frame's outline and the
+/// handles a drag resizes it by. The frame isn't selected.
+pub(super) fn draw_caret_frame_handles(app: &DesignApp, painter: &egui::Painter, xf: &Xf) {
+    let typing = matches!(app.session.tool_id(), "type" | "verticalType");
+    if !typing || !painter.ctx().input(|i| i.modifiers.command) || !super::input::keyboard_pane(app) {
+        return;
+    }
+    let Some((id, handles)) = with_selection_ctx(app, xf, designcraft_tools::type_frame::handles).flatten() else { return };
+    let color = app.session.active().and_then(|st| st.doc.item(id).map(|it| layer_color(&st.doc, it))).unwrap_or(super::marks::SELECTION);
+    let at = handles.map(|h| xf.to_screen(h));
+    painter.add(egui::Shape::closed_line(vec![at[0], at[2], at[4], at[6]], Stroke::new(1.0, color)));
+    for h in at {
+        let r = Rect::from_center_size(h, vec2(6.5, 6.5));
+        painter.rect_filled(r, 0.0, super::marks::HANDLE_FILL);
+        painter.rect_stroke(r, 0.0, Stroke::new(hair(painter), color), StrokeKind::Inside);
+    }
 }
 
 /// How deep a selected group is walked for the text frames whose ports are drawn.

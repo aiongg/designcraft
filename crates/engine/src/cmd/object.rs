@@ -96,7 +96,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Move",
             ["Object", "Transform"],
             None,
-            "{dx, dy, copy?: bool, ids?, toSpread?, content?: bool (move the placed graphic or pasted-in items inside each frame; the frame stays. Default: whether the selection is content, when neither ids nor copy is given)} → {moved, ids: the objects moved (with copy, the copies)}",
+            "{dx, dy, copy?: bool, keepSelection?: bool (with copy: what was selected, or the caret, stays instead of the copies being selected), ids?, toSpread?, content?: bool (move the placed graphic or pasted-in items inside each frame; the frame stays. Default: whether the selection is content, when neither ids nor copy is given)} → {moved, ids: the objects moved (with copy, the copies)}",
             has_selection,
             transform_move
         ),
@@ -2013,6 +2013,7 @@ fn transform_move(s: &mut Session, p: &Value) -> Result<Value> {
     let ids = targets(s, p)?;
     let (dx, dy) = (f64_or(p, "dx", 0.0), f64_or(p, "dy", 0.0));
     let copy = bool_or(p, "copy", false);
+    let keep_selection = bool_or(p, "keepSelection", false);
     let explicit = p.get("ids").is_some() || p.get("id").is_some();
     // Duplicating copies the frame; moving a content selection moves what the frame holds.
     let content = p.get("content").and_then(Value::as_bool).unwrap_or(!explicit && !copy && s.doc()?.selection.content);
@@ -2029,7 +2030,9 @@ fn transform_move(s: &mut Session, p: &Value) -> Result<Value> {
                 let sr = d.find(*id).map(|l| l.spread).unwrap_or(SpreadRef::Doc(0));
                 new.extend(duplicate_from_sharing_names(d, &src, &[*id], to.unwrap_or(sr), Vec2::ZERO, &mut names)?);
             }
-            *sel = Selection::items(new.clone());
+            if !keep_selection {
+                *sel = Selection::items(new.clone());
+            }
             new
         } else {
             ids

@@ -3440,7 +3440,7 @@ How to read an entry:
 **Preferences**
 
 ```text
-{showHiddenCharacters?, typographersQuotes?, polygonSides?, starInset?, scaleStrokes?, dimensionsIncludeStroke?, transformationsAreTotals?, absolutePageNumbers?, highlightHj?, highlightKeeps?, highlightCustomTracking?, highlightSubstitutedFonts?, highlightSubstitutedGlyphs?, richBlackOutput?, favoriteFonts?: [family], recentFonts?: [family], showFontNamesInEnglish?, smartTextReflow?: bool (the open document's Smart Text Reflow switch, else the one for new documents; not reported: read document.preferences or prefs.documentDefaults), autocorrect?, autocorrectList?: [[word, correction]], showAddedText?, showNoteAnchors?, cjkFeatures?: bool|null (CJK-only menu items and dialogs shown; null follows the interface language), rtlFeatures?: bool|null (right-to-left controls shown; null follows the interface language), linkTextFiles? (Create Links When Placing Text and Spreadsheet Files), relinkPreservesDimensions? (a relinked graphic keeps its box; off: its scale), relinkFolder?: original|recent|document (where relink pickers start), findMissingLinks?: auto|ask|off (on open), checkLinksOnOpen?, recoveryMinutes?, recentFilesMax?: 0–100, saveFormat?: designcraft|idml (Save documents as), defaultUnits?: {horizontalUnits?, verticalUnits?, rulerOrigin?, keyboardIncrement? (pt), kerningIncrement? (1/1000 em)} (Units & Increments of new documents), clipboardPaste?: formatted|textOnly (content from other applications pastes with its formatting or as plain text), documentDefaults?: {baselineGrid?, grid?, pasteboard?, marginColor?, columnColor?, bleedColor?, slugColor?, advancedType?, overprintBlack?, glyphFallback?, smartTextReflow?} (what new documents start with, in document.preferences form; objects merge one level deep; null restores the factory value)} → all application preferences
+{showHiddenCharacters?, typographersQuotes?, polygonSides?, starInset?, scaleStrokes?, dimensionsIncludeStroke?, transformationsAreTotals?, absolutePageNumbers?, highlightHj?, highlightKeeps?, highlightCustomTracking?, highlightSubstitutedFonts?, highlightSubstitutedGlyphs?, richBlackOutput?, favoriteFonts?: [family], recentFonts?: [family], showFontNamesInEnglish?, smartTextReflow?: bool (the open document's Smart Text Reflow switch, else the one for new documents; not reported: read document.preferences or prefs.documentDefaults), autocorrect?, autocorrectList?: [[word, correction]], showAddedText?, showNoteAnchors?, cjkFeatures?: bool|null (CJK-only menu items and dialogs shown; null follows the interface language), rtlFeatures?: bool|null (right-to-left controls shown; null follows the interface language), typeToolConvertsFrames?: bool (a Type tool click in an empty frame, and text.placeCaret, make it a text frame; off: they leave it as it is), linkTextFiles? (Create Links When Placing Text and Spreadsheet Files), relinkPreservesDimensions? (a relinked graphic keeps its box; off: its scale), relinkFolder?: original|recent|document (where relink pickers start), findMissingLinks?: auto|ask|off (on open), checkLinksOnOpen?, recoveryMinutes?, recentFilesMax?: 0–100, saveFormat?: designcraft|idml (Save documents as), defaultUnits?: {horizontalUnits?, verticalUnits?, rulerOrigin?, keyboardIncrement? (pt), kerningIncrement? (1/1000 em)} (Units & Increments of new documents), clipboardPaste?: formatted|textOnly (content from other applications pastes with its formatting or as plain text), documentDefaults?: {baselineGrid?, grid?, pasteboard?, marginColor?, columnColor?, bleedColor?, slugColor?, advancedType?, overprintBlack?, glyphFallback?, smartTextReflow?} (what new documents start with, in document.preferences form; objects merge one level deep; null restores the factory value)} → all application preferences
 ```
 
 ## preset
@@ -3577,12 +3577,28 @@ How to read an entry:
 {} — the frontmost object on the spread (layers included)
 ```
 
+### `select.firstFrameInStory`
+
+**First Frame in Story** · menu: Object › Select · shortcut: `Cmd+Alt+Shift+PageUp`
+
+```text
+{} — as select.nextFrameInStory, the story's first frame that shows
+```
+
 ### `select.lastBelow`
 
 **Last Object Below** · menu: Object › Select · shortcut: `Cmd+Alt+Shift+[`
 
 ```text
 {} — the backmost object on the spread
+```
+
+### `select.lastFrameInStory`
+
+**Last Frame in Story** · menu: Object › Select · shortcut: `Cmd+Alt+Shift+PageDown`
+
+```text
+{} — as select.nextFrameInStory, the story's last frame that shows
 ```
 
 ### `select.nextAbove`
@@ -3601,12 +3617,28 @@ How to read an entry:
 {}
 ```
 
+### `select.nextFrameInStory`
+
+**Next Frame in Story** · menu: Object › Select · shortcut: `Cmd+Alt+PageDown`
+
+```text
+{} — selects the text frame the story of the selected text frame (or of the one the caret is in) goes on in; hidden frames are skipped, and after the last frame it is refused → {id, index: its place in the story's frames, from 0, count: how many frames the story has}
+```
+
 ### `select.nextInGroup`
 
 **Next Object in Group** · menu: Object › Select
 
 ```text
 {}
+```
+
+### `select.previousFrameInStory`
+
+**Previous Frame in Story** · menu: Object › Select · shortcut: `Cmd+Alt+PageUp`
+
+```text
+{} — as select.nextFrameInStory, the frame before
 ```
 
 ### `select.previousInGroup`
@@ -4946,7 +4978,7 @@ How to read an entry:
 **Place Caret**
 
 ```text
-{frame, point: [x,y] (spread coords)} — converts empty frames to text frames
+{frame, point: [x,y] (spread coords)} — converts empty frames to text frames, unless the preference typeToolConvertsFrames is off: then an empty frame is refused
 ```
 
 ### `text.release`
@@ -5160,7 +5192,7 @@ How to read an entry:
 **Move** · menu: Object › Transform
 
 ```text
-{dx, dy, copy?: bool, ids?, toSpread?, content?: bool (move the placed graphic or pasted-in items inside each frame; the frame stays. Default: whether the selection is content, when neither ids nor copy is given)} → {moved, ids: the objects moved (with copy, the copies)}
+{dx, dy, copy?: bool, keepSelection?: bool (with copy: what was selected, or the caret, stays instead of the copies being selected), ids?, toSpread?, content?: bool (move the placed graphic or pasted-in items inside each frame; the frame stays. Default: whether the selection is content, when neither ids nor copy is given)} → {moved, ids: the objects moved (with copy, the copies)}
 ```
 
 ### `transform.resize`

@@ -161,10 +161,11 @@ pub(crate) const SECTIONS: &[Section] = &[
             "Show Font Names in English",
             "Show CJK Features",
             "Show Right-to-Left Features",
+            "Type Tool Converts Frames to Text Frames",
             "Smart Text Reflow",
         ],
         type_page,
-        &["typographersQuotes", "showFontNamesInEnglish", "cjkFeatures", "rtlFeatures", "smartTextReflow."],
+        &["typographersQuotes", "showFontNamesInEnglish", "cjkFeatures", "rtlFeatures", "typeToolConvertsFrames", "smartTextReflow."],
     ),
     page("advancedType", "Advanced Type", &["Character Settings", "Superscript:", "Subscript:", "Size", "Position"], advanced_type_page, &["adv."]),
     page(
@@ -1149,6 +1150,7 @@ fn type_options(ui: &mut Ui, d: &mut Dialog, lang: &str) {
         check(ui, d, "showFontNamesInEnglish", &tr("Show Font Names in English"));
         check(ui, d, "cjkFeatures", &tr("Show CJK Features"));
         check(ui, d, "rtlFeatures", &tr("Show Right-to-Left Features"));
+        check(ui, d, "typeToolConvertsFrames", &tr("Type Tool Converts Frames to Text Frames"));
     });
     group(ui, &tr("Smart Text Reflow"), |ui| {
         // Only this group is the document's.

@@ -78,7 +78,7 @@ pub(super) fn spring_zoom_input(app: &mut DesignApp, ui: &egui::Ui, resp: &egui:
     if !zoom.down && (!active || ui.input(|i| i.pointer.middle_down())) {
         return false;
     }
-    let (pointer, m) = ui.input(|i| (i.pointer.clone(), mods(i, true)));
+    let (pointer, m, time) = ui.input(|i| (i.pointer.clone(), mods(i, true), Some(i.time * 1000.0)));
     let vi = app.view_info();
     let mut events = Vec::new();
     let canvas = if xf.rot == 0 { app.canvas_rect } else { Some(resp.rect) };
@@ -86,7 +86,7 @@ pub(super) fn spring_zoom_input(app: &mut DesignApp, ui: &egui::Ui, resp: &egui:
         && resp.hovered()
         && let Some(p) = pointer.press_origin().filter(|p| canvas.is_some_and(|r| r.contains(*p)))
     {
-        events.push(PointerEvent { kind: PointerKind::Down, pos: xf.to_canvas(p), mods: m, clicks: 1 });
+        events.push(PointerEvent { kind: PointerKind::Down, pos: xf.to_canvas(p), mods: m, clicks: 1, time });
         zoom.down = true;
         resp.request_focus();
     }
@@ -94,10 +94,10 @@ pub(super) fn spring_zoom_input(app: &mut DesignApp, ui: &egui::Ui, resp: &egui:
         && let Some(p) = pointer.interact_pos()
     {
         if resp.dragged() && resp.drag_delta() != egui::Vec2::ZERO {
-            events.push(PointerEvent { kind: PointerKind::Drag, pos: xf.to_canvas(p), mods: m, clicks: 1 });
+            events.push(PointerEvent { kind: PointerKind::Drag, pos: xf.to_canvas(p), mods: m, clicks: 1, time });
         }
         if pointer.primary_released() {
-            events.push(PointerEvent { kind: PointerKind::Up, pos: xf.to_canvas(p), mods: m, clicks: 1 });
+            events.push(PointerEvent { kind: PointerKind::Up, pos: xf.to_canvas(p), mods: m, clicks: 1, time });
             zoom.down = false;
         }
     }

@@ -320,6 +320,12 @@ pub(super) fn place(s: &mut Session, p: &Value, extend: bool) -> Result<Value> {
     if needs_convert && locked {
         return Err(bad("text.placeCaret", "the frame is locked"));
     }
+    if needs_convert && !s.prefs.type_tool_converts_frames {
+        let id = frame.0;
+        return Err(crate::EngineError::Other(format!(
+            "text.placeCaret: frame {id} is not a text frame and Type Tool Converts Frames to Text Frames is off"
+        )));
+    }
     if needs_convert {
         s.execute("object.content", &json!({"ids": [frame.0], "type": "text"}))?;
     }

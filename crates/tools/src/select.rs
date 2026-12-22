@@ -728,6 +728,17 @@ fn anchored_content_is_frontmost(cx: &ToolContext, placed: &crate::anchored::Pla
         && crate::anchored::at(cx.doc, cx.cache, cx.layout, p).is_some_and(|front| front.sel == placed.sel && front.frame == placed.frame)
 }
 
+/// Whether `p` is on the picture of the selected anchored object, with nothing in front of it: an Alt-drag
+/// there moves the picture in its frame.
+fn on_anchored_picture(cx: &ToolContext, p: Point) -> bool {
+    crate::anchored::selected(cx.doc, cx.cache, cx.layout, cx.selection.anchored).is_some_and(|pl| {
+        !pl.turned
+            && pl.hit_rect.contains(p)
+            && anchored_content_is_frontmost(cx, &pl, p)
+            && pl.sel.object(cx.doc).is_some_and(|object| matches!(object.item.content, Content::Graphic(_)))
+    })
+}
+
 fn anchored_select(pl: &crate::anchored::Placed) -> Action {
     Action::Exec("anchored.select".into(), crate::anchored::params(pl.sel))
 }
@@ -773,6 +784,101 @@ fn handle_at(cx: &ToolContext, p: Point) -> Option<usize> {
         return None;
     }
     closest_handle(selection_handles(cx)?, p, cx.tol(HANDLE_HIT_PX))
+}
+
+/// The drag that moves the selection, or with `content` what its frames hold, from a press at `start`.
+fn move_drag(cx: &ToolContext, start: Point, content: bool) -> Drag {
+    let origin_spread = cx.selection.items.first().and_then(|i| cx.doc.find(*i)).map(|l| l.spread).unwrap_or(SpreadRef::Doc(0));
+    let exclude = cx.selection.items.clone();
+    let (bounds0, item_bounds0) = move_start_bounds(cx, content, &exclude);
+    Drag::Move { start, origin_spread, bounds0, item_bounds0, exclude, content }
+}
+
+/// The drag that resizes the selection by its handle `h` from a press at `p`: along the axes of the
+/// object `own` names (its box in its own space), else by the selection's bounding box.
+fn resize_drag(cx: &ToolContext, p: Point, h: usize, own: Option<(ItemId, Rect, Affine)>) -> Option<Drag> {
+    if let Some((id, from, _)) = own {
+        let loc = cx.doc.find(id)?;
+        let to_inner = (cx.doc.parent_xf(&loc) * cx.doc.item(id)?.xf).inverse();
+        return Some(Drag::ResizeTurned { id, handle: h, start: p, from, to_inner, spread: loc.spread });
+    }
+    let loc = cx.doc.find(*cx.selection.items.first()?)?;
+    // On a turned spread the canvas handle is another one of the spread's.
+    let turns = cx.layout.slot(loc.spread).map_or(0, |s| s.rotation as usize);
+    let from = cx.layout.xf(loc.spread).inverse().transform_rect_bbox(cx.selection_bounds()?);
+    Some(Drag::Resize { handle: (h + 8 - 2 * turns) % 8, start: p, from, spread: loc.spread })
+}
+
+/// The object whose own box the Type tool resizes by: a turned one, as for the Selection tool, and
+/// one inside a group, whose bounding box on the spread says nothing about the group's space.
+fn own_box(cx: &ToolContext) -> Option<(ItemId, Rect, Affine)> {
+    if let Some(turned) = selected_turned(cx) {
+        return Some(turned);
+    }
+    let [id] = cx.selection.items.as_slice() else { return None };
+    let (it, loc) = (cx.doc.item(*id)?, cx.doc.find(*id)?);
+    let m = cx.item_canvas_xf(*id)? * it.xf;
+    (loc.path.len() > 1 && !it.is_group() && m.determinant().abs() > 1e-12).then(|| (*id, it.inner_bounds(), m))
+}
+
+/// The eight handles (canvas) the Type tool resizes the selection by while Cmd is held.
+pub(crate) fn box_handles(cx: &ToolContext) -> Option<[Point; 8]> {
+    match own_box(cx) {
+        Some((_, r, m)) => Some(handles(r).map(|h| m * h)),
+        None => Some(handles(cx.selection_bounds()?)),
+    }
+}
+
+/// The resize cursor over one of [`box_handles`] at `p`.
+pub(crate) fn box_handle_cursor(cx: &ToolContext, p: Point) -> Option<Cursor> {
+    let h = closest_handle(box_handles(cx)?, p, cx.tol(HANDLE_HIT_PX))?;
+    Some(match own_box(cx) {
+        Some((_, r, m)) => own_handle_cursor(r, m, h),
+        None => handle_cursor(h),
+    })
+}
+
+/// The Selection tool's drags for the Type tool's Cmd gestures ([`crate::type_frame`]), which has its
+/// own rules for the press: each starts with the drag under way on `cx`'s selection. Neither the
+/// snapping nor the commands differ from this tool's own drags.
+impl SelectionTool {
+    /// A move from a press at `start`.
+    pub(crate) fn moving(cx: &ToolContext, start: Point) -> Self {
+        Self { drag: move_drag(cx, start, false), ..Self::new(false) }
+    }
+
+    /// A resize by the one of [`box_handles`] at `p`, when one is there.
+    pub(crate) fn resizing(cx: &ToolContext, p: Point) -> Option<Self> {
+        let h = closest_handle(box_handles(cx)?, p, cx.tol(HANDLE_HIT_PX))?;
+        Some(Self { drag: resize_drag(cx, p, h, own_box(cx))?, ..Self::new(false) })
+    }
+
+    /// Whether a press at `p` that no handle of [`box_handles`] takes is for something drawn on the
+    /// selection: a bracket of type on a path, a placed graphic's handle, a text port, a selected anchored
+    /// object's handle (with `alt` its picture too), the rotate zone, or for Direct Selection a point.
+    /// The live-corner widget isn't one: a tool borrowed for one press has nothing to show its corners in.
+    pub(crate) fn takes_on_selection(&self, cx: &ToolContext, p: Point, alt: bool) -> bool {
+        if self.bracket_at(cx, p).is_some() || content_handle_at(cx, p).is_some() {
+            return true;
+        }
+        if self.direct {
+            return anchor_at(cx, p).is_some() || crate::wrap_anchors::wrap_anchor_at(cx, &cx.selection.items, p).is_some();
+        }
+        crate::thread::port_at(cx, p).is_some()
+            || anchored_handle_at(cx, p).is_some()
+            || rotate_zone(cx, p).is_some()
+            || (alt && on_anchored_picture(cx, p))
+    }
+
+    /// The previews for the pointer moving on.
+    pub(crate) fn drag_to(&mut self, cx: &ToolContext, ev: &PointerEvent) -> Vec<Action> {
+        self.pointer_drag(cx, ev)
+    }
+
+    /// The snap guides of the drag's last step.
+    pub(crate) fn snap_guides(&self) -> &[Overlay] {
+        &self.guides
+    }
 }
 
 /// Whether a press at `p` (canvas) lands on a resize or reshape handle of the selection:
@@ -1240,21 +1346,9 @@ impl SelectionTool {
         }
         // A turned object resizes along its own axes.
         if let Some(h) = handle_at(cx, p).filter(|_| !self.direct)
-            && let Some((id, from, _)) = selected_turned(cx)
-            && let (Some(loc), Some(it)) = (cx.doc.find(id), cx.doc.item(id))
+            && let Some(drag) = resize_drag(cx, p, h, selected_turned(cx))
         {
-            let to_inner = (cx.doc.parent_xf(&loc) * it.xf).inverse();
-            self.drag = Drag::ResizeTurned { id, handle: h, start: p, from, to_inner, spread: loc.spread };
-            return vec![Action::Begin("Resize".into())];
-        }
-        if let Some(h) = handle_at(cx, p).filter(|_| !self.direct)
-            && let (Some(b), Some(first)) = (cx.selection_bounds(), cx.selection.items.first())
-            && let Some(loc) = cx.doc.find(*first)
-        {
-            // On a turned spread the canvas handle is another one of the spread's.
-            let turns = cx.layout.slot(loc.spread).map_or(0, |s| s.rotation as usize);
-            let handle = (h + 8 - 2 * turns) % 8;
-            self.drag = Drag::Resize { handle, start: p, from: cx.layout.xf(loc.spread).inverse().transform_rect_bbox(b), spread: loc.spread };
+            self.drag = drag;
             return vec![Action::Begin("Resize".into())];
         }
         if let Some((frame, corner)) = self.diamond_at(cx, p) {
@@ -1317,7 +1411,10 @@ impl SelectionTool {
             self.drag = Drag::Pending { start: p, hit: true, content: false };
             return vec![Action::Exec("layout.overrideParentItems".into(), json!({"page": page, "ids": [id.0]}))];
         }
-        match cx.pick(p) {
+        // Direct Selection picks the item under the pointer inside groups too; one in a locked
+        // group stays out of reach (an item's own lock is as for the Selection tool).
+        let hit = if self.direct { cx.pick_leaf(p) } else { cx.pick(p) };
+        match hit {
             Some((sr, id)) => {
                 let id = if self.direct { id } else { cx.doc.top_level_of(id).unwrap_or(id) };
                 let mut out = vec![];
@@ -1507,14 +1604,11 @@ impl SelectionTool {
                 if hit && !cx.selection.items.is_empty() {
                     // Direct Selection on items without content moves (or duplicates) them whole.
                     let content = content && cx.selection.items.iter().any(|i| cx.doc.item(*i).is_some_and(holds_content));
-                    let sr = cx.selection.items.first().and_then(|i| cx.doc.find(*i)).map(|l| l.spread).unwrap_or(SpreadRef::Doc(0));
-                    let exclude = cx.selection.items.clone();
-                    let (bounds0, item_bounds0) = move_start_bounds(cx, content, &exclude);
-                    self.drag = Drag::Move { start, origin_spread: sr, bounds0, item_bounds0, exclude: exclude.clone(), content };
+                    self.drag = move_drag(cx, start, content);
                     let mut v = vec![];
                     // Dragging a content selection by its frame moves the frame: select it.
                     if !content && cx.selection.content {
-                        let ids: Vec<u64> = exclude.iter().map(|i| i.0).collect();
+                        let ids: Vec<u64> = cx.selection.items.iter().map(|i| i.0).collect();
                         v.push(Action::Exec("selection.set".into(), json!({"ids": ids})));
                     }
                     let label = if content {
@@ -1968,12 +2062,13 @@ impl Tool for SelectionTool {
                         for slot in &cx.layout.slots {
                             let Some(sp) = cx.doc.spread(slot.spread) else { continue };
                             for it in &sp.items {
-                                let orig = slot.xf.transform_rect_bbox(crate::layout::item_visible_bounds(it).unwrap_or_else(|| it.bounds()));
-                                let Some(b) = clip_rect(orig, slot.pasteboard) else { continue };
-                                let visible_x = orig.x0 == orig.x1 || b.x0 < b.x1;
-                                let visible_y = orig.y0 == orig.y1 || b.y0 < b.y1;
                                 let locked = it.locked || cx.doc.layer(it.layer).is_some_and(|l| l.locked || !l.visible);
-                                if !locked && !it.hidden && visible_x && visible_y && b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 && b.y1 > r.y0 {
+                                if locked || it.hidden {
+                                    continue;
+                                }
+                                if self.direct && it.is_group() {
+                                    collect_direct_marquee_ids(cx, it, slot.pasteboard, r, &mut ids);
+                                } else if marquee_touches(it, slot.xf, slot.pasteboard, r) {
                                     ids.push(Value::from(it.id.0));
                                 }
                             }
@@ -2172,17 +2267,14 @@ impl Tool for SelectionTool {
             && !self.direct
             && !self.free
             && self.loaded.is_none()
-            && let Some(pl) = crate::anchored::selected(cx.doc, cx.cache, cx.layout, cx.selection.anchored).filter(|pl| !pl.turned)
-            && pl.hit_rect.contains(p)
-            && anchored_content_is_frontmost(cx, &pl, p)
-            && pl.sel.object(cx.doc).is_some_and(|object| matches!(object.item.content, Content::Graphic(_)))
+            && on_anchored_picture(cx, p)
         {
             return Cursor::Hand;
         }
         if self.direct {
             let over_content = matches!(self.drag, Drag::None)
                 && anchor_at(cx, p).is_none()
-                && cx.pick(p).is_some_and(|(_, id)| cx.doc.item(id).is_some_and(holds_content));
+                && cx.pick_leaf(p).is_some_and(|(_, id)| cx.doc.item(id).is_some_and(holds_content));
             return if over_content { Cursor::Hand } else { Cursor::ArrowHollow };
         }
         if let Some(l) = self.loaded.and_then(|l| l.resolve(cx.doc)) {
@@ -2255,6 +2347,11 @@ fn handle_cursor(h: usize) -> Cursor {
 /// to the direction the handle points on the canvas.
 fn turned_handle_cursor(cx: &ToolContext, h: usize) -> Cursor {
     let Some((_, r, m)) = selected_turned(cx) else { return handle_cursor(h) };
+    own_handle_cursor(r, m, h)
+}
+
+/// The resize cursor for handle `h` of box `r`, which `m` takes to the canvas.
+fn own_handle_cursor(r: Rect, m: Affine, h: usize) -> Cursor {
     let Some(&at) = handles(r).get(h) else { return handle_cursor(h) };
     let d = m * at - m * r.center();
     // Canvas y runs down: 0° is across, 45° down-right, 90° down, 135° down-left.
@@ -2275,6 +2372,32 @@ fn edit_text_at(cx: &ToolContext, p: Point) -> Option<Vec<Action>> {
     }
     let (_, sp) = cx.layout.spread_at(p).unwrap_or((SpreadRef::Doc(0), p));
     Some(vec![Action::SwitchTool("type".into()), Action::Exec("text.placeCaret".into(), json!({"frame": id.0, "point": [sp.x, sp.y]}))])
+}
+
+/// Whether the marquee `r` (canvas) touches what shows of `it` inside its spread's pasteboard. `xf`
+/// takes the space `it` sits in to the canvas.
+fn marquee_touches(it: &Item, xf: Affine, pasteboard: Rect, r: Rect) -> bool {
+    let orig = xf.transform_rect_bbox(crate::layout::item_visible_bounds(it).unwrap_or_else(|| it.bounds()));
+    let Some(b) = clip_rect(orig, pasteboard) else { return false };
+    let visible_x = orig.x0 == orig.x1 || b.x0 < b.x1;
+    let visible_y = orig.y0 == orig.y1 || b.y0 < b.y1;
+    visible_x && visible_y && b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 && b.y1 > r.y0
+}
+
+/// Add the items inside group `it` that the marquee `r` touches (Direct Selection reaches into
+/// groups): hidden items and groups, and everything in a locked group, are skipped. Only the
+/// children that show count, as for a click.
+fn collect_direct_marquee_ids(cx: &ToolContext, it: &Item, pasteboard: Rect, r: Rect, ids: &mut Vec<Value>) {
+    if it.hidden || it.locked {
+        return;
+    }
+    if it.is_group() {
+        for c in it.shown_children() {
+            collect_direct_marquee_ids(cx, c, pasteboard, r, ids);
+        }
+    } else if cx.item_canvas_xf(it.id).is_some_and(|xf| marquee_touches(it, xf, pasteboard, r)) {
+        ids.push(Value::from(it.id.0));
+    }
 }
 
 #[cfg(test)]
@@ -2319,6 +2442,7 @@ mod anchored_content_tests {
             snap: SnapView::OFF,
             unit: Unit::Points,
             stroke_in_front: false,
+            type_converts_frames: true,
             loaded: None,
         }
     }

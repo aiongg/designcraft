@@ -58,6 +58,7 @@ mod save_state_atomicity;
 mod scripting_guide;
 mod smart_text_reflow_settings;
 mod story_counts;
+mod story_frames;
 mod story_marks;
 mod stroke_tint_range;
 mod structure;
@@ -77,6 +78,7 @@ mod text_insert_memory;
 mod text_move_markers;
 mod text_thread_regressions;
 mod thread_color_safety;
+mod type_tool_frames;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod save_conflict;

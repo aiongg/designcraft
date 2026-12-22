@@ -221,6 +221,21 @@ impl Document {
         Some(self.spread(loc.spread)?.items[loc.top()].id)
     }
 
+    /// Item IDs along the ancestry path from top-level down to `id` (inclusive); empty when `id`
+    /// is not on a spread.
+    pub fn ancestry_chain(&self, id: ItemId) -> Vec<ItemId> {
+        let Some(loc) = self.find(id) else { return vec![] };
+        let Some(sp) = self.spread(loc.spread) else { return vec![] };
+        let mut items: &[Arc<Item>] = &sp.items;
+        let mut chain = Vec::with_capacity(loc.path.len());
+        for &i in &loc.path {
+            let Some(it) = items.get(i) else { break };
+            chain.push(it.id);
+            items = it.children();
+        }
+        chain
+    }
+
     /// Spread-space transform of the parent group chain of the item at `loc` (identity at top level).
     pub fn parent_xf(&self, loc: &ItemLoc) -> designcraft_geom::Affine {
         let mut xf = designcraft_geom::Affine::IDENTITY;
@@ -700,6 +715,16 @@ impl Document {
         })
     }
 
+    /// The item a Direct Selection click at `p` (spread space) takes where a selection click picks
+    /// top-level item `id`: `id` itself, or for a group the member under the pointer, at any depth.
+    /// A frame holding pasted-in items is one item. `None` in a locked group, or with no shown member
+    /// there. As in [`Self::pick_stack`], an empty unfilled member counts by its area only when no
+    /// member is picked by its outline: the group was then picked through a selected one.
+    pub fn pick_leaf(&self, id: ItemId, p: Point, tol: f64) -> Option<ItemId> {
+        let it = self.item(id)?;
+        leaf_at(it, p, tol, Hit::Select).or_else(|| leaf_at(it, p, tol, Hit::Content)).filter(|leaf| !self.ancestor_locked(*leaf))
+    }
+
     fn stack<'a>(&'a self, sr: SpreadRef, hit: impl Fn(&Item) -> bool + 'a) -> impl Iterator<Item = ItemId> + 'a {
         let parent = matches!(sr, SpreadRef::Parent(_));
         let mut items: Vec<&Arc<Item>> = self.spread(sr).map(|sp| sp.items.iter().collect()).unwrap_or_default();
@@ -813,6 +838,42 @@ impl Document {
             }
         }
         n
+    }
+
+    /// True if `id` itself is locked, sits on a locked layer, or has any locked ancestor group.
+    pub fn is_locked(&self, id: ItemId) -> bool {
+        let Some(it) = self.item(id) else { return false };
+        it.locked || self.layer(it.layer).is_some_and(|l| l.locked) || self.ancestor_locked(id)
+    }
+
+    /// True if `id` is on a spread and shows there: neither it nor a group around it is hidden, no
+    /// group around it shows another of its states, and its layer is visible (a group's layer, for
+    /// what it holds).
+    pub fn is_shown(&self, id: ItemId) -> bool {
+        let Some(loc) = self.find(id) else { return false };
+        let Some(top) = self.spread(loc.spread).and_then(|sp| sp.items.get(loc.top())) else { return false };
+        if self.layer(top.layer).is_some_and(|l| !l.visible) {
+            return false;
+        }
+        let mut it: &Arc<Item> = top;
+        for &i in &loc.path[1..] {
+            let Some(next) = it.children().get(i) else { return false };
+            if it.hidden || !it.shown_children().any(|c| c.id == next.id) {
+                return false;
+            }
+            it = next;
+        }
+        !it.hidden
+    }
+
+    /// True if a group around `id` is locked (the item's own lock and its layer's are not
+    /// looked at): the lock `id` inherits.
+    pub fn ancestor_locked(&self, id: ItemId) -> bool {
+        let chain = self.ancestry_chain(id);
+        match chain.split_last() {
+            Some((last, parents)) if *last == id => parents.iter().any(|&p| self.item(p).is_some_and(|g| g.locked)),
+            _ => false,
+        }
     }
 
     /// Every item id (pre-order) on document spreads.
@@ -1194,6 +1255,20 @@ fn hit_modes(it: &Item, p: Point, tol: f64) -> (bool, bool) {
     let reach = if it.text_frame().is_some_and(|t| t.options.path.is_some()) { PATH_TYPE_REACH } else { 0.0 };
     let near = designcraft_geom::hit::stroke_contains(&bp, it.stroke.weight.max(1.0), tol + reach, inner);
     (near, near || inside)
+}
+
+/// The frontmost shown item under `p` (in the space `it` sits in) that is not a group: `it`, or
+/// what it holds when it is one.
+fn leaf_at(it: &Item, p: Point, tol: f64, mode: Hit) -> Option<ItemId> {
+    if !hit_by(it, p, tol, mode) {
+        return None;
+    }
+    if !it.is_group() {
+        return Some(it.id);
+    }
+    let inner = it.xf.inverse() * p;
+    let children: Vec<&Arc<Item>> = it.shown_children().collect();
+    children.into_iter().rev().filter(|c| !c.hidden).find_map(|c| leaf_at(c, inner, tol, mode))
 }
 
 /// The frontmost descendant of `it` under `p` that `want` accepts, looking inside nested groups;

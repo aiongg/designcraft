@@ -24,6 +24,7 @@ pub mod select;
 pub mod snap;
 mod text;
 pub mod thread;
+pub mod type_frame;
 pub mod wrap_anchors;
 mod xform;
 
@@ -37,7 +38,8 @@ pub use catalog::{SPLIT_IN_TWO_COLUMNS, TOOL_GROUPS, ToolInfo, tool_info};
 pub use layout::{CanvasLayout, SpreadSlot};
 pub use nav::ZoomTool;
 /// The exact text an IME commit types (see [`Tool::ime_commit`]).
-pub use text::{ime_commit_text, text_caret};
+pub use text::{caret_frame, ime_commit_text, text_caret};
+pub use thread::selected_message;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mods {
@@ -75,11 +77,16 @@ pub struct PointerEvent {
     /// second of a double click, 3 = a triple click…). 0 counts as 1.
     #[serde(default)]
     pub clicks: u8,
+    /// When it happened, in milliseconds on a clock that only its sender knows: gestures that wait
+    /// for a held press compare the times of two events. `None`: the sender keeps no time, and
+    /// no press counts as held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<f64>,
 }
 
 impl PointerEvent {
     pub fn new(kind: PointerKind, x: f64, y: f64) -> Self {
-        Self { kind, pos: Point::new(x, y), mods: Mods::default(), clicks: 1 }
+        Self { kind, pos: Point::new(x, y), mods: Mods::default(), clicks: 1, time: None }
     }
     pub fn with_mods(mut self, m: Mods) -> Self {
         self.mods = m;
@@ -88,6 +95,18 @@ impl PointerEvent {
     pub fn with_clicks(mut self, n: u8) -> Self {
         self.clicks = n;
         self
+    }
+    pub fn at_time(mut self, ms: f64) -> Self {
+        self.time = Some(ms);
+        self
+    }
+    /// The `t` (milliseconds) of a pointer event sent as JSON, by the control channel or to the
+    /// headless MCP server.
+    pub fn time_param(event: &Value) -> Result<Option<f64>, String> {
+        match event.get("t") {
+            None | Some(Value::Null) => Ok(None),
+            Some(t) => t.as_f64().map(Some).ok_or_else(|| "a pointer event's `t` must be a number of milliseconds".to_owned()),
+        }
     }
     /// Presses in a row: at least 2 for [`PointerKind::DoubleClick`], at least 1 otherwise.
     pub fn click_count(&self) -> u8 {
@@ -125,6 +144,9 @@ pub enum Action {
     SwitchTool(String),
     /// Ask the UI to pan/zoom: `{"pan":[dx,dy]}` (screen px) or `{"zoomAt":[x,y], "factor":f}` (canvas).
     View(Value),
+    /// Say this on the status line and in the live region: an English message (the UI translates
+    /// it) and the values of its `{name}` placeholders, `{}` for none.
+    Status(String, Value),
     /// The tool used the event for its own state; the engine has nothing to do.
     Handled,
 }
@@ -234,6 +256,8 @@ pub struct ToolContext<'a> {
     pub unit: Unit,
     /// The toolbox's Stroke box is in front: sampled colours go to strokes (the Eyedropper).
     pub stroke_in_front: bool,
+    /// Preferences › Type › Type Tool Converts Frames to Text Frames.
+    pub type_converts_frames: bool,
     /// Natural size, in points, of the graphic loaded in the place cursor.
     pub loaded: Option<(f64, f64)>,
 }
@@ -241,6 +265,23 @@ pub struct ToolContext<'a> {
 impl ToolContext<'_> {
     pub fn tol(&self, px: f64) -> f64 {
         px / self.zoom.max(1e-9)
+    }
+
+    /// The same view with other things selected.
+    pub(crate) fn with_selection<'b>(&'b self, selection: &'b Selection) -> ToolContext<'b> {
+        ToolContext {
+            doc: self.doc,
+            selection,
+            cache: self.cache,
+            layout: self.layout,
+            zoom: self.zoom,
+            layer: self.layer,
+            snap: self.snap,
+            unit: self.unit,
+            stroke_in_front: self.stroke_in_front,
+            type_converts_frames: self.type_converts_frames,
+            loaded: self.loaded,
+        }
     }
 
     /// The frontmost item under a canvas point that a selection click picks: the first of
@@ -288,6 +329,14 @@ impl ToolContext<'_> {
         }
         let (_, sp) = self.layout.spread_at(p)?;
         designcraft_doc::hit_descendant(it, sp, self.tol(4.0), &|c| c.is_text_frame()).map(|f| (sr, f))
+    }
+
+    /// The item a Direct Selection click at `p` picks: as [`Self::pick`], but the member under the
+    /// pointer rather than its group ([`designcraft_doc::Document::pick_leaf`]).
+    pub fn pick_leaf(&self, p: Point) -> Option<(SpreadRef, ItemId)> {
+        let (sr, id) = self.pick(p)?;
+        let (_, sp) = self.layout.spread_at(p)?;
+        self.doc.pick_leaf(id, sp, self.tol(4.0)).map(|leaf| (sr, leaf))
     }
 
     /// The parent item showing (not yet overridden) on the document page under `p` that a
@@ -576,6 +625,11 @@ pub trait Tool: Send {
     }
     fn busy(&self) -> bool {
         false
+    }
+    /// The [`PointerEvent::time`] until which the tool waits to see whether the press is held still:
+    /// then it wants a drag event, though the pointer hasn't moved. `None`: it waits for nothing.
+    fn hold_until(&self) -> Option<f64> {
+        None
     }
     /// Active document changed: drop tool-local transient gesture state (such as `TypeTool`
     /// press/selection drags) without discarding an open document-mutating interaction or IME

@@ -7,8 +7,8 @@ use super::rulers::zero_point_drag;
 use super::scroll::{mods, navigation_space, pan, spring_zoom_input, spring_zoom_mode, wheel_alt};
 use super::view::zoom_at;
 use super::{
-    Clicks, Cursor, DVec2, DesignApp, Item, Mods, Point, PointerEvent, PointerKind, Pos2, Rect, ScreenMode, Stroke, StrokeKind, ToolKey, Xf, json,
-    pos2, vec2,
+    Clicks, Cursor, DVec2, DesignApp, Mods, Point, PointerEvent, PointerKind, Pos2, Rect, ScreenMode, Stroke, StrokeKind, ToolKey, Xf, json, pos2,
+    vec2,
 };
 
 /// Whether the pointer this canvas's window last saw is in another of the app's windows: a
@@ -150,9 +150,13 @@ pub(super) fn context_menu(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
 fn context_target(app: &mut DesignApp, p: Point, zoom: f64) -> crate::menus::ContextMenu {
     use crate::menus::ContextMenu;
     if app.session.wants_text() {
-        // As the Type tool's click finds the frame: an empty unfilled frame counts by its area.
-        let text_frame =
-            hit_point_at(app, p, zoom).filter(|(id, _)| app.session.active().and_then(|st| st.doc.item(*id)).is_some_and(Item::is_text_frame));
+        // As the Type tool's click finds the frame: an empty unfilled frame counts by its area,
+        // and a text frame inside a group counts too.
+        let text_frame = hit_point_at(app, p, zoom).and_then(|(id, sp)| {
+            let st = app.session.active()?;
+            let frame = designcraft_doc::hit_descendant(st.doc.item(id)?, sp, 4.0 / zoom.max(1e-6), &|c| c.is_text_frame())?;
+            (!st.doc.ancestor_locked(frame)).then_some((frame, sp))
+        });
         if let Some((id, sp)) = text_frame {
             // A press in the selected text keeps it for dragging; end that press without a move.
             if app.run("text.placeCaret", json!({"frame": id.0, "point": [sp.x, sp.y]})).is_ok_and(|r| r["dragging"] == json!(true)) {
@@ -165,11 +169,16 @@ fn context_target(app: &mut DesignApp, p: Point, zoom: f64) -> crate::menus::Con
         }
         return ContextMenu::Text;
     }
-    let Some((id, _)) = pick_at(app, p, zoom) else { return ContextMenu::Canvas };
+    let Some((id, sp)) = pick_at(app, p, zoom) else { return ContextMenu::Canvas };
     let direct = app.session.tool_id() == "directSelection";
-    let Some((target, selected)) = app.session.active().map(|st| {
-        let target = if direct { id } else { st.doc.top_level_of(id).unwrap_or(id) };
-        (target, st.selection.contains(target))
+    let Some((target, selected)) = app.session.active().and_then(|st| {
+        let target = if direct {
+            // As a Direct Selection click picks it: the item inside the group, not the group.
+            st.doc.pick_leaf(id, sp, 4.0 / zoom.max(1e-6))
+        } else {
+            Some(st.doc.top_level_of(id).unwrap_or(id))
+        };
+        target.map(|t| (t, st.selection.contains(t)))
     }) else {
         return ContextMenu::Canvas;
     };
@@ -312,6 +321,20 @@ fn power_zoom_fires(ui: &egui::Ui, hold_id: egui::Id, active: bool, latest: Opti
     false
 }
 
+/// Where a press the tool waits on being held still is, once it has been held until `now` (ms).
+fn held_press(app: &DesignApp, press: Option<CanvasPress>, now: f64) -> Option<Pos2> {
+    let until = app.session.tool_hold_until()?;
+    press.filter(|_| now >= until).map(|p| p.last)
+}
+
+/// Draws again when the tool will have waited long enough for a press to count as held: a still pointer
+/// brings no pass of its own.
+fn wake_for_hold(app: &DesignApp, ui: &egui::Ui, now: f64) {
+    if let Some(left) = app.session.tool_hold_until().map(|until| until - now).filter(|ms| ms.is_finite()) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left.clamp(1.0, 1000.0) / 1000.0));
+    }
+}
+
 /// The zero point, ruler guide and column guide drags; whether one took this pass.
 fn ruler_drags(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::Response, rect: Rect, xf: &Xf, space: bool, menu_open: bool) -> bool {
     // The zero point and ruler guides need the rulers (hidden while the view is rotated).
@@ -346,7 +369,9 @@ fn hand_pan(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::Response, xf: &
     // button is released, and the caret stays. Alt pressed later in a text drag copies the text.
     let alt_hand_id = egui::Id::unique(("canvas_alt_hand", app.pane));
     let mut alt_hand: bool = ui.data(|d| d.get_temp(alt_hand_id)).unwrap_or(false);
-    let (press, alt, primary_down) = ui.input(|i| (i.pointer.primary_pressed(), i.modifiers.alt, i.pointer.primary_down()));
+    // With Cmd (Ctrl elsewhere) too, the press is for a frame: on one, the drag copies it.
+    let (press, alt, primary_down) =
+        ui.input(|i| (i.pointer.primary_pressed(), i.modifiers.alt && !i.modifiers.command, i.pointer.primary_down()));
     if press && alt && wants_text && !tool_drag && !menu_open && resp.hovered() {
         alt_hand = true;
     }
@@ -441,6 +466,7 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
     // A complete click can arrive in one pass: release clears egui's held origin.
     // Recover the actual primary press position, preserving the origin for held gestures.
     let origin = origin.or_else(|| recent_primary_press(ui));
+    let time = Some(now * 1000.0);
     let in_view = |o: Pos2| if xf.rot == 0 { rect.contains(o) } else { resp.rect.contains(o) };
     let push_drag = |events: &mut Vec<PointerEvent>, press: &mut Option<CanvasPress>, p: Pos2, egui_dragged: bool| {
         if !p.is_finite() {
@@ -451,7 +477,7 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
             st.dragging = true;
         }
         if st.dragging && p != st.last {
-            events.push(PointerEvent { kind: PointerKind::Drag, pos: pos(p), mods: m, clicks: 1 });
+            events.push(PointerEvent { kind: PointerKind::Drag, pos: pos(p), mods: m, clicks: 1, time });
             st.last = p;
         }
     };
@@ -466,7 +492,7 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
         let at = if at.is_finite() { at } else { latest.unwrap_or(rect.center()) };
         push_drag(&mut events, &mut press, at, false);
         note_release(ui, clicks_id, Some(at), now, press.is_some_and(|st| st.dragging));
-        events.push(PointerEvent { kind: PointerKind::Up, pos: pos(at), mods: m, clicks: 1 });
+        events.push(PointerEvent { kind: PointerKind::Up, pos: pos(at), mods: m, clicks: 1, time });
         down = false;
         press = None;
         released = after;
@@ -482,7 +508,7 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
         let n = press_count(ui.data(|d| d.get_temp(clicks_id)), o, now, delay, dist);
         ui.data_mut(|d| d.insert_temp(clicks_id, Clicks { at: f64::NEG_INFINITY, pos: o, n }));
         caret::reset(ui.ctx());
-        events.push(PointerEvent { kind: PointerKind::Down, pos: pos(o), mods: m, clicks: n });
+        events.push(PointerEvent { kind: PointerKind::Down, pos: pos(o), mods: m, clicks: n, time });
         down = true;
         press = Some(CanvasPress { origin: o, last: o, dragging: false });
     }
@@ -494,24 +520,31 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
         if press.is_some() {
             push_drag(&mut events, &mut press, p, resp.dragged());
         } else if resp.dragged() && resp.drag_delta() != egui::Vec2::ZERO {
-            events.push(PointerEvent { kind: PointerKind::Drag, pos: pos(p), mods: m, clicks: 1 });
+            events.push(PointerEvent { kind: PointerKind::Drag, pos: pos(p), mods: m, clicks: 1, time });
         }
     }
     // Power Zoom: holding the Hand tool still for half a second turns the press into one.
     let hold_id = egui::Id::unique(("canvas_hold", app.pane));
     if power_zoom_fires(ui, hold_id, down && !released && app.session.tool_id() == "hand" && !m.alt, latest) {
         let p = pos(latest.unwrap_or(rect.center()));
-        events.push(PointerEvent { kind: PointerKind::Up, pos: p, mods: m, clicks: 1 });
-        events.push(PointerEvent { kind: PointerKind::Down, pos: p, mods: Mods { alt: true, ..m }, clicks: 1 });
+        events.push(PointerEvent { kind: PointerKind::Up, pos: p, mods: m, clicks: 1, time });
+        events.push(PointerEvent { kind: PointerKind::Down, pos: p, mods: Mods { alt: true, ..m }, clicks: 1, time });
     }
+    events.extend(held_press(app, press.filter(|_| down && !released), now * 1000.0).map(|p| PointerEvent {
+        kind: PointerKind::Drag,
+        pos: pos(p),
+        mods: m,
+        clicks: 1,
+        time,
+    }));
     if down && released {
         note_release(ui, clicks_id, drag_pos, now, press.is_some_and(|st| st.dragging));
         let p = drag_pos.unwrap_or(rect.center());
-        events.push(PointerEvent { kind: PointerKind::Up, pos: pos(p), mods: m, clicks: 1 });
+        events.push(PointerEvent { kind: PointerKind::Up, pos: pos(p), mods: m, clicks: 1, time });
         down = false;
         press = None;
     } else if !down && let Some(p) = resp.hover_pos() {
-        events.push(PointerEvent { kind: PointerKind::Move, pos: pos(p), mods: m, clicks: 1 });
+        events.push(PointerEvent { kind: PointerKind::Move, pos: pos(p), mods: m, clicks: 1, time });
     }
     ui.data_mut(|d| {
         d.insert_temp(down_id, down);
@@ -575,6 +608,7 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
         }
     }
     app.after_engine();
+    wake_for_hold(app, ui, now * 1000.0);
     // Right-click: tools only see the primary button, so it starts no gesture; it opens the menu.
     if resp.secondary_clicked()
         && !down

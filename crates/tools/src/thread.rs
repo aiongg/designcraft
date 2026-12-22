@@ -7,7 +7,7 @@
 //! existing link breaks the thread there. Shift autoflows, Alt stays loaded with the rest.
 
 use designcraft_doc::{Document, Item, ItemId, SpreadRef};
-use designcraft_geom::{Point, Rect};
+use designcraft_geom::{Affine, Point, Rect};
 use serde_json::{Value, json};
 
 use crate::{CanvasLayout, Cursor, Mods, Overlay, ToolContext, rect_json, spread_json};
@@ -30,7 +30,11 @@ const CLICK_FRAME_HEIGHT: f64 = 72.0;
 pub fn port_center(doc: &Document, layout: &CanvasLayout, id: ItemId, out: bool, zoom: f64) -> Option<Point> {
     let it = doc.item(id)?;
     let loc = doc.find(id)?;
-    let m = layout.xf(loc.spread) * doc.parent_xf(&loc) * it.xf;
+    Some(port_on(it, layout.xf(loc.spread) * doc.parent_xf(&loc) * it.xf, out, zoom))
+}
+
+/// [`port_center`] of text frame `it`, whose own space `m` maps to the canvas.
+pub fn port_on(it: &Item, m: Affine, out: bool, zoom: f64) -> Point {
     let r = it.inner_bounds();
     let (corner, toward) = if out { (Point::new(r.x1, r.y1), Point::new(r.x1, r.y0)) } else { (Point::new(r.x0, r.y0), Point::new(r.x0, r.y1)) };
     let c = m * corner;
@@ -38,10 +42,23 @@ pub fn port_center(doc: &Document, layout: &CanvasLayout, id: ItemId, out: bool,
     let len = edge.hypot();
     let step = (if out { OUT_PORT_PX } else { IN_PORT_PX }) / zoom.max(1e-9);
     if !(len.is_finite() && len > 1e-9 && step.is_finite()) {
-        return Some(c);
+        return c;
     }
     // Along the edge, never past its middle on a tiny frame.
-    Some(c + edge * (step.min(len / 2.0) / len))
+    c + edge * (step.min(len / 2.0) / len)
+}
+
+/// What to say when `id` becomes the selected object: the [`Action::Status`](crate::Action::Status)
+/// text and its values. A threaded frame says its place in its story.
+pub fn selected_message(doc: &Document, id: ItemId) -> (String, Value) {
+    let item = doc.item(id);
+    let frames = item.and_then(Item::text_frame).and_then(|t| doc.story(t.story)).map(|s| s.frames.as_slice()).unwrap_or_default();
+    if frames.len() > 1
+        && let Some(at) = frames.iter().position(|f| *f == id)
+    {
+        return ("Frame {n} of {m} in story selected.".into(), json!({"n": at + 1, "m": frames.len()}));
+    }
+    (if item.is_some_and(Item::is_group) { "Group selected." } else { "Frame selected." }.into(), json!({}))
 }
 
 /// The port of a selected text frame under `p` (canvas): (frame, out port?).
