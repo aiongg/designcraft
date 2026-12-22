@@ -215,23 +215,65 @@ pub(crate) fn content_warnings(d: &designcraft_doc::Document, cache: &designcraf
     Ok(out)
 }
 
+/// The refusal of an export whose pages are all on hidden spreads.
+pub(crate) fn all_hidden() -> EngineError {
+    EngineError::Other("export: every page of the range is on a hidden spread".into())
+}
+
+/// How many pages an export of `d` with `p` writes, and how many it leaves out on hidden spreads.
+pub(crate) fn page_counts(d: &designcraft_doc::Document, p: &Value) -> Result<(usize, usize)> {
+    let opts = options(p, d.page_count())?;
+    let asked = opts.pages.as_ref().map_or(d.page_count(), Vec::len);
+    if p.get("includeHiddenSpreads").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok((asked, 0));
+    }
+    let (_, skipped) = d.visible_pages(opts.pages.as_deref());
+    Ok((asked.saturating_sub(skipped), skipped))
+}
+
+/// The options `p` asks for in an export of `d`, without the pages on hidden spreads unless
+/// `includeHiddenSpreads` asks for them, and how many pages that left out. The range is resolved
+/// first, so it always counts every page of the document.
+pub(crate) fn document_options(d: &designcraft_doc::Document, p: &Value) -> Result<(PdfOptions, usize)> {
+    let mut opts = options(p, d.page_count())?;
+    let mut skipped = 0;
+    if !p.get("includeHiddenSpreads").and_then(Value::as_bool).unwrap_or(false) {
+        let (pages, hidden) = d.visible_pages(opts.pages.as_deref());
+        if hidden > 0 {
+            if pages.is_empty() {
+                return Err(all_hidden());
+            }
+            opts.pages = Some(pages);
+        }
+        skipped = hidden;
+    }
+    Ok((opts, skipped))
+}
+
 /// The pages (0-based) whose problems an export with options `p` warns about, `None` for all:
 /// the selection widened to the spreads it touches when the export puts whole spreads on a sheet.
 fn warned_pages(d: &designcraft_doc::Document, p: &Value) -> Result<Option<Vec<usize>>> {
-    let opts = options(p, d.page_count())?;
+    let (opts, _) = document_options(d, p)?;
     Ok(opts.pages.as_deref().map(|pages| if opts.spreads { with_their_spreads(d, pages) } else { pages.to_vec() }))
 }
 
 pub(super) fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
     let p = &super::settings::effective_params(s, "file.exportPdf", designcraft_doc::OutputKind::PdfExport, p)?;
-    let r = pdf_export_report_with_progress(&s.doc()?.doc, &s.cache, p, &mut super::jobs::pdf_progress, &super::jobs::cancelled)?;
+    let doc = &s.doc()?.doc;
+    let (_, skipped) = page_counts(doc, p)?;
+    let r = pdf_export_report_with_progress(doc, &s.cache, p, &mut super::jobs::pdf_progress, &super::jobs::cancelled)?;
+    let mut out = json!({"bytes": r.bytes.len(), "pages": r.pages, "warnings": r.warnings});
+    if skipped > 0 {
+        out["skippedHidden"] = json!(skipped);
+    }
     match str_param(p, "path") {
         Some(path) => {
             write_file(path, &r.bytes)?;
-            Ok(json!({"path": path, "bytes": r.bytes.len(), "pages": r.pages, "warnings": r.warnings}))
+            out["path"] = json!(path);
         }
-        None => Ok(json!({"base64": crate::cmd::base64_encode(&r.bytes), "bytes": r.bytes.len(), "pages": r.pages, "warnings": r.warnings})),
+        None => out["base64"] = json!(crate::cmd::base64_encode(&r.bytes)),
     }
+    Ok(out)
 }
 
 /// The PDF `file.exportPdf` writes for `p`, with its warnings: the print PDF
@@ -493,7 +535,7 @@ pub(crate) fn pdf_report_with_progress(
     progress: &mut dyn FnMut(designcraft_pdf::ExportProgress),
     should_cancel: &dyn Fn() -> bool,
 ) -> Result<designcraft_pdf::ExportReport> {
-    let opts = options(p, doc.page_count())?;
+    let (opts, _) = document_options(doc, p)?;
     let ppi = flatten_ppi("file.exportPdf", p)?;
     let (cat, dest) = view_options("file.exportPdf", p)?;
     let mut r = print_pdf_with_progress(doc, cache, &opts, ppi, progress, should_cancel)?;
@@ -815,6 +857,24 @@ mod page_list_tests {
         // A page that does not exist is still refused, and an empty list still exports nothing.
         assert!(s.execute("file.exportPdf", &json!({"pages": [5]})).is_err());
         assert!(s.execute("file.exportPdf", &json!({"pages": []})).is_err());
+    }
+
+    /// A PDF leaves out the pages on hidden spreads, says how many, and is refused when no page is left.
+    #[test]
+    fn pages_on_hidden_spreads_stay_out_of_a_pdf() {
+        let mut s = doc(3);
+        let d = std::sync::Arc::make_mut(&mut s.active_mut().unwrap().doc);
+        std::sync::Arc::make_mut(&mut d.spreads[1]).hidden = true;
+        for (params, pages, skipped) in [
+            (json!({}), 2, json!(1)),
+            (json!({"pages": "1-2"}), 1, json!(1)),
+            (json!({"pages": "3"}), 1, Value::Null),
+            (json!({"includeHiddenSpreads": true}), 3, Value::Null),
+        ] {
+            let r = s.execute("file.exportPdf", &params).unwrap();
+            assert_eq!((&r["pages"], &r["skippedHidden"]), (&json!(pages), &skipped), "{params}");
+        }
+        assert!(s.execute("file.exportPdf", &json!({"pages": "2"})).unwrap_err().to_string().contains("hidden spread"));
     }
 }
 
