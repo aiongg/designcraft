@@ -28,6 +28,10 @@ const DENSITY_CHARS: u16 = 7;
 
 /// How many rows the table shows before it scrolls.
 const ROWS_SHOWN: u16 = 8;
+/// The least width the dialog opens at, where the window has the room: names stand beside "Prints on" another ink.
+const WIDTH: f32 = 540.0;
+/// The most of the table's width the Type column takes.
+const TYPE_SHARE: f32 = 0.35;
 
 /// One ink as `ink.list` lists it.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -668,11 +672,14 @@ fn dialog(app: &DesignApp, ui: &mut Ui, draft: &mut Dialog, enabled: bool) -> (c
     use craft_ui_widgets::runtime::focus::Initial;
     use craft_ui_widgets::runtime::overlay::Backdrop;
 
+    use crate::dialogs::framework;
+
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).trim().to_owned();
     // OK waits for every field to hold a usable entry.
     let valid = State::of(draft).is_some_and(|s| s.valid());
     let mut opened = true;
+    let width = WIDTH.min(framework::main_window_rect(ui.ctx()).width() * framework::DIALOG_WIDTH_SHARE);
     let dialog = FrameworkDialog::new(tr("Ink Manager"))
         .id_salt("ink_manager")
         // The table comes first: focus opens on its first row.
@@ -682,6 +689,7 @@ fn dialog(app: &DesignApp, ui: &mut Ui, draft: &mut Dialog, enabled: bool) -> (c
         .backdrop(Backdrop::None)
         .closable(false)
         .outer_gesture(false)
+        .overlay(|overlay| overlay.min_width(craft_behavior::overlay::MinWidth::Points(width)))
         // With OK disabled, the framework's Enter would close the dialog and drop the edits.
         .close_on_enter(enabled && valid)
         .buttons([
@@ -690,7 +698,7 @@ fn dialog(app: &DesignApp, ui: &mut Ui, draft: &mut Dialog, enabled: bool) -> (c
         ]);
     // The body can run more than once in a pass, and only one run sees the key.
     let mut entered = false;
-    let out = crate::dialogs::framework::in_own_window(dialog, crate::dialogs::framework::own_windows(app), true)
+    let out = framework::in_own_window(dialog, framework::own_windows(app), true)
         .show(ui, |ui, _| entered |= form(&lang, ui, draft))
         .output;
     (out, entered)
@@ -781,7 +789,7 @@ fn table(lang: &str, ui: &mut Ui, state: &mut State) -> bool {
     use craft_behavior::{ColumnWidth, IconId, Selection, SelectionChange};
     use craft_theme::variant::Tone;
     use craft_ui_widgets::contract::{
-        Bind, CollectionEvent, ColumnSpec, Props as _, SelectMode, ShowCollection as _, Sizing, SpaceAction, ToggleColumn, Validity,
+        Bind, CollectionEvent, ColumnKind, ColumnSpec, Props as _, SelectMode, ShowCollection as _, Sizing, SpaceAction, ToggleColumn, Validity,
     };
     use craft_ui_widgets::list::{ListRow, ToggleCell, ToggleState};
     use craft_ui_widgets::primitives::IconSpec;
@@ -792,8 +800,10 @@ fn table(lang: &str, ui: &mut Ui, state: &mut State) -> bool {
 
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     let columns = vec![
-        ColumnSpec::toggle(PRINT, tr("Print"), ToggleColumn::sweepable()),
-        ColumnSpec::new(TYPE, tr("Type"), ColumnWidth::Content),
+        // As wide as its header, which is wider than the check box a toggle column has room for.
+        ColumnSpec::new(PRINT, tr("Print"), ColumnWidth::Content).kind(ColumnKind::Toggle(ToggleColumn::sweepable())),
+        // As wide as its widest button, but "Prints on" a long ink name leaves the names room.
+        ColumnSpec::new(TYPE, tr("Type"), ColumnWidth::Content).at_most(TYPE_SHARE),
         ColumnSpec::new(NAME, tr("Name"), ColumnWidth::fill(1.0)),
         ColumnSpec::new(SEQUENCE, tr("Sequence"), ColumnWidth::Content),
         ColumnSpec::new(DENSITY, tr("Neutral Density"), ColumnWidth::Content),
@@ -1158,17 +1168,19 @@ mod tests {
     }
 
     /// Each ink's name is painted in the Name column, clear of its type button, and so is the note on a spot of the same
-    /// ink as another.
+    /// ink as another. The types and the headers beside them are painted whole, "Prints on" a short ink name too.
     #[test]
     fn each_name_and_its_note_are_painted_in_the_name_column() {
         use crate::dialogs::table_layout_kit as kit;
         use egui::accesskit::Role;
         use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
-        fn texts(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<(String, egui::Rect)>) {
+        /// Each text in view, where it is and whether it is painted whole.
+        fn texts(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<(String, egui::Rect, bool)>) {
             match shape {
                 egui::Shape::Text(t) if t.visual_bounding_rect().intersects(clip) => {
-                    out.push((t.galley.job.text.clone(), t.visual_bounding_rect()));
+                    let at = t.visual_bounding_rect();
+                    out.push((t.galley.job.text.clone(), at, !t.galley.elided && clip.x_range().contains(at.left()) && clip.x_range().contains(at.right())));
                 }
                 egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, clip, out)),
                 _ => {}
@@ -1186,15 +1198,34 @@ mod tests {
         let mut painted = Vec::new();
         h.output().shapes.iter().for_each(|s| texts(&s.shape, s.clip_rect, &mut painted));
         let in_column: Vec<_> =
-            painted.iter().filter(|(_, at)| column.x_range().contains(at.left()) && column.x_range().contains(at.right())).collect();
+            painted.iter().filter(|(_, at, _)| column.x_range().contains(at.left()) && column.x_range().contains(at.right())).collect();
         for name in ["Cyan", "Black", "Gold", "Gold Copy"] {
-            let (_, at) = in_column.iter().find(|(text, _)| text == name).unwrap_or_else(|| panic!("{name} is painted in {column:?}: {painted:?}"));
+            let (_, at, _) = in_column.iter().find(|(text, ..)| text == name).unwrap_or_else(|| panic!("{name} is painted in {column:?}: {painted:?}"));
             let lead = format!("Ink type: {}, ", crate::rtl::isolate(name));
             let button = h.query_all_by_label_contains(&lead).find(|node| node.accesskit_node().role() == Role::Button).expect("the type button");
             assert!(button.rect().right() <= at.left(), "{name} is clear of its type button: {:?} {at:?}", button.rect());
         }
-        let notes = in_column.iter().filter(|(text, _)| text.starts_with("Same ink as ")).count();
+        let notes = in_column.iter().filter(|(text, ..)| text.starts_with("Same ink as ")).count();
         assert_eq!(notes, 2, "both spots of the same ink have their note under the name: {painted:?}");
+
+        // The texts before the Name column that are painted whole.
+        let whole = |painted: &[(String, egui::Rect, bool)], column: egui::Rect, name: &str| {
+            painted.iter().filter(|(text, at, whole)| *whole && text == name && at.right() <= column.left() + 0.5).count()
+        };
+        assert_eq!((whole(&painted, column, "Process"), whole(&painted, column, "Spot")), (4, 2), "every type is whole: {painted:?}");
+        assert_eq!((whole(&painted, column, "Print"), whole(&painted, column, "Type")), (1, 1), "the headers are whole: {painted:?}");
+
+        let rows = &mut h.state_mut().ui.dialog.as_mut().expect("the dialog is open").fields["rows"];
+        rows[4]["toProcess"] = json!(true);
+        rows[5]["alias"] = json!("Magenta");
+        kit::steps(&mut h, 3);
+        let column = h.get_by(|node| node.role() == Role::ColumnHeader && node.label().as_deref() == Some("Name")).rect();
+        let mut painted = Vec::new();
+        h.output().shapes.iter().for_each(|s| texts(&s.shape, s.clip_rect, &mut painted));
+        let target = format!("Prints on {}", crate::rtl::isolate("Magenta"));
+        for (text, count) in [("Process", 5), (target.as_str(), 1)] {
+            assert_eq!(whole(&painted, column, text), count, "{text} is whole: {painted:?}");
+        }
     }
 
     /// The keyboard reaches a row's print toggle, type button and density field: Space on the row flips its print, Right
