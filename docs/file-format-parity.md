@@ -76,9 +76,9 @@ hyphenation exceptions, colour profiles, output settings, ink settings without a
 bookmarks and Script Labels; an export or a save as IDML that would lose any of them is refused without `allowLoss`.
 What else the writer leaves out (File Info, articles, XML tags, media options, object states, buttons and others) is
 named in one of the export's warnings.
-`file.idmlRoundTrip` compares pages, items, text and styles; it does not compare blend modes and effects, text wrap,
-tabs, paragraph rules and spacing, or where anchored objects sit, so an empty list is not proof that two documents are
-identical.
+`file.idmlRoundTrip` compares pages, sections, chapter numbering, items, text with its main formatting, tables and the
+targets of links; its result lists them in `compared`. Everything else can differ without being listed: colour values,
+the settings inside styles, blend modes and effects, text wrap, tabs, paragraph rules, and where anchored objects sit.
 
 ## Output
 

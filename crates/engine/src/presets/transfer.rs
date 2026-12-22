@@ -5,13 +5,13 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use craft_settings::presets::{MAX_FILE_BYTES, PresetFolderError};
+use craft_settings::presets::{MAX_FILE_BYTES, MAX_NAME_CHARS, PresetFolderError};
 use designcraft_doc::presets::{PresetEntry, same_name};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Adapted, PresetKind, Source, bad_name, builtin, checked_name, doc_entries, find, folder, folder_error, free_name_from, kind, load_live,
-    not_found, not_in_document, noun, partly_done, same_settings, stored_name, user_exists, user_name,
+    Adapted, PresetKind, Source, bad_name, bad_settings, builtin, checked_name, doc_entries, find, folder, folder_error, free_name_from, kind,
+    legacy_mapped, load_live, not_found, not_in_document, noun, partly_done, same_settings, stored_name, user_exists, user_name,
 };
 use crate::cmd::bad;
 use crate::{Result, Session};
@@ -130,13 +130,22 @@ pub(super) fn import<T: PresetKind>(s: &mut Session, cmd: &str, incoming: Incomi
     }
     let mut report = Imported { kind: T::ID, ..Imported::default() };
     let mut adapted = None;
-    let mut one = |(name, value, read): (String, T, Adapted), foreign: bool| {
+    // The file's own name, when no preset can have it.
+    let mut unusable_name = None;
+    let mut one = |file: &str, (name, value, read): (String, T, Adapted), foreign: bool| {
+        unusable_name = checked_name(stem(file)).is_err().then(|| stem(file).to_owned());
         adapted = (foreign || !read.notes.is_empty()).then(|| (name.clone(), read));
         vec![(name, value)]
     };
     let entries = match incoming {
-        Incoming::File { name, bytes } => one(read_file::<T>(s, cmd, name, bytes)?, false),
-        Incoming::Foreign { name, bytes } => one(read_foreign::<T>(s, cmd, name, bytes)?, true),
+        Incoming::File { name, bytes } => {
+            let name = plain(name);
+            one(&name, read_file::<T>(s, cmd, &name, bytes)?, false)
+        }
+        Incoming::Foreign { name, bytes } => {
+            let name = plain(name);
+            one(&name, read_foreign::<T>(s, cmd, &name, bytes)?, true)
+        }
         Incoming::Entries(list) => list
             .iter()
             .filter_map(|e| match entry::<T>(e) {
@@ -152,6 +161,14 @@ pub(super) fn import<T: PresetKind>(s: &mut Session, cmd: &str, incoming: Incomi
         Source::Document => import_into_document::<T>(s, cmd, entries, on_conflict, report)?,
         _ => import_into_user::<T>(s, cmd, entries, on_conflict, report)?,
     };
+    // Under a name made for it, the preset is a renamed one, from the name the file has.
+    if let Some(from) = unusable_name {
+        if let Some(to) = report.added.pop() {
+            report.renamed.push(Renamed { from, to });
+        } else if let Some(renamed) = report.renamed.first_mut() {
+            renamed.from = from;
+        }
+    }
     // One file, one preset: what the report says of it is about this one. Nothing was imported when it was skipped.
     if let Some((name, Adapted { applied, notes })) = adapted
         && report.skipped.is_empty()
@@ -183,8 +200,39 @@ fn imported<T: PresetKind>(s: &Session, cmd: &str, file_name: &str, mut value: T
     let refused = |e: String| bad(cmd, format!("`{file_name}`: {e}"));
     let adapted = value.adapt_import(s).map_err(refused)?;
     value.check().map_err(refused)?;
-    let stem = Path::new(file_name).file_stem().and_then(|n| n.to_str()).unwrap_or_default();
-    Ok((checked_name(stem).map_err(refused)?, value, adapted))
+    Ok((file_preset_name(stem(file_name)).map_err(refused)?, value, adapted))
+}
+
+/// The name under which a preset of `T` that is called `name` in a file can be kept here: that name, or as an import of
+/// it is renamed.
+pub(crate) fn keepable_name<T: PresetKind>(name: &str) -> Option<String> {
+    let name = file_preset_name(&plain(name)).ok()?;
+    let refused = |n: &str| user_name::<T>(n).is_err();
+    if refused(&name) { free_name_from(&name, "", 0, refused).map(|(free, _)| free) } else { Some(name) }
+}
+
+/// `file_name` without the characters that turn the direction of the text around them: they would make a name or a
+/// description read as something else.
+fn plain(file_name: &str) -> String {
+    file_name.chars().filter(|c| !designcraft_pdf::joboptions::turns_text(*c)).collect()
+}
+
+fn stem(file_name: &str) -> &str {
+    Path::new(file_name).file_stem().and_then(|n| n.to_str()).unwrap_or_default()
+}
+
+/// The name of the preset in a file named `stem`: that name, or the nearest a preset can have when it is too long, has
+/// characters a preset name can't hold or is a device name. Refused without a character to use, or with a control
+/// character.
+fn file_preset_name(stem: &str) -> std::result::Result<String, String> {
+    let refused = match checked_name(stem) {
+        Err(e) if !stem.contains(char::is_control) => e,
+        checked => return checked,
+    };
+    let near: String = legacy_mapped(stem).chars().take(MAX_NAME_CHARS).collect();
+    let near = near.trim_end_matches(['.', ' ']);
+    let numbered = format!("{near} 2");
+    [near, numbered.as_str()].into_iter().filter(|_| !near.is_empty()).find_map(|name| checked_name(name).ok()).ok_or(refused)
 }
 
 fn file_error<T: PresetKind>(file_name: &str, e: PresetFolderError) -> String {
@@ -202,7 +250,7 @@ fn file_error<T: PresetKind>(file_name: &str, e: PresetFolderError) -> String {
 /// A document's entry as a name and checked settings, or why it can't be imported.
 fn entry<T: PresetKind>(e: &PresetEntry) -> std::result::Result<(String, T), String> {
     let name = checked_name(&e.name)?;
-    let mut value: T = serde_json::from_value(e.settings.clone()).map_err(|err| format!("bad settings: {err}"))?;
+    let mut value: T = serde_json::from_value(e.settings.clone()).map_err(|err| bad_settings(&err))?;
     value.check()?;
     Ok((name, value))
 }
@@ -280,7 +328,9 @@ fn import_into_user<T: PresetKind>(
     let folder = folder::<T>(s);
     // Read now, not from the cache: whether a preset may be replaced depends on the file as it is.
     let current = |n: &str| user_exists(&folder, n).then(|| load_live(&folder, n));
-    let writes = plan::<T>(entries, on_conflict, &mut report, &current, &|n: &str| user_name::<T>(n).is_err());
+    // A built-in a user preset may take the place of is reserved too: only the user puts a preset there, not a file.
+    let reserved = |n: &str| user_name::<T>(n).is_err() || builtin::<T>(n).is_some();
+    let writes = plan::<T>(entries, on_conflict, &mut report, &current, &reserved);
     let added = report.added.len() + report.renamed.len();
     // Counted in the place now: another window may have saved presets since this session's cache was read.
     if added > 0 && folder.list().len() + added > T::MAX_USER {

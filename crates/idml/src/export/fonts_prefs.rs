@@ -141,7 +141,11 @@ impl<'a> Ex<'a> {
             designcraft_doc::EpubSplit::Off => (false, names::style_name_out(PARA_BUILTINS, st::BASIC_PARAGRAPH)),
             designcraft_doc::EpubSplit::ExportTags => (true, String::new()),
             designcraft_doc::EpubSplit::Style(n) if PARA_BUILTINS.iter().any(|(o, _)| o == n) => (true, names::style_name_out(PARA_BUILTINS, n)),
-            designcraft_doc::EpubSplit::Style(n) => (true, names::style_self("ParagraphStyle", PARA_BUILTINS, n)),
+            designcraft_doc::EpubSplit::Style(n) => {
+                let id = names::style_self("ParagraphStyle", PARA_BUILTINS, n);
+                // Without its style it splits nothing.
+                if self.styles.stand_in(&id).is_some() { (false, names::style_name_out(PARA_BUILTINS, st::BASIC_PARAGRAPH)) } else { (true, id) }
+            }
         };
         root.push(crate::xml::from_craft(
             craft_idml::model::EpubSplitValues { break_document: break_doc, paragraph_style: Some(split_style) }.to_el(),
@@ -168,6 +172,7 @@ impl<'a> Ex<'a> {
             El::new("ChapterNumberPreference").attr("ChapterNumber", s.chapter_number.max(1)).attr("ChapterNumberSource", source),
             vec![p("ChapterNumberFormat", "string", names::chapter_format_out(s.chapter_style))],
         ));
+        let root = self.styles.settle(root);
         document(&root)
     }
 }

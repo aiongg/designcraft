@@ -85,7 +85,8 @@ fn an_older_version_lacks_what_is_newer_and_every_reference_to_it() {
     assert_eq!(dropped("SVG"), Some((1, 1)), "the picture, with the one in it");
     assert_eq!(dropped("ColumnRuleOverride"), Some((2, 1)), "one of the two frames has a rule");
     assert_eq!(dropped("ParagraphBorderOn"), Some((1, 1)));
-    assert_eq!((report.orphaned, report.references), (2, 6));
+    assert_eq!(report.orphaned.iter().map(|(name, n)| (name.as_str(), *n)).collect::<Vec<_>>(), [("Hyperlink", 1), ("HyperlinkPageItemSource", 1)]);
+    assert_eq!(report.references, 6);
 }
 
 #[test]
@@ -115,12 +116,31 @@ fn corners_that_agree_are_written_as_one() {
         <Rectangle Self="ur2" TopLeftCornerOption="None" TopRightCornerOption="None" BottomLeftCornerOption="None" BottomRightCornerOption="BevelCorner" />
         <Rectangle Self="ur3" TopLeftCornerOption="BevelCorner" TopRightCornerOption="BevelCorner" BottomLeftCornerOption="BevelCorner" BottomRightCornerOption="BevelCorner" TopLeftCornerRadius="12" TopRightCornerRadius="12" BottomLeftCornerRadius="12" BottomRightCornerRadius="12" />
         <Rectangle Self="ur4" TopLeftCornerOption="BevelCorner" TopRightCornerOption="BevelCorner" BottomLeftCornerOption="BevelCorner" BottomRightCornerOption="BevelCorner" TopLeftCornerRadius="12" TopRightCornerRadius="12" BottomLeftCornerRadius="12" BottomRightCornerRadius="4" />
+        <Rectangle Self="ur5" CornerOption="RoundedCorner" TopLeftCornerOption="None" />
+        <Rectangle Self="ur6" TopLeftCornerRadius="7" TopRightCornerRadius="7" BottomLeftCornerRadius="7" BottomRightCornerRadius="7"><Properties><CornerRadius type="unit">3</CornerRadius><Label /></Properties></Rectangle>
+        <Rectangle Self="ur7" TopLeftCornerOption="BevelCorner" TopRightCornerOption="BevelCorner" BottomLeftCornerOption="BevelCorner" BottomRightCornerOption="BevelCorner" BottomLeftCornerRadius="7" />
     </Spread></idPkg:Spread>"#;
     let (older, report) = for_version(parts(&[spread]), ExportVersion::V6_0);
     let corners: Vec<_> = older[0].1.find_all(Local("Rectangle")).map(|r| (r.attr("CornerOption"), r.attr("CornerRadius"))).collect();
-    assert_eq!(corners, [(Some("None"), None), (None, None), (Some("BevelCorner"), Some("12")), (None, None)]);
+    let bevel = Some("BevelCorner");
+    let expected = [
+        (Some("None"), None),
+        (None, None),
+        (bevel, Some("12")),
+        // One radius of several, and none where the style gives the others.
+        (bevel, Some("12")),
+        (Some("RoundedCorner"), None),
+        (None, Some("7")),
+        (bevel, None),
+    ];
+    assert_eq!(corners, expected);
+    assert!(older[0].1.find(Local("CornerRadius")).is_none(), "one radius, in one spelling");
     assert!(!older[0].1.to_xml().contains("LeftCorner"), "{}", older[0].1.to_xml());
-    assert_eq!(report.dropped.iter().map(|d| (d.count, d.used)).collect::<Vec<_>>(), [(4, 2)]);
+    assert_eq!(
+        report.dropped.iter().map(|d| (d.count, d.used)).collect::<Vec<_>>(),
+        [(7, 4)],
+        "all but the first, the third and the sixth lose something"
+    );
 }
 
 #[test]

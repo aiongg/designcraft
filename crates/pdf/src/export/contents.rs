@@ -1,0 +1,253 @@
+//! What an export will hold, found by the walk that draws it but without writing a file.
+
+use std::collections::{HashMap, HashSet};
+
+use designcraft_doc::{ItemId, StoryId, media_kind};
+
+use super::pipeline::{buttons_interactive, sheets};
+use super::walk::{Drawn, Walk, cell_graphics, drawn_graphic};
+use super::*;
+
+/// Where an image shows: a page of the document by its position (0-based), or a parent spread by
+/// its index, for an image that pages show through their parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Place {
+    Page(usize),
+    Parent(usize),
+}
+
+/// A placed image (or placed PDF, SVG or EPS) an export draws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlacedImage {
+    pub asset: AssetId,
+    pub place: Place,
+    /// The size its whole graphic space is placed at, in points along its own axes: the largest,
+    /// when it shows several times in one place.
+    pub size: (f64, f64),
+    /// The placement chooses the layers a placed PDF shows.
+    pub layers_chosen: bool,
+}
+
+/// How many of the document's jumps an export with some options carries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Contents {
+    /// Entries of the outline, when bookmarks are exported.
+    pub bookmarks: usize,
+    /// Link annotations of hyperlinks and cross-references, when hyperlinks are exported.
+    pub hyperlinks: usize,
+    /// Link annotations of buttons, which don't depend on the hyperlinks option.
+    pub button_links: usize,
+}
+
+/// The images an export of `doc` with `opts` draws, in page order: one entry per image, place and
+/// layer choice. Video and sound without a poster aren't images. `opts.pages` are the pages of
+/// the sheets; what is on none of them is left out.
+pub fn placed_images(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<Vec<PlacedImage>> {
+    let sheets = sheets(doc, opts)?;
+    let pages: Vec<usize> = opts.pages.clone().unwrap_or_else(|| (0..doc.page_count()).collect());
+    let exported: HashSet<usize> = pages.iter().copied().collect();
+    let parents: HashMap<ItemId, usize> = doc.parents.iter().enumerate().flat_map(|(i, sp)| sp.items.iter().map(move |it| (it.id, i))).collect();
+    let mut composed: HashMap<(StoryId, Option<usize>), Arc<designcraft_compose::ComposedStory>> = HashMap::new();
+    let mut walk = Walk::new(doc, |story, page| composed.entry((story, page)).or_insert_with(|| cache.get(doc, story, page)).clone());
+    let mut found = Found::default();
+    for (i, sh) in sheets.iter().enumerate() {
+        let first = doc.first_page_of_spread(sh.spread);
+        // A sheet of one page shows that page.
+        let own_page = if opts.spreads { None } else { pages.get(i).copied() };
+        let place = |d: &Drawn, center: f64| {
+            let top = d.inside.first().copied().unwrap_or(d.item.id);
+            if d.page.is_some()
+                && let Some(parent) = parents.get(&top)
+            {
+                return Place::Parent(*parent);
+            }
+            // An image across two pages is on the one its middle is on, whichever sheet shows it.
+            let middle = doc.spreads.get(sh.spread).and_then(|sp| sp.page_at_x(center)).map_or(first, |pi| first.saturating_add(pi));
+            Place::Page(own_page.filter(|_| !exported.contains(&middle)).unwrap_or(middle))
+        };
+        walk.sheet(sh.spread, sh.bleed, &mut |d| {
+            if let Content::Graphic(g) = &d.item.content {
+                let g = drawn_graphic(d.item, g, doc);
+                let center = d.xf.transform_rect_bbox(d.item.local_bounds()).center().x;
+                found.add(doc, &g, d.xf, place(&d, center), d.item.has_pdf_layer_override());
+            }
+            let Some((_, text)) = d.text else { return };
+            for (g, xf, cell) in cell_graphics(text, d.xf * doc.text_local(d.item)) {
+                let shown = cell.intersect(sh.bleed);
+                if shown.width() > 0.0 && shown.height() > 0.0 {
+                    found.add(doc, g, xf, place(&d, cell.center().x), false);
+                }
+            }
+        });
+    }
+    let mut out = found.images;
+    out.sort_by_key(|i| match i.place {
+        Place::Page(p) => (0, p),
+        Place::Parent(p) => (1, p),
+    });
+    Ok(out)
+}
+
+/// The images found so far, and where each is in them.
+#[derive(Default)]
+struct Found {
+    images: Vec<PlacedImage>,
+    index: HashMap<(AssetId, Place, bool), usize>,
+}
+
+impl Found {
+    fn add(&mut self, doc: &Document, g: &designcraft_doc::Graphic, xf: Affine, place: Place, layers_chosen: bool) {
+        if doc.assets.get(&g.asset).is_none_or(|a| media_kind(&a.mime).is_some()) {
+            return;
+        }
+        let [a, b, c, d, ..] = (xf * g.xf).as_coeffs();
+        let size = (g.size.0 * a.hypot(b), g.size.1 * c.hypot(d));
+        let at = *self.index.entry((g.asset, place, layers_chosen)).or_insert_with(|| {
+            self.images.push(PlacedImage { asset: g.asset, place, size: (0.0, 0.0), layers_chosen });
+            self.images.len().saturating_sub(1)
+        });
+        if let Some(image) = self.images.get_mut(at)
+            && size.0.is_finite()
+            && size.1.is_finite()
+        {
+            image.size = (image.size.0.max(size.0), image.size.1.max(size.1));
+        }
+    }
+}
+
+/// The spot inks an export of `doc` with `opts` writes as spot colours, for the colours of its
+/// objects and text, by name: those the Ink Manager converts are left out, aliases count as the ink they print
+/// on, and output in sRGB has none. Spot colours inside placed files aren't looked for.
+pub fn spot_inks(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<Vec<String>> {
+    let sheets = sheets(doc, opts)?;
+    if crate::srgb_destination(&opts.output) && crate::rgb_output(opts) {
+        return Ok(Vec::new());
+    }
+    let mut used: HashSet<String> = HashSet::new();
+    let mut walk = Walk::new(doc, |story, page| cache.get(doc, story, page));
+    for sh in &sheets {
+        walk.sheet(sh.spread, sh.bleed, &mut |d| {
+            let mut add = |name: &str| {
+                if !name.is_empty() && !used.contains(name) {
+                    used.insert(name.to_owned());
+                }
+            };
+            item_swatches(d.item, &mut add);
+            if let Some((story, frame)) = d.text {
+                text_swatches(story, frame, &mut add);
+            }
+        });
+    }
+    // A tint is of its base colour, a gradient of its stops'.
+    let inks = crate::inks::ink_set(doc);
+    let mut out = std::collections::BTreeSet::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut pending: Vec<String> = used.into_iter().collect();
+    while let Some(name) = pending.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        match doc.swatch(&name).map(|w| &w.value) {
+            Some(SwatchValue::Tint { base, .. }) => pending.push(base.clone()),
+            Some(SwatchValue::Gradient { gradient }) => pending.extend(gradient.stops.iter().filter_map(|s| s.swatch.clone())),
+            Some(SwatchValue::Color { color_type: ColorType::Spot, .. }) => {
+                let (ink, process) = crate::inks::spot_output(doc, &inks, &name);
+                if !process {
+                    out.insert(ink.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// The swatches an item paints itself with, its text aside.
+fn item_swatches(it: &Item, add: &mut impl FnMut(&str)) {
+    if it.fill.tint > 0.0 {
+        add(&it.fill.swatch);
+    }
+    if !it.stroke.is_none() {
+        add(&it.stroke.swatch);
+        add(&it.stroke.gap_swatch);
+    }
+    let e = &it.effects;
+    let effects = [
+        (e.drop_shadow.on, &e.drop_shadow.color),
+        (e.inner_shadow.on, &e.inner_shadow.color),
+        (e.outer_glow.on, &e.outer_glow.color),
+        (e.inner_glow.on, &e.inner_glow.color),
+        (e.satin.on, &e.satin.color),
+        (e.bevel.on, &e.bevel.highlight),
+        (e.bevel.on, &e.bevel.shadow),
+    ];
+    for (_, color) in effects.into_iter().filter(|(on, _)| *on) {
+        add(color);
+    }
+    if let Content::Graphic(g) = &it.content {
+        add(&g.fill.swatch);
+    }
+}
+
+/// The swatches the text in `frame` of `story` is painted with, those of its rules and shading, and of its
+/// tables and footnotes.
+fn text_swatches(story: &designcraft_compose::ComposedStory, frame: &designcraft_compose::FrameText, add: &mut impl FnMut(&str)) {
+    let mut pending = vec![(story, frame)];
+    while let Some((story, frame)) = pending.pop() {
+        let used: HashSet<u32> = frame.lines.iter().flat_map(|l| &l.glyphs).map(|g| g.style).collect();
+        for style in used.into_iter().filter_map(|i| story.styles.get(usize::try_from(i).ok()?)) {
+            add(&style.fill);
+            if style.stroke_weight > 0.0 {
+                add(&style.stroke);
+            }
+            if style.underline {
+                add(&style.underline_rule.color);
+            }
+            if style.strikethrough {
+                add(&style.strike_rule.color);
+            }
+        }
+        for deco in frame.decos.iter().filter(|d| !d.nonprinting) {
+            add(&deco.color);
+        }
+        for note in &frame.notes {
+            pending.extend(note.text.frames.first().map(|f| (&*note.text, f)));
+        }
+        for table in &frame.tables {
+            for s in &table.strokes {
+                add(&s.stroke.color);
+                add(&s.stroke.gap_color);
+            }
+            for cell in &table.cells {
+                if let Some((fill, _)) = &cell.fill {
+                    add(fill);
+                }
+                for s in &cell.diagonals {
+                    add(&s.stroke.color);
+                    add(&s.stroke.gap_color);
+                }
+                match &cell.graphic {
+                    Some(g) => add(&g.fill.swatch),
+                    None => pending.extend(cell.text.frames.first().map(|f| (&*cell.text, f))),
+                }
+            }
+        }
+    }
+}
+
+/// The bookmarks and links an export of `doc` with `opts` writes, whichever of them `opts` leaves out.
+pub fn export_contents(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<Contents> {
+    let sheets = sheets(doc, opts)?;
+    let interactive = buttons_interactive(opts);
+    let button_links = (0..sheets.len())
+        .map(|i| {
+            let (plain, on_text) = crate::links::annotations(doc, cache, &sheets, i, false, interactive);
+            plain.len().saturating_add(on_text.len())
+        })
+        .sum();
+    Ok(Contents {
+        bookmarks: crate::links::outline_count(doc, &sheets),
+        hyperlinks: crate::links::hyperlink_count(doc, cache, &sheets),
+        button_links,
+    })
+}

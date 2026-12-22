@@ -387,7 +387,7 @@ pub(super) fn translucent_gradient(doc: &Document) -> bool {
 /// False only when nothing in `it` can have transparency: placed artwork and objects anchored in
 /// text or placed in table cells can have some of their own, and so can what a gradient paints.
 pub(super) fn may_be_transparent(doc: &Document, it: &Item) -> bool {
-    let holds = |x: &Item| x.graphic().is_some() || x.text_frame().and_then(|t| doc.story(t.story)).is_some_and(|st| holds_artwork(st));
+    let holds = |x: &Item| x.graphic().is_some() || x.text_frame().and_then(|t| doc.story(t.story)).is_some_and(holds_artwork);
     it.involves_transparency() || any(it, &holds) || translucent_gradient(doc)
 }
 

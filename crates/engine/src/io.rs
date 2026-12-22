@@ -198,17 +198,18 @@ impl Staged {
     pub(crate) fn file(path: &Path, bytes: &[u8]) -> Result<Staged, String> {
         use std::io::Write;
         let folder = path.ancestors().skip(1).find(|f| f.is_dir()).unwrap_or(Path::new("."));
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".designcraft-export-");
+        // It may be renamed into place: like any new file, not private to the user.
+        #[cfg(unix)]
+        builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
         let write = || -> std::io::Result<tempfile::TempPath> {
-            let mut file = tempfile::Builder::new().prefix(".designcraft-export-").tempfile_in(folder)?;
+            let mut file = builder.tempfile_in(folder)?;
             file.write_all(bytes)?;
             file.flush()?;
             Ok(file.into_temp_path())
         };
         write().map(|file| Staged::File(path.to_path_buf(), file)).map_err(|e| format!("{}: {e}", path.display()))
-    }
-
-    pub(crate) fn is_file(&self) -> bool {
-        matches!(self, Staged::File(..))
     }
 
     /// Keeps the file [`Staged::put`] would replace, under a second name in its folder. The writer
@@ -234,14 +235,33 @@ impl Staged {
             .map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    /// Puts it in place, replacing a file that is there.
+    /// Puts it in place, replacing a file that is there. A new file is renamed; one that is replaced
+    /// is written anew, so it keeps its permissions and a link to it stays one.
     pub(crate) fn put(self) -> Result<(), String> {
-        let (path, result) = match &self {
-            Staged::Folder(path) => (path, std::fs::create_dir_all(path)),
-            Staged::File(path, file) => (path, replace_with(path, file)),
+        let (path, result) = match self {
+            Staged::Folder(path) => {
+                let made = std::fs::create_dir_all(&path);
+                (path, made)
+            }
+            Staged::File(path, file) => {
+                let put = place_new(&path, file).or_else(|file| replace_with(&path, file));
+                (path, put)
+            }
         };
         result.map_err(|e| format!("{}: {e}", path.display()))
     }
+}
+
+/// Renames `staged` to `path`, where nothing may be. Gives it back when that can't be done.
+#[cfg(not(target_arch = "wasm32"))]
+fn place_new(path: &Path, staged: tempfile::TempPath) -> Result<(), tempfile::TempPath> {
+    touch(path);
+    let free = std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let on_disk = || std::fs::OpenOptions::new().write(true).open(&staged).and_then(|file| file.sync_all());
+    if !free || crate::file_access::check_write(path).is_err() || on_disk().is_err() {
+        return Err(staged);
+    }
+    staged.persist_noclobber(path).map_err(|e| e.path)
 }
 
 /// Would a file written to `path` replace something? Asked under the write authority, so a file the
@@ -268,19 +288,31 @@ pub(crate) fn check_replaceable(path: impl AsRef<Path>) -> Result<(), String> {
     }
 }
 
-/// Puts all of `files` in place in `folder`, which is made if it isn't there, or none of them: the
-/// files they replace are kept until the last one is in place, and put back when one fails. When an
-/// old file can't be put back, the error says where it is.
+/// Puts all of `files` in place, or none of them: the files they replace are kept until the last
+/// one is in place, and put back when one fails. When an old file can't be put back, the error says
+/// where it is. `folder` and the folders among `files` are made first if they aren't there; an
+/// empty `folder` stands for none.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn put_all(folder: &Path, files: Vec<Staged>) -> Result<(), String> {
-    let made: Vec<&Path> = folder.ancestors().take_while(|f| !f.as_os_str().is_empty() && !f.exists()).collect();
+    let folders = files.iter().filter_map(|file| if let Staged::Folder(path) = file { Some(path.as_path()) } else { None });
+    let folders: Vec<&Path> = std::iter::once(folder).filter(|f| !f.as_os_str().is_empty()).chain(folders).collect();
+    let missing = |f: &&Path| !f.as_os_str().is_empty() && !f.exists();
+    let mut made: Vec<PathBuf> = folders.iter().flat_map(|folder| folder.ancestors().take_while(missing)).map(Path::to_path_buf).collect();
+    // The inner ones first.
+    made.sort_by_key(|folder| std::cmp::Reverse(folder.components().count()));
     let undo_folders = || {
         for folder in &made {
             // One that something else was put in stays.
             let _ = std::fs::remove_dir(folder);
         }
     };
-    create_dir_all(folder).inspect_err(|_| undo_folders())?;
+    for folder in folders {
+        // Not `create_dir_all`: a job on this thread would keep the folder aside again.
+        let make = || {
+            crate::file_access::check_write(folder).and_then(|()| std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display())))
+        };
+        make().inspect_err(|_| undo_folders())?;
+    }
     let mut replaced = Vec::with_capacity(files.len());
     for file in &files {
         match file.replaces() {
@@ -328,7 +360,11 @@ impl Replaced {
     fn put_back(self) -> Result<(), String> {
         match self {
             Replaced::Folder => Ok(()),
-            Replaced::Nothing(path) => std::fs::remove_file(&path).map_err(|e| format!("{} could not be removed again: {e}", path.display())),
+            Replaced::Nothing(path) => match std::fs::remove_file(&path) {
+                // Two of the files had this path.
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{} could not be removed again: {e}", path.display())),
+                _ => Ok(()),
+            },
             Replaced::File(path, old) => old.persist(&path).map_err(|e| {
                 let why = e.error.to_string();
                 match e.path.keep() {
@@ -630,6 +666,16 @@ mod put_tests {
         assert_eq!(state(dir.path()), before);
         put_all(&dir.path().join("made/deep"), staged(&dir.path().join("made/deep"), "b")).unwrap_err();
         assert_eq!(state(dir.path()), before);
+        let with_folder = |broken: &str| {
+            let folder = dir.path().join("made/deep");
+            let files = staged(&folder, broken);
+            std::iter::once(Staged::Folder(folder)).chain(files).collect()
+        };
+        put_all(Path::new(""), with_folder("b")).unwrap_err();
+        assert_eq!(state(dir.path()), before);
+        put_all(Path::new(""), with_folder("")).unwrap();
+        assert_eq!(state(&dir.path().join("made/deep")).len(), 3);
+        std::fs::remove_dir_all(dir.path().join("made")).unwrap();
 
         put_all(dir.path(), staged(dir.path(), "")).unwrap();
         assert!(state(dir.path()).len() == 3 && state(dir.path()).iter().all(|(_, bytes)| bytes == b"new"), "nothing kept is left");
