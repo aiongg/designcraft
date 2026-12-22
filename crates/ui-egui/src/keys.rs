@@ -235,11 +235,43 @@ pub fn new_keymap(overrides: Overrides) -> Keymap {
 }
 
 /// The keymap for `platform`: the system's own chords are reserved, so neither a user edit nor an
-/// imported set can take them.
+/// imported set can take them. A break command whose default key the user gave to another command
+/// ([`yielded_defaults`]) has no default.
 pub fn keymap_for(platform: Platform, overrides: Overrides) -> Keymap {
-    Keymap::new(catalog().to_vec(), Scopes::new().with_context(TEXT_CONTEXT), platform)
+    let yielded = yielded_defaults(platform, &overrides);
+    let mut catalog = catalog().to_vec();
+    for def in catalog.iter_mut().filter(|def| yielded.contains(&def.command.id.as_str())) {
+        def.defaults.clear();
+    }
+    Keymap::new(catalog, Scopes::new().with_context(TEXT_CONTEXT), platform)
         .with_reserved(craft_keymap::reserved::system(platform))
         .with_overrides(overrides)
+}
+
+/// The [`TEXT_ONLY_COMMANDS`] whose default key `overrides` gives to another command. A default in the Text context would
+/// take the key from that command while text is edited, so it stays unbound: the key is the user's choice. A key given to
+/// a command in a panel's context works beside the default and doesn't count.
+fn yielded_defaults(platform: Platform, overrides: &Overrides) -> Vec<&'static str> {
+    let given: Vec<(&str, Trigger)> = overrides
+        .iter()
+        .flat_map(|(key, texts)| texts.iter().filter_map(move |text| Some((key, Binding::parse(text).ok()?))))
+        .filter(|(_, b)| b.scope.as_ref().is_none_or(|scope| scope.is_app() || scope.as_str() == TEXT_CONTEXT))
+        .map(|(key, b)| (key, b.trigger.effective(platform)))
+        .collect();
+    let taken = |id: &str| {
+        let default = menus::default_shortcut(id).and_then(|d| Binding::parse(d).ok()).map(|b| b.trigger.effective(platform));
+        given.iter().any(|(key, trigger)| *key != id && Some(*trigger) == default)
+    };
+    TEXT_ONLY_COMMANDS.into_iter().filter(|id| taken(id)).collect()
+}
+
+/// Rebuilds the keymap after an edit that gave a break command's default key to another command, or gave it back.
+pub fn settle_defaults(app: &mut DesignApp) {
+    let (platform, overrides) = (app.keymap.platform(), app.keymap.overrides());
+    let unbound = TEXT_ONLY_COMMANDS.into_iter().filter(|id| app.keymap.default_bindings(&CommandRef::new(*id)).is_empty());
+    if !unbound.eq(yielded_defaults(platform, overrides)) {
+        app.keymap = keymap_for(platform, overrides.clone());
+    }
 }
 
 /// Every bindable command, in dispatch order: where two share keys the earlier one runs. UI
@@ -414,6 +446,7 @@ pub fn chord_text(m: egui::Modifiers, key: egui::Key) -> Option<String> {
 /// Copies the keymap's overrides to the saved UI state and, outside the Keyboard Shortcuts
 /// dialog (which saves sets itself), to the active shortcut set.
 pub fn store(app: &mut DesignApp) {
+    settle_defaults(app);
     if app.ui.shortcuts != *app.keymap.overrides() {
         app.ui.shortcuts = app.keymap.overrides().clone();
     }
