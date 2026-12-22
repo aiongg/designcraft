@@ -269,15 +269,18 @@ pub(super) fn parent_options(s: &mut crate::Session, p: &Value) -> Result<Value>
             let mut resized = false;
             let sr = designcraft_doc::SpreadRef::Parent(pi);
             let before = (mode != AdjustMode::Off).then(|| LayoutSnapshot::take(d, mode));
-            let item_pages = super::pages::carried_item_pages(d, sr, before.as_ref());
+            // The size of a page, where it differs.
+            let to = |pg: &designcraft_doc::Page| {
+                let (tw, th) = resolved_parent_page_size(pg, preset, width, height, orientation);
+                (tw.filter(|w| (pg.width - *w).abs() > 1e-6), th.filter(|h| (pg.height - *h).abs() > 1e-6))
+            };
+            let item_pages = super::pages::ItemPages::new(d, sr, &Default::default(), 0, &|_, pg| to(pg), before.as_ref());
             let n = d.parents.get(pi).map_or(0, |x| x.pages.len());
             for qi in 0..n {
                 let Some(pg) = d.parents.get(pi).and_then(|x| x.pages.get(qi)) else { continue };
-                let (tw, th) = resolved_parent_page_size(pg, preset, width, height, orientation);
-                let rw = tw.filter(|w| (pg.width - *w).abs() > 1e-6);
-                let rh = th.filter(|h| (pg.height - *h).abs() > 1e-6);
-                if rw.is_some() || rh.is_some() {
-                    super::pages::resize_spread_page_with_owners(d, sr, qi, (rw, rh), 0, &item_pages, before.as_ref());
+                let size = to(pg);
+                if size.0.is_some() || size.1.is_some() {
+                    super::pages::resize_spread_page_of(d, sr, qi, size, 0, &item_pages, before.as_ref());
                     resized = true;
                 }
             }
@@ -324,7 +327,7 @@ pub(super) fn parent_page_size(s: &mut crate::Session, p: &Value) -> Result<Valu
     let mode = adjust_mode(ID, p, &s.doc()?.doc)?;
     s.edit(|d, _| {
         let before = (mode != AdjustMode::Off).then(|| LayoutSnapshot::take(d, mode));
-        super::pages::resize_spread_page(d, designcraft_doc::SpreadRef::Parent(si), pi, (w, h), anchor, before.as_ref());
+        super::pages::resize_spread_page(d, designcraft_doc::SpreadRef::Parent(si), pi, (w, h), anchor, &Default::default(), before.as_ref());
         d.sync_parent_margins();
         let opts = AdjustOptions::from(&d.settings.layout_adjustment);
         let adjusted = before.map(|b| adjust_layout(ID, d, &b, &opts)).transpose()?;

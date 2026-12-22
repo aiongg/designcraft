@@ -1750,17 +1750,21 @@ impl Session {
             }
         } else {
             // Drop the last pages while all they hold is empty frames of the story.
+            let owners = d.page_owners();
             while let Some(story) = d.story(sid) {
                 let Some(&last) = story.frames.last() else { break };
-                let Some(page) = d.page_of_item(last) else { break };
+                let Some(page) = owners.page_of_item(&d, last) else { break };
                 let cs = designcraft_compose::compose_story(&d, sid, &Default::default());
-                let on_page: Vec<_> =
-                    d.spreads.iter().flat_map(|sp| sp.items.iter()).map(|i| i.id).filter(|id| d.page_of_item(*id) == Some(page)).collect();
+                let on_page: Vec<_> = d
+                    .page_loc(page)
+                    .and_then(|(si, pi)| Some((d.spreads.get(si)?, pi)))
+                    .map(|(sp, pi)| sp.items.iter().filter(|it| owners.page_on(sp, it) == Some(pi)).map(|it| it.id).collect())
+                    .unwrap_or_default();
                 let empty = |id: &designcraft_doc::ItemId| story.frames.contains(id) && cs.frame(*id).is_none_or(|ft| ft.range.is_empty());
                 if page + 1 != d.page_count() || d.page_count() < 2 || !on_page.iter().all(empty) || on_page.len() >= story.frames.len() {
                     break;
                 }
-                if on_page.iter().any(|id| d.remove_item(*id).is_err()) || d.delete_pages(&[page]).is_err() {
+                if on_page.iter().any(|id| d.remove_item(*id).is_err()) || d.delete_pages_owned(&owners, &[page]).is_err() {
                     break;
                 }
             }

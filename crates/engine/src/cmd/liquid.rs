@@ -298,8 +298,9 @@ fn copy_layout(
     let name = unique_layout_name(d, name, None);
     let src = d.clone();
     let last_parent = d.page_loc(n.saturating_sub(1)).and_then(|(si, pi)| d.spreads.get(si).and_then(|sp| sp.pages.get(pi))).and_then(|p| p.parent);
-    let new = d.insert_pages(n.checked_sub(1), count, last_parent)?;
-    d.group_copies(&src.copy_groups(&(from.start..from.end).zip(new.iter().copied()).collect::<Vec<_>>()));
+    let mut owners = d.page_owners();
+    let new = d.insert_pages_owned(&owners, n.checked_sub(1), count, last_parent)?;
+    d.group_copies(&owners, &src.copy_groups(&(from.start..from.end).zip(new.iter().copied()).collect::<Vec<_>>()));
     let n = d.page_positions(&new).first().copied().unwrap_or(n);
     // The new layout starts numbering at 1 and a spread of its own.
     d.sections.retain(|x| x.start != n);
@@ -313,10 +314,10 @@ fn copy_layout(
         layout: Some(name.clone()),
     });
     d.sections.sort_by_key(|x| x.start);
-    d.repaginate();
+    d.repaginate_owned(&owners);
     // The copies of pages on hidden spreads are hidden too.
     let hidden = src.hidden_pages().into_iter().filter(|p| (from.start..from.end).contains(p));
-    d.hide_pages(&hidden.map(|p| n.saturating_add(p.saturating_sub(from.start))).collect::<Vec<_>>());
+    d.hide_pages(&owners, &hidden.map(|p| n.saturating_add(p.saturating_sub(from.start))).collect::<Vec<_>>());
     for k in 0..count {
         let i = from.start + k;
         let (Some((si, pi)), Some((ti, tj))) = (src.page_loc(i), d.page_loc(n + k)) else { continue };
@@ -345,8 +346,9 @@ fn copy_layout(
             })
             .collect();
         sp.relayout();
-        let to = sp.pages.get(tj).map_or(pb, |p| p.bounds());
+        let Some((copy, to)) = sp.pages.get(tj).map(|p| (p.id, p.bounds())) else { continue };
         let new = super::object::duplicate_from(d, &src, &ids, SpreadRef::Doc(ti), designcraft_geom::Vec2::new(to.x0 - pb.x0, to.y0 - pb.y0))?;
+        new.iter().for_each(|id| owners.record(*id, copy));
         // The copies' stories stay linked to the originals (Links panel: update when they change).
         for (old, new) in ids.iter().zip(&new) {
             let (Some(os), Some(ns)) =
@@ -362,7 +364,7 @@ fn copy_layout(
     }
     if let Some((w, h)) = size {
         let pages: Vec<usize> = (n + 1..=n + count).collect();
-        super::layout::resize_pages(d, &pages, Some(w), Some(h));
+        super::layout::resize_pages_owned(d, &owners, &pages, Some(w), Some(h));
     }
     Ok(json!({"layout": name, "firstPage": n + 1, "pages": count}))
 }

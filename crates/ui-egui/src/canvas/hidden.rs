@@ -85,6 +85,14 @@ struct LaidSpread {
     bounds: Vec<DRect>,
 }
 
+impl LaidSpread {
+    /// As [`designcraft_doc::Spread::page_at_x`], which says what page a view is on.
+    fn page_at_x(&self, x: f64) -> Option<usize> {
+        let away = |r: &DRect| if x >= r.x0 && x < r.x1 { -1.0 } else { (r.x0 - x).max(x - r.x1) };
+        self.bounds.iter().enumerate().min_by(|(_, a), (_, b)| away(a).total_cmp(&away(b))).map(|(k, _)| k)
+    }
+}
+
 /// A document's spreads as its views laid them out.
 struct Laid {
     from: Source,
@@ -215,14 +223,15 @@ fn follow(app: &mut DesignApp, uid: u64, old: &Laid, new: &Laid) {
 fn move_views(app: &mut DesignApp, uid: u64, second: bool, old: &Laid, new: &Laid) {
     let key = if second { uid ^ SECOND_PANE } else { uid };
     let Some(rect) = pane_rect(app, second) else { return };
+    let target = app.page_targets.get(&key).map(|t| t.page);
     if let Some(v) = app.views.get_mut(&key)
-        && let Some(origin) = followed(v, rect, (old, old.from.lays_out(second)), (new, new.from.lays_out(second)))
+        && let Some(origin) = followed(v, rect, target, (old, old.from.lays_out(second)), (new, new.from.lays_out(second)))
     {
         v.origin = origin;
     }
     if let Some((kept, v)) = app.ui.presentation_view.as_mut()
         && *kept == key
-        && let Some(origin) = followed(v, rect, (old, old.from.shows(second)), (new, new.from.shows(second)))
+        && let Some(origin) = followed(v, rect, target, (old, old.from.shows(second)), (new, new.from.shows(second)))
     {
         v.origin = origin;
     }
@@ -234,23 +243,26 @@ fn pane_rect(app: &DesignApp, second: bool) -> Option<Rect> {
     own.or(app.canvas_rect)
 }
 
-/// The origin that keeps `view` on the page nearest its centre when the layout goes from `old` to
-/// `new` (each with its hidden spreads laid out or not). A spread that lost its place gives way to
-/// the next one laid out, else to the last before it. `None` when the spread was deleted.
-fn followed(view: &View, rect: Rect, old: (&Laid, bool), new: (&Laid, bool)) -> Option<Point> {
+/// The origin that keeps `view` on its current page when the layout goes from `old` to `new` (each
+/// with its hidden spreads laid out or not): of the spread in the middle, `target` when it is a page
+/// of it, else the page at the view's centre, and the others from the nearest on when that one is
+/// gone. A spread that lost its place gives way to the next one laid out, else to the last before
+/// it. `None` when the spread was deleted.
+fn followed(view: &View, rect: Rect, target: Option<PageId>, old: (&Laid, bool), new: (&Laid, bool)) -> Option<Point> {
     let (before, after) = (old.0.layout(old.1), new.0.layout(new.1));
     let slot = before.slots.get(slot_near_centre(view, rect, before)?)?;
     let SpreadRef::Doc(si) = slot.spread else { return None };
     let was = old.0.spreads.get(si)?;
-    // Of its pages that are still there, the one nearest the view's centre, and where it is.
+    // The first of its pages that is still there, and where it is.
     let half = (rect.width() as f64 / 2.0 / view.zoom, rect.height() as f64 / 2.0 / view.zoom);
     let centre = slot.to_spread(Point::new(view.origin.x + half.0, view.origin.y + half.1));
+    let current = was.pages.iter().position(|p| Some(*p) == target).or_else(|| was.page_at_x(centre.x));
     let away = |k: usize| {
         let gap = |r: &DRect| {
             let (dx, dy) = ((r.x0 - centre.x).max(centre.x - r.x1).max(0.0), (r.y0 - centre.y).max(centre.y - r.y1).max(0.0));
             dx.hypot(dy)
         };
-        was.bounds.get(k).map_or(f64::INFINITY, gap)
+        if Some(k) == current { -1.0 } else { was.bounds.get(k).map_or(f64::INFINITY, gap) }
     };
     let mut nearest: Vec<usize> = (0..was.pages.len()).collect();
     nearest.sort_by(|a, b| away(*a).total_cmp(&away(*b)));

@@ -440,7 +440,7 @@ fn hiding_single_pages_leaves_the_others_visible() {
         let mut d = Document::new(&NewDocument { pages: 7, facing_pages: facing, ..Default::default() });
         d.set_spreads_shuffle(&[1], false).unwrap();
         let ids = d.page_ids();
-        d.hide_pages(&[1, 4, 5]);
+        d.hide_pages(&d.page_owners(), &[1, 4, 5]);
         assert_eq!(d.page_ids(), ids);
         assert_eq!(d.hidden_pages(), [1, 4, 5], "facing {facing}");
         d.check().unwrap();

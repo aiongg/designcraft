@@ -112,6 +112,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                         }
                     };
                     let before = adjusts.then(|| LayoutSnapshot::take(d, mode));
+                    let owners = d.page_owners();
                     // The pages that shuffle: turning facing pages on or off regroups lone pages, and
                     // in a document whose pages don't shuffle no other page starts to.
                     let shuffled: Option<std::collections::HashSet<designcraft_doc::PageId>> = (p.get("facingPages").is_some()
@@ -158,9 +159,9 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                         let have = d.page_count();
                         if n > have {
                             let parent = d.page_loc(have - 1).and_then(|(si, pi)| d.spreads[si].pages[pi].parent);
-                            d.insert_pages(Some(have - 1), n - have, parent)?;
+                            d.insert_pages_owned(&owners, Some(have - 1), n - have, parent)?;
                         } else if n < have {
-                            d.delete_pages(&(n..have).collect::<Vec<_>>())?;
+                            d.delete_pages_owned(&owners, &(n..have).collect::<Vec<_>>())?;
                         }
                     }
                     // A spread that lost pages to the new count may be single now.
@@ -169,13 +170,13 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                     }
                     // Pages find their spreads at the size their objects were placed at: a page
                     // made narrower first would lose the objects past its new edge to the next one.
-                    d.repaginate();
+                    d.repaginate_owned(&owners);
                     if w.is_some() || h.is_some() {
                         d.settings.page_width = w.unwrap_or(d.settings.page_width);
                         d.settings.page_height = h.unwrap_or(d.settings.page_height);
                         let spreads: Vec<_> = d.spread_refs().collect();
                         for sr in spreads {
-                            resize_spread_pages(d, sr, w, h, before.as_ref());
+                            resize_spread_pages(d, sr, w, h, &owners, before.as_ref());
                         }
                         d.sync_parent_margins();
                     }
