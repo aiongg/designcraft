@@ -130,7 +130,10 @@ impl DesignApp {
             {
                 self.paste_notice(dropped, v.get("warnings"))
             }
-            Ok(v) => self.row_start_notice(id, v),
+            Ok(v) => {
+                self.row_start_notice(id, v);
+                self.layout_adjusted_notice(v);
+            }
         }
         self.note_dropped_actions(&r, status_before);
         if let Ok(v) = &r {

@@ -4,11 +4,12 @@
 
 use craft_ui_panels::sections::GroupBox;
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
-use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Validity};
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::form::{Field, FieldGroup};
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::pickers::Select;
+use craft_ui_widgets::runtime::env::Message;
 use craft_ui_widgets::text::{TextField, link_toggle};
 use egui::Ui;
 use serde_json::{Value, json};
@@ -148,22 +149,32 @@ fn text_field(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
 
 /// A measure field: typed arithmetic ("0.4375 in*2") is worked out when the field commits, as InDesign shows it.
 fn measure_field(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
+    checked_measure_field(ui, d, key, label, "");
+}
+
+/// [`measure_field`] marked invalid with `refused` under it (in the `Field` around it) unless that is empty. Returns the
+/// text field's id, for a focus request.
+pub(super) fn checked_measure_field(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, refused: &str) -> Option<egui::Id> {
     let current = d.s(key);
     // The step halves before the field, as the dialog's number fields have.
-    let (mut stepped, mut events) = (None, None);
+    let (mut stepped, mut events, mut field) = (None, None, None);
     let unit = d.unit;
     Row::new().id_salt(("layout_measure_row", key)).show(ui, |ui, _| {
         let id = ui.make_persistent_id(("layout_measure_steps", key));
         stepped = crate::framework_transform::measure_steps(ui, id, label, unit, true);
-        let out = TextField::new(label.to_owned(), Bind::given(current.clone())).id_salt(("layout_measure", key)).limit(None::<usize>).show(ui);
+        let value = Bind::given(current.clone()).check_with(refused.to_owned(), |refused: &String, _: &String| {
+            if refused.is_empty() { Validity::Ok } else { Validity::Error(Message::new(refused.clone())) }
+        });
+        let out = TextField::new(label.to_owned(), value).id_salt(("layout_measure", key)).limit(None::<usize>).show(ui);
+        field = Some(out.response.id);
         events = Some(out.events);
     });
     if let Some(by) = stepped {
         let value = d.m(key).filter(|v| v.is_finite()).unwrap_or(0.0) + by;
         d.set_measure(key, value);
-        return;
+        return field;
     }
-    let Some(events) = events else { return };
+    let Some(events) = events else { return field };
     let committed = events.committed().is_some();
     let mut next = current.clone();
     for event in events {
@@ -175,6 +186,7 @@ fn measure_field(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
     if committed && let Some(value) = d.m(key).filter(|v| v.is_finite()) {
         d.set_measure(key, value);
     }
+    field
 }
 
 fn checkbox(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str) {
@@ -343,6 +355,22 @@ mod tests {
         assert_eq!(kit::undo_steps(&h), undo + 1, "one OK is one undo step");
         h.state_mut().run("edit.undo", json!({})).unwrap();
         assert_eq!(h.state().session.doc().unwrap().doc, before);
+    }
+
+    /// Guards Adjust Layout on Margins and Columns: the box starts in the state of the document's Layout Adjustment
+    /// setting, and turning it off reaches the command, which would otherwise adjust.
+    #[test]
+    fn margins_form_shows_the_layout_adjustment_setting_and_sends_a_box_turned_off() {
+        let mut app = kit::app(1, false);
+        app.run("layout.adjustment", json!({"enabled": true})).unwrap();
+        kit::open(&mut app, "layout.marginsAndColumns");
+        let mut h = kit::harness(app);
+        assert!(kit::draft(&h).b("adjustLayout"));
+        kit::type_and_commit(&mut h, "Top:", 0, "20 pt");
+        kit::click(&mut h, &[Role::CheckBox], "Adjust Layout", 0);
+        kit::click(&mut h, &[Role::Button], "OK", 0);
+        assert!(h.state().ui.dialog.is_none());
+        assert_eq!(kit::journal(&h, "layout.marginsAndColumns")[0].1["adjustLayout"], false);
     }
 
     /// Guards Create Guides: Rows and Columns are separate groups, the fit and the target choose what the native form

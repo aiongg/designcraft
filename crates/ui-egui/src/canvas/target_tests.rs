@@ -98,8 +98,10 @@ fn go_to_page_opens_a_parent_and_the_page_steps_then_walk_the_parents() {
     app.run("layout.parents.new", json!({"prefix": "B", "name": "Chapter Opener"})).unwrap();
     go_to_page(app, 2);
     let before = *app.view().unwrap();
-    assert!(app.run("view.goToPage", json!({"page": "x"})).is_err());
-    assert_eq!((current_page(app), app.view().unwrap().origin), (Some(2), before.origin), "a refused name goes nowhere");
+    for page in [json!("x"), json!(0), json!(-1), json!(1.5), json!(5), json!(u64::MAX)] {
+        assert!(app.run("view.goToPage", json!({"page": page})).is_err(), "{page}");
+    }
+    assert_eq!((current_page(app), app.view().unwrap().origin), (Some(2), before.origin), "a refused page goes nowhere");
     let opened = app.run("view.goToPage", json!({"page": "b"})).unwrap();
     h.run_steps(2);
     let app = h.state_mut();
@@ -116,4 +118,56 @@ fn go_to_page_opens_a_parent_and_the_page_steps_then_walk_the_parents() {
     h.run_steps(2);
     assert!(!h.state().session.active().unwrap().editing_parents);
     assert_eq!(current_page(h.state()), Some(2));
+}
+
+/// Text pasted from another app lies on the targeted page, also when another spread is in the middle of the view.
+#[test]
+fn a_paste_lands_on_the_targeted_page_away_from_the_middle() {
+    let mut h = zoomed_out(8);
+    go_to_page(h.state_mut(), 3);
+    h.run_steps(2);
+    let (si, page7) = page_bounds(h.state(), 6);
+    press(&mut h, si, page7.center());
+    let count = |app: &DesignApp| app.session.active().unwrap().doc.spreads[si].items.len();
+    let before = count(h.state());
+    h.state_mut().run("edit.paste", json!({"text": "from another app"})).unwrap();
+    assert_eq!(count(h.state()), before + 1);
+    let doc = &h.state().session.active().unwrap().doc;
+    let pasted = doc.spreads[si].items.iter().last().unwrap().bounds().center();
+    assert!(page7.contains(pasted), "{pasted:?} on {page7:?}");
+}
+
+/// A page of A stays selected by the Page tool while Next Page goes on to B: the page box names B, and the panel's
+/// commands act on it.
+#[test]
+fn a_parent_step_goes_past_the_page_tools_selection() {
+    let mut h = zoomed_out(4);
+    let app = h.state_mut();
+    app.run("layout.parents.new", json!({"prefix": "B", "name": "Cover"})).unwrap();
+    app.run("layout.parents.edit", json!({"on": true})).unwrap();
+    let parents: Vec<_> = app.session.active().unwrap().doc.parents.iter().map(|p| p.id).collect();
+    app.run("layout.selectParentPage", json!({"parent": parents[0].0, "page": 0})).unwrap();
+    crate::panels::pages::select_parent(app, Some(parents[0]));
+    app.run("view.nextPage", json!({})).unwrap();
+    h.run_steps(2);
+    let app = h.state();
+    assert_eq!(page_box(app).unwrap().current_name(), "B-Cover");
+    let doc = &app.session.active().unwrap().doc;
+    assert_eq!(crate::panels::pages::target_parent(app, doc), Some(parents[1]));
+}
+
+/// Power Zoom zooms out to the spread in the middle of the view, whichever page is targeted.
+#[test]
+fn power_zoom_starts_from_the_spread_in_the_middle() {
+    let mut h = zoomed_out(8);
+    go_to_page(h.state_mut(), 3);
+    h.run_steps(2);
+    let (si, page7) = page_bounds(h.state(), 6);
+    press(&mut h, si, page7.center());
+    let app = h.state_mut();
+    apply_view_request(app, &json!({"powerZoom": "start"}));
+    let (v, r) = (*app.view().unwrap(), app.canvas_rect.unwrap());
+    let middle = v.origin + designcraft_geom::Vec2::new(r.width() as f64 / 2.0 / v.zoom, r.height() as f64 / 2.0 / v.zoom);
+    let over = app.session.active().unwrap().canvas_layout().spread_containing(middle, 0.0).map(|(sr, _)| sr);
+    assert_eq!(over, Some(SpreadRef::Doc(page_bounds(app, 3).0)));
 }

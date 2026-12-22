@@ -549,23 +549,8 @@ impl Spread {
     /// with their page ([`Page::move_to`]); a spread guide moves with the page it lay over in the
     /// old layout, whichever page stores it.
     pub fn relayout(&mut self) {
-        let (first, last) = (self.pages.first().map(|p| p.side), self.pages.last().map(|p| p.side));
-        let bound_rtl = first == Some(PageSide::Right) && last == Some(PageSide::Left);
-        let rtl = bound_rtl
-            && (self.pages.len() == 2
-                || (self.parent.is_some() && self.pages.windows(2).all(|w| !(w[0].side == PageSide::Left && w[1].side == PageSide::Right))));
-        let old_x: Vec<f64> = self.pages.iter().map(|p| p.x).collect();
-        let mut order: Vec<usize> = (0..self.pages.len()).collect();
-        if rtl {
-            order.reverse();
-        }
-        let mut x = 0.0;
-        let mut new_x = old_x.clone();
-        for &i in &order {
-            new_x[i] = x;
-            x += self.pages[i].width;
-        }
-        let shift: Vec<f64> = new_x.iter().zip(&old_x).map(|(n, o)| n - o).collect();
+        let new_x = self.page_origins();
+        let shift: Vec<f64> = new_x.iter().zip(&self.pages).map(|(new, page)| new - page.x).collect();
         let mut carried: Vec<(usize, usize, f64)> = Vec::new();
         for (i, p) in self.pages.iter().enumerate() {
             for (k, g) in p.guides.iter().enumerate() {
@@ -574,12 +559,29 @@ impl Spread {
                 }
             }
         }
-        for (i, p) in self.pages.iter_mut().enumerate() {
-            p.move_to(new_x[i]);
+        for (p, x) in self.pages.iter_mut().zip(new_x) {
+            p.move_to(x);
         }
         for (i, k, dx) in carried {
             self.pages[i].guides[k].position += dx;
         }
+    }
+
+    /// Where [`relayout`](Self::relayout) puts each page's left edge.
+    fn page_origins(&self) -> Vec<f64> {
+        let (first, last) = (self.pages.first().map(|p| p.side), self.pages.last().map(|p| p.side));
+        let bound_rtl = first == Some(PageSide::Right) && last == Some(PageSide::Left);
+        let rtl = bound_rtl
+            && (self.pages.len() == 2
+                || (self.parent.is_some() && self.pages.windows(2).all(|w| !(w[0].side == PageSide::Left && w[1].side == PageSide::Right))));
+        let mut origins = vec![0.0; self.pages.len()];
+        let mut x = 0.0;
+        for i in 0..self.pages.len() {
+            let i = if rtl { self.pages.len() - 1 - i } else { i };
+            origins[i] = x;
+            x += self.pages[i].width;
+        }
+        origins
     }
 }
 

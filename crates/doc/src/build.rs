@@ -580,6 +580,12 @@ impl Document {
     /// a left page moves it to the right and the pages after it follow. Pages of hidden spreads stay
     /// hidden, so they never share a spread with visible ones.
     pub fn repaginate(&mut self) {
+        self.repaginate_spreads(None, Vec::new());
+    }
+
+    // An insertion can temporarily put a pasteboard guide over a new page. For that
+    // spread use the owners recorded before the splice, even if its pages separate.
+    fn repaginate_spreads(&mut self, recorded: Option<SpreadId>, mut guide_owners: Vec<GuideOwner>) {
         let odd: Vec<bool> = self.page_numbers(self.page_count()).into_iter().map(|n| n % 2 == 1).collect();
         // A layout starts a spread of its own.
         let layout_starts: HashSet<usize> = self.sections.iter().filter(|s| s.layout.is_some() && s.start > 0).map(|s| s.start).collect();
@@ -593,7 +599,6 @@ impl Document {
         let mut kept: Vec<(usize, Arc<Spread>)> = Vec::new();
         // Whether each shuffled page was a left page, to mirror its dragged columns if it moves.
         let mut was_left: BTreeMap<PageId, bool> = BTreeMap::new();
-        let mut guide_owners: Vec<GuideOwner> = Vec::new();
         let mut abs = 0;
         let facing = self.settings.facing_pages;
         for sp in self.spreads.drain(..) {
@@ -614,7 +619,9 @@ impl Document {
                 was_left.insert(p.id, p.side == PageSide::Left);
                 abs += 1;
             }
-            record_guides(&sp, &mut guide_owners);
+            if recorded != Some(sp.id) {
+                record_guides(&sp, &mut guide_owners);
+            }
             let mut sp = Arc::unwrap_or_clone(sp);
             let mut per: Vec<Vec<(usize, Arc<Item>)>> = vec![Vec::new(); sp.pages.len()];
             for it in std::mem::take(&mut sp.items) {
@@ -782,12 +789,16 @@ impl Document {
         let pages = self.make_inserted_pages(at, count, parent);
         let ids = pages.iter().map(|p| p.id).collect();
         let flows = |si: usize| self.settings.shuffle_pages && self.spreads.get(si).is_some_and(|sp| sp.allow_shuffle && !sp.hidden);
+        let (mut recorded, mut owners) = (None, Vec::new());
         match loc {
-            Some((si, pi)) if pi > 0 || flows(si) => self.put_pages(si, pi, pages),
+            Some((si, pi)) if pi > 0 || flows(si) => {
+                recorded = self.spreads.get(si).map(|sp| sp.id);
+                owners = self.put_pages(si, pi, pages);
+            }
             Some((si, _)) => self.put_spreads(si, pages),
             None => self.put_spreads(self.spreads.len(), pages),
         }
-        self.repaginate();
+        self.repaginate_spreads(recorded, owners);
         Ok(ids)
     }
 

@@ -1,13 +1,13 @@
 //! Margins and columns, column guides, Document Setup and Adjust Layout.
 
-use super::super::margins::{
-    AdjustOptions, adjust_layout, adjust_layout_assigned, adjust_layout_repaginated, assign_items, column_guides_unlocked, margin_boxes,
-    move_column_guide, scale_columns, set_margins_columns, set_page_width, shift_page_boxes_for_repagination,
+use super::super::adjust::{
+    AdjustMode, FontBasis, LayoutSnapshot, adjust_layout, adjust_mode, adjust_options, adjustment_command, parse_bool_param, with_report,
 };
-use super::super::pages::document_setup;
+use super::super::margins::{column_guides_unlocked, move_column_guide, scale_columns, set_margins_columns};
+use super::super::pages::{document_setup, resize_spread_pages};
 use super::super::parents::parent_spread_index;
 use super::super::sections::start_number;
-use super::super::{CommandSpec, Margins, Result, Value, bad, cmd, has_doc, ok};
+use super::super::{CommandSpec, Margins, Result, Value, bad, cmd, has_doc};
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
@@ -16,19 +16,21 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Margins and Columns…",
             ["Layout"],
             None,
-            "{pages?: [index] (default all), margins?: number|{top,bottom,inside,outside}, columns?, gutter?, adjustLayout?: bool (unlocked objects and ruler guides follow the margins; locked items, items on locked layers and locked guides keep their size and their place on the page), parent? (a parent's prefix, label or index)} — document pages take these as their own margins; with `parent` the parent's pages change instead (`pages` then indexes them), and so do the document pages without their own",
+            "{pages?: [index] (default all), margins?: number|{top,bottom,inside,outside}, columns?, gutter?, adjustLayout?: bool (objects and ruler guides follow the margins and columns by the rules of layout.adjustment; default: whether those are enabled), adjustFontSize?: bool (text follows the margin box), fontSizeLimits?: bool, minFontSize?: pt, maxFontSize?: pt, adjustLockedContent?: bool (as for layout.adjust), parent? (a parent's prefix, label or index)} → {adjusted? (as for layout.adjust)} — document pages take these as their own margins; with `parent` the parent's pages change instead (`pages` then indexes them), and so do the document pages without their own",
             has_doc,
             |s, p| {
+                const ID: &str = "layout.marginsAndColumns";
                 let pages: Option<Vec<usize>> =
                     p.get("pages").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(|v| v as usize).collect());
                 let parent = match p.get("parent") {
                     None | Some(Value::Null) => None,
-                    Some(v) => Some(parent_spread_index(&s.doc()?.doc, v).ok_or_else(|| bad("layout.marginsAndColumns", "no such parent"))?),
+                    Some(v) => Some(parent_spread_index(&s.doc()?.doc, v).ok_or_else(|| bad(ID, "no such parent"))?),
                 };
                 let p = p.clone();
-                let adjust = p.get("adjustLayout").and_then(Value::as_bool).unwrap_or(false);
+                let mode = adjust_mode(ID, &p, &s.doc()?.doc)?;
+                let opts = adjust_options(ID, &p, &s.doc()?.doc, FontBasis::MarginBox)?;
                 s.edit(|d, _| {
-                    let before = adjust.then(|| margin_boxes(d));
+                    let before = (mode != AdjustMode::Off).then(|| LayoutSnapshot::take(d, mode));
                     if let Some(pi) = parent {
                         let n = d.parents.get(pi).map_or(0, |sp| sp.pages.len());
                         let sp = d.parents.get_mut(pi).map(std::sync::Arc::make_mut);
@@ -49,12 +51,19 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                             pg.local_margins = true;
                         }
                     }
-                    if let Some(b) = before {
-                        adjust_layout(d, &b);
-                    }
-                    ok()
+                    let adjusted = before.map(|b| adjust_layout(ID, d, &b, &opts)).transpose()?;
+                    Ok(with_report(Value::Null, mode, adjusted))
                 })
             }
+        ),
+        cmd!(
+            "layout.adjustment",
+            "Layout Adjustment…",
+            ["Layout"],
+            None,
+            "{enabled?: bool (page size, orientation, margin, column, facing-page and parent changes adjust the layout), snapZone?: pt (0–72: how near a page edge, bleed, margin, column or ruler guide an object's edge must be to stay with it), allowResize?: bool (graphics and groups may change size; text frames always do), allowGuidesMove?: bool, ignoreGuideAlignments?: bool, ignoreLocks?: bool} → the document's rules, which every layout adjustment follows",
+            has_doc,
+            adjustment_command
         ),
         cmd!(
             "layout.moveColumnGuide",
@@ -70,7 +79,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Document Setup…",
             ["File"],
             Some("Cmd+Alt+P"),
-            "{width?, height?, pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (unlocked objects and ruler guides follow the new page size and margins; locked items, items on locked layers and locked guides keep their size and their place on the page)} → the document setup (margins: the first page's)",
+            "{width?, height?, pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (objects and ruler guides follow the new page size, margins and bleed by the rules of layout.adjustment; default: whether those are enabled, for a change of size, margins or facing pages; without it they keep their distance from their page's edge), adjustFontSize?, fontSizeLimits?, minFontSize?, maxFontSize?, adjustLockedContent? (as for layout.adjust)} → the document setup (margins: the first page's), and adjusted? (as for layout.adjust)",
             has_doc,
             |s, p| {
                 const ID: &str = "layout.documentSetup";
@@ -85,13 +94,24 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                 let margins = parse_margins_param(ID, &p)?;
                 let intent: Option<designcraft_doc::Intent> = p.get("intent").and_then(|v| serde_json::from_value(v.clone()).ok());
                 let pages = p.get("pages").and_then(Value::as_u64).map(|n| n.clamp(1, 9999) as usize);
-                let adjust = p.get("adjustLayout").and_then(Value::as_bool).unwrap_or(false);
+                let mode = adjust_mode(ID, &p, &s.doc()?.doc)?;
+                let opts = adjust_options(ID, &p, &s.doc()?.doc, FontBasis::PageSize)?;
                 s.edit(|d, _| {
-                    let before_state = adjust.then(|| {
-                        let before = margin_boxes(d);
-                        let assigned = assign_items(d, &before);
-                        (before, assigned)
-                    });
+                    // The dialog sends every value, so only one that differs starts the automatic
+                    // adjustment; the page count, numbering, bleed and slug never do.
+                    let changes_pages = |pg: &designcraft_doc::Page| {
+                        let differs = |v: Option<f64>, now: f64| v.is_some_and(|v| (v - now).abs() > 1e-6);
+                        differs(w, pg.width) || differs(h, pg.height) || margins.is_some_and(|m| m != pg.margins)
+                    };
+                    let adjusts = match mode {
+                        AdjustMode::Off => false,
+                        AdjustMode::Asked => true,
+                        AdjustMode::Automatic => {
+                            p.get("facingPages").and_then(Value::as_bool).is_some_and(|f| f != d.settings.facing_pages)
+                                || d.spreads.iter().chain(&d.parents).flat_map(|sp| &sp.pages).any(changes_pages)
+                        }
+                    };
+                    let before = adjusts.then(|| LayoutSnapshot::take(d, mode));
                     // The pages that shuffle: turning facing pages on or off regroups lone pages, and
                     // in a document whose pages don't shuffle no other page starts to.
                     let shuffled: Option<std::collections::HashSet<designcraft_doc::PageId>> = (p.get("facingPages").is_some()
@@ -149,44 +169,17 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                     if p.get("facingPages").and_then(Value::as_bool) == Some(false) {
                         unlock_single_pages(d);
                     }
-                    // Adjust Layout repaginates first so it can move objects from their repaginated
-                    // pages; otherwise the pages are resized first and repaginated last, which keeps
-                    // each object at its distance from its page's left edge.
-                    let item_before = before_state.as_ref().map(|(before, _)| {
-                        d.repaginate();
-                        shift_page_boxes_for_repagination(d, before)
-                    });
-                    // Pages with a liquid rule re-flow their objects (Adjust Layout aside).
-                    // The guides count where they were with the objects, not where they moved with their page.
-                    let liquid_before: Vec<(usize, usize, designcraft_geom::Rect, Vec<f64>)> = if adjust {
-                        vec![]
-                    } else {
-                        d.spreads
-                            .iter()
-                            .enumerate()
-                            .flat_map(|(si, sp)| {
-                                sp.pages.iter().enumerate().filter(|(_, pg)| !pg.liquid.is_off()).map(move |(pi, pg)| {
-                                    let guides = pg.guides.iter().filter(|g| g.liquid && g.orientation == designcraft_doc::Orientation::Vertical);
-                                    (si, pi, pg.bounds(), guides.map(|g| g.position).collect())
-                                })
-                            })
-                            .collect()
-                    };
+                    // Pages find their spreads at the size their objects were placed at: a page
+                    // made narrower first would lose the objects past its new edge to the next one.
+                    d.repaginate();
                     if w.is_some() || h.is_some() {
                         d.settings.page_width = w.unwrap_or(d.settings.page_width);
                         d.settings.page_height = h.unwrap_or(d.settings.page_height);
-                        for sp in d.spreads.iter_mut().chain(d.parents.iter_mut()) {
-                            let sp = std::sync::Arc::make_mut(sp);
-                            for pg in &mut sp.pages {
-                                if let Some(w) = w {
-                                    set_page_width(pg, w);
-                                }
-                                if let Some(h) = h {
-                                    pg.height = h;
-                                }
-                            }
-                            sp.relayout();
+                        let spreads: Vec<_> = d.spread_refs().collect();
+                        for sr in spreads {
+                            resize_spread_pages(d, sr, w, h, before.as_ref());
                         }
+                        d.sync_parent_margins();
                     }
                     if let Some(m) = margins {
                         for sp in d.spreads.iter_mut().chain(d.parents.iter_mut()) {
@@ -199,20 +192,13 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                         d.unmark_matching_local_margins();
                         d.sync_parent_margins();
                     }
-                    if let (Some((guide_before, assigned)), Some(item_before)) = (before_state, item_before) {
-                        adjust_layout_repaginated(d, &item_before, &guide_before, &assigned);
-                    } else {
-                        d.repaginate();
-                    }
+                    let adjusted = before.map(|b| adjust_layout(ID, d, &b, &opts)).transpose()?;
                     if let Some(shuffled) = shuffled {
                         for sp in d.spreads.iter_mut().filter(|sp| sp.allow_shuffle && !sp.pages.iter().any(|pg| shuffled.contains(&pg.id))) {
                             std::sync::Arc::make_mut(sp).allow_shuffle = false;
                         }
                     }
-                    for (si, pi, old, guides) in liquid_before {
-                        crate::cmd::liquid::apply_judging_guides_at(d, designcraft_doc::SpreadRef::Doc(si), pi, old, Some(guides));
-                    }
-                    Ok(document_setup(d))
+                    Ok(with_report(document_setup(d), mode, adjusted))
                 })
             }
         ),
@@ -221,7 +207,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Adjust Layout…",
             ["File"],
             Some("Alt+Shift+P"),
-            "{width?: pt, height?: pt, autoAdjustMargins?: bool, margins?: n | {top, bottom, inside, outside}, bleed?: n | [top, bottom, inside, outside] (each edge 0–720 pt), adjustFontSize?: bool, fontSizeLimits?: bool (default: on when minFontSize or maxFontSize is sent), minFontSize?: pt (default 6 when limits are on), maxFontSize?: pt (default 324 when limits are on), adjustLockedContent?: bool} — the flags take true or false → the document setup",
+            "{width?: pt, height?: pt, autoAdjustMargins?: bool, margins?: n | {top, bottom, inside, outside}, bleed?: n | [top, bottom, inside, outside] (each edge 0–720 pt), adjustFontSize?: bool, fontSizeLimits?: bool (default: on when minFontSize or maxFontSize is sent), minFontSize?: pt (default 6 when limits are on), maxFontSize?: pt (default 324 when limits are on), adjustLockedContent?: bool (default: the ignoreLocks rule)} — the flags take true or false; objects and ruler guides follow the change by the rules of layout.adjustment → the document setup, and adjusted: {pages, moved, resized (objects), scaledText (stories), guidesMoved, keptLocked, keptHidden (objects left alone), pasteboardCleared (moved off a page that reached them)}",
             has_doc,
             |s, p| {
                 const ID: &str = "layout.adjust";
@@ -234,24 +220,9 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                 let bleed = parse_bleed_param(ID, &p)?;
                 let margins = parse_margins_param(ID, &p)?;
                 let auto_margins = parse_bool_param(ID, &p, "autoAdjustMargins")?.unwrap_or(false);
-                let adjust_font_size = parse_bool_param(ID, &p, "adjustFontSize")?.unwrap_or(false);
-                let adjust_locked_content = parse_bool_param(ID, &p, "adjustLockedContent")?.unwrap_or(false);
-                let min_font = parse_font_limit(ID, &p, "minFontSize", 6.0)?;
-                let max_font = parse_font_limit(ID, &p, "maxFontSize", 324.0)?;
-                let font_limits =
-                    parse_bool_param(ID, &p, "fontSizeLimits")?.unwrap_or_else(|| p.get("minFontSize").is_some() || p.get("maxFontSize").is_some());
-                if font_limits && min_font > max_font {
-                    let sent = |key: &str| p.get(key).is_some();
-                    let msg = match (sent("minFontSize"), sent("maxFontSize")) {
-                        (false, true) => format!("maxFontSize {max_font} is below the default minFontSize {min_font}; send minFontSize as well"),
-                        (true, false) => format!("minFontSize {min_font} is above the default maxFontSize {max_font}; send maxFontSize as well"),
-                        _ => "minFontSize must not exceed maxFontSize".to_string(),
-                    };
-                    return Err(bad(ID, msg));
-                }
+                let opts = adjust_options(ID, &p, &s.doc()?.doc, FontBasis::PageSize)?;
                 s.edit(|d, _| {
-                    let before = margin_boxes(d);
-                    let assigned = assign_items(d, &before);
+                    let before = LayoutSnapshot::take(d, AdjustMode::Asked);
                     const PAGE_DIM_TOLERANCE: f64 = 1e-4;
                     let (old_w, old_h) = (d.settings.page_width, d.settings.page_height);
                     let new_w = w.unwrap_or(old_w);
@@ -335,13 +306,8 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                     if size_changed || margins.is_some() {
                         d.mark_differing_margins_local();
                     }
-                    adjust_layout_assigned(
-                        d,
-                        &before,
-                        &assigned,
-                        AdjustOptions { adjust_font_size, font_limits: font_limits.then_some((min_font, max_font)), adjust_locked_content },
-                    );
-                    Ok(document_setup(d))
+                    let adjusted = adjust_layout(ID, d, &before, &opts)?;
+                    Ok(with_report(document_setup(d), AdjustMode::Asked, Some(adjusted)))
                 })
             }
         ),
@@ -380,15 +346,6 @@ fn parse_bleed_param(id: &str, p: &Value) -> Result<Option<[f64; 4]>> {
     if ok { Ok(edges) } else { Err(bad(id, format!("bleed: each edge 0 to {MAX_ADJUST_BLEED} pt"))) }
 }
 
-/// Parses an optional boolean parameter, refusing any other JSON type.
-fn parse_bool_param(id: &str, p: &Value, key: &str) -> Result<Option<bool>> {
-    match p.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Bool(b)) => Ok(Some(*b)),
-        Some(_) => Err(bad(id, format!("{key}: true or false"))),
-    }
-}
-
 /// Parses and validates a document `width` or `height` parameter in points.
 fn parse_page_dim(id: &str, p: &Value, key: &str) -> Result<Option<f64>> {
     let Some(v) = p.get(key) else { return Ok(None) };
@@ -410,14 +367,6 @@ fn parse_margins_param(id: &str, p: &Value) -> Result<Option<Margins>> {
         return Err(bad(id, "margins: a number or {top, bottom, inside, outside}"));
     }
     Ok(margins)
-}
-
-/// Parses and validates a font-size limit parameter in points.
-fn parse_font_limit(id: &str, p: &Value, key: &str, default: f64) -> Result<f64> {
-    let Some(v) = p.get(key) else { return Ok(default) };
-    v.as_f64()
-        .filter(|x| x.is_finite() && (designcraft_doc::MIN_TYPE_SIZE..=designcraft_doc::MAX_TYPE_SIZE).contains(x))
-        .ok_or_else(|| bad(id, format!("{key}: font size out of range ({}..={})", designcraft_doc::MIN_TYPE_SIZE, designcraft_doc::MAX_TYPE_SIZE)))
 }
 
 /// Split pages only mean something with facing pages; without them every single-page spread shuffles again.
