@@ -100,6 +100,7 @@ pub use print::paper::{
 };
 pub use print::presets::{
     DEFAULT_PRESET as DEFAULT_PRINT_PRESET, DOCUMENT_SETTINGS as DOCUMENT_PRINT_SETTINGS, PrintOutput, preset_names as print_preset_names,
+    unknown_option_warnings as print_preset_warnings,
 };
 pub use print::selection::{PageSize, page_sizes, print_range};
 pub use print::separation::{

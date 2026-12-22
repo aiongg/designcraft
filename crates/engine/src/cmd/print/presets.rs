@@ -120,7 +120,7 @@ impl Named {
     fn find(s: &Session, name: &str) -> Option<Self> {
         let found = presets::kind(ID)?.get(s, "file.print", name, None).ok()?;
         let Some(Value::Object(mut settings)) = found.settings else { return None };
-        let ignored: Vec<String> = settings.keys().filter(|key| !PRINT_KEYS.contains(&key.as_str())).cloned().collect();
+        let ignored: Vec<String> = unknown_options(&settings).cloned().collect();
         settings.retain(|key, _| !ignored.contains(key));
         Some(Self { name: found.name, source: found.source, settings, ignored })
     }
@@ -146,7 +146,7 @@ impl Named {
 
     /// One warning for each option the job left out.
     pub(crate) fn warnings(&self) -> impl Iterator<Item = String> + '_ {
-        self.ignored.iter().map(|key| format!("preset option `{key}` isn't available in this version"))
+        self.ignored.iter().map(|key| unknown_warning(key))
     }
 
     /// Puts [`Self::report`] and [`Self::warnings`] into the result `out` of a command.
@@ -157,6 +157,20 @@ impl Named {
             list.append(&mut warnings);
         }
     }
+}
+
+/// The options of a preset's `settings` that this build doesn't know.
+fn unknown_options(settings: &Map<String, Value>) -> impl Iterator<Item = &String> {
+    settings.keys().filter(|key| !PRINT_KEYS.contains(&key.as_str()))
+}
+
+fn unknown_warning(key: &str) -> String {
+    format!("preset option `{key}` isn't available in this version")
+}
+
+/// What a job that names a preset with these `settings` warns of: one text for each option this build doesn't know.
+pub fn unknown_option_warnings(settings: &Map<String, Value>) -> Vec<String> {
+    unknown_options(settings).map(|key| unknown_warning(key)).collect()
 }
 
 /// The names of the print presets in the order menus list them: the default one, then the user's sorted ignoring case.

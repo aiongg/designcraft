@@ -12,7 +12,9 @@ use craft_ui::patterns::form_dialogs::Param;
 use craft_ui::patterns::presets::{NamedPresetEvent, PresetError, PresetRow};
 use designcraft_doc::OutputKind;
 use designcraft_doc::presets::same_name;
-use designcraft_engine::cmd::{DEFAULT_PRINT_PRESET, DOCUMENT_PRINT_SETTINGS, PrintOutput, print_preset_names, print_stored_keys};
+use designcraft_engine::cmd::{
+    DEFAULT_PRINT_PRESET, DOCUMENT_PRINT_SETTINGS, PrintOutput, print_preset_names, print_preset_warnings, print_stored_keys,
+};
 use designcraft_engine::presets::{Kind, KindOps as _, Source};
 use serde_json::{Map, Value, json};
 
@@ -103,6 +105,20 @@ fn held(d: &Dialog) -> Option<String> {
     let name = taken["name"].as_str().filter(|name| !name.is_empty())?;
     let now = settings::result(d);
     print_stored_keys().iter().all(|key| settings::same(&taken["shown"][*key], &now[*key])).then(|| name.to_owned())
+}
+
+/// The options of the preset the draft's settings were taken from that this build doesn't know, as a job that names the preset
+/// warns of them. An edit of the settings doesn't change that the preset has them; settings stored with the document are no
+/// preset's.
+pub(super) fn warnings(app: &DesignApp, d: &Dialog) -> Vec<String> {
+    let Some(taken) = d.fields.get(TAKEN) else { return Vec::new() };
+    let of_preset = match taken["name"].as_str().unwrap_or_default() {
+        "" => false,
+        // Without settings of its own the document has the default preset's.
+        DOCUMENT_PRINT_SETTINGS => stored(app, d).is_none(),
+        _ => true,
+    };
+    taken["settings"].as_object().filter(|_| of_preset).map(print_preset_warnings).unwrap_or_default()
 }
 
 // ---------- choosing ----------

@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 
 use super::super::table_layout_kit as kit;
 use super::presets::{self, TAKEN};
+use super::tests::says;
 use super::{PRINT_SECTIONS, SectionSpec, host, preset_editor, print_params, separations};
 use crate::DesignApp;
 use crate::dialogs::{self, Dialog};
@@ -248,6 +249,29 @@ fn the_manager_gives_the_dialog_back() {
     let d = kit::draft(&h);
     assert_eq!((d.id.as_str(), d.n("copies"), held(h.state(), d)), (super::ID, Some(4.0), None));
     assert!(d.s(host::NOTICE).contains("Proof copy") && !presets::rows(h.state(), d).0.iter().any(|row| row.key == "Proof copy"));
+}
+
+/// The Summary names a preset's option that this version doesn't know, also once a setting was changed, which it shows as
+/// changed. Settings of the document are no preset's.
+#[test]
+fn the_summary_names_a_presets_unknown_option() {
+    const WARNING: &str = "Warning: preset option `futureOption` isn't available in this version";
+    let mut app = kit::app(2, false);
+    save(&mut app, "Later", &json!({"copies": 2, "futureOption": true}));
+    app.ui.dialog = Some(super::draft(&mut app, json!({"preset": "Later", "section": "summary"})));
+    let mut h = kit::harness(app);
+    assert!(says(&h, WARNING));
+    let copies = |h: &egui_kittest::Harness<'_, DesignApp>| {
+        h.query_all_by_label_contains("Copies").find_map(|node| node.value()).unwrap_or_default()
+    };
+    assert_eq!(copies(&h), "2");
+    h.state_mut().ui.dialog.as_mut().unwrap().set_field("copies", json!(4));
+    kit::steps(&mut h, 2);
+    assert!(says(&h, WARNING) && held(h.state(), kit::draft(&h)).is_none());
+    assert_eq!(copies(&h), "4", "the draft's own settings count");
+    h.state_mut().ui.dialog.as_mut().unwrap().set_field("preset", json!(DOCUMENT_PRINT_SETTINGS));
+    kit::steps(&mut h, 2);
+    assert!(!says(&h, WARNING));
 }
 
 /// New… and Edit… of the manager: the sections without the job's rows, a name with its rules, and the options this version

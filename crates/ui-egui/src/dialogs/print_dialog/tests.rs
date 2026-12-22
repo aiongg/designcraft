@@ -27,7 +27,7 @@ fn picker_disabled(h: &egui_kittest::Harness<'_, DesignApp>, part: &str) -> bool
 }
 
 /// Whether a node has `text` in its name or its value, as read-only text reports it.
-fn says(h: &egui_kittest::Harness<'_, DesignApp>, text: &str) -> bool {
+pub(super) fn says(h: &egui_kittest::Harness<'_, DesignApp>, text: &str) -> bool {
     let has = |node: &egui_kittest::Node<'_>| {
         let node = node.accesskit_node();
         node.label().is_some_and(|name| name.contains(text)) || node.value().is_some_and(|value| value.contains(text))
