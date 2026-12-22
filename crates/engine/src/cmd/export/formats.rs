@@ -638,7 +638,7 @@ mod booklet_tests {
         s.execute("file.new", &json!({"pages": 4, "facingPages": true})).unwrap();
         let flattening = |s: &mut Session| {
             let r = s.execute("file.printBooklet", &json!({})).unwrap();
-            let warnings = r["warnings"].as_array().unwrap().iter().filter_map(Value::as_str);
+            let warnings = r["warnings"].as_array().unwrap().iter().filter_map(serde_json::Value::as_str);
             warnings.filter(|w| w.contains("Spread Flattening")).map(str::to_string).collect::<Vec<_>>()
         };
         assert_eq!(flattening(&mut s), Vec::<String>::new());
