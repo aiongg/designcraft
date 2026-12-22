@@ -37,6 +37,7 @@ mod layer_merge_descendants;
 mod list_deletes;
 #[cfg(not(target_arch = "wasm32"))]
 mod output_settings;
+mod overprint;
 mod paint_target;
 mod para_rules;
 mod param_keys;
