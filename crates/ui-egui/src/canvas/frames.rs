@@ -348,6 +348,8 @@ pub(super) enum LinkBadge {
     Linked,
     Modified,
     Missing,
+    /// Linked content not compared with its parent yet.
+    Checking,
 }
 
 /// Reuse the Links panel's persistent worker and its per-file checks. Both surfaces see the
@@ -402,6 +404,7 @@ pub(super) fn content_badges(app: &mut DesignApp, ctx: &egui::Context) -> Conten
         let kind = match row["status"].as_str() {
             Some("missing") => LinkBadge::Missing,
             Some("modified") => LinkBadge::Modified,
+            Some("checking") => LinkBadge::Checking,
             _ => LinkBadge::Linked,
         };
         Some((ItemId(item), (key, kind)))
@@ -413,8 +416,9 @@ pub(super) fn content_badges(app: &mut DesignApp, ctx: &egui::Context) -> Conten
 fn worse(file: Option<(LinkKey, LinkBadge)>, content: Option<(LinkKey, LinkBadge)>) -> Option<(LinkKey, LinkBadge)> {
     let rank = |badge: LinkBadge| match badge {
         LinkBadge::Linked => 0,
-        LinkBadge::Modified => 1,
-        LinkBadge::Missing => 2,
+        LinkBadge::Checking => 1,
+        LinkBadge::Modified => 2,
+        LinkBadge::Missing => 3,
     };
     match (file, content) {
         (Some(file), Some(content)) => Some(if rank(file.1) > rank(content.1) { file } else { content }),
@@ -511,7 +515,7 @@ pub(super) fn link_badges(
 
 /// A link badge centred on `c`: two interlocked links on a light halo, so it reads over any
 /// picture; a red stop with a question mark for a missing file, a yellow warning for a modified
-/// one. Drawn in code.
+/// one, three dots for one still being checked. Drawn in code.
 pub(super) fn draw_link_badge(painter: &egui::Painter, c: Pos2, badge: LinkBadge, col: Color32) {
     match badge {
         LinkBadge::Linked => {
@@ -520,6 +524,12 @@ pub(super) fn draw_link_badge(painter: &egui::Painter, c: Pos2, badge: LinkBadge
             let ink = Color32::from_rgb(dark(col.r()), dark(col.g()), dark(col.b()));
             for dx in [-4.0, 4.0] {
                 painter.rect_stroke(Rect::from_center_size(c + vec2(dx, 0.0), vec2(12.0, 7.0)), 3.5, Stroke::new(1.8, ink), StrokeKind::Middle);
+            }
+        }
+        LinkBadge::Checking => {
+            painter.rect_filled(Rect::from_center_size(c, vec2(24.0, 13.0)), 6.5, super::marks::BADGE_PLATE);
+            for dx in [-5.0, 0.0, 5.0] {
+                painter.circle_filled(c + vec2(dx, 0.0), 1.6, super::marks::BADGE_DOTS);
             }
         }
         LinkBadge::Missing => {

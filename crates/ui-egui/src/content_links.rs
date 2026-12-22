@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use web_time::Instant;
 
 use crate::DesignApp;
@@ -25,7 +25,8 @@ pub(crate) mod update;
 /// Rows a list is made from, kept as one allocation while they stay the same.
 pub(crate) type Rows = Arc<Vec<Value>>;
 
-/// Working the rows out may take this long at every edit; when it takes longer it waits between edits.
+/// Working the rows out may take this long at every edit; when it takes longer it waits between edits, and what was up to
+/// date is being checked meanwhile.
 const QUICK: Duration = Duration::from_millis(8);
 
 /// The state of everything the rows are made from: the active document, every open document (a parent can be in any) and
@@ -41,6 +42,8 @@ struct Of {
 struct Kept {
     of: Of,
     rows: Rows,
+    /// What shows in place of `rows` while they are of an earlier state than the documents ([`unsure`]).
+    waiting: Option<Rows>,
     made: Instant,
     took: Duration,
 }
@@ -76,6 +79,19 @@ fn now_of(app: &DesignApp) -> Option<Of> {
     Some(Of { active, docs, found: app.content_links.found })
 }
 
+/// `rows` of an earlier state: an edit since may have changed what a link follows, so none says that it is up to date.
+fn unsure(rows: &Rows) -> Rows {
+    if rows.iter().all(|row| row["status"] != "ok") {
+        return Arc::clone(rows);
+    }
+    let mut rows = Vec::clone(rows);
+    for row in rows.iter_mut().filter(|row| row["status"] == "ok") {
+        row["status"] = json!("checking");
+        row["statusText"] = json!("Checking…");
+    }
+    Arc::new(rows)
+}
+
 /// The rows of the active document's linked content, as `content.links` gives them. A `measuring` run starts nothing.
 pub(crate) fn rows(app: &mut DesignApp, ctx: &egui::Context, measuring: bool) -> Rows {
     #[cfg(not(target_arch = "wasm32"))]
@@ -83,13 +99,17 @@ pub(crate) fn rows(app: &mut DesignApp, ctx: &egui::Context, measuring: bool) ->
         reader::look(app, ctx);
     }
     let Some(of) = now_of(app) else { return Rows::default() };
-    if let Some(kept) = app.content_links.kept.as_ref().filter(|kept| kept.of.active == of.active) {
+    if let Some(kept) = app.content_links.kept.as_mut().filter(|kept| kept.of.active == of.active) {
+        if kept.of == of {
+            kept.waiting = None;
+            return Arc::clone(&kept.rows);
+        }
         let left = rest(kept.took).saturating_sub(kept.made.elapsed());
-        if kept.of == of || measuring || left > Duration::ZERO {
-            if kept.of != of && !measuring {
+        if left > Duration::ZERO {
+            if !measuring {
                 ctx.request_repaint_after(left);
             }
-            return Arc::clone(&kept.rows);
+            return Arc::clone(kept.waiting.get_or_insert_with(|| unsure(&kept.rows)));
         }
     }
     let made = Instant::now();
@@ -98,7 +118,7 @@ pub(crate) fn rows(app: &mut DesignApp, ctx: &egui::Context, measuring: bool) ->
         Some(kept) if *kept.rows == fresh => kept.rows,
         _ => Arc::new(fresh),
     };
-    app.content_links.kept = Some(Kept { of, rows: Arc::clone(&rows), made, took: made.elapsed() });
+    app.content_links.kept = Some(Kept { of, rows: Arc::clone(&rows), waiting: None, made, took: made.elapsed() });
     rows
 }
 
@@ -110,14 +130,14 @@ fn work_out(app: &mut DesignApp) -> Vec<Value> {
 /// A browser has no files to wait for: a closed parent is missing at once.
 #[cfg(target_arch = "wasm32")]
 fn work_out(app: &mut DesignApp) -> Vec<Value> {
-    let listed = app.session.execute("content.links", &serde_json::json!({}));
+    let listed = app.session.execute("content.links", &json!({}));
     listed.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()
 }
 
-/// The rows last worked out for the active document, for a caller that must not do more than look: menus, `ui.inspect`.
+/// The rows last shown for the active document, for a caller that must not do more than look: menus, `ui.inspect`.
 pub(crate) fn known(app: &DesignApp) -> Rows {
     let active = app.session.active().map(|st| (st.uid, st.identity_epoch));
-    app.content_links.kept.as_ref().filter(|kept| Some(kept.of.active) == active).map(|kept| Arc::clone(&kept.rows)).unwrap_or_default()
+    app.content_links.kept.as_ref().filter(|kept| Some(kept.of.active) == active).map(|kept| Arc::clone(kept.waiting.as_ref().unwrap_or(&kept.rows))).unwrap_or_default()
 }
 
 /// `files`, the rows of the links to files, with those of the placed pages and of the linked content after them. The same

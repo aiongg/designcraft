@@ -2789,6 +2789,7 @@ fn searched_ui_commands_run_without_parameters_and_keep_preferences() {
     // (`story_editor::follow_target`), so it changes where the panels are too.
     let opens_a_panel = [
         "app.tabsPanel",
+        "app.contentConveyor",
         "app.storyEditor",
         "app.characterStylesPanel",
         "app.paragraphStylesPanel",

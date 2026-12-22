@@ -20,10 +20,17 @@ fn a_linked_object_has_a_badge_for_its_parents_state() {
     let parent = app.run("frame.create", json!({"rect": [10, 10, 160, 140]})).unwrap()["id"].as_u64().unwrap();
     let child = app.run("content.placeAndLink", json!({"ids": [parent], "x": 200, "y": 10})).unwrap()["ids"][0].as_u64().unwrap();
     let ctx = egui::Context::default();
+    // On a busy machine the comparison waits between edits: ask until it was made.
     let badge = |app: &mut DesignApp| {
-        let badges = content_badges(app, &ctx);
-        assert_eq!(badges.len(), 1, "the parent has none");
-        badges[&ItemId(child)]
+        for _ in 0..2000 {
+            let badges = content_badges(app, &ctx);
+            assert_eq!(badges.len(), 1, "the parent has none");
+            if badges[&ItemId(child)].1 != LinkBadge::Checking {
+                return badges[&ItemId(child)];
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the link stays unchecked");
     };
     let link = LinkKey::LinkedItem(ItemId(child));
     assert_eq!(badge(&mut app), (link, LinkBadge::Linked));

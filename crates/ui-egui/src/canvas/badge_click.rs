@@ -235,7 +235,7 @@ fn act(app: &mut DesignApp, on: Hit) {
         // A browser hands over the chosen file's bytes, not a path: they arrive through the inbox.
         LinkBadge::Missing if app.services.open_async.is_some() => app.request_files(&format!("relink:{}", asset.0)),
         LinkBadge::Missing => crate::panels::properties::relink_link(app, asset.0, false),
-        LinkBadge::Linked => crate::panels::properties::show_placement(app, asset, on.of.item),
+        LinkBadge::Linked | LinkBadge::Checking => crate::panels::properties::show_placement(app, asset, on.of.item),
     }
 }
 
@@ -252,7 +252,7 @@ fn act_on_content(app: &mut DesignApp, on: Hit) {
         LinkBadge::Missing if elsewhere && app.services.open_async.is_none() && !cfg!(target_arch = "wasm32") => {
             crate::panels::properties::relink_parent(app, link);
         }
-        LinkBadge::Missing | LinkBadge::Linked => crate::panels::properties::show_link(app, link),
+        LinkBadge::Missing | LinkBadge::Linked | LinkBadge::Checking => crate::panels::properties::show_link(app, link),
     }
 }
 
@@ -285,6 +285,7 @@ pub(super) fn hover(app: &mut DesignApp, ui: &egui::Ui, resp: &egui::Response, x
             LinkBadge::Missing => "{name}: Missing. Click to relink",
             // Also a file whose check hasn't answered yet, so it doesn't say the link is up to date.
             LinkBadge::Linked => "{name}: Linked",
+            LinkBadge::Checking => "{name}: Checking…",
         };
         resp.clone().on_hover_text_at_pointer(tr(&app.ui.language, text).replace("{name}", &name_of(app, b.of.link)));
     }

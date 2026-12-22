@@ -69,6 +69,25 @@ fn a_closed_parent_is_checked_off_the_windows_thread() {
     wait_for(&mut app, &ctx, "missing");
 }
 
+/// While the rows wait to be worked out again, as they do in a document that takes long, no link claims to be up to date:
+/// the edit may have been to its parent.
+#[test]
+fn a_link_not_compared_since_the_last_edit_is_being_checked() {
+    let mut app = app();
+    let (parent, _) = linked(&mut app, 1);
+    let ctx = egui::Context::default();
+    wait_for(&mut app, &ctx, "ok");
+    let slow = |app: &mut DesignApp, took: u64| app.content_links.kept.as_mut().unwrap().took = std::time::Duration::from_secs(took);
+    slow(&mut app, 3600);
+    set_opacity(&mut app, parent, 0.5);
+    let shown = super::rows(&mut app, &ctx, false);
+    assert_eq!(shown[0]["status"], "checking");
+    assert!(std::sync::Arc::ptr_eq(&shown, &super::rows(&mut app, &ctx, false)), "one allocation while it waits");
+    assert_eq!(super::known(&app)[0]["status"], "checking");
+    slow(&mut app, 0);
+    wait_for(&mut app, &ctx, "modified");
+}
+
 #[test]
 fn the_question_comes_only_for_edits_that_would_be_lost_and_are_warned_about() {
     let mut app = app();

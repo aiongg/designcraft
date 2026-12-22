@@ -47,6 +47,8 @@ pub(super) const PLAIN_HIGHLIGHT: Color32 = Color32::from_rgba_premultiplied(35,
 pub(crate) const PAGE_EDGE: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4a);
 /// The light plate under a linked graphic's badge, so it reads over any picture.
 pub(super) const BADGE_PLATE: Color32 = Color32::from_rgba_premultiplied(235, 235, 235, 235);
+/// The dots of a badge whose link is still being checked, on the plate.
+pub(super) const BADGE_DOTS: Color32 = Color32::from_rgb(70, 70, 70);
 /// The white rim round the missing and modified badges.
 pub(super) const BADGE_RIM: Color32 = Color32::WHITE;
 /// Missing link: a red stop with a white question mark.
