@@ -6,7 +6,7 @@ use serde_json::json;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::grayscale;
-use super::{PageOrder, build_job};
+use super::{PageOrder, build_job, color};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::cmd::export_batch;
 use crate::cmd::{bad, export};
@@ -16,6 +16,7 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
     #[cfg(target_arch = "wasm32")]
     {
         let p = &export::effective_params(s, "file.print", designcraft_doc::OutputKind::Print, p)?;
+        let p = &color::ColorPlan::parse("file.print", p)?.apply(p);
         let page_count = s.doc()?.doc.page_count();
         let opts = export::options(p, page_count)?;
         let order = PageOrder::parse("file.print", p, opts.spreads)?;
@@ -59,6 +60,8 @@ pub(super) fn print_with_backend(
     let driver_settings = s.active_mut().and_then(|active| active.staged_print_driver_settings.0.take());
     // After the staged settings are taken, so a refused `preset` consumes them too.
     let p = &export::effective_params(s, "file.print", designcraft_doc::OutputKind::Print, p)?;
+    let colors = color::ColorPlan::parse("file.print", p)?;
+    let p = &colors.apply(p);
     let d = &s.doc()?.doc;
     let page_count = d.page_count();
     let opts = export::options(p, page_count)?;
@@ -92,19 +95,19 @@ pub(super) fn print_with_backend(
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let mut out = Value::Null;
     let (mut total_pages, mut total_bytes) = (0usize, 0usize);
-    let (mut titles, mut warnings) = (Vec::new(), Vec::<String>::new());
+    let (mut titles, mut warnings) = (Vec::new(), colors.warnings());
     // Every job's PDF first, so a failing one sends nothing.
     let mut ready = Vec::new();
     for (title, pages) in jobs {
         let base_pages = pages.as_deref().or(opts.pages.as_deref());
         let resolved_pages = order.apply(base_pages, page_count)?;
         let mut job = craft_print::Job { title: title.clone(), ..base_job.clone() };
-        // The PDF that Export PDF writes with these settings, on the job's pages.
+        // The PDF that Export PDF writes with these settings, on the job's pages, in the job's colours.
         let mut params = p.clone();
         if let (Some(pages), Some(o)) = (&resolved_pages, params.as_object_mut()) {
             o.insert("pages".into(), json!(pages.iter().map(|p| p.saturating_add(1)).collect::<Vec<_>>()));
         }
-        let mut pdf = export::pdf_export(s, &params)?;
+        let mut pdf = colors.export(s, &params)?;
         if job.grayscale && !dry {
             pdf.bytes = grayscale::convert(&pdf.bytes, &title).map_err(|error| bad("file.print", error.to_string()))?;
             // The pages are neutral now: the driver's grayscale request must not make the job refuse.
@@ -142,5 +145,6 @@ pub(super) fn print_with_backend(
     out["warnings"] = json!(warnings);
     out["jobs"] = json!(titles);
     out["submissions"] = json!(submissions);
+    out["colour"] = colors.describe(&s.doc()?.doc, &opts);
     Ok(out)
 }

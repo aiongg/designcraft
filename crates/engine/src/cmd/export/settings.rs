@@ -50,6 +50,8 @@ pub const PRINT_KEYS: &[&str] = &[
     "duplex",
     "scaling",
     "colorMode",
+    "textAsBlack",
+    "colorManagement",
     "grayscale",
     "sequence",
     "reverseOrder",
@@ -120,7 +122,10 @@ pub fn from_params(kind: OutputKind, id: &str, v: &Value, unknown: Unknown) -> R
     for k in dropped {
         m.remove(&k);
     }
-    let obj = Value::Object(m.clone());
+    let mut obj = Value::Object(m.clone());
+    if kind == OutputKind::Print {
+        obj = crate::cmd::print::color::ColorPlan::parse(id, &obj)?.apply(&obj);
+    }
     check_pdf_options(id, &obj, 1)?;
     if kind == OutputKind::Print {
         let spreads = obj.get("spreads").and_then(Value::as_bool).unwrap_or(false);

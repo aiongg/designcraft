@@ -80,8 +80,14 @@ impl Exporter<'_> {
         // Output conversion first: RGB stops become the destination's CMYK, so the stops stay in
         // one space.
         let out = self.color_out();
-        for (_, c, _) in &mut expanded {
-            *c = out.resolve(c);
+        // Into sRGB only the authored stops are in the working RGB: the midpoints between RGB stops
+        // are display RGB already.
+        let mut authored = g.stops.iter().peekable();
+        for (o, c, _) in &mut expanded {
+            let own = authored.next_if(|s| s.offset == *o && s.color == *c).is_some();
+            if own || !out.to_srgb {
+                *c = out.resolve(c);
+            }
         }
         // Gray and CMYK stops blend as inks, so a gray stop beside a CMYK one is the K ink.
         if !self.rgb_only && expanded.iter().any(|(_, c, _)| matches!(c, Color::Cmyk { .. })) {
@@ -124,7 +130,7 @@ impl Exporter<'_> {
                 // leave every homogeneous gradient on its existing device-space path. The stops
                 // are already in the Output destination: converting them again would read
                 // destination CMYK as working CMYK.
-                device(&c, ColorOut { to_cmyk: None, ..self.color_out() })
+                device(&c, ColorOut { to_cmyk: None, to_srgb: false, ..self.color_out() })
             };
             stops.push(Stop { offset: norm(o), color, opacity: norm(a) });
         }
