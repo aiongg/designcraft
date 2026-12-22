@@ -1181,7 +1181,7 @@ How to read an entry:
 **Export IDML…**
 
 ```text
-{path?, embedImages?: true} — writes an IDML package to `path`, or returns {base64} without a path; `warnings` names each image written as a link because the embedded-image limit was reached, and each Bounding Box crop of a PDF that can't be read, written with only its size, and says when hyphenation exceptions are not written. An own-file path refuses with onDiskChanged if the disk contents changed, or diskVersionUnavailable when verification is unavailable; use a different path to keep the edits
+{path?, embedImages?: true, allowLoss?, validate?} — writes an IDML package to `path` → {path, bytes, targetVersion: the DOM version written, losses (as file.idmlLosses), warnings?, problems?}, or returns {base64, …} without a path. Refused when IDML can't keep some of the document (see file.idmlLosses) unless allowLoss. `validate` runs file.idmlCheck's check on the result: its findings are in `problems` and `warnings` and don't stop the export. `warnings` names each image written as a link because the embedded-image limit was reached, and each Bounding Box crop of a PDF that can't be read, written with only its size, and says when hyphenation exceptions are not written. An own-file path refuses with onDiskChanged if the disk contents changed, or diskVersionUnavailable when verification is unavailable; use a different path to keep the edits
 ```
 
 ### `file.exportJpeg`
@@ -1262,6 +1262,14 @@ How to read an entry:
 
 ```text
 {} → {editorialNotes, endnotes, hyphenationExceptions, colorProfiles: bool, outputSettings, inkSettings, removedWords, composeUsing: bool}: what saving the document as IDML would lose (editorial notes, hyphenation exceptions, the document's colour profiles and intents, the print and density settings of inks without a spot swatch, and the document's removed words aren't written; endnotes become plain text in the endnote frame; output settings stored with the document aren't written, outputSettings counting the kinds stored; `composeUsing` is true when Compose Using isn't both lists, which IDML doesn't keep). A `.idml` save refuses while any count is non-zero or a flag is true, unless allowLoss
+```
+
+### `file.idmlRoundTrip`
+
+**Repair via IDML**
+
+```text
+{compare?: true, openCopy?: true, allowLoss?} — writes the document to IDML in memory, reads it back and compares the two → {index: the copy, opened as a new unsaved document (not with openCopy: false), differences: [{path, property, before, after}], losses (as file.idmlLosses), warnings, problems, more, parts (as file.idmlCheck)}. The original doesn't change. Refused when IDML can't keep some of the document unless allowLoss; what IDML can't keep is in `losses`, not in `differences`
 ```
 
 ### `file.importXml`

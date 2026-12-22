@@ -105,34 +105,53 @@ pub fn bytes_for_path(d: &Document, path: &str, cache: &crate::Cache, allow_loss
         crate::SaveFormat::Idml => {
             let lost = designcraft_idml::unwritten(d);
             if !allow_loss && !lost.is_empty() {
-                let counted = [
-                    (lost.editorial_notes, "editorial note(s)"),
-                    (lost.hyphenation_exceptions, "hyphenation exception(s)"),
-                    (lost.output_settings, "kind(s) of stored output settings"),
-                    (lost.ink_settings, "ink setting(s) of inks without a swatch"),
-                    (lost.removed_words, "removed word(s)"),
-                ];
-                let mut kinds: Vec<String> = counted.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
-                if lost.color_profiles {
-                    kinds.push("the colour profiles and intents (the document's, and images set to Use Document Default)".into());
-                }
-                if lost.compose_using {
-                    kinds.push("the Compose Using setting".into());
-                }
-                let mut losses = Vec::new();
-                if let Some((last, rest)) = kinds.split_last() {
-                    let kept = if rest.is_empty() { last.clone() } else { format!("{} or {last}", rest.join(", ")) };
-                    losses.push(format!("IDML does not keep {kept}"));
-                }
-                if lost.endnotes > 0 {
-                    losses.push(format!("{} endnote(s) become plain text", lost.endnotes));
-                }
-                return Err(EngineError::Other(format!("{LOSSY_IDML_SAVE}: {}; pass allowLoss to save anyway", losses.join(", and "))));
+                return Err(EngineError::Other(format!("{LOSSY_IDML_SAVE}: {}; pass allowLoss to save anyway", idml_losses_text(&lost))));
             }
             crate::cmd::interchange::idml_bytes(d, &designcraft_idml::ExportOptions::default())
         }
         crate::SaveFormat::Designcraft => Ok((to_bytes_with_preview(d, cache)?, Vec::new())),
     }
+}
+
+/// What [`designcraft_idml::unwritten`] found, as one sentence.
+pub(crate) fn idml_losses_text(lost: &designcraft_idml::Unwritten) -> String {
+    let counted = [
+        (lost.editorial_notes, "editorial note(s)"),
+        (lost.hyphenation_exceptions, "hyphenation exception(s)"),
+        (lost.output_settings, "kind(s) of stored output settings"),
+        (lost.ink_settings, "ink setting(s) of inks without a swatch"),
+        (lost.removed_words, "removed word(s)"),
+    ];
+    let mut kinds: Vec<String> = counted.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
+    if lost.color_profiles {
+        kinds.push("the colour profiles and intents (the document's, and images set to Use Document Default)".into());
+    }
+    if lost.compose_using {
+        kinds.push("the Compose Using setting".into());
+    }
+    let mut losses = Vec::new();
+    if let Some((last, rest)) = kinds.split_last() {
+        let kept = if rest.is_empty() { last.clone() } else { format!("{} or {last}", rest.join(", ")) };
+        losses.push(format!("IDML does not keep {kept}"));
+    }
+    if lost.endnotes > 0 {
+        losses.push(format!("{} endnote(s) become plain text", lost.endnotes));
+    }
+    losses.join(", and ")
+}
+
+/// What [`designcraft_idml::unwritten`] found, as `file.idmlLosses` gives it.
+pub(crate) fn idml_losses_json(lost: &designcraft_idml::Unwritten) -> serde_json::Value {
+    serde_json::json!({
+        "editorialNotes": lost.editorial_notes,
+        "endnotes": lost.endnotes,
+        "hyphenationExceptions": lost.hyphenation_exceptions,
+        "colorProfiles": lost.color_profiles,
+        "outputSettings": lost.output_settings,
+        "inkSettings": lost.ink_settings,
+        "removedWords": lost.removed_words,
+        "composeUsing": lost.compose_using,
+    })
 }
 
 /// The path a save writes to: a `.idml` name as given (written as IDML, see [`bytes_for_path`]),
