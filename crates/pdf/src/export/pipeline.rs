@@ -19,6 +19,8 @@ pub(crate) struct Sheet {
 }
 
 pub(crate) const MARK_LEN: f64 = 18.0;
+/// Room left between the end of the marks and the sheet's edge.
+pub(crate) const MARK_CLEARANCE: f64 = 6.0;
 
 /// Whether a layer's items go into the PDF.
 pub fn layer_exported(layer: &designcraft_doc::Layer) -> bool {
@@ -82,7 +84,81 @@ pub(crate) fn exported_items(doc: &Document, si: usize) -> Vec<(Affine, &Item)> 
     out
 }
 
-fn bleed_lr(side: PageSide, b: [f64; 4]) -> (f64, f64) {
+/// Whether page `pi` of spread `si` prints nothing: no item of the spread and no parent item the
+/// page shows, on an exported layer, neither hidden nor non-printing, paints anything on the page.
+/// Painting is a fill or a stroke, a placed graphic, or text with a visible character; an object
+/// that only partly lies on the page counts. The text isn't composed here, so every frame of a
+/// story with text counts as holding some. True for a page that doesn't exist.
+pub fn page_is_blank(doc: &Document, si: usize, pi: usize) -> bool {
+    let Some(sp) = doc.spreads.get(si) else { return true };
+    let Some(page) = sp.pages.get(pi) else { return true };
+    let own = sp.items.iter().filter(|it| doc.layer(it.layer).is_some_and(layer_exported)).map(|it| (Affine::IDENTITY, it));
+    !shown_parent_items(doc, si, pi).into_iter().chain(own).any(|(xf, it)| paints_on(doc, it, xf, page.bounds(), 0))
+}
+
+/// Whether `it` under `parent`, or an item in it, paints anything inside `area` (spread space).
+fn paints_on(doc: &Document, it: &Item, parent: Affine, area: Rect, depth: usize) -> bool {
+    // The writer draws nothing nested deeper either.
+    if depth >= 64 || !item_exported(it) {
+        return false;
+    }
+    let xf = parent * it.xf;
+    if it.is_group() {
+        return drawn_children(it).any(|child| paints_on(doc, child, xf, area, depth + 1));
+    }
+    // Areas that only touch don't count, but a line, which has no area, does.
+    let meets = |a: Rect, b: Rect| a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    let frame = parent.transform_rect_bbox(it.bounds());
+    let paints = !it.fill.is_none()
+        || !it.stroke.is_none()
+        || match &it.content {
+            Content::Graphic(_) => true,
+            Content::Text(t) => doc.stories.get(&t.story).is_some_and(|st| st.text.chars().any(shows)),
+            Content::Unassigned | Content::Group { .. } => false,
+        };
+    if paints {
+        let stroke = if it.stroke.is_none() {
+            0.0
+        } else if it.stroke.start != designcraft_doc::Arrowhead::None || it.stroke.end != designcraft_doc::Arrowhead::None {
+            it.stroke.extent()
+        } else {
+            match it.stroke.align {
+                StrokeAlign::Inside => 0.0,
+                StrokeAlign::Center => it.stroke.weight / 2.0,
+                StrokeAlign::Outside => it.stroke.weight,
+            }
+        };
+        let shadow = &it.effects.drop_shadow;
+        let grow = stroke + if shadow.on { shadow.distance.abs() + shadow.size.abs() } else { 0.0 };
+        if meets(frame.inflate(grow, grow), area) {
+            return true;
+        }
+    }
+    // Items pasted into a frame show only inside it.
+    it.has_nested_items() && meets(frame, area) && drawn_children(it).any(|child| paints_on(doc, child, xf, area.intersect(frame), depth + 1))
+}
+
+/// Whether a character of story text prints: not a space, a tab, a break or a marker that only
+/// shows on screen.
+fn shows(c: char) -> bool {
+    use designcraft_doc::story as st;
+    !c.is_whitespace()
+        && !matches!(
+            c,
+            st::COLUMN_BREAK
+                | st::FRAME_BREAK
+                | st::PAGE_BREAK
+                | st::ODD_PAGE_BREAK
+                | st::EVEN_PAGE_BREAK
+                | st::INDENT_HERE
+                | st::RIGHT_INDENT_TAB
+                | designcraft_doc::index::INDEX_MARK
+                | designcraft_doc::xref::ANCHOR_MARK
+                | designcraft_doc::endnotes::NOTE_MARK
+        )
+}
+
+pub(super) fn bleed_lr(side: PageSide, b: [f64; 4]) -> (f64, f64) {
     // Bleed is top, bottom, inside, outside; single-sided pages read inside as left.
     if side == PageSide::Left { (b[3], b[2]) } else { (b[2], b[3]) }
 }
@@ -104,7 +180,7 @@ fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
     if let Some(bad) = pages.iter().find(|p| **p >= count) {
         return Err(PdfError::BadPage(bad.saturating_add(1)));
     }
-    let b = doc.settings.bleed.map(|v| if opts.bleed { v.max(0.0) } else { 0.0 });
+    let b = used_bleed(doc, opts);
     let mut out: Vec<Sheet> = Vec::new();
     let mut seen_spreads: Vec<usize> = Vec::new();
     for abs in pages {
@@ -129,7 +205,7 @@ fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
         };
         let bleed = Rect::new(trim.x0 - l, trim.y0 - b[0], trim.x1 + r, trim.y1 + b[1]);
         let media = if opts.marks.any() {
-            let m = mark_start(opts, b) + MARK_LEN + 6.0;
+            let m = mark_start(&opts.marks, b) + MARK_LEN + MARK_CLEARANCE;
             trim.inflate(m, m)
         } else {
             bleed
@@ -139,9 +215,15 @@ fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
     Ok(out)
 }
 
+/// The bleed this export draws around a page (top, bottom, inside, outside): the document's, or
+/// none.
+pub(crate) fn used_bleed(doc: &Document, opts: &PdfOptions) -> [f64; 4] {
+    doc.settings.bleed.map(|v| if opts.bleed { v.max(0.0) } else { 0.0 })
+}
+
 /// Distance from the trim edge where marks start: the offset, but never inside the bleed.
-pub(crate) fn mark_start(opts: &PdfOptions, bleed: [f64; 4]) -> f64 {
-    bleed.iter().copied().fold(opts.marks.offset.max(0.0), f64::max)
+pub(crate) fn mark_start(marks: &crate::Marks, bleed: [f64; 4]) -> f64 {
+    bleed.iter().copied().fold(marks.offset.max(0.0), f64::max)
 }
 
 /// Whether an export is CMYK print output: transparency blends in CMYK, in the document's CMYK
@@ -153,6 +235,18 @@ pub fn print_color(doc: &Document, opts: &PdfOptions) -> bool {
         && (doc.settings.blend_space == designcraft_doc::BlendSpace::Cmyk
             || opts.standard.is_pdfx()
             || opts.output.conversion != crate::ColorConversion::None)
+}
+
+/// The warning for a CMYK profile that couldn't be written (`warning`), which for a converting
+/// export says that the colours are still for the destination.
+pub(super) fn destination_warning(warning: Option<String>, to_cmyk: Option<&crate::color_out::CmykConverter>) -> Option<String> {
+    match (warning, to_cmyk) {
+        (Some(_), Some(conv)) => Some(format!(
+            "Output: the profile of the destination `{}` couldn't be written to the PDF, so the file names Coated FOGRA39 while its colours are for the destination",
+            conv.destination().settings().cmyk
+        )),
+        (warning, _) => warning,
+    }
 }
 
 /// Like [`export_pdf`], also returning warnings about approximated or dropped features. Colours
@@ -373,13 +467,7 @@ fn export_with_form_fields(
         let intent_cms = to_cmyk.as_ref().map_or(cms, |conv| conv.destination());
         let (settings, icc, warning) = crate::pdfx::print_settings_and_profile_with(intent_cms, opts.standard.is_pdfx())?;
         // The profile written then no longer names the space the colours were converted for.
-        let warning = match (warning, &to_cmyk) {
-            (Some(_), Some(conv)) => Some(format!(
-                "Output: the profile of the destination `{}` couldn't be written to the PDF, so the file names Coated FOGRA39 while its colours are for the destination",
-                conv.destination().settings().cmyk
-            )),
-            (warning, _) => warning,
-        };
+        let warning = destination_warning(warning, to_cmyk.as_deref());
         // Without an Output conversion only: the converter turns every RGB colour into the
         // destination's CMYK itself, from the same display RGB, intent and black point compensation.
         if opts.standard == Standard::PdfX1a && to_cmyk.is_none() {

@@ -33,12 +33,17 @@ mod common;
 mod graphics;
 mod grayscale;
 mod images;
+mod impose;
 mod metadata;
 mod paint;
 mod pipeline;
+mod sheets;
 mod walk;
 
-pub use booklet::{BookletKind, BookletOptions, booklet_pairs, export_booklet, merge_pdfs};
+pub use booklet::{
+    BookletConflict, BookletKind, BookletOptions, BookletPart, BookletPlan, BookletSpread, ConflictCode, ConflictLevel, MAX_BOOKLET_PARTS,
+    export_booklet, merge_pdfs, plan_booklet, write_booklet,
+};
 use common::TagEntry;
 pub(crate) use common::{norm, q, registration, regular, solid_fill, tf, to_path};
 use graphics::CoverageImage;
@@ -47,12 +52,13 @@ pub use grayscale::{GrayPage, gray_pdf};
 use images::ConstantImageHasher;
 pub(crate) use images::SRGB_ICC;
 use images::{CmykImage, GreyImage, ImageContentCache, OrientedImage, RasterMode, SrgbImage, embedded_icc, is_grey, is_grey_icc};
+pub use impose::Face;
 pub(crate) use metadata::civil;
 #[cfg(test)]
 pub(crate) use pipeline::export_pdf_with_cms;
-pub(crate) use pipeline::{MARK_LEN, Sheet, exported_items, mark_start};
+pub(crate) use pipeline::{MARK_CLEARANCE, MARK_LEN, Sheet, exported_items, mark_start, used_bleed};
 pub use pipeline::{
-    drawn_children, export_pdf, export_pdf_with_report, item_exported, layer_exported, print_color, sheet_spreads, shown_parent_items,
+    drawn_children, export_pdf, export_pdf_with_report, item_exported, layer_exported, page_is_blank, print_color, sheet_spreads, shown_parent_items,
 };
 #[cfg(test)]
 impl std::hash::Hasher for ConstantImageHasher {
