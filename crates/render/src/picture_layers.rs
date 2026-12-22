@@ -122,9 +122,9 @@ pub(crate) enum Chosen {
     AsFile,
 }
 
-/// The copy of `asset` (a placed PSD) with the layers `hidden` hidden. With `wait`, it is drawn here if
-/// need be (reading a linked file). Without, it is drawn on a thread of its own, unless one made
-/// before is gone and what is cached of it (decodes under its key) is `covered` enough to draw.
+/// The copy of `asset` (a placed PSD) with the layers `hidden` hidden. One made before that is gone isn't
+/// drawn again while what is cached of it (decodes under its key) is `covered` enough to draw. Else it
+/// is drawn: with `wait` here (reading a linked file), without on a thread of its own.
 pub(crate) fn chosen(asset: &Asset, hidden: &[String], wait: bool, covered: impl Fn(SourceKey) -> bool) -> Chosen {
     let data = &asset.data;
     let key: Key = (data.key(), hidden.to_vec());
@@ -145,12 +145,12 @@ pub(crate) fn chosen(asset: &Asset, hidden: &[String], wait: bool, covered: impl
     if crate::images::unavailable(data).is_some() {
         return Chosen::AsFile;
     }
+    if gone.is_some_and(&covered) {
+        return Chosen::Making(gone);
+    }
     if wait {
         let Some(bytes) = crate::images::load_bytes(data, false) else { return Chosen::AsFile };
         return settled(make(key, &bytes, job_key(bytes.as_slice()), SCREEN_LIMIT));
-    }
-    if gone.is_some_and(&covered) {
-        return Chosen::Making(gone);
     }
     let (source, job) = (data.clone(), key.clone());
     let queued = draw_later(noted, data.key().0, move || {
@@ -207,6 +207,12 @@ pub fn picture_layers(data: &AssetData, hidden: &[String]) -> PictureLayers {
         Found::No(NoVariant::Stored(problem)) => PictureLayers::Stored(problem),
         Found::No(_) | Found::Gone(_) | Found::Unknown => PictureLayers::AsSaved,
     }
+}
+
+/// Whether the canvas is still drawing the layers chosen for a graphic. A render that waits for its images
+/// ([`crate::RenderOptions::defer_images`] off) would wait for that too, up to the time limit of a drawing.
+pub fn drawing_layers() -> bool {
+    crate::prepare::drawing()
 }
 
 /// Notes remembered as told; all are forgotten beyond this.

@@ -47,6 +47,11 @@ pub(crate) fn draw_later(key: u64, source: u64, job: impl FnOnce() + Send + 'sta
     background::DRAW.queue(key, source, Box::new(job))
 }
 
+/// Whether the canvas has a drawing of [`draw_later`] waiting or running.
+pub(crate) fn drawing() -> bool {
+    background::DRAW.at_work()
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod background {
     use std::collections::VecDeque;
@@ -106,6 +111,11 @@ mod background {
 
         fn lock(&self) -> std::sync::MutexGuard<'_, Queue> {
             self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        pub(super) fn at_work(&self) -> bool {
+            let q = self.lock();
+            !(q.jobs.is_empty() && q.busy.is_empty())
         }
 
         pub(super) fn queue(&'static self, key: u64, about: u64, job: Job) -> Queued {
@@ -195,6 +205,10 @@ mod background {
     pub(super) static DRAW: Pool = Pool;
 
     impl Pool {
+        pub(super) fn at_work(&self) -> bool {
+            false
+        }
+
         pub(super) fn queue(&self, _: u64, _: u64, job: Box<dyn FnOnce() + Send>) -> Queued {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
             Queued::Ran

@@ -20,7 +20,6 @@ use egui::{Color32, ColorImage, Rect, Ui, pos2};
 use serde_json::json;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
 
 /// The longest side of the picture, in points and in pixels.
 const SIDE: u16 = 256;
@@ -43,26 +42,16 @@ impl Request {
     }
 }
 
-/// How long a drawing may take. A browser draws on the thread that shows the page.
-const MOST: Duration = Duration::from_secs(if cfg!(target_arch = "wasm32") { 5 } else { 20 });
-
-/// Says when a drawing has taken too long; the time runs from the first time it is asked.
-fn time_limit() -> impl Fn() -> bool {
-    let started = std::cell::OnceCell::new();
-    move || started.get_or_init(web_time::Instant::now).elapsed() >= MOST
-}
-
-/// Draws with `draw`, which asks its argument whether to stop: once `newest` is another request than `own`, or the time
-/// is up. `None`: it was told of the other request, and what it drew is no answer to anything.
+/// Draws with `draw`, which asks its argument whether to stop: once `newest` is another request than `own`. `None`: it was
+/// told of the other request, and what it drew is no answer to anything.
 #[cfg(not(target_arch = "wasm32"))]
 fn unless_overtaken<T>(own: u64, newest: &AtomicU64, draw: impl FnOnce(&dyn Fn() -> bool) -> T) -> Option<T> {
     let overtaken = std::cell::Cell::new(false);
-    let too_long = time_limit();
     let drawn = draw(&|| {
         if newest.load(Ordering::Acquire) != own {
             overtaken.set(true);
         }
-        overtaken.get() || too_long()
+        overtaken.get()
     });
     (!overtaken.get()).then_some(drawn)
 }
@@ -291,7 +280,7 @@ impl Preview {
         #[cfg(target_arch = "wasm32")]
         {
             let drawn = match self.drawable.get_or_insert_with(|| Drawable::open(source, self.document)) {
-                Ok(drawable) => drawable.draw(request.clone(), self.shown.as_ref().map(|(shown, _)| shown), &time_limit()),
+                Ok(drawable) => drawable.draw(request.clone(), self.shown.as_ref().map(|(shown, _)| shown), &|| false),
                 Err(e) => Drawn { request: request.clone(), picture: Some(Err(e.clone())), kept: None },
             };
             self.asked = Some(request);
