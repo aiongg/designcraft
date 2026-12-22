@@ -48,6 +48,16 @@ pub(crate) struct ExportRequest {
     pub done: Option<fn(&mut DesignApp, ExportDone)>,
 }
 
+impl ExportRequest {
+    /// The flattener preset `old` is named `new` now: run again, the export asks for it by that name.
+    pub(crate) fn rename_flattener(&mut self, old: &str, new: &str) {
+        if self.params["flatten"].as_str().is_some_and(|kept| designcraft_doc::presets::same_name(kept.trim(), old)) {
+            self.params["flatten"] = json!(new);
+        }
+        crate::flattener_choice::rename_in_dialogs(self.dialog.as_mut(), old, new);
+    }
+}
+
 /// An export that has ended, for [`ExportRequest::done`].
 pub(crate) struct ExportDone {
     pub request: ExportRequest,
@@ -446,6 +456,14 @@ impl Exports {
     /// Whether an unfinished export from a dialog is to write `path`.
     pub(crate) fn will_write(&self, path: &str) -> bool {
         self.runs.iter().any(|run| run.path == path)
+    }
+
+    /// [`ExportRequest::rename_flattener`] for the exports that run or have failed. One that runs has its settings
+    /// already, but it can fail or ask something.
+    pub(crate) fn rename_flattener(&mut self, old: &str, new: &str) {
+        for request in self.runs.iter_mut().map(|r| &mut r.request).chain(self.failed.iter_mut().map(|f| &mut f.request)) {
+            request.rename_flattener(old, new);
+        }
     }
 
     /// Quit waits for an answer about the exports, or for them to end.

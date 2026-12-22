@@ -63,8 +63,8 @@ pub(crate) mod table_sort_form;
 pub(crate) mod table_style_forms;
 pub(crate) mod text_forms;
 pub use options::{open_color_group_options, open_layer_options, open_swatch_options};
-pub(crate) use pdf_export::FLATTEN_NOTE;
 pub(crate) use pdf_export::model::{apply_pdf_preset, fill_legacy_pdf_compression, pdf_preset_params, pdf_presets};
+pub(crate) use pdf_export::{FLATTEN_NOTE, rename_flattener_held};
 pub use pdf_export::{open_book_pdf_export, open_pdf_export};
 pub(crate) use table_forms::{
     default_style_dialog, open_alternating_fills, open_alternating_strokes, open_insert_tracks, open_table_options, open_with_default_style,

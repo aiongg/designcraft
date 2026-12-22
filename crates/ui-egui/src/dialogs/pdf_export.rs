@@ -254,6 +254,13 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     app.hand_over_export(request)
 }
 
+/// The export that waits for the answer to dialog `d` follows the flattener preset `old` to its name `new`.
+pub(crate) fn rename_flattener_held(d: &mut Dialog, old: &str, new: &str) {
+    if let Some(held) = d.held_export.as_mut() {
+        held.request.rename_flattener(old, new);
+    }
+}
+
 /// Whether a password was typed that hasn't been typed again since.
 fn passwords_unconfirmed(d: &Dialog) -> bool {
     model::typed_passwords(d).is_some_and(|typed| d.fields.get(CONFIRMED) != Some(&typed))
