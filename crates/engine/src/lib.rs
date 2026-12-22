@@ -844,6 +844,12 @@ fn runs_beside_document(id: &str) -> bool {
     matches!(id, "button.press" | "button.resetPreview")
 }
 
+/// `s` without case, one character at a time, so the fold of a name's start is the start of its
+/// fold: `str::to_lowercase` writes a capital sigma at the end of a word as `ς`, not `σ`.
+fn fold_name(s: &str) -> String {
+    s.chars().flat_map(char::to_lowercase).map(|c| if c == 'ς' { 'σ' } else { c }).collect()
+}
+
 /// The longest text [`Session::resolve_destination`] reads, in characters.
 pub const MAX_DESTINATION_CHARS: usize = 256;
 
@@ -1156,13 +1162,13 @@ impl Session {
         if let Some(abs) = self.resolve_page(t) {
             return Some(Destination::Page(abs));
         }
-        let t = t.to_lowercase();
+        let t = fold_name(t);
         let parents: Vec<(SpreadId, String, String)> = self
             .active()?
             .doc
             .parents
             .iter()
-            .filter_map(|p| p.parent.as_ref().map(|i| (p.id, i.label().to_lowercase(), i.prefix.to_lowercase())))
+            .filter_map(|p| p.parent.as_ref().map(|i| (p.id, fold_name(&i.label()), fold_name(&i.prefix))))
             .collect();
         let by_label = parents.iter().find(|(_, label, _)| *label == t);
         by_label

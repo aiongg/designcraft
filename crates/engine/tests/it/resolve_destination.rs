@@ -178,3 +178,21 @@ fn a_typed_destination_is_read_in_the_models_order() {
         assert_eq!(s.resolve_destination(&"B".repeat(MAX_DESTINATION_CHARS + 1)), None);
     }
 }
+
+/// Every start of a parent's label opens that parent, in any script and with spaces round it.
+#[test]
+fn the_start_of_a_label_is_found_in_any_script() {
+    for name in ["ΠΑΣΧΑ", "Οδός Αθηνών", "Обложка", "Éclair", "İstanbul", "表紙", "غلاف"] {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 2})).unwrap();
+        s.execute("layout.parents.options", &json!({"parent": "A", "prefix": "Q", "name": name})).unwrap();
+        let id = s.doc().unwrap().doc.parents[0].id;
+        let label = format!("Q-{name}");
+        for end in 1..=label.chars().count() {
+            let start: String = label.chars().take(end).collect();
+            for typed in [start.clone(), start.to_lowercase(), format!("  {start}\t")] {
+                assert_eq!(s.resolve_destination(&typed), Some(Destination::Parent(id)), "{typed:?} of {label:?}");
+            }
+        }
+    }
+}
