@@ -354,7 +354,7 @@ mod framework {
     use craft_ui_widgets::pickers::Select;
     use craft_ui_widgets::primitives::ContentPainterCx;
     use craft_ui_widgets::runtime::env::{Label, UnitKind};
-    use craft_ui_widgets::style::{DataColor, SurfaceKind, TypeRole};
+    use craft_ui_widgets::style::{SurfaceKind, TypeRole};
     use craft_ui_widgets::text::TextField;
     use egui::{Color32, CornerRadius, Rect, Ui};
     use serde_json::{Value, json};
@@ -691,12 +691,10 @@ mod framework {
     }
 
     /// A swatch's chip in a row's leading slot: its colour, the empty well of [None], or its gradient's ramp.
-    fn chip(cx: &ContentPainterCx<'_>, slot: Rect, color: Option<Color32>, gradient: Option<(Color32, Color32)>) {
+    fn chip(cx: &ContentPainterCx<'_>, slot: Rect, color: Option<Color32>, gradient: Option<crate::widgets::ChipGradient>) {
         let well = Rect::from_center_size(slot.center(), egui::Vec2::splat(slot.width().min(slot.height())));
         match gradient {
-            Some((start, end)) => {
-                cx.ramp(well, CornerRadius::ZERO, &[(0.0, DataColor::new(start)), (1.0, DataColor::new(end))], craft_behavior::Axis::X);
-            }
+            Some(_) => crate::widgets::paint_chip(&cx.painter, well, None, gradient),
             None => cx.with_draw(|draw| draw.swatch_well(well, CornerRadius::ZERO, color.map(craft_theme::Srgba::from))),
         }
     }
