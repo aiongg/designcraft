@@ -257,7 +257,7 @@ fn the_magnet_lays_the_ruler_over_a_horizontal_column() {
     for direction in ["leftToRight", "rightToLeft"] {
         let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
         app.run("file.new", json!({"pages": 1, "facingPages": false})).unwrap();
-        let frame = app.run("frame.create", json!({"rect": [72, 350, 272, 450], "content": "text", "text": "One"})).unwrap();
+        let frame = app.run("frame.create", json!({"rect": [272, 350, 472, 450], "content": "text", "text": "One"})).unwrap();
         app.run("text.select", json!({"story": frame["story"], "anchor": 0, "focus": 0})).unwrap();
         app.run("type.para", json!({"attrs": {"direction": direction}})).unwrap();
         let mut h = test_window::open(app, vec2(1400.0, 900.0));

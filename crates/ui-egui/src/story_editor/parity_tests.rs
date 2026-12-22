@@ -288,7 +288,8 @@ fn a_shift_click_in_another_block_selects_to_the_blocks_edge() {
     app.run("text.select", json!({"story": stories[0], "anchor": 1, "focus": 1})).unwrap();
     app.run("app.storyEditor", json!({})).unwrap();
     let mut h = harness(app);
-    let at = h.get_by(|n| n.role() == Role::MultilineTextInput && n.value().as_deref() == Some("cd")).rect().center();
+    let field = h.query_all_by(|n| n.role() == Role::MultilineTextInput && n.value().as_deref() == Some("cd")).next();
+    let at = field.expect("the second paragraph has a field").rect().center();
     h.input_mut().events.extend([Event::ModifiersChanged(Modifiers::SHIFT), Event::PointerMoved(at)]);
     steps(&mut h, 1);
     for pressed in [true, false] {
