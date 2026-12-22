@@ -1201,3 +1201,20 @@ fn a_picture_over_the_spread_goes_on_filling_it_when_the_binding_turns() {
         near_rect(bounds(&s, id), Rect::new(r[0], r[1], r[2], r[3]));
     }
 }
+
+/// An imported spread can keep a gap between its pages; a resize closes it. The stroke reaches the
+/// page, so the object isn't on the pasteboard.
+#[test]
+fn an_object_beside_its_page_in_a_gap_keeps_its_size() {
+    let mut s = spread_of_two(json!(36));
+    s.edit(|d, _| {
+        std::sync::Arc::make_mut(&mut d.spreads[1]).pages[1].move_to(660.0);
+        Ok(())
+    })
+    .unwrap();
+    let id = frame_on(&mut s, 1, [602.0, 100.0, 625.0, 200.0]);
+    change(&mut s, id, |it| it.stroke = designcraft_doc::Stroke { weight: 8.0, ..Default::default() });
+    s.execute("layout.pageSize", &json!({"pages": [3], "height": 900, "adjustLayout": true})).unwrap();
+    assert_eq!(origins(&s), [0.0, 600.0], "the resize closes the gap");
+    near_rect(bounds(&s, id), Rect::new(602.0, 100.0, 625.0, 200.0));
+}

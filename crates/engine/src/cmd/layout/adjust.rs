@@ -25,7 +25,7 @@ mod tests;
 pub(crate) use options::{AdjustMode, AdjustOptions, Adjusted, FontBasis};
 pub(super) use options::{adjust_mode, adjust_options, adjustment_command, parse_bool_param, with_report};
 
-use lines::{AxisMap, AxisRule, Line, LineKind, Near, ON_PAGE_EDGE, PageAxis, SAME, Side, Span, on_page_edge};
+use lines::{AxisMap, AxisRule, Line, LineKind, Near, PageAxis, SAME, Side, Span, on_page_edge};
 use place::{Held, Placement, clear_of, keeps_proportions, transform_item, visible_extent};
 
 /// Position and size changes smaller than this, in points, are not reported; see [`noticeable`].
@@ -422,15 +422,14 @@ fn refilled(from: Rect, page: &PageChange<'_>, neighbours: &[&PageBox], pages: &
     Some((from.x0 + lo, from.x1 + hi))
 }
 
-/// The page that ends or goes on at an edge of an object, on the object's side of it: where two
-/// pages meet, a right edge is on the left one and a left edge on the right one. Past the outer
-/// pages, as in their bleed, it is the outer page.
+/// The page an edge of an object is over, or the nearest one. Where two pages touch, it is the one
+/// on the object's side: a right edge is on the left page and a left edge on the right one.
 fn page_at_edge<'a>(pages: &[&'a PageBox], x: f64, side: Side) -> Option<&'a PageBox> {
-    let by_left = |a: &&PageBox, b: &&PageBox| a.bounds.x0.total_cmp(&b.bounds.x0);
-    let all = pages.iter().copied();
-    match side {
-        Side::High => all.clone().filter(|p| p.bounds.x0 < x - ON_PAGE_EDGE).max_by(by_left).or_else(|| all.min_by(by_left)),
-        Side::Low => all.clone().filter(|p| p.bounds.x1 > x + ON_PAGE_EDGE).min_by(by_left).or_else(|| all.max_by(by_left)),
+    let ends = pages.iter().copied().find(|p| on_page_edge(x, p.bounds.x1));
+    let starts = pages.iter().copied().find(|p| on_page_edge(x, p.bounds.x0));
+    match (ends, starts) {
+        (Some(left), Some(right)) if on_page_edge(left.bounds.x1, right.bounds.x0) => Some(if side == Side::High { left } else { right }),
+        _ => page_for_x(pages, x),
     }
 }
 
