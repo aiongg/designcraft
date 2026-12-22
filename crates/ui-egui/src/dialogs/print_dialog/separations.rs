@@ -512,7 +512,7 @@ fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[I
 
     /// What a field shows for text that `fits`, or `message`.
     fn verdict(fits: bool, message: &str) -> Validity<String> {
-        if fits { Validity::Ok } else { Validity::Error(Message::new(message.to_owned())) }
+        if fits { Validity::Ok } else { Validity::Error(craft_ui_widgets::runtime::env::Message::new(message.to_owned())) }
     }
 
     let text = |s: &str| tr(lang, s).to_owned();
