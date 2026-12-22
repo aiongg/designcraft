@@ -870,3 +870,39 @@ fn a_scaled_items_hard_glow_and_stroke_are_not_culled() {
         }
     }
 }
+
+/// The box of an object with a shadow, which an exported selection is cut to, holds the whole shadow and has no room on the
+/// sides the shadow doesn't fall on: for the object's own angle, the document's light and the shadow of a level.
+#[test]
+fn the_box_of_a_shadowed_object_follows_its_shadow() {
+    use designcraft_doc::build::NewDocument;
+    use designcraft_doc::{Document, SpreadRef};
+    let square = Rect::new(100.0, 100.0, 140.0, 140.0);
+    for case in ["own angle", "global light", "fill level"] {
+        let mut d = Document::new(&NewDocument::default());
+        let (id, lid) = (designcraft_doc::ItemId(d.alloc()), d.default_layer());
+        let mut it = Item::new(id, lid, designcraft_doc::Shape::Rectangle, designcraft_geom::shapes::rectangle(square));
+        it.fill = designcraft_doc::Fill::swatch(designcraft_color::swatch::BLACK);
+        d.settings.global_light = if case == "global light" { 135.0 } else { -45.0 };
+        let s = if case == "fill level" { &mut it.levels.fill.effects.drop_shadow } else { &mut it.effects.drop_shadow };
+        (s.on, s.color, s.opacity, s.size, s.spread) = (true, designcraft_color::swatch::BLACK.into(), 1.0, 4.0, 0.0);
+        (s.distance, s.global_light, s.angle) = (30.0, case == "global light", if case == "global light" { -45.0 } else { 135.0 });
+        d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
+
+        let (cache, mut r) = (crate::Cache::new(), Renderer::new());
+        r.threads = 0;
+        let opts = RenderOptions { paper: false, printing_only: true, ..Default::default() };
+        let bounds = crate::items_visual_bounds(&d, &cache, SpreadRef::Doc(0), &[id], &opts).unwrap();
+        // Down and to the right: nothing is left free on the other two sides.
+        assert!((bounds.x0 - square.x0).abs() < 1e-6 && (bounds.y0 - square.y0).abs() < 1e-6, "{case}: {bounds:?}");
+
+        let canvas = Rect::new(0.0, 0.0, 300.0, 300.0);
+        let img = r.render_spread_rect_on(&d, &cache, SpreadRef::Doc(0), canvas, 1.0, &opts).unwrap();
+        let painted = (0..img.height).flat_map(|y| (0..img.width).map(move |x| (x, y))).filter(|(x, y)| img.pixel(*x, *y)[3] > 0);
+        let ink =
+            painted.map(|(x, y)| Rect::new(f64::from(x), f64::from(y), f64::from(x) + 1.0, f64::from(y) + 1.0)).reduce(|a, b| a.union(b)).unwrap();
+        assert!(ink.x1 > square.x1 && ink.y1 > square.y1, "{case}, the shadow is drawn: {ink:?}");
+        // A pixel of slack: ink covers whole pixels.
+        assert!(bounds.inflate(1.0, 1.0).contains_rect(ink), "{case}: {bounds:?} / {ink:?}");
+    }
+}

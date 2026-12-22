@@ -304,7 +304,8 @@ pub(crate) fn item_visual_bounds(
     }
     let xf = parent * it.xf;
     let scale = fx::max_scale(xf).unwrap_or(1.0);
-    let fx_outset = if it.any_effects() && opts.quality != DisplayQuality::Fast { fx::outset_scaled(it, scale) } else { 0.0 };
+    let effects = it.any_effects() && opts.quality != DisplayQuality::Fast;
+    let with_effects = |b: Rect| if effects { fx::with_effects(doc, it, b, scale) } else { b };
     if !it.children().is_empty() && !it.has_nested_items() {
         let mut acc: Option<Rect> = None;
         for c in it.shown_children() {
@@ -312,7 +313,7 @@ pub(crate) fn item_visual_bounds(
                 acc = Some(acc.map_or(b, |have| have.union(b)));
             }
         }
-        return acc.map(|b| b.inflate(fx_outset, fx_outset));
+        return acc.map(with_effects);
     }
     let bp = crate::stroke::stroked_path(it);
     let mut acc = path_bounds(&bp, xf);
@@ -353,7 +354,7 @@ pub(crate) fn item_visual_bounds(
             }
         }
     }
-    acc.map(|b| b.inflate(fx_outset, fx_outset))
+    acc.map(with_effects)
 }
 
 /// Visual bounding box (spread coordinates, in points) of the items in `only` that are visible and
