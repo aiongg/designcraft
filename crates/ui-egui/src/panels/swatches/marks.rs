@@ -18,7 +18,7 @@ use crate::theme::Tokens;
 /// What a Swatches panel row marks on its right, as InDesign's columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RowMarks {
-    /// [None], [Registration] and [Black] can't be edited ([Paper] can).
+    /// [None], [Registration] and [Black] can't be edited ([Paper] can), nor can a colour a placed graphic defines.
     pub(super) not_editable: bool,
     pub(super) kind: Option<ColorType>,
     pub(super) mode: Option<RowMode>,
@@ -61,8 +61,9 @@ fn type_label(color_type: ColorType) -> &'static str {
 
 const NOT_EDITABLE_LABEL: &str = "Cannot be edited";
 
-/// The marks of `sw`; a tint has the type and mode of its base in `swatches`.
-pub(super) fn row_marks(sw: &Swatch, find: FindSwatch<'_, '_>) -> RowMarks {
+/// The marks of `sw`, which a placed graphic defines when `placed`; a tint has the type and mode of its base in
+/// `swatches`.
+pub(super) fn row_marks(sw: &Swatch, placed: bool, find: FindSwatch<'_, '_>) -> RowMarks {
     let kind = sw.kind();
     let mode = match kind {
         SwatchKind::None => Some(RowMode::None),
@@ -79,7 +80,7 @@ pub(super) fn row_marks(sw: &Swatch, find: FindSwatch<'_, '_>) -> RowMarks {
         },
     };
     // Paper's colour can be edited, whatever the swatch is called (as the options dialog allows).
-    RowMarks { not_editable: sw.locked && kind != SwatchKind::Paper, kind: sw.color_type_with(find), mode }
+    RowMarks { not_editable: placed || sw.locked && kind != SwatchKind::Paper, kind: sw.color_type_with(find), mode }
 }
 
 /// A row's accessible name: the swatch's name, then what its marks show (colour type, colour

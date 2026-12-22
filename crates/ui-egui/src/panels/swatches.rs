@@ -15,6 +15,7 @@ mod marks;
 mod menu;
 mod rows;
 mod shared;
+mod spots;
 mod view;
 
 pub use color_panel::color_panel;
@@ -56,6 +57,8 @@ mod group_tests;
 #[cfg(test)]
 mod row_mark_tests;
 /// The Gradient panel's Stop Color controls.
+#[cfg(test)]
+pub(crate) mod spot_tests;
 #[cfg(test)]
 mod stop_color_tests;
 #[cfg(test)]
