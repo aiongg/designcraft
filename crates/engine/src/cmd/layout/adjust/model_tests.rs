@@ -338,7 +338,8 @@ struct Placed {
 fn place(at: (f64, f64), edges: [&Table; 2], centre: &Table, zone: f64, resize: bool) -> Option<Placed> {
     let map = |t: &Table, x: f64| through(&t.knots, x - t.origin.0).map(|v| v + t.origin.1);
     let size = at.1 - at.0;
-    let near = [nearest(&edges[0].lines, at.0 - edges[0].origin.0, Side::Lo, zone), nearest(&edges[1].lines, at.1 - edges[1].origin.0, Side::Hi, zone)];
+    let near =
+        [nearest(&edges[0].lines, at.0 - edges[0].origin.0, Side::Lo, zone), nearest(&edges[1].lines, at.1 - edges[1].origin.0, Side::Hi, zone)];
     let along = |t: &Table, n: &Near, x: f64| match n {
         Near::Unsure => None,
         Near::Free => map(t, x),
@@ -605,7 +606,11 @@ impl<'a> Check<'a> {
             return Ok(());
         }
         if !self.changed[page] {
-            return if self.followed(page, spread, was.iter().zip(&is)) { Ok(()) } else { Err(format!("is on an unchanged page and went to {to:?}")) };
+            return if self.followed(page, spread, was.iter().zip(&is)) {
+                Ok(())
+            } else {
+                Err(format!("is on an unchanged page and went to {to:?}"))
+            };
         }
         if spread != self.new[page].spread {
             return Err(format!("is on spread {spread}, its page on {}", self.new[page].spread));
@@ -867,8 +872,10 @@ fn group(rng: &mut Rng, d: &mut Document, layer: LayerId, r: Rect, flags: bool) 
     let t = if rng.chance(50) { (0.0, 0.0) } else { (rng.grid(-90.0, 90.0), rng.grid(-90.0, 90.0)) };
     let r = Rect::new(r.x0 - t.0, r.y0 - t.1, r.x1 - t.0, r.y1 - t.1);
     let (w, h) = (r.width(), r.height());
-    let mut members =
-        vec![rect(d, layer, Rect::new(r.x0, r.y0, r.x0 + 0.3 * w, r.y0 + 0.3 * h)), rect(d, layer, Rect::new(r.x1 - 0.4 * w, r.y1 - 0.4 * h, r.x1, r.y1))];
+    let mut members = vec![
+        rect(d, layer, Rect::new(r.x0, r.y0, r.x0 + 0.3 * w, r.y0 + 0.3 * h)),
+        rect(d, layer, Rect::new(r.x1 - 0.4 * w, r.y1 - 0.4 * h, r.x1, r.y1)),
+    ];
     for _ in 0..rng.below(4) {
         let c = Point::new(r.x0 + w * rng.pick(&[0.35, 0.5, 0.65]), r.y0 + h * rng.pick(&[0.35, 0.5, 0.65]));
         let k = 0.12 * w.min(h);
@@ -1218,8 +1225,7 @@ fn margins_without_a_box_are_no_lines() {
             seed += 1;
             let mut rng = Rng::new(seed);
             let margins = Margins { top, bottom: top, inside, outside: inside };
-            let new =
-                NewDocument { width: 600.0, height: 800.0, columns: 1, margins, ..some_document(&mut rng, if facing { 3 } else { 1 }, facing) };
+            let new = NewDocument { width: 600.0, height: 800.0, columns: 1, margins, ..some_document(&mut rng, if facing { 3 } else { 1 }, facing) };
             let mut s = fill(&mut rng, &new, 40);
             let changes = [
                 ("layout.marginsAndColumns", json!({"margins": wide(54.0, 72.0), "adjustLayout": true})),
