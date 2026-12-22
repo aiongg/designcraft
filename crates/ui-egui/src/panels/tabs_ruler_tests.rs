@@ -249,6 +249,35 @@ fn a_drag_leaves_the_stops_it_passes_and_ends_when_they_change() {
     }
 }
 
+/// Over a horizontal frame the magnet puts position 0 of the ruler over the edge of the column the lines start at, at the
+/// page's scale.
+#[test]
+fn the_magnet_lays_the_ruler_over_a_horizontal_column() {
+    use crate::test_window;
+    for direction in ["leftToRight", "rightToLeft"] {
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({"pages": 1, "facingPages": false})).unwrap();
+        let frame = app.run("frame.create", json!({"rect": [72, 350, 272, 450], "content": "text", "text": "One"})).unwrap();
+        app.run("text.select", json!({"story": frame["story"], "anchor": 0, "focus": 0})).unwrap();
+        app.run("type.para", json!({"attrs": {"direction": direction}})).unwrap();
+        let mut h = test_window::open(app, vec2(1400.0, 900.0));
+        h.state_mut().app.run("app.tabsPanel", json!({})).unwrap();
+        h.run_steps(6);
+        let magnet = h.get_by_label("Position panel above text frame").rect().center();
+        test_window::click_at(&mut h, magnet);
+        h.run_steps(6);
+        let app = &mut h.state_mut().app;
+        let v = app.session.execute("type.tabs.get", &json!({})).unwrap();
+        let at = [0, 1, 2, 3].map(|i| v["column"][i].as_f64().unwrap());
+        let Some(OnScreen::Straight(column)) = column_on_screen(app, v["frame"].as_u64().unwrap(), at, false) else {
+            panic!("the column runs across the screen: {v}");
+        };
+        let marker = |name: &str| h.get_by(|n| n.role() == Role::Button && n.label().is_some_and(|l| l.starts_with(name))).rect().center().x;
+        let (left, right) = (marker("Left indent"), marker("Right indent"));
+        assert!((left - column.min.x).abs() < 0.6 && (right - column.max.x).abs() < 0.6, "{direction}: {left} to {right} over {column:?}");
+    }
+}
+
 /// Beside a vertical frame the magnet puts the panel right of the column, its ruler running down from the column's top at
 /// the page's scale, and a click on it adds a stop that far down.
 #[test]
