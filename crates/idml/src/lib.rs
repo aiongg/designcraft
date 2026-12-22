@@ -87,8 +87,9 @@ pub struct Unwritten {
     pub color_profiles: bool,
     /// Output settings kinds stored with the document (`pdfExport`, `print`): not written at all.
     pub output_settings: usize,
-    /// Print and density settings of inks without a spot swatch (a placed graphic's inks): IDML
-    /// keeps ink settings only on an ink definition, which these don't have.
+    /// Ink Manager settings: those of inks without a spot swatch (a placed graphic's inks), which
+    /// have no ink definition to hold them, aliases output doesn't use now, and Use Standard Lab
+    /// Values For Spots.
     pub ink_settings: usize,
     /// Words the document's dictionary removes: not written, so they are spelled correctly again
     /// when the package is opened.
@@ -126,7 +127,7 @@ pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
         hyphenation_exceptions: d.hyphenation_exceptions.len(),
         color_profiles,
         output_settings: usize::from(output.pdf_export.is_some()) + usize::from(output.print.is_some()),
-        ink_settings: unwritten_ink_settings(d),
+        ink_settings: unwritten_ink_settings(d) + unused_aliases(d) + usize::from(d.inks.use_lab_for_spots),
         removed_words: d.removed_words.len(),
         compose_using: !d.settings.compose_using.is_both(),
         presets: d.presets.0.values().map(Vec::len).sum(),
@@ -145,6 +146,32 @@ pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
 pub(crate) fn unwritten_trap_assignments(d: &designcraft_doc::Document) -> usize {
     d.pages().filter(|(_, _, page)| page.trap_preset.is_some()).count()
 }
+
+/// How many ink aliases the IDML writer leaves out because output doesn't use them: a package has no
+/// switch that turns aliases off, so written ones would take effect when it is opened.
+pub(crate) fn unused_aliases(d: &designcraft_doc::Document) -> usize {
+    if d.inks.uses_aliases() { 0 } else { d.inks.aliases.len() }
+}
+
+/// The screen angle an ink definition carries for an ink nobody set one for, which is not the
+/// angle DesignCraft prints with. `process` is a process ink's name, `None` for a spot.
+pub(crate) fn unset_angle(process: Option<&str>) -> f32 {
+    match process {
+        Some("Cyan") => 75.0,
+        Some("Magenta") => 15.0,
+        Some("Yellow") => 0.0,
+        _ => 45.0,
+    }
+}
+
+/// The screen frequency an ink definition carries for an ink nobody set one for.
+pub(crate) const UNSET_FREQUENCY: f32 = 70.0;
+
+/// The `InkType` names, with the types they mean.
+pub(crate) const INK_TYPES: [(&str, designcraft_doc::inks::InkType); 4] = {
+    use designcraft_doc::inks::InkType;
+    [("Normal", InkType::Normal), ("Transparent", InkType::Transparent), ("Opaque", InkType::Opaque), ("OpaqueIgnore", InkType::OpaqueIgnore)]
+};
 
 /// How many ink settings the IDML writer leaves out: those of inks that are neither a process ink
 /// nor a spot swatch.

@@ -216,7 +216,7 @@ fn idml_loss(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let output_settings = count("outputSettings");
     let output_line = tr(app, "Output settings stored with the document (PDF export, print)");
     let inks = count("inkSettings");
-    let ink_line = tr(app, "{} ink setting(s) of inks without a swatch").replace("{}", &inks.to_string());
+    let ink_line = tr(app, "{} ink setting(s) IDML has no place for").replace("{}", &inks.to_string());
     let removed = count("removedWords");
     let removed_line = tr(app, "{} removed dictionary word(s)").replace("{}", &removed.to_string());
     let presets = count("presets");
