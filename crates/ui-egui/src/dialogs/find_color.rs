@@ -187,7 +187,7 @@ fn picker(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, entries: &[Entry<
         }
         let out = select.show(ui);
         // A measuring run moves no focus, so the request stays until a run takes it.
-        if key == CHANGE && d.b(REFOCUS) && request(ui.ctx(), FocusTarget::Id(out.response.id)) {
+        if key == CHANGE && takes_focus(d) && !swatch_forms::measuring(ui) && request(ui.ctx(), FocusTarget::Id(out.response.id)) {
             d.fields.remove(REFOCUS);
         }
         match out.events.committed().filter(|next| **next != current) {
@@ -336,6 +336,11 @@ pub(super) fn open_new_swatch(app: &mut DesignApp, mut d: Dialog) -> Result<Valu
         None => app.ui.dialog = Some(d),
     }
     opened
+}
+
+/// Whether Change Color takes the keyboard when the Find/Change `d` opens, in place of its first text field.
+pub(super) fn takes_focus(d: &Dialog) -> bool {
+    d.b(REFOCUS)
 }
 
 /// The Find/Change that `d`, a New Color Swatch dialog that closes, opened from. The swatch it `made` last becomes the

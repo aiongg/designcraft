@@ -228,6 +228,7 @@ impl Dialog {
                     "marksPageInfo": false,
                     "marksType": "default",
                     "marksWeight": "0.25 pt",
+                    "simulateOverprint": false,
                     "marksOffset": "6 pt",
                     "tagged": true
                 })

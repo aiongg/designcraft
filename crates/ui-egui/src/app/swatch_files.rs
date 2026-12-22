@@ -37,6 +37,17 @@ impl FileSource {
     }
 }
 
+/// The engine's refusal `error` as a sentence for the user, without the name of the command that refused.
+pub(crate) fn refusal_text(error: &str) -> String {
+    let said = error.strip_prefix("invalid parameters for `").and_then(|rest| rest.split_once("`: ")).map_or(error, |(_, said)| said);
+    let mut rest = said.chars();
+    let mut text: String = rest.next().into_iter().flat_map(char::to_uppercase).chain(rest).collect();
+    if !text.ends_with(['.', '!', '?']) {
+        text.push('.');
+    }
+    text
+}
+
 /// A refusal goes to the status line and the live region.
 fn refuse<T>(app: &mut DesignApp, why: String) -> Result<T, String> {
     app.status_announced(why.clone());
@@ -66,7 +77,7 @@ pub(crate) fn load(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
 pub(crate) fn load_swatches(app: &mut DesignApp, source: &FileSource) -> Result<Value, String> {
     let done = match app.run("swatch.load", source.params()) {
         Ok(done) => done,
-        Err(why) => return refuse(app, why),
+        Err(why) => return refuse(app, refusal_text(&why)),
     };
     let (names, groups) = (texts(&done, "names"), texts(&done, "groups"));
     if !names.is_empty() || !groups.is_empty() {
@@ -261,7 +272,7 @@ pub(crate) fn save(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     }
     // With nothing a file can hold, it says so before asking for a name.
     if let Err(why) = app.run("swatch.save", what.clone()) {
-        return refuse(app, why);
+        return refuse(app, refusal_text(&why));
     }
     let title = all.then(|| tr(&app.ui.language, "Save all swatches").to_owned());
     app.ask_save_titled("Swatches.ase", title.as_deref(), Bound::Document, move |app, path| save_to(app, &path, what))
@@ -275,7 +286,7 @@ fn save_to(app: &mut DesignApp, path: &str, mut what: Value) -> Result<Value, St
     }
     let mut done = match app.run("swatch.save", what) {
         Ok(done) => done,
-        Err(why) => return refuse(app, why),
+        Err(why) => return refuse(app, refusal_text(&why)),
     };
     if download {
         let bytes = designcraft_engine::cmd::base64_decode(done["base64"].as_str().unwrap_or_default());
@@ -396,6 +407,7 @@ mod tests {
         std::fs::write(&file, &bytes[..bytes.len() - 20]).unwrap();
         let refused = app.run("app.loadSwatches", json!({"path": file})).unwrap_err();
         assert_eq!((said(&mut app), &app.ui.status), (refused.clone(), &refused));
+        assert!(!refused.contains("swatch.load"), "in words for the user: {refused}");
         assert_eq!(undo_steps(&app), steps);
         assert_eq!(app.ui.lists.swatches.keys_of(Some(doc)), picked);
     }

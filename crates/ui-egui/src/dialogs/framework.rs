@@ -486,6 +486,8 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     // width gives way to it, so the footer's buttons stay in a small window.
     let room = main_window_rect(ctx).width() * DIALOG_WIDTH_SHARE;
     let least = least_width(ctx, form.width);
+    // The dialog's own first focus comes after its body has run, so it would take back what the body asked for.
+    let initial_focus = if super::find_color::takes_focus(&d) { Some(Initial::Keep) } else { form.initial_focus };
     // The body and the footer content both edit the app and the draft; the dialog runs them one after the other.
     let own = own_windows(app);
     let state = RefCell::new((app, d));
@@ -515,7 +517,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
             Some(description) => dialog.description(description),
             None => dialog,
         };
-        let dialog = match form.initial_focus {
+        let dialog = match initial_focus {
             Some(initial) => dialog.initial_focus(initial),
             None => dialog,
         };
