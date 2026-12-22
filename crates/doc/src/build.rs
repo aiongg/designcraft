@@ -294,6 +294,7 @@ impl Document {
             transition: None,
             view_rotation: 0,
             show_parent_overlay: false,
+            trap_preset: None,
         }
     }
 

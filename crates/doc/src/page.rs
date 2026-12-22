@@ -205,6 +205,11 @@ pub struct Page {
     /// page holds it).
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub view_rotation: u8,
+    /// The trap preset assigned to this page, by name: one of the document's `trap` presets or
+    /// `[No Trap Preset]`. `None` (no assignment) uses `[Default]`. Only document pages use it. A
+    /// name the document has no preset for stays, and works again when the preset arrives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trap_preset: Option<String>,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
@@ -606,6 +611,7 @@ mod tests {
             transition: None,
             view_rotation: 0,
             show_parent_overlay: false,
+            trap_preset: None,
         }
     }
 

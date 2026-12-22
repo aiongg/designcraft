@@ -8,8 +8,11 @@
 //! What a trapping engine reads is [`settings`]: the preset of a name as one document defines it.
 //! A user preset outside the document never changes that document's output.
 
-use designcraft_doc::Document;
+use std::sync::Arc;
+
 use designcraft_doc::presets::{PresetEntry, same_name};
+use designcraft_doc::{DocSettings, Document, Page, Spread};
+use designcraft_geom::Rect;
 use serde::{Deserialize, Serialize};
 
 use crate::presets::{PresetKind, decode};
@@ -283,16 +286,159 @@ pub fn unused(doc: &Document) -> Vec<String> {
 
 // ---------- pages ----------
 
-/// The 1-based positions of the pages of `doc` that preset `name` is assigned to, ascending. Pages
-/// can't be assigned a preset yet, so none.
-pub fn assigned_pages(_doc: &Document, _name: &str) -> Vec<usize> {
-    Vec::new()
+/// The trap preset name stored on `page`: `None` without an assignment. A stored [`DEFAULT`] or
+/// blank name says no more than no assignment.
+pub fn assigned(page: &Page) -> Option<&str> {
+    page.trap_preset.as_deref().map(str::trim).filter(|name| !name.is_empty() && !same_name(name, DEFAULT))
+}
+
+/// Assigns preset `name` to `page`; [`DEFAULT`] takes the page's assignment away. The caller has
+/// checked that the document has the preset. Returns whether the page changed.
+pub fn assign(page: &mut Page, name: &str) -> bool {
+    let to = if same_name(name, DEFAULT) {
+        None
+    } else if same_name(name, NO_TRAP) {
+        Some(NO_TRAP)
+    } else {
+        Some(name)
+    };
+    let changed = page.trap_preset.as_deref() != to;
+    if changed {
+        page.trap_preset = to.map(str::to_owned);
+    }
+    changed
+}
+
+/// Why a page isn't trapped with the preset it names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// The document has no preset of that name.
+    Missing,
+    /// The document's entry can't be read by this build.
+    Unreadable,
+}
+
+/// What a page is trapped with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Effective {
+    /// The preset used: the document's spelling, [`DEFAULT`] or [`NO_TRAP`].
+    pub preset: String,
+    /// Its settings; `None` when the page isn't trapped.
+    pub settings: Option<TrapSettings>,
+    /// Why the preset the page names isn't used; [`DEFAULT`] is instead.
+    pub fault: Option<Fault>,
+}
+
+impl Effective {
+    pub fn trapped(&self) -> bool {
+        self.settings.is_some()
+    }
+}
+
+/// What `page`, a document page of `doc`, is trapped with.
+pub fn effective(doc: &Document, page: &Page) -> Effective {
+    let default = |fault| Effective { preset: DEFAULT.to_owned(), settings: Some(settings(doc, DEFAULT).unwrap_or_default()), fault };
+    match assigned(page) {
+        None => default(None),
+        Some(name) if same_name(name, NO_TRAP) => Effective { preset: NO_TRAP.to_owned(), settings: None, fault: None },
+        Some(name) => match (entry(doc, name), settings(doc, name)) {
+            (Some(e), Some(settings)) => Effective { preset: e.name.clone(), settings: Some(settings), fault: None },
+            (Some(_), None) => default(Some(Fault::Unreadable)),
+            (None, _) => default(Some(Fault::Missing)),
+        },
+    }
+}
+
+/// A sentence for each page of `doc` whose preset can't be used, in page order.
+pub fn warnings(doc: &Document) -> Vec<String> {
+    let warning = |(abs, _, page): (usize, usize, &Page)| {
+        let why = match effective(doc, page).fault? {
+            Fault::Missing => "this document lacks",
+            Fault::Unreadable => "this version can't read",
+        };
+        Some(format!("page {} names trap preset \"{}\", which {why}; using {DEFAULT}", abs + 1, assigned(page)?))
+    };
+    doc.pages().filter_map(warning).collect()
+}
+
+/// The 1-based positions of the document pages that preset `name` is assigned to, ascending. A page
+/// without an assignment uses [`DEFAULT`] but isn't assigned to it, so that name has none.
+pub fn assigned_pages(doc: &Document, name: &str) -> Vec<usize> {
+    let name = name.trim();
+    doc.pages().filter(|(_, _, page)| assigned(page).is_some_and(|n| same_name(n, name))).map(|(abs, _, _)| abs + 1).collect()
 }
 
 /// Pages assigned preset `from` are assigned `to` from now on: after a rename, or when `from` is
 /// deleted and `to` replaces it. Returns how many pages changed.
-pub fn rename_assigned(_doc: &mut Document, _from: &str, _to: &str) -> usize {
-    0
+pub fn rename_assigned(doc: &mut Document, from: &str, to: &str) -> usize {
+    let (from, to) = (from.trim(), to.trim());
+    let names_from = |page: &Page| assigned(page).is_some_and(|n| same_name(n, from));
+    let mut changed = 0;
+    // Spreads without such a page stay shared with the undo history.
+    for spread in doc.spreads.iter_mut().filter(|s| s.pages.iter().any(names_from)) {
+        for page in Arc::make_mut(spread).pages.iter_mut().filter(|p| names_from(p)) {
+            changed += usize::from(assign(page, to));
+        }
+    }
+    changed
+}
+
+/// Copies into `doc` the presets that pages coming from `src` name and `doc` lacks. A preset `doc`
+/// has under the same name stays as it is.
+pub fn adopt_presets(doc: &mut Document, src: &Document, pages: &[usize]) {
+    for name in pages.iter().filter_map(|&abs| assigned(src.page(abs)?)) {
+        if !is_builtin(name)
+            && entry(doc, name).is_none()
+            && let Some(e) = entry(src, name)
+        {
+            doc.presets.put(TrapSettings::ID, e.clone());
+        }
+    }
+}
+
+/// The part of a spread's sheet that one page's preset governs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SheetArea {
+    /// The page's 1-based position in the document.
+    pub page: usize,
+    /// In spread coordinates, in points.
+    pub rect: Rect,
+    pub effective: Effective,
+}
+
+/// Spread `si` of `doc` cut into the parts its pages govern, left to right: together they are
+/// [`sheet_rect`], without gaps or overlaps. Neighbours meet at the spine, or halfway between their
+/// facing edges when these don't touch, so each part reaches over the bleed and the slug above,
+/// below and beside its page. Anything farther out, such as printer's marks, goes with the nearest
+/// part. Pages that lie on top of each other, as a damaged file may have them, can get a part
+/// without width. Empty for a spread that doesn't exist or has no pages.
+pub fn sheet_areas(doc: &Document, si: usize) -> Vec<SheetArea> {
+    let Some(spread) = doc.spreads.get(si) else { return Vec::new() };
+    let sheet = sheet_rect(&doc.settings, spread);
+    let first = doc.first_page_of_spread(si);
+    // A right-to-left bound spread lists its right page first.
+    let mut pages: Vec<(usize, &Page)> = spread.pages.iter().enumerate().collect();
+    pages.sort_by(|(_, a), (_, b)| a.x.total_cmp(&b.x));
+    let mut x0 = sheet.x0;
+    let mut areas = Vec::with_capacity(pages.len());
+    for (i, &(index, page)) in pages.iter().enumerate() {
+        let x1 = match pages.get(i + 1) {
+            Some((_, next)) => ((page.bounds().x1 + next.x) / 2.0).max(x0).min(sheet.x1),
+            None => sheet.x1,
+        };
+        let rect = Rect::new(x0, sheet.y0, x1, sheet.y1);
+        areas.push(SheetArea { page: first + index + 1, rect, effective: effective(doc, page) });
+        x0 = x1;
+    }
+    areas
+}
+
+/// A spread's sheet: its pages with the document's bleed and slug, whichever reaches farther on
+/// each side, in spread coordinates.
+pub fn sheet_rect(settings: &DocSettings, spread: &Spread) -> Rect {
+    // A negative outset would take the sheet inside the trim.
+    let outset = |v: [f64; 4]| spread.outset_rect(v.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 }));
+    [outset(settings.bleed), outset(settings.slug)].into_iter().flatten().fold(spread.bounds(), |sheet, r| sheet.union(r))
 }
 
 /// Why preset `name`, assigned to `pages`, can't be deleted without a replacement.
