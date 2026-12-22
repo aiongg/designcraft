@@ -79,7 +79,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "effects.dialog",
         "Effects…",
         None,
-        "{page?: transparency|dropShadow|innerShadow|outerGlow|innerGlow|bevel|satin|feather|directionalFeather|gradientFeather} — the Effects dialog for the selected objects; an error with no document open, with nothing selected, or while the document has an action in progress",
+        "{page?: transparency|dropShadow|innerShadow|outerGlow|innerGlow|bevel|satin|feather|directionalFeather|gradientFeather, level?: object|stroke|fill|text|graphic (default: the Effects panel's current level)} — the Effects dialog for the selected objects; an error with no document open, with nothing selected, when the selection lacks the level, or while the document has an action in progress",
     ),
     (
         "effects.globalLight",

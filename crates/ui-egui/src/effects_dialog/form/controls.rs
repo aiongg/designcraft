@@ -9,10 +9,10 @@ use craft_ui_widgets::runtime::env::UnitKind;
 use egui::Ui;
 use serde_json::{Value, json};
 
-use super::super::{mark_edited, set};
+use super::super::{caution, mark_edited, set};
 use super::{
-    PageCx, altitude_field, angle, choose, distance, field, flag, fx, measure, mode, noise_field, number, offset, option, percent, percent_of_one,
-    section, swatch,
+    PageCx, altitude_field, angle, check, choose, distance, field, flag, fx, measure, mode, mode_name, noise_field, number, offset, option, percent,
+    percent_of_one, section, swatch,
 };
 use crate::dialogs::Dialog;
 
@@ -30,6 +30,8 @@ pub(super) enum Control {
     LevelMode,
     /// The shown level's own opacity (Transparency).
     LevelOpacity,
+    /// A check box of the group's own options (Transparency, for a group): its label and its key in the draft.
+    GroupOption(&'static str, &'static str),
     /// A blend mode.
     Mode(&'static str, &'static str),
     /// A swatch of the document.
@@ -80,8 +82,9 @@ fn path<'a>(page: &'a str, key: &'a str) -> [&'a str; 2] {
     [if page == "feather" { "featherOptions" } else { page }, key]
 }
 
-/// The sections of `page`.
-pub(super) fn show(cx: &PageCx, ui: &mut Ui, d: &mut Dialog, page: &str, sections: &[Section]) {
+/// The sections of `page`, with the notes on a blend mode under the row that chooses it. The cautions shown.
+pub(super) fn show(cx: &PageCx, ui: &mut Ui, d: &mut Dialog, page: &str, sections: &[Section]) -> Vec<String> {
+    let mut cautions = Vec::new();
     for s in sections {
         section(ui, cx.tr(s.title), |ui| {
             for (at, row) in s.rows.iter().enumerate() {
@@ -91,18 +94,40 @@ pub(super) fn show(cx: &PageCx, ui: &mut Ui, d: &mut Dialog, page: &str, section
                         Row::new().id_salt(("fx_row", s.title, at)).show(ui, |ui, _| row.iter().for_each(|c| c.show(cx, ui, d, page)));
                     }
                 }
+                for control in *row {
+                    // A bevel's two modes can have the same caution: it is reported once.
+                    if let Some((effect, mode)) = control.blend(d, page)
+                        && let Some(text) = caution::notes(cx, ui, d, control.label(), effect, mode)
+                        && !cautions.contains(&text)
+                    {
+                        cautions.push(text);
+                    }
+                }
             }
         });
     }
+    cautions
 }
 
 impl Control {
+    /// The blend mode the control has in the draft and the effect whose Mode it is, `None` for the level's own. None
+    /// for a control that is no blend mode, and for the Mode of an effect that is off, which blends nothing.
+    fn blend<'a>(self, d: &Dialog, page: &'a str) -> Option<(Option<&'a str>, designcraft_color::BlendMode)> {
+        let (effect, name) = match self {
+            Control::LevelMode => (None, d.fields.get("blend").and_then(Value::as_str).unwrap_or("Normal")),
+            Control::Mode(_, key) if super::is_on(fx(d, &[]), page) => (Some(page), mode_name(d, &path(page, key))),
+            _ => return None,
+        };
+        Some((effect, designcraft_color::BlendMode::parse(name)?))
+    }
+
     /// The label shown beside the control, which is also its name for assistive technology.
     pub(super) fn label(self) -> &'static str {
         match self {
             Control::LevelMode => "Mode:",
             Control::LevelOpacity => "Opacity:",
-            Control::Mode(label, _)
+            Control::GroupOption(label, _)
+            | Control::Mode(label, _)
             | Control::Color(label, _)
             | Control::Opacity(label, _)
             | Control::Percent(label, ..)
@@ -125,7 +150,7 @@ impl Control {
     #[cfg(test)]
     pub(in crate::effects_dialog) fn writes(self, page: &'static str) -> Option<Vec<&'static str>> {
         let key = match self {
-            Control::LevelMode | Control::LevelOpacity | Control::XOffset | Control::YOffset => return None,
+            Control::LevelMode | Control::LevelOpacity | Control::GroupOption(..) | Control::XOffset | Control::YOffset => return None,
             Control::FeatherWidth => return Some(vec!["feather"]),
             Control::Mode(_, key)
             | Control::Color(_, key)
@@ -150,6 +175,12 @@ impl Control {
         match self {
             Control::Flag(_, key) => flag(ui, d, &path(page, key), &label),
             Control::GlobalLight => flag(ui, d, &path(page, "globalLight"), &label),
+            Control::GroupOption(_, key) => {
+                if let Some(on) = check(ui, ("fx_group", key), &label, d.fields.get(key).and_then(Value::as_bool).unwrap_or(false)) {
+                    d.fields.insert(key.into(), json!(on));
+                    mark_edited(d, &[key]);
+                }
+            }
             _ => field(ui, &label, |ui| self.edit(cx, ui, d, page, &label)),
         }
     }
@@ -198,7 +229,7 @@ impl Control {
                 }
             }
             // Drawn with their own labels.
-            Control::Flag(..) | Control::GlobalLight => {}
+            Control::Flag(..) | Control::GlobalLight | Control::GroupOption(..) => {}
         }
     }
 }

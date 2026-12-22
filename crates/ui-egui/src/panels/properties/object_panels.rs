@@ -912,11 +912,6 @@ mod framework {
         p
     }
 
-    /// The egui key of the panel's announcement waiting for a pass that is shown.
-    fn level_announcement() -> egui::Id {
-        egui::Id::unique("effects-panel-level-announcement")
-    }
-
     /// The Effects panel's level rows, as InDesign's: one per level the selection has ("Fill: Multiply 40%", or "Mixed"),
     /// with an fx badge on a level that has effects. Several rows can be selected; the lead row is the primary level,
     /// which the panel's other controls edit. What the rows asked for: the selected levels with the primary, and the
@@ -1031,23 +1026,9 @@ mod framework {
             text(ui, None, &tr("Select an object."));
             return;
         };
-        // The current level follows the selection: Text when the Type tool starts a text selection, Graphic when Direct
-        // Selection selects a placed graphic, Object when the selection lacks the level. Such a change is said aloud.
-        let (text_selection, content) =
-            app.session.active().map(|st| (st.selection.items.is_empty() && st.selection.text.is_some(), st.selection.content)).unwrap_or_default();
         let first = crate::effects_dialog::targets(app).first().and_then(|i| app.session.active().and_then(|st| st.doc.item(*i)).cloned());
         let group = first.as_ref().is_some_and(|it| it.is_group());
-        if app.ui.follow_effects_level(app.session.active().map(|st| st.identity_epoch), text_selection, content, &info.available) {
-            let level = tr(crate::effects_dialog::level_label(app.ui.effects_level, group));
-            let said = tr("Effects level: {level}").replace("{level}", &level);
-            ui.data_mut(|d| d.insert_temp(level_announcement(), said));
-        }
-        if !ui.is_sizing_pass()
-            && !craft_ui_widgets::runtime::measure::active(ui.ctx())
-            && let Some(said) = ui.data_mut(|d| d.remove_temp::<String>(level_announcement()))
-        {
-            craft_ui_widgets::contract::announce(ui.ctx(), said, craft_ui_widgets::contract::Politeness::Polite);
-        }
+        crate::effects_dialog::follow_level(app, ui, &info, group);
         let cur = app.ui.effects_level;
         let values = info.values(cur).cloned();
         let global = app.session.active().map_or(120.0, |st| st.doc.settings.global_light);
@@ -1201,27 +1182,22 @@ mod framework {
             };
             let _ = app.run("object.clearEffects", p);
         }
-        // The button's name says which effects the current level of the first object has, as the menu's checks do: the
-        // dialog a row opens starts from that object.
-        let applied =
-            first.as_ref().and_then(|it| it.transparency(cur)).map(|t| crate::effects_dialog::applied_pages(&t.effects)).unwrap_or_default();
-        let effects: Vec<(&str, String)> = crate::effects_dialog::PAGES.iter().skip(1).map(|(page, label)| (*page, tr(label))).collect();
-        let names: Vec<&str> = effects.iter().filter(|(page, _)| applied.contains(page)).map(|(_, name)| name.as_str()).collect();
-        let name = std::iter::once(tr("Effects")).chain(names.iter().map(|n| (*n).to_owned())).collect::<Vec<_>>().join(", ");
-        let tip = tr(if names.is_empty() { "Add an object effect to the selected target" } else { "Edit effects of the selected target" });
+        // The button's name says which effects the current level has, as the menu's checks do.
+        let fx = crate::effects_dialog::FxMenu::of(&lang, first.as_ref(), cur);
+        let tip = tr(if fx.applied.is_empty() { "Add an object effect to the selected target" } else { "Edit effects of the selected target" });
         let id = cid(ui, "fx");
         let opener =
             craft_ui_widgets::buttons::IconButton::new(craft_ui_widgets::primitives::IconSpec::glyph(&Letters { text: "fx", struck: false }))
                 .id(id)
-                .label(name)
+                .label(fx.name.clone())
                 .tooltip(tip)
                 .enabled(editable)
                 .popup(craft_ui_widgets::contract::PopupKind::Menu)
                 .show_at(ui, sub(b, end - 58.0, 0.0, 28.0, 20.0));
-        let labels: Vec<(&str, String)> = effects.iter().map(|(page, name)| (*page, format!("{name}…"))).collect();
+        let labels: Vec<(&str, String)> = fx.effects.iter().map(|(page, name)| (*page, format!("{name}…"))).collect();
         let rows: Vec<MenuRow<'_, &str>> = labels
             .iter()
-            .map(|(page, label)| MenuRow { key: *page, label, checked: Some(applied.contains(page)), enabled: true, shortcut: None })
+            .map(|(page, label)| MenuRow { key: *page, label, checked: Some(fx.applied.contains(page)), enabled: true, shortcut: None })
             .collect();
         let id = cid(ui, "fx-menu");
         if let Some(page) = menu(ui, id, &tr("Effects"), &opener, &[rows]) {
