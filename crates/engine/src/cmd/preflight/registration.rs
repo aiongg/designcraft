@@ -4,14 +4,15 @@
 //! What counts is what prints. Text is looked at as composed: its runs have the colours of the
 //! nested, GREP, bullet and table styles that apply, its rules, shading, borders and separators are
 //! there as drawn, and text no page shows is not there. The places a document names a swatch are
-//! those `Document::rename_swatch_refs` visits.
+//! those `Document::rename_swatch_refs` visits, and the effects of an object's fill, stroke, text
+//! and graphic levels.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use designcraft_color::{Swatch, SwatchValue};
 use designcraft_compose::{Cache, ComposedStory, FrameText, RunStyle};
-use designcraft_doc::{CellStroke, Content, Document, Graphic, Item, ItemId, StrokeType};
+use designcraft_doc::{CellStroke, Content, Document, Effects, Graphic, Item, ItemId, Level, StrokeType};
 use designcraft_geom::Affine;
 
 use super::{Issue, overset_location, page_of, rules, white_overprint};
@@ -123,6 +124,18 @@ fn issue(parts: &Parts, item: ItemId, page: Option<usize>) -> Issue {
     Issue::new(Rule::Registration, KIND, message, Some(item), page)
 }
 
+/// The effects of one level of `it`, `None` where they have nothing to draw on: `it` has no such
+/// level ([`Item::transparency`]), or no fill or stroke for it.
+fn effects(it: &Item, level: Level) -> Option<&Effects> {
+    match level {
+        Level::Object => Some(&it.effects),
+        Level::Fill => (!it.is_group() && !it.fill.is_none()).then_some(&it.levels.fill.effects),
+        Level::Stroke => (!it.is_group() && !it.stroke.is_none()).then_some(&it.levels.stroke.effects),
+        Level::Text => it.is_text_frame().then_some(&it.levels.text.effects),
+        Level::Graphic => it.graphic().map(|g| &g.transparency.effects),
+    }
+}
+
 /// The most a length in a frame is scaled by on the page, worked out when a line's weight matters.
 struct Scale<'a> {
     d: &'a Document,
@@ -161,7 +174,7 @@ impl Finder<'_> {
             if self.is(&stroke.swatch) {
                 parts.insert(Part::Stroke);
             }
-            if self.is(&stroke.gap_swatch) && self.has_gaps(&stroke.kind) {
+            if !stroke.is_none() && self.is(&stroke.gap_swatch) && self.has_gaps(&stroke.kind) {
                 parts.insert(Part::Gap);
             }
         }
@@ -170,8 +183,15 @@ impl Finder<'_> {
         {
             parts.insert(Part::Image);
         }
-        let e = &it.effects;
-        let effects = [
+        if Level::ALL.into_iter().filter_map(|level| effects(it, level)).any(|e| self.colors_effects(e)) {
+            parts.insert(Part::Effect);
+        }
+        parts
+    }
+
+    /// Whether an effect of `e` that is on has a colour in it.
+    fn colors_effects(&self, e: &Effects) -> bool {
+        let colors = [
             (e.drop_shadow.on, &e.drop_shadow.color),
             (e.inner_shadow.on, &e.inner_shadow.color),
             (e.outer_glow.on, &e.outer_glow.color),
@@ -180,10 +200,7 @@ impl Finder<'_> {
             (e.bevel.on, &e.bevel.highlight),
             (e.bevel.on, &e.bevel.shadow),
         ];
-        if effects.into_iter().any(|(on, color)| on && self.is(color)) {
-            parts.insert(Part::Effect);
-        }
-        parts
+        colors.into_iter().any(|(on, color)| on && self.is(color))
     }
 
     /// The gap colour shows between dashes, dots and stripes only.
