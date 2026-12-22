@@ -12,6 +12,7 @@ use crate::app::file_dialogs::{Bound, with_path};
 use designcraft_engine::cmd::prefs::DOCUMENT_DEFAULT_KEYS;
 
 mod adjust_options;
+pub(crate) mod alternate_layout_form;
 mod cell_options_form;
 pub(crate) mod char_sections;
 mod color_forms;
@@ -4330,6 +4331,7 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
             | "characterStyleOptions"
             | CORNER_OPTIONS
             | STEP_AND_REPEAT
+            | alternate_layout_form::ID
             | crate::effects_dialog::ID
     ) {
         d = refuse_ok_during_interaction(app, d)?;
@@ -4375,6 +4377,7 @@ fn confirm_part1(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             r
         }
         layout_adjustment_form::ID => layout_adjustment_form::confirm(app, d),
+        alternate_layout_form::ID => alternate_layout_form::confirm(app, d),
         "newDocument" => crate::new_document::create(app, d),
         "frameSize" => {
             let x = d.fields.get("x").and_then(Value::as_f64).unwrap_or(0.0);

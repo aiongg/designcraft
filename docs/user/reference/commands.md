@@ -2057,7 +2057,15 @@ How to read an entry:
 **Duplicate Alternate Layout** · menu: Layout
 
 ```text
-{layout: name|index, name?: (default "<layout> copy")} → {layout, firstPage, pages} — the layout's pages and objects copied at the same size
+{layout: name|index, name?: (default "<layout> copy")} → {layout, firstPage, pages, size, linked, copiedStyles, reflowed (as for layout.createAlternate)} — the layout's pages and objects copied at the same size, their stories linked to the ones they copy
+```
+
+### `layout.alternate.list`
+
+**Alternate Layouts**
+
+```text
+{} → [{name, firstPage: 1-based, pages: how many, width, height (pt, of the first page), rule: the pages' page rule, or mixed, linkedStories: how many of its stories are linked to another}] — in page order; a document without alternate layouts has one layout
 ```
 
 ### `layout.alternate.options`
@@ -2081,7 +2089,7 @@ How to read an entry:
 **Create Alternate Layout…** · menu: Layout
 
 ```text
-{name, width, height, from?: source layout name|index (default: the first), fromName?: names the source layout, rule?: page rule for the copies (default: keep each page's)} → {layout, firstPage, pages, adapted? (as for layout.pageSize)} — the source layout's pages copied after the last page at the new size (a layout of their own, its own column in the Pages panel), objects following the liquid rules
+{name, width?, height? (pt, 1 to 15552; needed without preset), preset?: a page size by name, as for layout.pageSize (wins over width and height), orientation?: portrait|landscape (turns the size when it has the other one), from?: source layout name|index (default: the first), fromName?: names the source layout, rule?: preserve (default: each copy keeps its page's rule)|off|scale|reCenter|guideBased|objectBased|controlledByParent (set on every copy before it is resized), linkStories?: bool (default true: each copied story is linked to the one it copies, see story.links), copyTextStyles?: bool (default false: the copied text uses copies of the paragraph and character styles, in a style group named after the layout), smartTextReflow?: bool (default false: takes forced line breaks, discretionary hyphens and manual kerning out of the copied text; a line break between two words becomes a space)} (Update Link of a story in the layout does both text options again) → {layout, firstPage, pages, size: [width, height] of the first page, linked: how many stories, copiedStyles: how many, reflowed: {lineBreaks, hyphens, kerning}: how many were taken out, adapted? (as for layout.pageSize)} — the source layout's pages copied after the last page at the new size (a layout of their own, its own column in the Pages panel), objects following the liquid rules; a story that runs over several pages is one story over the copies
 ```
 
 ### `layout.createGuides`
@@ -3877,7 +3885,7 @@ How to read an entry:
 **Update Link**
 
 ```text
-{story? (default: every out-of-date linked story)} — the child takes the parent's current content (its own edits are replaced)
+{story? (default: every out-of-date linked story)} — the child takes the parent's current content (its own edits are replaced); in an alternate layout made with copyTextStyles or smartTextReflow the text gets that layout's styles, and its reflow, again → {updated: how many}
 ```
 
 ## strokeStyle

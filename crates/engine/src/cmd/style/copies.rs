@@ -58,6 +58,12 @@ impl Copies {
     }
 }
 
+/// Copy styles of `kind` as part of an edit of command `cmd`: `styles` are the originals with the names of their copies,
+/// which no style has yet.
+pub(crate) fn copy_named(cmd: &str, d: &mut Document, kind: StyleKind, styles: Vec<(String, String)>) -> Result<()> {
+    Copies { styles, ..Copies::default() }.apply(cmd, d, kind)
+}
+
 /// Copy style `from` of `kind` as `to`, with no shortcut: right after `from` (`after`) or at the
 /// end of the list.
 fn copy_style(st: &mut Styles, kind: StyleKind, from: &str, to: &str, after: bool) {

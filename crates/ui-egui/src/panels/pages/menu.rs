@@ -9,7 +9,7 @@ use super::override_acts::{self, OverrideAct};
 use super::parent_acts::{ParentAct, items_state, move_refusal, pages_to_save, panel_target};
 use super::selection::selected_parents;
 use super::spread_rows::{SpreadAct, spread_rows};
-use super::{layout_index, open_create_alternate, open_layout_options, open_panel_options};
+use super::{layout_index, open_layout_options, open_panel_options};
 use crate::DesignApp;
 
 /// What Color Label and Hide Parent Items act on.
@@ -108,7 +108,7 @@ impl Act {
             Act::ApplyParent(pages) => {
                 crate::dialogs::open_apply_parent(app, &pages);
             }
-            Act::CreateAlternate(k) => open_create_alternate(app, doc, layouts, k),
+            Act::CreateAlternate(k) => crate::dialogs::alternate_layout_form::open(app, Some(k)),
             Act::DuplicateAlternate(k) => {
                 let _ = app.run("layout.alternate.duplicate", json!({"layout": k}));
             }

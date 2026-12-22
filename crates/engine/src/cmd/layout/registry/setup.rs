@@ -113,6 +113,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                                     marker: String::new(),
                                     include_prefix: false,
                                     layout: None,
+                                    layout_text: None,
                                 },
                             );
                         }

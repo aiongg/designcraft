@@ -1842,6 +1842,27 @@ fn retarget_buttons_in(
     retarget_copied_buttons(d, src, ids, stories, buttons, &mut CopiedButtons::default());
 }
 
+/// Give story `to` what story `from` holds, both of the document `src` that `dst` is a copy of. Its text anchors, tables
+/// and anchored objects get ids of their own and the stories those objects show are copied, so nothing in `to` is
+/// `from`'s. `to` keeps its frames. → each copied story with its copy, `from` with `to` among them.
+pub(in crate::cmd) fn copy_story_into(dst: &mut Document, src: &Document, from: StoryId, to: StoryId) -> Result<HashMap<StoryId, StoryId>> {
+    let mut st = src.story(from).ok_or(designcraft_doc::DocError::NoStory(from))?.clone();
+    st.id = to;
+    let marked = renumber_marks(dst, &mut st);
+    let (mut stories, mut ids) = (HashMap::from([(from, to)]), HashMap::new());
+    if !renumber_anchored(dst, src, &mut st, &mut stories, 1, &mut ids) || !marked {
+        return Err(designcraft_doc::DocError::Invalid(format!("story {} nests groups or tables too deeply to copy", from.0)).into());
+    }
+    // Read after the copy: an anchored frame that shows `from` shows `to` in the copy.
+    st.frames = dst.story(to).map(|old| old.frames.clone()).unwrap_or_default();
+    dst.stories.insert(to, Arc::new(st));
+    let anchored: HashMap<StoryId, StoryId> = stories.iter().filter(|(old, _)| **old != from).map(|(old, new)| (*old, *new)).collect();
+    reorder_copied_threads(dst, src, &anchored, &ids);
+    retarget_copied_xrefs(dst, src, &stories);
+    retarget_pasted_buttons(dst, src, &[], &ids, &stories, &mut CopiedFieldNames::default());
+    Ok(stories)
+}
+
 /// Point the button actions of objects pasted into text at the copies of what they name, as a paste on the page
 /// does ([`retarget_copied_buttons`]). `copies` are the pasted items as [`renumber_items`] left them, now anchored
 /// in `dst`; `ids` and `stories` are its maps.

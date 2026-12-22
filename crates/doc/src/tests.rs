@@ -320,6 +320,7 @@ fn page_numbers_saturate_at_the_largest_start() {
         marker: String::new(),
         include_prefix: false,
         layout: None,
+        layout_text: None,
     }];
     assert_eq!((0..3).map(|i| d.page_number(i)).collect::<Vec<_>>(), [u32::MAX; 3]);
     d.sections.push(crate::Section { start: 2, start_number: None, ..d.sections[0].clone() });
@@ -337,6 +338,7 @@ fn page_names_follow_sections() {
         prefix: "A-".into(),
         marker: String::new(),
         layout: None,
+        layout_text: None,
         include_prefix: true,
     });
     assert_eq!(d.page_name(1), "2");
@@ -349,6 +351,7 @@ fn page_names_follow_sections() {
         style: NumberStyle::Arabic,
         prefix: String::new(),
         layout: None,
+        layout_text: None,
         marker: String::new(),
         include_prefix: false,
     });
@@ -365,6 +368,7 @@ fn consecutive_right_pages_get_separate_spreads() {
         start_number: Some(1),
         style: NumberStyle::Arabic,
         layout: None,
+        layout_text: None,
         prefix: String::new(),
         marker: String::new(),
         include_prefix: false,
@@ -502,6 +506,7 @@ fn page_numbers_in_one_pass_match_page_number() {
         marker: String::new(),
         include_prefix: false,
         layout: None,
+        layout_text: None,
     };
     // Out of order, a repeated start, continuing sections and one with its own number.
     d.sections = vec![sec(7, None), sec(2, Some(10)), sec(4, None), sec(7, Some(3)), sec(9, None), sec(11, Some(u32::MAX)), sec(12, None)];
@@ -787,6 +792,7 @@ fn move_pages_reorders_contiguous_and_disjoint_pages_with_items_and_sections() {
         marker: String::new(),
         include_prefix: false,
         layout: None,
+        layout_text: None,
     });
 
     // Move non-contiguous pages [1, 4] (repeated index deduplicated) to end (`insert_at = 6`).
@@ -846,6 +852,7 @@ fn move_pages_preserves_entire_moved_numbered_sections() {
         marker: String::new(),
         include_prefix: false,
         layout: None,
+        layout_text: None,
     };
 
     // 1. Move all pages of the last section ([4, 5]) earlier to index 2.
@@ -1011,6 +1018,7 @@ fn ruler_guides_keep_their_place_on_their_page_when_pages_change() {
                     marker: String::new(),
                     include_prefix: false,
                     layout: None,
+                    layout_text: None,
                 }];
                 d.repaginate();
                 check(&d, &before, case(&format!("page {start} numbered {number}")));

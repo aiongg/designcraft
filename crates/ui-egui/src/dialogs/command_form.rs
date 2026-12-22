@@ -19,7 +19,8 @@ pub(crate) const COMMAND_FORM: Form = Form::new(command_form);
 
 /// Whether the dialog `id` is the generic form of a command: a `cmd:` dialog with no form of its own.
 pub(crate) fn is_generic(id: &str) -> bool {
-    id.starts_with("cmd:") && ![super::STEP_AND_REPEAT, super::CORNER_OPTIONS, super::TOC].contains(&id)
+    let own = [super::STEP_AND_REPEAT, super::CORNER_OPTIONS, super::TOC, super::alternate_layout_form::ID];
+    id.starts_with("cmd:") && !own.contains(&id)
 }
 
 fn command_form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {

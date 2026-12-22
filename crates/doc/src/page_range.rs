@@ -223,7 +223,7 @@ mod tests {
     use proptest::prelude::*;
 
     fn section(start: usize, style: NumberStyle, prefix: &str, start_number: Option<u32>, include_prefix: bool) -> Section {
-        Section { start, start_number, style, prefix: prefix.into(), marker: String::new(), include_prefix, layout: None }
+        Section { start, start_number, style, prefix: prefix.into(), marker: String::new(), include_prefix, layout: None, layout_text: None }
     }
 
     /// Front matter i–iv, a section "SecA:" numbered 1–5 that doesn't show its prefix, then an

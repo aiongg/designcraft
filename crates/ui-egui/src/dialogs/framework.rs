@@ -286,6 +286,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         "createGuides" => Some(super::layout_forms::CREATE_GUIDES),
         "marginsAndColumns" => Some(super::margins_form::FORM),
         super::layout_adjustment_form::ID => Some(super::layout_adjustment_form::FORM),
+        super::alternate_layout_form::ID => Some(super::alternate_layout_form::FORM),
         "footnoteOptions" => Some(super::text_forms::FOOTNOTE_OPTIONS),
         "paragraphRules" => Some(super::text_forms::PARAGRAPH_RULES),
         "justification" => Some(super::text_forms::JUSTIFICATION),

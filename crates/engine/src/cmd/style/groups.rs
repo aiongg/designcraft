@@ -70,10 +70,23 @@ impl Moves {
         for g in &self.keep {
             groups.add(kind, g);
         }
+        if kind == StyleKind::Paragraph {
+            self.trees.iter().for_each(|(from, to)| follow_in_layouts(d, from, to));
+        }
         if let Some(order) = &self.order {
             reorder_kind(d.styles_mut(), kind, order);
         }
         Ok(())
+    }
+}
+
+/// Alternate layouts whose text uses the styles of group `from`, or of one inside it, use them at `to`.
+fn follow_in_layouts(d: &mut Document, from: &str, to: &str) {
+    for text in d.sections.iter_mut().filter_map(|sec| sec.layout_text.as_mut()) {
+        let moved = text.style_group.as_deref().and_then(|g| path_under(g, from)).map(|rest| format!("{to}{rest}"));
+        if moved.is_some() {
+            text.style_group = moved;
+        }
     }
 }
 

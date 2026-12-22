@@ -215,6 +215,7 @@ impl Document {
                 marker: String::new(),
                 include_prefix: false,
                 layout: None,
+                layout_text: None,
             }],
             assets: BTreeMap::new(),
             hyperlinks: vec![],
@@ -1334,10 +1335,10 @@ pub(crate) fn settle_sections(sections: Vec<Section>, left: usize) -> Vec<Sectio
     for sec in sections.into_iter().filter(|s| s.start < left) {
         if let Some(last) = kept.last_mut().filter(|l| l.start == sec.start) {
             // A layout's name outlives its first page: it moves onto the section kept.
-            let layout = last.layout.take();
+            let layout = (last.layout.take(), last.layout_text.take());
             *last = sec;
             if last.layout.is_none() {
-                last.layout = layout;
+                (last.layout, last.layout_text) = layout;
             }
         } else {
             kept.push(sec);
@@ -1436,6 +1437,7 @@ mod tests {
             marker: String::new(),
             include_prefix: false,
             layout: None,
+            layout_text: None,
         }];
         d.repaginate();
     }
