@@ -133,12 +133,8 @@ impl<K: Clone + Eq + Hash> ListSelection<K> {
 
     /// Selects `keys` in that pick order, as a panel command does (Select All Unused); the last is the lead.
     pub fn set(&mut self, keys: Vec<K>) {
-        let mut unique: Vec<K> = Vec::with_capacity(keys.len());
-        for key in keys {
-            if !unique.contains(&key) {
-                unique.push(key);
-            }
-        }
+        let mut seen: HashSet<K> = HashSet::with_capacity(keys.len());
+        let unique: Vec<K> = keys.into_iter().filter(|key| seen.insert(key.clone())).collect();
         let (anchor, lead) = (unique.first().cloned(), unique.last().cloned());
         self.order = unique.clone();
         self.selection = Selection::new(unique, lead, anchor);
