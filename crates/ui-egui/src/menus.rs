@@ -75,6 +75,8 @@ fn cmd_item(id: &str, params: Value) -> Item {
 }
 
 #[cfg(test)]
+mod break_tests;
+#[cfg(test)]
 mod save_format_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]

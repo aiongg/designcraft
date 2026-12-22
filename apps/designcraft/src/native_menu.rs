@@ -150,7 +150,7 @@ impl NativeMenu {
         let recording = app.shortcut_recording();
         app.native_shortcuts = keys
             .iter()
-            .filter(|(id, _)| id != "app.insertPageBreak")
+            .filter(|(id, _)| !designcraft_ui_egui::keys::is_text_only(id))
             .filter_map(|(id, sc)| sc.as_ref().filter(|sc| !recording && accel(sc).is_some()).map(|sc| (id.clone(), sc.clone())))
             .collect();
         let recent = recent.map(|submenu| RecentMenu { submenu, shown: Vec::new(), ids: Vec::new(), separator: None });
@@ -324,8 +324,8 @@ fn build(
                 *counter += 1;
                 let mid = format!("dc{counter}");
                 let mut label = menu_title(app, label);
-                let sc = if id == "app.insertPageBreak" {
-                    // The canvas owns this shortcut only while editing text.
+                let sc = if designcraft_ui_egui::keys::is_text_only(id) {
+                    // The canvas has this shortcut, only while text is edited.
                     if let Some(keys) = menus::shortcut_label(app, id, params) {
                         label.push_str(&format!(" ({keys})"));
                     }

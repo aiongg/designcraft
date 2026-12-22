@@ -229,7 +229,9 @@ pub fn activate_native(app: &mut DesignApp, ctx: &egui::Context, id: &str, param
     // a field in a dialog's own window), a dialog or Quick Apply open, an input method composing
     // or a context menu open, the character would land at the canvas caret behind it. The
     // window's shortcuts stop for the same cases.
-    if params.is_null() && (ctx.text_edit_focused() || field_window.is_some() || super::keys::keys_taken(app, ctx)) && TEXT_INSERTS.contains(&id) {
+    if params.is_null() && (ctx.text_edit_focused() || field_window.is_some() || super::keys::keys_taken(app, ctx))
+        && (TEXT_INSERTS.contains(&id) || crate::keys::is_text_only(id))
+    {
         return;
     }
     // The canvas text editor is not an egui TextEdit, so its clipboard events must pass through
@@ -249,8 +251,7 @@ pub fn activate_native(app: &mut DesignApp, ctx: &egui::Context, id: &str, param
 }
 
 /// Menu items that type a character at the canvas insertion point.
-const TEXT_INSERTS: [&str; 5] =
-    ["app.insertCurrentPageNumber", "app.insertEmSpace", "app.insertEnSpace", "app.insertIndentToHere", "app.insertPageBreak"];
+const TEXT_INSERTS: [&str; 4] = ["app.insertCurrentPageNumber", "app.insertEmSpace", "app.insertEnSpace", "app.insertIndentToHere"];
 
 /// Zoom In/Out from a key: the pointer's position (`at`), so the zoom keeps the point under it
 /// when it is over the canvas. `None` for other commands or with no pointer in the window.

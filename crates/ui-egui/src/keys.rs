@@ -74,6 +74,15 @@ const IMPORT_PATHS: &[(&str, &[&str])] = &[("color.applyColor", &["Tools", "Appl
 /// text. Their defaults get a copy in the Text context, which takes the chords from the text field.
 const TYPING_COMMANDS: &[&str] = &["edit.undo", "edit.redo", "edit.selectAll", "app.storyEditor"];
 
+/// Commands that put a break character at the text caret. Their shortcuts belong to the canvas while text is edited: their
+/// keys are in the Text context, a held key runs them once, and the native menu bar shows the key without taking it.
+pub const TEXT_ONLY_COMMANDS: [&str; 3] = ["app.insertColumnBreak", "app.insertFrameBreak", "app.insertPageBreak"];
+
+/// Whether `id` is one of [`TEXT_ONLY_COMMANDS`].
+pub fn is_text_only(id: &str) -> bool {
+    TEXT_ONLY_COMMANDS.contains(&id)
+}
+
 /// Commands that open a panel, by panel id. The panel's binding gets the command's default key
 /// too, so the two are twins: a shortcut set that gives either one the key leaves both with it.
 const PANEL_TWINS: &[(&str, &str)] = &[
@@ -320,7 +329,7 @@ fn build_catalog() -> (Vec<CommandDef>, HashSet<&'static str>) {
             continue;
         }
         let id = b.command.id.as_str();
-        if id == "app.insertPageBreak"
+        if is_text_only(id)
             && let Some(text) = Scope::new(TEXT_CONTEXT)
         {
             // Text is an editing context, not a panel or the command's home area.
@@ -379,8 +388,8 @@ fn shown_binding(keymap: &Keymap, cmd: &CommandRef) -> Option<Binding> {
 pub fn shortcut(keymap: &Keymap, cmd: &CommandRef) -> Option<String> {
     let b = shown_binding(keymap, cmd)?;
     let home = keymap.bindable(cmd).map_or_else(Scope::app, |c| c.scope.clone());
-    // Page Break uses Text as its default binding scope, while its command is listed in the Type menu.
-    if cmd.id == "app.insertPageBreak" && b.scope.as_ref().is_some_and(|scope| scope.as_str() == TEXT_CONTEXT) {
+    // Text is the only place these keys work, so it goes without saying.
+    if is_text_only(&cmd.id) && b.scope.as_ref().is_some_and(|scope| scope.as_str() == TEXT_CONTEXT) {
         return Some(b.trigger.to_string());
     }
     Some(b.text(&home))
@@ -446,7 +455,7 @@ pub fn set(app: &mut DesignApp, cmd: &CommandRef, shortcut: Option<&str>, policy
         }
         Some(sc) => {
             let mut binding = Binding::parse(sc).map_err(|e| format!("can't read shortcut `{sc}`: {e}"))?;
-            if cmd.id == "app.insertPageBreak" && binding.scope.is_none() {
+            if is_text_only(&cmd.id) && binding.scope.is_none() {
                 binding.scope = Scope::new(TEXT_CONTEXT);
             }
             let done = app.keymap.set_bindings(cmd, vec![binding], policy).map_err(|e| assign_error(&app.keymap, sc, &e))?;

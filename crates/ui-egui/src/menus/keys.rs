@@ -132,7 +132,7 @@ fn take_keys(app: &mut DesignApp, input: &mut egui::InputState, typing: bool, na
     // handle them, and Paste carries the text.
     let accept = |hit: &craft_keymap::Hit| {
         let c = &hit.command;
-        if c.id == "app.insertPageBreak" && !typing {
+        if crate::keys::is_text_only(&c.id) && !typing {
             return false;
         }
         let on_bar = || {

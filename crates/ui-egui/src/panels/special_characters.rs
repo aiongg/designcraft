@@ -98,7 +98,7 @@ fn marker(ch: char, name: &'static str, kind: MarkKind) -> Entry {
 /// in sections. The Special Characters section starts with the menu's symbols and page-number markers, then the hyphens,
 /// dashes and quotation marks, then the characters the canvas marks. The White Space section is not in the menu's
 /// order: the word space, the em and en spaces, the ideographic space, then the thin fractions of an em (third to hair),
-/// the figure, punctuation and flush spaces, and last the nonbreaking and zero-width spaces.
+/// the figure, punctuation and flush spaces, and last the nonbreaking spaces.
 fn entries() -> Vec<Entry> {
     use Look::{Glyph, Label, Mark};
     use MarkKind::*;
@@ -150,7 +150,6 @@ fn entries() -> Vec<Entry> {
         entry(W, '\u{2001}', "Flush Space", Mark(FixedSpace(F::Flush))),
         entry(W, '\u{A0}', "Nonbreaking Space", Mark(Caret { dot: false })),
         entry(W, '\u{202F}', "Nonbreaking Space (Fixed Width)", Mark(Caret { dot: true })),
-        entry(W, '\u{200B}', "Zero Width Space", Mark(DottedLine)),
         entry(B, story::COLUMN_BREAK, "Column Break", Mark(Break(BreakKind::Column))),
         entry(B, story::FRAME_BREAK, "Frame Break", Mark(Break(BreakKind::Frame))),
         entry(B, story::PAGE_BREAK, "Page Break", Mark(Break(BreakKind::Page))),
@@ -158,6 +157,7 @@ fn entries() -> Vec<Entry> {
         entry(B, story::EVEN_PAGE_BREAK, "Even Page Break", Mark(Break(BreakKind::EvenPage))),
         entry(B, '\n', "Paragraph Return", Mark(Pilcrow)),
         entry(B, story::FORCED_LINE_BREAK, "Forced Line Break", Mark(ForcedBreak)),
+        entry(B, story::DISCRETIONARY_LINE_BREAK, "Discretionary Line Break", Mark(DottedLine)),
     ]
 }
 
@@ -311,10 +311,15 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     ui.label(egui::RichText::new(crate::i18n::tr(&lang, "Click to select, double-click to insert at the text cursor")).small().color(t.text_dim));
     ui.add_space(8.0);
 
-    if let Some(c) = pass.insert
-        && let Err(e) = app.run("text.insert", json!({"text": c.to_string(), "raw": true}))
-    {
-        app.status_error("Special Characters", e);
+    if let Some(c) = pass.insert {
+        let inserted = match designcraft_engine::cmd::text::BREAKS.iter().find(|(_, ch, _)| *ch == c) {
+            // Says itself, translated and announced, why a break is refused.
+            Some((kind, ..)) => app.run("text.insertBreak", json!({"kind": kind})).or(Ok(json!(null))),
+            None => app.run("text.insert", json!({"text": c.to_string(), "raw": true})),
+        };
+        if let Err(e) = inserted {
+            app.status_error("Special Characters", e);
+        }
     }
     ui.data_mut(|d| d.insert_temp(id, pass.selected));
 }

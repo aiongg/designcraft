@@ -2486,7 +2486,7 @@ fn panels_float_and_dock() {
 
 /// One frame as the desktop app runs it: queued synthetic input, then the native menu item
 /// chosen during the frame (`menu`), then the app's logic and ui.
-fn native_frame(app: &mut crate::DesignApp, ctx: &egui::Context, events: Vec<egui::Event>, menu: Option<&str>) -> egui::FullOutput {
+pub(super) fn native_frame(app: &mut crate::DesignApp, ctx: &egui::Context, events: Vec<egui::Event>, menu: Option<&str>) -> egui::FullOutput {
     let mut input =
         egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0))), events, ..Default::default() };
     app.raw_input_hook(ctx, &mut input);
@@ -3229,7 +3229,7 @@ fn press(app: &mut crate::DesignApp, ctx: &egui::Context, key: egui::Key, modifi
     native_frame(app, ctx, events, None);
 }
 
-fn story_text(app: &crate::DesignApp, story: &Value) -> String {
+pub(super) fn story_text(app: &crate::DesignApp, story: &Value) -> String {
     let d = &app.session.doc().unwrap().doc;
     d.story(designcraft_doc::StoryId(story.as_u64().unwrap())).unwrap().text.clone()
 }

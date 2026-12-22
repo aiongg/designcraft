@@ -107,7 +107,7 @@ impl Dispatcher {
                         }
                     }
                 }
-                // Page Break is single-shot. Do not pass its repeat through to the Type tool,
+                // The break characters are single-shot. Do not pass a repeat through to the Type tool,
                 // where Enter (or a remapped editing key) would edit the story instead.
                 // Match with the same layout/context as the initial press, without changing
                 // the double-press matcher or consuming unrelated typing or clipboard events.
@@ -118,7 +118,7 @@ impl Dispatcher {
                         let plain_clip = self.layout.resolve(&key_in).is_some_and(|chord| is_plain_clipboard(chord.key, chord.mods));
                         if !plain_clip
                             && Matcher::single(&self.layout, keymap, &key_in, active, &[])
-                                .is_some_and(|hit| hit.command.id == "app.insertPageBreak" && accept(&hit))
+                                .is_some_and(|hit| crate::keys::is_text_only(&hit.command.id) && accept(&hit))
                         {
                             if let Some(j) = causes[i] {
                                 caused_taken[j] = Some(true);
