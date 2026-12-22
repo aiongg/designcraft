@@ -3,4 +3,5 @@
 
 mod agents;
 mod automation_roots;
+mod background_export;
 mod open_book;

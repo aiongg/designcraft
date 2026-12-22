@@ -168,6 +168,7 @@ pub fn read_document(path: &str, cancel: &std::sync::atomic::AtomicBool) -> Resu
 #[cfg(not(target_arch = "wasm32"))]
 fn install_document(s: &mut Session, read: ReadDocument) -> Result<Value> {
     let ReadDocument { path, disk_version, content } = read;
+    crate::cmd::export_jobs::claim(s, &path)?;
     let mut r = match content {
         ReadContent::Interchange(bytes) => crate::cmd::interchange::open_idml_file(s, bytes, &path)?,
         ReadContent::Native { doc, mut warnings, links } => {

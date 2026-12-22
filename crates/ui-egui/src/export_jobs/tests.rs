@@ -50,6 +50,32 @@ fn a_quit_waits_for_the_exports() {
     assert!(std::path::Path::new(&path).exists());
 }
 
+/// A quit that waited for the files doesn't go on when one failed: it stops and shows why. After Cancel Exports and Quit
+/// nobody waits for a file.
+#[test]
+fn a_quit_that_waited_stops_for_a_failed_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("missing").join("a.pdf").to_string_lossy().into_owned();
+    let ctx = egui::Context::default();
+    for cancel in [false, true] {
+        let mut app = app();
+        let gate = Gate::hold(&path, ExportStep::Preparing);
+        let doc = uid(&app);
+        app.start_export(request(json!({})), path.clone(), doc).unwrap();
+        gate.reached();
+        assert!(app.hold_quit_for_exports(&ctx));
+        app.ui.dialog.as_mut().unwrap().fields.insert("cancelExports".into(), json!(cancel));
+        crate::dialogs::confirm(&mut app).unwrap();
+        drop(gate);
+        app.session.wait_for_exports();
+        assert!(cancel || app.hold_quit_for_exports(&ctx), "closing the window again doesn't get past it");
+        app.poll_exports(&ctx);
+        assert_eq!(app.quit_requested, cancel);
+        assert!(!app.exports.holds_quit());
+        assert_eq!(app.ui.dialog.as_ref().is_some_and(|d| d.id == crate::dialogs::export::DETAILS), !cancel);
+    }
+}
+
 /// Closing a document asks when it is the one exported, not when another is.
 #[test]
 fn closing_an_exporting_document_asks_first() {
@@ -188,7 +214,11 @@ fn only_closing_its_progress_cancels_a_foreground_export() {
     app.session.prefs.export_in_background = false;
     let gate = Gate::hold(&path, ExportStep::Preparing);
     let doc = uid(&app);
+    // A dialog that shows a choice before OK.
+    let opened = std::mem::replace(&mut app.ui.language, "de".into());
+    app.ui.dialog = Some(Dialog::new("preferences", json!({"openedLanguage": opened})));
     let id = app.start_export(request(json!({})), path.clone(), doc).unwrap()["job"].as_u64().unwrap();
+    assert_eq!(app.ui.language, opened, "the dialog in its way was cancelled, not dropped");
     gate.reached();
     let cancelling = |app: &DesignApp| app.session.export_job(id).unwrap().cancelling;
     let shown = |app: &DesignApp| app.ui.dialog.as_ref().unwrap().id.clone();

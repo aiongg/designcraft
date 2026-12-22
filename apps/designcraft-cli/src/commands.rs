@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use designcraft_engine::Session;
+use designcraft_engine::cmd::JobWatch;
 use serde_json::{Value, json};
 
 use crate::args::{AppArgs, Command, CommandsArgs, DescribeArgs, Export, McpArgs, PdfStandard, RunArgs, RunStep, ScriptArgs, Setup};
@@ -235,6 +236,15 @@ fn connect(port: &str) -> Result<designcraft_mcp::Remote, CliError> {
 
 fn run(a: &RunArgs, io: &mut Io) -> Result<(), CliError> {
     let mut s = Session::new();
+    let mut started = Vec::new();
+    let ran = run_steps(a, &mut s, &mut started, io);
+    // Also after a step that failed: they would end with the process.
+    let exported = finish_exports(&s, &started, io);
+    ran.and(exported)
+}
+
+/// `started`: the background exports the steps start.
+fn run_steps(a: &RunArgs, s: &mut Session, started: &mut Vec<JobWatch>, io: &mut Io) -> Result<(), CliError> {
     let mut page = 0usize;
     let mut scale = 1.0f64;
     let mut opened = false;
@@ -268,7 +278,10 @@ fn run(a: &RunArgs, io: &mut Io) -> Result<(), CliError> {
                 {
                     inputs.push(PathBuf::from(path));
                 }
-                let r = s.execute(id, &p).map_err(CliError::engine)?;
+                let seen = s.last_export_job();
+                let r = s.execute(id, &p);
+                started.extend((seen + 1..=s.last_export_job()).filter_map(|id| s.watch_export(id)));
+                let r = r.map_err(CliError::engine)?;
                 results.push(r.clone());
                 if !r.is_null() {
                     outln!(io, "{}", serde_json::to_string(&r).unwrap_or_default());
@@ -332,33 +345,33 @@ fn run(a: &RunArgs, io: &mut Io) -> Result<(), CliError> {
             RunStep::Scale(x) => scale = *x,
             // The export adds its path to them.
             RunStep::PdfOptions(o) => pdf_opts = o.clone(),
-            RunStep::Export(t) => handle_export(&mut s, &t.path, t.kind, (page, scale), &pdf_opts, &inputs, io)?,
+            RunStep::Export(t) => handle_export(s, &t.path, t.kind, (page, scale), &pdf_opts, &inputs, io)?,
             RunStep::AllPages(dir) => {
                 let dir = unicode(dir)?;
                 let n = s.doc().map_err(CliError::engine)?.doc.page_count();
                 std::fs::create_dir_all(dir).map_err(|source| CliError::File { path: dir.into(), source })?;
                 for p in 0..n {
-                    export(&mut s, Path::new(&format!("{dir}/page-{:03}.png", p + 1)), p, scale, &inputs, io)?;
+                    export(s, Path::new(&format!("{dir}/page-{:03}.png", p + 1)), p, scale, &inputs, io)?;
                 }
             }
         }
     }
-    finish_exports(&s, io)
+    Ok(())
 }
 
 /// Waits for the background exports the run started and reports each file, as a `--cmd` that writes one is reported.
-/// They would end with the process otherwise.
-fn finish_exports(s: &Session, io: &mut Io) -> Result<(), CliError> {
+fn finish_exports(s: &Session, started: &[JobWatch], io: &mut Io) -> Result<(), CliError> {
     use designcraft_engine::cmd::JobState;
     s.wait_for_exports();
     let mut failed = None;
-    for job in s.export_jobs() {
+    for job in started.iter().map(JobWatch::info) {
         match job.state {
             JobState::Done => {
                 errln!(io, "wrote {} ({} bytes)", job.path, job.bytes.unwrap_or_default());
                 wrote(io, json!({"wrote": job.path, "bytes": job.bytes, "job": job.id, "warnings": job.warnings}))?;
             }
-            JobState::Failed => {
+            // A step that dismissed it has dealt with it.
+            JobState::Failed if s.export_job(job.id).is_some() => {
                 let error = format!("export {} ({}): {}", job.id, job.title, job.error.unwrap_or_default());
                 errln!(io, "{error}");
                 failed.get_or_insert(error);
