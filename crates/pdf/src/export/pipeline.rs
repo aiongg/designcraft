@@ -549,6 +549,15 @@ fn export_with_form_fields(
         // drawn, so the page shows the text rather than nothing (#2810).
         return export_with_form_fields(doc, cache, opts, cms, false);
     }
+    // Before the CMYK profile is attached to the pages, so the flattener reads their CMYK numbers
+    // as they are and the flattened pages get the profile too.
+    let mut flattened = Vec::new();
+    if !opts.flatten.is_empty() && opts.standard != Standard::PdfX1a && print_color(doc, opts) {
+        let settings: Vec<_> = sheets.iter().map(|sh| opts.flatten.get(&sh.spread).copied()).collect();
+        let labels: Vec<String> = sheets.iter().map(|sh| sh.label.clone()).collect();
+        let run = crate::flatten::Run { version, cmyk_icc: cmyk_icc.as_deref(), must: opts.version() == Compatibility::Pdf13, labels: &labels };
+        (bytes, flattened) = crate::flatten::flatten_pages(bytes, &settings, &run, &mut warnings)?;
+    }
     if opts.standard == Standard::PdfX4 {
         // The XMP dates krilla doesn't write, then check the result after DefaultCMYK is attached.
         match crate::pdfx::make_pdfx4(&bytes, created) {
@@ -563,6 +572,8 @@ fn export_with_form_fields(
         }
     }
     if opts.standard == Standard::PdfX1a {
+        flattened =
+            sheets.iter().enumerate().map(|(i, sh)| crate::flatten::analyze_x1a(&bytes, i, opts.flatten.get(&sh.spread), opts.flatten_dpi)).collect();
         bytes = crate::pdfx1a::flatten_x1a(&bytes, opts.flatten_dpi, &page_graphics(doc, &sheets), &mut warnings)?;
     }
     if display_doc_title {
@@ -576,7 +587,7 @@ fn export_with_form_fields(
         bytes = crate::mark_pdf13(&bytes).ok_or_else(|| PdfError::Write("PDF/X-1a: the file couldn't be marked as PDF 1.3".into()))?;
     }
     warnings.dedup();
-    Ok(ExportReport { bytes, pages: sheets.len(), warnings })
+    Ok(ExportReport { bytes, pages: sheets.len(), warnings, flattened })
 }
 
 /// Each sheet's name and the names of the graphics placed on it, for PDF/X-1a's errors.

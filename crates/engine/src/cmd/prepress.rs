@@ -39,31 +39,26 @@ fn flattener_preview(s: &mut Session, p: &Value) -> Result<Value> {
         _ => super::export::flatten_settings(s, PREVIEW, p)?
             .ok_or_else(|| bad(PREVIEW, "`flatten`: preset name, ppi 36 to 1200 or settings object"))?,
     };
-    let ppi = crate::flattener::renderer_ppi(&settings);
-    let spreads: Vec<usize> = match p.get("page") {
-        None | Some(Value::Null) => (0..d.spreads.len()).collect(),
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let report = match p.get("page") {
+        None | Some(Value::Null) => crate::flattener::report_for_export(d, &s.cache, &crate::flattener::FlattenJob::all(Some(&settings)), &cancel)?,
         Some(v) => {
             let page = v
                 .as_u64()
                 .and_then(|n| usize::try_from(n).ok())
                 .filter(|n| (1..=d.page_count()).contains(n))
                 .ok_or_else(|| bad(PREVIEW, format!("bad page {v}")))?;
-            vec![d.page_loc(page - 1).ok_or_else(|| bad(PREVIEW, format!("bad page {v}")))?.0]
+            let si = d.page_loc(page - 1).ok_or_else(|| bad(PREVIEW, format!("bad page {v}")))?.0;
+            crate::flattener::report_spread(d, &s.cache, si, &settings, &cancel)?.map(|spread| crate::flattener::FlattenerReport {
+                reason: crate::flattener::FlattenReason::Preview,
+                spreads: vec![spread],
+                exact: false,
+            })
         }
     };
-    let ids = |v: &[(designcraft_doc::ItemId, designcraft_geom::Rect)]| {
-        let mut seen = std::collections::HashSet::new();
-        v.iter().map(|(id, _)| id.0).filter(|id| seen.insert(*id)).collect::<Vec<u64>>()
-    };
-    let out: Vec<Value> = spreads
-        .into_iter()
-        .map(|si| {
-            let pv = crate::flattener::preview_spread(d, si, ppi);
-            let regions: Vec<Value> = pv.regions.iter().map(|r| json!({"x": r.x0, "y": r.y0, "width": r.width(), "height": r.height()})).collect();
-            json!({"spread": si, "whole": pv.whole, "regions": regions, "transparent": ids(&pv.transparent), "affected": ids(&pv.affected)})
-        })
-        .collect();
-    Ok(json!({"ppi": ppi, "spreads": out}))
+    let mut out = report.unwrap_or_default().to_json();
+    out["ppi"] = json!(f64::from(settings.gradient_ppi));
+    Ok(out)
 }
 
 fn separations(s: &mut Session, p: &Value) -> Result<Value> {
