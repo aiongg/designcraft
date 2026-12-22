@@ -223,7 +223,6 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
             other => other.to_owned(),
         },
         Some(Value::Number(ppi)) => format!("{ppi} ppi"),
-        None | Some(Value::Null) if cx.colors.mode == ColorMode::Separations => "High Resolution".to_owned(),
         _ => "None".to_owned(),
     };
     let color = match cx.colors.mode {

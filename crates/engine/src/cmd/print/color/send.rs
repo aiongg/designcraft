@@ -31,6 +31,7 @@ impl ColorPlan {
         let doc = self.document(doc);
         crate::cmd::export::pdf_report_with(s, &doc, &s.cache, p, |opts| {
             opts.text_black = self.text_black(opts);
+            opts.ink_shadows = self.from_plates;
             if self.mode == ColorMode::Separations {
                 opts.guides = Default::default();
             }

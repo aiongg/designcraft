@@ -6,7 +6,7 @@
 //! [`PRINT_SECTIONS`] and one file here; a new one needs both and nothing else.
 
 use craft_ui::patterns::form_dialogs::Param;
-use designcraft_engine::cmd::{DEFAULT_PRINT_BITMAP_RESOLUTION, DEFAULT_PRINT_OUTPUT_RESOLUTION};
+use designcraft_engine::cmd::{DEFAULT_PRINT_BITMAP_RESOLUTION, DEFAULT_PRINT_OUTPUT_RESOLUTION, DEFAULT_PRINT_PLATE_RESOLUTION};
 use serde_json::{Map, Value, json};
 
 use super::{Dialog, link_forms, page_numbering_param};
@@ -20,6 +20,7 @@ pub(crate) mod host;
 mod marks_bleed;
 mod output;
 mod parts;
+mod separations;
 mod settings;
 mod setup;
 mod summary;
@@ -133,6 +134,13 @@ pub(super) fn defaults() -> Value {
         "marksOffset": "6 pt",
         "standard": "none",
         "flatten": "",
+        "separationsOutput": "plates",
+        "plateResolution": DEFAULT_PRINT_PLATE_RESOLUTION,
+        "screening": "default",
+        "inks": [],
+        "flip": "none",
+        "negative": false,
+        "simulateOverprint": false,
         "compressImages": false,
         "sendData": "all",
         "outputResolution": DEFAULT_PRINT_OUTPUT_RESOLUTION,

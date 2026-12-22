@@ -274,6 +274,9 @@ pub struct PdfOptions {
     /// [`text_as_black`] for the text this leaves alone), written as it is, without the Output
     /// conversion. `None` keeps the text's colours.
     pub text_black: Option<designcraft_color::Color>,
+    /// Soft drop shadows are drawn in the inks of their own colour, not as RGB images of the objects:
+    /// for a PDF that plates are made from. PDF/X-1a always does.
+    pub ink_shadows: bool,
     /// Flate-compress content streams.
     pub compress: bool,
     /// Title for the metadata; `None` = the document title.
@@ -332,6 +335,7 @@ impl Default for PdfOptions {
             scope: ExportScope::default(),
             guides: PrintedGuides::default(),
             text_black: None,
+            ink_shadows: false,
             compress: true,
             title: None,
             author: None,
