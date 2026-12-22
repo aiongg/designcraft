@@ -867,6 +867,11 @@ fn links_actions_say_what_they_take_what_they_skip_and_why_they_are_disabled() {
     assert!(copy.run.is_ok() && copy.explanation().is_some_and(|text| text.contains("1 of the 3")), "{copy:?}");
     assert!(entry(&mut app, &values, &[fine, story], "file_info").run.is_err());
 
+    // Relink to Folder looks for graphics.
+    assert!(entry(&mut app, &values, &[], "relink_folder").run.is_ok());
+    let refused = entry(&mut app, &values[4..], &[story], "relink_folder");
+    assert!(refused.run.is_err_and(|reason| reason == "No placed graphics."));
+
     // A browser hands over a file for a whole graphic only.
     app.services.open_async = Some(Box::new(|_| {}));
     assert!(entry(&mut app, &values, &[free], "relink").run.is_err());

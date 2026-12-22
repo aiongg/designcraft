@@ -329,6 +329,9 @@ impl<'a> Actions<'a> {
     /// Relink to Folder… looks for the selected graphics when there are several, else for the document's.
     fn relink_folder(&self) -> Entry {
         let label = self.tr("Relink to Folder…");
+        if !self.values.iter().any(|value| value["asset"].is_u64()) {
+            return Entry::new("relink_folder", label, Err(self.tr("No placed graphics.")));
+        }
         let from = self.picks.get(self.lead).and_then(|pick| pick.row.asset).map(|asset| asset.0);
         if self.browser || self.graphics().count() < 2 {
             let looks = if self.browser || self.search_folder {
