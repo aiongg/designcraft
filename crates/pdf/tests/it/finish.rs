@@ -242,9 +242,11 @@ fn black_and_white_pictures_keep_their_pixels_in_every_codec() {
     assert_eq!(before[&bilevel[0]].1, picture.into_raw());
     assert_eq!(before[&bilevel[1]].1, wide.into_raw());
 
-    for (codec, filter, coded) in
-        [(MonoCodec::CcittG4, &b"CCITTFaxDecode"[..], &bilevel[..1]), (MonoCodec::RunLength, &b"RunLengthDecode"[..], &bilevel[..])]
-    {
+    for (codec, filter, coded) in [
+        (MonoCodec::CcittG3, &b"CCITTFaxDecode"[..], &bilevel[..]),
+        (MonoCodec::CcittG4, &b"CCITTFaxDecode"[..], &bilevel[..1]),
+        (MonoCodec::RunLength, &b"RunLengthDecode"[..], &bilevel[..]),
+    ] {
         let done = finish(plain.clone(), &Finish { mono: codec, ..Default::default() }).unwrap();
         assert_eq!(done.warnings.len(), bilevel.len() - coded.len(), "{:?}", done.warnings);
         let after = images(&done.bytes);
@@ -260,9 +262,7 @@ fn black_and_white_pictures_keep_their_pixels_in_every_codec() {
             }
         }
     }
-    for codec in [MonoCodec::None, MonoCodec::CcittG3] {
-        assert!(matches!(finish(plain.clone(), &Finish { mono: codec, ..Default::default() }), Err(PdfError::Unsupported(_))));
-    }
+    assert!(matches!(finish(plain, &Finish { mono: MonoCodec::None, ..Default::default() }), Err(PdfError::Unsupported(_))));
 }
 
 /// A black-and-white scan saved as RGB reaches the codec too, from an export that asks for it.

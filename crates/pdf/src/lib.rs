@@ -184,8 +184,8 @@ pub fn jpeg_quality(q: JpegQuality) -> u8 {
     }
 }
 
-/// The codecs of monochrome images: Flate, and the two [`finish`] turns it into.
-pub const MONO_CODECS: [MonoCodec; 3] = [MonoCodec::Zip, MonoCodec::CcittG4, MonoCodec::RunLength];
+/// The codecs of monochrome images: Flate, and the three [`finish`] turns it into.
+pub const MONO_CODECS: [MonoCodec; 4] = [MonoCodec::Zip, MonoCodec::CcittG3, MonoCodec::CcittG4, MonoCodec::RunLength];
 
 /// The codecs this writer produces, by class: colour and greyscale images as JPEG or Flate
 /// (`auto`, `zip`, `jpeg`), monochrome images as one of [`MONO_CODECS`]. Anything else is refused, naming
