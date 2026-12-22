@@ -13,10 +13,10 @@ use designcraft_doc::{AssetId, ComposeUsing, Document, OutputKind, UserDictionar
 use serde_json::{Value, json};
 
 use super::LINKS_FOLDER;
+use super::component::safe_component;
 use super::content::Used;
 use super::fonts::{self, FontCopies, FontRow};
 use super::links::{LinkCopies, Relink};
-use super::component::safe_component;
 use super::names::{Taken, unique_base, unique_name};
 use super::options::Options;
 use super::progress::{Progress, Step};
@@ -407,7 +407,8 @@ impl PackageJob {
         let left_fonts = if contents.include_hidden { Vec::new() } else { left_out_fonts(&doc, &cache, &used) };
         left_out.extend(left_fonts);
         let shown = file.and_then(Path::file_name).map_or_else(|| "not saved".to_owned(), |n| n.to_string_lossy().into_owned());
-        let preset = self.options.pdf.as_ref().map(|p| p["preset"].as_str().map_or_else(|| "PDF: default settings".into(), |p| format!("PDF preset: {p}")));
+        let preset =
+            self.options.pdf.as_ref().map(|p| p["preset"].as_str().map_or_else(|| "PDF: default settings".into(), |p| format!("PDF preset: {p}")));
         let section = Section {
             heading: in_book.then(|| member.name.clone()),
             facts: document_facts(&doc, &shown),
@@ -474,8 +475,7 @@ impl PackageJob {
                     Arc::make_mut(a).set_link(None, None);
                 }
             }
-            let opts =
-                designcraft_idml::ExportOptions { embed_images: false, ink_densities: crate::cmd::interchange::idml_ink_densities(&linked) };
+            let opts = designcraft_idml::ExportOptions { embed_images: false, ink_densities: crate::cmd::interchange::idml_ink_densities(&linked) };
             // Bounding Box crops get the box they are drawn with, as Export IDML writes them.
             let (boxed, unread) = crate::cmd::interchange::with_recorded_boxes(&linked);
             let (bytes, warnings) = designcraft_idml::export_idml_report(&boxed, &opts);

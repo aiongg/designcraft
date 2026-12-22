@@ -74,7 +74,8 @@ pub(super) fn unique_base(base: &str, documents: &mut Taken) -> String {
 /// The report's file name: `name` as typed, with one `.txt`.
 pub(super) fn report_name(name: &str) -> String {
     let name = name.trim();
-    let stem = name.len().checked_sub(4).filter(|at| name.get(*at..).is_some_and(|ext| ext.eq_ignore_ascii_case(".txt"))).map_or(name, |at| &name[..at]);
+    let stem =
+        name.len().checked_sub(4).filter(|at| name.get(*at..).is_some_and(|ext| ext.eq_ignore_ascii_case(".txt"))).map_or(name, |at| &name[..at]);
     format!("{}.txt", typed_component(stem, "Instructions"))
 }
 

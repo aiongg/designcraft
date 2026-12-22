@@ -235,11 +235,8 @@ pub(crate) fn progress_title(app: &DesignApp, d: &Dialog) -> String {
 /// Package Publication for what `from` is about; `instructions` are those filled in, or null. What goes in is as last
 /// used, and the PDF preset is the one last used for Export PDF.
 fn publication(app: &DesignApp, from: &Dialog, instructions: Value) -> Dialog {
-    let file = if of_document(from) {
-        app.session.active().and_then(|st| st.path.as_deref())
-    } else {
-        app.session.book.as_ref().map(|b| b.path.as_str())
-    };
+    let file =
+        if of_document(from) { app.session.active().and_then(|st| st.path.as_deref()) } else { app.session.book.as_ref().map(|b| b.path.as_str()) };
     let base = stem(file).or_else(|| app.session.active().map(|st| st.doc.title.clone())).unwrap_or_default();
     let beside = file.and_then(|f| Path::new(f).parent()).filter(|folder| folder.is_dir()).map(|folder| folder.to_string_lossy().into_owned());
     let location = beside.or_else(|| app.ui.last_save_folder.clone()).unwrap_or_default();

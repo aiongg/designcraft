@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 use super::content::{Used, drawn_faces};
 use super::names::{Taken, font_file_name, safe_file_name, unique_name};
 use super::output::OutputRoot;
+use crate::Result;
 use crate::cmd::fonts::describe_fonts;
 use crate::cmd::links::facts::FileFacts;
-use crate::Result;
 
 /// What the licence bits of a font's OS/2 table say about passing its file on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

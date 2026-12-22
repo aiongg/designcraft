@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-use super::fonts::{Copied, FontCopies};
 use super::component::is_reserved_windows_name;
+use super::fonts::{Copied, FontCopies};
 use super::names::{Taken, font_file_name, report_name, safe_file_name, unique_name};
 use super::output::OutputRoot;
 use super::*;
@@ -202,9 +202,7 @@ fn package_report_names_placed_pdf_layer_choices() {
     let pdf = super::super::pdflayers::tests::two_layer_pdf();
     let mut s = Session::new();
     s.execute("file.new", &json!({"title": "LayeredPackage", "width": 100, "height": 100})).unwrap();
-    let id = s.execute("file.place", &json!({"base64": base64_encode(&pdf), "name": "art.pdf", "x": 0, "y": 0, "width": 100})).unwrap()
-        ["id"]
-        .clone();
+    let id = s.execute("file.place", &json!({"base64": base64_encode(&pdf), "name": "art.pdf", "x": 0, "y": 0, "width": 100})).unwrap()["id"].clone();
     s.execute("object.layerOptions", &json!({"ids": [id], "hidden": ["Red"]})).unwrap();
     let r = s.execute("file.package", &json!({"dir": dir.to_string_lossy(), "idml": true, "pdf": false})).unwrap();
     let report = r["report"].as_str().unwrap();
@@ -651,7 +649,8 @@ fn a_named_folder_is_replaced_only_when_asked() {
     s.execute("file.saveAs", &json!({"path": inside})).unwrap();
     assert!(s.execute("file.package", &replace).unwrap_err().to_string().contains("in use"));
     s.execute("file.saveAs", &json!({"path": dir.path().join("Source.designcraft")})).unwrap();
-    std::fs::write(folder.join("art.svg"), r##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>"##).unwrap();
+    std::fs::write(folder.join("art.svg"), r##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>"##)
+        .unwrap();
     s.execute("file.place", &json!({"path": folder.join("art.svg"), "x": 5, "y": 5})).unwrap();
     assert!(s.execute("file.package", &replace).unwrap_err().to_string().contains("in use"));
     assert!(inside.is_file() && folder.join("art.svg").is_file());
@@ -781,15 +780,35 @@ fn the_report_has_its_sections_in_order() {
     let mut s = Session::new();
     s.execute("file.new", &json!({"title": "Report"})).unwrap();
     s.execute("frame.create", &json!({"rect": [72, 72, 90, 80], "content": "text", "text": "far more text than fits in it"})).unwrap();
-    let _source = place_linked(&mut s, "a.svg", br##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>"##);
-    let instructions = json!({"filename": "Press Notes.txt", "contact": "Ann\nor Bo", "projectDetails": "Spring", "instructions": "Matte", "fax": " "});
-    let r = s.execute("file.package", &json!({"dir": dir.path().join("Out"), "instructions": instructions, "created": "today", "copyFonts": false})).unwrap();
+    let _source =
+        place_linked(&mut s, "a.svg", br##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>"##);
+    let instructions =
+        json!({"filename": "Press Notes.txt", "contact": "Ann\nor Bo", "projectDetails": "Spring", "instructions": "Matte", "fax": " "});
+    let r = s
+        .execute("file.package", &json!({"dir": dir.path().join("Out"), "instructions": instructions, "created": "today", "copyFonts": false}))
+        .unwrap();
     let report = std::fs::read_to_string(dir.path().join("Out/Press Notes.txt")).unwrap();
     assert_eq!(r["report"], report);
     let order = [
-        "Printing Instructions", "Contact: Ann", "or Bo", "Project Details: Spring", "Instructions: Matte", "Package report: Report", "Created: today",
-        "Document", "Pages: 1", "Fonts", "Links", "a.svg (ok)", "in the package: Links/a.svg", "Inks", "Print settings", "Preflight:", "Package contents",
-        "Report.designcraft", "Press Notes.txt",
+        "Printing Instructions",
+        "Contact: Ann",
+        "or Bo",
+        "Project Details: Spring",
+        "Instructions: Matte",
+        "Package report: Report",
+        "Created: today",
+        "Document",
+        "Pages: 1",
+        "Fonts",
+        "Links",
+        "a.svg (ok)",
+        "in the package: Links/a.svg",
+        "Inks",
+        "Print settings",
+        "Preflight:",
+        "Package contents",
+        "Report.designcraft",
+        "Press Notes.txt",
     ];
     let mut at = 0;
     for part in order {

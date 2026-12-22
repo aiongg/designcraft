@@ -12,8 +12,6 @@ use crate::{Result, Session};
 
 mod component;
 #[cfg(not(target_arch = "wasm32"))]
-mod names;
-#[cfg(not(target_arch = "wasm32"))]
 mod content;
 #[cfg(not(target_arch = "wasm32"))]
 mod disk;
@@ -25,6 +23,8 @@ pub(super) mod inventory;
 pub(super) mod job;
 #[cfg(not(target_arch = "wasm32"))]
 mod links;
+#[cfg(not(target_arch = "wasm32"))]
+mod names;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) mod options;
 #[cfg(not(target_arch = "wasm32"))]

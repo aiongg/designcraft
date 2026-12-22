@@ -57,8 +57,7 @@ pub(super) struct Used {
 impl Used {
     /// What `d` uses; with `hidden` off, without what only hidden or nonprinting content uses.
     pub(super) fn of(d: &Document, hidden: bool) -> Self {
-        let all: BTreeSet<AssetId> =
-            d.used_assets().into_iter().filter(|id| d.assets.get(id).is_some_and(|a| !a.is_icc_profile())).collect();
+        let all: BTreeSet<AssetId> = d.used_assets().into_iter().filter(|id| d.assets.get(id).is_some_and(|a| !a.is_icc_profile())).collect();
         let Some(objects) = objects(d) else {
             return Used { assets: all, stories: d.stories.keys().copied().collect(), hidden_text: true, ..Used::default() };
         };
@@ -161,7 +160,10 @@ impl Used {
             parts.push((at..end, last));
             at = end;
         }
-        parts.push((at..usize::MAX, if composed.is_overset() || story.frames.is_empty() { Use::Overset } else { parts.last().map_or(Use::Text, |p| p.1) }));
+        parts.push((
+            at..usize::MAX,
+            if composed.is_overset() || story.frames.is_empty() { Use::Overset } else { parts.last().map_or(Use::Text, |p| p.1) },
+        ));
         parts
     }
 

@@ -335,7 +335,9 @@ impl Staging {
     /// The entries of the staging folder, by name.
     fn entries(&self) -> Result<Vec<(String, bool)>> {
         let read = || -> io::Result<Vec<(String, bool)>> {
-            std::fs::read_dir(&self.folder)?.map(|e| e.and_then(|e| Ok((e.file_name().to_string_lossy().into_owned(), e.file_type()?.is_dir())))).collect()
+            std::fs::read_dir(&self.folder)?
+                .map(|e| e.and_then(|e| Ok((e.file_name().to_string_lossy().into_owned(), e.file_type()?.is_dir()))))
+                .collect()
         };
         let mut entries = read().map_err(|e| path_error(&self.folder, e))?;
         entries.sort();

@@ -93,7 +93,10 @@ fn a_book_is_packaged_into_one_folder_with_each_shared_file_once() {
     run(&mut t, "book.open", json!({"path": moved.path().join("Guide/Guide.dcbook")}));
     let listed = run(&mut t, "book.list", json!({}));
     let documents = listed["documents"].as_array().unwrap();
-    assert_eq!(documents.iter().map(|d| d["path"].as_str().unwrap()).collect::<Vec<_>>(), ["Chapter.designcraft", "Chapter 2.designcraft", "End.designcraft"]);
+    assert_eq!(
+        documents.iter().map(|d| d["path"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["Chapter.designcraft", "Chapter 2.designcraft", "End.designcraft"]
+    );
     assert!(documents.iter().all(|d| d["status"] == "available"), "{listed}");
     assert_eq!((&listed["styleSource"], &listed["syncOptions"]["swatches"]), (&json!(2), &json!(false)));
     let inventory = run(&mut t, "package.inventory", json!({"scope": "book"}));

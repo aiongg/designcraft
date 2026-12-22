@@ -61,8 +61,18 @@ impl Random {
     /// Fills `folder` with files, folders and links, none of a name the package needs.
     fn fill(&mut self, folder: &Path, depth: u32) {
         const NAMES: [&str; 12] = [
-            "Links 2", "Annual", "Annual.designcraft.bak", "Instructions", ".designcraft-package-mine", "note.txt", "é.txt", "zz", "Document", "a b",
-            ".hidden", "Annual.indd",
+            "Links 2",
+            "Annual",
+            "Annual.designcraft.bak",
+            "Instructions",
+            ".designcraft-package-mine",
+            "note.txt",
+            "é.txt",
+            "zz",
+            "Document",
+            "a b",
+            ".hidden",
+            "Annual.indd",
         ];
         for name in NAMES {
             let path = folder.join(name);
@@ -114,7 +124,8 @@ fn session(source: &Path) -> Session {
     let fonts = source.join(designcraft_fonts::DOCUMENT_FONTS_FOLDER);
     std::fs::create_dir_all(&fonts).unwrap();
     std::fs::write(fonts.join("own.ttf"), font_with(FAMILY, &['F']).unwrap()).unwrap();
-    std::fs::write(source.join("art.svg"), r##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>"##).unwrap();
+    std::fs::write(source.join("art.svg"), r##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>"##)
+        .unwrap();
     let mut s = Session::new();
     s.execute("file.new", &json!({"width": 100, "height": 100})).unwrap();
     s.execute("file.place", &json!({"path": source.join("art.svg"), "x": 5, "y": 5})).unwrap();
@@ -293,7 +304,11 @@ fn cancelling_at_any_step_leaves_nothing() {
             assert_eq!(tree(base.path()), before, "preparing writes nothing");
             let progress = Arc::new(Progress::default());
             let stop = Arc::clone(&progress);
-            let cancel = Box::new(move |at: usize| if at == n { stop.cancel() });
+            let cancel = Box::new(move |at: usize| {
+                if at == n {
+                    stop.cancel()
+                }
+            });
             let (r, _) = with(Fail::None, Some(cancel), || job.run(&progress));
             match r {
                 Err(e) => {
@@ -317,7 +332,8 @@ fn cancelling_at_any_step_leaves_nothing() {
 fn what_appears_meanwhile_is_not_replaced() {
     let source = tempfile::tempdir().unwrap();
     let mut s = session(source.path());
-    for (way, name) in [(Way::New, "Out/Pkg"), (Way::Into, "Out/Links"), (Way::Into, "Out/annual.idml"), (Way::IntoEmpty, "Out/Pkg/Instructions.txt")] {
+    for (way, name) in [(Way::New, "Out/Pkg"), (Way::Into, "Out/Links"), (Way::Into, "Out/annual.idml"), (Way::IntoEmpty, "Out/Pkg/Instructions.txt")]
+    {
         let (_, steps) = whole(&mut s, way, 0xF00D);
         for n in 0..steps {
             let base = tempfile::tempdir().unwrap();

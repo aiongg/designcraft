@@ -153,9 +153,7 @@ pub fn first_page_components(pdf: &[u8]) -> Option<u8> {
     match space.next::<Name<'_>>()?.as_ref() {
         b"CalGray" => Some(1),
         b"CalRGB" => Some(3),
-        b"ICCBased" => {
-            u8::try_from(space.next::<Stream<'_>>()?.dict().get::<i32>(b"N")?).ok().filter(|n| matches!(n, 1 | 3 | 4))
-        }
+        b"ICCBased" => u8::try_from(space.next::<Stream<'_>>()?.dict().get::<i32>(b"N")?).ok().filter(|n| matches!(n, 1 | 3 | 4)),
         _ => None,
     }
 }
