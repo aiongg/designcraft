@@ -168,7 +168,7 @@ pub(super) fn update_layers(d: &mut Document, old: &BTreeMap<AssetId, String>, c
     if !as_saved.is_empty() && d.has_graphic_layer_options() && !d.drop_layer_options(&as_saved) {
         return Err(too_deep(cmd));
     }
-    let lost = dropped.difference(&as_saved).filter(|id| old.get(id).is_some_and(|was| was == "application/pdf"));
+    let lost = dropped.difference(&as_saved).filter(|id| old.get(*id).is_some_and(|was| was == "application/pdf"));
     Ok(lost.map(|id| format!("{}: the layers of the new version can't be chosen, so it shows them as the file does", name(d, id))).collect())
 }
 
