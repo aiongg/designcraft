@@ -100,7 +100,8 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "{dir?} — the Package dialog (what the package carries, printing instructions), then the folder to create; with dir, packages into it at once (file.package)",
     ),
     ("app.saveSwatches", "Save Swatches for Exchange…", None, "{path?} — write the colour swatches as .ase"),
-    ("app.exportPng", "Export Page as PNG…", Some("Cmd+E"), "{}"),
+    ("app.export", "Export…", Some("Cmd+E"), "{} — choose a format, name and folder; scripts use file.export"),
+    ("app.exportPng", "Export Page as PNG…", None, "{}"),
     (
         "app.exportImages",
         "Export Images…",

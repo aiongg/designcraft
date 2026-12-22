@@ -653,7 +653,10 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.ui.dialog = Some(crate::dialogs::Dialog::new("qrCode", json!({})));
             Ok(Value::Null)
         }
-        "app.exportText" => export_bytes(app, p, "rtf", "file.exportText"),
+        "app.export" => crate::dialogs::export_command::open(app),
+        // From the menu, the options first; with a path, straight to the file.
+        "app.exportText" if p.get("path").is_some() => export_bytes(app, p, "rtf", "file.exportText"),
+        "app.exportText" => crate::dialogs::export_command::open_text(app),
         "app.packageDialog" => {
             // Without a folder, the Package dialog: what the package carries, then the folder.
             let Some(dir) = p.get("dir").and_then(Value::as_str) else {

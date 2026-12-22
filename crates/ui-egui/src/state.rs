@@ -645,6 +645,9 @@ pub struct UiState {
     /// IDML Export Options › Embed Images as last chosen, for this session.
     #[serde(skip)]
     pub idml_embed_images: bool,
+    /// The format (`file.export.formats`) File › Export used last, for this session.
+    #[serde(skip)]
+    pub export_format: String,
     /// File › Export Layouts and Versions…: the last job exported (persisted).
     pub export_batch: Option<designcraft_engine::cmd::export_batch::ExportJob>,
     /// The Preview checkbox of Paragraph/Character Style Options, remembered between openings.
@@ -932,6 +935,7 @@ impl Default for UiState {
             image_export: ImageExportSettings::default(),
             export_use_doc_name: true,
             idml_embed_images: true,
+            export_format: String::new(),
             export_batch: None,
             style_preview: false,
             separations: None,
