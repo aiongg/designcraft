@@ -12,11 +12,11 @@ use designcraft_doc::{ButtonAction, Content, ContentLink, Document, Item, ItemId
 use designcraft_geom::{Affine, Vec2};
 use serde_json::{Value, json};
 
-use super::copies::write;
+use super::copies::{unlink_inside, write};
 use super::identity::{doc_ref, ensure_link_id, now};
 use super::place::without_forced_breaks;
 use super::stamp::{AssetHashes, part_stamps, take, whole};
-use super::status::{Checked, Source, Status, check, children, edit_id, label_of, object_json, parts_of};
+use super::status::{Checked, Source, Status, check, children, label_of, object_json, parts_of};
 use super::styles::{StyleRules, bring, custom_rules};
 use crate::cmd::object::{CopiedFieldNames, CopySource};
 use crate::cmd::{bad, bool_or};
@@ -58,9 +58,8 @@ pub(super) fn update(s: &mut Session, p: &Value) -> Result<Value> {
             if c.status == Status::Missing {
                 return Err(bad(ID, missing(s, &c)));
             }
-            if c.status == Status::Modified || c.edits.iter().any(|p| !c.link.options.preserve.keeps(*p)) {
-                update_ready(s, active, vec![(child, c)], overwrite, &mut report)?;
-            }
+            // Also when nothing says that it changed: the parent's styles may have.
+            update_ready(s, active, vec![(child, c)], overwrite, &mut report)?;
         }
         None => {
             if on_save {
@@ -142,10 +141,7 @@ fn update_ready(s: &mut Session, active: usize, due: Vec<(LinkedObject, Checked)
             continue;
         }
         if !lost.is_empty() {
-            let name = label_of(d, child).unwrap_or_default();
-            let parts = lost.iter().map(|p| edit_id(child, *p)).collect::<Vec<_>>();
-            report.warnings.push(format!("{name}: replaced local edits ({})", parts.join(", ")));
-            report.overwritten.push(name);
+            report.overwritten.push(label_of(d, child).unwrap_or_default());
         }
         jobs.push(job(s, active, child, c)?);
     }
@@ -269,7 +265,10 @@ impl Job {
             notes.extend(crate::cmd::layout::adopt_styles(d, &brought.src, &new)?);
         }
         match self.child {
-            LinkedObject::Item(child) => item_from(d, child, copy, &link)?,
+            LinkedObject::Item(child) => {
+                unlink_inside(d, copy);
+                item_from(d, child, copy, &link)?;
+            }
             LinkedObject::Story(child) => {
                 let from = d.item(copy).and_then(|it| it.text_frame()).map(|t| t.story).ok_or_else(gone)?;
                 move_text(d, from, child)?;

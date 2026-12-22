@@ -50,13 +50,16 @@ pub(super) fn file_save(s: &mut Session, p: &Value) -> Result<Value> {
     if new_identity {
         saved.link_id = crate::cmd::content::identity::new_link_id();
     }
+    // Links elsewhere may name what was undone here: once opened again, the document must not give its ids to others.
+    let ids_taken = saved.next_id < saved.id_base();
+    saved.next_id = saved.id_base();
     crate::cmd::datamerge::refresh_relative_paths(&mut saved, destination);
     // Proxies the background job hasn't made yet are made here, on this thread: the save is
     // synchronous. The document keeps them.
     let proxied = crate::cmd::native_links::with_proxies(&saved, || false);
     let proxies_made = proxied.is_some();
     let saved = proxied.unwrap_or(saved);
-    let changed = links_changed || proxies_made || title_changed || new_identity || saved.data_merge != st.doc.data_merge;
+    let changed = links_changed || proxies_made || title_changed || new_identity || ids_taken || saved.data_merge != st.doc.data_merge;
     let saved = if changed { Arc::new(saved) } else { st.doc.clone() };
     let mut warnings = crate::cmd::native_links::web_save_warnings(&saved);
     let allow_loss = p.get("allowLoss").and_then(Value::as_bool).unwrap_or(false);

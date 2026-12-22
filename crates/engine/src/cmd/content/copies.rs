@@ -104,8 +104,10 @@ impl CopiedLinks {
             // was up to date or edited in the original is so in the copy.
             if matches!(follows, Follows::Copy(_)) {
                 let stamp = |d: &Document, o: LinkedObject, hashes: &mut AssetHashes| part_stamps(d, o, hashes).map(|parts| whole(o, &parts));
-                let current = stamp(src, original, &mut hashes).as_ref() == Some(&link.parent_stamp);
-                link.parent_stamp = if current { stamp(dst, link.parent.object, &mut hashes).unwrap_or_default() } else { String::new() };
+                // Behind its parent, it stays behind the copy.
+                if stamp(src, original, &mut hashes).as_ref() == Some(&link.parent_stamp) {
+                    link.parent_stamp = stamp(dst, link.parent.object, &mut hashes).unwrap_or_default();
+                }
             }
             let before = part_stamps(src, old, &mut hashes).unwrap_or_default();
             let now = part_stamps(dst, new, &mut hashes).unwrap_or_default();
@@ -184,6 +186,22 @@ pub(super) fn write(d: &mut Document, child: LinkedObject, link: Option<ContentL
         LinkedObject::Item(id) => {
             d.update_placed_items(|it| it.id == id, |it| it.content_link.clone_from(&link));
         }
+    }
+}
+
+/// Takes the links out of what the object `id` of `d` holds: its content follows the object's own
+/// parent.
+pub(super) fn unlink_inside(d: &mut Document, id: ItemId) {
+    let mut held = Vec::new();
+    if let Some(it) = d.item(id) {
+        it.walk(&mut |i| {
+            held.extend((i.id != id && i.content_link.is_some()).then_some(LinkedObject::Item(i.id)));
+            held.extend(i.text_frame().map(|t| LinkedObject::Story(t.story)));
+        });
+    }
+    held.retain(|o| link_of(d, *o).is_some());
+    for object in held {
+        write(d, object, None, None);
     }
 }
 

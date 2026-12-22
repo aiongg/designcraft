@@ -219,7 +219,7 @@ fn an_update_keeps_the_parts_it_is_told_to() {
         let it = s.doc().unwrap().doc.item(ItemId(child)).unwrap();
         (it.opacity, it.bounds(), it.alt_text.clone())
     };
-    let edited = look(&s);
+    let (edited, steps) = (look(&s), undo_steps(&s));
     for (keep, opacity, width, alt, lost) in [
         (json!({}), 0.25, 100.0, "theirs", 1),
         (json!({"appearance": true}), 0.75, 100.0, "theirs", 1),
@@ -235,8 +235,9 @@ fn an_update_keeps_the_parts_it_is_told_to() {
         let now = info(&mut s, child);
         assert_eq!(now["status"], "ok", "{keep}");
         assert_eq!(now["localEdits"].as_array().unwrap().is_empty(), keep == json!({}), "what was kept is still an edit: {keep}");
-        run(&mut s, "edit.undo", json!({}));
-        run(&mut s, "edit.undo", json!({}));
+        while undo_steps(&s) > steps {
+            run(&mut s, "edit.undo", json!({}));
+        }
         assert_eq!(look(&s), edited);
     }
     let left = run(&mut s, "content.update", json!({"overwrite": false}));
@@ -411,7 +412,7 @@ fn copies_from_files_snippets_and_libraries_never_follow_an_unrelated_story() {
     run(&mut s, "library.new", json!({}));
     run(&mut s, "library.add", json!({}));
 
-    new(&mut s, 1);
+    new(&mut s, 2);
     let target = s.active_index().unwrap();
     // The same first ids, so that the parent's id names another story here.
     let (_, unrelated) = frame(&mut s, [36.0, 36.0, 136.0, 60.0], "unrelated");
@@ -437,7 +438,7 @@ fn saving_updates_the_links_that_ask_for_it() {
     let mut s = Session::new();
     new(&mut s, 1);
     let (_, parent) = frame(&mut s, [36.0, 36.0, 136.0, 60.0], "one");
-    let mut place = |s: &mut Session, y: f64| run(s, "content.placeAndLink", json!({"story": parent, "x": 200, "y": y}))["story"].as_u64().unwrap();
+    let place = |s: &mut Session, y: f64| run(s, "content.placeAndLink", json!({"story": parent, "x": 200, "y": y}))["story"].as_u64().unwrap();
     let (plain, asks, edited) = (place(&mut s, 0.0), place(&mut s, 100.0), place(&mut s, 200.0));
     run(&mut s, "content.setOptions", json!({"ids": [asks, edited], "options": {"updateOnSave": true, "removeForcedLineBreaks": true}}));
     run(&mut s, "story.setText", json!({"story": edited, "text": "mine"}));

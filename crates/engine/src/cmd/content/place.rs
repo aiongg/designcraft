@@ -7,7 +7,7 @@ use designcraft_doc::{Content, ContentLink, ContentParent, DocRef, Document, FOR
 use designcraft_geom::{Affine, Point, Rect, Vec2};
 use serde_json::{Value, json};
 
-use super::copies::write;
+use super::copies::{unlink_inside, write};
 use super::identity::{doc_ref, ensure_link_id, now};
 use super::styles::{StyleRules, bring, custom_rules};
 use crate::cmd::conveyor::{AfterPlacing, Entry, EntrySource, named};
@@ -257,7 +257,10 @@ fn place(s: &mut Session, entry: &Entry, how: &How, command: &str) -> Result<Val
 /// Links the placed object `id` of `d`, or the story in it, as `link` says.
 fn link_child(d: &mut Document, id: ItemId, source: &EntrySource, link: ContentLink, same: bool) {
     let child = match source.object {
-        LinkedObject::Item(_) => LinkedObject::Item(id),
+        LinkedObject::Item(_) => {
+            unlink_inside(d, id);
+            LinkedObject::Item(id)
+        }
         LinkedObject::Story(_) => match d.item(id).and_then(|it| it.text_frame()) {
             Some(frame) => LinkedObject::Story(frame.story),
             None => return,

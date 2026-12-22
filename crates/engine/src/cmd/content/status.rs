@@ -49,6 +49,9 @@ pub struct ParentFacts {
 #[derive(Clone, Debug)]
 pub struct ParentFile {
     print: Fingerprint,
+    /// Whether an equal size and time say that the file is the same: not for one that was written
+    /// just before it was read.
+    settled: bool,
     id: String,
     objects: HashMap<LinkedObject, Option<ParentFacts>>,
     /// Why the file couldn't be read.
@@ -249,11 +252,12 @@ pub fn parents_to_read(s: &Session) -> Vec<ParentToRead> {
 pub fn read_parent_file(of: &ParentToRead) -> Option<ParentFile> {
     let meta = crate::io::file_metadata(&of.path)?;
     let print = crate::asset_io::fingerprint_from(&meta);
-    let holds = |known: &ParentFile| known.print == print && (known.error.is_some() || of.objects.iter().all(|o| known.objects.contains_key(o)));
+    let holds = |known: &ParentFile| known.settled && known.print == print && (known.error.is_some() || of.objects.iter().all(|o| known.objects.contains_key(o)));
     if of.known.as_ref().is_some_and(holds) {
         return None;
     }
-    let failed = |error: String| ParentFile { print, id: String::new(), objects: HashMap::new(), error: Some(error) };
+    let settled = crate::cmd::links::settled(&print);
+    let failed = |error: String| ParentFile { print, settled, id: String::new(), objects: HashMap::new(), error: Some(error) };
     if print.size > MAX_PARENT_BYTES {
         return Some(failed("the parent file is too large to check".into()));
     }
@@ -265,7 +269,7 @@ pub fn read_parent_file(of: &ParentToRead) -> Option<ParentFile> {
     crate::cmd::native_links::absolute_links(&mut d, Some(&of.path));
     let mut assets = AssetHashes::new();
     let objects = of.objects.iter().map(|o| (*o, facts_of(&d, *o, part_stamps(&d, *o, &mut assets).as_ref()))).collect();
-    Some(ParentFile { print, id: d.link_id, objects, error: None })
+    Some(ParentFile { print, settled, id: d.link_id, objects, error: None })
 }
 
 impl Session {
@@ -389,7 +393,7 @@ pub(super) fn local_edits(s: &mut Session, i: usize, child: LinkedObject, link: 
 }
 
 /// The key of a changed part in a result: a story has its text alone.
-pub(super) fn edit_id(child: LinkedObject, part: LinkPart) -> &'static str {
+fn edit_id(child: LinkedObject, part: LinkPart) -> &'static str {
     if matches!(child, LinkedObject::Story(_)) { "text" } else { part.id() }
 }
 
