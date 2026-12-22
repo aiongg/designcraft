@@ -298,7 +298,8 @@ pub struct Deco {
     pub path: Option<designcraft_geom::BezPath>,
     /// Shown on screen only (not printed or exported).
     pub nonprinting: bool,
-    /// Set to overprint (a paragraph rule, shading or border, or the gaps of a rule or border).
+    /// Set to overprint (a paragraph rule, shading or border, the gaps of a rule or border, or the
+    /// footnote rule).
     pub overprint: bool,
     /// The paragraphs (story indices, as [`Line::para`]) a rule, shading or border belongs to;
     /// `None` for the frame's own (column rules, the footnote separator).
