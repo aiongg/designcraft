@@ -1,15 +1,19 @@
 //! `file.printLayout`: where a print job's sheets land on the paper, worked out from the page boxes of the PDF the job
 //! sends ([`page_sheets`]). Nothing is drawn, exported or sent.
 
-use designcraft_doc::{Document, OutputKind};
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use designcraft_doc::Document;
 use designcraft_geom::{Affine, Rect};
 use designcraft_pdf::sheets::{cut, place_on_paper};
 use designcraft_pdf::{PageSheet, PdfOptions, page_sheets};
 use serde_json::{Value, json};
 
 use super::color::{ColorMode, ColorPlan};
+use super::selection::{self, Jobs};
 use super::separation::Film;
-use super::{PageOrder, build_job, run};
+use super::{PageOrder, build_job, run, scope};
 use crate::cmd::{bad, export, str_param};
 use crate::{EngineError, Result, Session};
 
@@ -55,6 +59,18 @@ impl PrintPaper {
     }
 }
 
+/// The document whose pages a print with the parameters `p` draws, for a preview of them: `doc`, or a copy with the parent
+/// pages laid after its own ([`Document::laid_parent_pages`]) or with the layers and non-printing objects that print shown.
+/// Guides that print are not in it.
+pub fn drawn_document(doc: &Arc<Document>, p: &Value) -> Result<Arc<Document>> {
+    let printed = selection::printed_document(doc, p)?;
+    let scoped = match scope::scope("file.print", p)?.document(&printed) {
+        Cow::Borrowed(_) => None,
+        Cow::Owned(scoped) => Some(Arc::new(scoped)),
+    };
+    Ok(scoped.unwrap_or(printed))
+}
+
 /// `file.printLayout`. The parameters are read by the functions `file.print` reads them with, in the same order, so the
 /// ones that command refuses are refused here in the same words, under this command's name.
 pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
@@ -65,14 +81,14 @@ pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
 }
 
 fn layout(s: &Session, given: &Value) -> Result<Value> {
-    let p = &export::effective_params(s, "file.print", OutputKind::Print, given)?;
-    let doc = &s.doc()?.doc;
+    let p = &selection::params(s, given)?;
+    let doc = &selection::printed_document(&s.doc()?.doc, p)?;
     let colors = ColorPlan::parse("file.print", p)?;
     let opts = export::options(&colors.apply(p), doc.page_count())?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, String::new(), craft_print::backend())?;
     let film = run::check(p, &job)?.separation.film;
-    let (sheets, skipped_hidden) = job_sheets(doc, p, &opts, &order)?;
+    let (sheets, jobs) = job_sheets(doc, p, &opts, &order)?;
     let shown = shown_sheet(p, sheets.len())?;
     let sheet = sheets.get(shown).ok_or_else(|| bad(ID, "nothing to print"))?;
     let given_paper = paper(p)?;
@@ -97,23 +113,24 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
         "sheets": [entry],
         "sheetCount": sheets.len(),
         "pageCount": sheets.iter().map(|sheet| sheet.pages.len()).sum::<usize>(),
-        "skippedHidden": skipped_hidden,
+        "skippedHidden": jobs.skipped_hidden,
+        "skippedBlank": jobs.skipped_blank.iter().map(|&page| selection::position(doc, page)).collect::<Vec<_>>(),
+        "sizes": jobs.sizes,
         "warnings": warnings,
         // PRT-P05: the limits and offsets of a custom paper size.
         "custom": null,
     }))
 }
 
-/// The sheets of every job `p` asks for, in the order they print, and how many pages were left out because their spread is
-/// hidden.
-fn job_sheets(doc: &Document, p: &Value, opts: &PdfOptions, order: &PageOrder) -> Result<(Vec<PageSheet>, usize)> {
-    let (jobs, skipped) = run::visible_jobs(doc, p, opts, order)?;
+/// The sheets of every job `p` asks for, in the order they print, and the jobs.
+fn job_sheets(doc: &Document, p: &Value, opts: &PdfOptions, order: &PageOrder) -> Result<(Vec<PageSheet>, Jobs)> {
+    let jobs = selection::visible_jobs(doc, p, opts, order)?;
     let mut sheets = Vec::new();
-    for (_, pages) in jobs {
-        let opts = PdfOptions { pages, ..opts.clone() };
+    for (_, pages) in &jobs.list {
+        let opts = PdfOptions { pages: pages.clone(), ..opts.clone() };
         sheets.extend(page_sheets(doc, &opts).map_err(|e| bad(ID, e.to_string()))?);
     }
-    Ok((sheets, skipped))
+    Ok((sheets, jobs))
 }
 
 /// The 0-based sheet `previewSheet` (1-based, the first when left out) names; a number past either end is the nearest one.
@@ -150,7 +167,7 @@ fn sheet_entry(
     let entry = json!({
         "number": number,
         "pages": sheet.pages.iter().map(|&page| doc.page_name(page)).collect::<Vec<_>>(),
-        "positions": sheet.pages.iter().map(|page| page + 1).collect::<Vec<_>>(),
+        "positions": sheet.pages.iter().map(|&page| selection::position(doc, page)).collect::<Vec<_>>(),
         "pageBoxes": page_boxes,
         "trim": xywh(on_paper(sheet.trim)),
         "bleed": xywh(on_paper(sheet.bleed)),

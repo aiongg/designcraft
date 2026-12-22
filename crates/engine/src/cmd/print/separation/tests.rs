@@ -142,6 +142,27 @@ fn each_ink_prints_on_a_grey_page_of_its_own_unless_the_job_or_the_document_leav
     assert!(refusal(&mut s, with("inks", json!(none))).contains("no page has ink"));
 }
 
+/// A spot under an opacity or a soft shadow keeps its plate. The flattener makes a process-colour
+/// picture of it, and the job says so.
+#[test]
+fn a_spot_with_an_effect_stays_on_its_plate_unless_the_job_flattens() {
+    let mut s = session(1);
+    let sheer = fill(&mut s, [10.0, 10.0, 50.0, 50.0], "Gold");
+    s.execute("object.opacity", &json!({"ids": [sheer], "opacity": 0.5})).unwrap();
+    let shaded = fill(&mut s, [10.0, 70.0, 50.0, 110.0], "Gold");
+    s.execute("object.dropShadow", &json!({"ids": [shaded], "on": true})).unwrap();
+    let mut job = json!({"colorMode": "separations", "plateResolution": 150});
+    let (pdf, result) = printed(&mut s, job.clone());
+    assert_eq!(plates(&result, 0), ["Black", "Gold"], "the shadow is black: {result}");
+    let gold = Seen::new(&pdf, 1);
+    let [sheer, shaded] = [CYAN, GOLD].map(|at| gold.at(at)[0]);
+    assert!(shaded < 10 && (100..160).contains(&sheer), "the solid and half of it: {shaded} {sheer}");
+
+    job["flatten"] = json!("high");
+    let (_, result) = printed(&mut s, job);
+    assert!(!plates(&result, 0).contains(&"Gold") && mentions(&result, "spot inks in them print as process"), "{result}");
+}
+
 /// S05, S06, S16.
 #[test]
 fn flip_and_negative_turn_plates_and_grey_pages_and_a_blank_page_prints_nothing() {

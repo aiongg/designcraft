@@ -14,7 +14,7 @@ use craft_ui_widgets::runtime::env::{Direction, WordsOverride, with_env};
 use serde_json::{Value, json};
 
 use super::preview::{self, Preview};
-use super::{ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, forget_printer, listed, marks_bleed, system_printer};
+use super::{ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, forget_printer, general, listed, marks_bleed, separations, system_printer};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
@@ -63,6 +63,9 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
     settle(&mut d, ctx);
+    if let Some(said) = separations::settle(app, &mut d) {
+        announce(ctx, said, Politeness::Polite);
+    }
     let status = tr(&d.s("status"));
     if std::mem::take(&mut d.announce_status) && !status.is_empty() {
         announce(ctx, status.clone(), Politeness::Polite);
@@ -172,8 +175,15 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     }
     if let Some(id) = hosted.requests_mut().take_action() {
         (current.action)(app, &mut d, &id);
+        // The action opened another dialog, which holds this draft.
+        if app.ui.dialog.as_ref().is_some_and(|open| open.id != ID) {
+            return host.close(ctx);
+        }
         d.fields.remove("status");
         ctx.request_repaint();
+    }
+    if let Some(said) = general::range_announcement(app, &before, &d) {
+        announce(ctx, said, Politeness::Polite);
     }
     let shown = hosted.json_fields().and_then(|fields| fields["section"].as_str().map(str::to_owned));
     if let Some(picked) = specs.iter().find(|spec| Some(tr(spec.label)) == shown).filter(|spec| spec.id != current.id) {

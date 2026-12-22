@@ -147,7 +147,7 @@ Kind: **F** feature · **U** UI/UX · **T** typography · **FF** file format · 
 - **Doc:** [file-format-parity.md](file-format-parity.md)
 
 ### 10. Printing (H, F)
-- **Missing:** PostScript, separations to device, print presets, or trapping.
+- **Missing:** PostScript, print presets, or trapping.
 - **Have:** `file.print` exports selected pages/spreads with marks and bleed, then submits through
   craft-print: CUPS on macOS/Linux and the Windows PDF raster spooler. The Print dialog has sections,
   a preview, a summary, the printer's own options on CUPS, and settings kept with the document. Physical

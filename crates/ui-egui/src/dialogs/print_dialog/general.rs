@@ -1,23 +1,88 @@
-//! Print › General: copies, the pages and their order.
+//! Print › General: copies, the pages and their order, and what of the document prints on them.
+//!
+//! Draft fields besides the `file.print` keys: `range` (all, current, range or layouts; `pages` holds the text for range),
+//! `guidesOn` for the guides check box, [`GUIDES`] for the kinds of guides it stands for and [`CURRENT_PAGE`], the page
+//! Current Page prints.
 
-use craft_ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind};
+use craft_ui::patterns::form_dialogs::{DialogFields, Enable, FieldValue, Param, ParamKind};
+use craft_ui::runtime::env::Label;
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::layout_components::Row;
+use designcraft_doc::Document;
+use designcraft_doc::page_range::{PageNumbering, format_page_range};
+use designcraft_engine::cmd::{page_sizes, print_range};
+use designcraft_geom::format_measure;
 use serde_json::{Value, json};
 
 use super::host::choice;
 use super::{SectionSpec, print_choice, seed_field};
 use crate::DesignApp;
-use crate::dialogs::Dialog;
+use crate::dialogs::{Dialog, typed_page_numbering};
+use crate::i18n::tr;
+
+const ID: &str = "general";
+/// The 0-based page that was current when the dialog opened; missing when none was.
+const CURRENT_PAGE: &str = "_currentPage";
+/// The guides the check box prints, as `file.print` takes them.
+const GUIDES: &str = "_guides";
+/// The button that fills the range with every page of one size.
+const SAME_SIZE: &str = "sameSize";
+
+const LAYERS: [(&str, &str); 3] = [("visiblePrintable", "Visible & Printable Layers"), ("visible", "Visible Layers"), ("all", "All Layers")];
 
 pub(super) const SECTION: SectionSpec = SectionSpec {
-    keys: &["copies", "collate", "pages", "layouts", "separateJobs", "sequence", "reverseOrder", "spreads"],
+    keys: &[
+        "copies",
+        "collate",
+        "pages",
+        "layouts",
+        "separateJobs",
+        "separateSizes",
+        "parentPages",
+        "sequence",
+        "reverseOrder",
+        "spreads",
+        "printBlankPages",
+        "layers",
+        "nonPrinting",
+        "guides",
+    ],
     seed,
     params,
     check,
-    ..SectionSpec::new("general", "General", rows)
+    verify: |app, d| if d.s("range") == "range" && !prints_parents(d) { chosen(app, d).and_then(Result::err) } else { None },
+    action,
+    ..SectionSpec::new(ID, "General", rows)
 };
+
+/// Notes the page Current Page prints: the one shown now, whatever is shown later.
+pub(super) fn note_current_page(app: &DesignApp, d: &mut Dialog) {
+    if let Some(page) = crate::canvas::current_page(app) {
+        d.fields.insert(CURRENT_PAGE.into(), json!(page));
+    }
+}
+
+fn current_page(d: &Dialog) -> Option<usize> {
+    d.fields.get(CURRENT_PAGE).and_then(Value::as_u64).and_then(|page| usize::try_from(page).ok())
+}
+
+/// Puts the guides the View menu shows into the job's `params`, when the box asks for guides: the engine doesn't know them.
+pub(super) fn add_view_guides(app: &DesignApp, d: &Dialog, params: &mut Value) {
+    if d.b("guidesOn") {
+        params["guides"] = json!({"rulers": app.ui.guides, "baselineGrid": app.ui.baseline_grid});
+    }
+}
+
+/// Whether the job prints parent pages: the check box, or a list of names from a script.
+fn prints_parents(d: &Dialog) -> bool {
+    d.b("parentPages") || d.fields.get("parentPages").is_some_and(Value::is_array)
+}
+
+/// Whether the job prints plates, which take every page and no guides.
+fn separates(d: &Dialog) -> bool {
+    d.s("colorMode") == "separations"
+}
 
 /// The names of the active document's alternate layouts, none when it has only one.
 fn layouts(app: &DesignApp) -> Vec<String> {
@@ -25,36 +90,220 @@ fn layouts(app: &DesignApp) -> Vec<String> {
     if names.len() > 1 { names } else { Vec::new() }
 }
 
-fn rows(app: &mut DesignApp, _: &Dialog) -> Vec<Param> {
-    let lang = app.ui.language.as_str();
-    let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
-    let layouts = layouts(app);
-    let mut ranges = vec![("all", "All"), ("range", "Range:")];
-    if !layouts.is_empty() {
-        ranges.push(("layouts", "Layouts:"));
+/// The 0-based pages the Pages group chooses, or why its range is refused; `None` without a document or a current page.
+fn chosen(app: &DesignApp, d: &Dialog) -> Option<Result<Vec<usize>, String>> {
+    let doc = &app.session.active()?.doc;
+    Some(match d.s("range").as_str() {
+        "range" => print_range(doc, &d.s("pages"), typed_page_numbering(app)),
+        "current" => Ok(vec![current_page(d)?]),
+        "layouts" => {
+            let names = d.fields.get("layouts").and_then(Value::as_array);
+            let ticked = |name: &str| names.is_some_and(|names| names.iter().any(|n| n.as_str() == Some(name)));
+            Ok(doc.layouts().iter().filter(|layout| ticked(&layout.name)).flat_map(|layout| layout.start..layout.end).collect())
+        }
+        _ => Ok((0..doc.page_count()).collect()),
+    })
+}
+
+/// The line under the range: how many pages (or spreads) it names and how it names them, or what is wrong with it.
+fn range_note(app: &DesignApp, d: &Dialog) -> Option<String> {
+    let text = |s: &str| tr(&app.ui.language, s).to_owned();
+    if prints_parents(d) {
+        return Some(text("Range is not used for parent pages"));
     }
+    if d.s("range") != "range" {
+        return None;
+    }
+    let pages = match chosen(app, d)? {
+        Ok(pages) => pages,
+        Err(why) => return Some(format!("{} {why}", text("Error:"))),
+    };
+    let doc = &app.session.active()?.doc;
+    let (count, one, many) = if d.b("spreads") {
+        let spreads: std::collections::BTreeSet<usize> = pages.iter().filter_map(|&page| doc.page_loc(page)).map(|(si, _)| si).collect();
+        (spreads.len(), "1 spread", "{count} spreads")
+    } else {
+        (pages.len(), "1 page", "{count} pages")
+    };
+    let count = if count == 1 { text(one) } else { text(many).replace("{count}", &count.to_string()) };
+    let numbering = match typed_page_numbering(app) {
+        PageNumbering::Section => "Section page numbers (Preferences › General › Page Numbering)",
+        PageNumbering::Absolute => "Absolute page numbers (Preferences › General › Page Numbering)",
+    };
+    Some(format!("{count} · {}", text(numbering)))
+}
+
+/// What to say through the polite live region when an edit turned `before` into `after`: the new line under the range.
+pub(super) fn range_announcement(app: &DesignApp, before: &Dialog, after: &Dialog) -> Option<String> {
+    let watched = ["range", "pages", "spreads", "parentPages"];
+    if watched.iter().all(|key| before.fields.get(*key) == after.fields.get(*key)) {
+        return None;
+    }
+    range_note(app, after).filter(|note| range_note(app, before).as_ref() != Some(note))
+}
+
+/// The size of the first page the range names (of the current page when it names none), and the pages of `doc` of that size:
+/// with Spreads the first page of each spread. `None` when every page has it, or the range is refused.
+fn same_size(app: &DesignApp, d: &Dialog, doc: &Document) -> Option<(f64, f64, Vec<usize>)> {
+    let first = if d.s("pages").trim().is_empty() { current_page(d)? } else { *chosen(app, d)?.ok()?.first()? };
+    let spreads = d.b("spreads");
+    let sizes = page_sizes(doc, None, spreads);
+    if sizes.len() < 2 {
+        return None;
+    }
+    let size = sizes.into_iter().find(|size| size.pages.contains(&first))?;
+    let mut pages = size.pages;
+    if spreads {
+        for page in &mut pages {
+            *page = doc.first_page_of_spread(doc.page_loc(*page)?.0);
+        }
+        pages.dedup();
+    }
+    Some((size.width, size.height, pages))
+}
+
+fn action(app: &mut DesignApp, d: &mut Dialog, id: &str) {
+    if id != SAME_SIZE {
+        return;
+    }
+    let Some(st) = app.session.active() else { return };
+    if let Some((.., pages)) = same_size(app, d, &st.doc) {
+        d.fields.insert("pages".into(), json!(format_page_range(&st.doc, &pages, typed_page_numbering(app))));
+    }
+}
+
+fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     let mut rows = vec![
-        Param::new("copies", tr("Copies:"), ParamKind::int(Some(1), Some(999), 1)),
-        Param::new("collate", tr("Collate"), ParamKind::bool(true)),
-        Param::new("range", tr("Pages:"), choice(lang, &ranges, ParamKind::radio)),
-        Param::new("pages", tr("Pages:"), ParamKind::text("1")).under_option("range").beside_previous().hide_caption().enabled_when("range", "range"),
+        Param::new("copies", tr(&app.ui.language, "Copies:").to_owned(), ParamKind::int(Some(1), Some(999), 1)),
+        Param::new("collate", tr(&app.ui.language, "Collate").to_owned(), ParamKind::bool(true)),
+    ];
+    rows.extend(page_rows(app, d));
+    rows.extend(order_rows(&app.ui.language));
+    rows.extend(option_rows(app, d));
+    rows
+}
+
+/// The Pages group: which pages, and jobs by layout and size.
+fn page_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
+    let lang = app.ui.language.as_str();
+    let text = |s: &str| tr(lang, s).to_owned();
+    // The notes are worked out from the document, so only while they show.
+    let shown = d.s("section") == ID;
+    let doc = app.session.active().map(|st| &st.doc);
+    let layouts = layouts(app);
+    let current = current_page(d).zip(doc).filter(|(page, doc)| *page < doc.page_count()).map(|(page, doc)| {
+        let name = doc.page_name(page);
+        let named = if layouts.is_empty() { name } else { format!("{}:{name}", doc.layouts()[doc.layout_of(page)].name) };
+        text("Current Page: {page}").replace("{page}", &named)
+    });
+    let mut ranges: Vec<(String, Label)> = vec![
+        ("all".into(), text("All").into()),
+        ("current".into(), current.clone().unwrap_or_else(|| text("Current Page")).into()),
+        ("range".into(), text("Range:").into()),
     ];
     if !layouts.is_empty() {
-        rows.push(layouts_row(tr("Layouts:"), layouts).enabled_when("range", "layouts"));
-        rows.push(Param::new("separateJobs", tr("Print each layout separately"), ParamKind::bool(false)).enabled_when("range", "layouts"));
+        ranges.push(("layouts".into(), text("Layouts:").into()));
     }
+    let of_pages = |row: Param| row.enabled_when("parentPages", false);
+    let mut range = of_pages(Param::new("range", text("Pages:"), ParamKind::radio(ranges, None)));
+    if current.is_none() {
+        range = range.disabled_option("current", text("No page is current while a parent page is open"));
+    }
+    if prints_parents(d) {
+        range = range.tooltip(text("Range is not used for parent pages"));
+    }
+    let forms = text("Pages to print, such as 3, 1-8, 1, 3-8, 11-, -11, +11, Sec2:7 or PartB:7-");
+    let mut rows = vec![
+        range,
+        of_pages(Param::new("pages", text("Pages:"), ParamKind::text("1")))
+            .under_option("range")
+            .beside_previous()
+            .hide_caption()
+            .tooltip(forms)
+            .enabled_when("range", "range"),
+    ];
+    if let Some(note) = shown.then(|| range_note(app, d)).flatten() {
+        rows.push(Param::content_line("rangeNote", note));
+    }
+    if d.s("range") == "range" && !prints_parents(d) && shown {
+        let size = doc.and_then(|doc| same_size(app, d, doc));
+        let one_size = doc.is_none_or(|doc| page_sizes(doc, None, d.b("spreads")).len() < 2);
+        let note = match &size {
+            Some((width, height, _)) => {
+                let size = format!("{} x {}", format_measure(*width, d.unit), format_measure(*height, d.unit));
+                text("Page size: {size}").replace("{size}", &size)
+            }
+            None if one_size => text("All pages are the same size"),
+            None => text("Name a page in Range to select the pages of its size"),
+        };
+        let mut row = Param::content_line("sameSizeNote", note)
+            .action(SAME_SIZE, text("Select pages of this size"))
+            .tooltip(text("Fill Range with every page the same size as the first page in Range"));
+        if size.is_none() {
+            row.enable = Enable::Off;
+        }
+        rows.push(row);
+    }
+    if !layouts.is_empty() {
+        rows.push(of_pages(layouts_row(text("Layouts:"), layouts)).enabled_when("range", "layouts"));
+        rows.push(of_pages(Param::new("separateJobs", text("Print each layout separately"), ParamKind::bool(false))).enabled_when("range", "layouts"));
+    }
+    let mixed = || {
+        let pages = chosen(app, d)?.ok()?;
+        Some(page_sizes(doc?, Some(&pages), d.b("spreads")).len() > 1)
+    };
+    let mixed = shown && !prints_parents(d) && mixed().unwrap_or(false);
+    rows.push(Param::new("separateSizes", text("Print each page size as its own job"), ParamKind::bool(false)).shown(mixed));
+    let mut parents = Param::new("parentPages", text("Print Parent Pages"), ParamKind::bool(false));
+    if doc.is_none_or(|doc| doc.parents.is_empty()) {
+        parents = parents.tooltip(text("The document has no parent pages"));
+        parents.enable = Enable::Off;
+    }
+    rows.push(parents);
+    rows
+}
+
+fn order_rows(lang: &str) -> [Param; 4] {
     let sequences = [("all", "All"), ("odd", "Odd Pages"), ("even", "Even Pages")];
-    rows.extend([
-        Param::section(tr("Page Order")),
+    [
+        Param::section(tr(lang, "Page Order").to_owned()),
         // Odd and even are positions of single pages, which a job of spreads has none of.
-        Param::new("sequence", tr("Sequence:"), choice(lang, &sequences, ParamKind::choice)).enabled_when("spreads", false),
-        Param::new("reverseOrder", tr("Reverse Order"), ParamKind::bool(false)),
-        Param::new("spreads", tr("Spreads"), ParamKind::bool(false)).on_change(|fields| {
+        Param::new("sequence", tr(lang, "Sequence:").to_owned(), choice(lang, &sequences, ParamKind::choice)).enabled_when("spreads", false),
+        Param::new("reverseOrder", tr(lang, "Reverse Order").to_owned(), ParamKind::bool(false)),
+        Param::new("spreads", tr(lang, "Spreads").to_owned(), ParamKind::bool(false)).on_change(|fields| {
             if fields.bool("spreads") == Some(true) {
                 fields.set("sequence", "all");
             }
         }),
-    ]);
+    ]
+}
+
+/// The Options group: what prints of the pages.
+fn option_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
+    let lang = app.ui.language.as_str();
+    let text = |s: &str| tr(lang, s).to_owned();
+    let mut blank = Param::new("printBlankPages", text("Print Blank Pages"), ParamKind::bool(true));
+    let mut guides = Param::new("guidesOn", text("Print Visible Guides and Baseline Grids"), ParamKind::bool(false));
+    let plates = separates(d);
+    if plates {
+        let why = text("Separations print every page, without guides");
+        blank = blank.tooltip(why.clone());
+        blank.enable = Enable::Off;
+        guides = guides.tooltip(why);
+        guides.enable = Enable::Off;
+    }
+    let mut rows = vec![
+        Param::section(text("Options")),
+        blank,
+        Param::new("layers", text("Print Layers:"), choice(lang, &LAYERS, ParamKind::choice)),
+        Param::new("nonPrinting", text("Print Non-printing Objects"), ParamKind::bool(false)),
+        guides,
+    ];
+    if plates {
+        rows.push(Param::content_line("platesNote", text("Separations print every page, without guides")));
+    } else if d.b("guidesOn") && !app.ui.guides && !app.ui.baseline_grid {
+        rows.push(Param::content_line("guidesNote", text("Show guides or the baseline grid in the View menu to print them")));
+    }
     rows
 }
 
@@ -92,29 +341,65 @@ fn ticked(fields: &DialogFields) -> Vec<String> {
 }
 
 fn seed(d: &mut Dialog, p: &Value) {
-    for key in ["copies", "collate", "sequence", "reverseOrder", "spreads"] {
+    for key in ["copies", "collate", "sequence", "reverseOrder", "spreads", "printBlankPages", "layers", "nonPrinting"] {
         seed_field(d, p, key);
+    }
+    if let Some(guides) = p.get("guides").filter(|v| !v.is_null()) {
+        let on = |key: &str| guides == &json!(true) || guides.get(key) == Some(&json!(true));
+        let kinds = json!({"rulers": on("rulers"), "baselineGrid": on("baselineGrid")});
+        d.fields.insert("guidesOn".into(), json!(on("rulers") || on("baselineGrid")));
+        d.fields.insert(GUIDES.into(), kinds);
     }
 }
 
+/// Copies and order are always sent; a key of the Options group only when it isn't the default.
 fn params(d: &Dialog, p: &mut Value) {
     let spreads = d.b("spreads");
     p["copies"] = json!(d.n("copies").unwrap_or(1.0).max(1.0) as u64);
     p["collate"] = d.fields.get("collate").filter(|v| !v.is_null()).cloned().unwrap_or(json!(true));
-    p["pages"] = if d.s("range") == "range" { json!(d.s("pages")) } else { Value::Null };
-    if d.s("range") == "layouts" {
-        p["layouts"] = d.fields.get("layouts").cloned().unwrap_or_else(|| json!([]));
-        p["separateJobs"] = json!(d.b("separateJobs"));
+    p["pages"] = Value::Null;
+    if prints_parents(d) {
+        p["parentPages"] = d.fields.get("parentPages").cloned().unwrap_or_default();
+    } else {
+        match d.s("range").as_str() {
+            "range" => p["pages"] = json!(d.s("pages")),
+            // By position: a page's name may be another page's too.
+            "current" => p["pages"] = current_page(d).map_or(Value::Null, |page| json!(format!("+{}", page + 1))),
+            "layouts" => {
+                p["layouts"] = d.fields.get("layouts").cloned().unwrap_or_else(|| json!([]));
+                p["separateJobs"] = json!(d.b("separateJobs"));
+            }
+            _ => {}
+        }
+    }
+    if d.b("separateSizes") {
+        p["separateSizes"] = json!(true);
     }
     p["sequence"] = if spreads { json!("all") } else { print_choice(d, "sequence", json!("all")) };
     p["reverseOrder"] = json!(d.b("reverseOrder"));
     p["spreads"] = json!(spreads);
+    for (key, default) in [("printBlankPages", json!(true)), ("layers", json!("visiblePrintable")), ("nonPrinting", json!(false))] {
+        let value = print_choice(d, key, default.clone());
+        if value != default {
+            p[key] = value;
+        }
+    }
+    if d.b("guidesOn") {
+        p["guides"] = d.fields.get(GUIDES).cloned().unwrap_or_else(|| json!({"rulers": false, "baselineGrid": false}));
+    }
 }
 
 fn check(d: &Dialog) -> Option<String> {
     copies_error(d).or_else(|| {
+        if prints_parents(d) {
+            return None;
+        }
         let none = d.fields.get("layouts").is_none_or(|v| v.as_array().is_some_and(Vec::is_empty));
-        (d.s("range") == "layouts" && none).then(|| "Choose at least one layout.".to_string())
+        match d.s("range").as_str() {
+            "layouts" if none => Some("Choose at least one layout.".to_string()),
+            "current" if current_page(d).is_none() => Some("No page is current while a parent page is open".to_string()),
+            _ => None,
+        }
     })
 }
 

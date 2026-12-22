@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use designcraft_doc::{Document, OutputKind};
+use designcraft_doc::Document;
 use designcraft_geom::format_measure;
 use designcraft_pdf::PdfOptions;
 use serde_json::{Value, json};
@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 use super::color::{self, ColorMode, ColorPlan, Handling};
 use super::graphics::{Fonts, SendData};
 use super::separation::Pages;
-use super::{PageOrder, build_job, run};
+use super::selection::{self, Jobs};
+use super::{PageOrder, bool_opt, build_job, run, scope};
 use crate::cmd::{export, str_param};
 use crate::{Result, Session};
 
@@ -48,8 +49,7 @@ pub(super) struct SummaryCx<'a> {
     pub(super) checked: &'a run::Checked,
     pub(super) order: &'a PageOrder,
     pub(super) job: &'a craft_print::Job,
-    /// The 0-based pages of every job, in the order they print.
-    pub(super) pages: &'a [usize],
+    pub(super) jobs: &'a Jobs,
     /// How many PDF pages the jobs have together: a spread is one when spreads print.
     pub(super) sheets: usize,
 }
@@ -79,21 +79,23 @@ const GROUPS: &[(&str, &str, Lines)] = &[
 /// `file.printSummary`. The parameters are read by the functions `file.print` reads them with, in the
 /// same order, so what that command refuses is refused here with its message.
 pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
-    let p = &export::effective_params(s, "file.print", OutputKind::Print, given)?;
-    let doc = &s.doc()?.doc;
-    let page_count = doc.page_count();
+    let p = &selection::params(s, given)?;
+    let doc = &selection::printed_document(&s.doc()?.doc, p)?;
     let colors = ColorPlan::parse("file.print", p)?;
-    let opts = export::options(&colors.apply(p), page_count)?;
+    let opts = export::options(&colors.apply(p), doc.page_count())?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, doc.title.clone(), craft_print::backend())?;
-    let (mut pages, mut sheets) = (Vec::new(), 0);
     let checked = &run::check(p, &job)?;
-    for (_, resolved) in run::visible_jobs(doc, p, &opts, &order)?.0 {
-        let sheet_opts = PdfOptions { pages: resolved.clone(), spreads: opts.spreads, ..PdfOptions::default() };
-        sheets += designcraft_pdf::sheet_spreads(doc, &sheet_opts).len();
-        pages.extend(resolved.unwrap_or_else(|| (0..page_count).collect()));
-    }
-    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, pages: &pages, sheets };
+    let jobs = &selection::visible_jobs(doc, p, &opts, &order)?;
+    let sheets: usize = jobs
+        .list
+        .iter()
+        .map(|(_, pages)| {
+            let sheet_opts = PdfOptions { pages: pages.clone(), spreads: opts.spreads, ..PdfOptions::default() };
+            designcraft_pdf::sheet_spreads(doc, &sheet_opts).len()
+        })
+        .sum();
+    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, jobs, sheets };
     let mut groups = Vec::new();
     for (id, label, lines) in GROUPS {
         let lines = lines(&cx)?;
@@ -125,8 +127,20 @@ fn lines_general(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     let layouts: Option<Vec<String>> = cx.params.get("layouts").and_then(|v| serde_json::from_value(v.clone()).ok());
     // The range as typed: page names are positions by the time the job reads them.
     let typed = str_param(cx.given, "pages").map(str::trim).filter(|text| !text.is_empty() && layouts.is_none());
+    let count = if cx.sheets == 1 { "1 page".to_owned() } else { format!("{} pages", cx.sheets) };
+    let blank = match cx.jobs.skipped_blank.len() {
+        0 => None,
+        1 => Some("1 blank page skipped".to_owned()),
+        n => Some(format!("{n} blank pages skipped")),
+    };
+    let pages = match (typed, blank) {
+        (None, None) => cx.sheets.to_string(),
+        (Some(text), None) => format!("{} ({text})", cx.sheets),
+        (None, Some(blank)) => format!("{count} ({blank})"),
+        (Some(text), Some(blank)) => format!("{count} ({text}; {blank})"),
+    };
     let mut lines = vec![
-        Line::new("pages", "Pages", typed.map_or_else(|| cx.sheets.to_string(), |text| format!("{} ({text})", cx.sheets))),
+        Line::new("pages", "Pages", pages),
         Line::new("sequence", "Sequence", cx.order.sequence_label()),
         Line::on_off("reverseOrder", "Reverse order", cx.order.reversed()),
         Line::on_off("spreads", "Spreads", cx.opts.spreads),
@@ -137,6 +151,29 @@ fn lines_general(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
             lines.push(Line::on_off("separateJobs", "Print each layout separately", true));
         }
     }
+    let p = cx.params;
+    if bool_opt("file.print", p, "separateSizes", false)? {
+        lines.push(Line::on_off("separateSizes", "Print each page size as its own job", true));
+    }
+    match p.get("parentPages") {
+        Some(Value::Bool(true)) => lines.push(Line::new("parentPages", "Parent pages", "All")),
+        Some(Value::Array(names)) => {
+            lines.push(Line::new("parentPages", "Parent pages", names.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+        }
+        _ => {}
+    }
+    let guides = match (cx.opts.guides.rulers, cx.opts.guides.baseline_grid) {
+        (false, false) => "Off",
+        (true, false) => "Guides",
+        (false, true) => "Baseline grid",
+        (true, true) => "Guides and baseline grid",
+    };
+    lines.extend([
+        Line::on_off("blankPages", "Print Blank Pages", bool_opt("file.print", p, "printBlankPages", true)?),
+        Line::new("layers", "Print Layers", scope::layers_label(cx.opts.scope.layers)),
+        Line::on_off("nonPrinting", "Print Non-printing Objects", cx.opts.scope.non_printing),
+        Line::new("guides", "Print Visible Guides and Baseline Grids", guides),
+    ]);
     Ok(lines)
 }
 
@@ -186,7 +223,6 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
             other => other.to_owned(),
         },
         Some(Value::Number(ppi)) => format!("{ppi} ppi"),
-        None | Some(Value::Null) if cx.colors.mode == ColorMode::Separations => "High Resolution".to_owned(),
         _ => "None".to_owned(),
     };
     let color = match cx.colors.mode {
@@ -286,15 +322,14 @@ fn lines_advanced(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
 /// What to know before sending the job, one text each.
 fn warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
     let mut out = cx.colors.warnings();
+    // Already read without a refusal when the jobs were made.
+    out.extend(selection::plate_warnings(cx.params, cx.opts).unwrap_or_default());
     let marks = &cx.opts.marks;
     if (marks.crop || marks.bleed || marks.page_info) && cx.doc.settings.bleed.iter().all(|side| *side <= 0.0) {
         out.push("Marks are on but the document has no bleed set");
     }
-    let mut sizes = cx.pages.iter().filter_map(|&page| cx.doc.page(page)).map(|page| (page.width, page.height));
-    if let Some((width, height)) = sizes.next()
-        && sizes.any(|(w, h)| (w - width).abs() > 0.01 || (h - height).abs() > 0.01)
-    {
-        out.push("The pages differ in size; the printer's scaling is applied to each");
+    if cx.jobs.mixed {
+        out.push(selection::SIZES_DIFFER);
     }
     if let (Ok(Some(dpi)), Some(printer)) = (bitmap::resolution("file.print", cx.params), bitmap::printer_resolution(cx.job))
         && printer < dpi
