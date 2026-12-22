@@ -31,15 +31,15 @@ fn deselect(s: &mut Session) {
 /// table cell: the frame, and each box with the anchored object it is or is in.
 fn hosts() -> (Session, ItemId, Vec<(ItemId, AnchoredSel)>) {
     let mut s = session();
-    let host = ItemId(frame(&mut s, json!({"rect": [72, 72, 400, 500], "content": "text", "text": "One two three four."})));
+    let host = ItemId(frame(&mut s, json!({"rect": [72, 72, 400, 500], "content": "text"})));
     let sid = s.doc().unwrap().doc.item(host).unwrap().text_frame().unwrap().story;
+    s.execute("text.insert", &json!({"text": "One two three four."})).unwrap();
+    let table = s.execute("table.insert", &json!({"rows": 1, "cols": 1})).unwrap()["table"].as_u64().unwrap();
     let ids: Vec<u64> = (0..5).map(|k| frame(&mut s, json!({"rect": [450 + 30 * k, 450, 470 + 30 * k, 470], "content": "unassigned"}))).collect();
     let group = s.execute("object.group", &json!({"ids": [ids[1], ids[2]]})).unwrap()["id"].clone();
     for id in [json!(ids[0]), group] {
         s.execute("anchored.insert", &json!({"ids": [id], "story": sid.0, "pos": 4})).unwrap();
     }
-    s.execute("table.insert", &json!({"story": sid.0, "pos": 0, "rows": 1, "cols": 1})).unwrap();
-    let table = *s.doc().unwrap().doc.story(sid).unwrap().tables.keys().next().unwrap();
     s.execute("anchored.insert", &json!({"ids": [ids[3]], "story": sid.0, "table": table, "row": 0, "col": 0, "pos": 0})).unwrap();
     let note = s
         .edit(|d, _| {
