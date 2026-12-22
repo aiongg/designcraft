@@ -27,6 +27,7 @@ use crate::place_cursor::{PlacementChoices, STEP_LOAD, STEP_PLACE, STEP_REPLACE}
 pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     s.step_label = Some(STEP_PLACE);
     let replace = switch(p, "replace", true, "file.place")?;
+    switch(p, "newFrame", false, "file.place")?;
     let import = ImportParam::parse(p, "file.place")?;
     // The file's size and time before it is read (a linked text file remembers them).
     let mut before = None;

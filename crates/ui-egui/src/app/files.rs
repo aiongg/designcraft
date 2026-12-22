@@ -1,4 +1,4 @@
-use super::import_queue::{Placement, Source, Way, cursor_image};
+use super::import_queue::{CANT_OPEN, CANT_PLACE, Placement, Source, Way, merge};
 use super::{DesignApp, ImportRequest, ImportedFile, Value, canvas, dialogs, file_dialogs, json, shortcut_import};
 #[cfg(test)]
 use super::{Services, Session};
@@ -445,15 +445,11 @@ impl DesignApp {
         if !place {
             return self.open_file("file.openBytes", json!({"name": file.name, "base64": designcraft_engine::cmd::base64_encode(&file.bytes)}));
         }
-        let (way, params) = if file.request.purpose == "place" {
-            (Way::Place, json!({"append": append, "frame": file.request.frame}))
-        } else if cursor_image(&file) {
-            (Way::Load, json!({}))
-        } else if file.request.purpose == "drop" {
-            // A browser says no more than that a file was dropped, not where: it is placed as File › Place does.
-            (Way::Place, json!({"append": append}))
+        // A browser says no more than that a file was dropped, not where: it is placed as File › Place does, but for text.
+        let (way, params) = if file.request.purpose == "drop" && designcraft_textimport::is_text_file(&file.name) {
+            (Way::Drop, self.text_drop(None))
         } else {
-            (Way::Drop, json!({}))
+            (Way::Place, json!({"append": append, "frame": file.request.frame}))
         };
         let ImportedFile { request, name, bytes } = file;
         let source = Source::Bytes { name, bytes: std::sync::Arc::new(bytes) };
@@ -461,9 +457,8 @@ impl DesignApp {
     }
 
     /// A file dropped on the window: documents open, a book opens in the Book panel, the swatches
-    /// in a swatch exchange (.ase) file are loaded, and placeable files are placed on the spread
-    /// in view (a parent spread while parents are being edited), or queued when the place cursor
-    /// already holds images. A file without an extension opens when its content is a DesignCraft
+    /// in a swatch exchange (.ase) file are loaded, a graphic goes where File › Place puts it, and
+    /// text gets a frame of its own on the page in view. A file without an extension opens when its content is a DesignCraft
     /// or IDML document.
     pub fn open_dropped(&mut self, path: &str) -> Result<Value, String> {
         self.open_dropped_at(path, None)
@@ -506,43 +501,41 @@ impl DesignApp {
         Some(self.open_document(path.to_string()))
     }
 
-    /// Where a graphic or text dropped at `pointer` goes. A graphic dropped on a frame that takes one fills it, as
-    /// File › Place does, while the frame is free. Text keeps getting a frame of its own, so it never replaces the image
-    /// in a graphic frame. A single image dropped anywhere else is placed where it lands, unless the place cursor
-    /// already holds images: it then queues after them.
+    /// Where a graphic or text dropped at `pointer` goes. A graphic dropped on a frame that takes one fills it while the
+    /// frame is free. A single image dropped anywhere else on the canvas is placed where it lands, unless the place
+    /// cursor already holds images: it then queues after them. With no place known (no pointer, or one off the canvas) a
+    /// graphic goes where File › Place puts it. Text gets a frame of its own.
     fn drop_placement(&self, path: &str, pointer: Option<egui::Pos2>, frame_free: bool) -> Placement {
         let request = self.session.active().map(|d| ImportRequest { purpose: "drop".into(), target: Some(d.uid), ..Default::default() });
-        let is_text = designcraft_textimport::is_text_file(path);
-        let frame = if frame_free && !is_text { canvas::drop_frame(self, pointer) } else { None };
-        if let Some(frame) = frame {
-            return Placement { request, way: Way::Drop, params: json!({"frame": frame.0}), takes_frame: true };
+        let to = |way: Way, params: Value, takes_frame: bool| Placement { request: request.clone(), way, params, takes_frame };
+        if designcraft_textimport::is_text_file(path) {
+            return to(Way::Drop, self.text_drop(pointer), false);
+        }
+        if let Some(frame) = canvas::drop_frame(self, pointer).filter(|_| frame_free) {
+            return to(Way::Drop, json!({"frame": frame.0}), true);
         }
         if is_cursor_image(path) && self.session.loaded.is_some() {
-            return Placement { request, way: Way::Load, params: json!({}), takes_frame: false };
-        }
-        let mut params = json!({});
-        let point = canvas::drop_point(self, pointer);
-        if point.is_none() {
-            // Dropped where there is no page: as File › Place places it, save that dropped text never goes into a frame.
-            // The files after the first queue: the frame selected is that one's.
-            return if is_text {
-                Placement { request, way: Way::Drop, params: json!({"replace": false}), takes_frame: false }
-            } else {
-                Placement { request, way: Way::Place, params: json!({"append": !frame_free}), takes_frame: true }
-            };
-        }
-        if let (Some((sr, at)), Some(o)) = (point, params.as_object_mut()) {
-            o.insert("spread".into(), serde_json::to_value(sr).unwrap_or(Value::Null));
-            o.insert("x".into(), json!(at.x));
-            o.insert("y".into(), json!(at.y));
-            if let (designcraft_doc::SpreadRef::Doc(si), Some(st)) = (sr, self.session.active()) {
-                let pi = st.doc.spreads.get(si).and_then(|s| s.page_at_x(at.x)).unwrap_or(0);
-                o.insert("page".into(), json!(st.doc.first_page_of_spread(si) + pi + 1));
-            }
+            return to(Way::Load, json!({}), false);
         }
         // A graphic placed in a frame of its own (dropped on a line or on the page) is under the pointer too, so the
         // next file of the drop must not replace it (#2290).
-        Placement { request, way: Way::Drop, params, takes_frame: !is_text }
+        match canvas::drop_point(self, pointer) {
+            Some((spread, at)) => to(Way::Drop, json!({"spread": spread, "x": at.x, "y": at.y}), true),
+            // The files after the first queue: the frame selected is that one's.
+            None => to(Way::Place, json!({"append": !frame_free}), true),
+        }
+    }
+
+    /// Where text dropped at `pointer` goes: a frame of its own, whatever is selected, on the page under the pointer, or
+    /// on the page in view when the pointer isn't over the canvas.
+    fn text_drop(&self, pointer: Option<egui::Pos2>) -> Value {
+        let mut params = json!({"newFrame": true});
+        let at = canvas::drop_point(self, pointer).or_else(|| canvas::view_centre(self));
+        if let (Some((designcraft_doc::SpreadRef::Doc(si), at)), Some(st)) = (at, self.session.active()) {
+            let page = st.doc.spreads.get(si).and_then(|s| s.page_at_x(at.x)).unwrap_or(0);
+            params["page"] = json!(st.doc.first_page_of_spread(si) + page + 1);
+        }
+        params
     }
 
     /// Queue files the operating system asked the app to open. They can arrive before the window
@@ -560,25 +553,38 @@ impl DesignApp {
         }
     }
 
-    /// File › Place as File › Place Options say: the file goes into the `frame` named or, with Replace Selected Item on,
-    /// the one frame selected; otherwise an image loads into the place cursor (click to place at its natural size, drag
-    /// to draw the frame), and the status line says why the selection didn't take it.
-    pub(crate) fn place_file(&mut self, mut params: Value) -> Result<Value, String> {
-        if let Some(o) = params.as_object_mut() {
-            o.insert("loadCursor".into(), json!(true));
-            o.insert("replace".into(), json!(self.ui.place_options.replace_selected));
-            o.insert("caption".into(), self.ui.place_options.caption());
-            // Replace Image and Import Image name the frame they are for: it takes a picture and nothing else.
-            if o.get("frame").is_some_and(|frame| !frame.is_null()) {
-                o.insert("graphic".into(), json!(true));
-            } else if self.session.loaded.is_some() || self.session.waiting_caption().is_some() {
-                // Files placed one after another add up. What is selected then is the picture placed last.
-                o.insert("append".into(), json!(true));
-                o.insert("replace".into(), json!(false));
+    /// The way of every file from the window into the document: `params` say which `file` (its name) it is and where it
+    /// goes, and what the engine's command needs from File › Place Options and the place cursor is added here.
+    /// - [`Way::Place`]: into the `frame` named or, with Replace Selected Item on, the one frame selected; otherwise an
+    ///   image loads into the place cursor (click to place at its natural size, drag to draw the frame), and the status
+    ///   line says why the selection didn't take it.
+    /// - [`Way::Load`]: the `files` go into the place cursor.
+    /// - [`Way::Drop`]: into the frame or at the point `params` name; the selection has no part in it.
+    pub(crate) fn place_file(&mut self, way: Way, mut params: Value, file: String) -> Result<Value, String> {
+        let waiting = self.session.loaded.is_some();
+        let options = self.ui.place_options;
+        merge(&mut params, json!({"caption": options.caption()}));
+        match way {
+            Way::Load => {
+                merge(&mut params, json!({"append": waiting}));
+                return self.open_named_file("place.load", params, file);
             }
+            Way::Drop => {
+                merge(&mut params, json!({"replace": false}));
+                return self.open_named_file("file.place", params, file);
+            }
+            Way::Place => {}
+        }
+        merge(&mut params, json!({"loadCursor": true, "replace": options.replace_selected}));
+        // Replace Image and Import Image name the frame they are for: it takes a picture and nothing else.
+        if params.get("frame").is_some_and(|frame| !frame.is_null()) {
+            merge(&mut params, json!({"graphic": true}));
+        } else if waiting || self.session.waiting_caption().is_some() {
+            // Files placed one after another add up. What is selected then is the picture placed last.
+            merge(&mut params, json!({"append": true, "replace": false}));
         }
         let locked = crate::i18n::tr(&self.ui.language, FRAME_LOCKED).to_owned();
-        let placed = self.open_file("file.place", params)?;
+        let placed = self.open_named_file("file.place", params, file)?;
         if let Some(note) = placed.get("note").and_then(Value::as_str)
             && self.ui.status != locked
             && placed.get("warnings").is_none()
@@ -653,7 +659,7 @@ impl DesignApp {
     fn show_open_result(&mut self, cmd: &str, params: Value, file: String) -> Result<Value, String> {
         let r = self.run(cmd, params);
         if let Err(e) = &r {
-            let title = if cmd == "file.place" || cmd == "place.load" { "Can't Place the File" } else { "Can't Open the File" };
+            let title = if cmd == "file.place" || cmd == "place.load" { CANT_PLACE } else { CANT_OPEN };
             if self.ui.dialog.as_ref().is_some_and(|d| d.id == "findChange") {
                 self.session.reset_find_scope();
             }
@@ -2530,7 +2536,7 @@ mod book_open_tests {
         assert_eq!((d.id.as_str(), d.b("artboards")), ("graphicImport", true));
         app.ui.dialog = None;
 
-        app.place_file(json!({"path": ai.to_string_lossy(), "x": 20, "y": 30})).unwrap();
+        app.place_file(Way::Place, json!({"path": ai.to_string_lossy(), "x": 20, "y": 30}), "two.ai".into()).unwrap();
         let id = app.session.doc().unwrap().selection.items[0];
         let page = |app: &DesignApp| {
             let d = &app.session.doc().unwrap().doc;
