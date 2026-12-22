@@ -230,6 +230,7 @@ impl<'a> Ex<'a> {
         self.note_lost_settings(fx);
         let ds = &fx.drop_shadow;
         let (gf, df) = (&fx.gradient_feather, &fx.directional_feather);
+        let feather_stops = gf.opacity_stops();
         let gradient_feather = if gf.on {
             let (angle, length, start) = gf.vector.map_or((Some(gf.angle), None, None), |[x0, y0, x1, y1]| {
                 (Some((-(y1 - y0)).atan2(x1 - x0).to_degrees()), Some((x1 - x0).hypot(y1 - y0)), Some([x0, y0]))
@@ -240,10 +241,10 @@ impl<'a> Ex<'a> {
                 angle,
                 length,
                 start,
-                stops: vec![
-                    craft_idml::model::OpacityStopValues { location: Some(0.0), opacity: Some(f64::from(gf.start) * 100.0) },
-                    craft_idml::model::OpacityStopValues { location: Some(100.0), opacity: Some(f64::from(gf.end) * 100.0) },
-                ],
+                stops: feather_stops
+                    .iter()
+                    .map(|s| craft_idml::model::OpacityStopValues { location: Some(percent(s.location)), opacity: Some(percent(s.opacity)) })
+                    .collect(),
             })
         } else {
             None
@@ -353,17 +354,15 @@ impl<'a> Ex<'a> {
         let mut el = crate::xml::from_craft(transparency.to_el_named(element, id_prefix));
         if gf.on
             && let Some(gf_el) = el.find_mut("GradientFeatherSetting")
-            && let Some(last_stop) = gf_el
-                .children
-                .iter_mut()
-                .filter_map(|n| match n {
-                    crate::xml::Node::El(e) if e.local() == "OpacityGradientStop" => Some(e),
-                    _ => None,
-                })
-                .last()
         {
-            let pct = (gf.effective_midpoint() * 1e8).round() / 1e6;
-            last_stop.set("Midpoint", craft_idml::value::num(pct));
+            let stop_els = gf_el.children.iter_mut().filter_map(|n| match n {
+                crate::xml::Node::El(e) if e.local() == "OpacityGradientStop" => Some(e),
+                _ => None,
+            });
+            // A stop's `Midpoint` is on the way to it from the stop before; the first has none.
+            for (stop_el, before) in stop_els.skip(1).zip(&feather_stops) {
+                stop_el.set("Midpoint", craft_idml::value::num(percent(before.midpoint)));
+            }
         }
         el
     }
@@ -384,6 +383,11 @@ impl<'a> Ex<'a> {
             || b.on && shading != (plain.altitude, plain.technique, plain.highlight_mode, plain.shadow_mode);
         if lost {
             self.lost_effect_settings.set(true);
+        }
+        let df = &e.directional_feather;
+        if df.on {
+            let settings = [("angle", df.angle != 0.0), ("choke", df.choke > 0.0), ("shape", df.shape != Default::default())];
+            self.lost_directional.borrow_mut().extend(settings.iter().filter(|(_, set)| *set).map(|(name, _)| *name));
         }
     }
 
@@ -757,4 +761,9 @@ mod group_depth_tests {
         }
         assert_eq!(depth, 32);
     }
+}
+
+/// A fraction as a percentage, without the digits its 32 bits add.
+fn percent(share: f32) -> f64 {
+    (f64::from(share) * 1e6).round() / 1e4
 }

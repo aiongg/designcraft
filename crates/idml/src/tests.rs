@@ -5053,10 +5053,13 @@ fn imports_gradient_and_directional_feathers() {
     let gf = &items[0].effects.gradient_feather;
     assert!(gf.on && !gf.radial);
     assert!((gf.start - 0.9).abs() < 1e-6 && (gf.end - 0.1).abs() < 1e-6, "{gf:?}");
+    // The line runs from location 0 to 100 %, the stops at their places on it, each midpoint before its stop.
     let v = gf.vector.unwrap();
-    for (a, b) in v.iter().zip([20.0, 20.0, 50.0, 20.0]) {
+    for (a, b) in v.iter().zip([10.0, 20.0, 60.0, 20.0]) {
         assert!((a - b).abs() < 1e-9, "{v:?}");
     }
+    let stop = |location, opacity, midpoint| designcraft_doc::FeatherStop { location, opacity, midpoint };
+    assert_eq!(gf.stops, [stop(0.2, 0.9, 0.5), stop(0.5, 0.55, 0.4), stop(0.8, 0.1, 0.5)]);
     let df = &items[0].effects.directional_feather;
     assert!(df.on);
     assert_eq!(df.widths, [5.0, 3.0, 6.0, 4.0]);
@@ -5091,22 +5094,57 @@ fn gradient_and_directional_feathers_round_trip() {
             end: 0.25,
             midpoint: 0.87,
             vector: Some([50.0, 60.0, 110.0, 60.0]),
+            stops: vec![],
         },
         directional_feather: DirectionalFeather { on: true, widths: [1.0, 2.0, 3.0, 4.0], ..Default::default() },
         ..Default::default()
     };
     let radial = designcraft_doc::Effects {
-        gradient_feather: GradientFeather { on: true, radial: true, angle: 30.0, start: 0.0, end: 1.0, midpoint: 0.25, vector: None },
+        gradient_feather: GradientFeather { on: true, radial: true, angle: 30.0, start: 0.0, end: 1.0, midpoint: 0.25, ..Default::default() },
         ..Default::default()
     };
+    let stop = |location, opacity, midpoint| designcraft_doc::FeatherStop { location, opacity, midpoint };
+    let mut stops = radial.clone();
+    stops.gradient_feather.set_stops(vec![stop(0.13, 1.0, 0.3), stop(0.4, 0.05, 0.87), stop(0.4, 0.7, 0.13), stop(1.0, 0.33, 0.5)]);
     add(&mut d, linear.clone());
     add(&mut d, radial.clone());
+    add(&mut d, stops.clone());
     add(&mut d, designcraft_doc::Effects::default());
     let (bytes, warnings) = export_idml_report(&d, &ExportOptions::default());
     assert!(warnings.is_empty(), "{warnings:?}");
     let back = import_idml(&bytes).unwrap();
     let effects: Vec<_> = back.spreads[0].items.iter().map(|i| i.effects.clone()).collect();
-    assert_eq!(effects, [linear, radial, designcraft_doc::Effects::default()]);
+    assert_eq!(effects, [linear, radial, stops, designcraft_doc::Effects::default()]);
+}
+
+/// The settings of a directional feather, and the noise of a basic one, that a package has are read; the export names
+/// those it leaves out, once, and only of a feather that is on.
+#[test]
+fn directional_feather_settings_are_read_and_named_when_not_written() {
+    use designcraft_doc::DirectionalShape;
+    let read = |attrs: &str| {
+        feather_fixture(&format!(
+            r#"<TransparencySetting><FeatherSetting Mode="Standard" Width="4" Noise="35"/>
+                 <DirectionalFeatherSetting Applied="true" LeftWidth="3" RightWidth="4" TopWidth="5" BottomWidth="6" {attrs}/>
+               </TransparencySetting>"#
+        ))
+    };
+    let mut d = read(r#"Angle="270" Noise="20" ChokeAmount="130" FollowShapeMode="AllEdges""#);
+    let e = d.spreads[0].items[0].effects.clone();
+    let df = &e.directional_feather;
+    assert_eq!((e.feather_options.noise, df.noise, df.choke, df.angle, df.shape), (35.0, 20.0, 100.0, -90.0, DirectionalShape::AllEdges));
+    let named = |d: &Document| -> Vec<String> {
+        let all = export_idml_report(d, &ExportOptions::default()).1;
+        all.into_iter().filter(|w| w.contains("directional feather")).collect()
+    };
+    assert_eq!(named(&d).len(), 1);
+    assert!(["angle", "choke", "shape"].iter().all(|s| named(&d)[0].contains(s)), "{:?}", named(&d));
+    let id = d.spreads[0].items[0].id;
+    d.item_mut(id).unwrap().effects.directional_feather.on = false;
+    assert!(named(&d).is_empty());
+    let plain = read(r#"Angle="0" ChokeAmount="0" FollowShapeMode="LeadingEdge""#);
+    assert_eq!(plain.spreads[0].items[0].effects.directional_feather.shape, DirectionalShape::FirstEdgeOnly);
+    assert!(named(&plain).is_empty());
 }
 
 #[test]

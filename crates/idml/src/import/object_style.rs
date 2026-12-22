@@ -4,6 +4,7 @@ use super::values::{finite, tint};
 use designcraft_doc::{Bevel, GlowTechnique, InnerGlow, InnerShadow, OuterGlow, Satin};
 
 use super::{DirectionalFeather, DropShadow, Effects, El, GradientFeather, Importer, Stroke, names};
+use designcraft_doc::{DirectionalShape, FEATHER_STOPS, FeatherStop};
 
 /// The four corners of a paragraph border or shading (`prefix` `ParagraphBorder` /
 /// `ParagraphShading`), or an object style (no prefix): top left, top right, bottom right,
@@ -68,6 +69,9 @@ impl<'r> Importer<'r> {
     }
 
     pub(super) fn effects_from_model(&mut self, settings: &craft_idml::model::TransparencySetting, raw: &El, fx: &mut Effects) {
+        // For the attributes the model of these settings leaves out.
+        let raw_num = |setting: &str, attr: &str| raw.find(setting).and_then(|e| e.num(attr)).unwrap_or(0.0);
+        let raw_percent = |setting: &str, attr: &str| raw_num(setting, attr).clamp(0.0, 100.0);
         if let Some(ds) = settings.drop_shadow.as_ref().filter(|ds| ds.mode.as_deref() == Some("Drop")) {
             let x = ds.x_offset.unwrap_or(4.95);
             let y = ds.y_offset.unwrap_or(4.95);
@@ -98,14 +102,36 @@ impl<'r> Importer<'r> {
                 Some("Rounded") => designcraft_doc::FeatherCorners::Rounded,
                 _ => designcraft_doc::FeatherCorners::Diffused,
             };
+            fx.feather_options.noise = raw_percent("FeatherSetting", "Noise");
         }
         if let Some(g) = settings.gradient_feather.as_ref().filter(|g| g.applied) {
-            fx.gradient_feather = gradient_feather_in(g);
-            fx.gradient_feather.midpoint = gradient_feather_midpoint(raw);
+            let stops = gradient_feather_stops(raw);
+            if stops.len() > *FEATHER_STOPS.end() {
+                self.warn_once(format!("a gradient feather with {} stops is read with {}", stops.len(), FEATHER_STOPS.end()));
+            }
+            fx.gradient_feather = gradient_feather_in(g, stops);
         }
         if let Some(df) = settings.directional_feather.as_ref().filter(|df| df.applied) {
             let w = |value| finite(value).unwrap_or(0.0).max(0.0);
-            fx.directional_feather = DirectionalFeather { on: true, widths: df.widths.map(w), ..Default::default() };
+            const SETTING: &str = "DirectionalFeatherSetting";
+            // The attribute's default, `LeadingEdge`, is InDesign's default Shape, First Edge Only.
+            let shape = match raw.find(SETTING).and_then(|e| e.get("FollowShapeMode")) {
+                None | Some("LeadingEdge") => DirectionalShape::FirstEdgeOnly,
+                Some("AllEdges") => DirectionalShape::AllEdges,
+                Some(other) => {
+                    let other = other.to_owned();
+                    self.warn_once(format!("Directional Feather shape `{other}` is not known; read as First Edge Only"));
+                    DirectionalShape::FirstEdgeOnly
+                }
+            };
+            fx.directional_feather = DirectionalFeather {
+                on: true,
+                widths: df.widths.map(w),
+                noise: raw_percent(SETTING, "Noise"),
+                choke: raw_percent(SETTING, "ChokeAmount"),
+                shape,
+                angle: (raw_num(SETTING, "Angle") + 180.0).rem_euclid(360.0) - 180.0,
+            };
         }
         // Missing attributes take InDesign's defaults, which the model's defaults follow.
         let opacity = |o: Option<f64>, def: f32| finite(o).map_or(def, |o| (o / 100.0).clamp(0.0, 1.0) as f32);
@@ -248,6 +274,7 @@ impl<'r> Importer<'r> {
                 ("Inner Glow", s.inner_glow.is_some_and(|v| v.applied)),
                 ("Bevel and Emboss", s.bevel_and_emboss.is_some_and(|v| v.applied)),
                 ("Satin", s.satin.is_some_and(|v| v.applied)),
+                ("Directional Feather", s.directional_feather.as_ref().is_some_and(|v| v.applied)),
                 ("Gradient Feather", s.gradient_feather.as_ref().is_some_and(|v| v.applied)),
             ];
             let lost: Vec<&str> = applied.iter().filter(|(_, on)| *on).map(|(n, _)| *n).collect();
@@ -321,51 +348,40 @@ impl<'r> Importer<'r> {
     }
 }
 
-/// The midpoint (0–1) of a two-stop `GradientFeatherSetting`: where the opacity is halfway
-/// between the two stops. 0.5 when it is missing or when the feather has more than two valid
-/// stops (the two-stop model discards intermediate stops, so the final segment's midpoint does not
-/// describe the full span).
-fn gradient_feather_midpoint(raw: &El) -> f32 {
-    let Some(gf) = raw.find("GradientFeatherSetting") else { return 0.5 };
-    let valid: Vec<(f64, &El)> = gf
+/// The stops of a `GradientFeatherSetting` in the order along the gradient, each with a `Location` and an `Opacity`. A
+/// stop's `Midpoint` is on the way to it from the stop before, so that one takes it.
+fn gradient_feather_stops(raw: &El) -> Vec<FeatherStop> {
+    let Some(gf) = raw.find("GradientFeatherSetting") else { return Vec::new() };
+    let share = |v: f64| (v / 100.0).clamp(0.0, 1.0) as f32;
+    let mut stops: Vec<(FeatherStop, Option<f64>)> = gf
         .find_all("OpacityGradientStop")
         .filter_map(|e| {
-            let loc = e.num("Location")?.clamp(0.0, 100.0);
-            let _opacity = e.num("Opacity")?;
-            Some((loc, e))
+            let stop = FeatherStop { location: share(e.num("Location")?), opacity: share(e.num("Opacity")?), ..Default::default() };
+            Some((stop, e.num("Midpoint")))
         })
         .collect();
-    if valid.len() != 2 {
-        return 0.5;
-    }
-    let last = valid.into_iter().max_by(|(a, _), (b, _)| a.total_cmp(b)).map(|(_, e)| e);
-    last.and_then(|e| e.num("Midpoint"))
-        .map_or(0.5, |m| GradientFeather { midpoint: (m / 100.0) as f32, ..Default::default() }.effective_midpoint() as f32)
+    stops.sort_by(|(a, _), (b, _)| a.location.total_cmp(&b.location));
+    let midpoints: Vec<Option<f64>> = stops.iter().skip(1).map(|(_, m)| *m).chain([None]).collect();
+    stops.into_iter().zip(midpoints).map(|((s, _), m)| FeatherStop { midpoint: m.map_or(s.midpoint, share), ..s }).collect()
 }
 
-/// A `GradientFeatherSetting`. The model holds two opacity stops at the ends of the gradient: the
-/// first and last `OpacityGradientStop` give them; with a linear vector, their `Location`s move its
-/// ends.
-fn gradient_feather_in(g: &craft_idml::model::GradientFeatherValues) -> GradientFeather {
-    let def = GradientFeather::default();
+/// A `GradientFeatherSetting` with `stops` along its line, which goes from location 0 to 100 %. One stop is an even
+/// opacity.
+fn gradient_feather_in(g: &craft_idml::model::GradientFeatherValues, stops: Vec<FeatherStop>) -> GradientFeather {
     let angle = finite(g.angle).unwrap_or(0.0);
-    let mut stops: Vec<(f64, f64)> =
-        g.stops.iter().filter_map(|s| Some((finite(s.location)?.clamp(0.0, 100.0) / 100.0, finite(s.opacity)?.clamp(0.0, 100.0) / 100.0))).collect();
-    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let (first, last) = match (stops.first(), stops.last()) {
-        (Some(&a), Some(&b)) => (a, b),
-        _ => ((0.0, def.start as f64), (1.0, def.end as f64)),
-    };
     let vector = match (g.start, finite(g.length)) {
         (Some([x, y]), Some(len)) if len > 0.0 => {
             let a = angle.to_radians();
-            let (dx, dy) = (len * a.cos(), -len * a.sin());
-            let (l0, l1) = if !g.radial && last.0 > first.0 { (first.0, last.0) } else { (0.0, 1.0) };
-            Some([x + dx * l0, y + dy * l0, x + dx * l1, y + dy * l1])
+            Some([x, y, x + len * a.cos(), y - len * a.sin()])
         }
         _ => None,
     };
-    GradientFeather { on: true, radial: g.radial, angle, start: first.1 as f32, end: last.1 as f32, midpoint: 0.5, vector }
+    let mut gf = GradientFeather { on: true, radial: g.radial, angle, vector, ..Default::default() };
+    if let [only] = stops.as_slice() {
+        (gf.start, gf.end) = (only.opacity, only.opacity);
+    }
+    gf.set_stops(stops);
+    gf
 }
 
 fn names_angle(x: f64, y: f64) -> f64 {

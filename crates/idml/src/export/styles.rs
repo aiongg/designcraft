@@ -167,6 +167,7 @@ impl<'a> Ex<'a> {
 
     fn object_style_transparency(&mut self, name: &str, e: &designcraft_doc::Effects) -> El {
         let kept = [
+            ("Directional Feather", e.directional_feather.on),
             ("Gradient Feather", e.gradient_feather.on),
             ("Inner Shadow", e.inner_shadow.on),
             ("Outer Glow", e.outer_glow.on),

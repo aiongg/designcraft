@@ -89,6 +89,10 @@ pub(crate) fn export_with_limit(doc: &Document, opts: &ExportOptions, embed_limi
     if ex.lost_effect_settings.get() {
         ex.warnings.push("effect noise, and a bevel's altitude, technique and blend modes, are not written to IDML".into());
     }
+    let lost: Vec<&str> = ex.lost_directional.take().into_iter().collect();
+    if !lost.is_empty() {
+        ex.warnings.push(format!("directional feather settings not written to IDML: {}", lost.join(", ")));
+    }
     (zip_parts(&parts), ex.warnings)
 }
 
@@ -120,6 +124,8 @@ struct Ex<'a> {
     warnings: Vec<String>,
     /// An effect written had noise, or a bevel shading, that the package leaves out.
     lost_effect_settings: std::cell::Cell<bool>,
+    /// The settings of directional feathers written that the package leaves out.
+    lost_directional: std::cell::RefCell<BTreeSet<&'static str>>,
     /// Object style name → whether its chain or `[None]` sets corners, found once per style.
     style_corners: HashMap<String, bool>,
     /// The TOC styles to write, with the stories generated from each.
@@ -148,6 +154,7 @@ impl<'a> Ex<'a> {
             embed_limit: MAX_EMBEDDED_BYTES,
             warnings: Vec::new(),
             lost_effect_settings: Default::default(),
+            lost_directional: Default::default(),
             style_corners: HashMap::new(),
             toc_styles: styles::toc_styles_out(d),
         };
