@@ -4,7 +4,7 @@
 
 use craft_ui_widgets::choice::{Radio, RadioGroup};
 use craft_ui_widgets::contract::{
-    ActivateOn, Bind, Politeness, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, Validity, announce,
+    Bind, Politeness, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, Validity, announce,
 };
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::form::Field;
@@ -151,7 +151,6 @@ fn assignments(ui: &mut Ui, lang: &str, runs: &[Run], picked: Option<usize>) -> 
         .id_salt("trap_assignments")
         .select(SelectMode::Single)
         .arrows_select(true)
-        .activate(ActivateOn::DoubleClick)
         .max_rows(LIST_ROWS)
         .sizing(Sizing::FillWidth)
         .selection(Bind::bound(&mut selection))

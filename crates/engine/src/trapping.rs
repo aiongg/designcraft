@@ -410,11 +410,6 @@ pub fn unassigned_pages(doc: &Document) -> usize {
     doc.pages().filter(|(_, _, page)| assigned(page).is_none()).count()
 }
 
-/// How many pages of `doc` have no preset assigned and so use [`DEFAULT`].
-pub fn unassigned_pages(doc: &Document) -> usize {
-    doc.pages().filter(|(_, _, page)| assigned(page).is_none()).count()
-}
-
 /// The 1-based positions of the document pages that preset `name` is assigned to, ascending. A page
 /// without an assignment uses [`DEFAULT`] but isn't assigned to it, so that name has none.
 pub fn assigned_pages(doc: &Document, name: &str) -> Vec<usize> {
