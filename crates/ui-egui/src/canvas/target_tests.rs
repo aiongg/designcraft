@@ -155,3 +155,19 @@ fn a_parent_step_goes_past_the_page_tools_selection() {
     let doc = &app.session.active().unwrap().doc;
     assert_eq!(crate::panels::pages::target_parent(app, doc), Some(parents[1]));
 }
+
+/// Power Zoom zooms out to the spread in the middle of the view, whichever page is targeted.
+#[test]
+fn power_zoom_starts_from_the_spread_in_the_middle() {
+    let mut h = zoomed_out(8);
+    go_to_page(h.state_mut(), 3);
+    h.run_steps(2);
+    let (si, page7) = page_bounds(h.state(), 6);
+    press(&mut h, si, page7.center());
+    let app = h.state_mut();
+    apply_view_request(app, &json!({"powerZoom": "start"}));
+    let (v, r) = (*app.view().unwrap(), app.canvas_rect.unwrap());
+    let middle = v.origin + designcraft_geom::Vec2::new(r.width() as f64 / 2.0 / v.zoom, r.height() as f64 / 2.0 / v.zoom);
+    let over = app.session.active().unwrap().canvas_layout().spread_containing(middle, 0.0).map(|(sr, _)| sr);
+    assert_eq!(over, Some(SpreadRef::Doc(page_bounds(app, 3).0)));
+}

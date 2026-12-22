@@ -722,7 +722,7 @@ pub fn apply_view_request(app: &mut DesignApp, p: &Value) {
     if let Some(r) = p.get("showSpread").and_then(|v| serde_json::from_value::<SpreadRef>(v.clone()).ok()) {
         show_spread(app, r);
     }
-    // Power Zoom (Hand tool, Alt-press): zoom out to the spread, aim a view-sized rectangle, zoom
+    // Power Zoom (Hand tool, Alt-press): zoom out to the spread in the middle of the view, aim a view-sized rectangle, zoom
     // back in where it was released.
     if let Some(phase) = p.get("powerZoom").and_then(Value::as_str) {
         let at = p.get("at").and_then(Value::as_array).map(|a| Point::new(a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0)));
@@ -731,7 +731,13 @@ pub fn apply_view_request(app: &mut DesignApp, p: &Value) {
                 if let (Some(v), Some(rect)) = (app.view().copied(), app.canvas_rect) {
                     let centre = Xf::new(rect, &v).to_canvas(rect.center());
                     app.power_zoom = Some((v.zoom, at.unwrap_or(centre)));
-                    fit(app, rect, "spread");
+                    let middle = app.session.active().map(|st| st.canvas_layout()).and_then(|layout| {
+                        let slot = layout.slots.get(slot_near_centre(&v, rect, &layout)?)?;
+                        Some(slot.bounds)
+                    });
+                    if let Some(bounds) = middle {
+                        fit_bounds(app, rect, bounds);
+                    }
                 }
             }
             "move" => {
