@@ -6,8 +6,8 @@ use designcraft_compose::Cache;
 use designcraft_doc::{Asset, AssetId, Content, Document, Graphic, Item, ItemId, Shape, SpreadRef, build::NewDocument};
 use designcraft_geom::{Affine, Rect, shapes};
 use designcraft_pdf::{
-    Changes, Compatibility, Finish, MonoCodec, PdfError, PdfOptions, Printing, Protection, SecuritySettings, Thumbnail, export_pdf_with_report,
-    finish,
+    Changes, Compatibility, Downsample, Finish, MonoCodec, PdfError, PdfOptions, Printing, Protection, SecuritySettings, Thumbnail,
+    export_pdf_with_report, finish,
 };
 
 fn document(pages: usize) -> Document {
@@ -278,6 +278,20 @@ fn a_black_and_white_picture_in_an_rgb_file_is_coded() {
         let filter = if mono == MonoCodec::CcittG4 { &b"CCITTFaxDecode"[..] } else { b"RunLengthDecode" };
         assert!(contains(&done.bytes, filter), "{mono:?}");
     }
+}
+
+/// Averaging makes a black-and-white picture grey, which the codec can't hold: the export says so.
+#[test]
+fn a_picture_that_downsampling_makes_grey_is_reported() {
+    let mut d = document(1);
+    place(&mut d, 0, black_and_white(400, 400));
+    let warned = |downsample| {
+        let mut opts = PdfOptions { created: Some(0), ..Default::default() };
+        let mono = &mut opts.compression.mono;
+        (mono.compression, mono.downsample, mono.ppi, mono.above_ppi) = (MonoCodec::CcittG4, downsample, 72.0, 72.0);
+        export_pdf_with_report(&d, &Cache::new(), &opts).unwrap().warnings.iter().any(|w| w.contains("ZIP"))
+    };
+    assert!(warned(Downsample::Average) && !warned(Downsample::Subsample));
 }
 
 #[test]

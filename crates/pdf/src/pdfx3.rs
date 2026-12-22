@@ -31,6 +31,20 @@ pub(crate) fn flatten_x3(pdf: &[u8], dpi: f32, pages: &[PageGraphics], output: &
     identify(flat).ok_or_else(|| PdfError::Write("PDF/X-3: the file's identification couldn't be written".into()))
 }
 
+/// Whether the print file `pdf` has RGB for the flattener to convert: device RGB, or an RGB ICC
+/// profile, which images carry. A file that can't be read counts as having some.
+pub(crate) fn uses_rgb(pdf: &[u8]) -> bool {
+    use craft_pdf::syntax::Pdf;
+    use craft_pdf::syntax::object::Object;
+    let Ok(file) = Pdf::new(pdf.to_vec()) else { return true };
+    let profile = |o: Object<'_>| match o {
+        // An object stream has an `/N` too, and a type.
+        Object::Stream(s) => s.dict().get::<i32>(b"N") == Some(3) && !s.dict().contains_key(b"Type"),
+        _ => false,
+    };
+    file.objects().into_iter().any(profile) || crate::default_cmyk::uses_device(pdf, crate::default_cmyk::Model::Rgb).unwrap_or(true)
+}
+
 /// A PDF/X-1a file identified as PDF/X-3. Every change keeps its length, so the cross-reference
 /// table holds. `None` when the document information doesn't name PDF/X-1a.
 fn identify(mut pdf: Vec<u8>) -> Option<Vec<u8>> {

@@ -10,7 +10,7 @@ use designcraft_compose::Cache;
 use designcraft_doc::{Asset, AssetData, AssetId, Content, Document, Fill, Graphic, Item, ItemId, Shape, SpreadRef, build::NewDocument};
 use designcraft_geom::{Affine, Rect, shapes};
 use designcraft_pdf::{
-    ColorConversion, ExportReport, OutputSettings, PdfOptions, ProfileInclusion, Standard, check_output, check_pdfx1a, check_pdfx4,
+    ColorConversion, ExportReport, OutputSettings, PdfOptions, ProfilePolicy, Standard, check_output, check_pdfx1a, check_pdfx4,
     export_pdf_with_report,
 };
 
@@ -85,12 +85,16 @@ fn pictures() -> Document {
 }
 
 fn export(d: &Document, standard: Standard, output: OutputSettings) -> ExportReport {
-    let opts = PdfOptions { standard, output, created: Some(1_700_000_000), ..Default::default() };
+    export_policy(d, standard, output, None)
+}
+
+fn export_policy(d: &Document, standard: Standard, output: OutputSettings, profiles: Option<ProfilePolicy>) -> ExportReport {
+    let opts = PdfOptions { standard, output, profiles, created: Some(1_700_000_000), ..Default::default() };
     export_pdf_with_report(d, &Cache::new(), &opts).unwrap()
 }
 
-fn policy(conversion: ColorConversion, profiles: ProfileInclusion) -> OutputSettings {
-    OutputSettings { conversion, profiles: Some(profiles), ..Default::default() }
+fn converting(conversion: ColorConversion) -> OutputSettings {
+    OutputSettings { conversion, ..Default::default() }
 }
 
 /// The ICC profile streams of the file: how many describe RGB, and how many CMYK.
@@ -119,23 +123,24 @@ fn defaults(bytes: &[u8]) -> (bool, bool) {
 fn each_policy_writes_its_own_profiles() {
     let d = pictures();
     let written = |profiles_asked| {
-        let bytes = export(&d, Standard::None, policy(ColorConversion::None, profiles_asked)).bytes;
+        let bytes = export_policy(&d, Standard::None, converting(ColorConversion::None), Some(profiles_asked)).bytes;
         (profiles(&bytes), defaults(&bytes))
     };
     // The tagged RGB image keeps its profile under every policy; Tagged Source adds the CMYK
-    // image's, and All the document's two.
-    assert_eq!(written(ProfileInclusion::None), ((1, 0), (false, false)));
-    assert_eq!(written(ProfileInclusion::TaggedSource), ((1, 1), (false, false)));
-    assert_eq!(written(ProfileInclusion::All), ((2, 2), (true, true)));
+    // image's, RGB and Tagged CMYK the document's RGB too, and All the document's two.
+    assert_eq!(written(ProfilePolicy::None), ((1, 0), (false, false)));
+    assert_eq!(written(ProfilePolicy::TaggedSource), ((1, 1), (false, false)));
+    assert_eq!(written(ProfilePolicy::RgbAndTaggedCmyk), ((2, 1), (true, false)));
+    assert_eq!(written(ProfilePolicy::All), ((2, 2), (true, true)));
 
     // Everything is converted into the document's CMYK: no profile, or that one.
-    let converted = |profiles_asked| profiles(&export(&d, Standard::None, policy(ColorConversion::Destination, profiles_asked)).bytes);
-    assert_eq!(converted(ProfileInclusion::None), (0, 0));
-    assert_eq!(converted(ProfileInclusion::Destination), (0, 1));
+    let converted = |profiles_asked| profiles(&export_policy(&d, Standard::None, converting(ColorConversion::Destination), Some(profiles_asked)).bytes);
+    assert_eq!(converted(ProfilePolicy::None), (0, 0));
+    assert_eq!(converted(ProfilePolicy::Destination), (0, 1));
 
     // Into sRGB, the destination describes the colours that carry no profile.
-    let output = OutputSettings { destination: cms::SRGB.into(), ..policy(ColorConversion::Destination, ProfileInclusion::Destination) };
-    let bytes = export(&d, Standard::None, output).bytes;
+    let output = OutputSettings { destination: cms::SRGB.into(), ..converting(ColorConversion::Destination) };
+    let bytes = export_policy(&d, Standard::None, output, Some(ProfilePolicy::Destination)).bytes;
     assert_eq!((profiles(&bytes), defaults(&bytes)), ((2, 0), (true, false)));
 }
 
@@ -144,13 +149,13 @@ fn each_policy_writes_its_own_profiles() {
 #[test]
 fn pdfx4_characterizes_rgb_under_every_policy() {
     let d = pictures();
-    for (asked, told) in [(ProfileInclusion::None, true), (ProfileInclusion::TaggedSource, true), (ProfileInclusion::All, false)] {
-        let r = export(&d, Standard::PdfX4, policy(ColorConversion::None, asked));
+    for (asked, told) in [(ProfilePolicy::None, true), (ProfilePolicy::TaggedSource, true), (ProfilePolicy::All, false)] {
+        let r = export_policy(&d, Standard::PdfX4, converting(ColorConversion::None), Some(asked));
         assert_eq!(check_pdfx4(&r.bytes), Vec::<String>::new(), "{asked:?}");
         assert_eq!(r.warnings.iter().any(|w| w.contains("`output.profiles`")), told, "{asked:?}: {:?}", r.warnings);
-        assert_eq!(defaults(&r.bytes), (true, asked == ProfileInclusion::All), "{asked:?}");
+        assert_eq!(defaults(&r.bytes), (true, asked == ProfilePolicy::All), "{asked:?}");
     }
-    let r = export(&fills(), Standard::PdfX4, policy(ColorConversion::None, ProfileInclusion::All));
+    let r = export_policy(&fills(), Standard::PdfX4, converting(ColorConversion::None), Some(ProfilePolicy::All));
     assert_eq!(profiles(&r.bytes), (1, 1));
 }
 
@@ -159,7 +164,7 @@ fn pdfx4_characterizes_rgb_under_every_policy() {
 fn pdfa_writes_the_same_profiles_whatever_is_asked() {
     let d = pictures();
     let unset = export(&d, Standard::PdfA2b, OutputSettings::default());
-    let all = export(&d, Standard::PdfA2b, policy(ColorConversion::None, ProfileInclusion::All));
+    let all = export_policy(&d, Standard::PdfA2b, converting(ColorConversion::None), Some(ProfilePolicy::All));
     assert_eq!(unset.bytes, all.bytes);
     assert!(all.warnings.iter().any(|w| w.contains("PDF/A-2b") && w.contains("`all`")), "{:?}", all.warnings);
 }

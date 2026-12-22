@@ -49,9 +49,11 @@
 //! - **Standards:** PDF/A-2b through krilla's validator and PDF/X-4 output intent/identification
 //!   with built-in conformance checks. PDF/X-1a:2003 is the PDF/X-4 print file flattened by
 //!   craft-prepress (no transparency, only DeviceCMYK, DeviceGray, Separation and DeviceN) and
-//!   written by krilla as PDF 1.4 with the PDF/X-1a identification. `designcraft-cli validate-pdf` exposes those checks for CI.
+//!   written by krilla as PDF 1.4 with the PDF/X-1a identification. PDF/X-3:2003 is that file named PDF/X-3. `designcraft-cli validate-pdf` exposes those checks for CI.
 //!
-//! Not yet: tagged PDF, bookmarks, hyperlinks, layers as optional content.
+//! - **Structure:** tagged PDF, bookmarks, hyperlinks and document layers as optional content groups.
+//! - **The last pass** ([`finish`]): page thumbnails, fax and run-length codecs for 1-bit images, a
+//!   linearized file, and AES passwords and permissions.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
@@ -81,6 +83,7 @@ pub use export::{
     sheet_sizes, sheet_spreads, shown_parent_items,
 };
 pub use finish::{Finish, Finished, Protection, Thumbnail, finish};
+pub use profiles::{ProfilePolicy, check_profiles};
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
 pub use pdfx1a::check_pdfx1a;
 pub use pdfx3::check_pdfx3;
@@ -170,7 +173,7 @@ impl Default for Marks {
 
 pub use craft_pdf::settings::{
     Changes, ColorConversion, Compatibility, CompressionSettings, DOCUMENT_CMYK, Downsample, ImageCodec, ImageCompression, JpegQuality, MonoCodec,
-    MonoCompression, OutputSettings, Printing, ProfileInclusion, SecuritySettings,
+    MonoCompression, OutputSettings, Printing, SecuritySettings,
 };
 
 /// The JPEG quality (1–100) an Image Quality choice is written at.
@@ -214,13 +217,14 @@ pub fn check_compression_values(c: &CompressionSettings) -> Result<()> {
 const MAX_CONDITION_TEXT: usize = 100;
 
 /// Refuse Output settings this export doesn't honour, naming the setting. It converts colours
-/// (`conversion`, `destination`, a CMYK profile or sRGB), writes the profiles `profiles` asks for
-/// when the policy goes with the conversion, and in PDF/X the output intent (`outputIntent`,
+/// (`conversion`, `destination`, a CMYK profile or sRGB) and writes in PDF/X the output intent (`outputIntent`,
 /// `outputCondition`, `outputConditionId`, `registry`: up to 100 characters each, without control
 /// characters; whether the profile is one a PDF/X file takes is checked when exporting). It
-/// writes no trapping key.
+/// writes no trapping key, and takes the profiles to include from [`PdfOptions::profiles`].
 pub fn check_output(o: &OutputSettings) -> Result<()> {
-    profiles::check(o)?;
+    if let Some(policy) = o.profiles {
+        return Err(PdfError::Unsupported(format!("output.profiles `{}`: the policy is `PdfOptions::profiles`", policy.id())));
+    }
     for (key, v) in [("outputCondition", &o.output_condition), ("outputConditionId", &o.output_condition_id), ("registry", &o.registry)] {
         if v.chars().any(char::is_control) {
             return Err(PdfError::Unsupported(format!("output.{key} can't have line breaks or other control characters")));
@@ -298,6 +302,8 @@ pub struct PdfOptions {
     /// Output: colour conversion to a CMYK destination or to sRGB, craft-pdf's settings model
     /// ([`check_output`] lists what this export honours).
     pub output: OutputSettings,
+    /// Profile Inclusion Policy; `None` writes the CMYK profile print output needs and leaves images theirs.
+    pub profiles: Option<ProfilePolicy>,
     /// Flate-compress content streams.
     pub compress: bool,
     /// Title for the metadata; `None` = the document title.
@@ -380,6 +386,7 @@ impl Default for PdfOptions {
             compress_images: false,
             compression: CompressionSettings::default(),
             output: OutputSettings::default(),
+            profiles: None,
             compress: true,
             title: None,
             author: None,

@@ -67,6 +67,8 @@ pub(super) const CMYK_FALLBACK_CONVERTED_WARNING: &str =
 /// An image Output colour conversion couldn't decode (or one past the decoding budget) goes in
 /// as it is.
 pub(super) const DOWNSAMPLE_SKIPPED_WARNING: &str = "not downsampled: resampling an image this large needs more memory than an export may use";
+pub(super) const MONO_CODEC_UNUSED_WARNING: &str =
+    "downsampling made this black-and-white image gray, so it is compressed with ZIP: use Subsample to keep it black and white";
 pub(super) const UNCONVERTED_WARNING: &str = "not converted to the Output destination (it couldn't be decoded for it), so it keeps its own colours";
 
 /// A placed PDF or SVG in an export with an Output conversion: drawn as it is.
@@ -464,6 +466,9 @@ pub(super) struct Compression<'a> {
     /// Set when a plan left an image at its size because resampling it would pass
     /// [`MAX_RESIZE_SCRATCH`], for the export's warning.
     pub(super) downsample_skipped: std::cell::Cell<bool>,
+    /// Set when a black-and-white picture went in without the fax or run-length codec chosen for
+    /// it, because downsampling made it grey, for the export's warning.
+    pub(super) mono_codec_unused: std::cell::Cell<bool>,
 }
 
 /// The most scratch memory resampling one image may take. Decoding has its own budget; this
@@ -787,7 +792,8 @@ pub(super) fn raster(data: &Arc<Vec<u8>>, fmt: Option<craft_image_codecs::Format
     let as_it_is = || if is_jpeg { passed_jpeg(data, mode) } else { lossless(data, fmt, mode) };
     // The fax and run-length codecs of the last pass take grey pictures: black and white in a
     // colour file goes in as grey for them.
-    let to_grey = |class: Class| class == Class::Mono && !header_grey && !is_jpeg && c.settings.mono.compression != crate::MonoCodec::Zip;
+    let mono_codec = c.settings.mono.compression != crate::MonoCodec::Zip;
+    let to_grey = |class: Class| class == Class::Mono && !header_grey && !is_jpeg && mono_codec;
     // The pixels are decoded only when a class they may fall in changes the file.
     let classes: &[Class] = if header_grey { &[Class::Gray, Class::Mono] } else { &[Class::Color, Class::Gray, Class::Mono] };
     // A class whose downsampling is skipped for its size still decodes, so the class the pixels
@@ -843,6 +849,9 @@ pub(super) fn raster(data: &Arc<Vec<u8>>, fmt: Option<craft_image_codecs::Format
     let Some(img) = plan.resample(img) else {
         return unchanged();
     };
+    if class == Class::Mono && mono_codec && plan.size.is_some() && classify(&img) != Class::Mono {
+        c.mono_codec_unused.set(true);
+    }
     if let Some(conv) = conv.filter(|_| converting) {
         // A converted raster is CMYK JPEG only at its class's own Image Quality: the legacy
         // `compressImages` alone never makes a CMYK raster JPEG.
@@ -1909,6 +1918,7 @@ mod recompress_tests {
             tagged_cmyk: false,
             unconverted: Default::default(),
             downsample_skipped: Default::default(),
+            mono_codec_unused: Default::default(),
         };
         let decodes = || RASTER_DECODES.with(std::cell::Cell::get);
         let start = decodes();
@@ -2031,6 +2041,7 @@ mod recompress_tests {
                     tagged_cmyk: false,
                     unconverted: Default::default(),
                     downsample_skipped: Default::default(),
+                    mono_codec_unused: Default::default(),
                 }
             )
             .is_some()
@@ -2052,6 +2063,7 @@ mod recompress_tests {
                     tagged_cmyk: false,
                     unconverted: Default::default(),
                     downsample_skipped: Default::default(),
+                    mono_codec_unused: Default::default(),
                 }
             )
             .is_some()
@@ -2126,6 +2138,7 @@ mod recompress_tests {
             tagged_cmyk: false,
             unconverted: Default::default(),
             downsample_skipped: Default::default(),
+            mono_codec_unused: Default::default(),
         }
     }
 
@@ -2213,6 +2226,7 @@ mod recompress_tests {
             tagged_cmyk: false,
             unconverted: Default::default(),
             downsample_skipped: Default::default(),
+            mono_codec_unused: Default::default(),
         };
         let mode = RasterMode { interpolate: false, tag_rgb: false, version: PdfVersion::Pdf16 };
         let inks = |data: Vec<u8>| {

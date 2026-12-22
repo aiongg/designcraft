@@ -1,7 +1,7 @@
 //! Which Export PDF options a standard, a PDF version or another option rules out: one table for
 //! what `file.exportPdf` refuses, what the dialog disables and what `file.pdfOptions` lists.
 
-use designcraft_pdf::{ColorConversion, Compatibility, ProfileInclusion, Standard};
+use designcraft_pdf::{ColorConversion, Compatibility, ProfilePolicy, Standard};
 
 use super::{Result, Value, bad, json, str_param};
 
@@ -37,9 +37,6 @@ fn layers_allowed(standard: Standard, version: Compatibility) -> bool {
 pub(crate) fn passwords_allowed(version: Compatibility) -> bool {
     matches!(version, Compatibility::Pdf16 | Compatibility::Pdf17 | Compatibility::Pdf20)
 }
-
-/// The profile inclusion policies, each with the conversions it goes with.
-const PROFILES: [(&str, bool); 5] = [("none", true), ("all", false), ("rgbAndTaggedCmyk", false), ("taggedSource", false), ("destination", true)];
 
 /// Everything `s` rules out, in the order the command checks it.
 pub fn unavailable(s: &PdfState) -> Vec<Unavailable> {
@@ -85,13 +82,11 @@ pub fn unavailable(s: &PdfState) -> Vec<Unavailable> {
     if !converts {
         rule("output.destination", None, "A destination needs a color conversion.".into(), None);
     }
-    for (id, with_conversion) in PROFILES.into_iter().filter(|p| ProfileInclusion::from_id(p.0).is_some()) {
-        let fits = if converts { with_conversion } else { id != "destination" };
-        if !fits {
-            let needs = if converts { "conversion none" } else { "a conversion" };
-            let reason = if converts { "Needs No Color Conversion." } else { "Needs a color conversion." };
-            rule("output.profiles", Some(id), reason.into(), Some(format!("`output.profiles` `{id}` needs {needs}")));
-        }
+    for policy in ProfilePolicy::ALL.into_iter().filter(|p| !p.fits(s.conversion)) {
+        let id = policy.id();
+        let needs = if converts { "conversion none" } else { "a conversion" };
+        let reason = if converts { "Needs No Color Conversion." } else { "Needs a color conversion." };
+        rule("output.profiles", Some(id), reason.into(), Some(format!("`output.profiles` `{id}` needs {needs}")));
     }
     if !s.standard.is_pdfx() {
         for key in ["output.outputIntent", "output.outputCondition", "output.outputConditionId", "output.registry"] {
@@ -180,7 +175,7 @@ pub(super) fn options_value(p: &Value) -> Result<Value> {
             "view": ["fitPage", "fitWidth", "actual"],
             "oversized": ["refuse", "crop"],
             "fileSuffix": {"values": ["pageNumber"], "maxLength": super::pdf_options::MAX_SUFFIX},
-            "output.profiles": PROFILES.iter().filter(|p| ProfileInclusion::from_id(p.0).is_some()).map(|p| p.0).collect::<Vec<_>>(),
+            "output.profiles": ProfilePolicy::ALL.map(ProfilePolicy::id),
             "compression.mono.compression": designcraft_pdf::MONO_CODECS.map(|c| c.id()),
             "fontSubsetPercent": {"min": 0, "max": 100},
             "security.printing": ["none", "low", "high"],
