@@ -17,7 +17,7 @@ use craft_prepress::{Alternate, CmsConversion, Ink, InkId, InkSet, Process, Spot
 use designcraft_color::Color;
 use designcraft_color::swatch::{ColorType, Swatch, SwatchValue};
 use designcraft_compose::{Cache, ComposedStory, FrameText};
-use designcraft_doc::{Document, Effects, Item, ItemId, Level, StoryId, StrokeType, is_process_ink};
+use designcraft_doc::{Asset, Document, Effects, Graphic, Item, ItemId, Level, PlacedSpot, StoryId, StrokeType, is_process_ink};
 
 fn is_spot(w: &Swatch) -> bool {
     matches!(w.value, SwatchValue::Color { color_type: ColorType::Spot, .. })
@@ -234,13 +234,19 @@ pub fn ink_list(doc: &Document) -> Vec<DocInk> {
     out
 }
 
-/// The spot inks of the placed graphics in use, by name.
+/// The spot inks `asset` prints on plates of its own: a placed PDF's. An image's spot channels aren't printed.
+fn plate_inks(asset: &Asset) -> impl Iterator<Item = &str> {
+    let spots: &[PlacedSpot] = if asset.mime == "application/pdf" { &asset.spots } else { &[] };
+    spots.iter().map(|s| s.name.as_str())
+}
+
+/// The spot inks that placed graphics in use print on plates of their own, by name.
 fn placed_inks(doc: &Document) -> std::collections::BTreeSet<&str> {
     if doc.assets.values().all(|a| a.spots.is_empty()) {
         return Default::default();
     }
     let used = doc.used_assets();
-    used.iter().filter_map(|id| doc.assets.get(id)).flat_map(|a| &a.spots).map(|s| s.name.as_str()).collect()
+    used.iter().filter_map(|id| doc.assets.get(id)).flat_map(|a| plate_inks(a)).collect()
 }
 
 /// Whether output makes a plate for ink `name`, a plate name as [`craft_prepress::Plates`]
@@ -335,13 +341,14 @@ fn same_color(a: Color, b: Color) -> bool {
 /// footnotes, so a document nested deeper can't exhaust the stack.
 const MAX_SPOT_DEPTH: u32 = 64;
 
-/// The spot swatches whose ink `level` of `item` prints with, each once, in the order found. An
-/// ink converted to process, by its own setting, its alias or All Spots to Process, is left out.
+/// The spot inks `level` of `item` prints with, each once, in the order found: spot swatches, and the
+/// inks of placed PDFs. A swatch's ink converted to process, by its own setting, its alias or All Spots
+/// to Process, is left out; a varnish and a placed PDF's ink never are.
 ///
 /// - Fill and Stroke: the swatch and the stroke's gap color, where they paint.
 /// - Text: what this frame shows of its story (text, underlines, rules, shading, tables, footnotes)
 ///   and the objects anchored in it. Overset text isn't in it.
-/// - Graphic: the swatch a placed image is colored with, not the graphic's own inks.
+/// - Graphic: the swatch a placed image is colored with, and a placed PDF's own inks.
 /// - Object: all of these, and for a group or a frame with pasted-in objects its descendants',
 ///   hidden ones included.
 /// - Every level: the colors of the effects turned on there.
@@ -355,7 +362,9 @@ pub fn spot_names_of(doc: &Document, item: &Item, level: Level) -> Vec<String> {
 /// [`spot_names_of`] with the text composed through `cache`.
 pub fn spot_names_in(doc: &Document, cache: &Cache, item: &Item, level: Level) -> Vec<String> {
     // No spot has a plate: nothing to look for, so no text is composed.
-    if doc.inks.all_to_process || !doc.swatches.iter().any(is_spot) {
+    let mut own = doc.swatches.iter().filter(|w| is_spot(w));
+    let any_swatch = if doc.inks.all_to_process { own.any(|w| doc.is_varnish(&w.name)) } else { own.next().is_some() };
+    if !any_swatch && doc.assets.values().all(|a| plate_inks(a).next().is_none()) {
         return Vec::new();
     }
     let mut search = SpotSearch { doc, cache, set: ink_set(doc), swatches: HashSet::new(), frames: HashSet::new(), names: Vec::new() };
@@ -398,7 +407,22 @@ impl SpotSearch<'_> {
     fn ink(&mut self, name: &str) {
         let plate = self.set.lookup(name).and_then(|id| self.set.plate_of(id)).and_then(|id| self.set.get(id));
         if matches!(plate, Some(Ink::Spot(_))) {
+            self.found(name);
+        }
+    }
+
+    fn found(&mut self, name: &str) {
+        if !self.names.iter().any(|n| n == name) {
             self.names.push(name.to_string());
+        }
+    }
+
+    /// A placed graphic: the swatch that colors it, and the inks its file prints whatever the ink settings are.
+    fn graphic(&mut self, g: &Graphic) {
+        self.swatch(&g.fill.swatch);
+        let doc = self.doc;
+        for name in doc.assets.get(&g.asset).into_iter().flat_map(|a| plate_inks(a)) {
+            self.found(name);
         }
     }
 
@@ -453,7 +477,7 @@ impl SpotSearch<'_> {
             }
             Level::Graphic => {
                 if let Some(g) = it.graphic() {
-                    self.swatch(&g.fill.swatch);
+                    self.graphic(g);
                 }
             }
         }
@@ -503,7 +527,7 @@ impl SpotSearch<'_> {
                     self.swatch(fill);
                 }
                 match (&cell.graphic, cell.text.frames.first()) {
-                    (Some(g), _) => self.swatch(&g.fill.swatch),
+                    (Some(g), _) => self.graphic(g),
                     (None, Some(t)) => self.composed(&cell.text, t, depth + 1),
                     (None, None) => {}
                 }
@@ -712,5 +736,55 @@ mod tests {
         let names = |id: ItemId| spot_names_of(&d, d.item(id).unwrap(), Level::Text);
         assert_eq!(names(first), ["Bronze"], "the last word is in the second frame");
         assert_eq!(names(second).into_iter().collect::<BTreeSet<_>>(), ["Bronze".to_string(), "Gold".to_string()].into());
+    }
+
+    fn graphic(d: &mut Document, asset: Asset) -> Item {
+        let mut it = rectangle(d, "[None]");
+        it.content = Content::Graphic(Graphic {
+            transparency: Default::default(),
+            layer_options: None,
+            asset: asset.id,
+            size: (50.0, 50.0),
+            xf: designcraft_geom::Affine::IDENTITY,
+            clip: None,
+            auto_fit: Default::default(),
+            fit_align: 4,
+            crop: [0.0; 4],
+            wrap: Default::default(),
+            fill: Default::default(),
+            color: None,
+        });
+        d.assets.insert(asset.id, std::sync::Arc::new(asset));
+        it
+    }
+
+    fn file(id: u64, mime: &str, inks: &[&str]) -> Asset {
+        let spots = inks.iter().map(|n| PlacedSpot { name: n.to_string(), color: designcraft_doc::SpotColor::Cmyk([0.0, 0.2, 0.8, 0.1]) }).collect();
+        Asset { id: designcraft_doc::AssetId(id), mime: mime.into(), spots, ..Default::default() }
+    }
+
+    /// No ink setting reaches a placed page, and none converts a varnish.
+    #[test]
+    fn a_placed_pdfs_inks_and_a_varnish_keep_their_plates() {
+        let mut d = spots();
+        let pdf = graphic(&mut d, file(900, "application/pdf", &["Gold", "Silver"]));
+        let image = graphic(&mut d, file(901, "image/tiff", &["Pearl"]));
+        let filled = rectangle(&mut d, "Copper");
+        for it in [&pdf, &image, &filled] {
+            d.insert_item(SpreadRef::Doc(0), it.clone(), None).unwrap();
+        }
+        assert_eq!(spot_names_of(&d, &pdf, Level::Graphic), ["Gold", "Silver"]);
+        assert!(spot_names_of(&d, &pdf, Level::Fill).is_empty(), "the frame's fill isn't the graphic");
+        assert!(spot_names_of(&d, &image, Level::Object).is_empty(), "an image's spot channels aren't printed");
+        d.inks.all_to_process = true;
+        assert_eq!(spot_names_of(&d, &pdf, Level::Object), ["Gold", "Silver"]);
+        assert!(spot_names_of(&d, &filled, Level::Object).is_empty());
+        d.inks.set("Copper", |s| s.varnish = true);
+        assert_eq!(spot_names_of(&d, &filled, Level::Object), ["Copper"]);
+        let list = ink_list(&d);
+        let of = |name: &str| list.iter().find(|i| i.name == name).map(|i| (i.kind, i.plate.as_deref()));
+        assert_eq!(of("Silver"), Some((InkKind::Other, Some("Silver"))), "listed without a swatch");
+        assert_eq!(of("Gold"), Some((InkKind::Spot, None)), "the swatch's own row");
+        assert_eq!(of("Pearl"), None);
     }
 }
