@@ -69,8 +69,8 @@ struct Layout {
 
 /// `marks` around `trim`, starting `gap` from it.
 ///
-/// Drawn on the layout of the pinned craft-prepress, which has neither the Japanese style nor offsets over 144 pt.
-/// With storytold/craft-libs#10668 this becomes one `craft_prepress::marks::Marks::new` with `style` and `offset`.
+/// Drawn on craft-prepress' default style; the Japanese marks and the offset are added here. With storytold/craft-libs#10668
+/// this can become one `craft_prepress::Marks::new` with `style` and `offset`.
 fn lay_out(marks: &Marks, trim: Rect, bleed: Rect, gap: f64) -> Result<Layout, craft_prepress::MarksError> {
     // Around a trim at the origin, as the sheet's limit counts from there. The gap goes in as the reach of
     // the bleed, which has no limit of its own.
@@ -84,11 +84,10 @@ fn lay_out(marks: &Marks, trim: Rect, bleed: Rect, gap: f64) -> Result<Layout, c
         bleed: false,
         registration: marks.registration,
         color_bars: marks.color_bars,
+        style: craft_prepress::MarkStyle::Default,
         offset: 0.0,
         length: MARK_LEN,
         line_width: weight(marks),
-        // The Japanese style's second strokes and centre marks are drawn below.
-        ..MarkOptions::default()
     };
     let shared = craft_prepress::Marks::new(page, reach, &options)?;
     let at = |(x, y): (f64, f64)| Point::new(trim.x0 + x, trim.y0 + y);

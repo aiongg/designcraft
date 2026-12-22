@@ -296,7 +296,7 @@ pub(super) fn rasterize_effects_roughly(
     si: usize,
 ) -> Option<designcraft_doc::Document> {
     let on_spread: std::collections::HashSet<_> = d.spreads.get(si).into_iter().flat_map(|sp| sp.items.iter()).map(|it| it.id).collect();
-    rasterize_where_with_links(d, cache, 18.0, true, true, |it| on_spread.contains(&it.id) && drawn_as_effects_image(d, it)).0
+    rasterize_where_with_links(d, cache, |_| 18.0, true, true, |it| on_spread.contains(&it.id) && drawn_as_effects_image(d, it)).0
 }
 
 /// Whether the export draws spread object `it` as a picture of its whole appearance, soft

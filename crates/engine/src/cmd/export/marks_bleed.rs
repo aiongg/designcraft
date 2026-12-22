@@ -113,7 +113,7 @@ mod tests {
     use designcraft_pdf::{MarkStyle, Marks, Slug};
     use serde_json::{Value, json};
 
-    use crate::cmd::export::options;
+    use crate::cmd::export::pdf::options;
 
     /// What the older forms mean, and each new form.
     #[test]
