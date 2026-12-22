@@ -287,6 +287,12 @@ fn get<'a>(d: &'a Dialog, path: &[&str]) -> &'a Value {
     v
 }
 
+/// Whether the style's stroke paints the gaps of its type: the type leaves some, and the gap colour isn't [None].
+fn paints_gap(d: &Dialog) -> bool {
+    let stroke = get(d, &["stroke"]);
+    !crate::panels::cell_stroke::framework::is_solid(&stroke["type"]) && stroke["gapSwatch"] != designcraft_color::swatch::NONE
+}
+
 /// One line per attribute the style sets (InDesign's Style Settings).
 fn settings(app: &DesignApp, d: &Dialog) -> Vec<String> {
     let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_string();
@@ -337,7 +343,7 @@ pub(crate) const FORM: crate::dialogs::framework::Form = crate::dialogs::framewo
 /// The dialog on the framework's components: the same draft fields as the native body, with OK, Cancel, Enter and
 /// Escape the host's.
 mod framework {
-    use super::{ATTRIBUTES, get, included, set, settings};
+    use super::{ATTRIBUTES, get, included, paints_gap, set, settings};
     use crate::DesignApp;
     use crate::dialogs::Dialog;
     use crate::effects_dialog::form::{check, choose, edited, level, number};
@@ -574,6 +580,9 @@ mod framework {
                             }
                         });
                     });
+                    if included(d, key) {
+                        overprint_checks(ui, d, key, lang);
+                    }
                 });
             }
             "corners" => {
@@ -629,6 +638,24 @@ mod framework {
                 ui.add_enabled_ui(included(d, "textFrame"), |ui| crate::dialogs::frame_forms::general(app, ui, d));
             }
             p => crate::effects_dialog::form::page(app, ui, d, p),
+        }
+    }
+
+    /// The overprint boxes of the Fill or Stroke page `key`, named as in the Attributes panel. Overprint Gap is disabled,
+    /// its value kept, while the stroke paints no gap.
+    fn overprint_checks(ui: &mut Ui, d: &mut Dialog, key: &str, lang: &str) {
+        let boxes = [
+            ("fill", "overprint", "Overprint Fill", true),
+            ("stroke", "overprint", "Overprint Stroke", true),
+            ("stroke", "gapOverprint", "Overprint Gap", paints_gap(d)),
+        ];
+        for (_, field, label, enabled) in boxes.into_iter().filter(|(group, ..)| *group == key) {
+            let value = get(d, &[key, field]).as_bool().unwrap_or(false);
+            let shown = Checkbox::new(Bind::given(value)).label(crate::i18n::tr(lang, label).to_owned());
+            let out = shown.id_salt(("os_overprint", label)).enabled(enabled).show(ui);
+            if let Some(on) = edited(out.events, value) {
+                set(d, &[key, field], json!(on));
+            }
         }
     }
 
