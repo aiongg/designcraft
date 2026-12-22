@@ -158,6 +158,7 @@ pub(crate) fn run(
     let hold = opts.standard != Standard::None && job.on_failure != OnStandardFailure::Warn;
     let (mut written, mut held, mut issues) = (Vec::new(), Vec::new(), Vec::<String>::new());
     let (mut page_count, mut size, mut last) = (0usize, 0usize, Vec::new());
+    let mut flattening = Value::Null;
     let of = parts.len();
     for (i, part) in parts.into_iter().enumerate() {
         if of > 1 {
@@ -167,6 +168,7 @@ pub(crate) fn run(
         let r = pdf_report_with_progress(d, source.cache, &params, source.flatten, progress, should_cancel)?;
         add_new(&mut warnings, r.warnings);
         add_new(&mut issues, r.standard_issues);
+        add_flattening(&mut flattening, r.flattening);
         page_count = page_count.saturating_add(r.pages);
         size = size.saturating_add(r.bytes.len());
         match files.as_ref().and_then(|f| f.get(i)).filter(|_| !job.dry_run) {
@@ -208,6 +210,7 @@ pub(crate) fn run(
         "compatibility": opts.version().id(),
         "pdfVersion": pdf_version(&last),
         "encrypted": job.security.protected(),
+        "flattening": flattening,
     });
     let mut set = |key: &str, value: Value| {
         if let Some(o) = out.as_object_mut() {
@@ -253,6 +256,30 @@ fn header(bytes: &[u8]) -> Vec<u8> {
 fn pdf_version(pdf: &[u8]) -> Option<String> {
     let version = pdf.strip_prefix(b"%PDF-")?.get(..3)?;
     Some(String::from_utf8_lossy(version).into_owned())
+}
+
+/// Adds the flattener's report on another file to `all`, the one on the files before it: their spreads
+/// in one list, their counts added up. A spread whose pages are in several files is listed for each.
+fn add_flattening(all: &mut Value, more: Value) {
+    if all.is_null() {
+        *all = more;
+        return;
+    }
+    if let (Some(spreads), Some(Value::Array(new))) = (all["spreads"].as_array_mut(), more.get("spreads")) {
+        spreads.extend(new.iter().cloned());
+    }
+    let sum = |a: &Value, b: &Value| json!(a.as_u64().unwrap_or(0).saturating_add(b.as_u64().unwrap_or(0)));
+    all["ignoredOverrides"] = sum(&all["ignoredOverrides"], &more["ignoredOverrides"]);
+    if let (Some(totals), Some(new)) = (all["totals"].as_object_mut(), more["totals"].as_object()) {
+        for (key, total) in totals {
+            let b = new.get(key).unwrap_or(&Value::Null);
+            *total = if key != "lowestPpi" {
+                sum(total, b)
+            } else {
+                [&*total, b].into_iter().filter_map(Value::as_f64).reduce(f64::min).map_or(Value::Null, |ppi| json!(ppi))
+            };
+        }
+    }
 }
 
 fn add_new(all: &mut Vec<String>, more: Vec<String>) {

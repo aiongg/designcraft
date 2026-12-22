@@ -209,6 +209,10 @@ fn an_rgb_document_flattens_to_rgb_pictures() {
     assert_eq!(r["flattening"]["totals"]["regionsVector"], json!(0));
     let warnings = r["warnings"].to_string();
     assert!(warnings.contains("Gold") && warnings.contains(&format!("ids {}", frame["id"])), "{warnings}");
+    // Converted to sRGB with a profile policy that needs the conversion, the spot is lost and named too.
+    let output = json!({"conversion": "destination", "destination": "sRGB IEC61966-2.1", "profiles": "destination"});
+    let warnings = export(&mut s, json!({"flatten": "high", "output": output})).unwrap().1;
+    assert!(warnings.contains("Gold"), "{warnings}");
 }
 
 /// What a file says apart from its bytes: enough of its objects to see what flattening kept.

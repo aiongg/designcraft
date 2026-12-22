@@ -267,16 +267,18 @@ pub(crate) fn page_counts(d: &designcraft_doc::Document, p: &Value) -> Result<(u
 /// first, so it always counts every page of the document.
 pub(crate) fn document_options(d: &designcraft_doc::Document, p: &Value) -> Result<(PdfOptions, usize)> {
     let mut opts = options(p, d.page_count())?;
-    if p.get("includeHiddenSpreads").and_then(Value::as_bool).unwrap_or(false) {
-        return Ok((opts, 0));
-    }
-    let (pages, skipped) = d.visible_pages(opts.pages.as_deref());
-    if skipped > 0 {
-        if pages.is_empty() {
-            return Err(all_hidden());
+    let mut skipped = 0;
+    if !p.get("includeHiddenSpreads").and_then(Value::as_bool).unwrap_or(false) {
+        let (pages, hidden) = d.visible_pages(opts.pages.as_deref());
+        if hidden > 0 {
+            if pages.is_empty() {
+                return Err(all_hidden());
+            }
+            opts.pages = Some(pages);
         }
-        opts.pages = Some(pages);
+        skipped = hidden;
     }
+    super::pdf_options::check_spread_flattening("file.exportPdf", d, p, opts.pages.as_deref())?;
     Ok((opts, skipped))
 }
 
@@ -540,7 +542,8 @@ fn pictured_spots(
         return Vec::new();
     }
     let mut names = std::collections::BTreeSet::new();
-    let live = PdfOptions { compatibility: None, standard: Standard::None, output: Default::default(), ..opts.clone() };
+    // The spots stay spots without the job's conversion, and a profile policy that needs one goes with it.
+    let live = PdfOptions { compatibility: None, standard: Standard::None, output: Default::default(), profiles: None, ..opts.clone() };
     let spreads: std::collections::BTreeSet<usize> = pictures.regions.iter().map(|(si, _)| *si).collect();
     for si in spreads {
         let Ok(pdf) = pdf_to_analyze(d, cache, &live, si) else { continue };
