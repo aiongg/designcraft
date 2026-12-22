@@ -107,10 +107,7 @@ impl AxisMap {
         // A negative bleed or a margin a rounding error outside the page would put the lines out
         // of order, so each line is held to the ones outside it.
         let (op, np) = (old.page, new.page);
-        let mut lines = vec![
-            line(LineKind::Bleed, None, old.bleed.0.min(op.0), new.bleed.0.min(np.0)),
-            line(LineKind::PageEdge, None, op.0, np.0),
-        ];
+        let mut lines = vec![line(LineKind::Bleed, None, old.bleed.0.min(op.0), new.bleed.0.min(np.0)), line(LineKind::PageEdge, None, op.0, np.0)];
         let mut recount = None;
         if margins {
             let om = (old.margin.0.max(op.0), old.margin.1.min(op.1));

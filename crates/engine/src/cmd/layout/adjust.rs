@@ -20,8 +20,8 @@ pub(crate) mod place;
 #[cfg(test)]
 mod tests;
 
-pub(super) use options::{adjust_mode, adjust_options, adjustment_command, parse_bool_param, with_report};
 pub(crate) use options::{AdjustMode, AdjustOptions, Adjusted, FontBasis};
+pub(super) use options::{adjust_mode, adjust_options, adjustment_command, parse_bool_param, with_report};
 
 use lines::{AxisMap, AxisRule, Line, LineKind, Near, PageAxis, SAME};
 use place::{Held, Placement, clear_of, keeps_proportions, transform_item, visible_extent};
@@ -112,11 +112,7 @@ fn by_spread(pages: &[PageBox]) -> HashMap<SpreadRef, Vec<&PageBox>> {
 /// half-open page bounds `[x0, x1)`, falling back to the nearest page bounds on the pasteboard.
 fn page_for_x<'a>(pages: &[&'a PageBox], x: f64) -> Option<&'a PageBox> {
     let away = |p: &PageBox| (p.bounds.x0 - x).max(x - p.bounds.x1).max(0.0);
-    pages
-        .iter()
-        .copied()
-        .find(|p| x >= p.bounds.x0 && x < p.bounds.x1)
-        .or_else(|| pages.iter().copied().min_by(|a, b| away(a).total_cmp(&away(b))))
+    pages.iter().copied().find(|p| x >= p.bounds.x0 && x < p.bounds.x1).or_else(|| pages.iter().copied().min_by(|a, b| away(a).total_cmp(&away(b))))
 }
 
 /// Each top-level item with the page its centre is on, or is nearest to.
@@ -402,9 +398,7 @@ fn adjust_guides(d: &mut Document, before: &[PageBox], pages: &Pages<'_>, opts: 
     // Hidden guides move like visible ones.
     let locked_layers: Vec<designcraft_doc::LayerId> =
         if opts.ignore_locks { Vec::new() } else { d.layers.iter().filter(|l| l.locked || l.lock_guides).map(|l| l.id).collect() };
-    let stays = |g: &Guide| {
-        !opts.allow_guides_move || (!opts.ignore_locks && (g.locked || g.layer.is_some_and(|l| locked_layers.contains(&l))))
-    };
+    let stays = |g: &Guide| !opts.allow_guides_move || (!opts.ignore_locks && (g.locked || g.layer.is_some_and(|l| locked_layers.contains(&l))));
     let spreads = by_spread(before);
     let mut lines = GuideLines::new();
     let refs: Vec<SpreadRef> = d.spread_refs().collect();
