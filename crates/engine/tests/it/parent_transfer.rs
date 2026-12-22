@@ -429,6 +429,7 @@ fn generated_moves_find_the_copies_the_rule_names() {
             s.set_active(d);
             rect(&mut s, 0, [0, 0, 50, 10 + d as i32]);
         }
+        s.set_active(0);
         let mut next = 12;
         for step in 0..14 {
             let at = format!("case {case}, step {step}");
