@@ -172,7 +172,6 @@ fn the_preview_follows_the_override_unless_told_to_ignore_it() {
                 assert_eq!(p.transparent.iter().map(|(id, _)| id.0).collect::<Vec<_>>(), [*id], "{case}");
                 assert_eq!((p.flatten.is_some(), p.ignored), (si != 0 && !ignore, si != 0 && ignore), "{case}");
             }
-            assert_eq!(job.ignored(&[0, 1, 2]), if ignore { 2 } else { 0 });
         }
     }
 }
@@ -224,4 +223,40 @@ fn only_the_spread_set_to_none_loses_its_transparency() {
     assert_eq!((shown(&out, 0), shown(&out, 1)), (vec![1.0], vec![0.5]));
     let in_text = |id| out.anchored_items().into_iter().find(|(_, it)| it.id == id).unwrap().1.opacity;
     assert_eq!((in_text(id_one), in_text(id_two)), (1.0, 0.5));
+}
+
+/// What an export does to each spread, with and without a preset, at a version that keeps transparency and
+/// at one that can't, with overrides followed and ignored.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn exports_follow_the_overrides_unless_told_to_ignore_them() {
+    let mut s = pages(3);
+    for si in 0..3 {
+        glass(&mut s, on(si));
+    }
+    set(&mut s, json!([1]), "none");
+    set(&mut s, json!([2]), "custom");
+    let before = serde_json::to_vec(doc(&s)).unwrap();
+    let low = 72;
+    // The export, whether each page keeps transparency, and the gradient resolution the first and last were flattened with.
+    let cases = [
+        (json!({}), [true, false, false], [None, Some(100)]),
+        (json!({"ignoreSpreadOverrides": true}), [true, true, true], [None, None]),
+        (json!({"compatibility": "1.3", "flatten": "low"}), [false; 3], [Some(low), Some(100)]),
+        (json!({"compatibility": "1.3", "flatten": "low", "ignoreSpreadOverrides": true}), [false; 3], [Some(low), Some(low)]),
+    ];
+    for (params, live, ppi) in cases {
+        let ignore = params["ignoreSpreadOverrides"] == true;
+        let r = run(&mut s, "file.exportPdf", params.clone());
+        let pdf = designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap());
+        let transparent = [0, 1, 2].map(|i| designcraft_pdf::analyze_page(&pdf, i, &FlattenerSettings::default()).unwrap().transparent);
+        assert_eq!(transparent, live, "{params}");
+        let spreads = &r["flattening"]["spreads"];
+        assert_eq!([0, 2].map(|i| spreads[i]["settings"]["gradientPpi"].as_u64()), ppi, "{params}");
+        let followed = [0, 1, 2].map(|i| spreads[i]["override"].as_str().unwrap().to_owned());
+        assert_eq!(followed, if ignore { ["default"; 3] } else { ["default", "none", "custom"] }, "{params}");
+        assert_eq!(r["flattening"]["ignoredOverrides"], if ignore { 2 } else { 0 }, "{params}");
+        assert_eq!(r["warnings"].to_string().contains("were ignored"), ignore, "{params}");
+    }
+    assert_eq!(serde_json::to_vec(doc(&s)).unwrap(), before, "exporting leaves the document alone");
 }

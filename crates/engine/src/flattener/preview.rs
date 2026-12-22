@@ -1,6 +1,6 @@
 //! What flattening would do to one spread, its override included: what Flattener Preview highlights.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::AtomicBool;
 
 use designcraft_compose::Cache;
@@ -32,6 +32,8 @@ impl PreviewedSpread {
         let mut out = self.flattening.to_json();
         out["override"] = json!(override_id(self.flatten));
         out["ignored"] = json!(self.ignored);
+        let mut seen = HashSet::new();
+        out["transparent"] = self.transparent.iter().map(|(id, _)| id.0).filter(|id| seen.insert(*id)).collect();
         out
     }
 }

@@ -80,6 +80,8 @@ mod app;
 mod clock;
 mod flattener_choice;
 mod flattener_options_dialog;
+mod flattener_preview;
+mod flattener_preview_dialog;
 mod framework_host;
 #[cfg(test)]
 mod framework_keys_tests;
@@ -254,6 +256,8 @@ pub struct DesignApp {
     pub(crate) find_missing: Option<Box<dialogs::find_missing::FindMissing>>,
     /// Live preflight: the issues last found for the active document.
     pub(crate) preflight: preflight_worker::State,
+    /// Flattener Preview's results and the refresh under way.
+    pub(crate) flattener_preview: flattener_preview::State,
     pub canvas_rect: Option<egui::Rect>,
     /// The Color Picker eyedropper's screen pick: one at a time, ticked and shown once per pass.
     pub(crate) screen_pick: screen_picker::Picks,

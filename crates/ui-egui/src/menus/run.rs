@@ -637,6 +637,10 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         }
         "app.flattener" => crate::flattener_choice::set_default(app, p.get("preset").and_then(Value::as_str).unwrap_or("")),
         "app.flattenerPresetOptions" => crate::flattener_options_dialog::command(app, p),
+        "app.flattenerPreviewPreset" => {
+            crate::flattener_preview_dialog::open(app);
+            Ok(Value::Null)
+        }
         "app.graphicCell" => match p.get("path").and_then(Value::as_str) {
             Some(path) => app.run("table.placeGraphic", json!({"path": path})),
             None => rerun_with_path(app, "place", id, p, "path"),

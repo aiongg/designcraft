@@ -91,15 +91,10 @@ impl SpreadJob {
         })
     }
 
-    /// How many of `spreads` have an override the job doesn't follow.
-    pub fn ignored(&self, spreads: &[usize]) -> usize {
-        self.ignored.iter().filter(|si| spreads.contains(si)).count()
-    }
-
     /// Adds to a report's JSON ([`FlattenerReport::to_json`](super::FlattenerReport::to_json)) the `override` that applied to
-    /// each spread and `ignoredOverrides`, how many spreads have one that didn't. Items of the parents
-    /// [`Self::document`] copied get the ids they have in the document.
-    pub fn describe(&self, report: &mut Value) {
+    /// each spread and `ignoredOverrides`, how many spreads have one that didn't, which it returns. Items
+    /// of the parents [`Self::document`] copied get the ids they have in the document.
+    pub fn describe(&self, report: &mut Value) -> usize {
         let mut ignored = 0_usize;
         for entry in report.get_mut("spreads").and_then(Value::as_array_mut).into_iter().flatten() {
             let Some(si) = entry.get("spread").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()) else { continue };
@@ -122,6 +117,7 @@ impl SpreadJob {
             }
         }
         report["ignoredOverrides"] = json!(ignored);
+        ignored
     }
 
     fn restore(&self, id: &mut Value) {

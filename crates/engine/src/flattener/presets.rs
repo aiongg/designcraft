@@ -19,14 +19,6 @@ pub const STROKES_OPTION: bool = false;
 /// What dialogs say while [`STROKES_OPTION`] is off.
 pub const STROKES_NOTE: &str = "Strokes on pages with transparency are always converted to outlines in this version.";
 
-/// The flattener presets of the preview: High, Medium and Low Resolution, in ppi.
-pub const PRESETS: &[(&str, f64)] = &[("high", 300.0), ("medium", 150.0), ("low", 72.0)];
-
-/// The resolution of flattener preset `name`.
-pub fn preset_ppi(name: &str) -> Option<f64> {
-    PRESETS.iter().find(|(n, _)| *n == name).map(|(_, ppi)| *ppi)
-}
-
 /// A built-in preset. `id` is accepted wherever a `flatten` value is read and is what dialogs keep
 /// for it, so settings stay readable by builds that know the ids only.
 struct BuiltIn {

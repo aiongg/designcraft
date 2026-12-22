@@ -15,7 +15,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "{page?: 1-based page position (default 1; its spread is separated), dpi?: 9–300 (default 72; lowered to fit 4 megapixels and 8192 pixels a side per plate, as for an A5 page or larger at 300; `dpi` then gives the value used, and a warning says so when it is more than 0.1 dpi lower), inkLimit?: percent, standard?: none|x4|a2b, compressImages?: bool, flatten?: high|medium|low|ppi (as file.exportPdf), show?: [ink names] (only these count as shown; statistics and the ink limit still cover every ink)} — the spread exported as Export PDF prints it and separated → {spread, dpi, width, height, conversion, inks: [{name, spot, print (the Ink Manager's print setting, which separated output will honour; this preview still shows and measures the plate), max, mean, area} (percent)], shown?: [names of the plates `show` shows], unseparated: [spot names past 32], maxTotal, maxTotalAt?: [x, y] (pt, spread), overLimit?: {limit, pixels, regions: [{x, y, width, height}] (pt, spread)}, warnings}",
         has_doc, separations),
         cmd!(query "file.flattenerPreview", "Flattener Preview", [], None,
-        "{flatten?: high|medium|low|ppi (as file.exportPdf; default medium), page?: 1-based page position (default: every spread)} — what Export PDF's transparency flattener rasterises → {ppi, spreads: [{spread, whole (every page an image, for transparent parent items), regions: [{x, y, width, height}] (pt, spread), transparent: [ids], affected: [ids] (drawn into the regions)}]}; parent items are listed by their ids on the parent; an object on a layer that doesn't print makes no region (export's image of it doesn't print), though export's warning counts it",
+        "{flatten?: a flattener preset, ppi or settings object (as file.exportPdf; default medium), page?: 1-based page position (its spread), spread?: 0-based document spread (default: every spread), ignoreSpreadOverrides?: bool (as file.exportPdf; default false)} — what flattening would do, estimated without an export → {reason: preview, exact: false, ppi, totals, spreads: [{spread, pages, override: default|none|custom (the spread's own flattening, where followed), ignored: bool (it has one that isn't followed), flattened, picturesOnly (blending in RGB, every transparent area becomes a picture), settings, regions: [{x, y, width, height, kind: vector|raster, reason?, ppi?, tooLarge?}] (pt, spread), vectorPieces, transparent: [ids] (for override none, the objects that lose their transparency), affected: [ids], items: [{id, rect, and what applies of transparent, underneath, outlinedText, outlinedStrokes, rasterFill, graphic, eps, overprint, spot, trapRisk}]}]}; parent items are listed by their ids on the parent",
         has_doc, flattener_preview),
         cmd!(query "flattener.resolve", "Flattener Settings", [], None,
         "{flatten?: a preset name, high|medium|low, ppi 36 to 1200, true (300 ppi), false or a settings object, as file.exportPdf takes it} → {preset: name|null, source: builtIn|user|ppi|inline|null, settings: {rasterVectorBalance, lineArtPpi, gradientPpi, outlineText, outlineStrokes, clipComplexRegions}|null}: what the value flattens with, without an export; null when transparency stays live",
@@ -39,24 +39,29 @@ fn flattener_preview(s: &mut Session, p: &Value) -> Result<Value> {
         _ => super::export::flatten_settings(s, PREVIEW, p)?
             .ok_or_else(|| bad(PREVIEW, "`flatten`: preset name, ppi 36 to 1200 or settings object"))?,
     };
-    let cancel = std::sync::atomic::AtomicBool::new(false);
-    let report = match p.get("page") {
-        None | Some(Value::Null) => crate::flattener::report_for_export(d, &s.cache, &crate::flattener::FlattenJob::all(Some(&settings)), &cancel)?,
-        Some(v) => {
-            let page = v
-                .as_u64()
-                .and_then(|n| usize::try_from(n).ok())
-                .filter(|n| (1..=d.page_count()).contains(n))
-                .ok_or_else(|| bad(PREVIEW, format!("bad page {v}")))?;
-            let si = d.page_loc(page - 1).ok_or_else(|| bad(PREVIEW, format!("bad page {v}")))?.0;
-            crate::flattener::report_spread(d, &s.cache, si, &settings, &cancel)?.map(|spread| crate::flattener::FlattenerReport {
-                reason: crate::flattener::FlattenReason::Preview,
-                spreads: vec![spread],
-                exact: false,
-            })
+    let ignore = super::export::ignore_spread_overrides(PREVIEW, p)?;
+    let index = |key: &str| p.get(key).filter(|v| !v.is_null()).map(|v| (v, v.as_u64().and_then(|n| usize::try_from(n).ok())));
+    let spreads: Vec<usize> = match (index("page"), index("spread")) {
+        (None, None) => (0..d.spreads.len()).collect(),
+        (Some((v, page)), None) => {
+            let loc = page.and_then(|n| n.checked_sub(1)).and_then(|abs| d.page_loc(abs));
+            vec![loc.ok_or_else(|| bad(PREVIEW, format!("bad page {v}")))?.0]
         }
+        (None, Some((v, si))) => vec![si.filter(|si| *si < d.spreads.len()).ok_or_else(|| bad(PREVIEW, format!("no such spread: {v}")))?],
+        (Some(_), Some(_)) => return Err(bad(PREVIEW, "give `page` or `spread`, not both")),
     };
-    let mut out = report.unwrap_or_default().to_json();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let mut previews = Vec::with_capacity(spreads.len());
+    for si in spreads {
+        previews.extend(crate::flattener::preview(d, &s.cache, si, Some(&settings), ignore, &cancel)?);
+    }
+    let report = crate::flattener::FlattenerReport {
+        reason: crate::flattener::FlattenReason::Preview,
+        spreads: previews.iter().map(|p| p.flattening.clone()).collect(),
+        exact: false,
+    };
+    let mut out = report.to_json();
+    out["spreads"] = previews.iter().map(crate::flattener::PreviewedSpread::to_json).collect();
     out["ppi"] = json!(f64::from(settings.gradient_ppi));
     Ok(out)
 }
