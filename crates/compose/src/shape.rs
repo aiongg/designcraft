@@ -895,7 +895,7 @@ fn shape_run(
     }
     crate::shatai::fit_advances(run, p);
     if p.jidori > 0 && !run.is_empty() && !run.iter().any(|g| g.ch.is_control()) {
-        let clusters: Vec<usize> = run.iter().enumerate().filter(|(_, g)| g.len > 0).map(|(i, _)| i).collect();
+        let clusters: Vec<usize> = run.iter().enumerate().filter(|(_, g)| g.len > 0 && !env.is_zero_width_break(g.ch)).map(|(i, _)| i).collect();
         let natural: f64 = run.iter().map(|g| g.adv).sum();
         let target = f64::from(p.jidori.min(10000)) * em;
         // The grid sets each cell's width: no tracking hangs past it.
@@ -960,8 +960,32 @@ fn shape_run_raw(
     let mut seg_start = range.start;
     let mut seg_face = primary.clone();
     let flush = |a: usize, b: usize, face: &Arc<FontFace>, out: &mut Vec<Glyph>| {
-        if a < b {
-            shape_segment(db, text, a..b, None, p, face, auto_leading, styles, out, sub.upright());
+        if a >= b {
+            return;
+        }
+        let from = out.len();
+        shape_segment(db, text, a..b, None, p, face, auto_leading, styles, out, sub.upright());
+        if !auto_leading.zero_width_breaks {
+            return;
+        }
+        // A ligature takes in a zero-width space between its letters, and a face without a space glyph
+        // drops the character: no line could end there. Such a segment is set in pieces around them.
+        let Some(segment) = text.get(a..b) else { return };
+        let breaks: Vec<usize> = segment.match_indices(story::DISCRETIONARY_LINE_BREAK).map(|(i, _)| a + i).collect();
+        if breaks.len() == out.iter().skip(from).filter(|g| g.ch == story::DISCRETIONARY_LINE_BREAK).count() {
+            return;
+        }
+        out.truncate(from);
+        let mut at = a;
+        for i in breaks {
+            if at < i {
+                shape_segment(db, text, at..i, None, p, face, auto_leading, styles, out, sub.upright());
+            }
+            out.push(control_glyph(face, p, auto_leading, styles.at(i), i, story::DISCRETIONARY_LINE_BREAK));
+            at = i + story::DISCRETIONARY_LINE_BREAK.len_utf8();
+        }
+        if at < b {
+            shape_segment(db, text, at..b, None, p, face, auto_leading, styles, out, sub.upright());
         }
     };
     for (i, c) in text[range.clone()].char_indices() {
@@ -1405,6 +1429,16 @@ pub struct TypeEnv {
     /// The paragraph isn't World-Ready: Arabic letters stand unjoined
     /// ([`designcraft_fonts::ShapeContext::unjoined`]).
     pub unjoined: bool,
+    /// A line may end after a zero-width space ([`crate::breaks_at_zero_width_space`]): each has a
+    /// glyph of its own, and tracking and kerning give it no width.
+    pub zero_width_breaks: bool,
+}
+
+impl TypeEnv {
+    /// Whether `ch` is a discretionary line break here: a zero-width space lines may end after.
+    fn is_zero_width_break(&self, ch: char) -> bool {
+        self.zero_width_breaks && ch == story::DISCRETIONARY_LINE_BREAK
+    }
 }
 
 /// The face and em box height a character `c` with `p` is shaped with: a composite font
@@ -1460,7 +1494,7 @@ fn control_glyph(face: &Arc<FontFace>, p: &CharProps, auto_leading: TypeEnv, sty
         locked_advance: p.jidori > 0,
         tcy: p.tate_chu_yoko.then_some([0.0; 3]),
         tcy_offset: [p.tate_chu_yoko_x_offset, p.tate_chu_yoko_y_offset],
-        space: face.advance(face.glyph_for(' ')) * k * p.h_scale,
+        space: if auto_leading.is_zero_width_break(ch) { 0.0 } else { face.advance(face.glyph_for(' ')) * k * p.h_scale },
         break_after: None,
         cjk_hang: 0.0,
         track_hang: 0.0,
@@ -1690,6 +1724,10 @@ fn shape_segment(
             (sg.x_offset as f64 * k * hs * shrink, -(sg.y_offset as f64) * k * p.v_scale * shrink)
         };
         let (ascent, descent) = if up { (em_top * k_v, -em_bottom * k_v) } else { (ascent, descent) };
+        let zero_width_break = auto_leading.is_zero_width_break(ch);
+        if zero_width_break {
+            adv = 0.0;
+        }
         let body = adv;
         let mut track = 0.0;
         // The tracking after this glyph that hangs when it ends a line: none where none is applied.
@@ -1697,6 +1735,7 @@ fn shape_segment(
         if ch == SOFT_HYPHEN {
             adv = 0.0;
         } else if track_delta != 0.0
+            && !zero_width_break
             && last_in_cluster
             // No tracking between two Arabic letters that join: InDesign keeps a joined word together.
             && !(check_joins && joins_after_cluster(text, &starts, range.start + sg.cluster, range.end))
@@ -1733,7 +1772,8 @@ fn shape_segment(
             locked_advance: p.jidori > 0,
             tcy: p.tate_chu_yoko.then_some([0.0; 3]),
             tcy_offset: [p.tate_chu_yoko_x_offset, p.tate_chu_yoko_y_offset],
-            space,
+            // The width letter spacing is measured in: a break takes none.
+            space: if zero_width_break { 0.0 } else { space },
             break_after: None,
             cjk_hang: 0.0,
             track_hang,

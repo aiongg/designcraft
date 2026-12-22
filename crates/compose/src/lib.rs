@@ -2574,6 +2574,9 @@ fn apply_nested_line_styles(input: NestedLineStyleInput<'_, '_, '_>) {
                 (col.width() - pp.left_indent - pp.right_indent - ind).max(1.0)
             };
             apply_desired_spacing(&mut gl, pp);
+            if spacing.zero_width_breaks {
+                mark_zero_width_breaks(&mut gl);
+            }
             mojikumi::apply(&mut gl, &doc.styles, &pp.mojikumi);
             let mut hy = hyphenation_points(
                 &story.text,
@@ -3987,6 +3990,7 @@ fn shape_paragraph(input: ParagraphShapeInput<'_, '_>) -> ShapedParagraph {
         adv: doc.settings.advanced_type,
         glyph_fallback: doc.settings.glyph_fallback,
         unjoined: !pp.is_world_ready(),
+        zero_width_breaks: breaks_at_zero_width_space(doc),
     };
     let mut sp = shape::shape_para(
         shape::ShapeInput {
@@ -4178,6 +4182,9 @@ fn shape_paragraph(input: ParagraphShapeInput<'_, '_>) -> ShapedParagraph {
     }
     let bidi_text = paragraph_bidi(&mut glyphs, &story.text, pp);
     apply_desired_spacing(&mut glyphs, pp);
+    if env.zero_width_breaks {
+        mark_zero_width_breaks(&mut glyphs);
+    }
     mojikumi::apply(&mut glyphs, &doc.styles, &pp.mojikumi);
     let mut hyph_after = hyphenation_points(
         &story.text,
@@ -5363,6 +5370,7 @@ fn spacing_for(doc: &Document, pp: &ParaProps, base_size: f64, story: &Story, cj
         optical,
         optical_size,
         korean_char_breaks: pp.korean_char_breaks,
+        zero_width_breaks: breaks_at_zero_width_space(doc),
         kinsoku_cjk: cjk,
         // JIS X 4051 禁則処理: the empty value is InDesign's default and the UI's "Push In First",
         // and 調整量優先 (adjustment amount) is the breaker's minimum-adjustment mode 0.
@@ -5462,6 +5470,33 @@ fn apply_desired_spacing(glyphs: &mut [Glyph], pp: &ParaProps) {
             g.sx *= gs;
             g.dx *= gs;
             g.track_hang *= gs;
+        }
+    }
+}
+
+/// Whether a line may end after a zero-width space (Type › Insert Break Character › Discretionary
+/// Line Break), which then takes no width whatever the tracking and kerning. Documents with earlier
+/// composition rules keep the lines they had.
+fn breaks_at_zero_width_space(doc: &Document) -> bool {
+    doc.composition_revision() >= 2
+}
+
+/// Lets a line end after each discretionary line break, except where No Break, kinsoku, jidori or
+/// ruby keep the text together and where the line could end just before it anyway: at the
+/// paragraph's start, after a space or after another discretionary break. Ending it at the second
+/// place would leave a line with nothing on it, or a space that doesn't hang at the line's end.
+fn mark_zero_width_breaks(glyphs: &mut [Glyph]) {
+    let mut line_could_end = true;
+    for g in glyphs.iter_mut().filter(|g| !g.list_label) {
+        if g.ch == story::DISCRETIONARY_LINE_BREAK {
+            if !g.no_break && g.break_after != Some(false) {
+                g.break_after = Some(!line_could_end);
+                line_could_end = true;
+            }
+        } else if breaker::is_break_space(g) || breaker::is_forced(g.ch) {
+            line_could_end = true;
+        } else if g.adv != 0.0 || matches!(g.ch, '\t' | story::RIGHT_INDENT_TAB) {
+            line_could_end = false;
         }
     }
 }
@@ -7143,12 +7178,16 @@ fn layout_line(
         // Single word: Single Word Justification.
         match pp.single_word_justify {
             Align::FullyJustified => {
+                // A discretionary line break takes no share, and one that ends the line is not its last letter.
+                let zero_width_break = |g: &Glyph| sp.zero_width_breaks && g.ch == story::DISCRETIONARY_LINE_BREAK;
+                let last_letter = line.iter().rposition(|g| !zero_width_break(g)).unwrap_or(0);
                 let gaps: Vec<_> = line
                     .iter()
                     .enumerate()
-                    .take(line.len() - 1)
+                    .take(last_letter)
                     .skip(seg)
                     .filter(|(i, g)| !g.moji.active && (!g.locked_advance || g.break_after != Some(false)) && !inside_tcy_group(&line, *i))
+                    .filter(|(_, g)| !zero_width_break(g))
                     .map(|(i, _)| i)
                     .collect();
                 if !gaps.is_empty() {
