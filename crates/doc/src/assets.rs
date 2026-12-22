@@ -153,7 +153,7 @@ pub fn insert_asset(assets: &mut BTreeMap<AssetId, Arc<Asset>>, mut asset: Asset
     if (!asset.data.is_empty() || asset.link.is_some())
         && let Some(id) = find_same_asset(assets, &asset)
     {
-        learn_spots(assets, id, asset);
+        learn_spots(assets, id, &asset);
         return id;
     }
     if !asset.data.is_empty()
@@ -168,11 +168,11 @@ pub fn insert_asset(assets: &mut BTreeMap<AssetId, Arc<Asset>>, mut asset: Asset
 
 /// Gives asset `id`, which holds the same file as `from`, the spot inks read from it now, when it was
 /// placed by a build that didn't read them.
-pub fn learn_spots(assets: &mut BTreeMap<AssetId, Arc<Asset>>, id: AssetId, from: Asset) {
+pub fn learn_spots(assets: &mut BTreeMap<AssetId, Arc<Asset>>, id: AssetId, from: &Asset) {
     if let Some(a) = assets.get_mut(&id).filter(|a| a.spots.is_empty() && !from.spots.is_empty()) {
         let a = Arc::make_mut(a);
-        a.spots = from.spots;
-        a.spot_notes = from.spot_notes;
+        a.spots.clone_from(&from.spots);
+        a.spot_notes.clone_from(&from.spot_notes);
     }
 }
 
@@ -205,7 +205,7 @@ impl AssetIndex {
         let hash = asset.bytes_hash(&self.fingerprint);
         let key = (hash, asset.mime.clone(), asset.page, asset.link.clone());
         if let Some(id) = self.files.get(&key).and_then(|ids| ids.iter().copied().find(|id| assets.get(id).is_some_and(|a| a.same_file(&asset)))) {
-            learn_spots(assets, id, asset);
+            learn_spots(assets, id, &asset);
             return id;
         }
         if !asset.data.is_empty() {
@@ -443,6 +443,7 @@ impl Document {
     pub fn adopt_asset(&mut self, src: &Document, id: AssetId) -> Option<AssetId> {
         let a = src.assets.get(&id)?;
         if let Some(same) = find_same_asset(&self.assets, a) {
+            learn_spots(&mut self.assets, same, a);
             return Some(same);
         }
         let fresh = AssetId(self.alloc());

@@ -27,14 +27,21 @@ impl SyncedSpots {
 /// The largest difference of a CMYK component between two definitions that count as one.
 const SAME_COMPONENT: f32 = 0.001;
 
-/// `color` as the CMYK a swatch keeps, through the active colour settings.
-fn cmyk(color: SpotColor) -> [f32; 4] {
-    match color {
-        SpotColor::Cmyk(c) => c,
-        SpotColor::Lab([l, a, b]) => {
-            let cms = cms::active();
-            cms.to_cmyk(&Color::Lab { l, a, b }, cms.settings().intent)
+impl SpotColor {
+    /// The CMYK a swatch keeps, through the active colour settings.
+    fn cmyk(self) -> [f32; 4] {
+        match self {
+            SpotColor::Cmyk(c) => c,
+            SpotColor::Lab([l, a, b]) => {
+                let cms = cms::active();
+                cms.to_cmyk(&Color::Lab { l, a, b }, cms.settings().intent)
+            }
         }
+    }
+
+    /// The spot swatch definition of an ink that looks like this.
+    pub fn swatch_value(self) -> SwatchValue {
+        spot_value(self.cmyk())
     }
 }
 
@@ -96,7 +103,7 @@ impl Document {
             let old = before.assets.get(&asset.id).filter(|_| had.contains(&asset.id));
             for spot in &asset.spots {
                 let name = spot.name.as_str();
-                let ink = cmyk(spot.color);
+                let ink = spot.color.cmyk();
                 if name.is_empty() || crate::is_process_ink(name) || settled.contains(name) || !ink.iter().all(|v| v.is_finite()) {
                     continue;
                 }

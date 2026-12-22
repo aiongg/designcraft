@@ -1575,6 +1575,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
             let replacement_id = if let Some(existing) =
                 designcraft_doc::find_same_asset(&d.assets, fresh.as_ref()).or_else(|| same_linked_asset(&d.assets, fresh.as_ref()))
             {
+                designcraft_doc::learn_spots(&mut d.assets, existing, &fresh);
                 existing
             } else if only_use {
                 d.assets.insert(aid, fresh.clone());
