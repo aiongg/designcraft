@@ -681,7 +681,7 @@ fn loaded_count(s: &Session) -> usize {
 /// Load a prepared text file into the place cursor, replacing the queue or appending after it.
 pub(crate) fn load_text_cursor(s: &mut Session, text: crate::LoadedText, warnings: Vec<String>, append: bool) -> Result<Value> {
     check_cursor_room(s, 1, append, "place.load")?;
-    let name = text.name.clone();
+    let (name, paragraphs) = (text.name.clone(), text.imported.story.paras.len());
     let item = crate::LoadedPlace::Text(std::sync::Arc::new(text));
     if append && s.loaded.is_some() {
         s.loaded_queue.push_back(item);
@@ -690,7 +690,7 @@ pub(crate) fn load_text_cursor(s: &mut Session, text: crate::LoadedText, warning
         s.loaded = Some(item);
     }
     s.set_tool("placeGun");
-    Ok(json!({"name": name, "kind": "text", "loaded": true, "remaining": loaded_count(s), "warnings": warnings}))
+    Ok(json!({"name": name, "kind": "text", "loaded": true, "paragraphs": paragraphs, "remaining": loaded_count(s), "warnings": warnings}))
 }
 
 /// Add a decoded asset with a fresh id, replacing the previous placement queue (or, with
