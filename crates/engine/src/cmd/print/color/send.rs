@@ -46,7 +46,7 @@ impl ColorPlan {
             doc.inks.all_to_process = true;
             doc
         });
-        crate::cmd::export::pdf_report_with(spots_as_process.as_ref().unwrap_or(doc), &s.cache, p, |opts| opts.text_black = self.text_black(opts))
+        crate::cmd::export::pdf_report_with(s, spots_as_process.as_ref().unwrap_or(doc), &s.cache, p, |opts| opts.text_black = self.text_black(opts))
     }
 
     /// The job's colours as `file.print` reports them. `opts` are the job's PDF options; the
