@@ -56,7 +56,12 @@ fn settings_of(d: &Dialog) -> FlattenerSettings {
 
 /// Opens the dialog with `fields` over the preset manager when that is open, which it returns to.
 fn open(app: &mut DesignApp, fields: Value) {
-    let under = app.ui.dialog.take().filter(|d| d.id == crate::presets_dialog::ID).map(Box::new);
+    let under = app.ui.dialog.take().and_then(|mut d| match d.id.as_str() {
+        crate::presets_dialog::ID => Some(Box::new(d)),
+        // Opened again over itself: it still returns to the manager under it.
+        ID => d.under.take(),
+        _ => None,
+    });
     let mut d = Dialog::new(ID, fields);
     d.under = under;
     app.ui.dialog = Some(d);
