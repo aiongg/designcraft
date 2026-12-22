@@ -316,7 +316,8 @@ pub struct BookletSpread {
     /// Each cell's page area on the sheet, in points.
     pub rects: Vec<Rect>,
     /// What is drawn of each page within its rectangle in `rects`: all of it, unless creep moves it
-    /// past the fold, where it is cut. Without the bleed. `None` for a blank cell.
+    /// past the fold or past margins that are too small, where it is cut. Without the bleed, and
+    /// also where it lies beyond the paper. `None` for a blank cell.
     pub visible: Vec<Option<Rect>>,
 }
 
@@ -614,6 +615,9 @@ fn place_spread(opts: &BookletOptions, part: &BookletPart, index: usize, spread:
         let x = part.cell_x(cell, shifts.get(cell).copied().unwrap_or(0.0));
         let left = if cell == 0 { x } else { x - cut };
         let right = if cell + 1 == spread.cells.len() { x + width } else { x + width + cut };
+        // The writer clips to margins that are too small for what lies in them.
+        let (least, most) = if part.clipped { (-part.margins[2], part.trim.0 + part.margins[3]) } else { (f64::NEG_INFINITY, f64::INFINITY) };
+        let (left, right) = (left.max(least).min(most), right.max(least).min(most));
         Some(matrix.transform_rect_bbox(Rect::new(left, 0.0, right, height)))
     };
     Ok(BookletSpread {

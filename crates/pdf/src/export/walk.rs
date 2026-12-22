@@ -876,7 +876,7 @@ fn hidden_by_cells(clips: &[BezPath]) -> bool {
 /// The top-level items the export draws on spread `si`, back to front, each with its parent's
 /// transform and, for a parent page's item, the page it shows on: for each exported layer, the
 /// parent pages' items of each page, then the spread's own items.
-fn spread_items(doc: &Document, si: usize) -> Vec<(Affine, &Item, Option<usize>)> {
+pub(super) fn spread_items(doc: &Document, si: usize) -> Vec<(Affine, &Item, Option<usize>)> {
     let Some(sp) = doc.spreads.get(si) else { return Vec::new() };
     let first = doc.first_page_of_spread(si);
     let parents: Vec<_> = (0..sp.pages.len()).map(|pi| shown_parent_items(doc, si, pi)).collect();
@@ -896,7 +896,7 @@ fn spread_items(doc: &Document, si: usize) -> Vec<(Affine, &Item, Option<usize>)
 
 /// Whether `it` under `parent`, with its stroke and drop shadow, reaches into `clip`: the export
 /// leaves out an item that doesn't.
-fn reaches(it: &Item, parent: Affine, clip: Rect) -> bool {
+pub(super) fn reaches(it: &Item, parent: Affine, clip: Rect) -> bool {
     let ds = &it.effects.drop_shadow;
     let grow = it.stroke.extent() + 2.0 + if ds.on { ds.distance.abs() + ds.size.abs() } else { 0.0 };
     rects_overlap(parent.transform_rect_bbox(it.bounds()).inflate(grow, grow), clip)

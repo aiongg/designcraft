@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use designcraft_doc::{Document, Fill, Item, ItemId, Shape, SpreadRef, build::NewDocument};
+use designcraft_doc::{Content, Document, Fill, Item, ItemId, ParaFormat, Shape, SpreadRef, Stroke, StrokeAlign, build::NewDocument};
 use designcraft_geom::{Rect, shapes};
 use designcraft_pdf::{
     Binding, BookletKind, BookletOptions, BookletPlan, BookletSpread, ConflictCode, Face, Marks, PdfError, PdfOptions, page_is_blank, plan_booklet,
@@ -242,30 +242,105 @@ fn hidden_spreads_are_left_out_of_every_part() {
     assert!(none.refusal().unwrap().message.contains("hidden spread"));
 }
 
-/// Blank means nothing paints on the page: an object of the page beside it counts only where it
-/// crosses the edge, and neither a hidden object nor white space counts.
+/// What a kind of object paints on the page beside the one it lies on, by where its box ends: well
+/// before the shared edge, 1 pt before it, on it, and past it.
 #[test]
-fn a_page_is_blank_when_nothing_paints_on_it() {
-    let new = NewDocument { width: WIDTH, height: 150.0, pages: 3, ..Default::default() };
-    let rectangle = |doc: &mut Document, x0: f64, x1: f64| {
-        let path = shapes::rectangle(Rect::new(x0, 10.0, x1, 40.0));
-        Item::new(ItemId(doc.alloc()), doc.default_layer(), Shape::Rectangle, path)
-    };
-    // Page 2 is left of page 3 on the second spread; the box ends at `x1` from their shared edge.
-    let blank = |x1: f64, change: &dyn Fn(&mut Item)| {
-        let mut doc = Document::new(&new);
-        let edge = doc.spreads[1].pages[1].x;
-        let mut item = rectangle(&mut doc, edge - 50.0, edge + x1);
+fn a_page_is_blank_when_nothing_can_paint_on_it() {
+    type Put = fn(&mut Document, SpreadRef, Rect);
+    fn shape(doc: &mut Document, rect: Rect) -> Item {
+        Item::new(ItemId(doc.alloc()), doc.default_layer(), Shape::Rectangle, shapes::rectangle(rect))
+    }
+    fn filled(doc: &mut Document, rect: Rect) -> Item {
+        let mut item = shape(doc, rect);
         item.fill = Fill::swatch("[Black]");
-        change(&mut item);
-        doc.insert_item(SpreadRef::Doc(1), item, None).unwrap();
-        (page_is_blank(&doc, 1, 0), page_is_blank(&doc, 1, 1))
-    };
-    assert_eq!(blank(0.0, &|_| {}), (false, true), "touching the edge isn't on the page");
-    assert_eq!(blank(5.0, &|_| {}), (false, false), "crossing it is");
-    assert_eq!(blank(5.0, &|it| it.hidden = true), (true, true));
-    assert_eq!(blank(5.0, &|it| it.nonprinting = true), (true, true));
-    assert_eq!(blank(5.0, &|it| it.fill = Fill::none()), (true, true), "an empty frame prints nothing");
+        item
+    }
+    fn stroked(doc: &mut Document, at: SpreadRef, rect: Rect, align: StrokeAlign) {
+        let mut item = shape(doc, rect);
+        item.stroke = Stroke { swatch: "[Black]".into(), weight: 4.0, align, ..Stroke::default() };
+        doc.insert_item(at, item, None).unwrap();
+    }
+    fn text(doc: &mut Document, at: SpreadRef, rect: Rect, text: &str, para: ParaFormat) {
+        doc.add_text_frame(at, rect, doc.default_layer(), text, para).unwrap();
+    }
+    fn holding(doc: &mut Document, at: SpreadRef, mut holder: Item, child: Item) {
+        holder.content = Content::Group { items: vec![Arc::new(child)] };
+        doc.insert_item(at, holder, None).unwrap();
+    }
+    // Whether the facing page stays blank with the box ending 20 pt and 1 pt short of it, on the
+    // edge, and 20 pt past it. `None`: the object paints nothing on its own page either.
+    let kinds: [(&str, Put, Option<[bool; 4]>); 11] = [
+        ("empty frame", |doc, at, rect| { let item = shape(doc, rect); doc.insert_item(at, item, None).unwrap(); }, None),
+        ("fill", |doc, at, rect| { let item = filled(doc, rect); doc.insert_item(at, item, None).unwrap(); }, Some([true, true, true, false])),
+        ("stroke, centred", |doc, at, rect| stroked(doc, at, rect, StrokeAlign::Center), Some([true, false, false, false])),
+        ("stroke, inside", |doc, at, rect| stroked(doc, at, rect, StrokeAlign::Inside), Some([true, true, true, false])),
+        ("stroke, outside", |doc, at, rect| stroked(doc, at, rect, StrokeAlign::Outside), Some([true, false, false, false])),
+        // Its glyphs and anchored objects may lie outside the frame.
+        ("text", |doc, at, rect| text(doc, at, rect, "x", ParaFormat::default()), Some([true, false, false, false])),
+        ("spaces", |doc, at, rect| text(doc, at, rect, "  \t ", ParaFormat::default()), None),
+        (
+            "spaces in a drop cap style",
+            |doc, at, rect| {
+                let mut para = ParaFormat::default();
+                para.para.drop_cap_chars = Some(1);
+                para.para.drop_cap_style = Some("Underlined".into());
+                text(doc, at, rect, "  ", para);
+            },
+            Some([true, false, false, false]),
+        ),
+        (
+            "group",
+            |doc, at, rect| {
+                let (mut group, child) = (shape(doc, rect), filled(doc, rect));
+                group.shape = Shape::Group;
+                holding(doc, at, group, child);
+            },
+            Some([true, true, true, false]),
+        ),
+        (
+            "pasted into a frame",
+            |doc, at, rect| {
+                let (frame, child) = (shape(doc, rect), filled(doc, rect.inflate(60.0, 5.0)));
+                holding(doc, at, frame, child);
+            },
+            Some([true, true, true, false]),
+        ),
+        (
+            "shadow",
+            |doc, at, rect| {
+                let mut item = filled(doc, rect);
+                item.effects.drop_shadow.on = true;
+                (item.effects.drop_shadow.distance, item.effects.drop_shadow.size) = (5.0, 0.0);
+                doc.insert_item(at, item, None).unwrap();
+            },
+            Some([true, false, false, false]),
+        ),
+    ];
+    let new = NewDocument { width: WIDTH, height: 150.0, pages: 3, facing_pages: true, ..Default::default() };
+    for (kind, put, expected) in kinds {
+        for (i, end) in [-20.0, -1.0, 0.0, 20.0].into_iter().enumerate() {
+            // The object's centre is on the left page each time, which is the page a parent item belongs to.
+            for at in [SpreadRef::Doc(1), SpreadRef::Parent(0)] {
+                let mut doc = Document::new(&new);
+                let edge = doc.spread(at).unwrap().pages[1].x;
+                put(&mut doc, at, Rect::new(edge - 50.0, 10.0, edge + end, 40.0));
+                let blank = (page_is_blank(&doc, 1, 0), page_is_blank(&doc, 1, 1));
+                assert_eq!(blank, expected.map_or((true, true), |facing| (false, facing[i])), "{kind} at {at:?}, ending at {end}");
+            }
+        }
+    }
     let doc = Document::new(&new);
     assert!(page_is_blank(&doc, 0, 0) && page_is_blank(&doc, 9, 0));
+}
+
+/// A hidden or non-printing object paints nothing anywhere.
+#[test]
+fn objects_that_dont_print_leave_their_pages_blank() {
+    for change in [|item: &mut Item| item.hidden = true, |item: &mut Item| item.nonprinting = true] {
+        let mut doc = document(3, true, false, |_| true);
+        for id in doc.spreads.iter().flat_map(|sp| sp.items.iter().map(|it| it.id)).collect::<Vec<_>>() {
+            change(doc.item_mut(id).unwrap());
+        }
+        assert!((0..2).all(|pi| page_is_blank(&doc, 1, pi)));
+    }
 }
