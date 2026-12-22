@@ -330,11 +330,19 @@ pub fn join_in(s: &str) -> Join {
     }
 }
 
+/// `Self` of a stroke style of the document's own.
+pub fn custom_stroke_self(name: &str) -> String {
+    format!("CustomStrokeStyle/{}", escape_id(name))
+}
+/// `Self` of a text variable.
+pub fn text_variable_self(name: &str) -> String {
+    format!("dTextVariablen{}", escape_id(name))
+}
 /// Stroke style Self ids for our stroke types (built-in InDesign stroke styles).
 pub fn stroke_type_out(t: &StrokeType) -> String {
     let s = match t {
         // Named custom styles are written as StripedStrokeStyle / DashedStrokeStyle elements.
-        StrokeType::Style { name } => return format!("CustomStrokeStyle/{name}"),
+        StrokeType::Style { name } => return custom_stroke_self(name),
         StrokeType::Stripes { .. } => "StrokeStyle/$ID/Solid",
         StrokeType::Solid => "StrokeStyle/$ID/Solid",
         StrokeType::Dashed { .. } => "StrokeStyle/$ID/Dashed",
@@ -353,7 +361,7 @@ pub fn stroke_type_out(t: &StrokeType) -> String {
 pub fn stroke_type_in(s: &str) -> StrokeType {
     for prefix in ["StripedStrokeStyle/", "DashedStrokeStyle/", "DottedStrokeStyle/", "CustomStrokeStyle/"] {
         if let Some(name) = s.strip_prefix(prefix) {
-            return StrokeType::Style { name: name.to_string() };
+            return StrokeType::Style { name: unescape_id(name) };
         }
     }
     let n = s.rsplit('/').next().unwrap_or(s).replace([' ', '-'], "").to_ascii_lowercase();
