@@ -98,8 +98,10 @@ fn a_chapter_with_the_right_number_on_the_wrong_side_is_fixed_once() {
     }
 }
 
+/// A page alone in a spread that doesn't shuffle stays there. One without a side, from a spread made
+/// without facing pages, takes its side from its number.
 #[test]
-fn updating_numbering_shuffles_a_locked_single_sided_page_once() {
+fn updating_numbering_gives_a_standalone_page_without_a_side_one_once() {
     let dir = tempfile::tempdir().unwrap();
     let (mut s, paths) = book_of(dir.path(), &[5]);
     let path = paths[0].to_string_lossy();
@@ -114,7 +116,7 @@ fn updating_numbering_shuffles_a_locked_single_sided_page_once() {
 
     let chapter = load(&path).unwrap();
     let spread = &chapter.spreads[0];
-    assert!(spread.allow_shuffle);
+    assert!(!spread.allow_shuffle);
     assert_eq!(spread.pages.len(), 1);
     assert_eq!(spread.pages[0].id, page);
     assert_eq!(spread.pages[0].side, PageSide::Right);

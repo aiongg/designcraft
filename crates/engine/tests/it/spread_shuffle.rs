@@ -316,3 +316,77 @@ fn an_object_in_a_gap_survives_a_move_to_another_document() {
     let there: usize = s.documents()[1].doc.spreads.iter().map(|sp| sp.items.len()).sum();
     assert_eq!(usize::from(here) + there, 1, "the object is in neither document, or in both");
 }
+
+/// Insert pages with an object centred at `centre` of `spread`: it stays on its page, at its place.
+fn insert_beside(mut s: Session, spread: usize, centre: f64, insert: Value, count: usize) {
+    let first = s.doc().unwrap().doc.spreads[spread].pages[0].clone();
+    let rect = json!([centre - 10.0, 50.0, centre + 10.0, 80.0]);
+    let id = ItemId(s.execute("frame.create", &json!({"spread": spread, "rect": rect})).unwrap()["id"].as_u64().unwrap());
+    let was = s.doc().unwrap().doc.page_of_item(id).unwrap();
+    s.execute("layout.pages.insert", &insert).unwrap();
+    let d = &s.doc().unwrap().doc;
+    assert_eq!(d.page_of_item(id), Some(was + count), "the object is on another page");
+    let (_, _, pg) = d.pages().find(|(_, _, p)| p.id == first.id).unwrap();
+    let now = d.item(id).unwrap().bounds().center().x - pg.x;
+    assert!((now - (centre - first.x)).abs() < 1e-6, "{now} from its page, was {}", centre - first.x);
+}
+
+#[test]
+fn an_object_left_of_a_spread_stays_there_when_two_pages_are_inserted_before_it() {
+    // [1] [2 3] -> [1] [new new] [2 3]
+    insert_beside(session(3), 1, -50.0, json!({"after": 0, "count": 2}), 2);
+}
+
+#[test]
+fn an_object_left_of_a_single_sided_page_stays_there_when_a_page_is_inserted_before_it() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 2, "facingPages": false})).unwrap();
+    insert_beside(s, 1, -50.0, json!({"after": 0}), 1);
+}
+
+/// Turns page 3's spread into one with a gap before page 3 and puts an object there that hangs off
+/// page 2 by more than half. → the object and the size of the pages.
+fn beside_a_gap(s: &mut Session) -> (u64, f64, f64) {
+    s.edit(|d, _| {
+        std::sync::Arc::make_mut(&mut d.spreads[1]).pages[1].x += 200.0;
+        Ok(())
+    })
+    .unwrap();
+    let page = s.doc().unwrap().doc.spreads[1].pages[0].clone();
+    // Its centre is 10 pt past page 2 and 190 pt before page 3.
+    let rect = json!([page.width - 10.0, 50.0, page.width + 30.0, 90.0]);
+    let id = s.execute("frame.create", &json!({"spread": 1, "rect": rect})).unwrap()["id"].as_u64().unwrap();
+    assert_eq!(s.doc().unwrap().doc.page_of_item(ItemId(id)), Some(1));
+    (id, page.width, page.height)
+}
+
+#[test]
+fn a_page_rule_leaves_an_object_of_the_page_across_a_gap_alone() {
+    let mut s = session(3);
+    let (id, w, h) = beside_a_gap(&mut s);
+    s.execute("liquid.pageRule", &json!({"rule": "scale", "pages": [3]})).unwrap();
+    s.execute("layout.pageSize", &json!({"pages": [3], "width": 2.0 * w, "height": 2.0 * h})).unwrap();
+    let width = s.doc().unwrap().doc.item(ItemId(id)).unwrap().bounds().width();
+    assert!((width - 40.0).abs() < 1e-6, "an object of page 2 was scaled with page 3: {width}");
+}
+
+/// The page's own rule and anchor place an object that hangs off it into a gap as they place the
+/// rest of the page.
+#[test]
+fn a_page_rule_and_an_anchor_place_an_object_of_the_page_that_is_in_a_gap() {
+    for scale in [true, false] {
+        let mut s = session(3);
+        let (id, w, h) = beside_a_gap(&mut s);
+        if scale {
+            s.execute("liquid.pageRule", &json!({"rule": "scale", "pages": [2]})).unwrap();
+        }
+        // Without a rule, the right edge stays in place.
+        let anchor = if scale { 0 } else { 2 };
+        s.execute("layout.pageSize", &json!({"pages": [2], "width": 2.0 * w, "height": 2.0 * h, "anchor": anchor})).unwrap();
+        let d = &s.doc().unwrap().doc;
+        let page = d.spreads[1].pages[0].bounds();
+        let past = d.item(ItemId(id)).unwrap().bounds().center().x - page.x1;
+        let want = if scale { 20.0 } else { 10.0 };
+        assert!((past - want).abs() < 1e-6, "scale {scale}: {past} past the page's edge");
+    }
+}
