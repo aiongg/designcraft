@@ -314,8 +314,8 @@ impl TabRuler {
         let along = if self.indents.rtl { -along } else { along };
         if picked && along != 0.0 {
             let Some(old) = self.position(item) else { return };
-            let to = old + f64::from(along.signum()) * STEP * if mods.shift { 10.0 } else { 1.0 };
-            self.edit = step_to(item, old, to, &self.indents);
+            let by = f64::from(along.signum()) * STEP * if mods.shift { 10.0 } else { 1.0 };
+            self.edit = step_by(item, old, by, &self.indents, &self.tabs);
             // Among the others, sorted by position, the moved stop keeps the focus.
             if let (Picked::Stop(i), Some(RulerEdit::Move(_, to))) = (item, &self.edit) {
                 let before = self.tabs.iter().enumerate().filter(|(j, stop)| *j != i && stop.position < *to - designcraft_doc::SAME_TAB_POSITION);
@@ -355,8 +355,24 @@ fn part_of(item: Picked) -> PartRef {
     }
 }
 
-/// `item` moved by a key or a step from `old` to `to`, or as near as it can go; `None` when it stays.
-pub(crate) fn step_to(item: Picked, old: f64, to: f64, indents: &Indents) -> Option<RulerEdit> {
+/// `item` stepped by `by` points from `old`, or as near as it can go; `None` when it stays. A stop passes the places other
+/// stops of `tabs` hold, a point at a time, so that a held key deletes none on its way; with none free before the limit
+/// it stays.
+fn step_by(item: Picked, old: f64, by: f64, indents: &Indents, tabs: &[TabStop]) -> Option<RulerEdit> {
+    let Picked::Stop(i) = item else { return move_to(item, old, old + by, indents) };
+    let held = |at: f64| tabs.iter().enumerate().any(|(j, stop)| j != i && (stop.position - at).abs() < designcraft_doc::SAME_TAB_POSITION);
+    let mut to = (old + by).clamp(0.0, MAX_POSITION);
+    while held(to) {
+        to += STEP.copysign(by);
+        if !(0.0..=MAX_POSITION).contains(&to) {
+            return None;
+        }
+    }
+    move_to(item, old, to, indents)
+}
+
+/// `item` moved from `old` to `to`, or as near as it can go; `None` when it stays. A stop there is replaced.
+fn move_to(item: Picked, old: f64, to: f64, indents: &Indents) -> Option<RulerEdit> {
     let to = match item {
         Picked::Stop(_) => to.clamp(0.0, MAX_POSITION),
         Picked::Marker(m) => indents.clamp(m, to),
@@ -637,11 +653,12 @@ pub(crate) enum PositionEdit {
 
 impl PositionEdit {
     /// The edit of what is selected on the ruler, `shown` in the field: it goes to the new position or as near as it can,
-    /// and nothing happens where that is its place. With nothing selected a typed position adds a stop.
-    pub(crate) fn on(self, shown: Option<(Picked, f64)>, indents: &Indents) -> Option<RulerEdit> {
+    /// and nothing happens where that is its place. A typed position replaces a stop there, a step passes the stops of
+    /// `tabs`. With nothing selected a typed position adds a stop.
+    pub(crate) fn on(self, shown: Option<(Picked, f64)>, indents: &Indents, tabs: &[TabStop]) -> Option<RulerEdit> {
         match (self, shown) {
-            (PositionEdit::To(to), Some((item, old))) => step_to(item, old, to, indents),
-            (PositionEdit::By(by), Some((item, old))) => step_to(item, old, old + by, indents),
+            (PositionEdit::To(to), Some((item, old))) => move_to(item, old, to, indents),
+            (PositionEdit::By(by), Some((item, old))) => step_by(item, old, by, indents, tabs),
             (PositionEdit::To(to), None) => Some(RulerEdit::Add(to)),
             (PositionEdit::By(_), None) => None,
         }
@@ -720,7 +737,7 @@ pub(crate) fn tabs(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, pv: &Value, doc
                 Picked::Marker(m) => (item, indents.position(m)),
             });
             if let Some(x) = position_field(ui, &tr("X:"), shown.map(|(_, at)| at), unit, true) {
-                edits.extend(x.on(shown, &indents).map(|edit| (edit, matches!(x, PositionEdit::By(_)))));
+                edits.extend(x.on(shown, &indents, &list).map(|edit| (edit, matches!(x, PositionEdit::By(_)))));
             }
             let leader = committed_text(ui, "tabs_leader", &tr("Leader:"), stop.as_ref().map_or("", |s| s.leader.as_str()), stop.is_some());
             if let (Some(l), Some(i)) = (leader, sel) {
