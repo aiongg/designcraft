@@ -50,6 +50,17 @@ impl DesignApp {
         self.run_with_input(id, params, true, &dropped)
     }
 
+    /// Says that the file was written, but the Book could not record its table of contents as current.
+    fn tell_book_toc_warning(&mut self, done: &Value) {
+        let Some(warning) = done.get("bookTocWarning").and_then(Value::as_str) else { return };
+        let file = self.session.active().map(|st| st.doc.title.clone()).unwrap_or_default();
+        if self.quitting.is_none() {
+            self.show_warnings("Book Table of Contents", &file, &json!({"warnings": [warning]}));
+        } else {
+            self.status(format!("{file}: {warning}"));
+        }
+    }
+
     /// [`Self::run`] once the clipboard's content is in `params` and the session's clipboards (`dropped`: what the
     /// pasted copy loses).
     fn run_with_input(&mut self, id: &str, mut params: Value, system_clipboard: bool, dropped: &[String]) -> Result<Value, String> {
@@ -83,16 +94,8 @@ impl DesignApp {
                 self.settle_pdf_export_name();
             }
         }
-        // The file was written, but the Book could not record its table of contents as current.
-        if let Ok(v) = &r
-            && let Some(warning) = v.get("bookTocWarning").and_then(Value::as_str)
-        {
-            let file = self.session.active().map(|st| st.doc.title.clone()).unwrap_or_default();
-            if self.quitting.is_none() {
-                self.show_warnings("Book Table of Contents", &file, &json!({"warnings": [warning]}));
-            } else {
-                self.status(format!("{file}: {warning}"));
-            }
+        if let Ok(done) = &r {
+            self.tell_book_toc_warning(done);
         }
         if matches!(id, "toc.generate" | "toc.update") && r.as_ref().is_ok_and(|v| v["pendingSave"] == true) {
             let page = self.session.active().and_then(|st| {

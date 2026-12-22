@@ -152,7 +152,7 @@ fn ink_problems(objects: &[Object], pdf: &[u8]) -> Result<Vec<String>, String> {
 /// Where Separations Preview shows the page with live transparency otherwise than flattened.
 fn live_problems(objects: &[Object]) -> Result<Vec<String>, String> {
     let (s, _) = cases::build(objects)?;
-    let doc = &s.doc().ok_or("no document")?.doc;
+    let doc = &s.doc().map_err(|e| e.to_string())?.doc;
     let sheet = |flatten| separate(doc, &s.cache, 0, DPI, &Print { flatten, ..Print::default() }).map_err(|e| format!("Separations Preview: {e}"));
     let (live, flat) = (sheet(None)?, sheet(Some(FlattenerSettings::default()))?);
     let mut problems = Vec::new();
