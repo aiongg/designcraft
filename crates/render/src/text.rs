@@ -774,7 +774,6 @@ fn overprinting(ctx: &mut RenderContext, overprint: bool, paint: impl FnOnce(&mu
 /// (`(colour, overprint)`). With stroke behind fill a double-width stroke goes first and the fill
 /// covers its inner half; with no fill to cover it, the glyph shapes are cut out of the stroke
 /// instead.
-#[allow(clippy::too_many_arguments)]
 fn paint_glyphs(
     ctx: &mut RenderContext,
     doc: &designcraft_doc::Document,

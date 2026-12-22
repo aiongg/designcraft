@@ -16,6 +16,15 @@ const ANCHORED: &str = "A gradient can't be positioned on an object in text. Use
 /// The shortest line, in points, that places a gradient.
 const SHORTEST: f64 = 1e-6;
 
+/// Whether the `target` of `cmd`'s params is the stroke; the fill when it isn't given.
+pub(crate) fn stroke_param(p: &Value, cmd: &str) -> Result<bool> {
+    match typed_param(p, "target", cmd, "a string", Value::as_str)? {
+        None | Some("fill") => Ok(false),
+        Some("stroke") => Ok(true),
+        Some(t) => Err(bad(cmd, format!("unknown target {t}"))),
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Drag {
     from: Point,

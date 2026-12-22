@@ -1,7 +1,7 @@
 use super::swatch_list::flag;
 use super::swatches::{read_color, value_name};
 use super::{CharAttrs, Result, Session, Styles, Swatch, SwatchValue, Value, bad, json, str_param, typed_param};
-use crate::cmd::gradient_drag::{Drag, Skipped};
+use crate::cmd::gradient_drag::{Drag, Skipped, stroke_param};
 
 fn gradient_json(name: &str, g: &designcraft_color::Gradient) -> Value {
     let stops: Vec<Value> = g
@@ -192,11 +192,7 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "object.gradient";
     let mut given = GradientParam::read(p, ID)?;
     let (reverse, angle) = (flag(ID, p, "reverse")?, given.angle);
-    let stroke = match typed_param(p, "target", ID, "a string", Value::as_str)? {
-        None | Some("fill") => false,
-        Some("stroke") => true,
-        Some(t) => return Err(bad(ID, format!("unknown target {t}"))),
-    };
+    let stroke = stroke_param(p, ID)?;
     let drag = Drag::param(p, ID)?;
     let cells = flag(ID, p, "cells")?;
     if cells && drag.is_some() {
@@ -338,7 +334,7 @@ fn cells_gradient(d: &designcraft_doc::Document, cells: Option<designcraft_doc::
 fn gradient_text(
     s: &mut Session,
     mut next: designcraft_doc::Document,
-    given: &GradientParam,
+    given: &GradientParam<'_>,
     reverse: bool,
     stroke: bool,
     drag: Option<Drag>,

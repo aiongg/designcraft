@@ -11,12 +11,14 @@ use designcraft_geom::Rect;
 use serde_json::{Value, json};
 
 use super::format::{Target, apply_char_attrs, each_run, effective_char_format, format_targets, resolved_runs};
-use crate::cmd::gradient_drag::Drag;
+use crate::cmd::gradient_drag::{Drag, stroke_param};
 use crate::cmd::{bad, typed_param};
 use crate::{EngineError, Result, Session};
 
 const ID: &str = "type.gradient";
 const SELECT_TEXT: &str = "select the text first";
+const NO_CELL: &str = "A gradient can't be positioned on text in table cells.";
+const NO_NOTE: &str = "A gradient can't be positioned on text in footnotes.";
 
 /// Where a gradient is put on text.
 #[derive(Clone, Copy, Debug)]
@@ -36,11 +38,7 @@ fn refusal(why: &str) -> EngineError {
 /// `type.gradient`: where the gradient of the selected text's fill or stroke starts and ends.
 pub(super) fn text_gradient(s: &mut Session, p: &Value) -> Result<Value> {
     let drag = Drag::param(p, ID)?;
-    let stroke = match typed_param(p, "target", ID, "a string", Value::as_str)? {
-        None | Some("fill") => false,
-        Some("stroke") => true,
-        Some(t) => return Err(bad(ID, format!("unknown target {t}"))),
-    };
+    let stroke = stroke_param(p, ID)?;
     let reset = typed_param(p, "reset", ID, "true or false", Value::as_bool)?.unwrap_or(false);
     let place = match (drag, typed_param(p, "fit", ID, "a string", Value::as_str)?) {
         (Some(drag), None) if !reset => Some(Place::Drag(drag)),
@@ -113,68 +111,79 @@ pub(crate) fn store(s: &mut Session, next: Document, texts: &[Target]) -> Result
     Ok(changed)
 }
 
+/// A run of characters in one paint, and the kind of its gradient if it is one.
+struct Painted {
+    range: Range<usize>,
+    paint: Fill,
+    kind: Option<GradientKind>,
+    /// It is the stroke's paint, and the stroke has no weight.
+    weightless: bool,
+}
+
+fn painted(d: &Document, t: &Target, stroke: bool) -> Result<Vec<Painted>> {
+    let looks = resolved_runs(d, t)?.into_iter();
+    let painted = looks.map(|(range, look)| {
+        let paint = paint_of(&look, stroke);
+        let kind = resolve_gradient(&d.swatches, &paint.swatch).map(|g| g.kind);
+        Painted { range, paint, kind, weightless: stroke && look.stroke_weight <= 0.0 }
+    });
+    Ok(painted.collect())
+}
+
 /// Puts the gradients of `texts` in `next` at `place`, each frame's characters in the text space of the frame that shows
 /// them. With a drag, characters without a gradient take the default one, as objects do; the other places leave them.
 /// Whether some of the strokes changed have no weight.
 pub(crate) fn place_gradients(s: &Session, next: &mut Document, texts: &[Target], place: Place, stroke: bool) -> Result<bool> {
     if let Some(cell) = texts.iter().find_map(|t| t.cell) {
         let note = cell.footnote_id().is_some();
-        return Err(refusal(if note { "A gradient can't be positioned on text in footnotes." } else { "A gradient can't be positioned on text in table cells." }));
+        return Err(refusal(if note { NO_NOTE } else { NO_CELL }));
     }
-    let (mut edits, mut shown, mut weightless): (Vec<(Target, CharAttrs)>, bool, bool) = (Vec::new(), false, false);
-    let mut default = None;
-    let mut gradients = false;
+    if matches!(place, Place::Drag(_)) {
+        give_default(next, texts, stroke)?;
+    }
+    let (mut edits, mut gradients, mut weightless) = (Vec::new(), false, false);
     for t in texts {
-        let cs = s.cache.get(&s.doc()?.doc, t.story, None);
+        let d = &s.doc()?.doc;
+        let cs = s.cache.get(d, t.story, None);
         for (part, frame) in by_frame(&cs.frames, t) {
-            let looks = resolved_runs(next, &part)?;
-            let paints: Vec<(Range<usize>, Fill, Option<GradientKind>)> = looks
-                .into_iter()
-                .map(|(range, look)| {
-                    weightless |= stroke && look.stroke_weight <= 0.0;
-                    let paint = paint_of(&look, stroke);
-                    let kind = resolve_gradient(&next.swatches, &paint.swatch).map(|g| g.kind);
-                    (range, paint, kind)
-                })
-                .collect();
-            gradients |= paints.iter().any(|(_, _, kind)| kind.is_some());
-            let spot = Spot::of(&s.doc()?.doc, frame, &part.range, place)?;
-            let Some(spot) = spot else { continue };
-            shown = true;
-            let angle = paints.iter().filter(|(_, _, kind)| kind.is_some()).find_map(|(_, paint, _)| angle_of(paint));
-            for (range, _, kind) in paints {
-                let mut attrs = CharAttrs::default();
-                let kind = match (kind, place) {
-                    (Some(kind), _) => kind,
-                    (None, Place::Drag(_)) => {
-                        let (name, kind) = default.get_or_insert_with(|| {
-                            let g = next.default_gradient();
-                            (crate::cmd::style::gradient_swatch_of(next, &g), g.kind)
-                        });
-                        attrs = swatch_attrs(stroke, name);
-                        *kind
-                    }
-                    (None, _) => continue,
-                };
-                let Some(vector) = spot.vector(kind != GradientKind::Radial, angle.unwrap_or(0.0)) else { continue };
-                attrs.merge(&vector_attrs(stroke, Some(vector)));
-                match edits.last_mut() {
-                    Some((last, same)) if last.story == part.story && last.range.end == range.start && *same == attrs => last.range.end = range.end,
-                    _ => edits.push((Target { range, ..part.clone() }, attrs)),
-                }
+            let mut runs = painted(next, &part, stroke)?;
+            runs.retain(|run| run.kind.is_some());
+            gradients |= !runs.is_empty();
+            weightless |= runs.iter().any(|run| run.weightless);
+            if let Some(spot) = Spot::of(d, frame, &part.range, place)? {
+                spot.place(&part, &runs, &mut edits);
             }
         }
     }
-    if !gradients && !matches!(place, Place::Drag(_)) {
+    if !gradients {
         return Err(bad(ID, format!("the range has no gradient {}", if stroke { "stroke" } else { "fill" })));
     }
-    if !shown {
+    if edits.is_empty() && matches!(place, Place::Fit) {
         return Err(refusal("None of the selected characters shows in a frame."));
     }
-    for (t, attrs) in &edits {
-        apply_char_attrs(next, std::slice::from_ref(t), attrs, &[]);
+    for (t, vector) in &edits {
+        apply_char_attrs(next, std::slice::from_ref(t), &vector_attrs(stroke, Some(*vector)), &[]);
     }
     Ok(weightless)
+}
+
+/// Gives the characters of `texts` that have no gradient the document's default one.
+fn give_default(next: &mut Document, texts: &[Target], stroke: bool) -> Result<()> {
+    let mut plain: Vec<Target> = Vec::new();
+    for t in texts {
+        for run in painted(next, t, stroke)?.into_iter().filter(|run| run.kind.is_none()) {
+            match plain.last_mut() {
+                Some(last) if last.story == t.story && last.range.end == run.range.start => last.range.end = run.range.end,
+                _ => plain.push(Target { range: run.range, ..t.clone() }),
+            }
+        }
+    }
+    if !plain.is_empty() {
+        let g = next.default_gradient();
+        let name = crate::cmd::style::gradient_swatch_of(next, &g);
+        apply_char_attrs(next, &plain, &swatch_attrs(stroke, &name), &[]);
+    }
+    Ok(())
 }
 
 /// The angle of the vector `paint` has, in degrees.
@@ -213,6 +222,20 @@ impl Spot {
             }
             Place::Fit => shown_box(frame, range).map(Spot::Fit),
         })
+    }
+
+    /// Adds to `edits` where the gradients of `runs`, characters of `part`, start and end.
+    fn place(&self, part: &Target, runs: &[Painted], edits: &mut Vec<(Target, [f64; 4])>) {
+        let angle = runs.iter().find_map(|run| angle_of(&run.paint)).unwrap_or(0.0);
+        for run in runs {
+            let Some(vector) = self.vector(run.kind != Some(GradientKind::Radial), angle) else { continue };
+            match edits.last_mut() {
+                Some((last, same)) if last.story == part.story && last.range.end == run.range.start && *same == vector => {
+                    last.range.end = run.range.end;
+                }
+                _ => edits.push((Target { range: run.range.clone(), ..part.clone() }, vector)),
+            }
+        }
     }
 
     /// Where a gradient, `linear` or radial, starts and ends. `angle`: the one it has now. None when the place says nothing
@@ -288,8 +311,8 @@ pub(crate) fn first_look(s: &Session) -> Result<Option<CharProps>> {
 pub(crate) fn caret_vector(s: &Session, angle: f64) -> Result<[f64; 4]> {
     let st = s.doc()?;
     let t = st.selection.text.ok_or_else(|| bad(ID, SELECT_TEXT))?;
-    if t.cell.is_some() {
-        return Err(refusal("A gradient can't be positioned on text in table cells."));
+    if let Some(cell) = t.cell {
+        return Err(refusal(if cell.footnote_id().is_some() { NO_NOTE } else { NO_CELL }));
     }
     let frame = t.frame.or_else(|| {
         let cs = s.cache.get(&st.doc, t.story, None);
