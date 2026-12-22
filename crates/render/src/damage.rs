@@ -474,7 +474,8 @@ mod tests {
         let cache = designcraft_compose::Cache::new();
         let _ = cache.get(&d, jump, None);
         let old = d.clone();
-        let frame = d.remove_item_keep_story(f2).unwrap();
+        let frame = d.item(f2).unwrap().clone();
+        d.spread_mut(SpreadRef::Doc(2)).unwrap().items.retain(|i| i.id != f2);
         d.insert_item(SpreadRef::Doc(1), frame, None).unwrap();
         for cache in [None, Some(&cache)] {
             let areas = damage_with(&old, &d, cache).unwrap();
