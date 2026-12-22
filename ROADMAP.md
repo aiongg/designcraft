@@ -143,6 +143,10 @@ DesignCraft aims at full Adobe InDesign parity — and to be better: faster, ope
   IDML. A real-file corpus still measures nothing.
   No readiness percentage change.
 - **2026-11-17** · Estonian is available in the text Language menus and hyphenates through `hypher`'s `hyph-et` patterns (Enn Saar, MIT), including `et` and `et-EE` locale codes. No Estonian spelling dictionary or interface translation. No readiness percentage change.
+- **2026-11-21** · Text takes a gradient like an object: with text selected (or Formatting
+  Affects Text), the Gradient panel and Apply Gradient edit the characters' gradient, not the
+  frame's. The type Control panel shows the text's Fill and Stroke, and the Character section of
+  Properties its Stroke too. No readiness percentage change.
 - **2026-11-15** · Story targets are checked before they are used: `story.setDirection`, `story.get`,
   `type.fillWithPlaceholder` and `file.exportText` refuse a `story` or `frame` the document doesn't have instead
   of acting on the selected frame's story, so an edit can no longer land on the wrong story and an export cannot
