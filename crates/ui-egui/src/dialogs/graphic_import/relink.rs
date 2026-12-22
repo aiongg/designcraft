@@ -2,7 +2,7 @@
 //! what isn't changed here goes on as Relink without options has it.
 
 use super::super::{Dialog, placements, relink_forms};
-use super::{Facts, JOB, Preview, Source, chosen, image, import_param, job, keep, layers, place_dialog, read_again};
+use super::{Facts, JOB, OPENED, Preview, Source, chosen, image, import_param, job, keep, layers, note_opened, place_dialog, read_again};
 use crate::DesignApp;
 use crate::app::file_dialogs::with_path;
 use crate::i18n::tr;
@@ -11,8 +11,6 @@ use serde_json::{Map, Value, json};
 
 /// The draft field with the graphic: `{asset}` or `{item}` as `links.relink` takes them, and its `findOthers`.
 pub(super) const GRAPHIC: &str = "relink";
-/// The draft field with the choices the dialog opened on, as far as leaving them alone means something of its own.
-pub(super) const OPENED: &str = "opened";
 
 /// A placed graphic as it is before the relink.
 struct Old<'a> {
@@ -81,6 +79,11 @@ fn mime(info: &Value) -> Option<&'static str> {
 /// such graphic or file, which relinking says.
 fn dialog(app: &mut DesignApp, graphic: &Value, source: &Source) -> Option<Dialog> {
     let info = app.session.execute("import.inspect", &source.params()).ok()?;
+    fresh(app, graphic, source, info)
+}
+
+/// [`dialog`] for the file `info` describes.
+pub(super) fn fresh(app: &DesignApp, graphic: &Value, source: &Source, info: Value) -> Option<Dialog> {
     if info["options"] != true || mime(&info).is_none() {
         return None;
     }
@@ -89,9 +92,7 @@ fn dialog(app: &mut DesignApp, graphic: &Value, source: &Source) -> Option<Dialo
     let choices = Old::of(&document.doc, graphic)?.choices(&info);
     let mut d = place_dialog(&app.ui.place_options, source, info, Some(target));
     d.fields.extend(choices);
-    let opened = ["clip", "alpha", "layers"].into_iter().filter_map(|key| Some((key.to_string(), d.fields.get(key)?.clone())));
-    let opened: Map<String, Value> = opened.collect();
-    d.fields.insert(OPENED.into(), Value::Object(opened));
+    note_opened(&mut d);
     d.fields.insert(GRAPHIC.into(), graphic.clone());
     d.fields.insert("revision".into(), json!(revision));
     Some(d)
@@ -288,6 +289,26 @@ mod tests {
         assert!(ask_relink(&mut app, &other, &new("a.pdf")));
         ok(&mut app).unwrap();
         assert_eq!(item(&app, id).pdf_hidden_layers, ["Photo"]);
+        // Saved again with Map off: what the graphic hides, the change made here and what the file shows now come together.
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("again.pdf");
+        std::fs::write(&path, layered_pdf(&[("Photo", true), ("Map", true), ("Notes", true)])).unwrap();
+        assert!(ask_relink(&mut app, &other, &Source::Path(path.to_string_lossy().into_owned())));
+        draft(&mut app).fields["layers"][2]["visible"] = json!(false);
+        std::fs::write(&path, layered_pdf(&[("Photo", true), ("Map", false), ("Notes", true)])).unwrap();
+        assert!(ok(&mut app).is_err());
+        let shown = draft(&mut app).fields["layers"].as_array().unwrap().iter().map(|row| row["visible"] == true).collect::<Vec<_>>();
+        assert_eq!(shown, [false, true, false], "the graphic shows every layer but Photo");
+        assert_eq!(import(&mut app)["layers"], json!([{"name": "Notes", "visible": false}]));
+        ok(&mut app).unwrap();
+        assert_eq!(item(&app, id).pdf_hidden_layers, ["Photo", "Notes"]);
+        // The type of the file can change too: the dialog then has what placing that file would.
+        assert!(ask_relink(&mut app, &other, &Source::Path(path.to_string_lossy().into_owned())));
+        std::fs::write(&path, tiff(true)).unwrap();
+        assert!(ok(&mut app).is_err());
+        assert!(draft(&mut app).b("clip") && import(&mut app).get("crop").is_none());
+        cancel(&mut app);
+
         assert!(ask_relink(&mut app, &other, &new("b.pdf")));
         draft(&mut app).fields["layers"][0]["visible"] = json!(true);
         ok(&mut app).unwrap();

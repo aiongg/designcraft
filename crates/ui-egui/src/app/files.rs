@@ -360,6 +360,7 @@ impl DesignApp {
     /// for, the others wait their turn in the import queue.
     pub(super) fn drain_inbox(&mut self) {
         self.settle_imports();
+        self.resume_imports();
         let Some(inbox) = self.services.inbox.clone() else { return };
         if self.ui.screen_mode == crate::ScreenMode::Presentation {
             // Presentation is for viewing: files and folders dropped on it in the browser are let go.
@@ -1837,6 +1838,25 @@ pub(crate) mod browser_import_tests {
         dialogs::confirm(&mut app).unwrap();
         assert!(app.ui.dialog.is_none());
         assert_eq!(loaded_names(&app), ["a.svg", "three.pdf", "b.svg", "c.svg", "two.pdf", "d.svg"]);
+    }
+
+    /// An agent's OK places the file it is about and stops at the next one, which the person chose outside the agent's
+    /// folders: that one is neither read for the agent nor lost, and the window goes on with it.
+    #[test]
+    fn an_agents_ok_leaves_the_persons_files_to_the_window() {
+        use designcraft_engine::file_access::{AutomationRoots, confine};
+        let (agents, persons) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (first, second) = (agents.path().join("three.pdf"), persons.path().join("b.svg"));
+        std::fs::write(&first, pdf()).unwrap();
+        std::fs::write(&second, image()).unwrap();
+        let mut app = asking_app();
+        app.services.read = Some(Box::new(|p| std::fs::read(p).map_err(|e| e.to_string())));
+        app.place_paths([first, second].map(|path| path.to_string_lossy().to_string()).to_vec()).unwrap();
+        let roots = AutomationRoots::new(&[agents.path()], &[agents.path()]).unwrap().unwrap();
+        confine(Some(&roots), || dialogs::confirm(&mut app)).unwrap();
+        assert_eq!((loaded_names(&app), app.imports.waiting()), (vec!["three.pdf".to_string()], 1));
+        app.drain_inbox();
+        assert_eq!(loaded_names(&app), ["three.pdf", "b.svg"]);
     }
 
     /// A refused page number keeps the rest of the batch waiting; Cancel leaves out the PDF alone.

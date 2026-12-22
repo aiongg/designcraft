@@ -197,15 +197,6 @@ impl ImportQueue {
     }
 }
 
-/// Runs `f` within the folders `roots`, those of the request that named a file. A file of the person at the keyboard has
-/// none, also when an agent's OK or input is what gets to it.
-fn within<T>(roots: Option<&Arc<AutomationRoots>>, f: impl FnOnce() -> T) -> T {
-    match roots {
-        Some(_) => file_access::confine(roots, f),
-        None => file_access::unconfined(f),
-    }
-}
-
 /// `over`'s keys written into `params`.
 pub(super) fn merge(params: &mut Value, over: Value) {
     if let (Some(params), Value::Object(over)) = (params.as_object_mut(), over) {
@@ -341,7 +332,17 @@ impl DesignApp {
         let _ = self.run_imports();
     }
 
-    /// Handles the waiting files until one opens its import options or none is left. The result is the last file's, or
+    /// Goes on with the files of the person at the keyboard that an agent's request got to ([`Self::run_imports`]).
+    pub(super) fn resume_imports(&mut self) {
+        if self.imports.asking.is_none() && !self.imports.waiting.is_empty() && file_access::current().is_none() {
+            // What failed is in the status line or an alert.
+            let _ = self.run_imports();
+        }
+    }
+
+    /// Handles the waiting files until one opens its import options or none is left. An agent's request, such as the OK of
+    /// the dialog before them, stops at a file the person at the keyboard named: its folders would refuse that file, and
+    /// lifting them would read it for the agent. It goes on once the request has ended. The result is the last file's, or
     /// the first error; with nothing but files left out, their reasons.
     pub(crate) fn run_imports(&mut self) -> Result<Value, String> {
         let mut last = Value::Null;
@@ -354,6 +355,13 @@ impl DesignApp {
                 self.refuse_waiting();
                 break;
             }
+            if entry.roots.is_none() && file_access::current().is_some() {
+                self.imports.waiting.push_front(entry);
+                if let Some(ctx) = &self.egui_ctx {
+                    ctx.request_repaint();
+                }
+                return failed.map_or(Ok(last), Err);
+            }
             let name = entry.name();
             let delivered = matches!(entry.file, Incoming::Delivered { .. });
             // Styles, swatches and documents a browser delivers are handled in their turn, but load nothing.
@@ -361,7 +369,7 @@ impl DesignApp {
             let hold = placing && (entry.hold || !self.imports.waiting.is_empty() || !self.imports.refused.is_empty());
             let stops = matches!(entry.file, Incoming::Place { .. });
             let roots = entry.roots.clone();
-            let step = within(roots.as_ref(), || self.import_entry(entry));
+            let step = file_access::confine(roots.as_ref(), || self.import_entry(entry));
             let step = if hold { self.hold_refused(step, Some(&name)) } else { step };
             if let Some(asking) = &mut self.imports.asking {
                 asking.hold = hold;
@@ -714,13 +722,8 @@ impl DesignApp {
 
     /// `import.inspect` of `source`, the file `d` is about, as it is now.
     pub(crate) fn inspect_again(&mut self, d: &dialogs::Dialog, source: &Source) -> Result<Value, String> {
-        let roots = self.imports.asking.as_ref().filter(|_| self.imports.owns(d)).map(|asking| asking.roots.clone());
-        let params = source.params();
-        let info = match roots {
-            Some(roots) => within(roots.as_ref(), || self.session.execute("import.inspect", &params)),
-            None => self.session.execute("import.inspect", &params),
-        };
-        info.map_err(|e| e.to_string())
+        let roots = self.imports.asking.as_ref().filter(|_| self.imports.owns(d)).and_then(|asking| asking.roots.clone());
+        file_access::confine(roots.as_ref(), || self.session.execute("import.inspect", &source.params())).map_err(|e| e.to_string())
     }
 
     /// OK of the import options `d`: places its file with `choices` in the document it was asked for, `pages` of its
@@ -737,7 +740,7 @@ impl DesignApp {
         };
         let activated = asking.to.request.as_ref().map_or(Ok(()), |request| self.activate_import_target(request));
         let place = || self.place_at(&asking.source, &asking.to, choices, pages);
-        match activated.and_then(|()| within(asking.roots.as_ref(), place)) {
+        match activated.and_then(|()| file_access::confine(asking.roots.as_ref(), place)) {
             Ok(placed) => {
                 self.imports.placed = self.imports.placed.saturating_add(1);
                 if let Some(batch) = asking.batch.filter(|_| asking.to.takes_frame) {

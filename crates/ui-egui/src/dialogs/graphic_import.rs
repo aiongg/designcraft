@@ -139,7 +139,67 @@ pub(crate) fn place_dialog(options: &crate::place_options::PlaceOptions, source:
         Source::Path(path) => fields["path"] = json!(path),
         Source::Bytes { name, .. } => fields["name"] = json!(name),
     }
-    Dialog::new(ID, fields)
+    let mut d = Dialog::new(ID, fields);
+    note_opened(&mut d);
+    d
+}
+
+/// The draft fields that hold choices, but for the layers, which are compared one by one.
+const CHOICES: [&str; 12] = [
+    "page",
+    "pageChoice",
+    "range",
+    "crop",
+    "transparent",
+    "updateLayers",
+    "clip",
+    "alpha",
+    "pngTransparency",
+    "pngBackground",
+    "pngGammaOn",
+    "pngGamma",
+];
+/// The draft field with the choices the dialog opened on.
+const OPENED: &str = "opened";
+
+/// Notes in `d` the choices it opens on.
+fn note_opened(d: &mut Dialog) {
+    let held = CHOICES.into_iter().chain(["layers"]).filter_map(|key| Some((key.to_string(), d.fields.get(key)?.clone())));
+    let opened: Map<String, Value> = held.collect();
+    d.fields.insert(OPENED.into(), Value::Object(opened));
+}
+
+/// Has `d` show its file as `info` describes it now: opened anew, with what was changed in it since it opened. A file of
+/// another format takes none of that.
+fn reopen(app: &mut DesignApp, d: &mut Dialog, source: &Source, info: Value) {
+    let same_format = d.fields.get("info").is_some_and(|shown| shown["format"] == info["format"]);
+    let same_channels = d.fields.get("info").is_some_and(|shown| ["alphaChannels", "transparency"].iter().all(|key| shown[*key] == info[*key]));
+    let opened = d.fields.get(OPENED).cloned().unwrap_or_default();
+    let changed_layers = layers::changed(d);
+    let fresh = match Job::of(d) {
+        Job::Relink => relink::fresh(app, &d.fields.get(relink::GRAPHIC).cloned().unwrap_or_default(), source, info.clone()),
+        _ => Some(place_dialog(&app.ui.place_options, source, info.clone(), None)),
+    };
+    d.fields.insert("info".into(), info);
+    // There is no such graphic any more, or nothing to choose: OK says so.
+    let Some(mut fresh) = fresh else { return };
+    if let Some(opened) = fresh.fields.remove(OPENED) {
+        d.fields.insert(OPENED.into(), opened);
+    }
+    if same_format {
+        layers::put_back(&changed_layers, &mut fresh.fields);
+    }
+    for key in CHOICES.into_iter().chain(["layers"]) {
+        // A channel is known by its place among the file's.
+        let kept = same_format && key != "layers" && (key != "alpha" || same_channels) && d.fields.get(key) != opened.get(key);
+        if kept {
+            continue;
+        }
+        match fresh.fields.remove(key) {
+            Some(value) => d.fields.insert(key.into(), value),
+            None => d.fields.remove(key),
+        };
+    }
 }
 
 /// The dialog a script opened over `fields`. A `path` that can be read is asked about as a chosen file is.
@@ -147,7 +207,7 @@ pub(crate) fn scripted_dialog(app: &mut DesignApp, fields: Value) -> Dialog {
     let Value::Object(mut fields) = fields else { return Dialog::new(ID, json!({})) };
     fields.remove(JOB);
     if fields.get(relink::GRAPHIC).is_some_and(Value::is_object) {
-        return relink::scripted(app, &fields).unwrap_or_else(|| Dialog::new(ID, Value::Object(fields)));
+        return relink::scripted(app, &fields).unwrap_or_else(|| numbered(app, fields));
     }
     if fields.get("replace").and_then(Value::as_bool) != Some(true)
         && let Some(path) = fields.get("path").and_then(Value::as_str).map(str::to_string)
@@ -156,6 +216,13 @@ pub(crate) fn scripted_dialog(app: &mut DesignApp, fields: Value) -> Dialog {
     {
         return d;
     }
+    numbered(app, fields)
+}
+
+/// The dialog over `fields`, with a number of its own: no other dialog's preview, with the file that holds, is taken for
+/// its own.
+fn numbered(app: &mut DesignApp, mut fields: Map<String, Value>) -> Dialog {
+    fields.insert(JOB.into(), json!(app.imports.next_job()));
     Dialog::new(ID, Value::Object(fields))
 }
 
@@ -286,8 +353,11 @@ pub(super) fn problem(d: &Dialog) -> Option<Problem> {
     chosen(d, &Facts::of(d)).err().or_else(|| image::problem(d))
 }
 
-/// The `import` parameter of the choices: only the keys the file's format takes.
+/// The `import` parameter of the choices: only the keys the file's format takes, and null for a file without options.
 fn import_param(d: &Dialog, facts: &Facts) -> Value {
+    if d.fields.get("info").is_some_and(|info| info["options"] == false) {
+        return Value::Null;
+    }
     let mut import = Map::new();
     if facts.paged() {
         let pages = match page_choice(d).as_str() {
@@ -330,17 +400,11 @@ fn read_again(app: &mut DesignApp, d: &mut Dialog, source: &Source) -> Result<()
         return Ok(());
     }
     let info = app.inspect_again(d, source)?;
-    let same = d.fields.get("info").filter(|shown| shown.is_object()).is_none_or(|shown| *shown == info);
-    d.fields.insert("info".into(), info);
-    if same {
+    if d.fields.get("info").filter(|shown| shown.is_object()).is_none_or(|shown| *shown == info) {
+        d.fields.insert("info".into(), info);
         return Ok(());
     }
-    // A file of another kind has options the draft holds nothing for.
-    if let Value::Object(defaults) = defaults(&d.fields) {
-        for (key, value) in defaults {
-            d.fields.entry(key).or_insert(value);
-        }
-    }
+    reopen(app, d, source, info);
     app.import_preview = Some(Preview::new(job(d), Some(source.clone())));
     Err(FILE_CHANGED.into())
 }

@@ -3,7 +3,7 @@
 
 use super::super::Dialog;
 use super::super::frame_forms::field;
-use super::{Job, Problem, line, relink};
+use super::{Job, OPENED, Problem, line};
 use crate::DesignApp;
 use crate::i18n::tr;
 use craft_ui_panels::sections::{HeaderStrength, Section};
@@ -164,7 +164,7 @@ pub(super) fn add_params(d: &Dialog, import: &mut Map<String, Value>) {
             (None, None) => json!("none"),
         };
         // A clip the graphic has and the dialog doesn't show stays, unless one is chosen or turned off.
-        let opened = d.fields.get(relink::OPENED);
+        let opened = d.fields.get(OPENED);
         let had = opened.is_some_and(|opened| opened["clip"] == true || (!opened["alpha"].is_null() && opened["alpha"] != "none"));
         if Job::of(d) != Job::Relink || clip != "none" || had {
             import.insert("clip".into(), clip);

@@ -4,7 +4,7 @@
 use super::super::Dialog;
 use super::super::frame_forms::{captioned, field, select};
 use super::super::layer_list::{self, Layer};
-use super::{Facts, Job, relink};
+use super::{Facts, Job, OPENED};
 use crate::DesignApp;
 use crate::i18n::tr;
 use craft_ui_widgets::contract::{Props as _, ShowContainer as _};
@@ -64,6 +64,21 @@ fn with_rows(d: &Dialog, rows: Option<&Value>) -> Vec<Layer> {
     layers
 }
 
+/// The layers that were shown or hidden in `d` since it opened.
+pub(super) fn changed(d: &Dialog) -> Vec<Layer> {
+    let opened = with_rows(d, d.fields.get(OPENED).map(|opened| &opened["layers"]));
+    layers(d).into_iter().zip(opened).filter(|(layer, before)| layer.visible != before.visible).map(|(layer, _)| layer).collect()
+}
+
+/// Makes the changes `changed` to the layers of those names in the draft `fields`.
+pub(super) fn put_back(changed: &[Layer], fields: &mut Map<String, Value>) {
+    for row in fields.get_mut("layers").and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(layer) = changed.iter().find(|layer| row["name"].as_str() == Some(layer.name.as_str())) {
+            row["visible"] = json!(layer.visible);
+        }
+    }
+}
+
 /// Whether the file has anything to choose here.
 pub(super) fn shown(d: &Dialog) -> bool {
     Facts::of(d).pdf() && d.fields.get("info").is_some_and(|info| info["layers"].as_array().is_some_and(|layers| !layers.is_empty()))
@@ -90,9 +105,7 @@ pub(super) fn add_params(d: &Dialog, import: &mut Map<String, Value>) {
     }
     // The placements of a graphic that is relinked have choices of their own: only what was changed here goes to them.
     let relinks = Job::of(d) == Job::Relink;
-    let opened = d.fields.get(relink::OPENED).filter(|_| relinks).map(|opened| &opened["layers"]);
-    let changed = layers(d).into_iter().zip(with_rows(d, opened)).filter(|(layer, before)| layer.visible != before.visible);
-    let changes: Vec<Value> = changed.map(|(layer, _)| layer.change()).collect();
+    let changes: Vec<Value> = changed(d).iter().map(Layer::change).collect();
     if !changes.is_empty() {
         import.insert("layers".into(), json!(changes));
     }
