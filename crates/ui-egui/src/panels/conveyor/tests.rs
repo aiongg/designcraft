@@ -34,7 +34,7 @@ fn disabled(h: &Harness<'static, Window>, label: &str) -> bool {
 
 /// The names of what says it is current, as a screen reader reads them.
 fn current(h: &Harness<'static, Window>) -> Vec<String> {
-    let names = h.query_all_by(|node| node.accesskit_node().label().is_some_and(|label| label.ends_with(", Current")));
+    let names = h.query_all_by(|node| node.label().is_some_and(|label| label.ends_with(", Current")));
     let mut names: Vec<String> = names.filter_map(|node| node.accesskit_node().label()).collect();
     names.dedup();
     names

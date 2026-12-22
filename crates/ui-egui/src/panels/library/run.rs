@@ -83,7 +83,7 @@ pub(crate) fn run(app: &mut DesignApp, ctx: &egui::Context, run: Run) {
 }
 
 /// An error of the panel, in the status line and read aloud.
-pub(super) fn fail(app: &mut DesignApp, error: String) {
+pub(crate) fn fail(app: &mut DesignApp, error: String) {
     app.status_error(FEATURE, error);
     app.ui.status_announce = Some(app.ui.status.clone());
 }

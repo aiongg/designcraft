@@ -39,8 +39,8 @@ mod tool_overlays;
 mod view;
 
 use column_guides::{COLUMN_DRAG, ColumnDrag, column_guide_at, spread_x_across};
-#[cfg(test)]
 pub(crate) use drag_out::moving_objects;
+#[cfg(test)]
 pub(crate) use frames::item_canvas_xf;
 #[cfg(test)]
 use frames::{LinkBadge, frame_x, link_badges, link_statuses, overset_frames, overset_marks, ported_frames, text_frames_in};

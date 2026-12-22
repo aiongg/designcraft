@@ -434,6 +434,7 @@ mod files {
     use serde_json::{Value, json};
 
     use super::{boxes, column, document, frame, library, list, message, run, session, snippet, texts, version_1};
+    use crate::Session;
 
     fn stored(path: &Path) -> Value {
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()

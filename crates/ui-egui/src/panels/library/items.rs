@@ -6,7 +6,8 @@ use std::borrow::Cow;
 use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, IconId, ItemSource, Selection, SizeHint};
 use craft_theme::variant::Tone;
 use craft_ui_widgets::contract::{
-    Bind, CollectionEvent, CollectionResponse, ColumnSpec, DragPayload, ListDrag, Props as _, SelectMode, Show as _, ShowCollection as _, Sizing,
+    Bind, CollectionEvent, CollectionResponse, ColumnSpec, DragPayload, ListDrag, Props as _, SelectMode, Show as _, ShowCollection as _,
+    ShowContainer as _, Sizing,
 };
 use craft_ui_widgets::display::Divider;
 use craft_ui_widgets::list::{ListRow, ThumbAspect, ThumbPoints, ThumbSize};

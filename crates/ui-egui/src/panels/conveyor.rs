@@ -3,11 +3,11 @@
 
 use std::borrow::Cow;
 
-use craft_behavior::{DisplayOrder, IconId, ItemSource, Selection};
+use craft_behavior::{DisplayOrder, IconId, ItemSource, Selection, SelectionChange};
 use craft_ui_widgets::buttons::{Button, IconButton};
 use craft_ui_widgets::choice::{Checkbox, Segmented};
 use craft_ui_widgets::contract::{
-    Bind, CollectionEvent, Entry, Props, SelectMode, SelectionChange, Show as _, ShowCollection as _, ShowContainer as _, TooltipSpec, Trigger,
+    Bind, CollectionEvent, Entry, Props, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, TooltipSpec, Trigger,
 };
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::layout_components::{Row, Stack};
