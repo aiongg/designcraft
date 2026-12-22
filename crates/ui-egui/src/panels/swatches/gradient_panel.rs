@@ -17,35 +17,16 @@ use craft_ui_widgets::runtime::env::{Env, Label, UnitKind};
 use craft_ui_widgets::runtime::focus::KeyUse;
 use craft_ui_widgets::style::{ComponentStyle, StyleCx};
 use craft_ui_widgets::text::NumberField;
+use designcraft_color::swatch::{NONE, resolve_gradient};
 use egui::{Color32, Pos2, Rect, Ui, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
-use super::shared::{GRAD_SEL, GradientDrag, RampSel, SwatchDrag, color_json, color32, set_stop, set_stop_color, stops_json};
+use super::shared::{GRAD_SEL, RampSel, color_json, color32, set_stop, set_stop_color, stops_json};
 use crate::DesignApp;
 use crate::i18n::tr;
 use crate::theme::Tokens;
-
-/// The panel's thumbnail: the gradient in a square, linear across or radial from the centre.
-fn thumbnail(p: &egui::Painter, r: egui::Rect, g: &designcraft_color::Gradient, border: egui::Color32) {
-    let n = 32;
-    if g.kind == designcraft_color::GradientKind::Radial {
-        // Rings from the outside in.
-        for i in (0..n).rev() {
-            let t = (i as f32 + 0.5) / n as f32;
-            let (c, a) = g.sample(t);
-            let rad = r.width() / 2.0 * std::f32::consts::SQRT_2 * (i + 1) as f32 / n as f32;
-            p.with_clip_rect(r).circle_filled(r.center(), rad, color32(&c, a));
-        }
-    } else {
-        for i in 0..n {
-            let (a, b) = (i as f32 / n as f32, (i + 1) as f32 / n as f32);
-            let (c, al) = g.sample((a + b) / 2.0);
-            let x0 = r.left() + r.width() * a;
-            p.rect_filled(egui::Rect::from_x_y_ranges(x0..=r.left() + r.width() * b + 0.5, r.y_range()), 0.0, color32(&c, al));
-        }
-    }
-    p.rect_stroke(r, 0.0, egui::Stroke::new(1.0, border), egui::StrokeKind::Outside);
-}
+use crate::widgets::color_drag::{ColorDrag, DragPaint, shown_angle};
+use crate::widgets::fill_stroke::paint_gradient;
 
 /// The gradient across `ramp`, sampled in bands.
 fn paint_ramp(painter: &egui::Painter, ramp: egui::Rect, g: &designcraft_color::Gradient) {
@@ -126,13 +107,13 @@ pub(super) struct GradientThumb {
     #[common]
     common: Common,
     gradient: designcraft_color::Gradient,
-    swatch: Option<String>,
+    drag: Option<ColorDrag>,
     clicked: bool,
 }
 
 impl GradientThumb {
-    fn new(label: impl Into<Label>, gradient: designcraft_color::Gradient, swatch: Option<String>) -> Self {
-        GradientThumb { common: Common::new(), gradient, swatch, clicked: false }.label(label)
+    fn new(label: impl Into<Label>, gradient: designcraft_color::Gradient, drag: Option<ColorDrag>) -> Self {
+        GradientThumb { common: Common::new(), gradient, drag, clicked: false }.label(label)
     }
 }
 
@@ -162,8 +143,8 @@ impl Component for GradientThumb {
     fn update(&mut self, cx: &mut Cx<'_, Self>) {
         match cx.part(AREA).press.phase {
             PressPhase::DragStart { .. } => {
-                if let Some(swatch) = self.swatch.clone() {
-                    cx.start_drag(GradientDrag(swatch), DragPreview::frame(vec2(18.0, 18.0), None));
+                if let Some(drag) = self.drag.clone() {
+                    cx.start_drag(drag, DragPreview::None);
                 }
             }
             PressPhase::Release { start, click: true, .. } if start.button == PointerButton::Primary => self.clicked = true,
@@ -174,7 +155,7 @@ impl Component for GradientThumb {
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
         let content = ui.content_painter(cx);
         let t = Tokens::get(content.painter.ctx());
-        thumbnail(&content.painter, cx.rect.shrink(1.0), &self.gradient, t.field_border);
+        paint_gradient(&content.painter, cx.rect.shrink(1.0), &self.gradient, t.field_border);
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> ThumbOutput {
@@ -274,16 +255,16 @@ impl RampGeometry {
     }
 }
 
-/// The drop target of swatches dragged from the Swatches panel onto the ramp.
+/// The ramp as a drop target of colour drags.
 struct RampDrop<'g> {
     geometry: RampGeometry,
     gradient: &'g designcraft_color::Gradient,
 }
 
-impl DropTarget<SwatchDrag> for RampDrop<'_> {
-    type Drop = (SwatchDrag, Option<usize>, f32);
+impl DropTarget<ColorDrag> for RampDrop<'_> {
+    type Drop = (ColorDrag, Option<usize>, f32);
 
-    fn accept(&self, payload: &SwatchDrag, at: Pos2, _: DropOperation) -> Option<Self::Drop> {
+    fn accept(&self, payload: &ColorDrag, at: Pos2, _: DropOperation) -> Option<Self::Drop> {
         let (stop, o) = self.geometry.drop_at(self.gradient, at);
         Some((payload.clone(), stop, o))
     }
@@ -300,7 +281,7 @@ impl DropTarget<SwatchDrag> for RampDrop<'_> {
 pub(super) struct RampOutput {
     response: egui::Response,
     edit: Option<RampEdit>,
-    dropped: Option<(SwatchDrag, Option<usize>, f32)>,
+    dropped: Option<(ColorDrag, Option<usize>, f32)>,
 }
 
 impl Outcome for RampOutput {
@@ -324,7 +305,7 @@ pub(super) struct GradientRampEditor {
     sel: RampSel,
     edit: Option<RampEdit>,
     drag: Option<RampDrag>,
-    dropped: Option<(SwatchDrag, Option<usize>, f32)>,
+    dropped: Option<(ColorDrag, Option<usize>, f32)>,
 }
 
 impl GradientRampEditor {
@@ -402,7 +383,7 @@ impl Component for GradientRampEditor {
             _ => {}
         }
         let target = RampDrop { geometry: geo, gradient: g };
-        self.dropped = cx.drop_target::<SwatchDrag, _>(&target);
+        self.dropped = cx.drop_target::<ColorDrag, _>(&target);
         self.drag = held.drag;
         *cx.memory::<RampHeld>() = held;
     }
@@ -514,10 +495,14 @@ pub fn gradient_panel(app: &mut DesignApp, ui: &mut Ui) {
     // nothing selected, their labels dim with their controls, as the native panel's.
     let shown = Row::new().id_salt("gradient-panel-top").fill_width().enabled(has_item).show(ui, |ui, _| {
         let mut send: Option<Value> = None;
-        let thumb = GradientThumb::new(name(tr(&lang, "Gradient")), g.clone(), is_gradient.then(|| fill.swatch.clone()))
-            .id_salt(("gradient-thumb", identity))
-            .enabled(has_item)
-            .show(ui);
+        let thumb = GradientThumb::new(
+            name(tr(&lang, "Gradient")),
+            g.clone(),
+            is_gradient.then(|| ColorDrag::of(&st.doc, &fill.swatch, fill.tint, shown_angle(&fill))),
+        )
+        .id_salt(("gradient-thumb", identity))
+        .enabled(has_item)
+        .show(ui);
         if thumb.clicked && !is_gradient {
             send = Some(json!({}));
         }
@@ -573,8 +558,7 @@ pub fn gradient_panel(app: &mut DesignApp, ui: &mut Ui) {
                     send = Some(json!({"stops": stops}));
                 }
                 Text::new(tr(&lang, "Angle:").to_owned()).show(ui);
-                let angle =
-                    fill.gradient_vector.map(|[x0, y0, x1, y1]| (-(y1 - y0)).atan2(x1 - x0).to_degrees()).or(fill.gradient_angle).unwrap_or(0.0);
+                let angle = shown_angle(&fill).unwrap_or(0.0);
                 let angled = NumberField::new(name(tr(&lang, "Angle")), Bind::given(is_gradient.then_some(angle)))
                     .id_salt("grad_angle")
                     .unit_kind(UnitKind::Degrees)
@@ -643,24 +627,38 @@ pub fn gradient_panel(app: &mut DesignApp, ui: &mut Ui) {
         }
         None => {}
     }
-    // A swatch dropped from the Swatches panel: on a stop it colours that stop, elsewhere on the ramp it's a new
-    // stop there.
-    if let Some((sw, at, o)) = &ramp.dropped {
-        let mut stops = stops_json(&g);
-        match at {
-            Some(i) => {
-                if let Some(s) = stops.get_mut(*i).and_then(Value::as_object_mut) {
-                    s.insert("swatch".to_string(), json!(sw.0));
-                    s.remove("color");
+    // A swatch or colour dropped on a stop colours that stop, elsewhere on the ramp it's a new stop there.
+    if let Some((drag, at, o)) = &ramp.dropped {
+        let has_color = |name: &str| {
+            app.session.active().is_some_and(|st| name != NONE && resolve_gradient(&st.doc.swatches, name).is_none() && st.doc.swatch(name).is_some())
+        };
+        let color = match &drag.paint {
+            DragPaint::Swatch(name) if has_color(name) => Some(("swatch", json!(name))),
+            DragPaint::Colour(color) => Some(("color", json!(color))),
+            _ => None,
+        };
+        if let Some((key, color)) = color {
+            let mut stops = stops_json(&g);
+            match at {
+                Some(i) => {
+                    if let Some(s) = stops.get_mut(*i).and_then(Value::as_object_mut) {
+                        s.remove("swatch");
+                        s.remove("color");
+                        s.insert(key.to_string(), color);
+                    }
+                    sel = RampSel::Stop(*i);
                 }
-                sel = RampSel::Stop(*i);
+                None => {
+                    let mut stop = json!({"location": *o as f64 * 100.0, "midpoint": 50.0});
+                    stop[key] = color;
+                    stops.push(stop);
+                    sel = RampSel::Stop(g.stops.iter().filter(|s| s.offset <= *o).count());
+                }
             }
-            None => {
-                stops.push(json!({"location": *o as f64 * 100.0, "swatch": sw.0, "midpoint": 50.0}));
-                sel = RampSel::Stop(g.stops.iter().filter(|s| s.offset <= *o).count());
-            }
+            send = Some(json!({"stops": stops}));
+        } else {
+            app.status_announced(tr(&lang, "A stop takes a colour").to_owned());
         }
-        send = Some(json!({"stops": stops}));
     }
     if let Some(i) = color_open.filter(|i| is_gradient && *i < g.stops.len()) {
         let [r, gg, bb] = g.stops[i].color.to_rgb();
