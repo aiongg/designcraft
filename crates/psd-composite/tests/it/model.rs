@@ -5,7 +5,7 @@ use craft_psd::{
     BlendMode, ChannelData, ColorMode, Compression, GroupSpec, LayerMask, LayerSpec, MaskData, MaskSpec, PixelData, PsdBuilder, PsdFile, Rect,
     TaggedBlock,
 };
-use designcraft_psd_composite::{Samples, Visibility, composite};
+use designcraft_psd_composite::{Reason, Samples, Visibility, composite};
 
 const W: i32 = 7;
 const H: i32 = 5;
@@ -71,14 +71,11 @@ fn random_mask(r: &mut Rng) -> Option<Mask> {
 }
 
 /// `normal`: only layers and groups that mix in Normal mode, so that a pass-through group of them
-/// is the same picture when it is rendered by itself, as layers clipped to it need.
+/// is the same picture when it is rendered by itself.
 fn random_stack(r: &mut Rng, depth: u32, normal: bool) -> Vec<Item> {
     const MODES: [BlendMode; 6] =
         [BlendMode::Normal, BlendMode::Multiply, BlendMode::Screen, BlendMode::Darken, BlendMode::Difference, BlendMode::HardLight];
     let mut items: Vec<Item> = Vec::new();
-    // Whether layers can be clipped to the last unclipped one. Clipping to a pass-through group
-    // that holds other modes is only approximate, so these cases leave it out.
-    let mut takes_clipped = true;
     for _ in 0..1 + r.below(4) {
         let group = depth < 3 && r.chance(35);
         let passes = group && r.chance(60);
@@ -99,10 +96,7 @@ fn random_stack(r: &mut Rng, depth: u32, normal: bool) -> Vec<Item> {
         };
         // Fill is part of the blend in Difference, which the model leaves to other tests.
         let fill = if mode == BlendMode::Difference || r.chance(60) { 255 } else { r.sample() };
-        let clipped = r.chance(35) && takes_clipped;
-        if !clipped {
-            takes_clipped = !passes || inside;
-        }
+        let clipped = r.chance(35);
         let opacity = if r.chance(50) { 255 } else { r.sample() };
         items.push(Item { content, mode, opacity, fill, visible: r.chance(80), clipped, mask: random_mask(r) });
     }
@@ -164,6 +158,25 @@ fn over(mode: BlendMode, below: Pixel, colour: [f64; 3], alpha: f64) -> Pixel {
     (mixed, below.1 + alpha - below.1 * alpha)
 }
 
+/// The colour of `base` under the layers clipped to it.
+fn clip(base: Pixel, clipped: &[&Item], x: i32, y: i32) -> [f64; 3] {
+    clipped.iter().fold(straight(base), |colour, c| {
+        let own = alone(c, x, y);
+        over(c.mode, (colour, 1.0), straight(own), own.1 * shown(c, x, y)).0
+    })
+}
+
+/// `mixed`, a pass-through group drawn over `below`, with the layers clipped to the group: what they
+/// change on the group by itself, over `below`, is added.
+fn with_clipped(group: &Item, clipped: &[&Item], (x, y): (i32, i32), below: Pixel, mixed: Pixel) -> Pixel {
+    let base = alone(group, x, y);
+    let alpha = base.1 * shown(group, x, y);
+    let from = over(BlendMode::Normal, below, straight(base), alpha);
+    let to = over(BlendMode::Normal, below, clip(base, clipped, x, y), alpha);
+    let alpha = (mixed.1 + to.1 - from.1).clamp(0.0, 1.0);
+    if alpha > 0.0 { (std::array::from_fn(|c| ((mixed.0[c] + to.0[c] - from.0[c]) / alpha).clamp(0.0, 1.0) * alpha), alpha) } else { CLEAR }
+}
+
 fn flatten(items: &[Item], x: i32, y: i32, mut below: Pixel) -> Pixel {
     for (i, item) in items.iter().enumerate() {
         // A clipped layer is drawn with its base; without one anywhere below it stands alone.
@@ -173,20 +186,15 @@ fn flatten(items: &[Item], x: i32, y: i32, mut below: Pixel) -> Pixel {
         }
         let k = shown(item, x, y);
         let clipped: Vec<&Item> = items[i + 1..].iter().take_while(|c| c.clipped && !item.clipped).filter(|c| c.visible).collect();
-        // A Fill below 100% makes a pass-through group an isolated one, and so do layers clipped
-        // to it.
-        if let (Content::Group(children), BlendMode::PassThrough, 255, true) = (&item.content, item.mode, item.fill, clipped.is_empty()) {
+        // A Fill below 100% makes a pass-through group an isolated one.
+        if let (Content::Group(children), BlendMode::PassThrough, 255) = (&item.content, item.mode, item.fill) {
             let drawn = flatten(children, x, y, below);
-            below = (std::array::from_fn(|c| below.0[c] * (1.0 - k) + drawn.0[c] * k), below.1 * (1.0 - k) + drawn.1 * k);
+            let mixed: Pixel = (std::array::from_fn(|c| below.0[c] * (1.0 - k) + drawn.0[c] * k), below.1 * (1.0 - k) + drawn.1 * k);
+            below = if clipped.is_empty() { mixed } else { with_clipped(item, &clipped, (x, y), below, mixed) };
             continue;
         }
         let base = alone(item, x, y);
-        let mut colour = straight(base);
-        for c in clipped {
-            let own = alone(c, x, y);
-            colour = over(c.mode, (colour, 1.0), straight(own), own.1 * shown(c, x, y)).0;
-        }
-        below = over(item.mode, below, colour, base.1 * k);
+        below = over(item.mode, below, clip(base, &clipped, x, y), base.1 * k);
     }
     below
 }
@@ -271,18 +279,6 @@ fn build(items: &[Item], format: &Format) -> PsdFile {
     PsdFile::from_bytes(&file.to_bytes().unwrap()).unwrap()
 }
 
-/// Visible pass-through groups with a visible layer clipped to them.
-fn count_clipped_to_groups(items: &[Item]) -> usize {
-    let here = items.windows(2).filter(|w| {
-        w.iter().all(|i| i.visible && i.opacity > 0) && w[0].mode == BlendMode::PassThrough && w[0].fill == 255 && !w[0].clipped && w[1].clipped
-    });
-    let inside = items.iter().filter(|i| i.visible).map(|i| match &i.content {
-        Content::Group(items) => count_clipped_to_groups(items),
-        Content::Pixels(..) => 0,
-    });
-    here.count() + inside.sum::<usize>()
-}
-
 #[test]
 fn random_trees_match_the_model() {
     let formats = [
@@ -294,14 +290,15 @@ fn random_trees_match_the_model() {
         Format { mode: ColorMode::Cmyk, depth: 16, compression: Compression::Raw },
     ];
     let mut r = Rng(0x9e37_79b9_7f4a_7c15);
-    let mut clipped_to_groups = 0;
+    let mut different_by_themselves = 0;
     for case in 0..600 {
         let items = random_stack(&mut r, 0, false);
-        clipped_to_groups += count_clipped_to_groups(&items);
         let format = &formats[case % formats.len()];
         let file = build(&items, format);
         let picture = composite(&file, &Visibility::saved(&file)).unwrap();
-        assert!(picture.approximated.is_empty(), "case {case}: {:?}", picture.approximated);
+        // Only pass-through groups with layers clipped to them, which the model draws the same way.
+        assert!(picture.approximated.iter().all(|a| a.reasons == [Reason::BlendMode]), "case {case}: {:?}", picture.approximated);
+        different_by_themselves += picture.approximated.len();
         // In 8-bit levels at both depths.
         let samples: Vec<f64> = match &picture.samples {
             Samples::U8(v) => v.iter().map(|v| f64::from(*v)).collect(),
@@ -319,8 +316,8 @@ fn random_trees_match_the_model() {
             let want = flatten(&items, x, y, CLEAR);
             let (alpha, colour) = got.split_last().unwrap();
             assert!((alpha - want.1 * 255.0).abs() < 0.51, "case {case} ({x}, {y}): alpha {alpha}, model {}", want.1 * 255.0);
-            // A transparent pixel has no colour to compare.
-            if *alpha > 0.0 {
+            // Below one 8-bit level of alpha there is no colour to compare.
+            if *alpha >= 1.0 {
                 let want = straight(want).map(|v| v * 255.0);
                 for (got, c) in colour.iter().zip(channels) {
                     assert!((got - want[*c]).abs() < 0.6, "case {case} ({x}, {y}) {:?}: {got}, model {}", format.mode, want[*c]);
@@ -328,5 +325,5 @@ fn random_trees_match_the_model() {
             }
         }
     }
-    assert!(clipped_to_groups > 20, "{clipped_to_groups} pass-through groups with layers clipped to them");
+    assert!(different_by_themselves > 20, "{different_by_themselves} groups that are drawn both ways");
 }
