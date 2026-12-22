@@ -32,6 +32,8 @@ pub(super) fn harness(mut app: DesignApp, panels: Vec<Panel>) -> Harness<'static
     let ctx = egui::Context::default();
     crate::theme::install_fonts(&ctx, "");
     app.install_framework(&ctx);
+    // As the app's first frame does.
+    app.egui_ctx = Some(ctx.clone());
     app.raw_input_hook(&ctx, &mut egui::RawInput::default());
     // Frames 50 ms apart: a double click's two presses fall within the double-click time.
     let mut h = Harness::builder().with_context(ctx).with_size(vec2(760.0, 900.0)).with_step_dt(0.05).build_ui_state(

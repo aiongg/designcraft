@@ -28,11 +28,9 @@ impl Cms {
             ProofTarget::Cmyk(name) => Device::Cmyk(cmyk_space(name).unwrap_or_else(|_| self.cmyk.clone())),
             ProofTarget::Rgb(name) => rgb_space(name).map_or_else(|_| Device::Cmyk(self.cmyk.clone()), Device::Rgb),
             ProofTarget::Srgb => Device::Rgb(RgbSpace::Srgb),
-            ProofTarget::LegacyMacRgb
-            | ProofTarget::MonitorRgb
-            | ProofTarget::Protanopia
-            | ProofTarget::Deuteranopia
-            | ProofTarget::Tritanopia => return None,
+            ProofTarget::LegacyMacRgb | ProofTarget::MonitorRgb | ProofTarget::Protanopia | ProofTarget::Deuteranopia | ProofTarget::Tritanopia => {
+                return None;
+            }
         })
     }
 

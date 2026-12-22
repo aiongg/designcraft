@@ -404,7 +404,8 @@ fn swatches_save_and_load_ase() {
 fn loading_swatches_matches_the_first_swatch_of_each_name() {
     use designcraft_color::{Color, ColorType};
     let ink = |k: f32| SwatchValue::Color { color: Color::cmyk(0.0, 0.0, 0.0, k), color_type: ColorType::Process };
-    let sw = |name: &str, k: f32| Swatch { name: name.into(), value: ink(k), locked: false, named: true, hidden: false, imported: false };
+    let sw =
+        |name: &str, k: f32| Swatch { name: name.into(), value: ink(k), locked: false, named: true, hidden: false, imported: false, mixed: None };
     let mut s = Session::new();
     s.execute("file.new", &json!({})).unwrap();
     // Two swatches share a name, and an unnamed color is hidden.
@@ -441,7 +442,8 @@ fn loading_swatches_matches_the_first_swatch_of_each_name() {
 fn loading_swatches_numbers_repeated_names_and_names_unnamed_colors() {
     use designcraft_color::{Color, ColorType};
     let ink = |k: f32| SwatchValue::Color { color: Color::cmyk(0.0, 0.0, 0.0, k), color_type: ColorType::Process };
-    let sw = |name: &str, k: f32| Swatch { name: name.into(), value: ink(k), locked: false, named: true, hidden: false, imported: false };
+    let sw =
+        |name: &str, k: f32| Swatch { name: name.into(), value: ink(k), locked: false, named: true, hidden: false, imported: false, mixed: None };
     let mut s = Session::new();
     s.execute("file.new", &json!({})).unwrap();
     s.edit(|d, _| {

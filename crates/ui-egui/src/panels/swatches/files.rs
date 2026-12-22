@@ -4,15 +4,21 @@ use std::collections::HashMap;
 
 use super::defaults::shown;
 use super::groups::reveal;
-use super::rows::{RowKey, group_names, set_group_open, settle, swatch_names};
+use super::rows::{RowKey, group_names, mixed_group_names, set_group_open, settle, swatch_names};
 use crate::DesignApp;
 
-/// The swatches and the colour groups selected in the list, without those that are gone or that the filter hides.
+/// The swatches and the colour groups selected in the list, without those that are gone or that the filter hides. A mixed
+/// ink group stands for its swatches.
 pub(crate) fn selected_names(app: &mut DesignApp) -> (Vec<String>, Vec<String>) {
     settle(app);
-    let (_, doc) = shown(app);
-    let keys = app.ui.lists.swatches.of(doc).keys();
-    (swatch_names(keys), group_names(keys))
+    let (doc, identity) = shown(app);
+    let keys = app.ui.lists.swatches.of(identity).keys();
+    let mut names = swatch_names(keys);
+    for group in mixed_group_names(keys) {
+        let own: Vec<String> = doc.mixed_ink_children(&group).into_iter().filter(|name| !names.contains(name)).collect();
+        names.extend(own);
+    }
+    (names, group_names(keys))
 }
 
 /// Selects the swatches `names` a load added, the last of them in front, or the groups `groups` it made when it added

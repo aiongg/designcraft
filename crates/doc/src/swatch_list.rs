@@ -7,8 +7,9 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use designcraft_color::swatch::{NONE, resolve, value_name};
-use designcraft_color::{Color, ColorType, Swatch, SwatchClass, SwatchMode, SwatchValue, default_swatches};
+use designcraft_color::{Color, ColorType, MixedInk, MixedInkGroup, Swatch, SwatchClass, SwatchMode, SwatchValue, default_swatches};
 
+use crate::mixed_inks::{refresh_mixed_inks, settle_groups};
 use crate::{ColorGroup, Document, NewObjectColors, Styles, SwatchSite};
 
 mod groups;
@@ -16,11 +17,16 @@ mod groups;
 pub use groups::{ColorGroupDeletion, MAX_GROUP_NAME};
 
 /// Swatches and the colour groups that hold some of them. The top level is the swatches in no
-/// group, in the order of `swatches`; a group has an order of its own.
+/// group, in the order of `swatches`; a group has an order of its own. So has a mixed ink group, which
+/// stands in the top level where the first of its swatches is.
 pub struct SwatchList<'a> {
     pub swatches: &'a mut Vec<Swatch>,
     pub groups: &'a mut Vec<ColorGroup>,
+    pub mixed_groups: &'a mut Vec<MixedInkGroup>,
 }
+
+/// What the swatches of a mixed ink group answer to being put elsewhere.
+const STAY_IN_GROUP: &str = "a mixed ink group's swatches stay in the group";
 
 /// What [`SwatchList::sort`] sorts by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +52,8 @@ pub struct SwatchDeletion {
     pub deleted: Vec<String>,
     /// The deleted swatches that were in use, and what took their place.
     pub replaced: BTreeMap<String, String>,
+    /// The mixed inks that became process colours, having lost their last spot ink.
+    pub converted: Vec<String>,
 }
 
 /// Checked by [`SwatchList::plan_merge`]: `gone` give way to `into`.
@@ -57,7 +65,7 @@ pub struct SwatchMerge {
 
 /// One part of a name, as [`SwatchOrder::Name`] compares it: a number stands where the digits do
 /// among the characters.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum NamePart {
     BeforeDigits(char),
     /// Without leading zeros: the longer number is the greater.
@@ -99,8 +107,13 @@ struct ValueKey {
 }
 
 impl ValueKey {
-    fn new(w: &Swatch) -> Self {
-        let mut key = ValueKey { rank: (3, None), parts: [0.0; 4], base: None, tint: 0.0, name: name_key(&w.name) };
+    /// `name` is what the swatch is sorted by among those with its colour.
+    fn new(w: &Swatch, name: NameKey) -> Self {
+        let mut key = ValueKey { rank: (3, None), parts: [0.0; 4], base: None, tint: 0.0, name };
+        if w.mixed.is_some() {
+            key.rank = (0, Some(SwatchMode::MixedInk));
+            return key;
+        }
         match &w.value {
             SwatchValue::Color { color, .. } | SwatchValue::Paper { color } => {
                 key.rank = (0, w.mode(&[]));
@@ -140,10 +153,6 @@ fn known_once(names: &[String], known: impl Fn(&str) -> bool) -> Vec<&String> {
     names.iter().filter(|n| known(n) && seen.insert(n.as_str())).collect()
 }
 
-fn is_color(w: &Swatch) -> bool {
-    matches!(w.value, SwatchValue::Color { .. })
-}
-
 /// A spot ink's name: a swatch named as a process ink prints on that process plate.
 fn is_spot_ink(w: &Swatch) -> bool {
     matches!(w.value, SwatchValue::Color { color_type: ColorType::Spot, .. }) && !crate::is_process_ink(&w.name)
@@ -164,9 +173,15 @@ impl SwatchList<'_> {
         self.groups.iter().flat_map(|g| g.swatches.iter().cloned()).collect()
     }
 
+    /// The mixed ink group swatch `name` is in.
+    fn mixed_group_of(&self, name: &str) -> Option<&str> {
+        let group = self.swatches.get(self.position(name)?)?.mixed.as_ref()?.group.as_deref()?;
+        self.mixed_groups.iter().any(|g| g.name == group).then_some(group)
+    }
+
     /// Copies of the swatches `names`, each once, by the name they are copied from, under names the
     /// list doesn't have. With `spot`, colour swatches are copied as spot colours. A copy of a
-    /// special swatch is an ordinary colour swatch.
+    /// special swatch is an ordinary colour swatch, and one of a mixed ink is in no group.
     fn copies(&self, names: &[String], spot: bool) -> Result<Vec<(String, Swatch)>, String> {
         let mut taken: HashSet<String> = self.swatches.iter().map(|w| w.name.clone()).collect();
         let by_name: HashMap<&str, &Swatch> = self.swatches.iter().rev().map(|w| (w.name.as_str(), w)).collect();
@@ -184,12 +199,14 @@ impl SwatchList<'_> {
             };
             if let SwatchValue::Color { color_type, .. } = &mut value
                 && spot
+                && w.mixed.is_none()
             {
                 *color_type = ColorType::Spot;
             }
             let copy = Styles::unique_name(|n| taken.contains(n), &format!("{name} copy"));
             taken.insert(copy.clone());
-            copies.push((name.clone(), Swatch { name: copy, value, locked: false, named: true, hidden: false, imported: false }));
+            let mixed = w.mixed.as_ref().map(|m| MixedInk::new(m.parts.clone()));
+            copies.push((name.clone(), Swatch { name: copy, value, locked: false, named: true, hidden: false, imported: false, mixed }));
         }
         Ok(copies)
     }
@@ -219,21 +236,45 @@ impl SwatchList<'_> {
 
     /// Sorts the top level and each colour group among themselves and returns how many swatches
     /// changed place. Special swatches come first, in the order they have, and hidden swatches
-    /// keep their places. With `only`, just those swatches move, among the places they hold.
+    /// keep their places. With `only`, just those swatches move, among the places they hold. A mixed
+    /// ink group's swatches are sorted by name among themselves, and the group by its own name.
     pub fn sort(&mut self, by: SwatchOrder, only: Option<&[String]>) -> usize {
         let only: Option<HashSet<&str>> = only.map(|names| names.iter().map(String::as_str).collect());
         let grouped = self.grouped();
         let by_name: HashMap<&str, &Swatch> = self.swatches.iter().rev().map(|w| (w.name.as_str(), w)).collect();
         let moves = |w: &Swatch| !w.hidden && only.as_ref().is_none_or(|only| !w.locked && only.contains(w.name.as_str()));
 
+        let mut mixed_groups = self.mixed_groups.clone();
+        // A mixed ink group's name with each of its swatches, and their order.
+        let mut in_mixed: HashMap<&str, NameKey> = HashMap::new();
+        let mut moved = 0;
+        for (g, own) in mixed_groups.iter_mut().zip(self.mixed_groups.iter()) {
+            let slots: Vec<usize> = (0..own.children.len()).filter(|i| by_name.get(own.children[*i].as_str()).is_some_and(|w| moves(w))).collect();
+            let mut sorted = slots.clone();
+            sorted.sort_by_cached_key(|i| name_key(&own.children[*i]));
+            let order: Vec<(usize, usize)> = slots.into_iter().zip(sorted).filter(|(to, from)| to != from).collect();
+            for (to, from) in &order {
+                g.children[*to].clone_from(&own.children[*from]);
+            }
+            if only.is_some() {
+                moved += order.len();
+            }
+            let (group, text) = name_key(&own.name);
+            for child in &own.children {
+                let at = g.children.iter().position(|c| c == child).unwrap_or(0);
+                in_mixed.insert(child, (group.clone(), format!("{text}\0{at:06}")));
+            }
+        }
+        let key = |w: &Swatch| in_mixed.get(w.name.as_str()).cloned().unwrap_or_else(|| name_key(&w.name));
+
         // For each place that takes part, the index of the swatch that comes to it.
         let order = |slots: &[(usize, &Swatch)]| -> Vec<usize> {
             let mut sorted: Vec<(usize, &Swatch)> = slots.to_vec();
             match by {
-                SwatchOrder::Name => sorted.sort_by_cached_key(|(_, w)| if w.locked { None } else { Some(name_key(&w.name)) }),
+                SwatchOrder::Name => sorted.sort_by_cached_key(|(_, w)| if w.locked { None } else { Some(key(w)) }),
                 SwatchOrder::Value => {
                     let mut keyed: Vec<(Option<ValueKey>, (usize, &Swatch))> =
-                        sorted.into_iter().map(|s| ((!s.1.locked).then(|| ValueKey::new(s.1)), s)).collect();
+                        sorted.into_iter().map(|s| ((!s.1.locked).then(|| ValueKey::new(s.1, key(s.1))), s)).collect();
                     keyed.sort_by(|(a, _), (b, _)| match (a, b) {
                         (Some(a), Some(b)) => a.order(b),
                         (a, b) => a.is_some().cmp(&b.is_some()),
@@ -244,7 +285,6 @@ impl SwatchList<'_> {
             sorted.into_iter().map(|(i, _)| i).collect()
         };
 
-        let mut moved = 0;
         let mut groups: Vec<Vec<String>> = Vec::new();
         for g in self.groups.iter() {
             let slots: Vec<(usize, &Swatch)> =
@@ -258,7 +298,10 @@ impl SwatchList<'_> {
             }
             groups.push(members);
         }
-        let slots: Vec<(usize, &Swatch)> = self.swatches.iter().enumerate().filter(|(_, w)| !grouped.contains(&w.name) && moves(w)).collect();
+        // Selected swatches of a mixed ink group only change places within it.
+        let stays = |w: &Swatch| only.is_some() && in_mixed.contains_key(w.name.as_str());
+        let slots: Vec<(usize, &Swatch)> =
+            self.swatches.iter().enumerate().filter(|(_, w)| !grouped.contains(&w.name) && moves(w) && !stays(w)).collect();
         let top = order(&slots);
         let places: Vec<(usize, usize)> = slots.iter().zip(top).map(|((to, _), from)| (*to, from)).filter(|(to, from)| to != from).collect();
         moved += places.len();
@@ -269,13 +312,15 @@ impl SwatchList<'_> {
         for (g, members) in self.groups.iter_mut().zip(groups) {
             g.swatches = members;
         }
+        *self.mixed_groups = mixed_groups;
         moved
     }
 
     /// Moves swatches `names`, in that order, into colour group `group` (`None`: the top level),
     /// in front of `before` or to the end. An unnamed colour that joins a group becomes a listed
     /// swatch. Returns how many moved: none when the list is then as it was. Nothing moves in front
-    /// of a special swatch.
+    /// of a special swatch. A mixed ink group's swatches only move within it, to its end without
+    /// `before`, and what goes in front of one of them goes in front of the group.
     ///
     /// Adapted from Skylar Taylor's `swatch.move` (storytold/designcraft#3957).
     pub fn move_to(&mut self, names: &[String], group: Option<&str>, before: Option<&str>) -> Result<usize, String> {
@@ -291,6 +336,14 @@ impl SwatchList<'_> {
             return Err("give the swatches to move".into());
         }
         let moving: HashSet<&str> = names.iter().map(String::as_str).collect();
+        if let Some(own) = names.iter().find_map(|n| self.mixed_group_of(n)) {
+            let own = own.to_string();
+            let within = |n: &str| self.mixed_group_of(n) == Some(own.as_str());
+            if group.is_some() || !names.iter().all(|n| within(n)) || !before.is_none_or(within) {
+                return Err(STAY_IN_GROUP.into());
+            }
+            return Ok(self.move_in_mixed_group(&own, &names, before));
+        }
         let grouped = self.grouped();
         let target = match group {
             Some(g) => Some(self.groups.iter().position(|x| x.name == g).ok_or_else(|| format!("no color group `{g}`"))?),
@@ -309,7 +362,9 @@ impl SwatchList<'_> {
                 if self.position(b).is_some_and(|i| self.swatches[i].locked) {
                     return Err(format!("nothing can go before `{b}`"));
                 }
-                place[at..].iter().find(|n| !moving.contains(**n)).map(|n| n.to_string())
+                let anchor = place[at..].iter().find(|n| !moving.contains(**n)).map(|n| n.to_string());
+                let first_of = |g: &str| place.iter().find(|n| self.mixed_group_of(n) == Some(g)).map(|n| n.to_string());
+                anchor.map(|n| self.mixed_group_of(&n).and_then(first_of).unwrap_or(n))
             }
         };
 
@@ -339,6 +394,18 @@ impl SwatchList<'_> {
         Ok(if same { 0 } else { names.len() })
     }
 
+    /// Puts swatches `names` of mixed ink group `group` in front of `before`, or at its end.
+    fn move_in_mixed_group(&mut self, group: &str, names: &[String], before: Option<&str>) -> usize {
+        let Some(g) = self.mixed_groups.iter_mut().find(|g| g.name == group) else { return 0 };
+        let was = g.children.clone();
+        // `before`, or when that moves too, the next one that stays.
+        let anchor = before.and_then(|b| was.iter().skip_while(|n| *n != b).find(|n| !names.contains(n)));
+        g.children.retain(|n| !names.contains(n));
+        let at = anchor.and_then(|a| g.children.iter().position(|n| n == a)).unwrap_or(g.children.len());
+        g.children.splice(at..at, names.iter().cloned());
+        if g.children == was { 0 } else { names.len() }
+    }
+
     /// Checks a merge of swatches `names` into `into`, or into the first of them.
     pub fn plan_merge(&self, names: &[String], into: Option<&str>) -> Result<SwatchMerge, String> {
         let found = known_once(names, |n| self.position(n).is_some());
@@ -348,6 +415,9 @@ impl SwatchList<'_> {
         let swatches: Vec<&Swatch> = found.iter().filter_map(|n| self.position(n)).map(|i| &self.swatches[i]).collect();
         if swatches.iter().any(|w| w.locked) {
             return Err("special swatches can't be merged".into());
+        }
+        if swatches.iter().any(|w| w.mixed.is_some()) {
+            return Err("mixed inks can't be merged".into());
         }
         let gradients = swatches.iter().filter(|w| w.kind().class() == SwatchClass::Gradient).count();
         if gradients != 0 && gradients != swatches.len() {
@@ -443,16 +513,19 @@ impl SwatchList<'_> {
             }
         }
         self.swatches.extend(new);
+        settle_groups(self.swatches, self.mixed_groups);
         refresh_gradient_stops(self.swatches);
     }
 }
 
 /// Give gradient stops that name a color swatch that swatch's current color. Stops whose swatch is
 /// gone or isn't a color keep the color they have. Whatever changes what a swatch resolves to ends
-/// with this: a stop is drawn in the color it holds.
+/// with this: a stop is drawn in the color it holds. Mixed inks get their process color anew too.
 pub(crate) fn refresh_gradient_stops(swatches: &mut [Swatch]) {
+    refresh_mixed_inks(swatches);
     let by_name: HashMap<&str, &Swatch> = swatches.iter().rev().map(|w| (w.name.as_str(), w)).collect();
-    // The color of a swatch that isn't a gradient, from it and the bases of a tint alone.
+    // The color of a swatch that isn't a gradient, from it, the bases of a tint and the spot inks of a
+    // mixed ink alone.
     let color = |name: &str| {
         let mut w = *by_name.get(name)?;
         if matches!(w.value, SwatchValue::Gradient { .. }) {
@@ -464,6 +537,9 @@ pub(crate) fn refresh_gradient_stops(swatches: &mut [Swatch]) {
         {
             w = *by_name.get(base.as_str())?;
             chain.push(w.clone());
+        }
+        if let Some(mix) = &w.mixed {
+            chain.extend(mix.spots().filter_map(|n| by_name.get(n)).map(|w| (*w).clone()));
         }
         resolve(&chain, name, 1.0)
     };
@@ -489,8 +565,9 @@ pub(crate) fn refresh_gradient_stops(swatches: &mut [Swatch]) {
 
 /// A list of swatches for new documents made sound: the four special swatches lead it in their
 /// usual order (a missing or wrongly defined one as it comes with the application), each name is
-/// there once, hidden swatches, tints of nothing and gradients without two stops are left out, and
-/// a gradient stop that names no swatch of the list is a plain colour.
+/// there once, hidden swatches, tints of nothing and gradients without two stops are left out, a
+/// gradient stop that names no swatch of the list is a plain colour, and a mixed ink is in no group and
+/// a process colour when its inks don't make one.
 pub fn repaired_swatches(list: Vec<Swatch>) -> Vec<Swatch> {
     let sound = |c: &Color| c.to_rgb_uncalibrated().iter().all(|v| v.is_finite());
     let mut out: Vec<Swatch> = default_swatches().into_iter().filter(|w| w.locked).collect();
@@ -533,20 +610,29 @@ pub fn repaired_swatches(list: Vec<Swatch>) -> Vec<Swatch> {
             }
         }
     }
+    let spots: HashSet<String> = out.iter().filter(|w| w.is_spot_color()).map(|w| w.name.clone()).collect();
+    for w in &mut out {
+        if let Some(mix) = &mut w.mixed {
+            mix.group = None;
+            if mix.check(&|n| spots.contains(n)).is_err() {
+                w.mixed = None;
+            }
+        }
+    }
     refresh_gradient_stops(&mut out);
     out
 }
 
 impl Document {
     pub fn swatch_list(&mut self) -> SwatchList<'_> {
-        SwatchList { swatches: &mut self.swatches, groups: &mut self.color_groups }
+        SwatchList { swatches: &mut self.swatches, groups: &mut self.color_groups, mixed_groups: &mut self.mixed_ink_groups }
     }
 
     /// Points what names the swatches `to`'s keys, outside the swatch list and the Ink Manager, at
     /// its values.
     fn repoint(&mut self, to: &BTreeMap<String, String>) {
         self.map_swatch_refs_at(&mut |site, v| {
-            if !matches!(site, SwatchSite::Swatch | SwatchSite::ColorGroup | SwatchSite::Ink)
+            if !matches!(site, SwatchSite::Swatch | SwatchSite::ColorGroup | SwatchSite::MixedInkGroup | SwatchSite::Ink)
                 && let Some(new) = to.get(v.as_str())
             {
                 v.clone_from(new);
@@ -581,6 +667,11 @@ impl Document {
     /// counting the other swatches deleted with it, takes `replacement`, and without one the whole
     /// call is refused. A gradient stop keeps the colour it shows. Text nested deeper than
     /// [`Document::map_swatch_refs`] reaches keeps the deleted name, so the caller refuses it first.
+    ///
+    /// A mixed ink holds a deleted spot ink's replacement in its place, with the same percentage: a spot
+    /// swatch, or a process ink by name when nothing but mixed inks uses the spot. With
+    /// [`SwatchReplacement::Unnamed`] it holds the process inks nearest to the spot. One that is left
+    /// without a spot ink becomes a process colour.
     pub fn delete_swatches(&mut self, names: &[String], replacement: Option<&SwatchReplacement>) -> Result<SwatchDeletion, String> {
         let names: Vec<String> = known_once(names, |n| self.swatch(n).is_some()).into_iter().cloned().collect();
         let gone: HashSet<&str> = names.iter().map(String::as_str).collect();
@@ -593,22 +684,39 @@ impl Document {
         let mut uses = self.swatch_usages(&names);
         for u in &mut uses {
             u.tint_bases.retain(|n| !gone.contains(n.as_str()));
+            u.mixes.retain(|n| !gone.contains(n.as_str()));
         }
         if let Some(u) = uses.iter().find(|u| u.placed) {
             return Err(format!("`{}` is used by a placed graphic; remove the graphic first.", u.name));
         }
-        let used: Vec<&str> = uses.iter().filter(|u| u.in_use()).map(|u| u.name.as_str()).collect();
-        if let Some(name) = used.first()
+        if let Some(u) = uses.iter().find(|u| u.in_use())
             && replacement.is_none()
         {
-            return Err(format!("`{name}` is in use; give replaceWith or unnamed"));
+            return Err(format!("`{}` is in use; give replaceWith or unnamed", u.name));
         }
-        if let Some(SwatchReplacement::Swatch(to)) = replacement {
+        let used: Vec<&str> = uses.iter().filter(|u| u.is_named()).map(|u| u.name.as_str()).collect();
+        let mixes: Vec<String> = uses.iter().flat_map(|u| u.mixes.iter().cloned()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        let spots: BTreeMap<String, Color> = self
+            .swatches
+            .iter()
+            .filter(|w| gone.contains(w.name.as_str()) && w.is_spot_color())
+            .filter_map(|w| Some((w.name.clone(), resolve(std::slice::from_ref(w), &w.name, 1.0)?)))
+            .collect();
+        let for_mixes = if mixes.is_empty() { crate::InkReplacement::Process } else { self.mixed_replacement(replacement, &spots, &mixes)? };
+        // A process ink is no swatch: it can replace a spot ink in mixed inks alone.
+        let only_mixes = !mixes.is_empty() && used.is_empty();
+        if let Some(SwatchReplacement::Swatch(to)) = replacement
+            && !(only_mixes && self.swatch(to).is_none())
+        {
             let w = self.swatch(to).filter(|w| !gone.contains(w.name.as_str())).ok_or_else(|| format!("no swatch `{to}` to replace with"))?;
-            if uses.iter().any(|u| !u.tint_bases.is_empty()) && !is_color(w) {
+            if uses.iter().any(|u| !u.tint_bases.is_empty()) && !w.is_base_color() {
                 return Err("a tint's replacement must be a colour swatch".into());
             }
         }
+
+        // Before the unnamed mixed inks are made: they are to hold no deleted ink either.
+        let kept: HashSet<&str> = if replacement == Some(&SwatchReplacement::Unnamed) { used.iter().copied().collect() } else { HashSet::new() };
+        let converted = self.replace_mixed_spots(&spots, &for_mixes, &|n| !gone.contains(n) || kept.contains(n));
 
         let mut new = Vec::new();
         let mut replaced: BTreeMap<String, String> = BTreeMap::new();
@@ -626,7 +734,7 @@ impl Document {
         for (slot, factory) in [(&mut own.fill, factory.fill), (&mut own.stroke, factory.stroke), (&mut own.gap_swatch, factory.gap_swatch)] {
             if gone.contains(slot.as_str()) && !replaced.contains_key(slot.as_str()) {
                 *slot = match replacement {
-                    Some(SwatchReplacement::Swatch(to)) => to.clone(),
+                    Some(SwatchReplacement::Swatch(to)) if self.swatches.iter().any(|w| w.name == *to) => to.clone(),
                     _ => factory,
                 };
             }
@@ -647,23 +755,26 @@ impl Document {
             }
         }
         self.swatch_list().replace(&names, &replaced, new);
-        Ok(SwatchDeletion { deleted: names, replaced })
+        let converted = converted.into_iter().filter(|n| self.swatch(n).is_some()).collect();
+        Ok(SwatchDeletion { deleted: names, replaced, converted })
     }
 
     /// The name of the unnamed colour that looks as swatch `name` does: a hidden swatch the
     /// document has, or one added to `new`. A spot colour becomes the process colour it is shown
-    /// as, a tint the colour it resolves to.
+    /// as, a tint the colour it resolves to. A mixed ink stays one, in no group.
     fn unnamed_like(&self, name: &str, gone: &HashSet<&str>, new: &mut Vec<Swatch>) -> String {
         let Some(w) = self.swatch(name) else { return NONE.into() };
-        let (value, base) = match &w.value {
-            SwatchValue::Gradient { .. } => (w.value.clone(), "New Gradient Swatch".to_string()),
+        let mixed = w.mixed.as_ref().map(|m| MixedInk::new(m.parts.clone()));
+        let (value, base) = match (&mixed, &w.value) {
+            (Some(mix), value) => (value.clone(), mix.parts_name()),
+            (None, SwatchValue::Gradient { .. }) => (w.value.clone(), "New Gradient Swatch".to_string()),
             _ => match shown_as_color(w, &self.swatches, ColorType::Process) {
                 Some(SwatchValue::Color { color, color_type }) => (SwatchValue::Color { color, color_type }, value_name(color)),
                 _ => return NONE.into(),
             },
         };
         let kept = || self.swatches.iter().filter(move |w| !gone.contains(w.name.as_str()));
-        let made = Swatch { name: String::new(), value, locked: false, named: false, hidden: true, imported: false };
+        let made = Swatch { name: String::new(), value, locked: false, named: false, hidden: true, imported: false, mixed };
         if let Some(same) = kept().filter(|w| w.hidden).chain(new.iter()).find(|w| w.same_definition(&made)) {
             return same.name.clone();
         }
@@ -675,10 +786,24 @@ impl Document {
     /// Merges swatches `names` into `into`, or into the first of them: everything that names one
     /// of the others names the one that stays. The Ink Manager's settings of a merged spot ink
     /// pass to the one that stays when it is a spot ink without any, but not that it is a varnish:
-    /// the ink that stays is still the ink it was.
+    /// the ink that stays is still the ink it was. A mixed ink that holds a merged spot ink holds the one
+    /// that stays when that is a spot ink, else the process inks nearest to it.
     pub fn merge_swatches(&mut self, names: &[String], into: Option<&str>) -> Result<SwatchMerge, String> {
         let merge = self.swatch_list().plan_merge(names, into)?;
         let gone: HashSet<&str> = merge.gone.iter().map(String::as_str).collect();
+        let spots: BTreeMap<String, Color> = self
+            .swatches
+            .iter()
+            .filter(|w| gone.contains(w.name.as_str()) && w.is_spot_color())
+            .filter_map(|w| Some((w.name.clone(), resolve(std::slice::from_ref(w), &w.name, 1.0)?)))
+            .collect();
+        let mixes: Vec<String> = spots.keys().flat_map(|n| self.mixed_inks_with(n)).collect();
+        if !mixes.is_empty() {
+            let into = SwatchReplacement::Swatch(merge.into.clone());
+            let to = if self.is_spot_swatch(&merge.into) { &into } else { &SwatchReplacement::Unnamed };
+            let to = self.mixed_replacement(Some(to), &spots, &mixes)?;
+            self.replace_mixed_spots(&spots, &to, &|_| true);
+        }
         let stays_spot = self.swatch(&merge.into).is_some_and(is_spot_ink);
         let settings = merge
             .gone

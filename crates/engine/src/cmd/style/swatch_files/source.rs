@@ -151,7 +151,13 @@ fn document(name: &str, bytes: &[u8]) -> std::result::Result<Document, String> {
 }
 
 fn from_idml(bytes: &[u8]) -> std::result::Result<Document, String> {
-    designcraft_idml::import_idml_report_with_fonts(bytes, &|_| None, &HashMap::new(), &|_, _, _| None).map(|r| r.document).map_err(|e| e.to_string())
+    let read = designcraft_idml::import_idml_report_with_fonts(bytes, &|_| None, &HashMap::new(), &|_, _, _| None).map_err(|e| e.to_string())?;
+    let unlisted: HashSet<String> = read.unlisted_swatches.into_iter().collect();
+    let mut document = read.document;
+    for w in document.swatches.iter_mut().filter(|w| unlisted.contains(&w.name)) {
+        w.hidden = true;
+    }
+    Ok(document)
 }
 
 fn from_ase(bytes: &[u8], file: String) -> std::result::Result<SwatchSource, ase::AseError> {
@@ -199,7 +205,7 @@ fn from_pdf(bytes: &[u8], file: String) -> std::result::Result<SwatchSource, Str
         for spot in spots {
             if names.insert(spot.name.clone()) {
                 let value = spot.color.swatch_value();
-                swatches.push(Swatch { name: spot.name, value, locked: false, named: true, hidden: false, imported: false });
+                swatches.push(Swatch { name: spot.name, value, locked: false, named: true, hidden: false, imported: false, mixed: None });
             }
         }
     }
@@ -313,6 +319,10 @@ fn sound(list: &[Swatch]) -> (Vec<Swatch>, Vec<(String, &'static str)>) {
         w.locked = w.is_special();
         // The graphic that defines it there isn't placed here.
         w.imported = false;
+        let spot = |n: &str| by_name.get(n).is_some_and(|w| w.is_spot_color());
+        if w.mixed.as_ref().is_some_and(|m| m.check(&spot).is_err()) {
+            w.mixed = None;
+        }
         if let SwatchValue::Gradient { gradient } = &mut w.value {
             for stop in &mut gradient.stops {
                 stop.swatch = stop.swatch.take().filter(|n| colored(n).is_some());

@@ -11,8 +11,8 @@ use super::paper::SheetKeys;
 use super::selection::{self, JobList, visible_jobs};
 use super::separation::{Pages, Separation};
 use super::{PageOrder, bitmap};
-use crate::cmd::ink_notes::{InkNotes, PAPER_NOTE, guidance, spot_warning};
 use crate::cmd::export;
+use crate::cmd::ink_notes::{InkNotes, PAPER_NOTE, guidance, spot_warning};
 use crate::{Result, Session};
 
 /// What there is to say of the job with params `p` that prints the pages `jobs` of `doc` in `colors`. Nothing of pages

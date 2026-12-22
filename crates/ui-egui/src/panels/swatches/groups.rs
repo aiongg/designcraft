@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::defaults::shown;
 use super::menu::select;
-use super::rows::{RowKey, group_open, row_key, set_group_open};
+use super::rows::{RowKey, RowKind, group_open, row_key, set_group_open};
 use crate::DesignApp;
 use crate::i18n::tr;
 use crate::list_select::DocKey;
@@ -34,6 +34,20 @@ pub(super) fn count_label(lang: &str, members: usize) -> String {
 /// The accessible name of a group's row; whether it is open is the row's state.
 pub(super) fn row_label(lang: &str, group: &str, members: usize) -> String {
     format!("{group}, {}, {}", tr(lang, "color group"), count_label(lang, members))
+}
+
+/// What follows the name of a mixed ink group in its parent row's accessible name.
+pub(super) fn mixed_words(lang: &str, members: usize) -> String {
+    format!("{}, {}", tr(lang, "Mixed ink group, parent"), count_label(lang, members))
+}
+
+/// What the header of a group shows beside its name among the chips without names.
+pub(super) fn header_words(lang: &str, row: &RowKind) -> String {
+    match row {
+        RowKind::Swatch(_) => String::new(),
+        RowKind::Group { members, .. } => count_label(lang, *members),
+        RowKind::MixedGroup { members, .. } => mixed_words(lang, *members),
+    }
 }
 
 fn reveal_id() -> Id {
@@ -203,6 +217,19 @@ pub(super) fn forget_click(ctx: &Context, list: Id) {
 pub(super) fn second_press_on(ctx: &Context, rect: Rect) -> bool {
     let press = pointer::frame(ctx).press;
     press.is_some_and(|press| press.button == craft_behavior::PointerButton::Primary && press.clicks == 2 && rect.contains(press.origin))
+}
+
+/// Which click in a row the click on a header of the grid `list` is: `headers` are where the headers stand. The grid
+/// reports a click when the button comes up, which counts no clicks.
+pub(super) fn header_clicks(ctx: &Context, list: Id, headers: impl Iterator<Item = Rect>) -> u8 {
+    let id = list.with("header-clicks");
+    let mut headers = headers;
+    if let Some(press) = pointer::frame(ctx).press {
+        let on_header = press.button == craft_behavior::PointerButton::Primary && headers.any(|rect| rect.contains(press.origin));
+        let clicks = if on_header { u8::try_from(press.clicks).unwrap_or(u8::MAX) } else { 0 };
+        ctx.data_mut(|d| d.insert_temp(id, clicks));
+    }
+    ctx.data(|d| d.get_temp::<u8>(id)).unwrap_or_default()
 }
 
 /// Whether the press that `list` holds has become a drag.

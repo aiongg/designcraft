@@ -34,6 +34,7 @@ pub fn text_as_black(doc: &Document, cache: &Cache, black: Color) -> (Document, 
         named: true,
         hidden: true,
         imported: false,
+        mixed: None,
     });
     // Appearance of Black overprints 100% [Black] by the swatch's name, which the text loses.
     let overprints_black = doc.settings.overprint_black && matches!(black, Color::Cmyk { .. });

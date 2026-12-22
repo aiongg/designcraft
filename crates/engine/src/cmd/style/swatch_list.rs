@@ -30,7 +30,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Delete Swatch",
             [],
             None,
-            "{name?: string, names?: [string] (exactly one of them), replaceWith?: swatch, unnamed?: bool} → {deleted, replaced} — a swatch in use (by objects, styles or tints, not counting the other swatches deleted) needs `replaceWith` (what used it takes that swatch; a colour swatch when a tint is based on it) or `unnamed` (what used it keeps its look with an unnamed colour; a spot colour becomes process); gradient stops keep their colour; unknown names are skipped, special swatches refuse; a deleted spot swatch's ink settings go with it",
+            "{name?: string, names?: [string] (one of them, or `groups` alone), groups?: [mixed ink group] (each goes with its swatches), replaceWith?: swatch, unnamed?: bool} → {deleted, replaced, converted?: [mixed inks that became process colours]} — a swatch in use (by objects, styles or tints, not counting the other swatches deleted) needs `replaceWith` (what used it takes that swatch; a colour swatch when a tint is based on it) or `unnamed` (what used it keeps its look with an unnamed colour; a spot colour becomes process); gradient stops keep their colour; unknown names are skipped, special swatches refuse; a deleted spot swatch's ink settings go with it. A spot swatch that mixed inks hold is in use: with `replaceWith` a spot swatch, or a process ink (Cyan, Magenta, Yellow, Black) when nothing else uses it, they take that ink with the same percentage; with `unnamed` they take the process inks nearest to it; one left without a spot ink becomes a process colour. A deleted mixed ink that is in use stays with `unnamed` as an unnamed mixed ink",
             has_doc,
             delete
         ),
@@ -39,7 +39,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Swatch Usage",
             [],
             None,
-            "{names: [string]} → {swatches: [{name, objects, styles, tintBases: [swatches based on it], placed: bool (a placed graphic uses it), inUse: bool (by anything but the other swatches in `names`)}], unknown: [names]} — `objects` and `styles` count references, so an object with the swatch on its fill and stroke counts twice",
+            "{names: [string]} → {swatches: [{name, objects, styles, tintBases: [swatches based on it], mixedInks: [mixed inks that hold it], placed: bool (a placed graphic uses it), inUse: bool (by anything but the other swatches in `names`)}], unknown: [names]} — `objects` and `styles` count references, so an object with the swatch on its fill and stroke counts twice",
             has_doc,
             usage
         ),
@@ -48,7 +48,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Select All Unused",
             [],
             None,
-            "{filter?: all|color|gradient|groups (the colours in colour groups)} → {names} — the listed swatches that no object or style uses, directly or through a tint or gradient, in the Swatches panel's order; special swatches are left out",
+            "{filter?: all|color|gradient|groups (the colours in colour groups)} → {names, mixedInkGroups} — the listed swatches that no object or style uses, directly or through a tint or gradient, in the Swatches panel's order; special swatches are left out; `mixedInkGroups`: the mixed ink groups with none of their swatches in use",
             has_doc,
             select_unused
         ),
@@ -57,7 +57,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Merge Swatches",
             [],
             None,
-            "{names: [string] (two or more), into?: one of them (default the first)} → {into, merged} — everything that uses the others uses `into`, which keeps its definition and place; special swatches refuse, and so does a gradient with a colour",
+            "{names: [string] (two or more), into?: one of them (default the first)} → {into, merged} — everything that uses the others uses `into`, which keeps its definition and place; special swatches and mixed inks refuse, and so does a gradient with a colour",
             has_doc,
             merge
         ),
@@ -75,7 +75,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Move Swatches",
             [],
             None,
-            "{names: [string], before?: swatch | null (the end), group?: colour group | null (top level; left out: where `before` is)} → {moved} — in the order given; special swatches don't move and nothing goes before them; an unnamed colour that joins a group becomes a listed swatch",
+            "{names: [string], before?: swatch | null (the end), group?: colour group | null (top level; left out: where `before` is)} → {moved} — in the order given; special swatches don't move and nothing goes before them; an unnamed colour that joins a group becomes a listed swatch; a mixed ink group's swatches only move within it, to its end with `before` null",
             has_doc,
             move_swatches
         ),
@@ -117,11 +117,12 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
     ];
     specs.extend(groups::specs());
+    specs.extend(super::mixed_inks::specs());
     specs
 }
 
 /// The strings in array `key`; absent is empty.
-fn names_param(id: &str, p: &Value, key: &str) -> Result<Vec<String>> {
+pub(super) fn names_param(id: &str, p: &Value, key: &str) -> Result<Vec<String>> {
     let Some(v) = p.get(key).filter(|v| !v.is_null()) else { return Ok(Vec::new()) };
     let strings = || bad(id, format!("{key} must be strings"));
     v.as_array().ok_or_else(strings)?.iter().map(|n| n.as_str().map(str::to_owned).ok_or_else(strings)).collect()
@@ -173,11 +174,12 @@ fn replacement_param(id: &str, p: &Value) -> Result<Option<SwatchReplacement>> {
 /// step, when none did.
 fn rearrange(s: &mut Session, id: &str, f: impl FnOnce(&mut designcraft_doc::SwatchList) -> std::result::Result<usize, String>) -> Result<Value> {
     let d = &s.doc()?.doc;
-    let (mut swatches, mut groups) = (d.swatches.clone(), d.color_groups.clone());
-    let moved = f(&mut designcraft_doc::SwatchList { swatches: &mut swatches, groups: &mut groups }).map_err(|e| bad(id, e))?;
+    let (mut swatches, mut groups, mut mixed_groups) = (d.swatches.clone(), d.color_groups.clone(), d.mixed_ink_groups.clone());
+    let mut list = designcraft_doc::SwatchList { swatches: &mut swatches, groups: &mut groups, mixed_groups: &mut mixed_groups };
+    let moved = f(&mut list).map_err(|e| bad(id, e))?;
     if moved > 0 {
         s.edit(|d, _| {
-            (d.swatches, d.color_groups) = (swatches, groups);
+            (d.swatches, d.color_groups, d.mixed_ink_groups) = (swatches, groups, mixed_groups);
             Ok(())
         })?;
     }
@@ -187,25 +189,36 @@ fn rearrange(s: &mut Session, id: &str, f: impl FnOnce(&mut designcraft_doc::Swa
 pub(super) fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "swatch.duplicate";
     let (names, spot) = (some_names(ID, p)?, flag(ID, p, "spot")?);
+    let d = &s.doc()?.doc;
+    if names.iter().any(|n| d.swatch(n).is_none() && d.mixed_ink_group(n).is_some()) {
+        return Err(bad(ID, "a mixed ink group can't be duplicated"));
+    }
     let made = s.edit(|d, _| d.swatch_list().duplicate(&names, spot).map_err(|e| bad(ID, e)))?;
     Ok(json!({"names": made}))
 }
 
 fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "swatch.delete";
-    let names = names_to_delete(ID, p)?;
+    let groups = names_param(ID, p, "groups")?;
+    let given = groups.is_empty() || p.get("name").or(p.get("names")).is_some();
+    let names = if given { names_to_delete(ID, p)? } else { Vec::new() };
     let d = &s.doc()?.doc;
+    let names = super::mixed_inks::with_groups(d, ID, names, &groups)?;
     if names.iter().any(|n| d.swatch(n).is_some_and(|w| w.locked)) {
         return Err(bad(ID, "special swatches can't be deleted"));
     }
     let replacement = replacement_param(ID, p)?;
-    if names.iter().all(|n| d.swatch(n).is_none()) {
+    if groups.is_empty() && names.iter().all(|n| d.swatch(n).is_none()) {
         return Ok(json!({"deleted": 0, "replaced": 0}));
     }
     check_text_nesting(d, ID)?;
-    let done = s.edit(|d, _| d.delete_swatches(&names, replacement.as_ref()).map_err(|e| bad(ID, e)))?;
+    let done = s.edit(|d, _| d.delete_swatches_and_groups(&names, &groups, replacement.as_ref()).map_err(|e| bad(ID, e)))?;
     follow_typing_swatches(s, &done.deleted.iter().map(|n| (n.clone(), done.replaced.get(n).cloned())).collect());
-    Ok(json!({"deleted": done.deleted.len(), "replaced": done.replaced.len()}))
+    let mut out = json!({"deleted": done.deleted.len(), "replaced": done.replaced.len()});
+    if !done.converted.is_empty() {
+        out["converted"] = json!(done.converted);
+    }
+    Ok(out)
 }
 
 fn usage(s: &mut Session, p: &Value) -> Result<Value> {
@@ -219,7 +232,9 @@ fn usage(s: &mut Session, p: &Value) -> Result<Value> {
         .map(|mut u| {
             let tints = u.tint_bases.clone();
             u.tint_bases.retain(|n| !known.contains(n));
-            json!({"name": u.name, "objects": u.objects, "styles": u.styles, "tintBases": tints, "placed": u.placed, "inUse": u.in_use()})
+            let mixes = u.mixes.clone();
+            u.mixes.retain(|n| !known.contains(n));
+            json!({"name": u.name, "objects": u.objects, "styles": u.styles, "tintBases": tints, "mixedInks": mixes, "placed": u.placed, "inUse": u.in_use()})
         })
         .collect();
     Ok(json!({"swatches": swatches, "unknown": unknown}))
@@ -237,7 +252,9 @@ fn select_unused(s: &mut Session, p: &Value) -> Result<Value> {
     let mut names = d.unused_swatches();
     names.retain(|n| class.is_none() || d.swatch(n).map(|w| w.kind().class()) == class);
     names.retain(|n| !grouped || d.color_groups.iter().any(|g| g.swatches.contains(n)));
-    Ok(json!({"names": names}))
+    let unused = |g: &&designcraft_color::MixedInkGroup| d.mixed_ink_children(&g.name).iter().all(|n| names.contains(n));
+    let groups: Vec<&str> = d.mixed_ink_groups.iter().filter(unused).map(|g| g.name.as_str()).collect();
+    Ok(json!({"names": names, "mixedInkGroups": groups}))
 }
 
 fn merge(s: &mut Session, p: &Value) -> Result<Value> {

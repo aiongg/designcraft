@@ -765,6 +765,7 @@ fn sync_styles(s: &Session, p: &Value) -> Result<Value> {
                 }
             }
         }
+        d.settle_mixed_inks();
         batch.stage(path, &d, loaded)?;
         n += 1;
     }

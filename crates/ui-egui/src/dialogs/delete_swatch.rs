@@ -1,6 +1,8 @@
 //! Delete Swatch, for swatches in use: what uses them keeps its look with unnamed colours, or takes another swatch.
 //! Swatches nothing uses are deleted without it ([`request`]).
 
+use std::collections::{BTreeSet, HashSet};
+
 use super::Dialog;
 use super::framework::Form;
 use super::text_forms::{line, message, pick};
@@ -11,7 +13,7 @@ use craft_ui_widgets::choice::{Radio, RadioGroup};
 use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _, TooltipSpec};
 use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::runtime::focus::Initial;
-use designcraft_color::SwatchValue;
+use designcraft_color::{ProcessInk, Swatch, SwatchValue};
 use designcraft_doc::Document;
 use egui::Ui;
 use serde_json::{Value, json};
@@ -19,9 +21,11 @@ use serde_json::{Value, json};
 pub(crate) const ID: &str = "deleteSwatch";
 
 /// The draft: `names` (the swatches to delete), `groups` (the colour groups deleted with them, when that is what is
-/// deleted), `inUse` (those of them something uses), `with` ([`UNNAMED`] or
-/// [`DEFINED`]) and `replaceWith` (the swatch [`DEFINED`] takes).
-pub(crate) const FORM: Form = Form::new(form).width(380.0).initial_focus(Initial::First).description(question).fixed_size();
+/// deleted) or `mixedGroups` (the mixed ink groups deleted with them), `inUse` (those of `names` something uses),
+/// `tintBase` (a tint that stays is made of one), `mixedInks` (how many mixed inks hold a spot ink of `names`), `heldInks`
+/// (those spot inks), `onlyMixedInks` (nothing else uses them), `with` ([`UNNAMED`] or [`DEFINED`]) and `replaceWith` (the
+/// swatch or process ink [`DEFINED`] takes).
+pub(crate) const FORM: Form = Form::new(form).width(380.0).initial_focus(Initial::First).description(described).fixed_size();
 
 const UNNAMED: &str = "unnamed";
 const DEFINED: &str = "defined";
@@ -29,13 +33,21 @@ const DEFINED: &str = "defined";
 /// Delete Swatch for the swatches `names` of the active document: deleted at once when nothing uses them, else the
 /// dialog asks what takes their place. A refusal goes to the status line and the live region.
 pub fn request(app: &mut DesignApp, names: Vec<String>) {
+    request_mixed_groups(app, names, Vec::new());
+}
+
+/// Delete Swatch for the mixed ink groups `groups`, with every swatch in them, and the swatches `names`, as [`request`] does
+/// for swatches.
+pub fn request_mixed_groups(app: &mut DesignApp, names: Vec<String>, groups: Vec<String>) {
+    let names = with_children(app, names, &groups);
     let deleted = match usage(app, &names) {
         Ok(used) if used.asks => {
-            let d = bound(app, json!({"names": names}), &used.in_use);
+            let d = bound(app, json!({"names": names, "mixedGroups": groups}), &used);
             super::replace_dialog(app, d);
             return;
         }
-        Ok(_) => delete(app, json!({"names": names})),
+        Ok(_) if groups.is_empty() => delete(app, json!({"names": names})),
+        Ok(_) => delete(app, json!({"names": names, "groups": groups})),
         Err(e) => Err(e),
     };
     if let Err(e) = deleted {
@@ -43,12 +55,24 @@ pub fn request(app: &mut DesignApp, names: Vec<String>) {
     }
 }
 
+/// `names` and the swatches of the mixed ink groups `groups` of the active document, each once.
+fn with_children(app: &DesignApp, mut names: Vec<String>, groups: &[String]) -> Vec<String> {
+    let Some(st) = app.session.active() else { return names };
+    for group in groups {
+        let children = st.doc.mixed_ink_children(group);
+        let held: HashSet<&String> = names.iter().collect();
+        let more: Vec<String> = children.into_iter().filter(|name| !held.contains(name)).collect();
+        names.extend(more);
+    }
+    names
+}
+
 /// Delete Color Group for the groups `groups`, with every swatch in them, as [`request`] does for swatches.
 pub fn request_groups(app: &mut DesignApp, groups: Vec<String>) {
     let members = members(app, &groups);
     let deleted = match usage(app, &members) {
         Ok(used) if used.asks => {
-            let d = bound(app, json!({"names": members, "groups": groups}), &used.in_use);
+            let d = bound(app, json!({"names": members, "groups": groups}), &used);
             super::replace_dialog(app, d);
             return;
         }
@@ -76,7 +100,8 @@ fn members(app: &DesignApp, groups: &[String]) -> Vec<String> {
     names
 }
 
-/// `app.deleteSwatchDialog {names}` or `{groups}`: opens the dialog for swatches in use.
+/// `app.deleteSwatchDialog {names}`, `{groups}` (colour groups) or `{mixedGroups}` (mixed ink groups, also with `names`):
+/// opens the dialog for swatches in use.
 pub fn open(app: &mut DesignApp, params: &Value) -> Result<Value, String> {
     let d = dialog(app, params.clone())?;
     super::replace_dialog(app, d);
@@ -90,17 +115,29 @@ pub(crate) fn dialog(app: &mut DesignApp, mut fields: Value) -> Result<Dialog, S
     if !groups.is_empty() {
         fields["names"] = json!(members(app, &groups));
     }
+    let mixed_groups = strings(fields.get("mixedGroups"));
+    if !mixed_groups.is_empty() {
+        fields["names"] = json!(with_children(app, strings(fields.get("names")), &mixed_groups));
+    }
     let names = strings(fields.get("names"));
     let used = usage(app, &names)?;
     if used.asks {
-        return Ok(bound(app, fields, &used.in_use));
+        return Ok(bound(app, fields, &used));
     }
     Err("Delete Swatch: nothing uses these swatches, or they can't be deleted; swatch.delete needs no replacement".into())
 }
 
 /// What `swatch.usage` says about the swatches to delete.
+#[derive(Default)]
 struct Usage {
     in_use: Vec<String>,
+    /// A tint that isn't deleted is made of one.
+    tint_base: bool,
+    /// The mixed inks that hold a deleted spot ink and stay, and those spot inks.
+    mixes: BTreeSet<String>,
+    held_inks: Vec<String>,
+    /// Mixed inks alone use the swatches, so a process ink can take their place.
+    only_mixes: bool,
     /// Whether their delete needs a replacement: some are in use, and no special swatch or placed graphic refuses it
     /// whatever the replacement.
     asks: bool,
@@ -108,22 +145,39 @@ struct Usage {
 
 fn usage(app: &mut DesignApp, names: &[String]) -> Result<Usage, String> {
     if names.is_empty() {
-        return Ok(Usage { in_use: Vec::new(), asks: false });
+        return Ok(Usage::default());
     }
     let used = app.run("swatch.usage", json!({"names": names}))?;
     let swatches = used["swatches"].as_array().map(Vec::as_slice).unwrap_or_default();
     let in_use: Vec<String> = swatches.iter().filter(|u| u["inUse"] == true).filter_map(|u| u["name"].as_str()).map(str::to_owned).collect();
     let locked = app.session.active().is_some_and(|st| names.iter().any(|n| st.doc.swatch(n).is_some_and(|w| w.locked)));
     let asks = !in_use.is_empty() && !locked && !swatches.iter().any(|u| u["placed"] == true);
-    Ok(Usage { in_use, asks })
+    let gone: HashSet<&str> = names.iter().map(String::as_str).collect();
+    let stays = |u: &Value, key: &str| -> Vec<String> { strings(u.get(key)).into_iter().filter(|name| !gone.contains(name.as_str())).collect() };
+    let tint_base = swatches.iter().any(|u| !stays(u, "tintBases").is_empty());
+    let named = tint_base || swatches.iter().any(|u| u["objects"] != 0 || u["styles"] != 0);
+    let (mut mixes, mut held_inks) = (BTreeSet::new(), Vec::new());
+    for u in swatches {
+        let held = stays(u, "mixedInks");
+        if !held.is_empty() {
+            held_inks.extend(u["name"].as_str().map(str::to_owned));
+            mixes.extend(held);
+        }
+    }
+    let only_mixes = !mixes.is_empty() && !named;
+    Ok(Usage { in_use, tint_base, mixes, held_inks, only_mixes, asks })
 }
 
-fn bound(app: &DesignApp, fields: Value, in_use: &[String]) -> Dialog {
+fn bound(app: &DesignApp, fields: Value, used: &Usage) -> Dialog {
     let mut d = Dialog::new(ID, fields);
     d.document = active_document(app);
-    d.fields.insert("inUse".into(), json!(in_use));
+    d.fields.insert("inUse".into(), json!(used.in_use));
+    d.fields.insert("tintBase".into(), json!(used.tint_base));
+    d.fields.insert("mixedInks".into(), json!(used.mixes.len()));
+    d.fields.insert("heldInks".into(), json!(used.held_inks));
+    d.fields.insert("onlyMixedInks".into(), json!(used.only_mixes));
     d.fields.entry("with").or_insert(json!(UNNAMED));
-    let first = app.session.active().and_then(|st| replacements(&st.doc, &names(&d)).into_iter().next());
+    let first = app.session.active().and_then(|st| replacements(&st.doc, &d).into_iter().next());
     d.fields.entry("replaceWith").or_insert(json!(first.unwrap_or_default()));
     d
 }
@@ -140,19 +194,49 @@ fn names(d: &Dialog) -> Vec<String> {
     strings(d.fields.get("names"))
 }
 
-/// The colour swatches of `doc` that can take the place of `deleted`, in the Swatches panel's order. The engine takes
-/// only these for the base of a tint.
-fn replacements(doc: &Document, deleted: &[String]) -> Vec<String> {
+fn flag(d: &Dialog, key: &str) -> bool {
+    d.fields.get(key) == Some(&Value::Bool(true))
+}
+
+/// How many mixed inks hold a spot ink that is deleted.
+fn held_by(d: &Dialog) -> usize {
+    d.fields.get("mixedInks").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()).unwrap_or(0)
+}
+
+/// What can take the place of the swatches that `d` deletes, in the Swatches panel's order: the colour swatches of `doc`,
+/// without the mixed inks when a tint is made of a deleted one. Mixed inks take only an ink for one of theirs: a spot
+/// swatch or, when nothing else uses the deleted ones, a process ink, after the swatches.
+fn replacements(doc: &Document, d: &Dialog) -> Vec<String> {
+    let deleted = names(d);
+    let deleted: HashSet<&str> = deleted.iter().map(String::as_str).collect();
+    let (mixes, tint_base) = (held_by(d) > 0, flag(d, "tintBase"));
+    let fits = |w: &Swatch| match (mixes, tint_base) {
+        (true, _) => w.is_spot_color(),
+        (false, true) => w.is_base_color(),
+        (false, false) => matches!(w.value, SwatchValue::Color { .. }),
+    };
     let mut names = doc.swatch_display_order();
-    names.retain(|n| !deleted.contains(n) && doc.swatch(n).is_some_and(|w| matches!(w.value, SwatchValue::Color { .. })));
+    names.retain(|n| !deleted.contains(n.as_str()) && doc.swatch(n).is_some_and(fits));
+    if mixes && flag(d, "onlyMixedInks") {
+        // A swatch of an ink's name is the one the name means.
+        names.extend(ProcessInk::ALL.iter().map(|ink| ink.name()).filter(|name| doc.swatch(name).is_none()).map(str::to_owned));
+    }
     names
 }
 
-/// Runs `swatch.delete`; the deleted swatches leave the selection of the Swatches list.
+/// Runs `swatch.delete`; the deleted swatches leave the selection of the Swatches list. The status line and live region
+/// name the mixed inks that lost their last spot ink.
 fn delete(app: &mut DesignApp, params: Value) -> Result<Value, String> {
     let done = app.run("swatch.delete", params)?;
     if let Some(doc) = active_document(app) {
         app.ui.lists.swatches.of(doc).clear();
+    }
+    let converted = strings(done.get("converted"));
+    if !converted.is_empty() {
+        let (one, many) = ("{names} became a process color.", "{n} mixed inks became process colors: {names}.");
+        let names = converted.iter().map(|name| crate::rtl::isolate(name)).collect::<Vec<_>>().join(", ");
+        let text = crate::panels::swatches::counted(&app.ui.language, one, many, converted.len()).replace("{names}", &names);
+        app.status_announced(text);
     }
     Ok(done)
 }
@@ -166,6 +250,23 @@ fn delete_groups(app: &mut DesignApp, groups: &[String], params: Value) -> Resul
     let swatches = done["deleted"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
     crate::panels::swatches::groups_deleted(app, groups, swatches);
     Ok(done)
+}
+
+/// What the dialog says about the mixed inks that hold a deleted spot ink; nothing when none does.
+fn mixed_ink_lines(app: &DesignApp, d: &Dialog) -> Vec<String> {
+    let lang = &app.ui.language;
+    let held = held_by(d);
+    if held == 0 {
+        return Vec::new();
+    }
+    let inks = strings(d.fields.get("heldInks")).iter().map(|ink| crate::rtl::isolate(ink)).collect::<Vec<_>>().join(", ");
+    let count = crate::panels::swatches::counted(lang, "1 mixed ink uses {ink}.", "{n} mixed inks use {ink}.", held).replace("{ink}", &inks);
+    vec![count, tr(lang, "Mixed inks without a spot ink become process colors.").to_owned()]
+}
+
+/// The dialog's description: all it says above its choices.
+fn described(app: &DesignApp, d: &Dialog) -> String {
+    std::iter::once(question(app, d)).chain(mixed_ink_lines(app, d)).collect::<Vec<_>>().join(" ")
 }
 
 /// What the dialog asks: which swatch, or how many of the selected ones, something uses.
@@ -186,6 +287,13 @@ fn question(app: &DesignApp, d: &Dialog) -> String {
             n => tr(lang, "{n} swatches in the selected color groups are in use. Choose what replaces them.").replace("{n}", &n.to_string()),
         };
     }
+    if let ([group], Some(st)) = (strings(d.fields.get("mixedGroups")).as_slice(), app.session.active())
+        && st.doc.mixed_ink_children(group).len() == names.len()
+    {
+        let one = "1 swatch of {name} is in use. Choose what replaces it.";
+        let many = "{n} swatches of {name} are in use. Choose what replaces them.";
+        return crate::panels::swatches::counted(lang, one, many, used.len()).replace("{name}", &crate::rtl::isolate(group));
+    }
     match (names.as_slice(), used.len()) {
         ([name], _) => tr(lang, "{name} is in use. Choose what replaces it.").replace("{name}", &crate::rtl::isolate(name)),
         (_, 1) => tr(lang, "1 of the selected swatches is in use. Choose what replaces it.").to_owned(),
@@ -200,14 +308,24 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         line(ui, tr(&lang, "The document this dialog opened on is no longer active."));
         return None;
     };
-    let choices: Vec<(String, String)> = replacements(&st.doc, &names(d)).into_iter().map(|n| (n.clone(), n)).collect();
-    let question = question(app, d);
+    let choices: Vec<(String, String)> = replacements(&st.doc, d)
+        .into_iter()
+        .map(|n| {
+            let caption = if st.doc.swatch(&n).is_some() { n.clone() } else { tr(&lang, &n).to_owned() };
+            (n, caption)
+        })
+        .collect();
+    let (question, about_mixes) = (question(app, d), mixed_ink_lines(app, d));
     let (with, replace) = (d.s("with"), d.s("replaceWith"));
     let defined = tr(&lang, "Defined Swatch").to_owned();
-    let none_left = choices.is_empty().then(|| tr(&lang, "No other color swatch is left to choose").to_owned());
+    let none = if held_by(d) > 0 { "No other spot swatch is left to choose" } else { "No other color swatch is left to choose" };
+    let none_left = choices.is_empty().then(|| tr(&lang, none).to_owned());
     let status = d.s("status");
     Stack::new().id_salt("delete_swatch").fill_width().show(ui, |ui, _| {
         line(ui, &question);
+        for text in &about_mixes {
+            line(ui, text);
+        }
         let shown =
             RadioGroup::new(tr(&lang, "Replace with:").to_owned(), Bind::given(with.clone())).id_salt("delete_swatch_with").show(ui, |ui, _| {
                 Stack::new().id_salt("delete_swatch_radios").show(ui, |ui, _| {
@@ -250,6 +368,10 @@ pub(crate) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
             params["replaceWith"] = json!(d.s("replaceWith"));
         } else {
             params["unnamed"] = json!(true);
+        }
+        let mixed_groups = strings(d.fields.get("mixedGroups"));
+        if !mixed_groups.is_empty() {
+            params["groups"] = json!(mixed_groups);
         }
         if groups.is_empty() { delete(app, params) } else { delete_groups(app, &groups, params) }
     };
@@ -373,6 +495,30 @@ mod tests {
         assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some(ID));
         crate::dialogs::confirm(&mut app).unwrap();
         assert!(doc(&app).color_groups.is_empty() && doc(&app).swatch("[Black]").is_some());
+    }
+
+    /// Mixed inks alone hold the spot colour, so a process ink can replace it; one they have already is refused. The mixed
+    /// ink left without a spot ink is a process colour then, and the status line names it.
+    #[test]
+    fn a_spot_colour_of_mixed_inks_can_be_replaced_by_a_process_ink() {
+        let mut app = app_of();
+        app.run("swatch.create", json!({"name": "Gold", "color": {"c": 0, "m": 30, "y": 90, "k": 0}, "spot": true})).unwrap();
+        let parts = json!([{"process": "cyan", "percent": 20}, {"ink": "Gold", "percent": 50}]);
+        app.run("swatch.create", json!({"name": "Gold Sky", "mixedInk": {"parts": parts}})).unwrap();
+        request(&mut app, vec!["Gold".to_owned()]);
+        let mut h = open(app);
+        assert!(shows(&h, "1 mixed ink uses Gold."));
+        click(&mut h, Role::RadioButton, "Defined Swatch");
+        assert_eq!(h.state().ui.dialog.as_ref().map(|d| d.s("replaceWith")).as_deref(), Some("Cyan"), "no other spot swatch is left");
+        click(&mut h, Role::Button, "Delete");
+        assert!(h.state().ui.dialog.as_ref().is_some_and(|d| d.s("status").contains("already uses")));
+        assert!(doc(h.state()).swatch("Gold").is_some());
+
+        choose(&mut h, "Defined Swatch", "Magenta");
+        click(&mut h, Role::Button, "Delete");
+        let d = doc(h.state());
+        assert!(d.swatch("Gold").is_none() && d.swatch("Gold Sky").is_some_and(|w| w.mixed.is_none()));
+        assert!(h.state().ui.status.contains("Gold Sky"), "{}", h.state().ui.status);
     }
 
     #[test]

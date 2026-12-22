@@ -95,3 +95,36 @@ fn a_gradient_dropped_on_a_colour_group_becomes_a_swatch() {
     let d = &h.state().app.session.doc().unwrap().doc;
     assert!(matches!(d.swatch("New Gradient Swatch").map(|w| &w.value), Some(SwatchValue::Gradient { .. })), "dropped on the group's row");
 }
+
+/// With text selected the panel's target is the text: Reverse and an armed stop change the stroke in front of the characters,
+/// not their fill nor the paints of their frame.
+#[test]
+fn the_panel_edits_the_gradient_of_the_selected_text() {
+    use designcraft_doc::{ItemId, StoryId};
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({})).unwrap();
+    let made = app.run("frame.create", json!({"rect": [100, 100, 300, 300], "content": "text", "text": "hello"})).unwrap();
+    app.run("text.select", json!({"story": made["story"], "anchor": 0, "focus": 3})).unwrap();
+    app.ui.stroke_front = true;
+    let stops = json!([{"location": 0, "color": {"c": 0, "m": 0, "y": 10, "k": 0}}, {"location": 100, "color": {"c": 0, "m": 0, "y": 90, "k": 0}}]);
+    app.run("object.gradient", json!({"stops": stops, "target": "stroke"})).unwrap();
+    let doc = |app: &DesignApp| app.session.active().unwrap().doc.clone();
+    let before = doc(&app);
+
+    let target = crate::gradient_stop::Target::of(&app).unwrap();
+    assert_eq!(target.text, Some(crate::gradient_stop::OnText { in_cell: false, characters: true }));
+    let first = target.gradient.clone().expect("the characters' gradient");
+    target.edit(&mut app, json!({"reverse": true})).unwrap();
+    app.run("app.gradientStop", json!({"index": 1})).unwrap();
+    app.run("app.gradientStopSwatch", json!({"swatch": "[Black]"})).unwrap();
+
+    let after = doc(&app);
+    let story = StoryId(made["story"].as_u64().unwrap());
+    let look = after.story(story).unwrap().format_after(0).over.clone();
+    let g = designcraft_color::swatch::resolve_gradient(&after.swatches, look.stroke.as_deref().unwrap()).unwrap();
+    assert_eq!(g.stops[0].color, first.stops[1].color, "reversed");
+    assert_eq!(g.stops[1].swatch.as_deref(), Some("[Black]"), "the armed stop took the swatch");
+    assert_eq!(look.fill, before.story(story).unwrap().format_after(0).over.fill);
+    let frame = ItemId(made["id"].as_u64().unwrap());
+    assert_eq!(after.item(frame), before.item(frame));
+}

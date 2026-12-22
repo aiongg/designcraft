@@ -82,6 +82,9 @@ impl SwatchList<'_> {
         if let Some(n) = members.iter().find(|n| self.position(n).is_none_or(|i| self.swatches[i].locked)) {
             return Err(format!("`{n}` can't go in a group"));
         }
+        if members.iter().any(|n| self.mixed_group_of(n).is_some()) {
+            return Err(super::STAY_IN_GROUP.into());
+        }
         let name = match name.and_then(clean) {
             Some(name) if self.has_group(&name) => return Err(format!("a group named `{name}` exists")),
             Some(name) => name,
@@ -159,12 +162,13 @@ impl SwatchList<'_> {
     /// Adds the colour groups `incoming`, each a name and the names its swatches have in this list,
     /// after the others, and returns the names they got. A group whose name is taken comes in as
     /// "<name> 2" and is never added to the one here. Left out of a group are swatches the list
-    /// doesn't have, special ones, and those already in a group, also in an earlier one of
+    /// doesn't have, special ones, those of a mixed ink group, and those already in a group, also in an earlier one of
     /// `incoming`; the group comes in even when that leaves it empty. An unnamed colour that joins
     /// becomes a listed swatch.
     pub fn adopt_groups(&mut self, incoming: impl IntoIterator<Item = (String, Vec<String>)>) -> Vec<String> {
         let mut taken: HashSet<String> = self.groups.iter().map(|g| g.name.clone()).collect();
-        let free: HashSet<&str> = self.swatches.iter().filter(|w| !w.locked).map(|w| w.name.as_str()).collect();
+        let in_mixed = |w: &Swatch| w.mixed.as_ref().is_some_and(|m| m.group.is_some());
+        let free: HashSet<&str> = self.swatches.iter().filter(|w| !w.locked && !in_mixed(w)).map(|w| w.name.as_str()).collect();
         let mut grouped = self.grouped();
         // The number to try next for a name, so many groups of one name don't each count from 2.
         let mut next: HashMap<String, usize> = HashMap::new();
