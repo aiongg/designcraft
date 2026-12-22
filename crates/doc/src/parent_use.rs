@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::build::MAX_SPREAD_PAGES;
 use crate::ids::{ItemId, PageId, SpreadId};
-use crate::{DocError, Document, Item, ItemList, Page, ParentInfo, Result, Spread};
+use crate::{DocError, Document, Item, ItemList, LiquidRule, Page, ParentInfo, Result, Spread};
 
 impl Document {
     /// The parents no page needs, in document order: applied to no document page, and not what a
@@ -40,8 +40,17 @@ impl Document {
         (base, sp.pages.iter().any(|p| applied(p) != base))
     }
 
+    /// The liquid rule `page` of a document spread follows: its own, or its parent page's when it
+    /// is controlled by the parent (Off without one, and when the parent page says the same).
+    pub fn page_rule(&self, page: &Page) -> LiquidRule {
+        if page.liquid != LiquidRule::ControlledByParent {
+            return page.liquid;
+        }
+        self.parent_page(page).map(|p| p.liquid).filter(|rule| *rule != LiquidRule::ControlledByParent).unwrap_or(LiquidRule::Off)
+    }
+
     /// Add a parent `prefix`-`name` with the pages of document spread `si` (size, place, side,
-    /// margins, columns, guides, liquid rule, overridden parent items), based on
+    /// margins, columns, guides, the liquid rule they follow, overridden parent items), based on
     /// [`Self::base_for_spread`]. Returns its id and index. The caller copies the items and then
     /// calls [`Self::keep_base_overrides`].
     ///
@@ -60,6 +69,8 @@ impl Document {
             pages.push(Page {
                 id: PageId(self.alloc()),
                 local_margins: false,
+                // On a parent page, "controlled by parent" would mean Off.
+                liquid: self.page_rule(p),
                 parent: None,
                 show_parent_overlay: false,
                 transition: None,

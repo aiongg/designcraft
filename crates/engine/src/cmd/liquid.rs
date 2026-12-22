@@ -111,14 +111,10 @@ pub(crate) fn apply_with_owners(d: &mut Document, sr: SpreadRef, pi: usize, old:
 /// by the parent (Off when that's unset too).
 pub(crate) fn effective_rule(d: &Document, sr: SpreadRef, pi: usize) -> LiquidRule {
     let Some(pg) = d.spread(sr).and_then(|sp| sp.pages.get(pi)) else { return LiquidRule::Off };
-    if pg.liquid != LiquidRule::ControlledByParent {
-        return pg.liquid;
-    }
-    let SpreadRef::Doc(si) = sr else { return LiquidRule::Off };
-    let abs = d.first_page_of_spread(si) + pi;
-    match d.parent_page_for(abs).and_then(|(ppi, ppg)| d.parents.get(ppi)?.pages.get(ppg).map(|p| p.liquid)) {
-        Some(LiquidRule::ControlledByParent) | None => LiquidRule::Off,
-        Some(r) => r,
+    match sr {
+        SpreadRef::Doc(_) => d.page_rule(pg),
+        _ if pg.liquid == LiquidRule::ControlledByParent => LiquidRule::Off,
+        _ => pg.liquid,
     }
 }
 
