@@ -465,6 +465,47 @@ fn cmyk_converter(
     })
 }
 
+/// Print output's writer settings, the CMYK profile it names, and PDF/X-1a's own conversion of RGB colours.
+fn print_output(
+    opts: &PdfOptions,
+    cms: &designcraft_color::cms::Cms,
+    to_cmyk: Option<&crate::color_out::CmykConverter>,
+    warnings: &mut Vec<String>,
+) -> Result<(krilla::SerializeSettings, Vec<u8>, Option<crate::pdfx1a::ProcessConversion>)> {
+    // An output intent only for PDF/X, as in InDesign; a converting export blends in, and
+    // names as its output intent, the destination, unless Output names another profile.
+    let written = to_cmyk.map_or(cms, |conv| conv.destination());
+    let named = crate::pdfx::named_intent(opts, cms)?;
+    let intent_cms = named.as_ref().unwrap_or(written);
+    let (settings, icc, warning) = crate::pdfx::print_settings_and_profile_with(intent_cms, opts.standard.is_pdfx())?;
+    if named.is_some() {
+        if warning.is_some() {
+            let name = opts.output.output_intent.trim();
+            return Err(PdfError::Unsupported(format!("output.outputIntent: the profile `{name}` can't be written to a PDF")));
+        }
+        warnings.extend(crate::pdfx::intent_mismatch(written, intent_cms));
+    }
+    // The profile written then no longer names the space the colours were converted for.
+    let warning = match (warning, to_cmyk) {
+        (Some(_), Some(conv)) => Some(format!(
+            "Output: the profile of the destination `{}` couldn't be written to the PDF, so the file names Coated FOGRA39 while its colours are for the destination",
+            conv.destination().settings().cmyk
+        )),
+        (warning, _) => warning,
+    };
+    let mut process = None;
+    // Without an Output conversion only: the converter turns every RGB colour into the
+    // destination's CMYK itself, from the same display RGB, intent and black point compensation.
+    if opts.standard.flattens() && to_cmyk.is_none() {
+        let profile = crate::pdfx::output_profile(intent_cms, warning.is_some());
+        let colors = intent_cms.settings();
+        process = crate::pdfx1a::ProcessConversion::new(&profile, colors.intent, colors.bpc);
+    }
+    warnings.extend(warning);
+    let pdfx_version = (opts.standard == Standard::PdfX4).then(|| "PDF/X-4".to_string());
+    Ok((krilla::SerializeSettings { pdfx_version, ..settings }, icc, process))
+}
+
 /// `hide_field_text`: leave a form-field frame's text out of the page for its widget, and draw it
 /// instead when the fields can't be added (the export is redone once without this). The redo
 /// also writes buttons as links, without push-button fields or show/hide groups.
@@ -489,41 +530,11 @@ fn export_with_form_fields(
     warnings.extend(crate::profiles::overridden(opts));
     let srgb = crate::srgb_destination(&opts.output);
     let to_cmyk = cmyk_converter(opts, cms, srgb, &mut warnings)?;
-    let mut x1a_process = None;
-    let (base, cmyk_icc) = if print_color(doc, opts) {
-        // An output intent only for PDF/X, as in InDesign; a converting export blends in, and
-        // names as its output intent, the destination, unless Output names another profile.
-        let written = to_cmyk.as_ref().map_or(cms, |conv| conv.destination());
-        let named = crate::pdfx::named_intent(opts, cms)?;
-        let intent_cms = named.as_ref().unwrap_or(written);
-        let (settings, icc, warning) = crate::pdfx::print_settings_and_profile_with(intent_cms, opts.standard.is_pdfx())?;
-        if named.is_some() {
-            if warning.is_some() {
-                let name = opts.output.output_intent.trim();
-                return Err(PdfError::Unsupported(format!("output.outputIntent: the profile `{name}` can't be written to a PDF")));
-            }
-            warnings.extend(crate::pdfx::intent_mismatch(written, intent_cms));
-        }
-        // The profile written then no longer names the space the colours were converted for.
-        let warning = match (warning, &to_cmyk) {
-            (Some(_), Some(conv)) => Some(format!(
-                "Output: the profile of the destination `{}` couldn't be written to the PDF, so the file names Coated FOGRA39 while its colours are for the destination",
-                conv.destination().settings().cmyk
-            )),
-            (warning, _) => warning,
-        };
-        // Without an Output conversion only: the converter turns every RGB colour into the
-        // destination's CMYK itself, from the same display RGB, intent and black point compensation.
-        if opts.standard.flattens() && to_cmyk.is_none() {
-            let profile = crate::pdfx::output_profile(intent_cms, warning.is_some());
-            let colors = intent_cms.settings();
-            x1a_process = crate::pdfx1a::ProcessConversion::new(&profile, colors.intent, colors.bpc);
-        }
-        warnings.extend(warning);
-        let pdfx_version = (opts.standard == Standard::PdfX4).then(|| "PDF/X-4".to_string());
-        (krilla::SerializeSettings { pdfx_version, ..settings }, Some(icc))
+    let (base, cmyk_icc, x1a_process) = if print_color(doc, opts) {
+        let (settings, icc, process) = print_output(opts, cms, to_cmyk.as_deref(), &mut warnings)?;
+        (settings, Some(icc), process)
     } else {
-        (krilla::SerializeSettings::default(), None)
+        (krilla::SerializeSettings::default(), None, None)
     };
     let settings = krilla::SerializeSettings { compress_content_streams: opts.compress, configuration, ..base };
     let converter = to_cmyk.clone();
