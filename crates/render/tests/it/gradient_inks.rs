@@ -13,7 +13,14 @@ fn a_cmyk_gradient_is_c50_m50_halfway() {
     let stop = |offset: f32, color: Color| GradientStop::new(offset, color);
     let gradient =
         Gradient { kind: GradientKind::Linear, stops: vec![stop(0.0, Color::cmyk(0.0, 1.0, 0.0, 0.0)), stop(1.0, Color::cmyk(1.0, 0.0, 0.0, 0.0))] };
-    d.swatches.push(Swatch { name: "Magenta to Cyan".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, overprint: false });
+    d.swatches.push(Swatch {
+        name: "Magenta to Cyan".into(),
+        value: SwatchValue::Gradient { gradient },
+        locked: false,
+        named: true,
+        hidden: false,
+        overprint: false,
+    });
     let id = ItemId(d.alloc());
     let mut item = Item::new(id, d.default_layer(), Shape::Rectangle, shapes::rectangle(Rect::new(0.0, 0.0, 100.0, 20.0)));
     item.fill = Fill::swatch("Magenta to Cyan");

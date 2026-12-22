@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use designcraft_color::swatch::overprints_by_default;
 use designcraft_doc::cjk_settings::AdornmentOverprint;
-use designcraft_doc::{CellStroke, CellStrokeAttrs, CharAttrs, Content, Document, Fill, Item, ParaAttrs, Rule, Story, Stroke, Styles, TEXT_COLOR, Table};
+use designcraft_doc::{
+    CellStroke, CellStrokeAttrs, CharAttrs, Content, Document, Fill, Item, ParaAttrs, Rule, Story, Stroke, Styles, TEXT_COLOR, Table,
+};
 
 /// How many swatches overprint by default.
 pub(super) fn default_count(d: &Document) -> usize {

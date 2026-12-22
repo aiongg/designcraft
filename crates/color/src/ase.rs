@@ -193,7 +193,14 @@ mod tests {
                 hidden: false,
                 overprint: false,
             },
-            Swatch { name: "[Paper]".into(), value: SwatchValue::Paper { color: Color::WHITE }, locked: true, named: true, hidden: false, overprint: false },
+            Swatch {
+                name: "[Paper]".into(),
+                value: SwatchValue::Paper { color: Color::WHITE },
+                locked: true,
+                named: true,
+                hidden: false,
+                overprint: false,
+            },
         ];
         let bytes = write(&sw);
         let back = read(&bytes).unwrap();

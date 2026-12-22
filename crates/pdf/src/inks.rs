@@ -249,10 +249,7 @@ pub fn trap_slots(doc: &Document) -> Vec<(String, TrapSlot)> {
 }
 
 fn slot(doc: &Document, row: &Row<'_>) -> TrapSlot {
-    TrapSlot {
-        own_plate: row.plate.as_deref() == Some(row.name),
-        stored: doc.inks.settings(row.name).and_then(|s| s.trap_sequence),
-    }
+    TrapSlot { own_plate: row.plate.as_deref() == Some(row.name), stored: doc.inks.settings(row.name).and_then(|s| s.trap_sequence) }
 }
 
 /// An ink's screen, as printing separations applies it.

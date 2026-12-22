@@ -404,8 +404,22 @@ mod tests {
     #[test]
     fn tint_cycles_terminate() {
         let s = vec![
-            Swatch { name: "a".into(), value: SwatchValue::Tint { base: "b".into(), tint: 0.5 }, locked: false, named: true, hidden: false, overprint: false },
-            Swatch { name: "b".into(), value: SwatchValue::Tint { base: "a".into(), tint: 0.5 }, locked: false, named: true, hidden: false, overprint: false },
+            Swatch {
+                name: "a".into(),
+                value: SwatchValue::Tint { base: "b".into(), tint: 0.5 },
+                locked: false,
+                named: true,
+                hidden: false,
+                overprint: false,
+            },
+            Swatch {
+                name: "b".into(),
+                value: SwatchValue::Tint { base: "a".into(), tint: 0.5 },
+                locked: false,
+                named: true,
+                hidden: false,
+                overprint: false,
+            },
         ];
         assert_eq!(resolve(&s, "a", 1.0), None);
     }

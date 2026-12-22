@@ -150,7 +150,12 @@ fn swatches() -> Vec<Swatch> {
     let (yellow, red) = (Color::cmyk(0.0, 0.0, 0.8, 0.0), Color::cmyk(0.0, 0.9, 0.9, 0.0));
     let fade = |name: &str, to: &str, color: Color| {
         let stop = |at: f32, color: Color, name: &str| GradientStop { swatch: Some(name.into()), ..GradientStop::new(at, color) };
-        made(name, SwatchValue::Gradient { gradient: Gradient { kind: GradientKind::Linear, stops: vec![stop(0.0, yellow, "Varnish"), stop(1.0, color, to)] } })
+        made(
+            name,
+            SwatchValue::Gradient {
+                gradient: Gradient { kind: GradientKind::Linear, stops: vec![stop(0.0, yellow, "Varnish"), stop(1.0, color, to)] },
+            },
+        )
     };
     vec![
         spot("Spot", red),
@@ -193,8 +198,9 @@ fn page(paint: Paint, own: bool, overprint_black: bool, cyan: bool) -> Document 
     for source in Source::ALL.into_iter().filter(|s| s.takes(paint)) {
         let small = source.square().inflate(-20.0, -20.0);
         let mut text = |para: ParaAttrs, chars: CharAttrs| -> (ItemId, StoryId) {
-            let (id, story) =
-                d.add_text_frame(SpreadRef::Doc(0), source.square().inflate(-10.0, -10.0), layer, "HHH", ParaFormat { para, ..Default::default() }).unwrap();
+            let (id, story) = d
+                .add_text_frame(SpreadRef::Doc(0), source.square().inflate(-10.0, -10.0), layer, "HHH", ParaFormat { para, ..Default::default() })
+                .unwrap();
             d.story_mut(story).unwrap().format_chars(0..3, |f| f.over = chars.clone());
             (id, story)
         };
@@ -421,11 +427,8 @@ fn an_object_styles_overprint_reaches_its_objects() {
         let it = s.doc().unwrap().doc.item(ItemId(id.as_u64().unwrap())).unwrap();
         (it.fill.overprint, it.stroke.overprint, it.stroke.gap_overprint, it.fill.swatch.clone())
     };
-    s.execute(
-        "style.object.edit",
-        &json!({"name": "Varnished", "fill": {"overprint": true}, "stroke": {"overprint": true, "gapOverprint": true}}),
-    )
-    .unwrap();
+    s.execute("style.object.edit", &json!({"name": "Varnished", "fill": {"overprint": true}, "stroke": {"overprint": true, "gapOverprint": true}}))
+        .unwrap();
     assert_eq!(flags(&s), (true, true, true, "Varnish".into()), "and the style's fill stays");
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(flags(&s), (false, false, false, "Varnish".into()));

@@ -234,7 +234,10 @@ fn item_issue(d: &Document, it: &Item, page: Option<usize>, in_text: &[&'static 
 pub(super) fn adornments(d: &Document, p: &CharProps) -> Vec<&'static str> {
     let tint = |t: Option<f32>| t.filter(|t| t.is_finite()).map(|t| t.clamp(0.0, 1.0));
     let white = |on: AdornmentOverprint, name: &str, tint: f32, weight: Option<f64>| {
-        d.set_to_overprint(name, on == AdornmentOverprint::On) && name != swatch::NONE && weight.is_none_or(|w| w.is_finite() && w > 0.0) && prints_no_ink(d, name, tint)
+        d.set_to_overprint(name, on == AdornmentOverprint::On)
+            && name != swatch::NONE
+            && weight.is_none_or(|w| w.is_finite() && w > 0.0)
+            && prints_no_ink(d, name, tint)
     };
     let mut out = Vec::new();
     if p.kenten {

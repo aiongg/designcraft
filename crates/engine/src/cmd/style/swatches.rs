@@ -66,7 +66,14 @@ fn create_gradient_swatch(s: &mut Session, p: &Value, g: &Value) -> Result<Value
     let name = str_param(p, "name").unwrap_or("New Gradient Swatch").to_string();
     s.edit(|d, _| {
         let name = Styles::unique_name(|n| d.swatch(n).is_some(), &name);
-        d.swatches.push(Swatch { name: name.clone(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, overprint: false });
+        d.swatches.push(Swatch {
+            name: name.clone(),
+            value: SwatchValue::Gradient { gradient },
+            locked: false,
+            named: true,
+            hidden: false,
+            overprint: false,
+        });
         Ok(json!({"name": name}))
     })
 }
