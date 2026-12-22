@@ -2,8 +2,8 @@
 //! Light on shares. It belongs to the document, so the dialog needs no selection. Preview shows the new light on the page
 //! while the dialog is open, and OK sets it as one undo step (`object.globalLight`).
 
-use craft_ui_widgets::contract::Show as _;
 use craft_ui_widgets::contract::ShowContainer as _;
+use craft_ui_widgets::contract::{Props as _, Show as _};
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::runtime::env::UnitKind;
