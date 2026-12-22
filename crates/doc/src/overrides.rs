@@ -573,3 +573,57 @@ impl Document {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{NewDocument, Shape};
+    use designcraft_geom::{Rect, shapes};
+
+    /// A document whose page 1 overrides a square of its parent, and the override.
+    fn overridden() -> (Document, OverrideCopy) {
+        let mut d = Document::new(&NewDocument { facing_pages: false, ..NewDocument::default() });
+        let (of, id, layer) = (ItemId(d.alloc()), ItemId(d.alloc()), d.default_layer());
+        let square = |id| Item::new(id, layer, Shape::Rectangle, shapes::rectangle(Rect::new(10.0, 10.0, 50.0, 50.0)));
+        d.insert_item(SpreadRef::Parent(0), square(of), None).unwrap();
+        let mut copy = square(id);
+        copy.overrides = Some(of);
+        d.insert_item(SpreadRef::Doc(0), copy, None).unwrap();
+        Arc::make_mut(&mut d.spreads[0]).pages[0].overridden.push(of);
+        let copy = d.override_copy(id).unwrap();
+        d.follow(&copy, FollowGroup::ALL);
+        (d, copy)
+    }
+
+    /// A stored hash that is no hash, or isn't of the values the copy has, never lets the parent item's values in.
+    #[test]
+    fn a_baseline_that_cannot_be_compared_counts_as_changed() {
+        let (d, copy) = overridden();
+        assert!(FollowGroup::ALL.into_iter().all(|g| d.follows(&copy, g)));
+        let item = serde_json::to_value(d.item(copy.id).unwrap()).unwrap();
+        for bad in [Value::from("abc"), Value::from(-1), Value::from(0.5), Value::Null, Value::from(7)] {
+            let mut item = item.clone();
+            item["follows"]["fillStroke"] = bad.clone();
+            let mut d = d.clone();
+            *d.item_mut(copy.id).unwrap() = serde_json::from_value(item).unwrap();
+            assert!(!d.follows(&copy, FollowGroup::FillStroke), "{bad}");
+            assert!(d.follows(&copy, FollowGroup::Transform), "the other groups go on: {bad}");
+        }
+    }
+
+    /// Moving the page in its spread takes the copy and its place along; moving the copy alone doesn't.
+    #[test]
+    fn the_place_is_compared_from_the_page() {
+        let (mut d, copy) = overridden();
+        let shift = |d: &mut Document, page: f64, item: f64| {
+            let sp = Arc::make_mut(&mut d.spreads[0]);
+            sp.pages[0].x += page;
+            let it = Arc::make_mut(sp.items.get_mut(0).unwrap());
+            it.xf = Affine::translate((item, 0.0)) * it.xf;
+        };
+        shift(&mut d, 611.999_7, 611.999_7);
+        assert!(d.follows(&copy, FollowGroup::Transform));
+        shift(&mut d, 0.0, 0.01);
+        assert!(!d.follows(&copy, FollowGroup::Transform));
+    }
+}

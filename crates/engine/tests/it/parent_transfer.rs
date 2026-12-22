@@ -235,6 +235,9 @@ fn a_replaced_parent_keeps_the_overrides_that_match() {
     assert_eq!(corners(&d.parents[0]), [(0, 0), (36, 740)]);
     let bar = d.parents[0].items[0].id;
     assert_eq!(state(&s), (Some(bar), vec![bar], Some(a), 10), "it hides the loaded bar and stays where it was put");
+    let follows = d.item(local).unwrap().follows.as_ref().map(|f| f.groups()).unwrap_or_default();
+    assert_eq!(follows.len(), 7, "it follows the loaded bar where both are the same: {follows:?}");
+    assert!(!follows.contains(&designcraft_doc::FollowGroup::Transform));
 
     let mut t = t;
     run(&mut t.s, "edit.clear", json!({"ids": [t.bar.0]}));

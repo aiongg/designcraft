@@ -137,6 +137,28 @@ fn cmd_held_press_borrows_the_selection_tool_for_one_gesture() {
     assert_eq!(s.tool_id(), "pen");
 }
 
+#[test]
+fn cmd_shift_click_with_the_type_tool_puts_the_caret_in_the_override() {
+    use designcraft_tools::{Mods, PointerEvent, PointerKind};
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"facingPages": false})).unwrap();
+    let parent = json!({"kind": "parent", "index": 0});
+    let folio =
+        s.execute("frame.create", &json!({"spread": parent, "rect": [100, 100, 300, 200], "content": "text", "text": "Chapter"})).unwrap()["id"].clone();
+    s.execute("edit.deselectAll", &json!({})).unwrap();
+    s.execute("tool.select", &json!({"tool": "type"})).unwrap();
+    let off = s.doc().unwrap().canvas_layout().xf(designcraft_doc::SpreadRef::Doc(0)).translation();
+    let mods = Mods { cmd: true, shift: true, ..Default::default() };
+    for kind in [PointerKind::Down, PointerKind::Up] {
+        s.pointer(&PointerEvent::new(kind, off.x + 110.0, off.y + 105.0).with_mods(mods), ViewInfo::at_zoom(1.0)).unwrap();
+    }
+    let st = s.doc().unwrap();
+    let copy = st.doc.spreads[0].items.first().unwrap();
+    assert_eq!(copy.overrides.map(|id| id.0), folio.as_u64());
+    assert_eq!(st.selection.text.map(|t| (t.story, t.is_caret())), Some((copy.text_frame().unwrap().story, true)));
+    assert_eq!(s.tool_id(), "type");
+}
+
 /// Cmd borrows whichever selection tool was chosen last, whatever the chosen tool is.
 #[test]
 fn cmd_borrows_the_last_used_selection_tool() {
