@@ -36,6 +36,12 @@ In the image columns, the values are the resolution that images are downsampled 
 
 Every preset except **PDF/X-1a:2003** keeps transparency live; PDF/X-1a:2003 flattens it at high resolution. DesignCraft remembers your last settings for next time.
 
+### Flatten transparency
+
+Under **Transparency Flattener**, **Preset:** chooses how transparent artwork becomes opaque in the PDF. **None** keeps transparency live. The built-in presets are **[Low Resolution]**, **[Medium Resolution]** and **[High Resolution]**; your own presets are listed after them. **Print** has the same list under **Output**.
+
+To make a preset, choose **Edit > Transparency Flattener Presets…** and click **New…**. A new preset starts from the one selected in the list. **Set as Default** makes a preset the one that Export PDF and Print start with; Export PDF keeps the flattener you last exported with.
+
 ## Other exports
 
 The **File** menu also has **Export Page as PNG…** (Ctrl+E), **Export IDML…**, **Export EPUB…**, **Export EPUB (Fixed Layout)…**, **Export PDF (Interactive)…**, **Export HTML…**, **Export XML…**, **Export Text…** and **Print Booklet…**.

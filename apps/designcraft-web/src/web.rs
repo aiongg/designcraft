@@ -105,6 +105,7 @@ pub fn start() {
                         }
                         None => ui_stored.is_none(),
                     };
+                    app.adopt_saved_flattener();
                     // The interface theme chosen in an earlier visit; a browser never kept the old `brightness`.
                     let theme_stored = local_storage().and_then(|s| s.get_item(THEME_KEY).ok().flatten());
                     app.ui.theme = theme_stored.as_deref().and_then(|json| serde_json::from_str(json).ok()).unwrap_or_default();
