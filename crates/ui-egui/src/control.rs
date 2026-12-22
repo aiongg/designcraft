@@ -536,7 +536,8 @@ fn control_paste(app: &mut DesignApp, ctx: &egui::Context, p: &Value) -> Outcome
     ok(Value::Null)
 }
 
-/// `ui.set`: what the window shows, each given key on its own. The first error is the answer; the rest still applies.
+/// `ui.set`: what the window shows, each given key on its own. An error in one
+/// doesn't stop the others ([`both`]).
 fn control_set(app: &mut DesignApp, p: &Value) -> Outcome {
     let s = |k: &str| p.get(k).and_then(Value::as_str);
     let mut r = Ok(Value::Null);
