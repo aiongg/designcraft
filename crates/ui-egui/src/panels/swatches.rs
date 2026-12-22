@@ -5,6 +5,7 @@
 //! Gradient panel, its thumbnail and the channel track faces are app-defined components.
 
 mod color_panel;
+mod defaults;
 mod footer;
 mod gradient_panel;
 mod list;
@@ -14,9 +15,11 @@ mod rows;
 mod shared;
 mod view;
 
-pub use color_panel::{ColorMode, color_panel};
+pub use color_panel::color_panel;
+pub(crate) use color_panel::set_mode;
 pub use gradient_panel::gradient_panel;
 pub use list::show;
+pub(crate) use marks::mode_icon;
 #[cfg(test)]
 pub(crate) use marks::names_swatch;
 pub use rows::RowKey;
@@ -26,6 +29,9 @@ pub(super) use shared::{GRAD_SEL, RampSel};
 pub use view::{SwatchFilter, SwatchSize, SwatchesView};
 pub(crate) use view::{inspect_rows, set as set_view};
 
+/// The Color panel's colour entry, colour bar, gamut alert and Container and Text buttons.
+#[cfg(test)]
+mod color_entry_tests;
 #[cfg(test)]
 mod color_panel_defaults_tests;
 #[cfg(test)]

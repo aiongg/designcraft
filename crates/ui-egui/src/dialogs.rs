@@ -19,6 +19,7 @@ mod command_form;
 pub mod delete_swatch;
 pub(crate) mod document_forms;
 pub(crate) mod export_forms;
+pub(crate) mod eyedropper_form;
 pub(crate) mod find_forms;
 mod find_glyph;
 pub(crate) mod find_missing;
@@ -3761,6 +3762,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "insertXref" => crate::i18n::tr(&app.ui.language, "New Cross-Reference"),
         "findFont" => crate::i18n::tr(&app.ui.language, "Find/Replace Font"),
         "polygonSettings" => crate::i18n::tr(&app.ui.language, "Polygon Settings"),
+        eyedropper_form::ID => crate::i18n::tr(&app.ui.language, "Eyedropper Options"),
         "userDictionary" => crate::i18n::tr(&app.ui.language, "User Dictionary"),
         "newWorkspace" => crate::i18n::tr(&app.ui.language, "New Workspace"),
         "closeDocument" => crate::i18n::tr(&app.ui.language, "Unsaved Changes"),
@@ -4890,16 +4892,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         // Nothing edited: OK leaves the fill or stroke as it was (its swatch and tint).
         "colorPicker" if !d.b("edited") => Ok(Value::Null),
         "colorPicker" => {
-            let color = if d.s("model") == "cmyk" {
-                let [c, m, y, k] = nums::<4>(&d, "cmyk").ok_or("no colour")?.map(|v| v / 100.0);
-                json!({"model": "cmyk", "c": c, "m": m, "y": y, "k": k})
-            } else if d.s("model") == "lab" {
-                let [l, a, b] = nums::<3>(&d, "_lab").ok_or("no colour")?;
-                json!({"model": "lab", "l": l, "a": a, "b": b})
-            } else {
-                let [r, g, b] = nums::<3>(&d, "rgb").ok_or("no colour")?.map(|v| v / 255.0);
-                json!({"model": "rgb", "r": r, "g": g, "b": b})
-            };
+            let color = color_forms::draft_color(&d).ok_or("no colour")?;
             let mut params = json!({"color": color, "target": d.s("target"), "text": d.b("text")});
             // Opened with cells selected in container mode: the colour goes to those cells.
             if d.b("cells") {
@@ -5621,6 +5614,7 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             app.run("object.qrCode", p)
         }
         "polygonSettings" => app.run("tool.polygonSettings", json!({"sides": d.n("sides").unwrap_or(6.0) as u64, "starInset": d.n("starInset").unwrap_or(0.0)})),
+        eyedropper_form::ID => eyedropper_form::confirm(app, &d),
         "findFont" => {
             let result = app.run("font.replace", json!({"family": d.s("family"), "style": d.s("style"), "toFamily": d.s("toFamily"), "toStyle": d.s("toStyle")}));
             let mut d = d;

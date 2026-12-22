@@ -490,6 +490,8 @@ pub struct Prefs {
     /// Polygon Settings (double-click the Polygon tool): number of sides, star inset (0–1).
     pub polygon_sides: u32,
     pub star_inset: f64,
+    /// Eyedropper Options (double-click the Eyedropper): the attributes it copies.
+    pub eyedropper: cmd::eyedropper::EyedropperOptions,
     /// Scaling objects scales their stroke weights (Preferences › General › When Scaling).
     pub scale_strokes: bool,
     /// X/Y/W/H in the Control and Properties panels measure the stroke's outer edge.
@@ -805,6 +807,7 @@ impl Default for Prefs {
             typographers_quotes: true,
             polygon_sides: 6,
             star_inset: 0.0,
+            eyedropper: Default::default(),
             scale_strokes: true,
             dimensions_include_stroke: true,
             transformations_are_totals: true,
@@ -950,6 +953,8 @@ pub struct Session {
     /// its length or modified time changes.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) book_members: std::collections::HashMap<std::path::PathBuf, cmd::book::MemberInfo>,
+    /// The attributes the Eyedropper is loaded with.
+    pub(crate) eyedropper: cmd::eyedropper::Eyedropper,
     /// Content Collector conveyor: collected objects as snippets (name, bytes).
     pub conveyor: Vec<(String, Vec<u8>)>,
     /// New Document's Preview: the preview document's uid and the uid of the document that was
@@ -1032,6 +1037,7 @@ impl Session {
             text_drag: false,
             text_unit: None,
             typing_format: None,
+            eyedropper: Default::default(),
             line_end_caret: None,
             cell_focus: None,
             library: None,
@@ -1274,6 +1280,7 @@ impl Session {
             }
             self.sync_tool_doc();
             if self.docs.is_empty() {
+                self.empty_eyedropper();
                 // Retire this document generation's cache. In-flight render jobs may still
                 // own it, but must not repopulate the idle session's cache after closing.
                 self.cache = Arc::new(Cache::new());

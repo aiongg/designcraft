@@ -22,7 +22,7 @@ pub(crate) mod swatch_list;
 mod swatches;
 
 use color::{apply_color, apply_gradient, sample_color};
-pub(crate) use color::{color_swatch, gradient_param, gradient_swatch_of};
+pub(crate) use color::{color_swatch, gradient_param, gradient_swatch_of, sampled_color};
 pub(crate) use object::follow_style as follow_object_style;
 use object::{apply_object, clear_object_overrides, create_object, delete_object, duplicate_object, edit_object};
 use paragraph::{apply_char, apply_para, create_char, create_para, delete_char, delete_para, edit_char, edit_para, export_tag_key, redefine};
@@ -402,7 +402,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Sample Color (Eyedropper)",
             [],
             None,
-            "{at: [x,y] (spread coords), spread?, target?: fill|stroke, ids?, matchFrom?: id} → {color: \"#rrggbb\", swatch, from: image id} — the Eyedropper on a placed image: the colour the page shows at the point as the canvas draws it in Normal view (an unnamed colour; Preview mode and Proof Colors are not followed, so non-printing objects over the image are sampled too) fills the selected text, else the selected objects. With no opaque image pixel there, `matchFrom` gives the object whose attributes apply instead (object.matchAttributes)",
+            "{at: [x,y] (spread coords), spread?, target?: fill|stroke, ids?, matchFrom?: id} → {color: \"#rrggbb\", swatch, from: graphic id} — the Eyedropper on a placed graphic (raster image, SVG or PDF): the colour the page shows at the point as the canvas draws it in Normal view (an unnamed colour; Preview mode and Proof Colors are not followed, so non-printing objects over the graphic are sampled too) fills the selected text, else the selected objects. With no opaque graphic pixel there, `matchFrom` gives the object whose attributes apply instead (object.matchAttributes)",
             has_text_or_selection,
             sample_color
         ),

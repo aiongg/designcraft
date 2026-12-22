@@ -1,18 +1,20 @@
 //! The Fill and Stroke boxes, one component for the toolbox and the Swatches, Color and Gradient panels, and the Gradient
 //! Fill box, its gradient form. The boxes show the paint of what colour edits apply to and drag it as a [`ColorDrag`].
 
+use std::sync::Arc;
+
 use craft_behavior::{Metrics, Mixed, PointerButton, PressPhase, Sense};
-use craft_color_ui::ui::{GradientPreview, Paint, PairWell, SwatchPair, Well};
-use craft_theme::Srgba;
+use craft_color_ui::ui::{GradientPreview, Paint, PairWell, SwatchPair, Well, well_side};
+use craft_theme::{Srgba, WellShape};
 use craft_ui_widgets::contract::{
     Bind, Common, Component, Cx, DragPreview, MeasureCx, NoValue, Outcome, PaintUi, Pointer as _, Props as _, Role, Show as _,
 };
 use craft_ui_widgets::primitives::MixedMark;
-use craft_ui_widgets::runtime::env::Label;
+use craft_ui_widgets::runtime::env::{Env, Label};
 use craft_ui_widgets::style::{ComponentStyle, FocusLook, StyleCx};
 use designcraft_color::swatch::{NONE, resolve_gradient};
 use designcraft_color::{Gradient, GradientKind};
-use designcraft_doc::{Document, Fill, Item};
+use designcraft_doc::{CellAddr, Document, Fill, Item, Story, StoryId};
 use egui::{Color32, Rect, Stroke, StrokeKind, Ui, Vec2};
 use serde_json::json;
 
@@ -92,7 +94,7 @@ fn one(mut paints: impl Iterator<Item = WellPaint>) -> Option<Mixed<WellPaint>> 
 impl Wells {
     /// The paint of what colour edits apply to; with nothing selected, that of new shapes.
     pub fn of(app: &mut DesignApp) -> Self {
-        let mut wells = match Self::of_objects(app).or_else(|| Self::of_text_range(app)) {
+        let mut wells = match Self::of_objects(app).or_else(|| Self::of_text(app)) {
             Some(wells) => wells,
             None => {
                 let (fill, fill_tint, stroke, stroke_tint) =
@@ -124,36 +126,87 @@ impl Wells {
         Some(Wells { fill, stroke, image: panels::image_inside_frame(app) })
     }
 
-    /// The paints of a selected range of characters, each run at its resolved format.
-    fn of_text_range(app: &DesignApp) -> Option<Self> {
+    /// The paints of the text that colour edits go to, each run at its resolved format: the selected characters or
+    /// cells, or the whole stories of the selected text frames. `None` at a caret and with no text there.
+    fn of_text(app: &DesignApp) -> Option<Self> {
+        type Ranges = Vec<(StoryId, Option<CellAddr>, std::ops::Range<usize>)>;
+        type Kept = ((u64, u64, u64), Ranges, Wells);
         if !panels::colors_affect_text(app) {
             return None;
         }
         let st = app.session.active()?;
-        let sel = st.selection.text.filter(|t| !t.is_caret() && st.selection.cells.is_none())?;
-        let story = st.doc.text_story(sel.story, sel.cell)?;
-        let range = sel.range();
-        let mut runs = Vec::new();
-        for (i, para) in story.paras_touching(range.clone()) {
-            let (_, base) = st.doc.styles.resolve_para(story.paras.get(i)?);
-            let (from, to) = (para.start.max(range.start), para.end.min(range.end));
-            for (r, format) in story.runs().skip_while(|(r, _)| r.end <= from).take_while(|(r, _)| r.start < to) {
-                if r.is_empty() {
-                    continue;
-                }
-                let c = st.doc.styles.resolve_char(&base, format);
-                let paints = (WellPaint::plain(&c.fill, c.fill_tint), WellPaint::plain(&c.stroke, c.stroke_tint));
-                if runs.last() != Some(&paints) {
-                    runs.push(paints);
-                }
+        let ranges: Ranges = designcraft_engine::cmd::text::format_ranges(&app.session);
+        if ranges.iter().all(|(_, _, range)| range.is_empty()) {
+            return None;
+        }
+        // Every host asks in every frame, and a story can be long: the answer is kept until the document or the text
+        // it is for changes.
+        let revision = (st.uid, st.identity_epoch, st.revision);
+        let key = egui::Id::unique("fill stroke text paints");
+        let kept = app.egui_ctx.as_ref().and_then(|ctx| ctx.data(|d| d.get_temp::<Arc<Kept>>(key)));
+        if let Some(kept) = kept.filter(|k| k.0 == revision && k.1 == ranges) {
+            return Some(kept.2.clone());
+        }
+        let (mut fill, mut stroke) = (None, None);
+        for (story, cell, range) in &ranges {
+            if let Some(story) = st.doc.text_story(*story, *cell) {
+                text_paints(&st.doc, story, range, &mut fill, &mut stroke);
             }
         }
-        Some(Wells { fill: one(runs.iter().map(|r| r.0.clone()))?, stroke: one(runs.iter().map(|r| r.1.clone()))?, image: false })
+        let wells = Wells { fill: fill?, stroke: stroke?, image: false };
+        if let Some(ctx) = &app.egui_ctx {
+            ctx.data_mut(|d| d.insert_temp(key, Arc::new((revision, ranges, wells.clone()))));
+        }
+        Some(wells)
     }
 
     /// The paint of the stroke, or of the fill.
     pub fn slot(&self, stroke: bool) -> Option<&WellPaint> {
         if stroke { self.stroke.same() } else { self.fill.same() }
+    }
+}
+
+/// Adds a run's paint to what the runs before it show: `Mixed` once two differ.
+fn join(shown: &mut Option<Mixed<WellPaint>>, swatch: &str, tint: f32) {
+    match shown {
+        None => *shown = Some(Mixed::Same(WellPaint::plain(swatch, tint))),
+        Some(Mixed::Same(p)) if p.swatch != swatch || p.tint != tint => *shown = Some(Mixed::Mixed),
+        Some(_) => {}
+    }
+}
+
+/// Adds the paints of the characters `range` of `story` to `fill` and `stroke`.
+fn text_paints(
+    doc: &Document,
+    story: &Story,
+    range: &std::ops::Range<usize>,
+    fill: &mut Option<Mixed<WellPaint>>,
+    stroke: &mut Option<Mixed<WellPaint>>,
+) {
+    let mut runs = story.runs().filter(|(r, _)| !r.is_empty()).peekable();
+    for (i, para) in story.paras_touching(range.clone()) {
+        let (from, to) = (para.start.max(range.start), para.end.min(range.end));
+        let Some(format) = story.paras.get(i).filter(|_| from < to) else { continue };
+        let (_, base) = doc.styles.resolve_para(format);
+        while let Some((run, chars)) = runs.peek() {
+            if run.start >= to {
+                break;
+            }
+            let end = run.end;
+            if end > from {
+                let c = doc.styles.resolve_char(&base, chars);
+                join(fill, &c.fill, c.fill_tint);
+                join(stroke, &c.stroke, c.stroke_tint);
+            }
+            // A run reaching into the next paragraph is resolved against that one too.
+            if end > to {
+                break;
+            }
+            runs.next();
+        }
+        if matches!((&fill, &stroke), (Some(Mixed::Mixed), Some(Mixed::Mixed))) {
+            return;
+        }
     }
 }
 
@@ -199,11 +252,13 @@ impl ProxyAction {
 #[derive(Clone)]
 pub struct FillStrokeProxy {
     id: egui::Id,
-    doc: Option<std::sync::Arc<Document>>,
+    doc: Option<Arc<Document>>,
     wells: Wells,
     stroke_front: bool,
     lang: String,
     toolbox: bool,
+    /// The colour the box in front shows in place of its own.
+    preview: Option<designcraft_color::Color>,
 }
 
 impl FillStrokeProxy {
@@ -215,7 +270,15 @@ impl FillStrokeProxy {
             stroke_front: app.ui.stroke_front,
             lang: app.ui.language.clone(),
             toolbox: false,
+            preview: None,
         }
+    }
+
+    /// The box in front shows `color`, an edit still in progress. A drag of the box carries what the document holds.
+    #[must_use]
+    pub fn preview(mut self, color: Option<designcraft_color::Color>) -> Self {
+        self.preview = color;
+        self
     }
 
     /// The toolbox's form: the Default and Swap buttons over the boxes, and the boxes' tooltips name the X key.
@@ -252,17 +315,24 @@ impl FillStrokeProxy {
     pub fn show(&self, ui: &mut Ui) -> ProxyAction {
         let t = |s: &str| tr(&self.lang, s).to_owned();
         let (fill_name, stroke_name) = if self.toolbox { ("Fill (X)", "Stroke (X)") } else { ("Fill", "Stroke") };
-        // The stroke of an image is none: its box shows the slash, and its name and tooltip say why.
+        // The stroke of an image is none: its box shows the slash, dimmed, and its name and tooltip say why.
         let stroke_name = if self.wells.image { format!("{}. {}", t(stroke_name), t(IMAGE_TAKES_NO_STROKE)) } else { t(stroke_name) };
         let face = |well: &Mixed<WellPaint>| match (well.same(), self.doc.as_deref()) {
             (Some(paint), Some(doc)) => Mixed::Same(paint.face(doc)),
             (Some(_), None) => Mixed::Same(Paint::None),
             (None, _) => Mixed::Mixed,
         };
+        let shown = |stroke: bool, well: &Mixed<WellPaint>| match self.preview.filter(|_| stroke == self.stroke_front) {
+            Some(color) => {
+                let [r, g, b] = color.to_rgb();
+                Mixed::Same(Paint::Solid(Srgba::rgb(r, g, b)))
+            }
+            None => face(well),
+        };
         let drag = |well: &Mixed<WellPaint>| well.same().zip(self.doc.as_deref()).map(|(paint, doc)| paint.drag(doc));
         let boxes = [
-            PairWell::paint(t(fill_name), face(&self.wells.fill)).mixed_mark(MixedMark::Question),
-            PairWell::paint(stroke_name, face(&self.wells.stroke)).mixed_mark(MixedMark::Question).ring(true),
+            PairWell::paint(t(fill_name), shown(false, &self.wells.fill)).mixed_mark(MixedMark::Question),
+            PairWell::paint(stroke_name, shown(true, &self.wells.stroke)).mixed_mark(MixedMark::Question).ring(true),
         ];
         let active = if self.stroke_front { Well::Secondary } else { Well::Primary };
         let mut pair = SwatchPair::new(t("Fill and Stroke"), boxes, Bind::given(active))
@@ -274,6 +344,9 @@ impl FillStrokeProxy {
             pair = pair.default_button(t("Default Fill and Stroke (D)")).swap_button(t("Swap Fill and Stroke (Shift+X)"));
         }
         let out = pair.show(ui);
+        if self.wells.image {
+            dim_stroke(ui, out.response.rect, self.stroke_front);
+        }
         ProxyAction {
             front: out.activated.then_some(out.active == Well::Secondary),
             pick: out.double_clicked.map(|well| well == Well::Secondary),
@@ -281,6 +354,39 @@ impl FillStrokeProxy {
             defaults: out.defaults,
         }
     }
+}
+
+/// Dims the Stroke box of the pair shown in `pair`: a veil in the panel's colour over the part of it that shows. A
+/// [`SwatchPair`] has no dimmed box and doesn't report where its boxes are, so the box is placed from the sizes the pair
+/// is laid out with: two squares a step apart, each with an outline, shrunk to a narrower room, at the pair's bottom.
+fn dim_stroke(ui: &Ui, pair: Rect, stroke_front: bool) {
+    /// How much of the box the veil hides, of 255.
+    const VEIL: u8 = 150;
+    let env = Env::of(ui);
+    let (well, step, edge) = (well_side(&env.tokens), env.tokens.size.icon.sm, env.tokens.stroke.thin);
+    let width = pair.width().min(well + step + 2.0 * edge);
+    let scale = (width - 2.0 * edge) / (well + step);
+    if !scale.is_finite() || scale <= 0.0 {
+        return;
+    }
+    let (side, step) = (Vec2::splat(well * scale), step * scale);
+    let rtl = env.direction.is_rtl();
+    let left = if rtl { pair.right() - width + edge } else { pair.left() + edge + step };
+    let stroke = Rect::from_min_size(egui::pos2(left, pair.bottom() - edge - side.y), side);
+    let panel = crate::theme::Tokens::get(ui.ctx()).panel;
+    let veil = Color32::from_rgba_unmultiplied(panel.r(), panel.g(), panel.b(), VEIL);
+    let radius = if env.tokens.shape.wells == WellShape::Round { side.x / 2.0 } else { 0.0 };
+    let paint = |clip: Rect| ui.painter().with_clip_rect(clip.intersect(ui.clip_rect())).rect_filled(stroke.expand(edge), radius, veil);
+    if stroke_front {
+        paint(Rect::EVERYTHING);
+        return;
+    }
+    // The Fill box in front, a step before and above, with the gap round it: the veil keeps to what is past its sides.
+    let fill = stroke.translate(egui::vec2(if rtl { step } else { -step }, -step)).expand(env.tokens.space.gap.tight);
+    let below = Rect::everything_below(fill.bottom());
+    let beside = if rtl { Rect::everything_left_of(fill.left()) } else { Rect::everything_right_of(fill.right()) };
+    paint(below);
+    paint(beside.intersect(Rect::everything_above(fill.bottom())));
 }
 
 /// The Color Picker for the fill or the stroke of what colour edits apply to. An image inside its frame has no stroke to
@@ -441,4 +547,41 @@ pub fn paint_gradient(p: &egui::Painter, r: Rect, g: &Gradient, border: Color32)
         }
     }
     p.rect_stroke(r, 0.0, Stroke::new(1.0, border), StrokeKind::Outside);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With Formatting Affects Text on, whole text frames show the paint all their text has, and `Mixed` where it
+    /// differs: between frames, or inside one after a uniform start.
+    #[test]
+    fn the_text_of_selected_frames_is_mixed_where_it_differs() {
+        const CYAN: &str = "C=100 M=0 Y=0 K=0";
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let frames = [72, 300].map(|y| {
+            let rect = [72, y, 400, y + 150];
+            app.run("frame.create", json!({"rect": rect, "content": "text", "text": "First line\nSecond line"})).unwrap()
+        });
+        let ids = [&frames[0]["id"], &frames[1]["id"]];
+        let shown = |app: &mut DesignApp, ids: &[&serde_json::Value]| {
+            app.run("selection.set", json!({"ids": ids})).unwrap();
+            app.run("app.formattingAffectsText", json!({"on": true})).unwrap();
+            Wells::of(app)
+        };
+        let uniform = shown(&mut app, &ids);
+        assert!(uniform.fill.same().is_some() && uniform.stroke.same().is_some(), "{uniform:?}");
+
+        // The second paragraph of the second frame.
+        app.run("text.select", json!({"story": frames[1]["story"], "anchor": 11, "focus": 17})).unwrap();
+        app.run("type.char", json!({"attrs": {"fill": CYAN}})).unwrap();
+        let first = shown(&mut app, &ids[..1]);
+        assert_eq!(first.fill, uniform.fill, "a frame with one paint");
+        for picked in [&ids[1..], &ids[..]] {
+            let wells = shown(&mut app, picked);
+            assert_eq!(wells.fill, Mixed::Mixed, "{} frames", picked.len());
+            assert_eq!(wells.stroke, uniform.stroke, "the stroke is the same everywhere");
+        }
+    }
 }

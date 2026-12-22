@@ -291,10 +291,16 @@ mod framework {
                     });
                     let out = rail(cols).show_rail(ui, |ui, at| footer(app, ui, at));
                     if let Some(at) = out.select {
-                        app.select_tool(all[usize::from(at)].id);
+                        let id = all[usize::from(at)].id;
+                        app.select_tool(id);
+                        // Shift+Enter on the focused tool, the keyboard's double click; a Shift+click only selects.
+                        if id == "eyedropper" && ui.input(|i| i.modifiers.shift_only() && !i.pointer.any_released()) {
+                            crate::menus::activate(app, "app.eyedropperOptions", &Value::Null);
+                        }
                     }
-                    // A double click: Polygon Settings for a polygon tool, a transform tool's Object › Transform dialog,
-                    // Actual Size for the Zoom tool and Fit Spread in Window for the Hand tool.
+                    // A double click: Polygon Settings for a polygon tool, Eyedropper Options for the Eyedropper, a transform
+                    // tool's Object › Transform dialog, Actual Size for the Zoom tool and Fit Spread in Window for the Hand
+                    // tool.
                     if let Some(at) = out.double_clicked {
                         let id = all[usize::from(at)].id;
                         if let Some(cmd) = view_command_of(id) {
@@ -303,6 +309,9 @@ mod framework {
                         if matches!(id, "polygon" | "polygonFrame") {
                             let cur = app.session.execute("tool.polygonSettings", &json!({})).unwrap_or_default();
                             app.ui.dialog = Some(crate::dialogs::Dialog::new("polygonSettings", cur));
+                        }
+                        if id == "eyedropper" {
+                            crate::menus::activate(app, "app.eyedropperOptions", &Value::Null);
                         }
                         if let Some(cmd) = transform_dialog_of(id) {
                             crate::menus::activate(app, cmd, &Value::Null);

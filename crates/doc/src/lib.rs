@@ -1380,6 +1380,17 @@ impl Asset {
             "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/tiff" | "image/bmp" | "image/vnd.adobe.photoshop"
         )
     }
+
+    /// A placed graphic whose colours can be sampled (a raster image, SVG or PDF), as opposed to an EPS, media
+    /// (video/audio) or an unrecognised blob.
+    pub fn is_graphic(&self) -> bool {
+        self.is_raster() || matches!(self.mime.as_str(), "image/svg+xml" | "application/pdf")
+    }
+
+    /// An EPS file.
+    pub fn is_eps(&self) -> bool {
+        self.mime == "application/postscript"
+    }
 }
 
 fn is_zero(v: &u32) -> bool {

@@ -76,7 +76,8 @@ pub(super) fn footer(app: &DesignApp, ui: &mut Ui, doc: &Document, identity: Doc
         }
         let buttons = Row::new().id_salt("swatches-footer-buttons").show(ui, |ui, _| {
             let mut acts = Vec::new();
-            if button(ui, FooterAction::Group, &[], tr(lang, "New Color Group").to_owned(), None).clicked() {
+            if button(ui, FooterAction::Group, &[], tr(lang, "New Color Group").to_owned(), state.defaults.then_some(menu::NEEDS_DOCUMENT)).clicked()
+            {
                 acts.push(Act::Run("swatch.newColorGroup", json!({})));
             }
             let targets: Vec<&str> = [front].into_iter().chain(names.iter().copied()).collect();

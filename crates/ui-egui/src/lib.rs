@@ -21,6 +21,7 @@ pub mod agents;
 pub mod appearance;
 pub mod canvas;
 pub mod channel;
+mod channel_ramp;
 pub mod chrome;
 pub mod control;
 pub mod credits;
@@ -78,6 +79,7 @@ pub use prefs::sync::PrefsSync;
 
 mod app;
 mod clock;
+mod color_entry;
 mod framework_host;
 #[cfg(test)]
 mod framework_keys_tests;

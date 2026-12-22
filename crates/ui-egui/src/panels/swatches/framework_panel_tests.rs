@@ -8,18 +8,18 @@ use serde_json::Value;
 use serde_json::json;
 
 use super::list::selected_swatches;
-use super::{ColorMode, color_panel, gradient_panel, names_swatch, show};
+use super::{color_panel, gradient_panel, names_swatch, show};
 use crate::DesignApp;
 
-type Panel = fn(&mut DesignApp, &mut egui::Ui);
+pub(super) type Panel = fn(&mut DesignApp, &mut egui::Ui);
 
-struct State {
-    app: DesignApp,
+pub(super) struct State {
+    pub(super) app: DesignApp,
     panels: Vec<Panel>,
 }
 
 /// A frame with its fill set, and the Swatches panel's own swatches.
-fn app_with_frame() -> DesignApp {
+pub(super) fn app_with_frame() -> DesignApp {
     let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
     app.run("file.new", json!({})).unwrap();
     app.run("frame.create", json!({"rect": [72, 72, 300, 300], "content": "unassigned"})).unwrap();
@@ -28,7 +28,7 @@ fn app_with_frame() -> DesignApp {
 }
 
 /// `panels` side by side, on the installed framework.
-fn harness(mut app: DesignApp, panels: Vec<Panel>) -> Harness<'static, State> {
+pub(super) fn harness(mut app: DesignApp, panels: Vec<Panel>) -> Harness<'static, State> {
     let ctx = egui::Context::default();
     crate::theme::install_fonts(&ctx, "");
     app.install_framework(&ctx);
@@ -55,7 +55,7 @@ fn harness(mut app: DesignApp, panels: Vec<Panel>) -> Harness<'static, State> {
     h
 }
 
-fn steps(h: &mut Harness<'_, State>, count: usize) {
+pub(super) fn steps(h: &mut Harness<'_, State>, count: usize) {
     for _ in 0..count {
         let mut raw = std::mem::take(h.input_mut());
         let ctx = h.ctx.clone();
@@ -65,12 +65,12 @@ fn steps(h: &mut Harness<'_, State>, count: usize) {
     }
 }
 
-fn event(h: &mut Harness<'_, State>, event: Event) {
+pub(super) fn event(h: &mut Harness<'_, State>, event: Event) {
     h.input_mut().events.push(event);
     steps(h, 1);
 }
 
-fn press(h: &mut Harness<'_, State>, pos: egui::Pos2, button: PointerButton, pressed: bool) {
+pub(super) fn press(h: &mut Harness<'_, State>, pos: egui::Pos2, button: PointerButton, pressed: bool) {
     event(h, Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE });
 }
 
@@ -81,7 +81,7 @@ fn click_with(h: &mut Harness<'_, State>, pos: egui::Pos2, button: PointerButton
     steps(h, 2);
 }
 
-fn click_at(h: &mut Harness<'_, State>, pos: egui::Pos2) {
+pub(super) fn click_at(h: &mut Harness<'_, State>, pos: egui::Pos2) {
     click_with(h, pos, PointerButton::Primary);
 }
 
@@ -90,7 +90,7 @@ fn wait(h: &mut Harness<'_, State>) {
     steps(h, 40);
 }
 
-fn key(h: &mut Harness<'_, State>, key: Key, modifiers: Modifiers) {
+pub(super) fn key(h: &mut Harness<'_, State>, key: Key, modifiers: Modifiers) {
     for pressed in [true, false] {
         event(h, Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
     }
@@ -108,7 +108,7 @@ fn drag(h: &mut Harness<'_, State>, from: egui::Pos2, to: egui::Pos2) {
     steps(h, 4);
 }
 
-fn rect_of(h: &Harness<'_, State>, role: Role, label: &str) -> egui::Rect {
+pub(super) fn rect_of(h: &Harness<'_, State>, role: Role, label: &str) -> egui::Rect {
     h.get_by_role_and_label(role, label).rect()
 }
 
@@ -117,18 +117,18 @@ fn row(h: &Harness<'_, State>, name: &str) -> Option<egui::Rect> {
 }
 
 /// Picks `option` from the `Select` named `label`.
-fn pick(h: &mut Harness<'_, State>, label: &str, option: &str) {
+pub(super) fn pick(h: &mut Harness<'_, State>, label: &str, option: &str) {
     let at = rect_of(h, Role::ComboBox, label).center();
     click_at(h, at);
     let at = rect_of(h, Role::ListBoxOption, option).center();
     click_at(h, at);
 }
 
-fn calls(h: &Harness<'_, State>, from: usize, command: &str) -> Vec<Value> {
+pub(super) fn calls(h: &Harness<'_, State>, from: usize, command: &str) -> Vec<Value> {
     h.state().app.session.journal[from..].iter().filter(|(id, _)| id == command).map(|(_, params)| params.clone()).collect()
 }
 
-fn undo_len(h: &Harness<'_, State>) -> usize {
+pub(super) fn undo_len(h: &Harness<'_, State>) -> usize {
     h.state().app.session.active().unwrap().history.undo.len()
 }
 
@@ -138,7 +138,7 @@ fn gradient(h: &Harness<'_, State>) -> Option<designcraft_color::Gradient> {
     designcraft_color::swatch::resolve_gradient(&st.doc.swatches, &st.doc.item(id).unwrap().fill.swatch).cloned()
 }
 
-fn fill(h: &Harness<'_, State>) -> designcraft_color::Color {
+pub(super) fn fill(h: &Harness<'_, State>) -> designcraft_color::Color {
     let st = h.state().app.session.active().unwrap();
     let id = st.selection.items[0];
     st.doc.resolve_color(&st.doc.item(id).unwrap().fill.swatch, 1.0).unwrap()
@@ -160,7 +160,7 @@ fn installed_colour_mode_select_shows_the_picked_models_channels() {
     assert_eq!(spin_buttons(&h, "M"), 0);
     pick(&mut h, "Color Mode", "CMYK");
     assert!(["C", "M", "Y", "K"].iter().all(|channel| spin_buttons(&h, channel) == 1), "the CMYK channels");
-    assert_eq!(h.ctx.data(|d| d.get_temp::<ColorMode>(egui::Id::unique("color_panel_mode"))), Some(ColorMode::Cmyk));
+    assert_eq!(h.state().app.ui.color_panel_mode, "cmyk");
 }
 
 /// A typed channel value applies as a percent on Enter, as one `object.color` and one undo step: M 1 is 1 %.

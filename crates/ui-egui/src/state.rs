@@ -576,6 +576,10 @@ pub struct UiState {
     pub color_picker_component: String,
     /// The Color panel shows the colour wheel under its channels instead of the spectrum.
     pub color_panel_wheel: bool,
+    /// The Color panel's colour model (`cmyk`, `rgb`, `hsb` or `lab`); empty follows the document's intent.
+    pub color_panel_mode: String,
+    /// The Color panel's sliders move together without Shift.
+    pub color_sliders_tandem: bool,
     /// Preferences › General › Interface Language: built-in codes are listed in `i18n::LANGUAGES`,
     /// and optional `craft-i18n`-backed codes (such as `"tr"`) are accepted when their catalog is
     /// embedded (`i18n::is_supported_language`).
@@ -837,6 +841,8 @@ impl Default for UiState {
             story_editor_paragraph_marks: false,
             color_picker_component: "r".into(),
             color_panel_wheel: false,
+            color_panel_mode: String::new(),
+            color_sliders_tandem: false,
             scripts: vec![
                 ("Number the pages".into(), "# A page-number frame at the bottom of the current page.\nframe.create {\"rect\": [288, 740, 324, 760], \"content\": \"text\", \"text\": \"\"}\ntext.select {\"story\": \"$0.story\", \"anchor\": 0, \"focus\": 0}\ntext.insert {\"text\": \"\\ue000\", \"raw\": true}".into()),
                 ("Two-column grid".into(), "# Four text frames in a 2 × 2 grid.\nframe.grid {\"rect\": [36, 36, 576, 756], \"cols\": 2, \"rows\": 2, \"gutter\": 12}".into()),
