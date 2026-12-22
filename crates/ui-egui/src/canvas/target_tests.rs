@@ -320,13 +320,14 @@ impl Way {
                 let st = app.session.active().unwrap();
                 let kept = app.view_key().and_then(|k| app.page_targets.get(&k)).is_some_and(|t| t.kept);
                 let (r, layout) = (app.canvas_rect.unwrap(), st.canvas_layout());
-                // Nor does the view go to another spread, which would give the current one up, when that is in the middle.
+                // Nor does the view go to another spread, which would give the current one up, when that is in the middle. The
+                // current one's page then has to stay in view.
                 let there = super::view::middle_slot(app, &layout).is_some_and(|i| layout.slots[i].spread == sr);
-                let stays = kept || st.selection.parent_page.is_some() || there;
+                let held = kept || st.selection.parent_page.is_some();
                 let centre = layout.slot(sr).unwrap().bounds.center();
                 let v = app.view_mut().unwrap();
                 v.origin = centre - designcraft_geom::Vec2::new(r.width() as f64 / 2.0 / v.zoom, r.height() as f64 / 2.0 / v.zoom);
-                return Some(if stays { cur } else { to });
+                return Some(if held || (there && targeted_page_shows(app, cur)) { cur } else { to });
             }
             Way::Zoom => {
                 app.run("view.zoomIn", json!({})).unwrap();
@@ -407,6 +408,10 @@ impl Way {
                 let frame = app.run("frame.create", text).unwrap();
                 app.run("edit.deselectAll", json!({})).unwrap();
                 app.run("links.goTo", json!({"story": frame["story"]})).unwrap();
+                // The view stays, and a parent out of view isn't made the current one.
+                if !(0..app.session.active().unwrap().doc.parents[to].pages.len()).any(|page| parent_page_shows(app, to, page)) {
+                    return None;
+                }
             }
             Way::PickHeldRow => {
                 let held = app.session.active().unwrap().doc.parents[cur].clone();
@@ -468,6 +473,24 @@ fn agreed(app: &mut DesignApp, after: &str) -> usize {
     let picked = crate::panels::pages::explicit_selection(app, &doc).unwrap_or_else(|| panic!("no page picked is said so {after}"));
     assert_eq!(crate::panels::pages::pages_to_delete(app), [picked.clone(), picked], "the trash and Delete Page, {after}");
     current
+}
+
+/// Whether the view shows part of page `page` of parent `parent`.
+fn parent_page_shows(app: &DesignApp, parent: usize, page: usize) -> bool {
+    let st = app.session.active().unwrap();
+    let (v, r) = (*app.view().unwrap(), app.canvas_rect.unwrap());
+    let shown = DRect::from_origin_size(v.origin, (r.width() as f64 / v.zoom, r.height() as f64 / v.zoom));
+    let layout = st.canvas_layout();
+    let page = layout.slot(SpreadRef::Parent(parent)).unwrap().xf.transform_rect_bbox(st.doc.parents[parent].pages[page].bounds());
+    let both = shown.intersect(page);
+    both.width() > 0.0 && both.height() > 0.0
+}
+
+/// The same for the page of parent `parent` that is the target, if one is.
+fn targeted_page_shows(app: &DesignApp, parent: usize) -> bool {
+    let Some(target) = app.view_key().and_then(|k| app.page_targets.get(&k)) else { return false };
+    let page = app.session.active().unwrap().doc.parents[parent].pages.iter().position(|p| p.id == target.page);
+    page.is_some_and(|page| parent_page_shows(app, parent, page))
 }
 
 /// Goes every one of `ways` after every other, itself included, and compares the readers after each.
@@ -719,4 +742,52 @@ fn a_target_in_a_turned_view_holds_while_the_screen_shows_it() {
         let on_screen = Rect::from_two_pos(xf.to_screen(Point::new(shown.x0, shown.y0)), xf.to_screen(Point::new(shown.x1, shown.y1)));
         assert_eq!(targeted_page(app).is_some(), on_screen.intersects(screen), "page {}", abs + 1);
     }
+}
+
+/// Find Next goes to a word on the next parent, whose line then stands at the edge of the view. Scrolled back to where
+/// that parent is out of view, the parent shown is the current one again.
+#[test]
+fn a_parent_found_and_scrolled_out_of_view_is_given_up() {
+    let mut h = zoomed_out(2);
+    let app = h.state_mut();
+    three_parents(app);
+    let text = json!({"spread": {"kind": "parent", "index": 1}, "rect": [50, 50, 150, 150], "content": "text", "text": "word"});
+    app.run("frame.create", text).unwrap();
+    app.run("edit.deselectAll", json!({})).unwrap();
+    super::view::show_spread(app, SpreadRef::Parent(0));
+    app.run("view.zoom", json!({"zoom": 1.0})).unwrap();
+    h.run_steps(2);
+    let before = *h.state().view().unwrap();
+    assert_eq!(current_spread(h.state()), Some(SpreadRef::Parent(0)));
+
+    h.state_mut().run("find.next", json!({"find": "word"})).unwrap();
+    h.run_steps(2);
+    let app = h.state();
+    let layout = app.session.active().unwrap().canvas_layout();
+    let middle = super::view::middle_slot(app, &layout).map(|i| layout.slots[i].spread);
+    assert_eq!(current_spread(app), Some(SpreadRef::Parent(1)), "the word's parent");
+    assert_eq!(middle, Some(SpreadRef::Parent(0)), "the view scrolled no further than the line");
+    assert_ne!(app.view().unwrap().origin, before.origin, "it did scroll");
+
+    h.state_mut().view_mut().unwrap().origin = before.origin;
+    h.run_steps(2);
+    assert_eq!(current_spread(h.state()), Some(SpreadRef::Parent(0)), "the only parent in view");
+}
+
+/// Fit Selection over the first and third parent, then a zoom in on the one in the middle: that one is current once it is
+/// the only one in view.
+#[test]
+fn a_parent_gone_to_is_given_up_by_a_zoom_that_leaves_it_out_of_view() {
+    let mut h = zoomed_out(2);
+    let app = h.state_mut();
+    three_parents(app);
+    let ids: Vec<Value> = [0, 2]
+        .map(|i| app.run("frame.create", json!({"spread": {"kind": "parent", "index": i}, "rect": [50, 50, 150, 150]})).unwrap()["id"].clone())
+        .into();
+    app.run("selection.set", json!({"ids": ids})).unwrap();
+    app.run("view.fitSelection", json!({})).unwrap();
+    h.run_steps(2);
+    h.state_mut().run("view.zoom", json!({"zoom": 3.0})).unwrap();
+    h.run_steps(2);
+    assert_eq!(current_spread(h.state()), Some(SpreadRef::Parent(1)), "the only parent in view");
 }

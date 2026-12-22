@@ -101,9 +101,9 @@ struct Held {
 
 /// The targeted page, while it holds: as long as its spread is in the middle of the view, or the
 /// view has not gone to another spread since the page was targeted and still shows part of it. A
-/// press on a page away from the middle so keeps its target, and scrolling on gives it up. On a
-/// parent a command went to, no part of the page need show. A page picked in the panel holds
-/// wherever the view is, and so does the parent page the Page tool selected, which comes first.
+/// press on a page away from the middle so keeps its target, and scrolling on gives it up. A page
+/// picked in the panel holds wherever the view is, and so does the parent page the Page tool
+/// selected, which comes first.
 fn held_target(app: &DesignApp, layout: &CanvasLayout) -> Option<Held> {
     let st = app.session.active()?;
     let doc = &st.doc;
@@ -124,7 +124,7 @@ fn held_target(app: &DesignApp, layout: &CanvasLayout) -> Option<Held> {
         let Some(page) = doc.spread(slot.spread).and_then(|sp| sp.pages.get(pi)) else { return false };
         part_in_view(view, rect, slot.xf.transform_rect_bbox(page.bounds())).is_some()
     };
-    (target.kept || in_middle || (unmoved() && (target.gone_to || seen()))).then_some(Held { slot: i, page: pi, in_middle })
+    (target.kept || in_middle || (unmoved() && seen())).then_some(Held { slot: i, page: pi, in_middle })
 }
 
 /// The part of canvas rectangle `b` that `view` shows. `rect` is the unrotated view, as `Xf::new`
@@ -149,7 +149,7 @@ pub(crate) fn target_page(app: &mut DesignApp, page: designcraft_doc::PageId) {
     let layout = st.canvas_layout();
     let near = app.view().zip(app.canvas_rect).and_then(|(v, r)| slot_near_centre(v, r, &layout)).and_then(|i| layout.slots.get(i));
     let Some(centre) = near.and_then(|s| st.doc.spread(s.spread)).map(|sp| sp.id) else { return };
-    app.page_targets.insert(key, crate::state::PageTarget { page, centre, kept: false, gone_to: false });
+    app.page_targets.insert(key, crate::state::PageTarget { page, centre, kept: false });
 }
 
 /// Without a target the page under the view centre is the current one.
@@ -198,28 +198,35 @@ fn took_parent(app: &mut DesignApp, sr: SpreadRef) {
 }
 
 /// The view went to something on spread `sr`, and no page of it in particular. A parent is the current
-/// one then, also when what the view went to left another in the middle.
+/// one then, also when what the view went to left another in the middle. One the view shows no page
+/// of changes nothing: which parent is current goes by what is in view.
 fn went_to(app: &mut DesignApp, sr: SpreadRef) {
-    clear_target(app);
-    took_parent(app, sr);
-    let SpreadRef::Parent(i) = sr else { return };
-    if current_parent(app) == Some(i) {
+    let SpreadRef::Parent(parent) = sr else {
+        clear_target(app);
+        return;
+    };
+    let page = app.session.active().and_then(|st| {
+        let layout = st.canvas_layout();
+        let slot = layout.slot(sr)?;
+        let page = st.doc.spread(sr)?.pages.get(page_across(app, slot)?)?;
+        let shown = part_in_view(app.view()?, app.canvas_rect?, slot.xf.transform_rect_bbox(page.bounds())).is_some();
+        let in_middle = middle_slot(app, &layout).and_then(|i| layout.slots.get(i)).is_some_and(|near| near.spread == sr);
+        Some((page.id, shown || in_middle))
+    });
+    if page.is_some_and(|(_, in_view)| !in_view) {
         return;
     }
-    let page = app.session.active().and_then(|st| {
-        let pi = page_across(app, st.canvas_layout().slot(sr)?)?;
-        Some(st.doc.spread(sr)?.pages.get(pi)?.id)
-    });
-    if let Some(page) = page {
+    clear_target(app);
+    took_parent(app, sr);
+    if let Some((page, _)) = page
+        && current_parent(app) != Some(parent)
+    {
         target_page(app, page);
-        if let Some(target) = app.view_key().and_then(|k| app.page_targets.get_mut(&k)) {
-            target.gone_to = true;
-        }
     }
 }
 
 /// A command went to the selection, or to the caret, on `caret`: the parent that is on is the current
-/// one, though the view stays.
+/// one if the view, which stays, shows it.
 pub(super) fn went_to_selection(app: &mut DesignApp, caret: Option<SpreadRef>) {
     let Some(st) = app.session.active() else { return };
     let on = caret.or_else(|| selected_spread(st, &st.canvas_layout()));
