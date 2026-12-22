@@ -13,12 +13,23 @@
 //! spread over the cell: cutting them at 0.4 would ink 34% of it. The cut-offs rise with the tint,
 //! so a darker tint keeps every pixel a lighter one inks.
 //!
-//! A cell has few pixels, and where cells line up with the pixel grid (a multiple of 90° and a
-//! whole number of pixels per cell) they would all ink the same ones, rounding a tint to the
-//! levels one cell can show. So each cell is moved by up to half a pixel along and across the
-//! screen angle, by amounts that depend only on its place in the screen, and a tint comes out
-//! right averaged over many cells. A patch a few dozen cells wide can still be a few points of
-//! ink off when its cells line up.
+//! A cell has few pixels. Where cells line up with the pixel grid they would all ink the same
+//! ones, and a tint would round to the levels one cell can show. That happens at multiples of 90°
+//! when a cell is a whole number of pixels, and at 45° when it is a multiple of 1/√2 pixels. So
+//! each cell is moved along and across the screen angle by up to half the width a pixel has in
+//! that direction (half a pixel at 90°, 0.71 pixels at 45°), by amounts that depend only on its
+//! place in the screen, and tints average out over many cells. Rows of lines move as a whole, to
+//! keep the lines straight, and by up to half a pixel at any angle.
+//!
+//! Measured for tints from 10 to 90%, in points of ink:
+//!
+//! - 75 lpi at 600 dpi and 90° (8 pixels a cell), over 480 × 480 pixels: round and square dots are
+//!   within 0.1, against 10.7 and 16.6 if the cells stayed put. Lines are within 1.7, and within
+//!   0.2 over 2400 × 2400 pixels.
+//! - 45° with cells of 12/√2 pixels, over 480 × 480 pixels: round and square dots are within 0.1,
+//!   against 15.1 and 14.5. Lines are within 0.7, and within 1.1 over 2400 × 2400 pixels.
+//! - Upright lines at 8 pixels a cell: strips 8 lines wide differ by up to 7.8 from each other, as
+//!   each line is a whole number of pixels thick.
 
 use std::f64::consts::TAU;
 use std::sync::LazyLock;
@@ -45,9 +56,12 @@ pub enum DotShape {
     Diamond,
 }
 
-/// The golden ratio's fractional part: its multiples by whole numbers spread evenly between whole
-/// numbers.
-const GOLDEN: f64 = 0.618_033_988_749_894_9;
+/// The steps from cell to cell of the amounts cells are moved by: the squares of a cell's number
+/// times `SQUARE_STEP`, and its number in the other direction times `ALONG_STEP` or
+/// `ACROSS_STEP`. All irrational, so the amounts spread evenly and don't repeat.
+const SQUARE_STEP: f64 = 0.618_033_988_749_894_9;
+const ALONG_STEP: f64 = 0.754_877_666_246_692_7;
+const ACROSS_STEP: f64 = 0.569_840_290_998_053_2;
 
 /// How much of an elliptical dot's threshold comes from the direction along the screen angle.
 const ELLIPSE_ALONG: f64 = 0.35;
@@ -73,6 +87,22 @@ impl DotShape {
         }
     }
 
+    /// (`u`, `v`), in cells, with its cell moved. `pixel` is the side of a pixel in cells, and
+    /// `width` how wide a pixel is along the screen's axes, which is its diagonal at 45°.
+    fn moved(self, u: f64, v: f64, pixel: f64, width: f64) -> (f64, f64) {
+        let (i, j) = (u.floor(), v.floor());
+        // A row or a column of cells that moved together would print as a streak. Lines move
+        // whole, though, so that they stay straight.
+        //
+        // Dots move over a pixel's width along the axes, because that is a whole number of the
+        // steps pixels make there at 0°, 45° and 90°, where cells can line up with them. The side
+        // of a pixel is 1.41 steps at 45°, and moving over that favours some tints for good.
+        let (along, across, range) = if self == Self::Line { (0.0, 0.0, pixel) } else { (j * ALONG_STEP, i * ACROSS_STEP, width) };
+        // Squared, because multiples of the cell's own number fall into step with some cell sizes.
+        let by = |spread: f64| (spread - spread.floor() - 0.5) * range;
+        (u + by(i * i * SQUARE_STEP + along), v + by(j * j * SQUARE_STEP + across))
+    }
+
     /// The cut-off of each tint byte, rising from 0 to 1.
     fn cuts(self) -> &'static [f64; 256] {
         match self {
@@ -91,15 +121,6 @@ fn cosine_threshold(along: f64, u: f64, v: f64) -> f64 {
 /// The distance from `v` to the nearest whole number, `0.0..=0.5`.
 fn to_whole(v: f64) -> f64 {
     (v - v.round()).abs()
-}
-
-/// `v`, in cells, moved by up to half of `pixel`, the size of a pixel in cells, by an amount that
-/// is the same all through a cell.
-fn shifted(v: f64, pixel: f64) -> f64 {
-    let cell = v.floor();
-    // Squared, because multiples of the cell's number itself fall into step with some cell sizes.
-    let spread = cell * cell * GOLDEN;
-    v + (spread - spread.floor() - 0.5) * pixel
 }
 
 /// The cosine of an angle in full turns. Only exact IEEE operations, unlike `f64::cos`, so a
@@ -254,7 +275,8 @@ impl Screen {
             255 => true,
             _ => {
                 let (u, v) = (x * self.cos + y * self.sin, y * self.cos - x * self.sin);
-                self.shape.threshold(shifted(u, self.pixel), shifted(v, self.pixel)) < cuts[usize::from(tint)]
+                let (u, v) = self.shape.moved(u, v, self.pixel, self.cos.abs() + self.sin.abs());
+                self.shape.threshold(u, v) < cuts[usize::from(tint)]
             }
         }
     }
