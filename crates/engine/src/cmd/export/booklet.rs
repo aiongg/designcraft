@@ -11,17 +11,23 @@ use designcraft_pdf::{
 use super::pdf::{options_for, pages_param};
 use super::settings::{PER_JOB_KEYS, effective_params, keys, numbering};
 use super::{EngineError, Result, Session, Value, bad, json, str_param};
+use crate::cmd::print::color::ColorPlan;
 use crate::cmd::print::{PageOrder, bool_opt, build_job};
 
-const ID: &str = "file.printBooklet";
+pub(super) const ID: &str = "file.printBooklet";
 
 /// The `file.print` keys about the pages or the sheets that a booklet takes.
 const SHEET_KEYS: &[&str] = &["marks", "bleed", "output", "sequence", "reverseOrder", "printBlankPages", "layers", "nonPrinting", "guides"];
 /// The `file.print` keys about the print job that a booklet takes, with `print: true`.
-const JOB_KEYS: &[&str] = &["printer", "copies", "collate", "duplex", "colorMode", "grayscale", "driverOptions", "dryRun"];
-/// Keys chosen per job that aren't settings of the printed PDF, and the ones a booklet reads its own way: its `paper` and
-/// `orientation` are not `file.print`'s, whose stored ones are left out.
-const OWN_KEYS: &[&str] = &["path", "pages", "pageNumbering", "preset", "useDocumentSettings", "paper", "orientation"];
+const JOB_KEYS: &[&str] = &["printer", "copies", "collate", "duplex", "colorMode", "grayscale", "media", "driverOptions", "dryRun"];
+/// The other `file.print` keys a booklet takes, printed or not. It reads `paper` and `orientation` its own way, so `file.print`'s
+/// stored ones are left out.
+const OWN_KEYS: &[&str] = &["path", "pages", "pageNumbering", "title", "created", "preset", "useDocumentSettings", "paper", "orientation"];
+
+/// Whether a booklet uses the stored `file.print` setting `key`. The others can't stop it.
+pub(super) fn uses(key: &str, print: bool) -> bool {
+    SHEET_KEYS.contains(&key) || (print && JOB_KEYS.contains(&key))
+}
 
 /// What the parameters ask for, before the document's pages are planned.
 struct Request {
@@ -34,6 +40,9 @@ struct Request {
     /// What the plan's conflicts don't say, about the parameters themselves.
     notes: Vec<BookletConflict>,
 }
+
+/// Of these, the one that has values only a booklet takes (`duplex: "auto"`).
+const WIDER_KEYS: &[&str] = &["duplex"];
 
 /// Whether `p` asks for the booklet to be printed; `print` with a `path` is refused.
 fn print_requested(p: &Value) -> Result<bool> {
@@ -67,17 +76,26 @@ fn request(s: &Session, p: &Value) -> Result<Request> {
     let doc = &s.doc()?.doc;
     let parts = parts_param(doc, p)?;
 
+    // The keys this command reads as `file.print` does, to be judged and merged with the stored ones as that command's. The
+    // others are this command's alone: a stored setting of the same name gives way to one, and `file.print` never sees it.
+    let as_print = |k: &str| (SHEET_KEYS.contains(&k) || JOB_KEYS.contains(&k)) && !WIDER_KEYS.contains(&k);
+    let source = |k: &str| matches!(k, "preset" | "useDocumentSettings");
+    let mut shared = p.as_object().cloned().unwrap_or_default();
     // Page ranges are read above, part by part.
-    let mut own = p.as_object().cloned().unwrap_or_default();
-    own.remove("pages");
-    own.remove("pageNumbering");
-    let mut params = effective_params(s, ID, OutputKind::Print, &Value::Object(own))?;
+    shared.remove("pages");
+    shared.remove("pageNumbering");
+    let mut own = serde_json::Map::new();
+    for (k, v) in shared.iter_mut().filter(|(k, _)| !as_print(k) && !source(k)) {
+        own.insert(k.clone(), v.take());
+    }
+    let mut params = effective_params(s, ID, OutputKind::Print, &Value::Object(shared))?;
     let mut notes = Vec::new();
     if let Some(m) = params.as_object_mut() {
+        m.extend(own);
         let mut dropped = Vec::new();
         m.retain(|k, v| {
             let converts = k == "colorMode" && !matches!(v.as_str(), Some("unchanged" | "gray"));
-            let used = given(p, k) || SHEET_KEYS.contains(&k.as_str()) || (print && JOB_KEYS.contains(&k.as_str()) && !converts);
+            let used = given(p, k) || (uses(k, print) && !converts);
             if !used && !v.is_null() {
                 dropped.push(format!("`{k}`"));
             }
@@ -89,6 +107,13 @@ fn request(s: &Session, p: &Value) -> Result<Request> {
         }
     }
     let p = &params;
+    // A booklet takes no colour handling: DesignCraft converts what `output` or grey asks for.
+    let colors = ColorPlan::parse(ID, p)?;
+    if print {
+        let said = colors.warnings().into_iter().filter(|w| Some(*w) != colors.idle_destination());
+        notes.extend(said.map(|w| BookletConflict::warning(ConflictCode::Colors, w)));
+    }
+    notes.extend(colors.idle_destination().map(|w| BookletConflict::warning(ConflictCode::OptionIgnored, w)));
 
     let kind = match p.get("type") {
         None | Some(Value::Null) => BookletKind::default(),
@@ -127,14 +152,14 @@ fn request(s: &Session, p: &Value) -> Result<Request> {
             "`orientation` has no effect without `paper`: the sheet is the printer spread's own size",
         ));
     }
-    if print && paper.is_some() {
-        // The job has no paper field: the printer feeds its own paper, whatever size the sheets are.
+    if print && paper.is_some() && !given(p, "media") {
+        // Without a paper key the printer feeds its own paper, whatever size the sheets are.
         notes.push(BookletConflict::warning(
             ConflictCode::PrinterPaper,
             "the print job can't choose the paper: the printer uses its own paper setting, so set the same paper size on the printer",
         ));
     }
-    let look: serde_json::Map<String, Value> = ["marks", "bleed", "output", "layers", "nonPrinting", "guides"]
+    let look: serde_json::Map<String, Value> = ["marks", "bleed", "output", "layers", "nonPrinting", "guides", "title", "created"]
         .into_iter()
         .filter_map(|k| Some((k.to_string(), p.get(k)?.clone())))
         .collect();
@@ -237,10 +262,10 @@ fn paper_param(p: &Value) -> Result<Option<(f64, f64)>> {
     }
 }
 
-/// The plan of `rq` on `doc`: the printer spreads that will be written, in order, with every
+/// The plan of `rq` on `doc`, whose text `cache` composes: the printer spreads that will be written, in order, with every
 /// conflict.
-fn plan(doc: &Document, rq: &Request) -> Result<BookletPlan> {
-    let mut plan = plan_booklet(doc, &rq.opts).map_err(|e| match e {
+fn plan(doc: &Document, cache: &designcraft_compose::Cache, rq: &Request) -> Result<BookletPlan> {
+    let mut plan = plan_booklet(doc, cache, &rq.opts).map_err(|e| match e {
         PdfError::Unsupported(message) => bad(ID, message),
         e => bad(ID, e.to_string()),
     })?;
@@ -258,9 +283,8 @@ fn plan(doc: &Document, rq: &Request) -> Result<BookletPlan> {
         }
     }
     plan.conflicts.extend(rq.notes.iter().cloned());
-    let turns_by_sheet = matches!(rq.params.get("duplex").and_then(Value::as_str), None | Some("auto"));
     let landscapes: Vec<bool> = plan.spreads.iter().filter_map(|sp| plan.parts.get(sp.part)).map(is_landscape).collect();
-    if rq.print && turns_by_sheet && landscapes.contains(&true) && landscapes.contains(&false) {
+    if automatic_duplex(rq) == Some(true) && rq.print && landscapes.contains(&true) && landscapes.contains(&false) {
         let edge = if landscapes.first() == Some(&true) { "short" } else { "long" };
         plan.conflicts.push(BookletConflict::warning(
             ConflictCode::MixedSheets,
@@ -274,19 +298,28 @@ fn is_landscape(part: &BookletPart) -> bool {
     part.sheet_size.0 > part.sheet_size.1
 }
 
-/// The print job `rq` asks for. Without a `duplex`, or with "auto", it is two-sided, turning on the
+/// Whether the job is two-sided when `duplex` is left out or "auto": yes, except for the odd or the
+/// even printer spreads alone, which are one side of every sheet. `None` with any other `duplex`.
+fn automatic_duplex(rq: &Request) -> Option<bool> {
+    match rq.params.get("duplex") {
+        None | Some(Value::Null) => {}
+        Some(v) if v == "auto" => {}
+        Some(_) => return None,
+    }
+    Some(!matches!(str_param(&rq.params, "sequence"), Some("odd" | "even")))
+}
+
+/// The print job `rq` asks for. Automatic two-sided printing ([`automatic_duplex`]) turns on the
 /// short edge of a landscape sheet and the long edge of a portrait one.
 fn job(rq: &Request, plan: &BookletPlan, title: String) -> Result<craft_print::Job> {
     let landscape = plan.spreads.first().and_then(|sp| plan.parts.get(sp.part)).is_some_and(is_landscape);
-    let auto = matches!(rq.params.get("duplex"), None | Some(Value::Null)) || str_param(&rq.params, "duplex") == Some("auto");
-    let turned;
-    let params = if auto {
-        turned = crate::cmd::with_param(&rq.params, "duplex", json!(if landscape { "shortEdge" } else { "longEdge" }));
-        &turned
-    } else {
-        &rq.params
+    let duplex = match automatic_duplex(rq) {
+        None => return build_job(ID, &rq.params, title, craft_print::backend()),
+        Some(false) => "off",
+        Some(true) if landscape => "shortEdge",
+        Some(true) => "longEdge",
     };
-    build_job(ID, params, title, craft_print::backend())
+    build_job(ID, &crate::cmd::with_param(&rq.params, "duplex", json!(duplex)), title, craft_print::backend())
 }
 
 /// `file.bookletPlan`: what `file.printBooklet` would write for the same parameters, without
@@ -295,7 +328,7 @@ pub(super) fn booklet_plan(s: &mut Session, p: &Value) -> Result<Value> {
     let planned = || {
         let rq = request(s, p)?;
         let st = s.doc()?;
-        let mut plan = plan(&st.doc, &rq)?;
+        let mut plan = plan(&st.doc, &s.cache, &rq)?;
         if rq.print {
             job(&rq, &plan, st.doc.title.clone())?;
             if cfg!(target_arch = "wasm32") {
@@ -321,6 +354,7 @@ fn parts_json(plan: &BookletPlan, kind: BookletKind) -> Value {
     let part = |(i, part): (usize, &BookletPart)| {
         let k = part.scale;
         json!({
+            "part": part.number,
             "pages": part.pages.iter().map(|p| p + 1).collect::<Vec<_>>(),
             "type": kind.id(),
             "signatures": part.signatures,
@@ -337,7 +371,8 @@ fn parts_json(plan: &BookletPlan, kind: BookletKind) -> Value {
 }
 
 fn plan_json(plan: &BookletPlan, kind: BookletKind) -> Value {
-    let rects = |rects: &[designcraft_geom::Rect]| rects.iter().map(|r| json!([r.x0, r.y0, r.width(), r.height()])).collect::<Vec<_>>();
+    let rect = |r: &designcraft_geom::Rect| json!([r.x0, r.y0, r.width(), r.height()]);
+    let rects = |rects: &[designcraft_geom::Rect]| rects.iter().map(rect).collect::<Vec<_>>();
     let spreads: Vec<Value> = plan
         .spreads
         .iter()
@@ -347,7 +382,7 @@ fn plan_json(plan: &BookletPlan, kind: BookletKind) -> Value {
             let scale = part.map_or(1.0, |part| part.scale);
             json!({
                 "index": index,
-                "part": sp.part,
+                "part": part.map(|part| part.number),
                 "signature": sp.signature,
                 "sheet": sp.face.map(|_| sp.sheet),
                 "face": sp.face.map(|face| if face == Face::Front { "front" } else { "back" }),
@@ -355,6 +390,7 @@ fn plan_json(plan: &BookletPlan, kind: BookletKind) -> Value {
                 "blank": sp.cells.iter().map(Option::is_none).collect::<Vec<_>>(),
                 "shift": sp.shifts.iter().map(|x| x * scale).collect::<Vec<_>>(),
                 "rects": rects(&sp.rects),
+                "visible": sp.visible.iter().map(|page| page.as_ref().map(rect)).collect::<Vec<_>>(),
                 "overflow": part.map(|part| rects(&part.overflow)).unwrap_or_default(),
             })
         })
@@ -377,7 +413,7 @@ fn print_booklet_with(
 ) -> Result<Value> {
     let rq = request(s, p)?;
     let st = s.doc()?;
-    let plan = plan(&st.doc, &rq)?;
+    let plan = plan(&st.doc, &s.cache, &rq)?;
     if let Some(refusal) = plan.refusal() {
         return Err(bad(ID, refusal.message.clone()));
     }
@@ -525,6 +561,42 @@ mod tests {
         let tight = sheet(&mut s, json!({"paper": "A4", "type": "twoUp", "spaceBetween": 0}));
         assert!(gapped.0 > gapped.1, "a 630 pt wide spread takes landscape paper: {gapped:?}");
         assert!(tight.0 < tight.1, "a 600 pt wide spread under 620 pt pages takes portrait paper: {tight:?}");
+    }
+
+    /// The odd or the even spreads alone are one side of each sheet: two-sided, two fronts would share
+    /// one. A `duplex` that is given wins.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn one_side_of_the_sheets_prints_one_sided() {
+        use craft_print::Duplex::{LongEdge, Off, ShortEdge};
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 8})).unwrap();
+        for (sequence, duplex, expected) in [
+            (json!("odd"), json!(null), Off),
+            (json!("even"), json!("auto"), Off),
+            (json!("odd"), json!("longEdge"), LongEdge),
+            (json!("even"), json!("shortEdge"), ShortEdge),
+            (json!("all"), json!("auto"), ShortEdge),
+        ] {
+            let mut sent = None;
+            let params = json!({"print": true, "sequence": sequence, "duplex": duplex});
+            super::print_booklet_with(&mut s, &params, |_, job| {
+                sent = job.duplex;
+                Ok("ok".into())
+            })
+            .unwrap();
+            assert_eq!(sent, Some(expected), "{params}");
+        }
+        // A paper key goes to the queue, on the systems that take one.
+        if craft_print::backend() == Some(craft_print::Backend::Cups) {
+            let mut options = Vec::new();
+            super::print_booklet_with(&mut s, &json!({"print": true, "printer": "Office", "media": "A4"}), |_, job| {
+                options = job.options.clone();
+                Ok("ok".into())
+            })
+            .unwrap();
+            assert!(options.contains(&("media".to_string(), "A4".to_string())), "{options:?}");
+        }
     }
 
     /// Printing sends the booklet's PDF to one job; Automatic two-sided flips on the short edge of a

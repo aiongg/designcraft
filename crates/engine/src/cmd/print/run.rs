@@ -18,7 +18,7 @@ use super::paper::{Ask, Sheets};
 use super::selection::{self, visible_jobs};
 use super::separation::Separation;
 #[cfg(not(target_arch = "wasm32"))]
-use super::separation::{Pages, plates::PlateMaker, traps};
+use super::separation::{self, Pages, plates::PlateMaker, traps};
 use super::{PageOrder, bitmap, build_job, color, groups};
 use crate::cmd::{bad, export};
 #[cfg(not(target_arch = "wasm32"))]
@@ -36,7 +36,7 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
         let order = PageOrder::parse("file.print", p, opts.spreads)?;
         let job = build_job("file.print", p, String::new(), craft_print::backend())?;
         check(p, &job)?;
-        visible_jobs(d, p, &opts, &order)?;
+        visible_jobs(d, &s.cache, p, &opts, &order)?;
         Err(bad("file.print", "printing isn't available on the web: export a PDF and print it"))
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -111,6 +111,7 @@ pub(super) fn print_within(
     #[cfg(windows)]
     let driver_settings = s.active_mut().and_then(|active| active.staged_print_driver_settings.0.take());
     // After the staged settings are taken, so a refused `preset` consumes them too.
+    let base = separation::base(s, p);
     let p = &selection::params(s, p)?;
     let colors = color::ColorPlan::parse("file.print", p)?;
     let p = &colors.apply(p);
@@ -128,7 +129,7 @@ pub(super) fn print_within(
         && let Some(printer) = &base_job.printer
         && !craft_print::cups::media_catalog(printer).sizes.iter().any(|paper| paper.key == *requested)
     {
-        return Err(bad("file.print", "the selected printer does not advertise this paper"));
+        return Err(bad("file.print", "`media`: the selected printer does not advertise this paper"));
     }
     #[cfg(windows)]
     let base_job = {
@@ -138,8 +139,9 @@ pub(super) fn print_within(
     let sheets = Sheets::find("file.print", p, &sheet_keys, Ask::Printer, backend)?;
     let preflight = crate::cmd::preflight::gate(s, "file.print", p)?;
     // In groups of `pagesPerJob`.
-    let jobs = visible_jobs(d, p, &opts, &order)?;
-    let parts: Vec<_> = jobs.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
+    let jobs = visible_jobs(d, &s.cache, p, &opts, &order)?;
+    let mut parts: Vec<_> = jobs.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
+    groups::tell_apart(&mut parts);
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let ink_doc = colors.document(d);
     let inks = separation.inks("file.print", &ink_doc)?;
@@ -178,6 +180,7 @@ pub(super) fn print_within(
     warnings.extend(preflight);
     warnings.extend(colors.warnings().into_iter().map(str::to_owned));
     warnings.extend(selection::plate_warnings(p, &opts)?.into_iter().map(str::to_owned));
+    warnings.extend(separation::left_out(base.as_ref(), p, &separation).map(str::to_owned));
     if jobs.mixed {
         warnings.push(sheet_keys.sizes_differ().to_owned());
     }
@@ -210,7 +213,7 @@ pub(super) fn print_within(
         // On paper, unless none of the job's pages has ink.
         if let Some(sheets) = sheets.as_ref().filter(|_| pdf.pages > 0) {
             let opts = export::options_for("file.print", &params, page_count)?;
-            let made = sheets.make((d, &opts, separation.film), pictures.sources.take().as_deref(), p, &mut pdf, &mut job, backend)?;
+            let made = sheets.make((d, &opts, separation.film), pictures.sources.take().as_deref(), &mut pdf, &mut job)?;
             total_sheets += made.sheets;
             if paper.is_null() {
                 paper = made.paper;
@@ -255,8 +258,8 @@ pub(super) fn print_within(
     if replaced > 0 {
         warnings.push(format!("Graphics are replaced by frames: {replaced} graphics"));
     }
-    if dry && matches!(send, SendData::Optimized(_) | SendData::Proxy) {
-        warnings.push(format!("Images are sent at reduced quality (Send Data: {})", send.label()));
+    if dry && send != SendData::None {
+        warnings.extend(send.warning().map(str::to_owned));
     }
     if bitmap.is_some() {
         let spots = if base_job.grayscale { "grey" } else { "RGB" };
@@ -298,7 +301,7 @@ pub(super) fn print_within(
     out["warnings"] = json!(warnings);
     out["jobs"] = json!(titles);
     out["submissions"] = json!(submissions);
-    out["colour"] = colors.describe(&s.doc()?.doc, &opts);
+    out["colour"] = colors.describe(&s.doc()?.doc);
     Ok(out)
 }
 

@@ -1,7 +1,9 @@
 //! The Print dialog, driven as a user drives it.
 
 use super::super::table_layout_kit as kit;
-use super::{print_params, print_seed, settings::stored_form};
+use super::print_params;
+use super::print_seed;
+use super::settings::{stored_form, to_store};
 use crate::DesignApp;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
@@ -243,6 +245,7 @@ fn print_spreads_disables_sequence_and_reports_sheet_count() {
 /// dialog shows lengths: every value of each key, beside a different choice of the others each time.
 #[test]
 fn stored_settings_survive_the_dialog() {
+    let mut app = kit::app(1, false);
     let values: &[(&str, &[Value])] = &[
         ("copies", &[json!(1), json!(7), json!(999)]),
         ("collate", &[json!(true), json!(false)]),
@@ -324,10 +327,13 @@ fn stored_settings_survive_the_dialog() {
             given["spreads"] = json!(true);
             given["sequence"] = json!("all");
         }
-        let mut d = crate::dialogs::Dialog::new("print", json!({}));
+        let mut d = crate::dialogs::Dialog::new("print", json!({"section": "output"}));
         d.unit = unit;
+        d.fields.insert(super::DOCUMENT.into(), crate::object_style_dialog::document_key(&app));
         print_seed(&mut d, &given);
-        let back = stored_form(&print_params(&d));
+        // As the dialog does before it shows the draft and before it stores it.
+        super::separations::settle(&mut app, &mut d, super::separations::PlacedInks::Known);
+        let back = to_store(&d, &print_params(&d));
         for (key, value) in given.as_object().unwrap() {
             let expected = if key == "marks" { whole(value) } else { value.clone() };
             assert_eq!(back[key], expected, "`{key}` in {unit:?} of {given}");
@@ -348,6 +354,7 @@ fn save_keeps_the_settings_and_the_dialog_opens_on_them() {
     kit::click(&mut h, CHECK, "Collate", 0);
     kit::click(&mut h, RADIO, "Range:", 0);
     kit::type_and_commit_named_like(&mut h, "Pages", 0, "2-3");
+    assert_eq!(print_params(kit::draft(&h))["pages"], "2-3");
     kit::click(&mut h, BUTTON, "Save", 0);
     assert!(h.state().ui.dialog.is_none(), "Save closes the dialog");
     assert!(kit::journal(&h, "file.print").is_empty(), "nothing is printed");
@@ -572,6 +579,70 @@ fn simulate_overprint_names_the_spots_it_converts() {
     }
 }
 
+/// What is set for an ink counts only while the job makes plates, and never blocks it where no field shows it.
+#[test]
+fn ink_settings_apply_to_plates_only() {
+    let mut app = kit::app(1, false);
+    let mut draft = |fields: Value| super::draft(&mut app, fields);
+    // A Screening choice the control channel makes needs no showing of the dialog.
+    let d = draft(json!({"colorMode": "separations", "screening": "60/600"}));
+    let params = print_params(&d);
+    let inks = params["inks"].as_array().unwrap();
+    assert!(inks.len() == 4 && inks.iter().all(|ink| ink["frequency"] == 60), "{params}");
+    assert!(super::refusal(&draft(json!({"colorMode": "separations", "screening": "70/600"}))).is_some());
+
+    let too_coarse = json!([{"ink": "Black", "frequency": "5"}, {"ink": "Cyan", "print": false}]);
+    let d = draft(json!({"colorMode": "separations", "inks": too_coarse}));
+    assert!(super::refusal(&d).unwrap().1.contains("Black"));
+    for fields in
+        [json!({"colorMode": "rgb", "inks": too_coarse}), json!({"colorMode": "separations", "separationsOutput": "proof", "inks": too_coarse})]
+    {
+        let d = draft(fields.clone());
+        assert!(super::refusal(&d).is_none(), "{fields}");
+        assert_eq!(to_store(&d, &print_params(&d))["inks"], json!([{"ink": "Cyan", "print": false}]), "what can be stored stays: {fields}");
+    }
+    // Nothing shows an ink that isn't in the document.
+    let d = draft(json!({"colorMode": "separations", "section": "output", "inks": [{"ink": "Gone", "frequency": "5"}]}));
+    assert!(super::refusal(&d).is_none());
+}
+
+/// The ink list by keyboard: arrows go through the inks, Space flips one, Right reaches its frequency, Enter keeps the text and
+/// doesn't print, and Tab leaves the list.
+#[test]
+fn the_ink_list_works_by_keyboard() {
+    use egui::{Event, Key, Modifiers};
+    let mut app = kit::app(1, false);
+    let d = super::draft(&mut app, json!({"colorMode": "separations", "section": "output"}));
+    app.ui.dialog = Some(d);
+    let mut h = kit::harness(app);
+    let focused = |h: &egui_kittest::Harness<'_, DesignApp>, name: &str| {
+        h.query_by(|node| node.is_focused() && node.label().as_deref() == Some(name)).is_some()
+    };
+    let press = |h: &mut egui_kittest::Harness<'_, DesignApp>, key: Key| {
+        kit::key(h, key, Modifiers::NONE);
+        kit::steps(h, 2);
+    };
+    for tabs in 0.. {
+        if focused(&h, "Cyan") {
+            break;
+        }
+        assert!(tabs < 60, "Tab reaches the list");
+        press(&mut h, Key::Tab);
+    }
+    press(&mut h, Key::ArrowDown);
+    assert!(focused(&h, "Magenta"));
+    press(&mut h, Key::Space);
+    press(&mut h, Key::ArrowRight);
+    assert!(focused(&h, "Frequency: Magenta"));
+    kit::event(&mut h, Event::Text("80".to_owned()));
+    press(&mut h, Key::Enter);
+    let params = print_params(kit::draft(&h));
+    assert_eq!(params["inks"], json!([{"ink": "Magenta", "print": false, "frequency": 80}]));
+    assert!(kit::journal(&h, "file.print").is_empty(), "Enter in the field prints nothing");
+    press(&mut h, Key::Tab);
+    assert!(!["Cyan", "Magenta", "Frequency: Magenta", "Angle: Magenta"].iter().any(|name| focused(&h, name)), "Tab leaves the list");
+}
+
 /// The Ink Manager opened from Print gives the draft back, on OK and on Cancel, and the ink list shows its edits.
 #[test]
 fn the_ink_manager_returns_to_the_print_dialog() {
@@ -586,8 +657,14 @@ fn the_ink_manager_returns_to_the_print_dialog() {
         kit::click(&mut h, BUTTON, "Ink Manager…", 0);
         kit::steps(&mut h, 3);
         assert_eq!(kit::draft(&h).id, crate::ink_manager::ID);
+        // Cyan's plate, the first row, is switched off.
+        h.state_mut().ui.dialog.as_mut().unwrap().fields["rows"][0]["print"] = json!(false);
+        kit::steps(&mut h, 1);
         kit::click(&mut h, BUTTON, button, 0);
         kit::steps(&mut h, 3);
+        let cyan = h.state_mut().session.execute("file.printInks", &json!({})).unwrap()["inks"][0]["print"].clone();
+        assert_eq!(cyan, button == "Cancel", "{button}");
+        assert_eq!(kit::draft(&h).fields["_inkList"][0]["print"], cyan, "the list shows the document's setting after {button}");
         let d = kit::draft(&h);
         assert_eq!((d.id.as_str(), d.s("copies"), d.s("colorMode")), ("print", "3".to_owned(), "separations".to_owned()), "{button}");
     }
@@ -630,23 +707,6 @@ fn every_layout_prints_until_one_is_unticked() {
     kit::click(&mut h, CHECK, "Wide", 0);
     let left = print_params(kit::draft(&h))["layouts"].clone();
     assert!(left.as_array().is_some_and(|names| names.len() == 1 && !names.contains(&json!("Wide"))), "{left}");
-}
-
-/// Refresh replaces a queue the system no longer has, says so, and drops what was chosen for it; choosing another printer
-/// drops it too.
-#[test]
-fn a_printer_that_is_gone_is_replaced_with_its_choices() {
-    let mut app = kit::app(1, false);
-    let mut d = crate::dialogs::Dialog::new("print", json!({"printer": "No such queue", "media": "A4", "driverOptions": {"Tray": "Two"}}));
-    super::host::refresh(&mut app, &mut d);
-    assert_ne!(d.s("printer"), "No such queue");
-    assert!(d.fields.contains_key("printers"));
-    assert!(d.s("status").contains("No such queue"), "{}", d.s("status"));
-    assert!(!d.fields.contains_key("media") && !d.fields.contains_key("driverOptions"));
-
-    d.fields.insert("media".into(), json!("A4"));
-    d.set_field("printer", json!("New queue"));
-    assert!(!d.fields.contains_key("media"), "a paper belongs to the queue it was picked for");
 }
 
 /// Output Resolution takes input only for the choice that uses it, and the dialog says so; page groups with collated
@@ -751,6 +811,103 @@ fn a_job_has_a_bleed_and_slug_of_its_own() {
     assert_eq!((settings.bleed, settings.slug), ([9.0, 9.0, 12.0, 5.0], [28.0; 4]));
 }
 
+/// Selects what the `nth` field named like `part` holds and types `text` over it one key at a time.
+fn type_by_key(h: &mut egui_kittest::Harness<'_, DesignApp>, part: &str, nth: usize, text: &str) {
+    {
+        let mut fields = h.query_all_by_label_contains(part).filter(|node| kit::FIELD.contains(&node.accesskit_node().role()));
+        fields.nth(nth).unwrap_or_else(|| panic!("no field named like {part:?}")).scroll_to_me();
+    }
+    kit::steps(h, 2);
+    kit::click_named_like(h, kit::FIELD, part, nth);
+    kit::key(h, egui::Key::A, egui::Modifiers::COMMAND);
+    for key in text.chars() {
+        kit::event(h, egui::Event::Text(key.to_string()));
+        kit::steps(h, 2);
+    }
+}
+
+/// Linked sides stay linked through text that is no measure yet, for the bleed and the slug, in Print and in Export PDF. Sides
+/// set apart from outside come apart, and stay so through such text.
+#[test]
+fn linked_sides_stay_together_while_typing() {
+    let params = |h: &egui_kittest::Harness<'_, DesignApp>| {
+        let mut p = json!({});
+        crate::dialogs::marks_bleed::params(kit::draft(h), &mut p);
+        p
+    };
+    for print in [true, false] {
+        let mut h = marks_section(true);
+        if !print {
+            crate::dialogs::cancel(h.state_mut());
+            crate::dialogs::open_pdf_export(h.state_mut());
+        }
+        let d = h.state_mut().ui.dialog.as_mut().unwrap();
+        d.fields.insert("bleed".into(), json!(false));
+        d.fields.insert("slug".into(), json!(true));
+        kit::steps(&mut h, 3);
+        for (nth, group) in [(0, "bleed"), (1, "slug")] {
+            type_by_key(&mut h, "Top", nth, "5 mm");
+            let sides: Vec<f64> = params(&h)[group].as_array().unwrap().iter().map(|n| n.as_f64().unwrap()).collect();
+            assert!(sides.len() == 4 && sides.iter().all(|side| (side - 14.173).abs() < 0.001), "{group}, print {print}: {sides:?}");
+        }
+        h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("bleedBottom".into(), json!("2 mm"));
+        kit::steps(&mut h, 3);
+        type_by_key(&mut h, "Top", 0, "7 mm");
+        let sides: Vec<i64> = params(&h)["bleed"].as_array().unwrap().iter().map(|n| (n.as_f64().unwrap() / 72.0 * 25.4).round() as i64).collect();
+        assert_eq!(sides, [7, 2, 5, 5], "print {print}");
+    }
+}
+
+/// Include Slug Area ticked on the document's own amounts is the document's slug, however the unit rounds them; an own amount
+/// leaves the other sides exactly the document's.
+#[test]
+fn the_documents_slug_is_known_in_every_unit() {
+    let slug = [28.0, 8.504, 14.173_228, 100.0 / 7.0];
+    let mut doc = (*kit::app(1, false).session.active().unwrap().doc).clone();
+    doc.settings.slug = slug;
+    for unit in designcraft_geom::Unit::ALL {
+        let mut d = crate::dialogs::Dialog::new("print", json!({"slug": true}));
+        d.unit = unit;
+        crate::dialogs::marks_bleed::open(&mut d, Some(&doc));
+        // The rows put what they show into the draft.
+        for (side, points) in ["Top", "Bottom", "Inside", "Outside"].iter().zip(slug) {
+            d.fields.insert(format!("slug{side}"), json!(designcraft_geom::format_measure(points, unit)));
+        }
+        assert_eq!(print_params(&d)["slug"], true, "{unit:?}");
+        d.fields.insert("slugTop".into(), json!("90 pt"));
+        let own: Vec<f64> = print_params(&d)["slug"].as_array().unwrap().iter().map(|n| n.as_f64().unwrap()).collect();
+        assert_eq!(own[1..], slug[1..], "{unit:?}");
+        assert!((own[0] - 90.0).abs() < 1e-6, "{unit:?}: {own:?}");
+    }
+}
+
+/// Without a mark, a weight or offset the command doesn't take can't be seen or changed, so it doesn't stand in the way of the
+/// job; with one, the dialog says which it is. An export remembered from before the limits is such a case.
+#[test]
+fn marks_that_are_off_have_no_say() {
+    let mut app = kit::app(1, false);
+    (app.ui.pdf_export.marks_offset, app.ui.pdf_export.marks_weight) = ("800 pt".into(), "8 pt".into());
+    crate::dialogs::open_pdf_export(&mut app);
+    for (id, key, value) in [("pdfExport", "", Value::Null), ("print", "marksOffset", json!("800 pt")), ("print", "marksWeight", json!("8 pt"))] {
+        if id == "print" {
+            crate::dialogs::open_print(&mut app);
+            app.ui.dialog.as_mut().unwrap().fields.insert(key.into(), value);
+        }
+        let mut d = app.ui.dialog.take().unwrap();
+        let params = |d: &crate::dialogs::Dialog| {
+            let mut p = json!({});
+            crate::dialogs::marks_bleed::params(d, &mut p);
+            p
+        };
+        assert_eq!(crate::dialogs::marks_bleed::check(&d), None, "{id} {key}");
+        app.session.execute("file.exportPdf", &params(&d)).unwrap();
+        d.fields.insert("marksCrop".into(), json!(true));
+        let why = crate::dialogs::marks_bleed::check(&d).expect("a mark needs a weight and offset that can print");
+        assert!(why.contains("weight") || why.contains("offset"), "{why}");
+        assert!(app.session.execute("file.exportPdf", &params(&d)).is_err());
+    }
+}
+
 /// Amounts out of range keep the dialog open on the section, with the limit in the document's unit; the limit itself is
 /// taken, however the unit rounds it.
 #[test]
@@ -802,7 +959,7 @@ fn the_range_takes_every_page_of_one_size() {
     let mut app = sizes_app();
     crate::dialogs::open_print(&mut app);
     let mut h = kit::harness(app);
-    assert!(kit::shows(&h, "Print each page size as its own job"));
+    kit::click(&mut h, CHECK, "Print each page size as its own job", 0);
     kit::click(&mut h, RADIO, "Range:", 0);
     for (typed, selected) in [("1", "1-2, 5"), ("3", "3-4")] {
         kit::type_and_commit_named_like(&mut h, "Pages", 0, typed);
@@ -811,6 +968,13 @@ fn the_range_takes_every_page_of_one_size() {
     }
     assert!(says(&h, "2 pages") && says(&h, "Section page numbers"));
     assert!(!kit::shows(&h, "Print each page size as its own job"), "the range has one size");
+    // The job asks for it only while its check box is there.
+    let app = h.state_mut();
+    for (field, value, asked) in [("range", json!("range"), false), ("range", json!("all"), true), ("parentPages", json!(true), false)] {
+        set(app, field, value);
+        let params = super::job_params(app, app.ui.dialog.as_ref().unwrap());
+        assert_eq!(params["separateSizes"] == true, asked, "{field}: {params}");
+    }
 }
 
 /// A range the engine refuses is said under the field and keeps the dialog open on General without a job.
@@ -819,7 +983,7 @@ fn a_bad_range_prints_nothing() {
     let mut app = kit::app(6, false);
     crate::dialogs::open_print(&mut app);
     let mut jobs = Vec::new();
-    for (range, why) in [("Chap9", "Chap9"), ("5-2", "backwards"), ("1;3", "file.printBooklet")] {
+    for (range, why) in [("Chap9", "Chap9"), ("5-2", "backwards"), ("1;3", "file.printBooklet"), (",", "names no page")] {
         let d = app.ui.dialog.as_mut().unwrap();
         d.fields.insert("range".into(), json!("range"));
         d.fields.insert("pages".into(), json!(range));
@@ -856,14 +1020,879 @@ fn current_page_and_parent_pages_replace_the_range() {
     let params = print_params(kit::draft(&h));
     assert_eq!((&params["parentPages"], &params["pages"]), (&json!(true), &Value::Null));
 
-    // The guides box stands for what the View menu shows when the job is made.
+    // The guides box stands for what the canvas shows when the job is made: the grid only along with the guides.
     kit::click(&mut h, CHECK, "Print Visible Guides and Baseline Grids", 0);
     let guides = |h: &egui_kittest::Harness<'_, DesignApp>| super::job_params(h.state(), kit::draft(h))["guides"].clone();
-    for (rulers, grid) in [(true, false), (false, true), (false, false)] {
+    for (rulers, grid) in [(true, false), (true, true), (false, true), (false, false)] {
         h.state_mut().ui.guides = rulers;
         h.state_mut().ui.baseline_grid = grid;
         kit::steps(&mut h, 2);
-        assert_eq!(guides(&h), json!({"rulers": rulers, "baselineGrid": grid}));
-        assert_eq!(says(&h, "in the View menu to print them"), !rulers && !grid);
+        assert_eq!(guides(&h), json!({"rulers": rulers, "baselineGrid": rulers && grid}));
+        assert_eq!(says(&h, "in the View menu to print them"), !rulers);
     }
+    h.state_mut().ui.guides = true;
+    h.state_mut().ui.screen_mode = crate::ScreenMode::Preview;
+    kit::steps(&mut h, 2);
+    assert_eq!(guides(&h), json!({"rulers": false, "baselineGrid": false}));
+    assert!(says(&h, "in this screen mode"));
+}
+
+/// The stored choice of guides stays through Print and Save, whatever the canvas shows, until its check box changes.
+#[test]
+fn stored_guides_stay_until_their_box_changes() {
+    let mut app = kit::app(1, false);
+    let both = json!({"rulers": true, "baselineGrid": true});
+    app.run("document.outputSettings", json!({"kind": "print", "settings": {"guides": both}})).unwrap();
+    for (rulers, grid) in [(false, false), (false, true), (true, false)] {
+        app.ui.guides = rulers;
+        app.ui.baseline_grid = grid;
+        for print in [false, true] {
+            crate::dialogs::open_print(&mut app);
+            assert!(app.ui.dialog.as_ref().unwrap().b("guidesOn"));
+            if print {
+                finish(&mut app, Ok(sent(&json!({})))).unwrap()
+            } else {
+                save(&mut app).unwrap()
+            };
+            assert_eq!(stored(&mut app)["guides"], both, "guides {rulers}, grid {grid}, print {print}");
+        }
+    }
+    for (on, now) in [(false, Value::Null), (true, json!({"rulers": true, "baselineGrid": false}))] {
+        crate::dialogs::open_print(&mut app);
+        set(&mut app, "guidesOn", json!(on));
+        save(&mut app).unwrap();
+        assert_eq!(stored(&mut app)["guides"], now);
+    }
+}
+
+/// A conversion stored for Leave Unchanged gives way to a mode chosen in the dialog, and the document's own CMYK, stored by
+/// name, is Same as Source.
+#[test]
+fn a_chosen_mode_replaces_a_stored_conversion() {
+    let mut app = kit::app(1, false);
+    let store = |app: &mut DesignApp, settings: Value| {
+        app.run("document.outputSettings", json!({"kind": "print", "settings": settings})).unwrap();
+        crate::dialogs::open_print(app);
+    };
+    store(&mut app, json!({"output": {"conversion": "destination", "destination": designcraft_color::cms::SRGB}}));
+    let d = app.ui.dialog.as_mut().unwrap();
+    assert_eq!(print_params(d)["output"]["conversion"], "destination", "kept while colors are left unchanged");
+    d.fields.insert("colorMode".into(), json!("cmyk"));
+    let mut params = print_params(d);
+    assert!(params.get("output").is_none(), "{params}");
+    params["dryRun"] = json!(true);
+    assert_eq!(app.session.execute("file.print", &params).unwrap()["colour"]["mode"], "cmyk");
+
+    let own = designcraft_engine::cmd::DOCUMENT_CMYK;
+    store(&mut app, json!({"colorMode": "cmyk", "colorManagement": {"profile": own}}));
+    let d = app.ui.dialog.as_ref().unwrap();
+    assert_eq!(d.s("printerProfile"), "");
+    assert_eq!(print_params(d)["colorManagement"], json!({"handling": "app"}));
+}
+
+/// Stores `settings` with the active document as a file from elsewhere has them, checked by nobody.
+fn store_unchecked(app: &mut DesignApp, settings: &Value) {
+    let settings = designcraft_doc::OutputParams(settings.as_object().unwrap().clone());
+    app.session
+        .edit(|doc, _| {
+            doc.settings.output.set(designcraft_doc::OutputKind::Print, Some(settings));
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// Presses Save on the open draft.
+fn save(app: &mut DesignApp) -> Result<Value, String> {
+    app.ui.dialog.as_mut().unwrap().fields.insert("save".into(), json!(true));
+    crate::dialogs::confirm(app)
+}
+
+/// Changes one field of the open draft as the control channel does.
+fn set(app: &mut DesignApp, key: &str, value: Value) {
+    app.ui.dialog.as_mut().unwrap().set_field(key, value);
+}
+
+/// What a job that was sent gives back.
+fn sent(extra: &Value) -> Value {
+    let mut result = json!({"printer": "Office", "pages": 3, "warnings": [], "skippedHidden": 0});
+    result.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    result
+}
+
+/// Ends the job of the open draft with `result`, as the spooler would.
+fn finish(app: &mut DesignApp, result: Result<Value, String>) -> Result<Value, String> {
+    let d = app.ui.dialog.take().unwrap();
+    let params = super::job_params(app, &d);
+    super::finish(app, d, &params, result)
+}
+
+/// A stored member this build doesn't know or refuses stays in the document through Save and Print while its control says
+/// what it said when the dialog opened; the dialog names each of them.
+#[test]
+fn a_refused_stored_value_survives_save() {
+    let lost = json!({"copies": 4, "duplex": "sideways", "fromLater": {"a": [1]}, "colorMode": "cmyk", "colorManagement": {"profile": "Press 9"}});
+    for print in [false, true] {
+        let mut app = kit::app(1, false);
+        store_unchecked(&mut app, &lost);
+        crate::dialogs::open_print(&mut app);
+        let status = app.ui.dialog.as_ref().unwrap().s("status");
+        for key in ["duplex", "fromLater", "colorManagement"] {
+            assert!(status.contains(key), "{key} is named: {status}");
+        }
+        set(&mut app, "copies", json!(5));
+        if print {
+            finish(&mut app, Ok(sent(&json!({})))).unwrap()
+        } else {
+            save(&mut app).unwrap()
+        };
+        let kept = stored(&mut app);
+        assert_eq!(kept["copies"], 5);
+        for key in ["duplex", "fromLater", "colorMode", "colorManagement"] {
+            assert_eq!(kept[key], lost[key], "{key} stays as stored");
+        }
+    }
+
+    let mut app = kit::app(1, false);
+    store_unchecked(&mut app, &lost);
+    crate::dialogs::open_print(&mut app);
+    for (key, value) in [("duplex", "off"), ("colorMode", "rgb")] {
+        set(&mut app, key, json!(value));
+    }
+    save(&mut app).unwrap();
+    let kept = stored(&mut app);
+    assert_eq!((&kept["duplex"], &kept["colorMode"]), (&json!("off"), &json!("rgb")));
+    assert!(kept["colorManagement"].get("profile").is_none(), "the profile was for the mode it was stored with: {kept}");
+    assert_eq!(kept["fromLater"], lost["fromLater"], "no control stands for it");
+}
+
+/// A value for each setting a document keeps that isn't its default.
+fn good(key: &str) -> Value {
+    match key {
+        "spreads" | "bleed" | "compressImages" | "tagged" | "textAsBlack" | "grayscale" | "reverseOrder" | "asBitmap" => json!(true),
+        "collate" => json!(false),
+        "marks" => json!({"crop": true}),
+        "standard" => json!("x4"),
+        "compression" => json!({"color": {"ppi": 200}}),
+        "output" => json!({"conversion": "destination", "destination": designcraft_color::cms::SRGB}),
+        "flatten" => json!("medium"),
+        "copies" => json!(4),
+        "duplex" => json!("longEdge"),
+        "scaling" => json!("exact"),
+        "colorMode" => json!("gray"),
+        "colorManagement" => json!({"handling": "printer"}),
+        "sequence" => json!("odd"),
+        "sendData" => json!("proxy"),
+        "outputResolution" => json!(300),
+        "fonts" => json!("complete"),
+        "bitmapResolution" => json!(150),
+        "pagesPerJob" => json!(5),
+        "slug" | "nonPrinting" | "allSpotsToProcess" | "negative" | "simulateOverprint" => json!(true),
+        "printBlankPages" => json!(false),
+        "layers" => json!("all"),
+        "guides" => json!({"rulers": true}),
+        "inks" => json!([{"ink": "Cyan", "print": false}]),
+        "flip" => json!("both"),
+        "plateResolution" => json!(1200),
+        "separationsOutput" => json!("proof"),
+        "trapping" => json!("builtIn"),
+        "dotShape" => json!("diamond"),
+        "paper" => json!({"size": "a5"}),
+        "orientation" => json!("landscape"),
+        "position" => json!("topLeft"),
+        "scale" => json!({"width": 50}),
+        "tile" => json!({"mode": "auto"}),
+        "thumbnails" => json!({"perSheet": 9}),
+        _ => panic!("give `{key}` a good value here"),
+    }
+}
+
+/// A refusal of the command names its key first, so Print and Save show the section with the row it is about.
+#[test]
+fn each_refusal_leads_to_the_section_of_its_row() {
+    let mut app = kit::app(2, false);
+    for (job, section) in [
+        (json!({"parentPages": ["Nope"]}), "general"),
+        (json!({"layouts": ["flatten"]}), "general"),
+        (json!({"layers": "secret"}), "general"),
+        (json!({"guides": {"flatten": true}}), "general"),
+        (json!({"paper": {"size": "marks"}}), "setup"),
+        (json!({"paper": {"size": "a5"}, "tile": {"mode": "auto"}}), "setup"),
+        (json!({"thumbnails": {"perSheet": 7}}), "setup"),
+        (json!({"slug": "wide"}), "marksAndBleed"),
+        (json!({"marks": {"type": "round"}}), "marksAndBleed"),
+        (json!({"colorMode": "gray", "flip": "diagonal"}), "output"),
+        (json!({"colorMode": "separations", "plateResolution": 600, "inks": [{"ink": "Cyan", "frequency": 400}]}), "output"),
+        (json!({"colorMode": "separations", "inks": [{"ink": "Cyan", "angle": "steep"}]}), "output"),
+        (json!({"colorMode": "separations", "inks": [{"ink": "Cyan", "dotShape": "star"}]}), "output"),
+        (json!({"colorMode": "separations", "dotShape": "star"}), "output"),
+        (json!({"colorMode": "separations", "trapping": "inRip"}), "output"),
+        (json!({"scaling": "marks"}), "setup"),
+        (json!({"flatten": "marks"}), "output"),
+        (json!({"sendData": "copies"}), "graphics"),
+        (json!({"colorManagement": {"handling": "copies"}}), "colorManagement"),
+    ] {
+        let mut dry = job.clone();
+        dry["dryRun"] = json!(true);
+        let why = app.session.execute("file.print", &dry).expect_err(&job.to_string()).to_string();
+        assert_eq!(super::named_section(&why).map(|spec| spec.id), Some(section), "{job}: {why}");
+    }
+}
+
+/// A stored setting this build refuses goes once any control changes what its group comes out as: its own, one that excludes
+/// it, or the one that says whether it applies. Until then it stays.
+#[test]
+fn a_refused_setting_gives_way_to_every_control_of_its_group() {
+    let (alone, gray, rgb) = (json!({}), json!({"colorMode": "gray"}), json!({"colorMode": "rgb"}));
+    let (plates, exact) = (json!({"colorMode": "separations"}), json!({"scaling": "exact"}));
+    // The setting, what is stored for it and beside it, and the field that changes with its new value.
+    for (key, lost, beside, field, value) in [
+        ("paper", json!({"size": "foolscap"}), &alone, "paperSize", json!("printer:Own")),
+        ("tile", json!({"mode": "spiral"}), &exact, "thumbnails", json!(true)),
+        ("inks", json!([{"ink": "Cyan", "density": 2}]), &plates, "inks", json!([{"ink": "Cyan", "print": false}])),
+        ("allSpotsToProcess", json!("yes"), &plates, "allSpotsToProcess", json!(true)),
+        ("separationsOutput", json!("film"), &alone, "separationsOutput", json!("proof")),
+        ("plateResolution", json!(1), &alone, "plateResolution", json!(300)),
+        ("flip", json!("diagonal"), &gray, "flip", json!("horizontal")),
+        ("flip", json!("diagonal"), &gray, "colorMode", json!("cmyk")),
+        ("negative", json!("yes"), &gray, "negative", json!(true)),
+        ("simulateOverprint", json!("yes"), &rgb, "simulateOverprint", json!(true)),
+        ("trapping", json!("inRip"), &plates, "trapping", json!("builtIn")),
+        ("dotShape", json!("star"), &plates, "dotShape", json!("line")),
+    ] {
+        let mut app = kit::app(1, false);
+        let mut settings = beside.clone();
+        settings[key] = lost.clone();
+        store_unchecked(&mut app, &settings);
+        crate::dialogs::open_print(&mut app);
+        let status = app.ui.dialog.as_ref().unwrap().s("status");
+        assert!(status.contains(key), "{key} is named: {status}");
+        set(&mut app, "copies", json!(5));
+        save(&mut app).unwrap();
+        let kept = stored(&mut app);
+        assert_eq!((&kept["copies"], &kept[key]), (&json!(5), &lost), "{key} stays as stored");
+
+        crate::dialogs::open_print(&mut app);
+        set(&mut app, field, value);
+        save(&mut app).unwrap();
+        assert_ne!(stored(&mut app)[key], lost, "{key} gives way to {field}");
+    }
+}
+
+/// Every setting a document keeps is in one group, so none is forgotten when the settings are stored.
+#[test]
+fn every_stored_setting_is_in_one_group() {
+    for key in designcraft_engine::cmd::print_stored_keys() {
+        assert_eq!(super::settings::GROUPS.iter().flat_map(|group| group.iter()).filter(|other| *other == key).count(), 1, "{key}");
+    }
+}
+
+/// The settings that decide together what the colors print as.
+const COLOR: [&str; 14] = [
+    "colorMode",
+    "grayscale",
+    "output",
+    "colorManagement",
+    "textAsBlack",
+    "inks",
+    "allSpotsToProcess",
+    "flip",
+    "negative",
+    "plateResolution",
+    "separationsOutput",
+    "simulateOverprint",
+    "trapping",
+    "dotShape",
+];
+
+/// A field that changes what the draft writes for the group of `key`, with values to try; none for a setting without a
+/// control.
+fn edits(key: &str) -> Option<(&'static str, [Value; 2])> {
+    let on_off = [json!(true), json!(false)];
+    Some(match key {
+        key if COLOR.contains(&key) => ("colorMode", [json!("rgb"), json!("gray")]),
+        "spreads" | "sequence" => ("spreads", on_off),
+        "bleed" => ("bleed", on_off),
+        "marks" => ("marksPageInfo", on_off),
+        "standard" => ("standard", [json!("x1a"), json!("none")]),
+        "compressImages" => ("compressImages", on_off),
+        "flatten" => ("flatten", [json!("low"), json!("")]),
+        "copies" => ("copies", [json!(7), json!(8)]),
+        "collate" => ("collate", on_off),
+        "duplex" => ("duplex", [json!("shortEdge"), json!("off")]),
+        "scaling" | "scale" => ("scaling", [json!("exact"), json!("shrinkToFit")]),
+        "tile" => ("tile", [json!("auto"), json!("off")]),
+        "thumbnails" => ("thumbnails", on_off),
+        "paper" => ("paperSize", [json!("paper:a5"), json!("paper:a4")]),
+        "orientation" => ("orientation", [json!("portrait"), json!("auto")]),
+        "position" => ("position", [json!("topLeft"), json!("center")]),
+        "slug" => ("slug", on_off),
+        "layers" => ("layers", [json!("all"), json!("visible")]),
+        "nonPrinting" => ("nonPrinting", on_off),
+        "printBlankPages" => ("printBlankPages", on_off),
+        "guides" => ("guidesOn", on_off),
+        "reverseOrder" => ("reverseOrder", on_off),
+        "sendData" => ("sendData", [json!("none"), json!("all")]),
+        "outputResolution" => ("outputResolution", [json!(450), json!(500)]),
+        "fonts" => ("fonts", [json!("complete"), json!("subset")]),
+        "asBitmap" => ("asBitmap", on_off),
+        "bitmapResolution" => ("bitmapResolution", [json!(450), json!(500)]),
+        "pagesPerJob" => ("splitJobs", on_off),
+        "compression" | "tagged" => return None,
+        _ => panic!("say here what changes `{key}`"),
+    })
+}
+
+/// The settings that decide something together with `key`, itself among them: written here once more, so a mistake in the
+/// dialog's own groups shows.
+fn together_with(key: &'static str) -> Vec<&'static str> {
+    for group in [&COLOR[..], &["spreads", "sequence"], &["scaling", "scale", "tile", "thumbnails"]] {
+        if group.contains(&key) {
+            return group.to_vec();
+        }
+    }
+    vec![key]
+}
+
+/// Stored settings for [`save_writes_the_groups_that_changed_and_no_others`].
+struct Variant {
+    /// The setting whose group is looked at.
+    key: &'static str,
+    settings: Value,
+    /// The settings the dialog names as it opens, because it shows something else.
+    named: Vec<&'static str>,
+    /// The field that changes the group, when it isn't that of [`edits`].
+    edit: Option<(&'static str, [Value; 2])>,
+}
+
+fn variants() -> Vec<Variant> {
+    let mut out = Vec::new();
+    let mut add = |key, settings, named: &[&'static str]| out.push(Variant { key, settings, named: named.to_vec(), edit: None });
+    for key in designcraft_engine::cmd::print_stored_keys().iter().copied() {
+        let mut settings = json!({ key: good(key) });
+        match key {
+            // They apply to some color modes, and to pages with a scale of their own.
+            "flip" | "negative" | "simulateOverprint" => settings["colorMode"] = json!("gray"),
+            "trapping" => settings["colorMode"] = json!("separations"),
+            "tile" => settings["scaling"] = json!("exact"),
+            _ => {}
+        }
+        add(key, settings, &[]);
+        add(key, json!({ key: null }), &[]);
+        // Off, or its value for none; for the others it is a value of the wrong type.
+        let takes_false = good(key).is_boolean() || matches!(key, "standard" | "flatten" | "marks" | "guides");
+        add(key, json!({ key: false }), if takes_false { &[] } else { std::slice::from_ref(&key) });
+        let mut strange = vec![json!({"fromLater": 1}), json!(["fromLater"]), json!("fromLater"), json!(-7)];
+        if let Value::Object(mut members) = good(key) {
+            members.insert("fromLater".into(), json!([1]));
+            strange.push(Value::Object(members));
+        }
+        for value in strange {
+            // The dialog has no control for `tagged` and none for a flattener of its own: it hands on what is stored.
+            let handed_on = key == "tagged" || (key == "flatten" && value.is_object());
+            add(key, json!({ key: value }), if handed_on { &[] } else { std::slice::from_ref(&key) });
+        }
+    }
+    let to_srgb = json!({"conversion": "destination", "destination": designcraft_color::cms::SRGB});
+    add("spreads", json!({"spreads": true, "sequence": "odd"}), &["sequence"]);
+    add("colorMode", json!({"colorMode": "cmyk", "output": to_srgb}), &["output"]);
+    add("colorMode", json!({"colorMode": "cmyk", "output": {"conversion": "none"}}), &[]);
+    add("colorMode", json!({"colorMode": "cmyk", "output": {"destination": "  "}, "colorManagement": {"profile": "  "}}), &[]);
+    add("colorMode", json!({"colorMode": "cmyk", "grayscale": "yes"}), &["grayscale"]);
+    add("colorMode", json!({"colorMode": "later", "grayscale": true}), &["colorMode"]);
+    add("colorMode", json!({"colorManagement": {"handling": "later"}, "grayscale": true}), &["colorManagement"]);
+    let printer = json!({"handling": "printer"});
+    add("colorMode", json!({"colorMode": "cmyk", "grayscale": true, "colorManagement": printer}), &["grayscale"]);
+    add("outputResolution", json!({"outputResolution": 9600}), &["outputResolution"]);
+    add("bitmapResolution", json!({"bitmapResolution": "high"}), &["bitmapResolution"]);
+    add("standard", json!({"standard": ""}), &[]);
+    add("standard", json!({"standard": "  "}), &[]);
+    add("copies", json!({"copies": 0}), &[]);
+    // The dialog would write its neighbor in another way, so it shows when the two become one group.
+    add("colorMode", json!({"standard": -7, "colorMode": "gray"}), &["standard"]);
+    add("colorMode", json!({"colorMode": "separations", "output": to_srgb}), &["output"]);
+    add("inks", json!({"colorMode": "separations", "inks": [{"ink": "Cyan", "frequency": 85}, {"ink": "Black"}]}), &[]);
+    // What a job leaves out says nothing in a mode that has no traps, nor do round dots.
+    add("trapping", json!({"colorMode": "cmyk", "trapping": "off", "dotShape": "round"}), &[]);
+    add("trapping", json!({"colorMode": "cmyk", "trapping": "builtIn"}), &["trapping"]);
+    add("scaling", json!({"scaling": "shrinkToFit", "scale": {"width": 50}}), &["scaling"]);
+    add("thumbnails", json!({"scale": {"width": 50}, "thumbnails": {"perSheet": 4}}), &["scale"]);
+    add("thumbnails", json!({"scaling": "exact", "tile": {"mode": "auto"}, "thumbnails": {"perSheet": 4}}), &["scaling", "tile"]);
+    let own_paper = Variant {
+        key: "paper",
+        settings: json!({"paper": {"size": "a5"}}),
+        named: Vec::new(),
+        edit: Some(("paperSize", [json!("printer:Own"), json!("printer:Other")])),
+    };
+    // PDF/X leaves the conversion into sRGB out, so the printer may handle the colors: valid only beside the standard.
+    let beside = Variant {
+        key: "colorManagement",
+        settings: json!({"standard": "x4", "output": to_srgb}),
+        named: Vec::new(),
+        edit: Some(("colorHandling", [json!("printer"), json!("app")])),
+    };
+    // 0.088 mm, and an edit that the third decimal shows.
+    let weight = json!({"marks": {"crop": true, "weight": 0.088 * 72.0 / 25.4}});
+    let thinner = Variant { key: "marks", settings: weight, named: Vec::new(), edit: Some(("marksWeight", [json!("0.089 mm"), json!("0.087 mm")])) };
+    out.extend([own_paper, beside, thinner]);
+    out
+}
+
+/// What Save leaves of the stored settings, against the rule: a group stays as it is stored, byte for byte, unless the draft
+/// gives it another result, and then it is what the draft says. Whether the window was drawn in between, and what else was
+/// edited, makes no difference. Whatever passes the dialog's own checks can be saved, and the dialog opens naming the
+/// settings it shows otherwise, and no others.
+#[test]
+fn save_writes_the_groups_that_changed_and_no_others() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Edit {
+        Another,
+        Own,
+        Undone,
+    }
+
+    let mut h = kit::harness(kit::app(3, false));
+    for Variant { key, settings, named, edit: own } in variants() {
+        let group = together_with(key);
+        let edits = own.or_else(|| edits(key));
+        for edit in [Edit::Another, Edit::Own, Edit::Undone] {
+            for drawn in [false, true] {
+                let Some((field, values)) = edits.clone().or((edit == Edit::Another).then_some(("", [Value::Null, Value::Null]))) else { continue };
+                let context = format!("{settings}, {edit:?}, drawn {drawn}");
+                let app = h.state_mut();
+                store_unchecked(app, &settings);
+                crate::dialogs::open_print(app);
+                // What Save writes: the guides are those the canvas shows.
+                let of_group = |app: &DesignApp| {
+                    let d = app.ui.dialog.as_ref().unwrap();
+                    let params = to_store(d, &super::job_params(app, d));
+                    group
+                        .iter()
+                        .filter(|key| !params[**key].is_null())
+                        .map(|key| ((*key).to_owned(), params[*key].clone()))
+                        .collect::<serde_json::Map<_, _>>()
+                };
+                let opened = app.ui.dialog.as_ref().unwrap().clone();
+                let before = of_group(app);
+                let said = opened.s("status");
+                for key in settings.as_object().unwrap().keys() {
+                    assert_eq!(said.contains(&format!("`{key}` (")), named.contains(&key.as_str()), "{context}: `{key}` in {said}");
+                }
+                if edit != Edit::Another {
+                    set(app, field, values[0].clone());
+                    if of_group(app) == before {
+                        set(app, field, values[1].clone());
+                    }
+                    assert_ne!(of_group(app), before, "{context}: an edit");
+                }
+                if edit == Edit::Undone {
+                    set(app, field, opened.fields.get(field).cloned().unwrap_or_default());
+                }
+                let (other, value) = if key == "duplex" { ("fonts", "complete") } else { ("duplex", "off") };
+                set(app, other, json!(value));
+                if drawn {
+                    kit::steps(&mut h, 2);
+                }
+                let app = h.state_mut();
+                let draft = of_group(app);
+                save(app).unwrap_or_else(|why| panic!("{context}: {why}"));
+                let after = stored(app);
+                assert_eq!(after[other], value, "{context}");
+                let left: serde_json::Map<String, Value> =
+                    group.iter().filter_map(|key| Some(((*key).to_owned(), after.get(*key)?.clone()))).collect();
+                let (of_it, beside): (Vec<_>, Vec<_>) = settings.as_object().unwrap().iter().partition(|(key, _)| group.contains(&key.as_str()));
+                let kept = || of_it.iter().map(|(key, value)| ((*key).clone(), (*value).clone())).collect();
+                let expected = if edit == Edit::Own { draft } else { kept() };
+                assert_eq!(left, expected, "{context}");
+                for (key, value) in beside {
+                    assert_eq!(&after[key], value, "{context}: `{key}` is of another group");
+                }
+                if drawn {
+                    kit::steps(&mut h, 1);
+                }
+            }
+        }
+    }
+}
+
+/// Of two stored settings that contradict each other, the one the dialog doesn't show has no effect when the other one
+/// changes.
+#[test]
+fn a_kept_partner_does_not_come_alive() {
+    let to_srgb = json!({"conversion": "destination", "destination": designcraft_color::cms::SRGB});
+    for (settings, named, field, value, partner) in [
+        (json!({"spreads": true, "sequence": "odd"}), "sequence", "spreads", json!(false), "all"),
+        (json!({"colorMode": "cmyk", "output": to_srgb}), "output", "colorMode", json!("unchanged"), ""),
+        (json!({"colorMode": "separations", "output": to_srgb}), "output", "colorMode", json!("unchanged"), ""),
+        (json!({"scale": {"width": 50}, "thumbnails": {"perSheet": 4}}), "scale", "thumbnails", json!(false), ""),
+    ] {
+        let mut app = kit::app(3, false);
+        store_unchecked(&mut app, &settings);
+        crate::dialogs::open_print(&mut app);
+        let status = app.ui.dialog.as_ref().unwrap().s("status");
+        assert!(status.contains(&format!("`{named}` (contradicts")), "{status}");
+        set(&mut app, field, value);
+        let left = |settings: &Value| settings.get(named).filter(|v| !v.is_null()).map_or(json!(""), Value::clone);
+        assert_eq!(left(&print_params(app.ui.dialog.as_ref().unwrap())), partner);
+        save(&mut app).unwrap();
+        assert_eq!(left(&stored(&mut app)), partner);
+    }
+}
+
+/// What the dialog shows as it is stored is no news, also when it is written as a blank or beside a mode that rules it out.
+#[test]
+fn a_setting_that_says_nothing_is_not_reported() {
+    for settings in [
+        json!({"colorMode": "cmyk", "output": {"conversion": "none"}}),
+        json!({"output": {"destination": ""}}),
+        json!({"standard": ""}),
+        json!({"marks": true}),
+        json!({"grayscale": true}),
+        json!({"duplex": null}),
+        // A default the job leaves out, and other ways to write what the dialog shows.
+        json!({"layers": "visiblePrintable", "nonPrinting": false, "printBlankPages": true, "guides": false}),
+        json!({"guides": true}),
+        json!({"orientation": "auto", "position": "center", "paper": {"size": "default"}}),
+        json!({"paper": {"size": "custom", "width": "auto", "height": 500, "offset": 0, "gap": 0, "transverse": false}}),
+        json!({"scale": {"width": 100}}),
+        json!({"scaling": "exact", "tile": {"mode": "manual", "overlap": 5}}),
+        json!({"scaling": "exact", "tile": {"mode": "autoJustified"}}),
+        json!({"tile": {"mode": "off"}}),
+        json!({"bleed": 9, "slug": false}),
+        json!({"bleed": [0, 0, 0, 0], "slug": 0}),
+        json!({"slug": 12}),
+        json!({"marks": {"registration": true, "type": "default"}}),
+        json!({"flip": "none", "negative": false, "simulateOverprint": false, "inks": []}),
+        json!({"colorMode": "gray", "inks": [{"ink": "Black"}, {"ink": "Cyan", "angle": 15.5, "print": null}]}),
+    ] {
+        let mut app = kit::app(1, false);
+        store_unchecked(&mut app, &settings);
+        crate::dialogs::open_print(&mut app);
+        assert_eq!(app.ui.dialog.as_ref().unwrap().s("status"), "", "{settings}");
+    }
+}
+
+/// Settings a later version stores in shapes this one reads only in part are named, and marks shown as far as they are
+/// known; a change of one control takes only its own group.
+#[test]
+fn settings_understood_in_part_stay_until_their_control_changes() {
+    let later = json!({"marks": {"crop": true, "fold": true}, "bleed": {"top": 9}, "pageNumbering": "section", "printer": "Press"});
+    let mut app = kit::app(1, false);
+    app.print_dialog.spooler = spooler(two_printers);
+    store_unchecked(&mut app, &later);
+    crate::dialogs::open_print(&mut app);
+    let d = app.ui.dialog.as_ref().unwrap();
+    for key in ["marks", "bleed", "pageNumbering", "printer"] {
+        assert!(d.s("status").contains(key), "{key} is named: {}", d.s("status"));
+    }
+    assert_eq!((d.b("marksCrop"), d.b("bleed")), (true, false));
+    // With the printers there, the draft has a printer of its own.
+    let mut h = kit::harness(app);
+    let app = h.state_mut();
+    assert_eq!(app.ui.dialog.as_ref().unwrap().s("printer"), "Office");
+    save(app).unwrap();
+    let kept = stored(app);
+    for key in ["marks", "bleed", "pageNumbering", "printer"] {
+        assert_eq!(kept[key], later[key], "`{key}`");
+    }
+    crate::dialogs::open_print(app);
+    set(app, "marksPageInfo", json!(true));
+    save(app).unwrap();
+    let kept = stored(app);
+    assert_eq!((&kept["marks"]["crop"], &kept["marks"]["pageInfo"], kept["marks"].get("fold")), (&json!(true), &json!(true), None));
+    assert_eq!(kept["bleed"], later["bleed"]);
+}
+
+/// The draft belongs to the document it was opened on: with another one active it neither prints nor stores, shows
+/// nothing of the other one, and works again once its own is back.
+#[test]
+fn a_draft_is_not_stored_in_another_document() {
+    let mut app = kit::app(1, false);
+    crate::dialogs::open_print(&mut app);
+    set(&mut app, "copies", json!(7));
+    set(&mut app, "section", json!("summary"));
+    app.run("file.new", json!({"pages": 2})).unwrap();
+    app.run("layout.createAlternate", json!({"name": "Wide", "width": 900, "height": 600})).unwrap();
+    let mut h = kit::harness(app);
+    assert!(says(&h, "The active document changed") && !says(&h, "Mark weight"), "no summary of the other document");
+    let app = h.state_mut();
+    assert!(save(app).is_err());
+    assert!(crate::dialogs::confirm(app).is_err());
+    assert!(kit::journal(&h, "file.print").is_empty());
+    let app = h.state_mut();
+    assert!(stored(app).is_null(), "the other document has no print settings");
+    app.run("file.activate", json!({"index": 0})).unwrap();
+    assert!(stored(app).is_null());
+    save(app).unwrap();
+    assert_eq!(stored(app)["copies"], 7);
+}
+
+/// A row shows the value that prints, however the control channel wrote it.
+#[test]
+fn a_number_in_a_text_row_shows() {
+    let mut app = kit::app(4, false);
+    let given = json!({"range": "range", "pages": 3, "marksCrop": true, "marksWeight": 0.5, "flatten": 150, "scaling": "", "copies": "2"});
+    app.ui.dialog = Some(super::draft(&mut app, given));
+    let before = print_params(app.ui.dialog.as_ref().unwrap());
+    let mut h = kit::harness(app);
+    let shows = |h: &egui_kittest::Harness<'_, DesignApp>, part: &str, text: &str| {
+        let mut found = h.query_all_by_label_contains(part).filter(|node| kit::FIELD.contains(&node.accesskit_node().role()));
+        assert!(found.any(|node| node.value().as_deref() == Some(text)), "{part} shows {text}");
+    };
+    shows(&h, "Pages", "3");
+    shows(&h, "Copies", "2");
+    go(&mut h, "Setup");
+    let fit = h.query_all_by_label_contains("Scale To Fit").find(|node| node.accesskit_node().role() == Role::RadioButton);
+    assert_eq!(fit.expect("the option").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+    go(&mut h, "Marks and Bleed");
+    shows(&h, "Weight", "0.5 pt");
+    go(&mut h, "Output");
+    shows(&h, "Transparency Flattener", "150");
+    assert_eq!(print_params(kit::draft(&h)), before, "showing the values changes none");
+}
+
+/// A value a row has no place for shows as it is, for the refusal to be about, and `false` where a menu has no choice for
+/// none is the default, in the row and in the job.
+#[test]
+fn a_value_a_row_cannot_hold_shows_or_is_the_default() {
+    for copies in [json!("abc"), json!(2.5), json!(5000)] {
+        let mut app = kit::app(1, false);
+        app.ui.dialog = Some(super::draft(&mut app, json!({"copies": copies, "duplex": false, "sendData": false, "flatten": false})));
+        let mut h = kit::harness(app);
+        let shown = copies.as_str().map_or_else(|| copies.to_string(), str::to_owned);
+        let is_shown =
+            |node: egui_kittest::Node<'_>| kit::FIELD.contains(&node.accesskit_node().role()) && node.value().as_deref() == Some(shown.as_str());
+        assert!(h.query_all_by_label_contains("Copies").any(is_shown), "Copies shows {shown}");
+        let params = print_params(kit::draft(&h));
+        assert_eq!((&params["duplex"], &params["sendData"], &params["flatten"]), (&json!("default"), &json!("all"), &json!(false)));
+        assert_eq!(super::refusal(kit::draft(&h)).map(|(section, _)| section.id), Some("general"));
+        kit::type_and_commit_named_like(&mut h, "Copies", 0, "3");
+        assert_eq!(print_params(kit::draft(&h))["copies"], 3);
+        assert!(super::refusal(kit::draft(&h)).is_none());
+    }
+}
+
+/// A spooler with these queues, for a test.
+fn spooler(printers: fn(&str) -> Option<super::super::print_controls::Printers>) -> super::super::print_controls::Spooler {
+    super::super::print_controls::Spooler { printers, ..Default::default() }
+}
+
+fn two_printers(_: &str) -> Option<super::super::print_controls::Printers> {
+    Some(super::super::print_controls::Printers { names: vec!["Office".into(), "Press".into()], default: Some("Office".into()) })
+}
+
+/// Any change of the draft takes a refusal away, another printer as much as a setting, and it doesn't come back.
+#[test]
+fn another_printer_takes_the_refusal_away() {
+    let mut app = kit::app(1, false);
+    app.print_dialog.spooler = spooler(two_printers);
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    assert_eq!(kit::draft(&h).s("printer"), "Office", "the system's default");
+    set(h.state_mut(), "marksCrop", json!(true));
+    set(h.state_mut(), "marksWeight", json!("abc"));
+    kit::steps(&mut h, 2);
+    kit::click(&mut h, BUTTON, "Print", 0);
+    kit::steps(&mut h, 2);
+    let why = "Enter the mark weight as a measure.";
+    assert!(says(&h, why));
+    kit::pick_named_like(&mut h, "Printer", 0, "Press");
+    kit::steps(&mut h, 2);
+    let d = kit::draft(&h);
+    assert_eq!((d.s("printer"), d.s("status"), d.s("statusSection")), ("Press".to_owned(), String::new(), String::new()));
+    assert!(!says(&h, why));
+}
+
+/// A lookup that fails keeps the printers, the printer and what was chosen for it, and says so. A printer that is gone
+/// is replaced only when Refresh asked, and a paper goes once the queue says it lacks it.
+#[test]
+fn a_failed_lookup_changes_nothing() {
+    let mut app = kit::app(1, false);
+    app.print_dialog.spooler = spooler(two_printers);
+    app.ui.dialog = Some(super::draft(&mut app, json!({"printer": "Press", "driverOptions": {"Tray": "Two"}})));
+    let mut h = kit::harness(app);
+    h.state_mut().print_dialog.spooler = spooler(|_| None);
+    kit::click(&mut h, BUTTON, "Refresh", 0);
+    kit::steps(&mut h, 2);
+    let d = kit::draft(&h);
+    assert_eq!((d.s("printer"), &d.fields["printers"]), ("Press".to_owned(), &json!(["Office", "Press"])));
+    assert!(d.fields.contains_key("driverOptions"));
+    assert!(says(&h, "The printers could not be read"));
+
+    h.state_mut().print_dialog.spooler = spooler(|_| Some(super::super::print_controls::Printers { names: vec!["Office".into()], default: None }));
+    kit::click(&mut h, BUTTON, "Refresh", 0);
+    kit::steps(&mut h, 2);
+    let d = kit::draft(&h);
+    assert_eq!(d.s("printer"), "Office");
+    assert!(d.s("status").contains("Press") && !d.fields.contains_key("driverOptions"), "{}", d.s("status"));
+
+    // Picked for the job, a printer the first list lacks stays; the one used last gives way to the default.
+    for (given, expected) in [(json!({"printer": "Hidden"}), "Hidden"), (json!({}), "Office")] {
+        let mut app = kit::app(1, false);
+        app.ui.print_printer = "Gone".into();
+        app.print_dialog.spooler = spooler(two_printers);
+        app.ui.dialog = Some(super::draft(&mut app, given));
+        let h = kit::harness(app);
+        assert_eq!(kit::draft(&h).s("printer"), expected);
+    }
+}
+
+/// Naming the printer the draft has is a choice of it too: it stays when the list, which comes later, lacks it. Null leaves
+/// the printer or the paper out, and is never a name.
+#[test]
+fn a_printer_named_again_is_chosen_and_null_is_none() {
+    let mut app = kit::app(1, false);
+    app.ui.print_printer = "Hidden".into();
+    app.print_dialog.spooler = spooler(two_printers);
+    crate::dialogs::open_print(&mut app);
+    set(&mut app, "printer", json!("Hidden"));
+    let mut h = kit::harness(app);
+    assert_eq!(kit::draft(&h).s("printer"), "Hidden");
+
+    set(h.state_mut(), "media", Value::Null);
+    set(h.state_mut(), "printer", Value::Null);
+    kit::steps(&mut h, 2);
+    let d = kit::draft(&h);
+    assert_eq!((&print_params(d)["printer"], print_params(d).get("media").filter(|v| !v.is_null())), (&Value::Null, None));
+    assert_eq!(d.s("status"), "");
+
+    let given = json!({"printer": null, "media": null, "copies": null});
+    let app = h.state_mut();
+    app.ui.print_printer = String::new();
+    let draft = super::draft(app, given);
+    app.ui.dialog = Some(draft);
+    kit::steps(&mut h, 2);
+    let d = kit::draft(&h);
+    assert_eq!((d.s("printer"), d.s("status"), &print_params(d)["copies"]), ("Office".to_owned(), String::new(), &json!(1)));
+}
+
+/// A chosen paper keeps its row while the queue can't say what it offers, and goes, with a word about it, once the queue
+/// says it lacks it.
+#[cfg(unix)]
+#[test]
+fn a_paper_the_queue_lacks_is_dropped_and_said() {
+    let mut app = kit::app(1, false);
+    app.print_dialog.spooler = super::super::print_controls::Spooler { papers: |_| None, ..spooler(two_printers) };
+    app.ui.dialog = Some(super::draft(&mut app, json!({"printer": "Press", "media": "A4", "section": "setup"})));
+    let mut h = kit::harness(app);
+    assert_eq!(print_params(kit::draft(&h))["media"], "A4");
+    assert!(kit::picker_shows(&h, "Paper Size", "Printer: A4") && says(&h, "paper sizes could not be read"));
+    let letter = |_: &str| {
+        let mut papers = super::super::print_controls::Papers::default();
+        papers.add("Letter", (612.0, 792.0));
+        Some(papers)
+    };
+    h.state_mut().print_dialog.spooler = super::super::print_controls::Spooler { papers: letter, ..spooler(two_printers) };
+    kit::click(&mut h, BUTTON, "Retry", 0);
+    kit::steps(&mut h, 2);
+    let d = kit::draft(&h);
+    assert_eq!(print_params(d)["media"], Value::Null);
+    assert!(d.s("status").contains("A4"), "{}", d.s("status"));
+}
+
+/// A layout the document no longer has is refused on General, whatever its name reads like, and has a tick to take away.
+#[test]
+fn a_layout_that_is_gone_is_refused_on_general() {
+    let mut app = kit::app(1, false);
+    for name in ["Gone", "flatten"] {
+        app.ui.dialog = Some(super::draft(&mut app, json!({"range": "layouts", "layouts": [name], "section": "output"})));
+        assert!(crate::dialogs::confirm(&mut app).is_err());
+        let d = app.ui.dialog.as_ref().unwrap();
+        assert_eq!(d.s("section"), "general", "{name}");
+        assert!(d.s("status").contains(name), "{}", d.s("status"));
+    }
+    let h = kit::harness(app);
+    assert!(h.query_by_role_and_label(Role::CheckBox, "flatten").is_some());
+    assert_eq!(super::named_section("file.print: `layouts`: no layout `flatten`").map(|spec| spec.id), Some("general"));
+    assert_eq!(super::named_section("the spooler is busy").map(|spec| spec.id), None);
+}
+
+/// A job that was sent keeps its settings and says what it left out or changed; one that failed, also after some of its
+/// parts went out, keeps the dialog open and stores nothing.
+#[test]
+fn a_sent_job_stores_and_reports_and_a_failed_one_does_neither() {
+    let mut app = kit::app(1, false);
+    crate::dialogs::open_print(&mut app);
+    set(&mut app, "copies", json!(3));
+    for why in ["file.print: printer offline", "file.print: The spooler acknowledged 1 of 2 jobs before an error: printer offline"] {
+        assert!(finish(&mut app, Err(why.into())).is_err());
+        assert_eq!(app.ui.dialog.as_ref().unwrap().s("status"), why);
+        assert!(stored(&mut app).is_null(), "{why}");
+    }
+    finish(&mut app, Ok(sent(&json!({"warnings": ["Text is overset"], "skippedHidden": 2})))).unwrap();
+    assert_eq!(stored(&mut app)["copies"], 3);
+    let alert = app.ui.dialog.take().expect("the warnings show");
+    assert_eq!(alert.id, "alert");
+    assert!(alert.s("message").contains("Text is overset") && alert.s("message").contains('2'), "{}", alert.s("message"));
+    assert!(app.ui.status.contains("Submitted"), "{}", app.ui.status);
+    let announced = app.ui.status_announce.take().unwrap();
+    assert!(announced.contains("Submitted") && announced.contains("Text is overset"), "{announced}");
+
+    crate::dialogs::open_print(&mut app);
+    finish(&mut app, Ok(sent(&json!({})))).unwrap();
+    assert!(app.ui.dialog.is_none(), "nothing to report, nothing in the way");
+}
+
+/// A printer or a layout may be named like one of our words: the Summary leaves names as they are.
+#[test]
+fn the_summary_leaves_names_alone() {
+    let mut app = kit::app(1, false);
+    app.ui.language = "de".into();
+    assert_ne!(crate::i18n::tr("de", "None"), "None", "the catalog has the word");
+    let d = super::draft(&mut app, json!({"printer": "None", "section": "summary"}));
+    let rows = (super::section("summary").unwrap().rows)(&mut app, &d);
+    let printer = rows.iter().find(|row| row.key == "summary.printer").expect("the printer's line");
+    assert!(format!("{:?}", printer.kind).contains("\"None\""), "{:?}", printer.kind);
+}
+
+/// PDF output settings stored with the document convert the colours although the dialog has no control for them: Output and
+/// Color Management say so, and the printer can't be left to determine the colours until a mode replaces them.
+#[test]
+fn a_stored_conversion_is_said_and_rules_the_printer_out() {
+    let mut app = kit::app(1, false);
+    let press = designcraft_color::cms::GENERIC_CMYK;
+    let settings = json!({"output": {"conversion": "destination", "destination": press}});
+    app.run("document.outputSettings", json!({"kind": "print", "settings": settings})).unwrap();
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    go(&mut h, "Output");
+    assert!(says(&h, press), "Output names the destination");
+    go(&mut h, "Color Management");
+    assert!(says(&h, "converted twice"));
+    let refused = |h: &mut egui_kittest::Harness<'_, DesignApp>, mode: &str| {
+        let fields = &mut h.state_mut().ui.dialog.as_mut().unwrap().fields;
+        fields.insert("colorHandling".into(), json!("printer"));
+        fields.insert("colorMode".into(), json!(mode));
+        kit::steps(h, 3);
+        super::refusal(kit::draft(h)).map(|(section, _)| section.id)
+    };
+    assert_eq!(refused(&mut h, "unchanged"), Some("colorManagement"));
+    assert!(!says(&h, "sends them unchanged"));
+    assert_eq!(refused(&mut h, "rgb"), None, "the mode replaces the stored conversion");
+    assert!(says(&h, "writes the pages in sRGB"));
+}
+
+/// A PDF standard that writes every colour as CMYK converts them as the stored settings do, and grey pages name no profile.
+#[test]
+fn the_notes_say_what_the_file_holds() {
+    let mut app = kit::app(1, false);
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    let set = |h: &mut egui_kittest::Harness<'_, DesignApp>, fields: &[(&str, &str)]| {
+        for (key, value) in fields {
+            h.state_mut().ui.dialog.as_mut().unwrap().fields.insert((*key).into(), json!(value));
+        }
+        kit::steps(h, 3);
+    };
+    go(&mut h, "Output");
+    assert!(!says(&h, "the colors are written in"));
+    set(&mut h, &[("standard", "x1a")]);
+    assert!(says(&h, "the colors are written in the document's CMYK"));
+    set(&mut h, &[("colorMode", "gray")]);
+    assert!(!says(&h, "the colors are written in"), "gray pictures are in no CMYK profile");
+    set(&mut h, &[("colorMode", "unchanged"), ("colorHandling", "printer")]);
+    assert_eq!(super::refusal(kit::draft(&h)).map(|(section, _)| section.id), Some("colorManagement"));
+    set(&mut h, &[("colorMode", "gray")]);
+    assert!(super::refusal(kit::draft(&h)).is_none(), "pictures are sent without the standard");
+    go(&mut h, "Color Management");
+    assert!(says(&h, "gray pictures"));
 }

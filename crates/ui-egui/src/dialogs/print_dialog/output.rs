@@ -54,7 +54,11 @@ fn seed(d: &mut Dialog, p: &Value) {
     color::output_seed(d, p);
     separations::seed(d, p);
     trapping::seed(d, p);
-    seed_field(d, p, "standard");
+    // Every value but a name prints without a standard.
+    if let Some(standard) = p.get("standard").filter(|v| !v.is_null()) {
+        let name = standard.as_str().filter(|name| !name.trim().is_empty()).unwrap_or("none");
+        d.fields.insert("standard".into(), json!(name));
+    }
     match p.get("flatten") {
         Some(Value::Bool(false)) => {
             d.fields.insert("flatten".into(), json!(""));

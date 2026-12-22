@@ -1557,6 +1557,10 @@ pub struct Document {
     /// threshold, at most one for each. Not saved.
     #[serde(skip)]
     pub alpha_outlines: Vec<Arc<AlphaOutline>>,
+    /// How many of the last `spreads` are parent spreads laid out to print ([`Self::with_parent_pages`]). Not saved, so no
+    /// file can have any.
+    #[serde(skip)]
+    pub laid_parents: usize,
     /// Hyperlinks (Window → Interactive → Hyperlinks).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hyperlinks: Vec<Hyperlink>,

@@ -4,8 +4,9 @@
 //! The dialog's fields have the names of the `file.print` keys. `inks` holds the job's own settings, its
 //! `frequency` and `angle` as typed; the document's come from `file.printInks`, kept in `_inkList`. The
 //! Screening menu (`screening`) stands for the frequencies and the resolution together and is no key of
-//! its own. A setting stays in its field while the color mode has no use for it; the job's
-//! parameters carry only what applies.
+//! its own. A setting stays in its field while the color mode has no use for it. The job's parameters
+//! carry `inks`, `flip`, `negative` and `simulateOverprint` only where they apply, `plateResolution` and
+//! `separationsOutput` always, and `dotShape` unless it is round; Save keeps the inks also where the job leaves them out ([`stored`]).
 
 use craft_ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind};
 use craft_ui::runtime::env::Label;
@@ -36,6 +37,8 @@ const LIST: &str = "_inkList";
 const DOCUMENT_ALL: &str = "_documentAllSpots";
 /// What Simulate Overprint does to the document's spot inks, translated; null when there is nothing to say.
 const OVERPRINT_NOTE: &str = "_overprintNote";
+/// Whether All Spots to Process was stored with the document, so it stays the job's own.
+const OWN_ALL: &str = "_ownAllSpots";
 /// The Screening menu's choice the inks were last read as.
 const SCREENING_SHOWN: &str = "_screening";
 
@@ -110,6 +113,20 @@ impl Entry {
         Some(Value::Object(out))
     }
 
+    /// Without the numbers and the shape `file.print` refuses.
+    fn usable(mut self) -> Self {
+        if !frequency_fits(&self.frequency) {
+            self.frequency.clear();
+        }
+        if !angle_fits(&self.angle) {
+            self.angle.clear();
+        }
+        if !preparation::is_shape(&self.shape) {
+            self.shape.clear();
+        }
+        self
+    }
+
     /// Whether it is about `ink` of `list`: by name, or a process ink in any case unless a spot has that name.
     fn is_for(&self, ink: &Ink, list: &[Ink]) -> bool {
         self.ink == ink.name
@@ -170,6 +187,11 @@ fn resolution(d: &Dialog) -> f64 {
     d.n("plateResolution").unwrap_or(DEFAULT_PRINT_PLATE_RESOLUTION)
 }
 
+/// Whether the pages are made from plates.
+pub(super) fn from_plates(d: &Dialog) -> bool {
+    mode(d) == "separations" || (takes_overprint(d) && d.b("simulateOverprint"))
+}
+
 /// The id of a preset in the Screening menu.
 fn preset_id((lpi, dpi): (f64, f64)) -> String {
     format!("{lpi}/{dpi}")
@@ -205,53 +227,117 @@ fn pick_screening(entries: &mut Vec<Entry>, list: &[Ink], picked: &str) -> Optio
     preset.map(|(_, dpi)| dpi)
 }
 
-/// Makes the draft consistent before its rows are made, and reads the inks where the list shows. Returns
-/// what to say through the polite live region.
-pub(super) fn settle(app: &mut DesignApp, ctx: &egui::Context, d: &mut Dialog) -> Option<String> {
-    let separations = mode(d) == "separations";
-    let document_all = app.session.active()?.doc.inks.all_to_process;
-    // The document's setting shows until the job has one of its own.
-    let own = d.fields.get("allSpotsToProcess").and_then(Value::as_bool).filter(|own| d.fields.get(DOCUMENT_ALL) != Some(&json!(own)));
-    d.fields.insert(DOCUMENT_ALL.into(), json!(document_all));
-    d.fields.insert("allSpotsToProcess".into(), json!(own.unwrap_or(document_all)));
+/// Gives the preset `picked`, which stands for every ink, to the inks of placed graphics that joined
+/// `before` in `now` and have no screen of their own. Returns whether there were any.
+fn give_preset(entries: &mut Vec<Entry>, before: &[Ink], now: &[Ink], picked: &str) -> bool {
+    let Some((lpi, _)) = PRINT_SCREEN_PRESETS.into_iter().find(|preset| preset_id(*preset) == picked) else { return false };
+    let mut given = false;
+    for ink in now.iter().filter(|ink| ink.kind == "other" && !before.iter().any(|known| known.name == ink.name)) {
+        let entry = entry_for(entries, ink, now);
+        if entry.frequency.trim().is_empty() && entry.angle.trim().is_empty() {
+            entry.frequency = lpi.to_string();
+            given = true;
+        }
+    }
+    given
+}
+
+/// Whether `picked` is a choice of the Screening menu; empty for none.
+fn is_screening(picked: &str) -> bool {
+    matches!(picked, "" | "default" | "custom") || PRINT_SCREEN_PRESETS.into_iter().any(|preset| preset_id(preset) == picked)
+}
+
+/// The Screening menu's choice for the job's `own` settings on `list`. The presets have round dots.
+fn screening_shown(d: &Dialog, own: &[Entry], list: &[Ink]) -> String {
+    let shown = screening(own, list, resolution(d));
+    if (shown != "default" || document_screens(list)) && preparation::shaped(d, own) { "custom".into() } else { shown }
+}
+
+/// Has the placed files of a job of plates read in the background, and checks the job for the notes above
+/// the ink list, where they show. Returns what to say through the polite live region.
+pub(super) fn check_job(app: &mut DesignApp, ctx: &egui::Context, d: &mut Dialog) -> Option<String> {
+    super::document(app, d)?;
+    if mode(d) != "separations" {
+        return None;
+    }
+    preparation::read_placed(app, ctx, d);
     if d.s("section") != super::output::SECTION.id {
         return None;
     }
-    if takes_overprint(d) {
-        let doc = &app.session.active()?.doc;
+    preparation::settle(app, d)
+}
+
+/// How far to go for the spot inks of placed graphics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PlacedInks {
+    /// Those found so far, without reading a file: for every pass.
+    Known,
+    /// Those of every file, for a job that reads the files next.
+    Read,
+}
+
+impl PlacedInks {
+    /// The value of `placedInks`.
+    pub(super) const fn id(self) -> &'static str {
+        match self {
+            PlacedInks::Known => "known",
+            PlacedInks::Read => "read",
+        }
+    }
+}
+
+/// Makes the draft consistent before its rows or its parameters are made: lists the inks where the list
+/// shows, a Screening choice waits for them or `placed` graphics are read, and gives them that choice.
+/// Returns what to say through the polite live region.
+pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog, placed: PlacedInks) -> Option<String> {
+    let separations = mode(d) == "separations";
+    let document_all = super::document(app, d)?.doc.inks.all_to_process;
+    // The document's setting shows until the job has one of its own.
+    let own = d.fields.get("allSpotsToProcess").and_then(Value::as_bool).filter(|_| own_all(d));
+    d.fields.insert(DOCUMENT_ALL.into(), json!(document_all));
+    d.fields.insert("allSpotsToProcess".into(), json!(own.unwrap_or(document_all)));
+    let in_output = d.s("section") == super::output::SECTION.id;
+    if in_output && takes_overprint(d) {
+        let doc = &super::document(app, d)?.doc;
         let note = simulate_note(doc, |text| tr(&app.ui.language, text).to_owned());
         d.fields.insert(OVERPRINT_NOTE.into(), json!(note));
     }
-    if !separations {
+    let picked = d.s("screening");
+    if !separations || !is_screening(&picked) {
         return None;
     }
-    let said = preparation::settle(app, ctx, d);
-    let listed = app.session.execute("file.printInks", &json!({"allSpotsToProcess": d.b("allSpotsToProcess")})).ok()?;
+    // The first time, any choice but the default was made for the draft.
+    let waits = d.fields.get(SCREENING_SHOWN).map_or(!matches!(picked.as_str(), "" | "default"), |shown| *shown != json!(picked));
+    if !waits && !in_output && placed == PlacedInks::Known {
+        return None;
+    }
+    let asked = json!({"allSpotsToProcess": d.b("allSpotsToProcess"), "placedInks": placed.id()});
+    let listed = app.session.execute("file.printInks", &asked).ok()?;
     let before = d.fields.contains_key(LIST).then(|| list(d));
     d.fields.insert(LIST.into(), listed["inks"].clone());
     let (now, mut own) = (list(d), entries(d.fields.get("inks")));
-    let picked = d.s("screening");
-    if d.fields.get(SCREENING_SHOWN).is_some_and(|shown| *shown != json!(picked)) {
+    if waits && picked != screening_shown(d, &own, &now) {
         if let Some(dpi) = pick_screening(&mut own, &now, &picked) {
             d.fields.insert("plateResolution".into(), json!(dpi));
         }
-        if picked != "custom" {
+        if !matches!(picked.as_str(), "" | "custom") {
             d.fields.insert("dotShape".into(), json!("round"));
         }
         d.fields.insert("inks".into(), to_json(&own));
+    } else if let Some(before) = &before
+        && give_preset(&mut own, before, &now, &picked)
+    {
+        d.fields.insert("inks".into(), to_json(&own));
     }
-    let mut shown = screening(&own, &now, resolution(d));
-    if (shown != "default" || document_screens(&now)) && preparation::shaped(d, &own) {
-        shown = "custom".into();
-    }
+    let shown = screening_shown(d, &own, &now);
     d.fields.insert("screening".into(), json!(shown));
     d.fields.insert(SCREENING_SHOWN.into(), json!(shown));
     let names = |list: &[Ink]| list.iter().map(|ink| ink.name.clone()).collect::<Vec<_>>();
     if before.is_none_or(|before| names(&before) == names(&now)) {
-        return said;
+        return None;
     }
     let print = now.iter().filter(|ink| own.iter().find(|entry| entry.is_for(ink, &now)).and_then(|entry| entry.print).unwrap_or(ink.print)).count();
-    said.or_else(|| Some(tr(&app.ui.language, "Ink list updated: {count} inks print").replace("{count}", &print.to_string())))
+    Some(tr(&app.ui.language, "Ink list updated: {count} inks print").replace("{count}", &print.to_string()))
 }
 
 pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
@@ -396,11 +482,6 @@ fn inks_row(lang: &str, d: &Dialog) -> Param {
     .full_width()
 }
 
-/// What a field shows for text that `fits`, or `message`.
-fn fitting(fits: bool, message: &str) -> Validity {
-    if fits { Validity::Ok } else { Validity::Error(Message::new(message.to_owned())) }
-}
-
 fn frequency_fits(typed: &str) -> bool {
     typed.trim().is_empty() || number(typed).is_some_and(|lpi| PRINT_SCREEN_FREQUENCIES.contains(&lpi))
 }
@@ -411,8 +492,8 @@ fn angle_fits(typed: &str) -> bool {
 
 /// The ink list: a print toggle, the name, the type, and the screen's frequency, angle and dot shape. The
 /// fields show the document's values until something is typed, and the shape shows the job's. The table is
-/// one Tab stop: Up and Down move
-/// between inks, Space flips the selected one's toggle, and Right moves into its fields.
+/// one Tab stop: Up and Down move between inks, Space flips the selected one's toggle, and Right moves
+/// into its fields.
 fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[Ink], own: &mut Vec<Entry>, proof: bool) -> egui::Response {
     use columns::{ANGLE, FREQUENCY, NAME, PRINT, SHAPE, TYPE};
     use craft_behavior::{ColumnWidth, Selection, SelectionChange};
@@ -424,6 +505,11 @@ fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[I
     use craft_ui_widgets::table::Table;
     use craft_ui_widgets::text::TextField;
     use std::cell::RefCell;
+
+    /// What a field shows for text that `fits`, or `message`.
+    fn verdict(fits: bool, message: &str) -> Validity<String> {
+        if fits { Validity::Ok } else { Validity::Error(Message::new(message.to_owned())) }
+    }
 
     let text = |s: &str| tr(lang, s).to_owned();
     let columns = vec![
@@ -447,7 +533,7 @@ fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[I
     let picked: RefCell<Vec<(usize, String)>> = RefCell::new(Vec::new());
     let shapes = preparation::shapes(lang);
     let job_shape = fields.text("dotShape").unwrap_or_default().to_owned();
-    let field = |at: usize, name: &str, value: &str, placeholder: String, message: &str, check: fn(&String, &String) -> Validity| {
+    let field = |at: usize, name: &str, value: &str, placeholder: String, message: &str, check: fn(&String, &String) -> Validity<String>| {
         TextField::new(name.replace("{ink}", &list[at].name), Bind::given(value.to_owned()).check_with(message.to_owned(), check))
             .placeholder(placeholder)
             .width_chars(NUMBER_CHARS)
@@ -471,8 +557,10 @@ fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[I
                 _ => text("Placed"),
             };
             let default = ink.frequency.map_or_else(|| "—".to_owned(), |lpi| lpi.to_string());
-            let frequency = field(at, &frequency_name, &entry.frequency, default, &range, |m, text| fitting(frequency_fits(text), m)).id_salt(("print_ink_frequency", at));
-            let angle = field(at, &angle_name, &entry.angle, ink.angle.to_string(), &no_number, |m, text| fitting(angle_fits(text), m)).id_salt(("print_ink_angle", at));
+            let frequency = field(at, &frequency_name, &entry.frequency, default, &range, |message, typed| verdict(frequency_fits(typed), message))
+                .id_salt(("print_ink_frequency", at));
+            let angle = field(at, &angle_name, &entry.angle, ink.angle.to_string(), &no_number, |message, typed| verdict(angle_fits(typed), message))
+                .id_salt(("print_ink_angle", at));
             let note = |before: String, is_angle: bool| {
                 let typed = &typed;
                 move |events: &craft_behavior::EditEvents<String>| {
@@ -529,16 +617,53 @@ pub(super) fn seed(d: &mut Dialog, p: &Value) {
     for key in KEYS {
         seed_field(d, p, key);
     }
+    if p.get("allSpotsToProcess").is_some_and(Value::is_boolean) {
+        d.fields.insert(OWN_ALL.into(), json!(true));
+    }
+}
+
+/// Whether All Spots to Process is the job's own choice, not the document's.
+fn own_all(d: &Dialog) -> bool {
+    d.b(OWN_ALL) || d.fields.get("allSpotsToProcess") != d.fields.get(DOCUMENT_ALL)
+}
+
+/// What the job sets for its inks: nothing where no plates are made, and no screens for a proof, which
+/// has none. An unusable value for an ink that isn't in the list is left out: no field shows it.
+fn job_inks(d: &Dialog) -> Value {
+    if mode(d) != "separations" {
+        return json!([]);
+    }
+    let (list, listed) = (list(d), d.fields.contains_key(LIST));
+    let own = entries(d.fields.get("inks")).into_iter().map(|entry| {
+        if proof(d) {
+            Entry { ink: entry.ink, print: entry.print, ..Entry::default() }
+        } else if listed && !list.iter().any(|ink| entry.is_for(ink, &list)) {
+            entry.usable()
+        } else {
+            entry
+        }
+    });
+    to_json(&own.collect::<Vec<_>>())
+}
+
+/// Adds to `settings`, which are to be stored with the document, what the job leaves out because it has
+/// no use for it now: what is set for its inks.
+pub(super) fn stored(d: &Dialog, settings: &mut Value) {
+    let own: Vec<Entry> = entries(d.fields.get("inks")).into_iter().map(Entry::usable).collect();
+    let own = to_json(&own);
+    if own.as_array().is_some_and(|own| !own.is_empty()) {
+        settings["inks"] = own;
+    }
 }
 
 pub(super) fn params(d: &Dialog, p: &mut Value) {
     p["plateResolution"] = print_choice(d, "plateResolution", json!(DEFAULT_PRINT_PLATE_RESOLUTION));
     p["separationsOutput"] = print_choice(d, "separationsOutput", json!("plates"));
-    let inks = to_json(&entries(d.fields.get("inks")));
+    let inks = job_inks(d);
     if inks.as_array().is_some_and(|inks| !inks.is_empty()) {
         p["inks"] = inks;
     }
-    if let Some(all) = d.fields.get("allSpotsToProcess").filter(|all| all.is_boolean() && d.fields.get(DOCUMENT_ALL) != Some(all)) {
+    if let Some(all) = d.fields.get("allSpotsToProcess").filter(|all| all.is_boolean() && own_all(d)) {
         p["allSpotsToProcess"] = all.clone();
     }
     preparation::params(d, p);
@@ -553,6 +678,9 @@ pub(super) fn params(d: &Dialog, p: &mut Value) {
 
 /// Why these settings can't print, with the color mode and Print as Bitmap.
 pub(super) fn check(d: &Dialog) -> Option<String> {
+    if mode(d) == "separations" && !is_screening(&d.s("screening")) {
+        return Some("Choose one of the Screening menu's settings.".to_owned());
+    }
     let mut job = json!({"colorMode": mode(d), "asBitmap": d.b("asBitmap")});
     params(d, &mut job);
     check_print_separations(&job).err().map(|e| e.to_string())
@@ -581,9 +709,6 @@ pub(super) fn action(app: &mut DesignApp, d: &mut Dialog, id: &str) {
                 manager.held = Some(Box::new(d.clone()));
             }
         }
-        Err(why) => {
-            d.fields.insert("status".into(), json!(why));
-            d.announce_status = true;
-        }
+        Err(why) => super::say(d, why),
     }
 }

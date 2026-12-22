@@ -3,10 +3,11 @@
 
 use std::sync::Arc;
 
+use designcraft_compose::Cache;
 use designcraft_doc::{Document, Fill, Item, ItemId, Shape, SpreadRef, build::NewDocument};
 use designcraft_geom::{Rect, shapes};
 use designcraft_pdf::{
-    Binding, BookletKind, BookletOptions, BookletPlan, BookletSpread, ConflictCode, Face, Marks, PdfError, PdfOptions, page_is_blank, plan_booklet,
+    Binding, BookletKind, BookletOptions, BookletPlan, BookletSpread, ConflictCode, Face, Marks, PdfError, PdfOptions, plan_booklet,
 };
 
 const WIDTH: f64 = 100.0;
@@ -86,10 +87,10 @@ fn every_booklet_reads_in_order_once_folded() {
                         print_blank_spreads,
                         ..Default::default()
                     };
-                    let plan = plan_booklet(&doc, &opts).unwrap();
+                    let plan = plan_booklet(&doc, &Cache::new(), &opts).unwrap();
                     let kept = |pages: Vec<usize>| pages.into_iter().filter(|p| print_blank_pages || ink(*p)).collect::<Vec<_>>();
                     let selected: Vec<_> = [pages.clone(), (0..count).collect()].map(kept).into_iter().filter(|p| !p.is_empty()).collect();
-                    assert_eq!(plan.refusal().is_some(), selected.len() < 2, "{case}");
+                    assert_eq!(plan.refusal().is_some(), selected.is_empty(), "{case}");
                     assert_eq!(plan.parts.iter().map(|p| p.pages.clone()).collect::<Vec<_>>(), selected, "{case}");
                     for (i, pages) in selected.iter().enumerate() {
                         let read = read_through(&plan, i, binding);
@@ -118,7 +119,7 @@ fn creep_closes_the_gap_in_equal_steps_toward_the_innermost_sheet() {
     for (kind, signature_size, space_between) in kinds {
         for (creep, binding) in [-24.0, 0.0, 24.0].into_iter().flat_map(|c| [(c, Binding::Left), (c, Binding::Right)]) {
             let opts = BookletOptions { kind, signature_size, space_between, creep, binding: Some(binding), ..Default::default() };
-            let plan = plan_booklet(&doc, &opts).unwrap();
+            let plan = plan_booklet(&doc, &Cache::new(), &opts).unwrap();
             assert!(plan.refusal().is_none());
             let part = &plan.parts[0];
             let sheets = signature_size.unwrap_or(40) / 4;
@@ -141,13 +142,48 @@ fn creep_that_is_cut_off_or_has_no_effect_is_said() {
     let doc = document(16, true, false, |_| false);
     let codes = |creep: f64, margins: Option<[f64; 4]>, pages: usize| -> Vec<ConflictCode> {
         let opts = BookletOptions { creep, margins, parts: Some(vec![(0..pages).collect()]), ..Default::default() };
-        plan_booklet(&doc, &opts).unwrap().conflicts.iter().map(|c| c.code).collect()
+        plan_booklet(&doc, &Cache::new(), &opts).unwrap().conflicts.iter().map(|c| c.code).collect()
     };
     assert!(codes(24.0, None, 16).is_empty());
     assert!(codes(24.0, Some([0.0, 0.0, 12.0, 12.0]), 16).is_empty());
     assert_eq!(codes(24.0, Some([0.0, 0.0, 12.0, 5.0]), 16), [ConflictCode::CreepClipped]);
     assert!(codes(-24.0, Some([0.0; 4]), 16).is_empty());
     assert_eq!(codes(24.0, Some([0.0; 4]), 4), [ConflictCode::CreepNeedsSheets]);
+    // 200 pt is where the innermost pages, 100 pt wide, are past the fold altogether.
+    assert!(codes(-199.0, None, 16).is_empty());
+    assert_eq!(codes(-200.0, None, 16), [ConflictCode::SpaceBelowCreep]);
+}
+
+/// Marks and the pages moved outward share the margin: it is as wide as the wider of the two.
+#[test]
+fn marks_and_outward_pages_share_the_margin() {
+    let doc = document(16, true, false, |_| false);
+    let left = |crop: bool, creep: f64, margins: Option<[f64; 4]>| {
+        let marks = Marks { crop, offset: 10.0, ..Marks::NONE };
+        let opts = BookletOptions { creep, margins, pdf: PdfOptions { marks, ..Default::default() }, ..Default::default() };
+        let plan = plan_booklet(&doc, &Cache::new(), &opts).unwrap();
+        (plan.parts[0].margins[2], plan.conflicts.iter().map(|c| c.code).collect::<Vec<_>>())
+    };
+    let (marks, creep) = (left(true, 0.0, None).0, left(false, 40.0, None).0);
+    assert!(marks > creep && creep > 0.0);
+    assert_eq!(left(true, 40.0, None).0, marks, "the marks' margin holds the pages");
+    assert_eq!(left(true, 2.0 * marks + 40.0, None).0, marks + 20.0, "pages past the marks widen it");
+    let cut = left(true, 40.0, Some([marks, marks, creep + 1.0, marks])).1;
+    assert_eq!(cut, [ConflictCode::MarksClipped], "the pages still fit");
+}
+
+/// A sheet longer than a PDF page can be is a refusal of its part.
+#[test]
+fn sheets_past_the_longest_pdf_page_are_refused() {
+    let doc = document(4, true, false, |_| true);
+    let codes = |space_between: f64, paper: Option<(f64, f64)>| -> Vec<ConflictCode> {
+        let opts = BookletOptions { kind: BookletKind::TwoUpConsecutive, space_between, paper, ..Default::default() };
+        plan_booklet(&doc, &Cache::new(), &opts).unwrap().conflicts.iter().map(|c| c.code).collect()
+    };
+    assert!(codes(14_400.0 - 2.0 * WIDTH, None).is_empty());
+    assert_eq!(codes(14_401.0 - 2.0 * WIDTH, None), [ConflictCode::SheetTooLarge]);
+    assert_eq!(codes(14_400.0, Some((500.0, 500.0))), [ConflictCode::SpreadScaled], "on paper it is scaled");
+    assert_eq!(codes(0.0, Some((500.0, 14_401.0))), [ConflictCode::SheetTooLarge]);
 }
 
 #[test]
@@ -164,6 +200,8 @@ fn values_no_booklet_can_have_are_refused() {
         // One page too many to impose, and one imposition too many.
         BookletOptions { parts: Some(vec![vec![0; 100_001]]), ..Default::default() },
         BookletOptions { parts: Some(vec![vec![0]; 101]), ..Default::default() },
+        // Each imposition is within the limit, all of them together aren't.
+        BookletOptions { parts: Some(vec![vec![0; 60_000]; 2]), ..Default::default() },
     ];
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1e300, 1e300] {
         hostile.extend([
@@ -176,15 +214,15 @@ fn values_no_booklet_can_have_are_refused() {
     hostile.extend([f64::NAN, f64::INFINITY, 0.0, -5.0].map(|bad| BookletOptions { paper: Some((500.0, bad)), ..Default::default() }));
     hostile.extend([0, 2, 6, 1028, usize::MAX - 3].map(|bad| BookletOptions { signature_size: Some(bad), ..bound() }));
     for opts in hostile {
-        assert!(matches!(plan_booklet(&doc, &opts), Err(PdfError::Unsupported(_))), "{opts:?}");
+        assert!(matches!(plan_booklet(&doc, &Cache::new(), &opts), Err(PdfError::Unsupported(_))), "{opts:?}");
     }
     for page in [8, usize::MAX] {
         let opts = BookletOptions { parts: Some(vec![vec![0, page]]), ..Default::default() };
-        assert!(matches!(plan_booklet(&doc, &opts), Err(PdfError::BadPage(_))));
+        assert!(matches!(plan_booklet(&doc, &Cache::new(), &opts), Err(PdfError::BadPage(_))));
     }
     let mut empty = document(1, false, false, |_| true);
     empty.spreads.clear();
-    assert_eq!(plan_booklet(&empty, &BookletOptions::default()).unwrap().refusal().unwrap().code, ConflictCode::NoPages);
+    assert_eq!(plan_booklet(&empty, &Cache::new(), &BookletOptions::default()).unwrap().refusal().unwrap().code, ConflictCode::NoPages);
 }
 
 /// Pages on hidden spreads are taken out before anything else looks at the pages.
@@ -195,7 +233,7 @@ fn hidden_spreads_are_left_out_of_every_part() {
     let hidden = Arc::make_mut(&mut doc.spreads[1]);
     hidden.hidden = true;
     hidden.pages.iter_mut().for_each(|page| page.height = 90.0);
-    let plan = |parts: Option<Vec<Vec<usize>>>| plan_booklet(&doc, &BookletOptions { parts, ..Default::default() }).unwrap();
+    let plan = |parts: Option<Vec<Vec<usize>>>| plan_booklet(&doc, &Cache::new(), &BookletOptions { parts, ..Default::default() }).unwrap();
     let whole = plan(None);
     assert!(whole.refusal().is_none(), "hidden pages have no say in the page size");
     assert_eq!((whole.parts[0].pages.clone(), whole.skipped_hidden), (vec![0, 3, 4, 5, 6, 7], 2));
@@ -203,32 +241,4 @@ fn hidden_spreads_are_left_out_of_every_part() {
     assert_eq!((some.parts.len(), some.parts[0].pages.clone(), some.skipped_hidden), (1, vec![3, 0], 3));
     let none = plan(Some(vec![vec![1], vec![2]]));
     assert!(none.refusal().unwrap().message.contains("hidden spread"));
-}
-
-/// Blank means nothing paints on the page: an object of the page beside it counts only where it
-/// crosses the edge, and neither a hidden object nor white space counts.
-#[test]
-fn a_page_is_blank_when_nothing_paints_on_it() {
-    let new = NewDocument { width: WIDTH, height: 150.0, pages: 3, ..Default::default() };
-    let rectangle = |doc: &mut Document, x0: f64, x1: f64| {
-        let path = shapes::rectangle(Rect::new(x0, 10.0, x1, 40.0));
-        Item::new(ItemId(doc.alloc()), doc.default_layer(), Shape::Rectangle, path)
-    };
-    // Page 2 is left of page 3 on the second spread; the box ends at `x1` from their shared edge.
-    let blank = |x1: f64, change: &dyn Fn(&mut Item)| {
-        let mut doc = Document::new(&new);
-        let edge = doc.spreads[1].pages[1].x;
-        let mut item = rectangle(&mut doc, edge - 50.0, edge + x1);
-        item.fill = Fill::swatch("[Black]");
-        change(&mut item);
-        doc.insert_item(SpreadRef::Doc(1), item, None).unwrap();
-        (page_is_blank(&doc, 1, 0), page_is_blank(&doc, 1, 1))
-    };
-    assert_eq!(blank(0.0, &|_| {}), (false, true), "touching the edge isn't on the page");
-    assert_eq!(blank(5.0, &|_| {}), (false, false), "crossing it is");
-    assert_eq!(blank(5.0, &|it| it.hidden = true), (true, true));
-    assert_eq!(blank(5.0, &|it| it.nonprinting = true), (true, true));
-    assert_eq!(blank(5.0, &|it| it.fill = Fill::none()), (true, true), "an empty frame prints nothing");
-    let doc = Document::new(&new);
-    assert!(page_is_blank(&doc, 0, 0) && page_is_blank(&doc, 9, 0));
 }

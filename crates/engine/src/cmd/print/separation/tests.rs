@@ -119,6 +119,21 @@ fn a_plate_takes_the_documents_screen_unless_the_job_sets_one() {
     assert_eq!((set["frequency"].as_f64(), set["angle"].as_f64()), (Some(75.0), Some(30.0)));
 }
 
+/// Color bars print on the plates of their own inks and make a plate of an otherwise empty page; registration marks print on
+/// every process plate.
+#[test]
+fn marks_print_on_their_plates() {
+    let job = |marks: Value| json!({"colorMode": "separations", "plateResolution": 150, "marks": marks});
+    let mut s = session(1);
+    assert!(refusal(&mut s, job(json!(false))).contains("no page has ink"));
+    let (_, bars) = printed(&mut s, job(json!({"colorBars": true})));
+    assert_eq!(plates(&bars, 0), ["Cyan", "Magenta", "Yellow", "Black"]);
+    let (_, targets) = printed(&mut s, job(json!({"registration": true})));
+    for ink in ["Cyan", "Magenta", "Yellow", "Black"] {
+        assert!(plates(&targets, 0).contains(&ink), "{ink}: {targets}");
+    }
+}
+
 /// S01 to S04.
 #[test]
 fn each_ink_prints_on_a_grey_page_of_its_own_unless_the_job_or_the_document_leaves_it_out() {
@@ -189,21 +204,22 @@ fn flip_and_negative_turn_plates_and_grey_pages_and_a_blank_page_prints_nothing(
     let corners = [(30.0, 20.0), (150.0, 20.0), (30.0, 100.0), (150.0, 100.0)];
     for mode in ["separations", "gray"] {
         for (at, flip) in ["none", "horizontal", "vertical", "both"].into_iter().enumerate() {
-            for negative in [false, true] {
+            let [positive, negative] = [false, true].map(|negative| {
                 let (pdf, result) = printed(&mut s, json!({"colorMode": mode, "plateResolution": 150, "flip": flip, "negative": negative}));
-                let seen = Seen::new(&pdf, 0);
-                for (corner, point) in corners.into_iter().enumerate() {
-                    let inked = corner == at;
-                    assert!(
-                        if inked != negative { seen.dark(point) } else { seen.paper(point) },
-                        "{mode} {flip} {negative}: {point:?} {:?}",
-                        seen.at(point)
-                    );
-                }
                 if mode == "separations" {
                     assert_eq!(result["pages"], 1, "only page 1's black plate has ink");
                     assert!(mentions(&result, "page 2 has no ink on any printing plate"), "{result}");
                 }
+                Seen::new(&pdf, 0)
+            });
+            for (corner, point) in corners.into_iter().enumerate() {
+                let (shown, turned) = (positive.at(point), negative.at(point));
+                assert!(if corner == at { positive.dark(point) } else { positive.paper(point) }, "{mode} {flip}: {point:?} {shown:?}");
+                // K alone is a dark grey on a grey page, so its negative isn't white.
+                assert!(
+                    shown.iter().zip(turned).all(|(v, n)| (255 - v).abs_diff(n) <= 1),
+                    "{mode} {flip}: {point:?} {shown:?} turns into {turned:?}"
+                );
             }
         }
     }
@@ -221,6 +237,111 @@ fn inked(pdf: &[u8], page: usize, (x, y): (f64, f64)) -> (f64, Vec<u8>) {
         }
     }
     (cut.iter().map(|v| 1.0 - f64::from(*v) / 255.0).sum::<f64>() / cut.len() as f64, cut)
+}
+
+/// The lines of the Summary for `params`, by key.
+fn summary(s: &mut Session, params: &Value) -> std::collections::HashMap<String, String> {
+    let summary = s.execute("file.printSummary", params).unwrap();
+    let lines = summary["groups"].as_array().unwrap().iter().flat_map(|group| group["lines"].as_array().unwrap());
+    lines.map(|line| (line["key"].as_str().unwrap().to_owned(), line["value"].as_str().unwrap().to_owned())).collect()
+}
+
+/// Plates come from a PDF with the document's inks: a setting that makes it RGB is refused beside them, and gives way when it was
+/// stored and the job asks for plates.
+#[test]
+fn nothing_makes_the_pdf_rgb_before_its_plates_are_made() {
+    let mut s = four_inks();
+    let srgb = json!({"conversion": "destination", "destination": designcraft_color::cms::SRGB});
+    for (params, keys) in [
+        (json!({"colorMode": "separations", "output": srgb}), ["`colorMode`", "`output.destination`"]),
+        (json!({"colorMode": "separations", "separationsOutput": "proof", "output": srgb}), ["`colorMode`", "`output.destination`"]),
+        (json!({"colorMode": "separations", "standard": "a2b"}), ["`colorMode`", "`standard`"]),
+        (json!({"colorMode": "gray", "simulateOverprint": true, "output": srgb}), ["`simulateOverprint`", "`output.destination`"]),
+        (json!({"colorMode": "rgb", "simulateOverprint": true, "standard": "a2b"}), ["`simulateOverprint`", "`standard`"]),
+    ] {
+        let why = refusal(&mut s, params.clone());
+        assert!(keys.iter().all(|key| why.contains(key)), "{params}: {why}");
+    }
+    let inks = ["Cyan", "Magenta", "Black", "Gold"];
+    // PDF/X leaves the conversion out by itself.
+    let x4 = json!({"colorMode": "separations", "plateResolution": 150, "output": srgb, "standard": "x4"});
+    assert_eq!(plates(&printed(&mut s, x4).1, 0), inks);
+
+    for stored in [json!({"output": srgb}), json!({"standard": "a2b"}), json!({"colorMode": "gray", "output": srgb})] {
+        s.execute("document.outputSettings", &json!({"kind": "print", "settings": stored})).unwrap();
+        let result = printed(&mut s, json!({"useDocumentSettings": true, "colorMode": "separations", "plateResolution": 150})).1;
+        assert_eq!(plates(&result, 0), inks, "{stored}");
+        assert!(mentions(&result, "saved conversion to RGB or PDF/A is left out"), "{result}");
+        let composite = printed(&mut s, json!({"useDocumentSettings": true})).1;
+        assert!(!mentions(&composite, "is left out"), "{stored} prints as stored: {composite}");
+    }
+    s.execute("document.outputSettings", &json!({"kind": "print", "settings": {"colorMode": "separations"}})).unwrap();
+    assert!(refusal(&mut s, json!({"useDocumentSettings": true, "output": srgb})).contains("`output.destination`"));
+}
+
+/// What the job sets counts only for inks that print a plate: not for one that is off, converted or missing.
+#[test]
+fn values_of_inks_without_a_plate_have_no_effect() {
+    let mut s = four_inks();
+    for params in [
+        json!({"allSpotsToProcess": true, "inks": [{"ink": "Gold", "frequency": 400}]}),
+        json!({"inks": [{"ink": "Black", "print": false, "frequency": 400}]}),
+        json!({"inks": [{"ink": "Missing", "frequency": 400, "angle": 10}]}),
+        json!({"separationsOutput": "proof", "inks": [{"ink": "Black", "frequency": 400}]}),
+    ] {
+        let mut job = params.clone();
+        job["colorMode"] = json!("separations");
+        job["dryRun"] = json!(true);
+        s.execute("file.print", &job).unwrap_or_else(|e| panic!("{params}: {e}"));
+    }
+    let missing = json!({"colorMode": "separations", "dryRun": true, "inks": [{"ink": "Missing", "frequency": 85, "angle": 10}]});
+    let lines = summary(&mut s, &missing);
+    assert!(lines["separations"].starts_with("5 plates"), "{lines:?}");
+    assert_eq!(lines["screening"], "Default");
+    let page = s.execute("file.print", &missing).unwrap()["separations"]["pages"][0].clone();
+    assert_eq!((&page["skippedBlank"], &page["blank"]), (&json!(1), &json!(["Yellow"])));
+}
+
+/// With ink on every plate, the Summary's sheets are the ones that print.
+#[test]
+fn the_summary_counts_a_sheet_for_each_plate() {
+    let mut s = four_inks();
+    for (job, sheets) in [
+        (json!({"allSpotsToProcess": true}), 4),
+        (json!({"allSpotsToProcess": true, "inks": [{"ink": "Cyan", "print": false}]}), 3),
+        (json!({"separationsOutput": "proof"}), 1),
+    ] {
+        let mut job = job.clone();
+        job["colorMode"] = json!("separations");
+        job["paper"] = json!({"size": "a4"});
+        job["dryRun"] = json!(true);
+        let result = s.execute("file.print", &job).unwrap();
+        assert_eq!(result["sheets"], sheets, "{job}: {result}");
+        assert_eq!(summary(&mut s, &job)["sheets"], sheets.to_string(), "{job}");
+    }
+}
+
+/// A placed PDF's spot ink is one of the job's inks: listed, screened with the others and switched off alone.
+#[test]
+fn a_placed_graphics_spot_ink_is_listed_and_set_like_the_others() {
+    let mut other = session(1);
+    fill(&mut other, [0.0, 0.0, PAGE.0, PAGE.1], "Gold");
+    let pdf = crate::cmd::export::pdf_export(&other, &json!({})).unwrap().bytes;
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": PAGE.0, "height": PAGE.1, "pages": 1, "facingPages": false})).unwrap();
+    let frame = s.execute("frame.create", &json!({"rect": [0, 0, PAGE.0, PAGE.1], "content": "graphic"})).unwrap()["id"].clone();
+    s.execute("file.place", &json!({"base64": crate::cmd::base64_encode(&pdf), "name": "gold.pdf", "frame": frame})).unwrap();
+
+    let mut last = |given: Value| s.execute("file.printInks", &given).unwrap()["inks"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last(json!({"placedInks": "known"}))["name"], "Black", "no file is read for it");
+    let listed = last(json!({}));
+    assert_eq!(last(json!({"placedInks": "known"})), listed);
+    assert_eq!((&listed["name"], &listed["kind"], &listed["plate"]), (&json!("Gold"), &json!("other"), &json!("Gold")));
+    let job = |ink: Value| json!({"colorMode": "separations", "dryRun": true, "inks": [ink]});
+    let result = s.execute("file.print", &job(json!({"ink": "Gold", "frequency": 60}))).unwrap();
+    let plate = &result["separations"]["pages"][0]["plates"][0];
+    assert_eq!((&plate["ink"], &plate["screened"]), (&json!("Gold"), &json!(true)), "{result}");
+    assert!(refusal(&mut s, job(json!({"ink": "Gold", "print": false}))).contains("no page has ink"));
 }
 
 /// Every kind of picture page counts towards one limit over all jobs. The page that would pass it is named, nothing is
@@ -344,7 +465,7 @@ fn an_ink_with_a_frequency_prints_as_dots_of_its_tint() {
     assert!(printed(&mut s, job).0 == pdf, "the same screens give the same plates");
 
     let screened = |lpi: f64| json!({"colorMode": "separations", "dryRun": true, "inks": [{"ink": "Cyan", "frequency": lpi}]});
-    assert!(refusal(&mut s, screened(400.0)).contains("`frequency` 400 lpi is too high for 600 dpi"));
+    assert!(refusal(&mut s, screened(400.0)).contains("`inks.frequency` of Cyan: 400 lpi is too high for 600 dpi"));
     assert!(refusal(&mut s, screened(5.0)).contains("from 10 to 400"));
     assert!(mentions(&s.execute("file.print", &screened(200.0)).unwrap(), "fewer than 17 grey levels"));
     // Twelve inches across is more than the renderer draws at 2400 dpi.
@@ -620,21 +741,19 @@ fn a_page_prints_the_plates_the_model_says_in_its_order() {
 
         let prints = |ink: &str, case: Case| case.job.unwrap_or(case.document || ink == "Varnish");
         let mut expected: Vec<&str> = process.iter().filter(|(ink, case)| prints(ink, *case)).map(|(ink, _)| *ink).collect();
-        // Logo is listed when it has settings that differ from the defaults or the job names it, else
-        // it comes after the listed inks, in the order the page paints them.
-        let listed = |ink: &str, case: Case| match ink {
+        // Logo is listed when it has settings that differ from the defaults, else it comes after the listed inks, in the order the page paints them.
+        let rank = |ink: &str, case: Case| match ink {
             "Gold" | "Silver" => 0,
             "Logo" if !case.document => 1,
-            _ if case.job.is_some() => 2 + entries.iter().position(|e| e["ink"] == ink).unwrap(),
-            _ => 100 + painted.iter().position(|p| *p == ink).unwrap_or(0),
+            _ => 2 + painted.iter().position(|p| *p == ink).unwrap_or(0),
         };
         let mut on_plates: Vec<(usize, &str)> =
-            spots.iter().filter(|(ink, case)| painted.contains(ink) && prints(ink, *case)).map(|(ink, case)| (listed(ink, *case), *ink)).collect();
+            spots.iter().filter(|(ink, case)| painted.contains(ink) && prints(ink, *case)).map(|(ink, case)| (rank(ink, *case), *ink)).collect();
         on_plates.sort_by_key(|(rank, _)| *rank);
         expected.extend(on_plates.iter().map(|(_, ink)| *ink));
 
         let settings = Separation::parse("file.print", &json!({"colorMode": "separations", "inks": entries})).unwrap();
-        let page = PagePlates::new(&doc, &settings.inks("file.print", &doc).unwrap(), &found);
+        let page = PagePlates::new(&doc, &settings, &settings.inks("file.print", &doc).unwrap(), &found);
         let got: Vec<&str> = page.plates.iter().map(|(_, ink)| ink.name.as_str()).collect();
         assert_eq!(got, expected, "round {round}: {process:?} {spots:?} gold {gold} all {all}");
         for (id, ink) in &page.plates {

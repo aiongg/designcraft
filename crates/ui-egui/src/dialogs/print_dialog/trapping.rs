@@ -8,7 +8,7 @@ use craft_ui::patterns::form_dialogs::{Param, ParamKind};
 use serde_json::{Value, json};
 
 use super::host::choice;
-use super::{job_params, print_choice, seed_field};
+use super::{job_params, print_choice, same_document, seed_field};
 use crate::DesignApp;
 use crate::dialogs::{Dialog, trap_forms};
 use crate::i18n::tr;
@@ -54,8 +54,9 @@ pub(super) fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     rows
 }
 
-/// What the query `id` says of the job, asked again only when the document or the job changes.
+/// What the query `id` says of the job in the draft's own document, asked again only when the document or the job changes.
 fn ask(app: &mut DesignApp, d: &Dialog, id: &'static str) -> Result<Value, String> {
+    same_document(app, d)?;
     let job = job_params(app, d);
     let given = json!({"colorMode": job["colorMode"], "plateResolution": job["plateResolution"], "spreads": job["spreads"]});
     let state = app.session.active().map(|st| (st.uid, st.identity_epoch, st.revision));

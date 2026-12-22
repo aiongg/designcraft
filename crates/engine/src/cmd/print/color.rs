@@ -8,21 +8,26 @@ use std::sync::Arc;
 
 use designcraft_color::cms::{self, ProfileKind};
 use designcraft_doc::Document;
-use designcraft_pdf::{ColorConversion, DOCUMENT_CMYK, PdfOptions, Standard};
+use designcraft_pdf::{ColorConversion, DOCUMENT_CMYK, OutputSettings, Standard};
 use serde_json::{Map, Value, json};
 
 use super::bool_opt;
-use crate::Result;
-use crate::cmd::{bad, str_param};
+use crate::cmd::{bad, export, str_param};
+use crate::{EngineError, Result};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod send;
+mod sent;
 #[cfg(test)]
 mod tests;
+
+pub use sent::{PageColors, Pictures, SentColors};
 
 /// Said in the job's warnings and in the Print dialog when DesignCraft converts the colours.
 pub const DOUBLE_CONVERSION: &str =
     "DesignCraft converts the colors. Turn off color management in the printer's own settings, or colors are converted twice.";
+/// The job warning for an `output.destination` nothing converts into.
+const IDLE_DESTINATION: &str = "`output.destination` has no effect without `output.conversion`.";
 /// The job warning for grey pages.
 const GRAY_PAGES: &str = "Composite Gray prints each page as an image, placed graphics included.";
 
@@ -81,6 +86,11 @@ impl ColorMode {
         Ok(mode)
     }
 
+    /// Whether every colour converts into one destination, as an `output` conversion does.
+    fn converts(self) -> bool {
+        matches!(self, Self::Rgb | Self::Cmyk)
+    }
+
     /// Asks the driver for this mode: nothing for unchanged colours, which keeps the queue's own
     /// choice. Plates are grey pages, a `proof` of them is in colour.
     pub(crate) fn request(self, job: &mut craft_print::Job, proof: bool) {
@@ -121,7 +131,11 @@ pub(crate) struct ColorPlan {
     /// The printer profile by name; `None` is Same as Source.
     profile: Option<String>,
     /// The mode's own colours keep their numbers.
-    pub(crate) preserve: bool,
+    preserve: bool,
+    /// What the file the job sends holds.
+    pub(crate) sent: SentColors,
+    /// `output` names a destination that nothing converts into.
+    idle_destination: bool,
     /// The job's All Spots to Process; `None` takes the document's.
     all_spots: Option<bool>,
     /// The pages are made from plates, so the PDF keeps its inks and overprint until then.
@@ -132,7 +146,8 @@ pub(crate) struct ColorPlan {
 
 impl ColorPlan {
     /// The plan `p` asks for as command `id`. Checked in this order, so the first refusal is the
-    /// setting to change first: the mode, the standard, the handling, the profile.
+    /// setting to change first: the mode, the standard, the handling, the profile, `output`. `output`
+    /// is checked as it is given, before [`Self::apply`] writes the mode's conversion into it.
     pub(crate) fn parse(id: &str, p: &Value) -> Result<Self> {
         let mode = ColorMode::resolve(id, p)?;
         // The export leaves out a conversion its standard can't hold. A print job that asks for one
@@ -183,53 +198,61 @@ impl ColorPlan {
         if let Some(name) = profile {
             check_profile(id, name, mode, handling)?;
         }
+        let settings = export::output_param(id, p)?;
+        let output = Conversion::of(p);
+        if mode.converts() && (output.converts || output.destination) {
+            return Err(two_conversions(id, mode));
+        }
         let [preserve_rgb, preserve_cmyk] = preserve;
         let preserve = match mode {
             ColorMode::Rgb => preserve_rgb,
             ColorMode::Cmyk => preserve_cmyk,
             ColorMode::Unchanged | ColorMode::Gray | ColorMode::Separations => false,
         };
+        let settings = mode_output(mode, profile, preserve).unwrap_or(settings);
+        let standard = str_param(p, "standard").and_then(Standard::parse).unwrap_or_default();
+        let sent = SentColors::of(standard, &settings, mode, pictures(id, p, mode)?);
+        if handling == Handling::Printer && sent.rules_printer_out() {
+            let by = match standard {
+                _ if sent.by_output => "`output.conversion`, which converts the colours before the printer gets them",
+                Standard::PdfA2b => "`standard` `a2b`, which writes every colour as RGB",
+                _ => "`standard` `x1a`, which writes every colour as CMYK",
+            };
+            return Err(bad(id, format!("`colorManagement.handling` `printer` can't be used with {by}")));
+        }
         let all_spots = match p.get("allSpotsToProcess") {
             None | Some(Value::Null) => None,
             Some(_) => Some(bool_opt(id, p, "allSpotsToProcess", false)?),
         };
         let from_plates = mode == ColorMode::Separations || bool_opt(id, p, "simulateOverprint", false)?;
+        if from_plates {
+            super::separation::check_keeps_inks(id, p, mode)?;
+        }
         // PDF/X-1a is flattened in its inks.
         let flattened = p.get("flatten").is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)));
         let loses_inks = from_plates && flattened && str_param(p, "standard").and_then(Standard::parse) != Some(Standard::PdfX1a);
-        Ok(Self { mode, handling, text_as_black, profile: profile.map(str::to_string), preserve, all_spots, from_plates, loses_inks })
-    }
-
-    /// The colours the mode's pages come out in, with their destination; `None` when nothing
-    /// converts them, or into grey.
-    fn converted(&self) -> Option<(ColorConversion, &str)> {
-        let conversion = if self.preserve { ColorConversion::PreserveNumbers } else { ColorConversion::Destination };
-        match self.mode {
-            ColorMode::Unchanged | ColorMode::Gray | ColorMode::Separations => None,
-            ColorMode::Rgb => Some((conversion, cms::SRGB)),
-            ColorMode::Cmyk => Some((conversion, self.profile.as_deref().unwrap_or(DOCUMENT_CMYK))),
-        }
-    }
-
-    /// The Output conversion of the job's PDF; `None` when the job's own `output` applies.
-    fn output(&self) -> Option<(ColorConversion, &str)> {
-        self.converted().filter(|_| !self.from_plates)
-    }
-
-    /// The conversion of the pages sent and its destination, for a job whose PDF is written with `opts`.
-    pub(crate) fn written<'a>(&'a self, opts: &'a PdfOptions) -> (ColorConversion, &'a str) {
-        let mixed = self.converted().filter(|_| self.from_plates);
-        mixed.unwrap_or((opts.output.conversion, opts.output.destination.as_str()))
+        Ok(Self {
+            mode,
+            handling,
+            text_as_black,
+            profile: profile.map(str::to_string),
+            preserve,
+            sent,
+            idle_destination: output.destination && !output.converts,
+            all_spots,
+            from_plates,
+            loses_inks,
+        })
     }
 
     /// The CMYK profile a picture of the plates is written in, and whether the press's numbers stay
     /// as they are: when asked for, and when both are the same profile.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn plates_into(&self, doc: &Document) -> Option<(&str, bool)> {
-        let (conversion, name) = self.converted().filter(|_| self.mode == ColorMode::Cmyk)?;
+        let name = (self.mode == ColorMode::Cmyk).then(|| self.profile.as_deref().unwrap_or(DOCUMENT_CMYK))?;
         let own = cms::for_document(&doc.color_profiles).settings().cmyk.clone();
         let same = name == DOCUMENT_CMYK || cms::same_profile(ProfileKind::Cmyk, name, &own) == Some(true);
-        Some((name, same || conversion == ColorConversion::PreserveNumbers))
+        Some((name, same || self.preserve))
     }
 
     /// Whether every spot ink of `doc` prints as process colour in this job's plates.
@@ -237,19 +260,19 @@ impl ColorPlan {
         self.all_spots.unwrap_or(doc.inks.all_to_process)
     }
 
-    /// `p` with the mode's conversion in `output`, whose other members stay for the PDF options to
-    /// check. An `output` that isn't an object is left for them to refuse.
+    /// `p` with the mode's conversion in `output`, whose other members stay. Pages made from plates are
+    /// converted after that, from the document's inks.
     pub(crate) fn apply(&self, p: &Value) -> Value {
         let mut p = p.clone();
-        let Some((conversion, destination)) = self.output() else { return p };
+        let Some(own) = mode_output(self.mode, self.profile.as_deref(), self.preserve).filter(|_| !self.from_plates) else { return p };
         let Some(params) = p.as_object_mut() else { return p };
         let output = params.entry("output").or_insert(Value::Null);
         if output.is_null() {
             *output = json!({});
         }
         if let Value::Object(output) = output {
-            output.insert("conversion".into(), json!(conversion.id()));
-            output.insert("destination".into(), json!(destination));
+            output.insert("conversion".into(), json!(own.conversion.id()));
+            output.insert("destination".into(), json!(own.destination));
         }
         p
     }
@@ -266,23 +289,79 @@ impl ColorPlan {
         if self.loses_inks {
             out.push(FLATTENED_INKS);
         }
+        out.extend(self.idle_destination());
         out
+    }
+
+    /// The warning for an `output.destination` that nothing converts into, printed or not.
+    pub(crate) fn idle_destination(&self) -> Option<&'static str> {
+        self.idle_destination.then_some(IDLE_DESTINATION)
     }
 
     /// Whether DesignCraft converts the colours, so a printer that manages colour would convert
     /// them again.
     fn converts_twice(&self) -> bool {
-        self.handling == Handling::App && self.mode != ColorMode::Unchanged
+        self.handling == Handling::App && self.sent.converted()
     }
 }
 
-/// The profile that `conversion` into `name` writes `doc`'s colours in; `None` without a conversion.
-pub(super) fn destination(doc: &Document, conversion: ColorConversion, name: &str) -> Option<String> {
-    match name.trim() {
-        _ if conversion == ColorConversion::None => None,
-        "" | DOCUMENT_CMYK => Some(cms::for_document(&doc.color_profiles).settings().cmyk.clone()),
-        name => Some(name.to_string()),
+/// What the pages of a job in `mode` are made into pictures of, if they are.
+fn pictures(id: &str, p: &Value, mode: ColorMode) -> Result<Option<Pictures>> {
+    let overprint = bool_opt(id, p, "simulateOverprint", false)?;
+    let bitmap = bool_opt(id, p, "asBitmap", false)?;
+    Ok(match mode {
+        ColorMode::Separations if super::separation::asks_for_proof(id, p)? => Some(Pictures::Proof),
+        ColorMode::Separations => Some(Pictures::Plates),
+        ColorMode::Gray => Some(Pictures::Gray),
+        ColorMode::Cmyk if overprint => Some(Pictures::Cmyk),
+        ColorMode::Unchanged | ColorMode::Rgb | ColorMode::Cmyk => (overprint || bitmap).then_some(Pictures::Rgb),
+    })
+}
+
+/// The Output conversion a mode stands for, into printer profile `profile`; `None` when the job's own
+/// `output` applies.
+fn mode_output(mode: ColorMode, profile: Option<&str>, preserve: bool) -> Option<OutputSettings> {
+    let conversion = if preserve { ColorConversion::PreserveNumbers } else { ColorConversion::Destination };
+    let destination = match mode {
+        ColorMode::Unchanged | ColorMode::Gray | ColorMode::Separations => return None,
+        ColorMode::Rgb => cms::SRGB,
+        ColorMode::Cmyk => profile.unwrap_or(DOCUMENT_CMYK),
+    };
+    Some(OutputSettings { conversion, destination: destination.to_string(), ..Default::default() })
+}
+
+/// What a job's `output` says about the conversion a converting `colorMode` makes too.
+struct Conversion {
+    /// `conversion` is there, whatever it says.
+    given: bool,
+    /// It isn't `none`.
+    converts: bool,
+    /// `destination` names one; blank is the default.
+    destination: bool,
+}
+
+impl Conversion {
+    fn of(p: &Value) -> Self {
+        let member = |key: &str| p.get("output").and_then(|o| o.get(key)).filter(|v| !v.is_null());
+        let conversion = member("conversion");
+        Self {
+            given: conversion.is_some(),
+            converts: conversion.is_some_and(|v| *v != ColorConversion::None.id()),
+            destination: member("destination").is_some_and(|v| v.as_str().is_none_or(|name| !name.trim().is_empty())),
+        }
     }
+}
+
+/// The refusal of a job that says twice what its colours convert into.
+fn two_conversions(id: &str, mode: ColorMode) -> EngineError {
+    let instead = if id == "file.printBooklet" {
+        "give `output.conversion`, which replaces the stored mode"
+    } else if mode == ColorMode::Cmyk {
+        "choose the profile with `colorManagement.profile`, or give `output.conversion` without the mode"
+    } else {
+        "give `output.conversion` without the mode to convert into another profile"
+    };
+    bad(id, format!("`output.conversion` and `output.destination` can't be used with `colorMode` `{}`: {instead}", mode.id()))
 }
 
 /// `doc` with All Spots to Process `on`.
@@ -320,35 +399,69 @@ pub fn check_print_colors(p: &Value) -> Result<()> {
     ColorPlan::parse("file.print", p).map(drop)
 }
 
+/// What a job with the print parameters `p` sends, for the Print dialog's notes. A setting the job would
+/// be refused for counts as left out; [`check_print_colors`] says the refusal.
+pub fn print_sent_colors(p: &Value) -> SentColors {
+    const ID: &str = "file.print";
+    let mode = ColorMode::resolve(ID, p).unwrap_or_default();
+    let profile = p.get("colorManagement").and_then(|m| str_param(m, "profile")).filter(|name| !name.trim().is_empty());
+    let settings = mode_output(mode, profile, false).or_else(|| export::output_param(ID, p).ok()).unwrap_or_default();
+    let standard = str_param(p, "standard").and_then(Standard::parse).unwrap_or_default();
+    SentColors::of(standard, &settings, mode, pictures(ID, p, mode).unwrap_or_default())
+}
+
 /// `file.printProfiles`: the printer profiles each composite mode takes.
 pub(super) fn profiles() -> Value {
     let cmyk: Vec<String> = cms::profiles().into_iter().filter(|p| p.kind == ProfileKind::Cmyk).map(|p| p.name).collect();
     json!({"rgb": [cms::SRGB], "cmyk": cmyk})
 }
 
-/// Makes stored settings `base` ready for the job's own keys `given` to merge over them, so a job
-/// that changes the colour mode or handling isn't refused for what was stored with the old one:
-/// - `colorMode` and `grayscale` are two forms of one choice, so either one given replaces both
-///   (`grayscale: false` only takes grey away);
-/// - a printer profile belongs to the mode it was stored with;
-/// - with `handling: "printer"` given, the stored profile and preserve choices don't apply;
-/// - Flip, Negative and Simulate Overprint belong to the modes that take them.
+/// The job's own keys `given` without an `output.destination` that is blank, which is the same as not
+/// given: it leaves a stored destination alone.
+pub(crate) fn without_blank_destination(given: &Map<String, Value>) -> Map<String, Value> {
+    let mut given = given.clone();
+    if let Some(Value::Object(output)) = given.get_mut("output")
+        && output.get("destination").and_then(Value::as_str).is_some_and(|name| name.trim().is_empty())
+    {
+        output.remove("destination");
+    }
+    given
+}
+
+/// Makes stored `file.print` settings `base` ready for the job's own keys `given` to merge over them as
+/// command `id`, so that what the job chooses replaces what was stored for the same choice instead of
+/// standing beside it. `colorMode`, `grayscale` and `output`'s conversion are one choice:
+/// - a given `colorMode` replaces the stored mode, and a converting one the stored conversion too;
+/// - `grayscale: true` replaces the stored mode, `grayscale: false` only takes grey away;
+/// - a given `output.conversion`, without a mode beside it, replaces a stored converting mode. A given
+///   `output.destination` doesn't choose a conversion: alone over a stored converting mode it is
+///   refused.
 ///
-/// Keys of `given` that disagree with each other stay as they are, for the command to refuse.
-pub(crate) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, Value>) {
+/// A printer profile belongs to the mode it was stored with, and with `handling: "printer"` given the
+/// stored profile and preserve choices don't apply. Flip, Negative and Simulate Overprint belong to the
+/// modes that take them, and a stored conversion to RGB gives way to pages made from plates
+/// ([`super::separation::settle_stored`]). Keys of `given` that disagree with each other stay as they
+/// are, for the command to refuse.
+pub(crate) fn settle_stored(id: &str, base: &mut Map<String, Value>, given: &Map<String, Value>) -> Result<()> {
     let before = choice(base);
+    let to_gray = given.get("grayscale") == Some(&Value::Bool(true));
+    let output = Conversion::of(&Value::Object(given.clone()));
+    if !given.contains_key("colorMode")
+        && !to_gray
+        && let Some(mode) = before.filter(|mode| mode.converts())
+    {
+        if output.given {
+            base.remove("colorMode");
+        } else if output.destination {
+            return Err(two_conversions(id, mode));
+        }
+    }
     if given.contains_key("colorMode") {
         base.remove("grayscale");
     }
-    let stored_gray = base.get("colorMode").and_then(Value::as_str) == Some(ColorMode::Gray.id());
-    match given.get("grayscale") {
-        Some(Value::Bool(true)) => {
-            base.remove("colorMode");
-        }
-        Some(Value::Bool(false) | Value::Null) if stored_gray => {
-            base.remove("colorMode");
-        }
-        _ => {}
+    let not_gray = matches!(given.get("grayscale"), Some(Value::Bool(false) | Value::Null)) && before == Some(ColorMode::Gray);
+    if to_gray || not_gray {
+        base.remove("colorMode");
     }
     let mut after = base.clone();
     for key in ["colorMode", "grayscale"] {
@@ -356,10 +469,17 @@ pub(crate) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, V
             after.insert(key.into(), v.clone());
         }
     }
-    let same_mode = before == choice(&after);
+    let after = choice(&after);
+    if given.contains_key("colorMode")
+        && after.is_some_and(ColorMode::converts)
+        && let Some(Value::Object(output)) = base.get_mut("output")
+    {
+        output.remove("conversion");
+        output.remove("destination");
+    }
     let to_printer = given.get("colorManagement").and_then(|m| m.get("handling")).and_then(Value::as_str) == Some("printer");
     if let Some(Value::Object(management)) = base.get_mut("colorManagement") {
-        if !same_mode || to_printer {
+        if before != after || to_printer {
             management.remove("profile");
         }
         if to_printer {
@@ -367,9 +487,10 @@ pub(crate) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, V
             management.remove("preserveCmyk");
         }
     }
-    if let Some(mode) = choice(&after) {
+    if let Some(mode) = after {
         super::separation::settle_stored(base, given, mode);
     }
+    Ok(())
 }
 
 /// The colour mode `keys` name, `None` when they are refused.

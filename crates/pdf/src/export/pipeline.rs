@@ -115,82 +115,6 @@ pub(crate) fn exported_items(doc: &Document, si: usize) -> Vec<(Affine, &Item)> 
     out
 }
 
-/// Whether page `pi` of spread `si` prints nothing: no item of the spread and no parent item the
-/// page shows, on an exported layer, neither hidden nor non-printing, paints anything on the page.
-/// Painting is a fill or a stroke, a placed graphic, or text with a visible character; an object
-/// that only partly lies on the page counts. The text isn't composed here, so every frame of a
-/// story with text counts as holding some. Guides and marks don't count. True for a page that
-/// doesn't exist. For an export with another [`ExportScope`](crate::ExportScope), ask about the
-/// document that scope makes.
-pub fn page_is_blank(doc: &Document, si: usize, pi: usize) -> bool {
-    let Some(sp) = doc.spreads.get(si) else { return true };
-    let Some(page) = sp.pages.get(pi) else { return true };
-    let own = sp.items.iter().filter(|it| doc.layer(it.layer).is_some_and(layer_exported)).map(|it| (Affine::IDENTITY, it));
-    !shown_parent_items(doc, si, pi).into_iter().chain(own).any(|(xf, it)| paints_on(doc, it, xf, page.bounds(), 0))
-}
-
-/// Whether `it` under `parent`, or an item in it, paints anything inside `area` (spread space).
-fn paints_on(doc: &Document, it: &Item, parent: Affine, area: Rect, depth: usize) -> bool {
-    // The writer draws nothing nested deeper either.
-    if depth >= 64 || !item_exported(it) {
-        return false;
-    }
-    let xf = parent * it.xf;
-    if it.is_group() {
-        return drawn_children(it).any(|child| paints_on(doc, child, xf, area, depth + 1));
-    }
-    // Areas that only touch don't count, but a line, which has no area, does.
-    let meets = |a: Rect, b: Rect| a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-    let frame = parent.transform_rect_bbox(it.bounds());
-    let paints = !it.fill.is_none()
-        || !it.stroke.is_none()
-        || match &it.content {
-            Content::Graphic(_) => true,
-            Content::Text(t) => doc.stories.get(&t.story).is_some_and(|st| st.text.chars().any(shows)),
-            Content::Unassigned | Content::Group { .. } => false,
-        };
-    if paints {
-        let stroke = if it.stroke.is_none() {
-            0.0
-        } else if it.stroke.start != designcraft_doc::Arrowhead::None || it.stroke.end != designcraft_doc::Arrowhead::None {
-            it.stroke.extent()
-        } else {
-            match it.stroke.align {
-                StrokeAlign::Inside => 0.0,
-                StrokeAlign::Center => it.stroke.weight / 2.0,
-                StrokeAlign::Outside => it.stroke.weight,
-            }
-        };
-        let shadow = &it.effects.drop_shadow;
-        let grow = stroke + if shadow.on { shadow.distance.abs() + shadow.size.abs() } else { 0.0 };
-        if meets(frame.inflate(grow, grow), area) {
-            return true;
-        }
-    }
-    // Items pasted into a frame show only inside it.
-    it.has_nested_items() && meets(frame, area) && drawn_children(it).any(|child| paints_on(doc, child, xf, area.intersect(frame), depth + 1))
-}
-
-/// Whether a character of story text prints: not a space, a tab, a break or a marker that only
-/// shows on screen.
-fn shows(c: char) -> bool {
-    use designcraft_doc::story as st;
-    !c.is_whitespace()
-        && !matches!(
-            c,
-            st::COLUMN_BREAK
-                | st::FRAME_BREAK
-                | st::PAGE_BREAK
-                | st::ODD_PAGE_BREAK
-                | st::EVEN_PAGE_BREAK
-                | st::INDENT_HERE
-                | st::RIGHT_INDENT_TAB
-                | designcraft_doc::index::INDEX_MARK
-                | designcraft_doc::xref::ANCHOR_MARK
-                | designcraft_doc::endnotes::NOTE_MARK
-        )
-}
-
 pub(super) fn bleed_lr(side: PageSide, b: [f64; 4]) -> (f64, f64) {
     // Bleed is top, bottom, inside, outside; single-sided pages read inside as left.
     if side == PageSide::Left { (b[3], b[2]) } else { (b[2], b[3]) }
@@ -447,7 +371,8 @@ fn never_hidden_warnings(ex: &mut Exporter, doc: &Document, sheets: &[Sheet]) ->
     let views: Vec<(usize, Rect)> = sheets.iter().map(|sh| (sh.spread, sh.shown())).collect();
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
-    ex.visit_drawn(&views, &mut |it, _, outer| {
+    ex.visit_drawn(&views, &mut |drawn| {
+        let super::walk::Drawn::Item(it, _, outer) = drawn else { return };
         if crate::forms::actions::starts_hidden(it)
             && !starts_off.contains(&it.id)
             && !outer.iter().any(|id| starts_off.contains(id))
@@ -653,7 +578,7 @@ fn export_with_form_fields(
         }
         let first = doc.first_page_of_spread(sh.spread);
         for page in &sh.pages {
-            ex.guides(&mut s, sh.spread, page.saturating_sub(first));
+            ex.guides(&mut s, sh.spread, page.saturating_sub(first), 1.0);
         }
         ex.marks(&mut s, sh, &title, created);
         // Every glyph the pages use is drawn by now.
