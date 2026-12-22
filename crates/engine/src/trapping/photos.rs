@@ -378,8 +378,8 @@ fn is_flat(image: &ImageItem) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use craft_prepress::flatten::{Mask, Overprint};
-    use craft_prepress::{Conversion, InkSet, Options, Process, plates};
+    use craft_prepress::flatten::Mask;
+    use craft_prepress::{Conversion, InkSet, Options, Overprint, Process, plates};
     use designcraft_doc::build::NewDocument;
     use designcraft_doc::inks::InkType;
     use designcraft_geom::{Point as At, Rect};
