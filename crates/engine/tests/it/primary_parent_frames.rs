@@ -226,7 +226,8 @@ fn the_pages_frames_follow_the_parents_primary_frames_in_all_but_the_text() {
         let before = doc(&s);
         for f in &before.story(sid).unwrap().frames {
             let groups = follows(&before, *f);
-            assert!(groups.len() == 7 && !groups.contains(&"content"), "{groups:?}");
+            let page = before.page_of_item(*f).unwrap() + 1;
+            assert!(groups.len() == 7 && !groups.contains(&"content"), "facing: {facing}, page {page}: {groups:?}");
         }
         let (frames, undo) = (parent_frames(&before, 0), s.doc().unwrap().history.undo.len());
         s.execute("object.textFrameOptions", &json!({"ids": frames, "columns": 2, "inset": 90})).unwrap();
