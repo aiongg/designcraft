@@ -71,6 +71,28 @@ fn active_document(app: &DesignApp) -> Option<(u64, u64)> {
     app.session.active().map(|st| (st.uid, st.identity_epoch))
 }
 
+/// `make`'s value for one state of the active document, under `id`: worked out again only when `state`
+/// (the document's uid, epoch and revision, and what else the value depends on) is another one. For what the panel and
+/// the dialogs show in every pass and a walk over the pages works out.
+pub(crate) fn kept<T: Send + Sync + 'static>(
+    ctx: &egui::Context,
+    id: &'static str,
+    state: (u64, u64, u64, &str),
+    make: impl FnOnce() -> T,
+) -> std::sync::Arc<T> {
+    type Kept<T> = ((u64, u64, u64, String), std::sync::Arc<T>);
+    let id = egui::Id::unique(id);
+    let state = (state.0, state.1, state.2, state.3.to_owned());
+    if let Some((held, value)) = ctx.data(|d| d.get_temp::<Kept<T>>(id))
+        && held == state
+    {
+        return value;
+    }
+    let value = std::sync::Arc::new(make());
+    ctx.data_mut(|d| d.insert_temp::<Kept<T>>(id, (state, value.clone())));
+    value
+}
+
 /// A dialog bound to the active document.
 pub(super) fn bound(app: &DesignApp, id: &str, fields: Value) -> Dialog {
     let mut d = Dialog::new(id, fields);
@@ -447,7 +469,8 @@ fn names_in(d: &Dialog) -> Vec<String> {
 /// The presets among `names` that pages of the active document use, with how many pages.
 fn used(app: &DesignApp, names: &[String]) -> Vec<(String, usize)> {
     let Some(st) = app.session.active() else { return Vec::new() };
-    names.iter().map(|n| (n.clone(), trapping::assigned_pages(&st.doc, n).len())).filter(|(_, pages)| *pages > 0).collect()
+    let usage = trapping::Usage::of(&st.doc);
+    names.iter().map(|n| (n.clone(), usage.pages(n))).filter(|(_, pages)| *pages > 0).collect()
 }
 
 /// Whether pages of the active document use preset `name`, so deleting it asks for a replacement.

@@ -265,6 +265,7 @@ impl DisplayOrder<String> for Lines {
 impl ItemSource<String> for Lines {}
 
 fn lines(doc: &Document, lang: &str) -> Lines {
+    let usage = trapping::Usage::of(doc);
     Lines(
         trapping::rows(doc)
             .into_iter()
@@ -272,8 +273,8 @@ fn lines(doc: &Document, lang: &str) -> Lines {
                 let widths = tr(lang, "Trap width {default} pt, black {black} pt")
                     .replace("{default}", &r.settings.width_default.to_string())
                     .replace("{black}", &r.settings.width_black.to_string());
-                let pages = trapping::assigned_pages(doc, &r.name).len();
-                let used = if r.name == DEFAULT && trapping::unassigned_pages(doc) > 0 {
+                let pages = usage.pages(&r.name);
+                let used = if r.name == DEFAULT && usage.unassigned() > 0 {
                     Some(tr(lang, "Used by all pages without an assignment").to_owned())
                 } else {
                     (pages > 0).then(|| used_by(lang, pages))
@@ -326,7 +327,8 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         Text::new(tr("Open a document to see its trap presets.")).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
         return;
     };
-    let lines = lines(&doc, &lang);
+    let revision = app.session.active().map_or(0, |st| st.revision);
+    let lines = trap_forms::kept(ui.ctx(), "trap_presets_lines", (key.0, key.1, revision, &lang), || lines(&doc, &lang));
     let small = app.ui.trap_presets_small_rows;
     let reveal = app.ui.trap_presets_reveal.take();
     let ctx = ui.ctx().clone();
@@ -351,7 +353,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
             if let Some(name) = &reveal {
                 list = list.reveal(name.clone());
             }
-            let out = list.show_items(ui, &lines, &mut |_, icx| {
+            let out = list.show_items(ui, &*lines, &mut |_, icx| {
                 let Some(line) = lines.0.get(icx.at) else { return ListRow::spacer() };
                 let row = ListRow::new(line.name.clone()).description(line.description.clone()).state(icx.row.clone());
                 if small { row } else { row.detail(line.detail.clone()) }
