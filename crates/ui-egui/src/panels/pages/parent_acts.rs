@@ -86,7 +86,10 @@ pub(super) fn duplicate(app: &mut DesignApp, ids: &[SpreadId]) {
         _ => json!({"parents": numbers(ids)}),
     };
     if let Ok(result) = app.run("layout.parents.duplicate", params) {
-        select_parents(app, made(&result));
+        let copies = made(&result);
+        let text = counted(app, copies.len(), "Copied 1 parent.", "Copied {n} parents.");
+        select_parents(app, copies);
+        app.status_announced(text);
     }
 }
 
@@ -122,11 +125,14 @@ const SELECT_A_PARENT: &str = "Select a parent in the Pages panel.";
 /// Makes a parent of each spread that holds one of `pages`, and selects them.
 pub(super) fn from_pages(app: &mut DesignApp, pages: &[usize]) {
     let Ok(result) = app.run("layout.parents.fromSpread", json!({"pages": pages})) else { return };
-    select_parents(app, made(&result));
+    let parents = made(&result);
+    let mut text = counted(app, parents.len(), "Made 1 parent.", "Made {n} parents.");
     if result.get("mixed").and_then(Value::as_bool) == Some(true) {
-        let text = crate::i18n::tr(&app.ui.language, "Pages use different parents; based on the first page's parent.").to_owned();
-        app.status_announced(text);
+        text.push(' ');
+        text.push_str(crate::i18n::tr(&app.ui.language, "Pages use different parents; based on the first page's parent."));
     }
+    select_parents(app, parents);
+    app.status_announced(text);
 }
 
 /// Selects the parents nothing uses; with none, the selection stays.
