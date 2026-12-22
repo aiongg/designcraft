@@ -261,6 +261,21 @@ fn a_dry_run_reports_what_an_export_would_and_writes_nothing() {
     assert!(names(dir.path()).is_empty());
 }
 
+/// A name that only the page number makes too long is refused with the others still unwritten; the same path is taken
+/// for one file.
+#[test]
+fn separate_files_with_names_too_long_write_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(format!("{}.pdf", "n".repeat(250)));
+    let mut s = session(2);
+    let mut p = json!({"path": path, "separateFiles": true, "fileSuffix": "-page"});
+    assert!(refusal(&mut s, p.clone()).contains("too long"));
+    assert!(names(dir.path()).is_empty());
+    p["separateFiles"] = json!(false);
+    s.execute("file.exportPdf", &p).unwrap();
+    assert_eq!(names(dir.path()).len(), 1);
+}
+
 /// Layers and non-printing objects reach the file only as asked; a flattened picture can't hide a layer.
 #[test]
 fn layer_choices_reach_the_file() {
@@ -304,13 +319,15 @@ fn separate_files_have_one_flattening_report() {
         s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
     }
     s.execute("layout.spreadFlattening", &json!({"spreads": [2], "mode": "custom", "settings": {"gradientPpi": 100}})).unwrap();
-    let mut p = json!({"compatibility": "1.3", "ignoreSpreadOverrides": true});
+    // A setting without effect gives a note, which both flattened files have.
+    let flatten = json!({"outlineText": true});
+    let mut p = json!({"compatibility": "1.3", "flatten": flatten, "ignoreSpreadOverrides": true});
     let one = s.execute("file.exportPdf", &p).unwrap()["flattening"].clone();
     p["separateFiles"] = json!(true);
     p["path"] = json!(dir.path().join("a.pdf"));
     let r = s.execute("file.exportPdf", &p).unwrap();
     assert_eq!(r["files"].as_array().unwrap().len(), 3);
-    assert!(one["totals"]["regionsVector"].as_u64().unwrap() > 0 && one["ignoredOverrides"] == 1, "{one}");
+    assert!(one["totals"]["regionsVector"].as_u64().unwrap() > 0 && one["ignoredOverrides"] == 1 && one["note"].is_string(), "{one}");
     assert_eq!(r["flattening"], one);
     for file in r["files"].as_array().unwrap() {
         let pdf = std::fs::read(file.as_str().unwrap()).unwrap();

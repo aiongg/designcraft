@@ -42,7 +42,7 @@ fn own_settings(spread: &Spread) -> Option<FlattenerSettings> {
 }
 
 fn settings_of(d: &Dialog) -> FlattenerSettings {
-    d.fields.get(SETTINGS).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
+    crate::flattener_options_dialog::shown_settings(d.fields.get(SETTINGS))
 }
 
 /// The settings of the preset with the select value `value`; `None` for no preset or one that is gone.
@@ -221,7 +221,7 @@ mod tests {
         // A spread that doesn't shuffle keeps its id when the pages around it are laid out again.
         app.run("layout.spreadShuffle", json!({"spread": 1, "allow": false})).unwrap();
         app.run("app.spreadFlattenerSettings", json!({"spreads": [1]})).unwrap();
-        app.run("layout.pages.insert", json!({"count": 1, "after": 1})).unwrap();
+        app.run("layout.pages.insert", json!({"count": 1, "after": 0})).unwrap();
         crate::dialogs::confirm(&mut app).unwrap();
         assert_eq!(modes(&mut app), ["default", "default", "custom", "default"]);
 
