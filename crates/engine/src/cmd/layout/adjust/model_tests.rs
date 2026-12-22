@@ -867,7 +867,8 @@ impl<'a> Check<'a> {
         let hidden = it.hidden || layer.is_some_and(|l| !l.visible);
         let locked = it.locked || layer.is_some_and(|l| l.locked);
         let pages = self.pages_of(si);
-        let off = pages.iter().all(|&i| apart(from, self.old[i].bled(), LEAST));
+        // Rule 20: off the pages as soon as it doesn't reach a page or its bleed, however near.
+        let off = pages.iter().all(|&i| apart(from, self.old[i].bled(), VAGUE));
         let on = pages.iter().any(|&i| over(from, self.old[i].bled(), LEAST));
         let page = self.owner(si, from.center().x);
 
@@ -902,6 +903,9 @@ impl<'a> Check<'a> {
             self.scaled_text.add(None, u64::from(it.is_text_frame()));
             // One that only grazes the pages can also count as on the pasteboard, and locked ones there
             // follow no page.
+            if !on {
+                self.cleared.add(None, 1);
+            }
             return if on {
                 self.whatever_its_page(&pages, spread, it, &was, &is, locked && locks)
             } else {
