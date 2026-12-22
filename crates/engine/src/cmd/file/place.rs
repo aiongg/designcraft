@@ -15,7 +15,7 @@ use super::place_pages::{drop_all, page_count};
 use crate::cmd::imagecolor;
 use crate::cmd::links::{FileLink, flat_raster, give_placed};
 use crate::cmd::native_links::Pending;
-use crate::cmd::place_target::{Holds, refuse_locked, target};
+use crate::cmd::place_target::{Holds, check_named, refuse_locked, target};
 use crate::place_cursor::{STEP_LOAD, STEP_PLACE, STEP_REPLACE};
 
 pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
@@ -229,7 +229,7 @@ fn switch(p: &Value, key: &str, default: bool, command: &str) -> Result<bool> {
 
 /// The assets the place cursor holds: in the document, but shown by nothing yet.
 fn loaded_assets(s: &Session) -> Vec<AssetId> {
-    s.loaded.iter().chain(&s.loaded_queue).filter_map(crate::LoadedPlace::asset).collect()
+    s.loaded_assets()
 }
 
 /// Puts `asset`, of natural `size`, into frame `fid`: over the graphic it replaces, so the frame's
@@ -514,7 +514,7 @@ pub(crate) fn natural_size(bytes: &[u8], eps: Option<(f64, f64)>, page: u32, px:
 
 /// The graphic `frame` shows (in it, or as the one graphic pasted into it) and the transform from
 /// that graphic's frame space into `frame`'s.
-fn shown_graphic(frame: &Item) -> Option<(&Graphic, Affine)> {
+pub(crate) fn shown_graphic(frame: &Item) -> Option<(&Graphic, Affine)> {
     match &frame.content {
         Content::Graphic(g) => Some((g, Affine::IDENTITY)),
         Content::Group { items } if frame.has_nested_items() => match items.as_slice() {
@@ -811,7 +811,7 @@ pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     let sr = crate::cmd::spread_param(p, "place.drop")?;
     let lid = s.doc()?.active_layer;
     let frame = crate::cmd::id_param(p, "frame");
-    refuse_locked(&s.doc()?.doc, frame, "place.drop")?;
+    check_named(&s.doc()?.doc, frame, Holds::Picture, "place.drop")?;
     let rect = crate::cmd::rect_param(p, "rect");
     let (x, y) = (crate::cmd::f64_or(p, "x", 0.0), crate::cmd::f64_or(p, "y", 0.0));
     let (caption, caption_on_click) = caption.split();

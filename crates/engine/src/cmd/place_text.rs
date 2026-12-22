@@ -646,12 +646,8 @@ pub(super) fn place_text(
     let autoflow_on = p.get("autoflow").and_then(Value::as_bool).unwrap_or(false);
     let st = s.doc()?;
     let caret = st.selection.text;
-    let frame = super::place_target::target(s, p, replace, super::place_target::Holds::Text)?.frame;
-    // Text never takes the place of a picture or of the objects in a frame.
-    let holds_other = |id| st.doc.item(id).is_some_and(|it| !matches!(it.content, Content::Unassigned | Content::Text(_)));
-    if caret.is_none() && frame.is_some_and(holds_other) {
-        return Err(bad("file.place", "the frame holds a picture or other objects; place the text into a text frame or an empty one"));
-    }
+    let target = super::place_target::target(s, p, replace, super::place_target::Holds::Text)?;
+    let frame = target.frame;
     let page = p.get("page").and_then(Value::as_u64).map(|v| (v as usize).saturating_sub(1));
     let rect = super::rect_param(p, "rect");
     let mut warnings = imp.warnings.clone();
@@ -674,7 +670,7 @@ pub(super) fn place_text(
             warnings.push(crate::cmd::edit::tables_as_text_warning(n));
         }
     }
-    s.edit(|d, sel| {
+    let r = s.edit(|d, sel| {
         let had_notes = d.stories.values().any(|st| holds_notes(st));
         add_styles(d, &imp, conflict);
         if spreadsheet {
@@ -775,7 +771,8 @@ pub(super) fn place_text(
             out["cell"] = json!({"table": c.table, "row": c.row, "col": c.col});
         }
         Ok(out)
-    })
+    })?;
+    Ok(target.outcome(r))
 }
 
 /// A minimal Word package for tests: the document and its styles, with the content types and

@@ -8,7 +8,8 @@ use super::place_replace_tests::{png, session, shown};
 use crate::{STEP_PLACE, Session};
 
 fn load(s: &mut Session, names: &[&str], caption: bool) {
-    let files: Vec<Value> = names.iter().map(|name| json!({"base64": png(40, 20), "name": name})).collect();
+    // Pictures of their own: files handed over with the same bytes are one picture in the document.
+    let files: Vec<Value> = (40..).zip(names).map(|(width, name)| json!({"base64": png(width, 20), "name": name})).collect();
     s.execute("place.load", &json!({"files": files, "caption": caption})).unwrap();
 }
 
@@ -94,6 +95,26 @@ fn captions_at_once_share_the_pictures_step() {
         assert_eq!(s.execute("edit.undo", &json!({})).unwrap()["undone"], STEP_PLACE);
         assert_eq!(s.doc().unwrap().doc.spreads[0].items.iter().count(), before);
     }
+}
+
+/// Copies of one picture at different paths are files of their own, and each caption names its own.
+#[test]
+fn copies_of_a_picture_are_captioned_with_their_own_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let names = ["a.png", "b.png"];
+    let bytes = designcraft_images::png_from_rgba(4, 4, vec![200; 64]).unwrap();
+    let files: Vec<Value> = names
+        .iter()
+        .map(|name| {
+            std::fs::write(dir.path().join(name), &bytes).unwrap();
+            json!({"path": dir.path().join(name)})
+        })
+        .collect();
+    let mut s = session();
+    s.execute("place.load", &json!({"files": files, "caption": true})).unwrap();
+    let r = s.execute("place.grid", &json!({"rect": [50, 50, 350, 150], "columns": 2})).unwrap();
+    let captions: Vec<String> = r["captionIds"].as_array().unwrap().iter().map(|id| text(&s, id.as_u64().unwrap())).collect();
+    assert_eq!(captions, names);
 }
 
 /// `fitAll` gives every loaded image a cell, also when one of columns and rows is given.

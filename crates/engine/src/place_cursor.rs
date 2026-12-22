@@ -91,6 +91,11 @@ impl crate::Session {
         }
     }
 
+    /// The assets the place cursor holds: in the document, but shown by nothing yet.
+    pub(crate) fn loaded_assets(&self) -> Vec<AssetId> {
+        self.loaded.iter().chain(&self.loaded_queue).filter_map(LoadedPlace::asset).collect()
+    }
+
     /// The caption the next click places, while its picture is still in the active document.
     pub fn waiting_caption(&self) -> Option<&PendingCaption> {
         let st = self.active()?;
@@ -107,10 +112,24 @@ impl crate::Session {
         }
     }
 
-    /// A command may have taken the picture of a waiting caption away.
-    pub(crate) fn drop_stale_caption(&mut self) {
-        if self.pending_caption.is_some() && self.waiting_caption().is_none() {
-            self.end_caption();
+    /// What a command took out of the document no longer waits: a file whose loading was undone, a caption whose picture
+    /// is gone. Run after every command, so whatever the cursor holds can be placed and `loaded` answers whether
+    /// anything waits. With nothing left the cursor's tool goes too.
+    pub(crate) fn settle_place_cursor(&mut self) {
+        if self.loaded.is_none() && self.pending_caption.is_none() {
+            return;
+        }
+        if self.waiting_caption().is_none() {
+            self.pending_caption = None;
+        }
+        let doc = self.active().map(|st| st.doc.clone());
+        let live = |item: &LoadedPlace| doc.as_deref().is_some_and(|doc| item.is_in(doc));
+        self.loaded_queue.retain(live);
+        if !self.loaded.as_ref().is_some_and(live) {
+            self.loaded = self.loaded_queue.pop_front();
+        }
+        if self.loaded.is_none() && self.pending_caption.is_none() {
+            self.unload_place_cursor();
         }
     }
 }

@@ -125,8 +125,9 @@ fn no_kind_of_file_goes_into_a_frame_the_rule_passes_over() {
                 Ok(())
             })
             .unwrap();
-            s.execute("file.place", &json!({"base64": data, "name": name, "replace": replace})).unwrap();
+            let r = s.execute("file.place", &json!({"base64": data, "name": name, "replace": replace})).unwrap();
             assert!(empty(&s), "{name} with {ids:?} selected, replace {replace}");
+            assert_eq!((&r["replaced"], r["note"].is_string()), (&json!(false), replace), "{name}: a selection passed over is explained");
         }
         s.execute("selection.set", &json!({"ids": [a]})).unwrap();
         s.execute("file.place", &json!({"base64": data, "name": name})).unwrap();
@@ -134,9 +135,10 @@ fn no_kind_of_file_goes_into_a_frame_the_rule_passes_over() {
     }
 }
 
-/// Text never takes a picture's place, and a place that asks for a picture refuses anything else.
+/// A frame named outright keeps contents of another kind: text never takes a picture's place nor a picture that of text,
+/// and a place that asks for a picture refuses anything else. An empty text frame has nothing to lose.
 #[test]
-fn text_leaves_a_frame_with_a_picture_alone() {
+fn a_named_frame_keeps_contents_of_another_kind() {
     let mut s = session();
     let a = frame(&mut s, 50.0, "graphic");
     s.execute("file.place", &json!({"base64": png(20, 10), "name": "a.png", "frame": a})).unwrap();
@@ -146,6 +148,29 @@ fn text_leaves_a_frame_with_a_picture_alone() {
     let refusal = s.execute("file.place", &picture_only).unwrap_err().to_string();
     assert!(designcraft_render::placeable_formats().iter().all(|f| refusal.contains(f.label)), "{refusal}");
     assert_eq!(shown(&s, a).as_deref(), Some("a.png"));
+
+    let mut text_frame = |text: &str| {
+        s.execute("frame.create", &json!({"rect": [200, 100, 280, 160], "content": "text", "text": text})).unwrap()["id"].as_u64().unwrap()
+    };
+    let (full, blank) = (text_frame("Words"), text_frame(""));
+    for (name, data) in [("b.png", png(10, 20)), ("clip.mp4", base64_encode(b"video"))] {
+        assert!(s.execute("file.place", &json!({"base64": data, "name": name, "frame": full})).is_err(), "{name}");
+    }
+    s.execute("place.load", &json!({"base64": png(10, 20), "name": "b.png"})).unwrap();
+    assert!(s.execute("place.drop", &json!({"frame": full})).is_err());
+    s.execute("place.drop", &json!({"frame": blank})).unwrap();
+    assert_eq!(shown(&s, blank).as_deref(), Some("b.png"));
+}
+
+/// A video takes a picture's place as another picture would: the step is named for it and the unused file leaves.
+#[test]
+fn a_video_replaces_a_picture_as_a_picture_does() {
+    let mut s = session();
+    let a = frame(&mut s, 50.0, "graphic");
+    s.execute("file.place", &json!({"base64": png(20, 10), "name": "a.png", "frame": a})).unwrap();
+    s.execute("file.place", &json!({"base64": base64_encode(b"video"), "name": "clip.mp4", "frame": a})).unwrap();
+    assert_eq!((names(&s), s.execute("edit.undo", &json!({})).unwrap()["undone"].clone()), (vec!["clip.mp4".to_string()], json!(STEP_REPLACE)));
+    assert_eq!(names(&s), ["a.png"]);
 }
 
 /// A PDF's layer choice and a video's playback belong to what the frame showed: another kind of file starts without
@@ -166,4 +191,41 @@ fn a_replacement_of_another_kind_drops_what_the_old_file_set_on_the_frame() {
     s.execute("file.place", &json!({"base64": png(20, 10), "name": "a.png", "frame": a})).unwrap();
     let it = s.doc().unwrap().doc.item(ItemId(a)).unwrap().clone();
     assert!(it.media.is_none() && !it.has_pdf_layer_override());
+}
+
+/// Whatever is loaded, undone, redone and placed, the cursor holds only files that can still be placed, its tool only
+/// while something waits, and the next file placed after it lands.
+#[test]
+fn a_cursor_never_holds_a_file_undo_took_away() {
+    const STEPS: [&str; 4] = ["load", "undo", "redo", "drop"];
+    for sequence in 0..STEPS.len().pow(4) {
+        let steps: Vec<&str> = (0..4).map(|at| STEPS[sequence / STEPS.len().pow(at) % STEPS.len()]).collect();
+        for batch in [false, true] {
+            let mut s = session();
+            for (n, step) in steps.iter().enumerate() {
+                // Undo, Redo and a click may have nothing to do.
+                let _ = match *step {
+                    "load" => {
+                        let file = |k: u32| json!({"base64": png(20 + 2 * n as u32 + k, 10), "name": format!("{n}-{k}.png")});
+                        let files: Vec<Value> = (0..if batch { 2 } else { 1 }).map(file).collect();
+                        s.execute("place.load", &json!({"files": files, "append": true}))
+                    }
+                    "drop" => s.execute("place.drop", &json!({"x": 50, "y": 50})),
+                    step => s.execute(&format!("edit.{step}"), &json!({})),
+                };
+                let d = &s.doc().unwrap().doc;
+                let waiting = s.loaded.iter().chain(&s.loaded_queue).filter_map(crate::LoadedPlace::asset);
+                assert!(waiting.into_iter().all(|id| d.assets.contains_key(&id)), "{steps:?} at {n}");
+                assert!(s.loaded.is_some() || s.loaded_queue.is_empty(), "{steps:?} at {n}");
+                assert_eq!(s.tool_id() == "placeGun", s.loaded.is_some(), "{steps:?} at {n}");
+            }
+            let waiting = s.loaded_queue.len() + usize::from(s.loaded.is_some());
+            s.execute("file.place", &json!({"base64": png(10, 20), "name": "new.png", "loadCursor": true, "append": true})).unwrap();
+            for _ in 0..waiting {
+                s.execute("place.skip", &json!({})).unwrap();
+            }
+            let placed = s.execute("place.drop", &json!({"x": 90, "y": 90})).unwrap()["id"].as_u64().unwrap();
+            assert_eq!(shown(&s, placed).as_deref(), Some("new.png"), "{steps:?}, then a click");
+        }
+    }
 }
