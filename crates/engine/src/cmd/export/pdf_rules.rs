@@ -106,6 +106,7 @@ pub fn unavailable(s: &PdfState) -> Vec<Unavailable> {
     }
     if s.standard.flattens() {
         rule("tagged", None, format!("{label} files aren't tagged."), None);
+        rule("thumbnails", None, format!("{label} files have no page thumbnails, which are RGB pictures."), None);
     }
     if s.standard.is_pdfx() {
         rule("hyperlinks", None, "PDF/X files have no links.".into(), None);
