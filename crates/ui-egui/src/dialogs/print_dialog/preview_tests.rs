@@ -29,7 +29,7 @@ fn laid_out(s: &mut Session, mut params: Value, paper: Option<PrintPaper>) -> (V
         params["imageable"] = json!(paper.margins);
     }
     let layout = s.execute("file.printLayout", &params).unwrap();
-    let source = Source { doc: (0, 0), params, paper: PaperDraft { paper, waiting: false }, language: "en".into() };
+    let source = Source { doc: (0, 0), params, paper: PaperDraft { paper, ..Default::default() }, language: "en".into() };
     let model = PreviewModel::new(&layout, &source, Unit::Points);
     (layout, model)
 }
@@ -61,9 +61,11 @@ fn the_sheet_shows_what_the_layout_lists() {
             // A spread is wider than tall, so it lies across the paper.
             let corner = if pages.len() == 2 { pos2(780.0, 600.0) } else { pos2(600.0, 780.0) };
             assert_eq!(sheet.printable.unwrap(), Rect::from_min_max(pos2(12.0, 12.0), corner));
-            assert_eq!(model.fits(), listed["overflow"].as_array().unwrap().is_empty(), "{layout}");
+            let warned = layout["warnings"].as_array().unwrap().iter().filter_map(Value::as_str).find(|text| PRINT_OVERFLOW_WARNINGS.contains(text));
+            assert_eq!(model.fit.unwrap().news(), warned.unwrap_or("The page fits"), "{layout}");
+            assert_eq!(model.overflow.is_empty(), warned.is_none(), "{layout}");
             spreads_seen += usize::from(pages.len() == 2);
-            overflowed += usize::from(!model.fits());
+            overflowed += usize::from(warned.is_some());
         }
     }
     assert!(spreads_seen > 0 && overflowed > 0, "{spreads_seen} {overflowed}");
@@ -100,12 +102,13 @@ fn the_rows_say_what_the_sheet_shows() {
     assert_eq!(value(&model, "Warning:"), None);
     assert!(model.readout.contains("Letter") && model.readout.contains("Composite"), "{}", model.readout);
 
-    // Without shrinking, the marks miss the paper: a row says so, and no note, as craft-print has its own.
+    // Without shrinking, the marks miss the paper: a row and the readout say so, and no note.
     let mut exact = marked;
     exact["scaling"] = json!("exact");
     let (_, model) = laid_out(&mut s, exact, letter(12.0));
     assert_eq!(value(&model, "Scale").unwrap(), "100%");
     assert!(value(&model, "Warning:").unwrap().contains("do not fit"));
+    assert!(model.readout.starts_with("Does not fit the paper"), "{}", model.readout);
     assert!(model.notes.is_empty(), "{:?}", model.notes);
 
     let (_, model) = laid_out(&mut s, json!({}), None);
@@ -113,21 +116,61 @@ fn the_rows_say_what_the_sheet_shows() {
     assert!(value(&model, "Warning:").unwrap().contains("not known") && model.notes.len() == 1, "{:?}", model.notes);
 }
 
+/// Whether the sheet fits is said only where it is known: not without a paper, while the printer has yet to answer, or of a
+/// tile. A page that is on the paper and misses the printable area alone doesn't miss the paper.
+#[test]
+fn what_is_said_of_the_fit() {
+    let mut s = session(612.0);
+    let mut fit = |more: Value, paper: Option<PrintPaper>, waiting: bool| {
+        let mut params = json!({"scaling": "exact"});
+        params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        if let Some(paper) = &paper {
+            params["paperSize"] = json!([paper.width, paper.height]);
+            params["imageable"] = json!(paper.margins);
+        }
+        let layout = s.execute("file.printLayout", &params).unwrap();
+        let source = Source { doc: (0, 0), params, paper: PaperDraft { paper, waiting, ..Default::default() }, language: "en".into() };
+        PreviewModel::new(&layout, &source, Unit::Points)
+    };
+    let small = || Some(PrintPaper { width: 300.0, height: 300.0, label: None, margins: None });
+    // Paper of the size of the page.
+    let same = |margin: f64| Some(PrintPaper { width: 612.0, height: 400.0, label: None, margins: Some([margin; 4]) });
+    let cases = [
+        (json!({}), same(0.0), Some(Fit::Fits)),
+        (json!({}), same(12.0), Some(Fit::OffPrintable)),
+        (json!({"position": "topLeft"}), same(0.0), Some(Fit::Fits)),
+        (json!({"position": "topLeft"}), same(12.0), Some(Fit::OffPaper)),
+        (json!({}), small(), Some(Fit::OffPaper)),
+        (json!({"scale": {"width": 50, "height": 50}, "scaling": null}), same(12.0), Some(Fit::Fits)),
+        (json!({"tile": {"mode": "auto"}}), small(), None),
+        (json!({"tile": {"mode": "manual"}}), small(), None),
+        (json!({}), None, None),
+        (json!({"marks": true}), None, None),
+    ];
+    for (more, paper, expected) in cases {
+        let model = fit(more.clone(), paper.clone(), false);
+        assert_eq!(model.fit, expected, "{more} {paper:?}");
+        assert_eq!(model.readout.starts_with(expected.and_then(Fit::sign).unwrap_or("?")), !matches!(expected, None | Some(Fit::Fits)), "{more}");
+        assert_eq!(fit(more, paper, true).fit, None, "the printer has yet to answer");
+    }
+}
+
 /// A change is said once, a second one right after it only when the pause is over, and one that is undone meanwhile not at
 /// all.
 #[test]
 fn announcements_keep_their_distance() {
     let mut said = Said::default();
-    assert_eq!(said.news(0.0, 3, true), News::None, "the first sheet, which fits, is no news");
-    assert_eq!(said.news(0.1, 3, false), News::Now { sheet: false, fit: true });
-    assert_eq!(said.news(0.2, 3, false), News::None);
-    assert!(matches!(said.news(0.3, 4, false), News::Later(wait) if wait > 0.0));
-    assert_eq!(said.news(0.4, 3, false), News::None, "back where it was");
-    assert!(matches!(said.news(0.5, 4, true), News::Later(_)));
-    assert_eq!(said.news(1.0, 4, true), News::Now { sheet: true, fit: true });
+    let (fits, off) = (Fit::Fits, Fit::OffPaper);
+    assert_eq!(said.news(0.0, 3, fits), News::None, "the first sheet, which fits, is no news");
+    assert_eq!(said.news(0.1, 3, off), News::Now { sheet: false, fit: true });
+    assert_eq!(said.news(0.2, 3, off), News::None);
+    assert!(matches!(said.news(0.3, 4, off), News::Later(wait) if wait > 0.0));
+    assert_eq!(said.news(0.4, 3, off), News::None, "back where it was");
+    assert!(matches!(said.news(0.5, 4, fits), News::Later(_)));
+    assert_eq!(said.news(1.0, 4, fits), News::Now { sheet: true, fit: true });
     // Another range starts over at a sheet nobody stepped to.
     said.sheet = None;
-    assert_eq!(said.news(2.0, 1, true), News::None);
+    assert_eq!(said.news(2.0, 1, fits), News::None);
 }
 
 /// Whether a node of the dialog has `text` in its name or value.
@@ -171,7 +214,92 @@ fn the_pager_and_a_refused_range() {
     assert_eq!(kit::draft(&h).fields[SHEET], 1, "a sheet past the last one is the last one");
 }
 
-/// A sheet that stops fitting the printer's paper, and one that fits again, is announced once each.
+/// While a field can't be read the pager steps through the sheets of the last settings that could be, and the sheet stays
+/// when the field is right again.
+#[test]
+fn the_pager_steps_while_a_field_is_unreadable() {
+    let mut app = kit::app(6, false);
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    set(&mut h, "paperSize", json!("custom"));
+    set(&mut h, "paperWidth", json!("wide"));
+    kit::click(&mut h, &[Role::Button], "Next", 0);
+    assert!(says(&h, "sheet 2 of 6: page 2"));
+    kit::click(&mut h, &[Role::Button], "Next", 0);
+    assert!(says(&h, "sheet 3 of 6: page 3"));
+    set(&mut h, "paperWidth", json!("900 pt"));
+    assert!(says(&h, "sheet 3 of 6: page 3"));
+    // Other pages chosen meanwhile start at their first sheet once they are shown.
+    set(&mut h, "paperWidth", json!("wide"));
+    set(&mut h, "reverseOrder", json!(true));
+    assert!(says(&h, "sheet 3 of 6: page 3"));
+    set(&mut h, "paperWidth", json!("900 pt"));
+    assert!(says(&h, "sheet 1 of 6: page 6"));
+}
+
+/// The preview follows an edit of the document under the open dialog, shows no sheet over another document, and is back with
+/// its own one.
+#[test]
+fn the_preview_follows_its_own_document() {
+    let mut app = kit::app(3, false);
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    assert!(says(&h, "sheet 1 of 3"));
+    h.state_mut().session.execute("layout.pages.insert", &json!({"count": 1})).unwrap();
+    kit::steps(&mut h, 3);
+    assert!(says(&h, "sheet 1 of 4"));
+
+    let own = h.state().session.active_index();
+    h.state_mut().session.execute("file.new", &json!({"pages": 2, "facingPages": false})).unwrap();
+    kit::steps(&mut h, 3);
+    assert!(!says(&h, "sheet 1 of"), "neither document's sheets");
+    h.state_mut().session.set_active(own.unwrap());
+    kit::steps(&mut h, 3);
+    assert!(says(&h, "sheet 1 of 4"));
+}
+
+/// Tiles need the printer's paper. Until it has named one, and when it can't say, the preview says that, and not that the job
+/// is refused; what is wrong with the job on any paper is said all the same.
+#[cfg(unix)]
+#[test]
+fn a_paper_not_yet_known_is_no_refusal() {
+    use crate::dialogs::print_controls::{Papers, QueueDraft};
+    let mut app = kit::app(1, false);
+    crate::dialogs::open_print(&mut app);
+    let (queue, answer) = QueueDraft::asked("Office");
+    let d = app.ui.dialog.as_mut().unwrap();
+    d.fields.insert("printers".into(), json!(["Office"]));
+    d.set_field("printer", json!("Office"));
+    d.print_queue = queue;
+    let mut h = kit::harness(app);
+    assert!(says(&h, "sheet 1 of 1"));
+    set(&mut h, "tile", json!("auto"));
+    assert!(says(&h, "Asking the printer") && !says(&h, "No preview:"));
+    set(&mut h, "range", json!("range"));
+    set(&mut h, "pages", json!("99"));
+    assert!(says(&h, "No preview:") && says(&h, "99") && !says(&h, "needs a paper size"));
+    set(&mut h, "pages", json!("1"));
+    assert!(says(&h, "Asking the printer"));
+
+    let mut papers = Papers::default();
+    papers.add("Small", (300.0, 400.0));
+    answer.send(Some(papers)).unwrap();
+    kit::steps(&mut h, 3);
+    assert!(says(&h, "Small · ") && !says(&h, "sheet 1 of 1:"), "the page takes several sheets");
+
+    // A queue that can't be asked, then one that has answered and names no paper, for which Print refuses the tiles.
+    let (queue, answer) = QueueDraft::asked("Office");
+    answer.send(None).unwrap();
+    h.state_mut().ui.dialog.as_mut().unwrap().print_queue = queue;
+    kit::steps(&mut h, 3);
+    assert!(says(&h, "The paper size is not known") && !says(&h, "No preview:"));
+    h.state_mut().ui.dialog.as_mut().unwrap().print_queue = QueueDraft::answered("Office", Vec::new());
+    kit::steps(&mut h, 3);
+    assert!(says(&h, "No preview:") && says(&h, "needs a paper size"));
+}
+
+/// A sheet that stops fitting the printer's paper, and one that fits again, is announced once each, in the words of the
+/// layout's warning; a paper that isn't known any more is no news.
 #[cfg(unix)]
 #[test]
 fn a_sheet_that_does_not_fit_is_announced() {
@@ -195,6 +323,16 @@ fn a_sheet_that_does_not_fit_is_announced() {
         out
     };
     assert!(says(&h, "Own · Composite"));
-    assert_eq!(heard(&mut h, true), ["The page does not fit the paper"]);
+    assert_eq!(heard(&mut h, true), ["The page, bleed or marks do not fit the paper"]);
+    assert!(says(&h, "Does not fit the paper · Own"));
+    // Without a paper nothing is known, and the marks go unsaid.
+    let queue = crate::dialogs::print_controls::QueueDraft::answered("Office", Vec::new());
+    h.state_mut().ui.dialog.as_mut().unwrap().print_queue = queue.clone();
+    assert_eq!(heard(&mut h, false), Vec::<String>::new());
+    // The paper is back, with edges the printer can't print on.
+    h.state_mut().ui.dialog.as_mut().unwrap().print_queue = queue.offering("Own", size, [12.0; 4]);
+    assert_eq!(heard(&mut h, false), ["Part of the page falls outside the printable area"]);
+    let queue = crate::dialogs::print_controls::QueueDraft::answered("Office", Vec::new()).offering("Own", size, [0.0; 4]);
+    h.state_mut().ui.dialog.as_mut().unwrap().print_queue = queue;
     assert_eq!(heard(&mut h, false), ["The page fits"]);
 }
