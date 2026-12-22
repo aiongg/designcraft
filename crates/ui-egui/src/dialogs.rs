@@ -16,6 +16,9 @@ pub(crate) mod char_sections;
 mod color_forms;
 pub(crate) mod colormgmt_forms;
 mod command_form;
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
+mod composer_tests;
 pub(crate) mod document_forms;
 pub(crate) mod export_forms;
 pub(crate) mod find_forms;
@@ -31,9 +34,6 @@ mod link_tests;
 mod object_format;
 mod options;
 pub(crate) mod paragraph_forms;
-#[cfg(not(target_arch = "wasm32"))]
-#[cfg(test)]
-mod composer_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod paragraph_preview_tests;

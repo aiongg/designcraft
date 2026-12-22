@@ -438,12 +438,12 @@ pub(crate) fn no_drop_cap_chars(app: &DesignApp) -> bool {
 mod framework {
     use super::{
         Align, DIGIT_OPTIONS, DesignApp, FIELD_H, GRID_BUTTONS, PANEL_FIELD_W, PARA_ALIGNS, PARA_DECORATIONS, PARA_ROWS, SAME_STYLE_SPACING, Ui,
-        Value, axis_step, block, caption_width, digit_label, direction_icon, full_width, grid_note, json, para_field_min, set_drop_cap, show_typography_panel,
-        sub, text_attrs, units, usable_axes, variable_font_style,
+        Value, axis_step, block, caption_width, digit_label, direction_icon, full_width, grid_note, json, para_field_min, set_drop_cap,
+        show_typography_panel, sub, text_attrs, units, usable_axes, variable_font_style,
     };
     use crate::framework_transform::{
-        Letters, Number, Quantity, caption, check, choice, font_style_select, icon_button, icon_number, icon_toggle, icon_toggle_described, letters_button, number_field,
-        swatch_select,
+        Letters, Number, Quantity, caption, check, choice, font_style_select, icon_button, icon_number, icon_toggle, icon_toggle_described,
+        letters_button, number_field, swatch_select,
     };
     use crate::framework_transform::{icon_tip, text_edit_target};
     use crate::panels::properties::text::framework::{kerning_field, language_select};

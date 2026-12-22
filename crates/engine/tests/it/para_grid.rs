@@ -87,7 +87,10 @@ fn grid_commands_report_the_paragraphs_no_grid_reaches() {
     let none = s.execute("type.para", &json!({"attrs": {"gridAlign": "none"}})).unwrap();
     assert_eq!(refused(&none), Value::Null, "nothing asks for the grid");
     s.edit(|d, _| {
-        let grid = designcraft_doc::FrameBaselineGrid { relative_to: designcraft_doc::FrameGridRelative::TopOfFrame, ..designcraft_doc::FrameBaselineGrid::new(0.0, 12.0) };
+        let grid = designcraft_doc::FrameBaselineGrid {
+            relative_to: designcraft_doc::FrameGridRelative::TopOfFrame,
+            ..designcraft_doc::FrameBaselineGrid::new(0.0, 12.0)
+        };
         d.item_mut(id).unwrap().text_frame_mut().unwrap().options.baseline_grid = Some(grid);
         Ok(())
     })
@@ -103,8 +106,7 @@ fn grid_commands_report_the_paragraphs_no_grid_reaches() {
     let end = s.doc().unwrap().doc.story(story).unwrap().len();
     select(&mut s, story, end, end);
     let table = s.execute("table.insert", &json!({"rows": 1, "cols": 1})).unwrap()["table"].as_u64().unwrap();
-    s.doc_mut().unwrap().selection =
-        Selection::text(TextSel { cell: Some(CellAddr { table, row: 0, col: 0 }), ..TextSel::caret(story, 0) });
+    s.doc_mut().unwrap().selection = Selection::text(TextSel { cell: Some(CellAddr { table, row: 0, col: 0 }), ..TextSel::caret(story, 0) });
     assert_eq!(refused(&s.execute("type.toggleGridAlign", &json!({})).unwrap()), json!([{"reason": "table cell", "count": 1}]));
 }
 

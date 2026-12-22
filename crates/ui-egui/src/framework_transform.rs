@@ -223,12 +223,7 @@ fn toggle_icon(
     (label, description): (&str, Option<&str>),
     on: bool,
 ) -> bool {
-    let mut button = ToggleButton::new(label.to_owned(), Bind::given(on))
-        .id(id)
-        .icon(icon)
-        .icon_only()
-        .glyphs(glyphs)
-        .tooltip(label.to_owned());
+    let mut button = ToggleButton::new(label.to_owned(), Bind::given(on)).id(id).icon(icon).icon_only().glyphs(glyphs).tooltip(label.to_owned());
     if let Some(description) = description {
         button = button.description(description);
     }
