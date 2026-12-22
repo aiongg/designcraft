@@ -256,6 +256,11 @@ pub fn value_name(c: Color) -> String {
     }
 }
 
+/// The name of a `tint` (0 to 1) of swatch `base` that was given none: `Brand 40%`.
+pub fn tint_name(base: &str, tint: f32) -> String {
+    format!("{base} {}%", (tint * 100.0).round() + 0.0)
+}
+
 /// Resolve a swatch name + tint into a display colour. `None` for `[None]` or unknown names.
 /// Gradients resolve to their first stop (callers that render gradients use [`resolve_gradient`]).
 pub fn resolve(swatches: &[Swatch], name: &str, tint: f32) -> Option<Color> {
@@ -312,11 +317,7 @@ pub fn stop_color(swatches: &[Swatch], name: &str) -> Result<Color, StopRefusal>
 
 /// Whether swatch `name` is `[Paper]` or a tint of it: it shows the paper colour and prints no ink.
 pub fn is_paper(swatches: &[Swatch], name: &str) -> bool {
-    swatches
-        .iter()
-        .find(|s| s.name == name)
-        .and_then(|w| w.color_source(swatches))
-        .is_some_and(|w| matches!(w.value, SwatchValue::Paper { .. }))
+    swatches.iter().find(|s| s.name == name).and_then(|w| w.color_source(swatches)).is_some_and(|w| matches!(w.value, SwatchValue::Paper { .. }))
 }
 
 /// Tint = ink percentage: CMYK/Gray components scale; RGB and Lab mix towards white.

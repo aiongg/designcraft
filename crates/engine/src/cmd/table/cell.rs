@@ -342,6 +342,62 @@ fn drawn_side(t: &Table, owners: &[(usize, usize)], (r, c): (usize, usize), side
     drawn.or_else(|| t.cell(r, c).and_then(|cell| cell.strokes.get(side).cloned()))
 }
 
+/// A side (top, left, bottom, right; physical) of the owner cell `at`, with the strokes drawn along
+/// it, one per neighbour.
+pub(crate) struct CellSide<'a> {
+    pub at: (usize, usize),
+    pub side: usize,
+    pub strokes: Vec<&'a CellStroke>,
+}
+
+/// The sides of the cells in `range` that a stroke edit with `edges` changes.
+pub(crate) fn chosen_sides<'a>(t: &'a Table, range: CellRange, edges: Option<&Value>, cmd: &str) -> Result<Vec<CellSide<'a>>> {
+    let edges = EdgeSel::parse(edges, cmd)?;
+    let owners = t.owners();
+    let outline = t.expand_range(range);
+    let rtl = t.options.direction == designcraft_doc::TextDirection::RightToLeft;
+    let mut out = Vec::new();
+    for at in t.selected_owners(range) {
+        let Some(cell) = t.cell(at.0, at.1) else { continue };
+        for (side, on) in edges.sides(outline, at, (cell.row_span, cell.col_span), rtl).into_iter().enumerate() {
+            if on {
+                let strokes = compose::table::cell_side_strokes(t, &owners, at, side).into_iter().map(|s| s.stroke).collect();
+                out.push(CellSide { at, side, strokes });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Paints the stroke drawn on each of `sides` (owner cell and side) with swatch `color` at full
+/// tint, on both copies of a shared edge; its other attributes stay.
+pub(crate) fn recolor_sides(t: &mut Table, sides: &[((usize, usize), usize)], color: &str) {
+    if sides.is_empty() {
+        return;
+    }
+    let owners = t.owners();
+    let rtl = t.options.direction == designcraft_doc::TextDirection::RightToLeft;
+    let drawn: Vec<_> = sides.iter().filter_map(|&(at, side)| Some((at, side, drawn_side(t, &owners, at, side)?))).collect();
+    let priority = next_cell_stroke_priority(t);
+    for (at, side, stroke) in drawn {
+        let Some(cell) = t.cell_mut(at.0, at.1) else { continue };
+        cell.strokes[side] = CellStroke { color: color.to_string(), tint: 1.0, ..stroke };
+        cell.stroke_defined[side] = true;
+        cell.stroke_priorities[side] = priority;
+        cell.border_overrides[side] = true;
+        let (r, c) = at;
+        let neighbor = match (side, rtl) {
+            (0, _) => r.checked_sub(1).map(|r| (r, c)),
+            (2, _) => Some((r + 1, c)),
+            (1, false) | (3, true) => c.checked_sub(1).map(|c| (r, c)),
+            _ => Some((r, c + 1)),
+        };
+        if let Some(to) = neighbor {
+            mirror_cell_edge(t, &owners, at, side, to, (side + 2) % 4);
+        }
+    }
+}
+
 /// Cell Options › Text › First Baseline: `firstBaseline` (offset method) and `firstBaselineMin` (pt).
 pub(super) fn first_baseline_params(p: &Value, id: &str) -> Result<(Option<designcraft_doc::FirstBaseline>, Option<f64>)> {
     let fb = match p.get("firstBaseline").filter(|v| !v.is_null()) {

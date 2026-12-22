@@ -1,138 +1,128 @@
 //! Swatch Options, Color Group Options and Layer Options.
 
-use designcraft_color::{Color, ColorType, SwatchValue};
+use designcraft_color::{ColorType, Swatch, SwatchValue};
 use serde_json::{Map, Value, json};
 
 use super::Dialog;
+use super::swatch_forms::{self, check_name, draft_color, draft_tint, is_spot, name_follows_color, set_color};
 use crate::DesignApp;
+use crate::color_entry::EntryMode;
 
-/// Swatch Options for `name`: its name, and what its kind lets the user change.
+/// Why a dialog's OK or Add was refused, and the field to correct.
+#[derive(Debug)]
+pub(super) struct Refusal {
+    pub(super) text: String,
+    pub(super) field: Option<&'static str>,
+}
+
+impl Refusal {
+    pub(super) fn new(text: impl Into<String>) -> Self {
+        Refusal { text: text.into(), field: None }
+    }
+
+    pub(super) fn at(field: &'static str, text: impl Into<String>) -> Self {
+        Refusal { text: text.into(), field: Some(field) }
+    }
+}
+
+/// The kind of swatch Swatch Options shows `w` as, which picks its fields and what OK sends.
+fn swatch_kind_of(w: &Swatch) -> &'static str {
+    match &w.value {
+        SwatchValue::Color { .. } if !w.locked => "color",
+        SwatchValue::Paper { .. } => "paper",
+        SwatchValue::Tint { .. } => "tint",
+        SwatchValue::Gradient { .. } => "gradient",
+        SwatchValue::Color { .. } | SwatchValue::None | SwatchValue::Registration => "fixed",
+    }
+}
+
+/// Swatch Options for `name`, of the document or with none open of the default swatches: its name, and what its kind
+/// lets the user change. `was` keeps the fields it opens with, so OK sends only what changed.
 pub fn open_swatch_options(app: &mut DesignApp, name: &str) -> Result<(), String> {
-    let doc = &app.session.active().ok_or("no document open")?.doc;
+    let (doc, _) = crate::panels::swatches::shown(app);
     let w = doc.swatch(name).ok_or_else(|| format!("no swatch `{name}`"))?;
     let mut f = Map::new();
     f.insert("name".into(), json!(name));
     f.insert("swatchName".into(), json!(name));
     f.insert("locked".into(), json!(w.locked));
-    let kind = match &w.value {
+    f.insert("kind".into(), json!(swatch_kind_of(w)));
+    match &w.value {
         SwatchValue::Color { color, color_type } if !w.locked => {
             f.insert("nameWithValue".into(), json!(!w.named));
             f.insert("colorType".into(), json!(if *color_type == ColorType::Spot { "spot" } else { "process" }));
-            set_color(&mut f, *color, None);
-            "color"
+            set_color(&mut f, *color, EntryMode::of(color));
         }
-        SwatchValue::Paper { color } => {
-            set_color(&mut f, *color, None);
-            "paper"
-        }
+        SwatchValue::Paper { color } => set_color(&mut f, *color, EntryMode::of(color)),
         SwatchValue::Tint { base, tint } => {
             f.insert("base".into(), json!(base));
             f.insert("tint".into(), json!((f64::from(*tint) * 100.0).round()));
-            "tint"
         }
-        SwatchValue::Gradient { .. } => "gradient",
-        _ => "fixed",
-    };
-    f.insert("kind".into(), json!(kind));
-    if let Some(c) = dialog_color(&f) {
-        f.insert("origColor".into(), color_json(c));
+        _ => {}
     }
-    app.ui.dialog = Some(Dialog::new("swatchOptions", Value::Object(f)));
+    let mut d = swatch_forms::bound(app, swatch_forms::OPTIONS_ID, f);
+    d.fields.insert("was".into(), Value::Object(d.fields.clone()));
+    app.ui.dialog = Some(d);
     Ok(())
 }
 
-/// The draft fields of a Lab colour's channels (`b` is RGB's blue).
-pub(super) const LAB_KEYS: [&str; 3] = ["labL", "labA", "labB"];
-
-/// Write `c`'s channels in `mode` (default: the colour's own model).
-pub(super) fn set_color(f: &mut Map<String, Value>, c: Color, mode: Option<&str>) {
-    let mode = mode.unwrap_or(match c {
-        Color::Cmyk { .. } => "cmyk",
-        Color::Rgb { .. } => "rgb",
-        Color::Gray { .. } => "gray",
-        Color::Lab { .. } => "lab",
-    });
-    f.insert("mode".into(), json!(mode));
-    match mode {
-        "rgb" => {
-            for (k, v) in ["r", "g", "b"].iter().zip(c.to_rgb()) {
-                f.insert((*k).into(), json!((f64::from(v) * 255.0).round()));
-            }
-        }
-        "gray" => {
-            let k = match c {
-                Color::Gray { k } => k,
-                other => other.to_cmyk()[3],
-            };
-            f.insert("gray".into(), json!((f64::from(k) * 1000.0).round() / 10.0));
-        }
-        "lab" => {
-            let l = c.to_lab();
-            for (k, v) in LAB_KEYS.iter().zip([l.l, l.a, l.b]) {
-                f.insert((*k).into(), json!((f64::from(v) * 100.0).round() / 100.0));
-            }
-        }
-        _ => {
-            for (k, v) in ["c", "m", "y", "k"].iter().zip(c.to_cmyk()) {
-                f.insert((*k).into(), json!((f64::from(v) * 1000.0).round() / 10.0));
-            }
-        }
-    }
-}
-
-/// The colour the dialog's channels describe.
-pub(super) fn dialog_color(f: &Map<String, Value>) -> Option<Color> {
-    let n = |k: &str, max: f64| f.get(k).and_then(Value::as_f64).map(|v| (v.clamp(0.0, max) / max) as f32);
-    match f.get("mode").and_then(Value::as_str)? {
-        "rgb" => Some(Color::rgb(n("r", 255.0)?, n("g", 255.0)?, n("b", 255.0)?)),
-        "gray" => Some(Color::gray(n("gray", 100.0)?)),
-        "lab" => {
-            let [l, a, b] = LAB_KEYS.map(|k| f.get(k).and_then(Value::as_f64).map(|v| v as f32));
-            let designcraft_color::cms::Lab { l, a, b } = designcraft_color::cms::Lab::stored(l?, a?, b?);
-            Some(Color::lab(l, a, b))
-        }
-        _ => Some(Color::cmyk(n("c", 100.0)?, n("m", 100.0)?, n("y", 100.0)?, n("k", 100.0)?)),
-    }
-}
-
-/// A colour as `swatch.options` takes it (fractions, so 1% isn't read as 100%).
-fn color_json(c: Color) -> Value {
-    match c {
-        Color::Cmyk { c, m, y, k } => json!({"model": "cmyk", "c": c, "m": m, "y": y, "k": k}),
-        Color::Rgb { r, g, b } => json!([r, g, b]),
-        Color::Gray { k } => json!({"gray": k}),
-        Color::Lab { l, a, b } => json!({"model": "lab", "l": l, "a": a, "b": b}),
-    }
-}
-
-pub fn confirm_swatch_options(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
+/// `swatch.options`' parameters for what changed in the draft; empty when nothing did.
+fn options_params(app: &DesignApp, d: &Dialog) -> Result<Map<String, Value>, Refusal> {
+    let changed = |key: &str| d.fields.get("was").is_none_or(|was| was.get(key) != d.fields.get(key));
+    let mut p = Map::new();
     let kind = d.s("kind");
-    let mut p = json!({"name": d.s("name")});
-    if !d.b("locked") {
-        p["to"] = json!(d.s("swatchName").trim());
-    }
-    if let Some(c) = dialog_color(&d.fields).map(color_json)
-        && d.fields.get("origColor") != Some(&c)
-    {
-        p["color"] = c;
+    if !d.b("locked") && !name_follows_color(d) {
+        let (doc, _) = crate::panels::swatches::shown(app);
+        let own = d.s("name");
+        let to = check_name(app, &doc, d, Some(&own))?;
+        if to != own {
+            p.insert("to".into(), json!(to));
+        }
     }
     match kind.as_str() {
-        "color" => {
-            p["nameWithValue"] = json!(d.b("nameWithValue"));
-            p["spot"] = json!(d.s("colorType") == "spot");
+        "color" | "paper" => {
+            if changed("color")
+                && let Some(c) = draft_color(d)
+            {
+                p.insert("color".into(), json!(c));
+            }
+            if kind == "color" {
+                if changed("colorType") {
+                    p.insert("spot".into(), json!(is_spot(d)));
+                }
+                if changed("nameWithValue") || !p.is_empty() {
+                    p.insert("nameWithValue".into(), json!(name_follows_color(d)));
+                }
+            }
         }
-        "tint" => p["tint"] = json!((d.n("tint").unwrap_or(100.0) / 100.0).clamp(0.0, 1.0)),
-        "paper" => {}
-        "gradient" => {}
-        _ => return Ok(Value::Null),
+        "tint" => {
+            if changed("tint") {
+                p.insert("tint".into(), json!(draft_tint(d)));
+            }
+            if changed("base") {
+                p.insert("base".into(), d.fields.get("base").cloned().unwrap_or(Value::Null));
+            }
+        }
+        _ => {}
     }
-    let r = app.run("swatch.options", p)?;
-    // A selected swatch stays selected in the Swatches panel under its new name.
+    Ok(p)
+}
+
+/// OK of Swatch Options: one `swatch.options` with what changed, or nothing.
+pub(super) fn confirm_swatch_options(app: &mut DesignApp, d: &Dialog) -> Result<Value, Refusal> {
+    if swatch_forms::read_only(d) {
+        return Ok(Value::Null);
+    }
+    let mut p = options_params(app, d)?;
+    if p.is_empty() {
+        return Ok(Value::Null);
+    }
     let from = d.s("name");
-    if let Some(to) = r.get("name").and_then(Value::as_str).filter(|to| *to != from)
-        && let Some(doc) = app.session.active().map(|st| (st.uid, st.identity_epoch))
-    {
-        let list = app.ui.lists.swatches.of(doc);
+    p.insert("name".into(), json!(from));
+    let r = swatch_forms::run(app, "swatch.options", Value::Object(p))?;
+    // A selected swatch stays selected in the Swatches panel under its new name.
+    if let Some(to) = r.get("name").and_then(Value::as_str).filter(|to| *to != from) {
+        let (_, shown) = crate::panels::swatches::shown(app);
+        let list = app.ui.lists.swatches.of(shown);
         let renamed: Vec<_> = list.keys().iter().filter(|key| key.swatch() == Some(from.as_str())).cloned().collect();
         for key in renamed {
             if let crate::panels::swatches::RowKey::Swatch { group, .. } = &key {

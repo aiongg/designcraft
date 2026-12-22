@@ -230,17 +230,8 @@ enum Kind {
     PlainRgb,
 }
 
-const KINDS: [Kind; 9] = [
-    Kind::Gold,
-    Kind::Silver,
-    Kind::GoldTint,
-    Kind::Cyan,
-    Kind::Paper,
-    Kind::PlainCmyk,
-    Kind::PlainGray,
-    Kind::PlainLab,
-    Kind::PlainRgb,
-];
+const KINDS: [Kind; 9] =
+    [Kind::Gold, Kind::Silver, Kind::GoldTint, Kind::Cyan, Kind::Paper, Kind::PlainCmyk, Kind::PlainGray, Kind::PlainLab, Kind::PlainRgb];
 
 const LAB: Color = Color::Lab { l: 45.0, a: 40.0, b: -20.0 };
 const RED: [f32; 3] = [0.8, 0.2, 0.0];

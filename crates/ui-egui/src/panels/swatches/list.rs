@@ -38,6 +38,12 @@ pub(super) fn selected_swatches(app: &DesignApp) -> Vec<String> {
     app.ui.lists.swatches.keys_of(doc).iter().filter_map(RowKey::swatch).map(str::to_owned).collect()
 }
 
+/// The swatch picked last among those the panel lists.
+pub(crate) fn picked(app: &DesignApp) -> Option<String> {
+    let (_, shown) = defaults::shown(app);
+    app.ui.lists.swatches.keys_of(Some(shown)).iter().filter_map(RowKey::swatch).next_back().map(str::to_owned)
+}
+
 /// The swatch picked last in the active document.
 #[cfg(test)]
 pub(super) fn picked_swatch(app: &DesignApp) -> Option<String> {
@@ -58,6 +64,9 @@ pub(super) fn set_tint(app: &mut DesignApp, percent: f64) -> Result<serde_json::
         app.run(if stroke { "object.stroke" } else { "object.fill" }, json!({"tint": v}))
     }
 }
+
+/// A tint from here up is 100 %.
+pub(super) const FULL_TINT: f32 = 0.9995;
 
 /// The Swatches panel: the proxy, Formatting Affects and Tint row, the scrolling swatch list and the footer pinned under
 /// it.
@@ -89,7 +98,9 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
         let front = target.as_ref().map(|(fill, _, stroke, _)| if app.ui.stroke_front { stroke } else { fill });
         let mut acts = list(app, ui, &doc, identity, list_id, front.map(String::as_str), measuring || short);
         let divider = Divider::horizontal().show(ui).rect.height();
-        let state = panel_state(app, &doc, identity, front.map(String::as_str));
+        let mut state = panel_state(app, &doc, identity, front.map(String::as_str));
+        let tint = target.as_ref().map(|(_, fill, _, stroke)| if app.ui.stroke_front { *stroke } else { *fill });
+        state.front_tinted = tint.is_some_and(|t| t < FULL_TINT) && matches!(state.names.as_slice(), [one] if front == Some(one));
         let (footer, asked) = super::footer::footer(app, ui, &doc, identity, &state);
         acts.extend(asked);
         let drawn = header + divider + footer + gaps;
@@ -342,7 +353,8 @@ fn after<E>(
 /// click opens its options, without applying it.
 fn activated(app: &mut DesignApp, ui: &Ui, frame: &Frame<'_>, key: &RowKey, clicks: u8) -> Option<Act> {
     if frame.identity == defaults::NO_DOCUMENT {
-        return None;
+        // Nothing to apply a default swatch to: a double click opens its options.
+        return key.swatch().filter(|_| clicks >= 2).map(|name| Act::Run("app.swatchOptionsDialog", json!({ "name": name })));
     }
     let options_only = style_gesture(ui.ctx()) == Some(StyleGesture::OptionsOnly);
     let applying = applies(ui.ctx());

@@ -91,6 +91,22 @@ impl EntryMode {
         }
     }
 
+    /// The mode whose fields count what `c` is stored in.
+    pub(crate) fn of(c: &Color) -> Self {
+        match c {
+            Color::Cmyk { .. } => EntryMode::Cmyk,
+            Color::Rgb { .. } => EntryMode::Rgb,
+            Color::Lab { .. } => EntryMode::Lab,
+            Color::Gray { .. } => EntryMode::Gray,
+        }
+    }
+
+    /// `c` in this mode's model, through the document's colour context and in the whole steps the fields show. A
+    /// colour stored in that model already is unchanged.
+    pub(crate) fn convert(self, c: &Color) -> Color {
+        if Self::of(c) == self { *c } else { self.color(self.values(c).map(f64::round)) }
+    }
+
     /// The mode a Shift-click on the colour bar goes to: CMYK, RGB, Lab and round again.
     pub fn next(self) -> Self {
         match self {

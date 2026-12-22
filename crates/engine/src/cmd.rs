@@ -78,6 +78,7 @@ mod presets;
 mod print;
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::job_options as print_job_options;
+pub use style::edit_swatches;
 mod qr;
 pub mod reference;
 mod rulers;

@@ -16,8 +16,10 @@ mod shared;
 mod view;
 
 pub use color_panel::color_panel;
-pub(crate) use color_panel::set_mode;
+pub(crate) use color_panel::{panel_mode, set_mode};
+pub(crate) use defaults::{run_on_shown, shown};
 pub use gradient_panel::gradient_panel;
+pub(crate) use list::picked;
 pub use list::show;
 pub(crate) use marks::mode_icon;
 #[cfg(test)]

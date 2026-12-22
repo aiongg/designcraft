@@ -142,7 +142,7 @@ fn nullable<'a>(id: &str, p: &'a Value, key: &str) -> Result<Option<Option<&'a s
     }
 }
 
-fn flag(id: &str, p: &Value, key: &str) -> Result<bool> {
+pub(super) fn flag(id: &str, p: &Value, key: &str) -> Result<bool> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(false),
         Some(v) => v.as_bool().ok_or_else(|| bad(id, format!("{key} must be true or false"))),
