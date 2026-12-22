@@ -403,7 +403,7 @@ impl Item {
     pub fn clear_transparency(&mut self) {
         self.set_transparency(Level::Object, Transparency::default());
         self.set_transparency(Level::Graphic, Transparency::default());
-        self.levels = Box::default();
+        *self.levels = Default::default();
         (self.isolate, self.knockout) = (false, false);
         for child in self.children_mut().into_iter().flatten() {
             if child.involves_transparency() || child.isolate {

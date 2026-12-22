@@ -69,13 +69,13 @@ use text_overlay::{draw_dynamic_spelling, draw_hidden_characters};
 #[cfg(test)]
 use text_overlay::{draw_text_selection, hidden_character_marks};
 use tool_overlays::draw_tool_overlays;
-pub(crate) use view::{page_in_view, spreads_in_view};
 use view::present_fit;
 pub use view::{
     PageBox, apply_view_request, apply_view_shifts, can_go_through_history, current_page, current_parent_page, current_slot, current_spread,
     current_spread_page, drop_point, fit, go_through_history, go_to_page, go_to_spread_rect, keep_views_in_place, page_box, page_box_go, page_target,
     set_zoom, show_spread, step_spread, view_centre, zoom_at,
 };
+pub(crate) use view::{page_in_view, spreads_in_view};
 
 pub const RULER: f32 = 15.0;
 /// Width of the view's scrollbars.
