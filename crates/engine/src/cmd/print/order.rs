@@ -1,11 +1,24 @@
 //! Which pages of a job print and in what order: `sequence` and `reverseOrder`.
 
 use designcraft_doc::Document;
+use designcraft_doc::page_range::{PageNumbering, format_page_range};
 use serde_json::Value;
 
 use super::bool_opt;
 use crate::Result;
 use crate::cmd::bad;
+
+/// How the refusal of a job starts whose pages have no odd, or no even, one among them.
+const NO_ODD_PAGE: &str = "Odd pages only leaves no page";
+const NO_EVEN_PAGE: &str = "Even pages only leaves no page";
+
+/// Whether `refusal`, of `file.print` or its summary or layout, says that `sequence` leaves no page.
+pub fn is_sequence_refusal(refusal: &str) -> bool {
+    refusal.starts_with(NO_ODD_PAGE) || refusal.starts_with(NO_EVEN_PAGE)
+}
+
+/// The most characters of a page list that the refusal shows.
+const SHOWN_LIST: usize = 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PageSequence {
@@ -40,8 +53,8 @@ pub(super) struct JobPages {
     pub(super) hidden: usize,
     /// The other pages left out because they are blank.
     pub(super) blank: Vec<usize>,
-    /// There are pages to print, but `sequence` takes none of them.
-    pub(super) unmatched: bool,
+    /// The pages (0-based) there are to print, when `sequence` takes none of them.
+    pub(super) unmatched: Option<Vec<usize>>,
 }
 
 impl JobPages {
@@ -88,6 +101,19 @@ impl PageOrder {
         self.reverse_order
     }
 
+    /// Whether `sequence` takes the page at `position` (from 0) of the job.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn takes(&self, position: usize) -> bool {
+        self.sequence.matches(position)
+    }
+
+    /// The refusal of a print of several documents of whose pages `sequence` takes none.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn none_taken(&self) -> crate::EngineError {
+        let (lead, word) = if self.sequence == PageSequence::Even { (NO_EVEN_PAGE, "even") } else { (NO_ODD_PAGE, "odd") };
+        bad("file.print", format!("{lead}: the chosen documents contain no {word} page."))
+    }
+
     /// The pages of a job that asks for `base` (0-based; every page without a list), in print order, without those on hidden
     /// spreads and those `is_blank`. Odd and even go by a page's place among the document's visible pages, whatever `base`
     /// asks for and blank ones counted, so leaving a blank page out moves no other page; parent pages laid out to print are
@@ -105,21 +131,44 @@ impl PageOrder {
             self.take(Some(&shown), d.page_count(), position)
         };
         let left_out = shown.is_empty() && (hidden > 0 || !blank.is_empty());
-        let mut out = JobPages { pages, hidden, blank, unmatched: false };
-        out.unmatched = out.is_empty() && !left_out;
+        let mut out = JobPages { pages, hidden, blank, unmatched: None };
+        out.unmatched = (out.is_empty() && !left_out).then_some(shown);
         out
+    }
+
+    /// The refusal of a print of the pages `selected` (0-based) of `d`, of which `sequence` takes none. They are given by
+    /// position, as odd and even go by it, not by a page's name.
+    pub(super) fn no_page_left(&self, d: &Document, selected: &[usize]) -> crate::EngineError {
+        let (lead, word) = match self.sequence {
+            _ if selected.is_empty() => return bad("file.print", "there are no pages to print"),
+            PageSequence::All => return bad("file.print", "none of the pages can be printed"),
+            PageSequence::Odd => (NO_ODD_PAGE, "odd"),
+            PageSequence::Even => (NO_EVEN_PAGE, "even"),
+        };
+        let hidden = d.visible_pages(None).1 > 0;
+        let selected = if !d.laid_parent_pages().is_empty() {
+            "all parent pages".to_owned()
+        } else if selected.len() == d.page_count() {
+            "all pages".to_owned()
+        } else {
+            let list = format_page_range(d, selected, PageNumbering::Absolute);
+            match list.char_indices().nth(SHOWN_LIST) {
+                Some((at, _)) => format!("{}, \u{2026}", list[..at].rsplit_once(',').map_or(&list[..at], |(whole, _)| whole)),
+                None => list,
+            }
+        };
+        let counted = if hidden { ", not counting pages on hidden spreads" } else { "" };
+        bad("file.print", format!("{lead}: the selected pages ({selected}) contain no {word} page{counted}."))
     }
 
     /// The sheets or pages `base` (0-based; all `count` without a list) in print order, odd and even
     /// by their own positions. `None` is all of them, unchanged.
     pub(crate) fn apply(&self, base: Option<&[usize]>, count: usize) -> Result<Option<Vec<usize>>> {
         let taken = self.take(base, count, |at| at);
-        if taken.as_ref().is_some_and(Vec::is_empty) { Err(self.no_match()) } else { Ok(taken) }
-    }
-
-    /// The refusal when `sequence` takes no page.
-    pub(super) fn no_match(&self) -> crate::EngineError {
-        bad("file.print", format!("no pages match `sequence` \"{}\"", self.sequence.label()))
+        if taken.as_ref().is_some_and(Vec::is_empty) {
+            return Err(bad("file.print", format!("no pages match `sequence` \"{}\"", self.sequence.label())));
+        }
+        Ok(taken)
     }
 
     /// The pages of `base` that `sequence` takes by `position` (0-based), in print order. `None`

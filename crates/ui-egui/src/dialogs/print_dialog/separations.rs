@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::host::choice;
-use super::{color, print_choice, seed_field};
+use super::{color, preset_editor, print_choice, scope, seed_field};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::i18n::tr;
@@ -44,6 +44,8 @@ const OVERPRINT_NOTE: &str = "_overprintNote";
 const OWN_ALL: &str = "_ownAllSpots";
 /// The Screening menu's choice the inks were last read as.
 const SCREENING_SHOWN: &str = "_screening";
+/// The draft's notes about its ink settings, which other settings make stale.
+pub(super) const NOTES: [&str; 4] = [LIST, DOCUMENT_ALL, OWN_ALL, SCREENING_SHOWN];
 
 const OUTPUTS: [(&str, &str); 2] = [("plates", "Plates"), ("proof", "Proof of the plates")];
 const FLIPS: [(&str, &str); 4] = [("none", "None"), ("horizontal", "Horizontal"), ("vertical", "Vertical"), ("both", "Horizontal & Vertical")];
@@ -303,8 +305,18 @@ impl PlacedInks {
 /// shows, a Screening choice waits for them or `placed` graphics are read, and gives them that choice.
 /// Returns what to say through the polite live region.
 pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog, placed: PlacedInks) -> Option<String> {
+    // A book has an ink list for each document, which its plates go by.
+    if scope::is_book(d) {
+        return None;
+    }
     let separations = mode(d) == "separations";
-    let document_all = super::document(app, d)?.doc.inks.all_to_process;
+    let Some(document_all) = super::document(app, d).map(|state| state.doc.inks.all_to_process) else {
+        // A preset edited while no document is open: the box starts off, which is no choice of the preset's.
+        if !d.fields.contains_key(super::DOCUMENT) {
+            d.fields.insert(DOCUMENT_ALL.into(), json!(false));
+        }
+        return None;
+    };
     // The document's setting shows until the job has one of its own.
     let own = d.fields.get("allSpotsToProcess").and_then(Value::as_bool).filter(|_| own_all(d));
     d.fields.insert(DOCUMENT_ALL.into(), json!(document_all));
@@ -360,9 +372,19 @@ pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
     let resolution =
         Param::new("plateResolution", text("Resolution (dpi):"), ParamKind::number(Some(least), Some(most), DEFAULT_PRINT_PLATE_RESOLUTION, 1.0, 0));
     let mut rows = Vec::new();
-    if mode(d) == "separations" {
-        rows.extend(preparation::job_check(lang, d));
-        rows.push(Param::section_end("jobCheckEnd"));
+    if mode(d) == "separations" && scope::is_book(d) {
+        rows.extend([
+            Param::content_line("platesNote", text("DesignCraft makes the plates itself and prints or saves them as PDF pages.")),
+            Param::new("separationsOutput", text("Output:"), choice(lang, &OUTPUTS, ParamKind::radio)),
+            resolution,
+            Param::content_line("bookInks", text("Each document prints with the settings of its own Ink Manager.")),
+        ]);
+    } else if mode(d) == "separations" {
+        // A preset is no job to check.
+        if d.id != preset_editor::ID {
+            rows.extend(preparation::job_check(lang, d));
+            rows.push(Param::section_end("jobCheckEnd"));
+        }
         rows.extend([
             Param::content_line("platesNote", text("DesignCraft makes the plates itself and prints or saves them as PDF pages.")),
             Param::new("separationsOutput", text("Output:"), choice(lang, &OUTPUTS, ParamKind::radio)),

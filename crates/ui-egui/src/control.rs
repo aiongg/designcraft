@@ -553,7 +553,7 @@ fn dialog_to_open(app: &mut DesignApp, id: &str, fields: Value) -> Result<crate:
         "diagonalLines" => crate::dialogs::diagonal_lines_dialog(app, fields)?,
         "contactSheet" => crate::dialogs::contact_sheet_dialog(app, fields),
         "print" => crate::dialogs::print_dialog::draft(app, fields),
-        "printBooklet" => crate::dialogs::print_booklet_dialog(app, fields),
+        "printBooklet" => crate::dialogs::print_booklet::draft(app, fields),
         "applyParent" => crate::dialogs::apply_parent_dialog(app, fields),
         "newParent" | "parentOptions" => crate::dialogs::parent_dialog(app, id, fields),
         "fittingOptions" => {
@@ -741,7 +741,10 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
         }
         "ui.dialog.confirm" => wrap(crate::dialogs::confirm(app)),
         "ui.dialog.cancel" => {
-            crate::dialogs::cancel(app);
+            // Print Booklet's Print Settings goes back to the dialog it came from.
+            if !crate::dialogs::print_booklet::leave_settings(app) {
+                crate::dialogs::cancel(app);
+            }
             ok(Value::Null)
         }
         "ui.resize" => {
@@ -912,7 +915,7 @@ mod automation_contract_tests {
         let ctx = crate::test_window::context();
         call(&mut app, &ctx, "ui.dialog.open", json!({"id": "print"}));
         let before = app.ui.dialog.as_ref().unwrap().fields.clone();
-        for note in ["doc", "openedSettings", "carriedSettings", "printerChosen"] {
+        for note in ["doc", "openedSettings", "carriedSettings", "printerChosen", "scope"] {
             assert_eq!(call(&mut app, &ctx, "ui.dialog.set", json!({"field": note, "value": {"copies": 9}}))["ok"], false, "{note}");
             assert_eq!(call(&mut app, &ctx, "ui.dialog.open", json!({"id": "print", "fields": { note: 1 }}))["ok"], false, "{note}");
         }

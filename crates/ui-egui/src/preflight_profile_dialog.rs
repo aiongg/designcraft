@@ -22,7 +22,7 @@ use designcraft_doc::presets::same_name;
 use designcraft_engine::preflight_profile::{GROUPS, ParamDef, ParamKind, PreflightProfile, RULES, RuleDef, Severity};
 use designcraft_engine::presets::{self, PresetKind as _, Source};
 use egui::{AsIdSalt, Ui};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::DesignApp;
 use crate::dialogs::Dialog;
@@ -52,8 +52,6 @@ const STATUS: &str = "status";
 const ASKING: &str = "discarding";
 /// The Save button was pressed.
 const SAVE: &str = "_save";
-/// The fields of the preset manager the editor was opened from.
-const MANAGER: &str = "returnTo";
 
 /// A rule's switch and its severity.
 const RULE_COLUMNS: &[ColumnWidth] = &[ColumnWidth::Fixed(270.0), ColumnWidth::Content];
@@ -110,32 +108,30 @@ pub(crate) fn copy_from_manager(app: &mut DesignApp, settings: &Value, name: &st
     open(app, name, settings, None, manager);
 }
 
-/// The open preset manager's fields, to open it again when the editor closes.
-fn manager_of(app: &DesignApp) -> Option<Map<String, Value>> {
-    app.ui.dialog.as_ref().filter(|d| d.id == crate::presets_dialog::ID).map(|d| d.fields.clone())
+/// The open preset manager, to open it again when the editor closes.
+fn manager_of(app: &DesignApp) -> Option<Box<Dialog>> {
+    app.ui.dialog.as_ref().filter(|d| d.id == crate::presets_dialog::ID).map(|d| Box::new(d.clone()))
 }
 
-fn open_new(app: &mut DesignApp, manager: Option<Map<String, Value>>) {
+fn open_new(app: &mut DesignApp, manager: Option<Box<Dialog>>) {
     let settings = serde_json::to_value(PreflightProfile::default()).unwrap_or_default();
     open(app, "", &settings, None, manager);
 }
 
-fn open_stored(app: &mut DesignApp, name: &str, manager: Option<Map<String, Value>>) -> Result<(), String> {
+fn open_stored(app: &mut DesignApp, name: &str, manager: Option<Box<Dialog>>) -> Result<(), String> {
     let found = app.run("preset.get", json!({"kind": KIND, "name": name, "source": "user"})).map_err(|e| reason(&e))?;
     open(app, name, &found["settings"], Some(name), manager);
     Ok(())
 }
 
-fn open(app: &mut DesignApp, name: &str, settings: &Value, stored: Option<&str>, manager: Option<Map<String, Value>>) {
+fn open(app: &mut DesignApp, name: &str, settings: &Value, stored: Option<&str>, manager: Option<Box<Dialog>>) {
     let mut d = Dialog::new(ID, Value::Null);
     d.fields.insert(GROUP.into(), json!(GROUPS[0].0));
     fill(&mut d, name, settings);
     if let Some(stored) = stored {
         d.fields.insert(STORED.into(), json!(stored));
     }
-    if let Some(manager) = manager {
-        d.fields.insert(MANAGER.into(), Value::Object(manager));
-    }
+    d.held = manager;
     crate::dialogs::replace_dialog(app, d);
 }
 
@@ -294,7 +290,7 @@ pub(crate) fn cancelled(app: &mut DesignApp, mut d: Dialog) {
 
 /// The editor closed: the preset manager opens again when it came from there, with the profile selected.
 fn close(app: &mut DesignApp, d: &Dialog) {
-    if let Some(Value::Object(manager)) = d.fields.get(MANAGER) {
+    if let Some(manager) = &d.held {
         crate::presets_dialog::reopen(app, manager, KIND, stored_name(d));
     }
 }

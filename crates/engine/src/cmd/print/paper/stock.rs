@@ -16,6 +16,8 @@ type Margins = [f64; 4];
 pub(in crate::cmd::print) enum Ask {
     Printer,
     Nobody,
+    /// Nobody, as the sheets are saved as a PDF.
+    File,
 }
 
 /// Asks a job's printer what it makes of a paper: what to call the paper when it is refused, and the size of the sheets.

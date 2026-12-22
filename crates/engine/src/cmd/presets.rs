@@ -38,17 +38,31 @@ pub fn specs() -> Vec<CommandSpec> {
             "Save Preset",
             [],
             None,
-            "{kind, name, settings, replace?: bool = true, into?: user|document = user} → {name, warning?}: saves a user preset, or one kept in the active document (kinds that travel; an undo step); `replace: false` refuses a name a preset there has. Built-in names are refused, except in a document whose kind lets it hold its own (`trap`: `[Default]`), and a preset in the document that this version can't read is not replaced. `warning` says when this version does nothing with presets of the kind",
+            "{kind, name, settings, replace?: bool = true, into?: user|document = user, keep?: [keys], from?: {settings}} → {name, warning?}: saves a user preset, or one kept in the active document (kinds that travel; an undo step); `replace: false` refuses a name a preset there has. Built-in names are refused, except print's [Default], which the user's then stands for, and in a document whose kind lets it hold its own (`trap`: `[Default]`), and a preset in the document that this version can't read is not replaced. `warning` says when this version does nothing with presets of the kind. The settings of a print preset are the keys document.outputSettings stores for print, each a value file.print accepts. `keep` names settings of a user preset that are saved as `from` has them, unchecked, and left out where it has none: for options taken from a preset or document of a later version",
             always,
             |s, p| {
                 const CMD: &str = "preset.save";
                 let k = kind_param(p, CMD)?;
                 let settings = p.get("settings").ok_or_else(|| bad(CMD, "missing `settings`"))?;
                 let replace = p.get("replace").and_then(Value::as_bool).unwrap_or(true);
+                let keep: Vec<String> = match p.get("keep") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(v) => serde_json::from_value(v.clone()).map_err(|_| bad(CMD, "`keep` is a list of setting names"))?,
+                };
+                let from = p.get("from").and_then(Value::as_object);
+                if from.is_none() && !keep.is_empty() {
+                    return Err(bad(CMD, "`keep` needs the settings `from` as an object"));
+                }
+                let as_stored = |key: String| {
+                    let value = from.and_then(|from| from.get(&key)).cloned().unwrap_or_default();
+                    (key, value)
+                };
+                let kept: serde_json::Map<String, Value> = keep.into_iter().map(as_stored).collect();
                 let name = name_param(p, CMD, "name")?;
                 let name = match into_param(p, CMD)? {
+                    Source::Document if !kept.is_empty() => return Err(bad(CMD, "`keep` is for user presets")),
                     Source::Document => k.save_in_document(s, CMD, name, settings, replace)?,
-                    _ => k.save(s, CMD, name, settings, replace)?,
+                    _ => k.save(s, CMD, name, settings, replace, kept)?,
                 };
                 Ok(stored(k, json!({"name": name})))
             }

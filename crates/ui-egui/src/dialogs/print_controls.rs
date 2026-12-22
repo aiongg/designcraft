@@ -1,16 +1,20 @@
 //! What the Print dialog keeps of the printers outside its fields: the spooler's answers, and the settings of a Windows
 //! driver.
 
+#[cfg(any(unix, windows))]
+use designcraft_engine::cmd::PrinterAbout;
 #[cfg(windows)]
 use designcraft_engine::cmd::print_windows_margins;
 use designcraft_engine::cmd::{PrintPaper, print_paper_size};
 
 use super::Dialog;
-#[cfg(windows)]
-use super::print_dialog::print_params;
 use super::print_dialog::setup::PaperChoice;
 #[cfg(windows)]
+use super::print_dialog::{copy_back, edited, host::NOTICE, print_params};
+#[cfg(windows)]
 use crate::DesignApp;
+#[cfg(windows)]
+use designcraft_engine::cmd::{PrintStage, describe_print_failure};
 #[cfg(windows)]
 use serde_json::json;
 
@@ -21,8 +25,7 @@ pub(super) struct PaperDraft {
     pub(super) paper: Option<PrintPaper>,
     /// The printer has yet to answer about the paper or its margins.
     pub(super) waiting: bool,
-    /// The printer could not say which paper it has, or was set up in its own dialog, which doesn't say. The job may print on a
-    /// paper that isn't known here.
+    /// The printer could not say which paper it has. The job may print on a paper that isn't known here.
     pub(super) unread: bool,
 }
 
@@ -72,6 +75,32 @@ fn named_paper(d: &Dialog, id: &str) -> PaperDraft {
         (None, false)
     };
     PaperDraft { paper: Some(PrintPaper { width, height, label: Some(name.to_owned()), margins }), waiting, unread: false }
+}
+
+/// What the dialog knows of the chosen printer itself.
+#[cfg(any(unix, windows))]
+#[derive(Debug, Default)]
+pub(super) struct PrinterFacts<'a> {
+    pub(super) about: Option<&'a PrinterAbout>,
+    /// How many options its driver has for a job, in how many groups; `None` when they aren't known.
+    pub(super) options: Option<(usize, usize)>,
+    /// How many paper sizes it has; 0 when they aren't known.
+    pub(super) papers: usize,
+    /// It has yet to answer.
+    pub(super) waiting: bool,
+}
+
+/// What the printer of the draft `d` has said about itself so far.
+#[cfg(any(unix, windows))]
+pub(super) fn printer_facts(d: &Dialog) -> PrinterFacts<'_> {
+    #[cfg(unix)]
+    {
+        d.print_queue.facts()
+    }
+    #[cfg(windows)]
+    {
+        d.print_driver.facts()
+    }
 }
 
 /// A question to the spooler, asked on a thread of its own: it may wait for a printer on the network. The last answer
@@ -149,6 +178,12 @@ impl<T: Send + 'static> Lookup<T> {
         matches!(self, Self::Waiting(..))
     }
 
+    /// Asked, with no answer yet, not even an earlier one.
+    #[cfg(any(unix, windows))]
+    pub(super) fn pending(&self) -> bool {
+        self.loading() && self.last().is_none()
+    }
+
     pub(super) fn failed(&self) -> bool {
         matches!(self, Self::Failed(_))
     }
@@ -161,6 +196,10 @@ pub(super) struct Printers {
     pub(super) default: Option<String>,
 }
 
+/// The options of a queue's driver, or why they can't be read.
+#[cfg(unix)]
+type QueueOptions = Result<Vec<craft_print::PrinterOption>, String>;
+
 /// The questions the dialog asks the print spooler. Each gives `None` when the spooler could not say, which is not the same
 /// as having nothing to offer.
 #[derive(Clone, Copy)]
@@ -172,9 +211,19 @@ pub(super) struct Spooler {
     /// The unprintable margins (left, top, right, bottom; points) of a queue's paper with this key, width and height.
     #[cfg(unix)]
     pub(super) margins: fn(&str, &str, (f64, f64)) -> Option<Option<[f64; 4]>>,
-    /// The options of a queue's driver that no other setting of the dialog is for.
+    /// The options of a queue's driver that no other setting of the dialog is for, or the system's words for why they can't be
+    /// read.
     #[cfg(unix)]
-    pub(super) options: fn(&str) -> Option<Vec<craft_print::PrinterOption>>,
+    pub(super) options: fn(&str) -> Option<QueueOptions>,
+    /// What the system says about a queue.
+    #[cfg(unix)]
+    pub(super) about: fn(&str) -> Option<PrinterAbout>,
+    /// Whether a queue takes a PDF as it is, when that is known.
+    #[cfg(unix)]
+    pub(super) pdf: fn(&str) -> Option<Option<bool>>,
+    /// What the system says about a queue, and how many paper sizes it has.
+    #[cfg(windows)]
+    pub(super) about: fn(&str) -> Option<(PrinterAbout, usize)>,
     /// The papers of a queue, with their margins.
     #[cfg(windows)]
     pub(super) catalog: fn(&str) -> Option<craft_print::WindowsPaperCatalog>,
@@ -189,6 +238,12 @@ impl Spooler {
         margins: system_margins,
         #[cfg(unix)]
         options: system_options,
+        #[cfg(unix)]
+        about: |printer| Some(PrinterAbout::of(printer)),
+        #[cfg(unix)]
+        pdf: |printer| Some(designcraft_engine::cmd::printer_accepts_pdf(printer)),
+        #[cfg(windows)]
+        about: |printer| Some((PrinterAbout::of(printer), craft_print::printer_papers(printer).len())),
         #[cfg(windows)]
         catalog: craft_print::windows_paper_catalog,
     };
@@ -201,7 +256,13 @@ impl Spooler {
         #[cfg(unix)]
         margins: |_, _, _| Some(None),
         #[cfg(unix)]
-        options: |_| Some(Vec::new()),
+        options: |_| Some(Ok(Vec::new())),
+        #[cfg(unix)]
+        about: |_| Some(PrinterAbout::default()),
+        #[cfg(unix)]
+        pdf: |_| Some(None),
+        #[cfg(windows)]
+        about: |_| Some((PrinterAbout::default(), 0)),
         #[cfg(windows)]
         catalog: |_| Some(craft_print::WindowsPaperCatalog::default()),
     };
@@ -249,9 +310,10 @@ fn system_margins(printer: &str, media: &str, (width, height): (f64, f64)) -> Op
 }
 
 #[cfg(unix)]
-fn system_options(printer: &str) -> Option<Vec<craft_print::PrinterOption>> {
-    let options = craft_print::printer_options(printer);
-    (!options.is_empty() || scheduler_answers()).then(|| own_options(options))
+fn system_options(printer: &str) -> Option<QueueOptions> {
+    let options = designcraft_engine::cmd::read_printer_options(printer).map_err(|error| error.to_string());
+    let nothing = options.as_ref().is_ok_and(Vec::is_empty);
+    (!nothing || scheduler_answers()).then_some(options)
 }
 
 /// The lookup of the printers, and whether Refresh asked for it.
@@ -338,7 +400,12 @@ pub(super) struct QueueDraft {
     /// The unprintable margins (left, top, right, bottom; points) of the paper with this key, `None` when the queue doesn't
     /// say.
     margins: Option<(String, Lookup<Option<[f64; 4]>>)>,
-    options: Lookup<Vec<craft_print::PrinterOption>>,
+    options: Lookup<QueueOptions>,
+    /// The options it listed last.
+    listed_options: Vec<craft_print::PrinterOption>,
+    about: Lookup<PrinterAbout>,
+    /// Whether it takes a PDF as it is, when that is known.
+    pdf: Lookup<Option<bool>>,
 }
 
 /// What the dialog says when the papers of a queue could not be read, an i18n key.
@@ -364,9 +431,14 @@ impl QueueDraft {
         if self.papers.poll(ctx, printer, spooler.papers) && self.papers.failed() {
             said.push(PAPERS_FAILED);
         }
-        if self.options.poll(ctx, printer, spooler.options) && self.options.failed() {
-            said.push(OPTIONS_FAILED);
+        if self.options.poll(ctx, printer, spooler.options) {
+            match &self.options {
+                Lookup::Answered(Ok(options)) => self.listed_options.clone_from(options),
+                _ => said.push(OPTIONS_FAILED),
+            }
         }
+        self.about.poll(ctx, printer, spooler.about);
+        self.pdf.poll(ctx, printer, spooler.pdf);
         said
     }
 
@@ -398,7 +470,17 @@ impl QueueDraft {
 
     /// The driver options of the queue, none before it has answered.
     pub(super) fn options(&self) -> &[craft_print::PrinterOption] {
-        self.options.last().map_or(&[], Vec::as_slice)
+        &self.listed_options
+    }
+
+    fn facts(&self) -> PrinterFacts<'_> {
+        let known = matches!(self.options.last(), Some(Ok(_)));
+        PrinterFacts {
+            about: self.about.last(),
+            options: known.then(|| (self.options().len(), designcraft_engine::cmd::printer_option_groups(self.options()))),
+            papers: self.papers().len(),
+            waiting: self.about.pending() || self.options.pending() || self.papers.pending(),
+        }
     }
 
     pub(super) fn options_loading(&self) -> bool {
@@ -406,18 +488,52 @@ impl QueueDraft {
     }
 
     pub(super) fn options_failed(&self) -> bool {
-        self.options.failed()
+        self.options.failed() || matches!(self.options, Lookup::Answered(Err(_)))
+    }
+
+    /// The system's words for why the options can't be read, when it gave any.
+    pub(super) fn options_error(&self) -> Option<&str> {
+        if let Lookup::Answered(Err(why)) = &self.options { Some(why) } else { None }
+    }
+
+    /// Whether the queue takes a PDF as it is; `None` while or when that isn't known.
+    pub(super) fn takes_pdf(&self) -> Option<bool> {
+        self.pdf.last().copied().flatten()
+    }
+
+    pub(super) fn takes_pdf_loading(&self) -> bool {
+        self.pdf.pending()
     }
 
     pub(super) fn ask_options_again(&mut self) {
         self.options.again();
     }
 
-    /// The answers of the queue `printer`: its driver's `options`, no papers.
+    /// These answers, with whether the queue takes a PDF.
+    #[cfg(test)]
+    pub(super) fn with_pdf(self, pdf: Option<bool>) -> Self {
+        Self { pdf: Lookup::Answered(pdf), ..self }
+    }
+
+    /// These answers, with what the system says `about` the queue.
+    #[cfg(test)]
+    pub(super) fn with_about(self, about: PrinterAbout) -> Self {
+        Self { about: Lookup::Answered(about), ..self }
+    }
+
+    /// The answers of the queue `printer`: its driver's `options`, no papers, and nothing about PDF.
     #[cfg(test)]
     pub(super) fn answered(printer: &str, options: Vec<craft_print::PrinterOption>) -> Self {
-        let papers = Lookup::Answered(Papers::default());
-        Self { printer: Some(printer.to_owned()), papers, margins: None, options: Lookup::Answered(own_options(options)) }
+        let options = designcraft_engine::cmd::own_printer_options(options);
+        Self {
+            printer: Some(printer.to_owned()),
+            papers: Lookup::Answered(Papers::default()),
+            margins: None,
+            options: Lookup::Answered(Ok(options.clone())),
+            listed_options: options,
+            about: Lookup::Answered(PrinterAbout::default()),
+            pdf: Lookup::Answered(None),
+        }
     }
 
     /// The queue `printer`, asked for its papers. The answer goes into the sender.
@@ -460,19 +576,12 @@ impl QueueDraft {
     pub(super) fn again(&mut self) {
         self.papers.again();
         self.options.again();
+        self.about.again();
+        self.pdf.again();
         if let Some((_, margins)) = &mut self.margins {
             margins.again();
         }
     }
-}
-
-/// The driver options that are choices of their own: the ones with a setting elsewhere in the dialog (paper, two-sided,
-/// collation, scaling) are left to it, as `file.print` refuses them in `driverOptions`.
-#[cfg(unix)]
-fn own_options(options: Vec<craft_print::PrinterOption>) -> Vec<craft_print::PrinterOption> {
-    let elsewhere =
-        |key: &str| key.eq_ignore_ascii_case("media") || craft_print::HANDLED_OPTIONS.iter().any(|handled| handled.eq_ignore_ascii_case(key));
-    options.into_iter().filter(|option| !option.choices.is_empty() && !elsewhere(&option.key)).collect()
 }
 
 /// Native driver data may contain private options. It stays out of dialog JSON and Debug text.
@@ -484,20 +593,25 @@ pub(super) struct DriverDraft {
     pub(super) error: Option<String>,
     /// The papers of the queue of this name.
     papers: Option<(String, Lookup<craft_print::WindowsPaperCatalog>)>,
+    /// What the system says about that queue, and how many paper sizes it has.
+    about: Lookup<(PrinterAbout, usize)>,
 }
 
 #[cfg(windows)]
 impl DriverDraft {
-    /// Asks for the papers of `printer` when it isn't the queue asked about, and takes the answer when it has come.
-    pub(super) fn poll_papers(&mut self, ctx: &egui::Context, printer: &str, spooler: &Spooler) {
+    /// Asks about `printer` and its papers when it isn't the queue asked about, and takes the answers that have come.
+    pub(super) fn poll(&mut self, ctx: &egui::Context, printer: &str, spooler: &Spooler) {
         // The system's default queue, chosen by no name, can't be asked.
         if printer.is_empty() {
             self.papers = None;
+            self.about = Lookup::default();
             return;
         }
         if self.papers.as_ref().is_none_or(|(asked, _)| asked != printer) {
             self.papers = Some((printer.to_owned(), Lookup::default()));
+            self.about = Lookup::default();
         }
+        self.about.poll(ctx, printer, spooler.about);
         if let Some((_, papers)) = &mut self.papers {
             papers.poll(ctx, printer, spooler.catalog);
         }
@@ -506,8 +620,7 @@ impl DriverDraft {
     /// The queue's papers, as far as the driver has answered, and whether it has yet to.
     fn catalog(&self) -> (Option<&craft_print::WindowsPaperCatalog>, bool) {
         let asked = self.papers.as_ref().map(|(_, asked)| asked);
-        let known = asked.and_then(Lookup::last);
-        (known, known.is_none() && asked.is_some_and(Lookup::loading))
+        (asked.and_then(Lookup::last), asked.is_some_and(Lookup::pending))
     }
 
     /// The margins of a sheet of `size` points, and whether the driver has yet to answer. Settings accepted in the driver's own
@@ -517,15 +630,17 @@ impl DriverDraft {
         (catalog.and_then(|catalog| print_windows_margins(catalog, size)).flatten(), waiting)
     }
 
-    /// The queue's default paper, as far as the driver has answered. Settings accepted in the driver's own dialog may name
-    /// another paper, which is not read from them: then it is not known.
+    /// The queue's default paper, as far as the driver has answered. A paper chosen in the driver's own dialog doesn't count:
+    /// craft-print leaves it out of the job (`craft_print::Job::driver_settings`).
     fn paper(&self) -> PaperDraft {
-        if self.settings.is_some() {
-            return PaperDraft { unread: true, ..PaperDraft::default() };
-        }
         let (catalog, waiting) = self.catalog();
         let unread = catalog.is_none() && self.papers.as_ref().is_some_and(|(_, asked)| asked.failed());
         PaperDraft { paper: catalog.and_then(PrintPaper::default_in), waiting, unread }
+    }
+
+    fn facts(&self) -> PrinterFacts<'_> {
+        let (about, papers) = self.about.last().map_or((None, 0), |(about, papers)| (Some(about), *papers));
+        PrinterFacts { about, options: None, papers, waiting: self.about.pending() }
     }
 }
 
@@ -539,11 +654,12 @@ impl std::fmt::Debug for DriverDraft {
 /// Open the dialog outside the egui layout pass, owned by the native window.
 #[cfg(windows)]
 pub(crate) fn show_driver_dialog(app: &mut DesignApp, parent: Option<isize>) {
+    let lang = app.ui.language.clone();
     let Some(dialog) = app.ui.dialog.as_mut().filter(|dialog| dialog.id == super::print_dialog::ID) else { return };
     if !std::mem::take(&mut dialog.print_driver.requested) {
         return;
     }
-    if let Err(error) = apply_driver_properties(dialog, |job| craft_print::driver_settings_dialog_choices(job, parent)) {
+    if let Err(error) = apply_driver_properties(dialog, &lang, |job| craft_print::driver_settings_dialog_choices(job, parent)) {
         dialog.fields.insert("status".into(), json!(error));
         dialog.announce_status = true;
         app.status(error);
@@ -553,6 +669,7 @@ pub(crate) fn show_driver_dialog(app: &mut DesignApp, parent: Option<isize>) {
 #[cfg(windows)]
 fn apply_driver_properties(
     dialog: &mut Dialog,
+    lang: &str,
     properties: impl FnOnce(&mut craft_print::Job) -> Result<Option<craft_print::DriverChoices>, craft_print::Error>,
 ) -> Result<(), String> {
     let mut job = designcraft_engine::cmd::print_job_options(&print_params(dialog)).map_err(|error| error.to_string())?;
@@ -560,30 +677,18 @@ fn apply_driver_properties(
     job.driver_settings = dialog.print_driver.settings.clone().filter(|settings| settings.printer() == printer);
     match properties(&mut job) {
         Ok(Some(choices)) => {
-            if let Some(grayscale) = choices.grayscale {
-                // A driver set to colour only takes grey away: it doesn't choose between RGB and CMYK.
-                if grayscale {
-                    dialog.fields.insert("colorMode".into(), json!("gray"));
-                } else if dialog.s("colorMode") == "gray" {
-                    dialog.fields.insert("colorMode".into(), json!("unchanged"));
-                }
-            }
-            if let Some(binding) = choices.duplex {
-                let value = match binding {
-                    craft_print::Duplex::Off => "off",
-                    craft_print::Duplex::LongEdge => "longEdge",
-                    craft_print::Duplex::ShortEdge => "shortEdge",
-                };
-                dialog.fields.insert("duplex".into(), json!(value));
-            }
+            let said = copy_back(lang, dialog, choices);
             dialog.print_driver.settings = job.driver_settings;
             dialog.print_driver.error = None;
-            super::print_dialog::edited(dialog);
+            edited(dialog);
+            if let Some(said) = said {
+                dialog.fields.insert(NOTICE.into(), json!(said));
+            }
             Ok(())
         }
         Ok(None) => Ok(()),
         Err(error) => {
-            let error = error.to_string();
+            let error = describe_print_failure(PrintStage::DriverSettings, job.printer.as_deref(), &error.to_string());
             dialog.fields.insert("status".into(), json!(error));
             dialog.print_driver.error = Some(error.clone());
             Err(error)
@@ -608,13 +713,13 @@ mod tests {
     fn driver_properties_keep_choices_and_private_settings_on_the_selected_job() {
         let mut d = Dialog::new("print", json!({"printer":"Office","duplex":"longEdge","colorMode":"unchanged"}));
         let accepted = DriverSettings::new("Office", mode());
-        apply_driver_properties(&mut d, |job| {
+        apply_driver_properties(&mut d, "en", |job| {
             assert_eq!(job.printer.as_deref(), Some("Office"));
             job.driver_settings = Some(accepted.clone());
             Ok(Some(DriverChoices { grayscale: Some(true), duplex: Some(craft_print::Duplex::ShortEdge) }))
         })
         .unwrap();
-        apply_driver_properties(&mut d, |job| {
+        apply_driver_properties(&mut d, "en", |job| {
             assert!(job.grayscale);
             assert_eq!(job.duplex, Some(craft_print::Duplex::ShortEdge));
             assert_eq!(job.driver_settings, Some(accepted.clone()));
@@ -622,8 +727,8 @@ mod tests {
         })
         .unwrap();
         assert_eq!(d.print_driver.settings, Some(accepted));
-        assert!(paper(&d, &PaperChoice::Printer).open(), "the paper set in the driver's dialog isn't known");
         assert_eq!(d.s("duplex"), "shortEdge");
+        assert!(d.s(NOTICE).contains("Two-sided is now Short edge"), "{}", d.s(NOTICE));
         assert_eq!(d.s("colorMode"), "gray");
         d.set_field("printer", json!("Second"));
         assert!(d.print_driver.settings.is_none());
@@ -635,21 +740,21 @@ mod tests {
         app.run("file.new", json!({})).unwrap();
         let mut d = super::super::print_dialog::draft(&mut app, json!({"printer":"Office","pages":"1-2"}));
         let fail = |_: &mut craft_print::Job| Err(craft_print::Error::Spool("driver settings unavailable".into()));
-        let why = apply_driver_properties(&mut d, fail).unwrap_err();
-        apply_driver_properties(&mut d, |_| Ok(None)).unwrap();
+        let why = apply_driver_properties(&mut d, "en", fail).unwrap_err();
+        apply_driver_properties(&mut d, "en", |_| Ok(None)).unwrap();
         app.ui.dialog = Some(d);
         assert_eq!(crate::dialogs::confirm(&mut app).unwrap_err(), why);
         let d = app.ui.dialog.as_mut().unwrap();
         assert_eq!(d.s("pages"), "1-2");
         assert_eq!(d.s("status"), why);
-        apply_driver_properties(d, |job| {
+        apply_driver_properties(d, "en", |job| {
             job.driver_settings = Some(DriverSettings::new("Office", mode()));
             Ok(Some(DriverChoices::default()))
         })
         .unwrap();
         assert!(d.print_driver.error.is_none());
         assert_eq!(d.print_driver.settings.as_ref().unwrap().printer(), "Office");
-        assert!(apply_driver_properties(d, fail).is_err());
+        assert!(apply_driver_properties(d, "en", fail).is_err());
         d.set_field("printer", json!("Second"));
         assert!(d.print_driver.error.is_none() && d.print_driver.settings.is_none());
     }

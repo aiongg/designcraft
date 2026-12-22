@@ -223,7 +223,7 @@ fn a_waiting_export_keeps_the_presets_it_started_with() {
     let mut s = session_with_pages(1);
     let presets = kind("document").unwrap();
     let settings = presets.list(&s, true).into_iter().find_map(|p| p.settings).unwrap();
-    presets.save(&mut s, "test", "Mine", &settings, false).unwrap();
+    presets.save(&mut s, "test", "Mine", &settings, false, Default::default()).unwrap();
     // As stored: saving names the document after its preset.
     let settings = presets.get(&s, "test", "Mine", Some(Source::User)).unwrap().settings.unwrap();
     let hold = file(&dir, "hold.pdf");

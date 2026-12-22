@@ -79,7 +79,7 @@ fn the_pictures_are_of_the_pages_that_print() {
         [json!({"reverseOrder": true}), json!({"parentPages": true}), json!({"parentPages": true, "spreads": true, "includeNonPrinting": true})]
     {
         let doc = print_drawn_document(&s.active().unwrap().doc, &params).unwrap();
-        let drawn = Drawn { from: Default::default(), doc, version: 0 };
+        let drawn = Drawn { from: Default::default(), doc, cache: None, version: 0 };
         let (layout, model) = laid_out(&mut s, params, None);
         assert!(!model.pages.is_empty(), "{layout}");
         for page in &model.pages {

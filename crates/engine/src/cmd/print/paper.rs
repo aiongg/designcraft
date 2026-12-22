@@ -21,6 +21,8 @@ mod stock;
 #[cfg(not(target_arch = "wasm32"))]
 mod tests;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use job::SheetPages;
 pub(super) use job::{Laid, SHEETS_AS_PAGES, Sheets};
 pub use job::{MARGINS_UNKNOWN, tile_zero_point};
 pub(super) use stock::Ask;

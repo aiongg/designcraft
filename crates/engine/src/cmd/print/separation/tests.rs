@@ -437,7 +437,12 @@ fn an_ink_without_a_plate_does_not_stop_the_print() {
         let refused = refusal(&mut s, job.clone());
         assert!(refused.contains("too high for 300 dpi") && refused.contains("Gold"), "{refused}");
     }
-    for without in [json!({"ink": "Gold", "print": false}), json!({"ink": "Gold", "alias": "Black"}), json!({"ink": "Gold", "toProcess": true}), json!({"allToProcess": true})] {
+    for without in [
+        json!({"ink": "Gold", "print": false}),
+        json!({"ink": "Gold", "alias": "Black"}),
+        json!({"ink": "Gold", "toProcess": true}),
+        json!({"allToProcess": true}),
+    ] {
         s.execute("ink.options", &without).unwrap();
         for job in [&stored, &set] {
             let result = s.execute("file.print", job).unwrap_or_else(|e| panic!("{without}: {e}"));
@@ -453,7 +458,8 @@ fn dot_shapes_change_the_dots_and_not_the_ink() {
     swatch(&mut s, "Tints", [40, 40, 0, 40], false);
     fill(&mut s, [10.0, 10.0, 110.0, 110.0], "Tints");
     let screen = |ink: &str, shape: Value| json!({"ink": ink, "frequency": 60, "angle": 45, "dotShape": shape});
-    let job = |all: &str, cyan: Value| json!({"colorMode": "separations", "dotShape": all, "inks": [screen("Cyan", cyan), screen("Magenta", json!(null))]});
+    let job =
+        |all: &str, cyan: Value| json!({"colorMode": "separations", "dotShape": all, "inks": [screen("Cyan", cyan), screen("Magenta", json!(null))]});
     let (pdf, result) = printed(&mut s, job("line", json!("diamond")));
     let plates = &result["separations"]["pages"][0]["plates"];
     assert_eq!((&plates[0]["dotShape"], &plates[1]["dotShape"]), (&json!("diamond"), &json!("line")), "{result}");

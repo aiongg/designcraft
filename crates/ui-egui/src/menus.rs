@@ -29,9 +29,9 @@ use context::{
     CONTEXT_CANVAS, CONTEXT_FITTING, CONTEXT_GRAPHIC, CONTEXT_OBJECT, CONTEXT_OBJECT_TAIL, CONTEXT_TEXT, CONTEXT_TEXT_FRAME, context_parse,
 };
 pub use context::{ContextMenu, ContextPlace, context_menu};
+pub(crate) use export::{export_booklet, image_command, image_export_summary, image_files, is_image_command, refusal};
 #[cfg(test)]
 pub(crate) use export::{export_epub, export_pdf};
-pub(crate) use export::{image_command, image_export_summary, image_files, is_image_command, print_booklet, refusal};
 pub(crate) use invoke::close_document_now;
 pub use invoke::{activate, activate_native, close_document};
 #[cfg(not(target_arch = "wasm32"))]
@@ -54,9 +54,10 @@ pub use state::{
     shortcut_text, tool_shortcut_label,
 };
 pub use tables::{CLASSIC_GROUPS, MENUS, TYPOGRAPHY_GROUPS, WORKSPACES, workspace_groups};
+pub(crate) use tree::print_preset_rows;
 pub use tree::{
-    APPEARANCE, AppMenuItem, MAC_APP_MENU, OPEN_RECENT, PDF_PRESETS, all_menu_items, appearance_items, has_shown_item, menu_key, menu_tree,
-    native_label, native_menu_tree, picked_params, recent_items, recent_label, with_live_items,
+    APPEARANCE, AppMenuItem, MAC_APP_MENU, OPEN_RECENT, PDF_PRESETS, PRINT_PRESETS, all_menu_items, appearance_items, has_shown_item, menu_key,
+    menu_tree, native_label, native_menu_tree, picked_params, print_preset_items, recent_items, recent_label, with_live_items,
 };
 pub use ui_commands::{CJK_ONLY, UI_COMMANDS, shown, ui_label};
 

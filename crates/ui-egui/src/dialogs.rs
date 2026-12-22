@@ -52,6 +52,7 @@ pub(crate) mod paragraph_forms;
 mod paragraph_preview_tests;
 pub(crate) mod pdf_export;
 pub(crate) mod preferences;
+pub(crate) mod print_booklet;
 pub(crate) mod print_controls;
 pub(crate) mod print_dialog;
 pub(crate) mod proof_form;
@@ -229,16 +230,14 @@ impl Dialog {
                 "areaH": "",
             }),
             "epubExport" => json!({"split": false, "mode": "style", "style": designcraft_doc::BASIC_PARAGRAPH, "coverImage": ""}),
-            "printBooklet" => {
-                json!({"type": "saddleStitch", "spaceBetween": "0 pt", "paper": "", "paperWidth": "", "paperHeight": "", "orientation": "landscape", "destination": "", "copies": 1, "duplex": "auto"})
-            }
+            print_booklet::ID => print_booklet::defaults(),
             "qrCode" => json!({"type": "url", "content": "https://", "color": "[Black]"}),
             "insertTable" => json!({"bodyRows": 4, "columns": 4, "headerRows": 0, "footerRows": 0, "headerColumns": 0, "headerColumnsSide": "left"}),
             "convertTextToTable" => json!({"columnSeparator": "tab", "rowSeparator": "paragraph", "columns": 1}),
             "convertTableToText" => json!({"columnSeparator": "tab", "rowSeparator": "paragraph"}),
             "insertXref" => json!({"linkTo": "paragraph", "style": "", "target": "", "format": ""}),
             "findChange" => json!({"find": "", "change": "", "wholeWord": false, "scope": "document"}),
-            print_dialog::ID => print_dialog::defaults(),
+            print_dialog::ID | print_dialog::preset_editor::ID => print_dialog::defaults(),
             "documentSetup" => json!({}),
             pdf_export::ID => pdf_export::model::defaults(),
             _ => json!({}),
@@ -320,6 +319,7 @@ impl Dialog {
     pub(crate) fn set_field(&mut self, key: &str, value: Value) -> bool {
         let before =
             (self.id == "findChange" && matches!(key, "scope" | "story" | "mode")).then(|| (find_mode(self) == "object", find_change_params(self)));
+        let booklet_edit = self.id == print_booklet::ID && self.fields.get(key) != Some(&value);
         if self.id == print_dialog::ID && key == "printer" {
             // Null and an empty name are both the system's default queue.
             let name = value.as_str().map_or_else(|| if value.is_null() { String::new() } else { value.to_string() }, str::to_owned);
@@ -357,6 +357,9 @@ impl Dialog {
         }
         if print_edit {
             print_dialog::edited(self);
+        }
+        if booklet_edit {
+            print_booklet::field_set(self, key);
         }
         before.is_some_and(|(object, params)| {
             object != (find_mode(self) == "object") || !designcraft_engine::cmd::same_find_domain(&params, &find_change_params(self))
@@ -1826,110 +1829,6 @@ mod color_theme_tests {
     }
 }
 
-/// File › Print Booklet…: the Print Booklet options, then the save dialog. The `file.printBooklet`
-/// options in `p` fill the fields; a `[width, height]` paper is a Custom size. A `paper` of any
-/// other kind is refused, so it isn't dropped for the printer spread's size.
-pub fn open_print_booklet(app: &mut DesignApp, p: &Value) -> Result<(), String> {
-    if app.session.active().is_none() {
-        return Err("no document".into());
-    }
-    let mut fields = json!({});
-    // The choices `file.printBooklet` takes, each with the dialog value it selects.
-    let choices: [(&str, &[(&str, &str)]); 2] = [
-        ("type", &[("saddleStitch", "saddleStitch"), ("twoUpConsecutive", "twoUpConsecutive"), ("twoUp", "twoUpConsecutive")]),
-        ("orientation", &[("portrait", "portrait"), ("landscape", "landscape")]),
-    ];
-    for (key, values) in choices {
-        let v = match p.get(key) {
-            None | Some(Value::Null) => continue,
-            Some(v) => v,
-        };
-        let Some(&(_, shown)) = v.as_str().and_then(|v| values.iter().find(|(given, _)| *given == v)) else {
-            let names: Vec<&str> = values.iter().map(|(given, _)| *given).collect();
-            return Err(format!("`{key}`: one of {}, not {v}", names.join(", ")));
-        };
-        fields[key] = json!(shown);
-    }
-    match p.get("spaceBetween") {
-        None | Some(Value::Null) => {}
-        Some(Value::Number(gap)) => fields["spaceBetween"] = json!(format!("{} pt", gap.as_f64().unwrap_or(0.0))),
-        // A text is the dialog's field as typed: a measure ("10 mm"), or empty for none.
-        Some(Value::String(gap)) if gap.trim().is_empty() || parse_measure(gap, doc_unit(app)).is_ok() => fields["spaceBetween"] = json!(gap),
-        Some(v) => return Err(format!("`spaceBetween`: a measure, not {v}")),
-    }
-    match p.get("paper") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(name)) => {
-            // A preset spelled in another case is the preset the picker offers.
-            let offered = BOOKLET_PAPERS.iter().find(|p| p.eq_ignore_ascii_case(name.trim()));
-            // Any other page-size preset `file.printBooklet` takes is a Custom size of that preset's size.
-            let other = designcraft_doc::build::PRESETS.iter().find(|p| offered.is_none() && p.name.eq_ignore_ascii_case(name.trim()));
-            if let Some(preset) = other {
-                let pt = |v: f64| format!("{} pt", (v * 1000.0).round() / 1000.0);
-                fields["paper"] = json!("custom");
-                fields["paperWidth"] = json!(pt(preset.width));
-                fields["paperHeight"] = json!(pt(preset.height));
-            } else if let Some(offered) = offered {
-                fields["paper"] = json!(offered);
-            } else {
-                return Err(format!("`paper`: no paper size `{name}`"));
-            }
-        }
-        Some(Value::Array(wh)) if wh.len() == 2 && wh.iter().all(Value::is_number) => {
-            fields["paper"] = json!("custom");
-            fields["paperWidth"] = json!(format!("{} pt", wh[0]));
-            fields["paperHeight"] = json!(format!("{} pt", wh[1]));
-        }
-        Some(_) => return Err("`paper`: a page-size preset name or [width, height] in points".into()),
-    }
-    make_way(app);
-    app.ui.dialog = Some(print_booklet_dialog(app, fields));
-    Ok(())
-}
-
-/// The Print Booklet dialog with `fields`, their bare numbers in the document's ruler unit, for the
-/// menu and for `ui.dialog.open` alike (a JSON number is read as the text of that number). Without
-/// an `orientation`, the paper takes the printer spread's, as `file.printBooklet` does without one,
-/// for as long as the user hasn't picked one ([`sync_booklet_orientation`]).
-pub fn print_booklet_dialog(app: &mut DesignApp, mut fields: Value) -> Dialog {
-    let chosen = fields.get("orientation").and_then(Value::as_str).is_some();
-    for key in ["spaceBetween", "paperWidth", "paperHeight"] {
-        if let Some(Value::Number(n)) = fields.get(key) {
-            fields[key] = json!(n.to_string());
-        }
-    }
-    let mut d = Dialog::new("printBooklet", fields);
-    d.unit = doc_unit(app);
-    // The printers the system knows, for Print To (the PDF file is the default destination).
-    let printers = app.session.execute("file.printers", &json!({})).unwrap_or_default();
-    d.fields.insert("printers".into(), printers["printers"].clone());
-    if !chosen {
-        d.fields.insert("_orientationAuto".into(), json!(true));
-        d.fields.insert("_orientationAutoValue".into(), json!(d.s("orientation")));
-        sync_booklet_orientation(app, &mut d);
-    }
-    d
-}
-
-/// While Print Booklet's Orientation is still the default (the printer spread's), keeps it the
-/// spread's with the Space Between Pages as it is now. Once the user picks another, it stays.
-pub(crate) fn sync_booklet_orientation(app: &DesignApp, d: &mut Dialog) {
-    if !d.b("_orientationAuto") {
-        return;
-    }
-    if d.s("orientation") != d.s("_orientationAutoValue") {
-        d.fields.insert("_orientationAuto".into(), json!(false));
-        return;
-    }
-    let Some(st) = app.session.active() else { return };
-    // Saddle-stitched pages meet at the fold.
-    let gap = if d.s("type") == "saddleStitch" { 0.0 } else { d.m("spaceBetween").filter(|g| g.is_finite()).unwrap_or(0.0) };
-    let landscape = designcraft_engine::cmd::booklet_spread_is_landscape(&st.doc, gap);
-    let shown = if landscape { "landscape" } else { "portrait" };
-    d.fields.insert("orientation".into(), json!(shown));
-    d.fields.insert("_orientationAutoValue".into(), json!(shown));
-}
-
 /// File › Export EPUB…: the EPUB Export Options dialog, seeded from the document's Split
 /// Document setting.
 pub fn open_epub_export(app: &mut DesignApp) {
@@ -2277,60 +2176,6 @@ fn checked_image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, Ima
         Ok(_) => Ok(params),
         Err(message) => Err(ImageExportRefusal { field: image_export::field_of(d, &message), message }),
     }
-}
-
-/// The paper sizes Print Booklet offers besides the printer spread's own size and Custom: page-size
-/// presets (`designcraft_doc::build::PRESETS`) by name, which `file.printBooklet` takes as `paper`.
-const BOOKLET_PAPERS: &[&str] = &["Letter", "Legal", "Tabloid", "A5", "A4", "A3", "B5"];
-
-/// The `file.printBooklet` options Print Booklet's fields stand for, or what is wrong with them.
-fn print_booklet_params(d: &Dialog) -> Result<Value, String> {
-    let gap = match d.s("spaceBetween").trim() {
-        "" => 0.0,
-        _ => d
-            .m("spaceBetween")
-            .filter(|g| g.is_finite() && (0.0..=14_400.0).contains(g))
-            .ok_or("Space Between Pages must be a measure between 0 and 200 in.")?,
-    };
-    let kind = match d.s("type").as_str() {
-        "saddleStitch" => "saddleStitch",
-        "twoUpConsecutive" | "twoUp" => "twoUpConsecutive",
-        other => return Err(format!("Booklet Type must be 2-up Saddle Stitch or 2-up Consecutive, not {other}.")),
-    };
-    let mut params = json!({"type": kind, "spaceBetween": gap});
-    let paper = d.s("paper");
-    let preset = BOOKLET_PAPERS.iter().find(|name| name.eq_ignore_ascii_case(paper.trim()));
-    if paper == "custom" {
-        let size = |k: &str| d.m(k).filter(|v| v.is_finite() && *v >= 1.0 && *v <= 14_400.0);
-        let (Some(w), Some(h)) = (size("paperWidth"), size("paperHeight")) else {
-            return Err("Enter the paper's width and height, between 1 pt and 200 in.".into());
-        };
-        params["paper"] = json!([w, h]);
-    } else if let Some(name) = preset {
-        params["paper"] = json!(name);
-    } else if !paper.is_empty() {
-        return Err(format!("Paper Size must be one of {}, or Custom, not {paper}.", BOOKLET_PAPERS.join(", ")));
-    }
-    if params.get("paper").is_some() {
-        let orientation = d.s("orientation");
-        // Still the default: the engine takes the printer spread's with the gap sent.
-        if !(d.b("_orientationAuto") && orientation == d.s("_orientationAutoValue")) {
-            if !matches!(orientation.as_str(), "portrait" | "landscape") {
-                return Err(format!("Orientation must be Portrait or Landscape, not {orientation}."));
-            }
-            params["orientation"] = json!(orientation);
-        }
-    }
-    let printer = d.s("destination");
-    if !printer.is_empty() {
-        let copies =
-            d.n("copies").filter(|n| n.fract() == 0.0 && (1.0..=999.0).contains(n)).ok_or("Copies must be a whole number from 1 to 999.")? as u32;
-        params["print"] = json!(true);
-        params["printer"] = json!(printer);
-        params["copies"] = json!(copies);
-        params["duplex"] = json!(d.s("duplex"));
-    }
-    Ok(params)
 }
 
 /// The Split Document setting the EPUB Export Options dialog's fields describe.
@@ -3611,6 +3456,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         trap_forms::OPTIONS_ID | trap_forms::DELETE_ID | trap_forms::LOAD_ID => crate::i18n::tr(&app.ui.language, trap_forms::title(d)),
         "characterStyleOptions" if d.b("new") => crate::i18n::tr(&app.ui.language, "New Character Style"),
         "characterStyleOptions" => crate::i18n::tr(&app.ui.language, "Character Style Options"),
+        print_booklet::ID => crate::i18n::tr(&app.ui.language, "Print Booklet"),
         "footnoteOptions" => crate::i18n::tr(&app.ui.language, "Footnote Options"),
         "paragraphRules" => crate::i18n::tr(&app.ui.language, "Paragraph Rules"),
         "paragraphLocal" => crate::i18n::tr(
@@ -3672,7 +3518,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         pdf_export::STANDARD_ID => crate::i18n::tr(&app.ui.language, "PDF Standard Not Met"),
         "epubExport" => crate::i18n::tr(&app.ui.language, "EPUB Export Options"),
         "exportImages" => crate::i18n::tr(&app.ui.language, "Export Images"),
-        "printBooklet" => crate::i18n::tr(&app.ui.language, "Print Booklet"),
+        print_dialog::preset_editor::ID => return print_dialog::preset_editor::title(&app.ui.language, d),
         "colorSettings" => crate::i18n::tr(&app.ui.language, "Color Settings"),
         "assignProfiles" => crate::i18n::tr(&app.ui.language, "Assign Profiles"),
         "imageColorSettings" => crate::i18n::tr(&app.ui.language, "Image Color Settings"),
@@ -3762,6 +3608,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         import_swatches::ID => crate::i18n::tr(&app.ui.language, "Add").to_string(),
         "newDocument" => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Create")),
         crate::export_batch_dialog::ID => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Export…")),
+        print_dialog::preset_editor::ID => crate::i18n::tr(&app.ui.language, "Save Preset").to_string(),
         crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package…").to_string(),
         crate::package_dialog::INSTRUCTIONS | mixed_ink_groups::LIMIT_ID => crate::i18n::tr(&app.ui.language, "Continue").to_string(),
         pdf_export::STANDARD_ID => crate::i18n::tr(&app.ui.language, "Create Non-Compliant File").to_string(),
@@ -3835,6 +3682,18 @@ pub fn show_in(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
     }
     if app.ui.dialog.as_ref().is_some_and(|d| d.id == pdf_export::ID) {
         pdf_export::show(app, ctx, enabled);
+        return;
+    }
+    let booklet = app.ui.dialog.as_ref().is_some_and(|d| matches!(d.id.as_str(), print_booklet::ID | print_booklet::SETTINGS_ID));
+    if booklet || app.print_booklet.is_open() {
+        // Also the frame after it closed or gave way to another dialog, which forgets the plan and the pictures.
+        print_booklet::show(app, ctx, enabled);
+        if booklet {
+            return;
+        }
+    }
+    if app.ui.dialog.as_ref().is_some_and(|d| d.id == print_dialog::preset_editor::ID) {
+        print_dialog::preset_editor::show(app, ctx, enabled);
         return;
     }
     if let Some(form) = app.ui.dialog.as_ref().and_then(|d| framework::form(&d.id)) {
@@ -4260,6 +4119,9 @@ pub fn cancel(app: &mut DesignApp) {
     }
     if let Some(print) = d.as_mut().filter(|d| d.id == proof_form::ID).and_then(|d| d.held.take()) {
         print_dialog::give_back(app, *print);
+    }
+    if let Some(d) = d.as_ref().filter(|d| d.id == print_dialog::preset_editor::ID) {
+        print_dialog::preset_editor::back(app, d, None);
     }
     crate::new_document::end_preview(app);
     if let Some(d) = d.as_mut()
@@ -4929,45 +4791,9 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         }
         "pdfImport" => confirm_pdf_import_options(app, d),
         "print" => print_dialog::confirm(app, d),
-        "printBooklet" => {
-            let params = match print_booklet_params(&d) {
-                Ok(p) => p,
-                Err(e) => {
-                    // Keep the dialog open, saying why.
-                    let mut d = d;
-                    d.fields.insert("status".into(), json!(e));
-                    d.announce_status = true;
-                    app.ui.dialog = Some(d);
-                    return Err(e);
-                }
-            };
-            // Missing or modified links and preflight errors are said before the booklet is printed or saved.
-            let d = match crate::preflight_output::hold_links_and_preflight(app, d) {
-                Ok(d) => d,
-                Err(held) => return held,
-            };
-            if params["print"] != json!(true) {
-                return crate::menus::print_booklet(app, &params, d);
-            }
-            let r = match app.run("file.printBooklet", params) {
-                Ok(r) => r,
-                Err(e) => {
-                    // Keep the dialog open, saying why.
-                    let mut d = d;
-                    d.fields.insert("status".into(), json!(e));
-                    d.announce_status = true;
-                    app.ui.dialog = Some(d);
-                    return Err(e);
-                }
-            };
-            let printer = r["printer"].as_str().unwrap_or_else(|| crate::i18n::tr(&app.ui.language, "the default printer"));
-            app.status(
-                crate::i18n::tr(&app.ui.language, "Sent {count} sheet(s) to {printer}")
-                    .replace("{count}", &r["sheets"].to_string())
-                    .replace("{printer}", printer),
-            );
-            Ok(r)
-        }
+        print_booklet::ID => print_booklet::confirm(app, d),
+        print_booklet::SETTINGS_ID => print_booklet::confirm_settings(app, d),
+        print_dialog::preset_editor::ID => print_dialog::preset_editor::confirm(app, d),
         "epubExport" => {
             // Missing or modified links are said before the export, before the document is changed.
             let d = match link_forms::hold_output(app, d) {
@@ -5497,7 +5323,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         export_command::EXPORT | export_command::TEXT => export_command::confirm(app, &d),
         crate::effects_dialog::ID => crate::effects_dialog::confirm(app, &d),
         crate::export_batch_dialog::ID => crate::export_batch_dialog::confirm(app, &d),
-        // Done: the manager has nothing to apply; it goes back to Export Layouts when it came from there.
+        // Done: the manager has nothing to apply; it goes back to the dialog it was opened from.
         crate::presets_dialog::ID => {
             crate::presets_dialog::closed(app, &d);
             Ok(Value::Null)

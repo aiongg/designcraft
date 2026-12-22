@@ -111,6 +111,40 @@ fn the_plan_is_what_the_booklet_writes() {
     assert_eq!(serde_json::to_value(&before).unwrap(), serde_json::to_value(&s.doc().unwrap().doc).unwrap(), "the document is untouched");
 }
 
+/// The boxes of a part hold its pages: the trim box all of them where nothing creeps, the bleed box the bleed around that,
+/// and the margin box is the whole sheet made for the spread, or as much of the paper as its overflow leaves out.
+#[test]
+fn a_part_says_where_its_spread_and_margins_lie() {
+    let mut s = document(8, json!({}));
+    let number = |v: &Value, at: usize| v[at].as_f64().unwrap();
+    for params in [
+        json!({"marks": true}),
+        json!({"type": "perfectBound", "spaceBetween": 30, "autoMargins": false, "margins": [5, 10, 20, 40]}),
+        json!({"type": "threeUpConsecutive", "marks": true, "bleed": [14, 16, 28, 28], "paper": [300, 300]}),
+        json!({"paper": [300, 200], "scaleToFit": false, "autoMargins": false, "margins": {"left": 30}}),
+    ] {
+        let p = plan(&mut s, params.clone());
+        let (part, spread) = (&p["parts"][0], &p["spreads"][0]);
+        let (trim, margin, sheet) = (&part["trimBox"], &part["marginBox"], &part["sheetSize"]);
+        let rects = spread["rects"].as_array().unwrap();
+        let last = rects.last().unwrap();
+        assert!(near(number(trim, 0), number(&rects[0], 0)) && near(number(trim, 1), number(&rects[0], 1)), "{params}");
+        assert!(near(number(trim, 0) + number(trim, 2), number(last, 0) + number(last, 2)), "{params}");
+        // Top, bottom, left, right.
+        assert!(near(number(trim, 1) - number(margin, 1), number(&part["margins"], 0)), "{params}");
+        assert!(near(number(trim, 0) - number(margin, 0), number(&part["margins"], 2)), "{params}");
+        let scale = part["scale"].as_f64().unwrap();
+        let bleed = |at: usize| params["bleed"][at].as_f64().unwrap_or(0.0) * scale;
+        assert!(near(number(trim, 1) - number(&part["bleedBox"], 1), bleed(0)), "{params}");
+        assert!(near(number(trim, 0) - number(&part["bleedBox"], 0), bleed(2)), "{params}");
+        let beyond = number(margin, 0) < -0.5 || number(margin, 0) + number(margin, 2) > number(sheet, 0) + 0.5;
+        assert_eq!(beyond, !spread["overflow"].as_array().unwrap().is_empty(), "{params}");
+        if params["paper"].is_null() {
+            assert!((0..2).all(|at| near(number(margin, at), 0.0) && near(number(margin, at + 2), number(sheet, at))), "{params}");
+        }
+    }
+}
+
 /// `visible` is what the PDF draws of each page. A sheet side pairs an odd page with an even one, so
 /// with only the odd or only the even pages black, the ink on it is one page's.
 #[test]
@@ -334,9 +368,13 @@ fn blank_pages_and_blank_sheets_can_be_left_out() {
     let without = plan(&mut s, json!({"printBlankPages": false}));
     assert_eq!(cells(&without), json!([[null, 1], [2, 8], [7, 3], [5, 6]]));
     assert_eq!(codes(&without), ["blankPagesDropped"]);
+    let left_out = |plan: &Value| (plan["parts"][0]["blankPagesLeftOut"].clone(), plan["parts"][0]["blankSheetsLeftOut"].clone());
+    assert_eq!(left_out(&without), (json!(1), json!(0)));
     let two = |blank: bool| json!({"type": "perfectBound", "signatureSize": 8, "pages": "1-2", "printBlankSpreads": blank});
     assert_eq!(plan(&mut s, two(true))["spreads"].as_array().unwrap().len(), 4);
-    assert_eq!(cells(&plan(&mut s, two(false))), json!([[null, 1], [2, null]]));
+    let one_sheet = plan(&mut s, two(false));
+    assert_eq!(cells(&one_sheet), json!([[null, 1], [2, null]]));
+    assert_eq!(left_out(&one_sheet), (json!(0), json!(1)));
     // An imposition of blank pages is skipped; the others keep the numbers they were asked for under.
     let cover = plan(&mut s, json!({"printBlankPages": false, "pages": "4; 1-3"}));
     assert_eq!(codes(&cover), ["blankPagesDropped"]);
@@ -378,6 +416,17 @@ fn options_that_dont_apply_are_refused_or_said_to_be_ignored() {
     let stored = plan(&mut s, json!({"useDocumentSettings": true}));
     assert_eq!(codes(&stored), ["optionIgnored"]);
     assert!(stored["conflicts"][0]["message"].as_str().unwrap().contains("scaling"));
+    assert_eq!(stored["conflicts"][0]["level"], "info", "nobody chose it for this booklet");
+    let r = s.execute("file.printBooklet", &json!({"useDocumentSettings": true})).unwrap();
+    assert!(r["notes"].to_string().contains("scaling") && !r["warnings"].to_string().contains("scaling"), "{r}");
+    // A preset was chosen for it: what it can't use is a warning, also an option this version doesn't know.
+    let from = json!({"scaling": "exact", "fromLater": 1});
+    s.execute("preset.save", &json!({"kind": "print", "name": "Exact", "settings": {}, "keep": ["scaling", "fromLater"], "from": from})).unwrap();
+    let named = plan(&mut s, json!({"preset": "Exact"}));
+    assert_eq!(codes(&named), ["optionIgnored", "optionIgnored"]);
+    assert!(named["conflicts"].as_array().unwrap().iter().all(|c| c["level"] == "warning"), "{named}");
+    let said = named["conflicts"].to_string();
+    assert!(said.contains("1 preset option doesn't apply to a booklet: `scaling`") && said.contains("fromLater"), "{said}");
     assert_eq!(cells(&stored), json!([[16, 1], [14, 3], [12, 5], [10, 7]]), "the front of each sheet");
     for mode in ["rgb", "cmyk"] {
         s.execute("document.outputSettings", &json!({"kind": "print", "settings": {"colorMode": mode}})).unwrap();

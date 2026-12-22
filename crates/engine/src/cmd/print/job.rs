@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use super::color::ColorMode;
 use super::color::proof::prints_proof;
+use super::driver::job_sets;
 use super::separation::asks_for_proof;
 use crate::Result;
 use crate::cmd::{bad, str_param};
@@ -77,11 +78,11 @@ pub(crate) fn build_job(id: &str, p: &Value, title: String, backend: Option<craf
                 let Some(val) = value.as_str() else {
                     return Err(bad(id, format!("`driverOptions.{key}` must be a string")));
                 };
-                if craft_print::HANDLED_OPTIONS.iter().any(|h| h.eq_ignore_ascii_case(key)) {
-                    return Err(bad(id, format!("`driverOptions` cannot set `{key}` (use the dedicated print option instead)")));
-                }
                 if key.eq_ignore_ascii_case("media") {
                     return Err(bad(id, "`driverOptions` cannot set `media` (use the `media` paper option instead)"));
+                }
+                if job_sets(key) {
+                    return Err(bad(id, format!("`driverOptions` cannot set `{key}` (use the dedicated print option instead)")));
                 }
                 if opts.iter().any(|(seen, _)| seen.eq_ignore_ascii_case(key)) {
                     return Err(bad(id, format!("duplicate `driverOptions` key `{key}`")));

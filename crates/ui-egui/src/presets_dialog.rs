@@ -24,19 +24,21 @@ use serde_json::{Map, Value, json};
 use crate::DesignApp;
 use crate::app::file_dialogs::Bound;
 use crate::dialogs::Dialog;
+use crate::dialogs::print_dialog::{self, preset_editor, presets as print_presets};
 use crate::panels::preflight;
 
 pub const ID: &str = "presets";
 
-/// Dialog fields: the kind shown, the selected row of each kind, the Export Layouts dialog to go back to, the last
-/// result, and which opening of the dialog this is.
+/// Dialog fields: the kind shown, the selected row of each kind, the last result, and which opening of the dialog this is.
+/// The dialog to go back to is in [`Dialog::held`], or in [`Dialog::under`] for Export PDF.
 const KIND: &str = "kind";
 const SELECTED: &str = "selected";
-const RETURN_TO: &str = "returnTo";
 const STATUS: &str = "status";
 const OPENING: &str = "_opening";
 /// User presets waiting for the delete confirmation: `{kind, names}`. Deleting them can't be undone.
 const PENDING_DELETE: &str = "_pendingDelete";
+/// An import that would replace the user's default preset, waiting for the confirmation: `preset.import`'s parameters.
+const PENDING_IMPORT: &str = "_pendingImport";
 
 /// The most notes of a converted file the result repeats.
 const MAX_NOTES: usize = 3;
@@ -76,6 +78,7 @@ const EDITORS: &[(&str, Editor)] = &[
             copy: crate::preflight_profile_dialog::copy_from_manager,
         },
     ),
+    ("print", Editor { new: preset_editor::new, edit: preset_editor::edit, copy: preset_editor::copy }),
 ];
 
 /// The kinds whose default preset is chosen here: dialogs start from it and have no control of their own for it.
@@ -197,17 +200,15 @@ pub(crate) fn title(d: &Dialog) -> &'static str {
     kind_of(d).map_or("Presets", |kind| kind.label())
 }
 
-/// Opens the manager on `kind`. `select` names the preset the opener had chosen; `return_to` is the Export Layouts
-/// dialog that Done goes back to.
+/// Opens the manager on `kind`. `select` names the preset the opener had chosen; `return_to` is the Export Layouts, Print
+/// or Print Booklet dialog that Done goes back to.
 pub(crate) fn open(app: &mut DesignApp, kind: &str, select: Option<&str>, return_to: Option<Dialog>) -> Result<Value, String> {
     let Some(kind) = presets::kind(kind) else { return Err(unknown_kind(kind)) };
     let mut fields = Map::new();
     fields.insert(KIND.into(), json!(kind.id()));
-    if let Some(back) = return_to {
-        fields.insert(RETURN_TO.into(), Value::Object(back.fields));
-    }
     fields.insert(OPENING.into(), json!(OPENINGS.fetch_add(1, Ordering::Relaxed)));
     let mut dialog = Dialog::new(ID, Value::Object(fields));
+    dialog.held = return_to.map(Box::new);
     // The requested preset is selected: the document's entry first, as lookups prefer it, then the user's, then
     // the built-in.
     if let Some(select) = select.map(str::trim).filter(|s| !s.is_empty()) {
@@ -227,10 +228,10 @@ pub(crate) fn open(app: &mut DesignApp, kind: &str, select: Option<&str>, return
     Ok(Value::Null)
 }
 
-/// Opens the manager again on `kind` once the editor it opened closed. `manager` holds the fields it had: its selection
-/// stays, unless the editor `saved` a user preset, which is selected then, and Done still goes back where it would have.
-pub(crate) fn reopen(app: &mut DesignApp, manager: &Map<String, Value>, kind: &str, saved: Option<&str>) {
-    let mut dialog = Dialog::new(ID, Value::Object(manager.clone()));
+/// Opens the manager `manager` again on `kind` once the editor it opened closed: its selection stays, unless the editor
+/// `saved` a user preset, which is selected then, and Done still goes back where it would have.
+pub(crate) fn reopen(app: &mut DesignApp, manager: &Dialog, kind: &str, saved: Option<&str>) {
+    let mut dialog = manager.clone();
     dialog.fields.remove(STATUS);
     dialog.fields.insert(KIND.into(), json!(kind));
     dialog.fields.insert(OPENING.into(), json!(OPENINGS.fetch_add(1, Ordering::Relaxed)));
@@ -241,15 +242,24 @@ pub(crate) fn reopen(app: &mut DesignApp, manager: &Map<String, Value>, kind: &s
     app.ui.dialog = Some(dialog);
 }
 
-/// Done, Escape or the close button: the manager closes, and Export Layouts opens again when it came from there.
+/// Done, Escape or the close button: the manager closes, and the dialog it was opened from comes back.
 pub(crate) fn closed(app: &mut DesignApp, d: &Dialog) {
     if let Some(under) = &d.under {
         app.ui.dialog = Some((**under).clone());
         return;
     }
-    if let Some(Value::Object(back)) = d.fields.get(RETURN_TO) {
-        app.ui.dialog = Some(Dialog::new(crate::export_batch_dialog::ID, Value::Object(back.clone())));
+    let Some(mut back) = d.held.as_deref().cloned() else { return };
+    if back.id == print_dialog::ID {
+        print_presets::returned(app, &mut back);
     }
+    app.ui.dialog = Some(back);
+}
+
+/// The manager `d` comes back from an editor that saved the user preset `name` of `kind`: selects it, and says `message`.
+pub(crate) fn saved(d: &mut Dialog, kind: &str, name: &str, message: String) {
+    set_selected(d, kind, Some(format!("{}:{name}", source_word(Source::User))));
+    d.fields.insert(STATUS.into(), json!(message));
+    d.announce_status = true;
 }
 
 /// Says what a step did: in the status line, and once through the polite live region while the manager is open.
@@ -581,6 +591,18 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
             steps.push(Box::new(move |app: &mut DesignApp| run_profile_step(app, &pending)));
         }
     }
+    if let Some(import) = d.fields.get(PENDING_IMPORT).cloned() {
+        let id = egui::Id::unique("designcraft_presets_import").with(opening);
+        if let Some(replace) = confirm_over(ctx, &lang, id, "Import Preset", tr("Replace your default preset?"), "Replace") {
+            d.fields.remove(PENDING_IMPORT);
+            if replace {
+                steps.push(Box::new(move |app: &mut DesignApp| {
+                    // `import_with` has already said why when it fails.
+                    let _ = import_with(app, import);
+                }));
+            }
+        }
+    }
     app.ui.dialog = Some(d);
     let focused = ctx.memory(|m| m.focused());
     for step in steps {
@@ -631,7 +653,9 @@ fn run_action(app: &mut DesignApp, kind: &'static dyn KindOps, action: Action, k
                     return;
                 }
             };
-            match kind.copy_name(&app.session, &name) {
+            // The user's preset takes the place of a built-in one the kind lets it shadow: it keeps the name.
+            let copy = if source == Source::BuiltIn && kind.shadows_builtins() { Some(name.clone()) } else { kind.copy_name(&app.session, &name) };
+            match copy {
                 Some(copy) => (editor.copy)(app, &settings, &copy),
                 None => {
                     let message = tr(app, "No free name for a copy of {name}.").replace("{name}", &name);
@@ -788,22 +812,29 @@ fn pending_delete(d: &Dialog, kind: &str) -> Option<Vec<String>> {
 /// Escape, `None` while it stays open. Cancel is the default button, so it takes the focus when the question opens and
 /// no key press deletes what can't be undone.
 fn confirm_delete(ctx: &egui::Context, lang: &str, opening: u64, names: &[String]) -> Option<bool> {
+    let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
+    let question = match names {
+        [name] => tr("Delete {name}? This can't be undone. Export it first to keep a copy.").replace("{name}", name),
+        _ => tr("Delete {n} presets? This can't be undone. Export them first to keep a copy.").replace("{n}", &names.len().to_string()),
+    };
+    confirm_over(ctx, lang, egui::Id::unique("designcraft_presets_delete").with(opening), "Delete Presets", question, "Delete")
+}
+
+/// Asks `question` over the open dialog before something is lost, in a dialog `title` whose button `accept` goes ahead (both
+/// English): `Some(true)` for that button, `Some(false)` for Cancel, Enter or Escape, `None` while it stays open.
+pub(crate) fn confirm_over(ctx: &egui::Context, lang: &str, id: egui::Id, title: &str, question: String, accept: &str) -> Option<bool> {
     use craft_ui_panels::dialog::Dialog as FrameworkDialog;
     use craft_ui_panels::sections::{DialogRole, FooterButton};
     use craft_ui_widgets::contract::{Show as _, ShowContainer as _};
     use craft_ui_widgets::display::Text;
 
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
-    let question = match names {
-        [name] => tr("Delete {name}? This can't be undone. Export it first to keep a copy.").replace("{name}", name),
-        _ => tr("Delete {n} presets? This can't be undone. Export them first to keep a copy.").replace("{n}", &names.len().to_string()),
-    };
-    let shown = egui::Area::new(egui::Id::unique("designcraft_presets_delete").with(opening)).order(egui::Order::Foreground).show(ctx, |ui| {
+    let shown = egui::Area::new(id).order(egui::Order::Foreground).show(ctx, |ui| {
         // The question is shown only while it asks: bound open, so a closed earlier question of this opening doesn't
         // keep a later one shut.
-        FrameworkDialog::new(tr("Delete Presets"))
+        FrameworkDialog::new(tr(title))
             .opened(Bind::given(true))
-            .buttons([FooterButton::new(tr("Delete"), DialogRole::Destructive), FooterButton::new(tr("Cancel"), DialogRole::Accept)])
+            .buttons([FooterButton::new(tr(accept), DialogRole::Destructive), FooterButton::new(tr("Cancel"), DialogRole::Accept)])
             .show(ui, |ui, _| {
                 Text::new(question.clone()).show(ui);
             })
@@ -951,7 +982,15 @@ pub(crate) fn import_delivered(app: &mut DesignApp, kind: &str, name: &str, byte
     let _ = import_with(app, params);
 }
 
-fn import_with(app: &mut DesignApp, params: Value) -> Result<Value, String> {
+fn import_with(app: &mut DesignApp, mut params: Value) -> Result<Value, String> {
+    if params.get("onConflict").is_none()
+        && replaces_default(app, &params)
+        && let Some(d) = app.ui.dialog.as_mut().filter(|d| d.id == ID)
+    {
+        params["onConflict"] = json!("replace");
+        d.fields.insert(PENDING_IMPORT.into(), params);
+        return Ok(Value::Null);
+    }
     match app.run("preset.import", params) {
         Ok(r) => {
             let message = with_warning(&app.ui.language, import_summary(&app.ui.language, &r), &r);
@@ -966,6 +1005,16 @@ fn import_with(app: &mut DesignApp, params: Value) -> Result<Value, String> {
             Err(e)
         }
     }
+}
+
+/// Whether the file `params` names is a preset under a built-in's name, which the user's own preset has taken: an import
+/// under another name would not be the default the file's name says.
+fn replaces_default(app: &DesignApp, params: &Value) -> bool {
+    let Some(kind) = params["kind"].as_str().and_then(presets::kind).filter(|kind| kind.shadows_builtins()) else { return false };
+    let file = params["name"].as_str().or(params["path"].as_str()).unwrap_or_default();
+    let Some(name) = std::path::Path::new(file).file_stem().and_then(|stem| stem.to_str()) else { return false };
+    let listed = kind.list(&app.session, false);
+    listed.iter().any(|preset| preset.overridden && same_name(&preset.name, name))
 }
 
 /// "Imported 3 presets. 1 renamed: Newsletter 2.", then each error in full.

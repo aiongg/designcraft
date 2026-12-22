@@ -228,6 +228,12 @@ pub(crate) fn centre_containing(h: &Harness<'_, DesignApp>, roles: &[Role], part
     node.rect().center()
 }
 
+/// Whether the `nth` node with one of `roles` whose name contains `part` is disabled.
+pub(crate) fn disabled_named_like(h: &Harness<'_, DesignApp>, roles: &[Role], part: &str, nth: usize) -> bool {
+    let found: Vec<_> = h.query_all_by_label_contains(part).filter(|node| roles.contains(&node.accesskit_node().role())).collect();
+    found.get(nth).unwrap_or_else(|| panic!("no {roles:?} named like {part:?} (number {nth})")).accesskit_node().is_disabled()
+}
+
 /// Clicks the `nth` node with one of `roles` whose name contains `part`.
 pub(crate) fn click_named_like(h: &mut Harness<'_, DesignApp>, roles: &[Role], part: &str, nth: usize) {
     scroll_to(h, roles, part, true, nth);
@@ -235,18 +241,25 @@ pub(crate) fn click_named_like(h: &mut Harness<'_, DesignApp>, roles: &[Role], p
     click_at(h, at);
 }
 
-/// Types `text` over the `nth` field whose name contains `part` and leaves it with Tab, so the field commits.
-pub(crate) fn type_and_commit_named_like(h: &mut Harness<'_, DesignApp>, part: &str, nth: usize, text: &str) {
+/// Types `text` over what the `nth` field whose name contains `part` holds.
+pub(crate) fn type_into_named_like(h: &mut Harness<'_, DesignApp>, part: &str, nth: usize, text: &str) {
     click_named_like(h, FIELD, part, nth);
     key(h, Key::A, Modifiers::COMMAND);
     event(h, Event::Text(text.to_owned()));
     steps(h, 3);
+}
+
+/// Types `text` over the `nth` field whose name contains `part` and leaves it with Tab, so the field commits.
+pub(crate) fn type_and_commit_named_like(h: &mut Harness<'_, DesignApp>, part: &str, nth: usize, text: &str) {
+    type_into_named_like(h, part, nth, text);
     key(h, Key::Tab, Modifiers::NONE);
 }
 
 /// Opens the `nth` picker whose name contains `part` and picks the entry named `choice`.
 pub(crate) fn pick_named_like(h: &mut Harness<'_, DesignApp>, part: &str, nth: usize, choice: &str) {
     click_named_like(h, &[Role::ComboBox], part, nth);
+    // As in `pick`: the list's first pass has no entries.
+    steps(h, 3);
     let options = [Role::ListBoxOption, Role::MenuItem, Role::MenuItemRadio, Role::ListItem, Role::Row];
     let found: Vec<_> = h.query_all_by_label(choice).collect();
     let node = found
