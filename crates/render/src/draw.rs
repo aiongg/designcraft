@@ -5,7 +5,7 @@ use super::{
     Affine, Arc, BezPath, BlendMode, Compose, ComposedStory, Content, DcBlend, Document, Item, Mix, Rect, RenderContext, Renderer, Shape, ShownOn,
     SpreadRef, StoryId, Vec2, blendspace, fx, grid, images, kurbo, peniko,
 };
-use designcraft_doc::Level;
+use designcraft_doc::{CellAddr, Level};
 
 /// An item's fill under its content; an overprinting fill multiplies into what is beneath.
 fn draw_body_fill(ctx: &mut RenderContext, f: &Frame, it: &Item, bp: &BezPath, xf: Affine) {
@@ -157,11 +157,14 @@ fn find_anchored_on_spread(
         sel: designcraft_doc::AnchoredSel,
         opts: &'a RenderOptions,
     }
+    /// Looks through the text `at` (a story, or the text of a cell or footnote in its tree).
+    /// `within`: the rectangle its tables are clipped to, when it is itself a cell's text.
     fn walk_frame_text(
         q: &Query<'_>,
-        story: StoryId,
+        at: (StoryId, Option<CellAddr>),
         ft: &designcraft_compose::FrameText,
         text_xf: Affine,
+        within: Option<(BezPath, Affine)>,
         depth: usize,
         clips: &mut Vec<(BezPath, Affine)>,
     ) -> Option<Found> {
@@ -170,7 +173,7 @@ fn find_anchored_on_spread(
         }
         for o in &ft.objects {
             let obj_xf = text_xf * Affine::translate(o.origin.to_vec2());
-            if story == q.sel.story && o.index == q.sel.index {
+            if at == (q.sel.story, q.sel.cell) && o.index == q.sel.index {
                 let item = &o.object.item;
                 if item.hidden || q.opts.hidden.contains(&item.id) || (q.opts.printing_only && item.nonprinting) {
                     return None;
@@ -181,18 +184,31 @@ fn find_anchored_on_spread(
                 return Some(found);
             }
         }
+        let clipped = within.is_some();
+        clips.extend(within);
         for t in &ft.tables {
             for c in &t.cells {
-                if let Some(cft) = c.text.frames.first()
-                    && let Some(found) = walk_frame_text(q, c.text.story, cft, text_xf * Affine::translate(c.origin.to_vec2()), depth + 1, clips)
-                {
+                let Some(cft) = c.text.frames.first() else { continue };
+                let cell = (at.0, Some(CellAddr { table: t.table, row: c.row, col: c.col }));
+                let area = (c.rect.to_path(0.1), text_xf);
+                if c.clip_contents {
+                    clips.push(area.clone());
+                }
+                if let Some(found) = walk_frame_text(q, cell, cft, text_xf * c.text_xf(), Some(area), depth + 1, clips) {
                     return Some(found);
+                }
+                if c.clip_contents {
+                    clips.pop();
                 }
             }
         }
+        if clipped {
+            clips.pop();
+        }
         for n in &ft.notes {
+            let note = (at.0, Some(CellAddr::footnote(n.id)));
             if let Some(nft) = n.text.frames.first()
-                && let Some(found) = walk_frame_text(q, n.text.story, nft, text_xf * Affine::translate(n.origin.to_vec2()), depth + 1, clips)
+                && let Some(found) = walk_frame_text(q, note, nft, text_xf * Affine::translate(n.origin.to_vec2()), None, depth + 1, clips)
             {
                 return Some(found);
             }
@@ -209,7 +225,7 @@ fn find_anchored_on_spread(
         {
             let cs = q.cache.get_on(q.doc, tf.story, ShownOn::Own);
             if let Some(ft) = cs.frame(it.id)
-                && let Some(found) = walk_frame_text(q, tf.story, ft, xf * q.doc.text_local(it), depth + 1, clips)
+                && let Some(found) = walk_frame_text(q, (tf.story, None), ft, xf * q.doc.text_local(it), None, depth + 1, clips)
             {
                 return Some(found);
             }
@@ -264,7 +280,7 @@ pub(crate) fn item_visual_bounds(
     }
     let xf = parent * it.xf;
     let scale = fx::max_scale(xf).unwrap_or(1.0);
-    let fx_outset = if it.effects.any() && opts.quality != DisplayQuality::Fast { fx::outset_scaled(it, scale) } else { 0.0 };
+    let fx_outset = if it.any_effects() && opts.quality != DisplayQuality::Fast { fx::outset_scaled(it, scale) } else { 0.0 };
     if !it.children().is_empty() && !it.has_nested_items() {
         let mut acc: Option<Rect> = None;
         for c in it.shown_children() {
@@ -345,11 +361,18 @@ pub fn anchored_visual_bounds(
     opts: &RenderOptions,
 ) -> Option<(SpreadRef, Rect)> {
     let cs = cache.get_on(doc, sel.story, ShownOn::Own);
-    let ft = cs.frames.iter().find(|ft| ft.objects.iter().any(|o| o.index == sel.index))?;
-    let sr = doc.find(ft.frame).map(|loc| loc.spread).or_else(|| {
-        designcraft_compose::frame_placement_with(doc, sel.story, ft.frame, &mut |host| cache.get_on(doc, host, ShownOn::Own)).map(|p| p.spread)
+    // The object is in one of the story's frames, or in a table or footnote of one.
+    let mut tried: Vec<SpreadRef> = Vec::new();
+    let (sr, (obj, parent_xf, clips)) = cs.frames.iter().find_map(|ft| {
+        let sr = doc.find(ft.frame).map(|loc| loc.spread).or_else(|| {
+            designcraft_compose::frame_placement_with(doc, sel.story, ft.frame, &mut |host| cache.get_on(doc, host, ShownOn::Own)).map(|p| p.spread)
+        })?;
+        if tried.contains(&sr) {
+            return None;
+        }
+        tried.push(sr);
+        Some((sr, find_anchored_on_spread(doc, cache, sr, sel, opts)?))
     })?;
-    let (obj, parent_xf, clips) = find_anchored_on_spread(doc, cache, sr, sel, opts)?;
     let b = item_visual_bounds(doc, cache, &obj.item, parent_xf, ShownOn::Own, opts, 0)
         .and_then(|b| clip_bounds(b, &clips))
         .filter(|r| r.x0.is_finite() && r.y0.is_finite() && r.x1.is_finite() && r.y1.is_finite() && r.width() > 0.0 && r.height() > 0.0)?;

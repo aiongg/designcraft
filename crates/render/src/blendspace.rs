@@ -225,7 +225,7 @@ fn pipeline(doc: &Document, sr: SpreadRef, opts: &RenderOptions) -> Pipeline {
     };
     if let Some(sel) = opts.only_anchored {
         let mut proof = false;
-        if let Some(obj) = doc.story(sel.story).and_then(|s| s.objects.get(sel.index))
+        if let Some(obj) = sel.object(doc)
             && !inspect_item(doc, &obj.item, opts, 0, &mut transparent)
         {
             proof = true;

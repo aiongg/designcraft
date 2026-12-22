@@ -262,6 +262,39 @@ pub(crate) fn frame_ink_bounds(
     opts: &crate::RenderOptions,
     depth: usize,
 ) -> Option<Rect> {
+    let mut acc = own_ink_bounds(doc, cache, cs, ft, xf, opts, depth);
+    if depth >= 64 {
+        return acc;
+    }
+    for t in &ft.tables {
+        let sw = t.strokes.iter().map(|s| s.stroke.weight * 0.5).fold(0.0_f64, f64::max);
+        acc = union(acc, xf.transform_rect_bbox(t.rect.inflate(sw, sw)));
+        // Contents clipped to their cell stay inside the table's own rectangle.
+        for c in t.cells.iter().filter(|c| !c.clip_contents) {
+            if let Some(g) = &c.graphic {
+                let place = xf * Affine::translate((c.clip.x0, c.clip.y0)) * g.xf;
+                acc = union(acc, place.transform_rect_bbox(Rect::new(0.0, 0.0, g.size.0, g.size.1)));
+            } else if let Some(cft) = c.text.frames.first()
+                && let Some(cb) = own_ink_bounds(doc, cache, &c.text, cft, xf * c.text_xf(), opts, depth + 1)
+            {
+                acc = union(acc, cb);
+            }
+        }
+    }
+    acc
+}
+
+/// [`frame_ink_bounds`] without the frame's tables: all a cell's text adds outside the cell, which
+/// clips the tables in it.
+fn own_ink_bounds(
+    doc: &designcraft_doc::Document,
+    cache: &crate::Cache,
+    cs: &ComposedStory,
+    ft: &FrameText,
+    xf: Affine,
+    opts: &crate::RenderOptions,
+    depth: usize,
+) -> Option<Rect> {
     if depth >= 64 {
         return None;
     }
@@ -291,17 +324,6 @@ pub(crate) fn frame_ink_bounds(
             crate::draw::item_visual_bounds(doc, cache, &o.object.item, xf * Affine::translate(o.origin.to_vec2()), ShownOn::Own, opts, depth + 1)
         {
             acc = union(acc, ob);
-        }
-    }
-    for t in &ft.tables {
-        let sw = t.strokes.iter().map(|s| s.stroke.weight * 0.5).fold(0.0_f64, f64::max);
-        acc = union(acc, xf.transform_rect_bbox(t.rect.inflate(sw, sw)));
-        for c in &t.cells {
-            if let Some(cft) = c.text.frames.first()
-                && let Some(cb) = frame_ink_bounds(doc, cache, &c.text, cft, xf * Affine::translate(c.origin.to_vec2()), opts, depth + 1)
-            {
-                acc = union(acc, cb);
-            }
         }
     }
     for n in &ft.notes {
