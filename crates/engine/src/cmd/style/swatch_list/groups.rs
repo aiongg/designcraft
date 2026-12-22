@@ -2,7 +2,7 @@
 
 use designcraft_doc::{Item, ItemId};
 
-use super::{check_text_nesting, follow_typing, names_param, names_to_delete, nullable, rearrange, replacement_param};
+use super::{check_text_nesting, follow_typing_swatches, names_param, names_to_delete, nullable, rearrange, replacement_param};
 use crate::cmd::{CommandSpec, bad, cmd, has_doc, str_param};
 use crate::{Result, Session};
 use serde_json::{Value, json};
@@ -131,7 +131,7 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     let replacement = replacement_param(ID, p)?;
     check_text_nesting(&s.doc()?.doc, ID)?;
     let done = s.edit(|d, _| d.delete_color_groups(&names, replacement.as_ref()).map_err(|e| bad(ID, e)))?;
-    follow_typing(s, &done.swatches.deleted, &done.swatches.replaced);
+    follow_typing_swatches(s, &done.swatches.deleted.iter().map(|n| (n.clone(), done.swatches.replaced.get(n).cloned())).collect());
     Ok(json!({"groups": done.groups, "deleted": done.swatches.deleted.len(), "replaced": done.swatches.replaced.len()}))
 }
 

@@ -36,6 +36,7 @@ const NO_EPS: &str = "EPS graphics can't be sampled. Place a PDF or SVG instead.
 const NOT_HELD: &str = "The Eyedropper doesn't hold the attributes to apply";
 const UNCHANGED: &str = "Nothing changed: the attributes were already there";
 const SOME_LOCKED: &str = "Locked objects were left as they are";
+const NO_TARGET: &str = "Select objects or text to give the attributes to";
 const NOT_ONE: &str = "Select one object, or text, to pick up its attributes";
 const NO_FILL: &str = "That object has no fill color";
 const NO_STROKE: &str = "That object has no stroke color";
@@ -200,6 +201,34 @@ impl Session {
     }
 }
 
+fn is_loaded(s: &Session) -> std::result::Result<(), String> {
+    has_doc(s)?;
+    if s.eyedropper.loaded.is_some() { Ok(()) } else { Err(EMPTY.into()) }
+}
+
+/// Whether `eyedropper.pickUp` without `from` has a selection to load from, or why not.
+pub fn can_pick_up_selection(s: &Session) -> std::result::Result<(), String> {
+    has_doc(s)?;
+    let one = s.active().is_some_and(|st| match selected_objects(st) {
+        Some(objects) => objects.len() == 1,
+        None => st.selection.text.is_some(),
+    });
+    if one { Ok(()) } else { Err(NOT_ONE.into()) }
+}
+
+/// Whether `eyedropper.apply` without `to` has attributes to give and a selection that can take them, or why not.
+pub fn can_apply_to_selection(s: &Session) -> std::result::Result<(), String> {
+    is_loaded(s)?;
+    let Some(st) = s.active() else { return Ok(()) };
+    let objects = selected_objects(st).is_some_and(|objects| !objects.is_empty());
+    let text = st.selection.text.is_some() || st.selection.cells.is_some();
+    match s.eyedropper_load() {
+        Some(EyedropperLoad::Text) if !text => Err(TYPE_ONLY.into()),
+        Some(EyedropperLoad::Object) if !text && !objects => Err(NO_TARGET.into()),
+        _ => Ok(()),
+    }
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(
@@ -226,7 +255,7 @@ pub fn specs() -> Vec<CommandSpec> {
             [],
             None,
             "{to?: id | [ids] | {frame, point} (the paragraph there) | {frame, point, end, endFrame?} (the text between two points) | {at, spread?, id} (as id), target?: fill|stroke (the colour `shift` means, default fill), shift?: bool (only that colour, or of type attributes only the paragraph's), onSource?: pickUp (on the very object or text the attributes came from: load it again and apply it to the selection)} → {applied: how many objects or texts changed} — gives the loaded attributes to `to`, which becomes the selection, or without `to` to the selection",
-            has_doc,
+            is_loaded,
             apply
         ),
         cmd!(noundo "eyedropper.clear", "Empty the Eyedropper", [], None, "{} — empties the Eyedropper", always, |s, _| {
@@ -767,7 +796,7 @@ fn apply_look(s: &mut Session, l: &Loaded, look: &Look, slot: Slot, to: Option<P
             if sel.text.is_some() || sel.cells.is_some() {
                 return apply_color_to_text(s, l, look, slot);
             }
-            return Err(bad(ID, "select objects or text, or give `to`"));
+            return Err(EngineError::Other(NO_TARGET.into()));
         }
         Some(Place::Objects(ids)) => ids,
         Some(Place::Graphic { id, .. }) => vec![id.ok_or_else(|| bad(ID, "missing `to.id`"))?],

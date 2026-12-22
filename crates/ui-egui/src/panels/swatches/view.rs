@@ -1,6 +1,8 @@
 //! How the Swatches panel shows its list: the display size and the type filter, kept with the interface settings for
 //! every document, and the `swatches.view` command that changes them.
 
+use std::collections::{HashMap, HashSet};
+
 use designcraft_color::{SwatchClass, SwatchKind, SwatchMode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -166,7 +168,8 @@ pub(crate) fn inspect_rows(app: &DesignApp) -> Value {
     let Some(st) = app.session.active() else { return json!([]) };
     let (swatches, groups) = (&st.doc.swatches, &st.doc.color_groups);
     let open = |group: &str| app.egui_ctx.as_ref().is_none_or(|ctx| rows::group_open(ctx, group));
-    let selected = app.ui.lists.swatches.keys_of(Some((st.uid, st.identity_epoch)));
+    let selected: HashSet<&RowKey> = app.ui.lists.swatches.keys_of(Some((st.uid, st.identity_epoch))).iter().collect();
+    let by_name: HashMap<&str, &designcraft_color::Swatch> = swatches.iter().rev().map(|w| (w.name.as_str(), w)).collect();
     let shown = rows::rows(swatches, groups, app.ui.swatches_view.filter, &open);
     shown
         .iter()
@@ -181,11 +184,11 @@ pub(crate) fn inspect_rows(app: &DesignApp) -> Value {
                     json!({"key": name, "kind": "group", "mode": null, "selected": picked, "open": open, "memberCount": members})
                 }
                 RowKey::Swatch { group, name } => {
-                    let swatch = swatches.iter().find(|w| w.name == *name);
+                    let swatch = by_name.get(name.as_str()).copied();
                     let mut row = json!({
                         "key": name,
                         "kind": swatch.map(|w| kind_id(w.kind())),
-                        "mode": swatch.and_then(|w| w.mode(swatches)).map(mode_id),
+                        "mode": swatch.and_then(|w| w.mode_with(&|name| by_name.get(name).copied())).map(mode_id),
                         "selected": picked,
                     });
                     if let Some(group) = group {
