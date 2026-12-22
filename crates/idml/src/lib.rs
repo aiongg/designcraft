@@ -57,6 +57,7 @@ mod export;
 mod import;
 mod names;
 mod ruby;
+pub mod snippet;
 mod xml;
 
 #[cfg(test)]
