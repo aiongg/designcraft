@@ -3,6 +3,9 @@
 use super::super::confirm;
 use super::super::table_layout_kit as kit;
 use super::*;
+use craft_psd::descriptor::{Descriptor, UnicodeString, Value as Told, VersionedDescriptor};
+use craft_psd::metadata::{MetadataItem, write_shmd};
+use craft_psd::{GroupSpec, ImageResource, LayerSpec, PixelData, PsdBuilder, TaggedBlock};
 use designcraft_doc::{ClippingKind, Graphic, ImportOptions, PngBackground};
 use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::{Harness, kittest::NodeT, kittest::Queryable};
@@ -125,6 +128,34 @@ pub(crate) fn layered_pdf(layers: &[(&str, bool)]) -> Vec<u8> {
     let at = out.len();
     out.push_str(&format!("{table}trailer\n<</Size {}/Root 1 0 R>>\nstartxref\n{at}\n%%EOF\n", objects.len() + 1));
     out.into_bytes()
+}
+
+/// A PSD of 2 × 1 pixels. From the top: the layer "Logo", the group "Art" with another "Logo" in it, and "Paper", all shown.
+/// The comp "Web" hides the "Logo" of the group and "Print" the other one.
+pub(crate) fn layered_psd() -> Vec<u8> {
+    let comp = |id: i32, name: &str| {
+        let comp = Descriptor::new("Comp").with("Nm  ", Told::Text(UnicodeString::new_nul(name)));
+        // What a comp with 1 here records is visibility.
+        Told::Descriptor(comp.with("compID", Told::Integer(id)).with("capturedInfo", Told::Integer(1)))
+    };
+    let setting = |id: i32, shown: bool| {
+        let setting = Descriptor::new("null").with("enab", Told::Boolean(shown));
+        Told::Descriptor(setting.with("compList", Told::List(vec![Told::Integer(id)])))
+    };
+    let layer = |name: &str, [web, print]: [bool; 2], color: [u8; 4]| {
+        let settings = Told::List(vec![setting(7, web), setting(9, print), setting(0, true)]);
+        let settings = VersionedDescriptor::new(Descriptor::new("null").with("layerSettings", settings)).to_bytes();
+        let block = TaggedBlock::new(*b"shmd", write_shmd(&[MetadataItem::new(*b"cmls", settings)]));
+        LayerSpec { extra_blocks: vec![block], ..LayerSpec::new(name, 0, 0, 2, 1, PixelData::Rgba8(color.repeat(2))) }
+    };
+    let comps = Descriptor::new("CompList").with("list", Told::List(vec![comp(7, "Web"), comp(9, "Print")]));
+    let mut file = PsdBuilder::new(2, 1).resource(ImageResource::new(1065, VersionedDescriptor::new(comps).to_bytes()));
+    file.push_layer(layer("Paper", [true, true], [255, 255, 255, 255]));
+    file.begin_group(GroupSpec::new("Art"));
+    file.push_layer(layer("Logo", [false, true], [0, 0, 255, 255]));
+    file.end_group().unwrap();
+    file.push_layer(layer("Logo", [true, false], [255, 0, 0, 255]));
+    file.to_bytes().unwrap()
 }
 
 /// Opens the import options of `bytes`, saved in `folder` as `name`, with the draft `fields`.
@@ -253,4 +284,64 @@ fn a_layer_shows_alone_by_pointer_and_keyboard() {
     let item = h.state().session.doc().unwrap().doc.spreads[0].items.last().unwrap();
     assert!(item.has_pdf_layer_override() && item.pdf_hidden_layers.contains(&"Photo".to_string()));
     assert!(!item.pdf_hidden_layers.contains(&"Text".to_string()));
+}
+
+/// Two layers of one name in a PSD are two choices. A layer comp sets the check boxes, a check box makes it Custom, and OK
+/// places the graphic with exactly the layers that are off.
+#[test]
+fn a_psd_places_with_a_layer_comp_and_a_change_to_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut app = kit::app(1, false);
+    ask(&mut app, &folder, "a.psd", &layered_psd(), json!({"tab": "layers"}));
+    let mut h = kit::harness(app);
+    let shown = |h: &Harness<'_, DesignApp>| {
+        let rows = kit::draft(h).fields["layers"].as_array().unwrap().iter();
+        rows.map(|row| (row["name"].as_str().unwrap().to_string(), row["visible"] == true)).collect::<Vec<_>>()
+    };
+    let rows = |visible: [bool; 4]| ["Logo", "Art", "Logo", "Paper"].map(str::to_string).into_iter().zip(visible).collect::<Vec<_>>();
+    assert!(kit::picker_shows(&h, "Layer Comp", "Last Document State"));
+    kit::pick(&mut h, "Layer Comp", "Print");
+    assert_eq!(shown(&h), rows([false, true, true, true]));
+    kit::pick(&mut h, "Layer Comp", "Web");
+    assert_eq!(shown(&h), rows([true, true, false, true]));
+    assert!(kit::shows(&h, "Layer comps change layer visibility only."));
+    kit::click(&mut h, CHECK, "Show layer Paper", 0);
+    kit::steps(&mut h, 3);
+    assert_eq!(shown(&h), rows([true, true, false, false]));
+    assert!(kit::picker_shows(&h, "Layer Comp", "Custom"));
+    kit::click(&mut h, BUTTON, "OK", 0);
+    assert!(h.state().ui.dialog.is_none());
+    dropped(h.state_mut());
+    let item = h.state().session.doc().unwrap().doc.spreads[0].items.last().unwrap();
+    assert_eq!(item.pdf_hidden_layers, ["Art/Logo", "Paper"]);
+}
+
+/// A file whose layers can't be chosen says why where they are listed, on every check box and on the comps, also when not
+/// even its layers can be read; the same in Object Layer Options.
+#[test]
+fn layers_that_cannot_be_chosen_say_why_in_place() {
+    let reason = "This reason is the file's.";
+    let layers = json!([{"name": "Logo", "depth": 0, "visible": true}]);
+    let comps = json!([{"name": "Web", "hidden": ["Logo"]}]);
+    let info = |layers: &Value| json!({"format": "psd", "layers": layers, "comps": comps, "layerProblem": reason});
+    let options = json!({"ids": [1], "layers": layers, "comps": comps, "problem": reason});
+    for (id, fields, listed) in [
+        (ID, json!({"tab": "layers", "info": info(&layers)}), true),
+        (ID, json!({"tab": "layers", "info": info(&json!([]))}), false),
+        ("layerOptions", options, true),
+    ] {
+        let mut app = kit::app(1, false);
+        app.ui.dialog = Some(Dialog::new(id, fields));
+        let mut h = kit::harness(app);
+        assert!(kit::shows(&h, reason), "{id}");
+        if !listed {
+            continue;
+        }
+        assert!(kit::disabled(&h, &[Role::ComboBox], "Layer Comp", 0), "{id}");
+        assert!(kit::disabled(&h, CHECK, "Show layer Logo", 0), "{id}");
+        let node = h.get_by_role_and_label(Role::CheckBox, "Show layer Logo");
+        assert!(node.accesskit_node().description().is_some_and(|said| said.contains(reason)), "{id}");
+        kit::click(&mut h, CHECK, "Show layer Logo", 0);
+        assert!(kit::draft(&h).fields["layers"][0]["visible"] == true, "{id}");
+    }
 }

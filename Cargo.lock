@@ -3081,6 +3081,7 @@ dependencies = [
  "craft-pdf",
  "craft-prepress",
  "craft-print",
+ "craft-psd",
  "craft-theme",
  "craft-theme-store",
  "craft-ui",

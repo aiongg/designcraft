@@ -29,6 +29,7 @@ use egui::Ui;
 use serde_json::{Map, Value, json};
 
 pub(crate) use general::crop_label;
+use preview::LeftOut;
 pub(crate) use preview::Preview;
 pub(crate) use relink::ask_relink;
 
@@ -99,6 +100,11 @@ impl Facts {
     /// A layout document, whose pages keep their own sizes.
     fn document(&self) -> bool {
         matches!(self.format.as_str(), "designcraft" | "idml" | "indd")
+    }
+
+    /// A file that can have layers to choose.
+    fn layered(&self) -> bool {
+        self.pdf() || self.format == "psd"
     }
 
     fn paged(&self) -> bool {
@@ -507,11 +513,13 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         }
         if narrow {
             preview.show(app, ui, d, &facts);
-            options(app, ui, d, &facts);
+            let left = preview.left_out(app);
+            options(app, ui, d, &facts, &left);
         } else {
             Row::new().id_salt("graphic_import_panes").show(ui, |ui, _| {
                 Stack::new().id_salt("graphic_import_preview_pane").show(ui, |ui, _| preview.show(app, ui, d, &facts));
-                Stack::new().id_salt("graphic_import_options_pane").show(ui, |ui, _| options(app, ui, d, &facts));
+                let left = preview.left_out(app);
+                Stack::new().id_salt("graphic_import_options_pane").show(ui, |ui, _| options(app, ui, d, &facts, &left));
             });
         }
         let problem = problem(d);
@@ -531,14 +539,15 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         // The refusal was about what is changed.
         d.fields.remove("status");
     }
-    announce_changes(ui, d, &facts, &lang, &mut preview);
+    let left = preview.left_out(app);
+    announce_changes(ui, d, &facts, &lang, &mut preview, &left);
     app.import_preview = Some(preview);
     None
 }
 
-/// Reads out the page turned to, a new reason why OK is off and a new note on the choices. A measuring run of the body
-/// says nothing, so the change waits for the run that is shown.
-fn announce_changes(ui: &Ui, d: &Dialog, facts: &Facts, lang: &str, preview: &mut Preview) {
+/// Reads out the page turned to, a new reason why OK is off, a new note on the choices and what the Layers tab, while it is
+/// open, says of its list. A measuring run of the body says nothing, so the change waits for the run that is shown.
+fn announce_changes(ui: &Ui, d: &Dialog, facts: &Facts, lang: &str, preview: &mut Preview, left: &LeftOut) {
     if ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) {
         return;
     }
@@ -556,6 +565,15 @@ fn announce_changes(ui: &Ui, d: &Dialog, facts: &Facts, lang: &str, preview: &mu
         }
         preview.said_note = note;
     }
+    if current_tab(d, &tabs(d, facts)) == Some("layers") {
+        let said = layers::said(d, left, lang);
+        if preview.said_layers != said {
+            if !said.is_empty() {
+                announce(ui.ctx(), said.clone(), Politeness::Polite);
+            }
+            preview.said_layers = said;
+        }
+    }
     let Some(page) = previewed_page(d, facts).ok().filter(|_| facts.paged()) else { return };
     // The page the dialog opens on is in the field the focus lands on.
     if preview.said_page.replace(page).is_some_and(|said| said != page) {
@@ -565,12 +583,17 @@ fn announce_changes(ui: &Ui, d: &Dialog, facts: &Facts, lang: &str, preview: &mu
     }
 }
 
-/// The tab strip, when the file has more than one, over the options of the current tab.
-fn options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, facts: &Facts) {
+/// The tab of `tabs` that shows: the one the draft names, else the first.
+fn current_tab(d: &Dialog, tabs: &[(&'static str, &'static str)]) -> Option<&'static str> {
+    let named = d.s("tab");
+    tabs.iter().map(|(id, _)| *id).find(|id| *id == named).or_else(|| tabs.first().map(|(id, _)| *id))
+}
+
+/// The tab strip, when the file has more than one, over the options of the current tab. `left`: what the preview leaves out.
+fn options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, facts: &Facts, left: &LeftOut) {
     let lang = app.ui.language.clone();
     let tabs = tabs(d, facts);
-    let current = d.s("tab");
-    let Some(shown) = tabs.iter().map(|(id, _)| *id).find(|id| *id == current).or_else(|| tabs.first().map(|(id, _)| *id)) else { return };
+    let Some(shown) = current_tab(d, &tabs) else { return };
     if tabs.len() > 1 {
         let ids: Vec<&'static str> = tabs.iter().map(|(id, _)| *id).collect();
         let source = keyed(&ids, |id: &&'static str| *id);
@@ -589,7 +612,10 @@ fn options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, facts: &Facts) {
     }
     match shown {
         "image" => image::show(app, ui, d),
-        "layers" => layers::show(app, ui, d),
+        "layers" => {
+            let notes = layers::notes(d, left, &lang);
+            layers::show(app, ui, d, &notes);
+        }
         _ => general::show(ui, d, facts, &lang),
     }
 }
