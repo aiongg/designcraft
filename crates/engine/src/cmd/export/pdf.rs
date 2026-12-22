@@ -404,7 +404,7 @@ pub(crate) fn print_pdf_with(
     let sheets = designcraft_pdf::sheet_areas(d, &opts);
     // Only the spreads exported.
     let per_spread = sheets.iter().filter_map(|(si, _)| Some((*si, job.settings(*si).copied().or(always)?))).collect();
-    let job = FlattenJob { default: None, per_spread };
+    let job = FlattenJob { default: None, per_spread, originals: job.originals.clone() };
     if x1a {
         opts.flatten_dpi = job.per_spread.values().next().map_or(300.0, |s| s.gradient_ppi as f32);
     }
@@ -447,6 +447,7 @@ pub(crate) fn print_pdf_with(
             r.warnings.push(format!("{} object(s) with buttons or form fields are part of a picture and no longer work", pictures.interactive));
         }
     }
+    report.restore_ids(&job.originals);
     r.warnings.extend(report.warnings());
     Ok(PrintPdf { bytes: r.bytes, pages: r.pages, warnings: r.warnings, flattening: report.to_json() })
 }
