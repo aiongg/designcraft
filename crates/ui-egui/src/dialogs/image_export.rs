@@ -393,6 +393,13 @@ pub(super) fn field_of(d: &Dialog, refusal: &str) -> Option<&'static str> {
     (part(d) == "range").then_some("pages")
 }
 
+/// Has the field `refusal` is about, if there is one, focused when the form is drawn next.
+pub(crate) fn mark_refused(d: &mut Dialog, refusal: &str) {
+    if let Some(key) = field_of(d, refusal) {
+        d.fields.insert(INVALID.into(), json!(key));
+    }
+}
+
 /// The draft key of Transparent background. Objects on their own start on none, which says nothing about pages: a
 /// selection has a choice of its own, and it is not remembered.
 pub(super) fn transparent_key(d: &Dialog) -> &'static str {
@@ -628,6 +635,28 @@ mod tests {
         let mut large = app.ui.dialog.clone().unwrap();
         large.fields.insert("ppi".into(), json!("images"));
         assert_eq!(super::field_of(&large, "page 1 is too large to render at 1200 ppi"), Some(super::RESOLUTION_LIST));
+    }
+
+    /// A custom suffix that makes the names too long, known once the file is named, brings the dialog back at the suffix.
+    /// Nothing is run. A name that is too long by itself points at no field.
+    #[test]
+    fn a_name_too_long_comes_back_to_the_suffix() {
+        let mut app = kit::app(2, false);
+        let dir = tempfile::tempdir().unwrap();
+        // 254 of the 255 a name can have.
+        let path = dir.path().join(format!("{}.jpg", "n".repeat(250))).to_string_lossy().into_owned();
+        app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some(path)));
+        for (fields, wrong) in [(json!({"suffixChoice": "custom", "suffix": "-page-^P"}), "suffix"), (json!({"suffixChoice": "size"}), "")] {
+            crate::dialogs::open_image_export(&mut app);
+            app.ui.dialog.as_mut().unwrap().fields.extend(fields.as_object().unwrap().clone());
+            let _ = crate::dialogs::confirm(&mut app);
+            app.settle_dialogs();
+            let d = app.ui.dialog.as_ref().expect("the dialog is back");
+            assert_eq!((d.id.as_str(), d.s(super::INVALID).as_str()), ("exportImages", wrong), "{fields}");
+            assert!(d.s("status").starts_with("the file name") && d.announce_status, "{}", d.s("status"));
+        }
+        assert!(app.session.export_jobs().is_empty());
+        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none(), "nothing written");
     }
 
     /// The options come back in the next export, what was exported and its pixel size don't, and the document stays as

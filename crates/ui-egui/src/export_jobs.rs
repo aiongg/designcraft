@@ -146,13 +146,23 @@ impl DesignApp {
     /// Exports document `document` (its uid) as it is now to `path`. Nothing is asked: `path` is one
     /// the user has agreed to for this export. Returns `{job}` for a background export, else what
     /// the command returned.
-    pub(crate) fn start_export(&mut self, request: ExportRequest, path: String, document: u64) -> Result<Value, String> {
+    pub(crate) fn start_export(&mut self, mut request: ExportRequest, path: String, document: u64) -> Result<Value, String> {
         let Some(at) = self.session.documents().iter().position(|st| st.uid == document) else {
             let gone = crate::i18n::tr(&self.ui.language, "The document is no longer open").to_string();
             return self.end_export(ExportDone { request, path, document, end: ExportEnd::Failed(gone) }, None);
         };
         if self.session.active_index() != Some(at) {
             self.run("file.activate", json!({"index": at}))?;
+        }
+        // The options were checked before the file had a name; one that makes a name too long goes back to be corrected.
+        if crate::menus::is_image_command(request.command)
+            && let Err(e) = designcraft_engine::cmd::image_files(&self.session, request.command, &with_path(&request.params, "path", path.clone()))
+        {
+            let refusal = crate::menus::refusal(e);
+            if let Some(dialog) = request.dialog.as_mut() {
+                crate::dialogs::image_export::mark_refused(dialog, &refusal);
+            }
+            return self.end_export(ExportDone { request, path, document, end: ExportEnd::Failed(refusal) }, None);
         }
         if self.services.download.is_some() {
             let end = self.download_export(&request, &path);
@@ -227,8 +237,8 @@ impl DesignApp {
     /// engine refuses downloads nothing; one that fails on the way says how many files it gave.
     pub(crate) fn download_images(&mut self, command: &'static str, params: &Value) -> Result<Value, String> {
         let split = designcraft_engine::cmd::image_export_parts(&self.session, command, params).map_err(crate::menus::refusal)?;
+        // Its warnings are the whole export's: each image's own would repeat them page by page.
         let mut result = split.summary;
-        let mut warnings: Vec<Value> = result["warnings"].as_array().cloned().unwrap_or_default();
         let (mut files, mut pages) = (Vec::new(), 0);
         for (name, part) in split.parts {
             let made = self.run(command, part).and_then(|mut one| {
@@ -245,11 +255,6 @@ impl DesignApp {
                 Ok((image, one)) => {
                     files.push(image);
                     pages += one["pages"].as_u64().unwrap_or(0);
-                    for warning in one["warnings"].as_array().into_iter().flatten() {
-                        if !warnings.contains(warning) {
-                            warnings.push(warning.clone());
-                        }
-                    }
                 }
                 Err(e) if files.is_empty() => return Err(e),
                 Err(e) => return Err(format!("{e}; the {} file(s) before it were downloaded", files.len())),
@@ -258,7 +263,6 @@ impl DesignApp {
         result["path"] = params["path"].clone();
         result["files"] = json!(files);
         result["pages"] = json!(pages);
-        result["warnings"] = json!(warnings);
         Ok(result)
     }
 
