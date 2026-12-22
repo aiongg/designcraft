@@ -11,7 +11,7 @@ use super::scope::{Layers, Scope};
 use crate::cmd::{CommandSpec, always, bad, cmd, has_doc, str_param};
 use crate::preflight_profile::{BASIC, PreflightProfile, rules_table};
 use crate::presets::{self, Kind, KindOps, PresetKind, Source};
-use crate::{Result, Session};
+use crate::{DocState, Result, Session};
 
 /// Which profile applies when a document opens.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,10 +80,12 @@ impl DocPreflight {
     /// Applies the options to `d` as it opens.
     pub(crate) fn open(&mut self, d: &Document, prefs: &PreflightPrefs) {
         self.on = self.stored.on.unwrap_or(prefs.enable_for_all);
-        self.profile = match prefs.on_open {
-            OnOpen::UseWorking => None,
-            OnOpen::UseEmbedded => embedded(d).map(|e| e.name.clone()).or_else(|| self.stored.profile.clone()),
-        };
+        self.profile = opening(d.presets.get(PreflightProfile::ID), &self.stored, prefs.on_open);
+    }
+
+    /// The name of the profile document `d` is checked with; `None` is the working profile.
+    fn chosen(&self, _d: &Document) -> Option<String> {
+        self.profile.clone()
     }
 
     /// Chooses profile `name` for the document; `None` is the working profile.
@@ -116,6 +118,15 @@ pub fn embedded(d: &Document) -> Option<&PresetEntry> {
     d.presets.get(PreflightProfile::ID).first()
 }
 
+/// The name of the profile a document opens with; `None` is the working profile. `own` are the
+/// profiles it keeps and `stored` is what it keeps of its choice.
+fn opening(own: &[PresetEntry], stored: &PreflightState, on_open: OnOpen) -> Option<String> {
+    match on_open {
+        OnOpen::UseWorking => None,
+        OnOpen::UseEmbedded => own.first().map(|e| e.name.clone()).or_else(|| stored.profile.clone()),
+    }
+}
+
 /// Keeps a copy of the working profile in the new document `d` when the options ask for it and it
 /// is a user profile: built-ins are everywhere.
 pub(crate) fn embed_working(s: &Session, d: &mut Document) {
@@ -143,25 +154,94 @@ pub fn working_name(s: &Session) -> String {
     presets::default::<PreflightProfile>(s).map_or_else(|| BASIC.to_owned(), |(name, _)| name)
 }
 
-fn locate(s: &Session, name: &str) -> Option<Resolved> {
-    presets::locate::<PreflightProfile>(s, name).map(|(name, source, profile)| Resolved { name, source, profile, missing: None })
+fn found((name, source, profile): (String, Source, PreflightProfile)) -> Resolved {
+    Resolved { name, source, profile, missing: None }
 }
 
-fn working(s: &Session) -> Resolved {
-    locate(s, &working_name(s)).unwrap_or_else(|| Resolved {
-        name: BASIC.to_owned(),
-        source: Source::BuiltIn,
-        profile: PreflightProfile::default(),
-        missing: None,
-    })
+fn locate(s: &Session, name: &str) -> Option<Resolved> {
+    presets::locate(s, name).map(found)
+}
+
+/// The profile to check a document with: the one `chosen` for it, else the working profile.
+/// `locate` finds a profile by name for that document: its own copy, the user's, the built-in.
+fn choose(chosen: Option<String>, working: &str, locate: impl Fn(&str) -> Option<Resolved>) -> Resolved {
+    let working = |missing| {
+        let basic = || found((BASIC.to_owned(), Source::BuiltIn, PreflightProfile::default()));
+        Resolved { missing, ..locate(working).unwrap_or_else(basic) }
+    };
+    match chosen {
+        None => working(None),
+        Some(name) => locate(&name).unwrap_or_else(|| working(Some(name))),
+    }
 }
 
 /// The active document's profile: the one chosen for it (its own copy, the user's, the
 /// built-in), else the working profile. The working profile without a document.
 pub fn resolved(s: &Session) -> Resolved {
-    match s.active().and_then(|st| st.preflight.profile.as_deref()) {
-        None => working(s),
-        Some(chosen) => locate(s, chosen).unwrap_or_else(|| Resolved { missing: Some(chosen.to_owned()), ..working(s) }),
+    match s.active() {
+        Some(st) => in_window(s, st),
+        None => choose(None, &working_name(s), |name| locate(s, name)),
+    }
+}
+
+/// [`resolved`] for the open document `st`, active or not.
+pub(crate) fn in_window(s: &Session, st: &DocState) -> Resolved {
+    let own = st.doc.presets.get(PreflightProfile::ID);
+    choose(st.preflight.chosen(&st.doc), &working_name(s), |name| presets::locate_for(s, own, name).map(found))
+}
+
+/// What a document keeps that decides which profile it opens with.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Kept {
+    own: Vec<PresetEntry>,
+    stored: PreflightState,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Kept {
+    pub(crate) fn of(d: &Document) -> Self {
+        Kept { own: d.presets.get(PreflightProfile::ID).to_vec(), stored: d.preflight_state.clone() }
+    }
+
+    /// The profile the document would be checked with if it were opened now.
+    pub(crate) fn resolved(&self, s: &Session) -> Resolved {
+        let chosen = opening(&self.own, &self.stored, s.prefs.preflight.on_open);
+        choose(chosen, &working_name(s), |name| presets::locate_for(s, &self.own, name).map(found))
+    }
+}
+
+/// The user's profiles and the options that choose among them, copied from the session for checks
+/// that run without it. They find the profiles the session finds.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug)]
+pub(crate) struct Profiles {
+    saved: Vec<(String, PreflightProfile)>,
+    working: String,
+    on_open: OnOpen,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Profiles {
+    pub(crate) fn of(s: &Session) -> Self {
+        Profiles { saved: presets::saved(s), working: working_name(s), on_open: s.prefs.preflight.on_open }
+    }
+
+    /// The user's or the built-in profile `name`.
+    pub(crate) fn named(&self, cmd: &str, name: &str) -> Result<Resolved> {
+        let none = || bad(cmd, format!("no preflight profile `{}`", name.trim()));
+        presets::locate_among(&self.saved, &[], name).map(found).ok_or_else(none)
+    }
+
+    /// The working profile, whatever a document keeps under its name.
+    pub(crate) fn working(&self) -> Resolved {
+        choose(None, &self.working, |name| presets::locate_among(&self.saved, &[], name).map(found))
+    }
+
+    /// The profile a document that keeps `kept` opens with.
+    pub(crate) fn opening(&self, kept: &Kept) -> Resolved {
+        let chosen = opening(&kept.own, &kept.stored, self.on_open);
+        choose(chosen, &self.working, |name| presets::locate_among(&self.saved, &kept.own, name).map(found))
     }
 }
 
@@ -209,7 +289,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
 }
 
 /// The profile as `preflight.run` and `preflight.setProfile` name it.
-pub(super) fn profile_json(r: &Resolved) -> Value {
+pub(crate) fn profile_json(r: &Resolved) -> Value {
     let mut v = json!({"name": r.name, "source": r.source});
     if let Some(missing) = &r.missing {
         v["missing"] = json!(missing);
@@ -258,7 +338,7 @@ fn option<T: for<'de> Deserialize<'de>>(cmd: &str, p: &Value, key: &str, values:
 const TRUE_FALSE: &str = "true or false";
 
 /// `scope` with the `layers`, `nonPrinting` and `pasteboard` that `p` gives.
-pub(super) fn scope_params(cmd: &str, p: &Value, scope: Scope) -> Result<Scope> {
+pub(crate) fn scope_params(cmd: &str, p: &Value, scope: Scope) -> Result<Scope> {
     Ok(Scope {
         layers: option(cmd, p, "layers", "all, visible or visiblePrintable", scope.layers)?,
         non_printing: option(cmd, p, "nonPrinting", TRUE_FALSE, scope.non_printing)?,
