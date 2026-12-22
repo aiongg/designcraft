@@ -43,7 +43,7 @@ use story::{selection_attrs, story_direction, story_options, target_stories};
 /// Build the text command registry: caret/selection movement, insertion/deletion, release, text and paragraph formatting, story queries, ruby and OpenType commands, with their parameters and enabled predicates.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!(noundo "text.placeCaret", "Place Caret", [], None, "{frame, point: [x,y] (spread coords)} — converts empty frames to text frames", has_doc, |s, p| place(s, p, false)),
+        cmd!(noundo "text.placeCaret", "Place Caret", [], None, "{frame, point: [x,y] (spread coords)} — converts empty frames to text frames, unless the preference typeToolConvertsFrames is off: then an empty frame is refused", has_doc, |s, p| place(s, p, false)),
         cmd!(
             "text.release",
             "Release",

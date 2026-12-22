@@ -39,7 +39,8 @@ pub struct TypeTool {
     selecting: Option<u64>,
     drawing: bool,
     /// A press on an empty frame: (frame, press point in spread space). A click turns it into a
-    /// text frame with the caret in it; a drag draws a new text frame over it, as in InDesign.
+    /// text frame with the caret in it; a drag draws a new text frame over it, as in InDesign. Not
+    /// armed while Type Tool Converts Frames to Text Frames is off.
     convert: Option<(u64, Point)>,
     /// A press on a table whose whole rows or columns are selected: (frame, press point in
     /// spread space) — a drag moves them (copies them with Alt held at the release), a click
@@ -693,6 +694,11 @@ impl TypeTool {
             // Whole rows/columns selected: wait to see whether this is a drag.
             if clicks == 1 && !ev.mods.shift && whole_rows_or_cols(cx) {
                 self.cell_drag = Some((id.0, sp));
+                return vec![];
+            }
+            // An empty frame that clicks leave alone (Preferences › Type): no caret goes in it and
+            // the selection stays; a drag draws a new text frame over it.
+            if !it.is_text_frame() && !cx.type_converts_frames {
                 return vec![];
             }
             // An empty frame: wait to see whether this is a click or a drag.

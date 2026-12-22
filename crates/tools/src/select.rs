@@ -2319,6 +2319,7 @@ mod anchored_content_tests {
             snap: SnapView::OFF,
             unit: Unit::Points,
             stroke_in_front: false,
+            type_converts_frames: true,
             loaded: None,
         }
     }

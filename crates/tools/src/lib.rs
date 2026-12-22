@@ -254,6 +254,8 @@ pub struct ToolContext<'a> {
     pub unit: Unit,
     /// The toolbox's Stroke box is in front: sampled colours go to strokes (the Eyedropper).
     pub stroke_in_front: bool,
+    /// Preferences › Type › Type Tool Converts Frames to Text Frames.
+    pub type_converts_frames: bool,
     /// Natural size, in points, of the graphic loaded in the place cursor.
     pub loaded: Option<(f64, f64)>,
 }

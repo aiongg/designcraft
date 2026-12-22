@@ -525,6 +525,9 @@ pub struct Prefs {
     /// set up with (paragraph direction, binding and table direction). `None` follows the
     /// interface language. It hides interface only: layout, file formats and commands work either way.
     pub rtl_features: Option<bool>,
+    /// Preferences › Type › Type Tool Converts Frames to Text Frames: a click with the Type tool in
+    /// an empty frame makes it a text frame. Off, the click leaves the frame as it is.
+    pub type_tool_converts_frames: bool,
     /// Smart Text Reflow as builds before the document setting (`DocSettings::smart_text_reflow`)
     /// kept it, for every document. Read only: [`Prefs::sanitize`] makes it a new-document default.
     #[serde(rename = "smartTextReflow", skip_serializing)]
@@ -805,6 +808,7 @@ impl Default for Prefs {
             show_font_names_in_english: false,
             cjk_features: None,
             rtl_features: None,
+            type_tool_converts_frames: true,
             old_smart_text_reflow: None,
             autocorrect: false,
             autocorrect_list: default_autocorrect(),
