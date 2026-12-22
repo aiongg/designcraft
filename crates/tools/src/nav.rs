@@ -3,6 +3,7 @@
 use designcraft_geom::{Point, Rect};
 use serde_json::json;
 
+use crate::parent_overlay::OverlayDrag;
 use crate::{Action, Cursor, Mods, Overlay, PointerEvent, PointerKind, Tool, ToolContext};
 
 /// Hand tool: drag to pan. Alt-press starts Power Zoom: the view zooms out to the spread, the
@@ -430,10 +431,13 @@ fn proportional(a: Point, b: Point, size: (f64, f64)) -> (designcraft_geom::Rect
 
 /// Page tool (Shift+P): click a page to select it; drag one of its handles to preview its liquid
 /// page rule (the page springs back on release), Alt-drag to resize it, Shift to keep its
-/// proportions; double-click a page for exact sizes.
+/// proportions; double-click a page for exact sizes. Dragging an edge of its parent page overlay
+/// moves what the page shows of its parent.
 #[derive(Default)]
 pub struct PageTool {
     drag: Option<PageDrag>,
+    /// The parent page overlay being dragged.
+    overlay: Option<OverlayDrag>,
     /// The pin or lock under the pointer (for its tooltip).
     hover: Option<(LiquidControl, Point)>,
 }
@@ -659,8 +663,11 @@ impl Tool for PageTool {
         use crate::ToolKey;
         match key {
             // Without a drag, Escape deselects the page as it deselects everything else.
-            ToolKey::Escape if self.drag.take().is_some() => vec![Action::Cancel],
-            ToolKey::Left | ToolKey::Right if mods == Mods::default() && self.drag.is_none() => step_page(cx, key == ToolKey::Right),
+            ToolKey::Escape if self.busy() => {
+                (self.drag, self.overlay) = (None, None);
+                vec![Action::Cancel]
+            }
+            ToolKey::Left | ToolKey::Right if mods == Mods::default() && !self.busy() => step_page(cx, key == ToolKey::Right),
             _ => vec![],
         }
     }
@@ -683,6 +690,10 @@ impl Tool for PageTool {
                         alt: ev.mods.alt,
                     });
                     return vec![Action::Begin("Resize Page".into())];
+                }
+                self.overlay = OverlayDrag::at(cx, ev.pos);
+                if self.overlay.is_some() {
+                    return vec![Action::Begin("Move Parent Items".into())];
                 }
                 // An object-based page's object: a click on a pin or lock toggles it.
                 if let Some((id, l, c)) = Self::control_at(cx, ev.pos) {
@@ -712,6 +723,9 @@ impl Tool for PageTool {
                 vec![Action::Exec("layout.selectPage".into(), json!({"page": page.map(|p| p + 1), "ids": ids}))]
             }
             PointerKind::Drag => {
+                if let Some(overlay) = self.overlay.as_mut() {
+                    return overlay.drag(cx, ev);
+                }
                 let Some(d) = self.drag.as_mut() else { return vec![] };
                 d.cur = ev.pos;
                 d.alt |= ev.mods.alt;
@@ -735,7 +749,7 @@ impl Tool for PageTool {
                 // Alt-drag resizes; a plain drag previews the liquid rule and springs back.
                 Some(d) if d.alt || ev.mods.alt => vec![Action::Commit],
                 Some(_) => vec![Action::Cancel],
-                None => vec![],
+                None => self.overlay.take().map_or_else(Vec::new, OverlayDrag::release),
             },
             PointerKind::DoubleClick => {
                 // Exact sizes: the Page Size dialog for the page.
@@ -768,6 +782,7 @@ impl Tool for PageTool {
                 v.push(Overlay::Tip { p, text: c.tip(&l).into() });
             }
         }
+        v.extend(self.overlay.and_then(|overlay| overlay.readout(cx)));
         if let Some(d) = self.drag {
             v.push(Overlay::Measure {
                 p: d.cur,
@@ -790,11 +805,12 @@ impl Tool for PageTool {
             Some(3 | 5) => Cursor::ResizeH,
             Some(0 | 8) => Cursor::ResizeNwSe,
             Some(_) => Cursor::ResizeNeSw,
+            None if self.overlay.is_some() || OverlayDrag::at(cx, p).is_some() => Cursor::Move,
             None => Cursor::Arrow,
         }
     }
     fn busy(&self) -> bool {
-        self.drag.is_some()
+        self.drag.is_some() || self.overlay.is_some()
     }
 }
 

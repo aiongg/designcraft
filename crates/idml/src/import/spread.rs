@@ -26,6 +26,17 @@ fn spread_view_rotation(s: Option<&str>) -> u8 {
     }
 }
 
+/// The six finite numbers of a transform, or nothing for any other text.
+fn six_numbers(s: &str) -> Option<[f64; 6]> {
+    let numbers: Option<Vec<f64>> = s.split_whitespace().take(7).map(|v| v.parse().ok().filter(|v: &f64| v.is_finite())).collect();
+    numbers?.try_into().ok()
+}
+
+/// A page's top left corner in its own coordinates.
+fn corner_of(p: &craft_idml::model::Page) -> Point {
+    p.geometric_bounds().map_or(Point::ZERO, |[top, left, ..]| Point::new(left, top))
+}
+
 impl<'r> Importer<'r> {
     // ---------- spreads and items ----------
 
@@ -105,6 +116,25 @@ impl<'r> Importer<'r> {
         (margins, columns, local_margins)
     }
 
+    /// Where a page shows its parent's items, from the transform that takes the parent page's coordinates to the page's
+    /// (`MasterPageTransform`): how far the parent page's top left corner lands from the page's. A page moved in place
+    /// has another corner in its own coordinates, so the numbers alone say nothing. Turning and scaling are not kept.
+    fn parent_offset(&mut self, p: &craft_idml::model::Page, parent: Option<SpreadId>, (side, index): (PageSide, usize)) -> [f64; 2] {
+        /// Files hold noise of this size where nothing was moved.
+        const NOISE: f64 = 1e-3;
+        let Some(xf) = p.values.get("MasterPageTransform").and_then(six_numbers) else { return [0.0; 2] };
+        let shown = parent.and_then(|id| self.parents.iter().find(|sp| sp.id == id)).and_then(|sp| sp.pages.get(sp.parent_page_at(side, index)?));
+        let Some(corner) = shown.and_then(|pg| self.parent_corners.get(&pg.id)).copied() else { return [0.0; 2] };
+        if xf[..4].iter().zip([1.0, 0.0, 0.0, 1.0]).any(|(v, same)| (v - same).abs() > 1e-6) {
+            let warning = "parent page transform approximated: a page turned or scaled its parent's items; only their position is kept";
+            if !self.warnings.iter().any(|w| w == warning) {
+                self.warnings.push(warning.into());
+            }
+        }
+        let moved = Affine::new(xf) * corner - corner_of(p);
+        [moved.x, moved.y].map(|v| if v.abs() < NOISE || !v.is_finite() { 0.0 } else { v })
+    }
+
     /// The page's own colour label (`PageColor`). A colour the label table lacks is reported once and
     /// leaves the page without a label of its own.
     fn page_label(&mut self, p: &craft_idml::model::Page) -> Option<PageLabel> {
@@ -152,6 +182,10 @@ impl<'r> Importer<'r> {
             };
             let parent = p.applied_master().and_then(|m| self.parent_ids.get(m)).copied();
             let (margins, columns, local_margins) = self.page_margins(p, r, master, parent, (side, i));
+            let parent_offset = self.parent_offset(p, parent, (side, i));
+            if master {
+                self.parent_corners.insert(pid, corner_of(p));
+            }
             out_pages.push(Page {
                 id: pid,
                 width: r.width(),
@@ -170,7 +204,7 @@ impl<'r> Importer<'r> {
                 view_rotation: if i == 0 { view_rotation } else { 0 },
                 color_label: if master { None } else { self.page_label(p) },
                 show_parent_overlay: false,
-                parent_offset: [0.0; 2],
+                parent_offset,
             });
         }
         let mut items = Vec::new();

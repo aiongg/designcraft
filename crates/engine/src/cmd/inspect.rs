@@ -86,7 +86,7 @@ fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
                     let (label, label_from) = d.page_color_label(p);
                     json!({"index": abs, "name": d.page_name(abs), "bounds": [p.x, 0.0, p.x + p.width, p.height], "side": p.side,
                         "parent": p.parent.and_then(|pid| d.parents.iter().find(|x| x.id == pid)).and_then(|x| x.parent.as_ref()).map(|i| i.label()),
-                        "showParentItems": p.show_parent_items, "overridden": p.overridden,
+                        "showParentItems": p.show_parent_items, "parentOffset": p.parent_offset, "overridden": p.overridden,
                         "margins": p.margins, "columns": p.columns.count, "gutter": p.columns.gutter,
                         "colorLabel": label.map(|l| l.name()), "colorLabelFrom": label_from.name(),
                         "customColumns": p.columns.valid_positions(p.margin_rect().width()).is_some(),

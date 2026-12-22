@@ -404,18 +404,25 @@ mod framework {
         }
     }
 
-    /// Show Parent Page Overlay, for document page `n` (from 1); off without one.
+    /// Show Parent Page Overlay and Reset Parent Position, for document page `n` (from 1); off without one, and the
+    /// overlay without a parent.
     fn page_overlay(app: &mut DesignApp, ui: &mut Ui, lang: &str, pg: &designcraft_doc::Page, n: Option<usize>) {
         let label = crate::i18n::tr(lang, "Show Parent Page Overlay").to_owned();
-        let width = text_width(ui, &label) + 28.0;
-        group(ui, "page_overlay", width, |ui, rect| {
-            let toggled = cell(ui, rect, 0.0, 0, width, n.is_some(), |ui, r| {
-                kit::check(ui, Some(r), id("page_overlay"), &label, pg.show_parent_overlay, n.is_some())
+        let reset = crate::i18n::tr(lang, "Reset Parent Position").to_owned();
+        let shows = n.is_some() && pg.parent.is_some();
+        let moved = n.is_some() && pg.parent_offset != [0.0; 2];
+        let (width, button) = (text_width(ui, &label) + 28.0, kit::button_width(ui, &reset));
+        group(ui, "page_overlay", width.max(button), |ui, rect| {
+            let toggled = cell(ui, rect, 0.0, 0, width, shows, |ui, r| {
+                kit::check(ui, Some(r), id("page_overlay"), &label, pg.show_parent_overlay, shows)
             });
-            if let Some(overlay) = toggled
-                && let Some(n) = n
-            {
+            let clicked = cell(ui, rect, 0.0, 1, button, moved, |ui, r| kit::button(ui, Some(r), id("page_parent_reset"), &reset, moved).clicked());
+            let Some(n) = n else { return };
+            if let Some(overlay) = toggled {
                 let _ = app.run("layout.pageOptions", json!({"pages": [n], "showParentOverlay": overlay}));
+            }
+            if clicked {
+                let _ = app.run("layout.parentOffset", json!({"pages": [n], "reset": true}));
             }
         });
     }

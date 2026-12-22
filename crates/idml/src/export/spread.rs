@@ -134,6 +134,11 @@ impl<'a> Ex<'a> {
                 .child(El::new("Properties").child(El::new("PageColor").attr("type", "enumeration").text(label)))
                 .child(margin_el(pg));
             let mut pe = pe;
+            let offset = pg.parent_shift();
+            if offset != designcraft_geom::Vec2::ZERO {
+                // From the parent page's coordinates to the page's; both have their origin at the top left here.
+                pe.set("MasterPageTransform", format!("1 0 0 1 {} {}", num(offset.x), num(offset.y)));
+            }
             push_page_guides(d, sp, pg, &mut pe, first_page + i);
             el.push(pe);
         }

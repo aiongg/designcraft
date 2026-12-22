@@ -17,6 +17,7 @@ mod other_document;
 mod page_dims;
 mod pages;
 mod parent_make;
+mod parent_offset;
 mod parent_use;
 mod parents;
 mod registry;
@@ -30,6 +31,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(other_document::specs());
     v.extend(move_parents::specs());
     v.extend(load_parents::specs());
+    v.extend(parent_offset::specs());
     v
 }
 

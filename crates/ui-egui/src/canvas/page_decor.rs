@@ -104,7 +104,7 @@ pub(super) fn draw_guides(
         let pasteboard = slot.xf.inverse().transform_rect_bbox(slot.pasteboard);
         for (pi, p) in sp.pages.iter().enumerate() {
             let pr = p.bounds();
-            draw_parent_overlay(&painter, xf, doc, slot, pi, p, pr);
+            draw_parent_overlay(&painter, xf, doc, slot, pi);
             if !app.ui.guides {
                 continue;
             }
@@ -145,20 +145,18 @@ pub(super) fn draw_spine(painter: &egui::Painter, xf: &Xf, slot: &SpreadSlot, sp
     }
 }
 
-/// Page tool › Show Parent Page Overlay: the parent page's size over the page.
-fn draw_parent_overlay(painter: &egui::Painter, xf: &Xf, doc: &Document, slot: &SpreadSlot, pi: usize, p: &designcraft_doc::Page, pr: DRect) {
-    let rect = |r: DRect| xf.rect(slot.xf.transform_rect_bbox(r));
-    if p.show_parent_overlay
-        && let SpreadRef::Doc(si) = slot.spread
-        && let Some((ppi, ppg)) = doc.parent_page_for(doc.first_page_of_spread(si) + pi)
-        && let Some(pp) = doc.parents.get(ppi).and_then(|ps| ps.pages.get(ppg))
-    {
-        let r = rect(DRect::new(pr.x0, pr.y0, pr.x0 + pp.width, pr.y0 + pp.height));
-        if r.is_finite() && !r.expand(GUIDE_MARGIN).intersects(painter.clip_rect()) {
-            return;
-        }
-        painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(110, 110, 230, 28));
-        painter.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_rgb(110, 110, 230)), StrokeKind::Middle);
+/// Page tool › Show Parent Page Overlay: the parent page's size over the page, where the page shows its parent's items.
+fn draw_parent_overlay(painter: &egui::Painter, xf: &Xf, doc: &Document, slot: &SpreadSlot, pi: usize) {
+    let Some(overlay) = designcraft_tools::parent_overlay::overlay_rect(doc, slot.spread, pi) else { return };
+    let r = xf.rect(slot.xf.transform_rect_bbox(overlay));
+    if r.is_finite() && !r.expand(GUIDE_MARGIN).intersects(painter.clip_rect()) {
+        return;
+    }
+    painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(110, 110, 230, 28));
+    // Dashed: the page's own edge, often in the same place, is a plain line.
+    let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()];
+    for (a, b) in corners.into_iter().zip(corners.into_iter().cycle().skip(1)) {
+        dashed(painter, a, b, Stroke::new(1.0, Color32::from_rgb(110, 110, 230)), 6.0, 3.0);
     }
 }
 

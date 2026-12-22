@@ -284,6 +284,8 @@ struct Importer<'r> {
     parent_ids: HashMap<String, SpreadId>,
     spreads: Vec<Spread>,
     page_index: HashMap<String, usize>,
+    /// Where each parent page's top left corner is in the page's own coordinates, for the pages based on it.
+    parent_corners: HashMap<PageId, Point>,
     item_ids: HashMap<String, ItemId>,
     /// Self ids of page items of a kind the importer does not read (buttons, EPS text, ...), so
     /// an `OverrideList` slot naming one is told apart from an id that names nothing.
@@ -408,6 +410,7 @@ impl<'r> Importer<'r> {
             parent_ids: HashMap::new(),
             spreads: Vec::new(),
             page_index: HashMap::new(),
+            parent_corners: HashMap::new(),
             item_ids: HashMap::new(),
             unread_item_ids: HashSet::new(),
             assets: BTreeMap::new(),
