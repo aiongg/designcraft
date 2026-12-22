@@ -45,6 +45,40 @@ pub enum ColumnsKind {
     FlexibleWidth,
 }
 
+/// How far a column rule runs down its gutter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ColumnRuleLength {
+    /// From the ascent of the frame's top line to the descent of its bottom line.
+    #[default]
+    Text,
+    /// The whole height of the columns.
+    Column,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ColumnRuleType {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+/// The widest column a frame takes (points).
+const MAX_COLUMN_WIDTH: f64 = 15552.0;
+
+/// Reads any JSON value, so a malformed option can't keep the document from opening: one of a
+/// wrong type or of a later version's value takes its default.
+fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).unwrap_or_default())
+}
+
+/// As [`lenient`], and a width out of range is brought into it.
+fn lenient_width<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    lenient::<D, f64>(d).map(|w| if w.is_finite() { w.clamp(0.0, MAX_COLUMN_WIDTH) } else { 0.0 })
+}
+
 /// Text Frame Options.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -52,8 +86,12 @@ pub struct TextFrameOptions {
     pub columns: u32,
     pub columns_kind: ColumnsKind,
     pub gutter: f64,
-    /// Column width for fixed/flexible width columns.
+    /// Column width for fixed width columns, and the narrowest column for flexible width ones.
     pub column_width: f64,
+    /// The widest column for flexible width columns; 0 when none is set (the frame then keeps its
+    /// count at any size).
+    #[serde(deserialize_with = "lenient_width", skip_serializing_if = "is_default")]
+    pub column_max_width: f64,
     pub balance_columns: bool,
     /// Inset spacing: top, left, bottom, right.
     pub inset: [f64; 4],
@@ -88,6 +126,12 @@ pub struct TextFrameOptions {
     /// The rule starts this far below the column top and ends this far above its bottom.
     pub column_rule_top_inset: f64,
     pub column_rule_bottom_inset: f64,
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "is_default")]
+    pub column_rule_length: ColumnRuleLength,
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "is_default")]
+    pub column_rule_type: ColumnRuleType,
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "is_default")]
+    pub column_rule_overprint: bool,
     /// Use a custom baseline grid for this frame.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub baseline_grid: Option<FrameBaselineGrid>,
@@ -217,6 +261,7 @@ impl Default for TextFrameOptions {
             columns_kind: ColumnsKind::FixedNumber,
             gutter: 12.0,
             column_width: 0.0,
+            column_max_width: 0.0,
             balance_columns: false,
             inset: [0.0; 4],
             vertical_justification: VerticalJustification::Top,
@@ -238,6 +283,9 @@ impl Default for TextFrameOptions {
             column_rule_offset: 0.0,
             column_rule_top_inset: 0.0,
             column_rule_bottom_inset: 0.0,
+            column_rule_length: ColumnRuleLength::Text,
+            column_rule_type: ColumnRuleType::Solid,
+            column_rule_overprint: false,
             baseline_grid: None,
             path: None,
             primary: false,
@@ -248,11 +296,12 @@ impl Default for TextFrameOptions {
 impl TextFrameOptions {
     /// The JSON keys of the General options: columns, inset spacing, vertical justification and
     /// Ignore Text Wrap. An object style's Text Frame General Options category sets these only.
-    pub const GENERAL_KEYS: [&str; 9] = [
+    pub const GENERAL_KEYS: [&str; 10] = [
         "columns",
         "columnsKind",
         "gutter",
         "columnWidth",
+        "columnMaxWidth",
         "balanceColumns",
         "inset",
         "verticalJustification",
@@ -266,6 +315,7 @@ impl TextFrameOptions {
             && self.columns_kind == other.columns_kind
             && self.gutter == other.gutter
             && self.column_width == other.column_width
+            && self.column_max_width == other.column_max_width
             && self.balance_columns == other.balance_columns
             && self.inset == other.inset
             && self.vertical_justification == other.vertical_justification
@@ -285,7 +335,7 @@ impl TextFrameOptions {
                 }
             )*};
         }
-        follow!(columns, columns_kind, gutter, column_width, balance_columns, inset, vertical_justification, vj_paragraph_spacing_limit, ignore_wrap);
+        follow!(columns, columns_kind, gutter, column_width, column_max_width, balance_columns, inset, vertical_justification, vj_paragraph_spacing_limit, ignore_wrap);
         changed
     }
 
@@ -296,6 +346,7 @@ impl TextFrameOptions {
         self.columns_kind = from.columns_kind;
         self.gutter = from.gutter;
         self.column_width = from.column_width;
+        self.column_max_width = from.column_max_width;
         self.balance_columns = from.balance_columns;
         self.inset = from.inset;
         self.vertical_justification = from.vertical_justification;

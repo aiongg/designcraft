@@ -121,7 +121,14 @@ impl ObjectStyle {
             it.effects = e.clone();
         }
         if let (Some(tf), Some(o)) = (it.text_frame_mut(), &self.text_frame) {
+            let had = tf.options.clone();
             tf.options.set_general(o);
+            // The size of a frame gives the count of columns that have a width, not the style.
+            if tf.options.counts_columns_as(&had) {
+                tf.options.columns = had.columns;
+            } else {
+                it.count_columns(false);
+            }
         }
     }
 
