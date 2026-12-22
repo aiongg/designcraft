@@ -109,7 +109,7 @@ impl ByName {
             for letter in text.chars() {
                 typing.push(letter, now).clone_into(&mut prefix);
             }
-            if let Some(at) = TypeAhead::pick(&prefix, lead, len, |at| Cow::Owned(label(at)), |text| folder.key(text)) {
+            if let Some(at) = pick(&prefix, lead, len, &label, |text| folder.key(text)) {
                 lead = Some(at);
                 picked = lead;
             }
@@ -134,6 +134,23 @@ impl ByName {
         }
         self.names.keep(ui.ctx());
     }
+}
+
+/// The entry `typed` picks of `len`, searched on from `from`: one named exactly that, else one whose name starts with it,
+/// else what [`TypeAhead`] picks. Its own rule alone reads a repeated character as "the next match", so 2, 2 in a long
+/// document would stop at page 20, and 3 on page 10 would go to page 30.
+fn pick(typed: &str, from: Option<usize>, len: usize, label: impl Fn(usize) -> String, fold: impl Fn(&str) -> String) -> Option<usize> {
+    let whole = fold(typed);
+    if len == 0 || whole.is_empty() {
+        return None;
+    }
+    // One character goes on to the next match, more of them may still mean the entry selected so far.
+    let one = whole.chars().count() == 1;
+    let start = from.map_or(0, |at| if one { at.saturating_add(1) } else { at }) % len;
+    let search = |fits: &dyn Fn(&str) -> bool| (0..len).map(|offset| (start + offset) % len).find(|&at| fits(&fold(&label(at))));
+    search(&|name| name == whole)
+        .or_else(|| if one { None } else { search(&|name| name.starts_with(&whole)) })
+        .or_else(|| TypeAhead::pick(typed, from, len, |at| Cow::Owned(label(at)), &fold))
 }
 
 /// `room` without the strip the caption takes under the entries while they are armed. A row of entries stays.
@@ -226,5 +243,31 @@ impl Component for Letters {
 
     fn finish(self, cx: Cx<'_, Self>) -> LettersOutput {
         LettersOutput { response: cx.response.clone(), typed: self.typed }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick;
+
+    /// The entry reached by typing `text` one character after the other from entry `from`.
+    fn typed(text: &str, from: usize, names: &[String]) -> usize {
+        let mut lead = Some(from);
+        for end in 1..=text.len() {
+            lead = pick(&text[..end], lead, names.len(), |at| names[at].clone(), str::to_lowercase).or(lead);
+        }
+        lead.unwrap()
+    }
+
+    #[test]
+    fn a_whole_name_is_picked_from_anywhere_and_a_repeated_letter_still_cycles() {
+        let pages: Vec<String> = (1..=130).map(|n| n.to_string()).collect();
+        for from in [0, 1, 9, 21, 129] {
+            for n in ["22", "33", "111", "10", "12", "7"] {
+                assert_eq!(pages[typed(n, from, &pages)], n, "{n} from page {}", pages[from]);
+            }
+        }
+        let parents = ["B-Chapter", "A-Parent", "B-Opener"].map(String::from);
+        assert_eq!([typed("b", 1, &parents), typed("bb", 1, &parents)], [2, 0]);
     }
 }
