@@ -322,6 +322,25 @@ fn a_typed_value_reaches_its_stop_when_another_is_clicked() {
     }
 }
 
+/// Delete on one of the last two stops leaves it and says why, in New Gradient Swatch and in Gradient Options.
+#[test]
+fn delete_on_one_of_the_last_two_stops_says_why_it_stays() {
+    let _settings = designcraft_engine::colormgmt::lock_settings();
+    let options = || {
+        let mut app = app();
+        app.run("app.swatchOptionsDialog", json!({"name": "Fade"})).unwrap();
+        kit::harness(app)
+    };
+    for mut h in [new_dialog(app(), json!({"kind": "gradient", "name": "Sky"})), options()] {
+        let at = h.get_by_label("Color stop 2 of 2").rect().center();
+        kit::click_at(&mut h, at);
+        kit::key(&mut h, Key::Delete, Modifiers::NONE);
+        let status = h.state().ui.dialog.as_ref().expect("the dialog stays open").s("status");
+        assert_eq!(status, crate::widgets::gradient_edit::NEEDS_TWO_STOPS);
+        assert!(h.query_by_label("Color stop 2 of 2").is_some());
+    }
+}
+
 /// The name for a variation goes on from a number only where the number before it is a swatch too.
 #[test]
 fn a_variations_name_keeps_a_number_that_is_part_of_the_name() {
