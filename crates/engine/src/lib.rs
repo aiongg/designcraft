@@ -1453,7 +1453,7 @@ impl Session {
         if nested {
             self.step_label = outer_label;
         }
-        let r = match ran {
+        let mut r = match ran {
             Ok(r) => r,
             Err(e) => {
                 // What it did before it failed can be undone too.
@@ -1489,7 +1489,7 @@ impl Session {
             self.record_transform(id, params);
             // A stabilized Entire Book TOC ran these passes on each candidate already.
             if !stabilized_toc {
-                self.layout_after_edit(spec, before.as_ref());
+                self.layout_and_report(spec, before.as_ref(), &mut r);
             }
             // Whether an open Book lists the document: without one, no update of every table reaches the Entire Book table.
             let listed = !stabilized_toc
@@ -1585,6 +1585,15 @@ impl Session {
             }
         }
         Ok(())
+    }
+
+    /// [`Self::layout_after_edit`], after which the pages command `spec` says in `report` it added are named where they are.
+    fn layout_and_report(&mut self, spec: &CommandSpec, before: Option<&(u64, Arc<Document>, Selection)>, report: &mut Value) {
+        let made = self.active().filter(|_| cmd::reports_added_pages(spec.id)).map(|st| st.doc.clone());
+        self.layout_after_edit(spec, before);
+        if let (Some(made), Some(st)) = (made, self.active()) {
+            cmd::update_added_pages(report, &made, &st.doc);
+        }
     }
 
     /// The same post-edit layout sequence for ordinary edits and isolated Book TOC candidates.
@@ -1708,8 +1717,9 @@ impl Session {
     }
 
     /// Smart Text Reflow for the primary story: add threaded pages while it oversets; remove
-    /// trailing pages whose only object is an empty frame of it. After a command removes a
-    /// primary frame or a page, do neither until one of the story's layout inputs changes.
+    /// trailing pages whose only object is an empty frame of it, unless the command added pages.
+    /// After a command removes a primary frame or a page, do neither until one of the story's
+    /// layout inputs changes.
     fn smart_reflow(&mut self, before: Option<&Document>) {
         let Some(st) = self.active() else { return };
         if st.interaction.is_some() {
@@ -1768,7 +1778,8 @@ impl Session {
         let cs = self.cache.get(&st.doc, sid, None);
         let overset = cs.overset_at.is_some();
         let empty_tail = story.frames.len() > 1 && story.frames.last().is_some_and(|f| cs.frame(*f).is_none_or(|ft| ft.range.is_empty()));
-        if !overset && !empty_tail {
+        let grew = before.is_some_and(|old| old.page_count() < st.doc.page_count());
+        if !overset && (grew || !empty_tail) {
             return;
         }
         let mut d = (*st.doc).clone();

@@ -396,3 +396,32 @@ fn index_page_reference_refuses_a_moved_selection_in_the_same_document() {
     click_reference_button(&mut h, "OK");
     assert_reference(&mut h, story, json!(["Pairs"]));
 }
+
+/// Layout › Liquid Layout in the app's own menu bar: one radio row for each rule, the one of the page on, and what Based on
+/// Parent comes down to as that row's description.
+#[test]
+fn the_app_bars_liquid_layout_menu_has_radio_rows_and_says_what_the_parent_gives() {
+    let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.ui.language = "en".into();
+    app.run("file.new", json!({"pages": 1})).unwrap();
+    let parent = app.session.active().unwrap().doc.parents[0].id.0;
+    app.run("liquid.pageRule", json!({"rule": "scale", "parents": [parent]})).unwrap();
+    app.run("liquid.pageRule", json!({"rule": "reCenter", "pages": [1]})).unwrap();
+    app.session.set_tool("page");
+    app.run("layout.selectPage", json!({"page": 1})).unwrap();
+    let mut h = test_window::open_stepped(app, vec2(1200.0, 1100.0), 1.0, 0.05);
+    open_menu(&mut h, "Layout");
+    let liquid = row(&h, "Liquid Layout").expect("Layout has a Liquid Layout submenu");
+    h.hover_at(liquid.center());
+    h.run_steps(12);
+    for (name, on) in
+        [("Off", false), ("Scale", false), ("Re-center", true), ("Guide-based", false), ("Object-based", false), ("Based on Parent", false)]
+    {
+        let node = h.query_by_role_and_label(Role::MenuItemRadio, name).unwrap_or_else(|| panic!("no radio row {name}: {}", menus_seen(&h, name)));
+        let node = node.accesskit_node();
+        assert_eq!(node.toggled(), Some(if on { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False }), "{name}");
+        if name == "Based on Parent" {
+            assert_eq!(node.description().as_deref(), Some("Based on Parent (Scale)"));
+        }
+    }
+}

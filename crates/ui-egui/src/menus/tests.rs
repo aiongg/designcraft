@@ -4530,6 +4530,12 @@ fn forwarded_keys_run_shortcuts() {
     assert_ne!(app.session.tool_id(), "selection", "P picks a tool");
     forwarded_shortcuts(&mut app, &ctx, press(Key::Escape), Modifiers::NONE);
     assert_eq!(app.session.tool_id(), "selection", "Escape goes back to the Selection tool");
+    app.session.set_tool("page");
+    app.session.execute("layout.selectPage", &json!({"page": 1})).unwrap();
+    for (tool, what) in [("page", "Escape deselects the Page tool's page first"), ("selection", "then it leaves the tool")] {
+        forwarded_shortcuts(&mut app, &ctx, press(Key::Escape), Modifiers::NONE);
+        assert_eq!((app.session.tool_id(), app.session.active().unwrap().selection.page), (tool, None), "{what}");
+    }
     app.session.execute("selection.set", &json!({"ids": [frame["id"]]})).unwrap();
     forwarded_shortcuts(&mut app, &ctx, press(Key::Delete), Modifiers::NONE);
     assert!(app.session.active().unwrap().doc.item(designcraft_doc::ItemId(frame["id"].as_u64().unwrap())).is_none(), "Delete clears the selection");
