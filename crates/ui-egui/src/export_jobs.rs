@@ -396,6 +396,12 @@ impl DesignApp {
     pub(crate) fn export_file_name(&self, extension: &str) -> Option<String> {
         let title = &self.session.active()?.doc.title;
         let given = (!self.ui.export_use_doc_name).then(|| self.pdf_export_name()).flatten();
+        // The name of a PDF comes back as it was given, also without the extension.
+        if extension == "pdf"
+            && let Some(name) = given
+        {
+            return Some(name.to_owned());
+        }
         let stem =
             given.and_then(|name| std::path::Path::new(name).file_stem()).map_or_else(|| title.clone(), |stem| stem.to_string_lossy().into_owned());
         Some(format!("{stem}.{extension}"))

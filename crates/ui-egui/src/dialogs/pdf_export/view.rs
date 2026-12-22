@@ -1,18 +1,19 @@
 //! Shows the dialog: craft-libs' Save PDF pattern over the draft's fields, and this app's own rows in it (`Host`).
 //!
-//! A pass reads the pattern's settings from the fields, shows them, and writes what changed back. The app's rows edit
-//! the fields themselves. What the rows need from the engine is read once per pass ([`Facts`]), and what depends on the
+//! A pass reads the pattern's settings from the fields, shows them, and writes what its rows changed back. The app's rows
+//! edit the fields themselves; some stand in the place of the pattern's ([`OWN_ROWS`]), where the values offered are the
+//! engine's. What the rows need from the engine is read once per pass ([`Facts`]), and what depends on the
 //! whole draft once per change of it ([`Report`]).
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 use craft_i18n::{WordRows, WordSet as _};
-use craft_pdf::settings::{ColorMode, DOCUMENT_CMYK, PdfPreset, PdfSettings, ProfileCatalog, ProfileKind, Standard};
+use craft_pdf::settings::{ColorMode, PdfPreset, PdfSettings, ProfileCatalog, ProfileKind, Standard};
 use craft_theme::variant::Tone;
 use craft_ui_panels::sections::{HeaderStrength, Section};
 use craft_ui_patterns::patterns::form_dialogs::{
-    PasswordSwitches, PdfExportDialog, PdfExportHost, PdfExportPart, PdfExportWords, PdfHostChoice, PdfHostDifference, PdfSection,
+    PasswordSwitches, PdfExportDialog, PdfExportHost, PdfExportWords, PdfHostDifference, PdfSection,
 };
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
@@ -46,15 +47,35 @@ const SECTIONS: [&str; PdfSection::ALL.len()] = ["general", "compression", "mark
 /// The rows of the shared dialog this app doesn't offer: the writer has none of them.
 const NOT_OFFERED: [&str; 5] = ["preserveEditing", "advanced.outlineText", "advanced.overprint", "output.trapped", "longPagesInPoints"];
 
+/// The settings with a row of the app's own in the place of the shared one, by the shared dialog's path. The app keeps
+/// their values, so the shared dialog leaves them out of its Summary and of what marks a preset as modified.
+const OWN_ROWS: [&str; 8] = [
+    "standard",
+    "compatibility",
+    "compression.color.compression",
+    "compression.gray.compression",
+    "compression.mono.compression",
+    "output.destination",
+    "output.profiles",
+    "flattenerPreset",
+];
+
+/// The groups the app draws in the place of the shared ones.
+const OWN_GROUPS: [&str; 2] = ["marks", "artboards"];
+
+/// The name of a flattener preset that is settings of this export's own.
+const CUSTOM_FLATTENER: &str = "[Custom]";
+
 /// The words of the shared dialog that name something else here, by their id.
-const WORDS: [(&str, &str); 7] = [
+const WORDS: [(&str, &str); 8] = [
     ("pdfExportDialog.title", "Export PDF"),
     ("pdfExportDialog.save", "Export"),
     ("pdfExportDialog.viewAfterSaving", "View PDF after Exporting"),
     ("pdfExportDialog.createLayers", "Create PDF Layers"),
     ("pdfExportDialog.includeNonPrinting", "Non-Printing Objects"),
-    ("pdfExportDialog.documentProfile", "Working CMYK"),
     ("pdfExportDialog.cmykInEffect", "Destination or working CMYK"),
+    ("pdfExportDialog.subsetBelow", "Subset fonts when less than"),
+    ("pdfExportDialog.ofCharacters", "of their characters are used"),
 ];
 
 const VIEWS: [(&str, &str); 4] = [("", "Default"), ("fitPage", "Fit Page"), ("fitWidth", "Fit Width"), ("actual", "Actual Size")];
@@ -69,6 +90,18 @@ const LAYOUTS: [(&str, &str); 6] = [
 const LAYERS: [(&str, &str); 3] =
     [("all", "All Layers"), ("visible", "Visible Layers"), ("visibleAndPrintable", "Visible and Printable Layers")];
 
+const IMAGE_CODECS: [(&str, &str); 3] = [("auto", "Automatic"), ("jpeg", "JPEG"), ("zip", "ZIP")];
+/// The names of the monochrome codecs and profile policies the engine lists.
+const MONO_CODECS: [(&str, &str); 4] = [("zip", "ZIP"), ("ccittG3", "CCITT Group 3"), ("ccittG4", "CCITT Group 4"), ("runLength", "Run Length")];
+const POLICIES: [(&str, &str); 6] = [
+    ("", "Default"),
+    ("none", "Don't Include Profiles"),
+    ("all", "Include All Profiles"),
+    ("rgbAndTaggedCmyk", "Include All RGB and Tagged Source CMYK Profiles"),
+    ("taggedSource", "Include Tagged Source Profiles"),
+    ("destination", "Include Destination Profile"),
+];
+
 /// The longest suffix of separate files, in characters.
 const SUFFIX_CHARS: usize = 40;
 
@@ -77,12 +110,10 @@ const SUFFIX_CHARS: usize = 40;
 struct Report {
     /// The draft, document and language it was made for.
     key: u64,
-    standards: Vec<String>,
-    versions: Vec<String>,
+    /// The standards: id, name and the versions each takes.
+    standards: Vec<(String, String, Vec<String>)>,
     profiles: Vec<String>,
     mono_codecs: Vec<String>,
-    /// The writer can crop placed images to their frames.
-    crops: bool,
     /// Why the command would refuse the export, in its words.
     refused: Option<String>,
     /// The page that is larger than a PDF page can be.
@@ -107,15 +138,22 @@ impl Report {
         }
         let options = app.session.execute("file.pdfOptions", &json!({})).unwrap_or_default();
         let texts = |list: &Value| list.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>();
-        let standards = options["standards"].as_array().cloned().unwrap_or_default();
-        let named = |standard: &Value| standard["id"].as_str().unwrap_or_default().to_owned();
+        let standards = options["standards"].as_array().into_iter().flatten().map(|standard| {
+            let text = |key: &str| standard[key].as_str().unwrap_or_default();
+            // The editions this app writes; the engine names the standard alone.
+            let name = match text("id") {
+                "none" => tr(&app.ui.language, "None"),
+                "x1a" => "PDF/X-1a:2003",
+                "x3" => "PDF/X-3:2003",
+                _ => text("name"),
+            };
+            (text("id").to_owned(), name.to_owned(), texts(&standard["compatibility"]))
+        });
         let mut report = Report {
             key,
-            versions: standards.iter().find(|standard| named(standard) == "none").map(|standard| texts(&standard["compatibility"])).unwrap_or_default(),
-            standards: standards.iter().map(named).collect(),
+            standards: standards.collect(),
             profiles: texts(&options["options"]["output.profiles"]),
             mono_codecs: texts(&options["options"]["compression.mono.compression"]),
-            crops: options["options"].get("compression.cropToFrames").is_some(),
             ..Report::default()
         };
         if d.b("book") {
@@ -156,10 +194,17 @@ impl Profiles {
         Profiles { kinds: kinds.collect(), working: cms::active_settings() }
     }
 
-    /// The destinations beside the working CMYK: the other CMYK profiles, and sRGB for files read on screen.
-    fn destinations(&self) -> Vec<String> {
+    /// The CMYK profiles beside the working one.
+    fn others(&self) -> Vec<String> {
         let cmyk = self.kinds.iter().filter(|(name, kind)| **kind == ProfileKind::Cmyk && **name != self.working.cmyk);
-        cmyk.map(|(name, _)| name.clone()).chain([cms::SRGB.to_owned()]).collect()
+        cmyk.map(|(name, _)| name.clone()).collect()
+    }
+
+    /// The destinations as (value, caption): the working CMYK, the other CMYK profiles, and sRGB for files read on screen.
+    fn destinations(&self, lang: &str) -> Vec<(String, String)> {
+        let working = (String::new(), format!("{} ({})", tr(lang, "Working CMYK"), self.working.cmyk));
+        let named = self.others().into_iter().chain([cms::SRGB.to_owned()]).map(|name| (name.clone(), name));
+        std::iter::once(working).chain(named).collect()
     }
 }
 
@@ -178,6 +223,9 @@ impl ProfileCatalog for Profiles {
 /// What the app's rows show, read before the pass.
 struct Facts {
     report: Report,
+    destinations: Vec<(String, String)>,
+    /// The flattener presets: value and caption, None first.
+    flatteners: Vec<(String, String)>,
     /// The document's alternate layouts, each with its pages as range text; none for a book.
     layouts: Vec<(String, String)>,
     book: bool,
@@ -192,7 +240,7 @@ struct Facts {
 }
 
 impl Facts {
-    fn of(app: &mut DesignApp, ctx: &egui::Context, d: &Dialog) -> Facts {
+    fn of(app: &mut DesignApp, ctx: &egui::Context, d: &Dialog, profiles: &Profiles) -> Facts {
         let book = d.b("book");
         let numbering = crate::dialogs::typed_page_numbering(app);
         let range = super::book_export_range(d);
@@ -200,6 +248,8 @@ impl Facts {
         let lang = app.ui.language.clone();
         Facts {
             report: Report::of(app, ctx, d),
+            destinations: profiles.destinations(&lang),
+            flatteners: flattener_choice::rows(app),
             layouts: if book { Vec::new() } else { layouts(app, numbering) },
             book,
             merges,
@@ -226,6 +276,7 @@ fn layouts(app: &DesignApp, numbering: PageNumbering) -> Vec<(String, String)> {
 enum Action {
     LoadProfile,
     InkManager,
+    CustomFlattener,
 }
 
 /// The app's rows and its say over the pattern's.
@@ -260,19 +311,17 @@ fn note(ui: &mut Ui, text: &str) {
     Text::new(text.to_owned()).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
 }
 
-/// The value of host field `key` as its row shows it.
-fn value_text(lang: &str, d: &Dialog, key: &str) -> String {
-    let choices: &[(&str, &str)] = match key {
-        "view" => &VIEWS,
-        "pageLayout" => &LAYOUTS,
-        "exportLayers" => &LAYERS,
-        _ => &[],
-    };
-    let value = d.s(key);
-    match d.fields.get(key) {
-        Some(Value::Bool(on)) => tr(lang, if *on { "On" } else { "Off" }).to_owned(),
-        _ => choices.iter().find(|(id, _)| *id == value).map_or(value, |(_, caption)| tr(lang, caption).to_owned()),
-    }
+/// The caption of `value` among `choices`, or the value.
+fn caption_of(lang: &str, choices: &[(&str, &str)], value: String) -> String {
+    choices.iter().find(|(id, _)| *id == value).map_or(value, |(_, caption)| tr(lang, caption).to_owned())
+}
+
+/// An entry of one of the app's menus.
+struct Offer {
+    value: String,
+    caption: String,
+    /// Why it can't be picked.
+    reason: Option<String>,
 }
 
 impl Host<'_> {
@@ -283,7 +332,7 @@ impl Host<'_> {
     /// The engine's rules for `settings`.
     fn rules(&self, settings: &PdfSettings) -> Vec<Unavailable> {
         pdf_unavailable(&PdfState {
-            standard: designcraft_engine::separations::Standard::parse(&model::standard_id(settings.standard)).unwrap_or_default(),
+            standard: designcraft_engine::separations::Standard::parse(settings.standard.id()).unwrap_or_default(),
             version: settings.compatibility,
             conversion: settings.output.conversion,
             tagged: self.d.b("tagged"),
@@ -305,19 +354,173 @@ impl Host<'_> {
         }
     }
 
-    /// The menu of field `key` over `choices`.
-    fn choose(&mut self, ui: &mut Ui, key: &str, label: &str, choices: &[(&str, &str)], reason: Option<&str>) {
-        let label = self.tr(label);
+    /// The value of field `key` as its row shows it.
+    fn value_text(&self, key: &str) -> String {
+        let value = self.d.s(key);
+        let report = &self.facts.report;
+        match key {
+            _ if self.d.fields.get(key).is_some_and(Value::is_boolean) => self.tr(if self.d.b(key) { "On" } else { "Off" }),
+            "standard" => report.standards.iter().find(|(id, ..)| *id == value).map_or(value, |(_, name, _)| name.clone()),
+            "compatibility" => format!("PDF {}", model::settings(self.d).compatibility.id()),
+            "flatten" if self.custom_flattener() => self.tr(CUSTOM_FLATTENER),
+            "flatten" => self.facts.flatteners.iter().find(|(id, _)| *id == value).map_or(value, |(_, name)| name.clone()),
+            "destination" => self.facts.destinations.iter().find(|(id, _)| *id == value).map_or(value, |(_, name)| name.clone()),
+            "view" => caption_of(self.lang, &VIEWS, value),
+            "pageLayout" => caption_of(self.lang, &LAYOUTS, value),
+            "exportLayers" => caption_of(self.lang, &LAYERS, value),
+            "colorCompression" | "grayCompression" => caption_of(self.lang, &IMAGE_CODECS, value),
+            "monoCompression" => caption_of(self.lang, &MONO_CODECS, value),
+            "profiles" => caption_of(self.lang, &POLICIES, value),
+            _ => value,
+        }
+    }
+
+    /// Whether the flattener is settings of this export's own.
+    fn custom_flattener(&self) -> bool {
+        self.d.fields.get("flatten").is_some_and(Value::is_object)
+    }
+
+    /// `choices`, all of them on offer.
+    fn offers(&self, choices: &[(&str, &str)]) -> Vec<Offer> {
+        choices.iter().map(|(value, caption)| Offer { value: (*value).to_owned(), caption: self.tr(caption), reason: None }).collect()
+    }
+
+    /// The menu of field `key` over `choices`. Its name is `name`, which starts with the visible `label`.
+    fn choose(&mut self, ui: &mut Ui, key: &str, [label, name]: [&str; 2], choices: &[(&str, &str)], reason: Option<&str>) {
+        let offers = self.offers(choices);
         let current = self.d.s(key);
-        let entries: Vec<Entry<String>> = choices.iter().map(|(id, caption)| Entry::new((*id).to_owned(), self.tr(caption))).collect();
-        let mut picked = None;
-        stated(Field::new(label.clone()).id_salt(("pdf_export_field", key)), reason).show(ui, |ui, _| {
-            let select = Select::new(label.clone(), Bind::given(current.clone()), &entries).id_salt(("pdf_export_select", key));
-            picked = select.show(ui).events.committed().cloned();
-        });
-        if let Some(next) = picked.filter(|next| *next != current) {
+        if let Some(next) = self.menu(ui, key, [self.tr(label), self.tr(name)], (current, offers), reason) {
             self.d.fields.insert(key.into(), json!(next));
         }
+    }
+
+    /// A menu of `offers` that shows `current`: the value picked, when it is another one. A value that isn't offered
+    /// stays listed while it is held, so that what the export is asked for shows.
+    fn menu(
+        &self,
+        ui: &mut Ui,
+        key: &str,
+        [label, name]: [String; 2],
+        (current, mut offers): (String, Vec<Offer>),
+        reason: Option<&str>,
+    ) -> Option<String> {
+        if !offers.iter().any(|offer| offer.value == current) {
+            offers.push(Offer { value: current.clone(), caption: current.clone(), reason: None });
+        }
+        let entry = |offer: &Offer| {
+            let entry = Entry::new(offer.value.clone(), offer.caption.clone());
+            match &offer.reason {
+                Some(reason) => entry.disabled_reason(reason.clone()),
+                None => entry,
+            }
+        };
+        let entries: Vec<Entry<String>> = offers.iter().map(entry).collect();
+        let mut picked = None;
+        stated(Field::new(label).id_salt(("pdf_export_field", key)), reason).show(ui, |ui, _| {
+            let select = Select::new(name.clone(), Bind::given(current.clone()), &entries).keeps_name(true).id_salt(("pdf_export_select", key));
+            picked = select.show(ui).events.committed().cloned();
+        });
+        picked.filter(|next| *next != current)
+    }
+
+    /// Mirrors into `settings` what the shared dialog's rows go by, after a row of the app's changed it. The rest of
+    /// what a new standard brings follows once the pass is over (`model::settle`).
+    fn mirror(&self, settings: &mut PdfSettings) {
+        let ours = model::settings(self.d);
+        (settings.standard, settings.compatibility) = (ours.standard, ours.compatibility);
+        settings.compression.color.compression = ours.compression.color.compression;
+        settings.compression.gray.compression = ours.compression.gray.compression;
+        settings.output.destination = if settings.output.conversion == ours.output.conversion { ours.output.destination } else { String::new() };
+    }
+
+    fn standard(&mut self, ui: &mut Ui) {
+        let offers = self.facts.report.standards.iter();
+        let offers = offers.map(|(id, name, _)| Offer { value: id.clone(), caption: name.clone(), reason: None }).collect();
+        let current = self.d.s("standard");
+        let locked = self.facts.locked.as_deref();
+        if let Some(next) = self.menu(ui, "standard", ["Standard", "Standard"].map(|s| self.tr(s)), (current.clone(), offers), locked) {
+            self.d.fields.insert("standard".into(), json!(next));
+        }
+        if current == "x3" {
+            note(ui, &self.tr("RGB colors are converted to the CMYK of the output intent."));
+        }
+    }
+
+    fn compatibility(&mut self, ui: &mut Ui) {
+        let standards = &self.facts.report.standards;
+        let versions = |id: &str| standards.iter().find(|(known, ..)| known == id).map(|(_, name, versions)| (name.as_str(), versions.as_slice()));
+        let (_, every) = versions("none").unwrap_or_default();
+        let (name, taken) = versions(&self.d.s("standard")).unwrap_or_default();
+        let refused = self.tr("{standard} files can't have this version.").replace("{standard}", name);
+        let offer = |version: &String| {
+            let reason = (!taken.contains(version)).then(|| refused.clone());
+            Offer { value: version.clone(), caption: format!("PDF {version}"), reason }
+        };
+        let offers = every.iter().map(offer).collect();
+        let current = model::settings(self.d).compatibility.id().to_owned();
+        let labels = ["Compatibility", "Compatibility"].map(|s| self.tr(s));
+        if let Some(next) = self.menu(ui, "compatibility", labels, (current, offers), self.facts.locked.as_deref()) {
+            self.d.fields.insert("compatibility".into(), json!(next));
+        }
+    }
+
+    fn mono_codec(&mut self, ui: &mut Ui) {
+        let listed = &self.facts.report.mono_codecs;
+        let codecs: Vec<(&str, &str)> = MONO_CODECS.into_iter().filter(|(id, _)| listed.iter().any(|known| known == id)).collect();
+        self.choose(ui, "monoCompression", ["Compression", "Compression, Monochrome Images"], &codecs, None);
+    }
+
+    fn destination(&mut self, ui: &mut Ui, settings: &PdfSettings) {
+        let offers = self.facts.destinations.iter();
+        let offers = offers.map(|(value, caption)| Offer { value: value.clone(), caption: caption.clone(), reason: None }).collect();
+        let reason = self.ruled_out("output.destination", settings);
+        let labels = ["Destination", "Destination"].map(|s| self.tr(s));
+        if let Some(next) = self.menu(ui, "destination", labels, (self.d.s("destination"), offers), reason.as_deref()) {
+            self.d.fields.insert("destination".into(), json!(next));
+        }
+        // A remembered destination that isn't loaded.
+        if let Some(gone) = self.d.fields.get("destinationNote").and_then(Value::as_str) {
+            Text::new(gone.to_owned()).sizing(Sizing::FillWidth).show(ui);
+        }
+    }
+
+    /// Which profiles the file carries: a policy the conversion rules out is greyed with the reason.
+    fn profiles(&mut self, ui: &mut Ui, settings: &PdfSettings) {
+        let rules = self.rules(settings);
+        let mut offers = self.offers(&POLICIES);
+        offers.retain(|offer| offer.value.is_empty() || self.facts.report.profiles.contains(&offer.value));
+        for offer in &mut offers {
+            let rule = rules.iter().find(|rule| rule.key == "output.profiles" && rule.value == Some(offer.value.as_str()));
+            offer.reason = rule.map(|rule| self.tr(&rule.reason));
+        }
+        let whole = self.ruled_out("output.profiles", settings);
+        let labels = ["Profile Inclusion Policy", "Profile Inclusion Policy"].map(|s| self.tr(s));
+        if let Some(next) = self.menu(ui, "profiles", labels, (self.d.s("profiles"), offers), whole.as_deref()) {
+            self.d.fields.insert("profiles".into(), json!(next));
+        }
+    }
+
+    /// The flattener presets and Custom…, with what the choice means for these pages.
+    fn flattener(&mut self, ui: &mut Ui, settings: &PdfSettings) {
+        let custom = self.custom_flattener();
+        let offers = self.facts.flatteners.iter().map(|(id, name)| Offer { value: id.clone(), caption: name.clone(), reason: None });
+        let own = custom.then(|| Offer { value: CUSTOM_FLATTENER.to_owned(), caption: self.tr(CUSTOM_FLATTENER), reason: None });
+        let offers = offers.chain(own).collect();
+        let current = if custom { CUSTOM_FLATTENER.to_owned() } else { self.d.s("flatten") };
+        let labels = ["Transparency Flattener", "Transparency Flattener"].map(|s| self.tr(s));
+        if let Some(next) = self.menu(ui, "flatten", labels, (current, offers), None) {
+            self.d.fields.insert("flatten".into(), json!(next));
+        }
+        if clicked(&Button::new(self.tr("Custom\u{2026}")).id_salt("pdf_export_custom_flattener").show(ui)) {
+            self.actions.push(Action::CustomFlattener);
+        }
+        let said = self.d.fields.get(FLATTEN_NOTE).and_then(Value::as_str).map(str::to_owned).or_else(|| {
+            // Settings of this export's own are no less chosen than a preset.
+            let chosen = if self.custom_flattener() { CUSTOM_FLATTENER.to_owned() } else { self.d.s("flatten") };
+            let version = Some(settings.compatibility.id());
+            flattener_choice::note(self.lang, &self.d.s("standard"), version, &chosen, self.facts.transparency)
+        });
+        flattener_choice::show_note(ui, "pdf_export", said);
     }
 
     /// The text field of `key`.
@@ -423,8 +626,8 @@ impl Host<'_> {
         let tagged = self.facts.locked.clone().or_else(|| untagged.clone());
         let title = self.tr("View");
         group(ui, "view", &title, |ui| {
-            self.choose(ui, "view", "View:", &VIEWS, view.as_deref());
-            self.choose(ui, "pageLayout", "Layout:", &LAYOUTS, layout.as_deref());
+            self.choose(ui, "view", ["View:", "View:"], &VIEWS, view.as_deref());
+            self.choose(ui, "pageLayout", ["Layout:", "Layout:"], &LAYOUTS, layout.as_deref());
             self.flag(ui, "fullScreen", "Open in Full Screen Mode", None);
             for reason in [&view, &layout].into_iter().flatten() {
                 note(ui, reason);
@@ -432,7 +635,7 @@ impl Host<'_> {
         });
         let title = self.tr("Layers");
         group(ui, "layers", &title, |ui| {
-            self.choose(ui, "exportLayers", "Export Layers:", &LAYERS, None);
+            self.choose(ui, "exportLayers", ["Export Layers:", "Export Layers:"], &LAYERS, None);
             if let Some(reason) = &layers {
                 note(ui, reason);
             }
@@ -461,10 +664,6 @@ impl Host<'_> {
     }
 
     fn output(&mut self, ui: &mut Ui, settings: &PdfSettings) {
-        // A remembered destination that isn't loaded.
-        if let Some(gone) = self.d.fields.get("destinationNote").and_then(Value::as_str) {
-            Text::new(gone.to_owned()).sizing(Sizing::FillWidth).show(ui);
-        }
         if let Some(reason) = self.ruled_out("output.outputIntent", settings) {
             note(ui, &reason);
         }
@@ -483,14 +682,7 @@ impl Host<'_> {
         });
     }
 
-    fn advanced(&mut self, ui: &mut Ui, settings: &PdfSettings) {
-        let said = self.d.fields.get(FLATTEN_NOTE).and_then(Value::as_str).map(str::to_owned).or_else(|| {
-            let (standard, version) = (model::standard_id(settings.standard), settings.compatibility.id());
-            // Settings of this export's own are no less chosen than a preset.
-            let chosen = if self.d.fields.get("flatten").is_some_and(Value::is_object) { model::CUSTOM_FLATTENER.to_owned() } else { self.d.s("flatten") };
-            flattener_choice::note(self.lang, &standard, Some(version), &chosen, self.facts.transparency)
-        });
-        flattener_choice::show_note(ui, "pdf_export", said);
+    fn advanced(&mut self, ui: &mut Ui) {
         // No spread has settings of its own to ignore.
         let reason = self.tr("No spread has its own flattener settings.");
         self.flag(ui, "ignoreSpreadOverrides", "Ignore Spread Overrides", Some(&reason));
@@ -502,6 +694,12 @@ impl PdfExportHost for Host<'_> {
     fn before(&mut self, ui: &mut Ui, section: PdfSection, settings: &mut PdfSettings) {
         match section {
             PdfSection::General => self.pages(ui, settings),
+            PdfSection::Advanced => {
+                note(ui, &self.tr("From that share on, every glyph of the font is embedded (not the complete font file)."));
+                if settings.standard.flattens() && settings.advanced.font_subset_percent < 100.0 {
+                    note(ui, &self.tr("PDF/X-1a and PDF/X-3 files hold only the characters used, whatever the share."));
+                }
+            }
             // The pattern says why a standard takes no password.
             PdfSection::Security if settings.standard == Standard::None => {
                 if let Some(reason) = self.ruled_out("security", settings) {
@@ -514,27 +712,40 @@ impl PdfExportHost for Host<'_> {
 
     fn after(&mut self, ui: &mut Ui, section: PdfSection, settings: &mut PdfSettings) {
         match section {
-            PdfSection::Compression if self.facts.report.crops => {
+            PdfSection::Compression => {
                 let title = self.tr("Placed Images");
                 group(ui, "placed", &title, |ui| self.flag(ui, "cropToFrames", "Crop Image Data to Frames", None));
             }
             PdfSection::Output => self.output(ui, settings),
-            PdfSection::Advanced => self.advanced(ui, settings),
+            PdfSection::Advanced => self.advanced(ui),
             _ => {}
         }
     }
 
-    /// Print's marks and bleed rows, and the app's page rows, which name pages of a document in sections.
-    fn replaces(&self, _: PdfExportPart) -> bool {
-        true
+    fn replaces(&self, path: &str) -> bool {
+        OWN_ROWS.contains(&path) || OWN_GROUPS.contains(&path)
     }
 
-    fn replacement(&mut self, ui: &mut Ui, part: PdfExportPart, settings: &mut PdfSettings) {
-        match part {
-            PdfExportPart::Marks => marks_and_bleeds_group(ui, self.d, self.lang, "pdf_export"),
-            PdfExportPart::Artboards => self.general(ui, settings),
-            _ => {}
+    fn replacement(&mut self, ui: &mut Ui, path: &str, settings: &mut PdfSettings) {
+        match path {
+            "marks" => marks_and_bleeds_group(ui, self.d, self.lang, "pdf_export"),
+            // The app's page rows name pages of a document in sections.
+            "artboards" => self.general(ui, settings),
+            "standard" => self.standard(ui),
+            "compatibility" => self.compatibility(ui),
+            "compression.color.compression" => {
+                self.choose(ui, "colorCompression", ["Compression", "Compression, Color Images"], &IMAGE_CODECS, None);
+            }
+            "compression.gray.compression" => {
+                self.choose(ui, "grayCompression", ["Compression", "Compression, Grayscale Images"], &IMAGE_CODECS, None);
+            }
+            "compression.mono.compression" => self.mono_codec(ui),
+            "output.destination" => self.destination(ui, settings),
+            "output.profiles" => self.profiles(ui, settings),
+            "flattenerPreset" => self.flattener(ui, settings),
+            _ => return,
         }
+        self.mirror(settings);
     }
 
     fn disabled(&self, path: &str, settings: &PdfSettings) -> Option<Label> {
@@ -552,41 +763,9 @@ impl PdfExportHost for Host<'_> {
     }
 
     fn shows(&self, path: &str) -> bool {
-        !NOT_OFFERED.contains(&path) && (path != "viewAfterSaving" || self.facts.viewer)
-    }
-
-    fn choice(&self, path: &str, id: &str, settings: &PdfSettings) -> PdfHostChoice {
-        let report = &self.facts.report;
-        let listed = |values: &[String], id: &str| if values.iter().any(|value| value == id) { PdfHostChoice::Offered } else { PdfHostChoice::Hidden };
-        match path {
-            "standard" => listed(&report.standards, &Standard::from_id(id).map(model::standard_id).unwrap_or_default()),
-            "compatibility" => listed(&report.versions, id),
-            "compression.mono.compression" => listed(&report.mono_codecs, id),
-            // The writer has no uncompressed images and no JPEG 2000.
-            "compression.color.compression" | "compression.gray.compression" if matches!(id, "none" | "jpeg2000") => PdfHostChoice::Hidden,
-            "output.profiles" if id != craft_pdf::settings::UNSET_CHOICE => {
-                let rules = self.rules(settings);
-                match rules.iter().find(|rule| rule.key == path && rule.value == Some(id)) {
-                    Some(rule) => PdfHostChoice::Disabled(Label::from(self.tr(&rule.reason))),
-                    None => listed(&report.profiles, id),
-                }
-            }
-            // The first entry is the working CMYK already.
-            "output.destination" if id == DOCUMENT_CMYK => PdfHostChoice::Hidden,
-            // A PDF/X file prints in CMYK.
-            "output.outputIntent" if id == cms::SRGB => PdfHostChoice::Hidden,
-            _ => PdfHostChoice::Offered,
-        }
-    }
-
-    fn standard_label(&self, standard: Standard) -> Option<Label> {
-        let name = match standard {
-            Standard::PdfX1a => "PDF/X-1a:2003",
-            Standard::PdfX3 => "PDF/X-3:2003",
-            Standard::PdfX4 => "PDF/X-4",
-            _ => return None,
-        };
-        Some(Label::from(name))
+        // Presets of the user's own aren't kept yet, so there is nothing to make, rename or delete.
+        let left_out = NOT_OFFERED.contains(&path) || OWN_ROWS.contains(&path) || path == "preset.manage";
+        !left_out && (path != "viewAfterSaving" || self.facts.viewer)
     }
 
     fn shows_warning(&self, id: &str) -> bool {
@@ -609,7 +788,7 @@ impl PdfExportHost for Host<'_> {
             .into_iter()
             .map(|(key, at, label)| {
                 let label = self.tr(label).trim_end_matches(':').to_owned();
-                PdfHostDifference::new(section(at).unwrap_or_default(), label, value_text(self.lang, self.d, key))
+                PdfHostDifference::new(section(at).unwrap_or_default(), label, self.value_text(key))
             })
             .collect()
     }
@@ -617,6 +796,8 @@ impl PdfExportHost for Host<'_> {
     fn setting_lines(&self, _: &PdfSettings) -> Vec<(Label, String)> {
         let pages = super::pdf_export_pages(self.d).unwrap_or_else(|| self.tr("All"));
         vec![
+            (Label::from(self.tr("Standard")), self.value_text("standard")),
+            (Label::from(self.tr("Compatibility")), self.value_text("compatibility")),
             (Label::from(self.tr("Pages")), pages),
             (Label::from(self.tr("Export As")), self.tr(if self.d.b("spreads") { "Spreads" } else { "Pages" })),
         ]
@@ -650,14 +831,11 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
     let lang = app.ui.language.clone();
     let opening = crate::dialogs::framework::opening(ctx, ID);
     let first = first_pass(ctx, opening);
-    let facts = Facts::of(app, ctx, &d);
+    let profiles = Profiles::read();
+    let facts = Facts::of(app, ctx, &d, &profiles);
     let before = d.clone();
 
-    let profiles = Profiles::read();
-    let destinations = profiles.destinations();
-    let choices = designcraft_engine::flattener::choices(&app.session).into_iter();
-    let flatteners: Vec<String> =
-        choices.filter(|(value, _)| designcraft_engine::flattener::builtin(value).is_none()).map(|(value, _)| value).collect();
+    let intents = profiles.others();
     let presets = presets(&facts);
     let status = d.s("status");
     // What is said elsewhere already: the note beside the destination, and what keeps Export off.
@@ -693,20 +871,14 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
                         }
                         let mut dialog = PdfExportDialog::new("DesignCraft", Bind::bound(&mut settings))
                             .builtin_presets(&presets)
-                            .manage_presets(false)
                             .preset(before.s("preset"))
                             .chosen_preset(Bind::bound(&mut chosen))
                             .section(Bind::bound(&mut section))
                             .password_switches(Bind::bound(&mut switches))
-                            .profiles(&destinations)
+                            .profiles(&intents)
                             .catalog(&profiles)
                             // A blank destination is the working CMYK, in a document of either mode.
                             .color_mode(ColorMode::Cmyk)
-                            .flattener_presets(&flatteners)
-                            .flattener_none(true)
-                            .flattener_always(true)
-                            .custom_flattener(before.fields.get("flatten").is_some_and(Value::is_object))
-                            .rgb_and_tagged_cmyk(facts.report.profiles.iter().any(|id| id == "rgbAndTaggedCmyk"))
                             .host_warnings(&facts.report.warnings)
                             .ok_enabled(enabled)
                             // Export is answered by `confirm`, which keeps the dialog open when it refuses.
@@ -742,16 +914,18 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
             }
         }
     }
-    if let Some(name) = &applied {
+    let chosen_again = ["standard", "compatibility", "colorConversion"].iter().any(|key| d.fields.get(*key) != before.fields.get(*key));
+    let removed = if let Some(name) = &applied {
+        // A preset fits together as it is, and holds no password.
         model::apply_pdf_preset(&mut d, name);
-    }
-    let changed = |key: &str| d.fields.get(key) != before.fields.get(key);
-    if ["standard", "compatibility", "colorConversion"].into_iter().any(changed)
-        && let Some(reason) = model::settle(&mut d)
-        && protected
-    {
-        let text = tr(&lang, "Passwords were removed: {reason}").replace("{reason}", tr(&lang, &reason));
-        announce(ctx, text, Politeness::Polite);
+        Some(tr(&lang, "Presets have none.").to_owned())
+    } else if chosen_again {
+        model::settle(&mut d).map(|reason| tr(&lang, &reason).to_owned())
+    } else {
+        None
+    };
+    if let Some(reason) = removed.filter(|_| protected) {
+        announce(ctx, tr(&lang, "Passwords were removed: {reason}").replace("{reason}", &reason), Politeness::Polite);
     }
     if edited {
         after_edit(ctx, &lang, &mut d, &before);
@@ -770,16 +944,15 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
         let _ = crate::dialogs::confirm(app);
     } else if shown.closed.is_some() {
         crate::dialogs::cancel(app);
-    } else if shown.custom_flattener {
-        report(app, "app.flattenerPresetOptions", json!({"custom": custom.unwrap_or_else(|| json!({}))}));
     } else if shown.save_summary.is_some() {
         report(app, "app.saveExportSummary", json!({}));
     } else if let Some(action) = actions.first() {
-        let id = match action {
-            Action::LoadProfile => "app.loadExportProfile",
-            Action::InkManager => "app.inkManager",
+        let (id, params) = match action {
+            Action::LoadProfile => ("app.loadExportProfile", json!({})),
+            Action::InkManager => ("app.inkManager", json!({})),
+            Action::CustomFlattener => ("app.flattenerPresetOptions", json!({"custom": custom.unwrap_or_else(|| json!({}))})),
         };
-        report(app, id, json!({}));
+        report(app, id, params);
     }
     if app.ui.dialog.is_none() {
         crate::dialogs::framework::closed(ctx);

@@ -5,23 +5,29 @@ order: 40
 verified: 0.22.0
 ---
 
-Choose **File**, then **Export PDF…**, pick a **Preset**, click **OK** and name the file.
+Choose **File**, then **Export…**, pick the PDF format, choose a **Preset**, click **Export** and name the file.
 
 Shortcuts on this page use Ctrl. On macOS, use Cmd instead of Ctrl.
 
 ## Steps
 
-1. Open the **File** menu and choose **Export PDF…**.
-2. In the **Export PDF** dialog, pick a **Preset:** (see the table below).
-3. Under **General**, leave **Page Range:** as `all`, or type the pages you want, for example `1-3,5`. **Spreads** is a checkbox in the same section.
-4. Under **Compression**, set each of **Color Images**, **Grayscale Images** and **Monochrome Images**: **Downsampling:**, **Resolution (ppi):** and **For images above (ppi):**. Color and grayscale images also have **Compression:** and **Image Quality:**. Set **Downsampling:** to **No downsampling** to keep an image class at its full resolution.
-5. Under **Marks and Bleeds**, tick **Include document bleed**, **Crop Marks**, **Bleed Marks** or **Page Information** as your printer asks. **Weight:** and **Offset:** set the marks.
-6. Under **Advanced**, pick a **Standard:** (**None**, **PDF/X-1a:2003**, **PDF/X-4** or **PDF/A-2b**) and decide on **Tagged PDF**.
-7. Click **OK**, then choose where to save. The file name starts as your document's title with `.pdf`. The save dialog opens in your document's folder, or, if the document has never been saved, in the folder you last saved or exported to.
+1. Open **Export PDF**.
+2. Pick a **Preset** (see the table below), or a **Standard** and a **Compatibility** (the PDF version) of your own. A version the standard doesn't allow is greyed.
+3. Choose a section in the list on the left, and set what you need:
+   - **General**: the pages (**All**, or **Range** with page names such as `1-3, 5`), **Pages** or **Spreads**, separate files, how a viewer opens the file, layers, and what to include.
+   - **Compression**: for color, grayscale and monochrome images, the resolution they are downsampled to and how they are compressed. **Crop Image Data to Frames** leaves out what a frame hides.
+   - **Marks and Bleeds**: **Include document bleed**, **Crop Marks**, **Bleed Marks** and **Page Information**, as your printer asks.
+   - **Output**: color conversion, the destination profile, which profiles the file carries, and the output intent of a PDF/X file.
+   - **Advanced**: when a font is embedded with every glyph, and the transparency flattener.
+   - **Security**: passwords, and what a reader may do.
+   - **Summary**: every setting that differs from the preset, and warnings. **Save Summary…** writes the settings to a text file.
+4. Click **Export**, then choose where to save. The file name starts as your document's title. Turn off **Use Document Name as Output Filename** to start with the name you last used.
+
+An option you can't use with the chosen standard or version is greyed, and says why.
 
 ## Presets
 
-Picking a preset fills in the other settings. Changing any setting by hand switches the preset to **Custom**.
+Picking a preset fills in the other settings. After you change one, the preset's name is followed by **(modified)** until you change it back.
 
 | Preset              | Standard | Color and grayscale images        | Monochrome images | Crop marks | Bleed marks |
 |---------------------|----------|-----------------------------------|-------------------|------------|-------------|
@@ -32,13 +38,37 @@ Picking a preset fills in the other settings. Changing any setting by hand switc
 | PDF/X-4             | PDF/X-4  | 300 ppi, Automatic, Maximum       | 1200 ppi          | on         | on          |
 | PDF/A-2b            | PDF/A-2b | 300 ppi, Automatic, Maximum       | 1200 ppi          | off        | off         |
 
-In the image columns, the values are the resolution that images are downsampled to (**Bicubic**, for images above 1.5 times that resolution), then **Compression:** and **Image Quality:**.
+In the image columns, the values are the resolution that images are downsampled to (**Bicubic**, for images above 1.5 times that resolution), then the compression and its quality.
 
-Every preset except **PDF/X-1a:2003** keeps transparency live; PDF/X-1a:2003 flattens it at high resolution. DesignCraft remembers your last settings for next time.
+Every preset except **PDF/X-1a:2003** keeps transparency live; PDF/X-1a:2003 flattens it at high resolution. DesignCraft remembers your last settings for next time, but never a password.
+
+## Separate files
+
+**Create Separate PDF Files** writes one file per page, or per spread. Each name is the one you give, then the page number: `Report_03.pdf`. With a **Custom** suffix your text takes the place of the `_`.
+
+## When a file doesn't meet its standard
+
+With **Ask when a file doesn't meet the standard** on, DesignCraft lists the problems before it writes the file. **Cancel Export** writes nothing. **Create Non-Compliant File** writes it anyway.
+
+PDF/X-1a and PDF/X-3 files hold only CMYK, gray and spot colors: RGB colors are converted.
+
+## Protect a file with a password
+
+Passwords need **Standard** set to **None** and PDF 1.6 or later.
+
+1. In **Security**, turn on **Require a password to open the document**, **Restrict printing, editing and other tasks**, or both, and type a password for each. The two must differ.
+2. For the second one, choose what a reader may still do.
+3. Click **Export**, and type each password again.
+
+If you choose a standard or an earlier version afterwards, the passwords are removed.
+
+## Pages larger than 200 inches
+
+A PDF page can't be larger than 200 × 200 in, with its bleed and marks. **General** names the page that is. Turn on **Crop to 200 in** to cut it, or make the page smaller.
 
 ### Flatten transparency
 
-Under **Transparency Flattener**, **Preset:** chooses how transparent artwork becomes opaque in the PDF. **None** keeps transparency live. The built-in presets are **[Low Resolution]**, **[Medium Resolution]** and **[High Resolution]**; your own presets are listed after them. **Print** has the same list under **Output**.
+In **Advanced**, **Transparency Flattener** chooses how transparent artwork becomes opaque in the PDF. **None** keeps transparency live. The built-in presets are **[Low Resolution]**, **[Medium Resolution]** and **[High Resolution]**; your own presets are listed after them. **Custom…** sets the options for this export only. **Print** has the same list under **Output**.
 
 To make a preset, choose **Edit > Transparency Flattener Presets…** and click **New…**. A new preset starts from the one selected in the list. **Set as Default** makes a preset the one that Export PDF and Print start with; Export PDF keeps the flattener you last exported with.
 

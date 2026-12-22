@@ -1,16 +1,12 @@
-//! Framework forms of Export PDF (with its presets), EPUB Export Options (with the cover picker), Print and Print Booklet. They edit the
+//! Framework forms of EPUB Export Options (with the cover picker), Print and Print Booklet. They edit the
 //! drafts the native bodies edit; OK and Cancel go through the host's `confirm` and `cancel`, so the files written and the
 //! settings kept are what the native windows produced.
 
 use super::find_forms::picker;
-use super::frame_forms::{captioned, check, field, select, text, text_chars, text_chars_named};
+use super::frame_forms::{captioned, check, field, select, text, text_chars};
 use super::framework::Form;
-use super::{
-    Bound, Dialog, PDF_COLOR_CONVERSIONS, PDF_EXPORT_PRESETS, PDF_IMAGE_CLASSES, apply_pdf_preset, book_export_range, keep_merge_options_off,
-    pdf_images_error, pdf_preset_sets_standard, set_epub_cover,
-};
+use super::{Bound, Dialog, set_epub_cover};
 use crate::DesignApp;
-use craft_pdf::settings::{Choice, Downsample, ImageCodec, JpegQuality};
 use craft_theme::variant::Tone;
 use craft_ui_panels::sections::{GroupBox, HeaderStrength, Section};
 use craft_ui_widgets::buttons::Button;
@@ -31,17 +27,6 @@ pub(crate) const PRINT_BOOKLET: Form = Form::new(print_booklet);
 
 /// How many characters wide a printer's mark measure (weight, offset) asks to be.
 const MARK_CHARS: u16 = 8;
-
-/// How many characters wide a Compression resolution (ppi) asks to be.
-const PPI_CHARS: u16 = 5;
-
-/// The choices of `C` with these ids, as (id, caption in the interface language), in the order given.
-fn choices<C: Choice>(lang: &str, ids: &[&str]) -> Vec<(String, String)> {
-    ids.iter()
-        .filter_map(|id| C::IDS.iter().position(|known| known == id))
-        .map(|at| (C::IDS[at].to_owned(), crate::i18n::tr(lang, C::LABELS[at]).to_string()))
-        .collect()
-}
 
 fn note(ui: &mut Ui, text: &str) {
     Text::new(text.to_owned()).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);

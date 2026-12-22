@@ -3,7 +3,7 @@ use super::{ID, MERGE_LIFTED, MERGE_NOTE, PASSWORDS_ID, STANDARD_ID};
 use crate::DesignApp;
 use crate::dialogs::table_layout_kit as kit;
 use crate::dialogs::{Dialog, cancel, confirm, open_pdf_export};
-use craft_pdf::settings::{ColorConversion, Compatibility, ImageCodec, MonoCodec, ProfileInclusion, Standard};
+use craft_pdf::settings::{ColorConversion, Compatibility, ImageCodec};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -32,9 +32,11 @@ fn set(app: &mut DesignApp, key: &str, value: Value) {
     app.ui.dialog.as_mut().expect("a dialog is open").fields.insert(key.into(), value);
 }
 
-/// How often the engine was asked to export.
-fn exports(app: &DesignApp) -> usize {
-    app.session.journal.iter().filter(|(id, _)| id == "file.exportPdf").count()
+/// Answers the file dialogs and lets the export run to its end.
+fn finish(app: &mut DesignApp) {
+    app.settle_dialogs();
+    app.session.wait_for_exports();
+    app.poll_exports(&egui::Context::default());
 }
 
 fn show_section(h: &mut Harness<'_, DesignApp>, section: &str) {
@@ -69,12 +71,14 @@ fn every_preset_survives_the_way_through_the_dialog() {
             job.as_object_mut().unwrap().remove(key).unwrap_or_else(|| panic!("{key} is the job's"));
         }
         assert_eq!(job, pdf_preset_params(name), "{name}");
-        // Through the shared dialog's settings: into a draft that holds other values.
-        let shown = settings(&d);
-        let mut other = Dialog::new(ID, json!({}));
+        // Through the shared dialog's settings: its rows bring another draft to the same values.
+        let mut other = every_option();
+        for (key, _, _) in model::HOST_KEYS {
+            other.fields.insert(key.into(), d.fields[key].clone());
+        }
         let before = settings(&other);
-        write(&mut other, &before, &shown);
-        assert_eq!(settings(&other), shown, "{name}");
+        write(&mut other, &before, &settings(&d));
+        assert_eq!(settings(&other), settings(&d), "{name}");
     }
 }
 
@@ -112,7 +116,8 @@ fn every_option_reaches_the_command_and_comes_back() {
     assert_eq!(pdf_export_params(&again), params);
     let shown = settings(&d);
     assert_eq!((shown.compatibility, shown.compression.color.compression), (Compatibility::Pdf16, ImageCodec::Jpeg));
-    assert_eq!((shown.compression.mono.compression, shown.output.profiles), (MonoCodec::CcittG4, Some(ProfileInclusion::Destination)));
+    let sent = (params["compression"]["mono"]["compression"].as_str(), params["output"]["profiles"].as_str());
+    assert_eq!(sent, (Some("ccittG4"), Some("destination")));
     assert_eq!((shown.security.open_password.as_str(), params["security"]["changes"].as_str()), ("open", Some("forms")));
     let (_dir, app, _) = app_with_folder();
     designcraft_engine::cmd::check_export_pdf(&app.session, &params).unwrap();
@@ -132,20 +137,22 @@ fn only_what_was_chosen_is_sent() {
     assert_eq!(sent["security"]["openPassword"], "secret");
 }
 
-/// The version a standard brings is the engine's, and a standard drops what its files can't have.
+/// The version a standard brings is the engine's, and a standard drops what its files can't have, whether its row or
+/// automation set it.
 #[test]
 fn a_standard_brings_the_engines_version_and_clears_the_passwords() {
-    let mut d = Dialog::new(ID, json!({"openPassword": "secret", "openPasswordOn": true, "createLayers": true}));
-    let before = settings(&d);
-    // As the shared dialog's Standard list leaves its settings.
-    let mut after = before.clone();
-    (after.standard, after.compatibility) = (Standard::PdfX1a, Standard::PdfX1a.version());
-    after.clear_passwords();
-    write(&mut d, &before, &after);
-    assert!(model::settle(&mut d).is_some(), "the standard takes no password, which is said");
+    let (_dir, mut app, _) = app_with_folder();
+    open_pdf_export(&mut app);
+    for (key, value) in [("openPassword", json!("secret")), ("createLayers", json!(true)), ("compatibility", json!("1.6"))] {
+        set(&mut app, key, value);
+    }
+    let mut h = kit::harness(app);
+    kit::pick(&mut h, "Standard", "PDF/X-1a:2003");
+    kit::steps(&mut h, 3);
+    let d = kit::draft(&h);
     let engine = designcraft_engine::separations::Standard::parse("x1a").unwrap().default_version();
-    assert_eq!((settings(&d).compatibility, d.s("standard")), (engine, "x1a".to_owned()));
-    assert!(!model::protected(&d) && !d.b("createLayers"));
+    assert_eq!((settings(d).compatibility, d.s("standard")), (engine, "x1a".to_owned()));
+    assert!(!model::protected(d) && !d.b("createLayers") && !d.b("tagged"));
 
     // Set by automation, with a version it doesn't take.
     let mut d = Dialog::new(ID, json!({"compatibility": "1.3", "permissionsPassword": "secret", "profiles": "destination"}));
@@ -153,6 +160,34 @@ fn a_standard_brings_the_engines_version_and_clears_the_passwords() {
     assert_eq!(settings(&d).compatibility, designcraft_engine::separations::Standard::parse("x4").unwrap().default_version());
     assert!(!model::protected(&d));
     assert_eq!((settings(&d).output.conversion, d.s("profiles")), (ColorConversion::None, String::new()), "the policy needs a conversion");
+}
+
+/// With no pass drawn in between, automation gets the engine's version for each standard too, and a version it picks
+/// afterwards stays.
+#[test]
+fn automation_gets_the_engines_version_for_a_standard() {
+    for id in ["x1a", "x3"] {
+        let standard = designcraft_engine::separations::Standard::parse(id).unwrap();
+        let mut d = Dialog::new(ID, json!({"compatibility": "1.7"}));
+        d.set_field("standard", json!(id));
+        assert_eq!(settings(&d).compatibility, standard.default_version(), "{id}");
+        assert!(pdf_export_params(&d).get("compatibility").is_none(), "{id}: left to the command");
+        d.set_field("compatibility", json!("1.3"));
+        assert_eq!(pdf_export_params(&d)["compatibility"], "1.3", "{id}");
+    }
+}
+
+/// A value the dialog doesn't offer, from older settings or automation, is sent as it is: the command refuses it by
+/// name rather than something else being exported.
+#[test]
+fn a_value_the_writer_does_not_have_is_refused_not_replaced() {
+    let (_dir, app, _) = app_with_folder();
+    for (key, value) in [("colorCompression", "jpeg2000"), ("compatibility", "2.0"), ("profiles", "destination")] {
+        let mut d = Dialog::new(ID, json!({}));
+        d.fields.insert(key.into(), json!(value));
+        let e = designcraft_engine::cmd::check_export_pdf(&app.session, &pdf_export_params(&d)).unwrap_err().to_string();
+        assert!(e.contains(value), "{key}: {e}");
+    }
 }
 
 // Passwords
@@ -174,7 +209,7 @@ fn a_password_is_typed_twice_before_anything_is_written() {
     assert_eq!((d.id.as_str(), d.s("status")), (PASSWORDS_ID, e));
     assert_eq!(d.s("openPasswordAgain"), "", "it is typed from the start");
     assert_eq!(app.file_dialogs.queued(), 0, "no file is asked for");
-    assert_eq!(exports(&app), 0);
+    assert_eq!(app.session.last_export_job(), 0);
 
     cancel(&mut app);
     let d = draft(&app);
@@ -183,8 +218,8 @@ fn a_password_is_typed_twice_before_anything_is_written() {
     confirm(&mut app).unwrap();
     set(&mut app, "openPasswordAgain", json!("secret"));
     confirm(&mut app).unwrap();
-    app.settle_dialogs();
-    assert_eq!(exports(&app), 1);
+    finish(&mut app);
+    assert_eq!(app.session.last_export_job(), 1);
     let bytes = std::fs::read(pdf).unwrap();
     assert!(String::from_utf8_lossy(&bytes).contains("/Encrypt"), "the file is protected");
 }
@@ -240,10 +275,14 @@ fn passwords_are_kept_nowhere() {
     set(&mut app, CONFIRMED, json!([SECRET, ""]));
     set(&mut app, crate::export_jobs::EXPORT_PATH, json!(blocked.to_string_lossy()));
     let _ = confirm(&mut app);
-    app.settle_dialogs();
+    finish(&mut app);
     assert!(app.ui.pdf_export.thumbnails, "the settings were kept");
     assert!(!serde_json::to_string(&app.ui).unwrap().contains(SECRET), "ui.json");
-    let back = app.ui.dialog.as_ref().filter(|d| d.id == ID).expect("the failed export brings its dialog back");
+    // Export Options… of the failed export.
+    let job = app.session.last_export_job();
+    app.run("app.exportOptions", json!({"id": job})).unwrap();
+    let back = draft(&app);
+    assert_eq!(back.id, ID);
     assert!(!serde_json::to_string(back).unwrap().contains(SECRET));
     confirm(&mut app).unwrap_err();
     assert_eq!(draft(&app).s("section"), "security", "it doesn't go on without the password");
@@ -291,7 +330,7 @@ fn a_missed_standard_is_asked_about() {
         let mut h = kit::harness(app);
         assert!(kit::shows(&h, "No trim box."), "the problems are listed");
         kit::click(&mut h, BUTTON, if create { "Create Non-Compliant File" } else { "Cancel Export" }, 0);
-        h.state_mut().settle_dialogs();
+        finish(h.state_mut());
         assert_eq!(pdf.exists(), create);
         assert_eq!(kit::draft(&h).id, meanwhile);
     }
@@ -309,7 +348,7 @@ fn a_changed_preset_is_remembered_as_that_preset_modified() {
     d.fields.insert("exportLayers".into(), json!("all"));
     d.fields.insert("pages".into(), json!("1"));
     confirm(&mut app).unwrap();
-    app.settle_dialogs();
+    finish(&mut app);
     let kept = &app.ui.pdf_export;
     assert_eq!((kept.preset.as_str(), kept.preset_held.as_str()), ("Custom", "Commercial Printing"));
     assert!(kept.fast_web_view && kept.export_layers == "all");
@@ -345,7 +384,7 @@ fn an_edit_marks_the_preset_as_modified_until_it_is_undone() {
     assert!(!modified(&h));
     kit::click(&mut h, CHECK, "Tagged PDF", 0);
     kit::click(&mut h, BUTTON, "Export", 0);
-    h.state_mut().settle_dialogs();
+    finish(h.state_mut());
     assert!(std::fs::read(pdf).unwrap().starts_with(b"%PDF"));
     let kept = &h.state().ui.pdf_export;
     assert_eq!((kept.standard.as_str(), kept.tagged), ("x4", false));
@@ -373,13 +412,11 @@ fn the_compression_rows_edit_their_class() {
     let mut h = kit::harness_sized(app, egui::vec2(1000.0, 1600.0));
     show_section(&mut h, "compression");
     // The classes in their order: color, grayscale, monochrome.
-    kit::click(&mut h, COMBO, "Compression", 1);
-    kit::click_first(&mut h, "ZIP");
+    kit::pick(&mut h, "Compression, Grayscale Images", "ZIP");
     assert_eq!((kit::draft(&h).s("colorCompression"), kit::draft(&h).s("grayCompression")), ("auto".to_owned(), "zip".to_owned()));
     assert!(!kit::disabled(&h, COMBO, "Quality", 0) && kit::disabled(&h, COMBO, "Quality", 1));
     kit::type_and_commit(&mut h, "to", 0, "200");
     assert_eq!(kit::draft(&h).s("colorPpi"), "200");
-    assert!(!kit::shows(&h, "JPEG 2000"), "a codec the writer doesn't have isn't offered");
 }
 
 /// The note about a destination that isn't loaded stays while the working CMYK stands in for it, whatever else is
@@ -483,7 +520,7 @@ fn book_export_of_several_documents_disables_what_a_merge_cannot_keep() {
     assert!(kit::disabled(&h, COMBO, "Standard", 0));
     assert!(kit::disabled(&h, CHECK, "Tagged PDF", 0));
     show_section(&mut h, "advanced");
-    assert!(!kit::disabled(&h, COMBO, "Flattener preset", 0), "the flattener preset still works");
+    assert!(!kit::disabled(&h, COMBO, "Transparency Flattener", 0), "the flattener preset still works");
     kit::click(&mut h, BUTTON, "Export", 0);
     h.state_mut().settle_dialogs();
     assert!(std::fs::read(pdf).unwrap().starts_with(b"%PDF"));

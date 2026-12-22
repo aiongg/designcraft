@@ -98,6 +98,7 @@ fn pdf_export_asks_about_a_modified_link_before_the_file() {
     app.ui.dialog.as_mut().unwrap().fields.insert("action".into(), json!("update"));
     confirm(&mut app).unwrap();
     app.settle_dialogs();
+    app.session.wait_for_exports();
     let rows = app.session.execute("links.list", &json!({})).unwrap();
     assert_eq!(rows[0]["status"], "ok", "Update and Continue updates the link: {rows:?}");
     assert!(pdf.exists(), "and goes on to the save step and the export: {:?}", app.ui.status);

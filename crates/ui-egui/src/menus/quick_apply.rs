@@ -465,6 +465,10 @@ const NOT_SEARCHED: &[&str] = &[
     "app.exportOptions",
     "app.exportDetails",
     "app.exportReveal",
+    // The open Export PDF dialog's buttons, and the file it shows after exporting.
+    "app.saveExportSummary",
+    "app.loadExportProfile",
+    "app.openFile",
     // A style panel's group and file commands: each acts on the kind of the panel it is run from.
     "app.saveStyles",
     "app.newStyleGroup",

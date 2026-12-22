@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::DesignApp;
-use crate::app::file_dialogs::{Bound, with_path};
+use crate::app::file_dialogs::Bound;
 use designcraft_engine::cmd::prefs::DOCUMENT_DEFAULT_KEYS;
 
 mod cell_options_form;

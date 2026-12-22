@@ -30,7 +30,9 @@ mod questions;
 mod tests;
 mod view;
 
-use model::{CONFIRMED, CUSTOM, book_chapter_counts, book_export_merges, book_export_range, keep_merge_options_off, pdf_export_pages, pdf_export_params};
+use model::{
+    CONFIRMED, CUSTOM, book_chapter_counts, book_export_merges, book_export_range, keep_merge_options_off, pdf_export_pages, pdf_export_params,
+};
 pub(super) use questions::{HeldExport, PASSWORDS_FORM, PASSWORDS_ID, STANDARD_FORM, STANDARD_ID, confirm_passwords, confirm_standard};
 pub(super) use view::show;
 
@@ -323,16 +325,12 @@ fn remember(app: &mut DesignApp, d: &Dialog) {
     }
 }
 
-/// The export has ended: a file that misses its standard is asked about, and one that was written is remembered by name
-/// and shown when that was asked for. The document may have been closed meanwhile.
+/// The export has ended: a file that misses its standard is asked about, and one that was written is shown when that was
+/// asked for. The document may have been closed meanwhile.
 fn exported(app: &mut DesignApp, done: ExportDone) {
     let ExportDone { request, path, document, end } = done;
-    let open = app.session.active().is_some_and(|st| st.uid == document);
     match end {
         ExportEnd::Written(result) => {
-            if open {
-                app.remember_pdf_export_name(&path);
-            }
             if let Some(skipped) = result["skippedHidden"].as_u64().filter(|n| *n > 0) {
                 app.status(tr(&app.ui.language, "{n} pages on hidden spreads were left out.").replace("{n}", &skipped.to_string()));
             }
@@ -341,7 +339,10 @@ fn exported(app: &mut DesignApp, done: ExportDone) {
                 view_file(app, first.unwrap_or(&path));
             }
         }
-        ExportEnd::NeedsDecision(result) if open => questions::ask_standard(app, HeldExport { request, path, document }, &result),
+        // The export would run again on the document as it is, so without it there is nothing to ask.
+        ExportEnd::NeedsDecision(result) if app.session.documents().iter().any(|st| st.uid == document) => {
+            questions::ask_standard(app, HeldExport { request, path, document }, &result);
+        }
         ExportEnd::NeedsDecision(result) => {
             let standard = result["standard"].as_str().and_then(designcraft_engine::separations::Standard::parse).unwrap_or_default();
             app.status(tr(&app.ui.language, "The file doesn't meet {standard}: nothing was written.").replace("{standard}", standard.label()));
@@ -350,8 +351,12 @@ fn exported(app: &mut DesignApp, done: ExportDone) {
     }
 }
 
-/// View PDF after Exporting. The file is written, so a viewer that doesn't open is only said.
+/// View PDF after Exporting. The file is written, so a viewer that doesn't open is only said. Where files can't be opened
+/// the dialog has no such option, and one remembered does nothing.
 fn view_file(app: &mut DesignApp, path: &str) {
+    if app.services.open_path.is_none() {
+        return;
+    }
     if let Err(e) = app.run("app.openFile", json!({"path": path})) {
         app.status_error("Export PDF", e);
     }

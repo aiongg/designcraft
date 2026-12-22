@@ -1,17 +1,14 @@
-//! What the Export PDF dialog's fields mean, in one place: as the settings of the shared Save PDF dialog
+//! What the Export PDF dialog's fields mean, in one place: as the settings the shared Save PDF dialog's own rows edit
 //! (`PdfSettings`), as the parameters of `file.exportPdf`, and as a preset's parameters give them.
 //!
 //! `Dialog.fields` holds every value once, under the names the saved settings (`UiState.pdf_export`) and automation
-//! use. [`settings`] reads the shared dialog's settings from them and [`write`] puts back what its rows changed; its
-//! own rows (pages, spreads, layers, marks) edit the fields themselves.
-//!
-//! Three things have other names or defaults here than in the shared dialog, and these win: the standards' ids (`x1a`
-//! for `pdfX1a`), the version a standard starts with (an empty `compatibility` is the engine's default for the
-//! standard), and the flattener (`""` for none, `high` for High Resolution).
+//! use, and as the command takes it (`x1a`, `1.4`, `high`). This app's own rows edit the fields themselves. The shared
+//! dialog's rows edit the settings [`settings`] makes from them, and [`write`] puts back what they changed. The
+//! settings also mirror the standard, version and codecs, which the shared rows go by; a change there is not read back.
 
 use craft_pdf::settings::{
-    Changes, Choice, ColorConversion, Compatibility, Downsample, ImageCodec, ImageCompression, JpegQuality, MonoCodec, MonoCompression, PdfSettings,
-    Printing, ProfileInclusion, Standard,
+    Changes, Choice, ColorConversion, Compatibility, Downsample, ImageCodec, ImageCompression, JpegQuality, MonoCompression, PdfSettings, Printing,
+    Standard,
 };
 use designcraft_engine::cmd::{PdfState, Unavailable, pdf_unavailable};
 use designcraft_engine::separations::Standard as EngineStandard;
@@ -32,19 +29,14 @@ pub(super) const CONFIRMED: &str = "passwordsConfirmed";
 /// The `preset` of a dialog whose values come from no preset.
 pub(super) const CUSTOM: &str = "Custom";
 
-/// How the shared dialog's settings name flattener settings of this export's own.
-pub(super) const CUSTOM_FLATTENER: &str = "[Custom]";
-
-/// The built-in flattener presets: the fields' id and the shared dialog's name.
-const FLATTENERS: [(&str, &str); 4] = [("", "None"), ("high", "High Resolution"), ("medium", "Medium Resolution"), ("low", "Low Resolution")];
-
 /// The image classes of Export PDF › Compression: field prefix and caption.
 pub(in crate::dialogs) const PDF_IMAGE_CLASSES: [(&str, &str); 3] =
     [("color", "Color Images"), ("gray", "Grayscale Images"), ("mono", "Monochrome Images")];
 
-/// The settings this app keeps beside the shared dialog's, which a preset fills too: the field, the section of its row
-/// and its label.
-pub(super) const HOST_KEYS: [(&str, &str, &str); 17] = [
+/// The settings with a row of this app's own that a preset fills: the field, the section of its row and its label.
+pub(super) const HOST_KEYS: [(&str, &str, &str); 25] = [
+    ("standard", "general", "Standard"),
+    ("compatibility", "general", "Compatibility"),
     ("spreads", "general", "Spreads"),
     ("view", "general", "View"),
     ("pageLayout", "general", "Layout"),
@@ -55,6 +47,9 @@ pub(super) const HOST_KEYS: [(&str, &str, &str); 17] = [
     ("guides", "general", "Visible Guides and Grids"),
     ("includeHiddenSpreads", "general", "Include Hidden Spreads"),
     ("tagged", "general", "Tagged PDF"),
+    ("colorCompression", "compression", "Color Images: Compression"),
+    ("grayCompression", "compression", "Grayscale Images: Compression"),
+    ("monoCompression", "compression", "Monochrome Images: Compression"),
     ("cropToFrames", "compression", "Crop Image Data to Frames"),
     ("bleed", "marks", "Include document bleed"),
     ("marksCrop", "marks", "Crop Marks"),
@@ -62,7 +57,13 @@ pub(super) const HOST_KEYS: [(&str, &str, &str); 17] = [
     ("marksPageInfo", "marks", "Page Information"),
     ("marksWeight", "marks", "Weight:"),
     ("marksOffset", "marks", "Offset:"),
+    ("destination", "output", "Destination"),
+    ("profiles", "output", "Profile Inclusion Policy"),
+    ("flatten", "advanced", "Transparency Flattener"),
 ];
+
+/// What belongs to one export: no preset sets it.
+const JOB_KEYS: [&str; 6] = ["preset", "separateFiles", "fileSuffix", "viewAfter", "askStandard", "useDocName"];
 
 /// The options a merge of several documents doesn't take beside tagging and passwords; the shared dialog's paths and the
 /// fields have one name.
@@ -139,7 +140,7 @@ fn shared_standard(id: &str) -> Standard {
 }
 
 /// The id `file.exportPdf` takes for `standard`: the shared one without its `pdf` (`x1a` for `pdfX1a`).
-pub(super) fn standard_id(standard: Standard) -> String {
+fn standard_id(standard: Standard) -> String {
     let id = standard.id();
     id.strip_prefix("pdf").unwrap_or(id).to_ascii_lowercase()
 }
@@ -174,16 +175,21 @@ pub(super) fn protected(d: &Dialog) -> bool {
     PASSWORDS.iter().any(|key| !d.s(key).is_empty()) || PASSWORD_SWITCHES.iter().any(|key| d.b(key))
 }
 
-/// Brings the options that a standard, version or conversion just chosen rules out back in line, as the command would
-/// refuse them. The reason when it takes no password: any typed is gone, and its row greyed, so this has to be said.
+/// A standard, version or conversion was just chosen, in its row or by automation: the version is left to the standard
+/// where the chosen one doesn't fit it or is its default, and what can't go with the choice is turned off, as the command would
+/// refuse it. The reason when it takes no password: any typed is gone, and its row greyed, so this has to be said.
 pub(super) fn settle(d: &mut Dialog) -> Option<String> {
     let standard = EngineStandard::parse(&d.s("standard")).unwrap_or_default();
-    if Compatibility::from_id(&d.s("compatibility")).is_some_and(|version| !standard.versions().contains(&version)) {
+    let fits = |version| standard.versions().contains(&version) && version != standard.default_version();
+    if Compatibility::from_id(&d.s("compatibility")).is_some_and(|version| !fits(version)) {
         d.fields.insert("compatibility".into(), json!(""));
     }
     let rules = pdf_unavailable(&state(d));
     if standard != EngineStandard::None && rules.iter().any(|rule| rule.key == "createLayers") {
         d.fields.insert("createLayers".into(), json!(false));
+    }
+    if rules.iter().any(|rule| rule.key == "tagged" && rule.value.is_none()) {
+        d.fields.insert("tagged".into(), json!(false));
     }
     let profiles = d.s("profiles");
     if rules.iter().any(|rule| rule.key == "output.profiles" && rule.value == Some(profiles.as_str())) {
@@ -256,15 +262,6 @@ fn image_settings(d: &Dialog, class: &str) -> ImageCompression {
     }
 }
 
-/// The shared dialog's name for the draft's flattener.
-fn flattener_name(d: &Dialog) -> String {
-    if d.fields.get("flatten").is_some_and(Value::is_object) {
-        return CUSTOM_FLATTENER.to_owned();
-    }
-    let chosen = d.s("flatten");
-    FLATTENERS.iter().find(|(id, _)| *id == chosen).map_or(chosen, |(_, name)| (*name).to_owned())
-}
-
 /// The settings of the shared dialog the fields stand for. A field that doesn't read shows its default and keeps what
 /// it holds until its row is edited, so the command, not this, decides what it means.
 pub(super) fn settings(d: &Dialog) -> PdfSettings {
@@ -276,7 +273,6 @@ pub(super) fn settings(d: &Dialog) -> PdfSettings {
         view_after_saving: d.b("viewAfter"),
         create_layers: d.b("createLayers"),
         include_non_printing: d.b("includeNonPrinting"),
-        flattener_preset: flattener_name(d),
         ..Default::default()
     };
     s.compression.color = image_settings(d, "color");
@@ -286,12 +282,14 @@ pub(super) fn settings(d: &Dialog) -> PdfSettings {
         downsample: Downsample::from_id(&d.s("monoDownsample")).unwrap_or_default(),
         ppi,
         above_ppi: number(d, "monoAbove", ppi * 1.5),
-        compression: MonoCodec::from_id(&d.s("monoCompression")).unwrap_or_default(),
+        ..Default::default()
     };
     s.compression.compress_text = d.b("compressText");
     s.output.conversion = ColorConversion::from_id(&d.s("colorConversion")).unwrap_or_default();
-    s.output.destination = d.s("destination");
-    s.output.profiles = ProfileInclusion::from_id(&d.s("profiles"));
+    // Without a conversion there is no destination to check; the field keeps it for when there is one again.
+    if s.output.conversion != ColorConversion::None {
+        s.output.destination = d.s("destination");
+    }
     s.output.output_intent = d.s("outputIntent");
     s.output.output_condition = d.s("outputCondition");
     s.output.output_condition_id = d.s("outputConditionId");
@@ -308,25 +306,18 @@ pub(super) fn settings(d: &Dialog) -> PdfSettings {
     s
 }
 
-/// The fields that hold `s`.
+/// The fields the shared dialog's own rows edit, as `s` has them.
 fn fields(s: &PdfSettings) -> Vec<(String, Value)> {
-    let standard = standard_id(s.standard);
-    let version = if s.compatibility == default_version(&standard) { "" } else { s.compatibility.id() };
-    let flattener = FLATTENERS.iter().find(|(_, name)| *name == s.flattener_preset).map_or(s.flattener_preset.as_str(), |(id, _)| *id);
     let mut out: Vec<(String, Value)> = Vec::new();
     for (class, image) in [("color", &s.compression.color), ("gray", &s.compression.gray)] {
         out.push((format!("{class}Downsample"), json!(image.downsample.id())));
         out.push((format!("{class}Ppi"), json!(image.ppi.to_string())));
         out.push((format!("{class}Above"), json!(image.above_ppi.to_string())));
-        out.push((format!("{class}Compression"), json!(image.compression.id())));
         out.push((format!("{class}Quality"), json!(image.quality.id())));
     }
     let mono = &s.compression.mono;
     let (output, security) = (&s.output, &s.security);
     let one = [
-        ("standard", json!(standard)),
-        ("compatibility", json!(version)),
-        ("flatten", json!(flattener)),
         ("thumbnails", json!(s.thumbnails)),
         ("fastWebView", json!(s.fast_web_view)),
         ("viewAfter", json!(s.view_after_saving)),
@@ -335,11 +326,8 @@ fn fields(s: &PdfSettings) -> Vec<(String, Value)> {
         ("monoDownsample", json!(mono.downsample.id())),
         ("monoPpi", json!(mono.ppi.to_string())),
         ("monoAbove", json!(mono.above_ppi.to_string())),
-        ("monoCompression", json!(mono.compression.id())),
         ("compressText", json!(s.compression.compress_text)),
         ("colorConversion", json!(output.conversion.id())),
-        ("destination", json!(output.destination)),
-        ("profiles", json!(output.profiles.map_or("", ProfileInclusion::id))),
         ("outputIntent", json!(output.output_intent)),
         ("outputCondition", json!(output.output_condition)),
         ("outputConditionId", json!(output.output_condition_id)),
@@ -357,16 +345,12 @@ fn fields(s: &PdfSettings) -> Vec<(String, Value)> {
     out
 }
 
-/// Puts what changed from `before` to `after` in the fields.
+/// Puts what the shared dialog's rows changed from `before` to `after` in the fields.
 pub(super) fn write(d: &mut Dialog, before: &PdfSettings, after: &PdfSettings) {
     for ((key, was), (_, now)) in fields(before).into_iter().zip(fields(after)) {
         if was != now {
             d.fields.insert(key, now);
         }
-    }
-    // A standard that doesn't take the version chosen brings its own, which is the engine's, not the shared dialog's.
-    if before.standard != after.standard && !after.standard.allows(before.compatibility) {
-        d.fields.insert("compatibility".into(), json!(""));
     }
 }
 
@@ -707,23 +691,13 @@ pub(super) fn preset_draft(name: &str) -> Option<Dialog> {
 }
 
 /// Fills every setting from preset `preset`: what it names, and any other option at its default. What belongs to the job
-/// stays (pages, separate files, viewing the file, the question about the standard). [`CUSTOM`] and any unknown name
+/// stays ([`JOB_KEYS`], pages, title). [`CUSTOM`] and any unknown name
 /// change nothing.
 pub(in crate::dialogs) fn apply_pdf_preset(d: &mut Dialog, preset: &str) {
     let Some(filled) = preset_draft(preset) else { return };
-    apply_host_keys(d, &filled);
-    d.fields.extend(fields(&settings_of_job(&filled)).into_iter().filter(|(key, _)| key != "viewAfter"));
+    d.fields.extend(filled.fields.into_iter().filter(|(key, _)| !JOB_KEYS.contains(&key.as_str())));
     clear_passwords(d);
     d.fields.insert("preset".into(), json!(preset));
-}
-
-/// Fills the settings the shared dialog doesn't hold from `filled`.
-fn apply_host_keys(d: &mut Dialog, filled: &Dialog) {
-    for (key, _, _) in HOST_KEYS {
-        if let Some(value) = filled.fields.get(key) {
-            d.fields.insert(key.into(), value.clone());
-        }
-    }
 }
 
 /// The settings a preset is compared by: without the passwords and without viewing the file, which no preset holds.
