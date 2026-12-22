@@ -38,13 +38,16 @@ fn swatch_kind_of(w: &Swatch) -> &'static str {
 }
 
 /// Swatch Options for `name`, of the document or with none open of the default swatches: its name, and what its kind
-/// lets the user change. `was` keeps the fields it opens with, so OK sends only what changed.
+/// lets the user change. A swatch a placed graphic defines is `placed`: only its type and varnish setting can change,
+/// which the status line says. `was` keeps the fields it opens with, so OK sends only what changed.
 pub fn open_swatch_options(app: &mut DesignApp, name: &str) -> Result<(), String> {
     let (doc, _) = crate::panels::swatches::shown(app);
     let w = doc.swatch(name).ok_or_else(|| format!("no swatch `{name}`"))?;
+    let placed = w.imported && doc.placed_spot_swatches().contains(name);
     let mut f = Map::new();
     f.insert("name".into(), json!(name));
     f.insert("swatchName".into(), json!(name));
+    f.insert("placed".into(), json!(placed));
     f.insert("locked".into(), json!(w.locked));
     f.insert("kind".into(), json!(swatch_kind_of(w)));
     match &w.value {
@@ -64,6 +67,9 @@ pub fn open_swatch_options(app: &mut DesignApp, name: &str) -> Result<(), String
     }
     let mut d = swatch_forms::bound(app, swatch_forms::OPTIONS_ID, f);
     d.fields.insert("was".into(), Value::Object(d.fields.clone()));
+    if placed {
+        swatch_forms::say(&mut d, "This color comes from a placed graphic. Only its type and varnish setting can be changed.".to_owned());
+    }
     app.ui.dialog = Some(d);
     Ok(())
 }
@@ -73,7 +79,9 @@ fn options_params(app: &DesignApp, d: &Dialog) -> Result<Map<String, Value>, Ref
     let changed = |key: &str| d.fields.get("was").is_none_or(|was| was.get(key) != d.fields.get(key));
     let mut p = Map::new();
     let kind = d.s("kind");
-    if !d.b("locked") && !name_follows_color(d) {
+    // The command refuses any other field of a swatch a placed graphic defines.
+    let placed = d.b("placed");
+    if !d.b("locked") && !placed && !name_follows_color(d) {
         let (doc, _) = crate::panels::swatches::shown(app);
         let own = d.s("name");
         let to = check_name(app, &doc, d, Some(&own))?;
@@ -83,7 +91,8 @@ fn options_params(app: &DesignApp, d: &Dialog) -> Result<Map<String, Value>, Ref
     }
     match kind.as_str() {
         "color" | "paper" => {
-            if changed("color")
+            if !placed
+                && changed("color")
                 && let Some(c) = draft_color(d)
             {
                 p.insert("color".into(), json!(c));
@@ -92,7 +101,7 @@ fn options_params(app: &DesignApp, d: &Dialog) -> Result<Map<String, Value>, Ref
                 if changed("colorType") {
                     p.insert("spot".into(), json!(is_spot(d)));
                 }
-                if changed("nameWithValue") || !p.is_empty() {
+                if !placed && (changed("nameWithValue") || !p.is_empty()) {
                     p.insert("nameWithValue".into(), json!(name_follows_color(d)));
                 }
                 // The command clears the flag of a swatch that stops being a spot ink.

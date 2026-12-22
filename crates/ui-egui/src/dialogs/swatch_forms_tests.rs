@@ -185,6 +185,26 @@ fn swatch_options_gives_a_tint_another_base() {
     assert_eq!(kit::undo_steps(&h), steps + 1);
 }
 
+/// A swatch a placed graphic defines takes another type and nothing else: OK sends the type alone, which the command
+/// refuses with any other field.
+#[test]
+fn swatch_options_of_a_placed_swatch_sends_only_its_type() {
+    let mut app = app();
+    crate::panels::swatches::spot_tests::place_ink(&mut app, "Gold", [0.0, 0.3, 1.0, 0.0]);
+    crate::dialogs::open_swatch_options(&mut app, "Gold").unwrap();
+    let mut h = kit::harness(app);
+    let before = swatch(&h, "Gold");
+    assert!(kit::shows(&h, "This color comes from a placed graphic. Only its type and varnish setting can be changed."));
+    assert!(kit::disabled(&h, FIELD, "Swatch Name", 0) && kit::disabled(&h, FIELD, "C", 0));
+    kit::pick(&mut h, "Color Type", "Process");
+    kit::click(&mut h, BUTTON, "OK", 0);
+    assert!(!is_open(&h), "{}", kit::draft(&h).s("status"));
+    let sent: Vec<Value> = kit::journal(&h, "swatch.options").into_iter().map(|(_, params)| params).collect();
+    assert_eq!(sent, [json!({"name": "Gold", "spot": false})]);
+    let SwatchValue::Color { color, .. } = before.value else { panic!("{before:?}") };
+    assert_eq!(swatch(&h, "Gold").value, SwatchValue::Color { color, color_type: ColorType::Process });
+}
+
 /// A kind of swatch this build has no fields for is shown, not edited.
 #[test]
 fn a_kind_the_dialog_does_not_know_has_ok_off() {
