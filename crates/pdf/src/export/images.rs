@@ -1,12 +1,11 @@
+use super::crop::{Crop, Visible};
 #[cfg(test)]
 use super::metadata::civil;
 #[cfg(test)]
 use super::pipeline::export_pdf_with_report;
-use super::{Affine, Image, krilla};
+use super::{Affine, Image, PdfVersion, krilla};
 #[cfg(test)]
-use super::{
-    AssetId, Cache, Content, Document, Exporter, Item, PageSettings, PdfOptions, PdfVersion, Rect, Size, Standard, Writer, registration_tests,
-};
+use super::{AssetId, Cache, Content, Document, Exporter, Item, PageSettings, PdfOptions, Rect, Size, Standard, Writer, registration_tests};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -24,11 +23,19 @@ pub(super) struct ConvertedImage {
 pub(super) struct OrientedImage {
     pub(super) image: Image,
     pub(super) orientation: u16,
+    /// The part of the placed image it is, when it was cropped (it is upright then).
+    pub(super) crop: Option<Crop>,
 }
 
 impl OrientedImage {
-    pub(super) fn upright(image: Image) -> Self {
-        Self { image, orientation: 1 }
+    /// The part `crop` keeps of an upright image, or all of it.
+    pub(super) fn part(image: Image, crop: Option<Crop>) -> Self {
+        Self { image, orientation: 1, crop }
+    }
+
+    /// The pixels of file `data` as they are, keeping its orientation.
+    fn stored(image: Image, data: &[u8]) -> Self {
+        Self { image, orientation: designcraft_images::orientation(data), crop: None }
     }
 }
 
@@ -60,6 +67,8 @@ pub(super) const CMYK_FALLBACK_CONVERTED_WARNING: &str =
 /// An image Output colour conversion couldn't decode (or one past the decoding budget) goes in
 /// as it is.
 pub(super) const DOWNSAMPLE_SKIPPED_WARNING: &str = "not downsampled: resampling an image this large needs more memory than an export may use";
+pub(super) const MONO_CODEC_UNUSED_WARNING: &str =
+    "downsampling made this black-and-white image gray, so it is compressed with ZIP: use Subsample to keep it black and white";
 pub(super) const UNCONVERTED_WARNING: &str = "not converted to the Output destination (it couldn't be decoded for it), so it keeps its own colours";
 
 /// A placed PDF or SVG in an export with an Output conversion: drawn as it is.
@@ -68,8 +77,9 @@ pub(super) const UNCONVERTED_VECTORS_WARNING: &str =
 
 /// A conversion's identity: the bytes converted, the placed width (as `f64` bits) Compression
 /// sized it for, so an image downsampled for a small placement is never reused for a larger one,
-/// and its Image Color Settings ([`ImageColour::key`], 0 for the file as stored).
-pub(super) type ImageContentKey = (Arc<Vec<u8>>, Option<u64>, u64);
+/// its Image Color Settings ([`ImageColour::key`], 0 for the file as stored), and the part of it
+/// that shows ([`Visible::key`]) when it is cropped to its frames.
+pub(super) type ImageContentKey = (Arc<Vec<u8>>, Option<u64>, u64, Option<[u64; 4]>);
 
 #[cfg(not(test))]
 pub(super) type ImageContentCache = HashMap<ImageContentKey, ConvertedImage>;
@@ -204,11 +214,23 @@ pub(super) fn jpeg(data: krilla::Data, icc: impl FnOnce() -> Option<Vec<u8>>, mo
 }
 
 pub(super) fn lossless(data: &Arc<Vec<u8>>, fmt: Option<craft_image_codecs::Format>, mode: RasterMode) -> Option<OrientedImage> {
+    lossless_part(data, fmt, mode, None)
+}
+
+/// [`lossless`] of the part `crop` keeps. A PNG, GIF or WebP goes on as a PNG of that part.
+fn lossless_part(data: &Arc<Vec<u8>>, fmt: Option<craft_image_codecs::Format>, mode: RasterMode, crop: Option<Crop>) -> Option<OrientedImage> {
     if designcraft_images::too_large_to_decode(data) {
         return None;
     }
     let i = mode.interpolate;
     let direct_format = matches!(fmt, Some(craft_image_codecs::Format::Png | craft_image_codecs::Format::Gif | craft_image_codecs::Format::WebP));
+    if direct_format
+        && let Some(crop) = crop
+        && let Some(png) = crop.png(data)
+    {
+        let part = lossless(&Arc::new(png), Some(craft_image_codecs::Format::Png), mode)?;
+        return Some(OrientedImage::part(part.image, Some(crop)));
+    }
     let own_icc = if mode.tag_rgb { embedded_icc(data) } else { None };
     let will_tag_srgb = mode.tag_rgb && !is_grey(data) && !(direct_format && own_icc.as_deref().is_some_and(|p| mode.accepts_rgb_icc(p)));
     // krilla reads PNG, GIF and WebP lazily: a damaged file is accepted here and fails the whole
@@ -220,6 +242,7 @@ pub(super) fn lossless(data: &Arc<Vec<u8>>, fmt: Option<craft_image_codecs::Form
         designcraft_images::decode_rgba(data)?
     };
     let direct = match fmt {
+        _ if crop.is_some() => None,
         Some(craft_image_codecs::Format::Png | craft_image_codecs::Format::Gif | craft_image_codecs::Format::WebP) if will_tag_srgb => None,
         Some(craft_image_codecs::Format::Png) => Image::from_png(data.clone().into(), i).ok(),
         Some(craft_image_codecs::Format::Gif) => Image::from_gif(data.clone().into(), i).ok(),
@@ -227,14 +250,18 @@ pub(super) fn lossless(data: &Arc<Vec<u8>>, fmt: Option<craft_image_codecs::Form
         _ => None,
     };
     if let Some(image) = direct {
-        return Some(OrientedImage { image, orientation: designcraft_images::orientation(data) });
+        return Some(OrientedImage::stored(image, data));
     }
-    decoded(data, rgba, mode, own_icc.as_deref().filter(|_| !will_tag_srgb)).map(OrientedImage::upright)
+    decoded(data, rgba, mode, own_icc.as_deref().filter(|_| !will_tag_srgb), crop).map(|image| OrientedImage::part(image, crop))
 }
 
-/// [`lossless`] for a file krilla doesn't take as it is: its decoded, upright pixels.
-fn decoded(data: &[u8], rgba: image::RgbaImage, mode: RasterMode, own_icc: Option<&[u8]>) -> Option<Image> {
+/// [`lossless_part`] for a file krilla doesn't take as it is: its decoded, upright pixels.
+fn decoded(data: &[u8], rgba: image::RgbaImage, mode: RasterMode, own_icc: Option<&[u8]>, crop: Option<Crop>) -> Option<Image> {
     let i = mode.interpolate;
+    let cut = |img: image::RgbaImage| match crop {
+        Some(crop) => crop.rgba(&img),
+        None => Some(img),
+    };
     // A grey TIFF, BMP… stays DeviceGray, as a grey PNG or JPEG does (#1426); so does a grey or
     // bitmap file only `designcraft_images` reads (a PSD), from its neutral composite.
     // A grey PSD with a grey profile keeps its own values and carries the profile, as a grey TIFF
@@ -242,17 +269,18 @@ fn decoded(data: &[u8], rgba: image::RgbaImage, mode: RasterMode, own_icc: Optio
     if let Some((raw, icc)) = designcraft_images::decode_grey_psd_with_profile(data).filter(|(_, icc)| is_grey_icc(icc))
         && let Some(grey) = GreyImage::from_neutral(&raw)
     {
-        return Image::from_custom(GreyImage { icc: Some(Arc::new(icc)), ..grey }, i).ok();
+        return Image::from_custom(GreyImage { icc: Some(Arc::new(icc)), ..grey }.cropped(crop)?, i).ok();
     }
     if let Some(grey) = GreyImage::new(data).or_else(|| is_grey(data).then(|| GreyImage::from_neutral(&rgba)).flatten()) {
-        return Image::from_custom(grey, i).ok();
+        return Image::from_custom(grey.cropped(crop)?, i).ok();
     }
     // TIFF, BMP, PSD composites… and, with `tag_rgb`, untagged RGB.
     if mode.tag_rgb {
         let rgba =
             if let Some(icc) = own_icc.filter(|p| needs_srgb_conversion(p)) { designcraft_images::decode_rgb_to_srgb(data, icc)? } else { rgba };
-        return SrgbImage::new(rgba).and_then(|img| Image::from_custom(img, i).ok());
+        return SrgbImage::new(cut(rgba)?).and_then(|img| Image::from_custom(img, i).ok());
     }
+    let rgba = cut(rgba)?;
     let (w, h) = rgba.dimensions();
     Some(Image::from_rgba8(rgba.into_raw(), w, h))
 }
@@ -316,10 +344,10 @@ fn cmyk_inks(r: designcraft_images::CmykRaster, icc: Option<Vec<u8>>, mode: Rast
     let quality = class_quality(&c.settings.color, false, false);
     let conv = c.to_cmyk.as_deref().and_then(|v| v.cmyk_transform(None));
     let marked = icc.is_some();
-    cmyk_image(r, icc, Some(&plan), quality, conv.as_deref(), mode, marked).map(OrientedImage::upright)
+    cmyk_image(r, icc, Some(&plan), quality, conv.as_deref(), mode, marked).map(|image| OrientedImage::part(image, plan.crop))
 }
 
-/// A CMYK JPEG: passed through (its inks as they are) unless it is downsampled or converted into
+/// A CMYK JPEG: passed through (its inks as they are) unless it is downsampled, cropped or converted into
 /// another CMYK destination, from its own CMYK profile or else working CMYK; then decoded and
 /// written again, at the colour class's quality or lossless. Inks that aren't converted keep the
 /// JPEG's own CMYK profile.
@@ -332,7 +360,7 @@ fn cmyk_jpeg(data: &Arc<Vec<u8>>, mode: RasterMode, c: &Compression) -> Option<O
         return pass();
     };
     let plan = c.plan(Class::Color, px, true);
-    if plan.target().is_none() && conv.is_none() {
+    if plan.leaves_pixels(true) && conv.is_none() {
         return pass();
     }
     let decoded = if designcraft_images::too_large_to_decode(data) { None } else { designcraft_images::decode_cmyk_jpeg(data) };
@@ -341,10 +369,11 @@ fn cmyk_jpeg(data: &Arc<Vec<u8>>, mode: RasterMode, c: &Compression) -> Option<O
         return pass();
     };
     let icc = if conv.is_none() { own } else { None };
-    cmyk_image(r, icc, Some(&plan), class_quality(&c.settings.color, false, true), conv.as_deref(), mode, false).map(OrientedImage::upright)
+    cmyk_image(r, icc, Some(&plan), class_quality(&c.settings.color, false, true), conv.as_deref(), mode, false)
+        .map(|image| OrientedImage::part(image, plan.crop))
 }
 
-/// Ink values (working CMYK, or the CMYK profile `icc` when given) as a CMYK image: resampled per
+/// Ink values (working CMYK, or the CMYK profile `icc` when given) as a CMYK image: cropped and resampled per
 /// `plan`, through `conv`, then a CMYK JPEG at `quality` when opaque, else lossless with its alpha.
 /// With `marked`, the JPEG names its profile ([`own_jpeg`]). `None` when the channels don't match
 /// the size.
@@ -361,6 +390,9 @@ fn cmyk_image(
     let pixels = usize::try_from(r.width).ok()?.checked_mul(usize::try_from(r.height).ok()?)?;
     if r.cmyk.len() != pixels.checked_mul(4)? || r.alpha.as_ref().is_some_and(|a| a.len() != pixels) {
         return None;
+    }
+    if let Some(crop) = plan.and_then(|p| p.crop) {
+        r = crop.inks(&r)?;
     }
     if let Some(plan) = plan.filter(|p| p.target().is_some()) {
         // Four 8-bit inks resample as four channels, weighted by alpha when there is one.
@@ -419,6 +451,8 @@ pub(super) struct Compression<'a> {
     pub(super) legacy_jpeg: bool,
     /// The image's widest placed width in points (`None`: not drawn, so never downsampled).
     pub(super) placed: Option<f64>,
+    /// The part of the image that shows, when it is cropped to its frames.
+    pub(super) visible: Option<Visible>,
     /// Output: colour images go into this destination CMYK.
     pub(super) to_cmyk: Option<Arc<crate::color_out::CmykConverter>>,
     /// PDF/A: no CMYK raster goes in, a CMYK JPEG included.
@@ -432,6 +466,9 @@ pub(super) struct Compression<'a> {
     /// Set when a plan left an image at its size because resampling it would pass
     /// [`MAX_RESIZE_SCRATCH`], for the export's warning.
     pub(super) downsample_skipped: std::cell::Cell<bool>,
+    /// Set when a black-and-white picture went in without the fax or run-length codec chosen for
+    /// it, because downsampling made it grey, for the export's warning.
+    pub(super) mono_codec_unused: std::cell::Cell<bool>,
 }
 
 /// The most scratch memory resampling one image may take. Decoding has its own budget; this
@@ -457,21 +494,33 @@ pub(super) enum Class {
     Mono,
 }
 
-/// How a raster goes into the PDF: resampled with `downsample` to `size` when downsampling
-/// applies, and as JPEG at `quality` (`None` = lossless).
+/// How a raster goes into the PDF: cropped to `crop` when that leaves something out, then resampled
+/// with `downsample` to `size` when downsampling applies, and as JPEG at `quality` (`None` = lossless).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct RasterPlan {
+    pub(super) crop: Option<Crop>,
     pub(super) size: Option<(u32, u32)>,
     pub(super) downsample: crate::Downsample,
     pub(super) quality: Option<u8>,
 }
 
 impl RasterPlan {
-    /// `img` resampled to the plan's size: bicubic (Catmull-Rom), average (each target pixel the
+    /// Whether the image keeps the pixels it has. A JPEG that nothing else changes is written again
+    /// for a crop only when that leaves out more than 5 % of its pixels, at the JPEG quality of its
+    /// class; under a lossless class it stays whole, smaller as it is.
+    fn leaves_pixels(&self, source_jpeg: bool) -> bool {
+        self.size.is_none() && self.crop.is_none_or(|c| source_jpeg && !(self.quality.is_some() && c.worthwhile()))
+    }
+
+    /// `img` cropped, and resampled to the plan's size: bicubic (Catmull-Rom), average (each target pixel the
     /// mean of the source pixels it covers) or subsample (nearest pixel). Colour is weighted by
     /// alpha ([`RasterPlan::resample_weighted`]). `None` only when the image's samples don't
     /// match its size.
     pub(super) fn resample(&self, img: image::DynamicImage) -> Option<image::DynamicImage> {
+        let img = match &self.crop {
+            Some(crop) => crop.image(&img)?,
+            None => img,
+        };
         if self.target().is_none() {
             return Some(img);
         }
@@ -582,7 +631,7 @@ pub(super) fn class_quality(class: &crate::ImageCompression, legacy_jpeg: bool, 
 }
 
 impl Compression<'_> {
-    /// The plan for a raster of `px` pixels in `class`; `source_jpeg`: the file is a JPEG.
+    /// The plan for a raster of `px` pixels, uncropped, in `class`; `source_jpeg`: the file is a JPEG.
     /// Monochrome images are always lossless. An image whose resampling would take more than
     /// [`MAX_RESIZE_SCRATCH`] keeps its size, noted in `downsample_skipped`.
     pub(super) fn plan(&self, class: Class, px: (u32, u32), source_jpeg: bool) -> RasterPlan {
@@ -602,24 +651,34 @@ impl Compression<'_> {
             Class::Gray => (s.gray.downsample, s.gray.ppi, s.gray.above_ppi, class_quality(&s.gray, self.legacy_jpeg, source_jpeg)),
             Class::Mono => (s.mono.downsample, s.mono.ppi, s.mono.above_ppi, None),
         };
-        let size = (|| {
+        // Target over source resolution.
+        let scale = (|| {
             if downsample == crate::Downsample::None || !(to.is_finite() && to > 0.0) || px.0 == 0 || px.1 == 0 {
                 return None;
             }
             let placed = self.placed.filter(|w| w.is_finite() && *w > 1e-6)?;
             let ppi = f64::from(px.0) / (placed / 72.0);
-            if !ppi.is_finite() || ppi <= above.max(to) {
-                return None;
-            }
-            let k = to / ppi;
+            (ppi.is_finite() && ppi > above.max(to)).then_some(to / ppi)
+        })();
+        let sized = |(w, h): (u32, u32)| {
+            let k = scale?;
             // Rounded up, so the image keeps at least the class's resolution. The small margin
             // keeps a floating-point error from adding a pixel to an exact size.
             let side = |n: u32| (f64::from(n) * k - 1e-9).ceil().clamp(1.0, f64::from(n)) as u32;
-            let (w, h) = (side(px.0), side(px.1));
-            (w < px.0 || h < px.1).then_some((w, h))
-        })();
-        let skipped = size.is_some_and(|t| resize_scratch(px, t, downsample) > MAX_RESIZE_SCRATCH);
-        (RasterPlan { size: size.filter(|_| !skipped), downsample, quality }, skipped)
+            let size = (side(w), side(h));
+            (size.0 < w || size.1 < h).then_some(size)
+        };
+        // Whether the image is resampled is decided for the whole of it, so a crop doesn't change
+        // the resolution it goes in at.
+        let whole = sized(px);
+        let skipped = whole.is_some_and(|t| resize_scratch(px, t, downsample) > MAX_RESIZE_SCRATCH);
+        let whole = whole.filter(|_| !skipped);
+        let crop = self.visible.and_then(|v| v.crop(px, whole));
+        let size = match crop {
+            Some(c) => whole.and_then(|_| sized(c.size())),
+            None => whole,
+        };
+        (RasterPlan { crop, size, downsample, quality }, skipped)
     }
 }
 
@@ -666,7 +725,7 @@ fn encode_png(img: &image::DynamicImage, grey: bool, icc: Option<Vec<u8>>) -> Op
 
 /// A JPEG passed through as it is, keeping its orientation.
 fn passed_jpeg(data: &Arc<Vec<u8>>, mode: RasterMode) -> Option<OrientedImage> {
-    jpeg(data.clone().into(), || embedded_icc(data), mode).map(|image| OrientedImage { image, orientation: designcraft_images::orientation(data) })
+    jpeg(data.clone().into(), || embedded_icc(data), mode).map(|image| OrientedImage::stored(image, data))
 }
 
 /// `data` decoded by the shared codecs, upright, to 8-bit grey or RGB samples (with alpha when
@@ -696,12 +755,13 @@ fn decode_8bit(data: &[u8]) -> Option<(image::DynamicImage, Option<Vec<u8>>)> {
     Some((out, img.icc))
 }
 
-/// A raster other than a CMYK TIFF per Compression and Output: downsampled when its class asks
-/// for it, converted into the Output destination (colour images), then JPEG at the class's quality
-/// (opaque colour and grey images; CMYK JPEG when converted) or lossless. The class follows the
-/// pixels ([`classify`]), except that an image being converted counts as colour. A JPEG is passed
-/// through unless it is downsampled or converted; a CMYK JPEG keeps its inks (see `cmyk_jpeg`),
-/// except in PDF/A, which takes it as RGB. `None` when the image can't be decoded at all.
+/// A raster other than a CMYK TIFF per Compression and Output: cropped to the part that shows (Crop
+/// Image Data to Frames), downsampled when its class asks for it, converted into the Output destination
+/// (colour images), then JPEG at the class's quality (opaque colour and grey images; CMYK JPEG when
+/// converted) or lossless. The class follows the pixels ([`classify`]), except that an image being
+/// converted counts as colour. A JPEG is passed through unless it is downsampled, cropped
+/// ([`RasterPlan::leaves_pixels`]) or converted; a CMYK JPEG keeps its inks (see `cmyk_jpeg`), except
+/// in PDF/A, which takes it as RGB. `None` when the image can't be decoded at all.
 pub(super) fn raster(data: &Arc<Vec<u8>>, fmt: Option<craft_image_codecs::Format>, mode: RasterMode, c: &Compression) -> Option<OrientedImage> {
     use craft_image_codecs::RasterColorType as T;
     let is_jpeg = fmt == Some(craft_image_codecs::Format::Jpeg);
@@ -727,16 +787,20 @@ pub(super) fn raster(data: &Arc<Vec<u8>>, fmt: Option<craft_image_codecs::Format
     // Output conversion: a colour image goes into the destination CMYK; grey stays grey.
     let converting = conv.is_some() && !header_grey;
     // Whether a plan changes the file: a JPEG is never re-encoded (a second lossy generation)
-    // unless it is downsampled or converted.
-    let changes = |plan: &RasterPlan| converting || cmyk_to_rgb || plan.size.is_some() || (!is_jpeg && plan.quality.is_some());
+    // unless it is downsampled, cropped by a worthwhile part or converted.
+    let changes = |plan: &RasterPlan| converting || cmyk_to_rgb || !plan.leaves_pixels(is_jpeg) || (!is_jpeg && plan.quality.is_some());
     let as_it_is = || if is_jpeg { passed_jpeg(data, mode) } else { lossless(data, fmt, mode) };
+    // The fax and run-length codecs of the last pass take grey pictures: black and white in a
+    // colour file goes in as grey for them.
+    let mono_codec = c.settings.mono.compression != crate::MonoCodec::Zip;
+    let to_grey = |class: Class| class == Class::Mono && !header_grey && !is_jpeg && mono_codec;
     // The pixels are decoded only when a class they may fall in changes the file.
     let classes: &[Class] = if header_grey { &[Class::Gray, Class::Mono] } else { &[Class::Color, Class::Gray, Class::Mono] };
     // A class whose downsampling is skipped for its size still decodes, so the class the pixels
     // fall in decides whether that is warned about.
     let probe = |class: Class| {
         let (plan, skipped) = c.sized_plan(class, px, is_jpeg);
-        skipped || changes(&plan)
+        skipped || changes(&plan) || to_grey(class)
     };
     if !classes.iter().any(|&class| probe(class)) {
         return as_it_is();
@@ -778,34 +842,42 @@ pub(super) fn raster(data: &Arc<Vec<u8>>, fmt: Option<craft_image_codecs::Format
     // The size the pixels really have: the header's size can differ (a BigTIFF's Orientation tag
     // isn't read from it, yet the decoder applies it).
     let plan = c.plan(class, (img.width(), img.height()), is_jpeg);
-    if !changes(&plan) {
+    let to_grey = to_grey(class);
+    if !changes(&plan) && !to_grey {
         return as_it_is();
     }
     let Some(img) = plan.resample(img) else {
         return unchanged();
     };
+    if class == Class::Mono && mono_codec && plan.size.is_some() && classify(&img) != Class::Mono {
+        c.mono_codec_unused.set(true);
+    }
     if let Some(conv) = conv.filter(|_| converting) {
         // A converted raster is CMYK JPEG only at its class's own Image Quality: the legacy
         // `compressImages` alone never makes a CMYK raster JPEG.
         let quality = class_quality(&c.settings.color, false, is_jpeg);
-        return cmyk_image(conv.rgb_raster(&img.to_rgba8())?, None, None, quality, None, mode, false).map(OrientedImage::upright);
+        return cmyk_image(conv.rgb_raster(&img.to_rgba8())?, None, None, quality, None, mode, false)
+            .map(|image| OrientedImage::part(image, plan.crop));
     }
     // Neutral pixels go in as grey, unless that would drop the file's RGB profile.
-    let grey = class != Class::Color && !own_icc.as_deref().is_some_and(is_rgb_icc);
+    let grey = to_grey || (class != Class::Color && !own_icc.as_deref().is_some_and(is_rgb_icc));
     let icc = own_icc.filter(|p| if grey { is_grey_icc(p) } else { is_rgb_icc(p) });
     let transparent = has_transparency(&img);
     if let Some(q) = plan.quality.filter(|_| !transparent)
         && let Some((buf, out_icc)) = encode_jpeg(&img, grey, q, icc.as_deref(), mode)
     {
-        return encoded_jpeg(buf, out_icc, mode).map(OrientedImage::upright);
+        return encoded_jpeg(buf, out_icc, mode).map(|image| OrientedImage::part(image, plan.crop));
     }
-    // Not downsampled (transparent, or lossless by choice): the file goes in as it is, unless it
-    // is a CMYK JPEG on its way to RGB.
-    if plan.size.is_none() && !cmyk_to_rgb {
-        return lossless(data, fmt, mode);
+    // Not downsampled (transparent, or lossless by choice): the file goes in as it is, or the part
+    // of it the plan keeps, unless it is a CMYK JPEG on its way to RGB.
+    if plan.size.is_none() && !cmyk_to_rgb && !to_grey {
+        return lossless_part(data, fmt, mode, plan.crop);
     }
     match encode_png(&img, grey, icc) {
-        Some(png) => lossless(&Arc::new(png), Some(craft_image_codecs::Format::Png), mode),
+        Some(png) => {
+            let part = lossless(&Arc::new(png), Some(craft_image_codecs::Format::Png), mode)?;
+            Some(OrientedImage::part(part.image, plan.crop))
+        }
         // A profile the encoder refuses: the file as it is rather than untagged pixels.
         None => lossless(data, fmt, mode),
     }
@@ -1013,7 +1085,7 @@ impl krilla::image::CustomImage for TaggedRgbImage {
 /// [`OwnProfile::Untagged`]): its pixels as they are, described by that profile (or none), or
 /// converted from it into the Output destination with the image's intent, read in the export's
 /// colour context `cms`. Returns the image and whether it was converted. Compression applies as
-/// on the stored path: a JPEG left at its size and unconverted passes through, other opaque
+/// on the stored path: a JPEG left at its size, uncropped and unconverted passes through, other opaque
 /// pixels take their class's JPEG quality, and the rest go in lossless. Every JPEG written here
 /// names its profile ([`own_jpeg`]). `None` when the image can't be decoded.
 pub(super) fn with_own_profile(
@@ -1035,12 +1107,12 @@ pub(super) fn with_own_profile(
     let intent = colour.intent.map(craft_cms::Intent::from);
     let display = DisplayColour::of(cms);
     let is_jpeg = craft_image_codecs::detect(data) == Some(craft_image_codecs::Format::Jpeg);
-    // A JPEG that Compression leaves at its size, passed through tagged with `icc`.
+    // A JPEG whose pixels Compression leaves as they are, passed through tagged with `icc`.
     let passed = |class: Class, icc: Option<Vec<u8>>| {
-        if !jpeg_at_its_size(data, class, c) {
+        if !jpeg_kept(data, class, c) {
             return None;
         }
-        own_jpeg(data, icc, mode).map(|image| OrientedImage { image, orientation: designcraft_images::orientation(data) })
+        own_jpeg(data, icc, mode).map(|image| OrientedImage::stored(image, data))
     };
     let kind = designcraft_images::colour::image_kind(data);
     match kind {
@@ -1062,7 +1134,7 @@ pub(super) fn with_own_profile(
             let plan = c.plan(Class::Color, (r.width, r.height), is_jpeg);
             // As the stored path writes inks: the legacy `compress_images` alone never makes them JPEG.
             let quality = class_quality(&c.settings.color, false, is_jpeg);
-            (cmyk_image(r, keep, Some(&plan), quality, conv.as_deref(), mode, true).map(OrientedImage::upright), converted)
+            (cmyk_image(r, keep, Some(&plan), quality, conv.as_deref(), mode, true).map(|image| OrientedImage::part(image, plan.crop)), converted)
         }
         Some(ImageKind::Gray) => {
             // The grey values with the chosen profile in place of the file's (none for the
@@ -1081,7 +1153,7 @@ pub(super) fn with_own_profile(
                 own_jpeg(&buf, out, mode)
             });
             let img = jpeg.or_else(|| Image::from_custom(g, mode.interpolate).ok());
-            (img.map(OrientedImage::upright), false)
+            (img.map(|image| OrientedImage::part(image, plan.crop)), false)
         }
         _ => {
             // RGB (and CMYK into PDF/A, which takes RGB only): the pixels read with the chosen
@@ -1093,22 +1165,24 @@ pub(super) fn with_own_profile(
             let shown = || designcraft_images::decode_rgba_in(data, &ReadAs { choice: source.clone(), intent }, &display);
             let resampled = |rgba: image::RgbaImage| {
                 let plan = c.plan(Class::Color, rgba.dimensions(), is_jpeg);
-                plan.resample(image::DynamicImage::ImageRgba8(rgba)).map(|i| i.into_rgba8())
+                plan.resample(image::DynamicImage::ImageRgba8(rgba)).map(|i| (i.into_rgba8(), plan.crop))
             };
             if let Some(conv) = c.to_cmyk.as_deref() {
-                let Some(rgba) = shown().and_then(resampled) else { return (None, false) };
+                let Some((rgba, crop)) = shown().and_then(resampled) else { return (None, false) };
                 // As the stored path converts: a CMYK JPEG only at the colour class's own quality.
                 let quality = class_quality(&c.settings.color, false, is_jpeg);
                 let img = conv.rgb_raster_as(&rgba, colour.intent).and_then(|r| cmyk_image(r, None, None, quality, None, mode, true));
-                return (img.map(OrientedImage::upright), true);
+                return (img.map(|image| OrientedImage::part(image, crop)), true);
             }
             let quality = class_quality(&c.settings.color, c.legacy_jpeg, is_jpeg);
             let srgb_image = |rgba: image::RgbaImage| SrgbImage::new(rgba).and_then(|i| Image::from_custom(i, mode.interpolate).ok());
-            let converted_srgb = |rgba: image::RgbaImage| rgb_jpeg_or(rgba, Some(SRGB_ICC), quality, mode, srgb_image);
+            let converted_srgb = |(rgba, crop): (image::RgbaImage, Option<Crop>)| {
+                rgb_jpeg_or(rgba, Some(SRGB_ICC), quality, mode, srgb_image).map(|image| OrientedImage::part(image, crop))
+            };
             // CMYK into RGB-only output: no RGB image can carry its CMYK profile, so it goes in
             // as sRGB, converted from the chosen profile with the image's intent.
             if kind == Some(ImageKind::Cmyk) {
-                return (shown().and_then(resampled).and_then(converted_srgb).map(OrientedImage::upright), true);
+                return (shown().and_then(resampled).and_then(converted_srgb), true);
             }
             if let OwnProfile::DocumentRgb(doc_rgb) = &colour.own
                 && colour.intent.is_none()
@@ -1122,16 +1196,16 @@ pub(super) fn with_own_profile(
             // Unconverted pixels take the Compression class they fall in, as on the stored path
             // (neutral RGB pixels keep their RGB profile, with the grey settings): resampled and
             // at the JPEG quality of that class. A JPEG passes through without being decoded when
-            // no class leaves the size it has. The probe notes no skipped downsampling: only the
+            // every class leaves its pixels. The probe notes no skipped downsampling: only the
             // class the image goes in under can warn about it.
             let unchanged_in_any_class = jpeg_upright_px(data)
-                .is_some_and(|px| [Class::Color, Class::Gray, Class::Mono].into_iter().all(|k| c.sized_plan(k, px, true).0.size.is_none()));
+                .is_some_and(|px| [Class::Color, Class::Gray, Class::Mono].into_iter().all(|k| c.sized_plan(k, px, true).0.leaves_pixels(true)));
             let classed = || {
                 let img = image::DynamicImage::ImageRgba8(raw()?);
                 let class = classify(&img);
                 Some((class, c.plan(class, (img.width(), img.height()), is_jpeg), img))
             };
-            let (img, converted) = match icc {
+            match icc {
                 // The PDF version drops the profile: sRGB pixels instead.
                 Some(icc) if mode.tag_rgb && !mode.accepts_rgb_icc(&icc) => (shown().and_then(resampled).and_then(converted_srgb), true),
                 Some(icc) => {
@@ -1150,7 +1224,8 @@ pub(super) fn with_own_profile(
                             .and_then(|i| Image::from_custom(i, mode.interpolate).ok())
                     };
                     let quality = plan.quality;
-                    (plan.resample(img).and_then(|img| rgb_jpeg_or(img.into_rgba8(), Some(icc.as_slice()), quality, mode, tagged)), false)
+                    let img = plan.resample(img).and_then(|img| rgb_jpeg_or(img.into_rgba8(), Some(icc.as_slice()), quality, mode, tagged));
+                    (img.map(|image| OrientedImage::part(image, plan.crop)), false)
                 }
                 None => {
                     if unchanged_in_any_class && let Some(img) = passed(Class::Color, None) {
@@ -1168,10 +1243,10 @@ pub(super) fn with_own_profile(
                         Some(Image::from_rgba8(rgba.into_raw(), w, h))
                     };
                     let quality = plan.quality;
-                    (plan.resample(img).and_then(|img| rgb_jpeg_or(img.into_rgba8(), None, quality, mode, lossless)), false)
+                    let img = plan.resample(img).and_then(|img| rgb_jpeg_or(img.into_rgba8(), None, quality, mode, lossless));
+                    (img.map(|image| OrientedImage::part(image, plan.crop)), false)
                 }
-            };
-            (img.map(OrientedImage::upright), converted)
+            }
         }
     }
 }
@@ -1229,9 +1304,9 @@ fn jpeg_marked(bytes: &[u8], icc: Option<&[u8]>) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Whether `data` is a JPEG that Compression leaves at its size in `class`.
-fn jpeg_at_its_size(data: &[u8], class: Class, c: &Compression) -> bool {
-    jpeg_upright_px(data).is_some_and(|px| c.plan(class, px, true).size.is_none())
+/// Whether `data` is a JPEG whose pixels Compression leaves as they are in `class`.
+fn jpeg_kept(data: &[u8], class: Class, c: &Compression) -> bool {
+    jpeg_upright_px(data).is_some_and(|px| c.plan(class, px, true).leaves_pixels(true))
 }
 
 /// The pixel size of JPEG `data` as placed (upright); `None` for other data or an unreadable header.
@@ -1251,33 +1326,44 @@ fn jpeg_tagged(data: &Arc<Vec<u8>>, icc: &Arc<Vec<u8>>, mode: RasterMode, c: &Co
     if craft_image_codecs::detect(data) != Some(craft_image_codecs::Format::Jpeg)
         || embedded_icc(data).is_some()
         || (mode.tag_rgb && !mode.accepts_rgb_icc(icc))
-        || !jpeg_at_its_size(data, Class::Color, c)
+        || !jpeg_kept(data, Class::Color, c)
     {
         return None;
     }
     let image = Image::from_jpeg_with_icc(data.clone().into(), Some(icc_for_pdf17(icc.clone()).into()), mode.interpolate).ok()?;
-    Some(OrientedImage { image, orientation: designcraft_images::orientation(data) })
+    Some(OrientedImage::stored(image, data))
 }
 
 impl GreyImage {
-    /// The grey values (and alpha) resampled to `plan`'s size, the grey weighted by alpha.
+    /// The part `crop` keeps, or all of it.
+    fn cropped(self, crop: Option<Crop>) -> Option<Self> {
+        let Some(crop) = crop.filter(|c| c.full() == self.size) else { return crop.is_none().then_some(self) };
+        let alpha = match &self.alpha {
+            Some(a) => Some(Arc::new(crop.samples(a, 1)?)),
+            None => None,
+        };
+        Some(Self { grey: Arc::new(crop.samples(&self.grey, 1)?), alpha, size: crop.size(), icc: self.icc })
+    }
+
+    /// The grey values (and alpha) cropped and resampled per `plan`, the grey weighted by alpha.
     fn resampled(self, plan: &RasterPlan) -> Option<Self> {
+        let this = self.cropped(plan.crop)?;
         if plan.target().is_none() {
-            return Some(self);
+            return Some(this);
         }
-        let (w, h) = self.size;
-        let (size, grey, alpha) = match &self.alpha {
+        let (w, h) = this.size;
+        let (size, grey, alpha) = match &this.alpha {
             Some(a) => {
-                let (nw, nh, grey, alpha) = plan.resample_weighted(self.size, &self.grey, 1, a)?;
+                let (nw, nh, grey, alpha) = plan.resample_weighted(this.size, &this.grey, 1, a)?;
                 ((nw, nh), grey, Some(Arc::new(alpha)))
             }
             None => {
-                let img = image::GrayImage::from_raw(w, h, self.grey.to_vec())?;
-                let out = plan.resample(image::DynamicImage::ImageLuma8(img))?.into_luma8();
+                let img = image::GrayImage::from_raw(w, h, this.grey.to_vec())?;
+                let out = plan.resize(&image::DynamicImage::ImageLuma8(img)).into_luma8();
                 (out.dimensions(), out.into_raw(), None)
             }
         };
-        Some(Self { grey: Arc::new(grey), alpha, size, icc: self.icc })
+        Some(Self { grey: Arc::new(grey), alpha, size, icc: this.icc })
     }
 }
 
@@ -1384,6 +1470,7 @@ mod image_content_cache_tests {
             outputs: HashMap::new(),
             images_by_content: ImageContentCache::default(),
             placed_widths: HashMap::new(),
+            visible: HashMap::new(),
             image_conversions: 0,
             pdfs: HashMap::new(),
             variants: HashMap::new(),
@@ -1825,11 +1912,13 @@ mod recompress_tests {
             settings: &settings,
             legacy_jpeg: true,
             placed: None,
+            visible: None,
             to_cmyk: None,
             rgb_only: false,
             tagged_cmyk: false,
             unconverted: Default::default(),
             downsample_skipped: Default::default(),
+            mono_codec_unused: Default::default(),
         };
         let decodes = || RASTER_DECODES.with(std::cell::Cell::get);
         let start = decodes();
@@ -1848,7 +1937,7 @@ mod recompress_tests {
         let rgba = image::RgbaImage::from_fn(8, 8, |x, _| if half(x) { image::Rgba([255; 4]) } else { image::Rgba([0; 4]) });
         let la = image::GrayAlphaImage::from_fn(8, 8, |x, _| if half(x) { image::LumaA([255; 2]) } else { image::LumaA([0; 2]) });
         for downsample in [crate::Downsample::Bicubic, crate::Downsample::Average] {
-            let plan = RasterPlan { size: Some((4, 4)), downsample, quality: None };
+            let plan = RasterPlan { crop: None, size: Some((4, 4)), downsample, quality: None };
             let out = plan.resample(image::DynamicImage::ImageRgba8(rgba.clone())).unwrap().into_rgba8();
             for p in out.pixels().filter(|p| p[3] > 0) {
                 assert_eq!(&p.0[..3], &[255; 3], "{downsample:?}: {:?}", out.pixels().collect::<Vec<_>>());
@@ -1946,11 +2035,13 @@ mod recompress_tests {
                     settings: &settings,
                     legacy_jpeg: false,
                     placed: Some(400.0),
+                    visible: None,
                     to_cmyk: None,
                     rgb_only: false,
                     tagged_cmyk: false,
                     unconverted: Default::default(),
                     downsample_skipped: Default::default(),
+                    mono_codec_unused: Default::default(),
                 }
             )
             .is_some()
@@ -1966,11 +2057,13 @@ mod recompress_tests {
                     settings: &settings,
                     legacy_jpeg: false,
                     placed: Some(400.0),
+                    visible: None,
                     to_cmyk: None,
                     rgb_only: false,
                     tagged_cmyk: false,
                     unconverted: Default::default(),
                     downsample_skipped: Default::default(),
+                    mono_codec_unused: Default::default(),
                 }
             )
             .is_some()
@@ -2039,11 +2132,13 @@ mod recompress_tests {
             settings,
             legacy_jpeg: false,
             placed: Some(placed),
+            visible: None,
             to_cmyk: None,
             rgb_only: false,
             tagged_cmyk: false,
             unconverted: Default::default(),
             downsample_skipped: Default::default(),
+            mono_codec_unused: Default::default(),
         }
     }
 
@@ -2125,11 +2220,13 @@ mod recompress_tests {
             settings: &settings,
             legacy_jpeg: false,
             placed: Some(16.0),
+            visible: None,
             to_cmyk,
             rgb_only: false,
             tagged_cmyk: false,
             unconverted: Default::default(),
             downsample_skipped: Default::default(),
+            mono_codec_unused: Default::default(),
         };
         let mode = RasterMode { interpolate: false, tag_rgb: false, version: PdfVersion::Pdf16 };
         let inks = |data: Vec<u8>| {

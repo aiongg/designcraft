@@ -239,6 +239,8 @@ pub struct DesignApp {
     /// file, so there it stays keyed by the uid. Like `views` and `page_history`, session state, not
     /// persisted.
     pub(crate) pdf_export_names: HashMap<PdfExportNameKey, String>,
+    /// The exports the interface started and what it still has to say about them.
+    pub(crate) exports: export_jobs::Exports,
     /// The canonical path each open document's file has, cached for `pdf_export_names`' key
     /// (#2712): filled where the document was opened or saved, because resolving a path can block
     /// on an unreachable share and the export-name proposal must not do that on the UI thread.

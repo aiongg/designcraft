@@ -78,15 +78,31 @@ pub fn export_idml_report(doc: &Document, opts: &ExportOptions) -> (Vec<u8>, Vec
     export_with_limit(doc, opts, MAX_EMBEDDED_BYTES)
 }
 
+/// [`export_idml_report`] that can be watched and stopped: `step(number, of)` is called before
+/// each story, parent spread and spread is written, and `false` stops the export, which then
+/// returns nothing.
+pub fn export_idml_steps(doc: &Document, opts: &ExportOptions, step: &mut dyn FnMut(usize, usize) -> bool) -> Option<(Vec<u8>, Vec<String>)> {
+    export_steps(doc, opts, MAX_EMBEDDED_BYTES, step)
+}
+
 pub(crate) fn export_with_limit(doc: &Document, opts: &ExportOptions, embed_limit: usize) -> (Vec<u8>, Vec<String>) {
+    export_steps(doc, opts, embed_limit, &mut |_, _| true).unwrap_or_default()
+}
+
+fn export_steps(
+    doc: &Document,
+    opts: &ExportOptions,
+    embed_limit: usize,
+    step: &mut dyn FnMut(usize, usize) -> bool,
+) -> Option<(Vec<u8>, Vec<String>)> {
     let mut ex = Ex::new(doc, opts);
     ex.embed_limit = embed_limit;
-    let parts = ex.build();
+    let parts = ex.build(step)?;
     let exceptions = doc.hyphenation_exceptions.len();
     if exceptions > 0 {
         ex.warnings.push(format!("{exceptions} hyphenation exception(s) are not written to IDML: the words they cover can break differently"));
     }
-    (zip_parts(&parts), ex.warnings)
+    Some((zip_parts(&parts), ex.warnings))
 }
 
 fn zip_parts(parts: &[(String, Vec<u8>)]) -> Vec<u8> {
@@ -193,12 +209,20 @@ impl<'a> Ex<'a> {
         self.swatch_ids.get(name).cloned().unwrap_or_else(|| "Swatch/None".into())
     }
 
-    fn build(&mut self) -> Vec<(String, Vec<u8>)> {
+    /// The package's parts, or nothing when `step` stopped the export.
+    fn build(&mut self, step: &mut dyn FnMut(usize, usize) -> bool) -> Option<Vec<(String, Vec<u8>)>> {
         let d = self.d;
+        let of = d.stories.values().len() + d.parents.len() + d.spreads.len();
+        let mut number = 0;
+        let mut next = || {
+            number += 1;
+            step(number, of).then_some(())
+        };
         let mut parts = Vec::new();
         // Stories first (they register fonts).
         let mut story_parts = Vec::new();
         for s in d.stories.values() {
+            next()?;
             let name = format!("Stories/Story_{}.xml", uid(s.id.0));
             let el = self.story_el(s);
             story_parts.push((name, document(&pkg_root("Story").child(el))));
@@ -206,12 +230,14 @@ impl<'a> Ex<'a> {
         let styles = self.styles_part();
         let mut masters = Vec::new();
         for sp in &d.parents {
+            next()?;
             let name = format!("MasterSpreads/MasterSpread_{}.xml", uid(sp.id.0));
             let el = self.spread_el(sp, true);
             masters.push((name, document(&pkg_root("MasterSpread").child(el))));
         }
         let mut spreads = Vec::new();
         for (si, sp) in d.spreads.iter().enumerate() {
+            next()?;
             let name = format!("Spreads/Spread_{}.xml", uid(sp.id.0));
             let el = self.spread_el_doc(sp, si);
             spreads.push((name, document(&pkg_root("Spread").child(el))));
@@ -231,6 +257,6 @@ impl<'a> Ex<'a> {
         parts.extend(masters);
         parts.extend(spreads);
         parts.extend(story_parts);
-        parts
+        Some(parts)
     }
 }

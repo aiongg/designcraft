@@ -30,7 +30,7 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if id == "app.exportBookPdf" {
         return Some(app.session.book.is_some());
     }
-    if id == "app.inkManager" {
+    if matches!(id, "app.inkManager" | "app.export") {
         return Some(app.session.active().is_some());
     }
     if matches!(id, "links.editOriginal" | "links.reveal") {
@@ -78,7 +78,7 @@ pub fn enabled(app: &DesignApp, id: &str) -> bool {
         return false;
     }
     match designcraft_engine::find_command(id) {
-        Some(c) => (c.enabled)(&app.session).is_ok() && !(c.mutates && app.session.exporting_active()),
+        Some(c) => (c.enabled)(&app.session).is_ok(),
         None => true,
     }
 }

@@ -25,13 +25,20 @@ impl DesignApp {
         }
         if close_requested || replay_close {
             if self.quit_without_asking {
+                self.session.cancel_exports(None);
                 self.quitting = None;
                 return;
             }
+            // Unsaved documents and the book are asked about first, the exports last: Wait for Exports then needs
+            // nobody at the screen.
             if self.quitting.is_none() && !self.session.documents().iter().any(|d| d.is_dirty()) && !self.book_modified() {
+                self.hold_quit_for_exports(ctx);
                 return;
             }
             if self.quit_approved() {
+                if self.hold_quit_for_exports(ctx) {
+                    return;
+                }
                 // Commit only when the backend receives the final close, after checking for
                 // edits that arrived since the last answer. Closing also discards recovery data.
                 if let Err(e) = self.finish_confirmed_quit() {
@@ -57,6 +64,9 @@ impl DesignApp {
                     book_discarded: None,
                 });
             }
+        }
+        if self.exports.holds_quit() {
+            return;
         }
         let Some(q) = self.quitting.as_ref() else { return };
         if q.saving.is_some() {
@@ -137,7 +147,7 @@ impl DesignApp {
             .map(|(i, d)| (i, d.uid))
     }
 
-    fn cancel_quit(&mut self) {
+    pub(crate) fn cancel_quit(&mut self) {
         let Some(q) = self.quitting.take() else { return };
         if let Some(i) = q.original_active.and_then(|uid| self.session.documents().iter().position(|d| d.uid == uid)) {
             let _ = self.run("file.activate", json!({"index": i}));
@@ -254,7 +264,8 @@ impl DesignApp {
             self.cancel_quit();
             return;
         }
-        menus::close_document(self, Some(i));
+        // Its exports are asked about with all others, last.
+        menus::close_document_now(self, i);
         if let Some(d) = self.ui.dialog.as_mut() {
             d.fields.insert("quitting".into(), json!(true));
         }

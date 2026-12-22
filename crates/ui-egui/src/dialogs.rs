@@ -17,12 +17,15 @@ mod color_forms;
 pub(crate) mod colormgmt_forms;
 mod command_form;
 pub(crate) mod document_forms;
+pub(crate) mod export;
+pub(crate) mod export_command;
 pub(crate) mod export_forms;
 pub(crate) mod find_forms;
 mod find_glyph;
 pub(crate) mod find_missing;
 pub(crate) mod frame_forms;
 pub(crate) mod framework;
+pub(crate) mod image_export;
 pub(crate) mod import_forms;
 mod layout_forms;
 pub(crate) mod link_forms;
@@ -172,6 +175,13 @@ impl Dialog {
                 "colorSpace": "rgb",
                 "bleed": false,
                 "transparent": false,
+                "suffixChoice": "page",
+                "suffix": "-^P",
+                "jpegFormat": "baseline",
+                "compression": "none",
+                "embedProfile": true,
+                "antiAlias": true,
+                "includeHiddenSpreads": false,
                 "areaX": "",
                 "areaY": "",
                 "areaW": "",
@@ -1984,10 +1994,10 @@ pub(crate) fn clear_export_area_hint(app: &mut DesignApp) {
     }
 }
 
-/// Whether the active document has an object, text, or anchored selection that Export
-/// Images › Selection can export.
+/// Whether the active document has selected objects, on a spread or anchored in text, that Export
+/// Images › Selection can export. Text being edited is none.
 pub(crate) fn has_image_export_selection(app: &DesignApp) -> bool {
-    app.session.active().is_some_and(|st| !st.selection.items.is_empty() || st.selection.text.is_some() || st.selection.anchored.is_some())
+    app.session.active().is_some_and(|st| !st.selection.items.is_empty() || st.selection.anchored.is_some())
 }
 
 fn spread_ref_json(sr: designcraft_doc::SpreadRef) -> Value {
@@ -2068,13 +2078,31 @@ pub fn open_image_export(app: &mut DesignApp) {
 }
 
 /// Document-independent Export Images settings preserved when returning from Draw Area.
-const IMAGE_EXPORT_DRAFT_SETTINGS: &[&str] = &["format", "spreads", "ppi", "width", "height", "quality", "colorSpace", "bleed", "transparent"];
+const IMAGE_EXPORT_DRAFT_SETTINGS: &[&str] = &[
+    "format",
+    "spreads",
+    "ppi",
+    "width",
+    "height",
+    "quality",
+    "colorSpace",
+    "bleed",
+    "transparent",
+    "suffixChoice",
+    "suffix",
+    "jpegFormat",
+    "compression",
+    "embedProfile",
+    "antiAlias",
+    "includeHiddenSpreads",
+];
 
 /// Opens Export Images with pre-filled parameters (for example, after dragging a custom area on the
 /// canvas with the `exportArea` tool), preserving any format/image settings stashed when Draw Area
 /// was clicked inside the dialog.
 pub fn open_image_export_with(app: &mut DesignApp, params: Value) {
-    let mut d = Dialog::new("exportImages", json!({}));
+    // As the last export left it.
+    let mut d = Dialog::new("exportImages", serde_json::to_value(&app.ui.image_export).unwrap_or_default());
     let active_doc = app.session.active().map(|st| (st.uid, st.identity_epoch));
     if let Some(stashed) = app.ui.image_export_draft.take() {
         let same_doc = stashed.doc.is_some() && stashed.doc == active_doc;
@@ -2083,15 +2111,24 @@ pub fn open_image_export_with(app: &mut DesignApp, params: Value) {
                 d.fields.insert((*key).into(), v.clone());
             }
         }
-        if same_doc && let Some(v) = stashed.fields.get("pages") {
-            d.fields.insert("pages".into(), v.clone());
+        for key in ["pages", crate::export_jobs::EXPORT_PATH] {
+            if same_doc && let Some(v) = stashed.fields.get(key) {
+                d.fields.insert(key.into(), v.clone());
+            }
         }
     }
     let (hu, vu) = app.session.active().map_or((designcraft_geom::Unit::Points, designcraft_geom::Unit::Points), |st| {
         (st.doc.settings.horizontal_units, st.doc.settings.vertical_units)
     });
     d.unit = hu;
+    // Objects selected to be exported on their own are the likely reason to open it.
+    if has_image_export_selection(app) {
+        d.fields.insert("scope".into(), json!("selection"));
+    }
     if let Some(obj) = params.as_object() {
+        if let Some(format) = obj.get("format").filter(|f| matches!(f.as_str(), Some("png" | "jpeg" | "tiff"))) {
+            d.fields.insert("format".into(), format.clone());
+        }
         if let Some(scope) = obj.get("scope").and_then(Value::as_str) {
             d.fields.insert("scope".into(), json!(scope));
         }
@@ -2158,9 +2195,13 @@ pub(crate) fn begin_export_area_from_dialog(app: &mut DesignApp, d: &Dialog) {
     app.status(crate::i18n::tr(&app.ui.language, EXPORT_AREA_HINT).to_string());
 }
 
-/// The options of an Export Images dialog as `file.exportPng` / `file.exportJpeg` parameters (plus `format`).
+/// The options of an Export Images dialog as parameters of the format's export command (plus `format`).
 fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
-    let png = d.s("format") == "png";
+    let format = match d.s("format").as_str() {
+        "png" => "png",
+        "tiff" => "tiff",
+        _ => "jpeg",
+    };
     let parse_px = |key: &str, label: &str| -> Result<Option<u64>, String> {
         let raw = d.s(key);
         let t = raw.trim();
@@ -2175,12 +2216,22 @@ fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
     let has_custom_size = width.is_some() || height.is_some();
     let ppi = if has_custom_size {
         None
+    } else if d.s("ppi") == "images" {
+        Some(json!("images"))
     } else {
-        Some(d.n("ppi").filter(|v| v.is_finite()).ok_or_else(|| "Resolution must be a number from 72 to 1200 ppi".to_string())?)
+        Some(json!(d.n("ppi").filter(|v| v.is_finite()).ok_or_else(|| "Resolution must be a number from 72 to 1200 ppi".to_string())?))
     };
-    let mut params = json!({"format": if png { "png" } else { "jpeg" }, "colorSpace": d.s("colorSpace")});
+    let mut params = json!({
+        "format": format, "colorSpace": d.s("colorSpace"), "antiAlias": d.b("antiAlias"), "includeHiddenSpreads": d.b("includeHiddenSpreads")
+    });
+    params["suffix"] = match d.s("suffixChoice").as_str() {
+        "number" => json!("-^#"),
+        "size" => json!("-^S"),
+        "custom" => json!(d.s("suffix")),
+        _ => json!("-^P"),
+    };
     if let Some(ppi) = ppi {
-        params["ppi"] = json!(ppi);
+        params["ppi"] = ppi;
     }
     if let Some(w) = width {
         params["width"] = json!(w);
@@ -2188,15 +2239,29 @@ fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
     if let Some(h) = height {
         params["height"] = json!(h);
     }
-    if png {
-        params["transparent"] = json!(d.b("transparent"));
-    } else {
+    if format != "jpeg" {
+        params["transparent"] = json!(d.b("transparent") && d.s("colorSpace") != "cmyk");
+    }
+    if format != "png" {
+        params["embedProfile"] = json!(d.b("embedProfile"));
+    }
+    if format == "tiff" {
+        params["compression"] = json!(d.s("compression"));
+    }
+    if format == "jpeg" {
+        params["jpegFormat"] = json!(d.s("jpegFormat"));
         let quality = d.s("quality").trim().parse::<u64>().map_err(|_| "Quality must be a whole number from 1 to 100".to_string())?;
         params["quality"] = json!(quality);
     }
     match d.s("scope").as_str() {
         "selection" => {
-            params["selection"] = json!(true);
+            // By id where they have one: the export is of what is selected now, whatever is selected when it runs.
+            let selected = app.session.active().map(|st| st.selection.items.iter().map(|i| i.0).collect::<Vec<_>>()).unwrap_or_default();
+            if selected.is_empty() {
+                params["selection"] = json!(true);
+            } else {
+                params["items"] = json!(selected);
+            }
         }
         "area" => {
             let (hu, vu) = app.session.active().map_or((designcraft_geom::Unit::Points, designcraft_geom::Unit::Points), |st| {
@@ -2220,7 +2285,7 @@ fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
             params["spreads"] = json!(d.b("spreads"));
             params["bleed"] = json!(d.b("bleed"));
             let pages = d.s("pages");
-            if !pages.trim().is_empty() && pages.trim() != "all" {
+            if !image_export::is_all(&pages) {
                 params["pages"] = json!(pages);
             }
         }
@@ -3643,6 +3708,9 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "userDictionary" => crate::i18n::tr(&app.ui.language, "User Dictionary"),
         "newWorkspace" => crate::i18n::tr(&app.ui.language, "New Workspace"),
         "closeDocument" => crate::i18n::tr(&app.ui.language, "Unsaved Changes"),
+        export_command::EXPORT => crate::i18n::tr(&app.ui.language, "Export"),
+        export_command::TEXT => crate::i18n::tr(&app.ui.language, "Export Text"),
+        export::QUIT | export::CLOSE | export::PROGRESS | export::DETAILS => crate::i18n::tr(&app.ui.language, export::title(d)),
         "idmlLoss" => crate::i18n::tr(&app.ui.language, "Save as IDML"),
         "deletePages" => crate::i18n::tr(&app.ui.language, "Warning"),
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Chapters Outside the Book's Folder"),
@@ -3706,6 +3774,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
 pub(crate) fn has_cancel(d: &Dialog) -> bool {
     match d.id.as_str() {
         "alert" => false,
+        export::CLOSE | export::PROGRESS | export::DETAILS => false,
         "profileAlert" => colormgmt_forms::asks_paste(d),
         id if link_forms::is_link_dialog(id) => false,
         _ => true,
@@ -3720,6 +3789,12 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
     let ok_label = match d.id.as_str() {
         "colorTheme" => crate::i18n::tr(&app.ui.language, "Add to Swatches").to_string(),
         "closeDocument" => crate::i18n::tr(&app.ui.language, "  Save  ").to_string(),
+        export_command::EXPORT => crate::i18n::tr(&app.ui.language, export_command::accept_label(d)).to_string(),
+        export_command::TEXT => crate::i18n::tr(&app.ui.language, "Export").to_string(),
+        export::QUIT => crate::i18n::tr(&app.ui.language, "Wait for Exports").to_string(),
+        export::CLOSE => crate::i18n::tr(&app.ui.language, "Keep Open").to_string(),
+        export::PROGRESS => crate::i18n::tr(&app.ui.language, "Cancel").to_string(),
+        export::DETAILS => crate::i18n::tr(&app.ui.language, "Close").to_string(),
         "updateLink" => crate::i18n::tr(&app.ui.language, "  Update  ").to_string(),
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
         relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
@@ -3736,6 +3811,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         pdf_export::STANDARD_ID => "Cancel Export",
         "newDocument" => "Close",
         "findFont" => "Done",
+        export::QUIT => "Don't Quit",
         _ => "Cancel",
     };
     (ok_label, cancel_label)
@@ -4960,22 +5036,13 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             // A cover image file named in the dialog; empty, the first page is the cover.
             let cover = d.s("coverImage");
             let cover = cover.trim();
-            let params = if cover.is_empty() { json!({}) } else { json!({"coverImage": cover}) };
-            crate::menus::export_epub(app, &params)
+            // The first page is the cover otherwise.
+            let params = if cover.is_empty() { json!({"cover": true}) } else { json!({"cover": true, "coverImage": cover}) };
+            let request =
+                crate::export_jobs::ExportRequest { command: "file.exportEpub", params, extension: "epub", dialog: Some(d), files: None, done: None };
+            app.hand_over_export(request)
         }
-        "exportImages" => {
-            // Settings the export would refuse keep the dialog open to be fixed, before a file is asked for.
-            match checked_image_export_params(app, &d) {
-                Ok(params) => crate::menus::export_images(app, &params),
-                Err(e) => {
-                    let mut d = d;
-                    d.fields.insert("status".into(), json!(e));
-                    d.announce_status = true;
-                    app.ui.dialog = Some(d);
-                    Err(e)
-                }
-            }
-        }
+        "exportImages" => image_export::confirm(app, d),
         link_forms::WARNING => link_forms::confirm_warning(app, d),
         link_forms::OUTPUT => link_forms::confirm_output(app, d),
         relink_forms::EXTENSION => relink_forms::confirm_extension(app, d),
@@ -5059,7 +5126,7 @@ fn confirm_part4(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
                 app.ui.dialog = Some(d);
                 return Err(refusal);
             }
-            let mut prefs = json!({"scaleStrokes": d.b("scaleStrokes"), "dimensionsIncludeStroke": d.b("dimensionsIncludeStroke"), "transformationsAreTotals": d.b("transformationsAreTotals"), "absolutePageNumbers": d.b("absolutePageNumbers"), "highlightHj": d.b("highlightHj"), "highlightKeeps": d.b("highlightKeeps"), "highlightCustomTracking": d.b("highlightCustomTracking"), "highlightSubstitutedFonts": d.b("highlightSubstitutedFonts"), "richBlackOutput": d.b("richBlackOutput"), "typographersQuotes": d.b("typographersQuotes"), "showFontNamesInEnglish": d.b("showFontNamesInEnglish"), "smartTextReflow": d.b("smartTextReflow"),
+            let mut prefs = json!({"scaleStrokes": d.b("scaleStrokes"), "dimensionsIncludeStroke": d.b("dimensionsIncludeStroke"), "transformationsAreTotals": d.b("transformationsAreTotals"), "absolutePageNumbers": d.b("absolutePageNumbers"), "exportInBackground": d.b("exportInBackground"), "highlightHj": d.b("highlightHj"), "highlightKeeps": d.b("highlightKeeps"), "highlightCustomTracking": d.b("highlightCustomTracking"), "highlightSubstitutedFonts": d.b("highlightSubstitutedFonts"), "richBlackOutput": d.b("richBlackOutput"), "typographersQuotes": d.b("typographersQuotes"), "showFontNamesInEnglish": d.b("showFontNamesInEnglish"), "smartTextReflow": d.b("smartTextReflow"),
                     "autocorrect": d.b("autocorrect"), "showAddedText": d.b("showAddedText"), "showNoteAnchors": d.b("showNoteAnchors"),
                     "recoveryMinutes": d.n("recoveryMinutes").unwrap_or(0.5), "linkTextFiles": d.b("linkTextFiles"),
                     "relinkPreservesDimensions": d.b("relinkPreservesDimensions"), "checkLinksOnOpen": d.b("checkLinksOnOpen"),
@@ -5466,7 +5533,9 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             app.run("xref.insert", params)
         }
         "footnoteOptions" => confirm_footnote_options(app, d),
-        "alert" => Ok(Value::Null),
+        "alert" | export::PROGRESS => Ok(Value::Null),
+        export::QUIT | export::CLOSE | export::DETAILS => export::confirm(app, &d),
+        export_command::EXPORT | export_command::TEXT => export_command::confirm(app, &d),
         crate::effects_dialog::ID => crate::effects_dialog::confirm(app, &d),
         crate::export_batch_dialog::ID => crate::export_batch_dialog::confirm(app, &d),
         // Done: the manager has nothing to apply; it goes back to Export Layouts when it came from there.

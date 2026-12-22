@@ -1527,7 +1527,7 @@ fn edges_are_hard_with_anti_aliasing_off() {
     let alphas = |d: &Document, anti_alias: bool| -> std::collections::BTreeSet<u8> {
         let opts = RenderOptions { paper: false, anti_alias, ..Default::default() };
         let img = Renderer::new().render_page_on(d, &Cache::new(), 0, 1.0, false, &opts).unwrap();
-        img.pixels.chunks_exact(4).map(|p| p[3]).collect()
+        img.pixels.as_chunks::<4>().0.iter().map(|p| p[3]).collect()
     };
     assert_eq!(alphas(&d, false), [0, 255].into());
     assert!(alphas(&d, true).len() > 2);

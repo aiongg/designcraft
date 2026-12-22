@@ -2512,10 +2512,10 @@ fn draw_area_esc_after_document_switch_drops_doc_local_fields() {
     }
 }
 
-/// Native Selection export cancels instead of replacing an unapproved file when selection changes
-/// between the Save panel answer and the Replace Files confirmation.
+/// Export Images › Selection writes the objects selected at OK: a selection changed before the Replace Files question is
+/// answered touches no file the user wasn't asked about.
 #[test]
-fn native_selection_export_cancels_when_targets_change_before_replace_confirm() {
+fn selection_export_writes_what_was_selected_at_ok() {
     let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
     app.session.execute("file.new", &json!({"pages": 3, "facingPages": false, "width": 100, "height": 60})).unwrap();
     let f0 = app.session.execute("frame.create", &json!({"spread": 0, "rect": [10, 10, 50, 40]})).unwrap()["id"].clone();
@@ -2529,7 +2529,7 @@ fn native_selection_export_cancels_when_targets_change_before_replace_confirm() 
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("sel.png");
     let out_1 = dir.path().join("sel-1.png");
-    let out_3 = dir.path().join("sel-3.png");
+    let (out_2, out_3) = (dir.path().join("sel-2.png"), dir.path().join("sel-3.png"));
     std::fs::write(&out_1, b"sentinel-1").unwrap();
     std::fs::write(&out_3, b"sentinel-3").unwrap();
 
@@ -2551,9 +2551,12 @@ fn native_selection_export_cancels_when_targets_change_before_replace_confirm() 
     app.show_file_dialogs(None::<&crate::app::file_dialogs::testing::NoWindow>);
     app.handle_file_dialog_answers();
 
-    assert_eq!(std::fs::read(&out_3).unwrap(), b"sentinel-3", "unapproved destination must remain untouched");
-    assert_eq!(std::fs::read(&out_1).unwrap(), b"sentinel-1", "cancelled export must not write partial files");
-    assert!(app.ui.status.contains("changed"), "expected cancellation status, got: {:?}", app.ui.status);
+    app.settle_dialogs();
+
+    assert_eq!(std::fs::read(&out_3).unwrap(), b"sentinel-3", "a file nobody was asked about stays");
+    for file in [&out_1, &out_2] {
+        assert!(std::fs::read(file).unwrap().starts_with(b"\x89PNG"), "{file:?}");
+    }
 }
 
 fn make_checker_png_b64(side: u32) -> String {

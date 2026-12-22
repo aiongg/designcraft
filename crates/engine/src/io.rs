@@ -159,6 +159,9 @@ pub fn read_to_string(path: impl AsRef<Path>) -> Result<String, String> {
 pub fn create_dir_all(path: impl AsRef<Path>) -> Result<(), String> {
     let path = path.as_ref();
     crate::file_access::check_write(path)?;
+    if crate::cmd::export_jobs::stage_folder(path) {
+        return Ok(());
+    }
     std::fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -167,12 +170,55 @@ pub fn write_file(path: impl AsRef<Path>, bytes: &[u8]) -> Result<(), String> {
     let path = path.as_ref();
     touch(path);
     crate::file_access::check_write(path)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(staged) = crate::cmd::export_jobs::stage(path, bytes) {
+        return staged;
+    }
     // Replaced atomically where there is a real file system (see `atomic`).
     #[cfg(not(target_arch = "wasm32"))]
     let written = crate::atomic::write_atomic(path, bytes);
     #[cfg(target_arch = "wasm32")]
     let written = std::fs::write(path, bytes);
     written.map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// What a background export writes, kept aside until the export has succeeded.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) enum Staged {
+    /// A folder to make.
+    Folder(PathBuf),
+    /// A temporary file, deleted when this is dropped, and where its contents go.
+    File(PathBuf, tempfile::TempPath),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Staged {
+    /// `bytes` in a temporary file beside `path` (which the caller has checked), or in the nearest
+    /// folder above it that exists.
+    pub(crate) fn file(path: &Path, bytes: &[u8]) -> Result<Staged, String> {
+        use std::io::Write;
+        let folder = path.ancestors().skip(1).find(|f| f.is_dir()).unwrap_or(Path::new("."));
+        let write = || -> std::io::Result<tempfile::TempPath> {
+            let mut file = tempfile::Builder::new().prefix(".designcraft-export-").tempfile_in(folder)?;
+            file.write_all(bytes)?;
+            file.flush()?;
+            Ok(file.into_temp_path())
+        };
+        write().map(|file| Staged::File(path.to_path_buf(), file)).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    pub(crate) fn is_file(&self) -> bool {
+        matches!(self, Staged::File(..))
+    }
+
+    /// Puts it in place, replacing a file that is there.
+    pub(crate) fn put(self) -> Result<(), String> {
+        let (path, result) = match &self {
+            Staged::Folder(path) => (path, std::fs::create_dir_all(path)),
+            Staged::File(path, file) => (path, replace_with(path, file)),
+        };
+        result.map_err(|e| format!("{}: {e}", path.display()))
+    }
 }
 
 /// Atomically replace the file at `path` with the contents of `staged`, a private temporary file
@@ -417,6 +463,10 @@ pub(crate) fn write_file_checked(path: impl AsRef<Path>, bytes: &[u8], verify: i
     let path = path.as_ref();
     touch(path);
     crate::file_access::check_write(path)?;
+    // A job doesn't write a document's own file, which is what `verify` is about: `jobs::start`.
+    if let Some(staged) = crate::cmd::export_jobs::stage(path, bytes) {
+        return verify().and(staged);
+    }
     let _lock = write_lock(path);
     crate::atomic::write_atomic_with(path, |file| {
         file.write_all(bytes)?;

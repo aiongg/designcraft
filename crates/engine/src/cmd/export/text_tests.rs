@@ -1187,3 +1187,41 @@ fn exports_keep_the_label_of_an_all_hidden_list_paragraph() {
     let epub = read(&mut z, "OEBPS/content.xhtml");
     assert!(epub.matches("<li ").count() == 3 && !epub.contains("Geheim"), "{epub}");
 }
+
+/// Export Text follows the selection: selected text alone, a cell's own text, one story however many of its frames are
+/// selected, and never two stories.
+#[test]
+fn text_export_follows_the_selection() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    let a = s.execute("frame.create", &json!({"rect": [10, 10, 200, 100], "content": "text", "text": "One\nTwo\nThree"})).unwrap();
+    let b = s.execute("frame.create", &json!({"rect": [10, 200, 200, 300], "content": "text", "text": "Other"})).unwrap();
+    let export = |s: &mut Session, p: serde_json::Value| s.execute("file.exportText", &p);
+    s.execute("selection.set", &json!({"ids": [a["id"], b["id"]]})).unwrap();
+    assert!(export(&mut s, json!({})).unwrap_err().to_string().contains("Select one story"));
+    s.execute("selection.set", &json!({"ids": [a["id"]]})).unwrap();
+    assert_eq!(export(&mut s, json!({})).unwrap()["text"], "One\r\nTwo\r\nThree");
+    assert!(export(&mut s, json!({"range": "selection"})).unwrap_err().to_string().contains("no text is selected"));
+
+    s.execute("text.select", &json!({"story": a["story"], "anchor": 7, "focus": 4})).unwrap();
+    let part = export(&mut s, json!({})).unwrap();
+    assert_eq!((part["text"].as_str(), part["range"].as_str()), (Some("Two"), Some("selection")));
+    assert_eq!(export(&mut s, json!({"range": "all"})).unwrap()["text"], "One\r\nTwo\r\nThree");
+    assert_eq!(export(&mut s, json!({"story": a["story"]})).unwrap()["text"], "One\r\nTwo\r\nThree", "a named story is whole");
+}
+
+/// Each encoding writes what it can and says what it can't.
+#[test]
+fn text_only_in_other_encodings() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    let f = s.execute("frame.create", &json!({"rect": [10, 10, 200, 100], "content": "text", "text": "é – 語"})).unwrap();
+    let mut export = |encoding: &str| {
+        let r = s.execute("file.exportText", &json!({"frame": f["id"], "encoding": encoding})).unwrap();
+        (r["base64"].as_str().map(crate::cmd::base64_decode), r["warnings"].clone())
+    };
+    assert_eq!(export("windows1252"), (Some(b"\xE9 \x96 ?".to_vec()), json!(["1 character not exported in Windows 1252"])));
+    let (utf16, warnings) = export("utf16");
+    let units: Vec<u16> = utf16.unwrap().chunks(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+    assert_eq!((String::from_utf16(&units).unwrap(), warnings), ("\u{FEFF}é – 語".to_owned(), json!([])));
+}

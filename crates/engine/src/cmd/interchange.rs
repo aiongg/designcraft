@@ -14,14 +14,19 @@ use super::file::{base64_decode, base64_encode};
 use super::{CommandSpec, always, bad, cmd, has_doc, str_param};
 use crate::{DocState, EngineError, Result, Session};
 
+mod round_trip;
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(query "file.exportIdml", "Export IDML…", [], None,
-            "{path?, embedImages?: true} — writes an IDML package to `path`, or returns {base64} without a path; `warnings` names each image written as a link because the embedded-image limit was reached, and each Bounding Box crop of a PDF that can't be read, written with only its size, and says when hyphenation exceptions are not written. An own-file path refuses with onDiskChanged if the disk contents changed, or diskVersionUnavailable when verification is unavailable; use a different path to keep the edits",
+            "{path?, background?: bool (see file.export), embedImages?: true, allowLoss?, validate?} — writes an IDML package to `path` → {path, bytes, targetVersion: the DOM version written, losses (as file.idmlLosses), warnings?, problems?}, or returns {base64, …} without a path. Refused when IDML can't keep some of the document (see file.idmlLosses) unless allowLoss. `validate` runs file.idmlCheck's check on the result: its findings are in `problems` and `warnings` and don't stop the export. `warnings` names each image written as a link because the embedded-image limit was reached, and each Bounding Box crop of a PDF that can't be read, written with only its size, and says when hyphenation exceptions are not written. An own-file path refuses with onDiskChanged if the disk contents changed, or diskVersionUnavailable when verification is unavailable; use a different path to keep the edits",
             has_doc, export_idml),
         cmd!(query "file.idmlCheck", "Check IDML", [], None,
             "{path | base64} — reads an IDML package without opening it and lists its structural faults → {problems: [{part, element, id (the element's Self, or the nearest one around it), kind: not a package|missing part|unlisted part|duplicate part|unreadable part|mixed versions|duplicate id|escaped id|dangling reference|cycle|illegal character|bad value, message}] (at most 200), more: problems past those, parts: XML parts read}. It is not a schema validator",
             always, idml_check),
+        cmd!(noundo "file.idmlRoundTrip", "Repair via IDML", [], None,
+            "{compare?: true, openCopy?: true, allowLoss?} — writes the document to IDML in memory, reads it back and compares the two → {index: the copy, opened as a new unsaved document (not with openCopy: false), differences: [{path, property, before, after}], losses (as file.idmlLosses), warnings, problems, more, parts (as file.idmlCheck)}. The original doesn't change. Refused when IDML can't keep some of the document unless allowLoss; what IDML can't keep is in `losses`, not in `differences`",
+            has_doc, round_trip::idml_round_trip),
         cmd!(noundo "file.openIdml", "Open IDML", [], None,
         "{path | base64, name?, askProfiles?, profiles? (as file.open)} — opens an IDML package, or an InDesign document or template (.indd, .indt: converted to IDML first; its conversion warnings join `warnings`), as a new document (linked images are read next to the file or from its Links/ folder; the fonts in a `Document Fonts` folder beside it load first) → {index, documentFonts, warnings: conversion warnings, package parts missing, font files skipped, GREP styles whose pattern can't compile; colorProfiles, profileQuestions? (as file.open)}",
         always, |s, p| {
@@ -42,7 +47,17 @@ fn export_idml(s: &mut Session, p: &Value) -> Result<Value> {
         embed_images: p.get("embedImages").and_then(Value::as_bool).unwrap_or(true),
         ink_densities: idml_ink_densities(doc),
     };
-    let (bytes, warnings) = idml_bytes(doc, &opts)?;
+    let lost = designcraft_idml::unwritten(doc);
+    if !lost.is_empty() && p.get("allowLoss").and_then(Value::as_bool) != Some(true) {
+        return Err(bad("file.exportIdml", format!("{}; pass allowLoss to export anyway", super::file::idml_losses_text(&lost))));
+    }
+    let (bytes, mut warnings) = idml_bytes(doc, &opts)?;
+    // A debug build always checks what it wrote, so a writer that breaks a reference shows in tests.
+    let checked = (cfg!(debug_assertions) || p.get("validate").and_then(Value::as_bool) == Some(true)).then(|| designcraft_idml::check(&bytes));
+    if let Some(checked) = &checked {
+        warnings.extend(checked.problems.iter().map(|problem| format!("IDML check: {}: {}", problem.part, problem.message)));
+    }
+    super::export::jobs::step(super::export::jobs::Step::Finishing)?;
     let mut out = match str_param(p, "path") {
         Some(path) => {
             #[cfg(not(target_arch = "wasm32"))]
@@ -57,6 +72,11 @@ fn export_idml(s: &mut Session, p: &Value) -> Result<Value> {
         }
         None => json!({"base64": base64_encode(&bytes), "bytes": bytes.len()}),
     };
+    out["targetVersion"] = json!(designcraft_idml::DOM_VERSION);
+    out["losses"] = super::file::idml_losses_json(&lost);
+    if let Some(checked) = &checked {
+        out["problems"] = check_json(checked)["problems"].take();
+    }
     if !warnings.is_empty() {
         out["warnings"] = json!(warnings);
     }
@@ -70,10 +90,10 @@ fn idml_check(_: &mut Session, p: &Value) -> Result<Value> {
         (None, Some(path)) => crate::io::read_file(path).map_err(EngineError::Other)?,
         _ => return Err(bad("file.idmlCheck", "missing `path` or `base64`")),
     };
-    Ok(problems_json(&designcraft_idml::check(&bytes)))
+    Ok(check_json(&designcraft_idml::check(&bytes)))
 }
 
-fn problems_json(checked: &designcraft_idml::Checked) -> Value {
+fn check_json(checked: &designcraft_idml::Checked) -> Value {
     let problems: Vec<Value> = checked
         .problems
         .iter()
@@ -111,8 +131,8 @@ fn drop_default_densities(d: &mut Document) {
     }
 }
 
-/// `doc` as an IDML package, with its placed PDFs' layer choices (as Export IDML and an IDML save
-/// write it).
+/// `doc` with each placed PDF that has a layer choice given a variant of the file that holds the
+/// choice; none without such a choice.
 ///
 /// Each placement gets its own embedded variant so two frames sharing a PDF can
 /// choose different layers. The live document and original linked bytes stay untouched.
@@ -121,70 +141,6 @@ fn drop_default_densities(d: &mut Document) {
 /// quietly fall back to the file's defaults. Read and write walks also reach table-cell and
 /// note text. Endnote variants are prepared too, but IDML endnote structures/artwork are not
 /// serialized yet (see `docs/pdf-layer-visibility.md`).
-/// `doc` as an IDML package, with its placed PDFs' layer choices (as Export IDML and an IDML save
-/// write it). The warnings also say when buttons and form fields are left out, for a save as much
-/// as an export.
-pub(crate) fn idml_bytes(doc: &Document, opts: &designcraft_idml::ExportOptions) -> Result<(Vec<u8>, Vec<String>)> {
-    // Every IDML write gives inks the densities the Ink Manager shows.
-    let with_densities;
-    let opts = if opts.ink_densities.is_empty() {
-        with_densities = designcraft_idml::ExportOptions { ink_densities: idml_ink_densities(doc), ..opts.clone() };
-        &with_densities
-    } else {
-        opts
-    };
-    let (doc, unread) = with_recorded_boxes(doc);
-    let doc = doc.as_ref();
-    let layer_doc = with_pdf_layer_variants(doc, opts.embed_images)?;
-    let (bytes, mut warnings) = designcraft_idml::export_idml_report(layer_doc.as_ref().unwrap_or(doc), opts);
-    warnings.extend(unread);
-    if doc.placed_items().into_iter().any(|it| it.button.is_some() || it.form_field.is_some()) {
-        warnings.push("buttons and form fields are not written to IDML".into());
-    }
-    Ok((bytes, warnings))
-}
-
-/// `d` with each Bounding Box crop without a recorded box given the box it is drawn with, in the
-/// PDF page's user space ([`designcraft_doc::Asset::pdf_recorded_box`]). Placing a file records
-/// it, so these are crops placed before it did. IDML export writes that box as the graphic's
-/// `GraphicBounds`, as InDesign does, so the package read back crops to it instead of measuring
-/// again or taking bounds that only give a size. Also → a warning for each placed crop whose box
-/// can't be found because its PDF can't be read: it is written with only its size.
-pub(crate) fn with_recorded_boxes(d: &Document) -> (std::borrow::Cow<'_, Document>, Vec<String>) {
-    use designcraft_doc::PdfCrop;
-    let placed: std::collections::HashSet<_> = d.placed_items().into_iter().filter_map(|i| i.graphic().map(|g| g.asset)).collect();
-    let mut unread = Vec::new();
-    let boxes: Vec<_> = d
-        .assets
-        .values()
-        .filter(|a| {
-            a.pdf_recorded_box.is_none() && matches!(a.pdf_crop, PdfCrop::ContentVisible | PdfCrop::ContentAll) && a.mime == "application/pdf"
-        })
-        .filter_map(|a| {
-            let found = designcraft_render::shown_box(a)
-                .zip(a.data.load().ok())
-                .and_then(|(shown, bytes)| designcraft_render::pdf_user_box(&bytes, a.page as usize, shown));
-            if found.is_none() && placed.contains(&a.id) {
-                unread.push(format!(
-                    "image {} is written with only the size of its Bounding Box crop: its PDF can't be read to find where the crop sits on the page, so the package may crop it elsewhere when opened (relink it and export again)",
-                    a.name
-                ));
-            }
-            Some((a.id, found?))
-        })
-        .collect();
-    if boxes.is_empty() {
-        return (std::borrow::Cow::Borrowed(d), unread);
-    }
-    let mut out = d.clone();
-    for (id, b) in boxes {
-        if let Some(a) = out.assets.get_mut(&id) {
-            std::sync::Arc::make_mut(a).pdf_recorded_box = Some(b);
-        }
-    }
-    (std::borrow::Cow::Owned(out), unread)
-}
-
 fn with_pdf_layer_variants(doc: &Document, embed: bool) -> Result<Option<Document>> {
     let choices: Vec<_> = doc
         .placed_items()
@@ -262,6 +218,96 @@ fn with_pdf_layer_variants(doc: &Document, embed: bool) -> Result<Option<Documen
         )));
     }
     Ok(Some(out))
+}
+
+/// `doc` as an IDML package, with its placed PDFs' layer choices (as Export IDML and an IDML save
+/// write it). The warnings also say when buttons and form fields are left out, for a save as much
+/// as an export.
+pub(crate) fn idml_bytes(doc: &Document, opts: &designcraft_idml::ExportOptions) -> Result<(Vec<u8>, Vec<String>)> {
+    write_idml(doc, opts, true)
+}
+
+/// [`idml_bytes`] with every placed PDF as its file shows it: a package that links its files
+/// (File › Package) has nowhere to keep a layer choice.
+pub(crate) fn idml_bytes_as_placed(doc: &Document, opts: &designcraft_idml::ExportOptions) -> Result<(Vec<u8>, Vec<String>)> {
+    write_idml(doc, opts, false)
+}
+
+/// Every IDML file is written here. `layer_choices`: with the placed PDFs' layer choices.
+fn write_idml(doc: &Document, opts: &designcraft_idml::ExportOptions, layer_choices: bool) -> Result<(Vec<u8>, Vec<String>)> {
+    // Every IDML write gives inks the densities the Ink Manager shows.
+    let with_densities;
+    let opts = if opts.ink_densities.is_empty() {
+        with_densities = designcraft_idml::ExportOptions { ink_densities: idml_ink_densities(doc), ..opts.clone() };
+        &with_densities
+    } else {
+        opts
+    };
+    let (doc, unread) = with_recorded_boxes(doc);
+    let doc = doc.as_ref();
+    // After the boxes: a crop is the one the file was placed with, whatever layers show.
+    let layered = if layer_choices { with_pdf_layer_variants(doc, opts.embed_images)? } else { None };
+    let (bytes, mut warnings) = write_steps(layered.as_ref().unwrap_or(doc), opts)?;
+    warnings.extend(unread);
+    if doc.placed_items().into_iter().any(|it| it.button.is_some() || it.form_field.is_some()) {
+        warnings.push("buttons and form fields are not written to IDML".into());
+    }
+    Ok((bytes, warnings))
+}
+
+/// The IDML writer, telling the job it runs in how far it is and stopping when that is cancelled.
+fn write_steps(doc: &Document, opts: &designcraft_idml::ExportOptions) -> Result<(Vec<u8>, Vec<String>)> {
+    use super::export::jobs::{Step, step};
+    let mut stopped = None;
+    let written = designcraft_idml::export_idml_steps(doc, opts, &mut |number, of| match step(Step::Page { number, of }) {
+        Ok(()) => true,
+        Err(e) => {
+            stopped = Some(e);
+            false
+        }
+    });
+    written.ok_or_else(|| stopped.unwrap_or_else(|| EngineError::Other("the export was stopped".into())))
+}
+
+/// `d` with each Bounding Box crop without a recorded box given the box it is drawn with, in the
+/// PDF page's user space ([`designcraft_doc::Asset::pdf_recorded_box`]). Placing a file records
+/// it, so these are crops placed before it did. IDML export writes that box as the graphic's
+/// `GraphicBounds`, as InDesign does, so the package read back crops to it instead of measuring
+/// again or taking bounds that only give a size. Also → a warning for each placed crop whose box
+/// can't be found because its PDF can't be read: it is written with only its size.
+fn with_recorded_boxes(d: &Document) -> (std::borrow::Cow<'_, Document>, Vec<String>) {
+    use designcraft_doc::PdfCrop;
+    let placed: std::collections::HashSet<_> = d.placed_items().into_iter().filter_map(|i| i.graphic().map(|g| g.asset)).collect();
+    let mut unread = Vec::new();
+    let boxes: Vec<_> = d
+        .assets
+        .values()
+        .filter(|a| {
+            a.pdf_recorded_box.is_none() && matches!(a.pdf_crop, PdfCrop::ContentVisible | PdfCrop::ContentAll) && a.mime == "application/pdf"
+        })
+        .filter_map(|a| {
+            let found = designcraft_render::shown_box(a)
+                .zip(a.data.load().ok())
+                .and_then(|(shown, bytes)| designcraft_render::pdf_user_box(&bytes, a.page as usize, shown));
+            if found.is_none() && placed.contains(&a.id) {
+                unread.push(format!(
+                    "image {} is written with only the size of its Bounding Box crop: its PDF can't be read to find where the crop sits on the page, so the package may crop it elsewhere when opened (relink it and export again)",
+                    a.name
+                ));
+            }
+            Some((a.id, found?))
+        })
+        .collect();
+    if boxes.is_empty() {
+        return (std::borrow::Cow::Borrowed(d), unread);
+    }
+    let mut out = d.clone();
+    for (id, b) in boxes {
+        if let Some(a) = out.assets.get_mut(&id) {
+            std::sync::Arc::make_mut(a).pdf_recorded_box = Some(b);
+        }
+    }
+    (std::borrow::Cow::Owned(out), unread)
 }
 
 /// [`designcraft_idml::import_idml`] with the linked images read through [`crate::io`] from

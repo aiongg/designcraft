@@ -64,15 +64,6 @@ impl DesignApp {
         Self::ask_paste_profiles(id, &mut params, !self.in_control);
         let r = self.session.execute(id, &params).map_err(|e| e.to_string());
         self.after_engine();
-        // Every queued background export is listed, whichever surface asked for it: a menu, a
-        // panel's dialog, or the control channel. The Exports panel then shows its progress and
-        // Cancel, and the status bar counts it.
-        if let Ok(v) = &r
-            && id == "file.exportPdf"
-            && let Some(job) = v.get("job").and_then(Value::as_u64)
-        {
-            self.adopt_export_job(job, &params);
-        }
         if id.starts_with("preset.") && r.is_ok() {
             crate::flattener_choice::follow_default(self);
         }

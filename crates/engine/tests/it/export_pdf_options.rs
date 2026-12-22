@@ -47,7 +47,7 @@ fn the_catalogue_and_the_export_refuse_the_same() {
         key => panic!("no example for the refused option {key}"),
     };
     let mut refused = 0;
-    for (standard, version) in [("none", "1.4"), ("none", "1.5"), ("none", "1.7"), ("x1a", "1.4"), ("x4", "1.6"), ("a2b", "1.7")] {
+    for (standard, version) in [("none", "1.4"), ("none", "1.5"), ("none", "1.7"), ("x1a", "1.4"), ("x3", "1.4"), ("x4", "1.6"), ("a2b", "1.7")] {
         for tagged in [false, true] {
             let state = json!({"standard": standard, "compatibility": version, "tagged": tagged});
             let options = s.execute("file.pdfOptions", &state).unwrap();
@@ -146,23 +146,77 @@ fn passwords_open_the_file_and_stay_out_of_everything_else() {
     assert_eq!(r["encrypted"], json!(false));
 }
 
+/// A one-page PDF with an image that asks for interpolation, which PDF/X-4 doesn't allow.
+fn interpolating_pdf() -> Vec<u8> {
+    let content = "100 0 0 100 0 0 cm /I Do";
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for body in [
+        "<</Type/Catalog/Pages 2 0 R>>".to_owned(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_owned(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R/Resources<</XObject<</I 5 0 R>>>>>>".to_owned(),
+        format!("<</Length {}>>\nstream\n{content}\nendstream", content.len()),
+        "<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/Interpolate true/Length 1>>\nstream\nA\nendstream"
+            .to_owned(),
+    ] {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", offsets.len()).as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(b"xref\n0 6\n0000000000 65535 f\r\n");
+    for offset in offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n\r\n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+    pdf
+}
+
 #[test]
 fn a_file_that_misses_its_standard_is_written_only_when_that_is_wanted() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("x.pdf");
     let mut s = session(1);
     let run = |s: &mut Session, choice: &str| {
-        s.execute("file.exportPdf", &json!({"path": path, "standard": "x4", "created": -1, "onStandardFailure": choice}))
+        s.execute("file.exportPdf", &json!({"path": path, "standard": "x4", "separateFiles": true, "overwrite": true, "onStandardFailure": choice}))
     };
-    let warned = run(&mut s, "warn").unwrap();
-    std::fs::remove_file(&path).unwrap();
-    let misses = !warned["standardIssues"].is_null();
+    // A file that meets the standard is written whatever is chosen.
+    for choice in ["warn", "cancel", "ask"] {
+        let r = run(&mut s, choice).unwrap();
+        assert!(r.get("standardIssues").is_none() && r.get("needsDecision").is_none(), "{choice}: {r}");
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    let logo = designcraft_engine::cmd::base64_encode(&interpolating_pdf());
+    s.execute("file.place", &json!({"base64": logo, "name": "logo.pdf", "x": 72, "y": 300})).unwrap();
+    let names_it = |v: &Value| v.to_string().contains("interpolation");
     let asked = run(&mut s, "ask").unwrap();
-    assert_eq!(asked["needsDecision"] == json!(true), misses, "{asked}");
-    assert_eq!(path.exists(), !misses, "nothing is written before the answer");
-    let _ = std::fs::remove_file(&path);
-    assert_eq!(run(&mut s, "cancel").is_err(), misses);
-    assert_eq!(path.exists(), !misses);
+    assert!(asked["needsDecision"] == json!(true) && names_it(&asked["standardIssues"]), "{asked}");
+    let refused = run(&mut s, "cancel").unwrap_err().to_string();
+    assert!(refused.contains("doesn't meet PDF/X-4") && refused.contains("interpolation"), "{refused}");
+    assert!(!path.exists(), "neither writes the file");
+    let warned = run(&mut s, "warn").unwrap();
+    assert!(names_it(&warned["standardIssues"]) && names_it(&warned["warnings"]), "{warned}");
+    assert!(path.exists());
+}
+
+/// A job runs the same command: every file, and its refusals.
+#[test]
+fn a_background_export_writes_separate_files_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("job.pdf");
+    let mut s = session(3);
+    let mut job = |mut params: Value| {
+        params["path"] = json!(path);
+        params["background"] = json!(true);
+        let id = s.execute("file.exportPdf", &params).unwrap()["job"].clone();
+        s.wait_for_exports();
+        s.execute("file.export.job", &json!({"id": id})).unwrap()
+    };
+    let done = job(json!({"separateFiles": true}));
+    assert_eq!(done["state"], json!("done"), "{done}");
+    assert_eq!(names(dir.path()), ["job_1.pdf", "job_2.pdf", "job_3.pdf"]);
+    let refused = job(json!({"separateFiles": true}));
+    assert!(refused["state"] == json!("failed") && refused["error"].to_string().contains("overwrite"), "{refused}");
 }
 
 #[test]
@@ -244,4 +298,17 @@ fn the_summary_says_every_setting_and_warns_of_what_an_export_refuses() {
     assert!(!r.to_string().contains("secret-1"), "{r}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), r["text"].as_str().unwrap());
     assert_eq!(s.execute("file.pdfSummary", &json!({})).unwrap()["warnings"], json!(0));
+}
+
+/// `file.package` refuses PDF options that leave no page before it writes a folder.
+#[test]
+fn a_package_whose_pdf_has_no_page_left_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session(2);
+    let doc = Arc::make_mut(&mut s.active_mut().unwrap().doc);
+    Arc::make_mut(&mut doc.spreads[1]).hidden = true;
+    let target = dir.path().join("package");
+    let e = s.execute("file.package", &json!({"dir": target, "pdf": {"pages": "2"}})).unwrap_err().to_string();
+    assert!(e.contains("hidden spread"), "{e}");
+    assert!(names(dir.path()).is_empty());
 }

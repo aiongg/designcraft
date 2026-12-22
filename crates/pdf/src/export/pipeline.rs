@@ -221,7 +221,7 @@ pub(crate) fn export_pdf_with_cms(doc: &Document, cache: &Cache, opts: &PdfOptio
 /// Whether a PDF of this standard gets its form fields (`add_form_fields` leaves them out of
 /// PDF/X and PDF/A).
 pub(crate) fn form_fields_exported(standard: Standard) -> bool {
-    !matches!(standard, Standard::PdfX4 | Standard::PdfX1a | Standard::PdfA2b)
+    !matches!(standard, Standard::PdfX4 | Standard::PdfX1a | Standard::PdfX3 | Standard::PdfA2b)
 }
 
 /// Whether buttons carry their actions as push-button fields with event actions: an interactive
@@ -392,6 +392,42 @@ fn left_out_warning(doc: &Document, sheets: &[Sheet], opts: &PdfOptions, failed:
     })
 }
 
+/// The PDF version the pages are first written as.
+fn written_version(opts: &PdfOptions) -> PdfVersion {
+    match opts.version() {
+        // PDF/X-1a starts as the PDF/X-4 print file, then is flattened.
+        _ if opts.standard.flattens() => PdfVersion::Pdf16,
+        Compatibility::Pdf13 | Compatibility::Pdf14 => PdfVersion::Pdf14,
+        Compatibility::Pdf15 => PdfVersion::Pdf15,
+        Compatibility::Pdf16 => PdfVersion::Pdf16,
+        Compatibility::Pdf17 | Compatibility::Pdf20 => PdfVersion::Pdf17,
+    }
+}
+
+/// Output: colour conversion to a CMYK destination; PDF/A stays RGB. Into sRGB (`srgb`) the export
+/// writes RGB only (`rgb_only`), which PDF/X can't be.
+fn cmyk_converter(
+    opts: &PdfOptions,
+    cms: &designcraft_color::cms::Cms,
+    srgb: bool,
+    warnings: &mut Vec<String>,
+) -> Result<Option<std::sync::Arc<crate::color_out::CmykConverter>>> {
+    Ok(match opts.standard {
+        Standard::PdfA2b if opts.output.conversion != crate::ColorConversion::None && !srgb => {
+            warnings.push("PDF/A: Output colour conversion was left out (PDF/A exports are RGB)".to_string());
+            None
+        }
+        Standard::PdfA2b => None,
+        s if srgb => {
+            if s.is_pdfx() {
+                warnings.push(format!("{}: the sRGB destination was left out (PDF/X output is CMYK)", s.label()));
+            }
+            None
+        }
+        _ => crate::color_out::CmykConverter::with_source(&opts.output, std::sync::Arc::new(cms.clone()))?,
+    })
+}
+
 /// `hide_field_text`: leave a form-field frame's text out of the page for its widget, and draw it
 /// instead when the fields can't be added (the export is redone once without this). The redo
 /// also writes buttons as links, without push-button fields or show/hide groups.
@@ -407,36 +443,14 @@ fn export_with_form_fields(
     crate::check_compression(&opts.compression)?;
     crate::check_output(&opts.output)?;
     let sheets = sheets(doc, opts)?;
-    let version = match opts.version() {
-        // PDF/X-1a starts as the PDF/X-4 print file, then is flattened.
-        _ if opts.standard == Standard::PdfX1a => PdfVersion::Pdf16,
-        Compatibility::Pdf13 | Compatibility::Pdf14 => PdfVersion::Pdf14,
-        Compatibility::Pdf15 => PdfVersion::Pdf15,
-        Compatibility::Pdf16 => PdfVersion::Pdf16,
-        Compatibility::Pdf17 | Compatibility::Pdf20 => PdfVersion::Pdf17,
-    };
+    let version = written_version(opts);
     let archival = (opts.standard == Standard::PdfA2b).then_some(Archival::A2_B);
     let configuration = write::configuration(version, archival)?;
     let mut warnings = Vec::new();
     warnings.extend(crate::pdfx::unused_intent(opts));
     warnings.extend(crate::profiles::overridden(opts));
-    // Output: colour conversion to a CMYK destination; PDF/A stays RGB. Into sRGB the export
-    // writes RGB only (`rgb_only`), which PDF/X can't be.
     let srgb = crate::srgb_destination(&opts.output);
-    let to_cmyk = match opts.standard {
-        Standard::PdfA2b if opts.output.conversion != crate::ColorConversion::None && !srgb => {
-            warnings.push("PDF/A: Output colour conversion was left out (PDF/A exports are RGB)".to_string());
-            None
-        }
-        Standard::PdfA2b => None,
-        s if srgb => {
-            if s.is_pdfx() {
-                warnings.push(format!("{}: the sRGB destination was left out (PDF/X output is CMYK)", s.label()));
-            }
-            None
-        }
-        _ => crate::color_out::CmykConverter::with_source(&opts.output, std::sync::Arc::new(cms.clone()))?,
-    };
+    let to_cmyk = cmyk_converter(opts, cms, srgb, &mut warnings)?;
     let mut x1a_process = None;
     let (base, cmyk_icc) = if print_color(doc, opts) {
         // An output intent only for PDF/X, as in InDesign; a converting export blends in, and
@@ -462,7 +476,7 @@ fn export_with_form_fields(
         };
         // Without an Output conversion only: the converter turns every RGB colour into the
         // destination's CMYK itself, from the same display RGB, intent and black point compensation.
-        if opts.standard == Standard::PdfX1a && to_cmyk.is_none() {
+        if opts.standard.flattens() && to_cmyk.is_none() {
             let profile = crate::pdfx::output_profile(intent_cms, warning.is_some());
             let colors = intent_cms.settings();
             x1a_process = crate::pdfx1a::ProcessConversion::new(&profile, colors.intent, colors.bpc);
@@ -500,6 +514,7 @@ fn export_with_form_fields(
         outputs: HashMap::new(),
         images_by_content: ImageContentCache::default(),
         placed_widths: HashMap::new(),
+        visible: HashMap::new(),
         #[cfg(test)]
         image_conversions: 0,
         pdfs: HashMap::new(),
@@ -532,6 +547,7 @@ fn export_with_form_fields(
     };
     let views: Vec<(usize, Rect)> = sheets.iter().map(|sh| (sh.spread, sh.bleed)).collect();
     ex.placed_widths = ex.placed_widths_on(&views);
+    ex.visible = ex.visible_on(&views);
     if archival.is_some() {
         ex.warn("PDF/A: CMYK colours were converted to RGB (no CMYK output intent profile is available yet)");
     }
@@ -622,6 +638,7 @@ fn export_with_form_fields(
     progress(ExportProgress::phase("finishing"));
     let mut bytes = writer.finish().map_err(PdfError::from)?;
     bytes = crate::whole_fonts::drop_subset_tags(bytes, &ex.font_use, &mut ex.warnings);
+    let converted_rgb = ex.x1a_process.as_ref().is_some_and(crate::pdfx1a::ProcessConversion::used);
     let mut warnings = ex.warnings;
     let mut standard_issues = Vec::new();
     if ex.has_optional_content {
@@ -654,6 +671,15 @@ fn export_with_form_fields(
         // The flattener has made each of these a warning.
         standard_issues = crate::pdfx1a::check_pdfx1a(&bytes);
     }
+    if opts.standard == Standard::PdfX3 {
+        if converted_rgb || crate::pdfx3::uses_rgb(&bytes) {
+            warnings.push("PDF/X-3: RGB colors were converted to the CMYK of the output intent".into());
+        }
+        bytes = crate::pdfx3::flatten_x3(&bytes, opts.flatten_dpi, &page_graphics(doc, &sheets), &opts.output, &mut warnings)?;
+        standard_issues = crate::pdfx3::check_pdfx3(&bytes);
+    }
+    // A checker's `warning: …` is no miss of the standard.
+    standard_issues.retain(|issue| !issue.starts_with("warning: "));
     if display_doc_title {
         // Apply after standard conversion too: PDF/X-1a writes a new catalog when flattening.
         match crate::transitions::display_document_title(&bytes) {
@@ -661,8 +687,9 @@ fn export_with_form_fields(
             None => warnings.push("the PDF document title viewer preference couldn't be set".into()),
         }
     }
-    if opts.standard == Standard::PdfX1a && opts.version() == Compatibility::Pdf13 {
-        bytes = crate::mark_pdf13(&bytes).ok_or_else(|| PdfError::Write("PDF/X-1a: the file couldn't be marked as PDF 1.3".into()))?;
+    if opts.standard.flattens() && opts.version() == Compatibility::Pdf13 {
+        bytes =
+            crate::mark_pdf13(&bytes).ok_or_else(|| PdfError::Write(format!("{}: the file couldn't be marked as PDF 1.3", opts.standard.label())))?;
     }
     warnings.dedup();
     Ok(ExportReport { bytes, pages: sheets.len(), warnings, standard_issues })

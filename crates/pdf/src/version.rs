@@ -9,7 +9,7 @@ impl Standard {
         match self {
             Self::None => &[Pdf13, Pdf14, Pdf15, Pdf16, Pdf17],
             Self::PdfX4 => &[Pdf14, Pdf15, Pdf16],
-            Self::PdfX1a => &[Pdf13, Pdf14],
+            Self::PdfX1a | Self::PdfX3 => &[Pdf13, Pdf14],
             Self::PdfA2b => &[Pdf14, Pdf15, Pdf16, Pdf17],
         }
     }
@@ -19,7 +19,7 @@ impl Standard {
         match self {
             Self::None | Self::PdfA2b => Compatibility::Pdf17,
             Self::PdfX4 => Compatibility::Pdf16,
-            Self::PdfX1a => Compatibility::Pdf14,
+            Self::PdfX1a | Self::PdfX3 => Compatibility::Pdf14,
         }
     }
 
