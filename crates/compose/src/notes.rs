@@ -192,6 +192,9 @@ impl Notes {
             left_page: f.left_page,
             right_page: f.right_page,
             page_rect: None,
+            // A footnote takes its height from the text above it, and one that grows can send the
+            // line that refers to it on: a rule above it comes down instead.
+            text_limit: f64::NEG_INFINITY,
         };
         let nopts = ComposeOptions {
             page_name: opts.page_name.clone(),

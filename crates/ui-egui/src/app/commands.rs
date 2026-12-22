@@ -21,6 +21,12 @@ impl DesignApp {
 
     /// THE entry point for every action (menus, shortcuts, palette, panels, control channel).
     pub fn run(&mut self, id: &str, params: Value) -> Result<Value, String> {
+        // An engine command given its parameters opens nothing, whatever its label.
+        let opens = menus::ui_label(id).is_some() && menus::opens_dialog(id);
+        dialogs::over_open_dialog(self, opens, |app| app.run_command(id, params))
+    }
+
+    fn run_command(&mut self, id: &str, params: Value) -> Result<Value, String> {
         if let Some(r) = menus::run_ui(self, id, &params) {
             return r;
         }

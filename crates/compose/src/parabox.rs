@@ -361,8 +361,9 @@ fn inner_rect(part: &Part<'_>, width: BoxWidth, top: BoxTop, bottom: BoxBottom) 
     let (x0, x1) = match width {
         BoxWidth::Column => column(),
         BoxWidth::Text => {
-            let start_of = |g: &crate::PlacedGlyph| if part.typo.is_some() { crate::advance_start(g) } else { g.x.min(g.x + g.adv) };
-            let start = lines.iter().flat_map(|l| l.glyphs.iter().filter(|g| g.visible).map(start_of)).fold(f64::INFINITY, f64::min);
+            let drawn = |l: &Line| l.glyphs.iter().filter(|g| g.visible).map(|g| g.x.min(g.x + g.adv)).reduce(f64::min);
+            let start_of = |l: &&Line| if part.typo.is_some() { crate::text_start(l) } else { drawn(l) };
+            let start = lines.iter().filter_map(start_of).fold(f64::INFINITY, f64::min);
             let end = lines.iter().filter(|l| l.glyphs.iter().any(|g| g.visible)).map(|l| l.end_x).fold(f64::NEG_INFINITY, f64::max);
             if start.is_finite() && end.is_finite() && end > start { (start, end) } else { column() }
         }

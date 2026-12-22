@@ -816,7 +816,7 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             let Some(a) = crate::panels::text_attrs(app) else { return Some(Err("select text or a text frame".into())) };
             let rule = if p.get("rule").and_then(Value::as_str) == Some("ruleBelow") { "ruleBelow" } else { "ruleAbove" };
             let current = json!({"ruleAbove": a["para"]["ruleAbove"], "ruleBelow": a["para"]["ruleBelow"]});
-            app.ui.dialog = Some(crate::dialogs::Dialog::new("paragraphRules", json!({"rule": rule, "current": current})));
+            crate::dialogs::replace_dialog(app, crate::dialogs::Dialog::new("paragraphRules", json!({"rule": rule, "current": current})));
             Ok(Value::Null)
         }
         "app.paragraphBordersDialog"
@@ -841,7 +841,7 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
                 "family": a["chars"]["fontFamily"],
                 "style": a["chars"]["fontStyle"],
             });
-            app.ui.dialog = Some(crate::dialogs::Dialog::new("paragraphLocal", fields));
+            crate::dialogs::replace_dialog(app, crate::dialogs::Dialog::new("paragraphLocal", fields));
             Ok(Value::Null)
         }
         "app.hyphenationDialog" => {
@@ -853,7 +853,7 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
                 .iter()
                 .map(|k| (k.to_string(), if mixed.contains(k) { Value::Null } else { a["para"][*k].clone() }))
                 .collect();
-            app.ui.dialog = Some(crate::dialogs::Dialog::new("hyphenation", json!({"current": current})));
+            crate::dialogs::replace_dialog(app, crate::dialogs::Dialog::new("hyphenation", json!({"current": current})));
             Ok(Value::Null)
         }
         "app.justificationDialog" => {
@@ -865,7 +865,7 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
                 .iter()
                 .map(|k| (k.to_string(), if mixed.contains(k) { Value::Null } else { a["para"][*k].clone() }))
                 .collect();
-            app.ui.dialog = Some(crate::dialogs::Dialog::new("justification", json!({"current": current})));
+            crate::dialogs::replace_dialog(app, crate::dialogs::Dialog::new("justification", json!({"current": current})));
             Ok(Value::Null)
         }
         "app.footnoteOptionsDialog" => {
