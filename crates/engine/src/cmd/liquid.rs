@@ -11,7 +11,11 @@ use crate::Result;
 use page_rule::rule_param;
 
 mod adapt;
+#[cfg(test)]
+mod model_tests;
 mod page_rule;
+#[cfg(test)]
+mod rule_tests;
 
 pub(crate) use adapt::{Adaptation, Adapted};
 

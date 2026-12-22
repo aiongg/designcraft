@@ -6825,7 +6825,8 @@ mod liquid_page_rules {
         let usual = designcraft_doc::ObjectLiquid { resize_width: true, resize_height: true, ..Default::default() };
         let pinned = designcraft_doc::ObjectLiquid { pin_left: true, ..usual };
         for (id, liquid) in [(9001, Some(usual)), (9002, None)] {
-            let mut it = designcraft_doc::Item::new(designcraft_doc::ItemId(id), layer, Shape::Rectangle, shapes::rectangle(Rect::new(10.0, 10.0, 60.0, 60.0)));
+            let path = shapes::rectangle(Rect::new(10.0, 10.0, 60.0, 60.0));
+            let mut it = designcraft_doc::Item::new(designcraft_doc::ItemId(id), layer, Shape::Rectangle, path);
             it.liquid = liquid;
             Arc::make_mut(&mut d.spreads[0]).items.push(Arc::new(it));
         }
