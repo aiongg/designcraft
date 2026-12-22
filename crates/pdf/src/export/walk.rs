@@ -871,12 +871,12 @@ pub fn drawn_graphics(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Resul
 /// Whether the cells that clip an anchored object (`clips`, from [`anchored_objects`]) hide it
 /// entirely, as they hide a nested table's object outside its container cell: the export leaves
 /// it out.
-fn hidden_by_cells(clips: &[BezPath]) -> bool {
+pub(super) fn hidden_by_cells(clips: &[BezPath]) -> bool {
     common_box(clips).is_some_and(|r| r.area() <= 0.0)
 }
 
 /// The box all of `clips` have in common.
-fn common_box(clips: &[BezPath]) -> Option<Rect> {
+pub(super) fn common_box(clips: &[BezPath]) -> Option<Rect> {
     clips.iter().map(|p| p.bounding_box()).reduce(|a, b| a.intersect(b))
 }
 
@@ -962,7 +962,7 @@ fn cell_graphics(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&desig
 /// index among the story's objects, and the outlines (spread space, outermost first) of the
 /// cells that clip it: the cells around it with Clip Contents to Cell, and the container cells of
 /// the nested tables it sits in, which clip those tables' text.
-fn anchored_objects(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&Item, Affine, Option<usize>, Vec<BezPath>)> {
+pub(super) fn anchored_objects(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&Item, Affine, Option<usize>, Vec<BezPath>)> {
     let mut out = Vec::new();
     // Each frame carries the outline of the cell it is the text of (`container`): the tables
     // nested in it, with what is anchored in their cells, show only inside that cell, as the

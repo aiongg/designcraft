@@ -28,6 +28,7 @@ use krilla::tagging::{Artifact, ArtifactType, ContentTag, Identifier, Tag, TagGr
 use crate::color_out::ColorOut;
 use crate::{ExportReport, PdfError, PdfOptions, Result, Standard};
 
+mod blank;
 mod booklet;
 mod common;
 mod graphics;
@@ -39,8 +40,10 @@ mod page_images;
 mod paint;
 mod pipeline;
 mod sheets;
+mod text_marks;
 mod walk;
 
+pub use blank::BlankCheck;
 pub use booklet::{
     BookletConflict, BookletKind, BookletOptions, BookletPart, BookletPlan, BookletSpread, ConflictCode, ConflictLevel, MAX_BOOKLET_PARTS,
     export_booklet, merge_pdfs, plan_booklet, write_booklet,
@@ -61,7 +64,7 @@ pub use page_images::{RgbPage, rgb_pdf};
 pub(crate) use pipeline::export_pdf_with_cms;
 pub(crate) use pipeline::{MARK_CLEARANCE, MARK_LEN, Sheet, exported_items, mark_start, used_bleed};
 pub use pipeline::{
-    drawn_children, export_pdf, export_pdf_with_report, item_exported, layer_exported, page_is_blank, print_color, sheet_spreads, shown_parent_items,
+    drawn_children, export_pdf, export_pdf_with_report, item_exported, layer_exported, print_color, sheet_spreads, shown_parent_items,
 };
 pub use walk::drawn_graphics;
 #[cfg(test)]

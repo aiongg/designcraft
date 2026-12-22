@@ -4,7 +4,8 @@
 use craft_pages::imposition::Binding;
 
 use super::super::impose::{self, Face, Params, Style, creep_shift, drop_blank_sheets, impose};
-use super::super::pipeline::{bleed_lr, page_is_blank, used_bleed};
+use super::super::blank::BlankCheck;
+use super::super::pipeline::{bleed_lr, used_bleed};
 use super::super::sheets::{Placement, TOLERANCE, cut, place_on_paper};
 use super::*;
 
@@ -92,7 +93,7 @@ pub struct BookletOptions {
     pub creep: f64,
     /// Whether sheets with no page on either face are kept.
     pub print_blank_spreads: bool,
-    /// Whether pages that print nothing ([`page_is_blank`]) are imposed.
+    /// Whether pages that print nothing ([`BlankCheck`]) are imposed.
     pub print_blank_pages: bool,
     /// Margins around the trimmed spread (top, bottom, left, right). `None`: what the marks, the
     /// bleed and creep need.
@@ -345,19 +346,22 @@ impl BookletPlan {
 /// error; what the document itself stands in the way of is a [`ConflictLevel::Error`] conflict of
 /// the plan, which then lacks that part. A part whose pages are all hidden, or blank and not printed,
 /// is skipped; only a booklet left without parts is refused for that.
-pub fn plan_booklet(doc: &Document, opts: &BookletOptions) -> Result<BookletPlan> {
+pub fn plan_booklet(doc: &Document, cache: &Cache, opts: &BookletOptions) -> Result<BookletPlan> {
     opts.check().map_err(PdfError::Unsupported)?;
     let mut plan = BookletPlan::default();
     if opts.kind == BookletKind::SaddleStitch && opts.space_between > 0.0 {
         plan.conflicts.push(BookletConflict::warning(ConflictCode::OptionIgnored, "`spaceBetween` has no effect on saddleStitch"));
     }
-    let doc_pages = Pages::new(doc);
+    let mut doc_pages = Pages::new(doc);
     let visible: Vec<(Vec<usize>, usize)> = match &opts.parts {
         Some(parts) => parts.iter().map(|pages| doc.visible_pages(Some(pages))).collect(),
         None => vec![doc.visible_pages(None)],
     };
     plan.skipped_hidden = visible.iter().map(|(_, hidden)| hidden).sum();
     let parts: Vec<Vec<usize>> = visible.into_iter().map(|(pages, _)| pages).collect();
+    if !opts.print_blank_pages {
+        doc_pages.find_blank(cache, opts, parts.iter().flatten().copied());
+    }
     for (i, pages) in parts.iter().enumerate().filter(|(_, pages)| !pages.is_empty()) {
         let mut found = Vec::new();
         if let Some((part, spreads)) = plan_part(&doc_pages, opts, pages, (i + 1, plan.parts.len()), &mut found)? {
@@ -389,12 +393,14 @@ struct Pages<'a> {
     doc: &'a Document,
     /// Spread and page within it, of every page.
     locations: Vec<(usize, usize)>,
+    /// The pages to leave out because they print nothing.
+    blank: std::collections::HashSet<usize>,
 }
 
 impl<'a> Pages<'a> {
     fn new(doc: &'a Document) -> Self {
         let locations = doc.spreads.iter().enumerate().flat_map(|(si, sp)| (0..sp.pages.len()).map(move |pi| (si, pi))).collect();
-        Self { doc, locations }
+        Self { doc, locations, blank: Default::default() }
     }
 
     fn get(&self, abs: usize) -> Option<&'a designcraft_doc::Page> {
@@ -402,8 +408,22 @@ impl<'a> Pages<'a> {
         self.doc.spreads.get(si)?.pages.get(pi)
     }
 
-    fn is_blank(&self, abs: usize) -> bool {
-        self.locations.get(abs).is_none_or(|&(si, pi)| page_is_blank(self.doc, si, pi))
+    /// Fills in [`Self::blank`] for the pages `asked`. A page's cell isn't known before the blank
+    /// pages are out, so each is tried with an area that holds what any cell would draw of it
+    /// ([`cell_area`]): its bleed and the bleed between pages on both sides.
+    fn find_blank(&mut self, cache: &Cache, opts: &BookletOptions, asked: impl Iterator<Item = usize>) {
+        let mut check = BlankCheck::new(self.doc, cache);
+        let [top, bottom, inside, outside] = used_bleed(self.doc, &opts.pdf);
+        let side = inside.max(outside).max(opts.bleed_between);
+        let asked: std::collections::BTreeSet<usize> = asked.collect();
+        for abs in asked {
+            let (Some(page), Some(&(si, _))) = (self.get(abs), self.locations.get(abs)) else { continue };
+            let trim = page.bounds();
+            let widest = Rect::new(trim.x0 - side, trim.y0 - top, trim.x1 + side, trim.y1 + bottom);
+            if check.is_blank(si, widest, &[trim]) {
+                self.blank.insert(abs);
+            }
+        }
     }
 }
 
@@ -482,7 +502,7 @@ fn pages_of_one_size(
     asked: &[usize],
     found: &mut Vec<BookletConflict>,
 ) -> Option<(Vec<usize>, (f64, f64))> {
-    let pages: Vec<usize> = asked.iter().copied().filter(|&abs| opts.print_blank_pages || !doc_pages.is_blank(abs)).collect();
+    let pages: Vec<usize> = asked.iter().copied().filter(|abs| !doc_pages.blank.contains(abs)).collect();
     match asked.len() - pages.len() {
         0 => {}
         1 => found.push(BookletConflict::info(ConflictCode::BlankPagesDropped, "1 blank page was left out")),
