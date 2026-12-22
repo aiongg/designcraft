@@ -508,7 +508,10 @@ fn an_open_password_alone_leaves_no_way_in() {
             assert!(open(&a, password).is_none(), "{version}: {password:?}");
         }
         assert!(open(&a, Some("open-1")).is_some());
-        assert_ne!(a, b, "{version}: fresh salts and keys");
+        // PDF 1.6 encryption has no salts: its key comes from the password and the file's identifier.
+        if version == "1.7" {
+            assert_ne!(a, b, "fresh salts and keys");
+        }
     }
 }
 

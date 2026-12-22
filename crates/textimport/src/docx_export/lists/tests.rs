@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use craft_wordmodel::Blocks;
 use craft_wordmodel::numbering::Counters;
-use craft_wordmodel::para::LINE_BREAK;
+use craft_wordmodel::para::{InlineObject, LINE_BREAK, OBJ};
 use designcraft_doc::anchored::OBJECT_MARK;
 use designcraft_doc::build::NewDocument;
 use designcraft_doc::notes::{FOOTNOTE_REF, Footnote};
@@ -170,6 +170,9 @@ fn word_labels(doc: &craft_wordmodel::Document, blocks: &Blocks, counters: &mut 
                 && let Some((name, _)) = rest.split_once('>')
             {
                 let label = counted.map(|(label, _)| label).unwrap_or_default();
+                // A note's text starts with the note's own number, which is no part of the label.
+                let own_number = matches!(p.objects.first(), Some(InlineObject::NoteRef { .. }));
+                let before = before.strip_prefix(OBJ).filter(|_| own_number).unwrap_or(before);
                 out.push((format!("<{name}>"), shown(&(label + before))));
             }
         }
