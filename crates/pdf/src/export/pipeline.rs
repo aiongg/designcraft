@@ -442,6 +442,7 @@ fn export_with_form_fields(
 ) -> Result<ExportReport> {
     crate::check_compression(&opts.compression)?;
     crate::check_output(&opts.output)?;
+    crate::check_profiles(opts.profiles, opts.output.conversion)?;
     let sheets = sheets(doc, opts)?;
     let version = written_version(opts);
     let archival = (opts.standard == Standard::PdfA2b).then_some(Archival::A2_B);

@@ -29,7 +29,6 @@ pub use export::{
     Unknown as UnknownOutputSetting, check_export_pdf, from_params as output_settings_from_params, image_export_size, image_files, pdf_preset,
     pdf_presets,
 };
-pub(crate) use export::{flatten_settings, pdf_export_report_with_progress};
 pub mod export_batch;
 mod file;
 mod file_info;

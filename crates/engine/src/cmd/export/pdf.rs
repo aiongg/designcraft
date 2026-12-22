@@ -2,7 +2,7 @@ use super::flatten::{flatten, interactive_effects_kept, rasterize_effects, raste
 use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
 use designcraft_doc::FlattenerSettings;
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
-use designcraft_pdf::{Compatibility, CompressionSettings, ImageCodec, ImageCompression, MonoCompression, OutputSettings};
+use designcraft_pdf::{Compatibility, CompressionSettings, ImageCodec, ImageCompression, MonoCompression, OutputSettings, ProfilePolicy};
 
 /// The `pages` parameter: a range string of positions ("1-3,5"), a list or a number of 1-based
 /// positions. A range of section page names is turned into positions before this, by
@@ -130,7 +130,8 @@ fn crop_to_frames(id: &str, p: &Value) -> Result<bool> {
 fn output_param(id: &str, p: &Value) -> Result<OutputSettings> {
     let v = match p.get("output") {
         None | Some(Value::Null) => return Ok(OutputSettings::default()),
-        Some(v @ Value::Object(_)) => without_nulls(v),
+        // Its profile policies are more than craft-pdf's: see `profiles_param`.
+        Some(v @ Value::Object(_)) => without_nulls(&crate::cmd::with_param(v, "profiles", Value::Null)),
         Some(v) => return Err(bad(id, format!("bad `output`: {v} (an object with conversion and destination)"))),
     };
     let mut output: OutputSettings = settings_object(id, "output", &v)?;
@@ -150,6 +151,18 @@ fn output_param(id: &str, p: &Value) -> Result<OutputSettings> {
     }
     output.destination = destination.to_string();
     Ok(output)
+}
+
+/// Profile Inclusion Policy: `output.profiles`, one that goes with the conversion.
+fn profiles_param(id: &str, p: &Value, output: &OutputSettings) -> Result<Option<ProfilePolicy>> {
+    let policy = match p.get("output").and_then(|o| o.get("profiles")) {
+        None | Some(Value::Null) => return Ok(None),
+        Some(v) => v.as_str().and_then(ProfilePolicy::from_id).ok_or_else(|| {
+            bad(id, format!("`output.profiles` must be one of {}, not {v}", ProfilePolicy::ALL.map(ProfilePolicy::id).join(", ")))
+        })?,
+    };
+    designcraft_pdf::check_profiles(Some(policy), output.conversion).map_err(|e| bad(id, e.to_string()))?;
+    Ok(Some(policy))
 }
 
 /// The `compatibility` parameter: the PDF version of the file, one `standard` can be. `None` is
@@ -202,6 +215,7 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
     };
     let compress_images = p.get("compressImages").and_then(Value::as_bool).unwrap_or(false);
     let compression = compression_param(id, p, compress_images)?;
+    let output = output_param(id, p)?;
     let mut opts = PdfOptions {
         pages,
         spreads,
@@ -213,7 +227,8 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         compress: compression.compress_text,
         compression,
         crop_to_frames: crop_to_frames(id, p)?,
-        output: output_param(id, p)?,
+        profiles: profiles_param(id, p, &output)?,
+        output,
         title: str_param(p, "title").map(str::to_string),
         author: str_param(p, "author").map(str::to_string),
         tagged: p.get("tagged").and_then(Value::as_bool).unwrap_or(false),
@@ -296,26 +311,6 @@ pub(super) fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
     let flatten_with = flatten_settings(s, "file.exportPdf", p)?;
     let source = super::pdf_job::Source { doc: &s.doc()?.doc, cache: &s.cache, flatten: flatten_with.as_ref() };
     super::pdf_job::run(&source, p, &mut super::jobs::pdf_progress, &super::jobs::cancelled)
-}
-
-/// The PDF `file.exportPdf` writes for `p`, with its warnings: the print PDF
-/// ([`pdf_report`]) with its view options, timings and transitions, plus the overset text the
-/// exported pages have no room for. `flatten_with` is what [`flatten_settings`] made of `p`.
-pub(super) fn pdf_export_report_with_progress(
-    doc: &designcraft_doc::Document,
-    cache: &designcraft_compose::Cache,
-    p: &Value,
-    flatten_with: Option<&FlattenerSettings>,
-    progress: &mut dyn FnMut(designcraft_pdf::ExportProgress),
-    should_cancel: &dyn Fn() -> bool,
-) -> Result<designcraft_pdf::ExportReport> {
-    let mut r = pdf_report_with_progress(doc, cache, p, flatten_with, progress, should_cancel)?;
-    if should_cancel() {
-        return Err(EngineError::Other("export cancelled".into()));
-    }
-    r.warnings.extend(content_warnings(doc, cache, p)?);
-    r.warnings.extend(crate::cmd::buttons::export_warnings(doc, designcraft_doc::ExportTarget::Pdf));
-    Ok(r)
 }
 
 /// The settings the `flatten` parameter of command `id` asks for ([`crate::flattener::resolve`]);
