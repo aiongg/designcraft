@@ -70,6 +70,23 @@ fn rgb_colours_that_look_alike_keep_their_own_numbers_in_a_wide_gamut_document()
     assert_eq!(fill(&s, id), Some(second));
 }
 
+/// Halfway between two colours that share no numbers lies halfway between what the screen shows of them, whatever the
+/// document's RGB profile.
+#[test]
+fn colours_of_two_models_blend_on_screen_in_a_wide_gamut_document() {
+    let _settings = colormgmt::lock_settings();
+    let (mut s, _) = boxed();
+    s.execute("color.assignProfiles", &json!({"rgb": cms::ADOBE_RGB})).unwrap();
+    assert!(!cms::rgb_is_srgb());
+    let lab = Color::lab(55.0, 60.0, 40.0);
+    for other in [lab, Color::cmyk(0.0, 0.2, 0.9, 0.0), Color::rgb(0.2, 0.6, 0.3), Color::gray(0.4)] {
+        let (a, b, got) = (lab.to_rgb(), other.to_rgb(), lab.lerp(&other, 0.5).to_rgb());
+        for i in 0..3 {
+            assert!((got[i] - (a[i] + b[i]) / 2.0).abs() < 0.01, "{other:?}: {got:?} is not halfway between {a:?} and {b:?}");
+        }
+    }
+}
+
 #[test]
 fn a_colour_with_a_bad_field_names_it_and_changes_nothing() {
     let (mut s, id) = boxed();
