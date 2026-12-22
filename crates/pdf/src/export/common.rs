@@ -229,7 +229,7 @@ impl Exporter<'_> {
     }
 
     /// The colour of spot swatch `name`.
-    fn spot_color(&self, name: &str) -> Option<Color> {
+    pub(crate) fn spot_color(&self, name: &str) -> Option<Color> {
         match self.doc.swatch(name).filter(|w| w.is_spot_color())?.value {
             SwatchValue::Color { color, .. } => Some(color),
             _ => None,

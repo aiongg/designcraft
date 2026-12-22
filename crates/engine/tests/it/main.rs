@@ -39,6 +39,7 @@ mod layer_delete_unused;
 mod layer_merge_descendants;
 mod list_deletes;
 #[cfg(not(target_arch = "wasm32"))]
+mod mixed_inks;
 mod output_settings;
 mod paint_target;
 mod param_keys;
