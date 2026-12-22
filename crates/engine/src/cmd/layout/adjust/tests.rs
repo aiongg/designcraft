@@ -582,3 +582,37 @@ fn type_on_a_path_starts_and_ends_at_the_same_part_of_it() {
     assert!(now.2 < was.2 - 10.0, "the path got shorter");
     assert!((now.0 - was.0).abs() < 1e-5 && (now.1 - was.1).abs() < 1e-5, "{was:?} became {now:?}");
 }
+
+#[test]
+fn counts_leave_out_what_did_not_change() {
+    // Auto-Size takes the height back after the adjustment: the frame ends as it was.
+    let mut s = page();
+    let made = s.execute("frame.create", &json!({"rect": [36, 36, 300, 200], "content": "text", "text": "Text"})).unwrap();
+    let id = ItemId(made["id"].as_u64().unwrap());
+    s.execute("object.textFrameOptions", &json!({"ids": [id.0], "autoSize": "heightOnly", "autoSizeReference": "topLeft"})).unwrap();
+    let was = bounds(&s, id);
+    let r = s.execute("layout.adjust", &json!({"height": 1000})).unwrap();
+    near_rect(bounds(&s, id), was);
+    assert_eq!((&r["adjusted"]["moved"], &r["adjusted"]["resized"]), (&json!(0), &json!(0)), "{r}");
+    undo(&mut s);
+
+    // Limits that hold the text at its size.
+    let story = made["story"].as_u64().unwrap();
+    s.execute("text.select", &json!({"story": story, "anchor": 0, "focus": 4})).unwrap();
+    s.execute("type.char", &json!({"attrs": {"size": 12.0}})).unwrap();
+    let r = s.execute("layout.adjust", &json!({"height": 1000, "adjustFontSize": true, "minFontSize": 12, "maxFontSize": 12})).unwrap();
+    assert_eq!(r["adjusted"]["scaledText"], 0, "{r}");
+}
+
+
+#[test]
+fn an_auto_size_frame_follows_the_margins_and_keeps_the_height_of_its_text() {
+    let mut s = page();
+    let made = s.execute("frame.create", &json!({"rect": [36, 36, 564, 200], "content": "text", "text": "Text"})).unwrap();
+    let id = ItemId(made["id"].as_u64().unwrap());
+    s.execute("object.textFrameOptions", &json!({"ids": [id.0], "autoSize": "heightOnly", "autoSizeReference": "topLeft"})).unwrap();
+    let was = bounds(&s, id);
+    let r = s.execute("layout.adjust", &json!({"width": 700, "height": 1000})).unwrap();
+    near_rect(bounds(&s, id), Rect::new(36.0, 36.0, 664.0, was.y1));
+    assert_eq!(r["adjusted"]["resized"], 1);
+}

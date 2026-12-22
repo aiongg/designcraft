@@ -134,6 +134,7 @@ pub(crate) fn assign_items(d: &Document, before: &[PageBox]) -> Vec<(PageId, Ite
 
 /// The pages and where their objects are, taken before a command changes the pages.
 pub(crate) struct LayoutSnapshot {
+    doc: Document,
     pages: Vec<PageBox>,
     items: HashMap<ItemId, Placed>,
     /// Pages whose own page rule moves their objects.
@@ -175,7 +176,7 @@ impl LayoutSnapshot {
                 items.insert(it.id, Placed { page, pasteboard, at: it.xf.translation() });
             }
         }
-        LayoutSnapshot { pages, items, ruled }
+        LayoutSnapshot { doc: d.clone(), pages, items, ruled }
     }
 
     /// Whether [`adjust_layout`] moves this page's objects. A resize must not run the page's rule
@@ -246,6 +247,8 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
     let guides = adjust_guides(d, &before.pages, &pages, opts, &mut report);
     let spreads = by_spread(&before.pages);
     let mut frames: BTreeMap<StoryId, Vec<(ItemId, f64)>> = BTreeMap::new();
+    // The objects placed, with the page and bounds each had.
+    let mut placed_from: HashMap<ItemId, (PageId, Rect)> = HashMap::new();
     let refs: Vec<SpreadRef> = d.spread_refs().collect();
     for r in refs {
         let Some(sp) = d.spread(r) else { continue };
@@ -279,13 +282,7 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
                 moves.push((i, follow, follow));
                 continue;
             }
-            let to = m.transform_rect_bbox(from);
-            let moved = (to.origin() - page.new.bounds.origin()) - (from.origin() - page.old.bounds.origin());
-            if (to.width() - from.width()).abs().max((to.height() - from.height()).abs()) > NOTICEABLE {
-                report.resized += 1;
-            } else if moved.x.abs().max(moved.y.abs()) > NOTICEABLE {
-                report.moved += 1;
-            }
+            placed_from.insert(it.id, (placed.page, from));
             moves.push((i, m * Affine::translate(-carried), follow));
         }
         moves.retain(|(_, m, follow)| *m != Affine::IDENTITY || *follow != Affine::IDENTITY);
@@ -303,11 +300,32 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
             }
         }
     }
-    clear_pasteboard(d, before, &pages, &held, &mut report);
     if opts.adjust_font_size {
         report.scaled_text = super::margins::scale_stories(d, frames, opts.font_limits, &held);
     }
+    // These passes run after the edit too. Here they let the report, and what has to leave the
+    // pasteboard, go by the sizes objects end up with.
+    crate::cmd::flex::sync(d);
+    let auto_sized = crate::autosize::candidates(d, Some(&before.doc));
+    crate::autosize::fit(d, auto_sized);
+    count_changes(d, &placed_from, &pages, &mut report);
+    clear_pasteboard(d, before, &pages, &held, &mut report);
     Ok(report)
+}
+
+/// Counts the placed objects that are now of another size, or elsewhere on their page.
+fn count_changes(d: &Document, placed_from: &HashMap<ItemId, (PageId, Rect)>, pages: &Pages<'_>, report: &mut Adjusted) {
+    for it in d.spreads.iter().chain(&d.parents).flat_map(|sp| &sp.items) {
+        let Some((page, from)) = placed_from.get(&it.id) else { continue };
+        let Some(page) = pages.get(page) else { continue };
+        let to = it.bounds();
+        let moved = (to.origin() - page.new.bounds.origin()) - (from.origin() - page.old.bounds.origin());
+        if (to.width() - from.width()).abs().max((to.height() - from.height()).abs()) > NOTICEABLE {
+            report.resized += 1;
+        } else if moved.x.abs().max(moved.y.abs()) > NOTICEABLE {
+            report.moved += 1;
+        }
+    }
 }
 
 fn locked_members(it: &Item, held: &Held) -> usize {

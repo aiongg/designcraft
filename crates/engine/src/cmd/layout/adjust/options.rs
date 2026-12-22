@@ -68,7 +68,8 @@ impl From<&LayoutAdjustment> for AdjustOptions {
     }
 }
 
-/// What an adjustment did. An object counts once, as resized or as moved.
+/// What an adjustment did, as the document shows it: after auto-sized frames and flex layouts took
+/// their own sizes again. An object counts once, as resized or as moved.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Adjusted {
