@@ -20,7 +20,7 @@ pub(super) const DPI: f32 = 72.0;
 
 /// One warning per area over `limit` percent on every spread of `d`, largest first within a
 /// spread, with the highest total in it and its place on the spread in points.
-pub(super) fn check(d: &Document, cache: &Cache, limit: f32) -> Result<Vec<Issue>> {
+pub(crate) fn check(d: &Document, cache: &Cache, limit: f32) -> Result<Vec<Issue>> {
     let mut out = Vec::new();
     for si in 0..d.spreads.len() {
         let Some(sp) = d.spreads.get(si) else { continue };

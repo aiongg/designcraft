@@ -57,6 +57,7 @@ mod save_readability;
 mod save_state_atomicity;
 #[cfg(not(target_arch = "wasm32"))]
 mod scripting_guide;
+mod separation_check;
 #[cfg(not(target_arch = "wasm32"))]
 mod stored_lab;
 mod story_marks;

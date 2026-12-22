@@ -242,6 +242,11 @@ fn entries(doc: &Document) -> &[PresetEntry] {
     doc.presets.get(TrapSettings::ID)
 }
 
+/// How many trap presets `doc` keeps, its own [`DEFAULT`] included.
+pub fn stored(doc: &Document) -> usize {
+    entries(doc).len()
+}
+
 /// The document's entry of that name, readable or not.
 pub fn entry<'a>(doc: &'a Document, name: &str) -> Option<&'a PresetEntry> {
     entries(doc).iter().find(|e| same_name(&e.name, name.trim()))
