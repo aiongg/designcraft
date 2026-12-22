@@ -23,18 +23,28 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use designcraft_compose::Cache;
 use designcraft_doc::{
-    Asset, AssetData, AssetId, Content, Document, Fingerprint, Item, ItemId, LinkedSource, Selection, SpreadRef, Storage, Story, StoryId,
-    TextFileLink,
+    Asset, AssetData, AssetId, Content, Document, Fingerprint, Item, ItemId, LinkedSource, SpreadRef, Storage, Story, StoryId, TextFileLink,
 };
 use designcraft_geom::{Affine, Point};
 use serde_json::{Value, json};
 
-use super::{CommandSpec, bad, cmd, has_doc, str_param};
+use super::{CommandSpec, bad, bool_or, cmd, has_doc, str_param};
 use crate::{EngineError, Result, Session};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!(query "links.list", "Links", [], None, "{} → [{asset, name, path, storage: linked|embedded (where a save keeps the bytes), status: ok|modified|missing|embedded|checking (a linked file still being hashed), refused?: why a missing link isn't followed (a path on another computer, a device), pixels, pdfCrop (placed PDFs: the box shown), pdfPage (placed PDFs: the page shown, 1-based), autoEmbedded?: true (a bitmap of at most 48 KiB placed from disk, kept in the document while following its file; storage embedded, status the file's), uses: [{id, page, pageIndex (0-based, for ordering by page), ppi, layers?: [{name, visible}] when the placement overrides the file's layer visibility (Object Layer Options)}]}], then linked text files: [{story, name, path, status (also tooLarge: unchanged size, too big to check), edited (the story was changed in the layout), uses: [{id, page, pageIndex}]}]", has_doc, |s, _| Ok(Value::Array(session_rows(s)?))),
+        cmd!(query "links.list", "Links", [], None, "{details?: bool (default false)} → [{asset, name, path, storage: linked|embedded (where a save keeps the bytes), status: ok|modified|missing|embedded|checking (a linked file still being hashed), refused?: why a missing link isn't followed (a path on another computer, a device), pixels, pdfCrop (placed PDFs: the box shown), pdfPage (placed PDFs: the page shown, 1-based), autoEmbedded?: true (a bitmap of at most 48 KiB placed from disk, kept in the document while following its file; storage embedded, status the file's), type (PNG, JPEG, TIFF, GIF, BMP, WebP, HEIC, PSD, PDF, SVG, EPS, else the extension), bytes (the file's size, or null), modifiedAt (the file's recorded time in ms since 1970, or null), uses: [{id, page, pageIndex (0-based, for ordering by page), ppi (across the image, whatever its rotation; null for a PDF or SVG), ppiY? (down the image, when it differs by more than 1), scale: [across, down] (1 is 100 %), name (the object's own, or \"\"), layer, anchored, anchoredIn? (the first words of the story it is anchored in), layers?: [{name, visible}] when the placement overrides the file's layer visibility (Object Layer Options)}]}], then linked text files: [{story, name, path, status (also tooLarge: unchanged size, too big to check), edited (the story was changed in the layout), type: Text, bytes, modifiedAt, uses: [{id, page, pageIndex, name, layer, anchored, anchoredIn?}]}]; details adds createdAt (ms since 1970, or null) to each row and, to a graphic whose bytes are in memory, colorSpace (Gray, RGB, CMYK, Lab or Indexed as the file stores it, or null), profile (the embedded profile's description, or null) and actualPpi ([across, down] as the file records it, or null): a linked file isn't read for them, so they are left out until the graphic was drawn or loaded", has_doc, |s, p| Ok(Value::Array(session_rows(s, bool_or(p, "details", false))?))),
+        cmd!(query "links.info", "Link Information", [], None, "{asset|item|story (exactly one, an id)} → that link's row of links.list with its details; for item, a placed graphic on a page or anchored in text, `uses` holds that placement alone", has_doc, info::info),
+        cmd!(
+            query "links.pathText",
+            "Copy Link Path",
+            [],
+            None,
+            "{asset|item|story (exactly one, an id), form: full|platform|folder} → {text} — the path a link stores, as one line of text; the file needn't be there. full: absolute, with / between folders on every system; platform: as this system writes it (\\ on Windows); folder: the folder holding the file, written like platform. A relative path is resolved against the document's folder, and given as stored while the document is unsaved. Fails for an embedded graphic, also one that remembers the file it was embedded from",
+            has_doc,
+            path_text::path_text
+        ),
+        cmd!(query "links.metadata", "File Information", [], None, "{asset|item (exactly one, an id)} → {groups: [{title, rows: [{field, value}]}], note} — the metadata in a placed graphic's file (EXIF, IPTC, XMP), as text; no groups when it has none. Reads the bytes in memory, else the linked file; fails when there are none to read", has_doc, metadata::metadata),
         cmd!(
             "links.relink",
             "Relink…",
@@ -69,7 +79,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Update Link",
             ["Window", "Links"],
             None,
-            "{asset? | story?} — reload modified links from their files (all when neither); a linked text file is imported again into its story with the import options it was placed with, replacing edits made in the layout; an auto-embedded graphic is read again: still at most 48 KiB it stays auto-embedded, larger it links → {updated, warnings}",
+            "{asset? | assets?: [ids] | story?} — reload modified links from their files (all when none is given; those of `assets` that aren't modified are left alone, and an unknown id changes nothing); a linked text file is imported again into its story with the import options it was placed with, replacing edits made in the layout; an auto-embedded graphic is read again: still at most 48 KiB it stays auto-embedded, larger it links → {updated, warnings}",
             has_doc,
             update
         ),
@@ -78,7 +88,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Embed Link",
             ["Window", "Links"],
             None,
-            "{asset | story} — copy a linked graphic's file into the document (its link is kept for Unembed); fails when the file is missing or has changed (update or relink it first); an auto-embedded graphic becomes plainly embedded. A text file: unlink the story",
+            "{asset | story | assets: [ids]} — copy a linked graphic's file into the document (its link is kept for Unembed); with `assets` every one in one undo step, or none → {embedded}; fails when the file is missing or has changed (update or relink it first); an auto-embedded graphic becomes plainly embedded. A text file: unlink the story",
             has_doc,
             embed
         ),
@@ -87,7 +97,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Unembed Link…",
             ["Window", "Links"],
             None,
-            "{asset, dir?} — link an embedded graphic to a file instead of keeping it in the document: its original file when that still holds the same bytes, else a file written into `dir` (an existing one with the same bytes is reused), whatever its size → {path}. Not on the web",
+            "{asset | assets: [ids], dir?} — link an embedded graphic to a file instead of keeping it in the document: its original file when that still holds the same bytes, else a file written into `dir` (an existing one with the same bytes is reused), whatever its size → {path}; with `assets` every one in one undo step, or none → {paths: [{asset, path}]}. Not on the web",
             can_unembed,
             unembed
         ),
@@ -110,32 +120,54 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             search::find_missing
         ),
-        cmd!(noundo "links.goTo", "Go To Link", ["Window", "Links"], None, "{asset|item|story (exactly one, an id)} — selects all frames showing an asset, one placed graphic, or the linked text", has_doc, |s, p| {
-            let selector = link_selector(p, "links.goTo")?;
-            let st = s.doc_mut()?;
-            let ids = match selector {
-                LinkSelector::Story(sid) => st.doc.story(sid).ok_or_else(|| bad("links.goTo", "no such story"))?.frames.clone(),
-                LinkSelector::Item(id) => {
-                    let it = placed_item(&st.doc, id, "links.goTo")?;
-                    if it.graphic().is_none() {
-                        return Err(bad("links.goTo", "item is not a placed graphic"));
-                    }
-                    vec![id]
-                }
-                LinkSelector::Asset(aid) => uses(&st.doc, aid),
-            };
-            if ids.is_empty() {
-                return Err(bad("links.goTo", "the graphic isn't placed"));
-            }
-            st.selection = Selection::items(ids.clone());
-            st.bump_revision();
-            Ok(json!({"ids": ids.iter().map(|i| i.0).collect::<Vec<_>>()}))
-        }),
+        cmd!(noundo "links.goTo", "Go To Link", ["Window", "Links"], None, "{asset|item|story (exactly one, an id)} → {ids, frame?, overset?: true} — selects all frames showing an asset (its first placement in text when it has none on a page), one placed graphic, or the linked text. A graphic in text is selected as an anchored object, with `frame` the frame showing it; where that can't be selected (locked, in a footnote, in a frame that is itself anchored) the frame on the page is. In overset text, a frame of its story is selected and `overset` is true", has_doc, go_to::go_to),
     ]
 }
 
 fn asset_param(p: &Value, cmd: &str) -> Result<AssetId> {
     p.get("asset").and_then(Value::as_u64).map(AssetId).ok_or_else(|| bad(cmd, "missing asset"))
+}
+
+/// The `assets` list of `cmd`: graphics of `d`, each once, in the order given; `None` when it
+/// isn't given. An empty list is refused rather than taken for every graphic.
+fn assets_param(d: &Document, p: &Value, cmd: &str) -> Result<Option<Vec<AssetId>>> {
+    let Some(list) = p.get("assets") else { return Ok(None) };
+    if p.get("asset").is_some() || p.get("story").is_some() {
+        return Err(bad(cmd, "`assets` can't be given with `asset` or `story`"));
+    }
+    let list = list.as_array().ok_or_else(|| bad(cmd, "`assets` must be a list of ids"))?;
+    if list.is_empty() {
+        return Err(bad(cmd, "`assets` is empty; give at least one graphic"));
+    }
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for v in list {
+        let id = v.as_u64().map(AssetId).ok_or_else(|| bad(cmd, "`assets` must be a list of ids"))?;
+        graphic_asset(d, id, cmd)?;
+        if seen.insert(id) {
+            out.push(id);
+        }
+    }
+    Ok(Some(out))
+}
+
+/// The graphic `id` names.
+fn graphic_asset<'a>(d: &'a Document, id: AssetId, cmd: &str) -> Result<&'a Asset> {
+    d.assets.get(&id).map(|a| &**a).filter(|a| !a.is_icc_profile()).ok_or_else(|| bad(cmd, format!("no such graphic: {}", id.0)))
+}
+
+/// The graphic that item `id` shows, on a spread or anchored in text, for the commands that
+/// change nothing ([`placed_item`] is for the others).
+fn item_asset<'a>(d: &'a Document, id: ItemId, cmd: &str) -> Result<&'a Asset> {
+    let it = d.item(id).or_else(|| d.anchored_item(id)).ok_or_else(|| bad(cmd, "no such item"))?;
+    let g = it.graphic().ok_or_else(|| bad(cmd, "item is not a placed graphic"))?;
+    graphic_asset(d, g.asset, cmd)
+}
+
+/// The story `id` names and the text file it follows.
+fn linked_story<'a>(d: &'a Document, id: StoryId, cmd: &str) -> Result<(&'a Arc<Story>, &'a TextFileLink)> {
+    let st = d.stories.get(&id).ok_or_else(|| bad(cmd, "no such story"))?;
+    Ok((st, st.file_link.as_ref().ok_or_else(|| bad(cmd, "the story isn't linked to a file"))?))
 }
 
 fn story_param(p: &Value) -> Option<StoryId> {
@@ -992,12 +1024,13 @@ fn file_name(path: &str) -> String {
     std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string())
 }
 
-/// A graphic showing an asset: the item, its page, and the transform from its parent's space to
-/// the spread.
+/// A graphic showing an asset: the item, its page, the transform from its parent's space to the
+/// spread, and the story it is anchored in, if any.
 struct Shown<'a> {
     item: &'a Item,
     page: Option<usize>,
     parent_xf: Affine,
+    story: Option<StoryId>,
 }
 
 /// The frame whose text lays out the anchored object `k` of a composed story, and its origin
@@ -1052,12 +1085,12 @@ fn shown<'a>(d: &'a Document, cache: &Cache, aid: AssetId) -> Vec<Shown<'a>> {
             stack.push((it.children().iter(), xf * it.xf));
         }
     }
-    fn walk<'a>(it: &'a Item, xf: Affine, aid: AssetId, page: Option<usize>, out: &mut Vec<Shown<'a>>) {
+    fn walk<'a>(it: &'a Item, xf: Affine, aid: AssetId, page: Option<usize>, story: StoryId, out: &mut Vec<Shown<'a>>) {
         preorder(it, xf, |it, xf| {
             if let Content::Graphic(g) = &it.content
                 && g.asset == aid
             {
-                out.push(Shown { item: it, page, parent_xf: xf });
+                out.push(Shown { item: it, page, parent_xf: xf, story: Some(story) });
             }
         });
     }
@@ -1083,7 +1116,7 @@ fn shown<'a>(d: &'a Document, cache: &Cache, aid: AssetId) -> Vec<Shown<'a>> {
                     // Spread space: a placement inside a moved group is on the page the group puts it on.
                     let x = it.transform_bounds_under(xf).center().x;
                     let page = first.map(|f| f + sp.page_at_x(x).unwrap_or(0));
-                    out.push(Shown { item: it, page, parent_xf: xf });
+                    out.push(Shown { item: it, page, parent_xf: xf, story: None });
                 }
             });
         }
@@ -1107,7 +1140,7 @@ fn shown<'a>(d: &'a Document, cache: &Cache, aid: AssetId) -> Vec<Shown<'a>> {
                 }
                 None => (None, Affine::IDENTITY),
             };
-            walk(&o.item, xf, aid, page, &mut out);
+            walk(&o.item, xf, aid, page, st.id, &mut out);
         }
     }
     out
@@ -1115,12 +1148,14 @@ fn shown<'a>(d: &'a Document, cache: &Cache, aid: AssetId) -> Vec<Shown<'a>> {
 
 /// What a check of a document's links remembers between runs: the linked text files and images
 /// already compared with the document ([`TextChecks`], [`ImageChecks`]), so a poll reads nothing
-/// unchanged. The [`Session`] keeps one for `links.list`; a caller that lists a document's links
-/// itself ([`list_document_links`]) keeps its own.
+/// unchanged, and what the graphics' bytes said ([`details::DetailChecks`]). The [`Session`]
+/// keeps one for `links.list`; a caller that lists a document's links itself
+/// ([`list_document_links`]) keeps its own.
 #[derive(Default)]
 pub struct LinkListChecks {
     text: TextChecks,
     images: ImageChecks,
+    details: details::DetailChecks,
     /// Linked images the latest list read and found to hold the document's bytes, with the file's
     /// size and time then ([`LinkListChecks::take_verified`]).
     verified: Vec<(AssetId, Fingerprint)>,
@@ -1138,6 +1173,7 @@ impl LinkListChecks {
     pub fn absorb(&mut self, other: LinkListChecks) {
         self.text.extend(other.text);
         self.images.extend(other.images);
+        self.details.extend(other.details);
     }
 
     /// How many files are remembered.
@@ -1147,7 +1183,7 @@ impl LinkListChecks {
 
     /// Is nothing remembered yet?
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.len() == 0 && self.details.is_empty()
     }
 }
 
@@ -1156,21 +1192,23 @@ impl LinkListChecks {
 /// what [`list_document_links`] finds on a worker thread, where a share that doesn't answer
 /// can't stall it.
 pub fn preview_document_links(d: &Document, cache: &Cache, document: Option<&Path>) -> Vec<Value> {
-    list(d, cache, document, None, None, None).unwrap_or_default()
+    list(&RowsOf { d, cache, document, open: None }, None, false, None).unwrap_or_default()
 }
 
 /// The rows of `links.list` for a document outside a [`Session`], so a native UI can check the
 /// linked files on a worker thread. `checks` is what the worker remembers between calls. Another
 /// thread sets `stop` to end the check before its next file (the one being asked may be on a
 /// share that doesn't answer, and hundreds more may follow it): nothing is returned then.
+/// `details` adds what the graphics' bytes in memory say, as `links.list` does with it.
 pub fn list_document_links(
     d: &Document,
     cache: &Cache,
     document: Option<&Path>,
     checks: &mut LinkListChecks,
     stop: &AtomicBool,
+    details: bool,
 ) -> Option<Vec<Value>> {
-    list(d, cache, document, Some(checks), Some(stop), None)
+    list(&RowsOf { d, cache, document, open: None }, Some(checks), details, Some(stop))
 }
 
 /// Keep, with each linked image in `files`, the size and time its file had when a check read it
@@ -1214,127 +1252,128 @@ pub fn remember_link_files(s: &mut Session, doc: &Arc<Document>, files: &[(Asset
 
 /// The rows of `links.list` for the session's document, with the files this session has read
 /// and the open check of the document.
-fn session_rows(s: &mut Session) -> Result<Vec<Value>> {
-    // Taken out for the call so the document needn't be cloned on every poll.
+fn session_rows(s: &mut Session, details: bool) -> Result<Vec<Value>> {
+    with_session_checks(s, |of, checks| Ok(list(of, Some(checks), details, None).unwrap_or_default()))
+}
+
+/// Run `f` on the session's document with what the session remembers of its files, lent for the
+/// call so the document needn't be cloned on every poll.
+fn with_session_checks<T>(s: &mut Session, f: impl FnOnce(&RowsOf, &mut LinkListChecks) -> Result<T>) -> Result<T> {
     let mut checks = std::mem::take(&mut s.link_checks);
-    let links =
-        s.doc().map(|d| list(&d.doc, &s.cache, d.path.as_deref().map(Path::new), Some(&mut checks), None, Some(&d.links)).unwrap_or_default());
+    let out = s
+        .doc()
+        .and_then(|st| f(&RowsOf { d: &st.doc, cache: &s.cache, document: st.path.as_deref().map(Path::new), open: Some(&st.links) }, &mut checks));
     s.link_checks = checks;
-    links
+    out
+}
+
+/// The document the rows of `links.list` are of, and the open check of its files, if it has one.
+struct RowsOf<'a> {
+    d: &'a Document,
+    cache: &'a Cache,
+    document: Option<&'a Path>,
+    open: Option<&'a super::native_links::OpenLinks>,
 }
 
 /// `links.list`: every used placed graphic, then every linked text file, each with its status.
 /// `files` is what was read this session (a poll reads nothing unchanged); without it no file is
-/// looked at and a status that needs one is `checking` ([`preview_document_links`]). `None` when
-/// `stop` was set before the last link was reached.
-fn list(
-    d: &Document,
-    cache: &Cache,
-    document: Option<&Path>,
-    files: Option<&mut LinkListChecks>,
-    stop: Option<&AtomicBool>,
-    open: Option<&super::native_links::OpenLinks>,
-) -> Option<Vec<Value>> {
+/// looked at and a status that needs one is `checking` ([`preview_document_links`]). `details`
+/// needs `files` too. `None` when `stop` was set before the last link was reached.
+fn list(of: &RowsOf, mut files: Option<&mut LinkListChecks>, details: bool, stop: Option<&AtomicBool>) -> Option<Vec<Value>> {
     let stopped = || stop.is_some_and(|stop| stop.load(Ordering::Relaxed));
-    let (mut checks, mut images, mut verified) = match files {
-        Some(files) => {
-            files.verified.clear();
-            (Some(&mut files.text), Some(&mut files.images), Some(&mut files.verified))
-        }
-        None => (None, None, None),
-    };
-    let texts = d.stories.values().filter_map(|st| Some((st, st.file_link.as_ref()?))).map(|(st, l)| {
+    if let Some(files) = files.as_deref_mut() {
+        files.verified.clear();
+    }
+    let used = of.d.used_assets();
+    let mut rows = Vec::new();
+    // A document profile's ICC bytes are part of the document, not a link.
+    for a in of.d.assets.values().filter(|a| used.contains(&a.id) && !a.is_icc_profile()) {
         if stopped() {
             return None;
         }
-        let uses: Vec<Value> = st
-            .frames
-            .iter()
-            .map(|id| {
-                let page = page_of_frame(d, cache, *id);
-                json!({"id": id.0, "page": page.map(|p| d.page_name(p)), "pageIndex": page})
-            })
-            .collect();
-        let why = refused(&l.path, document).map(|r| r.to_string());
-        let status = match checks.as_deref_mut() {
-            Some(checks) => text_status(l, checks, document),
-            None if why.is_some() => "missing",
-            None => "checking",
-        };
-        Some(json!({"story": st.id.0, "name": file_name(&l.path), "path": l.path, "status": status, "refused": why, "edited": story_edited(st, &l.story_hash), "uses": uses}))
-    });
-    let used = d.used_assets();
-    // A document profile's ICC bytes are part of the document, not a link.
-    d.assets
-        .values()
-        .filter(|a| used.contains(&a.id) && !a.is_icc_profile())
-        .map(|a| {
-            if stopped() {
-                return None;
+        rows.push(asset_row(of, a, files.as_deref_mut(), details));
+    }
+    for (st, l) in of.d.stories.values().filter_map(|st| Some((st, st.file_link.as_ref()?))) {
+        if stopped() {
+            return None;
+        }
+        rows.push(story_row(of, st, l, files.as_deref_mut(), details));
+    }
+    Some(rows)
+}
+
+/// The row of a placed graphic (see [`list`]).
+fn asset_row(of: &RowsOf, a: &Asset, files: Option<&mut LinkListChecks>, details: bool) -> Value {
+    let RowsOf { d, cache, document, open } = *of;
+    let uses: Vec<Value> = shown(d, cache, a.id).iter().map(|u| details::use_row(d, a, u)).collect();
+    let pdf_crop = (a.mime == "application/pdf").then(|| a.pdf_crop.name());
+    let pdf_page = (a.mime == "application/pdf").then_some(a.page + 1);
+    let why = a.link.as_deref().and_then(|l| refused(l, document)).map(|r| r.to_string());
+    let storage = match a.storage {
+        Storage::Linked => "linked",
+        Storage::Embedded => "embedded",
+    };
+    let bytes = (!a.data.is_empty()).then(|| a.data.len());
+    let modified = a.link_fingerprint.and_then(|f| details::modified_ms(f.mtime));
+    let mut row = json!({"asset": a.id.0, "name": a.name, "path": a.link, "storage": storage, "refused": why, "pixels": a.pixels, "pdfCrop": pdf_crop, "pdfPage": pdf_page, "type": details::short_type(a), "bytes": bytes, "modifiedAt": modified, "uses": uses});
+    if a.auto_embedded {
+        row["autoEmbedded"] = Value::Bool(true);
+    }
+    let status = match files {
+        Some(files) => {
+            let (status, file) = image_status(a, document, &mut files.images, open);
+            if let Some(file) = file {
+                files.verified.push((a.id, file));
             }
-            let uses: Vec<Value> = shown(d, cache, a.id)
-                .into_iter()
-                .map(|u| {
-                    let it = u.item;
-                    // Effective resolution: image pixels over the size it is shown at.
-                    let ppi = (|| {
-                        let Content::Graphic(g) = &it.content else { return None };
-                        // Vector (placed PDF or SVG): no effective resolution.
-                        if a.mime == "application/pdf" || a.mime == "image/svg+xml" {
-                            return None;
-                        }
-                        let (pw, _) = a.pixels?;
-                        let xf = u.parent_xf * it.xf * g.xf;
-                        let shown_w = xf.transform_rect_bbox(designcraft_geom::Rect::new(0.0, 0.0, g.size.0, g.size.1)).width();
-                        (shown_w > 0.0).then(|| (pw as f64 / (shown_w / 72.0)).round())
-                    })();
-                    let page = u.page.map(|p| d.page_name(p));
-                    let mut out = json!({"id": it.id.0, "page": page, "pageIndex": u.page, "ppi": ppi});
-                    // InDesign's Object Layer Options when this placement overrides the file's
-                    // layer visibility: each layer, as listed, and whether the placement shows it.
-                    if let Content::Graphic(g) = &it.content
-                        && let Some(o) = g.layer_options.as_ref().filter(|o| o.has_visibility_overrides())
-                    {
-                        let layers: Vec<Value> = o
-                            .layers
-                            .iter()
-                            .map(|l| {
-                                let name = l.get("Name").map(|n| n.strip_prefix("$ID/").unwrap_or(n)).unwrap_or("");
-                                json!({"name": name, "visible": l.get("CurrentVisibility").or_else(|| l.get("OriginalVisibility")).is_none_or(|v| v == "true")})
-                            })
-                            .collect();
-                        out["layers"] = Value::Array(layers);
+            if details {
+                details::add_details(&mut row, a, document, &mut files.details);
+            }
+            status
+        }
+        None if embedded_copy(a) => "embedded",
+        None if a.data.is_empty() || why.is_some() => "missing",
+        None => open.and_then(|o| o.status(a)).map_or("checking", |s| s.as_str()),
+    };
+    row["status"] = json!(status);
+    row
+}
+
+/// The row of the text file `l` that story `st` follows (see [`list`]).
+fn story_row(of: &RowsOf, st: &Arc<Story>, l: &TextFileLink, files: Option<&mut LinkListChecks>, details: bool) -> Value {
+    let RowsOf { d, cache, document, .. } = *of;
+    let uses: Vec<Value> = st
+        .frames
+        .iter()
+        .map(|id| {
+            let page = page_of_frame(d, cache, *id);
+            let mut out = json!({"id": id.0, "page": page.map(|p| d.page_name(p)), "pageIndex": page, "scale": null});
+            match d.item(*id) {
+                Some(it) => details::add_item(&mut out, d, it, None),
+                None => {
+                    if let Some((sid, it)) = d.anchored_items().into_iter().find(|(_, it)| it.id == *id) {
+                        details::add_item(&mut out, d, it, Some(sid));
                     }
-                    out
-                })
-                .collect();
-            let pdf_crop = (a.mime == "application/pdf").then(|| a.pdf_crop.name());
-            let pdf_page = (a.mime == "application/pdf").then_some(a.page + 1);
-            let why = a.link.as_deref().and_then(|l| refused(l, document)).map(|r| r.to_string());
-            let status = match images.as_deref_mut() {
-                Some(images) => {
-                    let (status, file) = image_status(a, document, images, open);
-                    if let (Some(verified), Some(file)) = (verified.as_deref_mut(), file) {
-                        verified.push((a.id, file));
-                    }
-                    status
                 }
-                None if embedded_copy(a) => "embedded",
-                None if a.data.is_empty() || why.is_some() => "missing",
-                None => open.and_then(|o| o.status(a)).map_or("checking", |s| s.as_str()),
-            };
-            let storage = match a.storage {
-                Storage::Linked => "linked",
-                Storage::Embedded => "embedded",
-            };
-            let mut row = json!({"asset": a.id.0, "name": a.name, "path": a.link, "storage": storage, "status": status, "refused": why, "pixels": a.pixels, "pdfCrop": pdf_crop, "pdfPage": pdf_page, "uses": uses});
-            if a.auto_embedded {
-                row["autoEmbedded"] = Value::Bool(true);
             }
-            Some(row)
+            out
         })
-        .chain(texts)
-        .collect()
+        .collect();
+    let why = refused(&l.path, document).map(|r| r.to_string());
+    let has_files = files.is_some();
+    let status = match files {
+        Some(files) => text_status(l, &mut files.text, document),
+        None if why.is_some() => "missing",
+        None => "checking",
+    };
+    let mut row = json!({"story": st.id.0, "name": file_name(&l.path), "path": l.path, "status": status, "refused": why, "edited": story_edited(st, &l.story_hash), "type": "Text", "bytes": l.size, "modifiedAt": details::modified_ms(l.mtime), "uses": uses});
+    if details && has_files {
+        row["createdAt"] = json!(details::text_created_at(&l.path, document));
+        // A text file has no pixels to describe.
+        for key in ["colorSpace", "profile", "actualPpi"] {
+            row[key] = Value::Null;
+        }
+    }
+    row
 }
 
 /// A linked text file's bytes, with its size and time from before they were read.
@@ -1947,9 +1986,19 @@ fn can_unembed(s: &Session) -> std::result::Result<(), String> {
     Ok(())
 }
 
-/// `links.embed`: the graphic's bytes go into the document, checked against the link record.
+/// `links.embed`: the graphics' bytes go into the document, checked against the link record.
 fn embed(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "links.embed";
+    let st = s.doc()?;
+    let document = st.path.as_deref().map(Path::new);
+    if let Some(ids) = assets_param(&st.doc, p, ID)? {
+        // All read before the edit: one that can't be embedded leaves the document as it was.
+        let fresh = ids.iter().map(|id| embedded(graphic_asset(&st.doc, *id, ID)?, document, ID)).collect::<Result<Vec<_>>>()?;
+        return s.edit(|d, _| {
+            d.assets.extend(fresh.into_iter().map(|a| (a.id, Arc::new(a))));
+            Ok(json!({"embedded": ids.len()}))
+        });
+    }
     if let Some(sid) = story_param(p) {
         return s.edit(|d, _| {
             d.story_mut(sid).ok_or_else(|| bad(ID, "no such story"))?.file_link = None;
@@ -1957,37 +2006,39 @@ fn embed(s: &mut Session, p: &Value) -> Result<Value> {
         });
     }
     let aid = asset_param(p, ID)?;
-    let st = s.doc()?;
-    let document = st.path.as_deref().map(Path::new);
-    let a = st.doc.assets.get(&aid).ok_or_else(|| bad(ID, "no such graphic"))?;
+    let fresh = embedded(st.doc.assets.get(&aid).ok_or_else(|| bad(ID, "no such graphic"))?, document, ID)?;
+    s.edit(|d, _| {
+        d.assets.insert(aid, Arc::new(fresh));
+        Ok(Value::Null)
+    })?;
+    Ok(Value::Null)
+}
+
+/// `a` with its bytes in the document. Its link record stays, for Unembed.
+fn embedded(a: &Asset, document: Option<&Path>, cmd: &str) -> Result<Asset> {
     // An auto-embedded graphic follows its file like a linked one: what is embedded is what the
     // file holds now. The web can't look at its file and embeds the bytes the document holds.
     if a.storage == Storage::Linked || (a.auto_embedded && cfg!(not(target_arch = "wasm32"))) {
         if cfg!(target_arch = "wasm32") {
-            return Err(bad(ID, format!("{}: linked files can't be read on the web", a.name)));
+            return Err(bad(cmd, format!("{}: linked files can't be read on the web", a.name)));
         }
         // Checked even when the bytes are in memory: what is embedded is what the file holds.
         match linked_status(a, document, &mut ImageChecks::default()).0 {
-            "missing" => return Err(bad(ID, format!("{}: the linked file is missing; relink it, then embed it", a.name))),
-            "modified" => return Err(bad(ID, format!("{}: the linked file has changed; update or relink it, then embed it", a.name))),
+            "missing" => return Err(bad(cmd, format!("{}: the linked file is missing; relink it, then embed it", a.name))),
+            "modified" => return Err(bad(cmd, format!("{}: the linked file has changed; update or relink it, then embed it", a.name))),
             _ => {}
         }
     }
-    let bytes = a.data.load().map_err(|e| bad(ID, format!("{}: {e}", a.name)))?;
+    let bytes = a.data.load().map_err(|e| bad(cmd, format!("{}: {e}", a.name)))?;
+    let mut out = a.clone();
     // A link without a hash would be taken for a copy saved before linked storage.
-    let hash = a.link_hash.clone().or_else(|| a.link.is_some().then(|| crate::asset_io::content_hash(&bytes)));
-    let key = a.data.key();
-    s.edit(|d, _| {
-        let a = Arc::make_mut(d.assets.get_mut(&aid).ok_or_else(|| bad(ID, "no such graphic"))?);
-        // The same bytes: what was decoded from them stays usable.
-        a.data = AssetData::embedded_under(key, bytes);
-        a.storage = Storage::Embedded;
-        a.auto_embedded = false;
-        a.proxy = None;
-        a.link_hash = hash;
-        Ok(Value::Null)
-    })?;
-    Ok(Value::Null)
+    out.link_hash = a.link_hash.clone().or_else(|| a.link.is_some().then(|| crate::asset_io::content_hash(&bytes)));
+    // The same bytes: what was decoded from them stays usable.
+    out.data = AssetData::embedded_under(a.data.key(), bytes);
+    out.storage = Storage::Embedded;
+    out.auto_embedded = false;
+    out.proxy = None;
+    Ok(out)
 }
 
 /// The file in `folder` named like the original (or `name` with an extension for `mime`) that
@@ -2036,62 +2087,36 @@ fn file_holds(path: &Path, bytes: &[u8]) -> bool {
         && crate::io::read_capped(path, bytes.len() as u64).is_ok_and(|b| b == bytes)
 }
 
-/// `links.unembed`: an embedded graphic links to its original file, or to a copy written into `dir`.
+/// `links.unembed`: embedded graphics link to their original files, or to copies written into `dir`.
 fn unembed(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "links.unembed";
     can_unembed(s).map_err(|e| bad(ID, e))?;
-    let aid = asset_param(p, ID)?;
-    let st = s.doc()?;
-    let document = st.path.clone();
-    let document = document.as_deref().map(Path::new);
-    let a = st.doc.assets.get(&aid).ok_or_else(|| bad(ID, "no such graphic"))?;
-    if a.storage == Storage::Linked {
-        return Err(bad(ID, format!("{} is already linked", a.name)));
-    }
-    let bytes = a
-        .data
-        .embedded_bytes()
-        .cloned()
-        .filter(|b| !b.is_empty())
-        .ok_or_else(|| bad(ID, format!("{}: the document holds no bytes for it", a.name)))?;
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let original = a.link.as_ref().and_then(|link| {
-            let source = LinkedSource {
-                path: link.clone(),
-                relative: a.link_relative.clone(),
-                document: document.map(Path::to_path_buf),
-                len: bytes.len() as u64,
-                fingerprint: None,
-                hash: None,
-            };
-            crate::asset_io::candidates(&source).into_iter().find(|p| file_holds(p, &bytes))
-        });
-        let target = match (original, str_param(p, "dir")) {
-            (Some(original), _) => original,
-            (None, Some(dir)) => {
-                let dir = Path::new(dir);
-                crate::file_access::check_write(dir).map_err(EngineError::Other)?;
-                write_into(dir, &a.name, &a.mime, &bytes)?
-            }
-            (None, None) => return Err(bad(ID, format!("{}: its original file is missing or has changed; give `dir` to write it there", a.name))),
+        let st = s.doc()?;
+        let document = st.path.as_deref().map(Path::new);
+        let listed = assets_param(&st.doc, p, ID)?;
+        let ids = match &listed {
+            Some(ids) => ids.clone(),
+            None => vec![asset_param(p, ID)?],
         };
-        let before = super::datamerge::fingerprint_of(&target);
-        let file = FileLink::of(&target, before);
-        let key = a.data.key();
-        let mut linked = (**a).clone();
-        // Linked whatever its size: the user asked for a link, so it isn't auto-embedded again.
-        linked.auto_embedded = false;
-        link_to_file(&mut linked, Arc::clone(&bytes), file, document, None);
-        // The same bytes: what was decoded from them stays usable.
-        if let Some(source) = linked.data.linked_source().cloned() {
-            linked.data = AssetData::linked_under(key, source);
-            linked.data.keep_resident(bytes);
+        // Every graphic is checked before a file is written for any.
+        let mut targets = Vec::new();
+        for id in &ids {
+            let a = st.doc.assets.get(id).ok_or_else(|| bad(ID, "no such graphic"))?;
+            targets.push((a, unembed_target(a, document, p, ID)?));
         }
-        let path = linked.link.clone();
+        let mut linked = Vec::new();
+        for (a, (bytes, to)) in targets {
+            linked.push(unembedded(a, bytes, to, document)?);
+        }
+        let paths: Vec<Value> = linked.iter().map(|a| json!({"asset": a.id.0, "path": a.link})).collect();
         let r = s.edit(|d, _| {
-            d.assets.insert(aid, Arc::new(linked));
-            Ok(json!({"path": path}))
+            d.assets.extend(linked.into_iter().map(|a| (a.id, Arc::new(a))));
+            Ok(match (listed, paths.first()) {
+                (None, Some(one)) => json!({"path": one["path"]}),
+                _ => json!({"paths": paths}),
+            })
         });
         s.link_checks.images.clear();
         designcraft_doc::asset_data::links_changed();
@@ -2099,21 +2124,91 @@ fn unembed(s: &mut Session, p: &Value) -> Result<Value> {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = (document, bytes);
+        let _ = p;
         Err(bad(ID, "files can't be linked on the web"))
     }
 }
 
-/// `links.update`: re-read the modified links (one, or every one) from where they resolve.
+/// Where the file an embedded graphic is to link to comes from.
+#[cfg(not(target_arch = "wasm32"))]
+enum UnembedTo<'a> {
+    /// Its original file, which still holds the bytes.
+    Original(std::path::PathBuf),
+    /// A file to write into this folder.
+    Folder(&'a Path),
+}
+
+/// The bytes of `a` and where they are to be linked, or why they can't be. Nothing is written yet.
+#[cfg(not(target_arch = "wasm32"))]
+fn unembed_target<'a>(a: &Asset, document: Option<&Path>, p: &'a Value, cmd: &str) -> Result<(Arc<Vec<u8>>, UnembedTo<'a>)> {
+    if a.storage == Storage::Linked {
+        return Err(bad(cmd, format!("{} is already linked", a.name)));
+    }
+    let bytes = a
+        .data
+        .embedded_bytes()
+        .cloned()
+        .filter(|b| !b.is_empty())
+        .ok_or_else(|| bad(cmd, format!("{}: the document holds no bytes for it", a.name)))?;
+    let original = a.link.as_ref().and_then(|link| {
+        let source = LinkedSource {
+            path: link.clone(),
+            relative: a.link_relative.clone(),
+            document: document.map(Path::to_path_buf),
+            len: bytes.len() as u64,
+            fingerprint: None,
+            hash: None,
+        };
+        crate::asset_io::candidates(&source).into_iter().find(|p| file_holds(p, &bytes))
+    });
+    let to = match (original, str_param(p, "dir")) {
+        (Some(original), _) => UnembedTo::Original(original),
+        (None, Some(dir)) => {
+            let dir = Path::new(dir);
+            crate::file_access::check_write(dir).map_err(EngineError::Other)?;
+            if !crate::io::is_dir(dir) {
+                return Err(bad(cmd, format!("{}: not a folder", dir.display())));
+            }
+            UnembedTo::Folder(dir)
+        }
+        (None, None) => return Err(bad(cmd, format!("{}: its original file is missing or has changed; give `dir` to write it there", a.name))),
+    };
+    Ok((bytes, to))
+}
+
+/// `a` linked to a file holding its `bytes`, written now when that is to be one in a folder.
+#[cfg(not(target_arch = "wasm32"))]
+fn unembedded(a: &Asset, bytes: Arc<Vec<u8>>, to: UnembedTo, document: Option<&Path>) -> Result<Asset> {
+    let target = match to {
+        UnembedTo::Original(original) => original,
+        UnembedTo::Folder(dir) => write_into(dir, &a.name, &a.mime, &bytes)?,
+    };
+    let file = FileLink::of(&target, super::datamerge::fingerprint_of(&target));
+    let mut linked = a.clone();
+    // Linked whatever its size: the user asked for a link, so it isn't auto-embedded again.
+    linked.auto_embedded = false;
+    link_to_file(&mut linked, Arc::clone(&bytes), file, document, None);
+    // The same bytes: what was decoded from them stays usable.
+    if let Some(source) = linked.data.linked_source().cloned() {
+        linked.data = AssetData::linked_under(a.data.key(), source);
+        linked.data.keep_resident(bytes);
+    }
+    Ok(linked)
+}
+
+/// `links.update`: re-read the modified links (one, those listed, or every one) from where they
+/// resolve.
 fn update(s: &mut Session, p: &Value) -> Result<Value> {
     let (d, document) = {
         let st = s.doc()?;
         (st.doc.clone(), st.path.clone())
     };
     let document = document.as_deref().map(Path::new);
+    let listed = assets_param(&d, p, "links.update")?;
     let LinkListChecks { text: checks, images, .. } = &mut s.link_checks;
-    let (only_asset, only_story) = (p.get("asset").and_then(Value::as_u64), story_param(p));
-    let all = only_asset.is_none() && only_story.is_none();
+    let only_story = story_param(p);
+    let only_assets = listed.or_else(|| p.get("asset").and_then(Value::as_u64).map(|id| vec![AssetId(id)]));
+    let all = only_assets.is_none() && only_story.is_none();
     // A link craft-docpath refuses is missing, so it is never read or refreshed.
     let resolved = |link: &str| crate::io::document_path(link, document).ok();
     let texts: Vec<(StoryId, String, std::path::PathBuf)> = d
@@ -2131,7 +2226,7 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     for a in d
         .assets
         .values()
-        .filter(|a| (all || only_asset == Some(a.id.0)) && !a.is_icc_profile())
+        .filter(|a| (all || only_assets.as_ref().is_some_and(|ids| ids.contains(&a.id))) && !a.is_icc_profile())
         .filter(|a| image_status(a, document, images, None).0 == "modified")
     {
         if let Some(at) = update_source(a, document) {
@@ -2162,7 +2257,12 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     r
 }
 
+mod details;
+mod go_to;
+mod info;
+mod metadata;
 mod others;
+mod path_text;
 mod search;
 mod size;
 mod unlink;

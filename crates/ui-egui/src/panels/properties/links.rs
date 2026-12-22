@@ -61,6 +61,7 @@ fn link_rows(app: &mut DesignApp, ui: &egui::Ui) -> Option<(std::sync::Arc<Vec<V
             doc: std::sync::Arc::clone(&doc),
             cache: std::sync::Arc::clone(&app.session.cache),
             document: st.path.as_ref().map(std::path::PathBuf::from),
+            details: false,
         };
         let refresh = app.links_worker.rows(ui.ctx(), snapshot);
         // A file the check read and found unchanged isn't read again, in this session or the next.

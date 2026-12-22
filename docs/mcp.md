@@ -201,7 +201,7 @@ config works across the suite) keep the agent to the folders you give it:
 
 - Every file a command reads must lie inside a **read root**: `open_document`, `file.open`,
   `file.openIdml`, `place_image` and `file.place` / `place.load` / `media.options` with a `path`,
-  `links.relink`, `links.relinkFolder`, `links.findMissing` with `dirs` (and every file its search reads), `color.loadProfile`, `swatch.load`, `library.open`,
+  `links.relink`, `links.relinkFolder`, `links.findMissing` with `dirs` (and every file its search reads), `links.metadata`, `color.loadProfile`, `swatch.load`, `library.open`,
   `book.open`, `book.replace`, `data.source.select`, `data.merge` and `file.importXml` / `xml.loadDtd` with a `path`,
   and `file.recovery.list` / `file.recovery.open` with a `dir`. A DesignCraft document names more
   files than the agent does: linked images, data sources, book chapters, the `Document Fonts` folder
@@ -331,12 +331,16 @@ and the rows that didn't fit in any frame.
 Every link action runs headless through `execute`: `links.list`, `links.summary` (the missing and modified links, and
 how many are still being checked, the facts the window's warnings show), `links.relink` with `asset`, `item` (one placed
 graphic, an id from `links.list`'s `uses`) or `story` and optional `findOthers`, `links.relinkFolder` (also with
-`extension`), `links.findMissing {dirs?}`, `links.update`, `links.unlink`, `links.embed` and `links.unembed`. Exports never
+`extension`), `links.findMissing {dirs?}`, `links.update`, `links.unlink`, `links.embed` and `links.unembed` (update,
+embed and unembed also take a list, `assets`), and `links.goTo`. `links.list {"details": true}` adds what the files
+record (colour space, profile, resolution), `links.info` gives one link's row, `links.pathText` its path as text, and
+`links.metadata` its file's EXIF, IPTC and XMP. Exports never
 ask about links headless; their results keep their `warnings`. Details: [linked-artwork.md](linked-artwork.md).
 
 ```text
 execute          {"command": "links.summary", "params": {}}
 execute          {"command": "links.findMissing", "params": {"dirs": ["/work/project/art"]}}
+execute          {"command": "links.pathText", "params": {"asset": 12, "form": "folder"}}
 ```
 
 ## Text and image fitting

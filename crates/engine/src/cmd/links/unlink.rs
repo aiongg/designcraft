@@ -124,7 +124,7 @@ fn unlinked(a: &Asset, document: Option<&Path>, images: &mut ImageChecks) -> Res
 /// changed, by the statuses of `links.list`, and how many are still being checked. An
 /// auto-embedded graphic whose file is missing isn't listed: the document has its bytes.
 pub(super) fn summary(s: &mut Session, _: &Value) -> Result<Value> {
-    let rows = session_rows(s)?;
+    let rows = session_rows(s, false)?;
     let mut missing = Vec::new();
     let mut modified = Vec::new();
     let mut checking = 0usize;
