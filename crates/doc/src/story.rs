@@ -36,6 +36,9 @@ pub const PREV_PAGE_NUMBER: char = '\u{E008}';
 /// Anchor of a table: alone in its paragraph, whose [`ParaFormat::table`] names the table.
 pub const TABLE_ANCHOR: char = '\u{E009}';
 pub const FORCED_LINE_BREAK: char = '\u{2028}';
+/// The zero-width space: a line may end after it, without a hyphen. Composition breaks there from
+/// [`Document::composition_revision`](crate::Document::composition_revision) 2 on.
+pub const DISCRETIONARY_LINE_BREAK: char = '\u{200B}';
 pub const ODD_PAGE_BREAK: char = '\u{E011}';
 pub const EVEN_PAGE_BREAK: char = '\u{E012}';
 

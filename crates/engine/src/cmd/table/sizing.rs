@@ -56,26 +56,32 @@ pub(super) fn set_keep_options(s: &mut Session, p: &Value) -> Result<Value> {
     keep_options(s, &g, start, keep, CMD)
 }
 
+/// The cell of the table-cell caret when its row takes Start Row: a body row of a table in the
+/// story's own text.
+fn caret_body_cell(s: &Session) -> Option<Tgt> {
+    let st = s.doc().ok()?;
+    let t = st.selection.text?;
+    let c = t.cell.filter(|c| c.footnote_id().is_none())?;
+    let story = st.doc.story(t.story)?;
+    if !story.takes_row_start(c.table) {
+        return None;
+    }
+    let table = story.find_table(c.table)?;
+    let (row, col) = table.owner(c.row, c.col);
+    (table.rows.get(row)?.kind == RowKind::Body).then(|| Tgt { story: t.story, table: c.table, range: CellRange::cell(row, col) })
+}
+
+/// Whether a break character at the caret sets a table row's Start Row ([`start_caret_row`]).
+pub(crate) fn caret_row_takes_start(s: &Session) -> bool {
+    caret_body_cell(s).is_some()
+}
+
 /// A break character typed at a table-cell caret: the caret row starts in the next column, frame
 /// or page instead of the character going into the cell. `None` when the caret row is a header or
 /// footer row, or the table is nested in a cell, where the character is typed as usual.
 pub(crate) fn start_caret_row(s: &mut Session, start: StartParagraph) -> Option<Result<Value>> {
     const CMD: &str = "text.insert";
-    let g = {
-        let st = s.doc().ok()?;
-        let t = st.selection.text?;
-        let c = t.cell.filter(|c| c.footnote_id().is_none())?;
-        let story = st.doc.story(t.story)?;
-        if !story.takes_row_start(c.table) {
-            return None;
-        }
-        let table = story.find_table(c.table)?;
-        let (row, col) = table.owner(c.row, c.col);
-        if table.rows.get(row)?.kind != RowKind::Body {
-            return None;
-        }
-        Tgt { story: t.story, table: c.table, range: CellRange::cell(row, col) }
-    };
+    let g = caret_body_cell(s)?;
     let r = keep_options(s, &g, Some(start), None, CMD).map(|mut out| {
         out["startRow"] = json!(start);
         out
