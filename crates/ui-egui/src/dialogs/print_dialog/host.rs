@@ -93,6 +93,38 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
     app.print_dialog = host;
 }
 
+/// The rows over the sections: the preset menu's entry, what the job covers, the search for printers, and what there is to say.
+/// `in_notice` when the dialog shows `status` already.
+fn header(app: &DesignApp, d: &Dialog, lang: &str, captions: Vec<String>, status: &str, in_notice: bool) -> Vec<Param> {
+    let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
+    let mut header: Vec<Param> = captions.into_iter().enumerate().map(|(at, caption)| Param::content_line(format!("scope.{at}"), caption)).collect();
+    header.insert(0, presets::define_row(app));
+    // A file needs no printer.
+    if !destination::to_file(d) {
+        if d.print_printers.list.failed() {
+            header.push(notice_row("printersFailed", tr(PRINTERS_FAILED)));
+        } else if d.print_printers.list.loading() {
+            header.push(Param::content_line("printersLoading", tr("Finding printers…")));
+        } else if no_printers(d) {
+            header.push(Param::content_line("noPrinters", tr("No printers found. The job goes to the system default queue.")));
+        }
+    }
+    if let Err(why) = same_document(app, d)
+        && shown_error(lang, &why) != status
+    {
+        header.push(notice_row("documentChanged", tr(&why)));
+    }
+    if !status.is_empty() && !in_notice {
+        header.push(notice_row("status", status.to_owned()));
+        header.extend(failed::row(lang, d));
+    }
+    let notice = d.s(NOTICE);
+    if !notice.is_empty() {
+        header.push(Param::content_line(NOTICE, notice));
+    }
+    header
+}
+
 fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runtime) {
     let Some(mut d) = app.ui.dialog.clone().filter(|d| d.id == ID) else { return host.close(ctx) };
     let lang = app.ui.language.clone();
@@ -141,31 +173,8 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     let Some(hosted) = host.dialogs.get_mut::<HostedPrint>() else { return };
     // A refusal of Print or Save already stands under the rows.
     let in_notice = matches!(hosted.held_state(), Some(HeldOk::Refused(reason)) if reason.as_str() == status);
-    let mut header: Vec<Param> = captions.into_iter().enumerate().map(|(at, caption)| Param::content_line(format!("scope.{at}"), caption)).collect();
-    header.insert(0, presets::define_row(app));
-    // A file needs no printer.
     let to_file = destination::to_file(&d);
-    if !to_file {
-        if d.print_printers.list.failed() {
-            header.push(notice_row("printersFailed", tr(PRINTERS_FAILED)));
-        } else if d.print_printers.list.loading() {
-            header.push(Param::content_line("printersLoading", tr("Finding printers…")));
-        } else if no_printers(&d) {
-            header.push(Param::content_line("noPrinters", tr("No printers found. The job goes to the system default queue.")));
-        }
-    }
-    if let Err(why) = same_document(app, &d)
-        && shown_error(&lang, &why) != status
-    {
-        header.push(notice_row("documentChanged", tr(&why)));
-    }
-    if !status.is_empty() && !in_notice {
-        header.push(notice_row("status", status));
-        header.extend(failed::row(&lang, &d));
-    }
-    if !notice.is_empty() {
-        header.push(Param::content_line(NOTICE, notice));
-    }
+    let header = header(app, &d, &lang, captions, &status, in_notice);
     // The header is set only while building, so the dialog is taken out and put back.
     let idle = HostedPrint::new(State::default(), DialogFields::default(), Vec::new());
     *hosted = std::mem::replace(hosted, idle).header(header);
