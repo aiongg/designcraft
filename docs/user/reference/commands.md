@@ -863,7 +863,7 @@ How to read an entry:
 **Document Output Settings**
 
 ```text
-{kind: pdfExport|print, settings?: object (the keys a document keeps of file.exportPdf (pdfExport) or file.print (print): spreads, bleed, marks, standard, compressImages, compression, output, flatten, tagged; pdfExport also media, fullScreen, bookmarksPanel, pageLayout, view; print also copies, collate, duplex, scaling, grayscale, sequence, reverseOrder; each value one the command accepts), clear?: bool (remove them)} — output settings stored with the document, which file.exportPdf and file.print use with useDocumentSettings; without settings or clear, a query → {kind, settings: object|null}
+{kind: pdfExport|print, settings?: object (the keys a document keeps of file.exportPdf (pdfExport) or file.print (print): spreads, bleed, marks, standard, compressImages, compression, output, flatten, tagged; pdfExport also media, fullScreen, bookmarksPanel, pageLayout, view; print also copies, collate, duplex, scaling, colorMode, textAsBlack, colorManagement, grayscale, sequence, reverseOrder, sendData, outputResolution, fonts, asBitmap, bitmapResolution, pagesPerJob; each value one the command accepts), keep?: [names of members stored now] (with settings: those members stay as they are, whether or not this build knows or accepts them; a name nothing is stored under is ignored, and one that settings has too takes the value there), clear?: bool (remove them)} — output settings stored with the document, which file.exportPdf and file.print use with useDocumentSettings; without settings or clear, a query → {kind, settings: object|null}
 ```
 
 ### `document.preferences`
@@ -1397,7 +1397,7 @@ How to read an entry:
 **Print Summary**
 
 ```text
-{…the parameters of file.print} → {groups: [{id, label, lines: [{key, label, value}]}], warnings: [text]}: the settings file.print would run with, in English and in the document's ruler unit, grouped as the Print dialog's sections (id: printer, general, setup, marksAndBleed, output, advanced). Reads the parameters as file.print does and refuses what it refuses, except a paper the queue doesn't offer; exports and sends nothing
+{…the parameters of file.print} → {groups: [{id, label, lines: [{key, label, value, name?: true for a value that is a name, such as a printer's}]}], warnings: [text]}: the settings file.print would run with, in English and in the document's ruler unit, grouped as the Print dialog's sections (id: printer, general, setup, marksAndBleed, output, advanced). Reads the parameters as file.print does and refuses what it refuses, except a paper the queue doesn't offer; exports and sends nothing
 ```
 
 ### `file.printerMedia`

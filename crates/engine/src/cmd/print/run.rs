@@ -226,6 +226,10 @@ fn jobs(d: &Document, p: &Value) -> Result<JobList> {
         None | Some(Value::Null) => vec![(d.title.clone(), None)],
         Some(v) => {
             let names: Vec<String> = serde_json::from_value(v.clone()).map_err(|_| bad("file.print", "`layouts` is a list of layout names"))?;
+            // The parameter is named before the layout, whose name could be another parameter's.
+            if let Some(gone) = names.iter().find(|name| !d.layouts().iter().any(|l| l.name == **name)) {
+                return Err(bad("file.print", format!("`layouts`: no layout `{gone}`")));
+            }
             let groups = export_batch::layout_pages("file.print", d, &names)?;
             if p.get("separateJobs").and_then(Value::as_bool).unwrap_or(false) {
                 groups.into_iter().map(|(name, pages)| (format!("{} - {name}", d.title), Some(pages))).collect()

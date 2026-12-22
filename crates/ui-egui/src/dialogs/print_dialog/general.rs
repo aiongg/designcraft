@@ -19,20 +19,53 @@ pub(super) const SECTION: SectionSpec = SectionSpec {
     ..SectionSpec::new("general", "General", rows)
 };
 
-/// The names of the active document's alternate layouts, none when it has only one.
-fn layouts(app: &DesignApp) -> Vec<String> {
-    let names: Vec<String> = app.session.active().map(|st| st.doc.layouts().into_iter().map(|l| l.name).collect()).unwrap_or_default();
-    if names.len() > 1 { names } else { Vec::new() }
+/// The choices of the Pages group: all, a typed range, the layouts ticked.
+const RANGES: [(&str, &str); 3] = [("all", "All"), ("range", "Range:"), ("layouts", "Layouts:")];
+
+/// A choice of pages the group doesn't have prints every page, so it shows as that.
+pub(super) fn settle(d: &mut Dialog) {
+    if !RANGES.iter().any(|(id, _)| *id == d.s("range")) {
+        d.fields.insert("range".into(), json!("all"));
+    }
 }
 
-fn rows(app: &mut DesignApp, _: &Dialog) -> Vec<Param> {
+/// The names of the layouts of the draft's document.
+fn document_layouts(app: &DesignApp, d: &Dialog) -> Vec<String> {
+    super::document(app, d).map(|st| st.doc.layouts().into_iter().map(|l| l.name).collect()).unwrap_or_default()
+}
+
+/// The layouts the draft names.
+fn drafted_layouts(d: &Dialog) -> Vec<String> {
+    d.fields.get("layouts").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
+}
+
+/// The layouts to choose from: the document's, when it has more than one or the draft prints layouts, and those only the
+/// draft names, so each one that would print or be refused has a tick to take away.
+fn layouts(app: &DesignApp, d: &Dialog) -> Vec<String> {
+    let mut names = document_layouts(app, d);
+    if names.len() < 2 && d.s("range") != "layouts" {
+        return Vec::new();
+    }
+    for name in drafted_layouts(d) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// Why the layouts can't print, when the document has one of them no longer.
+pub(super) fn missing_layout(app: &DesignApp, d: &Dialog) -> Option<String> {
+    let names = document_layouts(app, d);
+    let gone = drafted_layouts(d).into_iter().find(|name| d.s("range") == "layouts" && !names.contains(name))?;
+    Some(crate::i18n::tr(&app.ui.language, "The document has no layout named {name}.").replace("{name}", &gone))
+}
+
+fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     let lang = app.ui.language.as_str();
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
-    let layouts = layouts(app);
-    let mut ranges = vec![("all", "All"), ("range", "Range:")];
-    if !layouts.is_empty() {
-        ranges.push(("layouts", "Layouts:"));
-    }
+    let layouts = layouts(app, d);
+    let ranges: Vec<(&str, &str)> = RANGES.into_iter().filter(|(id, _)| *id != "layouts" || !layouts.is_empty()).collect();
     let mut rows = vec![
         Param::new("copies", tr("Copies:"), ParamKind::int(Some(1), Some(999), 1)),
         Param::new("collate", tr("Collate"), ParamKind::bool(true)),
