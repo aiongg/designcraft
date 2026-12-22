@@ -69,17 +69,33 @@ fn dark(image: &[[u8; 3]], rect: [usize; 4]) -> usize {
     (y0..y1).flat_map(|y| (x0..x1).map(move |x| image[y * 240 + x])).filter(|p| p.iter().any(|c| *c < 220)).count()
 }
 
-/// A flattened parent page leaves nothing of the slug, and an export that includes the slug says so.
+/// What lies in an exported slug is in the flattened file too, whether the page is flattened in its inks or, blending in
+/// RGB, becomes one picture; and nothing says that it is lost.
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn a_slug_lost_to_the_flattener_is_said() {
-    let warned = |parent: bool, p: serde_json::Value| {
-        let out = artwork(parent).execute("file.exportPdf", &p).unwrap();
-        out["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("slug"))
-    };
-    assert!(warned(true, json!({"flatten": "low", "slug": 20})));
-    for (parent, p) in [(true, json!({"flatten": "low"})), (true, json!({"slug": 20})), (false, json!({"flatten": "low", "slug": 20}))] {
-        assert!(!warned(parent, p.clone()), "{parent} {p}");
+fn a_slug_stays_with_a_flattened_page() {
+    const SLUG: usize = 20;
+    const SIDE: usize = 240 + 2 * SLUG;
+    // Below the page, inside the slug.
+    let (x, y) = (100, 244);
+    for space in ["cmyk", "rgb"] {
+        let mut s = artwork(true);
+        s.execute("edit.transparencyBlendSpace", &json!({"space": space})).unwrap();
+        rectangle(&mut s, false, [x, y, x + 40, y + 12]);
+        let mut read = |flatten: serde_json::Value| {
+            let out = s.execute("file.exportPdf", &json!({"flatten": flatten, "slug": SLUG})).unwrap();
+            let lost = out["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("slug"));
+            assert!(!lost, "{space}, {flatten}: {}", out["warnings"]);
+            let bytes = base64_decode(out["base64"].as_str().unwrap());
+            let image = designcraft_render::render_pdf_page(&bytes, 0, SIDE as u32).unwrap();
+            assert_eq!((usize::from(image.width()), usize::from(image.height())), (SIDE, SIDE), "{space}, {flatten}: the slug is part of the page");
+            let (left, top) = (x as usize + SLUG, y as usize + SLUG);
+            // Within the object, off its edges.
+            let inside = (top + 3..top + 9).flat_map(|y| (left + 3..left + 37).map(move |x| image.data()[y * SIDE + x]));
+            inside.filter(|p| p.a > 200 && p.r < 100 && p.g < 100 && p.b < 100).count()
+        };
+        assert_eq!(read(json!(false)), 6 * 34, "{space}: the object shows without flattening");
+        assert_eq!(read(json!("low")), 6 * 34, "{space}: and with it");
     }
 }
 
