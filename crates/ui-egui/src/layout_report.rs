@@ -1,5 +1,5 @@
-//! What a command that adjusted the layout did, as one sentence: the `adjusted` counts of its result on the status line
-//! and in the polite live region.
+//! What a command that moved the objects of its pages did, as a sentence: the `adjusted` counts of its result for a layout
+//! adjustment and the `adapted` counts for liquid page rules, on the status line and in the polite live region.
 
 use crate::DesignApp;
 use crate::i18n::tr;
@@ -10,10 +10,13 @@ fn counted(lang: &str, n: u64, one: &str, many: &str) -> String {
     tr(lang, if n == 1 { one } else { many }).replace("{n}", &n.to_string())
 }
 
-/// The sentence for the `adjusted` counts of a command's result: what changed, leaving out what did not, then the objects
-/// left alone when there are any.
-pub(crate) fn sentence(lang: &str, adjusted: &Value) -> String {
-    let count = |key: &str| adjusted.get(key).and_then(Value::as_u64).unwrap_or(0);
+fn count(counts: &Value, key: &str) -> u64 {
+    counts.get(key).and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// What changed by `counts`, leaving out what did not: "12 objects moved, 3 resized". Empty when nothing did.
+fn changes(lang: &str, counts: &Value) -> String {
+    let count = |key: &str| count(counts, key);
     let (moved, resized) = (count("moved"), count("resized"));
     let mut changes = Vec::new();
     if moved > 0 {
@@ -37,10 +40,28 @@ pub(crate) fn sentence(lang: &str, adjusted: &Value) -> String {
             changes.push(counted(lang, n, one, many));
         }
     }
+    changes.join(", ")
+}
+
+/// The sentence for the `adapted` counts of a command's result.
+pub(crate) fn rules_sentence(lang: &str, adapted: &Value) -> String {
+    let changes = changes(lang, adapted);
+    if changes.is_empty() {
+        return tr(lang, "Liquid rules applied: nothing needed to change.").to_owned();
+    }
+    let pages = count(adapted, "pages");
+    counted(lang, pages, "Liquid rule applied to 1 page: {changes}.", "Liquid rules applied to {n} pages: {changes}.").replace("{changes}", &changes)
+}
+
+/// The sentence for the `adjusted` counts of a command's result: what changed, then the objects left alone when there are
+/// any.
+pub(crate) fn sentence(lang: &str, adjusted: &Value) -> String {
+    let count = |key: &str| count(adjusted, key);
+    let changes = changes(lang, adjusted);
     let done = if changes.is_empty() {
         tr(lang, "No objects needed adjusting.").to_owned()
     } else {
-        tr(lang, "Layout adjusted: {changes}.").replace("{changes}", &changes.join(", "))
+        tr(lang, "Layout adjusted: {changes}.").replace("{changes}", &changes)
     };
     let kept = match (count("keptLocked"), count("keptHidden")) {
         (0, 0) => return done,
@@ -54,11 +75,15 @@ pub(crate) fn sentence(lang: &str, adjusted: &Value) -> String {
 }
 
 impl DesignApp {
-    /// Says what the command whose result is `result` adjusted, if it adjusted the layout.
+    /// Says what an adjustment and page rules did in the command whose result is `result`, if either ran.
     pub(crate) fn layout_adjusted_notice(&mut self, result: &Value) {
-        if let Some(adjusted) = result.get("adjusted").filter(|adjusted| adjusted.is_object()) {
-            let said = sentence(&self.ui.language, adjusted);
-            self.status_announced(said);
+        let lang = &self.ui.language;
+        let counts = |key: &str| result.get(key).filter(|counts| counts.is_object());
+        let adjusted = counts("adjusted").map(|adjusted| sentence(lang, adjusted));
+        let adapted = counts("adapted").map(|adapted| rules_sentence(lang, adapted));
+        let said: Vec<String> = adjusted.into_iter().chain(adapted).collect();
+        if !said.is_empty() {
+            self.status_announced(said.join(" "));
         }
     }
 }
@@ -86,6 +111,39 @@ mod tests {
         ] {
             assert_eq!(sentence("en", &adjusted), want, "{adjusted}");
         }
+    }
+
+    #[test]
+    fn page_rules_have_a_sentence_of_their_own() {
+        for (adapted, want) in [
+            (
+                json!({"pages": 2, "moved": 12, "resized": 3, "guidesMoved": 2}),
+                "Liquid rules applied to 2 pages: 12 objects moved, 3 resized, 2 guides moved.",
+            ),
+            (json!({"pages": 1, "moved": 0, "resized": 1, "guidesMoved": 0}), "Liquid rule applied to 1 page: 1 object resized."),
+            (json!({"pages": 1, "moved": 0, "resized": 0, "guidesMoved": 0}), "Liquid rules applied: nothing needed to change."),
+        ] {
+            assert_eq!(rules_sentence("en", &adapted), want, "{adapted}");
+        }
+    }
+
+    /// One page is adjusted and the other follows its rule: both are said.
+    #[test]
+    fn a_page_size_change_says_what_the_adjustment_and_the_rules_did() {
+        let mut app = kit::app(2, false);
+        for spread in [0, 1] {
+            app.run("frame.create", json!({"spread": spread, "rect": [36, 36, 200, 200]})).unwrap();
+        }
+        app.run("liquid.pageRule", json!({"rule": "reCenter", "pages": [2]})).unwrap();
+        app.run("layout.pageSize", json!({"pages": [1], "height": 700})).unwrap();
+        assert_eq!(app.ui.status_announce, None, "neither ran");
+        app.run("layout.pageSize", json!({"pages": [2], "height": 700})).unwrap();
+        assert_eq!(app.ui.status, "Liquid rule applied to 1 page: 1 object moved.");
+        app.run("layout.adjustment", json!({"enabled": true})).unwrap();
+        app.run("layout.pageSize", json!({"pages": [1, 2], "width": 500})).unwrap();
+        let said = &app.ui.status;
+        assert!(said.starts_with("Layout adjusted: ") && said.ends_with(". Liquid rule applied to 1 page: 1 object moved."), "{said}");
+        assert_eq!(app.ui.status_announce.as_ref(), Some(&app.ui.status));
     }
 
     /// Guards where the sentence is said: a command that adjusted the layout says it on the status line and aloud, and a
