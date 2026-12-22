@@ -3,7 +3,7 @@ use super::{ID, MERGE_LIFTED, MERGE_NOTE, PASSWORDS_ID, STANDARD_ID};
 use crate::DesignApp;
 use crate::dialogs::table_layout_kit as kit;
 use crate::dialogs::{Dialog, cancel, confirm, open_pdf_export};
-use craft_pdf::settings::{ColorConversion, Compatibility, ImageCodec};
+use craft_pdf::settings::{ColorConversion, Compatibility, CompressionSettings, Downsample, ImageCodec};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -970,6 +970,7 @@ fn a_saved_preset_is_the_same_file_from_the_dialog_as_by_name() {
         json!({"marks": true, "bleed": true}),
         json!({"marks": {"crop": true}, "standard": "x4", "compatibility": "1.5"}),
         json!({"compression": {"color": {"downsample": "bicubic", "ppi": 150}, "compressText": false}}),
+        json!({"marks": {"bleed": true, "offset": 9.0}, "compression": {"mono": {"ppi": 600}, "cropToFrames": true}}),
         json!({"flatten": 150, "tagged": true, "ignoreSpreadOverrides": true}),
         json!({"flatten": true, "output": {"conversion": "preserveNumbers", "profiles": "destination"}}),
         json!({"media": true, "bookmarksPanel": true, "pageLayout": "twoUp", "bookmarks": false}),
@@ -988,6 +989,63 @@ fn a_saved_preset_is_the_same_file_from_the_dialog_as_by_name() {
             app.session.execute("file.exportPdf", &params).unwrap()["base64"].clone()
         };
         assert_eq!(export(pdf_export_params(&d)), export(json!({"preset": name})), "{settings}");
+    }
+}
+
+/// Whichever options of an image class a preset names, the dialog asks for the images the command makes of the preset: an
+/// option left out is the command's default. What has no effect isn't compared: the resolutions without downsampling, and
+/// the quality of ZIP.
+#[test]
+fn a_preset_may_leave_out_any_option_of_an_image_class() {
+    // Every value differs from the default. The threshold derived from the second resolution is past what a preset can name.
+    let class_options = |ppi: f64, codec: &str| {
+        [("downsample", json!("average")), ("ppi", json!(ppi)), ("abovePpi", json!(1700)), ("compression", json!(codec)), ("quality", json!("low"))]
+    };
+    let images = |compression: &Value| {
+        let mut read: CompressionSettings = serde_json::from_value(compression.clone()).unwrap_or_else(|e| panic!("{compression}: {e}"));
+        let derived = |class: &str, ppi: f64| {
+            let c = &compression[class];
+            (!c["ppi"].is_null() && c["abovePpi"].is_null()).then_some(ppi * 1.5)
+        };
+        for (class, c) in [("color", &mut read.color), ("gray", &mut read.gray)] {
+            c.above_ppi = derived(class, c.ppi).unwrap_or(c.above_ppi);
+            if c.downsample == Downsample::None {
+                (c.ppi, c.above_ppi) = (0.0, 0.0);
+            }
+            if c.compression == ImageCodec::Zip {
+                c.quality = Default::default();
+            }
+        }
+        let mono = &mut read.mono;
+        mono.above_ppi = derived("mono", mono.ppi).unwrap_or(mono.above_ppi);
+        if mono.downsample == Downsample::None {
+            (mono.ppi, mono.above_ppi) = (0.0, 0.0);
+        }
+        read
+    };
+    for (class, codecs) in [("color", ["jpeg", "zip"]), ("gray", ["jpeg", "zip"]), ("mono", ["ccittG4", "none"])] {
+        for (ppi, codec) in [(150.0, codecs[0]), (1650.0, codecs[1])] {
+            let options = class_options(ppi, codec);
+            let options = &options[..if class == "mono" { 4 } else { 5 }];
+            for named in 0..1_u32 << options.len() {
+                // Left out, and null, which the command reads alike.
+                for null in [false, true] {
+                    let mut given = serde_json::Map::new();
+                    for (i, (key, value)) in options.iter().enumerate() {
+                        if named & (1 << i) != 0 {
+                            given.insert((*key).to_owned(), value.clone());
+                        } else if null {
+                            given.insert((*key).to_owned(), Value::Null);
+                        }
+                    }
+                    let preset = json!({"compression": {class: given}});
+                    let d = model::filled_with(&designcraft_doc::OutputParams(preset.as_object().unwrap().clone()));
+                    given.retain(|_, v| !v.is_null());
+                    assert_eq!(images(&pdf_export_params(&d)["compression"]), images(&json!({class: given})), "{preset}");
+                    assert_eq!(model::pdf_images_error(&d, ""), None, "{preset}");
+                }
+            }
+        }
     }
 }
 
