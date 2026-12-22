@@ -57,6 +57,8 @@ pub(crate) use metadata::civil;
 #[cfg(test)]
 pub(crate) use pipeline::export_pdf_with_cms;
 pub(crate) use pipeline::relabel_pdf_header;
+#[cfg(test)]
+pub(crate) use pipeline::sheets;
 pub(crate) use pipeline::{MARK_LEN, Sheet, exported_items, mark_start};
 pub use pipeline::{
     drawn_children, export_pdf, export_pdf_with_report, export_pdf_with_report_progress, export_pdf_with_report_progress_cancel, item_exported,

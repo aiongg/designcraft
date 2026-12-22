@@ -1789,6 +1789,11 @@ pub fn frame_placement_with(doc: &Document, sid: StoryId, fid: ItemId, host: &mu
     placed::placements(doc, sid, host).into_iter().find_map(|(id, placement)| (id == fid).then_some(placement))
 }
 
+/// [`frame_placement_with`] for every frame of story `sid` that is anchored in another story and placed there.
+pub fn frame_placements_with(doc: &Document, sid: StoryId, host: &mut dyn FnMut(StoryId) -> Arc<ComposedStory>) -> Vec<(ItemId, Placement)> {
+    placed::placements(doc, sid, host)
+}
+
 /// [`compose_story`] for a story `depth` hosts down from the story asked for. `hosts` holds the
 /// hosts already composed (by story and depth) while composing the story asked for, so a host
 /// that many anchored frames lead to is composed once.

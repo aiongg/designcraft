@@ -239,15 +239,16 @@ fn text_swatches(story: &designcraft_compose::ComposedStory, frame: &designcraft
 pub fn export_contents(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<Contents> {
     let sheets = sheets(doc, opts)?;
     let interactive = buttons_interactive(opts);
+    let buttons = crate::links::Links::of(doc, cache, &sheets, false, &|| false)?;
     let button_links = (0..sheets.len())
         .map(|i| {
-            let (plain, on_text) = crate::links::annotations(doc, cache, &sheets, i, false, interactive);
-            plain.len().saturating_add(on_text.len())
+            let (plain, _) = buttons.annotations(i, interactive);
+            plain.len()
         })
         .sum();
     Ok(Contents {
         bookmarks: crate::links::outline_count(doc, &sheets),
-        hyperlinks: crate::links::hyperlink_count(doc, cache, &sheets),
+        hyperlinks: crate::links::Links::of(doc, cache, &sheets, true, &|| false)?.count(),
         button_links,
     })
 }
