@@ -298,7 +298,7 @@ fn link_options(app: &mut DesignApp, ui: &mut egui::Ui, rows: &[Value], chosen: 
 /// Options › Search for Missing Links in the Chosen Folder on, a graphic's relink also relinks the
 /// other missing graphics found beside the new file (`findOthers`), and the status line says how
 /// many.
-pub(super) fn relink_link(app: &mut DesignApp, aid: u64, is_text: bool) {
+pub(crate) fn relink_link(app: &mut DesignApp, aid: u64, is_text: bool) {
     let mut target = if is_text { json!({"story": aid}) } else { json!({"asset": aid}) };
     if !is_text && app.ui.relink_search_folder {
         target["findOthers"] = json!(true);
