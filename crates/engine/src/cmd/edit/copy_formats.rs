@@ -4,6 +4,7 @@
 //! apps), and their stories' text when they hold any. A text copy of exactly one table, or of a
 //! selected cell range, also puts the table on it as craft-objects ([`copied_table`]).
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -13,6 +14,7 @@ use designcraft_geom::{Affine, Rect};
 
 use crate::Session;
 use crate::clipboard::{ClipSnapshot, objects};
+use crate::cmd::export::{choices_in_table, every_choice, with_pictures_of};
 
 /// The system clipboard's formats for one copy, best first: DesignCraft's own flavour
 /// ([`PRIVATE_MIME`](crate::clipboard::PRIVATE_MIME)), craft-objects, PDF, PNG, text.
@@ -52,17 +54,17 @@ impl CopiedObjects {
     }
 
     /// Every flavour. Rendering takes a while for many objects or large ones. A flavour whose
-    /// making fails (also by a panic) is left out; the others still go. Once `stop` is set, the
-    /// flavours not yet made are left out too.
+    /// making fails (also by a panic) is left out; the others still go. Once `stop` is set, a
+    /// drawing of a PSD's layers ends and the flavours not yet made are left out too.
     pub fn formats(&self, stop: &AtomicBool) -> ClipboardFormats {
         // Compositions made here stay here: the session's cache is only read.
         let cache = Cache::over(self.cache.clone());
         // The layers chosen for placed PSDs, drawn once for the flavours that hold pictures.
         let pictured = (!stop.load(Ordering::Relaxed))
             .then(|| {
-                guarded("layers", || match crate::cmd::with_picture_layers(&self.clip.doc) {
-                    (std::borrow::Cow::Owned(doc), _) => Some(ClipSnapshot { doc: Arc::new(doc), ..(*self.clip).clone() }),
-                    (std::borrow::Cow::Borrowed(_), _) => None,
+                guarded("layers", || match with_pictures_of(&self.clip.doc, &every_choice(&self.clip.doc), &|| stop.load(Ordering::Relaxed)) {
+                    (Cow::Owned(doc), _) => Some(ClipSnapshot { doc: Arc::new(doc), ..(*self.clip).clone() }),
+                    (Cow::Borrowed(_), _) => None,
                 })
             })
             .flatten();
@@ -119,12 +121,28 @@ impl CopiedTable {
     /// A cut-out cell range is placed where its source table starts; when none of it lays out
     /// there, only the text goes.
     pub fn formats(&self) -> ClipboardFormats {
+        self.formats_unless(&AtomicBool::default())
+    }
+
+    /// [`Self::formats`], with only the text once `stop` is set, also while the layers of a PSD in the
+    /// table are drawn.
+    pub fn formats_unless(&self, stop: &AtomicBool) -> ClipboardFormats {
         // Compositions made here stay here: the session's cache is only read.
         let cache = Cache::over(self.cache.clone());
+        let stopped = || stop.load(Ordering::Relaxed);
         ClipboardFormats {
             objects: guarded("craft-objects", || {
                 let doc = if self.cut_out { self.cut_out_in_place(&cache)? } else { self.doc.clone() };
-                craft_objects::bundle::encode(&objects::table_to_objects(&doc, &cache, self.story, &self.table), &craft_objects::Limits::DEFAULT)
+                let (doc, _) = with_pictures_of(&doc, &choices_in_table(&doc, &self.table), &stopped);
+                if stopped() {
+                    return None;
+                }
+                // Pictures put in are in the document's own copy of the table.
+                let table = match &doc {
+                    Cow::Owned(doc) => doc.story(self.story)?.table_host(self.table.id)?.tables.get(&self.table.id)?,
+                    Cow::Borrowed(_) => &self.table,
+                };
+                craft_objects::bundle::encode(&objects::table_to_objects(&doc, &cache, self.story, table), &craft_objects::Limits::DEFAULT)
                     .map_err(|e| log::warn!("the copied table's craft-objects flavour: {e}"))
                     .ok()
             }),
