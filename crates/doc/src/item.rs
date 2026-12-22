@@ -22,6 +22,7 @@ pub use button::{
     VisibilityTarget, Zoom, button_issues,
 };
 pub use content::{Content, Shape};
+pub(crate) use effects::is_default_altitude;
 pub use effects::{
     Bevel, BevelTechnique, DEFAULT_LIGHT_ALTITUDE, DirectionalFeather, DirectionalShape, DropShadow, Effects, FEATHER_STOPS, FeatherCorners,
     FeatherOptions, FeatherStop, GlowTechnique, GradientFeather, InnerGlow, InnerShadow, OuterGlow, Satin,
@@ -591,6 +592,8 @@ mod tests {
         }
         let old = serde_json::to_value(crate::DocSettings::default()).unwrap();
         assert!(old.get("globalAltitude").is_none() && serde_json::to_value(DropShadow::default()).unwrap().get("noise").is_none());
+        let bevel = serde_json::to_value(Bevel::default()).unwrap();
+        assert!(["altitude", "technique", "highlightMode", "shadowMode"].iter().all(|k| bevel.get(k).is_none()), "{bevel}");
         // A value set in memory is held to the same limits, and refused by name when it is no number.
         let mut e = Effects::default();
         (e.feather_options.noise, e.bevel.altitude) = (120.0, 95.0);

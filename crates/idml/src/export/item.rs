@@ -227,6 +227,7 @@ impl<'a> Ex<'a> {
     /// also writes the drop shadow and feather that are off.
     pub(super) fn transparency_el(&self, element: &str, t: &Transparency, styled: bool, id_prefix: &str) -> El {
         let fx = &t.effects;
+        self.note_lost_settings(fx);
         let ds = &fx.drop_shadow;
         let (gf, df) = (&fx.gradient_feather, &fx.directional_feather);
         let gradient_feather = if gf.on {
@@ -367,10 +368,30 @@ impl<'a> Ex<'a> {
         el
     }
 
+    /// Notes whether an effect of `e` that is on has settings the package has no value for: the export says so once.
+    fn note_lost_settings(&self, e: &designcraft_doc::Effects) {
+        let noise = [
+            (e.drop_shadow.on, e.drop_shadow.noise),
+            (e.inner_shadow.on, e.inner_shadow.noise),
+            (e.outer_glow.on, e.outer_glow.noise),
+            (e.inner_glow.on, e.inner_glow.noise),
+            (e.feather > 0.0, e.feather_options.noise),
+            (e.directional_feather.on, e.directional_feather.noise),
+        ];
+        let (b, plain) = (&e.bevel, designcraft_doc::Bevel::default());
+        let shading = (self.d.light_altitude(b.altitude, b.global_light), b.technique, b.highlight_mode, b.shadow_mode);
+        let lost = noise.iter().any(|(on, noise)| *on && *noise > 0.0)
+            || b.on && shading != (plain.altitude, plain.technique, plain.highlight_mode, plain.shadow_mode);
+        if lost {
+            self.lost_effect_settings.set(true);
+        }
+    }
+
     /// The `TransparencySetting` children for `e`'s drop shadow and feather; `all` also writes the
     /// effects that are off (`Mode="None"`), as an object style that sets effects does.
     pub(super) fn effect_els(&self, e: &designcraft_doc::Effects, all: bool) -> Vec<El> {
         let mut out = Vec::new();
+        self.note_lost_settings(e);
         let ds = &e.drop_shadow;
         if ds.on || all {
             let a = self.d.light_angle(ds.angle, ds.global_light).to_radians();

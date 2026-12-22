@@ -283,6 +283,20 @@ impl Default for InnerGlow {
 /// The height of a light above the page, in degrees, that a bevel and the global light start with.
 pub const DEFAULT_LIGHT_ALTITUDE: f64 = 30.0;
 
+pub(crate) fn is_default_altitude(v: &f64) -> bool {
+    *v == DEFAULT_LIGHT_ALTITUDE
+}
+
+/// The mode a bevel's highlight starts with.
+fn is_screen(m: &BlendMode) -> bool {
+    *m == BlendMode::Screen
+}
+
+/// The mode a bevel's shadow starts with.
+fn is_multiply(m: &BlendMode) -> bool {
+    *m == BlendMode::Multiply
+}
+
 /// Bevel and Emboss › Technique: how much the bevel's edge is blurred.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -312,12 +326,15 @@ pub struct Bevel {
     pub shadow: String,
     pub shadow_opacity: f32,
     /// Height of the light above the page: 0 (level with it) to 90 (straight above) degrees.
-    #[serde(deserialize_with = "altitude_in")]
+    #[serde(skip_serializing_if = "is_default_altitude", deserialize_with = "altitude_in")]
     pub altitude: f64,
+    #[serde(skip_serializing_if = "is_default")]
     pub technique: BevelTechnique,
     /// How the highlight blends with the object.
+    #[serde(skip_serializing_if = "is_screen")]
     pub highlight_mode: BlendMode,
     /// How the shadow blends with the object.
+    #[serde(skip_serializing_if = "is_multiply")]
     pub shadow_mode: BlendMode,
 }
 

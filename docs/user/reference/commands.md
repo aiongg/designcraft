@@ -826,6 +826,14 @@ How to read an entry:
 {split?: "off"|"exportTags"|{style: name}} — EPUB Export Options › Split Document, stored with the document: one content file (off, the default), a file before each paragraph whose style has Export Tagging › Split Document on (exportTags), or before each paragraph of one style → {split}
 ```
 
+### `document.globalLight`
+
+**Global Light**
+
+```text
+{} → {angle, altitude}: the light shared by the shadows and bevels that use Global Light, in degrees
+```
+
 ### `document.history`
 
 **History**
@@ -2699,7 +2707,7 @@ How to read an entry:
 **Bevel and Emboss** · menu: Object › Effects
 
 ```text
-{on?: bool, size?, depth? (%), angle?, globalLight?: bool, highlight?, highlightOpacity?, shadow?, shadowOpacity?, level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
+{on?: bool, technique?: smooth|chiselSoft|chiselHard, size?, depth? (%), angle?, altitude? (degrees, 0 to 90), globalLight?: bool (the angle and altitude are the document's), highlight?, highlightOpacity?, highlightMode?: blend mode (screen…), shadow?, shadowOpacity?, shadowMode?: blend mode (multiply…), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
 ```
 
 ### `object.bringForward`
@@ -2803,7 +2811,7 @@ How to read an entry:
 **Directional Feather** · menu: Object › Effects
 
 ```text
-{on?: bool, widths?: [top, left, bottom, right] | number, level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
+{on?: bool, widths?: [top, left, bottom, right] | number, noise? (%), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
 ```
 
 ### `object.distribute`
@@ -2819,7 +2827,7 @@ How to read an entry:
 **Drop Shadow** · menu: Object › Effects · shortcut: `Cmd+Alt+M`
 
 ```text
-{on?: bool, distance?, angle?, globalLight?: bool, opacity?, size?, spread? (%), color? (swatch), mode?: blend mode (multiply…), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
+{on?: bool, distance?, angle?, globalLight?: bool, opacity?, size?, spread? (%), noise? (%), color? (swatch), mode?: blend mode (multiply…), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
 ```
 
 ### `object.effects`
@@ -2827,7 +2835,7 @@ How to read an entry:
 **Effects**
 
 ```text
-{effects?: {dropShadow?: {on?, color?, opacity?, angle?, globalLight?, distance?, size?, spread?}, innerShadow?, outerGlow?, innerGlow? {on?, color?, opacity?, size?, choke?, center?, mode? (blend mode: Screen, Multiply, …; Screen by default), technique?: softer|precise}, bevel?, satin?, feather? (width), featherOptions? {choke? (%), corners?: sharp|rounded|diffused}, directionalFeather?, gradientFeather?} (the fields given replace the object's, as the Effects dialog sets them), opacity?: 0..1, blend?, level?: object|fill|stroke|text|graphic (the level effects, opacity and blend go to; with the Type tool and no ids: text), levels?: {object?|fill?|stroke?|text?|graphic?: {effects?, opacity?, blend?}} (several levels at once, each merged as effects, opacity and blend are; not with level or the top-level effects, opacity and blend), globalLight? (the document's global light angle, as an Angle field with Use Global Light sets it), ids?} — every effect at once, one undo step
+{effects?: {dropShadow?: {on?, color?, opacity?, angle?, globalLight?, distance?, size?, spread?, noise?}, innerShadow?, outerGlow?, innerGlow? {on?, color?, opacity?, size?, choke?, noise?, center?, mode? (blend mode: Screen, Multiply, …; Screen by default), technique?: softer|precise}, bevel? {on?, technique?, size?, depth?, angle?, altitude?, globalLight?, highlight?, highlightOpacity?, highlightMode?, shadow?, shadowOpacity?, shadowMode?}, satin?, feather? (width), featherOptions? {choke? (%), corners?: sharp|rounded|diffused, noise?}, directionalFeather?, gradientFeather?} (the fields given replace the object's, as the Effects dialog sets them), opacity?: 0..1, blend?, level?: object|fill|stroke|text|graphic (the level effects, opacity and blend go to; with the Type tool and no ids: text), levels?: {object?|fill?|stroke?|text?|graphic?: {effects?, opacity?, blend?}} (several levels at once, each merged as effects, opacity and blend are; not with level or the top-level effects, opacity and blend), globalLight? (the document's global light angle, as an Angle field with Use Global Light sets it), globalAltitude? (its altitude), ids?} — every effect at once, one undo step
 ```
 
 ### `object.exportOptions`
@@ -2843,7 +2851,7 @@ How to read an entry:
 **Basic Feather** · menu: Object › Effects
 
 ```text
-{width (0 = off), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
+{width? (0 = off; left out: 9, or with noise the width the object has), noise? (%), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
 ```
 
 ### `object.fill`
@@ -2883,7 +2891,7 @@ How to read an entry:
 **Global Light…** · menu: Object › Effects
 
 ```text
-{angle} — the light angle shared by shadows that use Global Light
+{angle? (degrees), altitude? (degrees above the page, 0 to 90)} (at least one) → {angle, altitude} — the light shared by the shadows and bevels that use Global Light
 ```
 
 ### `object.gradient`
@@ -2931,7 +2939,7 @@ How to read an entry:
 **Inner Glow** · menu: Object › Effects
 
 ```text
-{on?: bool, opacity?, size?, choke? (%), center?: bool (glow from the centre), color?, level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
+{on?: bool, opacity?, size?, choke? (%), noise? (%), center?: bool (glow from the centre), color?, level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
 ```
 
 ### `object.innerShadow`
@@ -2939,7 +2947,7 @@ How to read an entry:
 **Inner Shadow** · menu: Object › Effects
 
 ```text
-{on?: bool, distance?, angle?, globalLight?: bool, opacity?, size?, choke? (%), color?, mode?: blend mode, level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
+{on?: bool, distance?, angle?, globalLight?: bool, opacity?, size?, choke? (%), noise? (%), color?, mode?: blend mode, level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
 ```
 
 ### `object.label`
@@ -3003,7 +3011,7 @@ How to read an entry:
 **Outer Glow** · menu: Object › Effects
 
 ```text
-{on?: bool, opacity?, size?, spread? (%), color?, mode?: blend mode (screen…), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
+{on?: bool, opacity?, size?, spread? (%), noise? (%), color?, mode?: blend mode (screen…), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
 ```
 
 ### `object.pathfinder`

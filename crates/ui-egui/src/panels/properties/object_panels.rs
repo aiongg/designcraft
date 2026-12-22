@@ -285,6 +285,23 @@ pub fn align_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
     framework::align_panel(app, ui);
 }
 
+/// The commands of the Effects panel's menu and their labels.
+pub const EFFECTS_MENU: &[(&str, &str)] = &[("effects.globalLight", "Global Light…")];
+
+/// The Effects panel menu's rows, as commands on the framework's board.
+pub fn effects_menu_rows() -> Vec<craft_ui_widgets::menu::PanelRow> {
+    EFFECTS_MENU.iter().map(|(id, _)| craft_ui_widgets::menu::PanelRow::Command(craft_keymap::CommandRef::new(*id))).collect()
+}
+
+/// The command definitions of those rows for the board, labelled in `lang`.
+pub fn effects_menu_defs(lang: &str) -> Vec<craft_keymap::CommandDef> {
+    use craft_keymap::{CommandDef, CommandRef, Dispatch, Scope};
+    EFFECTS_MENU
+        .iter()
+        .map(|(id, label)| CommandDef::new(CommandRef::new(*id), crate::i18n::tr(lang, label), Scope::app()).with_dispatch(Dispatch::App))
+        .collect()
+}
+
 pub fn effects_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
     framework::effects_panel(app, ui);
 }
@@ -1184,23 +1201,32 @@ mod framework {
             };
             let _ = app.run("object.clearEffects", p);
         }
+        // The button's name says which effects the current level of the first object has, as the menu's checks do: the
+        // dialog a row opens starts from that object.
+        let applied =
+            first.as_ref().and_then(|it| it.transparency(cur)).map(|t| crate::effects_dialog::applied_pages(&t.effects)).unwrap_or_default();
+        let effects: Vec<(&str, String)> = crate::effects_dialog::PAGES.iter().skip(1).map(|(page, label)| (*page, tr(label))).collect();
+        let names: Vec<&str> = effects.iter().filter(|(page, _)| applied.contains(page)).map(|(_, name)| name.as_str()).collect();
+        let name = std::iter::once(tr("Effects")).chain(names.iter().map(|n| (*n).to_owned())).collect::<Vec<_>>().join(", ");
+        let tip = tr(if names.is_empty() { "Add an object effect to the selected target" } else { "Edit effects of the selected target" });
         let id = cid(ui, "fx");
-        let tip = tr("Add an object effect to the selected target");
         let opener =
             craft_ui_widgets::buttons::IconButton::new(craft_ui_widgets::primitives::IconSpec::glyph(&Letters { text: "fx", struck: false }))
                 .id(id)
-                .label(tip.clone())
-                .tooltip(tip.clone())
+                .label(name)
+                .tooltip(tip)
                 .enabled(editable)
                 .popup(craft_ui_widgets::contract::PopupKind::Menu)
                 .show_at(ui, sub(b, end - 58.0, 0.0, 28.0, 20.0));
-        let labels: Vec<String> = crate::effects_dialog::PAGES.iter().map(|(_, label)| format!("{}…", tr(label))).collect();
-        let rows: Vec<MenuRow<'_, usize>> =
-            labels.iter().enumerate().map(|(k, label)| MenuRow { key: k, label, checked: None, enabled: true, shortcut: None }).collect();
+        let labels: Vec<(&str, String)> = effects.iter().map(|(page, name)| (*page, format!("{name}…"))).collect();
+        let rows: Vec<MenuRow<'_, &str>> = labels
+            .iter()
+            .map(|(page, label)| MenuRow { key: *page, label, checked: Some(applied.contains(page)), enabled: true, shortcut: None })
+            .collect();
         let id = cid(ui, "fx-menu");
-        if let Some(k) = menu(ui, id, &tip, &opener, &[rows]) {
+        if let Some(page) = menu(ui, id, &tr("Effects"), &opener, &[rows]) {
             // A refusal is on the status line, except with no document open.
-            let _ = crate::effects_dialog::open(app, crate::effects_dialog::PAGES[k].0);
+            let _ = crate::effects_dialog::open(app, page);
         }
         let id = cid(ui, "remove-effects");
         let tip = tr("Remove effects from the selected target");
@@ -2632,6 +2658,42 @@ mod framework_panel_tests {
         steps(&mut h, 3);
         let rows = level_rows(&h);
         assert!(rows.len() == 1 && rows[0].starts_with("Group:"), "a group has one level: {rows:?}");
+    }
+
+    /// The fx menu lists the nine effects, checked where the current level has them, and its button names those. Choosing
+    /// one opens the dialog on that level's page with the effect on in the draft; the document waits for OK.
+    #[test]
+    fn the_fx_menu_names_the_current_levels_effects() {
+        let mut app = document();
+        let id = rectangle(&mut app);
+        app.run("object.dropShadow", json!({"on": true, "level": "stroke", "ids": [id]})).expect("a stroke shadow");
+        app.run("object.innerGlow", json!({"on": true, "level": "fill", "ids": [id]})).expect("a fill glow");
+        let mut h = open(app, crate::panels::properties::effects_panel);
+        for (level, applied) in [(designcraft_doc::Level::Stroke, "Drop Shadow"), (designcraft_doc::Level::Fill, "Inner Glow")] {
+            h.state_mut().ui.select_effects_level(level);
+            steps(&mut h, 3);
+            click(&mut h, Role::Button, &format!("Effects, {applied}"));
+            steps(&mut h, 3);
+            let rows: Vec<(String, bool)> = h
+                .query_all_by_role(Role::MenuItemCheckBox)
+                .filter_map(|n| {
+                    let node = n.accesskit_node();
+                    node.label().map(|l| (l.to_string(), node.toggled() == Some(egui::accesskit::Toggled::True)))
+                })
+                .collect();
+            assert_eq!(rows.len(), crate::effects_dialog::PAGES.len() - 1, "{rows:?}");
+            let checked: Vec<&str> = rows.iter().filter(|(_, on)| *on).map(|(l, _)| l.as_str()).collect();
+            assert_eq!(checked, [format!("{applied}…")]);
+            if level == designcraft_doc::Level::Stroke {
+                h.key_press(egui::Key::Escape);
+                steps(&mut h, 3);
+            }
+        }
+        click(&mut h, Role::MenuItemCheckBox, "Satin…");
+        let d = h.state().ui.dialog.as_ref().expect("the Effects dialog");
+        assert_eq!((d.fields["level"].clone(), d.fields["page"].clone()), (json!("fill"), json!("satin")));
+        assert_eq!(d.fields["fx"]["satin"]["on"], json!(true));
+        assert!(!item(&h, id).levels.fill.effects.satin.on, "not on the page before the dialog shows its preview");
     }
 
     #[test]
