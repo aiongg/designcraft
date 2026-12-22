@@ -73,6 +73,7 @@ pub mod prefs;
 mod prepress;
 mod presets;
 mod print;
+pub use print::color::{DOUBLE_CONVERSION as PRINT_DOUBLE_CONVERSION, check_print_colors};
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::job_options as print_job_options;
 mod qr;

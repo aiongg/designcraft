@@ -4,22 +4,22 @@
 //! Every conversion happens in the PDF the job sends, so a mode works on any printer. Reading the
 //! keys loads no profile and changes nothing in the document.
 
-use designcraft_color::Color;
 use designcraft_color::cms::{self, ProfileKind};
-use designcraft_doc::Document;
-use designcraft_pdf::{ColorConversion, DOCUMENT_CMYK, PdfOptions, Standard};
+use designcraft_pdf::{ColorConversion, DOCUMENT_CMYK, Standard};
 use serde_json::{Map, Value, json};
 
-use super::{bad, bool_opt, str_param};
+use super::bool_opt;
 use crate::Result;
+use crate::cmd::{bad, str_param};
+
 #[cfg(not(target_arch = "wasm32"))]
-use crate::Session;
+mod send;
+#[cfg(test)]
+mod tests;
 
 /// Said in the job's warnings and in the Print dialog when DesignCraft converts the colours.
 pub const DOUBLE_CONVERSION: &str =
     "DesignCraft converts the colors. Turn off color management in the printer's own settings, or colors are converted twice.";
-/// The job warning for grey pages.
-const GRAY_PAGES: &str = "Composite Gray prints each page as an image, placed graphics included.";
 
 /// `colorMode`: what the sent pages' colours are written as.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -202,62 +202,6 @@ impl ColorPlan {
         }
         p
     }
-
-    /// What the user should know about this job's colours before the pages are made.
-    pub(crate) fn warnings(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        if self.converts_twice() {
-            out.push(DOUBLE_CONVERSION.to_string());
-        }
-        if self.mode == ColorMode::Gray {
-            out.push(GRAY_PAGES.to_string());
-        }
-        out
-    }
-
-    /// Whether DesignCraft converts the colours, so a printer that manages colour would convert
-    /// them again.
-    pub(crate) fn converts_twice(&self) -> bool {
-        self.handling == Handling::App && self.mode != ColorMode::Unchanged
-    }
-
-    /// The black text is drawn in with these PDF options, if any: the K ink, or RGB black where the
-    /// pages end up RGB or grey, as K alone shows there as a dark grey.
-    fn text_black(&self, opts: &PdfOptions) -> Option<Color> {
-        let rgb = self.mode == ColorMode::Gray || designcraft_pdf::rgb_output(opts);
-        self.text_as_black.then(|| if rgb { Color::rgb(0.0, 0.0, 0.0) } else { Color::cmyk(0.0, 0.0, 0.0, 1.0) })
-    }
-
-    /// The job's PDF for params `p` ([`Self::apply`]'s).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn export(&self, s: &Session, p: &Value) -> Result<designcraft_pdf::ExportReport> {
-        let doc = &s.doc()?.doc;
-        // A composite device has no spot plates: spots print as process colour.
-        let spots_as_process = (self.mode == ColorMode::Cmyk && !doc.inks.all_to_process).then(|| {
-            let mut doc = doc.clone();
-            doc.inks.all_to_process = true;
-            doc
-        });
-        crate::cmd::export::pdf_report_with(spots_as_process.as_ref().unwrap_or(doc), &s.cache, p, |opts| opts.text_black = self.text_black(opts))
-    }
-
-    /// The job's colours as `file.print` reports them. `opts` are the job's PDF options; the
-    /// destination is a profile name, null without a conversion.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn describe(&self, doc: &Document, opts: &PdfOptions) -> Value {
-        let destination = match opts.output.destination.trim() {
-            _ if opts.output.conversion == ColorConversion::None => None,
-            "" | DOCUMENT_CMYK => Some(cms::for_document(&doc.color_profiles).settings().cmyk.clone()),
-            name => Some(name.to_string()),
-        };
-        json!({
-            "mode": self.mode.id(),
-            "handling": self.handling.id(),
-            "destination": destination,
-            "conversion": opts.output.conversion.id(),
-            "textAsBlack": self.text_as_black,
-        })
-    }
 }
 
 /// Refuses printer profile `name` where `mode` can't print into it.
@@ -279,6 +223,11 @@ fn check_profile(id: &str, name: &str, mode: ColorMode, handling: Handling) -> R
         (_, Some(_)) if name == cms::SRGB => Ok(()),
         _ => refuse("can't be printed into: Composite RGB writes sRGB"),
     }
+}
+
+/// Refuses the colour settings in `p` that `file.print` would refuse, for the Print dialog.
+pub fn check_print_colors(p: &Value) -> Result<()> {
+    ColorPlan::parse("file.print", p).map(drop)
 }
 
 /// `file.printProfiles`: the printer profiles each composite mode takes.
