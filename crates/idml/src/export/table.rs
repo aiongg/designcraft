@@ -1,18 +1,15 @@
-use super::common::{bool_s, not_full, uid};
+use super::common::{bool_s, tint_value, uid};
 use super::{Affine, CharFormat, Content, El, Ex, Item, ParaFormat, Shape, names, num};
 
 impl<'a> Ex<'a> {
-    /// `above` gives the stroke that a style sets where `s` goes.
-    fn cell_stroke_attrs(&self, el: &mut El, prefix: &str, s: &designcraft_doc::CellStroke, above: impl Fn() -> designcraft_doc::CellStrokeAttrs) {
-        let (color, tint) = self.paint(&s.color, s.tint, || not_full(above().tint));
+    pub(super) fn cell_stroke_attrs(&self, el: &mut El, prefix: &str, s: &designcraft_doc::CellStroke) {
         el.set(&format!("{prefix}StrokeWeight"), num(s.weight));
-        el.set(&format!("{prefix}StrokeColor"), color);
-        el.set(&format!("{prefix}StrokeTint"), tint);
+        el.set(&format!("{prefix}StrokeColor"), self.sw(&s.color));
+        el.set(&format!("{prefix}StrokeTint"), tint_value(s.tint));
         el.set(&format!("{prefix}StrokeType"), names::stroke_type_out(&s.kind));
         if s.gap_color != designcraft_color::swatch::NONE || s.gap_tint != 1.0 {
-            let (color, tint) = self.paint(&s.gap_color, s.gap_tint, || not_full(above().gap_tint));
-            el.set(&format!("{prefix}StrokeGapColor"), color);
-            el.set(&format!("{prefix}StrokeGapTint"), tint);
+            el.set(&format!("{prefix}StrokeGapColor"), self.sw(&s.gap_color));
+            el.set(&format!("{prefix}StrokeGapTint"), tint_value(s.gap_tint));
         }
         // Written off too, so a cell's or table's own stroke overrides a style that turns overprint on.
         el.set(&format!("{prefix}StrokeOverprint"), bool_s(s.overprint));
@@ -28,7 +25,7 @@ impl<'a> Ex<'a> {
         el.set("TopLeftDiagonalLine", bool_s(matches!(d.lines, TopLeft | Crossed)));
         el.set("TopRightDiagonalLine", bool_s(matches!(d.lines, TopRight | Crossed)));
         el.set("DiagonalLineInFront", bool_s(d.in_front));
-        self.cell_stroke_attrs(el, "DiagonalLine", &d.stroke, Default::default);
+        self.cell_stroke_attrs(el, "DiagonalLine", &d.stroke);
     }
 
     /// `<Table>` with rows, columns and cells (cell names are `column:row`).
@@ -74,22 +71,17 @@ impl<'a> Ex<'a> {
         if t.options.header_cols > 0 || right {
             el.set("HeaderColumnsPosition", if right { "Right" } else { "Left" });
         }
-        let d = self.d;
-        let style = || d.styles.resolve_table_style(if t.style.is_empty() { designcraft_doc::BASIC_TABLE } else { &t.style });
         for (i, side) in ["Top", "Left", "Bottom", "Right"].iter().enumerate() {
-            self.cell_stroke_attrs(&mut el, &format!("{side}Border"), t.options.border_for(i), || style().borders[i].clone());
+            self.cell_stroke_attrs(&mut el, &format!("{side}Border"), t.options.border_for(i));
         }
         for (kind, alt) in [("Row", &t.options.alt_rows), ("Column", &t.options.alt_cols)] {
             if let Some(a) = alt {
-                let above = || if kind == "Row" { style().row_fills } else { style().column_fills };
-                let (first, first_tint) = self.paint(&a.first_color, a.first_tint, || not_full(above().first_tint));
-                let (next, next_tint) = self.paint(&a.next_color, a.next_tint, || not_full(above().next_tint));
-                el.set(&format!("Start{kind}FillColor"), first);
+                el.set(&format!("Start{kind}FillColor"), self.sw(&a.first_color));
                 el.set(&format!("Start{kind}FillCount"), a.first);
-                el.set(&format!("Start{kind}FillTint"), first_tint);
-                el.set(&format!("End{kind}FillColor"), next);
+                el.set(&format!("Start{kind}FillTint"), tint_value(a.first_tint));
+                el.set(&format!("End{kind}FillColor"), self.sw(&a.next_color));
                 el.set(&format!("End{kind}FillCount"), a.next);
-                el.set(&format!("End{kind}FillTint"), next_tint);
+                el.set(&format!("End{kind}FillTint"), tint_value(a.next_tint));
                 el.set(&format!("SkipFirstAlternatingFill{kind}s"), a.skip_first);
                 el.set(&format!("SkipLastAlternatingFill{kind}s"), a.skip_last);
             } else {
@@ -102,9 +94,8 @@ impl<'a> Ex<'a> {
             if let Some(strokes) = strokes {
                 el.set(&format!("Start{kind}StrokeCount"), strokes.first);
                 el.set(&format!("End{kind}StrokeCount"), strokes.next);
-                let above = || if kind == "Row" { style().row_strokes } else { style().column_strokes };
-                self.cell_stroke_attrs(&mut el, &format!("Start{kind}"), &strokes.first_stroke, || above().first_stroke);
-                self.cell_stroke_attrs(&mut el, &format!("End{kind}"), &strokes.next_stroke, || above().next_stroke);
+                self.cell_stroke_attrs(&mut el, &format!("Start{kind}"), &strokes.first_stroke);
+                self.cell_stroke_attrs(&mut el, &format!("End{kind}"), &strokes.next_stroke);
                 if kind == "Column" {
                     el.attrs.retain(|(key, _)| key != "EndColumnStrokeType");
                     el.set("EndColumnLineStyle", names::stroke_type_out(&strokes.next_stroke.kind));
@@ -135,8 +126,6 @@ impl<'a> Ex<'a> {
                     designcraft_doc::VerticalJustification::Bottom => "BottomAlign",
                     designcraft_doc::VerticalJustification::Justify => "JustifyAlign",
                 };
-                let style = || designcraft_doc::resolve_cell_style(&d.styles.cell, &cell.style);
-                let (fill, fill_tint) = self.paint(&cell.fill, cell.fill_tint, || not_full(style().fill_tint));
                 let mut ce = El::new("Cell")
                     .attr("Self", format!("{id}i{}", r * t.ncols() + c))
                     .attr("Name", format!("{c}:{r}"))
@@ -151,8 +140,8 @@ impl<'a> Ex<'a> {
                             cell.direct_style().unwrap_or(designcraft_doc::NO_CELL_STYLE),
                         ),
                     )
-                    .attr("FillColor", fill)
-                    .attr("FillTint", fill_tint)
+                    .attr("FillColor", self.sw(&cell.fill))
+                    .attr("FillTint", tint_value(cell.fill_tint))
                     .attr("TopInset", num(cell.insets[0]))
                     .attr("LeftInset", num(cell.insets[1]))
                     .attr("BottomInset", num(cell.insets[2]))
@@ -177,7 +166,7 @@ impl<'a> Ex<'a> {
                         || cell.stroke_priorities[i] != 0
                         || cell.strokes[i] != designcraft_doc::CellStroke::default()
                     {
-                        self.cell_stroke_attrs(&mut ce, side, &cell.strokes[i], || style().strokes[i].clone());
+                        self.cell_stroke_attrs(&mut ce, side, &cell.strokes[i]);
                     }
                     let priority = if cell.border_overrides[i] && !cell.stroke_defined[i] {
                         cell.stroke_priorities[i].max(1)
@@ -193,7 +182,7 @@ impl<'a> Ex<'a> {
                 if let Some(g) = &cell.graphic
                     && let Some(object) = self.cell_graphic_el(g)
                 {
-                    let mut range = self.csr_el(&CharFormat::default(), &ParaFormat::default());
+                    let mut range = self.csr_el(&CharFormat::default());
                     range.push(object);
                     match paras.first_mut() {
                         Some(first) => first.push(range),

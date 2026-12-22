@@ -92,9 +92,6 @@ pub(crate) fn read_values(values: &craft_idml::model::RubyValues, a: &mut CharAt
     a.ruby_overprint_stroke = values.overprint_stroke.as_deref().and_then(overprint_in);
 }
 
-/// A colour and a tint percentage, each written when given.
-type Paint = (Option<String>, Option<f64>);
-
 /// Ruby parent-text options (OpenType Pro, auto tate-chu-yoko, overhang, spacing, scaling).
 fn write_parent_options(el: &mut El, a: &CharAttrs) {
     let b = |v: bool| if v { "true" } else { "false" };
@@ -130,10 +127,10 @@ fn write_parent_options(el: &mut El, a: &CharAttrs) {
     }
 }
 
-/// Write the ruby settings set in `a`: attributes on `el`, fonts and colours as `props`. `fill` and
-/// `stroke` are the colour (a reference or [`TEXT_COLOR`]) and tint to write for each. Returns the
-/// ruby font (family, style) to list in the fonts part.
-pub(crate) fn write(el: &mut El, props: &mut Vec<El>, a: &CharAttrs, fill: Paint, stroke: Paint) -> Option<(String, String)> {
+/// Write the ruby settings set in `a`: attributes on `el`, fonts and colours as `props`. `sw`
+/// maps a swatch name to its IDML reference. Returns the ruby font (family, style) to list in
+/// the fonts part.
+pub(crate) fn write(el: &mut El, props: &mut Vec<El>, a: &CharAttrs, sw: impl Fn(&str) -> String) -> Option<(String, String)> {
     let prop = |k: &str, ty: &str, v: String| El::new(k).attr("type", ty).text(v);
     if let Some(v) = a.ruby_type.and_then(|v| name(TYPES, v)) {
         el.set("RubyType", v);
@@ -166,13 +163,16 @@ pub(crate) fn write(el: &mut El, props: &mut Vec<El>, a: &CharAttrs, fill: Paint
         el.set("RubyYScale", num(v * 100.0));
     }
     write_parent_options(el, a);
-    for (color_key, tint_key, (color, tint)) in [("RubyFill", "RubyTint", fill), ("RubyStroke", "RubyStrokeTint", stroke)] {
-        if let Some(c) = color {
-            props.push(prop(color_key, if c == TEXT_COLOR { "string" } else { "object" }, c));
+    for (k, c) in [("RubyFill", &a.ruby_fill), ("RubyStroke", &a.ruby_stroke)] {
+        if let Some(c) = c {
+            props.push(if c.is_empty() { prop(k, "string", TEXT_COLOR.into()) } else { prop(k, "object", sw(c.as_str())) });
         }
-        if let Some(t) = tint {
-            el.set(tint_key, t);
-        }
+    }
+    if let Some(v) = a.ruby_fill_tint {
+        el.set("RubyTint", v.map_or_else(|| "-1".to_string(), crate::export::tint_value));
+    }
+    if let Some(v) = a.ruby_stroke_tint {
+        el.set("RubyStrokeTint", v.map_or_else(|| "-1".to_string(), crate::export::tint_value));
     }
     if let Some(v) = a.ruby_stroke_weight {
         el.set("RubyWeight", num(v.unwrap_or(-1.0)));

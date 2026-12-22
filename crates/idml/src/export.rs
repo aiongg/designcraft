@@ -24,8 +24,8 @@ mod styles;
 mod table;
 mod text_attrs;
 
-pub(crate) use common::uid;
-use common::{Tints, color_percent, not_full, pkg_root, tint_bases};
+use common::{Tints, pkg_root, tint_bases};
+pub(crate) use common::{tint_value, uid};
 use designmap::{CONTAINER, metadata_xmp};
 pub(crate) use item::corner_names;
 #[cfg(test)]
@@ -193,71 +193,6 @@ impl<'a> Ex<'a> {
 
     fn sw(&self, name: &str) -> String {
         self.swatch_ids.get(name).cloned().unwrap_or_else(|| "Swatch/None".into())
-    }
-
-    /// The colour reference and the tint percentage for `swatch` at `tint`.
-    ///
-    /// Beside a reference to a `Tint` the tint attribute is absent or -1 (measured on sample
-    /// files): a percentage takes the place of the swatch's own `TintValue`. So a tint swatch used
-    /// at 100 % is its reference with -1, and one used at less is its base colour with the
-    /// percentage of it that prints. `inherits_tint` says whether a style above gives the attribute
-    /// a tint other than 100 %, which -1 would let through.
-    fn paint(&self, swatch: &str, tint: f32, inherits_tint: impl FnOnce() -> bool) -> (String, f64) {
-        let Some(tint_of) = self.tints.get(swatch) else { return (self.sw(swatch), color_percent(tint)) };
-        let own_strength = !not_full(tint) && !inherits_tint();
-        match tint_of {
-            Some((base, share)) if !own_strength => (self.sw(base), color_percent((share * tint).clamp(0.0, 1.0))),
-            _ => (self.sw(swatch), -1.0),
-        }
-    }
-
-    /// [`Self::paint`] for a level that sets its colour and tint apart, over the colour and tint
-    /// resolved `above` it: what the level writes, nothing for what it doesn't need to.
-    fn paint_own(&self, color: Option<&str>, tint: Option<f32>, above: (&str, f32)) -> (Option<String>, Option<f64>) {
-        let resolved = color.unwrap_or(above.0);
-        if color.is_none() && tint.is_none() {
-            return (None, None);
-        }
-        if !self.tints.contains_key(resolved) {
-            // A tint swatch above at less than 100 % is written as a percentage of its base
-            // colour, which isn't the tint this level's colour inherits.
-            let inherited = Some(above.1).filter(|t| not_full(*t) && self.tints.contains_key(above.0));
-            let percent = tint.or(inherited).map(|t| if self.full_as_none(t, above.1) { -1.0 } else { color_percent(t) });
-            return (color.map(|c| self.sw(c)), percent);
-        }
-        let (reference, percent) = self.paint(resolved, tint.unwrap_or(above.1), || not_full(above.1));
-        // -1 is written even where the level sets no tint: a style above may write 100.
-        (color.map(|_| reference.clone()).or_else(|| (percent >= 0.0).then_some(reference)), Some(percent))
-    }
-
-    /// Whether a level's full tint is written as none (-1), which means the same with nothing but full tints
-    /// `above`. A 100 would take the place of the tint of a tint swatch used below the level.
-    fn full_as_none(&self, tint: f32, above: f32) -> bool {
-        !self.tints.is_empty() && !not_full(tint) && !not_full(above)
-    }
-
-    /// [`Self::paint_own`] for kenten and ruby: an empty colour is the text's, and an automatic tint
-    /// (`Some(None)`, written -1) is `automatic`.
-    fn paint_mark(
-        &self,
-        color: Option<&str>,
-        tint: Option<Option<f32>>,
-        above: (&str, Option<f32>),
-        automatic: f32,
-    ) -> (Option<String>, Option<f64>) {
-        let inherited = if tint == Some(None) { automatic } else { above.1.unwrap_or(automatic) };
-        let (reference, percent) = self.paint_own(color, tint.flatten(), (above.0, inherited));
-        // Here -1 is automatic, not full.
-        let own = tint.flatten().filter(|_| !self.tints.contains_key(color.unwrap_or(above.0)));
-        let percent = own.map(color_percent).or(percent);
-        let reference = if color == Some("") { Some(designcraft_doc::TEXT_COLOR.into()) } else { reference };
-        (reference, percent.or(tint.map(|_| -1.0)))
-    }
-
-    /// What `resolve` gives, for asking what a level inherits; only tint swatches need it, so a
-    /// document without them skips the work.
-    fn above<T: Default>(&self, resolve: impl FnOnce() -> T) -> T {
-        if self.tints.is_empty() { T::default() } else { resolve() }
     }
 
     fn build(&mut self) -> Vec<(String, Vec<u8>)> {
