@@ -13,7 +13,7 @@ use craft_pdf::settings::{ColorMode, CompressionSettings, PdfPreset, PdfSettings
 use craft_theme::variant::Tone;
 use craft_ui_panels::sections::{HeaderStrength, Section};
 use craft_ui_patterns::patterns::form_dialogs::{
-    PasswordSwitches, PdfExportDialog, PdfExportHost, PdfExportMode, PdfExportWords, PdfHostDifference, PdfSection, PresetDraft,
+    PasswordSwitches, PdfExportDialog, PdfExportHost, PdfExportMode, PdfExportWords, PdfHostDifference, PdfHostSetting, PdfSection, PresetDraft,
 };
 use craft_ui_patterns::patterns::presets::PresetWords;
 use craft_ui_widgets::buttons::Button;
@@ -91,7 +91,7 @@ const NAME_TAKEN: &str = "namedPresetRow.nameTaken";
 const DESCRIPTION_CHARS: usize = 300;
 
 /// The words of the shared dialog that name something else here, by their id.
-const WORDS: [(&str, &str); 8] = [
+const WORDS: [(&str, &str); 9] = [
     (TITLE, "Export PDF"),
     ("pdfExportDialog.save", "Export"),
     ("pdfExportDialog.viewAfterSaving", "View PDF after Exporting"),
@@ -100,6 +100,8 @@ const WORDS: [(&str, &str); 8] = [
     ("pdfExportDialog.cmykInEffect", "Destination or working CMYK"),
     ("pdfExportDialog.subsetBelow", "Subset fonts when less than"),
     ("pdfExportDialog.ofCharacters", "of their characters are used"),
+    // Overprint isn't offered.
+    ("pdfExportDialog.overprintFlattener", "Transparency Flattener"),
 ];
 
 const VIEWS: [(&str, &str); 4] = [("", "Default"), ("fitPage", "Fit Page"), ("fitWidth", "Fit Width"), ("actual", "Actual Size")];
@@ -918,15 +920,15 @@ impl PdfExportHost for Host<'_> {
             .collect()
     }
 
-    fn setting_lines(&self, _: &PdfSettings) -> Vec<(Label, String)> {
+    fn setting_lines(&self, _: &PdfSettings) -> Vec<PdfHostSetting> {
         let mut lines = vec![
-            (Label::from(self.tr("Standard")), self.value_text("standard")),
-            (Label::from(self.tr("Compatibility")), self.value_text("compatibility")),
+            PdfHostSetting::new(self.tr("Standard"), self.value_text("standard")),
+            PdfHostSetting::new(self.tr("Compatibility"), self.value_text("compatibility")),
         ];
         // The preset's options that have no row are in the export all the same.
         if let Some(extras) = self.d.fields.get(model::EXTRAS).and_then(Value::as_object) {
             let said: Vec<String> = extras.iter().map(|(key, value)| format!("{key}: {value}")).collect();
-            lines.push((Label::from(self.tr("Also set by the preset")), said.join(", ")));
+            lines.push(PdfHostSetting::new(self.tr("Also set by the preset"), said.join(", ")));
         }
         if self.facts.editor {
             return lines;
@@ -934,10 +936,10 @@ impl PdfExportHost for Host<'_> {
         let pages = super::pdf_export_pages(self.d).unwrap_or_else(|| self.tr("All"));
         let set = |key: &str| self.tr(if self.d.s(key).is_empty() { "none" } else { "set" });
         lines.extend([
-            (Label::from(self.tr("Pages")), pages),
-            (Label::from(self.tr("Export As")), self.tr(if self.d.b("spreads") { "Spreads" } else { "Pages" })),
-            (Label::from(self.tr("Open password")), set("openPassword")),
-            (Label::from(self.tr("Permissions password")), set("permissionsPassword")),
+            PdfHostSetting::new(self.tr("Pages"), pages),
+            PdfHostSetting::new(self.tr("Export As"), self.tr(if self.d.b("spreads") { "Spreads" } else { "Pages" })),
+            PdfHostSetting::new(self.tr("Open password"), set("openPassword")),
+            PdfHostSetting::new(self.tr("Permissions password"), set("permissionsPassword")),
         ]);
         lines
     }
