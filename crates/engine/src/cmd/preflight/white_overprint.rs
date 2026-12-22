@@ -173,7 +173,9 @@ pub(super) fn frames_showing(story: &Story, shown: &[(ItemId, Range<usize>)], ru
 /// The paragraph rules, shading and borders and the footnote rule of a frame's text, as composed,
 /// that are white and set to overprint.
 fn decorations(d: &Document, frame: &FrameText) -> impl Iterator<Item = &'static str> {
-    let white = |c: &&designcraft_compose::Deco| !c.nonprinting && d.set_to_overprint(&c.color, c.overprint) && prints_no_ink(d, &c.color, c.tint);
+    let white = move |c: &&designcraft_compose::Deco| {
+        !c.nonprinting && d.set_to_overprint(&c.color, c.overprint) && prints_no_ink(d, &c.color, c.tint)
+    };
     frame.decos.iter().filter(white).filter_map(|c| match (c.role, &c.paras) {
         (DecoRole::RuleAbove | DecoRole::RuleBelow, _) => Some("paragraph rule"),
         (DecoRole::Box, Some(_)) => Some("paragraph shading or border"),
@@ -206,7 +208,7 @@ fn item_issue(d: &Document, it: &Item, page: Option<usize>, in_text: &[&'static 
     }
     for part in in_text {
         if !parts.contains(part) {
-            parts.push(part);
+            parts.push(*part);
         }
     }
     issue(&parts, Some(it.id.0), page)
