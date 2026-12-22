@@ -128,7 +128,7 @@ fn plate_eye(app: &DesignApp, ui: &mut egui::Ui, spread: usize, name: &str, show
     Eye {
         name: name.to_owned(),
         shown,
-        rect: eye.response.rect,
+        rect: eye.response.rect.intersect(ui.clip_rect()),
         held: eye.response.is_pointer_button_down_on(),
         clicked: eye.events.committed().is_some(),
     }
@@ -138,6 +138,7 @@ fn plate_eye(app: &DesignApp, ui: &mut egui::Ui, spread: usize, name: &str, show
 struct Eye {
     name: String,
     shown: bool,
+    /// Its part in view, empty when the list is scrolled past it.
     rect: egui::Rect,
     /// The pointer went down on it and is still down, wherever it is now.
     held: bool,
@@ -180,7 +181,7 @@ impl EyeDrag {
     /// Moves the pointer to `to`; the hidden plates that follow when it passed another eye.
     fn drag_to(&mut self, to: egui::Pos2, eyes: &[Eye]) -> Option<Vec<String>> {
         let from = std::mem::replace(&mut self.at, to);
-        let new: Vec<&Eye> = eyes.iter().filter(|e| e.name != self.first && !self.passed.contains(&e.name) && passes(from, to, e.rect)).collect();
+        let new: Vec<&Eye> = eyes.iter().filter(|e| e.name != self.first && !self.passed.contains(&e.name) && e.rect.is_positive() && passes(from, to, e.rect)).collect();
         if new.is_empty() {
             return None;
         }
@@ -773,11 +774,14 @@ mod plate_action_tests {
         assert_eq!(now.selection, before.selection);
         assert_eq!(now.journal, before.journal);
     }
-    fn harness(mut app: DesignApp) -> Harness<'static, DesignApp> {
+    fn harness(app: DesignApp) -> Harness<'static, DesignApp> {
+        harness_sized(app, egui::vec2(680.0, 780.0))
+    }
+    fn harness_sized(mut app: DesignApp, size: egui::Vec2) -> Harness<'static, DesignApp> {
         let ctx = egui::Context::default();
         app.install_framework(&ctx);
         let mut ready = false;
-        let mut h = Harness::builder().with_context(ctx).with_size(egui::vec2(680.0, 780.0)).build_ui_state(
+        let mut h = Harness::builder().with_context(ctx).with_size(size).build_ui_state(
             move |ui, app: &mut DesignApp| {
                 if !ready {
                     crate::theme::install_fonts(ui.ctx(), &app.ui.language);
@@ -1074,6 +1078,15 @@ mod plate_action_tests {
         click_at(&mut h, cyan);
         assert_eq!(hidden(&h), ["Magenta", "Yellow"], "a press and release on one eye toggles it");
         assert_quiet(h.state(), &before);
+
+        // A panel that ends between Magenta and Yellow: dragging on past its edge leaves the plates out of view alone.
+        let end = eye(&h, "Magenta").y.midpoint(eye(&h, "Yellow").y);
+        let mut h = harness_sized(fixture(), egui::vec2(680.0, end));
+        move_to(&mut h, cyan);
+        pointer(&mut h, cyan, true);
+        move_to(&mut h, gold);
+        pointer(&mut h, gold, false);
+        assert_eq!(hidden(&h), ["Cyan", "Magenta"]);
     }
     /// PRE-009, PRE-010: the CMYK row shows the process plates alone; a click with the command modifier isolates a
     /// plate and keeps it isolated, where a plain second click shows every ink again.

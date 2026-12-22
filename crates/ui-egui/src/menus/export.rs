@@ -495,16 +495,7 @@ pub(super) fn separations_view(app: &mut DesignApp, p: &Value) -> Result<Value, 
         // Another pick, or none, in place of a spot plate still waiting for its sheet.
         app.canvas.separations.asked = None;
     }
-    let mut out = json!({
-        "on": on,
-        "view": View::of(&app.ui).name(),
-        "plate": sep.plate.as_deref().unwrap_or("all"),
-        "inkLimit": sep.ink_limit,
-        "richBlack": sep.rich_black,
-        "hidden": sep.hidden,
-        "traps": on && sep.traps,
-        "singlePlatesInBlack": app.ui.separations_single_black,
-    });
+    let mut out = view_report(app, &sep);
     if on && app.session.active().is_some() {
         match crate::separations::current_sheet(app) {
             Ok(sheet) => {
@@ -527,26 +518,49 @@ pub(super) fn separations_view(app: &mut DesignApp, p: &Value) -> Result<Value, 
     Ok(out)
 }
 
+/// The view's settings as `view.separations` and the plate commands report them; `sep` is the view, or what was
+/// left of it when it went off.
+fn view_report(app: &DesignApp, sep: &Separations) -> Value {
+    let on = app.ui.separations.is_some();
+    json!({
+        "on": on,
+        "view": View::of(&app.ui).name(),
+        "plate": sep.plate.as_deref().unwrap_or("all"),
+        "inkLimit": sep.ink_limit,
+        "richBlack": sep.rich_black,
+        "hidden": sep.hidden,
+        "traps": on && sep.traps,
+        "singlePlatesInBlack": app.ui.separations_single_black,
+    })
+}
+
 /// The plate commands (`view.separationsAll`, `view.separationsPlate1` to `7`): every plate, a process
 /// ink alone, or the first to third spot ink of the spread in view alone. They turn the preview on.
 /// From the keyboard and the menus they don't hold the window while the spread is separated; for
-/// automation, which wants the plates in the answer, they do.
+/// automation, which wants the plates in the answer, they do. One for a spot the spread doesn't have
+/// warns and changes nothing, whether the preview was on or off.
 pub(super) fn separations_plate(app: &mut DesignApp, id: &str) -> Result<Value, String> {
-    let Some(uid) = app.session.active().map(|st| st.uid) else { return Err("no document".into()) };
+    if app.session.active().is_none() {
+        return Err("no document".into());
+    }
     let number = id.strip_prefix(PLATE_COMMAND).and_then(|n| n.parse::<usize>().ok());
     let process = number.and_then(|n| craft_prepress::Process::ALL.get(n.checked_sub(1)?).copied()).map(|ink| ink.name());
     let spot = number.filter(|_| process.is_none());
     if !app.control_input() && crate::separations::must_separate(app) {
-        let mut sep = app.ui.separations.take().unwrap_or_default();
-        if spot.is_none() {
+        if let Some(number) = spot {
+            // Whether the spread has the plate shows in its sheet: until then nothing changes.
+            crate::separations::ask(app, number);
+        } else {
+            let mut sep = app.ui.separations.take().unwrap_or_default();
             sep.plate = process.map(str::to_owned);
+            if number.is_none() {
+                sep.hidden.clear();
+            }
+            app.ui.separations = Some(sep);
+            app.canvas.separations.asked = None;
         }
-        if number.is_none() {
-            sep.hidden.clear();
-        }
-        let out = json!({"on": true, "plate": sep.plate.as_deref().unwrap_or("all"), "hidden": sep.hidden, "waiting": spot.is_some()});
-        app.canvas.separations.asked = spot.map(|n| (uid, n));
-        app.ui.separations = Some(sep);
+        let mut out = view_report(app, &app.ui.separations.clone().unwrap_or_default());
+        out["waiting"] = json!(spot.is_some());
         return Ok(out);
     }
     let Some(number) = spot else {
