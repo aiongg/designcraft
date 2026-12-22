@@ -340,6 +340,12 @@ pub fn print_sent_colors(p: &Value) -> SentColors {
     SentColors::of(standard, &settings, mode, bool_opt(ID, p, "asBitmap", false).unwrap_or(false))
 }
 
+/// `file.printProfiles`: the printer profiles each composite mode takes.
+pub(super) fn profiles() -> Value {
+    let cmyk: Vec<String> = cms::profiles().into_iter().filter(|p| p.kind == ProfileKind::Cmyk).map(|p| p.name).collect();
+    json!({"rgb": [cms::SRGB], "cmyk": cmyk})
+}
+
 /// The job's own keys `given` without an `output.destination` that is blank, which is the same as not
 /// given: it leaves a stored destination alone.
 pub(crate) fn without_blank_destination(given: &Map<String, Value>) -> Map<String, Value> {
