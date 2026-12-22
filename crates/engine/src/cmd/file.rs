@@ -62,3 +62,5 @@ mod place_pages_tests;
 mod place_replace_tests;
 #[cfg(test)]
 mod save_format_tests;
+#[cfg(test)]
+mod snippets_tests;
