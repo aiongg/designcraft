@@ -233,6 +233,7 @@ struct Controls<'a> {
     target: &'a Option<String>,
     unit: Unit,
     indents: &'a Indents,
+    tabs: &'a [TabStop],
     /// What is selected on the ruler and its position.
     picked: Option<(Picked, f64)>,
     stop: Option<&'a TabStop>,
@@ -269,7 +270,7 @@ impl Controls<'_> {
             }
             Field::new(tr("X:")).id_salt("tabs_x").sizing(Sizing::Content).show(ui, |ui, _| {
                 if let Some(x) = tab_forms::position_field(ui, tr("X:"), self.picked.map(|(_, at)| at), self.unit, false)
-                    && let Some(edit) = x.on(self.picked, self.indents)
+                    && let Some(edit) = x.on(self.picked, self.indents, self.tabs)
                 {
                     asked.position = Some((edit, matches!(x, tab_forms::PositionEdit::By(_))));
                 }
@@ -367,6 +368,7 @@ fn show_contents(app: &mut DesignApp, ui: &mut Ui) {
         target: &target,
         unit,
         indents: &indents,
+        tabs: &tabs,
         picked: picked.map(|item| match item {
             Picked::Stop(_) => (item, sel.map_or(0.0, |s| s.position)),
             Picked::Marker(m) => (item, indents.position(m)),
@@ -636,7 +638,7 @@ mod framework_actions_tests {
         steps(h, 2);
     }
 
-    fn pointer(h: &mut Harness<'_, State>, pos: egui::Pos2, pressed: bool) {
+    pub(super) fn pointer(h: &mut Harness<'_, State>, pos: egui::Pos2, pressed: bool) {
         event(h, Event::PointerMoved(pos));
         event(h, Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
     }
