@@ -270,8 +270,9 @@ Kind: **F** feature · **U** UI/UX · **T** typography · **FF** file format · 
 
 ### 26. Autoflow flows into the primary text frame of the pages that follow (F)
 - **Missing:** autoflow threads a frame per column on the pages that follow, then adds pages at
-  the end of the document, as InDesign does. On a page whose parent has a primary text frame it
-  still sets a new frame instead of flowing into the primary one.
+  the end of the document, as InDesign does. Started in a parent's text frame it goes on in the
+  parent's frames, but started elsewhere it sets a new frame on a page whose parent has a primary
+  text frame, instead of flowing into the primary one.
 - **Estimate:** 2–4 h.
 
 ## Lower

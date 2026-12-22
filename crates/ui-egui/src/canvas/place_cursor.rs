@@ -358,8 +358,17 @@ mod tests {
         };
 
         // Initial pass exposes the loaded item on the canvas AccessKit node and focuses the canvas.
-        let (_, labels) = run_canvas(&mut app, vec![]);
+        let (announced, labels) = run_canvas(&mut app, vec![]);
         assert!(labels.iter().any(|l| l.contains("alpha.txt") && l.contains("1/2")), "{labels:?}");
+        assert!(announced.iter().any(|a| a.contains("Manual")), "{announced:?}");
+
+        // The keys held choose the flow mode, which the live region, the label and the status line name.
+        ctx.input_mut(|i| i.modifiers.shift = true);
+        super::flow_mode_notice(&mut app, &ctx);
+        let announced = craft_ui::runtime::frame::take_output(&ctx).announcements;
+        assert_eq!(announced, ["Autoflow"]);
+        assert!(super::loaded_cursor_status(&app, &ctx).unwrap().contains("Autoflow") && app.ui.status.starts_with("Autoflow"));
+        ctx.input_mut(|i| i.modifiers.shift = false);
 
         // ArrowRight cycles to beta.txt and announces it via the live region.
         let (announced, labels) = run_canvas(

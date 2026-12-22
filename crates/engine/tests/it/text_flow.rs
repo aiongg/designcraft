@@ -62,3 +62,18 @@ fn a_flow_that_makes_no_sense_changes_nothing() {
     assert_eq!(s.doc().unwrap().history.undo.len(), undo);
     assert_eq!(s.doc().unwrap().doc, before);
 }
+
+/// Only autoflow and Smart Text Reflow of the primary story add pages.
+#[test]
+fn a_page_break_in_another_story_leaves_the_rest_overset() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 1, "facingPages": false})).unwrap();
+    let text = "One paragraph.\nAnother one.";
+    let f = s.execute("frame.create", &json!({"rect": [72, 72, 300, 200], "content": "text", "text": text, "caret": false})).unwrap();
+    s.execute("text.select", &json!({"story": f["story"], "anchor": 5, "focus": 5})).unwrap();
+    s.execute("text.insertBreak", &json!({"kind": "page"})).unwrap();
+    assert_eq!(pages(&s), 1);
+    let d = s.doc().unwrap().doc.clone();
+    let story = designcraft_doc::StoryId(f["story"].as_u64().unwrap());
+    assert!(designcraft_compose::compose_story(&d, story, &Default::default()).overset_at.is_some());
+}

@@ -41,14 +41,33 @@ All placement behavior is available through the engine, CLI, control channel and
 {"command":"place.cancel","params":{}}
 ```
 
+With text loaded, `place.drop` takes `flow`: `manual` (the default), `semi`, `auto` or `fixed`. `file.place` loads a text file only with `loadCursor: true`; without it the text is placed at once.
+
+```json
+{"command":"file.place","params":{"path":"/text/story.docx","loadCursor":true}}
+{"command":"place.drop","params":{"spread":0,"x":72,"y":144,"flow":"fixed"}}
+{"command":"place.drop","params":{"frame":12}}
+```
+
 `place.cancel` clears every loaded image at once.
 
-Each source can instead supply `base64` and `name`, including on the web. `append` queues the images after those already loaded instead of replacing them. `place.grid` consumes only the images that fit; `place.contactSheet` consumes the entire queue. Undo removes placed frames/pages together, while the cursor remains at its current position in the queue: Undo does not put a placed image back on the cursor. The UI command `app.placeDialog` takes `paths` for a File > Place of several files without the dialog.
+Each source can instead supply `base64` and `name`, including on the web. `append` queues the images after those already loaded instead of replacing them. `place.grid` consumes only the images that fit; `place.contactSheet` consumes the entire queue. Undo removes placed frames/pages together, while the cursor remains at its current position in the queue: Undo does not put a placed image back on the cursor (text does go back, see below). The UI command `app.placeDialog` takes `paths` for a File > Place of several files without the dialog.
 
 ## Placing text files with the place cursor
 
 Text files (`.txt`, `.docx`, `.rtf`, `.md`) and spreadsheets (`.xlsx`, `.xls`, `.ods`) placed via **File > Place** or **File > Place with Import Options…** when no text insertion point is active and no target text or unassigned enclosed frame is selected—or when placed in a multi-file or mixed image-and-text batch—also load into the place cursor:
 
 - The cursor displays a preview card with a text badge, the opening snippet of the text, and the remaining item count `(N)` when multiple items are queued.
-- Clicking empty canvas places a column-width text frame (or Shift-clicks to autoflow); dragging draws a sized text frame with live `W:` / `H:` dimensions and snaps; clicking an existing text or unassigned enclosed frame places the text inside it (clicking an incompatible or locked frame leaves the cursor loaded).
+- Clicking empty canvas makes a text frame as wide as the column there, down to the bottom margin; dragging draws a text frame with live `W:` / `H:` dimensions and snaps.
+- Clicking an empty frame places the text in it. In a thread of empty frames the text starts in the first frame. Clicking an empty text frame of the parent page, or its primary text frame, overrides that frame on the page and fills it.
+- A frame that already holds text, a graphic frame, a locked or hidden frame and a table cell take no loaded text: the cursor shows that, and the text stays loaded.
+- The keys held at the click, or at the end of the drag, choose how the text flows:
+  - none: one frame.
+  - Alt (Option on macOS): one frame, and the cursor loads again with the rest of the text. The next frame joins the same thread.
+  - Shift: autoflow. Frames go on through the page's columns and the pages that follow, and pages are added until all of the text is placed.
+  - Shift+Alt: the same on the document's own pages only. Text they can't hold stays overset, and Smart Text Reflow adds no pages for it until the story changes.
+- Autoflow that starts in a parent page's text frame goes on in the parent's text frames on the other pages. A page that shows none gets a frame per column.
+- The badge on the cursor shows the mode (a round arrow, two pages or two frames), stands in parentheses over a frame that takes the text, and turns light where a click snaps to a guide. The status line names the mode and says how much was placed.
+- `Tab` and `Shift+Tab` move between the page columns and the frames that take the text, and `Enter` places there, with the same modifier keys.
+- Undoing a placement puts its text back in the cursor.
 - Arrow keys (`place.cycle`), `place.skip` (including `Escape`), `place.grid`, `place.contactSheet`, and `place.cancel` handle queued text and mixed image/text items in order.
