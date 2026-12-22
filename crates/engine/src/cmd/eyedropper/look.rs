@@ -150,9 +150,8 @@ impl Look {
         copy_effects(&src.effects, &mut dst.effects, on);
         let text_level = self.of_text_frame && (dst.is_text_frame() || dst.id == ItemId(0));
         let Levels { fill, stroke, text } = &*src.levels;
-        for (from, to, takes) in
-            [(fill, &mut dst.levels.fill, true), (stroke, &mut dst.levels.stroke, true), (text, &mut dst.levels.text, text_level)]
-        {
+        let levels = &mut *dst.levels;
+        for (from, to, takes) in [(fill, &mut levels.fill, true), (stroke, &mut levels.stroke, true), (text, &mut levels.text, text_level)] {
             if !takes {
                 continue;
             }

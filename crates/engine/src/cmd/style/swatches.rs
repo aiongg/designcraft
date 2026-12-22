@@ -919,18 +919,26 @@ mod sample_color_tests {
         assert!(b > r.saturating_add(150) && b > g.saturating_add(150), "blue from cropped PDF, got [{r}, {g}, {b}]");
     }
 
+    /// An EPS isn't sampled: the Eyedropper takes its frame's attributes and says so.
     #[test]
-    fn the_eyedropper_samples_a_placed_eps() {
+    fn the_eyedropper_takes_the_frame_of_a_placed_eps() {
         let eps = crate::cmd::file::eps_place_tests::tiff_eps();
         let mut s = Session::new();
         s.execute("file.new", &json!({})).unwrap();
-        s.execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(&eps), "name": "logo.eps", "x": 72, "y": 72, "width": 100}))
+        let logo = s
+            .execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(&eps), "name": "logo.eps", "x": 72, "y": 72, "width": 100}))
+            .unwrap()["id"]
+            .as_u64()
             .unwrap();
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [logo]})).unwrap();
         let target = s.execute("frame.create", &json!({"rect": [300, 300, 400, 400]})).unwrap()["id"].as_u64().unwrap();
         s.execute("selection.set", &json!({"ids": [target]})).unwrap();
-        let r = s.execute("color.sample", &json!({"at": [100, 90]})).unwrap();
-        let [red, green, blue, _] = Color::from_hex(r["color"].as_str().unwrap()).unwrap().to_rgba8(1.0);
-        assert!(red > green.saturating_add(150) && red > blue.saturating_add(150), "red from EPS preview: {r}");
+        assert!(s.execute("color.sample", &json!({"at": [100, 90]})).is_err());
+        s.set_tool("eyedropper");
+        let pt = s.layout().to_canvas(designcraft_doc::SpreadRef::Doc(0), designcraft_geom::Point::new(100.0, 90.0));
+        s.pointer(&designcraft_tools::PointerEvent::new(designcraft_tools::PointerKind::Down, pt.x, pt.y), crate::ViewInfo::at_zoom(1.0)).unwrap();
+        assert_eq!(s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch, "[Black]");
+        assert!(s.take_eyedropper_notices().iter().any(|n| n.text.starts_with("EPS")), "it says why no colour was sampled");
     }
 
     #[test]
@@ -950,7 +958,9 @@ mod sample_color_tests {
         s.execute("selection.set", &json!({"ids": [target]})).unwrap();
         s.set_tool("eyedropper");
 
+        // Each click with an empty Eyedropper: loaded, it would paint the graphic clicked.
         let click = |s: &mut Session, x: f64, y: f64| {
+            s.execute("eyedropper.clear", &json!({})).unwrap();
             let pt = s.layout().to_canvas(designcraft_doc::SpreadRef::Doc(0), designcraft_geom::Point::new(x, y));
             s.pointer(&designcraft_tools::PointerEvent::new(designcraft_tools::PointerKind::Down, pt.x, pt.y), crate::ViewInfo::at_zoom(1.0))
                 .unwrap();
@@ -963,7 +973,7 @@ mod sample_color_tests {
         assert!(b > r.saturating_add(150) && b > g.saturating_add(150), "blue behind unfilled transparent SVG, got [{r}, {g}, {b}]");
 
         // Filled front SVG: its fill hides the photo behind it, so clicking the transparent area
-        // falls back to object.matchAttributes (copying the front frame's fill swatch and stroke).
+        // takes the front frame's own attributes (its fill swatch and stroke).
         s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [front]})).unwrap();
         s.execute("object.stroke", &json!({"swatch": "[Black]", "weight": 4.0, "ids": [front]})).unwrap();
         assert!(s.execute("color.sample", &json!({"at": [180, 100]})).is_err(), "filled front frame blocks sampling behind it");

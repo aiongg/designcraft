@@ -1555,6 +1555,11 @@ fn graphic_frame(doc: &mut Document) -> ItemId {
     id
 }
 
+/// A click with the empty Eyedropper that picks up from `from`.
+fn picks_up(from: serde_json::Value) -> Vec<Action> {
+    vec![Action::Exec("eyedropper.pickUp".into(), serde_json::json!({"target": "fill", "from": from}))]
+}
+
 fn preview_params(a: &[Action]) -> serde_json::Value {
     match a.last() {
         Some(Action::Preview(cmd, p)) if cmd == "transform.move" => p.clone(),
@@ -1576,7 +1581,7 @@ fn eyedropper_with_text_selected_picks_up_text_formatting() {
     let cx = ctx(&d, &s, &c, &l);
     let mut t = create("eyedropper");
     let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 150.0 + off.x, 120.0 + off.y));
-    assert_eq!(a, vec![Action::Exec("type.pickUpFormat".into(), serde_json::json!({"frame": head.0, "point": [150.0, 120.0]}))]);
+    assert_eq!(a, picks_up(serde_json::json!({"frame": head.0, "point": [150.0, 120.0]})));
 }
 
 /// With text selected, clicking a filled shape inside a group takes the colour from that shape:
@@ -1600,7 +1605,7 @@ fn eyedropper_with_text_selected_reads_the_filled_shape_inside_a_group() {
     let cx = ctx(&d, &s, &c, &l);
     assert_eq!(cx.hit(Point::new(450.0 + off.x, 150.0 + off.y)).map(|(_, i)| i), Some(gid));
     let a = create("eyedropper").pointer(&cx, &PointerEvent::new(PointerKind::Down, 450.0 + off.x, 150.0 + off.y));
-    assert_eq!(a, vec![Action::Exec("object.matchAttributes".into(), serde_json::json!({"from": inner.0}))]);
+    assert_eq!(a, picks_up(serde_json::json!(inner.0)));
 }
 
 /// With text selected, clicking a text frame inside a group picks up its text formatting, not a
@@ -1625,7 +1630,7 @@ fn eyedropper_with_text_selected_picks_up_formatting_of_a_text_frame_in_a_group(
     let off = l.xf(SpreadRef::Doc(0)).translation();
     let cx = ctx(&d, &s, &c, &l);
     let a = create("eyedropper").pointer(&cx, &PointerEvent::new(PointerKind::Down, 450.0 + off.x, 150.0 + off.y));
-    assert_eq!(a, vec![Action::Exec("type.pickUpFormat".into(), serde_json::json!({"frame": head.0, "point": [450.0, 150.0]}))]);
+    assert_eq!(a, picks_up(serde_json::json!({"frame": head.0, "point": [450.0, 150.0]})));
 }
 
 #[test]
@@ -2480,7 +2485,7 @@ fn eyedropper_samples_a_placed_image_and_matches_other_objects() {
     );
     d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
     // An unfilled text frame over part of the photo lets it show through.
-    d.add_text_frame(SpreadRef::Doc(0), Rect::new(150.0, 150.0, 250.0, 250.0), lid, "x", ParaFormat::default()).unwrap();
+    let (over, _) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(150.0, 150.0, 250.0, 250.0), lid, "x", ParaFormat::default()).unwrap();
     let swatch = add_rect(&mut d, Rect::new(300.0, 100.0, 350.0, 150.0));
     d.item_mut(swatch).unwrap().fill.swatch = "[Black]".into();
     let target = add_rect(&mut d, Rect::new(400.0, 100.0, 450.0, 150.0));
@@ -2492,50 +2497,37 @@ fn eyedropper_samples_a_placed_image_and_matches_other_objects() {
     let cx = ctx(&d, &s, &c, &l);
     let mut t = create("eyedropper");
     let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 130.0 + off.y));
-    let sample = |x: f64, y: f64| Action::Exec("color.sample".into(), serde_json::json!({"at": [x, y], "spread": {"kind": "doc", "index": 0}}));
-    assert_eq!(a, vec![sample(120.0, 130.0)]);
+    let sample = |x: f64, y: f64, id: ItemId| picks_up(serde_json::json!({"at": [x, y], "spread": {"kind": "doc", "index": 0}, "id": id.0}));
+    assert_eq!(a, sample(120.0, 130.0, photo));
     let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 180.0 + off.x, 180.0 + off.y));
-    assert_eq!(a, vec![sample(180.0, 180.0)], "through the text frame");
+    assert_eq!(a, sample(180.0, 180.0, over), "through the text frame");
     // With the toolbox's Stroke box in front, the colour goes to the stroke (a line has no fill).
     let mut cx_stroke = ctx(&d, &s, &c, &l);
     cx_stroke.stroke_in_front = true;
     let a = t.pointer(&cx_stroke, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 130.0 + off.y));
-    assert_eq!(
-        a,
-        vec![Action::Exec(
-            "color.sample".into(),
-            serde_json::json!({"at": [120.0, 130.0], "spread": {"kind": "doc", "index": 0}, "target": "stroke"})
-        )]
-    );
-    // A filled object is matched as before (here on a locked layer: not reachable, so nothing).
-    assert!(t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 320.0 + off.x, 120.0 + off.y)).is_empty());
-    let mut d2 = d.clone();
-    d2.layers.iter_mut().for_each(|l| l.locked = false);
-    let cx = ctx(&d2, &s, &c, &l);
+    assert!(matches!(a.as_slice(), [Action::Exec(_, p)] if p["target"] == "stroke"), "{a:?}");
+    // Any other object is picked up from as it is, on a locked layer too: that changes nothing.
     let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 320.0 + off.x, 120.0 + off.y));
-    assert_eq!(a, vec![Action::Exec("object.matchAttributes".into(), serde_json::json!({"from": swatch.0}))]);
-    // An image the pointer can reach names its frame, whose attributes apply where no pixel shows.
-    let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 130.0 + off.y));
-    let sampled = serde_json::json!({"at": [120.0, 130.0], "spread": {"kind": "doc", "index": 0}, "matchFrom": photo.0});
-    assert_eq!(a, vec![Action::Exec("color.sample".into(), sampled.clone())]);
-    // Placed vector graphics (PDF, EPS, SVG) sample pixels too (falling back to matchFrom on transparent pixels).
+    assert_eq!(a, picks_up(serde_json::json!(swatch.0)));
+    let mut d2 = d.clone();
+    // Placed vector graphics are sampled at the point too (the engine takes the frame of an EPS).
     for mime in ["application/pdf", "application/postscript", "image/svg+xml"] {
         std::sync::Arc::make_mut(d2.assets.get_mut(&designcraft_doc::AssetId(1)).unwrap()).mime = mime.into();
         let cx = ctx(&d2, &s, &c, &l);
         let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 130.0 + off.y));
-        assert_eq!(a, vec![Action::Exec("color.sample".into(), sampled.clone())], "{mime}");
+        assert_eq!(a, sample(120.0, 130.0, photo), "{mime}");
     }
-    // Non-graphic assets (media, unrecognised blobs) and missing assets retain the ordinary attribute-matching path.
+    // Media, unrecognised blobs and missing assets have no colour to sample: their frame is picked up from.
     for mime in ["video/mp4", "audio/mpeg", "application/octet-stream"] {
         std::sync::Arc::make_mut(d2.assets.get_mut(&designcraft_doc::AssetId(1)).unwrap()).mime = mime.into();
         let cx = ctx(&d2, &s, &c, &l);
         let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 130.0 + off.y));
-        assert_eq!(a, vec![Action::Exec("object.matchAttributes".into(), serde_json::json!({"from": photo.0}))], "{mime}");
+        assert_eq!(a, picks_up(serde_json::json!(photo.0)), "{mime}");
     }
     d2.assets.clear();
     let cx = ctx(&d2, &s, &c, &l);
     let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 130.0 + off.y));
-    assert_eq!(a, vec![Action::Exec("object.matchAttributes".into(), serde_json::json!({"from": photo.0}))]);
+    assert_eq!(a, picks_up(serde_json::json!(photo.0)));
 }
 
 #[test]
@@ -3006,6 +2998,28 @@ fn a_selected_graphics_own_handles_resize_it_and_leave_the_frame() {
     assert!(!a.contains(&Action::Begin("Resize".into())), "{a:?}");
 }
 
+/// With Alt held the loaded Eyedropper is empty: it shows so, and a click loads it without applying anything.
+#[test]
+fn alt_empties_the_loaded_eyedropper() {
+    let mut d = Document::new(&NewDocument::default());
+    let id = add_rect(&mut d, Rect::new(100.0, 100.0, 200.0, 200.0));
+    d.item_mut(id).unwrap().fill.swatch = "[Black]".into();
+    let (s, c, l) = (Selection::items(vec![id]), Cache::new(), CanvasLayout::new(&d, false));
+    let at = spread_pt(&l, 150.0, 150.0);
+    let cx = ToolContext { eyedropper: Some(EyedropperLoad::Object), ..ctx(&d, &s, &c, &l) };
+    let mut t = create("eyedropper");
+    let alt = Mods { alt: true, ..Default::default() };
+    let command = |a: Vec<Action>| match a.as_slice() {
+        [Action::Exec(c, p)] => (c.clone(), p.clone()),
+        other => panic!("{other:?}"),
+    };
+    let (picked, p) = command(t.pointer(&cx, &PointerEvent::new(PointerKind::Down, at.x, at.y).with_mods(alt)));
+    assert_eq!((picked.as_str(), &p["apply"]), ("eyedropper.pickUp", &serde_json::json!(false)));
+    assert_eq!(command(t.pointer(&cx, &PointerEvent::new(PointerKind::Down, at.x, at.y))).0, "eyedropper.apply");
+    assert_eq!(t.cursor(&cx, at, alt), t.cursor(&ctx(&d, &s, &c, &l), at, Mods::default()), "Alt shows the empty Eyedropper");
+    assert_ne!(t.cursor(&cx, at, alt), t.cursor(&cx, at, Mods::default()));
+}
+
 #[test]
 fn eyedropper_ignores_inactive_states_of_a_multi_state_object() {
     use designcraft_doc::{Asset, AssetId, Content, Graphic};
@@ -3046,7 +3060,7 @@ fn eyedropper_ignores_inactive_states_of_a_multi_state_object() {
     vector.fill.swatch = "[Black]".into();
     let target = add_rect(&mut d, Rect::new(400.0, 100.0, 450.0, 150.0));
     let s = Selection { items: vec![target], ..Default::default() };
-    let samples_image = |a: &[Action]| a.iter().any(|a| matches!(a, Action::Exec(c, _) if c == "color.sample"));
+    let samples_image = |a: &[Action]| a.iter().any(|a| matches!(a, Action::Exec(_, p) if p["from"]["at"].is_array()));
     // Children [vector, raster] with the raster on top: it samples only while it is the active state.
     for (active, samples) in [(1, true), (0, false)] {
         let mut group = Item::new(ItemId(d.alloc()), lid, Shape::Rectangle, shapes::rectangle(area));

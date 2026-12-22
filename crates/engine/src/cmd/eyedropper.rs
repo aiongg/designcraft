@@ -624,6 +624,12 @@ fn is_source(s: &Session, l: &Loaded, to: &Place) -> bool {
     let object = |id: ItemId| matches!(l.source, Source::Object(src) | Source::Graphic(src) if src == id);
     match (to, &l.source) {
         (Place::Objects(ids), _) => matches!(ids.as_slice(), [id] if object(*id)),
+        // Through an unfilled frame in front of the graphic too.
+        (Place::Graphic { spread, at, id }, Source::Graphic(src)) => {
+            id.is_some_and(object)
+                || super::style::sampled_color(&st.doc, &s.cache, *spread, *at, st.selection.items.clone())
+                    .is_some_and(|(graphic, _)| graphic == *src)
+        }
         (Place::Graphic { id, .. }, _) => id.is_some_and(object),
         (Place::Text { frame, point }, Source::Text { story, cell, para, format }) => super::text::char_under(s, *frame, *point, "eyedropper.apply")
             .is_ok_and(|(at_story, at, at_cell)| {
