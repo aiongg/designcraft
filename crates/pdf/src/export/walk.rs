@@ -805,8 +805,8 @@ pub(super) struct Drawn<'d> {
     pub inside: &'d [ItemId],
     /// The page that shows it, for an item of a parent page and what is in one.
     pub page: Option<usize>,
-    /// The text composed in it, for a text frame.
-    pub text: Option<&'d designcraft_compose::FrameText>,
+    /// The text composed in it, for a text frame: its whole story, and what the frame shows of it.
+    pub text: Option<(&'d designcraft_compose::ComposedStory, &'d designcraft_compose::FrameText)>,
 }
 
 /// The walk over what an export draws on its sheets, without drawing it (see
@@ -839,13 +839,13 @@ impl<'a, C: FnMut(StoryId, Option<usize>) -> Arc<designcraft_compose::ComposedSt
             Content::Text(tfr) if it.children().is_empty() => Some((self.composed)(tfr.story, page)),
             _ => None,
         };
-        let text = story.as_ref().and_then(|cs| cs.frame(it.id));
+        let text = story.as_ref().and_then(|cs| Some((&**cs, cs.frame(it.id)?)));
         f(Drawn { item: it, xf, inside: &self.inside, page, text });
         self.inside.push(it.id);
         for child in drawn_children(it) {
             self.item(child, xf, page, clip, f);
         }
-        if let Some(ft) = text {
+        if let Some((_, ft)) = text {
             for (object, transform, _, clips) in anchored_objects(ft, xf * self.doc.text_local(it)) {
                 if !hidden_by_cells(&clips) {
                     self.item(object, transform, page, clip, f);

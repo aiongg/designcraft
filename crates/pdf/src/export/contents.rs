@@ -71,7 +71,7 @@ pub fn placed_images(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result
                 let center = d.xf.transform_rect_bbox(d.item.local_bounds()).center().x;
                 found.add(doc, &g, d.xf, place(&d, center), d.item.has_pdf_layer_override());
             }
-            let Some(text) = d.text else { return };
+            let Some((_, text)) = d.text else { return };
             for (g, xf, cell) in cell_graphics(text, d.xf * doc.text_local(d.item)) {
                 let shown = cell.intersect(sh.bleed);
                 if shown.width() > 0.0 && shown.height() > 0.0 {
@@ -111,6 +111,126 @@ impl Found {
             && size.1.is_finite()
         {
             image.size = (image.size.0.max(size.0), image.size.1.max(size.1));
+        }
+    }
+}
+
+/// The spot inks an export of `doc` with `opts` writes as spot colours, for the colours of its
+/// objects and text, by name: those the Ink Manager converts are left out, aliases count as the ink they print
+/// on, and output in sRGB has none. Spot colours inside placed files aren't looked for.
+pub fn spot_inks(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<Vec<String>> {
+    let sheets = sheets(doc, opts)?;
+    if crate::srgb_destination(&opts.output) && crate::rgb_output(opts) {
+        return Ok(Vec::new());
+    }
+    let mut used: HashSet<String> = HashSet::new();
+    let mut walk = Walk::new(doc, |story, page| cache.get(doc, story, page));
+    for sh in &sheets {
+        walk.sheet(sh.spread, sh.bleed, &mut |d| {
+            let mut add = |name: &str| {
+                if !name.is_empty() && !used.contains(name) {
+                    used.insert(name.to_owned());
+                }
+            };
+            item_swatches(d.item, &mut add);
+            if let Some((story, frame)) = d.text {
+                text_swatches(story, frame, &mut add);
+            }
+        });
+    }
+    // A tint is of its base colour, a gradient of its stops'.
+    let inks = crate::inks::ink_set(doc);
+    let mut out = std::collections::BTreeSet::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut pending: Vec<String> = used.into_iter().collect();
+    while let Some(name) = pending.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        match doc.swatch(&name).map(|w| &w.value) {
+            Some(SwatchValue::Tint { base, .. }) => pending.push(base.clone()),
+            Some(SwatchValue::Gradient { gradient }) => pending.extend(gradient.stops.iter().filter_map(|s| s.swatch.clone())),
+            Some(SwatchValue::Color { color_type: ColorType::Spot, .. }) => {
+                let (ink, process) = crate::inks::spot_output(doc, &inks, &name);
+                if !process {
+                    out.insert(ink.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// The swatches an item paints itself with, its text aside.
+fn item_swatches(it: &Item, add: &mut impl FnMut(&str)) {
+    if it.fill.tint > 0.0 {
+        add(&it.fill.swatch);
+    }
+    if !it.stroke.is_none() {
+        add(&it.stroke.swatch);
+        add(&it.stroke.gap_swatch);
+    }
+    let e = &it.effects;
+    let effects = [
+        (e.drop_shadow.on, &e.drop_shadow.color),
+        (e.inner_shadow.on, &e.inner_shadow.color),
+        (e.outer_glow.on, &e.outer_glow.color),
+        (e.inner_glow.on, &e.inner_glow.color),
+        (e.satin.on, &e.satin.color),
+        (e.bevel.on, &e.bevel.highlight),
+        (e.bevel.on, &e.bevel.shadow),
+    ];
+    for (_, color) in effects.into_iter().filter(|(on, _)| *on) {
+        add(color);
+    }
+    if let Content::Graphic(g) = &it.content {
+        add(&g.fill.swatch);
+    }
+}
+
+/// The swatches the text in `frame` of `story` is painted with, those of its rules and shading, and of its
+/// tables and footnotes.
+fn text_swatches(story: &designcraft_compose::ComposedStory, frame: &designcraft_compose::FrameText, add: &mut impl FnMut(&str)) {
+    let mut pending = vec![(story, frame)];
+    while let Some((story, frame)) = pending.pop() {
+        let used: HashSet<u32> = frame.lines.iter().flat_map(|l| &l.glyphs).map(|g| g.style).collect();
+        for style in used.into_iter().filter_map(|i| story.styles.get(usize::try_from(i).ok()?)) {
+            add(&style.fill);
+            if style.stroke_weight > 0.0 {
+                add(&style.stroke);
+            }
+            if style.underline {
+                add(&style.underline_rule.color);
+            }
+            if style.strikethrough {
+                add(&style.strike_rule.color);
+            }
+        }
+        for deco in frame.decos.iter().filter(|d| !d.nonprinting) {
+            add(&deco.color);
+        }
+        for note in &frame.notes {
+            pending.extend(note.text.frames.first().map(|f| (&*note.text, f)));
+        }
+        for table in &frame.tables {
+            for s in &table.strokes {
+                add(&s.stroke.color);
+                add(&s.stroke.gap_color);
+            }
+            for cell in &table.cells {
+                if let Some((fill, _)) = &cell.fill {
+                    add(fill);
+                }
+                for s in &cell.diagonals {
+                    add(&s.stroke.color);
+                    add(&s.stroke.gap_color);
+                }
+                match &cell.graphic {
+                    Some(g) => add(&g.fill.swatch),
+                    None => pending.extend(cell.text.frames.first().map(|f| (&*cell.text, f))),
+                }
+            }
         }
     }
 }

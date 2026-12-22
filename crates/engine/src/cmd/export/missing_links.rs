@@ -37,6 +37,11 @@ pub(crate) struct MissingLink {
 }
 
 impl MissingLink {
+    /// The page's name, or `parent A-Parent`.
+    pub(super) fn page(&self) -> &str {
+        &self.page
+    }
+
     fn shown_path(&self) -> String {
         let Some(path) = &self.path else { return String::new() };
         let long = path.chars().count().saturating_sub(MAX_SHOWN_PATH);
@@ -102,23 +107,37 @@ pub(crate) fn find(d: &Document, cache: &designcraft_compose::Cache, opts: &PdfO
     if !d.assets.values().any(|a| known.contains(&a.id) || a.data.is_linked() || a.data.is_empty()) {
         return Ok(Vec::new());
     }
-    let images = designcraft_pdf::placed_images(d, cache, opts).map_err(super::pdf_job::failure)?;
+    Ok(among(d, &designcraft_pdf::placed_images(d, cache, opts).map_err(super::pdf_job::failure)?, known))
+}
+
+/// Where an image is, as a message says it, and as a page's name.
+pub(super) fn place(d: &Document, place: Place) -> (String, String) {
+    match place {
+        Place::Page(p) => (format!("page {}", d.page_name(p)), d.page_name(p)),
+        Place::Parent(i) => {
+            let label = d.parents.get(i).and_then(|sp| sp.parent.as_ref()).map(|p| p.label()).unwrap_or_default();
+            (format!("parent {label}"), format!("parent {label}"))
+        }
+    }
+}
+
+/// The missing ones of `images`, which are drawn in `d`; `known` as in [`find`].
+pub(super) fn among(d: &Document, images: &[PlacedImage], known: &HashSet<AssetId>) -> Vec<MissingLink> {
     let mut missing: HashMap<AssetId, bool> = HashMap::new();
     let of = |image: &PlacedImage| {
         let a = d.assets.get(&image.asset)?;
         if !*missing.entry(a.id).or_insert_with(|| known.contains(&a.id) || not_found(a)) {
             return None;
         }
-        let (place, page) = match image.place {
-            Place::Page(p) => (format!("page {}", d.page_name(p)), d.page_name(p)),
-            Place::Parent(i) => {
-                let label = d.parents.get(i).and_then(|sp| sp.parent.as_ref()).map(|p| p.label()).unwrap_or_default();
-                (format!("parent {label}"), format!("parent {label}"))
-            }
-        };
+        let (place, page) = place(d, image.place);
         Some(MissingLink { asset: a.id, name: a.name.clone(), path: a.link.clone(), place, page, used: used(a, image) })
     };
-    Ok(images.iter().filter_map(of).collect())
+    images.iter().filter_map(of).collect()
+}
+
+/// How many images `missing` is about, wherever each shows.
+pub(super) fn images(missing: &[MissingLink]) -> usize {
+    missing.iter().map(|m| m.asset).collect::<HashSet<_>>().len()
 }
 
 /// Puts in `r`, made by an export of `d` with `opts`, its missing images, and in its warnings the

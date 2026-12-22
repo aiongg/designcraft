@@ -1,11 +1,11 @@
 //! `file.pdfSummary`: the settings of an export in words, by category, with a warning where a
 //! setting has no effect or stops the export.
 
-use designcraft_pdf::{ColorConversion, Compatibility, Standard};
+use designcraft_pdf::{Compatibility, Standard};
 
 use super::pdf_options::PdfJob;
-use super::pdf_rules::{PdfState, asked, unavailable};
-use super::{Result, Session, Value, bad, json, str_param};
+use super::pdf_rules::{PdfState, asked, state, unavailable};
+use super::{Result, Session, Value, json, str_param};
 
 const ID: &str = "file.pdfSummary";
 
@@ -168,20 +168,9 @@ struct Lines {
 pub(super) fn summary(s: &mut Session, p: &Value) -> Result<Value> {
     let p = &super::settings::effective_params(s, ID, designcraft_doc::OutputKind::PdfExport, p)?;
     let job = PdfJob::parse(ID, p)?;
-    let standard = match str_param(p, "standard") {
-        Some(name) => Standard::parse(name).ok_or_else(|| bad(ID, format!("unknown standard `{name}`")))?,
-        None => Standard::None,
-    };
-    let version = match str_param(p, "compatibility") {
-        Some(v) => Compatibility::from_id(v).ok_or_else(|| bad(ID, format!("unknown compatibility `{v}`")))?,
-        None => standard.default_version(),
-    };
-    let conversion = match at(p, "output.conversion").and_then(Value::as_str) {
-        Some(c) => ColorConversion::from_id(c).ok_or_else(|| bad(ID, format!("unknown conversion `{c}`")))?,
-        None => ColorConversion::None,
-    };
-    let tagged = p.get("tagged").and_then(Value::as_bool).unwrap_or(false);
-    let ruled_out: Vec<_> = unavailable(&PdfState { standard, version, conversion, tagged }).into_iter().filter(|rule| asked(p, rule)).collect();
+    let state = state(ID, p)?;
+    let PdfState { standard, version, .. } = state;
+    let ruled_out: Vec<_> = unavailable(&state).into_iter().filter(|rule| asked(p, rule)).collect();
 
     let mut out: Vec<Lines> = CATEGORIES.iter().map(|name| Lines { name, lines: Vec::new() }).collect();
     let mut count = 0usize;

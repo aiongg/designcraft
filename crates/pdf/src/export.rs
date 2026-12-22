@@ -45,7 +45,7 @@ mod walk;
 pub use booklet::{BookletKind, BookletOptions, booklet_pairs, export_booklet, merge_pdfs};
 use common::TagEntry;
 pub(crate) use common::{norm, q, registration, regular, solid_fill, tf, to_path};
-pub use contents::{Contents, Place, PlacedImage, export_contents, placed_images};
+pub use contents::{Contents, Place, PlacedImage, export_contents, placed_images, spot_inks};
 pub(crate) use failure::kind as failure_kind;
 use graphics::CoverageImage;
 pub use grayscale::{GrayPage, gray_pdf};
