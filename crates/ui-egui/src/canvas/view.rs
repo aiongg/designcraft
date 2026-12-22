@@ -229,19 +229,24 @@ pub fn current_spread(app: &DesignApp) -> Option<SpreadRef> {
     Some(layout.slots.get(current_slot(app, &layout)?)?.spread)
 }
 
-/// The spread nearest the view centre and the centre in that spread's coordinates.
+/// The current spread and the point, in its coordinates, that stands for the middle of the view:
+/// that middle while it is over the spread, else the centre of the targeted page.
 pub fn view_centre(app: &DesignApp) -> Option<(SpreadRef, Point)> {
     let st = app.session.active()?;
     let layout = st.canvas_layout();
-    let slot = layout.slots.get(current_slot(app, &layout)?)?;
     let v = app.view()?;
     let r = app.canvas_rect?;
+    if let Some(h) = held_target(app, &layout).filter(|h| !h.in_middle) {
+        let spread = layout.slots.get(h.slot)?.spread;
+        return Some((spread, st.doc.spread(spread)?.pages.get(h.page)?.bounds().center()));
+    }
+    let slot = layout.slots.get(slot_near_centre(v, r, &layout)?)?;
     let c = Point::new(v.origin.x + r.width() as f64 / 2.0 / v.zoom, v.origin.y + r.height() as f64 / 2.0 / v.zoom);
     Some((slot.spread, slot.to_spread(c)))
 }
 
-/// Where a file dropped on the window lands: the spread under the pointer, or under the view
-/// centre when the pointer isn't over the canvas, and that point in spread coordinates.
+/// Where a file dropped on the window lands: the spread under the pointer and that point in its
+/// coordinates, or [`view_centre`] when the pointer isn't over the canvas.
 pub fn drop_point(app: &DesignApp, screen: Option<Pos2>) -> Option<(SpreadRef, Point)> {
     let rect = app.canvas_rect?;
     let Some(pos) = screen.filter(|p| rect.contains(*p)) else { return view_centre(app) };

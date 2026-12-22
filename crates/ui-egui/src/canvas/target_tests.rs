@@ -117,3 +117,21 @@ fn go_to_page_opens_a_parent_and_the_page_steps_then_walk_the_parents() {
     assert!(!h.state().session.active().unwrap().editing_parents);
     assert_eq!(current_page(h.state()), Some(2));
 }
+
+/// With the target away from the middle of the view, text pasted from another app lies on the page it is put on, not at
+/// that page's spread's coordinates of the spread in the middle.
+#[test]
+fn a_paste_lands_on_the_targeted_page_away_from_the_middle() {
+    let mut h = zoomed_out(8);
+    go_to_page(h.state_mut(), 3);
+    h.run_steps(2);
+    let (si, page7) = page_bounds(h.state(), 6);
+    press(&mut h, si, page7.center());
+    let count = |app: &DesignApp| app.session.active().unwrap().doc.spreads[si].items.len();
+    let before = count(h.state());
+    h.state_mut().run("edit.paste", json!({"text": "from another app"})).unwrap();
+    assert_eq!(count(h.state()), before + 1);
+    let doc = &h.state().session.active().unwrap().doc;
+    let pasted = doc.spreads[si].items.iter().last().unwrap().bounds().center();
+    assert!(page7.contains(pasted), "{pasted:?} on {page7:?}");
+}
