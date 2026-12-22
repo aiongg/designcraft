@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use designcraft_doc::{Content, Document, Item, ItemId, LayerId, PageId, SpreadId, SpreadRef, Story, StoryId, StyleKind};
+use designcraft_doc::{Content, Document, FollowGroup, Item, ItemId, LayerId, PageId, SpreadId, SpreadRef, Story, StoryId, StyleKind};
 use designcraft_doc::vars::{TextVariable, VarKind};
 use designcraft_geom::Vec2;
 
@@ -254,7 +254,7 @@ fn copy_pages(
     // A page that follows its parent's margins and columns takes the ones of the parent it has here.
     d.sync_parent_margins();
     // Guides and objects once every copy has its final place on its spread.
-    let mut placed = Vec::new();
+    let (mut placed, mut follows) = (Vec::new(), Vec::new());
     for &(abs, id) in &copies {
         let (Some((ssi, spi)), Some((si, pi))) = (src.page_loc(abs), page_loc_by_id(d, id)) else { continue };
         let (Some(from_sp), Some(from)) = (src.spreads.get(ssi), src.page(abs)) else { continue };
@@ -267,6 +267,7 @@ fn copy_pages(
         }
         for it in from_sp.items.iter().filter(|it| from_sp.page_at_x(it.bounds().center().x) == Some(spi)) {
             placed.push((it.id, SpreadRef::Doc(si), Vec2::new(dx, 0.0)));
+            follows.push(it.follows.is_some());
         }
     }
     let (new, page_stories) = crate::cmd::object::duplicate_from_other_with_story_map(d, src, &placed, op)?;
@@ -279,9 +280,20 @@ fn copy_pages(
             walk_mut(it, &mut |i| i.retarget_override(i.overrides.and_then(|o| parent_items.get(&o).copied())), 0);
         }
     }
+    // The copies of overrides that follow their parent items, by the originals' ids.
+    let following: Vec<(ItemId, ItemId)> = if new.len() == placed.len() {
+        placed.iter().zip(&new).zip(&follows).filter(|(_, on)| **on).map(|((from, copy), _)| (from.0, *copy)).collect()
+    } else {
+        Vec::new()
+    };
     let mut roots = new;
     roots.extend(brought.objects(d));
     let dropped = adopt_styles(d, src, &roots, &variables, COPY)?;
+    // Placed files have other ids here, so the hashes are taken again.
+    for (from, copy) in following {
+        let (Some(was), Some(copy)) = (src.override_copy(from), d.override_copy(copy)) else { continue };
+        d.follow(&copy, FollowGroup::ALL.into_iter().filter(|group| src.follows(&was, *group)));
+    }
     let first = copies
         .first()
         .and_then(|(_, id)| d.pages().find(|(_, _, pg)| pg.id == *id).map(|(abs, _, _)| abs))
