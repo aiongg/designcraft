@@ -339,3 +339,139 @@ fn parent_items_are_hidden_on_whole_spreads() {
         refused(&mut s, ID, params, why);
     }
 }
+
+/// A small repeatable random source: the same seed gives the same case.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) % n as u64) as usize
+    }
+
+    fn one_in(&mut self, n: usize) -> bool {
+        self.below(n) == 0
+    }
+}
+
+/// Parents by position. A link to position `base.len()` names a parent the document doesn't have.
+#[derive(Debug)]
+struct Links {
+    base: Vec<Option<usize>>,
+    /// The parent applied to the parent's own page, as a file can have it.
+    inner: Vec<Option<usize>>,
+    /// The parent of each document page.
+    pages: Vec<Option<usize>>,
+}
+
+impl Links {
+    fn random(r: &mut Random, kind: usize) -> Links {
+        // Longer than the 64 parents a drawn chain is cut at.
+        let n = if kind == 0 { 70 + r.below(16) } else { 1 + r.below(12) };
+        let base = (0..n)
+            .map(|i| match kind {
+                // One long chain, one ring, any links at all (rings with tails among them), and
+                // trees with links to a missing parent.
+                0 => (i + 1 < n).then_some(i + 1),
+                1 => Some((i + 1) % n),
+                2 => (!r.one_in(3)).then(|| r.below(n)),
+                _ if r.one_in(6) => Some(n),
+                _ => (i > 0 && !r.one_in(4)).then(|| r.below(i)),
+            })
+            .collect();
+        let inner = (0..n).map(|_| r.one_in(12).then(|| r.below(n + 1))).collect();
+        // Few pages, and often one parent for all of them, so that many parents are used only
+        // through another one; for the long chain, one near its start.
+        let all = if kind == 0 { Some(r.below(4)) } else { r.one_in(2).then(|| r.below(n)) };
+        let pages = (0..1 + r.below(5)).map(|_| if r.one_in(3) { None } else { all.or_else(|| Some(r.below(n))) }).collect();
+        Links { base, inner, pages }
+    }
+
+    /// A session with these parents and pages, and the parents' ids.
+    fn session(&self) -> (Session, Vec<SpreadId>) {
+        let n = self.base.len();
+        let mut s = Session::new();
+        run(&mut s, "file.new", json!({"pages": self.pages.len(), "facingPages": false}));
+        let d = Arc::make_mut(&mut s.doc_mut().unwrap().doc);
+        while d.parents.len() < n {
+            let prefix = d.next_parent_prefix();
+            d.add_parent(&prefix, "Parent", 1, 12.0, designcraft_doc::Margins::uniform(36.0));
+        }
+        let ids: Vec<SpreadId> = d.parents.iter().map(|sp| sp.id).collect();
+        let id = |link: Option<usize>| link.map(|i| ids.get(i).copied().unwrap_or(MISSING));
+        for (i, sp) in d.parents.iter_mut().enumerate() {
+            let sp = Arc::make_mut(sp);
+            sp.parent.as_mut().unwrap().based_on = id(self.base[i]);
+            sp.pages[0].parent = id(self.inner[i]);
+        }
+        for (abs, link) in self.pages.iter().enumerate() {
+            let (si, pi) = d.page_loc(abs).unwrap();
+            Arc::make_mut(&mut d.spreads[si]).pages[pi].parent = id(*link);
+        }
+        (s, ids)
+    }
+
+    /// Whether each parent is needed: applied to a page, or named by a needed parent. Worked out
+    /// by going over all the links until nothing more is needed.
+    fn needed(&self) -> Vec<bool> {
+        let n = self.base.len();
+        let mut needed: Vec<bool> = (0..n).map(|i| self.pages.contains(&Some(i))).collect();
+        loop {
+            let named: Vec<usize> =
+                (0..n).filter(|i| needed[*i]).flat_map(|i| [self.base[i], self.inner[i]]).flatten().filter(|i| *i < n && !needed[*i]).collect();
+            if named.is_empty() {
+                return needed;
+            }
+            for i in named {
+                needed[i] = true;
+            }
+        }
+    }
+}
+
+const MISSING: SpreadId = SpreadId(9_000_000);
+
+/// Against the links alone: which parents no page needs, and what is left after some are deleted.
+#[test]
+fn generated_parents_are_found_unused_and_deleted_as_their_links_say() {
+    for case in 0..160_u64 {
+        let mut r = Random(case.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let links = Links::random(&mut r, case as usize % 4);
+        let (mut s, ids) = links.session();
+        let before = doc(&s).clone();
+
+        let unused: Vec<usize> = links.needed().iter().enumerate().filter(|(_, needed)| !**needed).map(|(i, _)| i).collect();
+        let found = run(&mut s, "layout.parents.selectUnused", json!({}));
+        assert_eq!(found, json!({"ids": unused.iter().map(|i| ids[*i].0).collect::<Vec<_>>()}), "case {case}: {links:?}");
+
+        // The unused ones, or any.
+        let any_set = r.one_in(2);
+        let gone: Vec<usize> = if any_set { (0..ids.len()).filter(|_| r.one_in(3)).collect() } else { unused };
+        if gone.is_empty() {
+            continue;
+        }
+        // In no particular order, and one of them twice.
+        let mut asked: Vec<u64> = gone.iter().map(|i| ids[*i].0).collect();
+        let (by, twice) = (r.below(asked.len()), asked[r.below(asked.len())]);
+        asked.rotate_left(by);
+        asked.push(twice);
+        let undo = steps(&s);
+        let result = run(&mut s, "layout.parents.delete", json!({"ids": asked}));
+
+        let left = |link: Option<usize>| link.filter(|i| !gone.contains(i)).map(|i| ids.get(i).copied().unwrap_or(MISSING));
+        let unapplied = links.pages.iter().flatten().filter(|i| gone.contains(i)).count();
+        assert_eq!(result, json!({"deleted": gone.len(), "unapplied": unapplied}), "case {case}: {links:?}, without {gone:?}");
+        assert!(any_set || unapplied == 0, "case {case}: an unused parent was on a page");
+        let d = doc(&s);
+        let parents: Vec<_> = d.parents.iter().map(|sp| (sp.id, sp.parent.as_ref().unwrap().based_on, sp.pages[0].parent)).collect();
+        let expected: Vec<_> =
+            (0..ids.len()).filter(|i| !gone.contains(i)).map(|i| (ids[i], left(links.base[i]), left(links.inner[i]))).collect();
+        assert_eq!(parents, expected, "case {case}: {links:?}, without {gone:?}");
+        let pages: Vec<_> = d.pages().map(|(_, _, pg)| pg.parent).collect();
+        assert_eq!(pages, links.pages.iter().map(|link| left(*link)).collect::<Vec<_>>(), "case {case}: {links:?}, without {gone:?}");
+
+        assert_eq!(steps(&s), undo + 1);
+        run(&mut s, "edit.undo", json!({}));
+        assert!(*doc(&s) == before, "case {case}: undo");
+    }
+}
