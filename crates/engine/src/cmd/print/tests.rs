@@ -736,6 +736,7 @@ fn a_job_says_what_its_file_holds() {
                 let (space, id, profile) = match pictures {
                     Pictures::Gray => ("DeviceGray", "grayPictures", Value::Null),
                     Pictures::Rgb => ("DeviceRGB", "rgbPictures", json!(SRGB)),
+                    other => panic!("{what}: no job here is made from plates, {other:?}"),
                 };
                 assert!(held.rgb.is_empty() && held.cmyk.is_empty() && held.pictures == [space], "{what}");
                 assert_eq!((&said["writtenAs"], &said["destination"]), (&json!(id), &profile), "{what}");

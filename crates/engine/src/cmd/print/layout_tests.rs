@@ -406,9 +406,13 @@ fn the_layout_survives_hostile_numbers() {
             assert!(rect(&layout["sheets"][0]["content"]).is_finite(), "{layout}");
         }
     }
-    // A long range that names each page many times prints it once.
-    let every = (0..10_000).map(|n| (n % 3 + 1).to_string()).collect::<Vec<_>>().join(",");
-    assert_eq!(s.execute("file.printLayout", &json!({"pages": every})).unwrap()["sheetCount"], 3);
+    // A long range that names each page many times prints it once; one longer than any command reads is refused.
+    let mut every = |count: usize| {
+        let range = (0..count).map(|n| (n % 3 + 1).to_string()).collect::<Vec<_>>().join(",");
+        s.execute("file.printLayout", &json!({"pages": range}))
+    };
+    assert_eq!(every(4_000).unwrap()["sheetCount"], 3);
+    assert!(every(10_000).unwrap_err().to_string().contains("page range"));
 }
 
 /// The size of each sheet of `pdf`, and the pages drawn on it: where the whole page would be, and the part of the sheet it

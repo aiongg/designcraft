@@ -185,7 +185,7 @@ pub(super) fn print_within(
         // On paper, unless none of the job's pages has ink.
         if let Some(sheets) = sheets.as_ref().filter(|_| pdf.pages > 0) {
             let opts = export::options_for("file.print", &params, page_count)?;
-            let made = sheets.make((d, &opts, separation.film), pictures.sources.take().as_deref(), p, &mut pdf, &mut job, backend)?;
+            let made = sheets.make((d, &opts, separation.film), pictures.sources.take().as_deref(), &mut pdf, &mut job)?;
             total_sheets += made.sheets;
             if paper.is_null() {
                 paper = made.paper;

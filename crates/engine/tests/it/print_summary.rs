@@ -149,3 +149,42 @@ fn names_are_told_from_our_words() {
     assert_eq!(named(&mut s, json!({"printer": "None"})), ("None".to_owned(), true));
     assert!(!named(&mut s, json!({})).1, "our words for no printer");
 }
+
+/// The number of sheets is the job's, or it is left out and the summary says why: over how many sheets a page is tiled depends
+/// on margins only the printer or the caller knows.
+#[test]
+fn the_summary_counts_sheets_only_when_it_can() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 1190.55, "height": 1683.78, "pages": 3})).unwrap();
+    let count = |summary: &Value| {
+        let setup = summary["groups"].as_array().unwrap().iter().find(|group| group["id"] == "setup").unwrap();
+        let line = setup["lines"].as_array().unwrap().iter().find(|line| line["key"] == "sheets");
+        line.map(|line| line["value"].as_str().unwrap().to_owned())
+    };
+    let mut counts = Vec::new();
+    for (mut p, known) in [
+        (json!({"paper": {"size": "a4"}, "tile": {"mode": "auto"}, "scaling": "exact"}), false),
+        (json!({"paper": {"size": "a4"}, "tile": {"mode": "autoJustified"}, "scaling": "exact"}), false),
+        (json!({"paper": {"size": "a4"}, "tile": {"mode": "auto"}, "scaling": "exact", "imageable": [0, 0, 0, 0]}), true),
+        (json!({"paper": {"size": "a4"}, "tile": {"mode": "auto"}, "scaling": "exact", "imageable": [18, 18, 18, 18]}), true),
+        (json!({"paper": {"size": "custom", "width": 595}, "tile": {"mode": "auto"}, "scaling": "exact"}), false),
+        (json!({"tile": {"mode": "auto"}, "scaling": "exact"}), false),
+        (json!({"tile": {"mode": "auto"}, "scaling": "exact", "paperSize": [595, 842], "imageable": [18, 18, 18, 18]}), true),
+        (json!({"paper": {"size": "a4"}, "tile": {"mode": "manual"}, "scaling": "exact"}), true),
+        (json!({"paper": {"size": "a4"}}), true),
+        (json!({"paper": {"size": "custom"}, "scaling": "exact"}), true),
+        (json!({"paper": {"size": "a4"}, "thumbnails": {"perSheet": 2}}), true),
+    ] {
+        p["printer"] = json!("Office");
+        let summary = s.execute("file.printSummary", &p).unwrap();
+        let warnings = summary["warnings"].as_array().unwrap();
+        let explained = warnings.iter().any(|w| w.as_str().unwrap().contains("The number of sheets of paper isn't given"));
+        assert_eq!((count(&summary).is_some(), explained), (known, !known), "{p}: {summary}");
+        if known {
+            p["dryRun"] = json!(true);
+            assert_eq!(count(&summary).unwrap(), s.execute("file.print", &p).unwrap()["sheets"].to_string(), "{p}");
+            counts.push(count(&summary).unwrap());
+        }
+    }
+    assert_ne!(counts[0], counts[1], "the margins count");
+}

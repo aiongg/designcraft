@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::super::run::print_with;
 use super::super::separation::Film;
-use super::stock::{Answer, Stock};
+use super::stock::{Answer, Printer, answer_of};
 use super::*;
 use crate::Session;
 
@@ -49,6 +49,28 @@ fn near(a: [f64; 2], b: [f64; 2]) -> bool {
 
 fn warned(result: &Value, text: &str) -> bool {
     result["warnings"].as_array().unwrap().iter().any(|warning| warning.as_str().unwrap().contains(text))
+}
+
+/// The job `p` of the document of `s` as it goes to `printer`: the size of each sheet, how the printer is told to scale them,
+/// the warnings, and the paper the job asks for.
+fn made(s: &Session, p: &Value, printer: Printer) -> (Vec<[f64; 2]>, craft_print::Scaling, Vec<String>, Vec<String>) {
+    let keys = SheetKeys::parse("file.print", p).unwrap();
+    let doc = &s.doc().unwrap().doc;
+    let sheets = Sheets::of_printer("file.print", p, &keys, Some(printer)).unwrap().unwrap();
+    let opts = PdfOptions::default();
+    let mut pdf = designcraft_pdf::export_pdf_with_report(doc, &designcraft_compose::Cache::new(), &opts).unwrap();
+    let mut job = craft_print::Job { printer: Some("Office".into()), scaling: craft_print::Scaling::ShrinkToFit, ..Default::default() };
+    sheets.make((&**doc, &opts, Film::default()), None, &mut pdf, &mut job).unwrap();
+    (sizes(&pdf.bytes), job.scaling, pdf.warnings, craft_print::lp_args(&job))
+}
+
+/// A printer that has every paper, under the key "Paper", with these margins on each.
+fn has_all(margins: Option<[f64; 4]>) -> Printer {
+    Box::new(move |_, _| Ok(Answer { told: true, key: Some("Paper".into()), margins, unlisted: false }))
+}
+
+fn about_margins(warnings: &[String]) -> bool {
+    warnings.iter().any(|warning| warning == MARGINS_UNKNOWN)
 }
 
 /// A queue with three papers, legal among them.
@@ -92,25 +114,185 @@ fn the_queue_is_asked_for_its_own_paper() {
 fn a_landscape_page_on_legal_paper_is_sent_as_legal() {
     let mut s = session(792.0, 612.0, 1);
     let p = json!({"printer": "Office", "paper": {"size": "legal"}, "orientation": "landscape", "scaling": "exact"});
-    let keys = SheetKeys::parse("file.print", &p).unwrap();
-    let doc = s.doc().unwrap().doc.clone();
-    let legal = [612.0, 1008.0];
-    let stock = Stock { paper: designcraft_pdf::sheets::Paper::Size(legal), name: Some("Legal".into()), margins: None, media: None, told: false };
-    let answer = Answer { told: true, key: Some("Legal".into()), margins: Some([18.0, 12.0, 18.0, 12.0]) };
-    let sheets = Sheets::on("file.print", &keys, stock, answer);
-    let opts = PdfOptions::default();
-    let mut pdf = designcraft_pdf::export_pdf_with_report(&doc, &designcraft_compose::Cache::new(), &opts).unwrap();
-    let mut job = craft_print::Job { printer: Some("Office".into()), scaling: craft_print::Scaling::ShrinkToFit, ..Default::default() };
-    let made = sheets.make((&*doc, &opts, Film::default()), None, &p, &mut pdf, &mut job, None).unwrap();
-    assert!(near(sizes(&pdf.bytes)[0], [1008.0, 612.0]));
-    assert_eq!((made.sheets, &made.paper["name"], &made.paper["orientation"]), (1, &json!("Legal"), &json!("landscape")));
-    let command = craft_print::lp_args(&job);
+    let printer: Printer = Box::new(|name, size| {
+        assert_eq!((name, size), ("Legal", [612.0, 1008.0]));
+        Ok(Answer { told: true, key: Some("Legal".into()), margins: Some([18.0, 12.0, 18.0, 12.0]), unlisted: false })
+    });
+    let (sheets, _, _, command) = made(&s, &p, printer);
+    assert!(near(sheets[0], [1008.0, 612.0]) && sheets.len() == 1);
     assert!(command.contains(&"media=Legal".to_owned()) && command.contains(&"print-scaling=none".to_owned()), "{command:?}");
     // The same job, for a queue nobody can name a paper to: the sheet is legal, and the result says so.
     let (sent, result) = printed(&mut s, &json!({"paper": {"size": "legal"}, "orientation": "landscape"}));
     assert!(near(sizes(&sent[0])[0], [1008.0, 612.0]));
     assert_eq!(result["paper"], json!({"name": "Legal", "width": 1008.0, "height": 612.0, "orientation": "landscape"}));
     assert_eq!(warned(&result, "can't be told the paper"), cfg!(unix), "{result}");
+}
+
+/// Every way a job goes on named, custom and default paper, with the printer's margins known, unknown and none: pages the
+/// printer must not fit again are fitted here to what it reaches; pages fitted on paper whose margins nobody knows are left to
+/// the printer; all others keep their size, with a warning when the margins aren't known.
+#[test]
+fn nothing_is_cut_by_unknown_margins_without_a_word() {
+    use craft_print::Scaling;
+    let s = session(612.0, 792.0, 2);
+    let papers = [
+        json!({"size": "letter"}),
+        json!({"size": "custom", "width": 500, "height": 700}),
+        json!({"size": "custom"}),
+        json!({"size": "custom", "height": 400, "transverse": true}),
+    ];
+    let fitted = [json!({}), json!({"orientation": "landscape"}), json!({"thumbnails": {"perSheet": 4}})];
+    let tiled = json!({"scale": {"width": 200, "height": 200}, "tile": {"mode": "auto"}});
+    let sized = [json!({"scaling": "exact"}), json!({"scale": {"width": 50}}), tiled];
+    for paper in &papers {
+        for (way, fits) in fitted.iter().map(|way| (way, true)).chain(sized.iter().map(|way| (way, false))) {
+            let mut p = way.clone();
+            p["paper"] = paper.clone();
+            for margins in [None, Some([0.0; 4]), Some([18.0, 12.0, 15.0, 36.0])] {
+                let (_, scaling, warnings, _) = made(&s, &p, has_all(margins));
+                assert_eq!(scaling, if fits && margins.is_none() { Scaling::ShrinkToFit } else { Scaling::Exact }, "{p} {margins:?}");
+                assert_eq!(about_margins(&warnings), !fits && margins.is_none(), "{p} {margins:?}: {warnings:?}");
+            }
+            // A printer that doesn't list the paper may lack it, and would fit the pages on another: only a job that keeps its
+            // size is refused then.
+            let unlisted: Printer = Box::new(|_, _| Ok(Answer { told: true, unlisted: true, ..Answer::default() }));
+            let (_, scaling, warnings, _) = made(&s, &p, unlisted);
+            assert!(scaling == Scaling::Exact && about_margins(&warnings), "{p}: {warnings:?}");
+        }
+    }
+}
+
+/// A custom size is laid out for the margins the printer has on it: automatic sides hold them as well, as long as the printer
+/// has paper that large, and they stop growing.
+#[test]
+fn a_custom_size_is_laid_out_for_the_margins_the_printer_has_on_it() {
+    let s = session(600.0, 800.0, 1);
+    let edges = [18.0, 12.0, 15.0, 36.0];
+    let automatic = json!({"paper": {"size": "custom"}, "scaling": "exact"});
+    // The sheet, and what is cut: with the margins known a page is cut by them, or not at all.
+    let (sheets, _, warnings, _) = made(&s, &automatic, has_all(Some(edges)));
+    assert!(near(sheets[0], [633.0, 848.0]) && warnings.is_empty(), "{sheets:?} {warnings:?}");
+    let fixed = json!({"paper": {"size": "custom", "width": 600, "height": 800}, "scaling": "exact"});
+    let (sheets, _, warnings, _) = made(&s, &fixed, has_all(Some(edges)));
+    assert!(near(sheets[0], [600.0, 800.0]) && warnings[0].contains("left, right, top and bottom sides are cut off"), "{warnings:?}");
+    let tiled = json!({"paper": {"size": "custom", "width": 600, "height": 800}, "scaling": "exact", "tile": {"mode": "auto"}});
+    assert_eq!(made(&s, &tiled, has_all(Some([0.0; 4]))).0.len(), 1);
+    assert_eq!(made(&s, &tiled, has_all(Some(edges))).0.len(), 4, "each sheet shows less than the page");
+
+    // The printer has the pages' own size and nothing larger: the sides stay, and the margins are taken from them.
+    let own_size = |larger: fn() -> crate::Result<Answer>| -> Printer {
+        Box::new(move |_, size| {
+            let own = Answer { told: true, key: Some("Own".into()), margins: Some(edges), unlisted: false };
+            if near(size, [600.0, 800.0]) { Ok(own) } else { larger() }
+        })
+    };
+    let refused: fn() -> crate::Result<Answer> = || Err(crate::cmd::bad("file.print", "the printer does not offer it"));
+    let unlisted: fn() -> crate::Result<Answer> = || Ok(Answer { told: true, unlisted: true, ..Answer::default() });
+    for larger in [refused, unlisted] {
+        let (sheets, _, warnings, command) = made(&s, &automatic, own_size(larger));
+        assert!(near(sheets[0], [600.0, 800.0]) && warnings[0].contains("cut off"), "{sheets:?} {warnings:?}");
+        assert!(command.contains(&"media=Own".to_owned()), "{command:?}");
+    }
+    // It cuts the larger size from a roll and doesn't say what it reaches of it.
+    let roll = own_size(|| Ok(Answer { told: true, key: Some("Roll".into()), ..Answer::default() }));
+    let (sheets, _, warnings, command) = made(&s, &automatic, roll);
+    assert!(near(sheets[0], [633.0, 848.0]) && about_margins(&warnings), "{sheets:?} {warnings:?}");
+    assert!(command.contains(&"media=Roll".to_owned()), "{command:?}");
+
+    // Margins that grow with the sheet have no size they fit: the job is still made.
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = asked.clone();
+    let growing: Printer = Box::new(move |_, size| {
+        count.set(count.get() + 1);
+        Ok(Answer { told: true, key: Some("Paper".into()), margins: Some([size[0] / 4.0, 0.0, size[0] / 4.0, 0.0]), unlisted: false })
+    });
+    let (sheets, ..) = made(&s, &automatic, growing);
+    assert!(near(sheets[0], [600.0, 800.0]) && asked.get() < 10, "{sheets:?} {}", asked.get());
+    // Margins the job gives are the ones used.
+    let mut given = automatic.clone();
+    given["imageable"] = json!([1, 2, 3, 4]);
+    assert!(near(made(&s, &given, has_all(Some(edges))).0[0], [604.0, 806.0]));
+}
+
+/// The margins of a paper that is listed lying on its side are turned with it, and another size has none of them.
+#[test]
+fn the_margins_of_a_paper_listed_on_its_side_are_turned() {
+    use crate::cmd::PrintPaper;
+    let [left, top, right, bottom] = [10.0, 20.0, 30.0, 40.0];
+    let on = |listed: [f64; 2], size: [f64; 2]| {
+        PrintPaper { width: listed[0], height: listed[1], label: None, margins: Some([left, top, right, bottom]) }.margins_on(size)
+    };
+    let (upright, lying) = ([612.0, 1008.0], [1008.0, 612.0]);
+    assert_eq!(on([612.5, 1007.5], upright), Some([left, top, right, bottom]));
+    // A landscape sheet on that paper lies as it is listed, so its margins are the listed ones again.
+    let turned = on(lying, upright).unwrap();
+    assert_eq!(turned, [top, right, bottom, left]);
+    assert_eq!(designcraft_pdf::sheets::turned_margins(turned, true), [left, top, right, bottom]);
+    assert_eq!(on(upright, lying), Some([bottom, left, top, right]));
+    assert_eq!(on([595.0, 842.0], upright), None);
+}
+
+/// What a Windows driver's list says of a sheet: the widest margins of the forms of its size, whichever way they are listed,
+/// none when one of them has none, and that the size isn't listed.
+#[test]
+fn a_windows_printer_is_read_from_its_list_of_papers() {
+    use craft_print::{WindowsPaper, WindowsPaperCatalog};
+    let paper = |width: u32, height: u32, margins: Option<[f64; 4]>| WindowsPaper { key: String::new(), name: String::new(), width, height, margins };
+    let points = |mm: [f64; 4]| mm.map(|mm| mm * 72.0 / 25.4);
+    let close = |a: Option<[f64; 4]>, b: [f64; 4]| a.is_some_and(|a| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9));
+    let (a4, a3) = ([595.276, 841.89], [841.89, 1190.55]);
+    // craft-print lists left, bottom, right and top.
+    let mut catalog = WindowsPaperCatalog { default_key: None, papers: vec![paper(210_000, 297_000, Some([1.0, 2.0, 3.0, 4.0]))] };
+    let answer = answer_of(Some(&catalog), a4);
+    assert!(answer.told && !answer.unlisted && close(answer.margins, points([1.0, 4.0, 3.0, 2.0])), "{answer:?}");
+    catalog.papers.push(paper(210_100, 297_000, Some([5.0, 0.0, 0.0, 0.0])));
+    assert!(close(answer_of(Some(&catalog), a4).margins, points([5.0, 4.0, 3.0, 2.0])));
+    let missing = answer_of(Some(&catalog), a3);
+    assert!(missing.unlisted && missing.margins.is_none());
+    catalog.papers.push(paper(297_000, 210_000, None));
+    let unknown = answer_of(Some(&catalog), a4);
+    assert!(!unknown.unlisted && unknown.margins.is_none());
+    assert!(answer_of(None, a4).unlisted, "a driver that lists nothing");
+}
+
+/// A scale without a known paper: the sheet has the size the page prints at, and the job says the paper isn't known. Fitted
+/// pages lose nothing there.
+#[test]
+fn a_scaled_page_on_unknown_paper_keeps_its_edges() {
+    let mut s = session(300.0, 400.0, 1);
+    let (sent, result) = printed(&mut s, &json!({"scale": {"width": 200, "height": 150}}));
+    assert!(near(sizes(&sent[0])[0], [600.0, 600.0]) && warned(&result, "paper size is not known"), "{result}");
+    assert!(!warned(&result, "cut off") && !warned(&result, MARGINS_UNKNOWN), "{result}");
+    let layout = s.execute("file.printLayout", &json!({"scale": {"width": 200, "height": 150}})).unwrap();
+    assert_eq!((&layout["paper"]["width"], layout["warnings"].as_array().unwrap().len()), (&json!(600.0), 1), "{layout}");
+    let (_, result) = printed(&mut s, &json!({"orientation": "landscape"}));
+    assert!(!warned(&result, "paper size is not known"), "{result}");
+}
+
+/// Tiles on both sides of the paper can't be joined: the job, its layout and its summary say so where a page is tiled.
+#[test]
+fn two_sided_tiles_are_warned_of() {
+    let mut s = session(612.0, 792.0, 1);
+    for (tile, paper, duplex, says) in [
+        ("auto", "a6", "longEdge", true),
+        ("autoJustified", "a6", "shortEdge", true),
+        ("manual", "a6", "longEdge", true),
+        ("auto", "a6", "off", false),
+        ("auto", "a6", "default", false),
+        ("off", "a6", "longEdge", false),
+        ("auto", "tabloid", "longEdge", false),
+    ] {
+        let p = json!({"paper": {"size": paper}, "scaling": "exact", "tile": {"mode": tile}, "duplex": duplex});
+        let (_, job) = printed(&mut s, &p);
+        let [layout, summary] = ["file.printLayout", "file.printSummary"].map(|id| s.execute(id, &p).unwrap());
+        for result in [&job, &layout, &summary] {
+            assert_eq!(warned(result, "both sides of the paper"), says, "{p}: {result}");
+        }
+        // Nobody has asked a printer, which on Windows the job itself does.
+        for result in [&layout, &summary].into_iter().chain(cfg!(unix).then_some(&job)) {
+            assert!(warned(result, MARGINS_UNKNOWN), "{p}: {result}");
+        }
+    }
 }
 
 /// Without a key that needs sheets the job is the one it was: the same bytes, scaling and no paper.
@@ -163,6 +345,16 @@ fn wrong_paper_keys_are_refused() {
         (json!({"tileZeroPoint": [1, 1e300]}), "`tileZeroPoint` must be [x, y]"),
         (json!({"thumbnails": {"perSheet": 3}}), "must be one of 2, 4, 6, 9, 12, 16, 20, 25"),
         (json!({"thumbnails": {}}), "must be one of 2, 4"),
+        // `file.exportPdf` has a key of the same name, a switch.
+        (json!({"thumbnails": true}), "`thumbnails` prints several small pages on each sheet: {\"perSheet\": how many}, not true"),
+        (json!({"thumbnails": false}), "`thumbnails` prints several small pages on each sheet"),
+        (json!({"thumbnails": 4}), "`thumbnails` prints several small pages on each sheet"),
+        (json!({"thumbnails": {"perSheet": 4, "columns": 2}}), "unknown `thumbnails.columns`"),
+        (json!({"paper": {"size": "custom", "width": 300, "offset": 300}}), "`paper.offset` leaves no room"),
+        (
+            json!({"paper": {"size": "custom", "width": 300, "offset": 300}, "scaling": "exact", "tile": {"mode": "auto"}}),
+            "`paper.offset` leaves no room",
+        ),
         (json!({"thumbnails": {"perSheet": 4}, "scale": {"width": 50}}), "can't be combined with `scale` or `tile`"),
         (json!({"thumbnails": {"perSheet": 4}, "scaling": "exact", "tile": {"mode": "manual"}}), "can't be combined with `scale` or `tile`"),
         (json!({"thumbnails": {"perSheet": 4}, "colorMode": "separations"}), "each plate needs a sheet of its own"),

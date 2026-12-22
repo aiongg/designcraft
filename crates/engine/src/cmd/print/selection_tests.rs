@@ -29,6 +29,14 @@ fn refusal(s: &mut Session, p: &Value) -> String {
     print_with(s, p, |_, _| panic!("{p} must not spool")).unwrap_err().to_string()
 }
 
+/// How much red the first page of `pdf` shows on white paper, as a square of `side` pixels a side, top row first. The
+/// renderer leaves bare paper transparent.
+fn red_on_paper(pdf: &[u8], side: u32) -> Vec<u8> {
+    let page = designcraft_render::render_pdf_page_checked(pdf, 0, side).unwrap();
+    assert_eq!((u32::from(page.width()), u32::from(page.height())), (side, side));
+    page.data().iter().map(|p| p.r.saturating_add(255 - p.a)).collect()
+}
+
 fn text_frame(s: &mut Session, spread: Value, text: &str) -> Value {
     s.execute("frame.create", &json!({"spread": spread, "rect": [40, 40, 300, 100], "content": "text", "text": text})).unwrap()["id"].clone()
 }
@@ -457,9 +465,7 @@ fn layers_and_non_printing_objects_print_as_asked() {
     }
     let mut glass = |p: Value| {
         let pdf = printed(&mut s, &p).0.remove(0);
-        let page = designcraft_render::render_pdf_page_checked(&pdf, 0, 400).unwrap();
-        let at = 275 * usize::from(page.width()) + 200;
-        page.data()[at].r
+        red_on_paper(&pdf, 400)[275 * 400 + 200]
     };
     assert!(glass(json!({"flatten": "low"})) > 250);
     let flattened = glass(json!({"flatten": "low", "layers": "all"}));
@@ -474,9 +480,8 @@ fn guides_print_when_asked() {
     s.execute("guide.add", &json!({"orientation": "vertical", "position": 100})).unwrap();
     let mut dark = |p: Value| {
         let pdf = printed(&mut s, &p).0.remove(0);
-        let page = designcraft_render::render_pdf_page_checked(&pdf, 0, 1600).unwrap();
-        let row = 200 * 4 * usize::from(page.width());
-        page.data()[row..row + 1600].iter().enumerate().filter(|(_, p)| p.r < 250).map(|(x, _)| x / 4).collect::<Vec<_>>()
+        let row = 200 * 4 * 1600;
+        red_on_paper(&pdf, 1600)[row..row + 1600].iter().enumerate().filter(|(_, red)| **red < 250).map(|(x, _)| x / 4).collect::<Vec<_>>()
     };
     assert!(dark(json!({})).is_empty());
     assert!(dark(json!({"guides": {"rulers": true}})).iter().any(|x| (99..=101).contains(x)));

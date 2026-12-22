@@ -80,9 +80,9 @@ pub(super) struct SummaryCx<'a> {
     pub(super) jobs: &'a Jobs,
     /// The PDF pages of the jobs together: a spread is one when spreads print.
     pub(super) sheets: &'a [PageSheet],
-    /// How many sheets of paper they take and what the user should know of them, when the engine makes them and that needs
-    /// no answer of the printer.
-    pub(super) laid: Option<(usize, Vec<String>)>,
+    /// How many sheets of paper they take, where that needs no answer of the printer, and what the user should know of them,
+    /// when the engine makes them.
+    pub(super) laid: Option<(Option<usize>, Vec<String>)>,
 }
 
 impl SummaryCx<'_> {
@@ -106,6 +106,9 @@ const GROUPS: &[(&str, &str, Lines)] = &[
     ("colorManagement", "Color Management", lines_color_management),
     ("advanced", "Advanced", lines_advanced),
 ];
+
+/// Said instead of a number of sheets that only the printer's answer would settle.
+const COUNT_UNKNOWN: &str = "The number of sheets of paper isn't given: it depends on the printer's paper and margins, which are not known";
 
 /// `file.printSummary`. The parameters are read by the functions `file.print` reads them with, in the
 /// same order, so what that command refuses is refused here with its message.
@@ -142,7 +145,12 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
             count += plan.sheets.len();
             warnings.extend(plan.warnings);
         }
-        laid = Some((count, warnings));
+        laid = Some((on_paper.count_known().then_some(count), warnings));
+    } else if keys.tiled() {
+        laid = Some((None, Vec::new()));
+    }
+    if let Some((None, warnings)) = &mut laid {
+        warnings.push(COUNT_UNKNOWN.to_owned());
     }
     let mut sheets = Vec::new();
     for (_, pages) in &jobs.list {
@@ -268,7 +276,7 @@ fn lines_setup(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     lines.extend(keys.position_label().map(|position| Line::new("position", "Page Position", position)));
     lines.extend(keys.tile_label(measure).map(|tile| Line::new("tile", "Tile", tile)));
     lines.extend(keys.thumbnails_label().map(|thumbnails| Line::new("thumbnails", "Thumbnails", thumbnails)));
-    if let Some((count, _)) = &cx.laid {
+    if let Some((Some(count), _)) = &cx.laid {
         // A plate without ink on a page doesn't print, which only making it shows.
         let label = if cx.checked.separation.pages == Pages::Plates { "Sheets of paper, at most" } else { "Sheets of paper" };
         lines.push(Line::new("sheets", label, count.to_string()));
