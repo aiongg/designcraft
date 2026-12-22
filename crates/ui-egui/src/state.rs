@@ -14,6 +14,8 @@ pub struct ImportRequest {
     /// The frame whose picture a "place" replaces, whatever is selected and whatever File › Place
     /// Options say (Replace Image). `None`: as File › Place places.
     pub frame: Option<u64>,
+    /// The files' import options are asked for, whatever File › Place Options say (Place with Import Options…).
+    pub options: bool,
     /// File names wanted, lower case (Relink to Folder: the missing graphics' names), so the host
     /// reads only those from a chosen folder. Empty: any.
     pub wanted: Vec<String>,

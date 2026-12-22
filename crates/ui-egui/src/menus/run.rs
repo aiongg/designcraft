@@ -75,65 +75,6 @@ fn toggle_tabs_panel(app: &mut DesignApp) {
     }
 }
 
-/// Is the file at `path` a workbook: by its name (`.xlsx`, `.xls`, `.ods`), or, for a name that says nothing about its
-/// format, by its content, as the importer tells?
-fn is_spreadsheet_path(app: &DesignApp, path: &str) -> bool {
-    if designcraft_textimport::is_spreadsheet(path, &[]) {
-        return true;
-    }
-    if craft_file_formats::detect(path, &[]).is_some() {
-        return false;
-    }
-    app.services.read.as_ref().and_then(|read| read(path).ok()).is_some_and(|bytes| designcraft_textimport::is_spreadsheet(path, &bytes))
-}
-
-/// Opens Spreadsheet Import Options on the workbook at `path`, with the reference application's choices: the first
-/// visible worksheet and its used range, a formatted table, 3 decimal places and the typographer's quotes preference.
-/// A workbook `place.sheets` can't read gets the alert a failed File › Place gets.
-fn spreadsheet_import_options(app: &mut DesignApp, path: &str) -> Result<Value, String> {
-    let info = match app.run("place.sheets", json!({"path": path})) {
-        Ok(v) => v,
-        Err(e) => {
-            let file = std::path::Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().to_string());
-            app.ui.dialog = Some(crate::dialogs::Dialog::new("alert", json!({"title": "Can't Place the File", "file": file, "message": e})));
-            return Err(e);
-        }
-    };
-    let sheets = info["sheets"].as_array().cloned().unwrap_or_default();
-    let first = sheets.iter().find(|s| s["hidden"] != true).or(sheets.first());
-    let sheet = first.and_then(|s| s["name"].as_str()).unwrap_or_default();
-    let range = first.and_then(|s| s["usedRange"].as_str()).unwrap_or_default();
-    let can_hidden = info["hiddenCells"] == true;
-    let can_pictures = info["pictures"] == true;
-    app.ui.dialog = Some(crate::dialogs::Dialog::new(
-        "spreadsheetImportOptions",
-        json!({
-            "path": path,
-            "format": info["format"],
-            "sheets": sheets,
-            "names": info["names"],
-            "canFormat": info["formatting"] == true,
-            "canPictures": can_pictures,
-            "canHidden": can_hidden,
-            "sheet": sheet,
-            "range": range,
-            // A format that can't tell hidden rows places them all, and the disabled box says so.
-            "hidden": !can_hidden,
-            "table": designcraft_doc::SheetTable::Formatted.name(),
-            "tableStyle": designcraft_doc::BASIC_TABLE,
-            "align": designcraft_doc::SheetAlign::Current.name(),
-            "pictures": can_pictures,
-            "decimals": 3,
-            "quotes": app.session.prefs.typographers_quotes,
-        }),
-    ));
-    // The workbook places into the document active now; OK in another one is refused.
-    if let Some(d) = app.ui.dialog.as_mut() {
-        d.document = app.session.active().map(|st| (st.uid, st.identity_epoch));
-    }
-    Ok(Value::Null)
-}
-
 /// Asks for a file to open for `purpose`, then runs the UI command `id` again with `p` and the
 /// chosen file under `key`.
 #[track_caller]
@@ -466,27 +407,16 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             crate::dialogs::open_contact_sheet(app);
             Ok(Value::Null)
         }
-        "app.placeWithOptions" => {
-            // Word/RTF Import Options: style mapping and conflicts before the text lands; Spreadsheet
-            // Import Options: the worksheet, cells and look of a workbook. Any other file is placed as
-            // File › Place does, so a multi-page PDF asks which page.
-            let Some(path) = p.get("path").and_then(Value::as_str) else { return Some(rerun_with_path(app, "place", id, p, "path")) };
-            if is_spreadsheet_path(app, path) {
-                return Some(spreadsheet_import_options(app, path));
-            }
-            if !matches!(craft_file_formats::detect(path, &[]), Some(craft_file_formats::Format::Docx | craft_file_formats::Format::Rtf)) {
-                return Some(app.place_path(path, false));
-            }
-            let info = match app.run("place.styles", json!({"path": path})) {
-                Ok(v) => v,
-                Err(e) => return Some(Err(e)),
-            };
-            app.ui.dialog = Some(crate::dialogs::Dialog::new(
-                "importOptions",
-                json!({"path": path, "styles": info["paragraph"], "charStyles": info["character"], "conflicts": info["conflicts"], "styleConflicts": "useExisting", "removeStyles": false, "map": {}}),
-            ));
-            Ok(Value::Null)
-        }
+        // Word and RTF: style mapping and conflicts before the text lands; workbooks: the worksheet, cells and look;
+        // graphics: pages, crop and what else their format offers.
+        "app.placeWithOptions" => match (p.get("path").and_then(Value::as_str), p.get("paths").and_then(Value::as_array)) {
+            (Some(path), _) => app.place_with_options(vec![path.to_string()]),
+            (None, Some(paths)) => match paths.iter().map(|v| v.as_str().map(str::to_string)).collect::<Option<Vec<_>>>() {
+                None => Err("app.placeWithOptions: every entry of paths must be a string".into()),
+                Some(paths) => app.place_with_options(paths),
+            },
+            (None, None) => app.pick_with_options(),
+        },
         "app.save" | "app.saveDialog" if app.services.download.is_some() => download_document(app, Box::new(|_| Ok(Value::Null))),
         "app.save" => {
             if app.session.active().is_some_and(|d| d.path.is_some()) {
@@ -1249,18 +1179,10 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             Ok(Value::Null)
         }
         "app.pdfPage" => {
-            let info = match app.session.execute("object.pdfPageInfo", &json!({})) {
-                Ok(v) => v,
-                Err(e) => return Some(Err(e.to_string())),
-            };
-            let (ids, target, revision) = match app.session.active() {
-                Some(d) => (d.selection.items.iter().map(|id| id.0).collect::<Vec<_>>(), Some(d.uid), Some(d.revision)),
-                None => (Vec::new(), None, None),
-            };
-            app.ui.dialog = Some(crate::dialogs::Dialog::new(
-                "pdfImport",
-                json!({"replace": true, "page": info["page"].as_u64().unwrap_or(1).to_string(), "pages": info["pages"], "crop": info["crop"], "artboards": info["artboards"], "ids": ids, "target": target, "revision": revision}),
-            ));
+            match crate::dialogs::graphic_import::placed_page_dialog(app) {
+                Ok(d) => app.ui.dialog = Some(d),
+                Err(e) => return Some(Err(e)),
+            }
             Ok(Value::Null)
         }
         "view.rotateSpread" => {

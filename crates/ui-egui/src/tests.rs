@@ -1454,8 +1454,8 @@ fn graphics_dropped_on_a_line_leave_the_line_alone() {
     assert!(canvas::drop_frame(&app, Some(on_line)).is_none(), "a line is no frame");
     let (first, second) = (dropped_png("drop-on-line-first"), dropped_png("drop-on-line-second"));
     let mut frame_free = true;
-    app.place_dropped(&first.to_string_lossy(), Some(on_line), &mut frame_free).unwrap();
-    app.place_dropped(&second.to_string_lossy(), Some(on_line), &mut frame_free).unwrap();
+    app.place_dropped(&first.to_string_lossy(), Some(on_line), &mut frame_free, false).unwrap();
+    app.place_dropped(&second.to_string_lossy(), Some(on_line), &mut frame_free, false).unwrap();
     let _ = (std::fs::remove_file(&first), std::fs::remove_file(&second));
     let d = &app.session.doc().unwrap().doc;
     assert_eq!(d.spreads[0].items.len(), 3, "the line and the two images");
@@ -1483,9 +1483,9 @@ fn only_the_first_graphic_of_a_drop_fills_the_frame() {
     let (mut app, frame, inside, _) = app_with_drop_frame();
     let (first, second) = (dropped_png("dropfirst"), dropped_png("dropsecond"));
     let mut frame_free = true;
-    let a = app.place_dropped(&first.to_string_lossy(), Some(inside), &mut frame_free);
+    let a = app.place_dropped(&first.to_string_lossy(), Some(inside), &mut frame_free, false);
     assert!(!frame_free, "the first graphic took the frame");
-    let b = app.place_dropped(&second.to_string_lossy(), Some(inside), &mut frame_free);
+    let b = app.place_dropped(&second.to_string_lossy(), Some(inside), &mut frame_free, false);
     let _ = (std::fs::remove_file(&first), std::fs::remove_file(&second));
     assert_eq!(a.unwrap()["id"].as_u64(), Some(frame));
     assert_ne!(b.unwrap()["id"].as_u64(), Some(frame), "the second graphic doesn't replace the first");

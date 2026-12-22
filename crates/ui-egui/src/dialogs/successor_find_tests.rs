@@ -431,6 +431,7 @@ fn find_scope_form_native_pdf_replacement_releases_bounds() {
     std::fs::write(&path, crate::browser_import_tests::pdf()).unwrap();
     for dismissal in ["Cancel", "Escape", "control"] {
         let (mut app, ctx, screen, sid) = scope_dialog();
+        app.ui.place_options.show_import_options = true;
         let picked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let read = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let seen_pick = picked.clone();
@@ -457,16 +458,15 @@ fn find_scope_form_native_pdf_replacement_releases_bounds() {
         scope_control(&mut app, &ctx, "engine.execute", json!({"command": "file.place", "params": {}}));
         app.settle_dialogs();
         assert_eq!(picked.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert_eq!(read.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(read.load(std::sync::atomic::Ordering::SeqCst), 0, "the engine reads the file it inspects");
         let dialog = app.ui.dialog.as_ref().unwrap();
-        assert_eq!(dialog.id, "pdfImport");
+        assert_eq!(dialog.id, "graphicImport");
         assert_eq!(dialog.s("path"), path.to_string_lossy());
         assert_eq!(dialog.fields["pages"], 3);
         assert_eq!(dialog.s("page"), "1");
-        assert!(!dialog.b("async"));
         assert_eq!(dialog.fields["target"], json!(before.uid));
         assert!(app.session.ui_requests.is_empty());
-        assert!(app.pending_pdf.is_none());
+        assert!(app.imports.asking_name().is_some());
         assert_eq!((app.session.active_index(), app.session.documents().len()), active);
         scope_state_unchanged(&app, &before);
         settle(&mut app);
@@ -492,9 +492,9 @@ fn find_scope_form_native_pdf_replacement_releases_bounds() {
             _ => panic!("known dismissal"),
         }
         assert!(app.ui.dialog.is_none());
-        assert!(app.pending_pdf.is_none());
+        assert!(app.imports.is_empty());
         assert_eq!(picked.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert_eq!(read.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(read.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert_eq!((app.session.active_index(), app.session.documents().len()), active);
         scope_state_unchanged(&app, &before);
         let p = json!({"find": "red", "change": "blue", "scope": "selection"});

@@ -18,6 +18,7 @@ pub(crate) mod file_dialogs;
 mod files;
 mod frame;
 mod ime;
+pub(crate) mod import_queue;
 mod input;
 mod keys;
 pub(crate) mod link_open;
@@ -106,8 +107,8 @@ impl DesignApp {
             panels
         };
         DesignApp {
-            pending_pdf: None,
-            pending_pdf_rest: Vec::new(),
+            imports: Default::default(),
+            import_preview: None,
             #[cfg(not(target_arch = "wasm32"))]
             file_dialogs: file_dialogs::new_dialogs(dialog_wake.clone()),
             #[cfg(not(target_arch = "wasm32"))]
