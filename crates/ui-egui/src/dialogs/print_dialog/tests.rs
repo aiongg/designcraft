@@ -327,6 +327,7 @@ fn save_keeps_the_settings_and_the_dialog_opens_on_them() {
     kit::click(&mut h, CHECK, "Collate", 0);
     kit::click(&mut h, RADIO, "Range:", 0);
     kit::type_and_commit_named_like(&mut h, "Pages", 0, "2-3");
+    assert_eq!(print_params(kit::draft(&h))["pages"], "2-3");
     kit::click(&mut h, BUTTON, "Save", 0);
     assert!(h.state().ui.dialog.is_none(), "Save closes the dialog");
     assert!(kit::journal(&h, "file.print").is_empty(), "nothing is printed");

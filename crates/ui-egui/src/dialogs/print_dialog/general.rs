@@ -70,7 +70,9 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
         Param::new("copies", tr("Copies:"), ParamKind::int(Some(1), Some(999), 1)),
         Param::new("collate", tr("Collate"), ParamKind::bool(true)),
         Param::new("range", tr("Pages:"), choice(lang, &ranges, ParamKind::radio)),
-        Param::new("pages", tr("Pages:"), ParamKind::text("1")).under_option("range").beside_previous().hide_caption().enabled_when("range", "range"),
+        // Under the option, not beside it: craft-libs can lose the radio of an option with a row beside it, and the click on
+        // it. `beside_previous` comes back once the pinned craft-libs builds that radio in every run of its body.
+        Param::new("pages", tr("Pages:"), ParamKind::text("1")).under_option("range").hide_caption().enabled_when("range", "range"),
     ];
     if !layouts.is_empty() {
         rows.push(layouts_row(tr("Layouts:"), layouts).enabled_when("range", "layouts"));
