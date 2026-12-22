@@ -3,7 +3,7 @@
 use designcraft_engine::cmd::PrintFailure;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::NodeT as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::json;
 
 use super::super::table_layout_kit as kit;
@@ -74,10 +74,7 @@ fn a_job_the_queue_refused_can_be_reported_or_saved() {
     assert!(says(&h, &format!("Error: {message}")));
 
     let mut copied = Vec::new();
-    let at = {
-        let mut found = h.query_all_by_label("Copy details").filter(|node| node.accesskit_node().role() == Role::Button);
-        found.next().expect("the Copy details button").rect().center()
-    };
+    let at = kit::centre_containing(&h, BUTTON, "Copy details", 0);
     kit::event(&mut h, egui::Event::PointerMoved(at));
     for pressed in [true, false] {
         kit::event(&mut h, egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
