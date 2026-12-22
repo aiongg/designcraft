@@ -288,20 +288,7 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
             placed_from.insert(it.id, (placed.page, from));
             moves.push((i, m * Affine::translate(-carried), follow));
         }
-        moves.retain(|(_, m, follow)| *m != Affine::IDENTITY || *follow != Affine::IDENTITY);
-        if moves.is_empty() {
-            continue;
-        }
-        let Some(sp) = d.spread_mut(r) else { continue };
-        for (i, m, follow) in moves {
-            let Some(it) = sp.items.get_mut(i) else { continue };
-            let it = Arc::make_mut(it);
-            if m == follow {
-                it.xf = m * it.xf;
-            } else {
-                transform_item(it, m, follow, &held);
-            }
-        }
+        apply_moves(d, r, moves, &held);
     }
     if opts.adjust_font_size {
         report.scaled_text = super::margins::scale_stories(d, frames, opts.font_limits, &held);
@@ -314,6 +301,25 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
     count_changes(d, &placed_from, &pages, &mut report);
     clear_pasteboard(d, before, &pages, &held, &mut report);
     Ok(report)
+}
+
+/// Moves objects of spread `r`, by index: each by its first transform, and what is locked in it by
+/// the second.
+fn apply_moves(d: &mut Document, r: SpreadRef, mut moves: Vec<(usize, Affine, Affine)>, held: &Held) {
+    moves.retain(|(_, m, follow)| *m != Affine::IDENTITY || *follow != Affine::IDENTITY);
+    if moves.is_empty() {
+        return;
+    }
+    let Some(sp) = d.spread_mut(r) else { return };
+    for (i, m, follow) in moves {
+        let Some(it) = sp.items.get_mut(i) else { continue };
+        let it = Arc::make_mut(it);
+        if m == follow {
+            it.xf = m * it.xf;
+        } else {
+            transform_item(it, m, follow, held);
+        }
+    }
 }
 
 /// Counts the placed objects that are now of another size, or elsewhere on their page.
