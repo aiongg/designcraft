@@ -474,7 +474,8 @@ fn generated_edits_leave_each_override_with_what_it_follows() {
                 (6, _) if value != offsets[page] => {
                     log.push(format!("offset {value} on {page}"));
                     let before = doc(&s).clone();
-                    run(&mut s, "layout.parentOffset", json!({"pages": [[2, 4][page]], "x": value * 10}));
+                    let on = [2, 4][page];
+                    run(&mut s, "layout.parentOffset", json!({"pages": [on], "x": value * 10}));
                     run(&mut s, "edit.undo", json!({}));
                     assert!(before == *doc(&s), "case {case}: one undo step\n{log:#?}");
                     run(&mut s, "edit.redo", json!({}));
