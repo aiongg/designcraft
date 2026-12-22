@@ -52,6 +52,9 @@ impl<'a> Ex<'a> {
         if !master {
             el.set("BindingLocation", sp.pages.iter().filter(|p| p.side == PageSide::Left).count());
             el.set("AllowPageShuffle", bool_s(sp.allow_shuffle));
+            if sp.hidden {
+                el.set("SpreadHidden", bool_s(true));
+            }
         }
         // View › Rotate Spread is the rotation part of the spread's transform; pages and items stay in
         // unrotated spread coordinates.

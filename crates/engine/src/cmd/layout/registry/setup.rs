@@ -92,6 +92,11 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                         let assigned = assign_items(d, &before);
                         (before, assigned)
                     });
+                    // The pages that shuffle: turning facing pages on or off regroups lone pages, and
+                    // in a document whose pages don't shuffle no other page starts to.
+                    let shuffled: Option<std::collections::HashSet<designcraft_doc::PageId>> = (p.get("facingPages").is_some()
+                        && !d.settings.shuffle_pages)
+                        .then(|| d.spreads.iter().filter(|sp| sp.allow_shuffle).flat_map(|sp| sp.pages.iter().map(|pg| pg.id)).collect());
                     if let Some(f) = p.get("facingPages").and_then(Value::as_bool) {
                         d.settings.facing_pages = f;
                         if !f {
@@ -198,6 +203,11 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                         adjust_layout_repaginated(d, &item_before, &guide_before, &assigned);
                     } else {
                         d.repaginate();
+                    }
+                    if let Some(shuffled) = shuffled {
+                        for sp in d.spreads.iter_mut().filter(|sp| sp.allow_shuffle && !sp.pages.iter().any(|pg| shuffled.contains(&pg.id))) {
+                            std::sync::Arc::make_mut(sp).allow_shuffle = false;
+                        }
                     }
                     for (si, pi, old, guides) in liquid_before {
                         crate::cmd::liquid::apply_judging_guides_at(d, designcraft_doc::SpreadRef::Doc(si), pi, old, Some(guides));

@@ -578,7 +578,7 @@ impl Document {
             return Err(DocError::Invalid(format!("no spread {si}")));
         }
         for si in spreads {
-            if let Some(sp) = self.spreads.get_mut(*si) {
+            if let Some(sp) = self.spreads.get_mut(*si).filter(|sp| sp.allow_shuffle != allow) {
                 Arc::make_mut(sp).allow_shuffle = allow;
             }
         }

@@ -184,12 +184,13 @@ impl<'r> Importer<'r> {
         } else {
             None
         };
+        let hidden = !master && model_spread.values.boolean("SpreadHidden") == Some(true);
         for p in &mut out_pages {
             if master {
                 p.parent = None;
             }
         }
-        Spread { id, pages: out_pages, items: items.into(), parent, allow_shuffle: model_spread.allow_shuffle(), hidden: false }
+        Spread { id, pages: out_pages, items: items.into(), parent, allow_shuffle: model_spread.allow_shuffle(), hidden }
     }
 
     /// Override pairs of the parent spread at `index` in `self.parents`, read from `model_spread`.
