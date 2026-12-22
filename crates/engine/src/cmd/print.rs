@@ -3,6 +3,8 @@
 use super::{CommandSpec, cmd, has_doc};
 
 pub(crate) mod bitmap;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod book;
 pub(crate) mod color;
 pub(crate) mod graphics;
 #[cfg(not(target_arch = "wasm32"))]
@@ -37,6 +39,11 @@ pub(crate) use job::build_job;
 #[cfg(not(target_arch = "wasm32"))]
 pub use job::job_options;
 pub(crate) use order::PageOrder;
+
+/// The queries of a print work on the active document, or with `documents` on the open book.
+fn has_doc_or_book(s: &crate::Session) -> std::result::Result<(), String> {
+    if s.book.is_some() { Ok(()) } else { has_doc(s) }
+}
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -84,8 +91,8 @@ pub fn specs() -> Vec<CommandSpec> {
             "Print Summary",
             [],
             None,
-            "{…the parameters of file.print} → {groups: [{id, label, lines: [{key, label, value}]}], warnings: [text]}: the settings file.print would run with, in English and in the document's ruler unit, grouped as the Print dialog's sections (id: printer, general, setup, marksAndBleed, output, advanced). Reads the parameters as file.print does and refuses what it refuses, except a paper the queue doesn't offer; exports and sends nothing",
-            has_doc,
+            "{documents?: [indices] (of the open book: describes book.print of them, not a print of the active document), …the parameters of file.print} → {groups: [{id, label, lines: [{key, label, value}]}], warnings: [text]}: the settings file.print would run with, in English and in the document's ruler unit, grouped as the Print dialog's sections (id: printer, general, setup, marksAndBleed, output, advanced). Reads the parameters as file.print does and refuses what it refuses, except a paper the queue doesn't offer; exports and sends nothing. With documents, lengths are in the ruler unit of the first document that prints, and warnings starts with what book.print says of the files",
+            has_doc_or_book,
             summary::print_summary
         ),
         cmd!(
@@ -102,8 +109,8 @@ pub fn specs() -> Vec<CommandSpec> {
             "Print Layout",
             [],
             None,
-            "{…the parameters of file.print, previewSheet?: 1 (the sheet to lay out, 1-based; past either end the nearest one), paperSize?: [width, height] (pt; the paper, without asking the printer; default the paper `media` of the printer, else its default paper), imageable?: [left, top, right, bottom] (pt; the edges the printer can't print on; default what the printer reports)} → {outputMode: composite|gray|rgb|cmyk|separations, flip: {horizontal, vertical} (the pages are turned over, and their rects with them), paper: {width, height, source: printer|document (document: no paper is known, so it is the sheet's own size), label}, imageable: null|{left, top, right, bottom}, sheets: [{number, pages: [names], positions: [1-based; of parent pages, among those printed], pageBoxes: [rect of each page], trim, bleed, marks: null|rect, slug: null, content (the PDF's page box), scale, tiles: null, thumbnails: null, overflow: [rects of what falls outside the paper or the printable area]}] (only the sheet asked for), sheetCount (of pages or spreads: each prints once per plate with separations), pageCount, skippedHidden, skippedBlank, sizes, warnings: [text], custom: null}: where file.print's sheets land on the paper, each rect [x, y, width, height] in points from the paper's top left corner. Refuses the parameters file.print refuses, but finds nothing that only the export would; exports and sends nothing. Naming a printer without paperSize asks it for its papers, which may take a while",
-            has_doc,
+            "{documents?: [indices] (of the open book: lays out book.print of them, not a print of the active document), …the parameters of file.print, previewSheet?: 1 (the sheet to lay out, 1-based; past either end the nearest one), paperSize?: [width, height] (pt; the paper, without asking the printer; default the paper `media` of the printer, else its default paper), imageable?: [left, top, right, bottom] (pt; the edges the printer can't print on; default what the printer reports)} → {outputMode: composite|gray|rgb|cmyk|separations, flip: {horizontal, vertical} (the pages are turned over, and their rects with them), paper: {width, height, source: printer|document (document: no paper is known, so it is the sheet's own size), label}, imageable: null|{left, top, right, bottom}, sheets: [{number, pages: [names], positions: [1-based; of parent pages, among those printed], pageBoxes: [rect of each page], trim, bleed, marks: null|rect, slug: null, content (the PDF's page box), scale, tiles: null, thumbnails: null, overflow: [rects of what falls outside the paper or the printable area]}] (only the sheet asked for), sheetCount (of pages or spreads: each prints once per plate with separations), pageCount, skippedHidden, skippedBlank, sizes, document: null|{index, name} (with documents, the first one that prints: the sheets are its own), warnings: [text], custom: null}: where file.print's sheets land on the paper, each rect [x, y, width, height] in points from the paper's top left corner. Refuses the parameters file.print refuses, but finds nothing that only the export would; exports and sends nothing. Naming a printer without paperSize asks it for its papers, which may take a while",
+            has_doc_or_book,
             layout::print_layout
         ),
     ]

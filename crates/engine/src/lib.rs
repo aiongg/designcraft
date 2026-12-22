@@ -927,6 +927,12 @@ pub struct Session {
     /// its length or modified time changes.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) book_members: std::collections::HashMap<std::path::PathBuf, cmd::book::MemberInfo>,
+    /// What `book.print` and the Print dialog read of the book's documents.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) book_pages: cmd::BookPages,
+    /// The native print dialog's settings for a book printed while no document is open.
+    #[cfg(windows)]
+    staged_print_driver_settings: StagedPrintDriverSettings,
     /// Content Collector conveyor: collected objects as snippets (name, bytes).
     pub conveyor: Vec<(String, Vec<u8>)>,
     /// New Document's Preview: the preview document's uid and the uid of the document that was
@@ -1017,6 +1023,10 @@ impl Session {
             pending_book_toc: None,
             #[cfg(not(target_arch = "wasm32"))]
             book_members: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            book_pages: Default::default(),
+            #[cfg(windows)]
+            staged_print_driver_settings: Default::default(),
             untitled: 0,
             new_document_preview: None,
             user_dictionaries: Arc::default(),

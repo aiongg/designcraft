@@ -80,7 +80,11 @@ pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
     })
 }
 
-fn layout(s: &Session, given: &Value) -> Result<Value> {
+fn layout(s: &mut Session, given: &Value) -> Result<Value> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if given.get("documents").is_some() {
+        return super::book::print_layout(s, given);
+    }
     let p = &selection::params(s, given)?;
     let doc = &selection::printed_document(&s.doc()?.doc, p)?;
     let colors = ColorPlan::parse("file.print", p)?;
@@ -89,6 +93,21 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
     let job = build_job("file.print", p, String::new(), craft_print::backend())?;
     let film = run::check(p, &job)?.separation.film;
     let (sheets, jobs) = job_sheets(doc, p, &opts, &order)?;
+    describe(doc, p, &Laid { colors: &colors, job: &job, film, sheets: &sheets, jobs: &jobs })
+}
+
+/// The sheets of a print, and the settings that place them on the paper.
+pub(super) struct Laid<'a> {
+    pub(super) colors: &'a ColorPlan,
+    pub(super) job: &'a craft_print::Job,
+    pub(super) film: Film,
+    pub(super) sheets: &'a [PageSheet],
+    pub(super) jobs: &'a Jobs,
+}
+
+/// The layout of the sheet that `p` shows of those of `doc`.
+pub(super) fn describe(doc: &Document, p: &Value, laid: &Laid<'_>) -> Result<Value> {
+    let Laid { colors, job, film, sheets, jobs } = *laid;
     let shown = shown_sheet(p, sheets.len())?;
     let sheet = sheets.get(shown).ok_or_else(|| bad(ID, "nothing to print"))?;
     let given_paper = paper(p)?;
@@ -106,7 +125,7 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
     };
     let imageable = given_paper.as_ref().and_then(|paper| paper.printable().and(paper.margins));
     Ok(json!({
-        "outputMode": output_mode(&colors),
+        "outputMode": output_mode(colors),
         "flip": {"horizontal": film.horizontal, "vertical": film.vertical},
         "paper": paper,
         "imageable": imageable.map(|[left, top, right, bottom]| json!({"left": left, "top": top, "right": right, "bottom": bottom})),
@@ -116,6 +135,8 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
         "skippedHidden": jobs.skipped_hidden,
         "skippedBlank": jobs.skipped_blank.iter().map(|&page| selection::position(doc, page)).collect::<Vec<_>>(),
         "sizes": jobs.sizes,
+        // Of a book print, the document these are the sheets of.
+        "document": null,
         "warnings": warnings,
         // PRT-P05: the limits and offsets of a custom paper size.
         "custom": null,

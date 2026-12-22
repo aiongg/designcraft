@@ -73,7 +73,7 @@ fn has_book(s: &Session) -> std::result::Result<(), String> {
     if s.book.is_some() { Ok(()) } else { Err("no book open".into()) }
 }
 
-fn no_book() -> EngineError {
+pub(super) fn no_book() -> EngineError {
     bad("book", "no book open")
 }
 
@@ -135,7 +135,7 @@ fn save_unless_changed(_: &Book, _: &[u8]) -> Result<Vec<u8>> {
 
 /// A chapter's file, resolved against the book's file. A chapter on another computer (other than
 /// the book's own network share) or a device is not opened ([`crate::io::document_path`]).
-fn chapter(b: &Book, path: &str) -> Result<String> {
+pub(super) fn chapter(b: &Book, path: &str) -> Result<String> {
     crate::io::document_path(path, Some(std::path::Path::new(&b.path)))
         .map(|p| p.to_string_lossy().into_owned())
         .map_err(|why| EngineError::Other(format!("{path}: {why}")))
@@ -358,7 +358,7 @@ fn load(path: &str) -> Result<designcraft_doc::Document> {
 
 /// [`load`], an IDML chapter's glyph bullets looked up in the fonts of `font_scope` too (its
 /// Document Fonts, [`super::file::document_fonts`]).
-fn load_in(path: &str, font_scope: u32) -> Result<designcraft_doc::Document> {
+pub(super) fn load_in(path: &str, font_scope: u32) -> Result<designcraft_doc::Document> {
     #[cfg(not(target_arch = "wasm32"))]
     let bytes = crate::io::read_file(path).map_err(EngineError::Other)?;
     #[cfg(target_arch = "wasm32")]
@@ -387,7 +387,7 @@ fn from_loaded(path: &str, bytes: &[u8], font_scope: u32) -> Result<designcraft_
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-const MAX_BATCH_CHAPTERS: usize = 4096;
+pub(super) const MAX_BATCH_CHAPTERS: usize = 4096;
 
 /// Refuse an update of more chapters than a batch takes. The commands ask this before
 /// [`written_outside`], which looks up every chapter on disk.
@@ -420,7 +420,7 @@ const MAX_BOOK_PDF_BYTES: usize = 512 << 20;
 /// and chapters that share nothing have no reason to dedupe at all, so the assumption is not
 /// established in general. This is a retained-chapter byte limit, not a guaranteed peak (noted in
 /// review).
-const MAX_BOOK_CHAPTER_BYTES: usize = MAX_BOOK_PDF_BYTES / 3;
+pub(super) const MAX_BOOK_CHAPTER_BYTES: usize = MAX_BOOK_PDF_BYTES / 3;
 
 /// The two figures have to move together: if the chapters' budget is ever raised without the peak
 /// it is a third of, the export silently goes back to reaching three times what it allows, and
@@ -654,7 +654,7 @@ fn refresh_toc(s: &mut Session, p: &Value) -> Result<Value> {
         Err(bad("book.refreshToc", "books need a file system"))
     }
 }
-fn toc_freshness(s: &Session, p: &Value) -> Result<Value> {
+pub(super) fn toc_freshness(s: &Session, p: &Value) -> Result<Value> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         Ok(toc::freshness(s, p.get("check").and_then(Value::as_bool) != Some(false)))
@@ -794,13 +794,14 @@ mod manifest_tests;
 #[path = "book/member_tests.rs"]
 mod member_tests;
 
-/// `book.exportPdf` options a merge of several chapters would silently lose.
-fn refuse_unmergeable(p: &Value) -> Result<()> {
+/// Refuses the PDF options of `p` that a merge of several chapters would silently lose, as command `id`. With
+/// `keeps_standard` a standard is let through: its colours and flattening stay in the merged pages.
+pub(super) fn refuse_unmergeable(id: &str, p: &Value, keeps_standard: bool) -> Result<()> {
     let on = |k: &str| p.get(k).and_then(Value::as_bool) == Some(true);
     let given = |k: &str| p.get(k).is_some_and(|v| !v.is_null());
     let standard = str_param(p, "standard").and_then(designcraft_pdf::Standard::parse).unwrap_or_default();
     let lost = [
-        ("standard", standard != designcraft_pdf::Standard::None),
+        ("standard", !keeps_standard && standard != designcraft_pdf::Standard::None),
         ("tagged", on("tagged")),
         ("media", on("media")),
         ("author", given("author")),
@@ -812,7 +813,7 @@ fn refuse_unmergeable(p: &Value) -> Result<()> {
         ("advanceSeconds", p.get("advanceSeconds").and_then(Value::as_f64).is_some_and(|s| s > 0.0)),
     ];
     match lost.iter().find(|l| l.1) {
-        Some((name, _)) => Err(bad("book.exportPdf", format!("`{name}` isn't supported when pages of several chapters are merged"))),
+        Some((name, _)) => Err(bad(id, format!("`{name}` isn't supported when pages of several chapters are merged"))),
         None => Ok(()),
     }
 }
@@ -866,7 +867,7 @@ pub fn export_merges(counts: &[usize], p: &Value) -> Result<bool> {
 /// The refusal `book.exportPdf` would give `p` for chapters of `counts` pages because it merges chapters, before any
 /// chapter is read. A range that does not parse is not this check's to report: the export itself says so.
 pub fn check_export_merge(counts: &[usize], p: &Value) -> Result<()> {
-    if export_merges(counts, p).unwrap_or(false) { refuse_unmergeable(&super::export::book_params(p, true)?) } else { Ok(()) }
+    if export_merges(counts, p).unwrap_or(false) { refuse_unmergeable("book.exportPdf", &super::export::book_params(p, true)?, false) } else { Ok(()) }
 }
 
 /// Every chapter's PDF, written with `file.exportPdf`'s options, as one file. `pages` counts
@@ -936,7 +937,7 @@ fn export_pdf_inner(
     let p = &resolved;
     super::export::check_pdf_options(s, ID, p, total)?;
     if merge {
-        refuse_unmergeable(p)?;
+        refuse_unmergeable(ID, p, false)?;
     }
     let mut warnings = Vec::new();
     let mut files = Vec::new();
@@ -987,17 +988,23 @@ fn export_pdf_inner(
     if !merge && let Some((bytes, pages)) = files.pop() {
         return Ok((bytes, pages, warnings));
     }
+    let (bytes, pages) = merge_files(files.into_iter().map(|(bytes, _)| bytes), str_param(p, "title"))?;
+    Ok((bytes, pages, warnings))
+}
+
+/// One PDF of the pages of `files` in order, and how many it has.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn merge_files(files: impl Iterator<Item = Vec<u8>>, title: Option<&str>) -> Result<(Vec<u8>, usize)> {
     // Every page's size from one opening of each chapter's PDF (not one per page).
     let files: Vec<(Vec<u8>, Vec<(f32, f32)>)> = files
-        .into_iter()
-        .map(|(bytes, _)| {
+        .map(|bytes| {
             let sizes = designcraft_render::pdf_page_sizes(&bytes).unwrap_or_default().into_iter().map(|(w, h)| (w as f32, h as f32)).collect();
             (bytes, sizes)
         })
         .collect();
     let pages = files.iter().map(|p| p.1.len()).sum();
-    let bytes = designcraft_pdf::merge_pdfs(&files, str_param(p, "title")).map_err(|e| EngineError::Other(e.to_string()))?;
-    Ok((bytes, pages, warnings))
+    let bytes = designcraft_pdf::merge_pdfs(&files, title).map_err(|e| EngineError::Other(e.to_string()))?;
+    Ok((bytes, pages))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1346,7 +1353,7 @@ fn forget_members(s: &mut Session) {
 
 /// A document's name as the Book panel shows it: the stored path's file name.
 #[cfg(not(target_arch = "wasm32"))]
-fn member_name(stored: &str) -> &str {
+pub(super) fn member_name(stored: &str) -> &str {
     std::path::Path::new(stored).file_name().and_then(std::ffi::OsStr::to_str).unwrap_or(stored)
 }
 
@@ -1367,7 +1374,7 @@ fn refuse_unavailable(s: &Session, command: &str, indices: &[usize], before: &st
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn list(s: &mut Session) -> Result<Value> {
+pub(super) fn list(s: &mut Session) -> Result<Value> {
     let b = s.book.as_ref().ok_or_else(no_book)?;
     let mut probed = Vec::with_capacity(b.documents.len());
     for stored in &b.documents {
@@ -1798,6 +1805,17 @@ pub fn specs() -> Vec<CommandSpec> {
         "{allowOutside?: bool} — close all Book documents first; stabilize one configured Entire Book TOC and Book numbering in at most four passes, then save (chapters outside the book's folder only with allowOutside, see book.outsideFolder) → {story, entries, tocs: [{story, entries}], passes, fresh, pendingSave, history}", refresh_available, refresh_toc),
         cmd!(query "book.tocFreshness", "Book Table of Contents Freshness", [], None,
         "{check?: bool} → {configured, fresh, reason?}; read-only validation of saved Book TOC sources, numbering and content. configured is false with fresh false and a reason when the Book could not be checked for an Entire Book table (an unreadable chapter, or a size limit). With check false it only looks for an Entire Book table and returns {configured} without fresh when there is one", has_book, |s, p| toc_freshness(s, p)),
+        cmd!(noundo "book.print", "Print Book…", [], None, "{documents?: [indices] (default every document), …the parameters of file.print (pages, layouts, separateJobs and useDocumentSettings are refused)} — the documents in book order as one print, from their saved files. sequence counts the pages of all of them, blank ones too and hidden ones not; reverseOrder starts at the end of the last document; spreads, parentPages (by name, from the documents that have it), layers, printBlankPages and the inks apply inside each document; separateSizes and pagesPerJob cut the whole print into jobs. A document that is missing or can't be read is refused before anything is made; unsaved changes and old page numbers are warnings. With several documents tagged, author, created and the view options are refused, and the pages keep the colours of a standard but not the standard. preset?: name (its tagging is left out); dryRun?: bool → {printer, copies, pages, skippedHidden, sizes, command, bytes, warnings, graphics, fonts, bitmap, separations (their pages have a document index), proof, colour, jobs, submissions (as file.print), members: [{index, file, pages, skippedHidden, skippedBlank: [1-based pages]}]}", has_book, |s, p| {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                super::print::book::print(s, p)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = (s, p);
+                Err(bad("book.print", "books need a file system"))
+            }
+        }),
         cmd!(noundo "book.exportPdf", "Export Book to PDF…", [], None, "{path?, pages?: \"1-3,5\" or [n] (counted through the book, in book order), pageNumbering?: absolute (section is refused: a book has no single set of sections), preset?: name (a built-in PDF preset, as file.exportPdf; when pages of several chapters are merged, its tagging is left out and a preset with a standard is refused unless standard is given; useDocumentSettings is refused: a book has no single document's settings), …the options of file.exportPdf (bleed, marks, spreads, flatten, compressImages, title; standard, tagged, media, author, created, view, pageLayout, fullScreen, bookmarksPanel and advanceSeconds only when the pages come from one chapter)} — every document in order as one PDF; refused while numberingNeedsUpdate is set (reordered, or an Entire Book table of contents not yet saved: Update Numbering or save it first) and while the Book has an Entire Book table of contents that is out of date, see book.tocFreshness → {path, bytes, pages, warnings} (no path: {base64, …})", has_book, |s, p| {
             let b = s.book.as_ref().ok_or_else(no_book)?;
             // Chapters numbered in an old order print wrong page numbers, with or without a table of contents.

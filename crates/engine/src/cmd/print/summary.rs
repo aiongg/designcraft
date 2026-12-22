@@ -50,8 +50,18 @@ pub(super) struct SummaryCx<'a> {
     pub(super) order: &'a PageOrder,
     pub(super) job: &'a craft_print::Job,
     pub(super) jobs: &'a Jobs,
+    /// The documents of a book, of which `doc` is the first to print.
+    pub(super) book: Option<BookFacts>,
     /// How many PDF pages the jobs have together: a spread is one when spreads print.
     pub(super) sheets: usize,
+}
+
+/// What a print of a book has besides its first document.
+pub(super) struct BookFacts {
+    /// How many documents print.
+    pub(super) documents: usize,
+    /// Every one of them has a bleed set.
+    pub(super) bleed: bool,
 }
 
 impl SummaryCx<'_> {
@@ -79,6 +89,10 @@ const GROUPS: &[(&str, &str, Lines)] = &[
 /// `file.printSummary`. The parameters are read by the functions `file.print` reads them with, in the
 /// same order, so what that command refuses is refused here with its message.
 pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if given.get("documents").is_some() {
+        return super::book::print_summary(s, given);
+    }
     let p = &selection::params(s, given)?;
     let doc = &selection::printed_document(&s.doc()?.doc, p)?;
     let colors = ColorPlan::parse("file.print", p)?;
@@ -95,16 +109,21 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
             designcraft_pdf::sheet_spreads(doc, &sheet_opts).len()
         })
         .sum();
-    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, jobs, sheets };
+    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, jobs, book: None, sheets };
+    describe(&cx)
+}
+
+/// The groups and warnings of the print `cx`.
+pub(super) fn describe(cx: &SummaryCx<'_>) -> Result<Value> {
     let mut groups = Vec::new();
     for (id, label, lines) in GROUPS {
-        let lines = lines(&cx)?;
+        let lines = lines(cx)?;
         if !lines.is_empty() {
             let lines: Vec<Value> = lines.into_iter().map(|l| json!({"key": l.key, "label": l.label, "value": l.value})).collect();
             groups.push(json!({"id": id, "label": label, "lines": lines}));
         }
     }
-    Ok(json!({"groups": groups, "warnings": warnings(&cx)}))
+    Ok(json!({"groups": groups, "warnings": warnings(cx)}))
 }
 
 fn lines_printer(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
@@ -133,7 +152,13 @@ fn lines_general(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         1 => Some("1 blank page skipped".to_owned()),
         n => Some(format!("{n} blank pages skipped")),
     };
+    let count = match &cx.book {
+        None => count,
+        Some(BookFacts { documents: 1, .. }) => format!("{count} in 1 document"),
+        Some(book) => format!("{count} in {} documents", book.documents),
+    };
     let pages = match (typed, blank) {
+        (None, None) if cx.book.is_some() => count,
         (None, None) => cx.sheets.to_string(),
         (Some(text), None) => format!("{} ({text})", cx.sheets),
         (None, Some(blank)) => format!("{count} ({blank})"),
@@ -258,9 +283,11 @@ fn lines_separation(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         Pages::Overprint => lines.push(Line::new("simulateOverprint", "Simulate Overprint", format!("{dpi} dpi"))),
         Pages::Plates | Pages::Proof => {
             let plates = inks.iter().filter(|ink| ink.print && ink.own_plate).count();
-            let plates = if plates == 1 { "1 plate".to_owned() } else { format!("{plates} plates") };
+            let plates = if plates == 1 { "1 plate, ".to_owned() } else { format!("{plates} plates, ") };
+            // The other documents of a book may have other inks.
+            let plates = if cx.book.is_some() { String::new() } else { plates };
             let proof = if separation.pages == Pages::Proof { ", proof" } else { "" };
-            lines.push(Line::new("separations", "Separations", format!("{plates}, {dpi} dpi{proof}")));
+            lines.push(Line::new("separations", "Separations", format!("{plates}{dpi} dpi{proof}")));
             if separation.pages == Pages::Plates {
                 lines.push(Line::new("screening", "Screening", separation.screening(&inks)));
             }
@@ -325,8 +352,12 @@ fn warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
     // Already read without a refusal when the jobs were made.
     out.extend(selection::plate_warnings(cx.params, cx.opts).unwrap_or_default());
     let marks = &cx.opts.marks;
-    if (marks.crop || marks.bleed || marks.page_info) && cx.doc.settings.bleed.iter().all(|side| *side <= 0.0) {
-        out.push("Marks are on but the document has no bleed set");
+    if marks.crop || marks.bleed || marks.page_info {
+        match &cx.book {
+            None if cx.doc.settings.bleed.iter().all(|side| *side <= 0.0) => out.push("Marks are on but the document has no bleed set"),
+            Some(book) if !book.bleed => out.push("Marks are on but some of the documents have no bleed set"),
+            _ => {}
+        }
     }
     if cx.jobs.mixed {
         out.push(selection::SIZES_DIFFER);
