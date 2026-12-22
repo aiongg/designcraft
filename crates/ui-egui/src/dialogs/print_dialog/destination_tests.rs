@@ -137,6 +137,39 @@ fn only_what_shapes_the_pages_holds_a_file_back() {
     assert!(refusal(&d).is_none(), "a resolution without a use is not looked at");
 }
 
+/// A resolution out of range stays as it was typed, is told so at its field and keeps the button off, until it is corrected or has
+/// no use.
+#[test]
+fn a_resolution_out_of_range_is_told_at_its_field() {
+    const RANGE: &str = "Enter a resolution from 9 to 2400 ppi.";
+    let mut app = open(1);
+    let d = app.ui.dialog.as_mut().unwrap();
+    for (key, value) in [("destination", "pdf"), ("downsample", "bicubic"), ("section", "output")] {
+        d.fields.insert(key.into(), json!(value));
+    }
+    let mut h = kit::harness(app);
+    let refused = |h: &Harness<'_, DesignApp>| {
+        let refused = says(h, RANGE);
+        assert_eq!(kit::disabled(h, BUTTON, PRINT_TO, 0), refused, "the button follows the field");
+        refused
+    };
+    assert!(!refused(&h));
+    for (field, key) in [("to (ppi)", "downsamplePpi"), ("if above (ppi)", "downsampleAbove")] {
+        for (typed, wrong) in [("5", true), ("9", false), ("3000", true), ("2400", false)] {
+            kit::type_and_commit_named_like(&mut h, field, 0, typed);
+            kit::steps(&mut h, 2);
+            assert_eq!(kit::draft(&h).n(key), typed.parse().ok(), "{field} keeps {typed}");
+            assert_eq!(refused(&h), wrong, "{field}: {typed}");
+        }
+    }
+    kit::type_and_commit_named_like(&mut h, "to (ppi)", 0, "3000");
+    kit::steps(&mut h, 2);
+    assert!(crate::dialogs::confirm(h.state_mut()).is_err() && kit::draft(&h).s("section") == "output");
+    kit::pick_named_like(&mut h, "Downsample Images", 0, "Don't Downsample");
+    kit::steps(&mut h, 2);
+    assert!(!refused(&h));
+}
+
 /// Print to PDF asks for the file with the dialog still open: Cancel changes nothing, and a name writes the job, keeps the
 /// settings as one undo step and closes the dialog.
 #[test]

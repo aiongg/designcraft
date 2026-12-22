@@ -183,6 +183,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     hosted.set_presets(rows, held, built_in);
     // Its Setup… button; `Properties` would name it after another button.
     hosted.set_driver(if craft_print::HAS_DRIVER_SETTINGS_DIALOG && !to_file { DriverControls::Page } else { DriverControls::None });
+    hosted.set_settings_valid(image_quality::resolutions_fit(&d));
     let state = hosted.state_mut();
     state.printers = printers(&d, &lang);
     state.settings.destination = Destination::Printer(destination::chosen(&d));

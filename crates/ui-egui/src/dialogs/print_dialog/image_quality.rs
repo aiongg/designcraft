@@ -96,6 +96,24 @@ fn takes_resolution(method: &str) -> bool {
     METHODS.contains(&method)
 }
 
+/// The fields, of the two resolutions, that hold one `compression` doesn't take. A method that takes none has no use for them.
+fn out_of_range(d: &Dialog) -> Vec<&'static str> {
+    let now = Shown::in_draft(d, &Shown::of(&kept(d)));
+    let fields = [(PPI, now.ppi), (ABOVE, now.above)].into_iter().filter(|_| takes_resolution(&now.method));
+    fields.filter(|(_, ppi)| !(LEAST..=MOST).contains(ppi)).map(|(field, _)| field).collect()
+}
+
+/// Whether the job can have the resolutions as they stand in the fields.
+pub(super) fn resolutions_fit(d: &Dialog) -> bool {
+    out_of_range(d).is_empty()
+}
+
+/// What a resolution out of range is told.
+fn range_refusal(lang: &str) -> String {
+    let said = tr(lang, "Enter a resolution from {least} to {most} ppi.").replace("{least}", &LEAST.to_string()).replace("{most}", &MOST.to_string());
+    format!("{} {said}", tr(lang, "Error:"))
+}
+
 pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
     let text = |s: &str| tr(lang, s).to_owned();
     let given = Shown::of(&kept(d));
@@ -113,18 +131,24 @@ pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
             options.push((CUSTOM.to_owned(), text("Custom").into()));
         }
     }
-    let resolution = |default: f64| ParamKind::number(Some(LEAST), Some(MOST), default, 1.0, 0);
+    // Without a range the field keeps what is typed; with one it would put the nearest value in its place without a word.
+    let resolution = |default: f64| ParamKind::number(None, None, default, 1.0, 0);
     let mut rows = vec![
         Param::section(text("Image Quality")),
         Param::new(QUALITY, text("Image Quality:"), ParamKind::choice(qualities, Some(String::new()))),
         Param::new(METHOD, text("Downsample Images:"), ParamKind::choice(methods, Some("none".to_owned()))),
         Param::new(PPI, text("to (ppi):"), resolution(300.0)).enabled_when_in(METHOD, METHODS).on_change(|fields| {
             if let Some(ppi) = fields.number(PPI) {
-                fields.set(ABOVE, (ppi * THRESHOLD).round().min(MOST));
+                fields.set(ABOVE, (ppi * THRESHOLD).round().clamp(LEAST, MOST));
             }
         }),
         Param::new(ABOVE, text("if above (ppi):"), resolution(450.0)).enabled_when_in(METHOD, METHODS),
     ];
+    for field in out_of_range(d) {
+        if let Some(at) = rows.iter().position(|row| row.key == field) {
+            rows.insert(at + 1, Param::content_line(format!("{field}Error"), range_refusal(lang)));
+        }
+    }
     if now.quality == CUSTOM || now.method == CUSTOM {
         rows.push(Param::content_line("imageQualityNote", text("Custom: color and grayscale images keep the settings they were given.")));
     }
@@ -183,9 +207,12 @@ pub(super) fn check(d: &Dialog) -> Option<String> {
     check_print_compression(&job).err().map(|e| e.to_string())
 }
 
-/// What to say through the polite live region when an edit turned `before` into `after`: that the resolutions, away from the menu
-/// that changed, became available or stopped being so.
+/// What to say through the polite live region when an edit turned `before` into `after`: that a resolution is out of range now, or
+/// that the resolutions, away from the menu that changed, became available or stopped being so.
 pub(super) fn announcement(lang: &str, before: &Dialog, after: &Dialog) -> Option<String> {
+    if resolutions_fit(before) && !resolutions_fit(after) {
+        return Some(range_refusal(lang));
+    }
     let said = match (takes_resolution(&before.s(METHOD)), takes_resolution(&after.s(METHOD))) {
         (false, true) => "Downsampling resolutions available",
         (true, false) => "Downsampling resolutions unavailable: Downsample Images is off",
