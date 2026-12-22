@@ -349,7 +349,22 @@ impl<'a> Ex<'a> {
                 }
             }),
         };
-        crate::xml::from_craft(transparency.to_el_named(element, id_prefix))
+        let mut el = crate::xml::from_craft(transparency.to_el_named(element, id_prefix));
+        if gf.on
+            && let Some(gf_el) = el.find_mut("GradientFeatherSetting")
+            && let Some(last_stop) = gf_el
+                .children
+                .iter_mut()
+                .filter_map(|n| match n {
+                    crate::xml::Node::El(e) if e.local() == "OpacityGradientStop" => Some(e),
+                    _ => None,
+                })
+                .last()
+        {
+            let pct = (gf.effective_midpoint() * 1e8).round() / 1e6;
+            last_stop.set("Midpoint", craft_idml::value::num(pct));
+        }
+        el
     }
 
     /// The `TransparencySetting` children for `e`'s drop shadow and feather; `all` also writes the
