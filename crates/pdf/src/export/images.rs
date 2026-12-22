@@ -91,8 +91,30 @@ pub(super) struct RasterMode {
     /// `/Interpolate true`: smoother upscaling in viewers. PDF/X-4 and PDF/A don't allow it.
     pub(super) interpolate: bool,
     /// Give RGB images with no ICC profile of their own the sRGB profile: under PDF/X-4's CMYK
-    /// output intent, RGB must be colour-managed.
+    /// output intent, RGB must be colour-managed. Below PDF 1.7 in any standard: the writer drops
+    /// more profiles there, and one it drops needs its pixels converted.
     pub(super) tag_rgb: bool,
+    /// The version written, which limits the ICC profiles.
+    pub(super) version: PdfVersion,
+}
+
+impl RasterMode {
+    /// Whether krilla embeds `icc` as `/ICCBased` at this version, for versions below PDF 1.7: its
+    /// `PdfVersion::supports_icc`. A profile it doesn't take (at 1.6, ICC v2.2–2.4 and v4.2+, such
+    /// as LittleCMS/Pillow sRGB v4.4 or sRGB2014 v2.4) is dropped to a device space.
+    fn accepts_icc(self, icc: &[u8]) -> bool {
+        let (Some(&major), Some(minor)) = (icc.get(8), icc.get(9).map(|m| m >> 4)) else { return false };
+        match self.version {
+            PdfVersion::Pdf14 => major <= 2 && minor <= 2,
+            PdfVersion::Pdf15 => major <= 4,
+            _ => major <= 4 && minor <= 1,
+        }
+    }
+
+    /// [`Self::accepts_icc`], for a profile that describes RGB.
+    fn accepts_rgb_icc(self, icc: &[u8]) -> bool {
+        is_rgb_icc(icc) && self.accepts_icc(icc)
+    }
 }
 
 /// The ICC profile embedded in an image file, if it has one.
@@ -115,15 +137,6 @@ fn is_cmyk_icc(icc: &[u8]) -> bool {
     icc.get(16..20) == Some(b"CMYK".as_slice())
 }
 
-/// Whether krilla embeds `icc` as `/ICCBased` in a PDF 1.6 (PDF/X-4) file.
-///
-/// krilla's `PdfVersion::Pdf16::supports_icc` checks `major <= 4 && minor <= 1`, so ICC v2.2–2.4
-/// and v4.2+ profiles (such as LittleCMS/Pillow sRGB v4.4 or sRGB2014 v2.4) are dropped to
-/// `/DeviceRGB` if passed through unchanged.
-fn pdf16_accepts_icc(icc: &[u8]) -> bool {
-    icc.get(8).is_some_and(|&major| major <= 4) && icc.get(9).is_some_and(|&minor| (minor >> 4) <= 1)
-}
-
 /// `icc` as krilla embeds it in PDF 1.7, which takes ICC up to 4.2: craft-cms writes its built-in
 /// and Image Color Settings profiles as ICC 4.3, which krilla would drop to `/DeviceRGB`. ICC 4.3
 /// only corrects the 4.2 text, so such a profile is marked 4.2, with its profile ID cleared (the ID
@@ -136,11 +149,6 @@ fn icc_for_pdf17(icc: Arc<Vec<u8>>) -> Arc<Vec<u8>> {
     marked[9] = 0x20;
     marked[84..100].fill(0);
     Arc::new(marked)
-}
-
-/// Whether krilla embeds `icc` as an RGB `/ICCBased` space in PDF 1.6.
-fn pdf16_accepts_rgb_icc(icc: &[u8]) -> bool {
-    is_rgb_icc(icc) && pdf16_accepts_icc(icc)
 }
 
 /// Whether `icc` is a readable RGB profile whose colours differ from sRGB (e.g. Display P3 or
@@ -162,8 +170,8 @@ pub(super) fn is_grey(data: &[u8]) -> bool {
     })
 }
 
-/// A JPEG, passed through. With `tag_rgb`, a JPEG keeps its own profile when PDF 1.6 accepts it
-/// and its colour space matches the JPEG's channels; an RGB JPEG whose profile PDF 1.6 drops is
+/// A JPEG, passed through. With `tag_rgb`, a JPEG keeps its own profile when the PDF version accepts it
+/// and its colour space matches the JPEG's channels; an RGB JPEG whose profile it drops is
 /// tagged with sRGB (after converting pixels to sRGB if the profile isn't sRGB), and an untagged
 /// RGB JPEG gets sRGB. Grey and CMYK JPEGs without an accepted matching profile stay DeviceGray
 /// or DeviceCMYK.
@@ -174,7 +182,7 @@ pub(super) fn jpeg(data: krilla::Data, icc: impl FnOnce() -> Option<Vec<u8>>, mo
     let color = craft_image_codecs::inspect_raster(data.as_ref()).ok().flatten().map(|info| info.color_type);
     let own = icc();
     let keep_own = own.as_deref().is_some_and(|p| {
-        pdf16_accepts_icc(p)
+        mode.accepts_icc(p)
             && match color {
                 Some(craft_image_codecs::RasterColorType::Gray | craft_image_codecs::RasterColorType::Bitmap) => is_grey_icc(p),
                 Some(craft_image_codecs::RasterColorType::Cmyk) => is_cmyk_icc(p),
@@ -202,7 +210,7 @@ pub(super) fn lossless(data: &Arc<Vec<u8>>, fmt: Option<craft_image_codecs::Form
     let i = mode.interpolate;
     let direct_format = matches!(fmt, Some(craft_image_codecs::Format::Png | craft_image_codecs::Format::Gif | craft_image_codecs::Format::WebP));
     let own_icc = if mode.tag_rgb { embedded_icc(data) } else { None };
-    let will_tag_srgb = mode.tag_rgb && !is_grey(data) && !(direct_format && own_icc.as_deref().is_some_and(pdf16_accepts_rgb_icc));
+    let will_tag_srgb = mode.tag_rgb && !is_grey(data) && !(direct_format && own_icc.as_deref().is_some_and(|p| mode.accepts_rgb_icc(p)));
     // krilla reads PNG, GIF and WebP lazily: a damaged file is accepted here and fails the whole
     // export when the PDF is written. Decoding it first means it is skipped, like any other
     // image that can't be decoded.
@@ -602,15 +610,15 @@ impl Compression<'_> {
 
 /// `img` as JPEG at `quality`, with the profile to tag it with: grey stays grey (#1426), and the
 /// source's profile `icc` (of the image's kind) goes along. With `tag_rgb`, the JPEG keeps it only
-/// when PDF 1.6 accepts it; an RGB image whose profile PDF 1.6 drops and whose colours differ from
+/// when the PDF version accepts it; an RGB image whose profile it drops and whose colours differ from
 /// sRGB is converted to sRGB first.
 fn encode_jpeg(img: &image::DynamicImage, grey: bool, quality: u8, icc: Option<&[u8]>, mode: RasterMode) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
     use craft_image_codecs::ChannelLayout as L;
-    let keep = |p: &[u8]| !mode.tag_rgb || pdf16_accepts_icc(p);
+    let keep = |p: &[u8]| !mode.tag_rgb || mode.accepts_icc(p);
     let (layout, samples, out_icc) = if grey {
         (L::Gray, img.to_luma8().into_raw(), icc.filter(|p| is_grey_icc(p) && keep(p)).map(<[u8]>::to_vec))
     } else if mode.tag_rgb
-        && let Some(p) = icc.filter(|p| !pdf16_accepts_rgb_icc(p) && needs_srgb_conversion(p))
+        && let Some(p) = icc.filter(|p| !mode.accepts_rgb_icc(p) && needs_srgb_conversion(p))
     {
         let converted = designcraft_images::colour::convert_rgb_to_srgb(img.to_rgba8(), p, &designcraft_images::colour::DisplayColour::active())?;
         (L::Rgb, image::DynamicImage::ImageRgba8(converted).to_rgb8().into_raw(), None)
@@ -1090,8 +1098,8 @@ pub(super) fn with_own_profile(
                 Some((class, c.plan(class, (img.width(), img.height()), is_jpeg), img))
             };
             let (img, converted) = match icc {
-                // PDF/X-4 (PDF 1.6) drops a profile newer than ICC 4.1: sRGB pixels instead.
-                Some(icc) if mode.tag_rgb && !pdf16_accepts_rgb_icc(&icc) => (shown().and_then(resampled).and_then(converted_srgb), true),
+                // The PDF version drops the profile: sRGB pixels instead.
+                Some(icc) if mode.tag_rgb && !mode.accepts_rgb_icc(&icc) => (shown().and_then(resampled).and_then(converted_srgb), true),
                 Some(icc) => {
                     let icc = icc_for_pdf17(icc);
                     let pass = |class: Class| passed(class, Some(icc.to_vec()));
@@ -1203,12 +1211,12 @@ fn jpeg_upright_px(data: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// An untagged RGB JPEG passed through as it is, tagged with `icc`, when Compression leaves it at
-/// its size and PDF/X-4 (PDF 1.6) accepts the profile; `None` otherwise. Placements that share
+/// its size and the PDF version accepts the profile; `None` otherwise. Placements that share
 /// the JPEG's bytes must share `icc` too: krilla tells JPEGs apart by their bytes alone.
 fn jpeg_tagged(data: &Arc<Vec<u8>>, icc: &Arc<Vec<u8>>, mode: RasterMode, c: &Compression) -> Option<OrientedImage> {
     if craft_image_codecs::detect(data) != Some(craft_image_codecs::Format::Jpeg)
         || embedded_icc(data).is_some()
-        || (mode.tag_rgb && !pdf16_accepts_rgb_icc(icc))
+        || (mode.tag_rgb && !mode.accepts_rgb_icc(icc))
         || !jpeg_at_its_size(data, Class::Color, c)
     {
         return None;
@@ -1776,7 +1784,7 @@ mod recompress_tests {
     /// A raster past the RGBA budget is refused before `raster` decodes it to recompress (#1586).
     #[test]
     fn a_raster_past_the_budget_is_not_decoded() {
-        let mode = RasterMode { interpolate: false, tag_rgb: false };
+        let mode = RasterMode { interpolate: false, tag_rgb: false, version: PdfVersion::Pdf16 };
         let settings = crate::CompressionSettings::default();
         let jpeg = Compression {
             settings: &settings,
@@ -1833,7 +1841,7 @@ mod recompress_tests {
         assert!(designcraft_images::decode_rgba(&jpg).is_none());
         let color = crate::ImageCompression { downsample: crate::Downsample::Bicubic, ppi: 72.0, above_ppi: 72.0, ..Default::default() };
         let settings = crate::CompressionSettings { color, ..Default::default() };
-        let mode = RasterMode { interpolate: false, tag_rgb: false };
+        let mode = RasterMode { interpolate: false, tag_rgb: false, version: PdfVersion::Pdf16 };
         // 8 px over 4 pt: 144 ppi.
         let c = compression(&settings, 4.0);
         assert!(raster(&Arc::new(jpg), Some(craft_image_codecs::Format::Jpeg), mode, &c).is_some());
@@ -1858,7 +1866,7 @@ mod recompress_tests {
         let c = compression(&settings, 1_600.0);
         assert!(c.sized_plan(Class::Gray, px, true).1, "Gray would skip downsampling");
         let colour = ImageColour { own: OwnProfile::Untagged, intent: None };
-        let mode = RasterMode { interpolate: false, tag_rgb: false };
+        let mode = RasterMode { interpolate: false, tag_rgb: false, version: PdfVersion::Pdf16 };
         let (img, _) = with_own_profile(&Arc::new(jpg), mode, &c, &colour, &designcraft_color::cms::Cms::default());
         assert!(img.is_some(), "passed through");
         assert!(!c.downsample_skipped.get(), "no warning for the grey class");
@@ -1882,7 +1890,7 @@ mod recompress_tests {
     /// its class; one a class would downsample is decoded.
     #[test]
     fn a_jpeg_no_class_changes_is_not_decoded_to_classify() {
-        let mode = RasterMode { interpolate: false, tag_rgb: false };
+        let mode = RasterMode { interpolate: false, tag_rgb: false, version: PdfVersion::Pdf16 };
         let img = image::RgbImage::from_fn(8, 8, |x, y| image::Rgb([(x * 30) as u8, (y * 30) as u8, 128]));
         let mut jpg = Vec::new();
         img.write_to(&mut std::io::Cursor::new(&mut jpg), image::ImageFormat::Jpeg).unwrap();
@@ -1951,7 +1959,7 @@ mod recompress_tests {
         bad_scan.truncate(sos + 2 + sos_len);
         assert!(designcraft_images::decode_rgba(&bad_scan).is_none());
 
-        let mode = RasterMode { interpolate: false, tag_rgb: true };
+        let mode = RasterMode { interpolate: false, tag_rgb: true, version: PdfVersion::Pdf16 };
         let p3 = craft_cms::Builtin::DisplayP3.profile().clone().with_encoded_bytes().to_bytes().to_vec();
         assert!(jpeg(bad_scan.clone().into(), || Some(p3), mode).is_none());
 
@@ -2011,7 +2019,7 @@ mod recompress_tests {
         let data = Arc::new(craft_image_codecs::jpeg_inks::jpeg_with_icc(&encode_cmyk_jpeg(&r, 90).unwrap(), &icc).unwrap());
         let fmt = Some(craft_image_codecs::Format::Jpeg);
         for tag_rgb in [false, true] {
-            let mode = RasterMode { interpolate: false, tag_rgb };
+            let mode = RasterMode { interpolate: false, tag_rgb, version: PdfVersion::Pdf16 };
             let unchanged = crate::CompressionSettings::default();
             let kept = written_space(raster(&data, fmt, mode, &compression(&unchanged, 16.0)).unwrap().image);
             assert_eq!(kept, "ICCBased CMYK", "tag_rgb {tag_rgb}");
@@ -2083,7 +2091,7 @@ mod recompress_tests {
             unconverted: Default::default(),
             downsample_skipped: Default::default(),
         };
-        let mode = RasterMode { interpolate: false, tag_rgb: false };
+        let mode = RasterMode { interpolate: false, tag_rgb: false, version: PdfVersion::Pdf16 };
         let inks = |data: Vec<u8>| {
             let image = raster(&Arc::new(data), Some(craft_image_codecs::Format::Jpeg), mode, &c).unwrap().image;
             super::image_content_cache_tests::image_color_samples(image).1[..4].to_vec()
@@ -2104,7 +2112,7 @@ mod recompress_tests {
         assert!(craft_image_codecs::inspect_raster(&webp).ok().flatten().is_none(), "the case this covers");
         let color = crate::ImageCompression { compression: crate::ImageCodec::Jpeg, ..Default::default() };
         let settings = crate::CompressionSettings { color, ..Default::default() };
-        let mode = RasterMode { interpolate: false, tag_rgb: false };
+        let mode = RasterMode { interpolate: false, tag_rgb: false, version: PdfVersion::Pdf16 };
         let image = raster(&Arc::new(webp), Some(craft_image_codecs::Format::WebP), mode, &compression(&settings, 8.0)).unwrap().image;
         assert_eq!(written_space(image), "ICCBased RGB");
     }
@@ -2114,7 +2122,7 @@ mod recompress_tests {
     #[test]
     fn a_recompressed_grey_psd_keeps_its_profile() {
         let data = Arc::new(crate::tests::grey_psd_with_profile(&[40; 8]));
-        let mode = RasterMode { interpolate: false, tag_rgb: false };
+        let mode = RasterMode { interpolate: false, tag_rgb: false, version: PdfVersion::Pdf16 };
         let fmt = craft_image_codecs::detect(&data);
         let unchanged = crate::CompressionSettings::default();
         let kept = written_space(raster(&data, fmt, mode, &compression(&unchanged, 8.0)).unwrap().image);

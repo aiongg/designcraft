@@ -177,7 +177,7 @@ impl Exporter<'_> {
             self.image_conversions += 1;
         }
         let mut warnings = Vec::new();
-        let mode = RasterMode::for_standard(self.opts.standard);
+        let mode = RasterMode::for_file(self.opts.standard, self.version);
         let compression = Compression {
             settings: &self.opts.compression,
             legacy_jpeg: self.opts.compress_images,
@@ -552,7 +552,7 @@ impl Exporter<'_> {
         }
         let Some(coverage) = CoverageImage::new(&rgba).and_then(|c| c.resampled(&plan)) else { return false };
         drop(rgba);
-        let interpolate = RasterMode::for_standard(self.opts.standard).interpolate;
+        let interpolate = RasterMode::for_file(self.opts.standard, self.version).interpolate;
         let mask = match plan.quality {
             Some(q) if tone == designcraft_images::Tone::Gray => coverage.jpeg(q, interpolate),
             _ => None,
