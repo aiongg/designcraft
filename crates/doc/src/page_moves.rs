@@ -612,6 +612,51 @@ impl Document {
         }
         Ok(changed)
     }
+
+    /// Hide these pages and no others: a spread that holds more pages is split, and the pages that
+    /// shuffle regroup. For copies of pages whose own spread is hidden, which can share a spread
+    /// with others where they land.
+    pub fn hide_pages(&mut self, pages: &[usize]) {
+        let named: HashSet<usize> = pages.iter().copied().collect();
+        if named.is_empty() {
+            return;
+        }
+        let pair = self.pair_sides();
+        let mut lifted = Lifted::default();
+        let mut changed: HashSet<SpreadId> = HashSet::new();
+        let mut out: Vec<Arc<Spread>> = Vec::with_capacity(self.spreads.len());
+        let mut first = 0_usize;
+        for mut sp in std::mem::take(&mut self.spreads) {
+            let goes: Vec<bool> = (0..sp.pages.len()).map(|k| named.contains(&first.saturating_add(k))).collect();
+            first = first.saturating_add(sp.pages.len());
+            if sp.hidden || !goes.contains(&true) {
+                out.push(sp);
+                continue;
+            }
+            if !goes.contains(&false) {
+                Arc::make_mut(&mut sp).hidden = true;
+                out.push(sp);
+                continue;
+            }
+            let mut sp = Arc::unwrap_or_clone(sp);
+            lifted.take(&mut sp);
+            let mut runs: Vec<Spread> = Vec::new();
+            for (p, hidden) in std::mem::take(&mut sp.pages).into_iter().zip(goes) {
+                if let Some(run) = runs.last_mut().filter(|run| run.hidden == hidden) {
+                    run.pages.push(p);
+                    continue;
+                }
+                let id = SpreadId(self.alloc());
+                changed.insert(id);
+                runs.push(Spread { id, pages: vec![p], items: ItemList::new(), parent: None, allow_shuffle: sp.allow_shuffle, hidden });
+            }
+            out.extend(runs.into_iter().map(Arc::new));
+        }
+        let mut open: Vec<&mut Spread> = out.iter_mut().filter(|sp| changed.contains(&sp.id)).map(Arc::make_mut).collect();
+        lifted.put(&mut open, pair);
+        self.spreads = out;
+        self.repaginate();
+    }
 }
 
 #[cfg(test)]

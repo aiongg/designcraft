@@ -343,6 +343,9 @@ fn copy_layout(
     });
     d.sections.sort_by_key(|x| x.start);
     d.repaginate();
+    // The copies of pages on hidden spreads are hidden too.
+    let hidden = src.hidden_pages().into_iter().filter(|p| (from.start..from.end).contains(p));
+    d.hide_pages(&hidden.map(|p| n.saturating_add(p.saturating_sub(from.start))).collect::<Vec<_>>());
     for k in 0..count {
         let i = from.start + k;
         let (Some((si, pi)), Some((ti, tj))) = (src.page_loc(i), d.page_loc(n + k)) else { continue };
