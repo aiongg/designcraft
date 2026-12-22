@@ -602,7 +602,6 @@ pub(in crate::dialogs) fn pdf_export_pages(d: &Dialog) -> Option<String> {
 }
 
 /// The names of the main built-in presets.
-#[cfg(test)]
 pub(crate) fn pdf_presets() -> impl Iterator<Item = &'static str> {
     designcraft_engine::cmd::pdf_presets().into_iter().map(|(name, _)| name)
 }
