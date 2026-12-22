@@ -37,8 +37,8 @@ fn a_swatch_at_a_threshold_counts_as_it_was_entered() {
     let mut s = squares(&[[60, 40, 40, 95], [60, 40, 40, 93], [60, 40, 40, 75], [0, 0, 0, 100]]);
     assert_eq!(marked(&mut s, "richBlack", 95.0), [0], "from 95%");
     assert_eq!(marked(&mut s, "richBlack", 75.0), [0, 1, 2], "from 75%");
-    let mut s = squares(&[[100, 100, 50, 50], [100, 100, 51, 51], [100, 100, 100, 0]]);
-    assert_eq!(marked(&mut s, "inkLimit", 300.0), [1]);
+    let mut s = squares(&[[100, 100, 50, 50], [100, 100, 51, 51], [75, 75, 75, 76], [75, 75, 75, 75]]);
+    assert_eq!(marked(&mut s, "inkLimit", 300.0), [1, 2]);
 }
 
 #[test]

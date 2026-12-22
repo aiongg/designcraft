@@ -507,7 +507,7 @@ fn run_asked(app: &mut DesignApp, ctx: &egui::Context, visible: &[usize]) {
     app.canvas.separations.asked = None;
     if app.session.active().is_some_and(|st| st.uid == asked.uid) {
         let nth = asked.number.saturating_sub(craft_prepress::Process::ALL.len()).to_string();
-        let notice = crate::i18n::tr(&app.ui.language, "Spot plate {number} is not shown: its spread is out of view").replace("{number}", &nth);
+        let notice = crate::i18n::tr(&app.ui.language, "Spot plate {number} is not shown: its spread is not separated now").replace("{number}", &nth);
         app.status_announced(notice);
     }
 }

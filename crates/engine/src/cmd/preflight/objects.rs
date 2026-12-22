@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use designcraft_compose::{Cache, FrameText};
-use designcraft_doc::{AnchoredObject, Content, Document, Graphic, Item, ItemId, SpreadRef};
+use designcraft_doc::{AnchoredObject, Content, Document, Graphic, Item, ItemId, SpreadRef, StoryId};
 use designcraft_geom::Affine;
 
 use super::page_of;
@@ -54,6 +54,7 @@ struct Step {
 /// deleted) are left out, and one that is shown again (a repeated header row) comes once.
 pub(super) fn walk_objects(d: &Document, cache: &Cache, f: &mut dyn FnMut(&Placed)) {
     let mut seen = HashSet::new();
+    // By the frame's story too: copies of a story (data merge) keep the ids of its tables.
     let mut cells = HashSet::new();
     let document = d.spreads.iter().enumerate().map(|(i, sp)| (SpreadRef::Doc(i), sp));
     for (spread, sp) in document.chain(d.parents.iter().enumerate().map(|(i, sp)| (SpreadRef::Parent(i), sp))) {
@@ -76,11 +77,11 @@ pub(super) fn walk_objects(d: &Document, cache: &Cache, f: &mut dyn FnMut(&Place
             let cs = cache.get(d, tf.story, None);
             let Some(text) = cs.frame(it.id) else { continue };
             let mut held = Vec::new();
-            for (ft, xf) in texts(text, parent * d.text_xf(it)) {
+            for (story, ft, xf) in texts(cs.story, text, parent * d.text_xf(it)) {
                 let anchored = ft.objects.iter().map(|o| (o.object.clone(), xf * Affine::translate(o.origin.to_vec2())));
                 held.extend(anchored.map(|(o, parent)| Step { node: Node::Anchored(o), parent, page: Some(page), within: Some(it.id) }));
                 for (table, cell) in ft.tables.iter().flat_map(|t| t.cells.iter().map(|c| (t.table, c))) {
-                    if let Some(graphic) = cell.graphic.as_ref().filter(|_| cells.insert((table, cell.row, cell.col))) {
+                    if let Some(graphic) = cell.graphic.as_ref().filter(|_| cells.insert((tf.story, story, table, cell.row, cell.col))) {
                         let object = Object::Cell { frame: it.id, graphic };
                         let parent = xf * Affine::translate(cell.clip.origin().to_vec2());
                         f(&Placed { object, spread, parent, page, within: Some(it.id), in_text: true });
@@ -92,15 +93,15 @@ pub(super) fn walk_objects(d: &Document, cache: &Cache, f: &mut dyn FnMut(&Place
     }
 }
 
-/// `frame` and the text of the notes and table cells in it, at any depth, each with the transform
-/// from its space to the one `xf` takes the frame's text to.
-fn texts(frame: &FrameText, xf: Affine) -> Vec<(&FrameText, Affine)> {
+/// `frame` and the text of the notes and table cells in it, at any depth, each with its story and
+/// the transform from its space to the one `xf` takes the frame's text to.
+fn texts(story: StoryId, frame: &FrameText, xf: Affine) -> Vec<(StoryId, &FrameText, Affine)> {
     let mut out = Vec::new();
-    let mut pending = vec![(frame, xf)];
-    while let Some((ft, xf)) = pending.pop() {
-        out.push((ft, xf));
-        let notes = ft.notes.iter().filter_map(|n| Some((n.text.frames.first()?, xf * Affine::translate(n.origin.to_vec2()))));
-        let cells = ft.tables.iter().flat_map(|t| &t.cells).filter_map(|c| Some((c.text.frames.first()?, xf * c.text_xf())));
+    let mut pending = vec![(story, frame, xf)];
+    while let Some((story, ft, xf)) = pending.pop() {
+        out.push((story, ft, xf));
+        let notes = ft.notes.iter().filter_map(|n| Some((n.text.story, n.text.frames.first()?, xf * Affine::translate(n.origin.to_vec2()))));
+        let cells = ft.tables.iter().flat_map(|t| &t.cells).filter_map(|c| Some((c.text.story, c.text.frames.first()?, xf * c.text_xf())));
         pending.extend(notes.chain(cells));
     }
     out

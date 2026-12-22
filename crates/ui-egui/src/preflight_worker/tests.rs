@@ -606,3 +606,31 @@ fn the_alert_before_output_opens_while_the_document_is_checked() {
         }
     }
 }
+
+/// The alert waits for the check of a document with one error. Another document, clean and
+/// already checked, becomes active (as when a file read in the background opens). Nothing may be output.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn another_documents_clean_check_does_not_start_the_held_output() {
+    let (mut app, _) = overset_app();
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("out.pdf");
+    let answer = pdf.clone();
+    app.services.write = Some(Box::new(|path: &str, bytes: &[u8]| std::fs::write(path, bytes).map_err(|e| e.to_string())));
+    app.answer_dialogs(move |request| match request {
+        craft_dialogs::Request::File(_) => craft_dialogs::Answer::Paths(vec![answer.clone()]),
+        craft_dialogs::Request::Message(_) => craft_dialogs::Answer::Cancelled,
+    });
+    let (_jobs, _done) = stalled_worker(&mut app);
+    crate::dialogs::open_pdf_export(&mut app);
+    crate::dialogs::confirm(&mut app).unwrap();
+    assert!(app.ui.dialog.as_ref().is_some_and(|d| d.id == crate::preflight_output::ALERT));
+    app.run("file.new", json!({"pages": 1})).unwrap();
+    let (of, doc) = Checked::new(&app).unwrap();
+    let cache = Arc::clone(&app.session.cache);
+    app.preflight.check_here(of, &doc, &cache, 0.0);
+    let mut h = test_window::open(app, vec2(1200.0, 700.0));
+    h.run_steps(4);
+    h.state_mut().app.settle_dialogs();
+    assert!(!pdf.exists(), "the document with the error was exported without its check");
+}

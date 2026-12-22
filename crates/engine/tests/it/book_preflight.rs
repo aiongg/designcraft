@@ -466,3 +466,16 @@ fn a_late_result_stays_with_its_file() {
     let expected = [("error", "errors"), ("warning", "clean")].map(|(n, s)| (n.to_owned(), s.to_owned()));
     assert_eq!(statuses, expected, "the new document was not checked: {r}");
 }
+
+/// The session composes an open, saved document anew without an edit: what was found in the text as it was composed
+/// before doesn't hold. The user dictionaries stand in for a linked image that loads after the check.
+#[test]
+fn a_result_does_not_outlive_a_new_composition_of_a_saved_document() {
+    let (_dir, mut s, _) = clean_open();
+    run(&mut s, "book.preflight", json!({}));
+    let before = s.doc().unwrap().revision;
+    let words = designcraft_doc::UserDictionaries::default();
+    s.set_user_dictionaries(words);
+    assert!(s.doc().unwrap().revision != before && !is_dirty(&s), "composed again, still saved");
+    assert_eq!(status(&mut s, "clean"), "unknown");
+}

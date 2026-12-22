@@ -86,8 +86,13 @@ impl Content {
         Content { window: None, file: Some(file) }
     }
 
+    /// In the window that was checked only its state counts: a saved document's text can be composed
+    /// anew without an edit, when a linked image has loaded or the colour settings change.
     fn is(&self, now: &Content) -> bool {
-        (self.window.is_some() && self.window == now.window) || (self.file.is_some() && self.file == now.file)
+        match (self.window, now.window) {
+            (Some(was), Some(is)) if was.0 == is.0 => was == is,
+            _ => self.file.is_some() && self.file == now.file,
+        }
     }
 }
 

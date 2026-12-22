@@ -2800,6 +2800,7 @@ fn searched_ui_commands_run_without_parameters_and_keep_preferences() {
         "app.tableStylesPanel",
         "app.cellStylesPanel",
         "app.trapPresets",
+        "app.preflightNow",
         "window.collapseToIcons",
     ];
     let arrangement = ["docking", "dockingHidden", "floating"];

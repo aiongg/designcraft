@@ -66,12 +66,15 @@ struct Amount {
     bytes: u32,
     /// How many of them were rounded: those neither 0 nor 255.
     rounded: u32,
+    /// The sum of the whole percentages nearest to the bytes: what was entered, when that was whole.
+    whole: u32,
 }
 
 impl Amount {
     fn add(&mut self, tint: u8) {
         self.bytes += u32::from(tint);
         self.rounded += u32::from(tint > 0 && tint < 255);
+        self.whole += (u32::from(tint) * 100 + 127) / 255;
     }
 
     fn percent(self) -> f32 {
@@ -83,9 +86,10 @@ impl Amount {
         f64::from(percent.max(0.0)) * 510.0 / 100.0
     }
 
-    /// Whether the inks are over `percent` in every way they can have been entered.
+    /// Whether the inks are over `percent`, as the plates hold them and as whole percentages: whole ones
+    /// that add up to it aren't over it, however the plates rounded them.
     fn passes(self, percent: f32) -> bool {
-        f64::from(2 * self.bytes - self.rounded) > Self::half_steps(percent)
+        f64::from(2 * self.bytes) > Self::half_steps(percent) && f64::from(self.whole) > f64::from(percent.max(0.0))
     }
 
     /// Whether the inks can have been entered at `percent` or more.
@@ -705,13 +709,15 @@ mod tests {
             };
             let start = if dice.below(2) == 0 { entered[3].clamp(50, 100) } else { 50 + dice.below(51) };
             let bytes: Vec<u8> = entered.iter().map(|percent| ((percent * 255 + 50) / 100) as u8).collect();
+            let rounded = bytes.iter().filter(|b| (1..255).contains(*b)).count();
             let step = 100 * bytes.iter().filter(|b| (1..255).contains(*b)).count();
             let plates = plates_of(1, 1, bytes.iter().map(|b| vec![*b]).collect());
             let marks = |overlay: Overlay| overlay.marked(&plates).unwrap().count == 1;
             let (over, severe) = (marks(Overlay::InkLimit(limit as f32)), severe_pixels(&plates, limit as f32) == 1);
             let what = format!("round {round}: {entered:?} is {total}%, limit {limit}, start {start}: over {over}, severe {severe}");
             assert!(total > limit || !over, "{what}");
-            assert!(over || total <= limit || (total - limit) * 255 <= step, "{what}");
+            // One point is 2.55 steps: with six inks or more, rounding can hide it.
+            assert!(over || total <= limit || (rounded > 5 && (total - limit) * 510 <= step), "{what}");
             assert!(severe || total < limit + 50, "{what}");
             assert!(!severe || total >= limit + 50 || (limit + 50 - total) * 255 <= step, "{what}");
             let rich = entered[3] >= start && entered[..3].iter().any(|ink| *ink > 0);

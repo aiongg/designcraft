@@ -686,6 +686,11 @@ fn registration_that_the_export_does_not_draw_is_not_reported() {
         ("on the pasteboard", |s| {
             marked(s, json!([900, 72, 1000, 172]));
         }),
+        ("beside a parent page", |s| {
+            let parent = json!({"kind": "parent", "index": 0});
+            let id = run(s, "frame.create", json!({"spread": parent, "rect": [900, 72, 1000, 172]}))["id"].clone();
+            run(s, "object.fill", json!({"swatch": "[Registration]", "ids": [id]}));
+        }),
         ("at 0%", |s| {
             let id = marked(s, json!([72, 72, 172, 172]));
             let d = std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().doc);
@@ -699,6 +704,18 @@ fn registration_that_the_export_does_not_draw_is_not_reported() {
         assert_eq!(registration(&mut s, json!({})), 0, "{case}");
         let all = json!({"layers": "all", "nonPrinting": true, "pasteboard": true});
         assert_eq!(registration(&mut s, all), 0, "{case}, with every object in scope");
+    }
+}
+
+/// An object off the page prints where its stroke reaches the page.
+#[test]
+fn registration_in_a_stroke_that_reaches_the_page_is_reported() {
+    for (weight, reported) in [(4, 0), (12, 1)] {
+        let mut s = Session::new();
+        run(&mut s, "file.new", json!({"pages": 1, "width": 612, "height": 792, "bleed": 0}));
+        let id = run(&mut s, "frame.create", json!({"rect": [-60, 72, -4, 172]}))["id"].clone();
+        run(&mut s, "object.stroke", json!({"swatch": "[Registration]", "weight": weight, "ids": [id]}));
+        assert_eq!(registration(&mut s, json!({})), reported, "{weight} pt");
     }
 }
 
