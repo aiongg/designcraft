@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use designcraft_compose::page_markers::{self, Marks};
 use designcraft_doc::{Document, Item, ItemId, SpreadRef, Story, StoryId};
 use designcraft_geom::Rect;
 
@@ -87,6 +88,14 @@ pub fn damage_with(old: &Document, new: &Document, cache: Option<&designcraft_co
             }
         }
     }
+    // Page numbers in unchanged stories follow the frames of other stories (a jump line's number is
+    // the page its thread goes on to).
+    let marks = |sid: StoryId, st: &Arc<Story>| cache.map_or_else(|| Marks::of(st), |c| c.page_marks(sid, st));
+    if frames_differ(old, new) {
+        let names = |d: &Document, sid: StoryId| page_markers::page_names(d, sid, &[], true);
+        let renamed = |sid: StoryId, st: &Arc<Story>| marks(sid, st).neighbours && names(old, sid) != names(new, sid);
+        stories.extend(new.stories.iter().filter(|(sid, st)| renamed(**sid, st)).map(|(sid, _)| *sid));
+    }
     // Stories.
     let ids: std::collections::BTreeSet<StoryId> = old.stories.keys().chain(new.stories.keys()).copied().collect();
     let mut changed_text = false;
@@ -132,12 +141,23 @@ pub fn damage_with(old: &Document, new: &Document, cache: Option<&designcraft_co
     if changed_text && new.stories.values().any(|s| shows_other_text(new, s)) {
         return None;
     }
+    // Text can carry an anchored frame of a thread to another page, which only composing it tells.
+    if changed_text && new.has_anchored_items() && new.stories.iter().any(|(sid, st)| marks(*sid, st).neighbours) {
+        return None;
+    }
     // Parent-page frames aren't in `out` (parents are compared above); anything on a parent
     // spread already returned None.
     if out.iter().any(|(r, _)| !matches!(r, SpreadRef::Doc(_))) {
         return None;
     }
     Some(out)
+}
+
+/// Whether an item or a story's frames differ between two documents with as many spreads.
+fn frames_differ(old: &Document, new: &Document) -> bool {
+    old.spreads.iter().zip(&new.spreads).any(|(a, b)| !Arc::ptr_eq(a, b))
+        || old.stories.len() != new.stories.len()
+        || new.stories.iter().any(|(sid, b)| old.stories.get(sid).is_none_or(|a| !Arc::ptr_eq(a, b) && a.frames != b.frames))
 }
 
 /// Stories of the text frames in an item (groups included).

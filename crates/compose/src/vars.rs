@@ -24,7 +24,7 @@ fn story_any(st: &Story, depth: usize, f: &impl Fn(&Story) -> bool) -> bool {
 
 /// Calls `f` with the story and every embedded table cell, footnote and endnote text that
 /// [`has_vars`] looks at.
-fn story_each(st: &Story, depth: usize, f: &mut impl FnMut(&Story)) {
+pub(crate) fn story_each(st: &Story, depth: usize, f: &mut impl FnMut(&Story)) {
     f(st);
     if depth >= MAX_NESTING {
         return;

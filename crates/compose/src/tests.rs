@@ -17941,8 +17941,15 @@ fn page_numbers_follow_arabic_text_with_default_digits() {
     assert_eq!(digits(&format!("Page 1 {p}")), "11");
     // The next and previous page numbers too: each is drawn like the digit typed before it.
     let (next, prev) = (story::NEXT_PAGE_NUMBER, story::PREV_PAGE_NUMBER);
-    let arabic = digits(&format!("صفحة 1 {next} {prev}"));
-    assert!(arabic.chars().count() == 3 && arabic.chars().all(|c| ('\u{660}'..='\u{669}').contains(&c)), "{arabic:?}");
-    let latin = digits(&format!("Page 1 {next} {prev}"));
-    assert!(latin.chars().count() == 3 && latin.chars().all(|c| c.is_ascii_digit()), "{latin:?}");
+    let neighbours = |text: &str| {
+        let (d, sid, _) = doc_with(text, Rect::new(36.0, 36.0, 400.0, 400.0), rtl.clone());
+        let mut specs = frame_specs(&d, sid);
+        (specs[0].next_page_name, specs[0].prev_page_name) = (Some("3".into()), Some("2".into()));
+        let cs = compose(&d, d.story(sid).unwrap(), &specs, &ComposeOptions::default());
+        let mut shown: Vec<(usize, char)> = cs.frames[0].lines[0].glyphs.iter().filter(|g| g.visible).map(|g| (g.byte, g.rendered_char)).collect();
+        shown.sort_unstable();
+        shown.into_iter().map(|(_, c)| c).filter(|c| c.is_ascii_digit() || ('\u{660}'..='\u{669}').contains(c)).collect::<String>()
+    };
+    assert_eq!(neighbours(&format!("صفحة 1 {next} {prev}")), "١٣٢");
+    assert_eq!(neighbours(&format!("Page 1 {next} {prev}")), "132");
 }

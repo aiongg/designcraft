@@ -20,6 +20,7 @@ use designcraft_doc::numbering::NumberStarts;
 use designcraft_doc::{Document, Item, ItemId, ItemLoc, Story, StoryId, Styles};
 use designcraft_geom::PathData;
 
+use crate::page_markers::{Marks, PageNames};
 use crate::reuse::{Reuse, Trace};
 use crate::vars::RunningIndex;
 use crate::{ComposeOptions, ComposedStory};
@@ -140,15 +141,29 @@ pub struct Cache {
     /// last scan kept (at least [`MAX_WRAP_PATHS`]), so a selection of many live items doesn't
     /// rescan on every new key.
     wrap_prune_at: AtomicUsize,
-    /// The text variables each story shows ([`crate::vars::var_uses`]), with the story allocation
+    /// The text variables and page numbers each story shows ([`StoryUses`]), with the story allocation
     /// (held weakly, so its address names no other story while the entry lives) and revision they
     /// were read from. Reading them walks the text of every table cell and note, which a cache hit
     /// must not pay for.
-    var_uses: Mutex<HashMap<StoryId, VarUses>>,
+    uses: Mutex<HashMap<StoryId, UsesEntry>>,
 }
 
-/// A [`Cache::var_uses`] entry: the story it was read from, that story's revision, and the uses.
-type VarUses = (Weak<Story>, u64, Arc<[usize]>);
+/// A [`Cache::uses`] entry: the story it was read from, that story's revision, and the uses.
+type UsesEntry = (Weak<Story>, u64, Arc<StoryUses>);
+
+/// What a story shows of the document around it, read from its text, table cells and notes.
+struct StoryUses {
+    /// Text variables ([`crate::vars::var_uses`]).
+    vars: Vec<usize>,
+    /// Page number markers.
+    marks: Marks,
+}
+
+impl StoryUses {
+    fn of(st: &Story) -> Self {
+        Self { vars: crate::vars::var_uses(st), marks: Marks::of(st) }
+    }
+}
 
 /// A text wrap outline to edit, with what it was made from: the item's allocation (held, so it
 /// can't be edited in place or its address reused), its parent's transform and the document's
@@ -389,11 +404,12 @@ impl Cache {
         let Some(story) = doc.stories.get(&sid) else { return Arc::new(ComposedStory { story: sid, ..Default::default() }) };
         let neighbours = if cross { crate::wrap::neighbours(doc, sid) } else { Vec::new() };
         let Signature { mut sig, keep_items, keep_stories, starts } =
-            composition_signature(doc, sid, story, on, &neighbours, &|sid, st| self.var_uses(sid, st), || self.number_starts(doc));
+            composition_signature(doc, sid, story, on, &neighbours, &|sid, st| self.uses(sid, st), || self.number_starts(doc));
+        let uses = self.uses(sid, story);
         // Anchored frames compose where their host story places them, so the host is composed
         // first and the placements are part of the signature.
         let placed = if depth < crate::placed::MAX_DEPTH {
-            crate::placed::placements(doc, sid, &mut |host| self.resolve(doc, host, true, depth + 1, resolved))
+            crate::placed::placements_for(doc, sid, uses.marks.neighbours, &mut |host| self.resolve(doc, host, true, depth + 1, resolved))
         } else {
             Vec::new()
         };
@@ -407,6 +423,9 @@ impl Cache {
                 (pg.side as u8, [pg.x, pg.width, pg.height, m.top, m.bottom, m.inside, m.outside].map(f64::to_bits)).hash(&mut h);
             }
             sig.push(h.finish() as usize);
+        }
+        if uses.marks.page && !placed.is_empty() {
+            sig.push(names_hash(doc, sid, &placed, uses.marks));
         }
         let key = (sid, on, !neighbours.is_empty());
         let before = {
@@ -430,11 +449,10 @@ impl Cache {
                 return e.out.clone();
             }
         }
-        let (page_name, page) = shown_page(doc, on);
+        let (page_names, page) = shown_page(doc, on);
         let section_marker = page.map(|p| crate::section_marker(doc, p));
-        let uses = self.var_uses(sid, story);
-        let with_vars = !uses.is_empty();
-        let running = crate::vars::uses_running(doc, &uses);
+        let with_vars = !uses.vars.is_empty();
+        let running = crate::vars::uses_running(doc, &uses.vars);
         let with_xrefs = crate::xref::has_xrefs(story);
         // Parent-page items are composed per page: markers show its name, variables need its index.
         let page = page.filter(|_| with_vars);
@@ -444,7 +462,7 @@ impl Cache {
             doc,
             sid,
             &ComposeOptions {
-                page_name,
+                page_names,
                 section_marker,
                 page,
                 running,
@@ -494,7 +512,7 @@ impl Cache {
         let story = doc.stories.get(&sid)?;
         let neighbours = crate::wrap::neighbours(doc, sid);
         let numbering = Cache::new();
-        let uses = |_: StoryId, st: &Arc<Story>| -> Arc<[usize]> { crate::vars::var_uses(st).into() };
+        let uses = |_: StoryId, st: &Arc<Story>| Arc::new(StoryUses::of(st));
         Some(composition_signature(doc, sid, story, ShownOn::Own, &neighbours, &uses, || numbering.number_starts(doc)).sig)
     }
 
@@ -502,7 +520,7 @@ impl Cache {
     /// entry or the one it replaced), without composing anything.
     pub fn composed_for(&self, doc: &Document, sid: StoryId) -> Option<Arc<ComposedStory>> {
         let story = doc.stories.get(&sid)?;
-        let (sig, _) = signature(doc, story);
+        let (sig, _) = signature(doc, story, self.uses(sid, story).marks);
         // Only the geometry/story part of the signature (variables etc. add to it).
         let matches = |s: &[usize]| s.len() >= sig.len() && s[..sig.len()] == sig[..];
         {
@@ -561,7 +579,7 @@ impl Cache {
     /// stories' anchored objects (no cycles), and outside the cache when it needs the document-wide
     /// indexes (they compose every story).
     fn neighbour(&self, doc: &Document, sid: StoryId, depth: usize, resolved: &mut Resolved) -> Arc<ComposedStory> {
-        let indexed = doc.stories.get(&sid).is_some_and(|st| crate::xref::has_xrefs(st) || crate::vars::uses_running(doc, &self.var_uses(sid, st)));
+        let indexed = doc.stories.get(&sid).is_some_and(|st| crate::xref::has_xrefs(st) || crate::vars::uses_running(doc, &self.uses(sid, st).vars));
         if indexed {
             Arc::new(crate::wrap::compose_among(doc, sid, &ComposeOptions::default(), &[]))
         } else {
@@ -569,17 +587,30 @@ impl Cache {
         }
     }
 
-    /// The text variables story `sid` (`story`) shows, read again only when the story changed.
-    fn var_uses(&self, sid: StoryId, story: &Arc<Story>) -> Arc<[usize]> {
+    /// The page number markers story `sid` (`story`) shows.
+    pub fn page_marks(&self, sid: StoryId, story: &Arc<Story>) -> Marks {
+        self.uses(sid, story).marks
+    }
+
+    /// The frame that Next and Previous Page Number follow in frame `frame` of story `sid`
+    /// ([`crate::page_markers::tracked_frame`]).
+    pub fn tracked_frame(&self, doc: &Document, sid: StoryId, frame: ItemId) -> Option<ItemId> {
+        let mut resolved = Resolved::new();
+        let placed = crate::placed::placements_for(doc, sid, true, &mut |host| self.resolve(doc, host, true, 1, &mut resolved));
+        crate::page_markers::tracked_frame(doc, sid, frame, &placed)
+    }
+
+    /// What story `sid` (`story`) shows of the document, read again only when the story changed.
+    fn uses(&self, sid: StoryId, story: &Arc<Story>) -> Arc<StoryUses> {
         let read = |cache: &Cache| {
-            let g = cache.var_uses.lock().unwrap_or_else(PoisonError::into_inner);
+            let g = cache.uses.lock().unwrap_or_else(PoisonError::into_inner);
             g.get(&sid).filter(|(of, rev, _)| std::ptr::eq(of.as_ptr(), Arc::as_ptr(story)) && *rev == story.rev).map(|(.., uses)| uses.clone())
         };
         if let Some(uses) = read(self).or_else(|| self.base.as_deref().and_then(read)) {
             return uses;
         }
-        let uses: Arc<[usize]> = crate::vars::var_uses(story).into();
-        let mut g = self.var_uses.lock().unwrap_or_else(PoisonError::into_inner);
+        let uses = Arc::new(StoryUses::of(story));
+        let mut g = self.uses.lock().unwrap_or_else(PoisonError::into_inner);
         // One entry per story id; ids of stories no longer in any document go with the rest here.
         if g.len() > 4096 {
             g.clear();
@@ -590,7 +621,7 @@ impl Cache {
 
     pub fn clear(&self) {
         self.map.lock().unwrap_or_else(PoisonError::into_inner).0.clear();
-        self.var_uses.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.uses.lock().unwrap_or_else(PoisonError::into_inner).clear();
         *self.running.lock().unwrap_or_else(PoisonError::into_inner) = None;
         *self.xrefs.lock().unwrap_or_else(PoisonError::into_inner) = None;
         *self.starts.lock().unwrap_or_else(PoisonError::into_inner) = None;
@@ -670,7 +701,17 @@ fn bits(v: f64) -> [usize; 2] {
     [(b & 0xffff_ffff) as usize, (b >> 32) as usize]
 }
 
-fn signature(doc: &Document, story: &Arc<Story>) -> (Vec<usize>, Vec<Arc<Item>>) {
+/// The page names story `sid`'s page number markers show in its frames, hashed: they follow the
+/// pages before the frames' and the frames of other stories, which nothing else here does.
+fn names_hash(doc: &Document, sid: StoryId, placed: &[(ItemId, crate::Placement)], marks: Marks) -> usize {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    crate::page_markers::page_names(doc, sid, placed, marks.neighbours).hash(&mut h);
+    h.finish() as usize
+}
+
+/// `marks`: the page number markers `story` shows.
+fn signature(doc: &Document, story: &Arc<Story>, marks: Marks) -> (Vec<usize>, Vec<Arc<Item>>) {
     // The document's font scope: another document's fonts of the same name set it differently.
     // Sections name the pages under the frames (page-number and section markers).
     let g = &doc.settings.baseline_grid;
@@ -734,6 +775,9 @@ fn signature(doc: &Document, story: &Arc<Story>) -> (Vec<usize>, Vec<Arc<Item>>)
             }
         }
     }
+    if marks.page {
+        sig.push(names_hash(doc, story.id, &[], marks));
+    }
     (sig, keep)
 }
 
@@ -746,18 +790,18 @@ struct Signature {
     starts: Option<Arc<NumberStarts>>,
 }
 
-/// The page-number name a story shown `on` a page reads, and the absolute page for its variables.
-fn shown_page(doc: &Document, on: ShownOn) -> (Option<String>, Option<usize>) {
+/// The page names a story shown `on` a page reads, and the absolute page for its variables.
+fn shown_page(doc: &Document, on: ShownOn) -> (Option<PageNames>, Option<usize>) {
     match on {
         ShownOn::Own => (None, None),
-        ShownOn::Page(p) => (Some(doc.page_name(p)), Some(p)),
-        ShownOn::Parent(pi) => (doc.parents.get(pi).and_then(|sp| sp.parent.as_ref()).map(|i| i.prefix.clone()), None),
+        ShownOn::Page(p) => (Some(PageNames::parent_item(doc.page_name(p))), Some(p)),
+        ShownOn::Parent(pi) => (doc.parents.get(pi).and_then(|sp| sp.parent.as_ref()).map(|i| PageNames::same(Some(i.prefix.clone()))), None),
     }
 }
 
 /// Every input of a story's composition that does not depend on other compositions: the cache's key
 /// and the engine's comparison ([`Cache::inputs_of`]) share it, so neither needs a composition.
-/// `var_uses` gives the text variables a story shows ([`crate::vars::var_uses`]), and
+/// `uses_of` gives the text variables and page numbers a story shows ([`StoryUses`]), and
 /// `number_starts` the document's numbering when the story or a neighbour continues it.
 fn composition_signature(
     doc: &Document,
@@ -765,10 +809,11 @@ fn composition_signature(
     story: &Arc<Story>,
     on: ShownOn,
     neighbours: &[StoryId],
-    var_uses: &dyn Fn(StoryId, &Arc<Story>) -> Arc<[usize]>,
+    uses_of: &dyn Fn(StoryId, &Arc<Story>) -> Arc<StoryUses>,
     number_starts: impl FnOnce() -> Arc<NumberStarts>,
 ) -> Signature {
-    let (mut sig, mut keep_items) = signature(doc, story);
+    let uses = uses_of(sid, story);
+    let (mut sig, mut keep_items) = signature(doc, story, uses.marks);
     // Numbering that continues from stories on earlier pages: this story's, and its
     // neighbours' (their numbers move their text, and with it the objects that wrap this one).
     let has_notes = |st: &Story| !st.notes.is_empty() || !st.endnotes.is_empty();
@@ -783,13 +828,14 @@ fn composition_signature(
     let mut kept: HashSet<*const Item> = keep_items.iter().map(Arc::as_ptr).collect();
     for n in neighbours {
         if let Some(ns) = doc.stories.get(n) {
-            let (s, k) = signature(doc, ns);
+            let its_uses = uses_of(*n, ns);
+            let (s, k) = signature(doc, ns, its_uses.marks);
             sig.push(usize::MAX - 1);
             sig.push(hash_of(&s));
             if let Some(starts) = &starts {
                 sig.push(hash_of(&numbering_signature(starts, ns)));
             }
-            if !var_uses(*n, ns).is_empty() {
+            if !its_uses.vars.is_empty() {
                 sig.extend([doc.page_count(), vars_signature(doc)]);
             }
             keep_items.extend(k.into_iter().filter(|it| kept.insert(Arc::as_ptr(it))));
@@ -798,12 +844,12 @@ fn composition_signature(
     }
     // The key holds the page's index, which a renumbering doesn't change: its name (section
     // start number, style, prefix) is part of the signature.
-    let (page_name, page) = shown_page(doc, on);
+    let (page_names, page) = shown_page(doc, on);
     let section_marker = page.map(|p| crate::section_marker(doc, p));
-    if let Some(name) = &page_name {
+    if let Some(names) = &page_names {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        (name, &section_marker).hash(&mut h);
+        (names, &section_marker).hash(&mut h);
         sig.push(h.finish() as usize);
     }
     if story.text.contains(designcraft_doc::story::SECTION_MARKER) {
@@ -813,9 +859,8 @@ fn composition_signature(
         doc.sections.iter().for_each(|s| (s.start, &s.marker).hash(&mut h));
         sig.push(h.finish() as usize);
     }
-    let uses = var_uses(sid, story);
-    let with_vars = !uses.is_empty();
-    let running = crate::vars::uses_running(doc, &uses);
+    let with_vars = !uses.vars.is_empty();
+    let running = crate::vars::uses_running(doc, &uses.vars);
     if with_vars {
         // Variables depend on the page count, title, sections and definitions (and running
         // headers on the whole document).

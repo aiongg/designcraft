@@ -479,8 +479,13 @@ fn shows_its_page(text: &designcraft_doc::Story) -> bool {
     any(text, 0) || crate::vars::has_vars(text)
 }
 
-/// Whether frames `a` and `b` show the same page to the text set in them, on the same side of the
-/// spread (see [`compose_cell`]).
+/// Whether text set in frames `a` and `b` shows the same page, next page and previous page, on the
+/// same side of the spread (see [`compose_cell`]).
+fn shows_the_same(a: &FrameSpec, b: &FrameSpec) -> bool {
+    same_page(a, b) && a.next_page_name == b.next_page_name && a.prev_page_name == b.prev_page_name
+}
+
+/// Whether frames `a` and `b` are on the same page, on the same side of the spread.
 fn same_page(a: &FrameSpec, b: &FrameSpec) -> bool {
     a.page == b.page
         && a.parent == b.parent
@@ -514,6 +519,8 @@ fn compose_cell(doc: &Document, cell: &Cell, w: f64, opts: &ComposeOptions, host
         exclusions: vec![],
         outline: None,
         page_name: host.page_name.clone(),
+        next_page_name: host.next_page_name.clone(),
+        prev_page_name: host.prev_page_name.clone(),
         section_marker: host.section_marker.clone(),
         page: None,
         parent: host.parent,
@@ -949,7 +956,7 @@ pub(crate) fn place_table(
                 // The table sits in this column: its offset is this column's, and its cells are
                 // set for the page (and side of the spine) of the frame it landed in.
                 (x_off, pinned_to_start) = offset_in(c);
-                if !same_page(host, &frames[cur.fi]) {
+                if !shows_the_same(host, &frames[cur.fi]) {
                     host = &frames[cur.fi];
                     layouts = compose_all(host, &final_h);
                 }
@@ -959,7 +966,7 @@ pub(crate) fn place_table(
     }
     let relaid_for = |cur: &Cursor, rows: &[(usize, f64, bool)]| -> HashMap<usize, CellLayout> {
         let frame = &frames[cur.fi];
-        if !any_paged || same_page(host, frame) {
+        if !any_paged || shows_the_same(host, frame) {
             return HashMap::new();
         }
         let mut out = HashMap::new();
