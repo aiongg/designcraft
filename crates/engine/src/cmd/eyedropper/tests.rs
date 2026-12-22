@@ -490,6 +490,57 @@ fn an_apply_says_what_it_changed() {
     assert!(!e.contains("Options"), "{e}");
 }
 
+/// A sampled colour shows as it did where it was clicked, whatever RGB the document's numbers mean: from a raster, an SVG
+/// and a PDF, by either command, and in another document it is applied in later.
+#[test]
+fn a_sampled_colour_looks_as_clicked_in_a_wide_gamut_document() {
+    use designcraft_color::cms;
+    let _settings = crate::colormgmt::lock_settings();
+    let mut art = session();
+    let shape = rect(&mut art, 50.0, "[Paper]");
+    exec(&mut art, "object.color", json!({"ids": [shape.0], "color": "#c8783c"}));
+    let pdf = designcraft_pdf::export_pdf(doc(&art), &art.cache, &Default::default()).unwrap();
+    let png = designcraft_render::Rendered { width: 1, height: 1, pixels: vec![200, 120, 60, 255] }.to_png();
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#c8783c"/></svg>"##.to_vec();
+    // Where the colour is on each, placed at (50, 50): the PDF is a whole page.
+    for (name, bytes, width, at) in [("a.png", png, 100, [100, 100]), ("a.svg", svg, 100, [100, 100]), ("a.pdf", pdf, 612, [140, 140])] {
+        let mut s = session();
+        let tag = |s: &mut Session, rgb: &str| exec(s, "color.assignProfiles", json!({"rgb": rgb}));
+        tag(&mut s, cms::PROPHOTO_RGB);
+        let data = crate::cmd::base64_encode(&bytes);
+        exec(&mut s, "file.place", json!({"base64": data, "name": name, "x": 50, "y": 50, "width": width}));
+        let (b, c) = (rect(&mut s, 150.0, "[Paper]"), rect(&mut s, 250.0, "[Paper]"));
+        for id in [b, c] {
+            // Away from where the graphic is clicked.
+            s.edit(|d, _| {
+                d.item_mut(id).unwrap().xf = designcraft_geom::Affine::translate((0.0, 700.0));
+                Ok(())
+            })
+            .unwrap();
+        }
+        let shows = |s: &Session, id| {
+            let d = doc(s);
+            d.resolve_color(&item(s, id).fill.swatch, 1.0).unwrap().to_rgba8(1.0)
+        };
+        let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3);
+        let r = exec(&mut s, "color.sample", json!({"at": at, "ids": [b.0]}));
+        let clicked = designcraft_color::Color::from_hex(r["color"].as_str().unwrap()).unwrap();
+        let designcraft_color::Color::Rgb { r: red, g, b: blue } = clicked else { panic!("{clicked:?}") };
+        let clicked_shown = [red, g, blue, 1.0].map(|v| (v * 255.0).round() as u8);
+        assert!(!near(clicked.to_rgba8(1.0), clicked_shown), "{name}: the same numbers show as another colour in this document");
+        assert!(near(shows(&s, b), clicked_shown), "{name}: {:?} for {clicked_shown:?}", shows(&s, b));
+
+        exec(&mut s, "selection.set", json!({"ids": [c.0]}));
+        exec(&mut s, "eyedropper.pickUp", json!({"from": {"at": at}}));
+        assert!(near(shows(&s, c), clicked_shown), "{name}: {:?} for {clicked_shown:?}", shows(&s, c));
+        exec(&mut s, "file.new", json!({"facingPages": false}));
+        tag(&mut s, cms::SRGB);
+        let other = rect(&mut s, 50.0, "[Paper]");
+        exec(&mut s, "eyedropper.apply", json!({"to": other.0}));
+        assert!(near(shows(&s, other), clicked_shown), "{name}: {:?} for {clicked_shown:?}", shows(&s, other));
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Generated cases against a model: each attribute of the target is the source's when its option was on at every step that
 // can restrict it, and its own otherwise.

@@ -627,6 +627,12 @@ impl Cms {
             },
         }
     }
+    /// The colour in the document's own RGB numbers that shows as `shown`, a colour of the screen (sRGB, 0 to 1), in the
+    /// 0-255 steps RGB is entered in.
+    pub fn color_shown_as(&self, shown: [f32; 3]) -> Color {
+        let [r, g, b] = self.srgb_to_rgb(shown.map(|v| v.clamp(0.0, 1.0))).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() / 255.0);
+        Color::rgb(r, g, b)
+    }
 
     /// `absolute` simulates the paper colour (absolute colorimetric, no black point
     /// compensation); otherwise relative colorimetric with `bpc`.

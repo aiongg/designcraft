@@ -482,7 +482,7 @@ fn object_load(
     d: &Document,
     id: ItemId,
     mode: Mode,
-    sampled: Option<designcraft_color::Color>,
+    sampled: Option<super::style::ScreenColor>,
     notices: &mut Vec<EyedropperNotice>,
 ) -> Result<Load> {
     let src = Painted::Item(id).item(d).ok_or(designcraft_doc::DocError::NoItem(id))?;
