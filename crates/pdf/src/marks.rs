@@ -7,16 +7,30 @@ use krilla::num::NormalizedF32;
 use krilla::paint::{LineCap, LineJoin, Stroke};
 use krilla::surface::Surface;
 
-use crate::export::{Exporter, MARK_LEN, Sheet, civil, mark_start, registration, to_path};
+use crate::Marks;
+use crate::export::{Exporter, MARK_CLEARANCE, MARK_LEN, Sheet, civil, mark_start, registration, to_path, used_bleed};
+
+/// Distances from a trim edge to the sheet edge that the bleed and the marks need (top, bottom,
+/// left, right; points): the end of the marks and some clearance with any mark on, else the bleed.
+/// `bleed` is in the same order.
+pub fn print_margins(marks: &Marks, bleed: [f64; 4]) -> [f64; 4] {
+    let bleed = bleed.map(|v| v.max(0.0));
+    if marks.any() { [mark_start(marks, bleed) + MARK_LEN + MARK_CLEARANCE; 4] } else { bleed }
+}
 
 impl Exporter<'_> {
     pub(crate) fn marks(&mut self, s: &mut Surface, sh: &Sheet, title: &str, created: Option<i64>) {
+        let bleed = used_bleed(self.doc, self.opts);
+        self.marks_outside(s, sh, bleed, title, created);
+    }
+
+    /// The marks around `sh`, starting outside the widest side of `bleed`.
+    pub(crate) fn marks_outside(&mut self, s: &mut Surface, sh: &Sheet, bleed: [f64; 4], title: &str, created: Option<i64>) {
         let m = self.opts.marks;
         if !m.any() {
             return;
         }
-        let bleed = if self.opts.bleed { self.doc.settings.bleed.map(|v| v.max(0.0)) } else { [0.0; 4] };
-        let start = mark_start(self.opts, bleed);
+        let start = mark_start(&m, bleed);
         let t = sh.trim;
         let mut bp = BezPath::new();
         let mut seg = |a: (f64, f64), b: (f64, f64)| {

@@ -3,6 +3,7 @@ mod apply_paint;
 mod book_export;
 #[cfg(not(target_arch = "wasm32"))]
 mod book_safety;
+mod booklet;
 #[cfg(target_arch = "wasm32")]
 mod browser_print;
 mod button_commands;
@@ -46,6 +47,7 @@ mod pdf_flatten_print_regressions;
 mod preflight_resolution;
 mod presets;
 mod primary_frame_columns;
+mod print_summary;
 mod removed_words;
 #[cfg(not(target_arch = "wasm32"))]
 mod save_readability;

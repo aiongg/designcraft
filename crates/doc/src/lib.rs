@@ -22,6 +22,7 @@ pub mod datamerge;
 mod edit;
 pub mod endnotes;
 pub mod file_info;
+pub mod flattener_settings;
 pub mod flex;
 pub mod framegrid;
 pub mod generated;
@@ -50,6 +51,7 @@ mod swatch_refs;
 pub mod table;
 pub mod time;
 pub mod vars;
+mod visibility;
 pub mod xref;
 
 use std::collections::BTreeMap;
@@ -57,7 +59,7 @@ use std::sync::Arc;
 
 pub use anchored::{AnchorPosition, AnchoredObject, OBJECT_MARK};
 pub use asset_data::{AssetData, LinkedSource, SourceKey, Unavailable, WeakAssetData};
-pub use assets::{AssetIndex, find_same_asset, insert_asset, remap_story_assets, story_asset_refs};
+pub use assets::{AssetIndex, PLACEHOLDER_WEIGHT, crossbar, find_same_asset, insert_asset, remap_story_assets, story_asset_refs};
 pub use attrs::*;
 pub use datamerge::{
     DataField, DataFieldKind, DataMerge, DataSource, Delimiter, DelimiterOrigin, Fingerprint, MergeOptions, Placeholder, PlaceholderAnchor,
@@ -68,6 +70,7 @@ pub use designcraft_geom as geom;
 pub use edit::{Gap, ItemLoc, ItemPath, SpreadRef, hit_descendant, item_hit as edit_hit, item_pick as edit_pick};
 pub use endnotes::{ENDNOTE_REF, EditorialNote, EndnoteOptions, NOTE_MARK};
 pub use file_info::FileInfo;
+pub use flattener_settings::FlattenerSettings;
 pub use flex::{FlexAlign, FlexDirection, FlexJustify, FlexLayout, FlexSize};
 pub use framegrid::FrameGrid;
 pub use ids::*;
@@ -1040,6 +1043,21 @@ pub const LAYER_COLORS: &[(&str, [u8; 3])] = &[
     ("Gold", [255, 153, 0]),
 ];
 
+/// What an output's working copy of a document makes of an asset. [`AssetRole::File`] in every
+/// document that isn't such a copy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AssetRole {
+    /// A placed file, drawn as it is.
+    #[default]
+    File,
+    /// A placed file whose graphics are drawn as crossed frames
+    /// ([`Document::with_placeholder_graphics`]).
+    Placeholder,
+    /// A picture the output itself made of the page's objects (flattened transparency, soft
+    /// effects), at the resolution chosen for that.
+    Rendered,
+}
+
 /// An embedded file (placed image / PDF). Bytes are stored next to the JSON in the native format.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1077,6 +1095,9 @@ pub struct Asset {
     pub proxy: Option<Proxy>,
     #[serde(skip)]
     pub data: AssetData,
+    /// Set only in an output's working copy of the document.
+    #[serde(skip)]
+    pub role: AssetRole,
     /// Pixel size for raster images.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pixels: Option<(u32, u32)>,

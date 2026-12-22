@@ -187,12 +187,16 @@ fn convert_one(t: &Transform, src: &[f32]) -> Option<[f32; 4]> {
 }
 
 /// How this export writes colours: CMYK → RGB (PDF/A without a CMYK output profile, and Output
-/// into sRGB), into the destination CMYK (Output), or each in its own space.
+/// into sRGB, whose RGB converts or keeps its numbers), into the destination CMYK (Output), or
+/// each in its own space.
 #[derive(Clone, Copy)]
 pub(crate) struct ColorOut<'a> {
     pub rgb_only: bool,
     /// Output into sRGB: no plates, so [Registration] is a process colour.
     pub srgb: bool,
+    /// Convert to Destination into sRGB from another RGB working space: RGB colours convert too.
+    /// Off, RGB keeps its numbers.
+    pub to_srgb: bool,
     pub to_cmyk: Option<&'a CmykConverter>,
     /// A print document or a PDF/X file: Lab colours print in the document's CMYK. Otherwise they
     /// are written as RGB.
@@ -210,7 +214,7 @@ impl ColorOut<'_> {
                 let [c, m, y, k] = self.cms.to_cmyk(c, self.cms.settings().intent);
                 Color::cmyk(c, m, y, k)
             }
-            (_, Color::Lab { .. }) => {
+            _ if matches!(c, Color::Lab { .. }) || (self.to_srgb && matches!(c, Color::Rgb { .. })) => {
                 let [r, g, b] = self.cms.display_rgb(c);
                 Color::rgb(r, g, b)
             }

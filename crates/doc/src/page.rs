@@ -398,6 +398,11 @@ pub struct Spread {
     pub parent: Option<ParentInfo>,
     #[serde(default = "yes")]
     pub allow_shuffle: bool,
+    /// Hide Spread: left out of exports, print and Presentation, and off the canvas unless hidden
+    /// spreads are shown. Its pages keep their numbers and its content stays part of the document.
+    /// Never set on a parent spread.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 impl Spread {
@@ -747,6 +752,7 @@ mod tests {
             items: crate::ItemList::new(),
             parent: None,
             allow_shuffle: true,
+            hidden: false,
         };
         assert_eq!(s.spine_x(), 612.0);
         assert_eq!(s.page_at_x(700.0), Some(1));
@@ -759,7 +765,7 @@ mod tests {
     #[test]
     fn relayout_keeps_a_document_spread_of_three_pages_left_to_right() {
         let pages = vec![page(PageSide::Right, 0.0), page(PageSide::Left, 612.0), page(PageSide::Left, 1224.0)];
-        let mut sp = Spread { id: SpreadId(1), pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true };
+        let mut sp = Spread { id: SpreadId(1), pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true, hidden: false };
         sp.relayout();
         assert!(sp.pages[0].x < sp.pages[1].x && sp.pages[1].x < sp.pages[2].x);
         sp.parent = Some(ParentInfo { prefix: "A".into(), name: "Parent".into(), based_on: None });
@@ -773,7 +779,7 @@ mod tests {
         for p in &mut pages {
             p.width = 100.0;
         }
-        let s = Spread { id: SpreadId(1), pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true };
+        let s = Spread { id: SpreadId(1), pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true, hidden: false };
         assert_eq!(s.owning_page_at_x(50.0), Some(0));
         assert_eq!(s.owning_page_at_x(300.0), Some(1), "in the gap before page 1");
         assert_eq!(s.owning_page_at_x(1000.0), Some(2), "in the gap before page 2");
@@ -795,6 +801,7 @@ mod tests {
             items: crate::ItemList::new(),
             parent: None,
             allow_shuffle: true,
+            hidden: false,
         };
         for p in &mut sp.pages {
             p.width = 700.0;
@@ -811,7 +818,7 @@ mod tests {
     /// any page count or binding, none across a gap, spanning both pages' heights.
     #[test]
     fn page_seams_are_shared_edges_only() {
-        let spread = |pages| Spread { id: SpreadId(1), pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true };
+        let spread = |pages| Spread { id: SpreadId(1), pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true, hidden: false };
         let full = (0.0, 792.0);
         // A facing pair, listed in either order (right-to-left binding lists the right page first).
         for pages in [vec![page(PageSide::Left, 0.0), page(PageSide::Right, 612.0)], vec![page(PageSide::Right, 612.0), page(PageSide::Left, 0.0)]] {
@@ -835,15 +842,21 @@ mod tests {
     fn bleed_rect_uses_the_outer_pages() {
         let bleed = [1.0, 2.0, 3.0, 4.0];
         for pages in [vec![page(PageSide::Left, 0.0), page(PageSide::Right, 612.0)], vec![page(PageSide::Right, 612.0), page(PageSide::Left, 0.0)]] {
-            let s = Spread { id: SpreadId(1), pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true };
+            let s = Spread { id: SpreadId(1), pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true, hidden: false };
             assert_eq!(s.bleed_rect(bleed), Some(Rect::new(-4.0, -1.0, 1228.0, 794.0)));
             assert_eq!(s.bleed_rect([0.0; 4]), None);
             // The slug is measured the same way, from the page edges.
             assert_eq!(s.slug_rect(bleed), s.bleed_rect(bleed));
             assert_eq!(s.slug_rect([0.0; 4]), None);
         }
-        let lone_left =
-            Spread { id: SpreadId(1), pages: vec![page(PageSide::Left, 0.0)], items: crate::ItemList::new(), parent: None, allow_shuffle: true };
+        let lone_left = Spread {
+            id: SpreadId(1),
+            pages: vec![page(PageSide::Left, 0.0)],
+            items: crate::ItemList::new(),
+            parent: None,
+            allow_shuffle: true,
+            hidden: false,
+        };
         assert_eq!(lone_left.bleed_rect(bleed), Some(Rect::new(-4.0, -1.0, 615.0, 794.0)));
     }
 }

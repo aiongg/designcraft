@@ -130,3 +130,27 @@ fn section_page_numbering_reads_ranges_as_the_page_box_names_pages() {
     let refused = s.execute("file.exportPdf", &json!({"pageNumbering": "roman"})).unwrap_err().to_string();
     assert!(refused.contains("absolute or section"), "{refused}");
 }
+
+/// A dialog that can't show a stored member stores its own settings around it: `keep` leaves the members it names as they
+/// are, known to this build or not, and lets nothing in that wasn't stored.
+#[test]
+fn kept_members_stay_as_stored() {
+    use designcraft_doc::{OutputKind, OutputParams};
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    let old = json!({"copies": 2, "duplex": "sideways", "fromLater": {"a": [1]}});
+    s.edit(|doc, _| {
+        doc.settings.output.set(OutputKind::Print, Some(OutputParams(old.as_object().unwrap().clone())));
+        Ok(())
+    })
+    .unwrap();
+    let keep = json!(["duplex", "fromLater", "neverStored"]);
+    s.execute("document.outputSettings", &json!({"kind": "print", "settings": {"copies": 5}, "keep": keep})).unwrap();
+    assert_eq!(stored(&mut s, "print"), json!({"copies": 5, "duplex": "sideways", "fromLater": {"a": [1]}}));
+    // Given a value of its own, the member takes it; left out of `keep`, the others go.
+    s.execute("document.outputSettings", &json!({"kind": "print", "settings": {"duplex": "off"}, "keep": ["duplex"]})).unwrap();
+    assert_eq!(stored(&mut s, "print"), json!({"duplex": "off"}));
+    for refused in [json!({"kind": "print", "keep": ["duplex"]}), json!({"kind": "print", "settings": {"fromLater": 1}, "keep": ["fromLater"]})] {
+        assert!(s.execute("document.outputSettings", &refused).is_err(), "{refused}");
+    }
+}

@@ -1,0 +1,413 @@
+//! File › Print: the table of the dialog's sections, the `file.print` parameters its draft stands
+//! for, and what Print and Save do.
+//!
+//! The draft is the app's [`Dialog`] with the id [`ID`]: the control channel sets its fields and
+//! confirms it. [`host`] shows it in craft-print's dialog. A section is one [`SectionSpec`] in
+//! [`PRINT_SECTIONS`] and one file here; a new one needs both and nothing else.
+
+use craft_ui::patterns::form_dialogs::Param;
+use designcraft_engine::cmd::{DEFAULT_PRINT_BITMAP_RESOLUTION, DEFAULT_PRINT_OUTPUT_RESOLUTION};
+use serde_json::{Map, Value, json};
+
+use super::{Dialog, link_forms, page_numbering_param};
+use crate::DesignApp;
+
+mod advanced;
+mod color;
+mod general;
+mod graphics;
+pub(crate) mod host;
+mod marks_bleed;
+mod output;
+mod parts;
+mod settings;
+mod setup;
+mod summary;
+#[cfg(test)]
+mod tests;
+
+/// The dialog's id.
+pub(crate) const ID: &str = "print";
+
+/// The draft field that makes the confirm keep the settings with the document instead of printing.
+const SAVE: &str = "save";
+
+/// Stored settings no section has a control for, kept as they are: see [`print_seed`].
+const CARRIED: &str = "carriedSettings";
+
+/// The document the draft belongs to: see [`document`].
+const DOCUMENT: &str = "doc";
+
+/// Whether the printer was picked for this job; otherwise it is the one used last, or none yet, and gives way to the
+/// system's default when the spooler doesn't list it.
+const PRINTER_CHOSEN: &str = "printerChosen";
+
+/// The draft's own notes, which only this module writes.
+const BOOKKEEPING: [&str; 4] = [DOCUMENT, PRINTER_CHOSEN, CARRIED, settings::KEPT];
+
+/// One section of the dialog. Its fields in the draft have the names of its rows' keys; no other
+/// section writes them.
+pub(crate) struct SectionSpec {
+    /// The value of the draft's `section` while it shows, and the id of its `file.printSummary` group.
+    pub(crate) id: &'static str,
+    /// Its name in the list, an i18n key.
+    pub(crate) label: &'static str,
+    /// The `file.print` keys it writes and reads back. A refusal that names one shows this section.
+    pub(crate) keys: &'static [&'static str],
+    /// Whether it is listed: a section without a control is not.
+    pub(crate) shown: fn(&DesignApp, &Dialog) -> bool,
+    /// Its rows, made again every pass.
+    pub(crate) rows: fn(&mut DesignApp, &Dialog) -> Vec<Param>,
+    /// Sets its fields from the `file.print` parameters it finds; a key that is missing leaves its fields.
+    pub(crate) seed: fn(&mut Dialog, &Value),
+    /// Adds its fields to the `file.print` parameters. Runs whether or not the section is listed.
+    pub(crate) params: fn(&Dialog, &mut Value),
+    /// Why its fields can't print, an i18n key: keeps the dialog open.
+    pub(crate) check: fn(&Dialog) -> Option<String>,
+    /// Runs the action a button of its rows asked for ([`Param::action`]). The sections layout draws
+    /// no title-row buttons, so a section's buttons stand in its rows.
+    pub(crate) action: fn(&mut DesignApp, &mut Dialog, &str),
+    /// What to say through the polite live region when an edit turned the first draft into the second: a
+    /// change of its rows away from the control edited, in the interface language given.
+    pub(crate) announcement: fn(&str, &Dialog, &Dialog) -> Option<String>,
+}
+
+impl SectionSpec {
+    /// A section that is always listed, with no fields of its own yet.
+    pub(crate) const fn new(id: &'static str, label: &'static str, rows: fn(&mut DesignApp, &Dialog) -> Vec<Param>) -> Self {
+        SectionSpec {
+            id,
+            label,
+            keys: &[],
+            shown: |_, _| true,
+            rows,
+            seed: |_, _| {},
+            params: |_, _| {},
+            check: |_| None,
+            action: |_, _, _| {},
+            announcement: |_, _, _| None,
+        }
+    }
+}
+
+/// The sections, in list order.
+pub(crate) const PRINT_SECTIONS: &[SectionSpec] = &[
+    general::SECTION,
+    setup::SECTION,
+    marks_bleed::SECTION,
+    output::SECTION,
+    graphics::SECTION,
+    color::SECTION,
+    advanced::SECTION,
+    summary::SECTION,
+];
+
+/// The section listed under `id`.
+fn section(id: &str) -> Option<&'static SectionSpec> {
+    PRINT_SECTIONS.iter().find(|spec| spec.id == id)
+}
+
+/// The fields a new draft starts with.
+pub(super) fn defaults() -> Value {
+    json!({
+        "section": "general",
+        "copies": 1,
+        "collate": true,
+        "colorMode": "unchanged",
+        "textAsBlack": false,
+        "colorHandling": "app",
+        "printerProfile": "",
+        "preserveRgb": false,
+        "preserveCmyk": false,
+        "range": "all",
+        "pages": "1",
+        "sequence": "all",
+        "reverseOrder": false,
+        "spreads": false,
+        "scaling": "shrinkToFit",
+        "duplex": "default",
+        "bleed": false,
+        "marksCrop": false,
+        "marksBleed": false,
+        "marksPageInfo": false,
+        "marksWeight": "0.25 pt",
+        "marksOffset": "6 pt",
+        "standard": "none",
+        "flatten": "",
+        "compressImages": false,
+        "sendData": "all",
+        "outputResolution": DEFAULT_PRINT_OUTPUT_RESOLUTION,
+        "fonts": "subset",
+        "asBitmap": false,
+        "bitmapResolution": DEFAULT_PRINT_BITMAP_RESOLUTION,
+        "splitJobs": false,
+        "pagesPerJob": parts::PAGES,
+    })
+}
+
+/// A draft for the active document: its stored print settings over the defaults, on the printer and
+/// the section used last, with the fields `given` over that. Every way of opening the dialog makes its
+/// draft here.
+pub(crate) fn draft(app: &mut DesignApp, given: Value) -> Dialog {
+    let mut d = Dialog::new(ID, json!({}));
+    d.unit = super::doc_unit(app);
+    d.fields.insert(DOCUMENT.into(), crate::object_style_dialog::document_key(app));
+    // The printer's name is checked once the spooler has listed its queues.
+    d.fields.insert("printer".into(), json!(app.ui.print_printer));
+    settings::recall(app, &mut d);
+    if let Some(spec) = section(&app.ui.print_section).filter(|spec| (spec.shown)(app, &d)) {
+        d.fields.insert("section".into(), json!(spec.id));
+    }
+    let Value::Object(given) = given else { return d };
+    if given.contains_key("printer") {
+        d.fields.insert(PRINTER_CHOSEN.into(), json!(true));
+    }
+    d.fields.extend(given.into_iter().filter(|(key, _)| !BOOKKEEPING.contains(&key.as_str())));
+    settings::release_changed(&mut d);
+    d
+}
+
+/// File › Print.
+pub fn open_print(app: &mut DesignApp) {
+    let d = draft(app, Value::Null);
+    app.ui.dialog = Some(d);
+}
+
+/// `file.printDialog {section?}`: opens the dialog, on `section` when one is named.
+pub(crate) fn open_command(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
+    const COMMAND: &str = "file.printDialog";
+    let mut given = json!({});
+    if let Some(v) = p.get("section").filter(|v| !v.is_null()) {
+        let spec = v.as_str().and_then(section).ok_or_else(|| {
+            let ids: Vec<&str> = PRINT_SECTIONS.iter().map(|spec| spec.id).collect();
+            format!("{COMMAND}: `section` is one of {}, not {v}", ids.join(", "))
+        })?;
+        given["section"] = json!(spec.id);
+    }
+    if app.session.active().is_none() {
+        return Err(format!("{COMMAND}: no document is open"));
+    }
+    super::cancel(app);
+    let d = draft(app, given);
+    app.ui.dialog = Some(d);
+    Ok(Value::Null)
+}
+
+/// The document the draft `d` was opened on, while it is the active one and was not reverted since.
+/// What the dialog shows and does about a document goes through this, so it never mixes two.
+fn document<'a>(app: &'a DesignApp, d: &Dialog) -> Option<&'a designcraft_engine::DocState> {
+    let key = crate::object_style_dialog::document_key(app);
+    app.session.active().filter(|_| d.fields.get(DOCUMENT) == Some(&key))
+}
+
+/// Refuses for a draft whose document isn't the active one ([`document`]).
+fn same_document(app: &DesignApp, d: &Dialog) -> Result<(), String> {
+    match document(app, d) {
+        Some(_) => Ok(()),
+        None => Err("The active document changed after Print opened. Go back to it, or open Print again.".to_owned()),
+    }
+}
+
+/// What follows a change of the draft's settings, whoever made it: a refusal or a notice was about the
+/// settings as they were, and a stored member kept for a control gives way to the control once it changed.
+pub(super) fn edited(d: &mut Dialog) {
+    d.fields.remove("status");
+    d.fields.remove("statusSection");
+    d.announce_status = false;
+    settings::release_changed(d);
+}
+
+/// Shows `text` above the sections until the next change, and announces it.
+fn say(d: &mut Dialog, text: String) {
+    d.fields.remove("statusSection");
+    d.fields.insert("status".into(), json!(text));
+    d.announce_status = true;
+}
+
+/// Whether the printer `name` is among the draft's printers.
+fn listed(d: &Dialog, name: &str) -> bool {
+    d.fields.get("printers").and_then(Value::as_array).is_some_and(|names| names.iter().any(|listed| listed.as_str() == Some(name)))
+}
+
+/// The system's default printer, else the first one; empty without printers.
+fn system_printer(d: &Dialog) -> String {
+    let default = d.fields.get("defaultPrinter").and_then(Value::as_str);
+    default.or_else(|| d.fields.get("printers")?.as_array()?.first()?.as_str()).unwrap_or_default().to_owned()
+}
+
+/// Another printer is chosen for the draft: what belonged to the old one goes.
+pub(super) fn leave_printer(d: &mut Dialog) {
+    forget_printer(d);
+    d.fields.insert(PRINTER_CHOSEN.into(), json!(true));
+}
+
+/// Drops what belongs to the printer the draft leaves: its paper, its options and its driver settings.
+fn forget_printer(d: &mut Dialog) {
+    d.fields.remove("media");
+    d.fields.remove("driverOptions");
+    #[cfg(windows)]
+    d.forget_printer_driver();
+}
+
+/// A choice field as `file.print` takes it: a text as typed, a boolean or number as given, and `fallback` when it is
+/// missing, null or empty.
+fn print_choice(d: &Dialog, k: &str, fallback: Value) -> Value {
+    match d.fields.get(k) {
+        None | Some(Value::Null) => fallback,
+        Some(Value::String(s)) if s.is_empty() => fallback,
+        Some(v) => v.clone(),
+    }
+}
+
+/// Puts the parameter `key` of `p` into the field of the same name, when `p` has it.
+fn seed_field(d: &mut Dialog, p: &Value, key: &str) {
+    if let Some(v) = p.get(key).filter(|v| !v.is_null()) {
+        d.fields.insert(key.into(), v.clone());
+    }
+}
+
+/// The `file.print` parameters the draft stands for: the printer, then each section's own.
+pub(crate) fn print_params(d: &Dialog) -> Value {
+    let mut params = d.fields.get(CARRIED).filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
+    let printer = d.s("printer");
+    params["printer"] = if printer.is_empty() { Value::Null } else { json!(printer) };
+    for spec in PRINT_SECTIONS {
+        (spec.params)(d, &mut params);
+    }
+    params
+}
+
+/// The inverse of [`print_params`] for stored settings: fills the draft from the `file.print`
+/// parameters `params`. A stored key no section has is carried, so printing or saving from the
+/// dialog keeps it; the Summary names it.
+pub(crate) fn print_seed(d: &mut Dialog, params: &Value) {
+    for spec in PRINT_SECTIONS {
+        (spec.seed)(d, params);
+    }
+    let carried: Map<String, Value> = params
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| !PRINT_SECTIONS.iter().any(|spec| spec.keys.contains(&key.as_str())))
+        .filter(|(key, _)| designcraft_engine::cmd::print_stored_keys().contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    if carried.is_empty() {
+        d.fields.remove(CARRIED);
+    } else {
+        d.fields.insert(CARRIED.into(), Value::Object(carried));
+    }
+}
+
+/// The parameters of the job the draft stands for in the active document, whose page names a typed
+/// range may use.
+fn job_params(app: &DesignApp, d: &Dialog) -> Value {
+    let mut params = print_params(d);
+    params["pageNumbering"] = page_numbering_param(app);
+    params
+}
+
+/// The first section, in table order, whose fields can't print, and why.
+fn refusal(d: &Dialog) -> Option<(&'static SectionSpec, String)> {
+    PRINT_SECTIONS.iter().find_map(|spec| (spec.check)(d).map(|why| (spec, why)))
+}
+
+/// Keeps the dialog open, saying `why` on the section `spec`, or on the shown one.
+fn refuse(app: &mut DesignApp, mut d: Dialog, spec: Option<&SectionSpec>, why: String) -> Result<Value, String> {
+    match spec {
+        Some(spec) => {
+            d.fields.insert("section".into(), json!(spec.id));
+            d.fields.insert("statusSection".into(), json!(spec.id));
+        }
+        None => {
+            d.fields.remove("statusSection");
+        }
+    }
+    d.fields.insert("status".into(), json!(why));
+    d.announce_status = true;
+    app.ui.dialog = Some(d);
+    Err(why)
+}
+
+/// The section whose parameter the refusal `why` is about: commands name it in backquotes before any
+/// value, which could itself read like a parameter. `None` when it names none.
+fn named_section(why: &str) -> Option<&'static SectionSpec> {
+    let key = why.split('`').nth(1)?;
+    PRINT_SECTIONS.iter().find(|spec| spec.keys.contains(&key))
+}
+
+/// Print, or Save when the draft has [`SAVE`]: the sections' checks, then the job or the store. A
+/// refusal keeps the dialog open, saying why.
+pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
+    // Taken off the draft, so a refused Save doesn't turn the next Print into one.
+    let save = d.fields.remove(SAVE).is_some_and(|v| v == true);
+    if let Err(why) = same_document(app, &d) {
+        return refuse(app, d, None, why);
+    }
+    if let Some((spec, why)) = refusal(&d).or_else(|| general::missing_layout(app, &d).map(|why| (&general::SECTION, why))) {
+        return refuse(app, d, Some(spec), why);
+    }
+    let params = job_params(app, &d);
+    if save {
+        return match settings::store(app, &d, &params) {
+            Ok(stored) => {
+                app.status(crate::i18n::tr(&app.ui.language, "Print settings saved with the document").to_owned());
+                Ok(stored)
+            }
+            Err(why) => refuse(app, d, named_section(&why), why),
+        };
+    }
+    // Missing or modified links are said before printing, not after.
+    let d = match link_forms::hold_output(app, d) {
+        Ok(d) => d,
+        Err(held) => return held,
+    };
+    submit(app, d, params)
+}
+
+/// Sends the job `params`.
+fn submit(app: &mut DesignApp, d: Dialog, params: Value) -> Result<Value, String> {
+    #[cfg(windows)]
+    if let Some(error) = d.print_driver.error.clone() {
+        return refuse(app, d, None, error);
+    }
+    #[cfg(windows)]
+    app.session.stage_print_driver_settings(d.print_driver.settings.clone());
+    let result = app.run("file.print", params.clone());
+    #[cfg(windows)]
+    app.session.stage_print_driver_settings(None);
+    finish(app, d, &params, result)
+}
+
+/// What follows the job `params`, by its `result`. A job that was sent keeps its settings with the
+/// document, and says what it left out or changed. A refusal, or a failure after some of the jobs went
+/// out, keeps the dialog open and stores nothing.
+fn finish(app: &mut DesignApp, d: Dialog, params: &Value, result: Result<Value, String>) -> Result<Value, String> {
+    let r = match result {
+        Ok(r) => r,
+        Err(why) => return refuse(app, d, named_section(&why), why),
+    };
+    if let Some(printer) = params["printer"].as_str() {
+        app.ui.print_printer = printer.to_owned();
+    }
+    let mut notes: Vec<String> = r["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+    let hidden = r["skippedHidden"].as_u64().unwrap_or(0);
+    if hidden > 0 {
+        let said = crate::i18n::tr(&app.ui.language, "Pages left out because their spread is hidden: {count}");
+        notes.push(said.replace("{count}", &hidden.to_string()));
+    }
+    // The job is on its way: what couldn't be kept is said beside it.
+    notes.extend(settings::store(app, &d, params).err());
+    let printer = r["printer"].as_str().unwrap_or_else(|| crate::i18n::tr(&app.ui.language, "the default printer"));
+    let said = crate::i18n::tr(&app.ui.language, "Submitted {count} page(s) to {printer}")
+        .replace("{count}", &r["pages"].to_string())
+        .replace("{printer}", printer);
+    if !notes.is_empty() {
+        let title = app.session.active().map(|st| st.doc.title.clone()).unwrap_or_default();
+        app.show_warnings("Print Warnings", &title, &json!({"warnings": notes}));
+    }
+    app.status(said.clone());
+    notes.insert(0, said);
+    app.ui.status_announce = Some(notes.join(". "));
+    Ok(r)
+}
