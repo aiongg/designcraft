@@ -1,4 +1,4 @@
-use super::{Book, ChapterBatch, MAX_BATCH_CHAPTERS, export_pdf_with, load, load_hashed, outside_book_folder, written_outside};
+use super::{Book, BookPdf, ChapterBatch, MAX_BATCH_CHAPTERS, export_pdf_with, load, load_hashed, outside_book_folder, written_outside};
 use crate::Session;
 use serde_json::json;
 use std::sync::Arc;
@@ -109,7 +109,7 @@ fn pdf_export_never_holds_two_chapters_at_once() {
     for p in [json!({}), json!({"pages": "2-3"})] {
         // Every chapter model read so far, seen through its styles without keeping them alive.
         let mut read = Vec::new();
-        let (_, pages, _) = export_pdf_with(&s, &p, |path| {
+        let BookPdf { pages, .. } = export_pdf_with(&s, &p, |path| {
             let held = read.iter().filter(|styles: &&std::sync::Weak<_>| styles.strong_count() > 0).count();
             assert_eq!(held, 0, "reading {path} while earlier chapters are still loaded ({p})");
             let d = load(path)?;
@@ -253,7 +253,7 @@ fn a_transition_warning_names_only_chapters_whose_exported_pages_had_one() {
     }
     let lost = |pages: Option<&str>| -> Vec<String> {
         let p = pages.map_or(json!({}), |pages| json!({"pages": pages}));
-        let (_, _, warnings) = export_pdf_with(&s, &p, load).unwrap();
+        let BookPdf { warnings, .. } = export_pdf_with(&s, &p, load).unwrap();
         warnings.into_iter().filter(|w| w.contains("transitions are lost")).collect()
     };
     // A1 and B1: A's transition sits on A2, which is not exported.

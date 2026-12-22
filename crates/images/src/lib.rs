@@ -442,6 +442,39 @@ pub fn decode_rgb_to_srgb(bytes: &[u8], icc: &[u8]) -> Option<image::RgbaImage> 
     colour::convert_rgb_to_srgb(rgba, icc, &colour::DisplayColour::active())
 }
 
+/// What the alpha channel of a raster holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Alpha {
+    /// The file has no alpha channel.
+    None,
+    /// Every pixel is opaque.
+    Opaque,
+    /// Some pixel isn't.
+    Transparent,
+}
+
+/// The [`Alpha`] of a raster, for an EPS that of its preview. `None` when it can't be decoded:
+/// vector artwork, a damaged file, or too many pixels.
+pub fn alpha(bytes: &[u8]) -> Option<Alpha> {
+    if craft_image_codecs::detect(bytes) == Some(craft_image_codecs::Format::Jpeg) {
+        return Some(Alpha::None);
+    }
+    if too_large_to_decode(bytes) {
+        return None;
+    }
+    // Their decoders give RGBA, whether or not the file has an alpha channel.
+    if is_psd(bytes) || is_eps(bytes) {
+        let translucent = decode_rgba(bytes)?.as_raw().as_chunks::<4>().0.iter().any(|p| p[3] < 255);
+        return Some(if translucent { Alpha::Transparent } else { Alpha::Opaque });
+    }
+    let decoded = craft_image_codecs::decode_with(bytes, &decode_options()).ok()?;
+    Some(match decoded.layout().has_alpha() {
+        false => Alpha::None,
+        true if decoded.has_translucency() => Alpha::Transparent,
+        true => Alpha::Opaque,
+    })
+}
+
 /// About how many bytes a pixel [`decode_rgba`] of `bytes` holds at once, with a premultiplied
 /// copy of its result. A decode holds the samples as decoded beside the 8-bit RGBA (or, for
 /// CMYK, the 8-bit CMYKA copy and its ink and alpha planes) they are converted to, or two copies

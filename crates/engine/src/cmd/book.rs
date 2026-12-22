@@ -881,13 +881,16 @@ pub fn check_export_merge(s: &Session, counts: &[usize], p: &Value) -> Result<()
     if export_merges(counts, p).unwrap_or(false) { refuse_unmergeable(&super::export::book_params(s, p, true)?.params) } else { Ok(()) }
 }
 
-/// A book's PDF.
+/// The PDF of `book.exportPdf`.
 struct BookPdf {
     bytes: Vec<u8>,
     pages: usize,
     /// The pages left out because they are on hidden spreads.
     skipped_hidden: usize,
     warnings: Vec<String>,
+    /// What flattening did to each exported chapter: `file.exportPdf`'s report and the chapter's
+    /// `document`. Its pages and spreads are counted in the chapter.
+    flattening: Vec<Value>,
     preset: Option<super::export::PresetUse>,
 }
 
@@ -929,8 +932,8 @@ fn export_pdf(s: &Session, p: &Value) -> Result<BookPdf> {
 
 /// [`export_pdf`] reading chapters with `read`, for tests.
 #[cfg(all(test, not(target_arch = "wasm32")))]
-fn export_pdf_with(s: &Session, p: &Value, mut read: impl FnMut(&str) -> Result<designcraft_doc::Document>) -> Result<(Vec<u8>, usize, Vec<String>)> {
-    export_pdf_inner(s, p, true, |path, _| read(path)).map(|r| (r.bytes, r.pages, r.warnings))
+fn export_pdf_with(s: &Session, p: &Value, mut read: impl FnMut(&str) -> Result<designcraft_doc::Document>) -> Result<BookPdf> {
+    export_pdf_inner(s, p, true, |path, _| read(path))
 }
 
 /// [`export_pdf_with`]; `fonts` loads each chapter's own fonts (a checked snapshot's are loaded already).
@@ -958,6 +961,7 @@ fn export_pdf_inner(s: &Session, p: &Value, fonts: bool, mut read: impl FnMut(&s
     }
     let mut warnings = Vec::new();
     let mut files = Vec::new();
+    let mut flattening = Vec::new();
     let mut held = 0usize;
     let mut skipped_hidden = 0usize;
     for (i, pages) in parts {
@@ -988,9 +992,11 @@ fn export_pdf_inner(s: &Session, p: &Value, fonts: bool, mut read: impl FnMut(&s
             warnings.push(format!("{path}: profile {name} isn't available; the working space is used"));
         }
         warnings.extend(super::export::page_limit(ID, &d, &options)?.into_iter().map(|w| format!("{path}: {w}")));
-        let r = super::export::pdf_report(s, &d, &cache, &options)
+        let mut r = super::export::pdf_report(s, &d, &cache, &options)
             .map_err(|e| EngineError::Other(format!("Book PDF preparation failed for {path}: {e}")))?;
         let unfit = super::export::content_warnings(&d, &cache, &options)?;
+        r.flattening["document"] = json!(path);
+        flattening.push(r.flattening);
         warnings.extend(r.warnings.into_iter().chain(unfit).map(|w| format!("{path}: {w}")));
         // The spreads this chapter exports, each read by its first page as `pdf_report` does.
         let exported = designcraft_pdf::sheet_spreads(&d, &super::export::document_options(&d, &options)?.0);
@@ -1014,7 +1020,7 @@ fn export_pdf_inner(s: &Session, p: &Value, fonts: bool, mut read: impl FnMut(&s
         return Err(super::export::all_hidden());
     }
     if !merge && let Some((bytes, pages)) = files.pop() {
-        return Ok(BookPdf { bytes, pages, skipped_hidden, warnings, preset: resolved.preset });
+        return Ok(BookPdf { bytes, pages, skipped_hidden, warnings, flattening, preset: resolved.preset });
     }
     // Every page's size from one opening of each chapter's PDF (not one per page).
     let files: Vec<(Vec<u8>, Vec<(f32, f32)>)> = files
@@ -1026,7 +1032,7 @@ fn export_pdf_inner(s: &Session, p: &Value, fonts: bool, mut read: impl FnMut(&s
         .collect();
     let pages = files.iter().map(|p| p.1.len()).sum();
     let bytes = designcraft_pdf::merge_pdfs(&files, str_param(p, "title")).map_err(|e| EngineError::Other(e.to_string()))?;
-    Ok(BookPdf { bytes, pages, skipped_hidden, warnings, preset: resolved.preset })
+    Ok(BookPdf { bytes, pages, skipped_hidden, warnings, flattening, preset: resolved.preset })
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1836,7 +1842,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 Err(EngineError::Other("books need a file system".into()))
             }
         }),
-        cmd!(noundo "book.exportPdf", "Export Book to PDF…", [], None, "{path?, pages?: \"1-3,5\" or [n] (counted through the book, in book order), pageNumbering?: absolute (section is refused: a book has no single set of sections), preset?: name (a PDF export preset, built in or saved, as file.exportPdf; when pages of several chapters are merged, its tagging is left out and a preset with a standard is refused unless standard is given; useDocumentSettings is refused: a book has no single document's settings), …the options of file.exportPdf (bleed, marks, spreads, flatten, ignoreSpreadOverrides (for the spreads of every document), compressImages, title; standard, compatibility, tagged, createLayers, thumbnails, fastWebView, security, media, author, created, view, pageLayout, fullScreen, bookmarksPanel and advanceSeconds only when the pages come from one chapter; separateFiles, dryRun and onStandardFailure are refused)} — every document in order as one PDF; refused while numberingNeedsUpdate is set (reordered, or an Entire Book table of contents not yet saved: Update Numbering or save it first) and while the Book has an Entire Book table of contents that is out of date, see book.tocFreshness → {path, bytes, pages, skippedHidden? (pages on hidden spreads, left out unless includeHiddenSpreads), warnings, preset: as file.exportPdf (with `preset`)} (no path: {base64, …})", has_book, |s, p| {
+        cmd!(noundo "book.exportPdf", "Export Book to PDF…", [], None, "{path?, pages?: \"1-3,5\" or [n] (counted through the book, in book order), pageNumbering?: absolute (section is refused: a book has no single set of sections), preset?: name (a PDF export preset, built in or saved, as file.exportPdf; when pages of several chapters are merged, its tagging is left out and a preset with a standard is refused unless standard is given; useDocumentSettings is refused: a book has no single document's settings), …the options of file.exportPdf (bleed, marks, spreads, flatten, ignoreSpreadOverrides (for the spreads of every document), compressImages, title; standard, compatibility, tagged, createLayers, thumbnails, fastWebView, security, media, author, created, view, pageLayout, fullScreen, bookmarksPanel and advanceSeconds only when the pages come from one chapter; separateFiles, dryRun and onStandardFailure are refused)} — every document in order as one PDF; refused while numberingNeedsUpdate is set (reordered, or an Entire Book table of contents not yet saved: Update Numbering or save it first) and while the Book has an Entire Book table of contents that is out of date, see book.tocFreshness → {path, bytes, pages, skippedHidden? (pages on hidden spreads, left out unless includeHiddenSpreads), warnings, flattening: {chapters: [{document, …the flattening of file.exportPdf, its pages and spreads counted in the chapter}]}, preset: as file.exportPdf (with `preset`)} (no path: {base64, …})", has_book, |s, p| {
             let b = s.book.as_ref().ok_or_else(no_book)?;
             // Chapters numbered in an old order print wrong page numbers, with or without a table of contents.
             if b.numbering_needs_update {
@@ -1846,8 +1852,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 return Err(bad("book.exportPdf", "The Book's page numbering is out of date: the chapter order changed, or an Entire Book table of contents moved the chapters and was not saved. Run Update Numbering before exporting."));
             }
-            let BookPdf { bytes, pages, skipped_hidden, warnings, preset } = export_pdf(s, p)?;
-            let mut out = json!({"bytes": bytes.len(), "pages": pages, "warnings": warnings});
+            let BookPdf { bytes, pages, skipped_hidden, warnings, flattening, preset } = export_pdf(s, p)?;
+            let mut out = json!({"bytes": bytes.len(), "pages": pages, "warnings": warnings, "flattening": {"chapters": flattening}});
             if let Some(preset) = preset {
                 preset.report(&mut out);
             }

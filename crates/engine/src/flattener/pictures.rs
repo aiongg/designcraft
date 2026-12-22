@@ -1,15 +1,17 @@
-//! Which areas of a spread become pictures in an export that blends in RGB.
+//! Which areas of a spread become pictures in an export that blends in RGB, and which spreads have
+//! anything to flatten at all ([`TransparentPages`]).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use designcraft_compose::Cache;
-use designcraft_doc::{AssetId, Document, Item, ItemId, SpreadRef};
+use designcraft_compose::{Cache, FrameText};
+use designcraft_doc::{AssetId, Document, Graphic, Item, ItemId, SpreadRef};
 use designcraft_geom::Rect;
+use designcraft_images::Alpha;
 use designcraft_pdf::PdfOptions;
 
 use super::prints;
-use super::report::{drawn, may_be_transparent};
+use super::report::{drawn, holds_artwork, may_be_transparent, translucent_gradient};
 use crate::Result;
 
 /// The largest picture, in pixels, the RGB flattener renders; a larger area is at a lower
@@ -29,7 +31,7 @@ pub(crate) fn fitting_ppi(area: Rect, ppi: f64) -> f64 {
 /// What becomes a picture on one spread.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SpreadPlan {
-    /// The whole spread, bleed included, is one picture of this area.
+    /// The whole spread is one picture of this area: all that its exported pages show.
     pub whole: Option<Rect>,
     /// Otherwise the objects that become pictures, bottom to top in the spread's items, and what
     /// each paints (spread coordinates).
@@ -49,8 +51,8 @@ pub(crate) fn plan_spread(d: &Document, cache: &Cache, opts: &PdfOptions, si: us
     if !stack.iter().any(|s| may_be_transparent(d, s.item)) {
         return Ok(nothing);
     }
-    let bleed = d.settings.bleed.iter().copied().filter(|b| b.is_finite()).fold(0.0, f64::max);
-    let whole = SpreadPlan { whole: Some(sp.bounds().inflate(bleed, bleed)), objects: Vec::new() };
+    let Some(sheet) = areas.iter().copied().reduce(|a, b| a.union(b)) else { return Ok(nothing) };
+    let whole = SpreadPlan { whole: Some(sheet), objects: Vec::new() };
     let art = TransparentArt::new(d);
     let mut parents = (0..sp.pages.len()).flat_map(|pi| d.shown_parent_items(SpreadRef::Doc(si), pi));
     if parents.any(|s| prints(d, s.item) && art.in_item(s.item, 0)) {
@@ -103,10 +105,20 @@ fn holds_anchored(d: &Document, it: &Item, depth: usize) -> bool {
         || (depth < MAX_ART_DEPTH && it.children().iter().any(|c| holds_anchored(d, c, depth.saturating_add(1))))
 }
 
+/// How some artwork is exported, as far as that shows without writing the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Look {
+    Opaque,
+    /// Only the exported page shows it: vector artwork, an image with an alpha channel that is
+    /// opaque throughout (the PDF writer can still give it a soft mask), a file that can't be read.
+    Unsure,
+    Transparent,
+}
+
 /// Which objects draw something transparent by their own settings or in the artwork placed in them.
 struct TransparentArt<'a> {
     doc: &'a Document,
-    assets: RefCell<HashMap<AssetId, bool>>,
+    assets: RefCell<HashMap<AssetId, Look>>,
 }
 
 impl<'a> TransparentArt<'a> {
@@ -116,22 +128,117 @@ impl<'a> TransparentArt<'a> {
 
     fn in_item(&self, it: &Item, depth: usize) -> bool {
         it.involves_transparency()
-            || it.graphic().is_some_and(|g| self.in_asset(g.asset))
+            || it.graphic().is_some_and(|g| self.asset(g.asset) == Look::Transparent)
             || (depth < MAX_ART_DEPTH && it.children().iter().any(|c| self.in_item(c, depth.saturating_add(1))))
     }
 
-    fn in_asset(&self, id: AssetId) -> bool {
+    fn asset(&self, id: AssetId) -> Look {
         if let Some(known) = self.assets.borrow().get(&id) {
             return *known;
         }
-        let transparent = self.doc.assets.get(&id).and_then(|a| a.data.load().ok()).is_some_and(|bytes| {
-            if designcraft_images::is_pdf(&bytes) {
-                return designcraft_pdf::has_transparency(&bytes);
+        let look = self.doc.assets.get(&id).map_or(Look::Opaque, |a| match a.data.load() {
+            Err(_) => Look::Unsure,
+            Ok(bytes) if designcraft_images::is_pdf(&bytes) => {
+                if designcraft_pdf::has_transparency(&bytes) {
+                    Look::Transparent
+                } else {
+                    Look::Opaque
+                }
             }
-            !designcraft_images::too_large_to_decode(&bytes)
-                && designcraft_images::decode_rgba(&bytes).is_some_and(|img| img.as_raw().as_chunks::<4>().0.iter().any(|p| p[3] < 255))
+            Ok(bytes) => match designcraft_images::alpha(&bytes) {
+                Some(Alpha::Transparent) => Look::Transparent,
+                // The white of a bitmap image is left out of the page.
+                Some(Alpha::None) if !designcraft_images::is_bitmap(&bytes) => Look::Opaque,
+                Some(Alpha::None | Alpha::Opaque) | None => Look::Unsure,
+            },
         });
-        self.assets.borrow_mut().insert(id, transparent);
-        transparent
+        self.assets.borrow_mut().insert(id, look);
+        look
     }
+
+    /// Placed artwork by its file and by how it is placed: a swatch colors an image through a mask.
+    fn graphic(&self, g: &Graphic) -> Look {
+        let plain = g.fill.is_none() && !g.transparency.any();
+        self.asset(g.asset).max(if plain { Look::Opaque } else { Look::Unsure })
+    }
+
+    /// `it` with everything it shows, what composition places in its text included. Transparency in
+    /// the text is [`Look::Unsure`] at most: the PDF writer leaves out some effects there. `seen`:
+    /// the text frames looked into, each once.
+    fn shown(&self, cache: &Cache, it: &Item, seen: &mut HashSet<ItemId>) -> Look {
+        if self.in_item(it, 0) {
+            return Look::Transparent;
+        }
+        let mut look = Look::Opaque;
+        it.walk(&mut |x| {
+            look = look.max(x.graphic().map_or(Look::Opaque, |g| self.graphic(g)));
+            let Some(sid) = x.text_frame().map(|t| t.story) else { return };
+            if self.doc.story(sid).is_some_and(holds_artwork) && seen.insert(x.id) {
+                let composed = cache.get(self.doc, sid, None);
+                for ft in composed.frames.iter().filter(|ft| ft.frame == x.id) {
+                    look = look.max(self.in_text(cache, ft, 0, seen).min(Look::Unsure));
+                }
+            }
+        });
+        look
+    }
+
+    /// The objects anchored in what `ft` shows, and the graphic cells of its tables.
+    fn in_text(&self, cache: &Cache, ft: &FrameText, depth: usize, seen: &mut HashSet<ItemId>) -> Look {
+        if depth >= MAX_ART_DEPTH {
+            return Look::Unsure;
+        }
+        let mut look = Look::Opaque;
+        for o in ft.objects.iter().filter(|o| designcraft_pdf::item_exported(&o.object.item)) {
+            look = look.max(self.shown(cache, &o.object.item, seen));
+        }
+        let cells = || ft.tables.iter().flat_map(|t| &t.cells);
+        for g in cells().filter_map(|c| c.graphic.as_ref()) {
+            look = look.max(self.graphic(g));
+        }
+        let notes = ft.notes.iter().flat_map(|n| &n.text.frames);
+        for inner in notes.chain(cells().flat_map(|c| &c.text.frames)) {
+            look = look.max(self.in_text(cache, inner, depth.saturating_add(1), seen));
+        }
+        look
+    }
+}
+
+/// Which pages of one version of a document have something to flatten. Remembers what it has
+/// worked out, as that decodes the placed images: a changed document needs a new one.
+#[derive(Default)]
+pub struct TransparentPages {
+    assets: HashMap<AssetId, Look>,
+    spreads: HashMap<usize, bool>,
+}
+
+impl TransparentPages {
+    /// Whether an export of page `page` (from 0) of `d` can have something to flatten: whether its
+    /// spread is transparent anywhere, bleed included, as what shows on a page depends on the
+    /// export's bleed and marks, and pictures can cover the whole spread. Goes by what
+    /// [`plan_spread`] goes by.
+    pub fn has_transparency(&mut self, d: &Document, cache: &Cache, page: usize) -> bool {
+        let Some((si, _)) = d.page_loc(page) else { return false };
+        if let Some(known) = self.spreads.get(&si) {
+            return *known;
+        }
+        let art = TransparentArt { doc: d, assets: RefCell::new(std::mem::take(&mut self.assets)) };
+        let found = spread_is_transparent(d, cache, &art, si);
+        self.assets = art.assets.into_inner();
+        self.spreads.insert(si, found);
+        found
+    }
+}
+
+fn spread_is_transparent(d: &Document, cache: &Cache, art: &TransparentArt<'_>, si: usize) -> bool {
+    let stack = drawn(d, si);
+    if stack.iter().any(|s| art.in_item(s.item, 0)) {
+        return true;
+    }
+    let mut seen = HashSet::new();
+    if !translucent_gradient(d) && stack.iter().all(|s| art.shown(cache, s.item, &mut seen) == Look::Opaque) {
+        return false;
+    }
+    // A spread that can't be written counts as transparent.
+    transparent_without(d, cache, &PdfOptions { bleed: true, ..PdfOptions::default() }, si, &[]).unwrap_or(true)
 }
