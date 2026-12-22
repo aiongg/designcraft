@@ -42,12 +42,19 @@ const DOCUMENT: &str = "doc";
 /// system's default when the spooler doesn't list it.
 const PRINTER_CHOSEN: &str = "printerChosen";
 
-/// The draft's own notes. The control channel reads them and is refused when it sets one: see [`is_note`].
-const BOOKKEEPING: [&str; 4] = [DOCUMENT, PRINTER_CHOSEN, CARRIED, settings::KEPT];
+/// The draft's own notes. The control channel reads them and is refused when it sets one: see
+/// [`note_refusal`].
+const BOOKKEEPING: [&str; 4] = [DOCUMENT, PRINTER_CHOSEN, CARRIED, settings::OPENED];
 
 /// Whether the draft field `key` is a note of the dialog itself, no setting.
-pub(crate) fn is_note(key: &str) -> bool {
+fn is_note(key: &str) -> bool {
     BOOKKEEPING.contains(&key)
+}
+
+/// Why the control channel can't set `fields` in the dialog `id`: one of them is a note of this dialog.
+pub(crate) fn note_refusal(id: &str, fields: impl IntoIterator<Item = impl AsRef<str>>) -> Option<String> {
+    let note = fields.into_iter().find(|field| id == ID && is_note(field.as_ref()))?;
+    Some(format!("`{}` is the dialog's own note and can't be set", note.as_ref()))
 }
 
 /// One section of the dialog. Its fields in the draft have the names of its rows' keys; no other
@@ -169,7 +176,6 @@ pub(crate) fn draft(app: &mut DesignApp, given: Value) -> Dialog {
         d.fields.insert(PRINTER_CHOSEN.into(), json!(true));
     }
     d.fields.extend(given);
-    settings::release_changed(&mut d);
     d
 }
 
@@ -215,12 +221,11 @@ fn same_document(app: &DesignApp, d: &Dialog) -> Result<(), String> {
 }
 
 /// What follows a change of the draft's settings, whoever made it: a refusal or a notice was about the
-/// settings as they were, and a stored member kept for a control gives way to the control once it changed.
+/// settings as they were.
 pub(super) fn edited(d: &mut Dialog) {
     d.fields.remove("status");
     d.fields.remove("statusSection");
     d.announce_status = false;
-    settings::release_changed(d);
 }
 
 /// Shows `text` above the sections until the next change, and announces it.

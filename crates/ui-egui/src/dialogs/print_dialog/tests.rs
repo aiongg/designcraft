@@ -593,8 +593,8 @@ fn finish(app: &mut DesignApp, result: Result<Value, String>) -> Result<Value, S
     super::finish(app, d, &params, result)
 }
 
-/// A stored member this build doesn't know or refuses stays in the document through Save and Print until its control
-/// changes, also when the control is changed back; the dialog names each of them.
+/// A stored member this build doesn't know or refuses stays in the document through Save and Print while its control says
+/// what it said when the dialog opened; the dialog names each of them.
 #[test]
 fn a_refused_stored_value_survives_save() {
     let lost = json!({"copies": 4, "duplex": "sideways", "fromLater": {"a": [1]}, "colorMode": "cmyk", "colorManagement": {"profile": "Press 9"}});
@@ -622,23 +622,14 @@ fn a_refused_stored_value_survives_save() {
     let mut app = kit::app(1, false);
     store_unchecked(&mut app, &lost);
     crate::dialogs::open_print(&mut app);
-    for (key, value) in [("duplex", "off"), ("duplex", "default"), ("colorMode", "rgb")] {
+    for (key, value) in [("duplex", "off"), ("colorMode", "rgb")] {
         set(&mut app, key, json!(value));
     }
     save(&mut app).unwrap();
     let kept = stored(&mut app);
-    assert_eq!((&kept["duplex"], &kept["colorMode"]), (&json!("default"), &json!("rgb")));
+    assert_eq!((&kept["duplex"], &kept["colorMode"]), (&json!("off"), &json!("rgb")));
     assert!(kept["colorManagement"].get("profile").is_none(), "the profile was for the mode it was stored with: {kept}");
     assert_eq!(kept["fromLater"], lost["fromLater"], "no control stands for it");
-
-    // A conversion that can't be used here is part of the colour choice too, once a mode converts.
-    for (mode, stays) in [("gray", true), ("cmyk", false)] {
-        store_unchecked(&mut app, &json!({"output": {"conversion": "destination", "destination": "Press 9"}}));
-        crate::dialogs::open_print(&mut app);
-        set(&mut app, "colorMode", json!(mode));
-        save(&mut app).unwrap();
-        assert_eq!(stored(&mut app).get("output").is_some(), stays, "{mode}");
-    }
 }
 
 /// A value for each setting a document keeps that isn't its default.
@@ -666,47 +657,165 @@ fn good(key: &str) -> Value {
     }
 }
 
-/// Whatever a document stores for a setting, Save after a change of another one leaves it what it was: the same setting
-/// when it is one, and otherwise the same value.
+/// Every setting a document keeps is in one group, so none is forgotten when the settings are stored.
 #[test]
-fn save_changes_no_stored_setting_but_the_one_edited() {
-    let saved = |key: &str, value: &Value| {
-        let mut app = kit::app(3, false);
-        store_unchecked(&mut app, &json!({ key: value }));
-        let summary = |app: &mut DesignApp| {
-            let mut lines = app.session.execute("file.printSummary", &json!({"useDocumentSettings": true})).map(|made| made["groups"].clone());
-            for group in lines.iter_mut().filter_map(Value::as_array_mut).flatten() {
-                group["lines"].as_array_mut().unwrap().retain(|line| line["key"] != "duplex" && line["key"] != "fonts");
-            }
-            lines.map_err(|e| e.to_string())
-        };
-        let before = summary(&mut app);
-        crate::dialogs::open_print(&mut app);
-        let (field, other) = if key == "duplex" { ("fonts", "complete") } else { ("duplex", "off") };
-        set(&mut app, field, json!(other));
-        save(&mut app).unwrap_or_else(|why| panic!("{key} {value}: {why}"));
-        assert_eq!(stored(&mut app)[field], other, "{key} {value}");
-        (stored(&mut app), before, summary(&mut app))
-    };
+fn every_stored_setting_is_in_one_group() {
+    for key in designcraft_engine::cmd::print_stored_keys() {
+        assert_eq!(super::settings::GROUPS.iter().flat_map(|group| group.iter()).filter(|other| *other == key).count(), 1, "{key}");
+    }
+}
+
+/// A field that changes what the draft writes for the group of `key`, with values to try; none for a setting without a
+/// control.
+fn edits(key: &str) -> Option<(&'static str, [Value; 2])> {
+    let on_off = [json!(true), json!(false)];
+    Some(match key {
+        "colorMode" | "grayscale" | "output" | "colorManagement" | "textAsBlack" => ("colorMode", [json!("rgb"), json!("gray")]),
+        "spreads" | "sequence" => ("spreads", on_off),
+        "bleed" => ("bleed", on_off),
+        "marks" => ("marksPageInfo", on_off),
+        "standard" => ("standard", [json!("x1a"), json!("none")]),
+        "compressImages" => ("compressImages", on_off),
+        "flatten" => ("flatten", [json!("low"), json!("")]),
+        "copies" => ("copies", [json!(7), json!(8)]),
+        "collate" => ("collate", on_off),
+        "duplex" => ("duplex", [json!("shortEdge"), json!("off")]),
+        "scaling" => ("scaling", [json!("exact"), json!("shrinkToFit")]),
+        "reverseOrder" => ("reverseOrder", on_off),
+        "sendData" => ("sendData", [json!("none"), json!("all")]),
+        "outputResolution" => ("outputResolution", [json!(450), json!(500)]),
+        "fonts" => ("fonts", [json!("complete"), json!("subset")]),
+        "asBitmap" => ("asBitmap", on_off),
+        "bitmapResolution" => ("bitmapResolution", [json!(450), json!(500)]),
+        "pagesPerJob" => ("splitJobs", on_off),
+        "compression" | "tagged" => return None,
+        _ => panic!("say here what changes `{key}`"),
+    })
+}
+
+/// What Save leaves of the stored settings, against the rule: a group stays as it is stored, byte for byte, unless the draft
+/// gives it another result, and then it is what the draft says. Whether the window was drawn in between, and what else was
+/// edited, makes no difference.
+#[test]
+fn save_writes_the_groups_that_changed_and_no_others() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Edit {
+        Another,
+        Own,
+        Undone,
+    }
+    let mut variants: Vec<(&str, Value)> = Vec::new();
     for key in designcraft_engine::cmd::print_stored_keys().iter().copied() {
-        for value in [good(key), Value::Null] {
-            let (_, before, after) = saved(key, &value);
-            assert!(before.is_ok(), "{key} {value}: {before:?}");
-            assert_eq!(after, before, "{key} {value} prints as before");
-        }
-        let mut odd = vec![json!({"fromLater": 1}), json!(["fromLater"]), json!("fromLater"), json!(-7)];
+        let mut values = vec![good(key), Value::Null, json!({"fromLater": 1}), json!(["fromLater"]), json!("fromLater"), json!(-7)];
         if let Value::Object(mut members) = good(key) {
             members.insert("fromLater".into(), json!([1]));
-            odd.push(Value::Object(members));
+            values.push(Value::Object(members));
         }
-        for value in odd {
-            assert_eq!(saved(key, &value).0[key], value, "`{key}` stays as stored");
+        variants.extend(values.into_iter().map(|value| (key, json!({ key: value }))));
+    }
+    let to_srgb = json!({"conversion": "destination", "destination": designcraft_color::cms::SRGB});
+    for (key, pair) in [
+        ("spreads", json!({"spreads": true, "sequence": "odd"})),
+        ("colorMode", json!({"colorMode": "cmyk", "output": to_srgb})),
+        ("colorMode", json!({"colorMode": "cmyk", "output": {"conversion": "none"}})),
+        ("colorMode", json!({"colorMode": "cmyk", "grayscale": "yes"})),
+        ("colorMode", json!({"colorMode": "later", "grayscale": true})),
+        ("colorMode", json!({"colorManagement": {"handling": "later"}, "grayscale": true})),
+        ("outputResolution", json!({"outputResolution": 9600})),
+        ("bitmapResolution", json!({"bitmapResolution": "high"})),
+        ("standard", json!({"standard": ""})),
+    ] {
+        variants.push((key, pair));
+    }
+
+    let mut h = kit::harness(kit::app(3, false));
+    for (key, settings) in variants {
+        let group = super::settings::GROUPS.iter().find(|group| group.contains(&key)).unwrap();
+        for edit in [Edit::Another, Edit::Own, Edit::Undone] {
+            for drawn in [false, true] {
+                let Some((field, values)) = edits(key).or((edit == Edit::Another).then(|| ("", [Value::Null, Value::Null]))) else { continue };
+                let context = format!("{settings}, {edit:?}, drawn {drawn}");
+                let app = h.state_mut();
+                store_unchecked(app, &settings);
+                crate::dialogs::open_print(app);
+                let of_group = |d: &crate::dialogs::Dialog| {
+                    let params = print_params(d);
+                    group.iter().filter(|key| !params[**key].is_null()).map(|key| ((*key).to_owned(), params[*key].clone())).collect::<serde_json::Map<_, _>>()
+                };
+                let opened = app.ui.dialog.as_ref().unwrap().clone();
+                if edit != Edit::Another {
+                    set(app, field, values[0].clone());
+                    if of_group(app.ui.dialog.as_ref().unwrap()) == of_group(&opened) {
+                        set(app, field, values[1].clone());
+                    }
+                    assert_ne!(of_group(app.ui.dialog.as_ref().unwrap()), of_group(&opened), "{context}: an edit");
+                }
+                if edit == Edit::Undone {
+                    set(app, field, opened.fields.get(field).cloned().unwrap_or_default());
+                }
+                let (other, value) = if key == "duplex" { ("fonts", "complete") } else { ("duplex", "off") };
+                set(app, other, json!(value));
+                if drawn {
+                    kit::steps(&mut h, 2);
+                }
+                let app = h.state_mut();
+                let draft = of_group(app.ui.dialog.as_ref().unwrap());
+                save(app).unwrap_or_else(|why| panic!("{context}: {why}"));
+                let after = stored(app);
+                assert_eq!(after[other], value, "{context}");
+                let left: serde_json::Map<String, Value> =
+                    group.iter().filter_map(|key| Some(((*key).to_owned(), after.get(*key)?.clone()))).collect();
+                let expected = if edit == Edit::Own { draft } else { settings.as_object().unwrap().clone() };
+                assert_eq!(left, expected, "{context}");
+                if drawn {
+                    kit::steps(&mut h, 1);
+                }
+            }
         }
     }
 }
 
-/// Settings a later version stores in shapes this one reads only in part are named and shown as far as they are understood;
-/// a change of one control takes only its own member.
+/// Of two stored settings that contradict each other, the one the dialog doesn't show has no effect when the other one
+/// changes.
+#[test]
+fn a_kept_partner_does_not_come_alive() {
+    let to_srgb = json!({"conversion": "destination", "destination": designcraft_color::cms::SRGB});
+    for (settings, named, field, value, partner) in [
+        (json!({"spreads": true, "sequence": "odd"}), "sequence", "spreads", json!(false), "all"),
+        (json!({"colorMode": "cmyk", "output": to_srgb}), "output", "colorMode", json!("unchanged"), ""),
+    ] {
+        let mut app = kit::app(3, false);
+        store_unchecked(&mut app, &settings);
+        crate::dialogs::open_print(&mut app);
+        let status = app.ui.dialog.as_ref().unwrap().s("status");
+        assert!(status.contains(&format!("`{named}` (contradicts")), "{status}");
+        set(&mut app, field, value);
+        assert_eq!(print_params(app.ui.dialog.as_ref().unwrap())[named].as_str().unwrap_or_default(), partner);
+        save(&mut app).unwrap();
+        assert_eq!(stored(&mut app)[named].as_str().unwrap_or_default(), partner);
+    }
+}
+
+/// What the dialog shows as it is stored is no news, also when it is written as a blank or beside a mode that rules it out.
+#[test]
+fn a_setting_that_says_nothing_is_not_reported() {
+    for settings in [
+        json!({"colorMode": "cmyk", "output": {"conversion": "none"}}),
+        json!({"output": {"destination": ""}}),
+        json!({"standard": ""}),
+        json!({"marks": true}),
+        json!({"grayscale": true}),
+        json!({"duplex": null}),
+    ] {
+        let mut app = kit::app(1, false);
+        store_unchecked(&mut app, &settings);
+        crate::dialogs::open_print(&mut app);
+        assert_eq!(app.ui.dialog.as_ref().unwrap().s("status"), "", "{settings}");
+    }
+}
+
+/// Settings a later version stores in shapes this one reads only in part are named, and marks shown as far as they are
+/// known; a change of one control takes only its own group.
 #[test]
 fn settings_understood_in_part_stay_until_their_control_changes() {
     let later = json!({"marks": {"crop": true, "registration": true}, "bleed": [9, 9, 9, 9], "pageNumbering": "section", "printer": "Press"});
@@ -734,41 +843,6 @@ fn settings_understood_in_part_stay_until_their_control_changes() {
     let kept = stored(app);
     assert_eq!((&kept["marks"]["crop"], &kept["marks"]["pageInfo"], kept["marks"].get("registration")), (&json!(true), &json!(true), None));
     assert_eq!(kept["bleed"], later["bleed"]);
-}
-
-/// Of a stored `output` that can't be used, only a conversion gives way, and only to another mode that converts. A colour
-/// key that stays takes none of the others with it.
-#[test]
-fn a_kept_output_or_colour_key_goes_only_with_its_own_choice() {
-    let unknown = json!({"outputIntent": "later"});
-    let conversion = json!({"conversion": "destination", "destination": "Press 9"});
-    for (settings, mode, stays) in [
-        (json!({"output": unknown}), "cmyk", true),
-        (json!({"output": unknown}), "gray", true),
-        (json!({"output": conversion}), "gray", true),
-        (json!({"output": conversion}), "cmyk", false),
-        (json!({"output": conversion, "colorMode": "cmyk"}), "gray", true),
-        (json!({"output": conversion, "colorMode": "cmyk"}), "rgb", false),
-    ] {
-        let mut app = kit::app(1, false);
-        store_unchecked(&mut app, &settings);
-        crate::dialogs::open_print(&mut app);
-        set(&mut app, "colorMode", json!(mode));
-        save(&mut app).unwrap();
-        let kept = stored(&mut app);
-        assert_eq!(kept.get("output"), Some(&settings["output"]).filter(|_| stays), "{settings}, then {mode}");
-        assert_eq!(kept["colorMode"], mode);
-    }
-
-    let mut app = kit::app(1, false);
-    for settings in [json!({"grayscale": "yes", "colorMode": "cmyk"}), json!({"grayscale": "yes"})] {
-        store_unchecked(&mut app, &settings);
-        crate::dialogs::open_print(&mut app);
-        set(&mut app, "copies", json!(2));
-        save(&mut app).unwrap();
-        let kept = stored(&mut app);
-        assert_eq!((kept.get("grayscale"), kept.get("colorMode")), (settings.get("grayscale"), settings.get("colorMode")));
-    }
 }
 
 /// The draft belongs to the document it was opened on: with another one active it neither prints nor stores, shows

@@ -57,7 +57,7 @@ const OWN_FIELDS: [&str; 12] = [
     CARRIED,
     DOCUMENT,
     PRINTER_CHOSEN,
-    settings::KEPT,
+    settings::OPENED,
 ];
 
 /// `options`, as (id, i18n key), for a choice or radio row.
@@ -177,9 +177,13 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         }
         edited(&mut d);
     }
-    if let Some(Destination::Printer(name)) = hosted.take_printer_chosen()
-        && choose_printer(&mut d, &name)
-    {
+    // Read from the settings: craft-print's sections layout doesn't report the pick (`take_printer_chosen`).
+    let picked = match &hosted.state().settings.destination {
+        Destination::Printer(name) if *name != d.s("printer") => Some(name.clone()),
+        _ => None,
+    };
+    if let Some(name) = picked {
+        choose_printer(&mut d, &name);
         app.ui.print_printer = name;
     }
     if hosted.take_refresh() {
