@@ -72,8 +72,8 @@ pub fn export_idml_with(doc: &Document, opts: &ExportOptions) -> Vec<u8> {
 }
 
 /// [`export_idml_with`] and its warnings: an image written as a link only because the export's
-/// embedded-image limit was reached is named in one, and so is a document with hyphenation
-/// exceptions (not written to IDML), so the package is not silently incomplete.
+/// embedded-image limit was reached is named in one, and so are the document's hyphenation
+/// exceptions and trap presets (not written to IDML), so the package is not silently incomplete.
 pub fn export_idml_report(doc: &Document, opts: &ExportOptions) -> (Vec<u8>, Vec<String>) {
     export_with_limit(doc, opts, MAX_EMBEDDED_BYTES)
 }
@@ -85,6 +85,10 @@ pub(crate) fn export_with_limit(doc: &Document, opts: &ExportOptions, embed_limi
     let exceptions = doc.hyphenation_exceptions.len();
     if exceptions > 0 {
         ex.warnings.push(format!("{exceptions} hyphenation exception(s) are not written to IDML: the words they cover can break differently"));
+    }
+    let trap_presets = crate::unwritten_trap_presets(doc);
+    if trap_presets > 0 {
+        ex.warnings.push(format!("{trap_presets} trap preset(s) are not written to IDML"));
     }
     (zip_parts(&parts), ex.warnings)
 }
