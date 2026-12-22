@@ -472,6 +472,8 @@ const NOT_SEARCHED: &[&str] = &[
     "app.agentSettings",
     // The interface keys Preferences sets; without a value it only reads them.
     "window.preferences",
+    // The dialog `object.globalLight` opens, which search lists.
+    "effects.globalLight",
     // The Special Characters panel's view and the Paragraph panel's menu rows, which their panel menus run.
     "window.specialCharactersView",
     "window.paragraphMenu",
