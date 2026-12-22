@@ -33,9 +33,9 @@ use super::framework::Form;
 use super::swatch_forms::{self, bound, check_document, measuring, say};
 use super::{Dialog, color_forms};
 use crate::DesignApp;
-use crate::app::swatch_files::FileSource;
+use crate::app::swatch_files::{FileSource, refusal_text};
 use crate::i18n::tr;
-use crate::panels::swatches::{counted, group_row, run_on_shown, shown, swatch_row};
+use crate::panels::swatches::{counted, group_row, run_on_shown, shown, swatch_row, with_notes};
 use crate::rtl::isolate;
 
 pub(crate) const ID: &str = "importSwatches";
@@ -254,15 +254,10 @@ impl Reading {
 fn list_of(doc: &Document, source: &FileSource) -> Result<Listing, String> {
     const READ: &str = "swatch.read";
     let params = source.params();
-    let swatches = read_source(READ, &params).map_err(|e| plain(READ, &e.to_string()))?;
-    let read = designcraft_engine::cmd::edit_swatches(&mut doc.clone(), READ, &params).map_err(|e| plain(READ, &e.to_string()))?;
+    let swatches = read_source(READ, &params).map_err(|e| refusal_text(&e.to_string()))?;
+    let read = designcraft_engine::cmd::edit_swatches(&mut doc.clone(), READ, &params).map_err(|e| refusal_text(&e.to_string()))?;
     let read: Read = serde_json::from_value(read).map_err(|e| format!("{READ}: {e}"))?;
     Ok(Listing::new(swatches, read))
-}
-
-/// The refusal `error` of command `id` without the words every refusal starts with.
-fn plain(id: &str, error: &str) -> String {
-    error.strip_prefix(&format!("invalid parameters for `{id}`: ")).unwrap_or(error).to_owned()
 }
 
 // ---------- the draft ----------
@@ -484,7 +479,6 @@ impl Picker {
 
     /// Adds the checked swatches: what was done in words, and `swatch.load`'s result.
     fn add(&mut self, app: &mut DesignApp, d: &mut Dialog) -> Result<(String, Value), String> {
-        const LOAD: &str = "swatch.load";
         let lang = app.ui.language.clone();
         check_document(app, d).map_err(|refusal| refusal.text)?;
         self.take_checked(d)?;
@@ -503,7 +497,12 @@ impl Picker {
         params["names"] = json!(checked.iter().map(|at| listing.items[*at].name.as_str()).collect::<Vec<_>>());
         // The default swatches have no groups.
         params["groups"] = json!(d.document.is_some());
-        let done = run_on_shown(app, LOAD, params).map_err(|e| plain(LOAD, &e))?;
+        let done = run_on_shown(app, "swatch.load", params).map_err(|e| {
+            let why = refusal_text(&e);
+            // The status line has it as the engine wrote it.
+            app.status(why.clone());
+            why
+        })?;
         self.checks = Arc::new(Checks::none(&listing));
         self.refocus = true;
         if !self.read_again(app)
@@ -787,13 +786,12 @@ fn list(lang: &str, ui: &mut Ui, defaults: bool, inks: bool, picker: &mut Picker
             let (row, state) = match listing.row(*key) {
                 Key::Swatch(at) => {
                     let Some(item) = listing.items.get(at) else { return ListRow::spacer() };
+                    let notes = row_notes(lang, item, added.contains(&at), defaults);
                     let row = match listing.find(&item.name) {
-                        Some(w) => swatch_row(lang, w, &find, inks),
-                        None => ListRow::new(item.name.clone()),
+                        Some(w) => swatch_row(lang, w, &find, inks, &notes),
+                        None => with_notes(ListRow::new(item.name.clone()), item.name.clone(), &notes),
                     };
                     let row = row.depth(usize::from(item.group.is_some()));
-                    let note = row_note(lang, item, added.contains(&at), defaults);
-                    let row = if note.is_empty() { row } else { row.detail(note).detail_after() };
                     (row, ToggleState::of(checks.is_on(at)))
                 }
                 Key::Group(group) => {
@@ -821,7 +819,7 @@ fn list(lang: &str, ui: &mut Ui, defaults: bool, inks: bool, picker: &mut Picker
 }
 
 /// What stands after a swatch's name: whether it is here, and what comes along with it.
-fn row_note(lang: &str, item: &Item, added: bool, defaults: bool) -> String {
+fn row_notes(lang: &str, item: &Item, added: bool, defaults: bool) -> Vec<String> {
     let named = |text: &str, name: &str| tr(lang, text).replace("{name}", &isolate(name));
     let here = |text: &str, other: &str| match &item.here {
         Some(name) => named(other, name),
@@ -839,7 +837,7 @@ fn row_note(lang: &str, item: &Item, added: bool, defaults: bool) -> String {
         Brings::One(base) => Some(tr(lang, "Comes with {base}").replace("{base}", &isolate(base))),
         Brings::Several(n) => Some(tr(lang, "Comes with {n} swatches").replace("{n}", &n.to_string())),
     };
-    [status, brings].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    [status, brings].into_iter().flatten().collect()
 }
 
 #[cfg(test)]

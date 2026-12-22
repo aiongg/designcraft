@@ -29,7 +29,7 @@ pub(crate) use list::picked;
 pub use list::show;
 #[cfg(test)]
 pub(crate) use marks::names_swatch;
-pub(crate) use marks::{group_row, mode_icon, swatch_row};
+pub(crate) use marks::{group_row, mode_icon, swatch_row, with_notes};
 pub(crate) use menu::converted_words;
 pub use rows::RowKey;
 pub(crate) use shared::picker_fields;
