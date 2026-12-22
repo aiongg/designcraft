@@ -496,15 +496,15 @@ impl Spread {
         }
     }
     /// Index of the page at spread x: the one under it, else the nearest (on the pasteboard, and in
-    /// a gap an imported spread keeps between its pages). An object is on the page at the centre of
-    /// its bounds: page numbers and exports go by it, and so do page rules, layout adjustment and
-    /// pages moved, copied, deleted or resized. A command decides it once, on the layout before it
-    /// changes any page ([`crate::PageOwners`]).
+    /// a gap an imported spread keeps between its pages; in the exact middle of a gap, the page to
+    /// its right). An object is on the page at the centre of its bounds: page numbers and exports go
+    /// by it, and so do page rules, layout adjustment and pages moved, copied, deleted or resized. A
+    /// command decides it once, on the layout before it changes any page ([`crate::PageOwners`]).
     pub fn page_at_x(&self, x: f64) -> Option<usize> {
         let gap = |p: &Page| (p.x - x).max(x - (p.x + p.width)).max(0.0);
         // At a shared edge both distances are zero: the page that starts there has it.
         let under = self.pages.iter().position(|p| x >= p.x && x < p.x + p.width);
-        under.or_else(|| self.pages.iter().enumerate().min_by(|(_, a), (_, b)| gap(a).total_cmp(&gap(b))).map(|(i, _)| i))
+        under.or_else(|| self.pages.iter().enumerate().min_by(|(_, a), (_, b)| gap(a).total_cmp(&gap(b)).then(b.x.total_cmp(&a.x))).map(|(i, _)| i))
     }
     /// Index of the page whose left edge carries spread x along when pages of the spread change
     /// width, for an object that no page rule or anchor places: the page under x; for a point in a
@@ -786,14 +786,18 @@ mod tests {
 
     #[test]
     fn the_page_at_x_is_the_nearest_one_in_a_gap_and_on_the_pasteboard() {
-        // Listed from the right, as a right-to-left pair is.
-        let mut pages = vec![page(PageSide::Right, 700.0), page(PageSide::Left, 0.0)];
+        let mut pages = vec![page(PageSide::Left, 0.0), page(PageSide::Right, 700.0)];
         for p in &mut pages {
             p.width = 100.0;
         }
-        let s = Spread { id: SpreadId(1), pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true, hidden: false };
-        for (x, want) in [(-500.0, 1), (0.0, 1), (100.0, 1), (399.0, 1), (401.0, 0), (700.0, 0), (5000.0, 0)] {
-            assert_eq!(s.page_at_x(x), Some(want), "{x}");
+        let mut s = Spread { id: SpreadId(1), pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true, hidden: false };
+        // The second time listed from the right, as a right-to-left pair is.
+        for order in ["left to right", "from the right"] {
+            // The page to the right has the exact middle of the gap, 400.
+            for (x, left) in [(-500.0, 0.0), (0.0, 0.0), (100.0, 0.0), (399.0, 0.0), (400.0, 700.0), (401.0, 700.0), (700.0, 700.0), (5000.0, 700.0)] {
+                assert_eq!(s.page_at_x(x).map(|i| s.pages[i].x), Some(left), "{x}, listed {order}");
+            }
+            s.pages.reverse();
         }
     }
 
