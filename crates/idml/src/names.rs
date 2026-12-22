@@ -3,7 +3,8 @@
 use designcraft_color::BlendMode;
 use designcraft_doc::{
     Align, Arrowhead, AutoSize, BevelDirection, BevelTechnique, Cap, Capitalization, ClippingKind, ContourType, DirectionalShape, FeatherCorners,
-    FirstBaseline, Join, Leading, NumberStyle, Position, StartParagraph, StrokeAlign, StrokeType, TabAlign, VerticalJustification, WrapMode, WrapSide,
+    FirstBaseline, Join, Leading, NumberStyle, Position, StartParagraph, StrokeAlign, StrokeType, TabAlign, VerticalJustification, WrapMode,
+    WrapSide,
 };
 use designcraft_geom::Unit;
 use designcraft_geom::corners::CornerShape;

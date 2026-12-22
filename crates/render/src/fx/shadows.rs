@@ -11,8 +11,8 @@ use vello_cpu::{Pixmap, RenderContext, kurbo};
 use super::bevel::Shading;
 use super::noise::{Grain, GrainKind, apply_noise};
 use super::{
-    Cast, Caster, Edge, Inside, Look, Slot, blur, bound, drawn_as_group, feathered, mask_area, mask_offscreen, max_scale, moved_frame,
-    offset, place, shadow, split,
+    Cast, Caster, Edge, Inside, Look, Slot, blur, bound, drawn_as_group, feathered, mask_area, mask_offscreen, max_scale, moved_frame, offset, place,
+    shadow, split,
 };
 use crate::{Frame, Renderer, color_of};
 

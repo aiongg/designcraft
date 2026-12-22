@@ -239,12 +239,8 @@ impl<'a> Ex<'a> {
 
     /// The `TransparencySetting` of an object style with the effects `e`: its drop shadow and feather, on or off.
     pub(super) fn style_transparency_el(&self, e: &Effects) -> El {
-        let written = Effects {
-            drop_shadow: e.drop_shadow.clone(),
-            feather: e.feather,
-            feather_options: e.feather_options.clone(),
-            ..Default::default()
-        };
+        let written =
+            Effects { drop_shadow: e.drop_shadow.clone(), feather: e.feather, feather_options: e.feather_options.clone(), ..Default::default() };
         self.settings_el("TransparencySetting", &self.effect_settings(&written, true), &written, "")
     }
 
