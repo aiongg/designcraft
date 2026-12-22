@@ -7,7 +7,7 @@
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use craft_prepress::{Options, plates_in_bands};
+use craft_prepress::{Options, Plates, plates_in_bands};
 use craft_print::raster::raster_grid;
 use designcraft_color::cms::{self, Cms, ColorSettings, PressTable, ProofLut};
 use designcraft_doc::Document;
@@ -87,24 +87,42 @@ fn from_screen(
 
 /// Page `index` of `pdf` from its plates.
 fn from_inks(table: &PressTable, options: &Options, (pdf, index): (&[u8], usize), dpi: f64, budget: &RasterBudget) -> Result<Drawn, String> {
-    let mut page: Option<(RasterRows, Mixer, f64)> = None;
+    let mut page: Option<InkPage> = None;
     let mut taken: Result<(), String> = Ok(());
     plates_in_bands(pdf, index, dpi as f32, options, |band| {
-        let mut take = || -> Result<(), String> {
-            let plates = &band.plates;
-            if page.is_none() {
-                // The press's own numbers, with spot inks as its CMYK.
-                let mixer = Mixer::new(ColorMode::Cmyk, Film::default(), press(pdf, index, options)?, &plates.inks, None)?;
-                let rows = RasterRows::new(plates.width, RasterSpace::Rgb, budget).map_err(|e| e.to_string())?;
-                page = Some((rows, mixer, f64::from(plates.dpi)));
+        let plates = &band.plates;
+        // The first band says how large the page is and which inks it has.
+        taken = match page.take().map_or_else(|| InkPage::new(plates, (pdf, index), options, budget), Ok) {
+            Ok(mut started) => {
+                let added = started.add(plates, table);
+                page = Some(started);
+                added
             }
-            let Some((rows, mixer, _)) = &mut page else { return Ok(()) };
-            rows.push(&table.rgb(&mixer.mix(plates, &[])?)).map_err(|e| e.to_string())
+            Err(e) => Err(e),
         };
-        taken = take();
         if taken.is_ok() { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
     })
     .map_err(|e| format!("can't be separated: {e}"))?;
     taken?;
-    page.map(|(rows, _, dpi)| (rows, dpi)).ok_or_else(|| "nothing was drawn".into())
+    page.map(|page| (page.rows, page.dpi)).ok_or_else(|| "nothing was drawn".into())
+}
+
+/// A page being drawn from the bands of its plates.
+struct InkPage {
+    rows: RasterRows,
+    mixer: Mixer,
+    dpi: f64,
+}
+
+impl InkPage {
+    fn new(plates: &Plates, (pdf, index): (&[u8], usize), options: &Options, budget: &RasterBudget) -> Result<Self, String> {
+        // The press's own numbers, with spot inks as its CMYK.
+        let mixer = Mixer::new(ColorMode::Cmyk, Film::default(), press(pdf, index, options)?, &plates.inks, None)?;
+        let rows = RasterRows::new(plates.width, RasterSpace::Rgb, budget).map_err(|e| e.to_string())?;
+        Ok(InkPage { rows, mixer, dpi: f64::from(plates.dpi) })
+    }
+
+    fn add(&mut self, plates: &Plates, table: &PressTable) -> Result<(), String> {
+        self.rows.push(&table.rgb(&self.mixer.mix(plates, &[])?)).map_err(|e| e.to_string())
+    }
 }

@@ -1,6 +1,6 @@
 //! The Basic, Directional and Gradient Feather pages.
 
-use craft_ui_widgets::contract::ShowContainer as _;
+use craft_ui_widgets::contract::{Props as _, ShowContainer as _};
 use craft_ui_widgets::layout_components::Row;
 use egui::Ui;
 use serde_json::json;

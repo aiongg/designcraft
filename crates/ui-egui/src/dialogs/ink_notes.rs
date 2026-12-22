@@ -83,7 +83,7 @@ struct Shown {
 /// command refuses, as while a value is typed, leave the note as it was.
 pub(super) fn spot_transparency_note(app: &DesignApp, ui: &mut Ui, d: &Dialog, p: &Value) {
     let Some(st) = app.session.active().filter(|_| !d.b("book")) else { return };
-    let id = egui::Id::new("export_pdf_ink_notes");
+    let id = egui::Id::unique("export_pdf_ink_notes");
     let pass = ui.ctx().cumulative_pass_nr();
     // What an earlier dialog showed is no change of this one.
     let before = ui.ctx().data(|data| data.get_temp::<Shown>(id)).filter(|shown| pass.saturating_sub(shown.pass) <= 2);
