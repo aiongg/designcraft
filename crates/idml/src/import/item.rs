@@ -54,7 +54,7 @@ fn svg_viewbox_size(data: &[u8]) -> Option<(f64, f64)> {
 fn idml_path_type(tp: &craft_idml::model::TextPath, path: &PathData) -> designcraft_doc::PathType {
     let flip = tp.flipped();
     let (start, end) = crate::path_brackets::read(tp.start_bracket(), tp.end_bracket(), flip, path);
-    designcraft_doc::PathType { start, end, flip, align: names::path_align_in(tp.alignment().unwrap_or("")) }
+    designcraft_doc::PathType { start, end, flip, align: names::path_align_in(tp.alignment().unwrap_or("")), ..Default::default() }
 }
 
 /// The `Self` of the text before and after an item in its thread: named by its `TextPath` when its

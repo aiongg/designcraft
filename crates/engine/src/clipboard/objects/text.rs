@@ -518,6 +518,7 @@ pub(super) fn read_text(r: &mut Reader, n: &co::Node, text: &co::Text, xf: Affin
                 end: (!whole_loop && !to_the_end).then(|| end * warp.length()),
                 flip: *flip,
                 align: PathAlign::Baseline,
+                ..Default::default()
             });
             r.new_item(Shape::Path, data)
         }

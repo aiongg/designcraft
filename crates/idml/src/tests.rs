@@ -5902,7 +5902,7 @@ fn flipped_closed_path_seam_spans_round_trip() {
         let mut it = designcraft_doc::Item::new(id, lid, Shape::Polygon, rect.clone());
         let sid = designcraft_doc::StoryId(d.alloc());
         let mut tf = designcraft_doc::TextFrame { story: sid, options: Default::default() };
-        tf.options.path = Some(designcraft_doc::PathType { start, end, flip: true, align: designcraft_doc::PathAlign::Baseline });
+        tf.options.path = Some(designcraft_doc::PathType { start, end, flip: true, align: designcraft_doc::PathAlign::Baseline, ..Default::default() });
         it.content = designcraft_doc::Content::Text(tf);
         let mut story = designcraft_doc::Story::with_text(sid, "Seam", Default::default());
         story.frames = vec![id];
@@ -5938,7 +5938,7 @@ fn flipped_closed_path_seam_spans_round_trip() {
             let mut it = designcraft_doc::Item::new(id, lid, Shape::Polygon, rect.clone());
             let sid = designcraft_doc::StoryId(d.alloc());
             let mut tf = designcraft_doc::TextFrame { story: sid, options: Default::default() };
-            tf.options.path = Some(designcraft_doc::PathType { start, end, flip, align: designcraft_doc::PathAlign::Baseline });
+            tf.options.path = Some(designcraft_doc::PathType { start, end, flip, align: designcraft_doc::PathAlign::Baseline, ..Default::default() });
             it.content = designcraft_doc::Content::Text(tf);
             let mut story = designcraft_doc::Story::with_text(sid, "Seam", Default::default());
             story.frames = vec![id];
