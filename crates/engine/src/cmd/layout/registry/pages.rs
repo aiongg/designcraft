@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use super::super::adjust::{AdjustMode, AdjustOptions, LayoutSnapshot, adjust_layout, adjust_mode, with_report};
 use super::super::parents::parent_ref;
 use super::super::{CommandSpec, Result, Value, bad, cmd, has_doc, json, ok};
 use super::{apply_parent_pages, distinct_pages, edit_spreads, page_indices};
@@ -234,16 +235,20 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Apply Parent to Pages…",
             ["Layout", "Pages"],
             None,
-            "{pages: [0-based page indices] | 1-based range string (\"1-5, 8\", \"8-\", \"all\"), parent: id|\"A-Parent\"|\"A\"|null (null or \"[None]\" clears)} → {applied: how many pages took the parent}",
+            "{pages: [0-based page indices] | 1-based range string (\"1-5, 8\", \"8-\", \"all\"), parent: id|\"A-Parent\"|\"A\"|null (null or \"[None]\" clears), adjustLayout?: bool (objects follow margins and columns that change with the parent, by the rules of layout.adjustment; default: whether those are enabled)} → {applied: how many pages took the parent, adjusted? (as for layout.adjust)}",
             has_doc,
             |s, p| {
                 const ID: &str = "layout.pages.applyParent";
                 let pages = apply_parent_pages(ID, s.doc()?.doc.page_count(), p)?;
                 let applied = distinct_pages(&pages);
                 let parent = parent_ref(ID, &s.doc()?.doc, p.get("parent"))?.unwrap_or(None);
+                let mode = adjust_mode(ID, p, &s.doc()?.doc)?;
                 s.edit(|d, _| {
+                    let before = (mode != AdjustMode::Off).then(|| LayoutSnapshot::take(d, mode));
                     d.apply_parent(&pages, parent)?;
-                    Ok(json!({"applied": applied}))
+                    let opts = AdjustOptions::from(&d.settings.layout_adjustment);
+                    let adjusted = before.map(|b| adjust_layout(ID, d, &b, &opts)).transpose()?;
+                    Ok(with_report(json!({"applied": applied}), mode, adjusted))
                 })
             }
         ),

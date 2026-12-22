@@ -1,3 +1,4 @@
+use super::adjust::{AdjustMode, AdjustOptions, LayoutSnapshot, adjust_layout, adjust_mode, with_report};
 use super::{Result, SpreadId, Value, bad, json};
 
 /// A parent spread named by prefix, label (`A-Parent`) or index.
@@ -273,7 +274,7 @@ pub(super) fn parent_options(s: &mut crate::Session, p: &Value) -> Result<Value>
                 let rw = tw.filter(|w| (pg.width - *w).abs() > 1e-6);
                 let rh = th.filter(|h| (pg.height - *h).abs() > 1e-6);
                 if rw.is_some() || rh.is_some() {
-                    super::pages::resize_spread_page_with_owners(d, sr, qi, (rw, rh), 0, &item_pages);
+                    super::pages::resize_spread_page_with_owners(d, sr, qi, (rw, rh), 0, &item_pages, None);
                     resized = true;
                 }
             }
@@ -315,10 +316,14 @@ pub(super) fn parent_page_size(s: &mut crate::Session, p: &Value) -> Result<Valu
         None => 0,
         Some(v) => v.as_u64().filter(|n| *n <= 8).ok_or_else(|| bad(ID, "anchor: 0–8"))? as usize,
     };
+    let mode = adjust_mode(ID, p, &s.doc()?.doc)?;
     s.edit(|d, _| {
-        super::pages::resize_spread_page(d, designcraft_doc::SpreadRef::Parent(si), pi, w, h, anchor);
+        let before = (mode != AdjustMode::Off).then(|| LayoutSnapshot::take(d, mode));
+        super::pages::resize_spread_page(d, designcraft_doc::SpreadRef::Parent(si), pi, (w, h), anchor, before.as_ref());
         d.sync_parent_margins();
-        Ok(json!({"parent": d.parents[si].id.0, "page": pi}))
+        let opts = AdjustOptions::from(&d.settings.layout_adjustment);
+        let adjusted = before.map(|b| adjust_layout(ID, d, &b, &opts)).transpose()?;
+        Ok(with_report(json!({"parent": d.parents[si].id.0, "page": pi}), mode, adjusted))
     })
 }
 

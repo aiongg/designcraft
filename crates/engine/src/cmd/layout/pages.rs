@@ -1,3 +1,4 @@
+use super::adjust::{AdjustMode, AdjustOptions, LayoutSnapshot, adjust_layout, adjust_mode, with_report};
 use super::margins::set_page_width;
 use super::{Result, Value, bad, json, str_param};
 
@@ -7,28 +8,33 @@ fn _r(_: Result<()>) {}
 /// Layout › Page Size (the Page tool): resize pages one by one. Left pages grow to the left
 /// (the spine stays put); objects move with their page.
 pub(super) fn page_size(s: &mut crate::Session, p: &Value) -> Result<Value> {
+    const ID: &str = "layout.pageSize";
     let pages: Vec<usize> =
         p.get("pages").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(|n| n as usize).collect()).unwrap_or_default();
     let n = s.doc()?.doc.page_count();
     if pages.is_empty() || pages.iter().any(|x| *x == 0 || *x > n) {
-        return Err(bad("layout.pageSize", "give `pages` (1-based)"));
+        return Err(bad(ID, "give `pages` (1-based)"));
     }
     let (mut w, mut h) = (p.get("width").and_then(Value::as_f64), p.get("height").and_then(Value::as_f64));
     if let Some(name) = str_param(p, "preset") {
         let pr = designcraft_doc::build::PRESETS
             .iter()
             .find(|x| x.name.eq_ignore_ascii_case(name))
-            .ok_or_else(|| bad("layout.pageSize", format!("no preset `{name}`")))?;
+            .ok_or_else(|| bad(ID, format!("no preset `{name}`")))?;
         w = Some(pr.width);
         h = Some(pr.height);
     }
     let anchor = match p.get("anchor") {
         None | Some(Value::Null) => 0,
-        Some(v) => v.as_u64().filter(|a| *a <= 8).ok_or_else(|| bad("layout.pageSize", "`anchor`: 0–8"))? as usize,
+        Some(v) => v.as_u64().filter(|a| *a <= 8).ok_or_else(|| bad(ID, "`anchor`: 0–8"))? as usize,
     };
+    let mode = adjust_mode(ID, p, &s.doc()?.doc)?;
     s.edit(|d, _| {
-        resize_pages_from(d, &pages, w, h, anchor);
-        Ok(json!({"pages": pages.len()}))
+        let before = (mode != AdjustMode::Off).then(|| LayoutSnapshot::take(d, mode));
+        resize_pages_from(d, &pages, w, h, anchor, before.as_ref());
+        let opts = AdjustOptions::from(&d.settings.layout_adjustment);
+        let adjusted = before.map(|b| adjust_layout(ID, d, &b, &opts)).transpose()?;
+        Ok(with_report(json!({"pages": pages.len()}), mode, adjusted))
     })
 }
 
@@ -55,18 +61,26 @@ pub(super) fn page_options(s: &mut crate::Session, p: &Value) -> Result<Value> {
 /// Give `pages` (1-based) their own size. Objects stay on their page; pages with a liquid rule
 /// re-flow their objects by it.
 pub(crate) fn resize_pages(d: &mut designcraft_doc::Document, pages: &[usize], w: Option<f64>, h: Option<f64>) {
-    resize_pages_from(d, pages, w, h, 0);
+    resize_pages_from(d, pages, w, h, 0, None);
 }
 
 /// [`resize_pages`] keeping reference point `anchor` (0–8, row-major from the top-left) in place:
-/// the page grows away from it, so objects keep their place relative to it.
-pub(crate) fn resize_pages_from(d: &mut designcraft_doc::Document, pages: &[usize], w: Option<f64>, h: Option<f64>, anchor: usize) {
+/// the page grows away from it, so objects keep their place relative to it. The pages `before`
+/// adjusts are only resized: [`adjust_layout`] then moves their objects.
+fn resize_pages_from(
+    d: &mut designcraft_doc::Document,
+    pages: &[usize],
+    w: Option<f64>,
+    h: Option<f64>,
+    anchor: usize,
+    before: Option<&LayoutSnapshot>,
+) {
     let mut owners_by_spread: std::collections::HashMap<usize, Vec<Option<usize>>> = std::collections::HashMap::new();
     for page in pages {
         let Some((si, pi)) = page.checked_sub(1).and_then(|i| d.page_loc(i)) else { continue };
         let sr = designcraft_doc::SpreadRef::Doc(si);
-        let item_pages = owners_by_spread.entry(si).or_insert_with(|| spread_item_pages(d, sr));
-        resize_spread_page_with_owners(d, sr, pi, (w.map(|v| v.max(1.0)), h.map(|v| v.max(1.0))), anchor, item_pages);
+        let item_pages = owners_by_spread.entry(si).or_insert_with(|| carried_item_pages(d, sr, before));
+        resize_spread_page_with_owners(d, sr, pi, (w.map(|v| v.max(1.0)), h.map(|v| v.max(1.0))), anchor, item_pages, before);
     }
 }
 
@@ -76,16 +90,66 @@ pub(super) fn spread_item_pages(d: &designcraft_doc::Document, sr: designcraft_d
     d.spread(sr).map(|sp| sp.items.iter().map(|it| sp.owning_page_at_x(it.bounds().center().x)).collect()).unwrap_or_default()
 }
 
+/// [`spread_item_pages`] for a resize that `before` adjusts: none for the pasteboard objects it
+/// leaves where they are.
+fn carried_item_pages(d: &designcraft_doc::Document, sr: designcraft_doc::SpreadRef, before: Option<&LayoutSnapshot>) -> Vec<Option<usize>> {
+    let mut pages = spread_item_pages(d, sr);
+    if let (Some(before), Some(sp)) = (before, d.spread(sr)) {
+        for (page, it) in pages.iter_mut().zip(&sp.items) {
+            if before.leaves_on_pasteboard(it.id) {
+                *page = None;
+            }
+        }
+    }
+    pages
+}
+
 pub(super) fn resize_spread_page(
     d: &mut designcraft_doc::Document,
     sr: designcraft_doc::SpreadRef,
     pi: usize,
+    size: (Option<f64>, Option<f64>),
+    anchor: usize,
+    before: Option<&LayoutSnapshot>,
+) {
+    let item_pages = carried_item_pages(d, sr, before);
+    resize_spread_page_with_owners(d, sr, pi, size, anchor, &item_pages, before);
+}
+
+/// Give every page of a spread the size `w` × `h`, laid out from x = 0. Objects and guides keep
+/// their distance from their page's left edge, except those `before` adjusts or a page rule moves.
+pub(super) fn resize_spread_pages(
+    d: &mut designcraft_doc::Document,
+    sr: designcraft_doc::SpreadRef,
     w: Option<f64>,
     h: Option<f64>,
-    anchor: usize,
+    before: Option<&LayoutSnapshot>,
 ) {
-    let item_pages = spread_item_pages(d, sr);
-    resize_spread_page_with_owners(d, sr, pi, (w, h), anchor, &item_pages);
+    let item_pages = carried_item_pages(d, sr, before);
+    let Some(sp) = d.spread_mut(sr) else { return };
+    let old: Vec<(designcraft_doc::PageId, designcraft_geom::Rect)> = sp.pages.iter().map(|pg| (pg.id, pg.bounds())).collect();
+    for pg in &mut sp.pages {
+        if let Some(w) = w {
+            set_page_width(pg, w);
+        }
+        if let Some(h) = h {
+            pg.height = h;
+        }
+    }
+    sp.relayout();
+    let shifts: Vec<designcraft_geom::Vec2> =
+        sp.pages.iter().zip(&old).map(|(pg, (_, old))| designcraft_geom::Vec2::new(pg.x - old.x0, 0.0)).collect();
+    for (it, owner) in sp.items.iter_mut().zip(&item_pages) {
+        if let Some(by) = owner.and_then(|k| shifts.get(k)).filter(|by| by.x != 0.0) {
+            let it = std::sync::Arc::make_mut(it);
+            it.xf = designcraft_geom::Affine::translate(*by) * it.xf;
+        }
+    }
+    for (pi, ((id, old), by)) in old.into_iter().zip(shifts).enumerate() {
+        if !before.is_some_and(|b| b.adjusts(id)) {
+            crate::cmd::liquid::apply_with_owners(d, sr, pi, old + by, &item_pages);
+        }
+    }
 }
 
 pub(super) fn resize_spread_page_with_owners(
@@ -95,7 +159,12 @@ pub(super) fn resize_spread_page_with_owners(
     (w, h): (Option<f64>, Option<f64>),
     anchor: usize,
     item_pages: &[Option<usize>],
+    before: Option<&LayoutSnapshot>,
 ) {
+    let page = d.spread(sr).and_then(|sp| sp.pages.get(pi)).map(|pg| pg.id);
+    let adjusted = before.zip(page).is_some_and(|(b, id)| b.adjusts(id));
+    // An adjustment places the objects by the page's lines, whichever point stays put.
+    let anchor = if adjusted { 0 } else { anchor };
     let (fx, fy) = ((anchor % 3) as f64 / 2.0, (anchor / 3).min(2) as f64 / 2.0);
     let Some(sp) = d.spread_mut(sr) else { return };
     let origin = sp.bounds().x0;
@@ -148,9 +217,12 @@ pub(super) fn resize_spread_page_with_owners(
             }
         }
     }
+    if adjusted {
+        return;
+    }
     // Liquid rules: objects were carried along with the page's left edge (and the anchor).
     let moved = old_bounds + designcraft_geom::Vec2::new(new.get(pi).copied().unwrap_or(0.0) - old.get(pi).copied().unwrap_or(0.0), 0.0) + shift;
-    crate::cmd::liquid::apply_with_owners(d, sr, pi, moved, Some(item_pages));
+    crate::cmd::liquid::apply_with_owners(d, sr, pi, moved, item_pages);
 }
 
 /// File › Document Setup values.
@@ -377,6 +449,50 @@ mod page_size_tests {
                 d.check().unwrap();
             }
         }
+    }
+
+    #[test]
+    fn document_setup_without_adjust_layout_keeps_parent_guides_aligned_with_their_frame() {
+        for binding in ["leftToRight", "rightToLeft"] {
+            let mut s = crate::Session::new();
+            s.execute("file.new", &json!({"pages": 3, "facingPages": true, "width": 612, "height": 792})).unwrap();
+            s.execute("layout.documentSetup", &json!({"binding": binding})).unwrap();
+            let right = s.doc().unwrap().doc.parents[0].pages.iter().position(|page| page.x > 0.0).unwrap();
+            let frame = s.execute("frame.create", &json!({"spread": {"kind": "parent", "index": 0}, "rect": [800, 80, 850, 100]})).unwrap();
+            let id = designcraft_doc::ItemId(frame["id"].as_u64().unwrap());
+            for spread in [false, true] {
+                s.execute("guide.add", &json!({"spread": {"kind": "parent", "index": 0}, "page": right, "orientation": "vertical", "position": 800, "spreadGuide": spread}))
+                    .unwrap();
+            }
+
+            s.execute("layout.documentSetup", &json!({"width": 700})).unwrap();
+            let d = &s.doc().unwrap().doc;
+            let frame = d.item(id).unwrap().bounds();
+            let parent = &d.parents[0];
+            assert_eq!(parent.pages[right].guides.len(), 2);
+            for guide in &parent.pages[right].guides {
+                assert!((guide.position - frame.x0).abs() < 1e-6, "{binding}, spread guide: {}", guide.spread);
+            }
+        }
+    }
+
+    #[test]
+    fn inserting_pages_keeps_a_spread_guide_over_the_original_page() {
+        let mut session = crate::Session::new();
+        session.execute("file.new", &json!({"pages":7,"width":612,"height":792,"facingPages":true})).unwrap();
+        let page = &session.doc().unwrap().doc.spreads[2].pages[0];
+        let id = page.id;
+        let offset = page.width - 76.0;
+        session.execute("guide.add", &json!({"spread":2,"page":1,"orientation":"vertical","position":page.x + offset,"spreadGuide":true})).unwrap();
+
+        session.execute("layout.pages.insert", &json!({"count":2,"after":2})).unwrap();
+
+        let document = &session.doc().unwrap().doc;
+        let (spread, page) =
+            document.spreads.iter().find_map(|spread| spread.pages.iter().find(|page| page.id == id).map(|page| (spread, page))).unwrap();
+        let guide =
+            spread.pages.iter().flat_map(|page| &page.guides).find(|guide| guide.spread).expect("the guide stays in the original page's spread");
+        assert!((guide.position - page.x - offset).abs() < 1e-6);
     }
 
     #[test]

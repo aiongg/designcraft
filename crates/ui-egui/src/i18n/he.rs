@@ -106,6 +106,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Pages", "עמודים"),
     ("Margins and Columns…", "שוליים וטורים…"),
     ("Create Guides…", "יצירת קווי עזר…"),
+    ("Layout Adjustment…", "כללי התאמת פריסה…"),
     ("Numbering & Section Options…", "אפשרויות מספור ומקטעים…"),
     ("Story Direction", "כיוון כתבה"),
     ("Horizontal", "אופקי"),
