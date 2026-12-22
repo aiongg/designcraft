@@ -181,8 +181,11 @@ fn frame_options(d: &Dialog) -> Result<Option<designcraft_doc::TextFrameOptions>
         .ok_or_else(|| bad("the number of columns is a whole number from 1 to 40"))? as u32;
     o.gutter = measure("gutter", o.gutter).ok_or_else(|| bad("the gutter is not a measure"))?;
     o.columns_kind = serde_json::from_value(json!(d.s("columnsKind"))).unwrap_or(o.columns_kind);
-    if o.columns_kind == designcraft_doc::ColumnsKind::FixedWidth {
+    if o.columns_kind != designcraft_doc::ColumnsKind::FixedNumber {
         o.column_width = measure("columnWidth", o.column_width).ok_or_else(|| bad("the column width is not a measure"))?;
+    }
+    if o.columns_kind == designcraft_doc::ColumnsKind::FlexibleWidth {
+        o.column_max_width = measure("columnMaxWidth", o.column_max_width).ok_or_else(|| bad("the maximum column width is not a measure"))?;
     }
     o.balance_columns = d.b("balanceColumns");
     for (side, key) in o.inset.iter_mut().zip(["insetTop", "insetLeft", "insetBottom", "insetRight"]) {

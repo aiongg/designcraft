@@ -664,7 +664,9 @@ pub(crate) mod framework {
         let b = block(ui, FIELD_H);
         let id = cid(ui, "columns");
         let label = crate::i18n::tr(&lang, "Number of Columns");
-        let n = Number::new(label, Some(opts.columns as f64), Quantity::Plain { decimals: 0 }).range(1.0, 40.0);
+        // The frame's size gives the number of Flexible Width columns.
+        let counted = opts.columns_kind == designcraft_doc::ColumnsKind::FlexibleWidth;
+        let n = Number::new(label, Some(opts.columns as f64), Quantity::Plain { decimals: 0 }).range(1.0, 40.0).enabled(!counted);
         if let Some(Some(v)) = icon_number(ui, sub(b, 0.0, 1.0, 19.0, 19.0), sub(b, 22.0, 0.0, 54.0, FIELD_H), id, "text-columns", n) {
             let _ = app.run("object.textFrameOptions", json!({"columns": v.max(1.0) as u64}));
         }
@@ -680,7 +682,7 @@ pub(crate) mod framework {
         let ox = (b.width() - 8.0 - ow).min(164.0);
         let id = cid(ui, "text-frame-options");
         if button(ui, Some(sub(b, ox, 0.5, ow, 20.0)), id, options, true).clicked() {
-            app.ui.dialog = Some(crate::dialogs::Dialog::new("textFrameOptions", json!({})));
+            crate::menus::activate(app, "object.textFrameOptions", &serde_json::Value::Null);
         }
         // Type on a path sets one line along the path: insets and vertical justification do not apply.
         if opts.path.is_some() {

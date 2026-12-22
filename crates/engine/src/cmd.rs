@@ -177,9 +177,12 @@ pub const CANT_GROUP_SELECTION: &str = "select two or more objects on one spread
 /// [`NOTHING_SELECTED`], a call that names its objects still runs, and the command checks those.
 pub const CANT_SPLIT_COLUMNS_SELECTION: &str = "select a multi-column text frame";
 
+/// Why Object › Text Frame Options is disabled for selected objects none of which is a text frame.
+pub const NO_TEXT_FRAME_SELECTED: &str = "select a text frame";
+
 /// Whether `reason` only concerns the selection, so a call that names its objects runs anyway.
 pub(crate) fn selection_reason(reason: &str) -> bool {
-    reason == NOTHING_SELECTED || reason == CANT_GROUP_SELECTION || reason == CANT_SPLIT_COLUMNS_SELECTION
+    reason == NOTHING_SELECTED || reason == CANT_GROUP_SELECTION || reason == CANT_SPLIT_COLUMNS_SELECTION || reason == NO_TEXT_FRAME_SELECTED
 }
 pub fn has_selection(s: &Session) -> std::result::Result<(), String> {
     has_doc(s)?;

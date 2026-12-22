@@ -102,7 +102,11 @@ fn activate_inner(app: &mut DesignApp, id: &str, params: &Value) {
         return;
     }
     if params.is_null() && id == "object.textFrameOptions" {
-        crate::dialogs::replace_dialog(app, crate::dialogs::Dialog::new("textFrameOptions", json!({})));
+        if super::enabled(app, id) {
+            crate::dialogs::replace_dialog(app, crate::dialogs::Dialog::new("textFrameOptions", json!({})));
+        } else {
+            app.status_announced(crate::i18n::tr(&app.ui.language, "Select a text frame.").to_owned());
+        }
         return;
     }
     if params.is_null() && id == "table.goToRow" {

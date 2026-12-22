@@ -1414,7 +1414,7 @@ fn text_frame_options_link_the_insets_only_when_every_selected_frame_has_even_si
     // The frame with even sides is selected first: the uneven one still turns the link off.
     app.run("selection.set", json!({"ids": [even.0, uneven.0]})).unwrap();
     let mut d = seeded(&app);
-    assert_eq!(d.s("insetTop"), "0p6");
+    assert_eq!(d.s("insetTop"), "", "the frames' top insets differ");
     assert!(!d.b("insetLinked"), "a selected frame with uneven sides leaves the link off");
     // Top edited while unlinked: only Top changes, and each frame keeps its other sides.
     d.fields.insert("insetTop".into(), json!("1p0"));

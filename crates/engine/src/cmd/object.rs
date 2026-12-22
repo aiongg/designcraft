@@ -779,7 +779,7 @@ pub fn specs() -> Vec<CommandSpec> {
             ["Object"],
             Some("Cmd+B"),
             "{columns? (1..40), gutter? (pt, 0..15552), inset?: number|[t,l,b,r] (pt, each 0..15552; a list has four sides, null keeps that side), verticalJustification?: top|center|bottom|justify, paragraphSpacingLimit? (pt: Justify adds at most this between paragraphs, the rest between lines), columnsKind?: fixedNumber|fixedWidth|flexibleWidth, columnWidth? (pt: the width of Fixed Width columns, the narrowest of Flexible Width ones), columnMaxWidth? (pt, at least columnWidth: the widest Flexible Width column), firstBaseline?: ascent|capHeight|leading|xHeight|emboxHeight|fixed, firstBaselineMin? (pt), autoSize?: off|heightOnly|widthOnly|heightAndWidth|heightAndWidthProportionally, autoSizeReference?: topLeft|topCenter|topRight|leftCenter|center|rightCenter|bottomLeft|bottomCenter|bottomRight (the point that stays put), useMinimumHeight?: bool, minimumHeight? (pt), useMinimumWidth?: bool, minimumWidth? (pt), noLineBreaks?: bool, ignoreWrap?, balanceColumns?, columnRule?: bool, columnRuleWeight? (pt), columnRuleColor? (swatch name), columnRuleTint? (0..1), columnRuleOffset? (pt, horizontal), columnRuleTopInset? (pt), columnRuleBottomInset? (pt), columnRuleLength?: text|column (down the text, or the whole column), columnRuleType?: solid|dashed|dotted, columnRuleOverprint?: bool, baselineGrid?: {start? (pt), increment? (pt), relativeTo?: page|margin|frame|inset} (the frame's custom baseline grid; fields not given keep the frame's, or come from the document grid; null turns it off), vertical?: bool (sets the story direction of the frames' stories, as Type ▸ Story Direction), ids? (without ids or selected objects: the frame showing the text caret, or every frame holding part of the selected text)} → {changed, columns: [each text frame's column count]}. Fixed Width sizes the frame to its columns; Flexible Width counts the columns that fit the frame, whatever `columns` says",
-            has_selection_or_text,
+            has_text_frame_or_text,
             text_frame_options
         ),
         cmd!(
@@ -4048,6 +4048,13 @@ fn has_selection_or_text(s: &Session) -> std::result::Result<(), String> {
         return Ok(());
     }
     has_selection(s)
+}
+
+/// [`has_selection_or_text`], and selected objects hold at least one text frame.
+fn has_text_frame_or_text(s: &Session) -> std::result::Result<(), String> {
+    has_selection_or_text(s)?;
+    let framed = |doc: &Document| text_frame_options_frames(s).iter().any(|id| doc.item(*id).is_some_and(Item::is_text_frame));
+    if s.active().is_some_and(|st| framed(&st.doc)) { Ok(()) } else { Err(super::NO_TEXT_FRAME_SELECTED.into()) }
 }
 
 fn text_frame_options(s: &mut Session, p: &Value) -> Result<Value> {

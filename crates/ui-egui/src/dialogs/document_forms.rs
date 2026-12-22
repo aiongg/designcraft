@@ -307,6 +307,7 @@ const COMPOSITION_CHANGES: &[&str] = &[
     "where lines may break at a zero-width space",
     "default tab stops follow the unit of the horizontal ruler",
     "tab stops of right-to-left paragraphs count from the right edge of the column",
+    "columns of a set width in right-to-left stories start at the right edge of the frame",
 ];
 
 /// The hint under "Use current composition rules", naming `changes`.
