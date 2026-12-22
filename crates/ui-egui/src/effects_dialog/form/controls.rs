@@ -25,7 +25,7 @@ pub(super) struct Section {
 
 /// One setting of the page shown. The first name is its label; the second, where there is one, its key in the effect.
 #[derive(Clone, Copy)]
-pub(super) enum Control {
+pub(in crate::effects_dialog) enum Control {
     /// The shown level's own blend mode (Transparency).
     LevelMode,
     /// The shown level's own opacity (Transparency).
@@ -61,7 +61,7 @@ pub(super) enum Control {
 
 /// A value a [`Control::Choice`] sets.
 #[derive(Clone, Copy)]
-pub(super) enum Pick {
+pub(in crate::effects_dialog) enum Pick {
     Flag(bool),
     Name(&'static str),
 }
