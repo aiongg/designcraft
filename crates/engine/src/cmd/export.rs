@@ -31,7 +31,7 @@ pub(crate) use pdf::{flatten_settings, options, print_pdf};
 pub use presets::{pdf_preset, pdf_presets};
 pub use registry::specs;
 pub(crate) use settings::{Stored, book_page_numbering, book_params, effective_params, effective_params_with};
-pub use settings::{Unknown, from_params};
+pub use settings::{Unknown, from_params, print_stored_keys};
 
 #[cfg(test)]
 mod text_tests;

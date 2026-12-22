@@ -1,5 +1,6 @@
 //! `file.print`: the PDF of each job, then its submission to the spooler.
 
+use designcraft_doc::Document;
 use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
@@ -7,9 +8,7 @@ use serde_json::json;
 #[cfg(not(target_arch = "wasm32"))]
 use super::grayscale;
 use super::{PageOrder, build_job, color};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::cmd::export_batch;
-use crate::cmd::{bad, export};
+use crate::cmd::{bad, export, export_batch};
 use crate::{Result, Session};
 
 pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
@@ -79,19 +78,7 @@ pub(super) fn print_with_backend(
         let driver_settings = driver_settings.filter(|settings| base_job.printer.as_deref() == Some(settings.printer()));
         craft_print::Job { driver_settings, ..base_job }
     };
-    // Layouts: their pages, in one job or a job each (`None`: the pages `p` names).
-    let jobs: Vec<(String, Option<Vec<usize>>)> = match p.get("layouts") {
-        None | Some(Value::Null) => vec![(d.title.clone(), None)],
-        Some(v) => {
-            let names: Vec<String> = serde_json::from_value(v.clone()).map_err(|_| bad("file.print", "`layouts` is a list of layout names"))?;
-            let groups = export_batch::layout_pages("file.print", d, &names)?;
-            if p.get("separateJobs").and_then(Value::as_bool).unwrap_or(false) {
-                groups.into_iter().map(|(name, pages)| (format!("{} - {name}", d.title), Some(pages))).collect()
-            } else {
-                vec![(d.title.clone(), Some(groups.into_iter().flat_map(|(_, p)| p).collect()))]
-            }
-        }
-    };
+    let jobs = jobs(d, p)?;
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let mut out = Value::Null;
     let (mut total_pages, mut total_bytes) = (0usize, 0usize);
@@ -147,4 +134,21 @@ pub(super) fn print_with_backend(
     out["submissions"] = json!(submissions);
     out["colour"] = colors.describe(&s.doc()?.doc, &opts);
     Ok(out)
+}
+
+/// The jobs `p` asks for: each one's title and its 0-based pages (`None`: the pages `p` names). `layouts` prints their
+/// pages, in one job or a job each.
+pub(super) fn jobs(d: &Document, p: &Value) -> Result<Vec<(String, Option<Vec<usize>>)>> {
+    Ok(match p.get("layouts") {
+        None | Some(Value::Null) => vec![(d.title.clone(), None)],
+        Some(v) => {
+            let names: Vec<String> = serde_json::from_value(v.clone()).map_err(|_| bad("file.print", "`layouts` is a list of layout names"))?;
+            let groups = export_batch::layout_pages("file.print", d, &names)?;
+            if p.get("separateJobs").and_then(Value::as_bool).unwrap_or(false) {
+                groups.into_iter().map(|(name, pages)| (format!("{} - {name}", d.title), Some(pages))).collect()
+            } else {
+                vec![(d.title.clone(), Some(groups.into_iter().flat_map(|(_, p)| p).collect()))]
+            }
+        }
+    })
 }

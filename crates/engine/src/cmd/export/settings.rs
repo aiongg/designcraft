@@ -81,6 +81,12 @@ pub(super) const PER_JOB_KEYS: &[&str] = &[
     "useDocumentSettings",
 ];
 
+/// The keys of `file.print` a document or preset keeps ([`PRINT_KEYS`]): what a dialog or a preset store takes of a job's
+/// parameters.
+pub fn print_stored_keys() -> &'static [&'static str] {
+    PRINT_KEYS
+}
+
 /// The keys `kind` keeps.
 pub fn keys(kind: OutputKind) -> &'static [&'static str] {
     match kind {
