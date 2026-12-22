@@ -438,8 +438,8 @@ fn only_the_settings_a_booklet_uses_are_refused() {
     assert!(sorted.unused.len() == 2 && ["standard", "scaling"].iter().all(|key| sorted.unused.iter().any(|name| name == key)), "{sorted:?}");
     // Known in part, a setting without use is named once.
     let in_part = json!({"flatten": {"outlineText": true, "fromLater": 1}});
-    let sorted = print_settings::of_preset(&app, in_part.as_object().unwrap());
-    assert_eq!((sorted.unused, sorted.refused.len(), sorted.settings.len()), (vec!["flatten".to_owned()], 0, 0));
+    let part = print_settings::of_preset(&app, in_part.as_object().unwrap());
+    assert_eq!((part.unused, part.refused.len(), part.settings.len()), (vec!["flatten".to_owned()], 0, 0));
     // What is left is asked for by itself, and the engine takes it.
     opened(&mut app, json!({}));
     let settings = settings_of(&app, draft_of(&app), &Sources { document: sorted, preset: None });
