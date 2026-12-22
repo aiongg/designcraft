@@ -176,8 +176,7 @@ fn print_refuses_a_mark_weight_that_is_not_a_measure() {
 /// Clicks the control named `label` of `role` and collects all live-region announcements emitted during the click
 /// and its settle frames.
 pub(super) fn click_announcements(h: &mut egui_kittest::Harness<'_, DesignApp>, role: Role, label: &str) -> Vec<String> {
-    h.get_by_role_and_label(role, label).scroll_to_me();
-    kit::steps(h, 2);
+    kit::scroll_to(h, &[role], label, false, 0);
     let _ = craft_ui::runtime::frame::take_output(&h.ctx);
     let at = h.get_by_role_and_label(role, label).rect().center();
     let mut out = Vec::new();

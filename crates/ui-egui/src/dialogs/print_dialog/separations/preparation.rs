@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::super::host::choice;
 use super::super::{print_choice, same_document, say as notify};
-use super::{Entry, Ink, entries, entry_for, list, number, proof, resolution, to_json};
+use super::{Entry, Ink, entries, entry_for, list, mode, number, proof, resolution, to_json};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::i18n::tr;
@@ -24,6 +24,8 @@ use crate::i18n::tr;
 const NOTES: &str = "_jobNotes";
 /// Those of the last check, which read no file.
 const OWN_NOTES: &str = "_jobOwnNotes";
+/// Those about the placed files, once they are read.
+const PLACED_NOTES: &str = "_jobPlacedNotes";
 /// Which placed files the others are about, and whether they are still being read.
 const PLACED: &str = "_jobPlaced";
 const READING: &str = "_jobReading";
@@ -106,13 +108,26 @@ fn join_notes(app: &mut DesignApp, d: &mut Dialog) {
     if was_reading && !reading && !placed.is_empty() && !d.fields.contains_key(SAY) {
         d.fields.insert(SAY.into(), json!(true));
     }
+    d.fields.insert(PLACED_NOTES.into(), json!(placed));
     all.extend(placed);
     all.sort_by_key(|note| note["severity"] != "warning");
     d.fields.insert(NOTES.into(), Value::Array(all));
 }
 
 fn notes(d: &Dialog) -> &[Value] {
-    d.fields.get(NOTES).and_then(Value::as_array).map_or(&[], Vec::as_slice)
+    listed(d, NOTES)
+}
+
+fn listed<'d>(d: &'d Dialog, field: &str) -> &'d [Value] {
+    d.fields.get(field).and_then(Value::as_array).map_or(&[], Vec::as_slice)
+}
+
+/// Whether the job has placed files, whose inks join the list when they have been read.
+pub(super) fn has_placed(d: &Dialog) -> bool {
+    d.fields.get(PLACED).is_some_and(|key| {
+        // The document, then the files that print and those that can bring inks.
+        key[1].as_array().into_iter().flatten().any(|files| files.as_array().is_some_and(|files| !files.is_empty()))
+    })
 }
 
 /// "2 warnings".
@@ -132,23 +147,36 @@ fn convertible(notes: &[Value]) -> Option<(u64, &'static str)> {
     count("swatches").map(|n| (n, "swatches")).or_else(|| count("unnamed").map(|n| (n, "all")))
 }
 
-/// The Job Check group.
+/// The Job Check group: what the check found of the whole job, and its notes that need no file.
 pub(super) fn job_check(lang: &str, d: &Dialog) -> Vec<Param> {
     let found = tr(lang, "Before you separate: {warnings}").replace("{warnings}", &warnings(lang, d));
     let mut rows = vec![
         Param::group(tr(lang, "Job Check").to_owned()),
         Param::content_line("jobWarnings", found).action(CHECK, tr(lang, "Check Job").to_owned()),
     ];
-    for (at, note) in notes(d).iter().enumerate() {
+    for (at, note) in listed(d, OWN_NOTES).iter().enumerate() {
         let line = Param::content_line(format!("jobNote{at}"), note_line(lang, note));
         rows.push(match convertible(std::slice::from_ref(note)) {
             Some((n, _)) => line.action(CONVERT, tr(lang, "Convert RGB to CMYK ({n})").replace("{n}", &n.to_string())),
             None => line,
         });
     }
-    if d.b(READING) {
+    rows
+}
+
+/// Job Check's notes about the placed files. They come when the files have been read, at any moment, so they
+/// stand at the end of the pane: above other rows they would move those from under the pointer.
+pub(in crate::dialogs::print_dialog) fn placed_notes(lang: &str, d: &Dialog) -> Vec<Param> {
+    let (reading, notes) = (d.b(READING), listed(d, PLACED_NOTES));
+    if mode(d) != "separations" || !(reading || !notes.is_empty()) {
+        return Vec::new();
+    }
+    let mut rows = vec![Param::group(tr(lang, "Placed Graphics").to_owned())];
+    rows.extend(notes.iter().enumerate().map(|(at, note)| Param::content_line(format!("placedNote{at}"), note_line(lang, note))));
+    if reading {
         rows.push(Param::content_line("jobReading", tr(lang, "Reading the placed graphics…").to_owned()));
     }
+    rows.push(Param::section_end("placedNotesEnd"));
     rows
 }
 
@@ -394,6 +422,33 @@ mod tests {
         h.state_mut().session.execute("swatch.create", &json!({"name": "Spare", "color": {"c": 0, "m": 0, "y": 0, "k": 10}})).unwrap();
         kit::steps(&mut h, 1);
         assert!(noted(&h) && !reading(&h));
+    }
+
+    /// What is found in the placed files moves no other row, whenever it comes.
+    #[test]
+    fn notes_about_placed_files_leave_the_rows_where_they_are() {
+        let mut h = output();
+        let svg = designcraft_engine::cmd::base64_encode(br#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>"#);
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        for (name, data) in [("logo.svg", svg.as_str()), ("dot.png", png)] {
+            h.state_mut().session.execute("file.place", &json!({"base64": data, "name": name, "x": 72, "y": 72, "width": 90})).unwrap();
+        }
+        let found = |h: &egui_kittest::Harness<'_, crate::DesignApp>| super::listed(kit::draft(h), super::PLACED_NOTES).len();
+        for _ in 0..500 {
+            kit::steps(&mut h, 1);
+            if found(&h) > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(found(&h), 2, "a note for each kind of file");
+        kit::steps(&mut h, 3);
+        let after = kit::rect_of(&h, "Negative").unwrap();
+        // As it was while they were being read.
+        h.state_mut().placed_files = Default::default();
+        kit::steps(&mut h, 3);
+        assert!(kit::draft(&h).b(super::READING) && found(&h) == 0);
+        assert_eq!(kit::rect_of(&h, "Negative").unwrap(), after);
     }
 
     /// The spot ink of a placed PDF joins the list once the file has been read, with the preset that stands for every ink.
