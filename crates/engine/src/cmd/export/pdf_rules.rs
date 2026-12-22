@@ -97,12 +97,18 @@ pub fn unavailable(s: &PdfState) -> Vec<Unavailable> {
             Some("Screen reader access can't be turned off for a tagged PDF.".into()),
         );
     }
+    if s.standard == Standard::PdfA2b {
+        rule("onStandardFailure", None, "A PDF/A file is written only when it meets the standard.".into(), None);
+    }
     // The viewer entry exists in every version, so the command writes it.
     if matches!(s.version, Compatibility::Pdf13 | Compatibility::Pdf14) {
         rule("pageLayout", None, "Layout needs PDF 1.5 or later.".into(), None);
     }
     if s.standard.flattens() {
         rule("tagged", None, format!("{label} files aren't tagged."), None);
+    }
+    if s.standard.is_pdfx() {
+        rule("hyperlinks", None, "PDF/X files have no links.".into(), None);
     }
     let converts = s.conversion != ColorConversion::None;
     if !converts {

@@ -604,6 +604,7 @@ fn export_with_form_fields(
     // Link annotations on tagged text by (story, paragraph), for the structure tree.
     let mut link_tags: HashMap<(designcraft_doc::StoryId, usize), Vec<Identifier>> = HashMap::new();
     let guides = super::guides::by_spread(&opts.guides);
+    let mut links_left_out = 0usize;
     for (sheet_idx, sh) in sheets.iter().enumerate() {
         if should_cancel() {
             return Err(PdfError::Cancelled);
@@ -642,6 +643,13 @@ fn export_with_form_fields(
         ex.complete_fonts(&mut s, sheets.len() - sheet_idx - 1);
         s.finish();
         let (plain, linked) = crate::links::annotations(doc, cache, &sheets, sheet_idx, opts.hyperlinks, interactive);
+        // PDF/X allows no annotation inside the bleed box, where a link always is, and no action at all.
+        let (plain, linked) = if opts.standard.is_pdfx() {
+            links_left_out += plain.len() + linked.len();
+            Default::default()
+        } else {
+            (plain, linked)
+        };
         for a in plain {
             page.add_annotation(a);
         }
@@ -665,7 +673,12 @@ fn export_with_form_fields(
         return Err(PdfError::Cancelled);
     }
     progress(ExportProgress::page(sheets.len(), sheets.len()));
-    ex.warn_annotations_on_hidden_layers(&views);
+    if links_left_out > 0 {
+        ex.warn(format!("{}: {links_left_out} link(s) were left out, which the standard doesn't allow on a page", opts.standard.label()));
+    }
+    if !opts.standard.is_pdfx() {
+        ex.warn_annotations_on_hidden_layers(&views);
+    }
     let button_warnings: Vec<String> = if interactive {
         never_shown_warnings(doc, &sheets).into_iter().chain(never_hidden_warnings(&mut ex, doc, &sheets)).collect()
     } else {
@@ -711,24 +724,22 @@ fn export_with_form_fields(
     bytes = crate::profiles::attach(bytes, cmyk_icc.as_deref(), cms, written, opts, &mut warnings)?;
     if opts.standard == Standard::PdfX4 {
         bytes = crate::pdfx::write_condition(bytes, &opts.output)?;
-        standard_issues = crate::pdfx::check_pdfx4(&bytes);
+        standard_issues = crate::standard_issues(opts.standard, &bytes);
         warnings.extend(standard_issues.iter().map(|issue| format!("PDF/X-4: {issue}")));
     }
     if opts.standard == Standard::PdfX1a {
         bytes = crate::pdfx1a::flatten_x1a(&bytes, opts.flatten_dpi, &page_graphics(doc, &sheets), &mut warnings)?;
         bytes = crate::pdfx1a::write_condition(bytes, &opts.output)?;
         // The flattener has made each of these a warning.
-        standard_issues = crate::pdfx1a::check_pdfx1a(&bytes);
+        standard_issues = crate::standard_issues(opts.standard, &bytes);
     }
     if opts.standard == Standard::PdfX3 {
         if converted_rgb || crate::pdfx3::uses_rgb(&bytes) {
             warnings.push("PDF/X-3: RGB colors were converted to the CMYK of the output intent".into());
         }
         bytes = crate::pdfx3::flatten_x3(&bytes, opts.flatten_dpi, &page_graphics(doc, &sheets), &opts.output, &mut warnings)?;
-        standard_issues = crate::pdfx3::check_pdfx3(&bytes);
+        standard_issues = crate::standard_issues(opts.standard, &bytes);
     }
-    // A checker's `warning: …` is no miss of the standard.
-    standard_issues.retain(|issue| !issue.starts_with("warning: "));
     if display_doc_title {
         // Apply after standard conversion too: PDF/X-1a writes a new catalog when flattening.
         match crate::transitions::display_document_title(&bytes) {

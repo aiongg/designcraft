@@ -93,6 +93,20 @@ pub use profiles::{ProfilePolicy, check_profiles};
 pub use transitions::{add_blend_space, add_catalog_entries, add_page_entries, add_transitions, first_page_ref};
 pub use version::mark_pdf13;
 
+/// What keeps `pdf` from meeting `standard`, by this crate's checkers. None for PDF/A, which is written only when it is
+/// met, and without a standard.
+pub fn standard_issues(standard: Standard, pdf: &[u8]) -> Vec<String> {
+    let mut issues = match standard {
+        Standard::PdfX4 => check_pdfx4(pdf),
+        Standard::PdfX1a => check_pdfx1a(pdf),
+        Standard::PdfX3 => check_pdfx3(pdf),
+        Standard::None | Standard::PdfA2b => Vec::new(),
+    };
+    // A checker's `warning: …` is no miss of the standard.
+    issues.retain(|issue| !issue.starts_with("warning: "));
+    issues
+}
+
 /// PDF standard to target.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Standard {

@@ -346,6 +346,44 @@ fn a_value_of_the_wrong_type_is_refused_by_its_key() {
     }
 }
 
+/// A link on the page is an action and an annotation inside the bleed box, which no PDF/X file may have: it is left out
+/// with a warning, and the checker finds one in a file from elsewhere.
+#[test]
+fn a_pdfx_file_has_no_links_and_says_so() {
+    let mut s = session(1);
+    let id = s.execute("frame.create", &json!({"rect": [72, 300, 200, 400]})).unwrap()["id"].clone();
+    s.execute("hyperlink.create", &json!({"url": "https://example.com/", "ids": [id]})).unwrap();
+    let mut export = |standard: &str| {
+        let r = s.execute("file.exportPdf", &json!({"standard": standard, "compatibility": "1.4"})).unwrap();
+        let pdf = designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap());
+        (pdf.windows(7).any(|w| w == b"/Annots"), r["warnings"].to_string().contains("link(s) were left out"), pdf)
+    };
+    for standard in ["x4", "x1a", "x3"] {
+        let (linked, said, _) = export(standard);
+        assert_eq!((linked, said), (false, true), "{standard}");
+    }
+    let (linked, said, pdf) = export("none");
+    assert_eq!((linked, said), (true, false));
+    let issues = designcraft_pdf::check_pdfx4(&pdf);
+    assert!(issues.iter().any(|i| i.contains("annotation")) && issues.iter().any(|i| i.contains("actions")), "{issues:?}");
+}
+
+/// A PDF/A file is written only when it meets the standard, whatever is chosen for a miss: the error says what is wrong and
+/// which file is at fault.
+#[test]
+fn a_pdfa_file_that_misses_the_standard_is_never_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf");
+    let mut s = session(1);
+    let logo = designcraft_engine::cmd::base64_encode(&interpolating_pdf());
+    s.execute("file.place", &json!({"base64": logo, "name": "logo.pdf", "x": 72, "y": 300})).unwrap();
+    for choice in ["warn", "cancel", "ask"] {
+        let e = refusal(&mut s, json!({"path": path, "standard": "a2b", "onStandardFailure": choice}));
+        assert!(e.contains("doesn't meet PDF/A-2b") && e.contains("logo.pdf"), "{choice}: {e}");
+    }
+    assert!(!path.exists());
+}
+
 /// Layers and non-printing objects reach the file only as asked; a flattened picture can't hide a layer.
 #[test]
 fn layer_choices_reach_the_file() {
