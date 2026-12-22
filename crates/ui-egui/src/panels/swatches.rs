@@ -5,6 +5,7 @@
 //! Gradient panel, its thumbnail and the channel track faces are app-defined components.
 
 mod color_panel;
+mod defaults;
 mod footer;
 mod gradient_panel;
 mod list;
