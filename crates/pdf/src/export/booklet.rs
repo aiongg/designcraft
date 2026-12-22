@@ -1,7 +1,7 @@
 use super::common::{tf, to_path};
 use super::images::ImageContentCache;
 use super::metadata::{export_time, file_info_metadata};
-use super::pipeline::{destination_warning, print_color};
+use super::pipeline::{destination_warning, marks_extent, print_color};
 use super::sheets::draw_clipped;
 use super::*;
 
@@ -190,8 +190,10 @@ fn write_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions, pla
             let names: Vec<String> = spread.cells.iter().flatten().map(|abs| doc.page_name(*abs)).collect();
             let sheet = Sheet {
                 spread: pages.first().map_or(0, |(_, (si, _), _)| *si),
+                pages: spread.cells.iter().flatten().copied().collect(),
                 trim,
                 bleed: outset(part.bleed),
+                marks: marks_extent(&pdf_opts.marks, trim, part.bleed),
                 media: outset(part.margins),
                 label: names.join("–"),
             };

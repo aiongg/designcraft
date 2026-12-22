@@ -9,10 +9,19 @@ pub fn export_pdf(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<Ve
 }
 
 /// One output page: a document page or a spread, in spread coordinates.
-pub(crate) struct Sheet {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sheet {
+    /// The spread it shows (0-based).
     pub spread: usize,
+    /// The document pages it shows (0-based), in the order the spread lists them.
+    pub pages: Vec<usize>,
+    /// The page, or the pages of the spread together: the TrimBox.
     pub trim: Rect,
+    /// `trim` with the bleed the export draws: the BleedBox.
     pub bleed: Rect,
+    /// What the marks reach, when any is on.
+    pub marks: Option<Rect>,
+    /// The whole output page: the MediaBox.
     pub media: Rect,
     /// Page name(s) for the page-information mark.
     pub label: String,
@@ -165,10 +174,12 @@ pub(super) fn bleed_lr(side: PageSide, b: [f64; 4]) -> (f64, f64) {
 
 /// The spread each exported PDF page shows (in page order).
 pub fn sheet_spreads(doc: &Document, opts: &PdfOptions) -> Vec<usize> {
-    sheets(doc, opts).map(|v| v.iter().map(|s| s.spread).collect()).unwrap_or_default()
+    page_sheets(doc, opts).map(|v| v.iter().map(|s| s.spread).collect()).unwrap_or_default()
 }
 
-pub(super) fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
+/// The output pages an export of `doc` with `opts` writes, in order, with their boxes. The export itself takes them from
+/// here, so what is worked out from them agrees with the PDF.
+pub fn page_sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
     let count = doc.page_count();
     let pages: Vec<usize> = match &opts.pages {
         Some(v) => v.clone(),
@@ -186,7 +197,7 @@ pub(super) fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
     for abs in pages {
         let (si, pi) = doc.page_loc(abs).ok_or(PdfError::BadPage(abs.saturating_add(1)))?;
         let sp: &Spread = &doc.spreads[si];
-        let (trim, l, r, label) = if opts.spreads {
+        let (pages, trim, l, r, label) = if opts.spreads {
             if seen_spreads.contains(&si) {
                 continue;
             }
@@ -196,21 +207,18 @@ pub(super) fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
             let outer = sp.outer_page_indices();
             let (l, _) = outer.and_then(|(l, _)| sp.pages.get(l)).map(|p| bleed_lr(p.side, b)).unwrap_or((b[2], b[3]));
             let (_, r) = outer.and_then(|(_, r)| sp.pages.get(r)).map(|p| bleed_lr(p.side, b)).unwrap_or((b[2], b[3]));
-            let names: Vec<String> = (0..sp.pages.len()).map(|i| doc.page_name(first + i)).collect();
-            (sp.bounds(), l, r, names.join("–"))
+            let pages: Vec<usize> = (first..first + sp.pages.len()).collect();
+            let names: Vec<String> = pages.iter().map(|&page| doc.page_name(page)).collect();
+            (pages, sp.bounds(), l, r, names.join("–"))
         } else {
             let p = &sp.pages[pi];
             let (l, r) = bleed_lr(p.side, b);
-            (p.bounds(), l, r, doc.page_name(abs))
+            (vec![abs], p.bounds(), l, r, doc.page_name(abs))
         };
         let bleed = Rect::new(trim.x0 - l, trim.y0 - b[0], trim.x1 + r, trim.y1 + b[1]);
-        let media = if opts.marks.any() {
-            let m = mark_start(&opts.marks, b) + MARK_LEN + MARK_CLEARANCE;
-            trim.inflate(m, m)
-        } else {
-            bleed
-        };
-        out.push(Sheet { spread: si, trim, bleed, media, label });
+        let marks = marks_extent(&opts.marks, trim, b);
+        let media = marks.map_or(bleed, |marks| marks.inflate(MARK_CLEARANCE, MARK_CLEARANCE));
+        out.push(Sheet { spread: si, pages, trim, bleed, marks, media, label });
     }
     Ok(out)
 }
@@ -224,6 +232,12 @@ pub(crate) fn used_bleed(doc: &Document, opts: &PdfOptions) -> [f64; 4] {
 /// Distance from the trim edge where marks start: the offset, but never inside the bleed.
 pub(crate) fn mark_start(marks: &crate::Marks, bleed: [f64; 4]) -> f64 {
     bleed.iter().copied().fold(marks.offset.max(0.0), f64::max)
+}
+
+/// What `marks` reach around `trim`, none without a mark. `bleed` is on each side of the trim, in any order.
+pub(crate) fn marks_extent(marks: &crate::Marks, trim: Rect, bleed: [f64; 4]) -> Option<Rect> {
+    let reach = mark_start(marks, bleed) + MARK_LEN;
+    marks.any().then(|| trim.inflate(reach, reach))
 }
 
 /// Whether an export is CMYK print output: transparency blends in CMYK, in the document's CMYK
@@ -439,7 +453,7 @@ fn export_with_form_fields(
 ) -> Result<ExportReport> {
     crate::check_compression(&opts.compression)?;
     crate::check_output(&opts.output)?;
-    let sheets = sheets(doc, opts)?;
+    let sheets = page_sheets(doc, opts)?;
     let (version, archival) = match opts.standard {
         Standard::None => (PdfVersion::Pdf17, None),
         // PDF/X-1a starts as the PDF/X-4 print file, then is flattened.

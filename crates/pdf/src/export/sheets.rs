@@ -5,17 +5,19 @@ use super::common::{tf, to_path};
 use super::*;
 
 /// Differences below this (points) are rounding, not geometry.
-pub(super) const TOLERANCE: f64 = 0.01;
+pub const TOLERANCE: f64 = 0.01;
 
 /// Where content goes on its sheet: scaled by `scale`, then moved by `at`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Placement {
+pub struct Placement {
+    /// The sheet's width and height.
     pub sheet: (f64, f64),
     pub scale: f64,
     pub at: Vec2,
 }
 
 impl Placement {
+    /// From the content, with its corner at the origin, to the sheet.
     pub fn matrix(&self) -> Affine {
         Affine::translate(self.at) * Affine::scale(self.scale)
     }
@@ -23,7 +25,7 @@ impl Placement {
 
 /// `content` centred on `paper`; with `shrink`, content larger than the paper is scaled down to
 /// fit, never up. Without a paper the sheet is the content's own size.
-pub(super) fn place_on_paper(content: (f64, f64), paper: Option<(f64, f64)>, shrink: bool) -> Placement {
+pub fn place_on_paper(content: (f64, f64), paper: Option<(f64, f64)>, shrink: bool) -> Placement {
     let Some((w, h)) = paper else {
         return Placement { sheet: content, scale: 1.0, at: Vec2::ZERO };
     };
@@ -33,7 +35,7 @@ pub(super) fn place_on_paper(content: (f64, f64), paper: Option<(f64, f64)>, shr
 }
 
 /// The parts of `rects` outside `hole`, as rectangles that don't overlap.
-pub(super) fn cut(rects: &[Rect], hole: Rect) -> Vec<Rect> {
+pub fn cut(rects: &[Rect], hole: Rect) -> Vec<Rect> {
     let mut out = Vec::new();
     for &r in rects {
         let i = r.intersect(hole);
