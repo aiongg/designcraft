@@ -517,6 +517,21 @@ fn clicks_on_link_badges_update_and_relink_and_never_reach_the_tool() {
     corner_click(&mut h, small[1].0);
     assert_eq!(selected(&h), [frames[1]], "a small frame is selected through its badge");
     assert_eq!((undo(&h), width(&h, 1)), (steps + 2, 10));
+
+    // At this zoom the badge takes clicks and lies over the middle handle of its frame's top edge, 40 px long.
+    h.state_mut().view_mut().unwrap().zoom = 0.2;
+    h.run_steps(1);
+    let app = h.state();
+    let xf = Xf::new(app.canvas_rect.unwrap(), app.view().unwrap());
+    let st = app.session.active().unwrap();
+    let badge = link_badges(&st.doc, &st.canvas_layout(), &xf, &std::collections::HashMap::new())[1];
+    assert!(badge.3.clickable);
+    let handle = badge.0 + vec2(4.0, 0.0);
+    let height = |h: &Harness<'_, DesignApp>| h.state().session.active().unwrap().doc.item(frames[1]).unwrap().bounds().height();
+    let before = height(&h);
+    corner_drag(&mut h, handle, handle - vec2(0.0, 30.0));
+    assert!(height(&h) > before, "a handle of the selection wins over the badge above it");
+    assert_eq!((undo(&h), width(&h, 1)), (steps + 3, 10), "and the link stays as it is");
 }
 
 /// The badge is editing chrome for visible artwork, so inactive object states do not show it.
