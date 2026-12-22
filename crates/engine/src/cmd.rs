@@ -27,6 +27,7 @@ pub use export::{
 pub mod export_batch;
 mod file;
 mod file_info;
+mod file_kind;
 pub(crate) mod find;
 pub(crate) mod history;
 pub(crate) use edit::spread_png;
@@ -34,7 +35,10 @@ pub use edit::{ClipboardFormats, CopiedObjects, CopiedTable, copied_objects, cop
 pub use find::same_find_domain;
 pub(crate) mod flex;
 mod fonts;
+mod graphic_layers;
 pub(crate) mod guides;
+mod import_inspect;
+mod import_param;
 mod index;
 mod inspect;
 mod interactive;

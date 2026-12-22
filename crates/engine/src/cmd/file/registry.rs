@@ -152,6 +152,9 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             snippet_place
         ),
+        cmd!(query "import.inspect", "Import Options: What a File Offers", [], None,
+            "{path | base64, name?} → {format: pdf|ai|psd|tiff|jpeg|png|designcraft|idml|indd|other, options: whether Import Options apply to it (file.place {import}), pages, artboards: its pages are artboards, pageSizes: [[w, h]] (pt), layers: [{name, depth, visible}], comps: [], transparency (a picture's own), alphaChannels: [{index, name}], savedPaths: [{index, name, clipping}], clipProblem?: why the saved paths or channels can't be read, png?: {transparency, background?: [r, g, b], gamma?: the file's decoding gamma, colourManaged}, warnings: [text]} — what the import options of a file can choose, read without placing it or decoding its pixels; a document (designcraft, idml, indd) gives its format and options, and a file without import options its format",
+            always, crate::cmd::import_inspect::inspect),
         cmd!(
             "place.load",
             "Load Place Cursor",

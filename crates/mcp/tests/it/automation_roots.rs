@@ -145,6 +145,7 @@ fn every_command_that_reads_a_path_is_refused_outside_the_read_root() {
     let reads: Vec<(&str, Value)> = vec![
         ("file.place", json!({"path": outside("pic.png")})),
         ("place.load", json!({"path": outside("pic.png")})),
+        ("import.inspect", json!({"path": outside("pic.png")})),
         ("edit.pasteImage", json!({"files": [outside("pic.png")]})),
         ("place.styles", json!({"path": outside("tags.xml")})),
         ("place.sheets", json!({"path": outside("book.xlsx")})),
