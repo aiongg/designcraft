@@ -199,6 +199,11 @@ impl ExportCheck {
         Ok(Self { end, stop })
     }
 
+    /// Stops an estimate before its next page. The check still ends with a result.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
     /// How it ended; `None` while it runs.
     pub fn end(&self) -> Option<ExportCheckEnd> {
         match self.end.try_recv() {
@@ -213,7 +218,7 @@ impl ExportCheck {
 
 impl Drop for ExportCheck {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.stop();
     }
 }
 
