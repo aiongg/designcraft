@@ -25,7 +25,8 @@ pub fn activate(app: &mut DesignApp, id: &str, params: &Value) {
     }
     let was_find = app.ui.dialog.as_ref().is_some_and(|d| d.id == "findChange");
     let table_before = crate::canvas::table_selection(app);
-    activate_inner(app, id, params);
+    let opens = params.is_null() && super::opens_dialog(id);
+    crate::dialogs::over_open_dialog(app, opens, |app| activate_inner(app, id, params));
     // Select Cell and other menu commands change the selection away from the canvas's keys.
     crate::canvas::announce_table_change_later(app, table_before);
     if was_find && app.ui.dialog.as_ref().is_none_or(|d| d.id != "findChange") {

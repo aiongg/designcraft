@@ -732,6 +732,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("window.appearanceApplyMine", "Apply My Interface Theme", None, "{} — sends the theme change another Craft app's choice blocked again"),
 ];
 
+/// Whether choosing command `id` opens a dialog, which its label says by ending in "…".
+pub(crate) fn opens_dialog(id: &str) -> bool {
+    let label = ui_label(id).map(|l| l.0).or_else(|| designcraft_engine::find_command(id).map(|c| c.label));
+    label.is_some_and(|l| l.ends_with('…'))
+}
+
 pub fn ui_label(id: &str) -> Option<(&'static str, Option<&'static str>)> {
     UI_COMMANDS.iter().find(|c| c.0 == id).map(|c| (c.1, c.2))
 }

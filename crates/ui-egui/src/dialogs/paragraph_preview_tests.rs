@@ -68,6 +68,37 @@ fn previews_go_with_cancel_and_become_one_step_with_ok() {
     }
 }
 
+/// A dialog opened over one that shows a preview ends the preview, and shows the document's own values. So does a command
+/// that opens its dialog without saying so in its label (closing an unsaved document).
+#[test]
+fn a_dialog_opened_over_a_preview_ends_it() {
+    let previews = [
+        ("app.paragraphRulesDialog", json!({"preview": true, "ruleAbove.on": true, "ruleAbove.weight": 4})),
+        ("app.hyphenationDialog", json!({"preview": true, "hyphMinWord": 9})),
+    ];
+    for (first, edits) in previews {
+        for (then, dialog) in [
+            ("app.paragraphRulesDialog", "paragraphRules"),
+            ("app.paragraphBordersDialog", "paragraphLocal"),
+            ("app.hyphenationDialog", "hyphenation"),
+            ("file.close", "closeDocument"),
+        ] {
+            let (mut h, story) = open(first, json!({}));
+            let (before, steps) = (shown(&h, story), kit::undo_steps(&h));
+            let clean = kit::draft(&h).fields["current"].clone();
+            set(&mut h, edits.clone());
+            assert_ne!(shown(&h, story), before, "{first}: the page shows the edits");
+            crate::menus::activate(h.state_mut(), then, &Value::Null);
+            let d = kit::draft(&h);
+            assert_eq!(d.id, dialog);
+            assert!(first != then || d.fields["current"] == clean, "{then} over a preview shows the document's values: {:?}", d.fields["current"]);
+            kit::steps(&mut h, 3);
+            assert!(h.state().session.doc().unwrap().interaction.is_none(), "{then} over {first}: no preview is left open");
+            assert_eq!((shown(&h, story), kit::undo_steps(&h)), (before, steps), "{then} over {first}");
+        }
+    }
+}
+
 /// The sections that share the Borders and Shading dialog have no preview.
 #[test]
 fn keep_options_offer_no_preview() {
