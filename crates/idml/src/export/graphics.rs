@@ -123,7 +123,12 @@ impl<'a> Ex<'a> {
                     }
                 }
                 SwatchValue::Tint { base, tint } => {
-                    graphic.tints.push(TintDefinition { self_id: id, value: tint_value(*tint), base_color: self.sw(base), name: s.name.clone() });
+                    // `BaseColor` names a colour, so a tint of a tint is a tint of the last one's.
+                    let (base, tint) = match self.tints.get(&s.name) {
+                        Some(Some((color, share))) => (color, *share),
+                        _ => (base, *tint),
+                    };
+                    graphic.tints.push(TintDefinition { self_id: id, value: tint_value(tint), base_color: self.sw(base), name: s.name.clone() });
                 }
                 _ => {}
             }

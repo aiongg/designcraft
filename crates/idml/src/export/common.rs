@@ -1,4 +1,8 @@
-use super::{Affine, Color, El, num};
+use std::collections::HashMap;
+
+use designcraft_color::swatch::MAX_TINT_DEPTH;
+
+use super::{Affine, Color, Document, El, SwatchValue, num};
 
 pub(crate) fn uid(n: u64) -> String {
     format!("u{n:x}")
@@ -46,8 +50,36 @@ pub(super) fn color_percent(value: f32) -> f64 {
     color_units(value, 100.0)
 }
 
-pub(crate) fn tint_value(value: f32) -> String {
+pub(super) fn tint_value(value: f32) -> String {
     color_percent(value).to_string()
+}
+
+/// Tint swatch name → the colour at the end of its bases and how much of it prints; `None` when
+/// they don't end in a colour (a missing base, `[None]`, a gradient, a circle).
+pub(super) type Tints = HashMap<String, Option<(String, f32)>>;
+
+pub(super) fn tint_bases(d: &Document) -> Tints {
+    let base_of = |name: &str| -> Option<(String, f32)> {
+        let (mut swatch, mut share) = (d.swatch(name)?, 1.0);
+        for _ in 0..=MAX_TINT_DEPTH {
+            match &swatch.value {
+                SwatchValue::Tint { base, tint } => {
+                    share *= *tint;
+                    swatch = d.swatch(base)?;
+                }
+                SwatchValue::None | SwatchValue::Gradient { .. } => return None,
+                SwatchValue::Color { .. } | SwatchValue::Paper { .. } | SwatchValue::Registration => return Some((swatch.name.clone(), share)),
+            }
+        }
+        None
+    };
+    let tints = d.swatches.iter().filter(|s| matches!(s.value, SwatchValue::Tint { .. }));
+    tints.map(|s| (s.name.clone(), base_of(&s.name))).collect()
+}
+
+/// Whether `tint` is given and isn't 100 %.
+pub(super) fn not_full(tint: impl Into<Option<f32>>) -> bool {
+    tint.into().is_some_and(|t| (t - 1.0).abs() >= f32::EPSILON || t.is_nan())
 }
 
 /// (space, value) for a colour.
