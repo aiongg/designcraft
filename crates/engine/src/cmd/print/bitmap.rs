@@ -30,6 +30,12 @@ pub(crate) fn check_mode(id: &str, mode: ColorMode) -> Result<()> {
     }
 }
 
+/// The resolution (dpi) the job's driver options set, the lower of two; `None` when they name none.
+pub(super) fn printer_resolution(job: &craft_print::Job) -> Option<f64> {
+    let (_, value) = job.options.iter().find(|(key, _)| key.eq_ignore_ascii_case("Resolution"))?;
+    value.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<f64>().ok()).reduce(f64::min).filter(|dpi| *dpi > 0.0)
+}
+
 /// A job whose pages are pictures.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) struct Bitmaps {
