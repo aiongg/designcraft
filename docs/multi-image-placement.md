@@ -38,7 +38,7 @@ With a picture selected, **Replace Image** in the Properties panel puts another 
 
 Each placed image links to its file (see [linked-artwork.md](linked-artwork.md)). Images supplied as `base64` bytes are embedded, as on the web.
 
-Images here are PNG, JPEG, GIF, WebP, BMP, TIFF, SVG, PSD and EPS files.
+Images here are SVG, PSD and EPS files and every raster format DesignCraft decodes: PNG, JPEG, TIFF, WebP, GIF and BMP, and also TGA, ICO, Netpbm, PCX, XPM, DDS, QOI, OpenEXR, Radiance HDR, FITS, DPX, Cineon, DICOM, Amiga IFF, JPEG 2000 and JPEG-LS. HEIC/HEIF pictures are not opened: convert them to JPEG first. In a batch, or in a folder chosen for Relink to Folder, they are left out and named.
 
 ## Automation
 

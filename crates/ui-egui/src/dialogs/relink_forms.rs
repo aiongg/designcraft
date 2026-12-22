@@ -206,18 +206,30 @@ pub(crate) fn run_unlink(app: &mut DesignApp, asset: u64) -> Result<Value, Strin
 /// many graphics were relinked, the found files that couldn't be read, and the files not found
 /// (those graphics stay as they were).
 pub(crate) fn relink_folder_status(app: &mut DesignApp, v: &Value) {
-    let count = v["relinked"].to_string();
-    let unread: Vec<&str> = v["failed"].as_array().map(|f| f.iter().filter_map(|f| f["name"].as_str()).collect()).unwrap_or_default();
     let not_found: Vec<&str> = v["notFound"].as_array().map(|n| n.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    let mut msg = if unread.is_empty() {
-        tr(app, "Relinked {count}").replace("{count}", &count)
-    } else {
-        tr(app, "Relinked {count}; couldn't read {files}").replace("{count}", &count).replace("{files}", &unread.join(", "))
-    };
+    let mut msg = relinked_text(app, v);
     if !not_found.is_empty() {
         msg.push_str(&tr(app, "; not found: {files}").replace("{files}", &not_found.join(", ")));
     }
     app.status(msg);
+}
+
+/// How many graphics a relink from a folder (`v`, the command's result) relinked and which files it couldn't use: the
+/// HEIC/HEIF photos apart, with the reason, since those are not damaged.
+pub(crate) fn relinked_text(app: &DesignApp, v: &Value) -> String {
+    let count = v["relinked"].as_u64().unwrap_or(0).to_string();
+    let failed = v["failed"].as_array().into_iter().flatten().filter_map(|f| Some((f["name"].as_str()?, f["error"].as_str().unwrap_or_default())));
+    let (heif, unread): (Vec<_>, Vec<_>) = failed.partition(|(_, error)| error.contains(designcraft_render::HEIF_REASON));
+    let names = |files: &[(&str, &str)]| files.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", ");
+    let mut text = if unread.is_empty() {
+        tr(app, "Relinked {count}").replace("{count}", &count)
+    } else {
+        tr(app, "Relinked {count}; couldn't read {files}").replace("{count}", &count).replace("{files}", &names(&unread))
+    };
+    if !heif.is_empty() {
+        text.push_str(&format!("; {}: {}", names(&heif), designcraft_render::HEIF_REASON));
+    }
+    text
 }
 
 /// The status line after Relink… (`r` is the `links.relink` result): the graphic and, with

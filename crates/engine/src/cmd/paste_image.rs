@@ -25,9 +25,6 @@ pub const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "t
 /// The extensions a pasted vector graphic's name may end in (a PDF page or an EPS).
 pub const VECTOR_EXTENSIONS: [&str; 2] = ["pdf", "eps"];
 
-/// The extensions of HEIC/HEIF photos: pictures, though Paste can only say that it doesn't take them.
-const HEIF_EXTENSIONS: [&str; 3] = ["heic", "heif", "hif"];
-
 /// The name a pasted bitmap gets in the Links panel when it comes with none.
 pub const PASTED_IMAGE_NAME: &str = "Pasted image.png";
 
@@ -65,8 +62,7 @@ impl PastePrefer {
 
 /// Whether a file's name says it is a picture: one Paste places, or a HEIC/HEIF photo, which it refuses with the reason.
 pub fn is_image_file(path: &Path) -> bool {
-    let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
-    HEIF_EXTENSIONS.contains(&ext.as_str()) || designcraft_render::placeable_by_name(&path.to_string_lossy()).is_some()
+    designcraft_images::is_picture_name(&path.to_string_lossy())
 }
 
 pub fn specs() -> Vec<CommandSpec> {

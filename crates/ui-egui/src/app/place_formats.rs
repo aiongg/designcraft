@@ -8,6 +8,12 @@ pub(crate) const TEXT: &[&str] = &["docx", "rtf", "txt", "md", "markdown", "xlsx
 /// Documents whose page Place puts in as a group.
 pub(crate) const LAYOUTS: &[&str] = &["idml", "designcraft"];
 
+/// Whether a file of a folder chosen for Relink is read: a picture's name, also a HEIC/HEIF photo's, which the relink
+/// then names with the reason it can't be used.
+pub fn relinks_from_folder(name: &str) -> bool {
+    designcraft_render::is_picture_name(name)
+}
+
 /// The extensions of the graphics Place and Relink read.
 pub fn graphic_extensions() -> &'static [&'static str] {
     static LIST: LazyLock<Vec<&'static str>> =
