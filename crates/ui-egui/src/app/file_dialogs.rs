@@ -643,7 +643,12 @@ impl DesignApp {
     ) -> Result<Value, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let existing: Vec<String> = files.iter().filter(|f| std::path::Path::new(f).exists()).cloned().collect();
+            let existing: Vec<String> = files
+                .iter()
+                // A file a waiting export is to write counts as there.
+                .filter(|f| std::path::Path::new(f).exists() || self.exports.will_write(f))
+                .cloned()
+                .collect();
             let Some(first) = existing.first() else { return then(self, String::new()) };
             let lang = &self.ui.language;
             let (title, description) = match existing.as_slice() {

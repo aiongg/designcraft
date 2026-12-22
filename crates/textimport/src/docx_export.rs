@@ -98,8 +98,7 @@ impl Writer<'_> {
         let mut out: Blocks = Vec::new();
         let links = self.links(from, story.text.len());
         let xrefs = StoryXrefs::new(story);
-        // The objects and notes are in the order of their marks.
-        let (mut object, mut note, mut endnote) = (0, 0, 0);
+        let mut marks = Marks::default();
         let runs: Vec<_> = story.runs().collect();
         for (i, r) in story.para_ranges().into_iter().enumerate() {
             let format = story.paras.get(i).cloned().unwrap_or_default();
@@ -109,15 +108,7 @@ impl Writer<'_> {
             p.props = para_props(&pp, &base, Some((&style_pp, &style_cp)));
             p.props.style = Some(self.para_style(&format.style));
             p.mark = self.char_props(&base, Some(&style_cp));
-            if pp.drop_cap_lines > 1 && pp.drop_cap_chars > 0 {
-                self.lost.add("drop cap");
-            }
-            if !pp.nested_styles.is_empty() {
-                self.lost.add("nested style");
-            }
-            if !pp.grep_styles.is_empty() {
-                self.lost.add("GREP style");
-            }
+            self.note_losses(&pp);
             let mut table = None;
             let first = runs.partition_point(|(rr, _)| rr.end <= r.start);
             for (rr, f) in runs.iter().skip(first).take_while(|(rr, _)| rr.start < r.end) {
@@ -131,12 +122,7 @@ impl Writer<'_> {
                 for (at, c) in story.text[rr.start.max(r.start)..rr.end.min(r.end)].char_indices() {
                     let at = rr.start.max(r.start) + at;
                     // Counted when hidden too: the next one is the next in the list.
-                    let index = match c {
-                        OBJECT_MARK => next(&mut object),
-                        FOOTNOTE_REF => next(&mut note),
-                        ENDNOTE_REF => next(&mut endnote),
-                        _ => 0,
-                    };
+                    let index = marks.index(c);
                     if hidden {
                         continue;
                     }
@@ -145,38 +131,14 @@ impl Writer<'_> {
                     let props = linked.as_ref().unwrap_or(&run);
                     match c {
                         TABLE_ANCHOR => table = format.table,
-                        OBJECT_MARK => match story.objects.get(index).and_then(|o| self.picture(o)) {
-                            Some(picture) => push_object(&mut p, picture, props),
-                            None => self.lost.add("anchored object"),
-                        },
-                        FOOTNOTE_REF | ENDNOTE_REF => {
-                            let (notes, kind, part) = match c {
-                                FOOTNOTE_REF => (&story.notes, NoteKind::Footnote, PartKind::Footnote),
-                                _ => (&story.endnotes, NoteKind::Endnote, PartKind::Endnote),
-                            };
-                            let Some(text) = notes.get(index).map(|n| &n.text) else { continue };
-                            let id = self.note(text, part, depth);
-                            let raised = props::CharProps { vert_align: Some(VertAlign::Superscript), ..props.clone() };
-                            push_object(&mut p, InlineObject::NoteRef { kind, id, custom: String::new() }, &raised);
-                        }
-                        PAGE_NUMBER => push_object(&mut p, field("PAGE"), props),
-                        // Word has no field for the page a story goes on to or came from.
-                        NEXT_PAGE_NUMBER | PREV_PAGE_NUMBER => push_text(&mut p, "#", props),
                         XREF_MARK => {
                             let doc = self.doc;
                             let starts = &self.starts;
                             let text = xrefs.shown(&self.targets, at, &|| starts.get_or_init(|| doc.number_starts()), &mut self.left);
                             push_text(&mut p, &text, props);
                         }
-                        FORCED_LINE_BREAK => push_char(&mut p, para::LINE_BREAK, props),
-                        PAGE_BREAK | ODD_PAGE_BREAK | EVEN_PAGE_BREAK => push_char(&mut p, para::PAGE_BREAK, props),
-                        COLUMN_BREAK | FRAME_BREAK => self.lost.add("column or frame break"),
-                        RIGHT_INDENT_TAB => push_char(&mut p, '\t', props),
-                        c if designcraft_doc::is_story_marker(c) => {}
-                        // The model gives these a meaning of their own, and XML has no place for the other controls.
-                        '\t' => push_char(&mut p, c, props),
-                        c if c.is_control() || matches!(c, para::OBJ | '\u{FFFE}' | '\u{FFFF}') => {}
-                        c => push_char(&mut p, c, props),
+                        OBJECT_MARK | FOOTNOTE_REF | ENDNOTE_REF => self.object(&mut p, story, (c, index), props, depth),
+                        c => self.character(&mut p, c, props),
                     }
                 }
             }
@@ -203,6 +165,53 @@ impl Writer<'_> {
             out.push(para_block(Paragraph::new()));
         }
         out
+    }
+
+    fn note_losses(&mut self, pp: &ParaProps) {
+        if pp.drop_cap_lines > 1 && pp.drop_cap_chars > 0 {
+            self.lost.add("drop cap");
+        }
+        if !pp.nested_styles.is_empty() {
+            self.lost.add("nested style");
+        }
+        if !pp.grep_styles.is_empty() {
+            self.lost.add("GREP style");
+        }
+    }
+
+    /// The object or note that mark `c`, the `index`-th of its kind in `story`, stands for.
+    fn object(&mut self, p: &mut Paragraph, story: &Story, (c, index): (char, usize), props: &props::CharProps, depth: usize) {
+        if c == OBJECT_MARK {
+            match story.objects.get(index).and_then(|o| self.picture(o)) {
+                Some(picture) => push_object(p, picture, props),
+                None => self.lost.add("anchored object"),
+            }
+            return;
+        }
+        let (notes, kind, part) = match c {
+            FOOTNOTE_REF => (&story.notes, NoteKind::Footnote, PartKind::Footnote),
+            _ => (&story.endnotes, NoteKind::Endnote, PartKind::Endnote),
+        };
+        let Some(text) = notes.get(index).map(|n| &n.text) else { return };
+        let id = self.note(text, part, depth);
+        let raised = props::CharProps { vert_align: Some(VertAlign::Superscript), ..props.clone() };
+        push_object(p, InlineObject::NoteRef { kind, id, custom: String::new() }, &raised);
+    }
+
+    fn character(&mut self, p: &mut Paragraph, c: char, props: &props::CharProps) {
+        match c {
+            PAGE_NUMBER => push_object(p, field("PAGE"), props),
+            // Word has no field for the page a story goes on to or came from.
+            NEXT_PAGE_NUMBER | PREV_PAGE_NUMBER => push_text(p, "#", props),
+            FORCED_LINE_BREAK => push_char(p, para::LINE_BREAK, props),
+            PAGE_BREAK | ODD_PAGE_BREAK | EVEN_PAGE_BREAK => push_char(p, para::PAGE_BREAK, props),
+            COLUMN_BREAK | FRAME_BREAK => self.lost.add("column or frame break"),
+            RIGHT_INDENT_TAB | '\t' => push_char(p, '\t', props),
+            c if designcraft_doc::is_story_marker(c) => {}
+            // The model gives the object character a meaning of its own, and XML has no place for the controls.
+            c if c.is_control() || matches!(c, para::OBJ | '\u{FFFE}' | '\u{FFFF}') => {}
+            c => push_char(p, c, props),
+        }
     }
 
     /// The links to web and mail addresses in the text, by their place in it.
@@ -462,9 +471,26 @@ impl Writer<'_> {
     }
 }
 
-fn next(n: &mut usize) -> usize {
-    *n += 1;
-    *n - 1
+/// How many objects and notes the text has had: they are listed in the order of their marks.
+#[derive(Default)]
+struct Marks {
+    objects: usize,
+    notes: usize,
+    endnotes: usize,
+}
+
+impl Marks {
+    /// The place in its list of what mark `c` stands for.
+    fn index(&mut self, c: char) -> usize {
+        let count = match c {
+            OBJECT_MARK => &mut self.objects,
+            FOOTNOTE_REF => &mut self.notes,
+            ENDNOTE_REF => &mut self.endnotes,
+            _ => return 0,
+        };
+        *count += 1;
+        *count - 1
+    }
 }
 
 fn push_text(p: &mut Paragraph, text: &str, props: &props::CharProps) {

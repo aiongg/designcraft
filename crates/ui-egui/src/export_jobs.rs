@@ -422,6 +422,11 @@ pub(crate) struct Exports {
 }
 
 impl Exports {
+    /// Whether an unfinished export from a dialog is to write `path`.
+    pub(crate) fn will_write(&self, path: &str) -> bool {
+        self.runs.iter().any(|run| run.path == path)
+    }
+
     /// Quit waits for an answer about the exports, or for them to end.
     pub(crate) fn holds_quit(&self) -> bool {
         self.quit.is_some()
