@@ -105,6 +105,8 @@ pub(crate) fn open(app: &mut DesignApp) -> Result<Value, String> {
         app.ui.status = tr(&app.ui.language, "No linked graphic is missing.").to_owned();
         return Ok(json!({"missing": 0}));
     }
+    // Export PDF opens it over itself, and shows again when it closes.
+    let under = app.ui.dialog.take_if(|open| open.id == crate::dialogs::pdf_export::ID).map(Box::new);
     crate::dialogs::make_way(app);
     let lang = app.ui.language.clone();
     let relink_others = app.ui.relink_search_folder;
@@ -117,7 +119,9 @@ pub(crate) fn open(app: &mut DesignApp) -> Result<Value, String> {
     let files = Arc::new(craft_docpath::links::SystemLinkFiles);
     let dialog = RelinkDialog::new(rows, files, options).automation_key(DIALOG_ID).words(words(&lang));
     app.find_missing = Some(Box::new(FindMissing { dialog, uid, offline: Vec::new(), search: None, lang, relink_others }));
-    app.ui.dialog = Some(crate::dialogs::Dialog::new(DIALOG_ID, json!({})));
+    let mut d = crate::dialogs::Dialog::new(DIALOG_ID, json!({}));
+    d.under = under;
+    app.ui.dialog = Some(d);
     Ok(json!({"missing": count}))
 }
 
@@ -189,11 +193,11 @@ fn message(app: &mut DesignApp, text: impl Into<String>) {
     }
 }
 
-/// Closes the dialog; a running search is told to stop.
+/// Closes the dialog; a running search is told to stop. The dialog it was opened over shows again.
 pub(crate) fn close(app: &mut DesignApp) {
     app.find_missing = None;
-    if app.ui.dialog.as_ref().is_some_and(|d| d.id == DIALOG_ID) {
-        app.ui.dialog = None;
+    if let Some(d) = app.ui.dialog.take_if(|d| d.id == DIALOG_ID) {
+        app.ui.dialog = d.under.map(|under| *under);
     }
 }
 

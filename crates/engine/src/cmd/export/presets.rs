@@ -335,6 +335,25 @@ pub(super) fn check_settings(s: &Session, m: &Map<String, Value>, unknown: Unkno
     })
 }
 
+/// The settings of a preset that can't be used here, as `settings` keeps them: the options this
+/// version doesn't have, and the profiles and flattener presets this computer lacks, with their name.
+pub fn unusable_settings(s: &Session, settings: &OutputParams) -> Vec<String> {
+    let named = missing(s, &settings.0).into_iter().map(|(object, key, name)| match object {
+        Some(object) => format!("{object}.{key} ({name})"),
+        None => format!("{key} ({name})"),
+    });
+    not_available(&settings.0).into_iter().chain(named).collect()
+}
+
+/// Why `preset.save` would refuse `settings`. A password is refused by its key before anything reads the settings: no
+/// message may repeat it.
+pub fn check_preset(s: &Session, settings: &OutputParams) -> std::result::Result<(), String> {
+    if let Some(key) = secret_in(&settings.0) {
+        return Err(format!("`{key}`: a preset keeps no passwords and no permissions"));
+    }
+    check_settings(s, &settings.0, Unknown::Refuse)
+}
+
 /// PDF export presets: the settings of Export PDF, by name.
 impl PresetKind for PdfExportOutput {
     const ID: &'static str = "pdfExport";
@@ -364,11 +383,7 @@ impl PresetKind for PdfExportOutput {
     }
 
     fn check_new(&self, s: &Session) -> std::result::Result<(), String> {
-        // Before anything reads the settings: no message may repeat a password.
-        if let Some(key) = secret_in(&self.0.0) {
-            return Err(format!("`{key}`: a preset keeps no passwords and no permissions"));
-        }
-        check_settings(s, &self.0.0, Unknown::Refuse)
+        check_preset(s, &self.0)
     }
 
     fn adapt_import(&mut self, s: &Session) -> std::result::Result<Adapted, String> {

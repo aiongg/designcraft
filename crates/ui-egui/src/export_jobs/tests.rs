@@ -137,6 +137,31 @@ fn a_failed_export_keeps_its_options_but_no_password() {
     assert!(!dialog.fields.contains_key("openPassword") && dialog.fields["title"] == "Report");
 }
 
+/// A failed export run again after its flattener preset was renamed asks for it by the new name, in its options too.
+#[test]
+fn a_failed_export_follows_a_renamed_flattener_preset() {
+    let mut app = app();
+    app.run("preset.save", json!({"kind": "flattener", "name": "Client A", "settings": {}})).unwrap();
+    let mut request = request(json!({"flatten": "Client A"}));
+    request.dialog = Some(Dialog::new("pdfExport", json!({"flatten": "Client A"})));
+    let document = uid(&app);
+    app.exports.failed.push(FailedRun::of(&Run { id: 99, request, path: "a.pdf".into(), document }));
+    app.run("preset.rename", json!({"kind": "flattener", "name": "Client A", "newName": "Client B"})).unwrap();
+    let kept = &app.exports.failed[0].request;
+    assert_eq!((&kept.params["flatten"], kept.dialog.as_ref().unwrap().s("flatten").as_str()), (&json!("Client B"), "Client B"));
+}
+
+/// The remembered name is one for all formats: a PDF takes it as it was given, but not another format's file.
+#[test]
+fn a_pdf_is_not_proposed_under_the_name_of_another_formats_file() {
+    let mut app = app();
+    app.ui.export_use_doc_name = false;
+    for (given, proposed) in [("Draft.idml", "Draft.pdf"), ("Draft.JPG", "Draft.pdf"), ("Report v1.2", "Report v1.2"), ("Final.pdf", "Final.pdf")] {
+        app.remember_pdf_export_name(given);
+        assert_eq!(app.export_file_name("pdf").as_deref(), Some(proposed), "{given}");
+    }
+}
+
 /// The dialog that started an export learns how it ended also when a script dismissed the job before the next frame.
 #[test]
 fn a_dismissed_export_still_tells_its_dialog() {

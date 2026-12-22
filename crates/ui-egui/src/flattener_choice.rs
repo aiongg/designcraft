@@ -94,7 +94,7 @@ pub(crate) fn follow_default(app: &mut DesignApp) {
 
 /// After `preset.rename` with `params`, whose answer is `renamed`: what the interface remembers under
 /// a flattener preset's old name follows it to the new one: Export PDF's choice, Flattener Preview's,
-/// and the choices of the dialogs open now. The default follows in the engine. A document's stored
+/// and the choices of the dialogs open now and of the exports that can still be run again. The default follows in the engine. A document's stored
 /// output settings keep the name they were stored with.
 pub(crate) fn follow_rename(app: &mut DesignApp, params: &Value, renamed: &Value) {
     let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(|s| s.trim().to_owned());
@@ -113,6 +113,7 @@ pub(crate) fn follow_rename(app: &mut DesignApp, params: &Value, renamed: &Value
         }
     }
     rename_in_dialogs(app.ui.dialog.as_mut(), &old, &new);
+    app.exports.rename_flattener(&old, &new);
 }
 
 /// The choice of the flattener preset `old` in the dialog `open` and in those under it becomes `new`.
@@ -125,18 +126,15 @@ pub(crate) fn rename_in_dialogs(mut open: Option<&mut Dialog>, old: &str, new: &
         if d.fields.get(key).and_then(Value::as_str).is_some_and(|kept| same_name(kept.trim(), old)) {
             d.fields.insert(key.into(), json!(new));
         }
+        crate::dialogs::rename_flattener_held(d, old, new);
         open = d.under.as_deref_mut();
     }
 }
 
-/// Gives the dialog `d` flattener settings of its own, which are no preset's. They make the PDF
-/// preset of Export PDF Custom, as any edit in that dialog does.
+/// Gives the dialog `d` flattener settings of its own, which are no preset's.
 pub(crate) fn give_settings(d: &mut Dialog, settings: &FlattenerSettings) {
     d.fields.insert("flatten".into(), json!(settings));
     d.fields.remove(crate::dialogs::FLATTEN_NOTE);
-    if d.id == "pdfExport" {
-        d.fields.insert("preset".into(), json!("Custom"));
-    }
 }
 
 impl DesignApp {
@@ -555,8 +553,8 @@ mod tests {
         assert_eq!(manager.under.as_ref().unwrap().s("flatten"), "Client B");
     }
 
-    /// Settings made for one export: the select and the PDF preset say Custom, and the preset remembered
-    /// for the next export stays, chosen or following the default.
+    /// Settings made for one export: the select says Custom, and the preset remembered for the next export
+    /// stays, chosen or following the default.
     #[test]
     fn settings_for_one_export_leave_the_remembered_preset_alone() {
         for (remembered, chosen) in [("low", true), ("", true), ("", false)] {
@@ -565,10 +563,9 @@ mod tests {
             app.ui.pdf_export.flatten = remembered.into();
             app.ui.pdf_export.flatten_chosen = chosen;
             crate::dialogs::open_pdf_export(&mut app);
-            assert_ne!(app.ui.dialog.as_ref().unwrap().s("preset"), "Custom");
             app.run("app.flattenerPresetOptions", json!({"custom": {"gradientPpi": 100}})).unwrap();
             crate::dialogs::confirm(&mut app).unwrap();
-            assert_eq!(app.ui.dialog.as_ref().unwrap().s("preset"), "Custom");
+            assert!(app.ui.dialog.as_ref().unwrap().fields["flatten"].is_object());
             crate::dialogs::confirm(&mut app).unwrap();
             app.settle_dialogs();
             assert_eq!((app.ui.pdf_export.flatten.as_str(), app.ui.pdf_export.flatten_chosen), (remembered, chosen));
@@ -620,6 +617,7 @@ mod tests {
         app.run("preset.delete", json!({"kind": "flattener", "names": ["Fine"]})).unwrap();
         crate::dialogs::open_pdf_export(&mut app);
         assert_eq!(app.ui.dialog.as_ref().unwrap().s("flatten"), "");
+        app.ui.dialog.as_mut().unwrap().fields.insert("section".into(), json!("advanced"));
         let h = kit::harness(app);
         use egui_kittest::kittest::Queryable as _;
         assert!(h.query_all_by_label_contains("no longer exists").next().is_some(), "the note shows");

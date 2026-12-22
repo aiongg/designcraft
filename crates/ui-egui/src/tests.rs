@@ -91,6 +91,7 @@ fn save_dialogs_start_beside_the_document_or_in_the_last_folder() {
         app.ui.dialog.as_mut().unwrap().fields.insert("title".into(), json!("Report"));
         dialogs::confirm(app).unwrap();
         app.settle_dialogs();
+        app.session.wait_for_exports();
     };
     let save_dialog = |app: &mut DesignApp| {
         app.run("app.saveDialog", json!({})).unwrap();
@@ -126,7 +127,10 @@ fn save_dialogs_start_beside_the_document_or_in_the_last_folder() {
 #[test]
 fn pdf_export_proposes_the_name_it_was_last_saved_under() {
     use std::{cell::RefCell, rc::Rc};
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
     let mut app = DesignApp::new(designcraft_engine::Session::new(), Services::default());
+    app.ui.export_use_doc_name = false;
     let asked: Rc<RefCell<Vec<String>>> = Rc::default();
     let answer: Rc<RefCell<Option<String>>> = Rc::default();
     let (seen, reply) = (asked.clone(), answer.clone());
@@ -140,11 +144,12 @@ fn pdf_export_proposes_the_name_it_was_last_saved_under() {
         dialogs::open_pdf_export(app);
         dialogs::confirm(app).unwrap();
         app.settle_dialogs();
+        app.session.wait_for_exports();
     };
     let last = || asked.borrow().last().cloned().unwrap_or_default();
 
     app.run("file.new", json!({"title": "flyer"})).unwrap();
-    *answer.borrow_mut() = Some("/tmp/Proof.pdf".to_string());
+    *answer.borrow_mut() = Some(file("Proof.pdf"));
     export(&mut app);
     assert_eq!(last(), "flyer.pdf", "the first export proposes the document's name");
     export(&mut app);
@@ -157,14 +162,14 @@ fn pdf_export_proposes_the_name_it_was_last_saved_under() {
 
     // Only a write that succeeded names the next export.
     app.services.write = Some(Box::new(|_: &str, _: &[u8]| Err("read-only".into())));
-    assert!(menus::export_pdf(&mut app, &json!({"path": "/tmp/Failed.pdf"})).is_err(), "the writer fails");
+    assert!(menus::export_pdf(&mut app, &json!({"path": file("Failed.pdf")})).is_err(), "the writer fails");
     app.services.write = Some(Box::new(|_: &str, _: &[u8]| Ok(())));
     export(&mut app);
     assert_eq!(last(), "Proof.pdf", "a failed export leaves the name the last success used");
 
     // A name the write took without the proposed extension is remembered exactly as written:
     // the next proposal is that name, not a rebuilt `{stem}.pdf`.
-    *answer.borrow_mut() = Some("/tmp/Proof.v1".to_string());
+    *answer.borrow_mut() = Some(file("Proof.v1"));
     export(&mut app);
     export(&mut app);
     assert_eq!(last(), "Proof.v1", "the proposal matches the name the last write used");
@@ -173,8 +178,8 @@ fn pdf_export_proposes_the_name_it_was_last_saved_under() {
     app.run("app.exportInteractivePdf", json!({})).unwrap();
     app.settle_dialogs();
     assert_eq!(last(), "flyer.pdf", "the interactive export proposes the document's name");
-    *answer.borrow_mut() = Some("/tmp/Interactive.pdf".to_string());
-    app.run("app.exportInteractivePdf", json!({"path": "/tmp/Interactive.pdf"})).unwrap();
+    *answer.borrow_mut() = Some(file("Interactive.pdf"));
+    app.run("app.exportInteractivePdf", json!({"path": file("Interactive.pdf")})).unwrap();
     app.settle_dialogs();
     export(&mut app);
     assert_eq!(last(), "Proof.v1", "a successful interactive write leaves the regular proposal in place");
@@ -191,6 +196,7 @@ fn pdf_export_name_survives_closing_and_reopening_the_file() {
     use std::{cell::RefCell, rc::Rc};
     let dir = tempfile::tempdir().unwrap();
     let mut app = DesignApp::new(designcraft_engine::Session::new(), Services::default());
+    app.ui.export_use_doc_name = false;
     let asked: Rc<RefCell<Vec<String>>> = Rc::default();
     let answer: Rc<RefCell<Option<String>>> = Rc::default();
     let (seen, reply) = (asked.clone(), answer.clone());
@@ -204,6 +210,7 @@ fn pdf_export_name_survives_closing_and_reopening_the_file() {
         dialogs::open_pdf_export(app);
         dialogs::confirm(app).unwrap();
         app.settle_dialogs();
+        app.session.wait_for_exports();
     };
     let last = || asked.borrow().last().cloned().unwrap_or_default();
 
@@ -230,6 +237,7 @@ fn pdf_export_name_moves_to_the_file_when_the_document_is_first_saved() {
     use std::{cell::RefCell, rc::Rc};
     let dir = tempfile::tempdir().unwrap();
     let mut app = DesignApp::new(designcraft_engine::Session::new(), Services::default());
+    app.ui.export_use_doc_name = false;
     let asked: Rc<RefCell<Vec<String>>> = Rc::default();
     let answer: Rc<RefCell<Option<String>>> = Rc::default();
     let (seen, reply) = (asked.clone(), answer.clone());
@@ -243,6 +251,7 @@ fn pdf_export_name_moves_to_the_file_when_the_document_is_first_saved() {
         dialogs::open_pdf_export(app);
         dialogs::confirm(app).unwrap();
         app.settle_dialogs();
+        app.session.wait_for_exports();
     };
     let last = || asked.borrow().last().cloned().unwrap_or_default();
 
@@ -314,6 +323,7 @@ fn pdf_export_name_proposal_never_resolves_the_file_system() {
     use std::{cell::RefCell, rc::Rc};
     let dir = tempfile::tempdir().unwrap();
     let mut app = DesignApp::new(designcraft_engine::Session::new(), Services::default());
+    app.ui.export_use_doc_name = false;
     let asked: Rc<RefCell<Vec<String>>> = Rc::default();
     let answer: Rc<RefCell<Option<String>>> = Rc::default();
     let (seen, reply) = (asked.clone(), answer.clone());
@@ -327,6 +337,7 @@ fn pdf_export_name_proposal_never_resolves_the_file_system() {
         dialogs::open_pdf_export(app);
         dialogs::confirm(app).unwrap();
         app.settle_dialogs();
+        app.session.wait_for_exports();
     };
     let last = || asked.borrow().last().cloned().unwrap_or_default();
 
@@ -357,6 +368,7 @@ fn pdf_export_name_is_keyed_by_the_file_not_by_the_path_spelling() {
     use std::{cell::RefCell, rc::Rc};
     let dir = tempfile::tempdir().unwrap();
     let mut app = DesignApp::new(designcraft_engine::Session::new(), Services::default());
+    app.ui.export_use_doc_name = false;
     let asked: Rc<RefCell<Vec<String>>> = Rc::default();
     let answer: Rc<RefCell<Option<String>>> = Rc::default();
     let (seen, reply) = (asked.clone(), answer.clone());
@@ -370,6 +382,7 @@ fn pdf_export_name_is_keyed_by_the_file_not_by_the_path_spelling() {
         dialogs::open_pdf_export(app);
         dialogs::confirm(app).unwrap();
         app.settle_dialogs();
+        app.session.wait_for_exports();
     };
     let last = || asked.borrow().last().cloned().unwrap_or_default();
 

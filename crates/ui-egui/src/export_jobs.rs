@@ -51,6 +51,16 @@ pub(crate) struct ExportRequest {
     pub done: Option<fn(&mut DesignApp, ExportDone)>,
 }
 
+impl ExportRequest {
+    /// The flattener preset `old` is named `new` now: run again, the export asks for it by that name.
+    pub(crate) fn rename_flattener(&mut self, old: &str, new: &str) {
+        if self.params["flatten"].as_str().is_some_and(|kept| designcraft_doc::presets::same_name(kept.trim(), old)) {
+            self.params["flatten"] = json!(new);
+        }
+        crate::flattener_choice::rename_in_dialogs(self.dialog.as_mut(), old, new);
+    }
+}
+
 /// An export that has ended, for [`ExportRequest::done`].
 pub(crate) struct ExportDone {
     pub request: ExportRequest,
@@ -83,7 +93,10 @@ impl DesignApp {
         match chosen.map(str::to_owned) {
             Some(path) => self.export_to(request, path),
             None => {
-                let name = self.export_file_name(request.extension).ok_or("no document")?;
+                // A title given to a PDF export names its file.
+                let title = request.params["title"].as_str().filter(|title| !title.is_empty() && request.extension == "pdf");
+                let title = title.map(|title| format!("{title}.pdf"));
+                let name = title.or_else(|| self.export_file_name(request.extension)).ok_or("no document")?;
                 let document = self.session.active().ok_or("no document")?.uid;
                 self.ask_save(&name, Bound::Document, move |app, path| app.replace_then_export(request, path, document, true, None))
             }
@@ -539,6 +552,17 @@ impl DesignApp {
     pub(crate) fn export_file_name(&self, extension: &str) -> Option<String> {
         let title = &self.session.active()?.doc.title;
         let given = (!self.ui.export_use_doc_name).then(|| self.pdf_export_name()).flatten();
+        // The name of a PDF comes back as it was given, also without the extension. The name is one for all formats, so
+        // one that ends as another format's files do gets the PDF's.
+        let of_another = |name: &str| {
+            let ends = std::path::Path::new(name).extension().map(|e| e.to_string_lossy().into_owned());
+            ends.is_some_and(|e| !e.eq_ignore_ascii_case("pdf") && export_formats().any(|f| f.extensions.iter().any(|x| x.eq_ignore_ascii_case(&e))))
+        };
+        if extension == "pdf"
+            && let Some(name) = given.filter(|name| !of_another(name))
+        {
+            return Some(name.to_owned());
+        }
         let stem =
             given.and_then(|name| std::path::Path::new(name).file_stem()).map_or_else(|| title.clone(), |stem| stem.to_string_lossy().into_owned());
         Some(format!("{stem}.{extension}"))
@@ -572,6 +596,14 @@ impl Exports {
     /// Whether an unfinished export from a dialog is to write `path`.
     pub(crate) fn will_write(&self, path: &str) -> bool {
         self.runs.iter().any(|run| run.files.iter().any(|file| file == path))
+    }
+
+    /// [`ExportRequest::rename_flattener`] for the exports that run or have failed. One that runs has its settings
+    /// already, but it can fail or ask something.
+    pub(crate) fn rename_flattener(&mut self, old: &str, new: &str) {
+        for request in self.runs.iter_mut().map(|r| &mut r.request).chain(self.failed.iter_mut().map(|f| &mut f.request)) {
+            request.rename_flattener(old, new);
+        }
     }
 
     /// Quit waits for an answer about the exports, or for them to end.

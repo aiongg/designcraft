@@ -2,12 +2,11 @@
 //! export a menu row makes at once (`app.exportWithPreset`).
 
 use designcraft_doc::PdfExportOutput;
-use designcraft_engine::cmd::{check_export_pdf, find_pdf_preset};
+use designcraft_engine::cmd::find_pdf_preset;
 use designcraft_engine::presets::{self, Listed, Source};
 use serde_json::{Value, json};
 
 use crate::DesignApp;
-use crate::export_jobs::ExportRequest;
 use crate::menus::Item;
 
 /// The command of a File › PDF Presets row.
@@ -48,33 +47,9 @@ pub(crate) fn export(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     if app.session.active().is_none() {
         return Err("no document".into());
     }
-    if p.get("review").and_then(Value::as_bool) == Some(true) {
-        review(app, &name, None);
-        return Ok(Value::Null);
-    }
-    let params = json!({"preset": name});
-    if let Err(e) = check_export_pdf(&app.session, &params) {
-        let message = e.to_string();
-        review(app, &name, Some(&message));
-        return Err(message);
-    }
-    let request = ExportRequest { command: "file.exportPdf", params, extension: "pdf", dialog: None, files: None, done: None };
-    match p.get("path").and_then(Value::as_str) {
-        Some(path) => app.export_to(request, path.to_owned()),
-        None => app.hand_over_export(request),
-    }
-}
-
-/// Opens Export PDF with preset `name` applied, and `why` in its status line.
-fn review(app: &mut DesignApp, name: &str, why: Option<&str>) {
-    crate::dialogs::open_pdf_export(app);
-    let Some(d) = app.ui.dialog.as_mut() else { return };
-    d.fields.insert("preset".into(), json!(name));
-    crate::dialogs::apply_pdf_preset(d, name);
-    if let Some(why) = why {
-        d.fields.insert("status".into(), json!(why));
-        d.announce_status = true;
-    }
+    let review = p.get("review").and_then(Value::as_bool) == Some(true);
+    let path = p.get("path").and_then(Value::as_str).map(str::to_owned);
+    crate::dialogs::pdf_export::export_at_once(app, &name, path, review)
 }
 
 #[cfg(test)]
@@ -118,7 +93,7 @@ mod tests {
     fn a_row_exports_at_once_or_says_why_not() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = app();
-        save(&mut app, "Shop", json!({"standard": "x4"}));
+        save(&mut app, "Shop", json!({"standard": "x4", "description": "For the print shop"}));
         let file = json!({"format": "pdfExport", "version": 1, "output": {"conversion": "destination", "destination": "Press Hall 7"}});
         let base64 = designcraft_engine::cmd::base64_encode(file.to_string().as_bytes());
         app.run("preset.import", json!({"kind": "pdfExport", "name": "Hall.json", "base64": base64})).unwrap();
@@ -128,16 +103,67 @@ mod tests {
         assert!(e.contains("Press Hall 7"), "{e}");
         let d = app.ui.dialog.take().expect("Export PDF is open");
         assert!(d.id == "pdfExport" && d.s("status").contains("Press Hall 7"), "{}", d.s("status"));
+        assert_eq!(d.s("section"), "output", "where the profile is chosen");
         assert!(!refused.exists());
 
         let written = dir.path().join("shop.pdf");
         app.run(EXPORT_WITH_PRESET, json!({"name": "shop", "path": written})).unwrap();
         assert!(app.ui.dialog.as_ref().is_none_or(|d| d.id != "pdfExport"));
+        // The export keeps to the preset as it was.
+        app.run("preset.delete", json!({"kind": "pdfExport", "names": ["Shop"]})).unwrap();
         app.session.wait_for_exports();
         let bytes = std::fs::read(written).unwrap();
         assert!(bytes.windows(b"PDF/X-4".len()).any(|w| w == b"PDF/X-4"), "the preset's standard");
 
-        app.run(EXPORT_WITH_PRESET, json!({"name": "Shop", "review": true})).unwrap();
+        app.run(EXPORT_WITH_PRESET, json!({"name": "PDF/X-4", "review": true})).unwrap();
         assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("pdfExport"));
+    }
+
+    /// Export PDF opened from the menu holds the settings of the preset it names, a saved one included.
+    #[test]
+    fn the_dialog_a_row_opens_has_the_presets_settings() {
+        let mut app = app();
+        save(&mut app, "Shop", json!({"standard": "x4", "marks": {"crop": true}}));
+        app.run(EXPORT_WITH_PRESET, json!({"name": "Shop", "review": true})).unwrap();
+        let d = app.ui.dialog.take().expect("Export PDF is open");
+        assert_eq!((d.s("preset"), d.s("standard"), d.b("marksCrop")), ("Shop".to_owned(), "x4".to_owned(), true));
+    }
+
+    /// A page larger than a PDF page can be is refused before a file name is asked for, in Export PDF.
+    #[test]
+    fn a_row_refuses_a_page_too_large_before_it_asks_where_to() {
+        let mut app = app();
+        app.run("file.new", json!({"pages": 1, "width": 15000, "height": 800})).unwrap();
+        let e = app.run(EXPORT_WITH_PRESET, json!({"name": "Desktop Printing"})).unwrap_err();
+        let d = app.ui.dialog.take().expect("Export PDF is open");
+        assert!(d.id == "pdfExport" && d.s("status") == e && e.contains("200"), "{e}");
+    }
+
+    /// Export PDF opened by a row ends the dialog that was up as its Cancel does: Preferences puts
+    /// back the interface language it was previewing. An export at once leaves that dialog open.
+    #[test]
+    fn a_row_ends_the_dialog_it_replaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app();
+        let preferences = |app: &mut DesignApp| {
+            app.ui.language = "de".into();
+            app.ui.dialog = Some(crate::dialogs::Dialog::new("preferences", json!({"openedLanguage": "en"})));
+        };
+        let state = |app: &DesignApp| (app.ui.dialog.as_ref().map(|d| d.id.clone()).unwrap_or_default(), app.ui.language.clone());
+
+        preferences(&mut app);
+        app.run(EXPORT_WITH_PRESET, json!({"name": "PDF/X-4", "path": dir.path().join("a.pdf")})).unwrap();
+        app.session.wait_for_exports();
+        assert_eq!(state(&app), ("preferences".into(), "de".into()));
+
+        app.run(EXPORT_WITH_PRESET, json!({"name": "PDF/X-4", "review": true})).unwrap();
+        assert_eq!(state(&app), ("pdfExport".into(), "en".into()));
+
+        preferences(&mut app);
+        let file = json!({"format": "pdfExport", "version": 1, "output": {"conversion": "destination", "destination": "Press Hall 7"}});
+        let base64 = designcraft_engine::cmd::base64_encode(file.to_string().as_bytes());
+        app.run("preset.import", json!({"kind": "pdfExport", "name": "Hall.json", "base64": base64})).unwrap();
+        app.run(EXPORT_WITH_PRESET, json!({"name": "Hall"})).unwrap_err();
+        assert_eq!(state(&app), ("pdfExport".into(), "en".into()));
     }
 }

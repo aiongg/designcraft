@@ -16,6 +16,31 @@ pub fn shown(app: &DesignApp, id: &str) -> bool {
 
 /// UI commands: (id, label, shortcut, params).
 pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
+    (
+        "app.saveExportSummary",
+        "Save Export Summary…",
+        None,
+        "{path?} — with Export PDF open: save its settings in words (file.pdfSummary) as a text file; without a path, choose where in a dialog",
+    ),
+    (
+        "app.exportCheckEstimate",
+        "Estimate Export Size",
+        None,
+        "{} — with Export PDF open: make the file in memory for its size, which Check Before Export then shows; file.exportCheck with `estimate` answers it directly",
+    ),
+    (
+        "app.exportCheckAction",
+        "Run Export Check Action",
+        None,
+        "{id: an item of file.exportCheck with an action} — with Export PDF open: what the button of that item in Check Before Export does",
+    ),
+    (
+        "app.loadExportProfile",
+        "Load Output Profile…",
+        None,
+        "{path?} — load a colour profile (.icc/.icm), which Export PDF then lists (color.loadProfile); without a path, choose the file in a dialog",
+    ),
+    ("app.openFile", "Open Exported PDF", None, "{path} — open a PDF file with the system's viewer"),
     ("app.exportBookPdf", "Export Book to PDF…", None, "{path?} — choose a destination, export the open Book, and show any failure in an alert"),
     (
         "app.exportBookIdml",

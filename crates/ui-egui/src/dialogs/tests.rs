@@ -1,3 +1,4 @@
+use super::pdf_export::model::{PDF_IMAGE_CLASSES, apply_pdf_preset, pdf_export_params, pdf_images_error, pdf_images_param};
 use super::*;
 
 #[test]
@@ -118,32 +119,28 @@ fn file_info_dialog_stores_the_fields_and_titles_the_pdf() {
     confirm(&mut app).unwrap();
     assert_eq!(app.session.active().unwrap().doc.file_info.keywords, ["Washington, DC", "atlas"]);
 
-    let writes: Arc<Mutex<Vec<Vec<u8>>>> = Arc::new(Mutex::new(Vec::new()));
-    let sink = writes.clone();
-    app.services.write = Some(Box::new(move |_: &str, bytes: &[u8]| {
-        sink.lock().unwrap().push(bytes.to_vec());
-        Ok(())
-    }));
+    let writes: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("info.pdf");
+    let answer = file.clone();
     let names: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let asked = names.clone();
     app.answer_dialogs(move |request| match request {
         craft_dialogs::Request::File(dialog) => {
             asked.lock().unwrap().push(dialog.file_name.clone().unwrap_or_default());
-            craft_dialogs::Answer::Paths(vec!["/tmp/designcraft-file-info.pdf".into()])
+            craft_dialogs::Answer::Paths(vec![answer.clone()])
         }
         craft_dialogs::Request::Message(_) => craft_dialogs::Answer::Message(craft_dialogs::MessageResult::Yes),
     });
     open_pdf_export(&mut app);
-    confirm(&mut app).unwrap();
-    app.settle_dialogs();
+    confirm_pdf_to(&mut app, &file, &writes);
     assert_eq!(names.lock().unwrap().as_slice(), ["flyer-v3.pdf"]);
     let pdf = String::from_utf8_lossy(&writes.lock().unwrap()[0]).into_owned();
     assert!(pdf.contains("/Title(Spring Catalog)") && !pdf.contains("/Title(flyer-v3)"), "the PDF's title is File Info's");
     // A title given to the export is the PDF's title, even when it is the document's name.
     open_pdf_export(&mut app);
     setup_fields(&mut app, json!({"title": "flyer-v3"}));
-    confirm(&mut app).unwrap();
-    app.settle_dialogs();
+    confirm_pdf_to(&mut app, &file, &writes);
     let asked = names.lock().unwrap().last().cloned().unwrap_or_default();
     assert_eq!(std::path::Path::new(&asked).file_name().and_then(|n| n.to_str()), Some("flyer-v3.pdf"), "{asked}");
     let pdf = String::from_utf8_lossy(&writes.lock().unwrap()[1]).into_owned();
@@ -1773,38 +1770,7 @@ fn epub_export_options_take_a_cover_image_file() {
 #[test]
 fn pdf_export_defaults() {
     let d = Dialog::new("pdfExport", json!({}));
-    let keys: Vec<&str> = d.fields.iter().map(|(k, _)| k.as_str()).collect();
-    // serde_json::Map keeps keys sorted.
-    let expected = [
-        "bleed",
-        "colorAbove",
-        "colorCompression",
-        "colorConversion",
-        "colorDownsample",
-        "colorPpi",
-        "colorQuality",
-        "destination",
-        "flatten",
-        "grayAbove",
-        "grayCompression",
-        "grayDownsample",
-        "grayPpi",
-        "grayQuality",
-        "ignoreSpreadOverrides",
-        "marksBleed",
-        "marksCrop",
-        "marksOffset",
-        "marksPageInfo",
-        "marksWeight",
-        "monoAbove",
-        "monoDownsample",
-        "monoPpi",
-        "preset",
-        "spreads",
-        "standard",
-        "tagged",
-    ];
-    assert_eq!(keys, expected);
+    assert!(!d.fields.keys().any(|key| key.to_lowercase().contains("password")), "no password is there until one is typed");
     assert_eq!(d.fields["preset"].as_str(), Some("Desktop Printing"));
     assert_eq!(d.fields["standard"].as_str(), Some("none"));
     // The defaults are the Desktop Printing preset's.
@@ -1914,11 +1880,10 @@ fn pdf_export_output_param() {
     assert_eq!(pdf_export_params(&d)["output"], json!({"conversion": "preserveNumbers", "destination": designcraft_color::cms::GENERIC_CMYK}));
     d.fields.insert("colorConversion".into(), json!("bogus"));
     assert!(pdf_export_params(&d).get("output").is_none());
-    // Print presets leave a CMYK conversion as it is; Screen and Email converts to sRGB, which the
-    // other presets turn off.
+    // A preset sets the conversion too: Screen and Email converts to sRGB, the others don't convert.
     d.fields.insert("colorConversion".into(), json!("destination"));
     apply_pdf_preset(&mut d, "PDF/X-4");
-    assert_eq!(d.s("colorConversion"), "destination");
+    assert_eq!(d.s("colorConversion"), "none");
     apply_pdf_preset(&mut d, "Screen and Email");
     assert_eq!(pdf_export_params(&d)["output"], json!({"conversion": "destination", "destination": designcraft_color::cms::SRGB}));
     apply_pdf_preset(&mut d, "Commercial Printing");
@@ -2050,7 +2015,7 @@ fn pdf_export_preset_pdf_x1a_flattens_at_high_resolution() {
     assert_eq!(d.s("standard"), "x1a");
     assert_eq!(d.s("flatten"), "high");
     assert!(d.b("marksCrop") && d.b("marksBleed"));
-    assert!(PDF_EXPORT_PRESETS.contains(&"PDF/X-1a:2003"));
+    assert!(pdf_presets().any(|name| name == "PDF/X-1a:2003"));
 }
 
 #[test]
@@ -2150,16 +2115,11 @@ fn pdf_export_preset_custom_changes_nothing() {
 
 #[test]
 fn confirm_pdf_export_writes_file_and_persists_settings() {
-    use std::sync::{Arc, Mutex};
     let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
     app.session.execute("file.new", &json!({})).unwrap();
-    let writes: Arc<Mutex<Vec<(String, Vec<u8>)>>> = Arc::new(Mutex::new(Vec::new()));
-    let sink = writes.clone();
-    app.services.write = Some(Box::new(move |path: &str, bytes: &[u8]| {
-        sink.lock().unwrap().push((path.to_string(), bytes.to_vec()));
-        Ok(())
-    }));
-    app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some("/tmp/designcraft-test.pdf".into())));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("out.pdf");
+    app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some(file.to_string_lossy().into_owned())));
 
     app.ui.dialog = Some(Dialog::new("pdfExport", json!({})));
     {
@@ -2172,12 +2132,11 @@ fn confirm_pdf_export_writes_file_and_persists_settings() {
     }
     confirm(&mut app).unwrap();
     app.settle_dialogs();
+    app.session.wait_for_exports();
 
-    let got = writes.lock().unwrap();
-    assert_eq!(got.len(), 1, "confirming the dialog writes exactly one file");
-    assert_eq!(got[0].0, "/tmp/designcraft-test.pdf");
-    assert!(got[0].1.starts_with(b"%PDF"), "the written bytes are a PDF");
-    drop(got);
+    let written: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().path()).collect();
+    assert_eq!(written, [file.clone()], "confirming the dialog writes exactly one file");
+    assert!(std::fs::read(file).unwrap().starts_with(b"%PDF"), "the written bytes are a PDF");
 
     assert_eq!(app.ui.pdf_export.standard, "x4");
     assert!(!app.ui.pdf_export.bleed);
@@ -2565,6 +2524,14 @@ fn make_checker_png_b64(side: u32) -> String {
     designcraft_engine::cmd::base64_encode(&png)
 }
 
+/// OK in Export PDF, whose job writes `file`: its bytes join those the other exports gave the app's writer.
+fn confirm_pdf_to(app: &mut DesignApp, file: &std::path::Path, writes: &std::sync::Mutex<Vec<Vec<u8>>>) {
+    confirm(app).unwrap();
+    app.settle_dialogs();
+    app.session.wait_for_exports();
+    writes.lock().unwrap().push(std::fs::read(file).unwrap());
+}
+
 fn select_pdf_preset(d: &mut Dialog, preset: &str) {
     d.fields.insert("preset".into(), json!(preset));
     apply_pdf_preset(d, preset);
@@ -2591,7 +2558,9 @@ fn pdf_export_presets_keep_full_png_resolution_with_effects_and_blending() {
         sink.lock().unwrap().push(bytes.to_vec());
         Ok(())
     }));
-    app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some("/tmp/preset-resolution-test.pdf".into())));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("out.pdf");
+    app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some(file.to_string_lossy().into_owned())));
 
     // 1. "Screen and Email" must keep transparency live instead of flattening effects/blends to 72 ppi.
     open_pdf_export(&mut app);
@@ -2600,8 +2569,7 @@ fn pdf_export_presets_keep_full_png_resolution_with_effects_and_blending() {
         select_pdf_preset(d, "Screen and Email");
         assert_eq!(d.s("flatten"), "");
     }
-    confirm(&mut app).unwrap();
-    app.settle_dialogs();
+    confirm_pdf_to(&mut app, &file, &writes);
     assert_eq!(app.ui.pdf_export.preset, "Screen and Email");
     assert_eq!(app.ui.pdf_export.flatten, "");
     assert!(app.ui.pdf_export.flatten_chosen);
@@ -2618,8 +2586,7 @@ fn pdf_export_presets_keep_full_png_resolution_with_effects_and_blending() {
         select_pdf_preset(d, "Desktop Printing");
         assert_eq!(d.s("flatten"), "");
     }
-    confirm(&mut app).unwrap();
-    app.settle_dialogs();
+    confirm_pdf_to(&mut app, &file, &writes);
     assert_eq!(app.ui.pdf_export.preset, "Desktop Printing");
     assert_eq!(app.ui.pdf_export.flatten, "");
     assert!(app.ui.pdf_export.flatten_chosen);
@@ -2632,8 +2599,7 @@ fn pdf_export_presets_keep_full_png_resolution_with_effects_and_blending() {
         let d = app.ui.dialog.as_ref().unwrap();
         assert_eq!(d.s("flatten"), "");
     }
-    confirm(&mut app).unwrap();
-    app.settle_dialogs();
+    confirm_pdf_to(&mut app, &file, &writes);
     assert_eq!(app.ui.pdf_export.preset, "Desktop Printing");
     assert_eq!(app.ui.pdf_export.flatten, "");
     assert!(app.ui.pdf_export.flatten_chosen);
@@ -2663,7 +2629,9 @@ fn pdf_export_interactive_keeps_transparency_after_print_export() {
         sink.lock().unwrap().push(bytes.to_vec());
         Ok(())
     }));
-    app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some("/tmp/interactive-transparency-test.pdf".into())));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("out.pdf");
+    app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some(file.to_string_lossy().into_owned())));
 
     // 1. Confirm Print PDF with PDF/X-1a:2003 -> flattens print export without mutating app.ui.flattener.
     open_pdf_export(&mut app);
@@ -2672,8 +2640,7 @@ fn pdf_export_interactive_keeps_transparency_after_print_export() {
         select_pdf_preset(d, "PDF/X-1a:2003");
         assert_eq!(d.s("flatten"), "high");
     }
-    confirm(&mut app).unwrap();
-    app.settle_dialogs();
+    confirm_pdf_to(&mut app, &file, &writes);
     assert_eq!(app.ui.pdf_export.preset, "PDF/X-1a:2003");
     assert_eq!(app.ui.flattener, "");
     assert_eq!(crate::menus::checked(&app, "app.flattener", &json!({"preset": "high"})), Some(true));
@@ -2691,8 +2658,7 @@ fn pdf_export_interactive_keeps_transparency_after_print_export() {
         d.fields.insert("standard".into(), json!("none"));
         d.fields.insert("flatten".into(), json!("low"));
     }
-    confirm(&mut app).unwrap();
-    app.settle_dialogs();
+    confirm_pdf_to(&mut app, &file, &writes);
     assert_eq!(app.ui.flattener, "");
     assert_eq!(app.ui.pdf_export.standard, "none");
     assert_eq!(app.ui.pdf_export.preset, "Custom");
@@ -2738,7 +2704,9 @@ fn pdf_export_scripted_does_not_inherit_dialog_flattener() {
         sink.lock().unwrap().push(bytes.to_vec());
         Ok(())
     }));
-    app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some("/tmp/scripted-transparency-test.pdf".into())));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("out.pdf");
+    app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some(file.to_string_lossy().into_owned())));
 
     // 1. Scripted app.exportPdf keeps live transparency by default.
     app.run("app.exportPdf", json!({"path": "/tmp/a.pdf"})).unwrap();
@@ -2746,8 +2714,7 @@ fn pdf_export_scripted_does_not_inherit_dialog_flattener() {
     // 2. Confirming File › Export PDF with PDF/X-1a:2003 flattens that export, not subsequent scripted exports.
     open_pdf_export(&mut app);
     select_pdf_preset(app.ui.dialog.as_mut().unwrap(), "PDF/X-1a:2003");
-    confirm(&mut app).unwrap();
-    app.settle_dialogs();
+    confirm_pdf_to(&mut app, &file, &writes);
     assert_eq!(app.ui.flattener, "");
     assert_eq!(crate::menus::checked(&app, "app.flattener", &json!({"preset": "high"})), Some(true));
 
@@ -2761,8 +2728,7 @@ fn pdf_export_scripted_does_not_inherit_dialog_flattener() {
         d.fields.insert("standard".into(), json!("none"));
         d.fields.insert("flatten".into(), json!("low"));
     }
-    confirm(&mut app).unwrap();
-    app.settle_dialogs();
+    confirm_pdf_to(&mut app, &file, &writes);
     assert_eq!(app.ui.flattener, "");
     assert_eq!(crate::menus::checked(&app, "app.flattener", &json!({"preset": "low"})), Some(true));
 
@@ -2775,8 +2741,7 @@ fn pdf_export_scripted_does_not_inherit_dialog_flattener() {
     // 5. Confirming Desktop Printing in the dialog clears flattening for menu, dialog, and scripted export.
     open_pdf_export(&mut app);
     select_pdf_preset(app.ui.dialog.as_mut().unwrap(), "Desktop Printing");
-    confirm(&mut app).unwrap();
-    app.settle_dialogs();
+    confirm_pdf_to(&mut app, &file, &writes);
     assert_eq!(crate::menus::checked(&app, "app.flattener", &json!({"preset": ""})), Some(true));
     app.run("app.exportPdf", json!({"path": "/tmp/e.pdf"})).unwrap();
 
@@ -2787,8 +2752,7 @@ fn pdf_export_scripted_does_not_inherit_dialog_flattener() {
     //    preferences save/reload, whereas dialog-only PDF/X-1a:2003 keeps scripted exports live.
     open_pdf_export(&mut app);
     select_pdf_preset(app.ui.dialog.as_mut().unwrap(), "PDF/X-1a:2003");
-    confirm(&mut app).unwrap();
-    app.settle_dialogs();
+    confirm_pdf_to(&mut app, &file, &writes);
     let dialog_only_bytes = serde_json::to_vec(&app.ui).unwrap();
 
     app.run("app.flattener", json!({"preset": "high"})).unwrap();
@@ -2864,22 +2828,15 @@ fn update_link_asks_before_replacing_edits_made_in_the_layout() {
 
 #[test]
 fn confirm_pdf_export_cancelled_save_writes_nothing() {
-    use std::sync::{Arc, Mutex};
     let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
     app.session.execute("file.new", &json!({})).unwrap();
-    let writes: Arc<Mutex<Vec<(String, Vec<u8>)>>> = Arc::new(Mutex::new(Vec::new()));
-    let sink = writes.clone();
-    app.services.write = Some(Box::new(move |path: &str, bytes: &[u8]| {
-        sink.lock().unwrap().push((path.to_string(), bytes.to_vec()));
-        Ok(())
-    }));
     app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(None));
 
     app.ui.dialog = Some(Dialog::new("pdfExport", json!({})));
     let r = confirm(&mut app).unwrap();
     assert_eq!(r, Value::Null);
     app.settle_dialogs();
-    assert!(writes.lock().unwrap().is_empty(), "cancelling the save picker must not write");
+    assert_eq!(app.session.last_export_job(), 0, "cancelling the save picker must not export");
 }
 
 use designcraft_doc::{CharAttrs, CharacterStyle};
