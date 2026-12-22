@@ -25,7 +25,8 @@ pub use content::{Content, Shape};
 pub(crate) use effects::is_default_altitude;
 pub use effects::{
     Bevel, BevelDirection, BevelStyle, BevelTechnique, DEFAULT_LIGHT_ALTITUDE, DirectionalFeather, DirectionalShape, DropShadow, Effects,
-    FEATHER_STOPS, FeatherCorners, FeatherOptions, FeatherStop, GlowTechnique, GradientFeather, InnerGlow, InnerShadow, MAX_SOFTEN, OuterGlow, Satin,
+    FEATHER_MIDPOINTS, FEATHER_STOPS, FeatherCorners, FeatherOptions, FeatherStop, GlowTechnique, GradientFeather, InnerGlow, InnerShadow,
+    MAX_SOFTEN, OuterGlow, Satin,
 };
 pub use graphic::{
     ClippingKind, ClippingPath, ExportOptions, FieldKind, Fitting, FormField, GRAPHIC_LAYER_RENDERING_WARNING, Graphic, GraphicLayerOptions,
