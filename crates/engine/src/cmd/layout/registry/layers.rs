@@ -22,8 +22,9 @@ pub(super) fn specs() -> Vec<CommandSpec> {
         }),
         cmd!(noundo "layer.selectItems", "Select All on Layer", [], None, "{id} — in a window, not the objects on hidden spreads it doesn't show", has_doc, |s, p| {
             let id = LayerId(p.get("id").and_then(Value::as_u64).unwrap_or(0));
+            let hidden = s.lays_out_hidden();
             let st = s.doc_mut()?;
-            let spreads = st.doc.spreads.iter().filter(|sp| st.lay_out_hidden || !sp.hidden);
+            let spreads = st.doc.spreads.iter().filter(|sp| hidden || !sp.hidden);
             let ids: Vec<_> = spreads.flat_map(|sp| sp.items.iter().filter(|i| i.layer == id && !i.locked).map(|i| i.id)).collect();
             st.selection = designcraft_doc::Selection::items(ids);
             st.bump_revision();
