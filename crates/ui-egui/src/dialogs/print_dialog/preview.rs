@@ -10,13 +10,13 @@ use craft_ui_widgets::contract::{Politeness, announce};
 use craft_ui_widgets::runtime::env::UnitKind;
 use designcraft_doc::Document;
 use designcraft_engine::EngineError;
-use designcraft_engine::cmd::{PRINT_OVERFLOW_WARNINGS, print_drawn_document};
+use designcraft_engine::cmd::{PRINT_MARGINS_UNKNOWN, PRINT_OVERFLOW_WARNINGS, print_drawn_document};
 use designcraft_geom::{Unit, format_measure};
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
 use super::textures::{PagePicture, PageTextures, Pages};
-use super::{job_params, refusal, setup};
+use super::{add_paper, job_params, refusal, setup};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::dialogs::print_controls::{PaperDraft, paper};
@@ -150,11 +150,7 @@ impl Preview {
         // The dialog has asked the printer already; with its name, the query would ask again and wait.
         params["printer"] = Value::Null;
         params["media"] = Value::Null;
-        if let Some(known) = &paper.paper {
-            params["paperSize"] = json!([known.width, known.height]);
-            // Margins that make no sense count as not known.
-            params["imageable"] = json!(known.margins.filter(|_| known.printable().is_some()));
-        }
+        add_paper(&paper, &mut params);
         let source = Source { doc, params, paper, language: app.ui.language.clone() };
         if self.shown.as_ref().is_some_and(|(made_from, _)| *made_from == source) {
             return;
@@ -164,7 +160,11 @@ impl Preview {
         let model = match app.session.execute("file.printLayout", &source.params) {
             Ok(layout) => {
                 d.fields.insert(setup::FIT.into(), layout["fitPercent"].clone());
-                d.fields.insert(setup::SHEETS.into(), layout["sheetCount"].clone());
+                // Over how many sheets a page is tiled depends on the margins.
+                let tiled = matches!(source.params["tile"]["mode"].as_str(), Some("auto" | "autoJustified"));
+                if !tiled || !layout["imageable"].is_null() {
+                    d.fields.insert(setup::SHEETS.into(), layout["sheetCount"].clone());
+                }
                 PreviewModel::new(&layout, &source, d.unit)
             }
             Err(why) => {
@@ -318,15 +318,16 @@ impl PreviewModel {
         let marked = sheet["thumbnails"].is_null();
         let on = |mark: &str| marked && (source.params["marks"] == true || source.params["marks"][mark] == true);
         let texts: Vec<&str> = list(&layout["warnings"]).iter().filter_map(Value::as_str).collect();
-        // While the printer is asked, that its paper isn't known is no news. craft-print itself says that a sheet doesn't fit.
-        let warned = |text: &&str| known || !source.paper.waiting || PRINT_OVERFLOW_WARNINGS.contains(text);
+        // While the printer is asked, that its paper or its margins aren't known is no news. craft-print itself says that a
+        // sheet doesn't fit.
+        let warned = |text: &&str| !source.paper.waiting || PRINT_OVERFLOW_WARNINGS.contains(text) || (known && *text != PRINT_MARGINS_UNKNOWN);
         let mut notes: Vec<String> =
             texts.iter().copied().filter(warned).filter(|text| !PRINT_OVERFLOW_WARNINGS.contains(text)).map(|text| warning(lang, text)).collect();
         if mode_id != "composite" {
             notes.push(tr(lang, "Preview thumbnails are not color proofs").to_owned());
         }
         let mut rows = rows(lang, layout, &paper_name, mode, unit);
-        if known && !source.paper.waiting && printable.is_none() {
+        if known && !source.paper.waiting && printable.is_none() && !texts.contains(&PRINT_MARGINS_UNKNOWN) {
             rows.push((tr(lang, "Warning:").to_owned(), tr(lang, "The printable area could not be read").to_owned()));
         }
         rows.extend(texts.iter().copied().filter(warned).map(|text| (tr(lang, "Warning:").to_owned(), tr(lang, text).to_owned())));

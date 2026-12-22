@@ -9,6 +9,7 @@ use craft_ui::patterns::form_dialogs::Param;
 use designcraft_engine::cmd::{DEFAULT_PRINT_BITMAP_RESOLUTION, DEFAULT_PRINT_OUTPUT_RESOLUTION, DEFAULT_PRINT_PLATE_RESOLUTION};
 use serde_json::{Map, Value, json};
 
+use super::print_controls::PaperDraft;
 use super::{Dialog, link_forms, page_numbering_param};
 use crate::DesignApp;
 
@@ -355,6 +356,15 @@ fn job_params(app: &DesignApp, d: &Dialog) -> Value {
     params["pageNumbering"] = page_numbering_param(app);
     general::add_view_guides(app, d, &mut params);
     params
+}
+
+/// Adds to `params` what the dialog knows of the job's paper, for a query that would otherwise ask the printer or do without.
+fn add_paper(paper: &PaperDraft, params: &mut Value) {
+    if let Some(known) = &paper.paper {
+        params["paperSize"] = json!([known.width, known.height]);
+        // Margins that make no sense count as not known.
+        params["imageable"] = json!(known.margins.filter(|_| known.printable().is_some()));
+    }
 }
 
 /// The first section, in table order, whose fields can't print, and why.
