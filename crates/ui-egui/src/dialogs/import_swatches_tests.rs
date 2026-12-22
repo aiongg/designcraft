@@ -4,9 +4,11 @@ use super::super::swatch_forms::NEW_ID;
 use super::super::table_layout_kit as kit;
 use super::*;
 use crate::app::file_dialogs::testing::answer_with;
+use crate::panels::swatches::names_swatch;
 use designcraft_color::ase::{self, AseFile, AseGroup};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
 const BUTTON: &[Role] = &[Role::Button];
 const CHECK_BOX: &[Role] = &[Role::CheckBox];
@@ -31,21 +33,31 @@ fn add_disabled(h: &Harness<'_, DesignApp>) -> bool {
     kit::disabled(h, BUTTON, "Add", 0)
 }
 
+/// What a screen reader reads for the row of swatch `name`.
+fn row_name(h: &Harness<'_, DesignApp>, name: &str) -> String {
+    let row = h.get_by(|node| node.role() == Role::TreeItem && node.label().is_some_and(|label| names_swatch(&label, name)));
+    row.accesskit_node().label().unwrap_or_default()
+}
+
 /// Each Add loads what is checked and nothing else, as one undo step, and leaves nothing checked. A group's check box
-/// checks its swatches, also when only some of them are checked.
+/// checks its swatches, also when only some of them are checked. A row's name says what an Add does with it.
 #[test]
 fn each_add_loads_the_checked_swatches_only() {
     let _settings = designcraft_engine::colormgmt::lock_settings();
     let dir = tempfile::tempdir().unwrap();
     let path = write(dir.path(), &[swatch("Red", 0.9), swatch("Rose", 0.6)]);
     let mut app = kit::app(1, false);
+    app.run("swatch.create", json!({"name": "Rose", "color": "#102030"})).unwrap();
     app.run("app.importSwatchesDialog", json!({"path": path})).unwrap();
     let mut h = kit::harness(app);
     let steps = kit::undo_steps(&h);
     assert!(add_disabled(&h));
+    let (red, rose) = (row_name(&h, "Red"), row_name(&h, "Rose"));
+    assert!(rose.contains("Rose 2"), "the row says the name it gets: {rose}");
 
     check(&mut h, "Red");
     kit::click(&mut h, BUTTON, "Add", 0);
+    assert_ne!(row_name(&h, "Red"), red, "the row says that it was added");
     assert!(add_disabled(&h), "the checks are cleared: {}", kit::draft(&h).s("status"));
     check(&mut h, "Sea");
     check(&mut h, "Set");

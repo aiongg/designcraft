@@ -529,18 +529,27 @@ pub(super) fn with_marks<'r>(row: ListRow<'r>, lang: &str, marks: RowMarks) -> L
 }
 
 /// The row of `sw` in a list outside the panel: its chip, its name and its marks. `find` looks up what it is made from;
-/// `inks`: a gradient with a Lab stop blends as a print document's does.
-pub(crate) fn swatch_row<'r>(lang: &str, sw: &Swatch, find: FindSwatch<'_, '_>, inks: bool) -> ListRow<'r> {
+/// `inks`: a gradient with a Lab stop blends as a print document's does. `notes`: see [`with_notes`].
+pub(crate) fn swatch_row<'r>(lang: &str, sw: &Swatch, find: FindSwatch<'_, '_>, inks: bool, notes: &[String]) -> ListRow<'r> {
     let (color, gradient) = crate::widgets::swatch_colors_with(find, &sw.name, 1.0, inks);
     // Editing happens in the panel, so a graphic's claim on the swatch isn't shown here.
     let marks = row_marks(sw, false, find);
-    let row = ListRow::new(sw.name.clone()).accessible_name(row_label(lang, &sw.name, marks));
+    let row = with_notes(ListRow::new(sw.name.clone()), row_label(lang, &sw.name, marks), notes);
     let row = row.lead_painter(move |cx: &ContentPainterCx<'_>, slot: Rect| {
         let most = f32::from(Tokens::get(cx.painter.ctx()).swatch_chip_small);
         let well = Rect::from_center_size(slot.center(), Vec2::splat(slot.width().min(slot.height()).min(most)));
         crate::widgets::paint_chip(&cx.painter, well, color, gradient);
     });
     with_marks(row, lang, marks)
+}
+
+/// `row` with `notes` after its label. Its accessible name is `name` and then the notes: a row with a name of its own
+/// doesn't say its detail.
+pub(crate) fn with_notes<'r>(row: ListRow<'r>, name: String, notes: &[String]) -> ListRow<'r> {
+    if notes.is_empty() {
+        return row.accessible_name(name);
+    }
+    row.accessible_name(format!("{name}, {}", notes.join(", "))).detail(notes.join(" · ")).detail_after()
 }
 
 /// The folder row of the colour group `name` with `members` swatches, in a list outside the panel.
