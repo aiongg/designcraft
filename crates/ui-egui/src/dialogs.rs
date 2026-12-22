@@ -2528,7 +2528,8 @@ fn options_frames_length(app: &DesignApp) -> Option<(f64, bool)> {
     let mut lengths = options_frames(app).into_iter().map(|item| {
         let vertical = doc.frame_vertical(item);
         let r = item.inner_bounds();
-        (if vertical { r.height() } else { r.width() } - 2.0 * item.stroke_inside(), vertical)
+        let length = if vertical { r.height() } else { r.width() };
+        (length - 2.0 * item.stroke_inside(), vertical)
     });
     let first = lengths.next()?;
     lengths.all(|(length, vertical)| vertical == first.1 && (length - first.0).abs() < 1e-6).then_some(first)

@@ -4,6 +4,7 @@ use designcraft_geom::Rect;
 
 use super::*;
 
+mod frame_columns;
 mod framegrid;
 mod hyphen_ranks;
 mod para_grid;
