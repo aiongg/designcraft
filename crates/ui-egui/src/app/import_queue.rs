@@ -1,15 +1,20 @@
 //! The files a Place, a drop or a browser's delivery handed over, placed strictly in the order they came. A file whose
 //! import options are asked for pauses the queue: OK places it, Cancel skips it, and the files after it go on.
 
-use super::files::{file_name_of, graphic_warnings, is_cursor_image};
+use super::files::{file_name_of, graphic_warnings, is_cursor_image, opens_as_document};
 use super::{DesignApp, ImportRequest, ImportedFile, Value, dialogs, json};
+use crate::canvas;
 use crate::i18n::tr;
 use designcraft_engine::file_access::{self, AutomationRoots};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
 /// The alert of a file that can't be placed.
-const CANT_PLACE: &str = "Can't Place the File";
+pub(super) const CANT_PLACE: &str = "Can't Place the File";
+/// The alert of a document or book that can't be opened.
+pub(super) const CANT_OPEN: &str = "Can't Open the File";
+/// The alert when a drop has files of both kinds.
+const CANT_OPEN_OR_PLACE: &str = "Can't Open or Place Some Files";
 /// The alert of what a placed file could not keep.
 const IMPORT_WARNINGS: &str = "Import Warnings";
 /// The dialog field that names the job a dialog belongs to ([`ImportQueue::owns`]).
@@ -47,7 +52,7 @@ pub(crate) enum Way {
     Place,
     /// Into the place cursor, after what it holds.
     Load,
-    /// At once, where it was dropped.
+    /// At once, into the frame it was dropped on, at the point, or, for text, into a frame of its own.
     Drop,
 }
 
@@ -79,10 +84,24 @@ pub(crate) struct Entry {
 }
 
 pub(crate) enum Incoming {
-    Place { path: String, append: bool, frame: Option<u64>, cursor: bool },
-    /// Files dropped together have the same `batch`.
-    Drop { path: String, pointer: Option<egui::Pos2>, batch: u64, cursor: bool },
-    Delivered { file: ImportedFile, append: bool },
+    Place {
+        path: String,
+        append: bool,
+        frame: Option<u64>,
+        cursor: bool,
+    },
+    /// Files dropped together have the same `batch`; `several` of them are to be placed.
+    Drop {
+        path: String,
+        pointer: Option<egui::Pos2>,
+        batch: u64,
+        cursor: bool,
+        several: bool,
+    },
+    Delivered {
+        file: ImportedFile,
+        append: bool,
+    },
 }
 
 impl Entry {
@@ -128,8 +147,9 @@ pub(crate) struct ImportQueue {
     asking: Option<Asking>,
     /// The number of the last dialog opened for a file.
     jobs: u64,
-    /// The files left out with their reasons, and the warnings about files placed, shown when the queue ends.
-    refused: Vec<String>,
+    /// The files left out, each with the title of its alert and the reason, and the warnings about files placed, shown
+    /// when the queue ends.
+    refused: Vec<(&'static str, String)>,
     warnings: Vec<String>,
     /// How many steps placed or loaded something.
     placed: usize,
@@ -178,7 +198,7 @@ impl ImportQueue {
 }
 
 /// `over`'s keys written into `params`.
-fn merge(params: &mut Value, over: Value) {
+pub(super) fn merge(params: &mut Value, over: Value) {
     if let (Some(params), Value::Object(over)) = (params.as_object_mut(), over) {
         params.extend(over);
     }
@@ -211,7 +231,7 @@ impl DesignApp {
     }
 
     /// Place an ordered batch of files, as File › Place with several chosen: every graphic goes to the place cursor,
-    /// after what it holds. Images in a row load together. A file that can't be placed is left out: an alert names each
+    /// after what it holds; one file alone goes where [`Self::place_path`] puts it. Images in a row load together. A file that can't be placed is left out: an alert names each
     /// with the reason once the rest is placed. With no file placed that is the error returned, so automation doesn't
     /// carry on as if the batch had loaded. A dialog that is open already stops the batch.
     pub(crate) fn place_paths(&mut self, paths: Vec<String>) -> Result<(), String> {
@@ -224,9 +244,9 @@ impl DesignApp {
         let append = several || self.session.loaded.is_some() || self.imports.asking.is_some();
         let (document, roots) = (self.active_uid(), file_access::current());
         self.imports.waiting.extend(paths.into_iter().map(|path| {
-            let cursor = is_cursor_image(&path);
+            let cursor = several && is_cursor_image(&path);
             let file = Incoming::Place { path, append, frame: None, cursor };
-            Entry { file, document, roots: roots.clone(), ask, hold: several || cursor, over_dialog: false }
+            Entry { file, document, roots: roots.clone(), ask, hold: several, over_dialog: false }
         }));
         self.run_imports().map(|_| ())
     }
@@ -242,27 +262,49 @@ impl DesignApp {
     /// Files dropped on the window together, each with the pointer it was dropped at, handled in the order they came.
     /// Each that isn't an image opens or is placed as [`Self::open_dropped_at`] does at its own pointer. One image is
     /// dropped as that does too; several load the place cursor, each run of them where it came in the order, after any
-    /// images it already holds, whatever is under the pointer.
+    /// images it already holds, whatever is under the pointer. Files to place that come together where no place is known
+    /// go there too, as several chosen with File › Place do.
     pub fn open_dropped_batch(&mut self, drops: Vec<(String, Option<egui::Pos2>)>) {
         self.settle_imports();
-        let several = drops.iter().filter(|(p, _)| is_cursor_image(p)).count() > 1;
+        let images = drops.iter().filter(|(p, _)| is_cursor_image(p)).count() > 1;
+        let several = drops.iter().filter(|(p, _)| is_placed(p)).count() > 1;
+        // A picture alone that was dropped at no place known: the page shows nothing of it, so the status line does.
+        let unseen = matches!(drops.as_slice(), [(path, pointer)] if is_cursor_image(path) && canvas::drop_point(self, *pointer).is_none());
+        let waiting = |app: &Self| app.session.loaded.iter().chain(&app.session.loaded_queue).count();
+        let before = waiting(self);
         self.imports.drops = self.imports.drops.saturating_add(1);
         let (batch, ask, roots) = (self.imports.drops, self.ui.place_options.show_import_options, file_access::current());
         self.imports.waiting.extend(drops.into_iter().map(|(path, pointer)| {
-            let cursor = several && is_cursor_image(&path);
-            Entry { file: Incoming::Drop { path, pointer, batch, cursor }, document: None, roots: roots.clone(), ask, hold: true, over_dialog: false }
+            let cursor = images && is_cursor_image(&path);
+            Entry {
+                file: Incoming::Drop { path, pointer, batch, cursor, several },
+                document: None,
+                roots: roots.clone(),
+                ask,
+                hold: true,
+                over_dialog: false,
+            }
         }));
         // Each file that can't be placed has shown its alert.
-        let _ = self.run_imports();
+        let placed = self.run_imports();
+        if unseen && waiting(self) > before && placed.is_ok_and(|placed| placed.get("note").is_none()) {
+            let message = tr(&self.ui.language, "Image loaded for placement");
+            self.status(message);
+            if let Some(ctx) = &self.egui_ctx {
+                use craft_ui::runtime::access::{Politeness, announce};
+                announce(ctx, message, Politeness::Polite);
+            }
+        }
     }
 
     /// [`Self::open_dropped`] at the pointer: a graphic dropped on an empty or graphic frame fills it; elsewhere an image
     /// is placed where it lands (or queued when the place cursor holds images), and another graphic's top left lands
-    /// where the file was dropped on the canvas; text goes to a new frame on the document page there.
+    /// where the file was dropped on the canvas; with no place known a graphic goes where File › Place puts it. Text goes
+    /// to a new frame on the document page there, or on the one in view.
     pub fn open_dropped_at(&mut self, path: &str, pointer: Option<egui::Pos2>) -> Result<Value, String> {
         self.settle_imports();
         self.imports.drops = self.imports.drops.saturating_add(1);
-        let file = Incoming::Drop { path: path.to_string(), pointer, batch: self.imports.drops, cursor: false };
+        let file = Incoming::Drop { path: path.to_string(), pointer, batch: self.imports.drops, cursor: false, several: false };
         self.imports.waiting.push_back(Entry {
             file,
             document: None,
@@ -274,10 +316,10 @@ impl DesignApp {
         self.run_imports()
     }
 
-    /// Queue files the host delivered (a browser's Place or drop). The files of one Place go to the place cursor when
-    /// they are several, whatever is selected.
+    /// Queue files the host delivered (a browser's Place or drop). The files to place go to the place cursor when they are
+    /// several, whatever is selected.
     pub(super) fn queue_delivered(&mut self, files: Vec<ImportedFile>) {
-        let several = files.iter().filter(|f| f.request.purpose == "place").count() > 1;
+        let several = files.iter().filter(|f| f.request.purpose == "place" || (f.request.purpose == "drop" && is_placed(&f.name))).count() > 1;
         let append = several || self.imports.asking.is_some();
         let switch = self.ui.place_options.show_import_options;
         self.imports.waiting.extend(files.into_iter().map(|file| {
@@ -341,20 +383,24 @@ impl DesignApp {
         self.show_import_notes(&refused, &warnings);
         match failed {
             Some(e) => Err(e),
-            None if nothing_placed && !refused.is_empty() => Err(refused.join("\n")),
+            None if nothing_placed && !refused.is_empty() => Err(refused.into_iter().map(|(_, reason)| reason).collect::<Vec<_>>().join("\n")),
             None => Ok(last),
         }
     }
 
     /// The alert for the files left out (`refused`) and the `warnings` about the others, or the status line
     /// while another dialog is open.
-    fn show_import_notes(&mut self, refused: &[String], warnings: &[String]) {
-        let lines: Vec<&str> = refused.iter().chain(warnings).map(String::as_str).collect();
+    fn show_import_notes(&mut self, refused: &[(&'static str, String)], warnings: &[String]) {
+        let lines: Vec<&str> = refused.iter().map(|(_, reason)| reason).chain(warnings).map(String::as_str).collect();
         if lines.is_empty() {
             return;
         }
         if self.ui.dialog.is_none() {
-            let title = if refused.is_empty() { IMPORT_WARNINGS } else { CANT_PLACE };
+            let title = match refused {
+                [] => IMPORT_WARNINGS,
+                [(first, _), rest @ ..] if rest.iter().all(|(title, _)| title == first) => *first,
+                _ => CANT_OPEN_OR_PLACE,
+            };
             self.ui.dialog = Some(dialogs::Dialog::new("alert", json!({"title": title, "file": "", "message": lines.join("\n")})));
         } else {
             self.status_announced(lines.join(" "));
@@ -368,26 +414,28 @@ impl DesignApp {
             Ok(mut done) => {
                 // Taken out of the result, which can come here again as part of a longer step.
                 if let Some(Value::Array(refused)) = done.as_object_mut().and_then(|done| done.remove("refused")) {
-                    self.imports.refused.extend(refused.iter().filter_map(Value::as_str).map(str::to_string));
+                    self.imports.refused.extend(refused.iter().filter_map(Value::as_str).map(|reason| (CANT_PLACE, reason.to_string())));
                 }
                 Ok(done)
             }
-            Err(e) if self.ui.dialog.as_ref().is_some_and(|d| d.id == "alert") => {
-                self.ui.dialog = None;
-                self.leave_out(&e, name);
-                Ok(Value::Null)
-            }
-            Err(e) => Err(e),
+            Err(e) => match self.ui.dialog.take_if(|d| d.id == "alert") {
+                Some(alert) => {
+                    self.leave_out(if alert.s("title") == CANT_OPEN { CANT_OPEN } else { CANT_PLACE }, &e, name);
+                    Ok(Value::Null)
+                }
+                None => Err(e),
+            },
         }
     }
 
-    /// Keeps why a file was refused for the end of the queue, with its `name` unless the reason starts with it.
-    fn leave_out(&mut self, error: &str, name: Option<&str>) {
+    /// Keeps why a file was refused for the end of the queue, with the `title` of its alert, and its `name` unless the
+    /// reason starts with it.
+    fn leave_out(&mut self, title: &'static str, error: &str, name: Option<&str>) {
         // Without the engine's "invalid parameters for `…`: ".
         let reasons = error.split_once("`: ").map_or(error, |(_, reasons)| reasons);
         match name.filter(|name| !reasons.starts_with(*name)) {
-            Some(name) => self.imports.refused.push(format!("{name}: {reasons}")),
-            None => self.imports.refused.extend(reasons.lines().map(str::to_string)),
+            Some(name) => self.imports.refused.push((title, format!("{name}: {reasons}"))),
+            None => self.imports.refused.extend(reasons.lines().map(|reason| (title, reason.to_string()))),
         }
     }
 
@@ -459,8 +507,9 @@ impl DesignApp {
                 let request = self.active_uid().map(|uid| ImportRequest { purpose: "drop".into(), target: Some(uid), ..Default::default() });
                 self.place_or_ask(Source::Path(path), Placement { request, ..to(Way::Load, json!({})) }, ask)
             }
-            Incoming::Drop { path, pointer, batch, .. } => {
-                let mut frame_free = self.imports.frame_taken != batch;
+            Incoming::Drop { path, pointer, batch, several, .. } => {
+                // Where no place is known, several files go to the place cursor and leave the frame selected alone.
+                let mut frame_free = self.imports.frame_taken != batch && (!several || canvas::drop_point(self, pointer).is_some());
                 let placed = self.place_dropped(&path, pointer, &mut frame_free, ask);
                 if !frame_free {
                     self.imports.frame_taken = batch;
@@ -474,8 +523,7 @@ impl DesignApp {
         }
     }
 
-    /// Imports a delivered file. Images for the same document in a row load the place cursor together; a dropped one
-    /// goes there too, as a browser's drop has no position to place it at or frame to fill.
+    /// Imports a delivered file. Images for the same document in a row load the place cursor together.
     fn import_delivered(&mut self, file: ImportedFile, append: bool, ask: bool) -> Result<Value, String> {
         let mut group = vec![];
         if !ask && cursor_image(&file) {
@@ -491,7 +539,7 @@ impl DesignApp {
                 }
             }
         }
-        if !ask && cursor_image(&file) && (!group.is_empty() || file.request.purpose == "drop") {
+        if !group.is_empty() {
             // The status line says so when the document has closed.
             if self.activate_import_target(&file.request).is_err() {
                 return Ok(Value::Null);
@@ -509,8 +557,7 @@ impl DesignApp {
     /// `place.load` of `files` (`{path}` or `{name, base64}` each), queued after the images already loaded. An image that
     /// can't be read gets an alert, as a placed one does.
     fn load_place_cursor(&mut self, files: Vec<Value>) -> Result<Value, String> {
-        let (caption, append) = (self.ui.place_options.caption(), self.session.loaded.is_some());
-        let loaded = self.open_named_file("place.load", json!({"files": files, "append": append, "caption": caption}), String::new());
+        let loaded = self.place_file(Way::Load, json!({"files": files}), String::new());
         // The reasons name the files, as they are several.
         self.hold_refused(loaded, None)
     }
@@ -644,21 +691,10 @@ impl DesignApp {
         }
         merge(&mut params, source.params());
         merge(&mut params, choices);
-        match way {
-            Way::Place => self.place_file(params),
-            Way::Load => {
-                let (caption, append) = (self.ui.place_options.caption(), self.session.loaded.is_some());
-                self.open_named_file("place.load", json!({"files": [params], "append": append, "caption": caption}), source.name())
-            }
-            Way::Drop => {
-                let options = self.ui.place_options;
-                if params.get("replace").is_none() {
-                    merge(&mut params, json!({"replace": options.replace_selected}));
-                }
-                merge(&mut params, json!({"caption": options.caption()}));
-                self.open_file("file.place", params)
-            }
+        if way == Way::Load {
+            params = json!({"files": [params]});
         }
+        self.place_file(way, params, source.name())
     }
 
     /// The file whose import options `d` holds, when the queue waits for them.
@@ -719,7 +755,7 @@ impl DesignApp {
         let held = self.imports.asking.take().filter(|asking| alert && (asking.hold || !self.imports.waiting.is_empty()));
         if let Some(asking) = held {
             self.ui.dialog = None;
-            self.leave_out(&error, Some(&asking.source.name()));
+            self.leave_out(CANT_PLACE, &error, Some(&asking.source.name()));
             // A file after it that can't be placed is named with it.
             let _ = self.run_imports();
         } else {
@@ -748,12 +784,8 @@ impl DesignApp {
 
     /// Lets every waiting file go, with its bytes.
     pub(crate) fn end_imports(&mut self) {
-        self.imports = ImportQueue {
-            jobs: self.imports.jobs,
-            drops: self.imports.drops,
-            frame_taken: self.imports.frame_taken,
-            ..Default::default()
-        };
+        self.imports =
+            ImportQueue { jobs: self.imports.jobs, drops: self.imports.drops, frame_taken: self.imports.frame_taken, ..Default::default() };
         self.import_preview = None;
     }
 
@@ -870,6 +902,13 @@ fn is_document(source: &Source) -> bool {
         Source::Bytes { name, bytes } => craft_file_formats::detect(name, bytes),
     };
     matches!(format, Some(Format::DesignCraft | Format::DesignCraftJson | Format::Idml | Format::Indd))
+}
+
+/// Whether a dropped file is placed rather than opened or loaded, by its name.
+fn is_placed(name: &str) -> bool {
+    !opens_as_document(name)
+        && !designcraft_engine::cmd::book::is_book_file(name)
+        && craft_file_formats::detect(name, &[]) != Some(craft_file_formats::Format::Ase)
 }
 
 /// Whether a delivered file is an image that can wait in the place cursor, by its name or its content.
