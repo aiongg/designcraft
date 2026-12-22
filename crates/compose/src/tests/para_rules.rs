@@ -2,7 +2,7 @@
 //! of a rule.
 
 use super::*;
-use designcraft_doc::{Cell, CharAttrs, CharFormat, Leading, Row, RowHeightMode, Rule, StrokeType, Table};
+use designcraft_doc::{BoxWidth, Cell, CharAttrs, CharFormat, Leading, Row, RowHeightMode, Rule, StrokeType, Table};
 
 /// The first frame of `text` set with `para` in a document of `revision`, after `edit`.
 fn set(revision: u32, text: &str, para: ParaAttrs, edit: impl FnOnce(&mut Document, StoryId, ItemId)) -> FrameText {
@@ -238,6 +238,29 @@ fn a_text_width_rule_without_length_is_not_drawn() {
         assert_eq!((rules(1, text, indent), rules(2, text, indent)), ([1, 1], [0, 0]), "{text:?}, indents {indent}");
     }
     assert_eq!(rules(2, "Word", -5.0), [1, 1], "negative indents make a rule longer than its text");
+}
+
+/// Align Left Edge sets a drop cap's origin left of the indent, so that its ink starts there: so do
+/// a Text width rule and a Text width border.
+#[test]
+fn a_text_width_rule_starts_at_the_ink_of_a_drop_cap() {
+    let para = ParaAttrs {
+        left_indent: Some(20.0),
+        drop_cap_lines: Some(2),
+        drop_cap_chars: Some(1),
+        rule_above: Some(Rule { on: true, weight: 2.0, column_width: false, ..Default::default() }),
+        shading_on: Some(true),
+        shading_width: Some(BoxWidth::Text),
+        ..Default::default()
+    };
+    let ft = set(2, "Drop caps start a story.", para, |_, _, _| {});
+    let line = &ft.lines[0];
+    let indent = line.x0 + 20.0;
+    assert!(line.glyphs[0].x < indent - 0.1, "the cap's origin: {}", line.glyphs[0].x);
+    for role in [DecoRole::RuleAbove, DecoRole::Box] {
+        let start = rects(&ft, role)[0].x0;
+        assert!((start - indent).abs() < 1e-6, "{role:?}: {start}, the indent {indent}");
+    }
 }
 
 /// Overprint Stroke and Overprint Gap each reach their own part of a dashed rule.

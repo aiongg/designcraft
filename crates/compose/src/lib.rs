@@ -287,6 +287,9 @@ pub struct DropCapBox {
     pub baseline: f64,
     /// The area it covers: from its line's top down to the text below its baseline.
     pub rect: Rect,
+    /// How far right of `rect`'s left edge the text starts: the first letter's left side bearing
+    /// with Align Left Edge, which puts its ink at the paragraph's indent.
+    lsb: f64,
 }
 
 /// A paragraph rule, border or shading in frame inner space: `rect` filled, or `path` (non-zero
@@ -3744,6 +3747,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
                     baseline: baseline + dc.drop,
                     // From its line's top, or its own top when it rises above that line.
                     rect: Rect::new(at, (baseline - asc).min(baseline + dc.drop - dc.cap), at + dc.width, baseline + dc.drop + desc.max(dc.below)),
+                    lsb: if rtl { 0.0 } else { dc.lsb },
                 });
             }
             ruby::annotate(db, styles_tab, &story.text, &mut placed, doc.settings.glyph_fallback, f.vertical);
@@ -4444,10 +4448,11 @@ fn finish_paragraph(input: ParagraphFinishInput<'_>) -> ParagraphFinish {
     ParagraphFinish::Done(ends_split)
 }
 
-/// Where a line's text starts: its first visible glyph, past the indent. `None` for a line without
-/// one.
+/// Where a line's text starts: its first visible glyph, past the indent; a drop cap's is where its
+/// first letter's ink is aligned ([`DropCapBox::lsb`]). `None` for a line without one.
 fn text_start(l: &Line) -> Option<f64> {
-    l.glyphs.iter().filter(|g| g.visible).map(advance_start).reduce(f64::min).filter(|x| x.is_finite())
+    let cap = |g: &PlacedGlyph| l.drop_cap.filter(|dc| g.len > 0 && g.byte < dc.end).map_or(0.0, |dc| dc.lsb);
+    l.glyphs.iter().filter(|g| g.visible).map(|g| advance_start(g) + cap(g)).reduce(f64::min).filter(|x| x.is_finite())
 }
 
 /// Where a glyph's advance starts: `x` is where it is drawn, `dx` after its pen position (CJK aki,
