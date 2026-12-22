@@ -404,10 +404,11 @@ mod tests {
         let ctx = egui::Context::default();
         app.egui_ctx = Some(ctx.clone());
         let press = |app: &mut crate::DesignApp, key: Option<Key>, modifiers: Modifiers| {
-            let event = key.map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+            // With its release: egui counts a second press of a key still down as a repeat.
+            let event = |key| [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
             let raw = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0))),
-                events: [egui::Event::ModifiersChanged(modifiers)].into_iter().chain(event).collect(),
+                events: [egui::Event::ModifiersChanged(modifiers)].into_iter().chain(key.into_iter().flat_map(event)).collect(),
                 ..Default::default()
             };
             let mut out = ctx.run_ui(raw, |ui| {

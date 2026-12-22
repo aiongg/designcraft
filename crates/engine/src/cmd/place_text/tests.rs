@@ -1182,7 +1182,7 @@ fn place_gun_click_on_graphic_frame_keeps_loaded_text_queue_intact() {
     let on_graphic = s.layout().to_canvas(SpreadRef::Doc(0), designcraft_geom::Point::new(120.0, 100.0));
     s.pointer(&PointerEvent::new(PointerKind::Down, on_graphic.x, on_graphic.y), v).unwrap();
     let err = s.pointer(&PointerEvent::new(PointerKind::Up, on_graphic.x, on_graphic.y), v).unwrap_err();
-    assert!(err.to_string().contains("cannot hold text"), "{err}");
+    assert!(err.to_string().contains("this frame holds a graphic"), "{err}");
     assert_eq!(s.tool_id(), "placeGun");
     assert_eq!(s.doc().unwrap().doc.spreads[0].items.len(), 1);
     assert!(matches!(s.doc().unwrap().doc.item(graphic).unwrap().content, Content::Graphic(_)));
