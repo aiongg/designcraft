@@ -4,7 +4,7 @@ use super::super::adjust::{AdjustMode, AdjustOptions, LayoutSnapshot, adjust_lay
 use super::super::duplicate_pages::{Part, duplicate};
 use super::super::parents::parent_ref;
 use super::super::{CommandSpec, Result, Session, Value, bad, cmd, has_doc, json, ok};
-use super::{apply_parent_pages, distinct_pages, edit_spreads, page_indices};
+use super::{apply_parent_pages, distinct_pages, edit_spreads, named_pages, page_indices};
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
@@ -65,59 +65,9 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Move Pages…",
             ["Layout", "Pages"],
             None,
-            "{from, to} or {pages: [0-based page indices], before?: 0..=pageCount, after?: 0-based page index, to?: final start index} — a spread moved with all its pages stays together; a page that leaves a spread that doesn't shuffle becomes a spread of its own. A place inside such a spread is refused (`layout.pages.toSpread` adds pages there)",
+            "{from, to} or {pages: [0-based page indices] | 1-based range string (\"3-5, 8\"), pageNumbering?: absolute|section (how a string `pages` names pages: absolute, the default, by position; section, by the names the page box shows), before?: 0..=pageCount, after?: 0-based page index, to?: final start index} — the pages keep their order; refused when they are there already; a spread moved with all its pages stays together; a page that leaves a spread that doesn't shuffle becomes a spread of its own. A place inside such a spread is refused (`layout.pages.toSpread` adds pages there)",
             has_doc,
-            |s, p| {
-                const ID: &str = "layout.pages.move";
-                if p.get("pages").is_some() {
-                    if p.get("from").is_some() {
-                        return Err(bad(ID, "give `from` or `pages`, not both"));
-                    }
-                    let n = s.doc()?.doc.page_count();
-                    let pages = page_indices(ID, n, p)?;
-                    if pages.is_empty() {
-                        return Err(bad(ID, "pages must not be empty"));
-                    }
-                    let (before, after, to) = (p.get("before"), p.get("after"), p.get("to"));
-                    let given = [before.is_some(), after.is_some(), to.is_some()].into_iter().filter(|&x| x).count();
-                    if given != 1 {
-                        return Err(bad(ID, "give exactly one of `before`, `after`, or `to` with `pages`"));
-                    }
-                    let parse_bound = |key: &str, v: &Value, max: usize| {
-                        v.as_u64()
-                            .and_then(|u| usize::try_from(u).ok())
-                            .filter(|&i| i <= max)
-                            .ok_or_else(|| bad(ID, format!("`{key}` must be 0..={max}, not {v}")))
-                    };
-                    let insert_at = if let Some(v) = before {
-                        parse_bound("before", v, n)?
-                    } else if let Some(v) = after {
-                        let i = parse_bound("after", v, n.saturating_sub(1))?;
-                        i.saturating_add(1)
-                    } else if let Some(v) = to {
-                        let mut moving = pages.clone();
-                        moving.sort_unstable();
-                        moving.dedup();
-                        let dest = parse_bound("to", v, n.saturating_sub(moving.len()))?;
-                        (0..n).filter(|i| moving.binary_search(i).is_err()).nth(dest).unwrap_or(n)
-                    } else {
-                        return Err(bad(ID, "missing target"));
-                    };
-                    return edit_spreads(s, |d| {
-                        d.move_pages(&pages, insert_at).map_err(|e| bad(ID, e.to_string()))?;
-                        ok()
-                    });
-                }
-                if p.get("before").is_some() || p.get("after").is_some() {
-                    return Err(bad(ID, "`before` and `after` require `pages`"));
-                }
-                let from = p.get("from").and_then(Value::as_u64).ok_or_else(|| bad(ID, "missing from"))? as usize;
-                let to = p.get("to").and_then(Value::as_u64).ok_or_else(|| bad(ID, "missing to"))? as usize;
-                edit_spreads(s, |d| {
-                    d.move_page(from, to).map_err(|e| bad(ID, e.to_string()))?;
-                    ok()
-                })
-            }
+            move_pages
         ),
         cmd!(
             "layout.pages.duplicateSpread",
@@ -257,4 +207,56 @@ pub(super) fn insert(s: &mut Session, p: &Value) -> Result<Value> {
         let page = d.page_positions(&ids).first().copied();
         Ok(json!({"page": page, "pages": ids.len(), "total": d.page_count()}))
     })
+}
+
+fn move_pages(s: &mut Session, p: &Value) -> Result<Value> {
+    const ID: &str = "layout.pages.move";
+    let refused = |e: designcraft_doc::DocError| bad(ID, e.to_string());
+    if p.get("pages").is_some() {
+        if p.get("from").is_some() {
+            return Err(bad(ID, "give `from` or `pages`, not both"));
+        }
+        let doc = &s.doc()?.doc;
+        let pages = named_pages(ID, doc, p)?;
+        if pages.is_empty() {
+            return Err(bad(ID, "pages must not be empty"));
+        }
+        let gap = gap_param(ID, doc.page_count(), &pages, p)?;
+        if !doc.moves_pages(&pages, gap).map_err(refused)? {
+            return Err(bad(ID, "The pages are already there"));
+        }
+        return edit_spreads(s, |d| {
+            d.move_pages(&pages, gap).map_err(refused)?;
+            ok()
+        });
+    }
+    if p.get("before").is_some() || p.get("after").is_some() {
+        return Err(bad(ID, "`before` and `after` require `pages`"));
+    }
+    let from = p.get("from").and_then(Value::as_u64).ok_or_else(|| bad(ID, "missing from"))? as usize;
+    let to = p.get("to").and_then(Value::as_u64).ok_or_else(|| bad(ID, "missing to"))? as usize;
+    edit_spreads(s, |d| {
+        d.move_page(from, to).map_err(refused)?;
+        ok()
+    })
+}
+
+/// The gap, as the index of the page after it, that `before`, `after` or `to` names for the pages `moving` of `n`.
+fn gap_param(id: &str, n: usize, moving: &[usize], p: &Value) -> Result<usize> {
+    let bound = |key: &str, v: &Value, max: usize| {
+        let index = v.as_u64().and_then(|u| usize::try_from(u).ok()).filter(|i| *i <= max);
+        index.ok_or_else(|| bad(id, format!("`{key}` must be 0..={max}, not {v}")))
+    };
+    match (p.get("before"), p.get("after"), p.get("to")) {
+        (Some(v), None, None) => bound("before", v, n),
+        (None, Some(v), None) => Ok(bound("after", v, n.saturating_sub(1))?.saturating_add(1)),
+        (None, None, Some(v)) => {
+            let mut moving = moving.to_vec();
+            moving.sort_unstable();
+            moving.dedup();
+            let dest = bound("to", v, n.saturating_sub(moving.len()))?;
+            Ok((0..n).filter(|i| moving.binary_search(i).is_err()).nth(dest).unwrap_or(n))
+        }
+        _ => Err(bad(id, "give exactly one of `before`, `after`, or `to` with `pages`")),
+    }
 }

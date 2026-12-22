@@ -8,6 +8,9 @@ mod setup;
 mod sizes;
 mod spreads;
 
+use designcraft_doc::Document;
+use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
+
 use super::{CommandSpec, Result, Session, Value, bad};
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -68,24 +71,36 @@ fn page_indices(id: &str, count: usize, p: &Value) -> Result<Vec<usize>> {
 /// than silently becoming all pages or a no-op.
 pub(super) fn apply_parent_pages(id: &str, count: usize, p: &Value) -> Result<Vec<usize>> {
     match p.get("pages") {
-        Some(Value::String(s)) => {
-            let trimmed = s.trim();
-            if trimmed.is_empty() {
-                return Err(bad(id, "empty page range (use \"all\" or a 1-based range like \"1-5, 8\")"));
-            }
-            if !trimmed.eq_ignore_ascii_case("all") && trimmed.split([',', ';']).any(|part| matches!(part.trim(), "" | "-")) {
-                return Err(bad(id, format!("bad page range `{s}`")));
-            }
-            let pages = designcraft_doc::page_range::resolve_page_range(None, trimmed, count, designcraft_doc::page_range::PageNumbering::Absolute)
-                .map_err(|e| bad(id, e.to_string()))?;
-            if pages.is_empty() {
-                return Err(bad(id, format!("bad page range `{s}`")));
-            }
-            Ok(pages)
-        }
+        Some(Value::String(s)) => range_pages(id, None, count, s),
         Some(Value::Array(_)) => page_indices(id, count, p),
         _ => Err(bad(id, "pages takes a list of 0-based page indices or a 1-based page range string")),
     }
+}
+
+/// [`apply_parent_pages`] of `doc` for a command that takes `pageNumbering`: with `section`, a range
+/// string names pages as the page box does.
+pub(super) fn named_pages(id: &str, doc: &Document, p: &Value) -> Result<Vec<usize>> {
+    match (crate::cmd::export::numbering(id, p)?, p.get("pages")) {
+        (PageNumbering::Section, Some(Value::String(s))) => range_pages(id, Some(doc), doc.page_count(), s),
+        _ => apply_parent_pages(id, doc.page_count(), p),
+    }
+}
+
+/// The pages range string `text` names, by position, or by the names `sections` gives them.
+fn range_pages(id: &str, sections: Option<&Document>, count: usize, text: &str) -> Result<Vec<usize>> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(bad(id, "empty page range (use \"all\" or a 1-based range like \"1-5, 8\")"));
+    }
+    if !trimmed.eq_ignore_ascii_case("all") && trimmed.split([',', ';']).any(|part| matches!(part.trim(), "" | "-")) {
+        return Err(bad(id, format!("bad page range `{text}`")));
+    }
+    let numbering = if sections.is_some() { PageNumbering::Section } else { PageNumbering::Absolute };
+    let pages = resolve_page_range(sections, trimmed, count, numbering).map_err(|e| bad(id, e.to_string()))?;
+    if pages.is_empty() {
+        return Err(bad(id, format!("bad page range `{text}`")));
+    }
+    Ok(pages)
 }
 
 /// How many pages a list of indices names, counting a repeated index once.

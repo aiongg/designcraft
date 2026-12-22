@@ -9,7 +9,7 @@ use designcraft_doc::vars::{TextVariable, VarKind};
 use designcraft_geom::Vec2;
 
 use super::incoming_parents::{Clash, Plan, bring};
-use super::registry::{apply_parent_pages, distinct_pages};
+use super::registry::{distinct_pages, named_pages};
 use super::{CommandSpec, Result, Session, Value, bad, cmd, json};
 use crate::cmd::load_styles::{cell_stroke_styles, named_stroke, para_stroke_styles, table_stroke_styles};
 use crate::cmd::object::CopiedFieldNames;
@@ -24,7 +24,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Move Pages to Document…",
             ["Layout", "Pages"],
             None,
-            "{pages: [0-based page indices] | 1-based range string (\"1-3, 5\", \"all\"), document: index of the open document they go to (not this one), before?: 0-based page index of that document (0: at the start), after?: 0-based page index of that document (neither: at the end), deleteAfterMoving?: bool (default true; false copies them)} → {document, page: the first of them there (0-based), pages: how many, droppedActions?: button actions the copies lost because what they act on stayed in this document, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — with their objects, and the styles, swatches, text variables, lists, stroke styles, graphics, layers and parents those use that the other document lacks (one of the same name there is used as it is, and so is a copy that was made there of the same parent before, whatever it is called now; an incoming cell or table style loses a shortcut that is not a valid chord, or that a style there or an earlier incoming style holds); an undo step in each document",
+            "{pages: [0-based page indices] | 1-based range string (\"1-3, 5\", \"all\"), pageNumbering?: absolute|section (how a string `pages` names pages: absolute, the default, by position; section, by the names the page box shows), document: index of the open document they go to (not this one), before?: 0-based page index of that document (0: at the start), after?: 0-based page index of that document (neither: at the end), deleteAfterMoving?: bool (default true; false copies them)} → {document, page: the first of them there (0-based), pages: how many, droppedActions?: button actions the copies lost because what they act on stayed in this document, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — with their objects, and the styles, swatches, text variables, lists, stroke styles, graphics, layers and parents those use that the other document lacks (one of the same name there is used as it is, and so is a copy that was made there of the same parent before, whatever it is called now; an incoming cell or table style loses a shortcut that is not a valid chord, or that a style there or an earlier incoming style holds); an undo step in each document",
             has_other_document,
             move_to_document
         ),
@@ -33,7 +33,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Copy Pages from Document",
             [],
             None,
-            "{document: index of the open document they come from (not this one), pages: [0-based page indices of that document] | 1-based range string, before?: 0-based page index (0: at the start), after?: 0-based page index (neither: at the end)} → {page: the first copy (0-based), pages: how many, droppedActions?: as `layout.pages.moveToDocument`, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — as `layout.pages.moveToDocument` brings them",
+            "{document: index of the open document they come from (not this one), pages: [0-based page indices of that document] | 1-based range string, pageNumbering?: absolute|section (as `layout.pages.moveToDocument`), before?: 0-based page index (0: at the start), after?: 0-based page index (neither: at the end)} → {page: the first copy (0-based), pages: how many, droppedActions?: as `layout.pages.moveToDocument`, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — as `layout.pages.moveToDocument` brings them",
             has_other_document,
             copy_from_document
         ),
@@ -85,7 +85,7 @@ fn move_to_document(s: &mut Session, p: &Value) -> Result<Value> {
     let from = s.active_index().ok_or_else(|| bad(MOVE, "no document"))?;
     let to = other_document(MOVE, s, p, "layout.pages.move")?;
     let count = s.doc()?.doc.page_count();
-    let pages = apply_parent_pages(MOVE, count, p)?;
+    let pages = named_pages(MOVE, &s.doc()?.doc, p)?;
     if pages.is_empty() {
         return Err(bad(MOVE, "`pages` names no page"));
     }
@@ -171,7 +171,7 @@ pub(super) fn copy_across(
 fn copy_from_document(s: &mut Session, p: &Value) -> Result<Value> {
     let from = other_document(COPY, s, p, "layout.pages.duplicateSpread")?;
     let src = s.documents().get(from).map(|st| st.doc.clone()).ok_or_else(|| bad(COPY, "no such document"))?;
-    let pages = apply_parent_pages(COPY, src.page_count(), p)?;
+    let pages = named_pages(COPY, &src, p)?;
     if pages.is_empty() {
         return Err(bad(COPY, "`pages` names no page"));
     }

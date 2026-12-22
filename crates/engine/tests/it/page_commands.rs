@@ -240,3 +240,25 @@ fn a_duplicated_page_keeps_its_overrides_and_transition() {
         assert_eq!(d.spreads[1].items.first().unwrap().overrides, d.spreads[0].items.first().unwrap().overrides);
     }
 }
+
+#[test]
+fn pages_move_by_range_and_by_name() {
+    let mut s = session(json!({"pages": 10, "facingPages": false}));
+    let old = ids(&s);
+    let order = |s: &Session, old: &[PageId]| ids(s).iter().map(|id| old.iter().position(|o| o == id).unwrap() + 1).collect::<Vec<_>>();
+    s.execute("layout.pages.move", &json!({"pages": "3-5", "after": 8})).unwrap();
+    assert_eq!(order(&s, &old), [1, 2, 6, 7, 8, 9, 3, 4, 5, 10]);
+    for params in [json!({"pages": "2", "before": 1}), json!({"pages": [6, 7, 8], "before": 7}), json!({"pages": "all", "before": 0})] {
+        refused(&mut s, "layout.pages.move", params, "The pages are already there");
+    }
+
+    let mut s = session(json!({"pages": 6, "facingPages": false}));
+    s.execute("layout.section", &json!({"page": 4, "style": "lowerLetters", "startNumber": 1})).unwrap();
+    let old = ids(&s);
+    s.execute("layout.pages.move", &json!({"pages": "b", "pageNumbering": "section", "before": 6})).unwrap();
+    assert_eq!(order(&s, &old), [1, 2, 3, 4, 6, 5]);
+    refused(&mut s, "layout.pages.move", json!({"pages": "b", "before": 0}), "b");
+    refused(&mut s, "layout.pages.move", json!({"pages": "z", "pageNumbering": "section", "before": 0}), "page `z` does not exist");
+    refused(&mut s, "layout.pages.move", json!({"pages": "5-2", "before": 0}), "backwards");
+    refused(&mut s, "layout.pages.move", json!({"pages": "1,".repeat(10_000), "before": 0}), "layout.pages.move");
+}
