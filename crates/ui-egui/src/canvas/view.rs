@@ -218,6 +218,18 @@ fn went_to(app: &mut DesignApp, sr: SpreadRef) {
     }
 }
 
+/// A command went to the selection, or to the caret, on `caret`: the parent that is on is the current
+/// one, though the view stays.
+pub(super) fn went_to_selection(app: &mut DesignApp, caret: Option<SpreadRef>) {
+    let Some(st) = app.session.active() else { return };
+    let on = caret.or_else(|| selected_spread(st, &st.canvas_layout()));
+    if let Some(sr @ SpreadRef::Parent(_)) = on
+        && current_spread(app) != Some(sr)
+    {
+        went_to(app, sr);
+    }
+}
+
 /// Parent `id` was picked in the Pages panel: while parents are edited it is the current one, though
 /// the view stays.
 pub(crate) fn keep_parent(app: &mut DesignApp, id: designcraft_doc::SpreadId) {

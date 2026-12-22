@@ -227,12 +227,14 @@ enum Way {
     FitSelection,
     /// Fit Selection in Window over objects on two parents: the first selected one's is the current one.
     FitSelectionOnTwo,
+    /// Go To Link, standing for every command that goes to an object by selecting it.
+    GoToObject,
     /// The row of the parent whose page the Page tool holds.
     PickHeldRow,
 }
 
 impl Way {
-    const ALL: [Way; 26] = [
+    const ALL: [Way; 27] = [
         Way::PickRow,
         Way::OpenRow,
         Way::PageBox,
@@ -258,6 +260,7 @@ impl Way {
         Way::SelectPage,
         Way::FitSelection,
         Way::FitSelectionOnTwo,
+        Way::GoToObject,
         Way::PickHeldRow,
     ];
 
@@ -394,6 +397,12 @@ impl Way {
                 });
                 app.run("selection.set", json!({"ids": ids})).unwrap();
                 app.run("view.fitSelection", json!({})).unwrap();
+            }
+            Way::GoToObject => {
+                let text = json!({"spread": {"kind": "parent", "index": to}, "rect": [50, 50, 150, 150], "content": "text", "text": "word"});
+                let frame = app.run("frame.create", text).unwrap();
+                app.run("edit.deselectAll", json!({})).unwrap();
+                app.run("links.goTo", json!({"story": frame["story"]})).unwrap();
             }
             Way::PickHeldRow => {
                 let held = app.session.active().unwrap().doc.parents[cur].clone();
@@ -646,6 +655,20 @@ fn a_caret_in_a_parents_text_makes_that_parent_current() {
     h.state_mut().run("text.select", json!({"story": frame["story"], "anchor": 1, "focus": 1})).unwrap();
     h.run_steps(2);
     assert_eq!(agreed(h.state_mut(), "after the caret moved"), 2);
+    // Find Next does so at once, before the view follows the caret; scrolling on gives the parent up.
+    let app = h.state_mut();
+    app.run("edit.deselectAll", json!({})).unwrap();
+    crate::panels::pages::select_parent(app, Some(first));
+    app.run("find.next", json!({"find": "word"})).unwrap();
+    assert_eq!(agreed(app, "after Find Next"), 2);
+    h.run_steps(2);
+    let app = h.state_mut();
+    assert_eq!(agreed(app, "once the view followed"), 2);
+    let xf = Xf::new(app.canvas_rect.unwrap(), app.view().unwrap());
+    let centre = app.session.active().unwrap().canvas_layout().slot(SpreadRef::Parent(0)).unwrap().bounds.center();
+    app.view_mut().unwrap().origin += centre - xf.to_canvas(app.canvas_rect.unwrap().center());
+    h.run_steps(2);
+    assert_eq!(agreed(h.state_mut(), "after scrolling away"), 0);
 }
 
 /// In a view turned by a quarter, a page is in view where the screen shows it.
