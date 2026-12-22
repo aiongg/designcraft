@@ -1,8 +1,6 @@
 //! The engine's texts by the names of the dialog's rows.
 
-use designcraft_engine::cmd::{
-    check_print_colors, check_print_graphics, check_print_paper, check_print_parts, check_print_separations, print_range,
-};
+use designcraft_engine::cmd::{check_print_colors, check_print_graphics, check_print_paper, check_print_parts, check_print_separations, print_range};
 use serde_json::{Value, json};
 
 use super::super::table_layout_kit as kit;

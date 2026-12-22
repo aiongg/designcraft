@@ -576,10 +576,10 @@ fn finish(app: &mut DesignApp, d: Dialog, result: Result<Value, String>) -> Resu
         result["printer"].as_str().filter(|name| !name.is_empty()).unwrap_or_else(|| tr(&app.ui.language, "the default printer")).to_owned();
     let said = tr(&app.ui.language, "Sent to {printer}: {count} printer spreads");
     let said = said.replace("{count}", &result["sheets"].to_string()).replace("{printer}", &printer);
-    let warned = warnings(&result);
-    let whole = std::iter::once(said.as_str()).chain(warned.iter().copied()).collect::<Vec<_>>().join(". ");
+    let warned: Vec<String> = warnings(&result).into_iter().map(|warning| names::in_words(app, &d, warning)).collect();
+    let whole = std::iter::once(said.as_str()).chain(warned.iter().map(String::as_str)).collect::<Vec<_>>().join(". ");
     if !warned.is_empty() {
-        app.show_warnings("Print Warnings", &title, &result);
+        app.show_warnings("Print Warnings", &title, &json!({"warnings": warned}));
     }
     app.status(whole.clone());
     app.ui.status_announce = Some(whole);

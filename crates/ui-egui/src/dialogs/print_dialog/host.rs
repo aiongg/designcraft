@@ -19,7 +19,8 @@ use serde_json::{Value, json};
 use super::preview::{self, Preview};
 use super::{
     CARRIED, DOCUMENT, ID, PRINT_SECTIONS, PRINTER_CHOSEN, SAVE, SectionSpec, advanced, blame, color, destination, edited, failed, forget_printer,
-    general, image_quality, listed, names, pass_through, pdf_preset, presets, same_document, say, scope, separations, settings, setup, system_printer,
+    general, image_quality, listed, names, pass_through, pdf_preset, presets, same_document, say, scope, separations, settings, setup,
+    system_printer,
 };
 use crate::DesignApp;
 use crate::dialogs::print_controls::{Printers, Spooler};
