@@ -332,7 +332,12 @@ fn copy_records(dst: &mut Document, src: &Document, table: &Table, selected: &[u
         .filter(|t| t.saturating_add(first_new) <= MAX_MERGED_PAGES)
         .ok_or_else(|| bad("data.merge", format!("the merge would make more than {MAX_MERGED_PAGES} pages")))?;
     let parent = src.page(0).and_then(|p| p.parent);
-    dst.insert_pages(Some(first_new.saturating_sub(1)), total, parent)?;
+    let new = dst.insert_pages(Some(first_new.saturating_sub(1)), total, parent)?;
+    let first_new = dst.page_positions(&new).first().copied().unwrap_or(first_new);
+    // Pages that don't shuffle: each record has the spreads of the template.
+    let groups: Vec<_> =
+        new.chunks(n).flat_map(|record| src.copy_groups(&record.iter().enumerate().map(|(i, id)| (i, *id)).collect::<Vec<_>>())).collect();
+    dst.group_copies(&groups);
     // Every record hides the pages the template hides.
     let hidden = src.hidden_pages();
     let copies: Vec<usize> = (0..rest).flat_map(|k| hidden.iter().map(move |i| (first_new + k * n).saturating_add(*i))).collect();
@@ -416,19 +421,22 @@ fn tile_records(dst: &mut Document, src: &Document, table: &Table, selected: &[u
     if plan.one_per_page {
         sink.warnings.push("Only one record fits on the page, so each record has its own page.".into());
     }
+    // Where the pages of the plan are; its first is the template's.
+    let mut pages = vec![0];
     if plan.pages > 1 {
         let parent = src.page(0).and_then(|p| p.parent);
         let template = src.page(0).cloned();
-        dst.insert_pages(Some(0), plan.pages.saturating_sub(1), parent)?;
+        let new = dst.insert_pages(Some(0), plan.pages.saturating_sub(1), parent)?;
+        pages.extend(dst.page_positions(&new));
         if src.spreads.first().is_some_and(|sp| sp.hidden) {
-            dst.hide_pages(&(1..plan.pages).collect::<Vec<_>>());
+            dst.hide_pages(pages.get(1..).unwrap_or_default());
         }
         if let Some(pg) = template {
             let starts = spread_starts(dst);
-            for i in 1..plan.pages {
+            for &i in pages.iter().skip(1) {
                 assign_page(dst, loc_of(dst, &starts, i), &pg);
             }
-            for i in 1..plan.pages {
+            for &i in pages.iter().skip(1) {
                 assign_guides(dst, loc_of(dst, &starts, i), &pg);
             }
         }
@@ -444,7 +452,7 @@ fn tile_records(dst: &mut Document, src: &Document, table: &Table, selected: &[u
             fill_at(dst, table, idx, sources, &maps, sink);
             continue;
         }
-        let Some((dsi, dpi)) = loc_of(dst, &starts, hit.page) else { continue };
+        let Some((dsi, dpi)) = pages.get(hit.page).and_then(|page| loc_of(dst, &starts, *page)) else { continue };
         let dst_x = dst.spreads.get(dsi).and_then(|s| s.pages.get(dpi)).map(|p| p.x).unwrap_or(0.0);
         let mut maps = Maps::default();
         for id in &ids {

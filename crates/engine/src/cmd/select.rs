@@ -55,7 +55,8 @@ fn stacking(d: &Document, r: SpreadRef) -> Vec<ItemId> {
 fn select_stacked(s: &mut Session, how: Step) -> Result<Value> {
     let st = s.doc_mut()?;
     let cur = st.selection.items.first().and_then(|id| st.doc.find(*id).map(|l| (*id, l)));
-    let r = cur.as_ref().map(|(_, l)| l.spread).or_else(|| st.doc.spread_refs().next()).ok_or_else(|| bad("select", "no spread"))?;
+    let r =
+        cur.as_ref().map(|(_, l)| l.spread).or_else(|| st.doc.spread_refs().find(|r| st.lays_out(*r))).ok_or_else(|| bad("select", "no spread"))?;
     let order = stacking(&st.doc, r);
     if order.is_empty() {
         return ok();

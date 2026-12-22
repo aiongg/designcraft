@@ -465,7 +465,7 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, max_pages: usize, cmd: &s
             for f in made.drain(first_frame..).rev() {
                 d.remove_item(f)?;
             }
-            d.delete_pages(&(page + 1..=page + pages).collect::<Vec<_>>())?;
+            d.delete_pages(&d.page_positions(&batch_pages))?;
             break;
         }
         new_pages.extend(batch_pages);
@@ -546,7 +546,7 @@ struct Flow {
     primary: bool,
 }
 
-/// Insert `pages` pages after `page`, each with the frames autoflow sets on a page, threaded
+/// Insert `pages` pages after `page` (after its spread, when that can't hold them), each with the frames autoflow sets on a page, threaded
 /// after `prev` and listed in `made`. Returns the new pages.
 fn add_flow_pages(
     d: &mut Document,
@@ -561,7 +561,7 @@ fn add_flow_pages(
     let layer = d.default_layer();
     let parent = d.page_loc(page).and_then(|(si, pi)| d.spreads[si].pages[pi].parent);
     let new = d.insert_pages(Some(page), pages, parent)?;
-    for pg in page + 1..=page + pages {
+    for pg in d.page_positions(&new) {
         let (si, pi) = d.page_loc(pg).ok_or_else(|| bad(cmd, "page insert failed"))?;
         let columns = d.spreads[si].pages[pi].columns.clone();
         for r in flow_rects(d, dir, vertical, pg) {

@@ -1,5 +1,6 @@
 //! Islands, standalone pages, the document's shuffle setting and hidden spreads, through the
 //! commands. What each page change does to spreads is tested against a model in designcraft-doc.
+use designcraft_doc::{ItemId, PageId};
 use designcraft_engine::Session;
 use serde_json::{Value, json};
 
@@ -7,6 +8,10 @@ fn session(pages: usize) -> Session {
     let mut s = Session::new();
     s.execute("file.new", &json!({"pages": pages})).unwrap();
     s
+}
+
+fn ids(s: &Session) -> Vec<PageId> {
+    s.doc().unwrap().doc.pages().map(|(_, _, p)| p.id).collect()
 }
 
 /// (pages, shuffles, hidden) of each spread, as `document.inspect` reports them.
@@ -100,4 +105,122 @@ fn malformed_page_and_spread_lists_are_refused() {
     // A page named twice is one page, and the target's own pages can be among them.
     s.execute("layout.pages.toSpread", &json!({"pages": [6, 1, 6, 2], "spread": 1, "at": 2})).unwrap();
     assert!(spreads(&mut s).contains(&(4, false, false)));
+}
+
+/// Page 1 holds the primary frame and is the first of an 8-page island; the text needs more
+/// pages than the island takes. They go after the island, and so must their frames.
+#[test]
+fn smart_text_reflow_past_a_full_island_leaves_the_pages_there_alone() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 1, "primaryTextFrame": true})).unwrap();
+    let sid = s.doc().unwrap().doc.settings.primary_story.unwrap();
+    s.execute("layout.documentShuffle", &json!({"allow": false})).unwrap();
+    s.execute("layout.pages.insert", &json!({"after": 0, "count": 7})).unwrap();
+    let old = ids(&s);
+    assert_eq!((old.len(), s.doc().unwrap().doc.spreads.len()), (8, 1));
+    s.execute("text.select", &json!({"story": sid.0, "anchor": 0, "focus": 0})).unwrap();
+    s.execute("text.insert", &json!({"text": "Words keep coming and the page fills up quickly with them. ".repeat(250)})).unwrap();
+    let d = s.doc().unwrap().doc.clone();
+    assert!(d.page_count() > 8, "pages were added");
+    let story = d.story(sid).unwrap();
+    for f in story.frames.iter().skip(1) {
+        let page = d.page(d.page_of_item(*f).unwrap()).unwrap().id;
+        assert!(!old.contains(&page), "a frame landed on a page the document already had");
+    }
+}
+
+/// Three pages copied into a 9-page island: whatever does not fit goes after it, in order.
+#[test]
+fn pages_copied_into_a_nearly_full_island_keep_their_order() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 3, "facingPages": false})).unwrap();
+    s.edit(|d, _| {
+        for (abs, w) in [301.0, 302.0, 303.0].into_iter().enumerate() {
+            let (si, pi) = d.page_loc(abs).unwrap();
+            std::sync::Arc::make_mut(&mut d.spreads[si]).pages[pi].width = w;
+        }
+        Ok(())
+    })
+    .unwrap();
+    s.execute("file.new", &json!({"pages": 1, "facingPages": false})).unwrap();
+    s.execute("layout.spreadShuffle", &json!({"spread": 0, "allow": false})).unwrap();
+    s.execute("layout.pages.insert", &json!({"after": 0, "count": 8})).unwrap();
+    s.execute("layout.pages.copyFromDocument", &json!({"document": 0, "pages": "all", "before": 5})).unwrap();
+    let d = &s.doc().unwrap().doc;
+    let copies: Vec<f64> = d.pages().map(|(_, _, p)| p.width).filter(|w| (300.5..304.0).contains(w)).collect();
+    assert_eq!(copies, [301.0, 302.0, 303.0]);
+}
+
+/// A copied layout keeps its pages together when the document's pages don't shuffle.
+#[test]
+fn an_alternate_layout_keeps_its_spreads_when_pages_do_not_shuffle() {
+    let mut s = session(5);
+    s.execute("layout.documentShuffle", &json!({"allow": false})).unwrap();
+    s.execute("layout.createAlternate", &json!({"width": 500, "height": 700})).unwrap();
+    let sizes: Vec<usize> = s.doc().unwrap().doc.spreads.iter().map(|sp| sp.pages.len()).collect();
+    assert_eq!(sizes, [1, 2, 2, 1, 2, 2]);
+}
+
+/// The delete half is refused, so the copy half must not have happened.
+#[test]
+fn moving_the_last_visible_pages_to_a_document_changes_neither() {
+    let mut s = session(3);
+    s.execute("layout.spreadVisibility", &json!({"pages": [2], "hidden": true})).unwrap();
+    s.execute("file.new", &json!({"pages": 1})).unwrap();
+    s.set_active(0);
+    assert!(s.execute("layout.pages.moveToDocument", &json!({"pages": [0], "document": 1})).is_err());
+    assert_eq!((s.documents()[0].doc.page_count(), s.documents()[1].doc.page_count()), (3, 1));
+}
+
+fn two_frames_one_hidden(lay_out_hidden: bool) -> (Session, u64, u64) {
+    let mut s = session(3);
+    let mut frame =
+        |spread: usize| s.execute("frame.create", &json!({"spread": spread, "rect": [50, 50, 150, 150]})).unwrap()["id"].as_u64().unwrap();
+    let (shown, hidden) = (frame(0), frame(1));
+    s.execute("layout.spreadVisibility", &json!({"spreads": [1], "hidden": true})).unwrap();
+    s.execute("edit.deselectAll", &json!({})).unwrap();
+    s.doc_mut().unwrap().lay_out_hidden = lay_out_hidden;
+    (s, shown, hidden)
+}
+
+/// With Show Hidden Spreads off, Select All then Delete must not delete what nobody sees.
+#[test]
+fn select_all_leaves_out_hidden_spreads_the_view_does_not_show() {
+    let layer = |s: &Session| s.doc().unwrap().doc.default_layer().0;
+    for on_layer in [false, true] {
+        let (mut s, shown, hidden) = two_frames_one_hidden(false);
+        let id = layer(&s);
+        let (command, params) = if on_layer { ("layer.selectItems", json!({"id": id})) } else { ("edit.selectAll", json!({})) };
+        s.execute(command, &params).unwrap();
+        assert_eq!(s.doc().unwrap().selection.items, [ItemId(shown)], "layer {on_layer}");
+        assert!(s.doc().unwrap().doc.item(ItemId(hidden)).is_some());
+    }
+}
+
+#[test]
+fn select_all_reaches_hidden_spreads_the_view_shows() {
+    let (mut s, ..) = two_frames_one_hidden(true);
+    s.execute("edit.selectAll", &json!({})).unwrap();
+    assert_eq!(s.doc().unwrap().selection.items.len(), 2);
+}
+
+/// Before the first page of a spread that doesn't shuffle is a place in it; the start of the
+/// document, as the Insert Pages dialog asks for it, isn't.
+#[test]
+fn pages_before_the_first_page_join_its_spread_and_pages_at_the_start_do_not() {
+    let mut s = session(2);
+    s.execute("layout.documentShuffle", &json!({"allow": false})).unwrap();
+    s.execute("layout.pages.insert", &json!({"before": 0})).unwrap();
+    assert_eq!(spreads(&mut s)[0].0, 2);
+    s.execute("layout.pages.insert", &json!({"before": 0, "join": false})).unwrap();
+    assert_eq!(spreads(&mut s).iter().map(|sp| sp.0).collect::<Vec<_>>(), [1, 2, 1]);
+}
+
+/// Splitting a hidden spread is no request to show it.
+#[test]
+fn splitting_a_hidden_spread_keeps_its_pages_hidden() {
+    let mut s = session(5);
+    s.execute("layout.spreadVisibility", &json!({"pages": [2], "hidden": true})).unwrap();
+    s.execute("layout.pages.splitSpread", &json!({"page": 2})).unwrap();
+    assert_eq!(s.doc().unwrap().doc.hidden_pages(), [1, 2]);
 }
