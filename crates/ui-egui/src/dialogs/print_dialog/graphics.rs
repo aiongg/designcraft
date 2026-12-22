@@ -18,6 +18,7 @@ pub(super) const SECTION: SectionSpec = SectionSpec {
     seed,
     params,
     check,
+    announcement,
     ..SectionSpec::new("graphics", "Graphics", rows)
 };
 

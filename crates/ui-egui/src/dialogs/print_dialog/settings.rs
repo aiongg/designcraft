@@ -3,6 +3,7 @@
 //! differ from the stored ones and none when they are the same.
 
 use designcraft_doc::OutputKind;
+use designcraft_engine::Session;
 use designcraft_engine::cmd::{UnknownOutputSetting, output_settings_from_params, print_stored_keys};
 use serde_json::{Map, Value, json};
 
@@ -17,7 +18,7 @@ const COMMAND: &str = "document.outputSettings";
 pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
     let stored = app.session.execute(COMMAND, &json!({"kind": OutputKind::Print.id()})).unwrap_or_default();
     let Some(stored) = stored["settings"].as_object() else { return };
-    let (kept, refused) = usable(stored);
+    let (kept, refused) = usable(&app.session, stored);
     print_seed(d, &Value::Object(kept));
     if let Some(why) = refused {
         let said = crate::i18n::tr(&app.ui.language, "Some saved print settings could not be used: {message}").replace("{message}", &why);
@@ -26,15 +27,18 @@ pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
     }
 }
 
-/// The members of `stored` the command accepts, each judged alone, and why the first of the others
-/// was refused.
-fn usable(stored: &Map<String, Value>) -> (Map<String, Value>, Option<String>) {
+/// The members of `stored` the command accepts, each judged alone (`colorManagement` with the colour
+/// mode its profile is for), and why the first of the others was refused.
+fn usable(s: &Session, stored: &Map<String, Value>) -> (Map<String, Value>, Option<String>) {
     let mut kept = Map::new();
     let mut refused = None;
     for (key, value) in stored {
         let mut one = Map::new();
         one.insert(key.clone(), value.clone());
-        match output_settings_from_params(OutputKind::Print, "file.print", &Value::Object(one), UnknownOutputSetting::Refuse) {
+        if key == "colorManagement" {
+            one.extend(stored.iter().filter(|(k, _)| matches!(k.as_str(), "colorMode" | "grayscale")).map(|(k, v)| (k.clone(), v.clone())));
+        }
+        match output_settings_from_params(s, OutputKind::Print, "file.print", &Value::Object(one), UnknownOutputSetting::Refuse) {
             Ok(valid) => kept.extend(valid.0),
             Err(e) => refused = refused.or_else(|| Some(e.to_string())),
         }

@@ -103,7 +103,7 @@ pub(super) fn print_with_backend(
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let mut out = Value::Null;
     let (mut total_pages, mut total_bytes) = (0usize, 0usize);
-    let (mut titles, mut warnings) = (Vec::new(), colors.warnings());
+    let (mut titles, mut warnings) = (Vec::new(), colors.warnings().into_iter().map(str::to_owned).collect::<Vec<_>>());
     // Every job's PDF first, so a failing one sends nothing.
     let mut ready = Vec::new();
     let mut replaced = 0;

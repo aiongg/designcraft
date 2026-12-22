@@ -13,7 +13,7 @@ use craft_ui_widgets::display::Text;
 use craft_ui_widgets::runtime::env::{Direction, WordsOverride, with_env};
 use serde_json::{Value, json};
 
-use super::{ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, forget_printer, graphics, listed, marks_bleed, parts, system_printer};
+use super::{ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, forget_printer, listed, marks_bleed, system_printer};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
@@ -142,7 +142,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     }
     let before = d.clone();
     if write_back(&mut d, &fields, &now) {
-        for said in [graphics::announcement(&lang, &before, &d), parts::announcement(&lang, &before, &d)].into_iter().flatten() {
+        for said in specs.iter().filter_map(|spec| (spec.announcement)(&lang, &before, &d)) {
             announce(ctx, said, Politeness::Polite);
         }
         d.fields.remove("status");
@@ -193,6 +193,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
 /// the printer has answered since the last pass.
 fn settle(d: &mut Dialog, ctx: &egui::Context) {
     marks_bleed::expand_marks(d);
+    color::adopt_grayscale(d);
     if d.b("spreads") && d.s("sequence") != "all" {
         d.fields.insert("sequence".into(), json!("all"));
     }

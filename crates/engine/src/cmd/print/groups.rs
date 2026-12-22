@@ -116,7 +116,8 @@ pub(super) fn size_warning(bytes: usize, jobs: usize) -> Option<String> {
     })
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests {
     use super::*;
     use designcraft_doc::build::NewDocument;

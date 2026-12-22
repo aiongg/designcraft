@@ -168,7 +168,12 @@ fn apply_driver_properties(
     match properties(&mut job) {
         Ok(Some(choices)) => {
             if let Some(grayscale) = choices.grayscale {
-                dialog.fields.insert("grayscale".into(), json!(grayscale));
+                // A driver set to colour only takes grey away: it doesn't choose between RGB and CMYK.
+                if grayscale {
+                    dialog.fields.insert("colorMode".into(), json!("gray"));
+                } else if dialog.s("colorMode") == "gray" {
+                    dialog.fields.insert("colorMode".into(), json!("unchanged"));
+                }
             }
             if let Some(binding) = choices.duplex {
                 let value = match binding {
@@ -208,7 +213,7 @@ mod tests {
 
     #[test]
     fn driver_properties_keep_choices_and_private_settings_on_the_selected_job() {
-        let mut d = Dialog::new("print", json!({"printer":"Office","duplex":"longEdge","grayscale":false}));
+        let mut d = Dialog::new("print", json!({"printer":"Office","duplex":"longEdge","colorMode":"unchanged"}));
         let accepted = DriverSettings::new("Office", mode());
         apply_driver_properties(&mut d, |job| {
             assert_eq!(job.printer.as_deref(), Some("Office"));
@@ -225,7 +230,7 @@ mod tests {
         .unwrap();
         assert_eq!(d.print_driver.settings, Some(accepted));
         assert_eq!(d.s("duplex"), "shortEdge");
-        assert!(d.b("grayscale"));
+        assert_eq!(d.s("colorMode"), "gray");
         d.set_field("printer", json!("Second"));
         assert!(d.print_driver.settings.is_none());
     }

@@ -1,32 +1,37 @@
-//! Print › Output: the PDF standard, the flattener and grey.
+//! Print › Output: the colours the pages print in, the PDF standard and the flattener.
 
 use craft_ui::patterns::form_dialogs::{Param, ParamKind};
 use serde_json::{Value, json};
 
 use super::host::choice;
-use super::{SectionSpec, print_choice, seed_field};
+use super::{SectionSpec, color, print_choice, seed_field};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
-pub(super) const SECTION: SectionSpec =
-    SectionSpec { keys: &["standard", "flatten", "grayscale"], seed, params, ..SectionSpec::new("output", "Output", rows) };
+pub(super) const SECTION: SectionSpec = SectionSpec {
+    keys: &["colorMode", "grayscale", "textAsBlack", "standard", "flatten"],
+    seed,
+    params,
+    check: color::output_check,
+    ..SectionSpec::new("output", "Output", rows)
+};
 
-fn rows(app: &mut DesignApp, _: &Dialog) -> Vec<Param> {
+fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
+    let mut rows = color::output_rows(app, d);
     let lang = app.ui.language.as_str();
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     let standards = [("none", "None"), ("x1a", "PDF/X-1a:2003"), ("x4", "PDF/X-4")];
     let flatteners = [("", "None"), ("high", "High Resolution"), ("medium", "Medium Resolution"), ("low", "Low Resolution")];
-    vec![
-        Param::new("grayscale", tr("Print in grayscale"), ParamKind::bool(false)),
+    rows.extend([
         Param::new("standard", tr("Standard:"), choice(lang, &standards, ParamKind::choice)),
         Param::new("flatten", tr("Transparency Flattener:"), choice(lang, &flatteners, ParamKind::choice)),
-    ]
+    ]);
+    rows
 }
 
 fn seed(d: &mut Dialog, p: &Value) {
-    for key in ["standard", "grayscale"] {
-        seed_field(d, p, key);
-    }
+    color::output_seed(d, p);
+    seed_field(d, p, "standard");
     match p.get("flatten") {
         Some(Value::Bool(false)) => {
             d.fields.insert("flatten".into(), json!(""));
@@ -36,7 +41,7 @@ fn seed(d: &mut Dialog, p: &Value) {
 }
 
 fn params(d: &Dialog, p: &mut Value) {
-    p["grayscale"] = json!(d.b("grayscale"));
+    color::output_params(d, p);
     p["standard"] = print_choice(d, "standard", json!("none"));
     p["flatten"] = print_choice(d, "flatten", json!(false));
 }

@@ -23,6 +23,7 @@ pub(super) const SECTION: SectionSpec = SectionSpec {
     params,
     check: parts::check,
     action,
+    announcement: parts::announcement,
     ..SectionSpec::new(ID, "Advanced", rows)
 };
 
@@ -70,6 +71,24 @@ fn default_choice(option: &craft_print::PrinterOption) -> String {
     if option.choices.iter().any(|(value, _)| *value == option.default) { option.default.clone() } else { String::new() }
 }
 
+/// The menu of one driver option, the queue's default marked. Another section may show it too: the rows share one value.
+#[cfg(unix)]
+pub(super) fn option_row(lang: &str, option: &craft_print::PrinterOption) -> Param {
+    use craft_ui::patterns::form_dialogs::ParamKind;
+
+    let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
+    let default = default_choice(option);
+    let mut choices = Vec::with_capacity(option.choices.len() + 1);
+    if default.is_empty() {
+        choices.push((String::new(), tr("Printer default").into()));
+    }
+    choices.extend(option.choices.iter().map(|(value, label)| {
+        let label = if *value == default { format!("{label} {}", tr("(default)")) } else { label.clone() };
+        (value.clone(), label.into())
+    }));
+    Param::new(row_key(&option.key), option.label.clone(), ParamKind::choice(choices, Some(default)))
+}
+
 /// The printer's own options, then the bitmap and page-group rows every printer has.
 fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     let mut rows = printer_rows(app, d);
@@ -80,8 +99,6 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
 /// The Printer Options group, while the queue has options, is being asked for them, or couldn't say.
 #[cfg(unix)]
 fn printer_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
-    use craft_ui::patterns::form_dialogs::ParamKind;
-
     if d.print_queue.options().is_empty() && !d.print_queue.options_failed() && !d.print_queue.options_loading() {
         return Vec::new();
     }
@@ -107,16 +124,7 @@ fn printer_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
             rows.push(Param::section(group.to_owned()));
         }
         for option in options.iter().filter(|option| option.group == group) {
-            let default = default_choice(option);
-            let mut choices = Vec::with_capacity(option.choices.len() + 1);
-            if default.is_empty() {
-                choices.push((String::new(), tr("Printer default").into()));
-            }
-            choices.extend(option.choices.iter().map(|(value, label)| {
-                let label = if *value == default { format!("{label} {}", tr("(default)")) } else { label.clone() };
-                (value.clone(), label.into())
-            }));
-            rows.push(Param::new(row_key(&option.key), option.label.clone(), ParamKind::choice(choices, Some(default))));
+            rows.push(option_row(&app.ui.language, option));
         }
     }
     let changed = d.fields.get(FIELD).and_then(Value::as_object).map_or(0, |options| options.len());
