@@ -264,7 +264,7 @@ fn drawn_member(_: &mut DesignApp, _: &Value) -> Option<Arc<Document>> {
 
 /// How many pixels the longer side of the picture of a page at `at` takes when the paper is drawn at `paper_px`; the most
 /// when that isn't known.
-fn picture_side(at: Rect, paper: Vec2, paper_px: Option<[u32; 2]>) -> u32 {
+pub(in crate::dialogs) fn picture_side(at: Rect, paper: Vec2, paper_px: Option<[u32; 2]>) -> u32 {
     let Some([width, _]) = paper_px.filter(|_| paper.x > 0.0) else { return PICTURE_SIDE };
     let side = at.width().max(at.height()) * width as f32 / paper.x;
     // The cast stops at the ends of the integer's range.

@@ -139,7 +139,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "app.printBooklet",
         "Print Booklet…",
         None,
-        "{path?, type?, spaceBetween?, paper?, orientation?, print?, printer?, copies?, collate?, duplex?, colorMode?: unchanged|gray, grayscale?, driverOptions?, dryRun?} — printer spreads as PDF, saved or sent to a printer (file.printBooklet's options); with a path, saved there; with print: true, sent to the printer without the dialog (not with a path); otherwise the Print Booklet dialog filled with type, spaceBetween, paper and orientation (Print To: a PDF file, then the save dialog, or a printer)",
+        "{path?, type?, pages?, signatureSize?, spaceBetween?, bleedBetween?, creep?, printBlankPages?, printBlankSpreads?, autoMargins?, margins?, paper?, orientation?, scaleToFit?, marks?, bleed?, output?, sequence?, reverseOrder?, layers?, nonPrinting?, guides?, pageNumbering?, binding?, preset?, useDocumentSettings?, title?, created?, print?, printer?, copies?, collate?, duplex?, colorMode?: unchanged|gray, grayscale?, media?, driverOptions?, dryRun?} — printer spreads as PDF, saved or sent to a printer (file.printBooklet's options); with a path, saved there; with print: true, sent to the printer without the dialog (not with a path); otherwise the Print Booklet dialog (preview, summary, Print and Export…) with these options filled in, `pages` as typed there; pageNumbering, binding, preset, useDocumentSettings, title and created need a path or print: true",
     ),
     ("app.qrCode", "Generate QR Code…", None, "{} — the QR Code dialog (object.qrCode does the work)"),
     ("app.userDictionary", "User Dictionary…", None, "{} — hyphenation exceptions (hyphenation.* commands)"),

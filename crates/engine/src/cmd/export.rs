@@ -19,7 +19,7 @@ mod presets;
 mod registry;
 mod settings;
 
-pub use booklet::booklet_spread_is_landscape;
+pub use booklet::{booklet_range_refusal, booklet_settings, is_booklet_job_setting};
 #[cfg(test)]
 use flatten::{rasterize_effects, shadow_coverage};
 pub use marks_bleed::{DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE};

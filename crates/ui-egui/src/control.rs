@@ -679,7 +679,7 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
                 },
                 "contactSheet" => crate::dialogs::contact_sheet_dialog(app, fields),
                 "print" => crate::dialogs::print_dialog::draft(app, fields),
-                "printBooklet" => crate::dialogs::print_booklet_dialog(app, fields),
+                "printBooklet" => crate::dialogs::print_booklet::draft(app, fields),
                 "applyParent" => crate::dialogs::apply_parent_dialog(app, fields),
                 "newParent" | "parentOptions" => crate::dialogs::parent_dialog(app, id, fields),
                 "fittingOptions" => {
@@ -704,7 +704,10 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
         }
         "ui.dialog.confirm" => wrap(crate::dialogs::confirm(app)),
         "ui.dialog.cancel" => {
-            crate::dialogs::cancel(app);
+            // Print Booklet's Print Settings goes back to the dialog it came from.
+            if !crate::dialogs::print_booklet::leave_settings(app) {
+                crate::dialogs::cancel(app);
+            }
             ok(Value::Null)
         }
         "ui.resize" => {

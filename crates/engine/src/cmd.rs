@@ -18,12 +18,12 @@ mod edit;
 mod editorial;
 mod endnotes;
 mod export;
-pub use export::booklet_spread_is_landscape;
 pub(crate) use export::print_pdf;
 pub use export::{
     DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE, Unknown as UnknownOutputSetting, check_export_pdf,
     from_params as output_settings_from_params, image_file_name, image_labels, pdf_preset, pdf_presets, print_stored_keys,
 };
+pub use export::{booklet_range_refusal, booklet_settings, is_booklet_job_setting};
 pub mod export_batch;
 mod file;
 mod file_info;

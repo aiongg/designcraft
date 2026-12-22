@@ -95,6 +95,14 @@ pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
 /// Fills the draft `d`, whose settings are at their defaults, from the settings `stored`. Returns those it shows otherwise
 /// than they are stored, each with why.
 pub(super) fn fill(s: &Session, d: &mut Dialog, stored: &Map<String, Value>) -> Vec<(String, String)> {
+    let (shown, otherwise) = shown_by(s, d, stored);
+    print_seed(d, &Value::Object(shown));
+    otherwise
+}
+
+/// The members of `stored` that a draft filled from them shows as they are stored, `marks` as far as this build knows them,
+/// and the others with the reason. `d` is the draft before that.
+pub(super) fn shown_by(s: &Session, d: &Dialog, stored: &Map<String, Value>) -> (Map<String, Value>, Vec<(String, String)>) {
     let given_back = |settings: &Map<String, Value>| {
         let mut untouched = d.clone();
         print_seed(&mut untouched, &Value::Object(settings.clone()));
@@ -113,8 +121,7 @@ pub(super) fn fill(s: &Session, d: &mut Dialog, stored: &Map<String, Value>) -> 
         otherwise.push((key.clone(), format!("`{key}` ({why})")));
     }
     usable.retain(|key, _| key == "marks" || !otherwise.iter().any(|(name, _)| name == key));
-    print_seed(d, &Value::Object(usable));
-    otherwise
+    (usable, otherwise)
 }
 
 /// Takes what the draft `d` stands for now as what it opened with.
@@ -132,7 +139,7 @@ pub(super) fn result(d: &Dialog) -> Value {
 }
 
 /// The print settings stored with the active document; empty without any.
-fn stored(app: &mut DesignApp) -> Map<String, Value> {
+pub(super) fn stored(app: &mut DesignApp) -> Map<String, Value> {
     let answer = app.session.execute(COMMAND, &json!({"kind": OutputKind::Print.id()})).unwrap_or_default();
     answer["settings"].as_object().cloned().unwrap_or_default()
 }

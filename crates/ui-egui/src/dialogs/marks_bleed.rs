@@ -397,6 +397,11 @@ fn set_all_marks(fields: &mut DialogFields) {
 
 /// The rows: the group Marks, then Bleed and Slug.
 pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
+    rows_of(lang, d, true)
+}
+
+/// [`rows`], without those of the slug for a job that has none (`slug` false).
+pub(super) fn rows_of(lang: &str, d: &Dialog, slug: bool) -> Vec<Param> {
     let text = |s: &str| tr(lang, s).to_owned();
     let mut rows =
         vec![Param::section(text("Marks")), Param::new(ALL_MARKS, text("All Printer's Marks"), ParamKind::bool(false)).on_change(set_all_marks)];
@@ -422,11 +427,14 @@ pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
     if !on {
         rows.push(Param::content_line("marksNote", text(NO_MARKS)));
     }
-    rows.push(Param::section(text("Bleed and Slug")));
+    rows.push(Param::section(text(if slug { "Bleed and Slug" } else { "Bleed" })));
     let doc = document(d);
     rows.push(Param::new("bleed", text("Use Document Bleed Settings"), ParamKind::bool(false)));
     let zero = [0.0; 4].map(|side: f64| format_measure(side, d.unit));
     rows.extend(side_rows(lang, d, doc.as_ref(), "bleed", !d.b("bleed"), zero, FOLLOW_BLEED));
+    if !slug {
+        return rows;
+    }
     rows.push(Param::new("slug", text("Include Slug Area"), ParamKind::bool(false)));
     let slug = doc.as_ref().map_or_else(Default::default, |doc| doc.slug.map(|side| format_measure(side, d.unit)));
     rows.extend(side_rows(lang, d, doc.as_ref(), "slug", d.b("slug"), slug, FOLLOW_SLUG));

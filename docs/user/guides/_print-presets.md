@@ -19,6 +19,8 @@ Choose it from **Print Preset** in the **Print** dialog. The options change, and
 
 To print the whole document at once, choose the preset under **File**, then **Print Presets**. It goes to the printer you used last, without the dialog. If the preset can't print this document, the dialog opens and says why.
 
+**Print Booklet…** has the same menu. It uses the marks, bleed, color and order of the preset, and its **Summary** names the options that don't apply to a booklet.
+
 **Current Document Settings** stands for the settings stored with the document. A document without any starts from **[Default]**. Save a preset under the name **[Default]** to change what such documents start from, and delete it to get the original back.
 
 ## Share presets
