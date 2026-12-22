@@ -376,3 +376,20 @@ fn installed_delete_press_cannot_retarget_to_a_different_picked_swatch() {
     assert!(h.state().app.session.active().unwrap().doc.swatch("Renamed Fill").is_some());
     assert!(h.state().app.session.active().unwrap().doc.swatch("Port Stroke").is_some());
 }
+
+/// With no document open a default swatch picked in the list stays picked from frame to frame, so the footer acts on it.
+#[test]
+fn a_default_swatch_picked_with_no_document_open_is_deleted_by_the_footer() {
+    let mut h = harness(DesignApp::new(designcraft_engine::Session::new(), crate::Services::default()));
+    let defaults = |h: &Harness<'_, State>| h.state().app.session.prefs.new_document_swatches().into_iter().map(|w| w.name).collect::<Vec<_>>();
+    let before = defaults(&h);
+    let name = before.last().unwrap().clone();
+    let rect = h.get_by(|node| node.label().is_some_and(|label| names_swatch(&label, &name))).rect();
+    click_at(&mut h, egui::pos2(rect.left() + 10.0, rect.center().y));
+    // What every frame of the app starts with.
+    let ctx = h.ctx.clone();
+    h.state_mut().app.logic(&ctx);
+    steps(&mut h, 2);
+    click_toolbar(&mut h, "Delete Swatch");
+    assert_eq!(defaults(&h), before[..before.len() - 1]);
+}

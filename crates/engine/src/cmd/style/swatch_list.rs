@@ -10,6 +10,7 @@ use designcraft_doc::{Document, SwatchAdoption, SwatchClash, SwatchOrder, Swatch
 use super::color::check_text_nesting;
 use super::{CommandSpec, Result, Session, Swatch, Value, bad, cmd, has_doc, json, ok, str_param};
 use crate::HistoryEntry;
+use crate::cmd::text::follow_typing_swatches;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -154,17 +155,6 @@ fn flag(id: &str, p: &Value, key: &str) -> Result<bool> {
     }
 }
 
-/// Text typed next no longer names the swatches `gone`: it takes what replaced them, else the
-/// colour of the text it is typed into.
-fn follow_typing(s: &mut Session, gone: &[String], to: &BTreeMap<String, String>) {
-    for name in gone {
-        match to.get(name) {
-            Some(to) => crate::cmd::text::rename_typing_swatch(s, name, to),
-            None => crate::cmd::text::forget_typing_swatch(s, name),
-        }
-    }
-}
-
 /// Runs the list operation `f`, which returns how many swatches it moved: no edit, and so no undo
 /// step, when none did.
 fn rearrange(s: &mut Session, id: &str, f: impl FnOnce(&mut designcraft_doc::SwatchList) -> std::result::Result<usize, String>) -> Result<Value> {
@@ -210,7 +200,7 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     }
     check_text_nesting(d, ID)?;
     let done = s.edit(|d, _| d.delete_swatches(&names, replacement.as_ref()).map_err(|e| bad(ID, e)))?;
-    follow_typing(s, &done.deleted, &done.replaced);
+    follow_typing_swatches(s, &done.deleted.iter().map(|n| (n.clone(), done.replaced.get(n).cloned())).collect());
     Ok(json!({"deleted": done.deleted.len(), "replaced": done.replaced.len()}))
 }
 
@@ -250,7 +240,7 @@ fn merge(s: &mut Session, p: &Value) -> Result<Value> {
     let into = nullable(ID, p, "into")?.flatten().map(str::to_string);
     check_text_nesting(&s.doc()?.doc, ID)?;
     let done = s.edit(|d, _| d.merge_swatches(&names, into.as_deref()).map_err(|e| bad(ID, e)))?;
-    follow_typing(s, &done.gone, &done.gone.iter().map(|n| (n.clone(), done.into.clone())).collect());
+    follow_typing_swatches(s, &done.gone.iter().map(|n| (n.clone(), Some(done.into.clone()))).collect());
     Ok(json!({"into": done.into, "merged": done.gone.len()}))
 }
 
@@ -433,9 +423,7 @@ fn copy(s: &mut Session, p: &Value) -> Result<Value> {
                 *d = there;
                 Ok(())
             })?;
-            for (old, new) in &listed {
-                crate::cmd::text::rename_typing_swatch(s, old, new);
-            }
+            follow_typing_swatches(s, &listed.into_iter().map(|(old, new)| (old, Some(new))).collect());
             s.record_undo_entry(before);
             Ok(())
         })?;

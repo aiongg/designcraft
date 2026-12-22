@@ -1,6 +1,8 @@
 //! The Swatches panel's menus and what their items and the footer's buttons do. The panel menu and a swatch row's menu
 //! are tables of [`MenuRow`]s: an item joins the panel as a [`PanelMenuEntry`] in one of them, and none is drawn by hand.
 
+use std::collections::HashMap;
+
 use craft_ui_widgets::contract::{Props as _, Show as _};
 use craft_ui_widgets::display::Divider;
 use craft_ui_widgets::menu::{Menu, MenuItem};
@@ -72,7 +74,13 @@ pub(super) struct PanelState {
 
 impl PanelState {
     pub(super) fn new(swatches: &[Swatch], names: Vec<String>, mixed: bool, options: Option<String>, defaults: bool) -> Self {
-        let found: Vec<&Swatch> = names.iter().filter_map(|name| swatches.iter().find(|w| w.name == *name)).collect();
+        let mut by_name: HashMap<&str, &Swatch> = HashMap::new();
+        if !names.is_empty() {
+            swatches.iter().for_each(|w| {
+                by_name.entry(w.name.as_str()).or_insert(w);
+            });
+        }
+        let found: Vec<&Swatch> = names.iter().filter_map(|name| by_name.get(name.as_str()).copied()).collect();
         let of = |test: &dyn Fn(&Swatch) -> bool| found.iter().filter(|w| test(w)).map(|w| w.name.clone()).collect::<Vec<_>>();
         let gradients = found.iter().filter(|w| w.kind().class() == SwatchClass::Gradient).count();
         PanelState {

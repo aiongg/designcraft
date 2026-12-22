@@ -502,3 +502,34 @@ fn covered_cells_of_a_copied_merge_paste_as_blanks_of_their_owner() {
     assert_eq!(landed.fill, owner.fill, "formatted like the copied owner");
     s.doc().unwrap().doc.check().unwrap();
 }
+
+/// Copied cells and whole rows name their swatch in another document that defines it differently
+/// under a numbered name; pasted back into their own document they take it as it is now.
+#[test]
+fn copied_cells_and_rows_number_a_clashing_swatch_only_in_another_document() {
+    for rows in [false, true] {
+        for own in [false, true] {
+            let (mut s, _, _) = table(2, 2);
+            s.execute("swatch.create", &json!({"name": "Brand", "color": "#ff0000"})).unwrap();
+            s.execute("table.setCell", &json!({"rows": [0, 0], "cols": [0, 1], "fill": "Brand"})).unwrap();
+            s.execute("table.select", &json!({"rows": [0, 0], "cols": [0, usize::from(rows)]})).unwrap();
+            let text = s.execute("edit.copy", &json!({})).unwrap()["text"].clone();
+            if own {
+                s.execute("swatch.options", &json!({"name": "Brand", "color": "#0000ff"})).unwrap();
+            } else {
+                s.execute("file.new", &json!({"pages": 1})).unwrap();
+                s.execute("swatch.create", &json!({"name": "Brand", "color": "#0000ff"})).unwrap();
+                s.execute("frame.create", &json!({"rect": [36, 36, 336, 500], "content": "text"})).unwrap();
+                s.execute("table.insert", &json!({"rows": 2, "cols": 2})).unwrap();
+            }
+            select(&mut s, 1, 0);
+            let (command, params) = if rows { ("table.pasteAfter", json!({})) } else { ("edit.paste", json!({"text": text})) };
+            s.execute(command, &params).unwrap();
+            let d = &s.doc().unwrap().doc;
+            let fills: Vec<&str> = d.stories.values().flat_map(|st| st.tables.values()).flat_map(|t| &t.cells).map(|c| c.fill.as_str()).collect();
+            let expected = if own { "Brand" } else { "Brand 2" };
+            assert!(fills.contains(&expected), "rows: {rows}, own: {own}: {fills:?}");
+            assert_eq!(d.swatch("Brand 2").is_some(), !own, "rows: {rows}");
+        }
+    }
+}

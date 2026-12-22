@@ -1,6 +1,8 @@
 //! The Swatches panel: the header, the swatch list as rows or as a grid of chips with its row menus, and the footer
 //! under it.
 
+use std::sync::Arc;
+
 use craft_behavior::EditEvent;
 use craft_ui_widgets::contract::{
     ActivateOn, Bind, CollectionEvent, CollectionResponse, DropAt, DropKind, DropPlace, ListDrag, Props as _, ReorderKeys, ReorderRule, RowHeight,
@@ -120,11 +122,12 @@ fn takes_paint(identity: DocKey) -> impl Fn(&ColorDrag, &DropAt<RowKey>) -> bool
 
 /// The swatch list in the display size chosen, `natural` as tall as its rows, else filling its room and scrolling. What
 /// its rows and their menus ask for.
-fn list(app: &mut DesignApp, ui: &mut Ui, doc: &Document, identity: DocKey, list_id: egui::Id, front: Option<&str>, natural: bool) -> Vec<Act> {
+fn list(app: &mut DesignApp, ui: &mut Ui, doc: &Arc<Document>, identity: DocKey, list_id: egui::Id, front: Option<&str>, natural: bool) -> Vec<Act> {
     let lang = app.ui.language.clone();
     let view = app.ui.swatches_view;
     let ctx = ui.ctx().clone();
-    let rows = rows::rows(&doc.swatches, &doc.color_groups, view.filter, &|group| group_open(&ctx, group));
+    let revision = app.session.active().map_or(0, |st| st.revision);
+    let rows = rows::cached(&ctx, doc, (identity, revision), view.filter);
     let mut names = NameSelect::load(&ctx, list_id, &lang);
     // The list's area in the last pass: an Alt+Cmd press there arms select-by-name before the list sees it.
     let area = ui.data(|d| d.get_temp::<Rect>(area_id(list_id))).unwrap_or(Rect::NOTHING);
@@ -450,7 +453,7 @@ fn rename(app: &mut DesignApp, identity: (u64, u64), from: &RowKey, to: &str) {
             let to = r.get("name").and_then(serde_json::Value::as_str).unwrap_or(to).to_owned();
             app.ui.lists.swatches.of(identity).rename(from, RowKey::Swatch { group: group.clone(), name: to });
         }
-        Err(e) => app.status_error("Swatch Options", e),
+        Err(e) => app.status_announced(e),
     }
 }
 
