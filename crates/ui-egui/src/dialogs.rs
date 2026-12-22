@@ -157,6 +157,9 @@ pub struct Dialog {
     /// Whether `fields["status"]` holds a new refusal to announce once through the polite live region.
     #[serde(skip)]
     pub(crate) announce_status: bool,
+    /// The key of the field a refusal is about (Export PDF): its row takes the focus when it is drawn next.
+    #[serde(skip)]
+    pub(crate) focus_field: Option<String>,
     /// The dialog this one was opened from, which shows again when this one closes (Flattener Preset Options).
     #[serde(skip)]
     pub(crate) under: Option<Box<Dialog>>,
@@ -291,6 +294,7 @@ impl Dialog {
             contents: None,
             document: None,
             announce_status: false,
+            focus_field: None,
             under: None,
             pdf_presets: Default::default(),
             held_export: None,

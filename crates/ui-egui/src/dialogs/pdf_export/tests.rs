@@ -641,6 +641,84 @@ fn the_ink_manager_gives_the_dialog_back() {
     }
 }
 
+/// Confirms the dialog, which refuses, and gives what is announced and the names that then have the focus.
+fn refused(h: &mut Harness<'_, DesignApp>) -> (String, Vec<String>, Vec<String>) {
+    let _ = craft_ui::runtime::frame::take_output(&h.ctx);
+    let why = confirm(h.state_mut()).unwrap_err();
+    let mut said = Vec::new();
+    for _ in 0..4 {
+        kit::steps(h, 1);
+        said.extend(craft_ui::runtime::frame::take_output(&h.ctx).announcements);
+    }
+    let focused = h.query_all_by(|node| node.is_focused()).filter_map(|node| node.accesskit_node().label()).collect();
+    (why, said, focused)
+}
+
+/// A refusal puts the focus in the field to correct, in the section where it is, and is announced. The dialog shows
+/// another section before; the rows above the sections leave it.
+#[test]
+fn a_refusal_puts_the_focus_in_the_field_it_is_about() {
+    let cases = [
+        (json!({"colorPpi": "1"}), "compression", "Resolution (ppi), Color Images"),
+        (json!({"grayAbove": "9999"}), "compression", "For images above (ppi), Grayscale Images"),
+        (json!({"monoPpi": "fine"}), "compression", "Resolution (ppi), Monochrome Images"),
+        (json!({"pages": "nowhere"}), "general", "Page Range:"),
+        (json!({"separateFiles": true, "fileSuffix": "a/b"}), "general", "Custom Suffix:"),
+        (json!({"profiles": "destination"}), "output", "Profile Inclusion Policy"),
+        (json!({"compatibility": "2.0"}), "security", "Compatibility"),
+        // Where two fields are wrong, the focus goes to the one the reason is about.
+        (json!({"grayPpi": "1", "pages": "nowhere"}), "compression", "Resolution (ppi), Grayscale Images"),
+    ];
+    for (fields, section, name) in cases {
+        let (_dir, mut app, _) = app_with_folder();
+        open_pdf_export(&mut app);
+        let mut h = kit::harness(app);
+        show_section(&mut h, "security");
+        for (key, value) in fields.as_object().unwrap() {
+            set(h.state_mut(), key, value.clone());
+        }
+        let (why, said, focused) = refused(&mut h);
+        assert_eq!(kit::draft(&h).s("section"), section, "{fields}");
+        assert!(focused.iter().any(|label| label.starts_with(name)), "{fields}: {focused:?} has the focus");
+        assert!(said.contains(&why), "{fields}: {said:?} was announced");
+    }
+}
+
+/// The focus is moved once: the field left again, it isn't taken back.
+#[test]
+fn a_refusal_moves_the_focus_once() {
+    let (_dir, mut app, _) = app_with_folder();
+    open_pdf_export(&mut app);
+    let mut h = kit::harness(app);
+    set(h.state_mut(), "colorPpi", json!("1"));
+    refused(&mut h);
+    kit::key(&mut h, egui::Key::Tab, egui::Modifiers::NONE);
+    kit::steps(&mut h, 3);
+    let held = h.query_all_by(|node| node.is_focused()).filter_map(|node| node.accesskit_node().label()).collect::<Vec<_>>();
+    assert!(!held.is_empty() && !held.iter().any(|label| label.starts_with("Resolution (ppi), Color")), "{held:?}");
+}
+
+/// With every spread hidden no other range helps, so the focus goes to the check box that does. A book range the engine
+/// rejects is corrected in the range too.
+#[test]
+fn a_refused_range_leads_to_what_lifts_it() {
+    let (_dir, mut app, _) = app_with_folder();
+    let doc = std::sync::Arc::make_mut(&mut app.session.active_mut().unwrap().doc);
+    std::sync::Arc::make_mut(&mut doc.spreads[0]).hidden = true;
+    open_pdf_export(&mut app);
+    let (.., focused) = refused(&mut kit::harness(app));
+    assert_eq!(focused, ["Include Hidden Spreads"]);
+
+    let (_dir, mut app, _) = app_with_book(2);
+    crate::dialogs::open_book_pdf_export(&mut app);
+    let mut h = kit::harness(app);
+    show_section(&mut h, "compression");
+    set(h.state_mut(), "pages", json!("7-9"));
+    let (.., focused) = refused(&mut h);
+    assert_eq!(kit::draft(&h).s("section"), "general");
+    assert!(focused.iter().any(|label| label.starts_with("Page Range:")), "{focused:?}");
+}
+
 // The Book panel's export
 
 fn app_with_book(documents: usize) -> (tempfile::TempDir, DesignApp, std::path::PathBuf) {

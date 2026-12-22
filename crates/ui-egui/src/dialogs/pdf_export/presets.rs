@@ -136,10 +136,17 @@ pub(super) fn carry_out(app: &mut DesignApp, events: Vec<PdfPresetEvent>, before
     }
 }
 
-/// The section with the row of the option a refusal of the export names.
-fn section_of(refusal: &str) -> &'static str {
-    let named = [("output", "output"), ("compression", "compression"), ("marks", "marks"), ("security", "security"), ("flatten", "advanced")];
-    named.iter().find(|(key, _)| refusal.contains(&format!("`{key}"))).map_or("general", |(_, section)| section)
+/// The section with the row of the option a refusal of the export names, when it names one that isn't in General.
+pub(super) fn section_of(refusal: &str) -> Option<&'static str> {
+    let named = [
+        ("output", "output"),
+        ("compression", "compression"),
+        ("marks", "marks"),
+        ("security", "security"),
+        ("flatten", "advanced"),
+        ("fontSubsetPercent", "advanced"),
+    ];
+    named.iter().find(|(key, _)| refusal.contains(&format!("`{key}"))).map(|(_, section)| *section)
 }
 
 /// Ends `before`, the dialog the one now open takes the place of.
@@ -152,10 +159,13 @@ fn in_place_of(app: &mut DesignApp, before: Option<Dialog>) {
     app.ui.dialog = shown;
 }
 
-/// Export PDF, `d`, with `message` and the section it is about, in place of `before`.
-fn refuse_in_place_of(app: &mut DesignApp, mut d: Dialog, section: &str, message: String, before: Option<Dialog>) -> Result<Value, String> {
-    d.fields.insert("section".into(), json!(section));
-    let refused = super::refuse(app, d, message);
+/// What a refusal is about: the field to correct, where this app has its row, and the section otherwise.
+type About = (Option<&'static str>, Option<&'static str>);
+
+/// Export PDF, `d`, with `message` and what it is about, in place of `before`.
+fn refuse_in_place_of(app: &mut DesignApp, mut d: Dialog, (field, section): About, message: String, before: Option<Dialog>) -> Result<Value, String> {
+    d.fields.insert("section".into(), json!(section.unwrap_or("general")));
+    let refused = super::refuse(app, d, message, field);
     in_place_of(app, before);
     refused
 }
@@ -178,8 +188,12 @@ pub(crate) fn export_at_once(app: &mut DesignApp, name: &str, path: Option<Strin
     }
     // What can't be used here is looked at first: the file wouldn't be what the preset says.
     if let Err(said) = applied(&app.ui.language, &d, name) {
-        let first = d.pdf_presets.get(name).and_then(|row| row.unusable.first()).map(|key| section_of(&format!("`{key}`")));
-        return refuse_in_place_of(app, d, first.unwrap_or("general"), said, open);
+        // An option by its key, with the name of what is missing after it.
+        let first = d.pdf_presets.get(name).and_then(|row| row.unusable.first());
+        let key = first.and_then(|first| first.split(' ').next());
+        let field = model::OPTION_FIELDS.iter().find(|(option, _)| key == Some(*option)).map(|(_, field)| *field);
+        let section = first.and_then(|first| section_of(&format!("`{first}`")));
+        return refuse_in_place_of(app, d, (field, section), said, open);
     }
     // The preset's own settings, not the dialog's reading of them: the file is then the one a script gets for the
     // preset. And not its name: Try Again repeats this export, whatever has become of the preset since.
@@ -192,10 +206,11 @@ pub(crate) fn export_at_once(app: &mut DesignApp, name: &str, path: Option<Strin
     }
     if let Err(e) = check_export_pdf(&app.session, &params) {
         let message = e.to_string();
-        return refuse_in_place_of(app, d, section_of(&message), message, open);
+        let about = (super::refused_field(&d, &params, &message, |params| super::refusal_of(app, params)), section_of(&message));
+        return refuse_in_place_of(app, d, about, message, open);
     }
     if let Some(message) = super::oversized(app, &params) {
-        return refuse_in_place_of(app, d, "general", message, open);
+        return refuse_in_place_of(app, d, (Some(super::CROP), None), message, open);
     }
     // Missing or modified links and preflight errors are asked about as for the dialog's own export, which goes on from
     // there. A script that names the file isn't asked: the export's warnings tell it of the links.

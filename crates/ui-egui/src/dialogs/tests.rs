@@ -2013,7 +2013,7 @@ fn pdf_export_resolution_outside_the_writers_range_is_refused() {
     for (class, caption) in PDF_IMAGE_CLASSES {
         let (ppi, above) = (format!("{class}Ppi"), format!("{class}Above"));
         d.fields.insert(ppi.clone(), json!("2401"));
-        let e = pdf_images_error(&d, "").expect("a resolution past the range");
+        let (_, e) = pdf_images_error(&d, "").expect("a resolution past the range");
         assert!(e.starts_with(caption), "{e}");
         d.fields.insert(ppi.clone(), json!("2000"));
         assert!(pdf_images_error(&d, "").is_none(), "{class}: a blank threshold isn't checked");

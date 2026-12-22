@@ -5,6 +5,7 @@
 //! engine's. What the rows need from the engine is read once per pass ([`Facts`]), and what depends on the
 //! whole draft once per change of it ([`Report`]).
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
@@ -24,6 +25,7 @@ use craft_ui_widgets::form::{Field, FieldGroup};
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::runtime::env::{Direction, Label, WordsOverride, with_env};
+use craft_ui_widgets::runtime::focus;
 use craft_ui_widgets::text::TextField;
 use designcraft_color::cms;
 use designcraft_doc::PdfExportOutput;
@@ -134,6 +136,9 @@ const POLICIES: [(&str, &str); 6] = [
     ("taggedSource", "Include Tagged Source Profiles"),
     ("destination", "Include Destination Profile"),
 ];
+
+/// The radio buttons All and Range.
+const RANGE: &str = "range";
 
 /// How many characters wide a resolution asks to be.
 const PPI_CHARS: u16 = 5;
@@ -373,6 +378,15 @@ struct Host<'a> {
     actions: Vec<Action>,
     /// The preset the pattern filled its settings from in this pass.
     applied: Option<String>,
+    wanted: Wanted<'a>,
+}
+
+/// The row a refusal is about.
+#[derive(Clone, Copy)]
+struct Wanted<'a> {
+    row: Option<&'a str>,
+    /// It has taken the focus.
+    taken: &'a Cell<bool>,
 }
 
 /// `control` greyed with `reason`, which it says as its description and tooltip; as it is without one.
@@ -384,6 +398,30 @@ fn stated<C: Props>(control: C, reason: Option<&str>) -> C {
         }
         None => control,
     }
+}
+
+/// Shows the row of field `key` with `row`. The one that is `wanted` takes the focus, once.
+fn focusable<R>(ui: &mut Ui, wanted: Wanted<'_>, key: &str, row: impl FnOnce(&mut Ui) -> R) -> R {
+    if wanted.row != Some(key) || wanted.taken.get() {
+        return row(ui);
+    }
+    let ctx = ui.ctx().clone();
+    let (out, stops) = focus::stops_in(&ctx, || row(ui));
+    // A measuring pass moves no focus.
+    wanted.taken.set(stops.first.is_some_and(|first| focus::request(&ctx, first)));
+    out
+}
+
+/// The row that corrects the field a refusal of `d` is about: while every page is exported, the page range is typed only
+/// after Range is picked.
+fn wanted_row(d: &Dialog) -> Option<&str> {
+    let field = d.focus_field.as_deref()?;
+    Some(if field == "pages" && every_page(d) { RANGE } else { field })
+}
+
+/// Whether All is picked: every page is the field's word `all`, and anything else is the range typed.
+fn every_page(d: &Dialog) -> bool {
+    d.s("pages") == "all" || !d.fields.contains_key("pages")
 }
 
 /// A titled group of rows, as the pattern's own groups look, in the section's label column.
@@ -441,7 +479,8 @@ impl Host<'_> {
     fn flag(&mut self, ui: &mut Ui, key: &str, label: &str, reason: Option<&str>) {
         let on = self.d.b(key) && reason.is_none();
         let control = Checkbox::new(Bind::given(on)).label(self.tr(label)).id_salt(("pdf_export_flag", key));
-        if let Some(next) = stated(control, reason).show(ui).events.committed().copied().filter(|next| *next != on) {
+        let shown = focusable(ui, self.wanted, key, |ui| stated(control, reason).show(ui));
+        if let Some(next) = shown.events.committed().copied().filter(|next| *next != on) {
             self.d.fields.insert(key.into(), json!(next));
         }
     }
@@ -512,9 +551,12 @@ impl Host<'_> {
         };
         let entries: Vec<Entry<String>> = offers.iter().map(entry).collect();
         let mut picked = None;
-        stated(Field::new(label).id_salt(("pdf_export_field", key)), reason).show(ui, |ui, _| {
-            let select = Select::new(name.clone(), Bind::given(current.clone()), &entries).keeps_name(true).id_salt(("pdf_export_select", key));
-            picked = select.show(ui).events.committed().cloned();
+        let field = stated(Field::new(label).id_salt(("pdf_export_field", key)), reason);
+        focusable(ui, self.wanted, key, |ui| {
+            field.show(ui, |ui, _| {
+                let select = Select::new(name.clone(), Bind::given(current.clone()), &entries).keeps_name(true).id_salt(("pdf_export_select", key));
+                picked = select.show(ui).events.committed().cloned();
+            });
         });
         picked.filter(|next| *next != current)
     }
@@ -591,9 +633,12 @@ impl Host<'_> {
     fn number(&mut self, ui: &mut Ui, key: &str, [label, name]: [String; 2], reason: Option<&str>) {
         let now = self.d.s(key);
         let mut typed = None;
-        stated(Field::new(label).id_salt(("pdf_export_field", key)), reason).show(ui, |ui, _| {
-            let field = TextField::new(name.clone(), Bind::given(now.clone())).keeps_name(true).width_chars(PPI_CHARS);
-            typed = field.id_salt(("pdf_export_text", key)).show(ui).events.landed().cloned();
+        let row = stated(Field::new(label).id_salt(("pdf_export_field", key)), reason);
+        focusable(ui, self.wanted, key, |ui| {
+            row.show(ui, |ui, _| {
+                let field = TextField::new(name.clone(), Bind::given(now.clone())).keeps_name(true).width_chars(PPI_CHARS);
+                typed = field.id_salt(("pdf_export_text", key)).show(ui).events.landed().cloned();
+            });
         });
         if let Some(next) = typed.filter(|next| *next != now) {
             self.d.fields.insert(key.into(), json!(next));
@@ -674,12 +719,15 @@ impl Host<'_> {
         let label = self.tr(label);
         let now = self.d.s(key);
         let mut typed = None;
-        stated(Field::new(label.clone()).id_salt(("pdf_export_field", key)), reason).show(ui, |ui, _| {
-            let mut field = TextField::new(label.clone(), Bind::given(now.clone())).id_salt(("pdf_export_text", key)).limit(limit);
-            if reason.is_none() {
-                field = field.description(described);
-            }
-            typed = field.show(ui).events.landed().cloned();
+        let row = stated(Field::new(label.clone()).id_salt(("pdf_export_field", key)), reason);
+        focusable(ui, self.wanted, key, |ui| {
+            row.show(ui, |ui, _| {
+                let mut field = TextField::new(label.clone(), Bind::given(now.clone())).id_salt(("pdf_export_text", key)).limit(limit);
+                if reason.is_none() {
+                    field = field.description(described);
+                }
+                typed = field.show(ui).events.landed().cloned();
+            });
         });
         if let Some(next) = typed.filter(|next| *next != now) {
             self.d.fields.insert(key.into(), json!(next));
@@ -710,12 +758,11 @@ impl Host<'_> {
             note(ui, &self.tr(MERGE_NOTE));
         }
         group(ui, "pages", &title, |ui| {
-            // Every page is the field's word `all`; anything else is the range typed.
-            let all = self.d.s("pages") == "all" || !self.d.fields.contains_key("pages");
-            if let Some(range) = self.either(ui, "range", "Pages", ["All", "Range"], !all) {
+            let on = !every_page(self.d);
+            if let Some(range) = focusable(ui, self.wanted, RANGE, |ui| self.either(ui, RANGE, "Pages", ["All", "Range"], on)) {
                 self.d.fields.insert("pages".into(), json!(if range { "" } else { "all" }));
             }
-            let all = self.d.s("pages") == "all" || !self.d.fields.contains_key("pages");
+            let all = every_page(self.d);
             let help = self.tr("Page names as the page box shows them, such as 1-3, 5 or A:1-A:4.");
             let every = all.then(|| self.tr("Choose Range to name pages."));
             self.text(ui, "pages", "Page Range:", &help, None, every.as_deref());
@@ -1096,6 +1143,8 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
     let profiles = Profiles::read();
     let facts = Facts::of(app, ctx, &d, &profiles);
     let before = d.clone();
+    let taken = Cell::new(false);
+    let wanted = Wanted { row: wanted_row(&before), taken: &taken };
 
     let intents = profiles.others();
     let [built_in, saved] = presets(&d, &facts);
@@ -1120,7 +1169,7 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
     });
 
     let direction = if crate::i18n::is_rtl(&lang) { Direction::Rtl } else { Direction::Ltr };
-    let mut host = Host { lang: &lang, d: &mut d, facts: &facts, actions: Vec::new(), applied: None };
+    let mut host = Host { lang: &lang, d: &mut d, facts: &facts, actions: Vec::new(), applied: None, wanted };
     // The area only supplies a parent: the dialog mounts its own modal layer, new for each opening.
     let area = egui::Area::new(egui::Id::unique(("pdf_export_host", opening))).order(egui::Order::Foreground);
     let shown = area.show(ctx, |ui| {
@@ -1182,6 +1231,10 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
     let edited = settings != opened_with || d.fields != before.fields || applied.is_some();
     let shown_section = PdfSection::ALL.into_iter().zip(SECTIONS).find(|(known, _)| *known == section).map_or("general", |(_, id)| id);
     d.fields.insert("section".into(), json!(shown_section));
+    // A row that wasn't drawn yet keeps its turn, until the user goes on elsewhere.
+    if taken.get() || edited || shown_section != before.s("section") {
+        d.focus_field = None;
+    }
     let protected = model::protected(&d);
     model::write(&mut d, &opened_with, &settings);
     // The pattern starts each opening with the switches off; those of the draft show from its second pass.
@@ -1236,6 +1289,7 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
     if shown.held.is_some() {
         // Refused, it is open again with the reason, or another dialog asks something first.
         let _ = crate::dialogs::confirm(app);
+        ctx.request_repaint();
     } else if shown.closed.is_some() {
         crate::dialogs::cancel(app);
     } else if shown.save_summary.is_some() {

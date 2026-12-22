@@ -81,6 +81,40 @@ pub(super) const HOST_KEYS: [(&str, &str, &str); 43] = [
     ("spotOverlapsToProcess", "advanced", "Convert spot color overlaps to process"),
 ];
 
+/// The options of `file.exportPdf` with a row of this app's own that can be refused, and the field of the row. In the order
+/// in which one is held responsible for a refusal that several share: the standard last, since the others follow it. The
+/// resolutions have a check of their own ([`pdf_images_error`]).
+pub(super) const OPTION_FIELDS: [(&str, &str); 19] = [
+    ("pages", "pages"),
+    ("fileSuffix", "fileSuffix"),
+    ("compression.color.downsample", "colorDownsample"),
+    ("compression.color.compression", "colorCompression"),
+    ("compression.color.quality", "colorQuality"),
+    ("compression.gray.downsample", "grayDownsample"),
+    ("compression.gray.compression", "grayCompression"),
+    ("compression.gray.quality", "grayQuality"),
+    ("compression.mono.downsample", "monoDownsample"),
+    ("compression.mono.compression", "monoCompression"),
+    ("output.destination", "destination"),
+    ("output.profiles", "profiles"),
+    ("simulateOverprint", "simulateOverprint"),
+    ("layers", "layers"),
+    ("flatten", "flatten"),
+    ("view", "view"),
+    ("pageLayout", "pageLayout"),
+    ("compatibility", "compatibility"),
+    ("standard", "standard"),
+];
+
+/// The section with the row of `field`; `None` for the two above the sections, which show in each.
+pub(super) fn section_of_field(field: &str) -> Option<&'static str> {
+    if matches!(field, "standard" | "compatibility") {
+        return None;
+    }
+    // The rows of one export, which no preset sets, are in General.
+    Some(HOST_KEYS.iter().find(|(key, ..)| *key == field).map_or("general", |(_, section, _)| *section))
+}
+
 /// What belongs to one export: no preset sets it.
 const JOB_KEYS: [&str; 6] = ["preset", "separateFiles", "fileSuffix", "viewAfter", "askStandard", "useDocName"];
 
@@ -420,28 +454,38 @@ fn number_param(d: &Dialog, key: &str) -> Value {
 
 /// Why the Compression fields can't be exported as they are: a class downsampling with a
 /// resolution or threshold that isn't a number in the PDF writer's range (an empty threshold is
-/// 1.5 × the resolution). Classes that don't downsample aren't checked.
-pub(in crate::dialogs) fn pdf_images_error(d: &Dialog, lang: &str) -> Option<String> {
+/// 1.5 × the resolution). Classes that don't downsample aren't checked. The field to correct, and the reason.
+pub(in crate::dialogs) fn pdf_images_error(d: &Dialog, lang: &str) -> Option<(&'static str, String)> {
     // Unreadable is NaN, which no range takes.
     let value = |k: &str| d.n(k).filter(|v| v.is_finite()).unwrap_or(f64::NAN);
     PDF_IMAGE_CLASSES.iter().find_map(|(class, caption)| {
         if d.s(&format!("{class}Downsample")) == "none" {
             return None;
         }
-        let ppi = value(&format!("{class}Ppi"));
-        let above = format!("{class}Above");
-        // The command doesn't check the threshold it derives, so a blank one stands in as the resolution.
-        let above = if d.s(&above).trim().is_empty() { ppi } else { value(&above) };
-        let mut compression = craft_pdf::settings::CompressionSettings::default();
-        match *class {
-            "color" => (compression.color.ppi, compression.color.above_ppi) = (ppi, above),
-            "gray" => (compression.gray.ppi, compression.gray.above_ppi) = (ppi, above),
-            _ => (compression.mono.ppi, compression.mono.above_ppi) = (ppi, above),
-        }
-        let e = craft_pdf::settings::PdfSettings { compression, ..Default::default() }.check_values().err()?;
+        let refused = |ppi: f64, above: f64| {
+            let mut compression = craft_pdf::settings::CompressionSettings::default();
+            match *class {
+                "color" => (compression.color.ppi, compression.color.above_ppi) = (ppi, above),
+                "gray" => (compression.gray.ppi, compression.gray.above_ppi) = (ppi, above),
+                _ => (compression.mono.ppi, compression.mono.above_ppi) = (ppi, above),
+            }
+            craft_pdf::settings::PdfSettings { compression, ..Default::default() }.check_values().err()
+        };
+        let (resolution, threshold) = match *class {
+            "color" => ("colorPpi", "colorAbove"),
+            "gray" => ("grayPpi", "grayAbove"),
+            _ => ("monoPpi", "monoAbove"),
+        };
+        let ppi = value(resolution);
+        // The command doesn't check the threshold it derives, so a blank one isn't either.
+        let typed = || (!d.s(threshold).trim().is_empty()).then(|| refused(ppi, value(threshold))).flatten();
+        let (field, e) = match refused(ppi, ppi) {
+            Some(e) => (resolution, e),
+            None => (threshold, typed()?),
+        };
         let range = e.value("range").unwrap_or_default();
         let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
-        Some(format!("{}: {}", tr(caption), tr("Downsampling needs resolutions of {range}").replace("{range}", range)))
+        Some((field, format!("{}: {}", tr(caption), tr("Downsampling needs resolutions of {range}").replace("{range}", range))))
     })
 }
 
@@ -582,15 +626,16 @@ const FLAGS: [(&str, bool); 12] = [
     ("spotOverlapsToProcess", false),
 ];
 
-/// Takes the option at the dotted `key` out of `params`, and the object it was in when it was its last.
-fn remove(params: &mut Value, key: &str) {
+/// Takes the option at the dotted `key` out of `params`, and each object it was in that it leaves empty.
+pub(super) fn remove(params: &mut Value, key: &str) {
     let Some(params) = params.as_object_mut() else { return };
     let Some((object, inner)) = key.split_once('.') else {
         params.remove(key);
         return;
     };
-    let emptied = params.get_mut(object).and_then(Value::as_object_mut).is_some_and(|o| o.remove(inner).is_some() && o.is_empty());
-    if emptied {
+    let Some(held) = params.get_mut(object) else { return };
+    remove(held, inner);
+    if held.as_object().is_some_and(Map::is_empty) {
         params.remove(object);
     }
 }

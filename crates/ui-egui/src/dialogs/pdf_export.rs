@@ -59,6 +59,12 @@ const MERGE_LIFTED: &str = "The pages come from one document: the PDF standard, 
 /// The field of "Keep these settings with the document".
 const KEEP: &str = "keepWithDocument";
 
+/// The field of "Crop to 200 in", shown while a page is larger than that.
+const CROP: &str = "cropOversized";
+
+/// The field of "Include Hidden Spreads", named as its option.
+const HIDDEN_SPREADS: &str = "includeHiddenSpreads";
+
 /// The longest side of a PDF page, in inches.
 const PAGE_LIMIT: f64 = 200.0;
 
@@ -245,8 +251,40 @@ fn oversized(app: &DesignApp, params: &Value) -> Option<String> {
     )
 }
 
-/// Keeps the dialog open to be fixed, saying why.
-fn refuse(app: &mut DesignApp, mut d: Dialog, message: String) -> Result<Value, String> {
+/// Why the engine refuses the export with `params`.
+fn refusal_of(app: &DesignApp, params: &Value) -> Option<String> {
+    designcraft_engine::cmd::check_export_pdf(&app.session, params).err().map(|e| e.to_string())
+}
+
+/// The field of `d` to correct when `check` refuses its options `params` with `message`: that of the first option without
+/// which the refusal is lifted or is about something else. The engine's words don't always name the option, a page range
+/// that doesn't read for one. `None` when it is an option whose row isn't this app's.
+fn refused_field(d: &Dialog, params: &Value, message: &str, check: impl Fn(&Value) -> Option<String>) -> Option<&'static str> {
+    let still = |params: &Value| check(params).is_some_and(|said| said == message);
+    let without = |option: &str| {
+        let mut params = params.clone();
+        model::remove(&mut params, option);
+        params
+    };
+    // Before the image options, since a class that no longer downsamples needs no resolution.
+    if let Some((field, _)) = model::pdf_images_error(d, "").filter(|_| !still(&without("compression"))) {
+        return Some(field);
+    }
+    if let Some((_, field)) = model::OPTION_FIELDS.iter().find(|(option, _)| !still(&without(option))) {
+        return Some(*field);
+    }
+    // Every page of the document is on a hidden spread: no other range helps.
+    let mut hidden = params.clone();
+    hidden[HIDDEN_SPREADS] = json!(true);
+    (!still(&hidden)).then_some(HIDDEN_SPREADS)
+}
+
+/// Keeps the dialog open to be fixed, saying why. The row of `field`, the one to correct, takes the focus, in its section.
+fn refuse(app: &mut DesignApp, mut d: Dialog, message: String, field: Option<&str>) -> Result<Value, String> {
+    if let Some(section) = field.and_then(model::section_of_field) {
+        d.fields.insert("section".into(), json!(section));
+    }
+    d.focus_field = field.map(str::to_owned);
     d.fields.insert("status".into(), json!(message));
     d.announce_status = true;
     app.ui.dialog = Some(d);
@@ -260,18 +298,18 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
         return editor::save(app, d);
     }
     // Resolutions that don't read are said in the dialog's words, rather than the command's.
-    if let Some(e) = model::pdf_images_error(&d, &app.ui.language) {
-        return refuse(app, d, e);
+    if let Some((field, e)) = model::pdf_images_error(&d, &app.ui.language) {
+        return refuse(app, d, e, Some(field));
     }
     if let Some(e) = marks_bleed::check(&d) {
         d.fields.insert("section".into(), json!("marks"));
         let message = tr(&app.ui.language, &e).to_owned();
-        return refuse(app, d, message);
+        return refuse(app, d, message, None);
     }
     if model::password_missing(&d) {
         let message = tr(&app.ui.language, "Type the password, or turn off the option that asks for it.").to_owned();
         d.fields.insert("section".into(), json!("security"));
-        return refuse(app, d, message);
+        return refuse(app, d, message, None);
     }
     if d.b("book") {
         return confirm_book(app, d);
@@ -279,13 +317,17 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     let params = job_params(app, &d);
     // A range or option the engine refuses is said now, in its words, not after a path is chosen.
     if let Err(e) = designcraft_engine::cmd::check_export_pdf(&app.session, &params) {
-        return refuse(app, d, e.to_string());
+        let message = e.to_string();
+        let field = refused_field(&d, &params, &message, |params| refusal_of(app, params));
+        if let Some(section) = presets::section_of(&message).filter(|_| field.is_none()) {
+            d.fields.insert("section".into(), json!(section));
+        }
+        return refuse(app, d, message, field);
     }
     if !d.b("cropOversized")
         && let Some(message) = oversized(app, &params)
     {
-        d.fields.insert("section".into(), json!("general"));
-        return refuse(app, d, message);
+        return refuse(app, d, message, Some(CROP));
     }
     if passwords_unconfirmed(&d) {
         return questions::ask_passwords(app, d);
@@ -334,12 +376,12 @@ fn confirm_book(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
     refresh_book_chapter_counts(app, &mut d);
     // A range the engine rejects is said now, in its words, not after a path is chosen.
     if let Some(Err(message)) = book_export_range(&d) {
-        return refuse(app, d, message);
+        return refuse(app, d, message, Some("pages"));
     }
     // The engine's rule decides; the dialog says it in its own words, not as the key it names.
     if designcraft_engine::cmd::book::check_export_merge(&app.session, &book_chapter_counts(&d), &params).is_err() {
         let message = tr(&app.ui.language, MERGE_NOTE).to_owned();
-        return refuse(app, d, message);
+        return refuse(app, d, message, Some("pages"));
     }
     if passwords_unconfirmed(&d) {
         return questions::ask_passwords(app, d);

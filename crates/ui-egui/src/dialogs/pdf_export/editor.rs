@@ -115,7 +115,16 @@ pub(super) fn save(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> 
     let params = json!({"kind": PdfExportOutput::ID, "name": name, "settings": settings(&d).0, "replace": replace});
     let saved = match app.run("preset.save", params) {
         Ok(saved) => saved,
-        Err(e) => return refuse(app, d, e),
+        Err(e) => {
+            // Without a refusal of the settings it is about the name.
+            let check = |params: &Value| {
+                let settings = OutputParams(params.as_object().cloned().unwrap_or_default());
+                designcraft_engine::cmd::check_pdf_preset(&app.session, &settings).err()
+            };
+            let params = Value::Object(settings(&d).0);
+            let field = check(&params).and_then(|said| super::refused_field(&d, &params, &said, check));
+            return refuse(app, d, e, field);
+        }
     };
     app.ui.dialog = d.under.take().map(|under| *under);
     let name = saved["name"].as_str().unwrap_or(&name).to_owned();
