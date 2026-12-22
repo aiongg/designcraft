@@ -148,10 +148,10 @@ fn export_book(app: &mut DesignApp, params: Value, of: Value) -> Result<Value, S
             Ok(files) => files.iter().map(|f| f.to_string_lossy().into_owned()).collect(),
             Err(e) => return failed(app, e),
         };
-        app.ask_replace_files(Bound::App, &files, move |app, _| {
-            params["overwrite"] = json!(true);
-            write_book(app, params, of)
-        })
+        // The files the question is about: one that comes there later is refused.
+        let there: Vec<&String> = files.iter().filter(|f| std::path::Path::new(f).exists() || app.exports.will_write(f)).collect();
+        params["overwrite"] = json!(there);
+        app.ask_replace_files(Bound::App, &files, move |app, _| write_book(app, params, of))
     })
 }
 
@@ -184,7 +184,10 @@ fn write_book(app: &mut DesignApp, mut params: Value, of: Value) -> Result<Value
             Ok(result)
         }
         Err(e) => {
-            let Some(lost) = designcraft_engine::cmd::book::book_idml_losses(&e) else { return failed(app, e) };
+            let Some(lost) = designcraft_engine::cmd::book::book_idml_losses(&e) else {
+                // The advice is for scripts.
+                return failed(app, e.split("; pass overwrite").next().unwrap_or(&e).to_owned());
+            };
             params["allowLoss"] = json!(true);
             app.ui.dialog = Some(Dialog::new(LOSS, json!({"purpose": "book", "message": lost.join("\n")})));
             app.lossy_save = Some(Box::new(move |app, answer| match answer {

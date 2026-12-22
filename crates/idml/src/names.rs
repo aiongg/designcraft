@@ -339,7 +339,9 @@ pub fn text_variable_self(name: &str) -> String {
     format!("dTextVariablen{}", escape_id(name))
 }
 /// Stroke style Self ids for our stroke types (built-in InDesign stroke styles).
-pub fn stroke_type_out(t: &StrokeType) -> String {
+/// A stroke's type. Dashes and stripes have a form only as a stroke style with a name: those of a
+/// stroke's own become a built-in type, which `lost` is told.
+pub fn stroke_type_out(t: &StrokeType, lost: impl FnOnce()) -> String {
     let s = match t {
         // Named custom styles are written as StripedStrokeStyle / DashedStrokeStyle elements.
         StrokeType::Style { name } => return custom_stroke_self(name),
@@ -356,6 +358,9 @@ pub fn stroke_type_out(t: &StrokeType) -> String {
         StrokeType::Wavy => "StrokeStyle/$ID/Wavy",
         StrokeType::Hashed => "StrokeStyle/$ID/Straight Hash",
     };
+    if stroke_type_in(s) != *t {
+        lost();
+    }
     s.to_string()
 }
 pub fn stroke_type_in(s: &str) -> StrokeType {

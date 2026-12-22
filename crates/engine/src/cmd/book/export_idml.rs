@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::{bad, chapter, identity, load_in, member_name, no_book, refuse_unavailable, str_param, targets, within_batch_limit};
 use crate::cmd::export::jobs::{Step, step};
 use crate::cmd::file::{idml_losses_json, idml_losses_text};
-use crate::io::{Staged, WriteTarget};
+use crate::io::{Replace, Staged, WriteTarget};
 use crate::{EngineError, Result, Session};
 
 const ID: &str = "book.exportIdml";
@@ -33,17 +33,18 @@ pub(super) fn export_idml(s: &Session, p: &Value) -> Result<Value> {
     let paths: Vec<Option<String>> = b.documents.iter().map(|stored| chapter(b, stored).ok()).collect();
     let open: Vec<(WriteTarget, bool)> = s.docs.iter().filter_map(|d| Some((source(d.path.as_deref()?)?, d.is_dirty()))).collect();
     refuse_own_files(paths.iter().flatten(), &open, &files)?;
-    if flag("overwrite") != Some(true) {
-        let mut clashes = Vec::new();
-        for file in &files {
-            if crate::io::would_replace(file).map_err(EngineError::Other)? {
-                clashes.push(name_of(file));
-            }
+    let listed = replaceable(p)?;
+    let replace = if flag("overwrite") == Some(true) { Replace::Any } else { Replace::Only(&listed) };
+    let agreed = replace.agreed();
+    let mut clashes = Vec::new();
+    for file in &files {
+        if crate::io::would_replace(file).map_err(EngineError::Other)? && !crate::io::write_target(file).is_ok_and(|target| agreed.covers(&target)) {
+            clashes.push(name_of(file));
         }
-        if !clashes.is_empty() {
-            let (exist, them) = if clashes.len() == 1 { ("exists", "it") } else { ("exist", "them") };
-            return Err(bad(ID, format!("{} already {exist} in {dir}; pass overwrite to replace {them}", clashes.join(", "))));
-        }
+    }
+    if !clashes.is_empty() {
+        let (exist, them) = if clashes.len() == 1 { ("exists", "it") } else { ("exist", "them") };
+        return Err(bad(ID, format!("{} already {exist} in {dir}; pass overwrite to replace {them}", clashes.join(", "))));
     }
     // Before the documents are read: a book can take minutes.
     for file in &files {
@@ -97,7 +98,7 @@ pub(super) fn export_idml(s: &Session, p: &Value) -> Result<Value> {
         return Err(bad(ID, format!("{}\n{NEEDS_ALLOW_LOSS}", refused.join("\n"))));
     }
     step(Step::Finishing)?;
-    crate::io::put_all(Path::new(dir), staged).map_err(EngineError::Other)?;
+    crate::io::put_all(Path::new(dir), staged, replace).map_err(EngineError::Other)?;
     Ok(json!({"dir": dir, "files": written, "warnings": warnings}))
 }
 
@@ -122,6 +123,12 @@ fn planned(s: &Session, p: &Value, dir: &Path) -> Result<(Vec<usize>, Vec<PathBu
 pub fn book_idml_files(s: &Session, p: &Value) -> Result<Vec<PathBuf>> {
     let dir = str_param(p, "dir").unwrap_or_default();
     planned(s, p, Path::new(dir)).map(|(_, files)| files)
+}
+
+/// The files `overwrite` lists. `true` or nothing lists none.
+fn replaceable(p: &Value) -> Result<Vec<PathBuf>> {
+    let list = p.get("overwrite").and_then(Value::as_array).into_iter().flatten();
+    list.map(|v| v.as_str().map(PathBuf::from).ok_or_else(|| bad(ID, format!("`overwrite` holds {v}, not a file path")))).collect()
 }
 
 /// The last line of the refusal that lists, a line for each document, what IDML can't keep.
@@ -230,7 +237,13 @@ mod tests {
         refused(&mut s, json!({"overwrite": true, "allowLoss": true}), "b.designcraft is missing");
         assert!(!names(dir.path()).iter().any(|n| n.starts_with(".designcraft-export")), "{:?}", names(dir.path()));
 
-        let r = s.execute(ID, &json!({"dir": out, "documents": [0, 2], "overwrite": true, "allowLoss": true})).unwrap();
+        // A list of files covers those alone.
+        std::fs::write(out.join("c.idml"), b"theirs").unwrap();
+        let some = json!({"dir": out, "documents": [0, 2], "overwrite": [out.join("a.idml")], "allowLoss": true});
+        let e = s.execute(ID, &some).unwrap_err().to_string();
+        assert!(e.contains("c.idml already exists") && std::fs::read(out.join("a.idml")).unwrap() == b"mine", "{e}");
+        std::fs::remove_file(out.join("c.idml")).unwrap();
+        let r = s.execute(ID, &some).unwrap();
         assert_eq!(names(&out), ["a.idml", "c.idml"]);
         assert_eq!(r["files"][1]["losses"]["hyphenationExceptions"], 1);
         assert!(designcraft_idml::is_idml(&std::fs::read(out.join("a.idml")).unwrap()), "replaced");

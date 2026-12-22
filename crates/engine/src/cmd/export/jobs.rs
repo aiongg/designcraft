@@ -583,7 +583,7 @@ fn save(result: Value) -> End {
     {
         let files = with_current(|c| std::mem::take(&mut c.staged)).unwrap_or_default();
         // A folder the user named has to exist: only those the export makes are among the files.
-        if let Err(e) = crate::io::put_all(Path::new(""), files) {
+        if let Err(e) = crate::io::put_all(Path::new(""), files, crate::io::Replace::Any) {
             blame(ExportErrorKind::Write, None);
             return failed(e);
         }

@@ -6,7 +6,7 @@ impl<'a> Ex<'a> {
         el.set(&format!("{prefix}StrokeWeight"), num(s.weight));
         el.set(&format!("{prefix}StrokeColor"), self.sw(&s.color));
         el.set(&format!("{prefix}StrokeTint"), tint_value(s.tint));
-        el.set(&format!("{prefix}StrokeType"), names::stroke_type_out(&s.kind));
+        el.set(&format!("{prefix}StrokeType"), self.stroke_type(&s.kind, true));
         if s.gap_color != designcraft_color::swatch::NONE || s.gap_tint != 1.0 {
             el.set(&format!("{prefix}StrokeGapColor"), self.sw(&s.gap_color));
             el.set(&format!("{prefix}StrokeGapTint"), tint_value(s.gap_tint));
@@ -98,7 +98,7 @@ impl<'a> Ex<'a> {
                 self.cell_stroke_attrs(&mut el, &format!("End{kind}"), &strokes.next_stroke);
                 if kind == "Column" {
                     el.attrs.retain(|(key, _)| key != "EndColumnStrokeType");
-                    el.set("EndColumnLineStyle", names::stroke_type_out(&strokes.next_stroke.kind));
+                    el.set("EndColumnLineStyle", self.stroke_type(&strokes.next_stroke.kind, true));
                 }
                 el.set(&format!("SkipFirstAlternatingStroke{kind}s"), strokes.skip_first);
                 el.set(&format!("SkipLastAlternatingStroke{kind}s"), strokes.skip_last);

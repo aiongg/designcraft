@@ -50,7 +50,7 @@ impl StyleIds {
             .stroke_styles
             .iter()
             .filter(|st| !super::graphics::has_element(&st.kind) && !matches!(st.kind, designcraft_doc::StrokeType::Style { .. }))
-            .map(|st| (names::custom_stroke_self(&st.name), names::stroke_type_out(&st.kind)))
+            .map(|st| (names::custom_stroke_self(&st.name), names::stroke_type_out(&st.kind, || ())))
             .collect();
         StyleIds { known, plain_strokes, missing: BTreeSet::new() }
     }
