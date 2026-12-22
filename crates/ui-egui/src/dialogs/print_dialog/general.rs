@@ -29,7 +29,7 @@ const GUIDES: &str = "_guides";
 /// The button that fills the range with every page of one size.
 const SAME_SIZE: &str = "sameSize";
 
-const LAYERS: [(&str, &str); 3] = [("visiblePrintable", "Visible & Printable Layers"), ("visible", "Visible Layers"), ("all", "All Layers")];
+const LAYERS: [(&str, &str); 3] = [("visibleAndPrintable", "Visible & Printable Layers"), ("visible", "Visible Layers"), ("all", "All Layers")];
 
 pub(super) const SECTION: SectionSpec = SectionSpec {
     keys: &[
@@ -45,7 +45,7 @@ pub(super) const SECTION: SectionSpec = SectionSpec {
         "spreads",
         "printBlankPages",
         "layers",
-        "nonPrinting",
+        "includeNonPrinting",
         "guides",
     ],
     seed,
@@ -360,7 +360,7 @@ fn option_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
         Param::section(text("Options")),
         blank,
         Param::new("layers", text("Print Layers:"), choice(lang, &LAYERS, ParamKind::choice)),
-        Param::new("nonPrinting", text("Print Non-printing Objects"), ParamKind::bool(false)),
+        Param::new("includeNonPrinting", text("Print Non-printing Objects"), ParamKind::bool(false)),
         guides,
     ];
     if plates {
@@ -410,11 +410,11 @@ fn ticked(fields: &DialogFields) -> Vec<String> {
 }
 
 fn seed(d: &mut Dialog, p: &Value) {
-    for key in ["copies", "collate", "sequence", "reverseOrder", "spreads", "printBlankPages", "layers", "nonPrinting"] {
+    for key in ["copies", "collate", "sequence", "reverseOrder", "spreads", "printBlankPages", "layers", "includeNonPrinting"] {
         seed_field(d, p, key);
     }
     if let Some(guides) = p.get("guides").filter(|v| !v.is_null()) {
-        let on = |key: &str| guides == &json!(true) || guides.get(key) == Some(&json!(true));
+        let on = |key: &str| (key == "rulers" && guides == &json!(true)) || guides.get(key) == Some(&json!(true));
         let kinds = json!({"rulers": on("rulers"), "baselineGrid": on("baselineGrid")});
         d.fields.insert("guidesOn".into(), json!(on("rulers") || on("baselineGrid")));
         d.fields.insert(GUIDES.into(), kinds);
@@ -451,7 +451,7 @@ fn params(d: &Dialog, p: &mut Value) {
     p["sequence"] = if spreads { json!("all") } else { print_choice(d, "sequence", json!("all")) };
     p["reverseOrder"] = json!(d.b("reverseOrder"));
     p["spreads"] = json!(spreads);
-    for (key, default) in [("printBlankPages", json!(true)), ("layers", json!("visiblePrintable")), ("nonPrinting", json!(false))] {
+    for (key, default) in [("printBlankPages", json!(true)), ("layers", json!("visibleAndPrintable")), ("includeNonPrinting", json!(false))] {
         let value = print_choice(d, key, default.clone());
         if value != default {
             p[key] = value;

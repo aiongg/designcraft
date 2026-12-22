@@ -122,8 +122,7 @@ fn the_pictures_come_in_the_version_asked_for_and_can_be_protected() {
 fn a_layer_that_starts_hidden_is_not_in_the_pictures() {
     let mut s = document();
     let blank = (175.0, 115.0);
-    let p =
-        json!({"output": {"conversion": "destination", "destination": SRGB}, "simulateOverprint": true, "createLayers": true, "exportLayers": "all"});
+    let p = json!({"output": {"conversion": "destination", "destination": SRGB}, "simulateOverprint": true, "createLayers": true, "layers": "all"});
     let before = exported(&mut s, p.clone()).0.at(blank);
     let id = run(&mut s, "layer.new", json!({"name": "Draft"}))["id"].clone();
     run(&mut s, "layer.activate", json!({"id": id}));

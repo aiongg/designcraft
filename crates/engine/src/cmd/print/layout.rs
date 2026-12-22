@@ -15,7 +15,7 @@ use super::graphics::{Fonts, SendData};
 use super::paper::{Ask, Laid, SHEETS_AS_PAGES, SheetKeys, Sheets};
 use super::selection::{self, JobList};
 use super::separation::Film;
-use super::{PageOrder, build_job, groups, run, scope};
+use super::{PageOrder, build_job, groups, run};
 use crate::cmd::{bad, export, str_param};
 use crate::{EngineError, Result, Session};
 
@@ -99,7 +99,7 @@ impl PrintPaper {
 /// Guides that print are not in it.
 pub fn drawn_document(doc: &Arc<Document>, p: &Value) -> Result<Arc<Document>> {
     let printed = selection::printed_document(doc, p)?;
-    let scoped = match scope::scope("file.print", p)?.document(&printed) {
+    let scoped = match crate::cmd::output_scope::scope("file.print", p)?.document(&printed) {
         Cow::Borrowed(_) => None,
         Cow::Owned(scoped) => Some(Arc::new(scoped)),
     };

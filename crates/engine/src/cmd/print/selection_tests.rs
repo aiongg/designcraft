@@ -356,7 +356,7 @@ fn blank_pages_leave_the_job_without_renumbering() {
     };
     assert_eq!(dry(json!({})), (6, json!([])));
     assert_eq!(dry(json!({"printBlankPages": false})), (2, json!([2, 4, 5, 6])));
-    assert_eq!(dry(json!({"printBlankPages": false, "nonPrinting": true})), (3, json!([2, 4, 5])));
+    assert_eq!(dry(json!({"printBlankPages": false, "includeNonPrinting": true})), (3, json!([2, 4, 5])));
     assert_eq!(dry(json!({"printBlankPages": false, "sequence": "odd"})).0, 2, "pages 1 and 3 are still the odd ones");
     let why = refusal(&mut s, &json!({"pages": "4-6", "printBlankPages": false}));
     assert!(why.contains("every page in the range is blank"), "{why}");
@@ -453,7 +453,7 @@ fn layers_and_non_printing_objects_print_as_asked() {
         (json!({}), &["Shown", "Member"][..]),
         (json!({"layers": "visible"}), &["Shown", "Member", "Notes"]),
         (json!({"layers": "all"}), &["Shown", "Member", "Notes", "Draft"]),
-        (json!({"nonPrinting": true}), &["Shown", "Member", "Marked"]),
+        (json!({"includeNonPrinting": true}), &["Shown", "Member", "Marked"]),
     ] {
         let text = pdf_text(&printed(&mut s, &p).0[0]).concat();
         for word in ["Shown", "Never", "Member", "Marked", "Notes", "Draft"] {
@@ -486,6 +486,11 @@ fn guides_print_when_asked() {
     assert!(dark(json!({})).is_empty());
     assert!(dark(json!({"guides": {"rulers": true}})).iter().any(|x| (99..=101).contains(x)));
     assert!(!dark(json!({"guides": {"baselineGrid": true}})).contains(&100), "the grid is the other kind");
+    let mut sent = |guides: Value| printed(&mut s, &json!({"guides": guides, "created": 1_700_000_000})).0.remove(0);
+    let rulers = sent(json!({"rulers": true}));
+    assert!(sent(json!(true)) == rulers, "true is the ruler guides, margins and columns");
+    assert!(sent(json!({"rulers": true, "baselineGrid": true})) != rulers, "the grid prints when it is named");
+    assert!(sent(json!({"rulers": true, "documentGrid": false})) == rulers);
     assert!(refusal(&mut s, &json!({"guides": true, "printBlankPages": false})).contains("blank"));
 }
 
@@ -496,11 +501,12 @@ fn wrong_values_are_refused_and_the_options_are_stored() {
     let mut s = Session::new();
     s.execute("file.new", &json!({"pages": 2})).unwrap();
     for (p, says) in [
-        (json!({"layers": "some"}), "`layers` must be visiblePrintable, visible or all"),
-        (json!({"nonPrinting": "yes"}), "`nonPrinting` must be a boolean"),
+        (json!({"layers": "some"}), "`layers` must be visibleAndPrintable, visible or all"),
+        (json!({"includeNonPrinting": "yes"}), "`includeNonPrinting` must be a boolean"),
         (json!({"printBlankPages": 2}), "`printBlankPages` must be a boolean"),
         (json!({"guides": {"rulers": 3}}), "`guides.rulers` must be a boolean"),
         (json!({"guides": {"smart": true}}), "unknown `guides.smart`"),
+        (json!({"guides": {"documentGrid": true}}), "printing can't draw the document grid yet"),
     ] {
         assert!(refusal(&mut s, &p).contains(says), "{p}");
         let why = s.execute("document.outputSettings", &json!({"kind": "print", "settings": p})).unwrap_err().to_string();
@@ -517,7 +523,7 @@ fn wrong_values_are_refused_and_the_options_are_stored() {
             assert!(why.contains("`pages` names no page"), "{command} {p}: {why}");
         }
     }
-    let kept = json!({"layers": "all", "nonPrinting": true, "printBlankPages": false, "guides": {"rulers": true, "baselineGrid": false}});
+    let kept = json!({"layers": "all", "includeNonPrinting": true, "printBlankPages": false, "guides": {"rulers": true, "baselineGrid": false}});
     s.execute("document.outputSettings", &json!({"kind": "print", "settings": kept})).unwrap();
     assert_eq!(s.execute("document.outputSettings", &json!({"kind": "print"})).unwrap()["settings"], kept);
     for key in ["parentPages", "separateSizes"] {

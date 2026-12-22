@@ -15,6 +15,7 @@ use super::pdf::{PRINTS_OTHERWISE, check_export_options, check_pdf_options, expo
 use super::presets::{DESCRIPTION, built_in_settings, find, not_available, preset_names, unknown_preset};
 use super::{EngineError, Result, Session, bad};
 use crate::cmd::book::unmergeable;
+use crate::cmd::output_scope;
 use crate::presets::Source;
 
 /// The `file.exportPdf` keys a document or preset keeps.
@@ -42,7 +43,7 @@ pub const PDF_KEYS: &[&str] = &[
     "thumbnails",
     "fastWebView",
     "createLayers",
-    "exportLayers",
+    "layers",
     "bookmarks",
     "hyperlinks",
     "guides",
@@ -86,7 +87,7 @@ pub const PRINT_KEYS: &[&str] = &[
     "bitmapResolution",
     "pagesPerJob",
     "layers",
-    "nonPrinting",
+    "includeNonPrinting",
     "printBlankPages",
     "guides",
     "inks",
@@ -198,6 +199,9 @@ pub fn from_params(s: &Session, kind: OutputKind, id: &str, v: &Value, unknown: 
             dropped.push(k.clone());
             continue;
         }
+        if let Some(why) = output_scope::misnamed(k, allowed) {
+            return Err(bad(id, why));
+        }
         return Err(bad(id, format!("unknown setting `{k}` for {} (one of {})", kind.id(), allowed.join(", "))));
     }
     for k in dropped {
@@ -211,8 +215,9 @@ pub fn from_params(s: &Session, kind: OutputKind, id: &str, v: &Value, unknown: 
         check_export_options(s, id, &obj, 1)?;
     } else {
         check_pdf_options(s, id, &exported_part(&obj), 1)?;
-        crate::cmd::print::scope::scope(id, &obj)?;
-        crate::cmd::print::scope::guides(id, &obj)?;
+        output_scope::scope(id, &obj)?;
+        output_scope::printed_guides(id, &obj)?;
+        crate::cmd::print::graphics::Fonts::parse(id, &obj)?;
         let spreads = obj.get("spreads").and_then(Value::as_bool).unwrap_or(false);
         crate::cmd::print::PageOrder::parse(id, &obj, spreads)?;
         crate::cmd::print::bool_opt(id, &obj, "printBlankPages", true)?;
@@ -386,8 +391,8 @@ pub(crate) fn book_params(s: &Session, p: &Value, merges: bool) -> Result<Resolv
             ));
         }
         // Without PDF layers to hide them in, hidden layers would show on the pages.
-        if lost.contains(&"createLayers") && base.get("exportLayers").and_then(Value::as_str) == Some("all") {
-            lost.push("exportLayers");
+        if lost.contains(&"createLayers") && base.get("layers").and_then(Value::as_str) == Some("all") {
+            lost.push("layers");
         }
         // `p` gives a standard of its own, which the merge refusal judges.
         lost.retain(|key| *key != "standard");
@@ -408,6 +413,7 @@ fn resolve(
     p: &Value,
     adjust: impl FnOnce(&mut PresetUse, &mut Map<String, Value>) -> Result<()>,
 ) -> Result<Resolved> {
+    output_scope::refuse_misnamed(id, p, keys(kind))?;
     let as_given = || Ok(Resolved { params: p.clone(), preset: None });
     let Value::Object(given) = p else { return as_given() };
     if !given.contains_key("preset") && !given.contains_key("useDocumentSettings") {

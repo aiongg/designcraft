@@ -3,9 +3,10 @@
 
 use designcraft_pdf::{Changes, PdfOptions, Printing, SecuritySettings};
 
-use super::include::{ExportLayers, Include, ShownGuides};
+use super::include::Include;
 use super::pdf_rules::{self, PdfState};
 use super::{EngineError, Result, Value, bad};
+use crate::cmd::output_scope;
 
 /// The longest custom suffix, in characters.
 pub(super) const MAX_SUFFIX: usize = 40;
@@ -91,7 +92,7 @@ impl PdfJob {
         let pattern = suffix_pattern(id, p)?;
         // The value alone: `pdf_rules` refuses the option itself.
         flag(id, p, "simulateOverprint", false)?;
-        let guides = guides(id, p)?;
+        let (scope, guides) = (output_scope::scope(id, p)?, output_scope::guides(id, p)?);
         let security = security(id, p)?;
         let given = |key: &str| p.get("security").and_then(|s| s.get(key)).is_some_and(Value::is_string);
         let separate = flag(id, p, "separateFiles", false)?.then_some(pattern);
@@ -102,9 +103,9 @@ impl PdfJob {
             separate,
             dry_run: flag(id, p, "dryRun", false)?,
             include: Include {
-                export_layers: choice(id, p, "exportLayers", &ExportLayers::IDS)?.unwrap_or_default(),
+                layers: scope.layers,
                 create_layers: flag(id, p, "createLayers", false)?,
-                non_printing: flag(id, p, "includeNonPrinting", false)?,
+                non_printing: scope.non_printing,
                 guides: guides.is_some(),
                 shown: guides.unwrap_or_default(),
             },
@@ -132,7 +133,7 @@ impl PdfJob {
 }
 
 /// A flattened area is one picture, on one layer, of everything under it.
-const FLATTENED_HIDDEN_LAYERS: &str = "`createLayers` with `exportLayers` all can't be flattened: hidden layers would show in the flattened areas";
+const FLATTENED_HIDDEN_LAYERS: &str = "`createLayers` with `layers` all can't be flattened: hidden layers would show in the flattened areas";
 
 /// Refuses hidden layers in the file, as [`apply`] does with a flattener preset, when one of the exported `pages` (`None`:
 /// all) of `d` is on a spread with flattener settings of its own that the export follows.
@@ -194,28 +195,6 @@ fn output_intent(id: &str, name: &str) -> Result<()> {
         return Ok(());
     }
     Err(bad(id, format!("`output.outputIntent` `{name}` is not a CMYK profile the colour settings know (load it with color.loadProfile first)")))
-}
-
-/// Visible Guides and Grids: `true` draws what a new window shows, an object says which of them the
-/// layout shows. `None` draws none.
-fn guides(id: &str, p: &Value) -> Result<Option<ShownGuides>> {
-    match p.get("guides") {
-        None | Some(Value::Null | Value::Bool(false)) => Ok(None),
-        Some(Value::Bool(true)) => Ok(Some(ShownGuides::default())),
-        Some(v @ Value::Object(m)) => {
-            const KEYS: [&str; 3] = ["guides", "baselineGrid", "documentGrid"];
-            if let Some(k) = m.keys().find(|k| !KEYS.contains(&k.as_str())) {
-                return Err(bad(id, format!("unknown `guides.{k}` (one of {})", KEYS.join(", "))));
-            }
-            let shown = ShownGuides {
-                guides: flag(id, v, "guides", false)?,
-                baseline_grid: flag(id, v, "baselineGrid", false)?,
-                document_grid: flag(id, v, "documentGrid", false)?,
-            };
-            Ok(Some(shown))
-        }
-        Some(_) => Err(bad(id, "`guides` must be true, false or {guides, baselineGrid, documentGrid}")),
-    }
 }
 
 /// The name pattern `fileSuffix` asks for: `pageNumber` (the default) puts `_` and the page after the

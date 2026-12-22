@@ -10,7 +10,7 @@ use designcraft_doc::{Document, Layer};
 pub enum LayerSet {
     /// The layers that are shown and set to print.
     #[default]
-    VisiblePrintable,
+    VisibleAndPrintable,
     /// The layers that are shown, also those set not to print.
     Visible,
     /// Every layer, also hidden ones.
@@ -20,7 +20,7 @@ pub enum LayerSet {
 impl LayerSet {
     fn takes(self, layer: &Layer) -> bool {
         match self {
-            Self::VisiblePrintable => crate::layer_exported(layer),
+            Self::VisibleAndPrintable => crate::layer_exported(layer),
             Self::Visible => layer.visible,
             Self::All => true,
         }

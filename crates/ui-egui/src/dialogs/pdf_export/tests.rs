@@ -103,7 +103,7 @@ fn every_option() -> Dialog {
         "marks": {"crop": true, "bleed": false, "registration": true, "colorBars": true, "pageInfo": true, "type": "japanese",
             "weight": 0.5, "offset": 9.0},
         "flatten": "medium", "ignoreSpreadOverrides": true, "spotOverlapsToProcess": true,
-        "view": "fitWidth", "pageLayout": "twoUp", "exportLayers": "visible", "fullScreen": true, "thumbnails": true, "fastWebView": true,
+        "view": "fitWidth", "pageLayout": "twoUp", "layers": "visible", "fullScreen": true, "thumbnails": true, "fastWebView": true,
         "createLayers": true, "bookmarks": false, "hyperlinks": false, "guides": true, "includeNonPrinting": true, "includeHiddenSpreads": true,
         "fontSubsetPercent": 35.0,
         "output": {"conversion": "preserveNumbers", "destination": designcraft_color::cms::GENERIC_CMYK, "profiles": "destination"},
@@ -358,6 +358,19 @@ fn a_missed_standard_is_asked_about() {
     }
 }
 
+/// Visible Guides and Grids asks for those the layout shows, each by its name, and the export takes them.
+#[test]
+fn guides_and_grids_are_those_the_layout_shows() {
+    let (_dir, mut app, pdf) = app_with_folder();
+    (app.ui.guides, app.ui.baseline_grid, app.ui.document_grid) = (true, false, true);
+    open_pdf_export(&mut app);
+    set(&mut app, "guides", json!(true));
+    assert_eq!(super::job_params(&app, draft(&app))["guides"], json!({"rulers": true, "baselineGrid": false, "documentGrid": true}));
+    confirm(&mut app).unwrap();
+    finish(&mut app);
+    assert!(pdf.exists());
+}
+
 /// The settings are remembered with the preset they started from. File › Package and older versions read the preset by
 /// name, so a changed one is named to them as Custom.
 #[test]
@@ -367,13 +380,13 @@ fn a_changed_preset_is_remembered_as_that_preset_modified() {
     let d = app.ui.dialog.as_mut().unwrap();
     d.set_field("preset", json!("Commercial Printing"));
     d.fields.insert("fastWebView".into(), json!(true));
-    d.fields.insert("exportLayers".into(), json!("all"));
+    d.fields.insert("layers".into(), json!("all"));
     d.fields.insert("pages".into(), json!("1"));
     confirm(&mut app).unwrap();
     finish(&mut app);
     let kept = &app.ui.pdf_export;
     assert_eq!((kept.preset.as_str(), kept.preset_held.as_str()), ("Custom", "Commercial Printing"));
-    assert!(kept.fast_web_view && kept.export_layers == "all");
+    assert!(kept.fast_web_view && kept.layers == "all");
     open_pdf_export(&mut app);
     let d = draft(&app);
     assert_eq!((d.s("preset").as_str(), d.b("fastWebView"), d.s("pages").as_str()), ("Commercial Printing", true, "all"));
@@ -643,9 +656,9 @@ fn book_export_of_several_documents_takes_a_preset_without_a_standard() {
     for (layers, exported) in [(true, "visibleAndPrintable"), (false, "all")] {
         let mut d = d.clone();
         d.fields.insert("createLayers".into(), json!(layers));
-        d.fields.insert("exportLayers".into(), json!("all"));
+        d.fields.insert("layers".into(), json!("all"));
         super::keep_merge_options_off(&mut d);
-        assert_eq!((d.b("createLayers"), d.s("exportLayers")), (false, exported.to_owned()));
+        assert_eq!((d.b("createLayers"), d.s("layers")), (false, exported.to_owned()));
     }
     kit::click(&mut h, BUTTON, "Export", 0);
     h.state_mut().settle_dialogs();

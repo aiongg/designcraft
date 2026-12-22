@@ -251,7 +251,7 @@ fn numbers_given_to_a_check_apply_as_given() {
         json!({"rowLimit": 1.5}),
         json!({"profile": 5}),
         json!({"layers": "some"}),
-        json!({"nonPrinting": 1}),
+        json!({"includeNonPrinting": 1}),
         json!({"pages": 3}),
     ] {
         assert!(s.execute("preflight.run", &bad).is_err(), "{bad}");
@@ -369,7 +369,7 @@ fn the_scope_decides_which_objects_are_checked() {
         (json!({}), None),
         (json!({"layers": "visible"}), Some(on_nonprinting_layer)),
         (json!({"layers": "all"}), Some(on_hidden_layer)),
-        (json!({"nonPrinting": true}), Some(nonprinting)),
+        (json!({"includeNonPrinting": true}), Some(nonprinting)),
         (json!({"pasteboard": true}), Some(below_the_page)),
     ] {
         run(&mut s, "preflight.options", params.clone());

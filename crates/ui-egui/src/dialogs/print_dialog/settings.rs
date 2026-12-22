@@ -70,7 +70,7 @@ pub(super) const GROUPS: &[&[&str]] = &[
     &["bitmapResolution"],
     &["pagesPerJob"],
     &["layers"],
-    &["nonPrinting"],
+    &["includeNonPrinting"],
     &["printBlankPages"],
     &["guides"],
 ];
@@ -218,9 +218,9 @@ fn is_blank(value: &Value) -> bool {
 /// document or nothing stands for it.
 fn left_out(key: &str) -> Value {
     match key {
-        "slug" | "nonPrinting" | "guides" | "negative" | "simulateOverprint" => json!(false),
+        "slug" | "includeNonPrinting" | "guides" | "negative" | "simulateOverprint" => json!(false),
         "printBlankPages" => json!(true),
-        "layers" => json!("visiblePrintable"),
+        "layers" => json!("visibleAndPrintable"),
         "orientation" => json!("auto"),
         "position" => json!("center"),
         "flip" => json!("none"),
@@ -239,7 +239,7 @@ fn in_full(key: &str, value: &Value) -> Value {
     let mut full = match key {
         "marks" => json!({"crop": false, "bleed": false, "registration": false, "colorBars": false, "pageInfo": false, "type": "default",
             "weight": 0.25, "offset": 6.0}),
-        "guides" => json!({"rulers": false, "baselineGrid": false}),
+        "guides" => json!({"rulers": false, "baselineGrid": false, "documentGrid": false}),
         "paper" => json!({"size": "default"}),
         "scale" => json!({"width": 100, "height": 100}),
         "tile" => json!({"mode": "off"}),
@@ -269,7 +269,6 @@ fn in_full(key: &str, value: &Value) -> Value {
         }
         Value::Bool(on) if key == "guides" => {
             full["rulers"] = json!(on);
-            full["baselineGrid"] = json!(on);
         }
         Value::Object(given) => {
             // The zero point places a manual tile, and nothing overlaps without tiles.

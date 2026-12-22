@@ -342,7 +342,7 @@ fn the_check_is_ready_exactly_when_the_export_goes_on() {
         "thumbnails",
         "fastWebView",
         "createLayers",
-        "exportLayers",
+        "layers",
         "bookmarks",
         "hyperlinks",
         "guides",

@@ -16,7 +16,7 @@ use super::graphics::{Fonts, SendData};
 use super::paper::{Ask, SheetKeys, Sheets};
 use super::selection::{self, Jobs};
 use super::separation::{JobInk, Pages};
-use super::{PageOrder, bitmap, bool_opt, build_job, groups, ink_notes, run, scope};
+use super::{PageOrder, bitmap, bool_opt, build_job, groups, ink_notes, run};
 use crate::cmd::{export, str_param};
 use crate::trapping::effective;
 use crate::{Result, Session};
@@ -259,8 +259,8 @@ fn lines_general(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     };
     lines.extend([
         Line::on_off("blankPages", "Print Blank Pages", bool_opt("file.print", p, "printBlankPages", true)?),
-        Line::new("layers", "Print Layers", scope::layers_label(cx.opts.scope.layers)),
-        Line::on_off("nonPrinting", "Print Non-printing Objects", cx.opts.scope.non_printing),
+        Line::new("layers", "Print Layers", crate::cmd::output_scope::layers_label(cx.opts.scope.layers)),
+        Line::on_off("includeNonPrinting", "Print Non-printing Objects", cx.opts.scope.non_printing),
         Line::new("guides", "Print Visible Guides and Baseline Grids", guides),
     ]);
     Ok(lines)
