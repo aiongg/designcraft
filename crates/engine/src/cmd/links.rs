@@ -1549,7 +1549,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
     if let LinkSelector::Item(iid) = selector {
         // Validate the target and source asset before reading or allocating anything. A failed
         // item check must leave both the asset map and the document id counter untouched.
-        let (aid, only_use, fresh, natural) = {
+        let (aid, old_mime, only_use, fresh, natural) = {
             let st = s.doc()?;
             let it = placed_item(&st.doc, iid, "links.relink")?;
             let g = it.graphic().ok_or_else(|| bad("links.relink", "item is not a placed graphic"))?;
@@ -1557,7 +1557,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
             let aid = g.asset;
             let only_use = st.doc.asset_ref_count(aid) == Some(1);
             let (fresh, natural) = relinked_file(a, Path::new(&path), st.path.as_deref().map(Path::new), false)?;
-            (aid, only_use, fresh, natural)
+            (aid, a.mime.clone(), only_use, fresh, natural)
         };
         let flat = flat_raster(&fresh.mime);
         let others = if find_others { others::find_others(s, aid, Path::new(&path))? } else { None };
@@ -1599,6 +1599,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
                 g.layer_options = None;
             }
             size::resize(g, designcraft_doc::assets::GraphicBox::Fixed(frame), natural, preserve);
+            import::keep_item_layers(it, &fresh, &old_mime);
 
             // Repeated placement-only relinks must not accumulate unused intermediate assets.
             if replacement_id != aid && !d.used_assets().contains(&aid) {
@@ -1657,22 +1658,25 @@ pub(crate) fn flat_raster(mime: &str) -> bool {
 /// Puts relinked graphics into `d`: each asset of `fresh` takes the place of the one with its id,
 /// its placements take the new file's natural size (the size rule), and the placements of a
 /// graphic relinked to a flat raster lose their layer options, in one walk for the whole batch.
+/// A placement's own choice of layers stays only when the new file has them ([`import::keep_layers`]).
 /// Fails when a placement nests too deeply to be reached (`cmd` names the command); the
 /// caller's edit then changes nothing.
 fn put_relinked(d: &mut Document, fresh: Vec<(AssetId, Arc<Asset>, (f64, f64))>, preserve: bool, cmd: &str) -> Result<()> {
-    let (mut flat, mut natural) = (BTreeSet::new(), BTreeMap::new());
+    let (mut flat, mut natural, mut old) = (BTreeSet::new(), BTreeMap::new(), BTreeMap::new());
     for (aid, a, n) in fresh {
         if flat_raster(&a.mime) {
             flat.insert(aid);
         }
         natural.insert(aid, n);
-        d.assets.insert(aid, a);
+        if let Some(before) = d.assets.insert(aid, a) {
+            old.insert(aid, before.mime.clone());
+        }
     }
     size::apply_size_rule(d, &natural, preserve, cmd)?;
     if !d.drop_layer_options(&flat) {
         return Err(too_deep(cmd));
     }
-    Ok(())
+    import::keep_layers(d, &old, cmd)
 }
 
 /// The `others` of a `links.relink` result.
@@ -2164,12 +2168,15 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     r
 }
 
+mod import;
 mod others;
 mod search;
 mod size;
 mod unlink;
 
 pub use search::{FILES_PER_ROOT, MissingLink, MissingSearch, default_search_roots, search_missing};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod import_tests;
 #[cfg(test)]
 mod tests;
 

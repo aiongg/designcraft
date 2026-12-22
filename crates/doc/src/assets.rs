@@ -331,36 +331,33 @@ fn remap_story(st: &mut Story, map: &HashMap<AssetId, AssetId>, depth: usize) {
     }
 }
 
-/// Calls `f` with each graphic of `map`'s keys in `it` and its children, copying only the shared
+/// Calls `f` with each placement of `map`'s keys in `it` and its children, copying only the shared
 /// items that change.
-fn graphics_item(it: &mut Arc<Item>, map: &HashMap<AssetId, AssetId>, f: &mut dyn FnMut(&mut Graphic, GraphicBox), depth: usize) {
+fn placements_item(it: &mut Arc<Item>, map: &HashMap<AssetId, AssetId>, f: &mut dyn FnMut(Placement), depth: usize) {
     if depth > MAX_DEPTH || !item_uses(it, map) {
         return;
     }
-    graphics_in(Arc::make_mut(it), map, f, depth);
+    placements_in(Arc::make_mut(it), map, f, depth);
 }
 
-fn graphics_in(it: &mut Item, map: &HashMap<AssetId, AssetId>, f: &mut dyn FnMut(&mut Graphic, GraphicBox), depth: usize) {
-    let frame = it.inner_bounds();
-    if let Content::Graphic(g) = &mut it.content
-        && map.contains_key(&g.asset)
-    {
-        f(g, GraphicBox::Fixed(frame));
+fn placements_in(it: &mut Item, map: &HashMap<AssetId, AssetId>, f: &mut dyn FnMut(Placement), depth: usize) {
+    if it.graphic().is_some_and(|g| map.contains_key(&g.asset)) {
+        f(Placement::Item(it));
     }
     if let Some(kids) = it.children_mut() {
         for k in kids {
-            graphics_item(k, map, f, depth + 1);
+            placements_item(k, map, f, depth + 1);
         }
     }
 }
 
-fn graphics_story(st: &mut Story, map: &HashMap<AssetId, AssetId>, f: &mut dyn FnMut(&mut Graphic, GraphicBox), depth: usize) {
+fn placements_story(st: &mut Story, map: &HashMap<AssetId, AssetId>, f: &mut dyn FnMut(Placement), depth: usize) {
     if depth > MAX_DEPTH {
         return;
     }
     for o in &mut st.objects {
         if item_uses(&o.item, map) {
-            graphics_in(&mut Arc::make_mut(o).item, map, f, depth + 1);
+            placements_in(&mut Arc::make_mut(o).item, map, f, depth + 1);
         }
     }
     for t in st.tables.values_mut() {
@@ -374,15 +371,15 @@ fn graphics_story(st: &mut Story, map: &HashMap<AssetId, AssetId>, f: &mut dyn F
             if c.graphic.as_ref().is_some_and(|g| map.contains_key(&g.asset)) {
                 let area = cell_box(rows, columns, k / ncols, k % ncols, c);
                 if let Some(g) = c.graphic.as_mut() {
-                    f(g, area);
+                    f(Placement::Cell(g, area));
                 }
             }
-            graphics_story(&mut c.text, map, f, depth + 1);
+            placements_story(&mut c.text, map, f, depth + 1);
         }
     }
     for n in st.notes.iter_mut().chain(st.endnotes.iter_mut()) {
         if story_uses(&n.text, map) {
-            graphics_story(&mut Arc::make_mut(n).text, map, f, depth + 1);
+            placements_story(&mut Arc::make_mut(n).text, map, f, depth + 1);
         }
     }
 }
@@ -400,6 +397,14 @@ fn cell_box(rows: &[Row], columns: &[Column], r: usize, c: usize, cell: &Cell) -
     }
     let h: f64 = spanned().map(|x| x.height).sum();
     GraphicBox::Fixed(Rect::new(0.0, 0.0, width, (h - top - bottom).max(1.0)))
+}
+
+/// Where a graphic is shown, as [`Document::placements_of_mut`] finds it.
+pub enum Placement<'a> {
+    /// An item whose content is the graphic.
+    Item(&'a mut Item),
+    /// The graphic of a table cell, which is no item, and the cell's content box.
+    Cell(&'a mut Graphic, GraphicBox),
 }
 
 /// The box a placement's transform maps into, as [`Document::graphics_of_mut`] reports it.
@@ -513,11 +518,26 @@ impl Document {
         }
     }
 
-    /// Calls `f` with every placement of `aids`, on spreads, in anchored objects, table cells and
-    /// notes, and the box its transform maps into: its frame's inner bounds, or a graphic cell's
-    /// content box. False, changing nothing, when a graphic of `aids` nests deeper than the
-    /// traversal limit and couldn't be reached. Nesting that holds none of them doesn't matter.
+    /// Calls `f` with every graphic of `aids`, wherever it is placed, and the box its transform maps
+    /// into: its frame's inner bounds, or a graphic cell's content box. False, changing nothing, as
+    /// [`Self::placements_of_mut`].
     pub fn graphics_of_mut(&mut self, aids: &BTreeSet<AssetId>, f: &mut dyn FnMut(&mut Graphic, GraphicBox)) -> bool {
+        self.placements_of_mut(aids, &mut |placement| match placement {
+            Placement::Item(it) => {
+                let frame = it.inner_bounds();
+                if let Content::Graphic(g) = &mut it.content {
+                    f(g, GraphicBox::Fixed(frame));
+                }
+            }
+            Placement::Cell(g, area) => f(g, area),
+        })
+    }
+
+    /// Calls `f` with every placement of `aids`: on document and parent spreads, in groups and
+    /// frames, in anchored objects, table cells and notes. False, changing nothing, when a graphic
+    /// of `aids` nests deeper than the traversal limit and couldn't be reached. Nesting that holds
+    /// none of them doesn't matter.
+    pub fn placements_of_mut(&mut self, aids: &BTreeSet<AssetId>, f: &mut dyn FnMut(Placement)) -> bool {
         if aids.is_empty() {
             return true;
         }
@@ -528,13 +548,13 @@ impl Document {
         for sp in self.spreads.iter_mut().chain(self.parents.iter_mut()) {
             if sp.items.iter().any(|it| item_uses(it, &map)) {
                 for it in &mut Arc::make_mut(sp).items {
-                    graphics_item(it, &map, f, 0);
+                    placements_item(it, &map, f, 0);
                 }
             }
         }
         for st in self.stories.values_mut() {
             if story_uses(st, &map) {
-                graphics_story(Arc::make_mut(st), &map, f, 0);
+                placements_story(Arc::make_mut(st), &map, f, 0);
             }
         }
         true

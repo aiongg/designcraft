@@ -947,11 +947,11 @@ fn link_status_relink_update_embed() {
 
 /// A temporary folder, removed when dropped.
 #[cfg(not(target_arch = "wasm32"))]
-struct TempDir(std::path::PathBuf);
+pub(super) struct TempDir(pub(super) std::path::PathBuf);
 
 #[cfg(not(target_arch = "wasm32"))]
 impl TempDir {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("dc-links-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

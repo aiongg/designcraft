@@ -608,8 +608,8 @@ fn a_placement_under_a_flattened_region_still_warns_of_its_layer_choice() {
     assert!(!warned(Rect::new(300.0, 300.0, 340.0, 340.0)), "the image is elsewhere");
 }
 
-/// Relinking a placed PDF to an image leaves the item's layer fields behind. They are no longer a
-/// placed-PDF choice: the package report asks for a graphic whose asset is a PDF, the same thing
+/// A document can hold a choice of layers on an item that shows an image (a missing PDF was unlinked,
+/// or an earlier version relinked it). It is no placed-PDF choice: the package report asks for a graphic whose asset is a PDF, the same thing
 /// the export walks ask for, so it does not name the stale field, and exports run unaffected.
 #[test]
 fn a_stale_choice_on_a_non_pdf_placement_is_not_a_placed_pdf_choice() {
@@ -621,7 +621,7 @@ fn a_stale_choice_on_a_non_pdf_placement_is_not_a_placed_pdf_choice() {
         .unwrap()["id"]
         .clone();
     let item = designcraft_doc::ItemId(id.as_u64().unwrap());
-    // The state a relink from a PDF leaves behind: fields set, asset no longer a PDF.
+    // Fields set, asset no PDF.
     std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().doc).item_mut(item).unwrap().pdf_hidden_layers = vec!["Red".into()];
     let d = &s.doc().unwrap().doc;
     assert!(d.item(item).unwrap().has_pdf_layer_override(), "the stale field is on the item");
