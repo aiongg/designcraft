@@ -5923,12 +5923,13 @@ fn the_export_names_the_effect_settings_it_leaves_out() {
 
 #[test]
 fn imports_global_light_for_inner_shadow_and_bevel() {
+    // The global light's angle and one of the shadows' own are written a turn away from the range they are read into.
     let designmap = r#"<Document xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging" Self="d">
           <idPkg:Preferences src="Resources/Preferences.xml"/>
           <idPkg:Spread src="Spreads/Spread_s.xml"/>
         </Document>"#;
     let prefs = r#"<idPkg:Preferences xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging">
-          <TransparencyPreference BlendingSpace="RGB" GlobalLightAngle="45" GlobalLightAltitude="70"/>
+          <TransparencyPreference BlendingSpace="RGB" GlobalLightAngle="405" GlobalLightAltitude="70"/>
         </idPkg:Preferences>"#;
     let rect = |id: &str, inner: &str| {
         format!(
@@ -5955,7 +5956,7 @@ fn imports_global_light_for_inner_shadow_and_bevel() {
         ),
         rect(
             "local",
-            r#"<InnerShadowSetting Applied="true" UseGlobalLight="false" Angle="120"/>
+            r#"<InnerShadowSetting Applied="true" UseGlobalLight="false" Angle="-240"/>
                <BevelAndEmbossSetting Applied="true" UseGlobalLight="false" Angle="35" Altitude="20"/>"#,
         ),
         rect(

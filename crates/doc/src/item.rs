@@ -22,12 +22,12 @@ pub use button::{
     VisibilityTarget, Zoom, button_issues,
 };
 pub use content::{Content, Shape};
-pub(crate) use effects::is_default_altitude;
 pub use effects::{
     Bevel, BevelDirection, BevelStyle, BevelTechnique, DEFAULT_LIGHT_ALTITUDE, DirectionalFeather, DirectionalShape, DropShadow, Effects,
     FEATHER_MIDPOINTS, FEATHER_STOPS, FeatherCorners, FeatherOptions, FeatherStop, GlowTechnique, GradientFeather, InnerGlow, InnerShadow,
     MAX_SOFTEN, OuterGlow, Satin, wrap_angle,
 };
+pub(crate) use effects::{angle_in, is_default_altitude};
 pub use graphic::{
     ClippingKind, ClippingPath, ExportOptions, FieldKind, Fitting, FormField, GRAPHIC_LAYER_RENDERING_WARNING, Graphic, GraphicLayerOptions,
     ImageColor, ImageProfile, LiveCaption, MAX_CLIP_ANCHORS, MediaOptions, ObjectLiquid, media_kind, media_mime,
@@ -605,6 +605,53 @@ mod tests {
         assert_eq!((kept.feather_options.noise, kept.bevel.altitude), (100.0, 90.0));
         e.outer_glow.noise = f64::NAN;
         assert_eq!(e.sanitized().unwrap_err(), "outerGlow.noise must be a finite number");
+    }
+
+    /// Every effect angle and the global light are read by one rule: an angle in range as it is, bit for bit, another one
+    /// turned into range, and the same whether it comes from a file or from memory.
+    #[test]
+    fn every_angle_is_read_by_one_rule() {
+        type Angle = fn(&mut Effects) -> &mut f64;
+        let angles: [(&str, Angle); 6] = [
+            ("dropShadow", |e| &mut e.drop_shadow.angle),
+            ("innerShadow", |e| &mut e.inner_shadow.angle),
+            ("bevel", |e| &mut e.bevel.angle),
+            ("satin", |e| &mut e.satin.angle),
+            ("directionalFeather", |e| &mut e.directional_feather.angle),
+            ("gradientFeather", |e| &mut e.gradient_feather.angle),
+        ];
+        // One turn and a half either way, in tenths of a degree.
+        for tenths in -5400..=5400 {
+            let given = f64::from(tenths) / 10.0;
+            let want = wrap_angle(given);
+            if (-1799..=1800).contains(&tenths) {
+                assert_eq!(want.to_bits(), given.to_bits(), "{given} is in range");
+            }
+            let turns = (given - want) / 360.0;
+            assert!(want > -180.0 && want <= 180.0 && (turns - turns.round()).abs() < 1e-9, "{given} is not {want}");
+            let light: crate::DocSettings = serde_json::from_value(serde_json::json!({"globalLight": given})).unwrap();
+            assert_eq!(light.global_light, want);
+            // Each effect in turn, and all of them at every eighth of a turn.
+            let one = tenths.unsigned_abs() as usize % angles.len();
+            for (_, &(name, angle)) in angles.iter().enumerate().filter(|(n, _)| *n == one || tenths % 450 == 0) {
+                let mut read: Effects = serde_json::from_value(serde_json::json!({name: {"angle": given}})).unwrap();
+                let mut kept = Effects::default();
+                *angle(&mut kept) = given;
+                let mut kept = kept.sanitized().unwrap();
+                assert_eq!((*angle(&mut read), *angle(&mut kept)), (want, want), "{name} {given}");
+            }
+        }
+    }
+
+    /// Earlier builds left a bevel's Use Global Light out of the file exactly when it was off. Such a bevel keeps the
+    /// light of its own, and saves it so.
+    #[test]
+    fn a_bevel_saved_without_global_light_has_its_own() {
+        let old: Bevel = serde_json::from_value(serde_json::json!({"on": true, "angle": 35, "depth": 100})).unwrap();
+        assert!(!old.global_light && old.angle == 35.0);
+        let again: Bevel = serde_json::from_value(serde_json::to_value(&old).unwrap()).unwrap();
+        assert_eq!(again, old);
+        assert!(Bevel::default().global_light, "a new bevel starts on the global light");
     }
 
     /// Every setting of every effect comes back from a file as it was saved, at the value an effect starts with, at its

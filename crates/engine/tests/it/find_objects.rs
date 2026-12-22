@@ -129,3 +129,16 @@ fn gradient_feather_angle_is_found_and_changed_without_a_vector() {
         assert!(feather.angle != 0.0 && feather.vector.is_none(), "{id}: {feather:?}");
     }
 }
+
+/// Change Object to an angle, then find that angle: the changed frames are found, also for an angle that is stored
+/// turned into range.
+#[test]
+fn an_effect_angle_is_found_after_a_change_to_it() {
+    for angle in [45.0, 33.3, 180.0, -180.0, 225.0] {
+        let (mut s, shadows, _) = shadowed();
+        let change = json!({"effectsOn": {"dropShadow": true}, "change": {"attrs": {"effects.dropShadow.angle": angle}}});
+        assert_eq!(s.execute("find.changeObjects", &change).unwrap()["changed"], shadows.len(), "{angle}");
+        let criteria = json!({"effectsOn": {"dropShadow": true}, "attrs": {"effects.dropShadow.angle": angle}});
+        assert_eq!(found(&mut s, criteria), shadows, "{angle}");
+    }
+}

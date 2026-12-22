@@ -227,6 +227,10 @@ impl<'r> Importer<'r> {
                 mode: mode(s.blend_mode.as_deref(), def.mode),
             };
         }
+        for angle in [&mut fx.drop_shadow.angle, &mut fx.inner_shadow.angle, &mut fx.bevel.angle, &mut fx.satin.angle, &mut fx.gradient_feather.angle]
+        {
+            *angle = designcraft_doc::wrap_angle(*angle);
+        }
     }
 
     /// Adds `w` to the import warnings unless it is there already.
@@ -314,7 +318,7 @@ impl<'r> Importer<'r> {
             return;
         }
         if let Some(angle) = own {
-            ds.angle = angle;
+            ds.angle = designcraft_doc::wrap_angle(angle);
         } else if ds.global_light
             && !self.has_global_light_angle
             && setting.find("DropShadowSetting").is_some_and(|d| d.get("XOffset").is_some() || d.get("YOffset").is_some())

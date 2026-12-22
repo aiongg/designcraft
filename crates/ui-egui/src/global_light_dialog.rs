@@ -1,7 +1,8 @@
 //! Object › Effects › Global Light…: the angle and the altitude of the light that every shadow and bevel with Use Global
 //! Light on shares. It belongs to the document, so the dialog needs no selection. Preview shows the new light on the page
 //! while the dialog is open, and OK sets it as one undo step (`object.globalLight`). Only a value the user edited is
-//! shown and set: the other follows the document, which Undo, Revert or a command can change while the dialog is open.
+//! shown and set: the other follows the document, which Undo, Revert or a command can change while the dialog is open. As
+//! in every dialog with a preview, what a command changes while an edited value is previewed goes with the preview.
 
 use craft_ui_widgets::contract::ShowContainer as _;
 use craft_ui_widgets::contract::{Props as _, Show as _};
@@ -262,8 +263,9 @@ mod tests {
         Edit(&'static str, f64),
     }
 
-    /// The document's light can change while the dialog is open. OK sets the values the user edited over whatever the
-    /// document has by then, leaves the others to the document, and makes one undo step or, with nothing to change, none.
+    /// The document's light can change under the open dialog: by a command while nothing is previewed, and by Undo, Redo
+    /// and Revert, which end the preview. OK sets the values the user edited over what the document has by then, leaves
+    /// the others to the document, and makes one undo step or, with nothing to change, none.
     #[test]
     fn ok_sets_only_the_values_edited_in_the_dialog() {
         let undo = || Step::Run("edit.undo", json!({}));

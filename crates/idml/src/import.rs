@@ -458,7 +458,7 @@ impl<'r> Importer<'r> {
                         self.settings.blend_space = if v == "RGB" { designcraft_doc::BlendSpace::Rgb } else { designcraft_doc::BlendSpace::Cmyk };
                     }
                     if let Some(a) = e.num("GlobalLightAngle") {
-                        self.settings.global_light = a;
+                        self.settings.global_light = designcraft_doc::wrap_angle(a);
                         self.has_global_light_angle = true;
                     }
                     if let Some(a) = e.num("GlobalLightAltitude") {

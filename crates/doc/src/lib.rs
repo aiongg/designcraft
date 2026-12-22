@@ -754,6 +754,7 @@ pub struct DocSettings {
     /// Where the chapter number comes from.
     pub chapter_source: ChapterSource,
     /// Object › Effects › Global Light: the angle (degrees) shadows that use it share.
+    #[serde(deserialize_with = "item::angle_in")]
     pub global_light: f64,
     /// Object › Effects › Global Light: the height (degrees, 0 to 90) of that light.
     #[serde(skip_serializing_if = "item::is_default_altitude", deserialize_with = "altitude_or_default")]

@@ -6,6 +6,7 @@ pub struct DropShadow {
     pub on: bool,
     pub color: String,
     pub opacity: f32,
+    #[serde(deserialize_with = "angle_in")]
     pub angle: f64,
     /// Use Global Light (the document angle instead of `angle`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -38,13 +39,18 @@ fn altitude_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> 
     f64::deserialize(d).map(|v| v.clamp(0.0, 90.0))
 }
 
-/// An angle read from a file or a patch, in -180 to 180 degrees.
-fn angle_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+/// An angle read from a file or a patch, as [`wrap_angle`] spells it. Every angle is read this way, so that an effect
+/// just read equals the same one after [`Effects::sanitized`].
+pub(crate) fn angle_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
     f64::deserialize(d).map(|v| if v.is_finite() { wrap_angle(v) } else { 0.0 })
 }
 
-/// `deg` turned into -180 (exclusive) to 180 degrees, so that a direction has one spelling.
+/// `deg` turned into -180 (exclusive) to 180 degrees, so that a direction has one spelling. An angle already there is
+/// returned as it is, without a rounding error.
 pub fn wrap_angle(deg: f64) -> f64 {
+    if deg > -180.0 && deg <= 180.0 {
+        return deg;
+    }
     let a = (deg + 180.0).rem_euclid(360.0) - 180.0;
     if a <= -180.0 { 180.0 } else { a }
 }
@@ -85,6 +91,7 @@ pub struct InnerShadow {
     pub on: bool,
     pub color: String,
     pub opacity: f32,
+    #[serde(deserialize_with = "angle_in")]
     pub angle: f64,
     /// Use Global Light (the document angle instead of `angle`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -376,9 +383,11 @@ pub struct Bevel {
     pub size: f64,
     /// Depth in percent (scales the highlight and shadow offset).
     pub depth: f64,
+    #[serde(deserialize_with = "angle_in")]
     pub angle: f64,
-    /// Use Global Light (the document's angle and altitude instead of the bevel's). Always saved: without the key a
-    /// bevel reads as on Use Global Light, which it starts with.
+    /// Use Global Light (the document's angle and altitude instead of the bevel's). A new bevel starts with it, but one
+    /// saved without the key has a light of its own: earlier builds left the key out for that alone.
+    #[serde(default)]
     pub global_light: bool,
     pub highlight: String,
     pub highlight_opacity: f32,
@@ -434,6 +443,7 @@ pub struct Satin {
     pub on: bool,
     pub color: String,
     pub opacity: f32,
+    #[serde(deserialize_with = "angle_in")]
     pub angle: f64,
     pub distance: f64,
     pub size: f64,
@@ -539,6 +549,7 @@ pub struct GradientFeather {
     pub on: bool,
     pub radial: bool,
     /// Degrees (linear), when no vector was dragged.
+    #[serde(deserialize_with = "angle_in")]
     pub angle: f64,
     pub start: f32,
     pub end: f32,
