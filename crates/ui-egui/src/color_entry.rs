@@ -126,6 +126,11 @@ impl EntryMode {
         }
     }
 
+    /// The decimals the mode's fields show and keep.
+    fn decimals(self) -> usize {
+        if self == EntryMode::Lab { 2 } else { 0 }
+    }
+
     /// Whether Shift moves the mode's sliders together.
     fn tandem(self) -> bool {
         matches!(self, EntryMode::Cmyk | EntryMode::Rgb | EntryMode::Lab)
@@ -210,10 +215,14 @@ fn tandem_values(mode: EntryMode, anchor: Values, i: usize, x: f64) -> Values {
     mode.within(out)
 }
 
-/// A slider drag in progress.
+/// A slider drag in progress. It belongs to the colour it began on: once the mode, the target or the target's colour is
+/// another, it shows and applies nothing for as long as the button stays down.
 #[derive(Clone, Copy)]
 struct Drag {
     mode: EntryMode,
+    /// The target and its colour when the drag began.
+    began: (egui::Id, Color),
+    ended: bool,
     channel: usize,
     /// The values the drag has reached.
     moved: Values,
@@ -222,9 +231,10 @@ struct Drag {
 }
 
 impl Drag {
-    /// The drag as of this pass: with `together` the values shown now become the anchor, without
+    /// The drag as of this pass, over `target` in `mode`: with `together` the values shown now become the anchor, without
     /// it the other channels stay where they are.
-    fn held(mut self, together: bool) -> Self {
+    fn held(mut self, mode: EntryMode, target: (egui::Id, Color), together: bool) -> Self {
+        self.ended |= (self.mode, self.began) != (mode, target);
         // The rounded values are what the user sees: a channel that shows 0 counts as 0.
         self.anchor = together.then(|| self.anchor.unwrap_or(self.moved.map(f64::round)));
         self
@@ -353,6 +363,9 @@ pub(crate) struct ColorEntry<'a> {
     pub(crate) color: Color,
     pub(crate) mode: EntryMode,
     pub(crate) options: EntryOptions,
+    /// What an edit colours, told apart from anything else the host may show here next: an edit in progress ends without
+    /// applying when this changes.
+    pub(crate) target: egui::Id,
     /// Every slider drag and step moves the sliders together, without Shift.
     pub(crate) tandem: bool,
     pub(crate) lang: &'a str,
@@ -360,7 +373,7 @@ pub(crate) struct ColorEntry<'a> {
 
 impl ColorEntry<'_> {
     pub(crate) fn show(self, ui: &mut Ui) -> EntryOutput {
-        let Self { color, mode, options, lang, .. } = self;
+        let Self { color, mode, options, target, lang, .. } = self;
         let salt = options.id_salt;
         let mut out = EntryOutput { mode_changed: mode_select(ui, lang, salt, options.modes, mode), ..Default::default() };
         let values = self.shown_values(ui);
@@ -368,7 +381,8 @@ impl ColorEntry<'_> {
         if options.hex && mode == EntryMode::Rgb {
             let shown = values.map(|v| v.round() as u8);
             let row = Field::new("HEX".to_owned()).id_salt(("color-entry-hex-row", salt)).show(ui, |ui, _| {
-                TextField::with_codec("HEX".to_owned(), Bind::given([shown[0], shown[1], shown[2]]), Hex).id_salt(("color-entry-hex", salt)).show(ui)
+                let given = Bind::given([shown[0], shown[1], shown[2]]);
+                TextField::with_codec("HEX".to_owned(), given, Hex).id_salt(("color-entry-hex", salt, target)).show(ui)
             });
             if let Some(hex) = row.inner {
                 if hex.rejected {
@@ -390,7 +404,7 @@ impl ColorEntry<'_> {
             self.alert(ui, &shown, &mut out);
         }
         if options.bar {
-            let bar = color_bar(ui, lang, salt, mode);
+            let bar = color_bar(ui, lang, salt, target, mode);
             out.edit = bar.edit.or(out.edit);
             out.mode_changed = bar.mode_changed.or(out.mode_changed);
         }
@@ -410,19 +424,21 @@ impl ColorEntry<'_> {
 
     /// The channel rows: what they entered this pass, and whether it is final.
     fn sliders(&self, ui: &mut Ui, values: Values, out: &mut EntryOutput) -> Option<(bool, Values)> {
-        let Self { mode, options: EntryOptions { id_salt: salt, .. }, lang, .. } = *self;
+        let Self { mode, options: EntryOptions { id_salt: salt, .. }, target, lang, .. } = *self;
+        let on = (target, self.color);
         let drag_id = egui::Id::unique(("color-entry-drag", salt));
         // Shift counts with the pointer on the slider only: Shift with an arrow key is a larger step.
         let (shift, pressed) = ui.input(|i| (i.modifiers.shift, i.pointer.primary_down() || i.pointer.primary_released()));
         let together = mode.tandem() && (self.tandem || shift && pressed);
-        let mut drag = ui.data(|d| d.get_temp::<Drag>(drag_id)).filter(|d| d.mode == mode).map(|d| d.held(together));
+        let mut drag = ui.data(|d| d.get_temp::<Drag>(drag_id)).map(|d| d.held(mode, on, together));
         let mut entered = None;
         let mut eventful = false;
         for (k, ch) in mode.channels().iter().enumerate() {
-            let begun = Drag { mode, channel: k, moved: values, anchor: None }.held(together);
+            let begun = Drag { mode, began: on, ended: false, channel: k, moved: values, anchor: None }.held(mode, on, together);
             // The slider dragged keeps the value its drag began with; the others follow the drag.
-            let live = drag.map_or(values, |d| d.moved);
-            let given = if drag.is_some_and(|d| d.channel == k) { values[k] } else { live[k] };
+            let running = drag.filter(|d| !d.ended);
+            let live = running.map_or(values, |d| d.moved);
+            let given = if running.is_some_and(|d| d.channel == k) { values[k] } else { live[k] };
             let (label, name) = (ch.label.to_owned(), tr(lang, ch.name));
             let shown = Row::new().id_salt(("color-entry-channel", salt, k)).show(ui, |ui, _| {
                 Text::new(label.clone()).show(ui);
@@ -438,10 +454,14 @@ impl ColorEntry<'_> {
                     .id_salt(("color-entry-slider", salt, k));
                 let slider = if ch.unit == PERCENT { slider.value_text(format!("{:.0} %", live[k])) } else { slider };
                 let slid = slider.show(ui).events;
-                let field = NumberField::new(label.clone(), Bind::given(Some(live[k].round())))
-                    .id_salt(("color-entry-field", salt, k))
+                // A field keeps the decimals it shows, so what was typed is what reads back.
+                let decimals = mode.decimals();
+                let places = 10f64.powi(i32::try_from(decimals).unwrap_or(0));
+                let field = NumberField::new(label.clone(), Bind::given(Some((live[k] * places).round() / places)))
+                    .id_salt(("color-entry-field", salt, k, target))
                     .range(ch.min..=ch.max)
-                    .fixed_decimals(0);
+                    .commit_decimals(decimals);
+                let field = if decimals == 0 { field.fixed_decimals(0) } else { field.max_decimals(decimals) };
                 let field = match ch.unit {
                     Some(unit) => field.unit_kind(unit),
                     None => field,
@@ -455,11 +475,21 @@ impl ColorEntry<'_> {
                     EditEvent::Begin { .. } => drag = Some(begun),
                     EditEvent::Update { value, .. } => {
                         let d = drag.get_or_insert(begun);
-                        d.step(value);
-                        entered = Some((false, d.moved));
+                        if !d.ended {
+                            d.step(value);
+                            entered = Some((false, d.moved));
+                        }
                     }
-                    EditEvent::Commit { after, .. } | EditEvent::Set { after, .. } => {
+                    EditEvent::Commit { after, .. } => {
                         let mut d = drag.take().unwrap_or(begun);
+                        if !d.ended {
+                            d.step(after);
+                            entered = Some((true, d.moved));
+                        }
+                    }
+                    // One step on the colour shown: a key, the wheel, or a press and release in one pass.
+                    EditEvent::Set { after, .. } => {
+                        let mut d = begun;
                         d.step(after);
                         entered = Some((true, d.moved));
                     }
@@ -482,7 +512,7 @@ impl ColorEntry<'_> {
             drag = None;
         }
         // A drag held still, or one in which only Shift changed, still shows where it is.
-        if let Some(d) = drag.filter(|_| entered.is_none()) {
+        if let Some(d) = drag.filter(|d| !d.ended && entered.is_none()) {
             entered = Some((false, d.moved));
         }
         ui.data_mut(|d| match drag {
@@ -550,15 +580,15 @@ const BAR_HEIGHT: f32 = 36.0;
 
 /// The colour bar, hue across and light to dark down. A click or drag picks for the fill or stroke in
 /// front, with Alt for the other one; a Shift-click asks for the next mode and picks nothing. In CMYK
-/// mode the bar shows and picks printable colours.
-pub(crate) fn color_bar(ui: &mut Ui, lang: &str, salt: &'static str, mode: EntryMode) -> EntryOutput {
+/// mode the bar shows and picks printable colours. A drag ends without picking when `target` ([`ColorEntry::target`]) changes.
+pub(crate) fn color_bar(ui: &mut Ui, lang: &str, salt: &'static str, target: egui::Id, mode: EntryMode) -> EntryOutput {
     let shown = Row::new().id_salt(("color-entry-bar-row", salt)).fill_width().least_height(LeastHeight::Points(BAR_HEIGHT)).show(ui, |ui, _| {
         let ramp =
             ColorRamp::new(tr(lang, "Color spectrum").to_owned(), RampKind::Spectrum, Bind::given(RampPick::new(Srgba::rgb(0.0, 0.0, 0.0), false)))
                 .boxes(false)
                 .kind_name(tr(lang, mode.name()).to_owned())
                 .tooltip(tr(lang, "Click to pick; Shift-click to change colour model; Alt-click to set the other box").to_owned())
-                .id_salt(("color-entry-bar", salt))
+                .id_salt(("color-entry-bar", salt, target))
                 .sizing(Sizing::Fill);
         let ramp = if mode == EntryMode::Cmyk {
             let cms = cms::active();
@@ -573,7 +603,7 @@ pub(crate) fn color_bar(ui: &mut Ui, lang: &str, salt: &'static str, mode: Entry
         return EntryOutput { mode_changed: Some(mode.next()), ..Default::default() };
     }
     let pick = ramp.edit.events.committed();
-    EntryOutput { edit: pick.map(|p| EntryEdit::BarClick { color: bar_color(mode, p.color), other: p.other }), ..Default::default() }
+    EntryOutput { edit: pick.map(|p| EntryEdit::BarClick { color: screen_color(mode, p.color), other: p.other }), ..Default::default() }
 }
 
 /// The closest colour to `shown` that prints, on screen.
@@ -588,8 +618,9 @@ fn printable(cms: &cms::Cms, shown: Srgba) -> Srgba {
     }
 }
 
-/// A colour picked off the screen in the steps the fields of `mode` show: inks in CMYK mode, else RGB.
-fn bar_color(mode: EntryMode, picked: Srgba) -> Color {
+/// The document colour that shows as `picked`, a colour of the screen, in the steps the fields of `mode` show: inks in
+/// CMYK mode, else the document's own RGB numbers.
+pub(crate) fn screen_color(mode: EntryMode, picked: Srgba) -> Color {
     let cms = cms::active();
     let shown = [picked.r, picked.g, picked.b].map(|v| v.clamp(0.0, 1.0));
     if mode == EntryMode::Cmyk {
@@ -658,16 +689,24 @@ mod tests {
     /// they have then.
     #[test]
     fn shift_counts_from_when_it_goes_down_and_until_it_is_let_go() {
-        let mut d = Drag { mode: EntryMode::Cmyk, channel: 0, moved: [20.0, 40.0, 10.0, 0.0], anchor: None }.held(true);
+        let (mode, on) = (EntryMode::Cmyk, (egui::Id::unique("a target"), Color::BLACK));
+        let d = Drag { mode, began: on, ended: false, channel: 0, moved: [20.0, 40.0, 10.0, 0.0], anchor: None };
+        let mut d = d.held(mode, on, true);
         d.step(40.0);
         let together = d.moved;
         assert!(together[1] > 40.0 && together[2] > 10.0);
-        d = d.held(false);
+        d = d.held(mode, on, false);
         d.step(10.0);
         assert_eq!(d.moved[1..], together[1..], "the slider moves alone");
-        d = d.held(true);
+        d = d.held(mode, on, true);
         d.step(5.0);
         assert_eq!(d.moved, [5.0, together[1] / 2.0, together[2] / 2.0, 0.0]);
+        // Anything else under the pointer ends it, and it stays ended when the first target comes back.
+        let others = [(mode, (egui::Id::unique("another"), Color::BLACK)), (mode, (on.0, Color::WHITE)), (EntryMode::Rgb, on)];
+        for (mode, target) in others {
+            assert!(d.held(mode, target, false).held(EntryMode::Cmyk, on, false).ended, "{mode:?} {target:?}");
+        }
+        assert!(!d.held(mode, on, false).ended);
     }
 
     #[test]

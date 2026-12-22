@@ -133,6 +133,115 @@ fn typed_lab_values_are_stored_and_held_to_their_ranges() {
 }
 
 #[test]
+fn a_fractional_lab_value_reads_back_as_typed() {
+    let mut h = panel(Color::lab(50.0, 0.0, 0.0), "lab");
+    type_in(&mut h, "L", "60.5");
+    assert_eq!(fill(&h), Color::lab(60.5, 0.0, 0.0));
+    assert_eq!(h.get_by_role_and_label(Role::SpinButton, "L").accesskit_node().numeric_value(), Some(60.5));
+    type_in(&mut h, "L", "61");
+    assert_eq!(fill(&h), Color::lab(61.0, 0.0, 0.0));
+}
+
+/// A stop edited in a document whose RGB isn't sRGB holds the document's numbers as typed, and no other stop moves.
+#[test]
+fn a_gradient_stop_keeps_the_rgb_values_typed_in_a_wide_gamut_document() {
+    let _settings = designcraft_engine::colormgmt::lock_settings();
+    let mut app = app_with_frame();
+    app.run("color.assignProfiles", json!({"rgb": designcraft_color::cms::ADOBE_RGB})).unwrap();
+    let last = Color::rgb(0.2, 0.6, 0.3);
+    let stops = json!([{"location": 0, "color": Color::rgb(0.8, 0.4, 0.2)}, {"location": 100, "color": last}]);
+    app.run("object.gradient", json!({"stops": stops})).unwrap();
+    app.run("app.colorEntryMode", json!({"mode": "rgb"})).unwrap();
+    let mut h = harness(app, vec![color_panel as Panel]);
+    type_in(&mut h, "R", "58");
+    let st = h.state().app.session.active().unwrap();
+    let name = &st.doc.item(st.selection.items[0]).unwrap().fill.swatch;
+    let g = designcraft_color::swatch::resolve_gradient(&st.doc.swatches, name).unwrap();
+    let near = |got: Color, want: [f32; 3]| matches!(got, Color::Rgb { r, g, b } if [r, g, b].iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-3));
+    assert!(near(g.stops[0].color, [58.0 / 255.0, 0.4, 0.2]), "the stop typed: {:?}", g.stops[0].color);
+    assert!(near(g.stops[1].color, [0.2, 0.6, 0.3]), "the other stop: {:?}", g.stops[1].color);
+}
+
+/// A drag ends without applying when the selection becomes another object, even one that shows the same number on the
+/// slider dragged, and when the colour under it changes.
+#[test]
+fn a_drag_applies_nothing_to_a_colour_it_did_not_begin_on() {
+    let mut h = panel(Color::cmyk(0.2, 0.4, 0.6, 0.0), "cmyk");
+    let app = &mut h.state_mut().app;
+    let a = app.session.active().unwrap().selection.items[0].0;
+    let b = app.run("frame.create", json!({"rect": [320, 72, 500, 300], "content": "unassigned"})).unwrap()["id"].clone();
+    app.run("selection.set", json!({"ids": [b]})).unwrap();
+    app.run("object.color", json!({"color": Color::cmyk(0.9, 0.1, 0.0, 0.0)})).unwrap();
+    for (command, params) in [("selection.set", json!({"ids": [b]})), ("object.color", json!({"color": Color::cmyk(0.5, 0.5, 0.0, 0.0), "ids": [a]}))]
+    {
+        h.state_mut().app.run("selection.set", json!({"ids": [a]})).unwrap();
+        steps(&mut h, 2);
+        let track = rect_of(&h, Role::Slider, "Black CMYK");
+        let at = |x: f32| egui::pos2(track.left() + track.width() * x, track.center().y);
+        event(&mut h, Event::PointerMoved(at(0.02)));
+        button(&mut h, at(0.02), true, Modifiers::NONE);
+        event(&mut h, Event::PointerMoved(at(0.3)));
+        h.state_mut().app.run(command, params).unwrap();
+        let (now, undo) = (fill(&h), undo_len(&h));
+        event(&mut h, Event::PointerMoved(at(0.4)));
+        button(&mut h, at(0.4), false, Modifiers::NONE);
+        steps(&mut h, 3);
+        assert_eq!((fill(&h), undo_len(&h)), (now, undo), "after {command}");
+    }
+    // The colour bar's drag too.
+    h.state_mut().app.run("selection.set", json!({"ids": [a]})).unwrap();
+    steps(&mut h, 2);
+    let at = on_bar(&h);
+    event(&mut h, Event::PointerMoved(at));
+    button(&mut h, at, true, Modifiers::NONE);
+    event(&mut h, Event::PointerMoved(at + egui::vec2(20.0, 0.0)));
+    h.state_mut().app.run("selection.set", json!({"ids": [b]})).unwrap();
+    let (now, undo) = (fill(&h), undo_len(&h));
+    event(&mut h, Event::PointerMoved(at + egui::vec2(30.0, 0.0)));
+    button(&mut h, at + egui::vec2(30.0, 0.0), false, Modifiers::NONE);
+    steps(&mut h, 3);
+    assert_eq!((fill(&h), undo_len(&h)), (now, undo), "the colour bar");
+}
+
+/// Escape gives up a slider drag, and an HSB colour taken to grey keeps its hue for the way back.
+#[test]
+fn escape_ends_a_drag_and_a_grey_keeps_its_hue() {
+    let mut h = panel(Color::from_hsb(200.0, 0.8, 0.7), "hsb");
+    let (before, undo) = (fill(&h), undo_len(&h));
+    let track = rect_of(&h, Role::Slider, "Saturation HSB");
+    let at = |x: f32| egui::pos2(track.left() + track.width() * x, track.center().y);
+    event(&mut h, Event::PointerMoved(at(0.8)));
+    button(&mut h, at(0.8), true, Modifiers::NONE);
+    event(&mut h, Event::PointerMoved(at(0.3)));
+    key(&mut h, Key::Escape, Modifiers::NONE);
+    button(&mut h, at(0.3), false, Modifiers::NONE);
+    steps(&mut h, 3);
+    assert_eq!((fill(&h), undo_len(&h)), (before, undo));
+    type_in(&mut h, "S", "0");
+    let [r, g, b] = fill(&h).to_rgb();
+    assert!(r == g && g == b, "a grey: {r} {g} {b}");
+    type_in(&mut h, "S", "50");
+    assert!((fill(&h).to_hsb()[0] - 200.0).abs() < 1.0, "{:?}", fill(&h).to_hsb());
+}
+
+/// With table cells selected the panel colours their fill.
+#[test]
+fn a_typed_value_colours_the_selected_cells() {
+    let mut app = app_with_frame();
+    app.run("frame.create", json!({"rect": [72, 320, 400, 600], "content": "text", "caret": true})).unwrap();
+    let made = app.run("table.insert", json!({"rows": 2, "cols": 2})).unwrap();
+    app.run("table.select", json!({"story": made["story"], "table": made["table"], "rows": [0, 0], "cols": [0, 1]})).unwrap();
+    app.run("object.color", json!({"color": Color::cmyk(0.2, 0.0, 0.0, 0.0), "cells": true})).unwrap();
+    app.run("app.colorEntryMode", json!({"mode": "cmyk"})).unwrap();
+    let mut h = harness(app, vec![color_panel as Panel]);
+    type_in(&mut h, "M", "70");
+    let app = &mut h.state_mut().app;
+    let name = crate::panels::color_target(app).unwrap().0;
+    let got = app.session.active().unwrap().doc.resolve_color(&name, 1.0);
+    assert!(matches!(got, Some(Color::Cmyk { c, m, .. }) if (c - 0.2).abs() < 1e-3 && (m - 0.7).abs() < 1e-3), "{got:?}");
+}
+
+#[test]
 fn the_gamut_alert_takes_the_closest_printable_colour() {
     let _settings = designcraft_engine::colormgmt::lock_settings();
     let green = Color::rgb(0.0, 1.0, 0.0);
@@ -141,9 +250,13 @@ fn the_gamut_alert_takes_the_closest_printable_colour() {
         h.query_by(|n| n.role() == Role::Button && n.label().is_some_and(|l| l.starts_with("Out of gamut"))).map(|n| n.rect())
     };
     let at = alert(&h).expect("pure green can't be printed").center();
+    // What assistive technology is told: the alert when it appears, the new colour once the alert is used.
+    let said = |h: &mut Harness<'_, State>| h.state_mut().app.ui.status_announce.take().unwrap_or_default();
+    assert!(said(&mut h).contains("printable gamut"));
     let nearest = h.state_mut().app.run("color.gamut", json!({"color": green})).unwrap()["nearest"].clone();
     click_at(&mut h, at);
     assert_eq!(json!(fill(&h)), nearest);
+    assert!(said(&mut h).starts_with("Fill colour changed to C="));
     assert_eq!(mode(&h), "cmyk");
     assert!(alert(&h).is_none(), "the printable colour raises no alert");
     h.state_mut().app.run("edit.undo", json!({})).unwrap();

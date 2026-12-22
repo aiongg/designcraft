@@ -101,6 +101,17 @@ fn no_conversion(warnings: &[String]) {
 }
 
 #[test]
+fn a_spot_defined_in_lab_shades_with_process_inks() {
+    let mut d = document(&[(Ok("Gold"), 0.0), (Err(Color::cmyk(1.0, 0.0, 0.0, 0.0)), 1.0)], 0.5);
+    let gold = d.swatches.iter_mut().find(|s| s.name == "Gold").unwrap();
+    gold.value = SwatchValue::Color { color: Color::lab(75.0, 10.0, 60.0), color_type: ColorType::Spot };
+    let (shadings, warnings) = export(&d, Standard::PdfX4);
+    no_conversion(&warnings);
+    assert_eq!(shadings[0].family, "DeviceN");
+    assert!(shadings[0].colorants.iter().any(|c| c == "Gold"), "{:?}", shadings[0].colorants);
+}
+
+#[test]
 fn a_spot_to_paper_gradient_is_a_separation_shading() {
     for standard in [Standard::None, Standard::PdfX4] {
         let (shadings, warnings) = export(&document(&[(Ok("Gold"), 0.0), (Ok("[Paper]"), 1.0)], 0.5), standard);

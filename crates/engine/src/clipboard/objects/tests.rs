@@ -448,3 +448,28 @@ fn grey_is_light_in_the_payload_and_ink_in_the_document() {
     let co::Paint::Solid(s) = &p.fills[0] else { panic!("a solid fill: {:?}", p.fills) };
     assert_eq!((s.colour.space, s.colour.components.as_slice()), (co::ColourSpace::Gray, [0.0].as_slice()), "full ink is black");
 }
+
+/// A gradient of Lab stops stays Lab; beside a CMYK stop a Lab one takes the inks the document prints it in.
+#[test]
+fn a_gradient_keeps_lab_stops_or_gives_them_the_documents_inks() {
+    let _settings = crate::colormgmt::lock_settings();
+    let (vivid, dark) = (Color::lab(70.0, 80.0, 60.0), Color::lab(20.0, -10.0, 5.0));
+    let ink = Color::cmyk(0.0, 0.2, 0.9, 0.0);
+    let sent = |stops: [Color; 2]| {
+        let mut d = Document::new(&NewDocument::default());
+        let stops = vec![GradientStop::new(0.0, stops[0]), GradientStop::new(1.0, stops[1])];
+        d.swatches.push(swatch("Fade", SwatchValue::Gradient { gradient: Gradient { kind: GradientKind::Linear, stops } }));
+        let mut it = item(&mut d, Shape::Rectangle, shapes::rectangle(Rect::new(0.0, 0.0, 10.0, 10.0)), Affine::IDENTITY);
+        it.fill = Fill::swatch("Fade");
+        d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
+        let payload = to_objects(&ClipSnapshot { doc: Arc::new(d), origin: 0.0, copy: None }, &designcraft_compose::Cache::new());
+        let (pasted, _) = round_trip(&payload);
+        let g = designcraft_color::swatch::resolve_gradient(&pasted.swatches, &items(&pasted)[0].fill.swatch).unwrap();
+        [g.stops[0].color, g.stops[1].color]
+    };
+    assert_eq!(sent([vivid, dark]), [vivid, dark]);
+    let [Color::Cmyk { c, m, y, k }, other] = sent([dark, ink]) else { panic!("one colour space") };
+    let printed = dark.to_cmyk_managed(designcraft_color::cms::active_settings().intent);
+    assert!([c, m, y, k].iter().zip(printed).all(|(a, b)| (a - b).abs() < 1e-3), "{:?} for {printed:?}", [c, m, y, k]);
+    assert!(matches!(other, Color::Cmyk { .. }));
+}
