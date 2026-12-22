@@ -1,5 +1,6 @@
 //! What the Links panel reads and runs: details, paths, metadata, lists of graphics, Go To.
 
+use designcraft_doc::{Shape, SpreadRef};
 use designcraft_geom::Affine;
 
 use super::*;
@@ -195,6 +196,9 @@ fn path_text_gives_the_stored_path_in_each_form() {
             ("/p.png", ["/p.png", "/p.png", "/"]),
             // A `\` is part of a name here.
             (r"/home/u/a\b.png", [r"/home/u/a\b.png", r"/home/u/a\b.png", "/home/u"]),
+            // As imported documents store them.
+            ("file:///home/u/my%20art/p.png", ["/home/u/my art/p.png", "/home/u/my art/p.png", "/home/u/my art"]),
+            ("file:///C:/jobs/q.png", ["C:/jobs/q.png", r"C:\jobs\q.png", r"C:\jobs"]),
             ("art/p.png", ["art/p.png", "art/p.png", "art"]),
         ]);
     }
@@ -239,6 +243,8 @@ fn path_text_gives_the_stored_path_in_each_form() {
             link(&mut s, relative);
             assert_eq!(forms(&mut s)[0].as_deref(), Ok("/home/u/doc/art/p.png"), "resolved against the document's folder");
         }
+        link(&mut s, "../art/p.png");
+        assert_eq!(forms(&mut s)[0].as_deref(), Ok("/home/u/art/p.png"), "out of the document's folder");
     }
     if cfg!(windows) {
         s.doc_mut().unwrap().path = Some(r"C:\jobs\book.designcraft".into());
@@ -283,7 +289,7 @@ fn a_list_of_graphics_is_updated_embedded_and_unembedded_as_one_step() {
             (json!({"assets": a.0}), "list of ids"),
             (json!({"assets": [c.0], "asset": c.0}), "can't be given with"),
             // Null is not given: the list alone counts, and is refused for what it holds.
-            (json!({"assets": [999_999], "asset": null, "story": null}), "no such graphic"),
+            (json!({"assets": [999_999], "asset": null}), "no such graphic"),
         ] {
             let e = error(&mut s, command, params);
             assert!(e.contains(why), "{command}: {e}");
@@ -348,6 +354,10 @@ fn listed_graphics_and_text_files_update_together_or_not_at_all() {
         (json!({"assets": [a, 999_999], "stories": [t]}), "no such graphic"),
         (json!({"assets": [a], "stories": [t, 999_999]}), "no such story"),
         (json!({"assets": [a], "stories": [t, plain]}), "isn't linked"),
+        (json!({"asset": 999_999}), "no such graphic"),
+        (json!({"story": 999_999}), "no such story"),
+        (json!({"story": plain}), "isn't linked"),
+        (json!({"asset": a, "story": 999_999}), "no such story"),
         (json!({"stories": []}), "empty"),
         (json!({"stories": t}), "list of ids"),
         (json!({"assets": [a], "stories": ["t"]}), "list of ids"),
@@ -380,14 +390,15 @@ fn a_null_id_is_not_given() {
     let mut s = session(json!({}));
     let id = place_bytes(&mut s, "p.png", &png(10, 10)).1;
     for command in ["links.info", "links.goTo", "links.metadata"] {
-        s.execute(command, &json!({"asset": id.0, "item": null, "story": null})).unwrap();
+        s.execute(command, &json!({"asset": id.0, "item": null})).unwrap();
         let e = error(&mut s, command, json!({"asset": null, "item": null}));
         assert!(e.contains("give exactly one"), "{command}: {e}");
         let e = error(&mut s, command, json!({"asset": id.0, "item": "p"}));
         assert!(e.contains("integer id"), "{command}: {e}");
     }
+    s.execute("links.info", &json!({"asset": id.0, "story": null})).unwrap();
     for command in ["links.embed", "links.unembed"] {
-        let e = error(&mut s, command, json!({"asset": null, "assets": null, "story": null}));
+        let e = error(&mut s, command, json!({"asset": null, "assets": null}));
         assert!(e.contains("missing asset"), "{command}: {e}");
     }
     let missing = json!({"extension": "tif", "assets": null});
@@ -502,8 +513,8 @@ fn go_to_reaches_graphics_in_text() {
     let selection = s.doc().unwrap().selection.clone();
     assert!(error(&mut s, "links.goTo", json!({"asset": 999_999})).contains("the graphic isn't placed"));
     assert_eq!(s.doc().unwrap().selection, selection);
-    for command in ["links.relink", "links.unlink"] {
-        assert!(error(&mut s, command, json!({"item": shown.0, "path": "x.png"})).contains("anchored in text"), "{command}");
+    for (command, params) in [("links.relink", json!({"item": shown.0, "path": "x.png"})), ("links.unlink", json!({"item": shown.0}))] {
+        assert!(error(&mut s, command, params).contains("anchored in text"), "{command}");
     }
 }
 
@@ -635,4 +646,169 @@ fn a_graphic_in_an_endnote_is_a_placement_without_a_page() {
         let r = s.execute("links.goTo", &params).unwrap();
         assert_eq!((&r["ids"], &r["overset"]), (&json!([frame]), &json!(true)), "{params}: {r}");
     }
+}
+
+/// A graphic placed from `bytes` written to `name` in `dir`, its link checked.
+#[cfg(not(target_arch = "wasm32"))]
+fn place_file(s: &mut Session, dir: &TempDir, name: &str, bytes: &[u8]) -> (ItemId, AssetId) {
+    let path = dir.0.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    set_age(&path, 60);
+    s.execute("selection.set", &json!({"ids": []})).unwrap();
+    let r = s.execute("file.place", &json!({"path": path.to_string_lossy(), "x": 72, "y": 72})).unwrap();
+    crate::cmd::native_links::wait(s);
+    (ItemId(r["id"].as_u64().unwrap()), AssetId(r["asset"].as_u64().unwrap()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn undo_steps(s: &Session) -> usize {
+    s.doc().unwrap().history.undo.len()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn width(s: &Session, id: AssetId) -> u32 {
+    asset_of(s, id).pixels.unwrap().0
+}
+
+/// The text frame's own bounds are on the left page; its group moves it onto the right one, where its text and the
+/// graphic anchored in it show.
+#[test]
+fn a_graphic_anchored_in_a_frame_of_a_moved_group_is_on_the_page_it_shows_on() {
+    let mut s = session(json!({"pages": 3, "facingPages": true}));
+    let created = s.execute("frame.create", &json!({"rect": [72, 72, 300, 300], "content": "text", "text": "Words before and after."})).unwrap();
+    let (frame, story) = (ItemId(created["id"].as_u64().unwrap()), created["story"].as_u64().unwrap());
+    let (dot, asset) = place_bytes(&mut s, "dot.png", &png(10, 10));
+    s.execute("anchored.insert", &json!({"ids": [dot.0], "story": story, "pos": 5})).unwrap();
+    s.edit(|d, _| {
+        let mut host = (*d.take_item(frame)?).clone();
+        let (left, right) = {
+            let spread = &d.spreads[1];
+            assert_eq!(spread.pages.len(), 2, "the test needs a two-page spread");
+            (spread.pages[0].clone(), spread.pages[1].clone())
+        };
+        let centre = host.bounds().center().x;
+        host.xf = Affine::translate((left.x + left.width / 2.0 - centre, 0.0)) * host.xf;
+        let mut group = Item::new(ItemId(d.alloc()), host.layer, Shape::Group, Default::default());
+        group.xf = Affine::translate((right.x - left.x, 0.0));
+        group.content = Content::Group { items: vec![Arc::new(host)] };
+        d.spread_mut(SpreadRef::Doc(1)).unwrap().items.push(Arc::new(group));
+        Ok(())
+    })
+    .unwrap();
+    let used = row(&mut s, asset)["uses"][0].clone();
+    assert_eq!((&used["anchored"], &used["pageIndex"]), (&json!(true), &json!(2)), "{used}");
+    assert!(used.get("pasteboard").is_none(), "{used}");
+}
+
+/// Modified, missing and embedded graphics in one list: Update takes the modified one in one step that undo and redo
+/// carry whole; Embed takes all or none.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_mixed_list_updates_the_modified_one_and_embeds_all_or_none() {
+    let dir = TempDir::new("mixed");
+    let mut s = session(json!({}));
+    let (_, changed) = place_file(&mut s, &dir, "changed.png", &png(10, 10));
+    let (_, gone) = place_file(&mut s, &dir, "gone.png", &png(11, 10));
+    let (_, fine) = place_file(&mut s, &dir, "fine.png", &png(12, 10));
+    let (_, embedded) = place_bytes(&mut s, "embedded.png", &png(13, 10));
+    std::fs::write(dir.0.join("changed.png"), png(20, 10)).unwrap();
+    std::fs::remove_file(dir.0.join("gone.png")).unwrap();
+    let list = json!({"assets": [embedded.0, gone.0, changed.0, fine.0]});
+    let steps = undo_steps(&s);
+
+    let r = s.execute("links.update", &list).unwrap();
+    assert_eq!((&r["updated"], undo_steps(&s)), (&json!(1), steps + 1), "{r}");
+    assert_eq!([changed, gone, fine, embedded].map(|id| width(&s, id)), [20, 11, 12, 13]);
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(width(&s, changed), 10);
+    s.execute("edit.redo", &json!({})).unwrap();
+    assert_eq!(width(&s, changed), 20);
+
+    let before = Arc::clone(&s.doc().unwrap().doc);
+    let steps = undo_steps(&s);
+    let e = s.execute("links.embed", &json!({"assets": [fine.0, gone.0]})).unwrap_err().to_string();
+    assert!(e.contains("gone.png") && e.contains("missing"), "{e}");
+    assert!(Arc::ptr_eq(&before, &s.doc().unwrap().doc) && undo_steps(&s) == steps, "nothing was embedded");
+}
+
+/// Two graphics of one name go into the folder as two files; doing it again after an undo writes no third.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn unembed_gives_graphics_of_one_name_a_file_each_and_reuses_them() {
+    let dir = TempDir::new("same-name");
+    let mut s = session(json!({}));
+    let ids = [10, 11].map(|w| place_bytes(&mut s, "a.png", &png(w, 10)).1);
+    assert_ne!(ids[0], ids[1]);
+    let params = json!({"assets": [ids[0].0, ids[1].0], "dir": dir.0.to_string_lossy()});
+    let steps = undo_steps(&s);
+    for round in ["first", "again"] {
+        let r = s.execute("links.unembed", &params).unwrap();
+        for (at, w) in [10, 11].into_iter().enumerate() {
+            let path = r["paths"][at]["path"].as_str().unwrap();
+            assert_eq!(std::fs::read(path).unwrap(), png(w, 10), "{round}: {path}");
+            assert_eq!(row(&mut s, ids[at])["status"], "ok", "{round}");
+        }
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 2, "{round}");
+        assert_eq!(undo_steps(&s), steps + 1, "{round}");
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert!(ids.iter().all(|id| asset_of(&s, *id).storage == Storage::Embedded), "{round}");
+    }
+}
+
+/// The picture of a table cell shares its graphic with an object on the page: both are uses, and Unlink of the object
+/// leaves the cell's picture linked.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn unlinking_an_object_leaves_a_cell_picture_of_the_same_graphic_linked() {
+    let dir = TempDir::new("cell-shared");
+    let mut s = session(json!({}));
+    let created = s.execute("frame.create", &json!({"rect": [36, 36, 400, 300], "content": "text"})).unwrap();
+    let story = created["story"].as_u64().unwrap();
+    s.execute("text.insert", &json!({"text": "Intro"})).unwrap();
+    let table = s.execute("table.insert", &json!({"rows": 1, "cols": 2})).unwrap()["table"].as_u64().unwrap();
+    let base64 = super::super::super::file::base64_encode(&png(14, 10));
+    s.execute("table.placeGraphic", &json!({"story": story, "table": table, "row": 0, "col": 1, "base64": base64, "name": "cell.png"})).unwrap();
+    let (item, asset) = place_file(&mut s, &dir, "shared.png", &png(10, 10));
+    s.edit(|d, _| {
+        let st = d.story_mut(StoryId(story)).unwrap();
+        let cells = &mut Arc::make_mut(st.tables.get_mut(&table).unwrap()).cells;
+        cells.iter_mut().find_map(|c| c.graphic.as_mut()).unwrap().asset = asset;
+        Ok(())
+    })
+    .unwrap();
+    let uses = row(&mut s, asset)["uses"].clone();
+    let ids: Vec<&Value> = uses.as_array().unwrap().iter().map(|u| &u["id"]).collect();
+    assert_eq!(ids, [&json!(item.0), &Value::Null], "{uses}");
+
+    let steps = undo_steps(&s);
+    let own = AssetId(s.execute("links.unlink", &json!({"item": item.0})).unwrap()["asset"].as_u64().unwrap());
+    assert_eq!(undo_steps(&s), steps + 1);
+    assert_ne!(own, asset);
+    assert!(asset_of(&s, own).link.is_none() && asset_of(&s, asset).link.is_some());
+    let left = row(&mut s, asset)["uses"].clone();
+    assert!(left.as_array().unwrap().len() == 1 && left[0]["id"].is_null(), "{left}");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(row(&mut s, asset)["uses"].as_array().unwrap().len(), 2);
+}
+
+/// What the bytes say follows them through an update that changes the kind of file, and back through undo.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn details_follow_the_bytes_through_update_and_undo() {
+    let cmyk = export("file.exportJpeg", json!({"ppi": 300, "colorSpace": "cmyk"}));
+    let dir = TempDir::new("details");
+    let mut s = session(json!({}));
+    let (_, id) = place_file(&mut s, &dir, "photo.png", &png(10, 10));
+    let said = |s: &mut Session| {
+        let info = s.execute("links.info", &json!({"asset": id.0})).unwrap();
+        ["type", "colorSpace", "actualPpi"].map(|key| info[key].clone())
+    };
+    let first = said(&mut s);
+    assert_eq!(first, [json!("PNG"), json!("RGB"), Value::Null]);
+    std::fs::write(dir.0.join("photo.png"), &cmyk).unwrap();
+    assert_eq!(said(&mut s), first, "the document's bytes, not the file's newer ones");
+    s.execute("links.update", &json!({"asset": id.0})).unwrap();
+    assert_eq!(said(&mut s), [json!("JPEG"), json!("CMYK"), json!([300.0, 300.0])]);
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(said(&mut s), first);
 }

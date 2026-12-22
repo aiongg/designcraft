@@ -6,7 +6,7 @@ mod general;
 mod image;
 mod layers;
 #[cfg(test)]
-pub(super) mod option_tests;
+pub(crate) mod option_tests;
 mod preview;
 mod relink;
 
@@ -236,10 +236,8 @@ fn numbered(app: &mut DesignApp, mut fields: Map<String, Value>) -> Dialog {
 /// of them has.
 pub(crate) fn placed_page_dialog(app: &mut DesignApp) -> Result<Dialog, String> {
     let info = app.session.execute("object.pdfPageInfo", &json!({})).map_err(|e| e.to_string())?;
-    let (ids, target, revision) = match app.session.active() {
-        Some(d) => (d.selection.items.iter().map(|id| id.0).collect::<Vec<_>>(), Some(d.uid), Some(d.revision)),
-        None => (Vec::new(), None, None),
-    };
+    let mut fields = placements::fields(app);
+    let ids: Vec<Value> = fields.get("ids").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut pages = info["pages"].as_u64().unwrap_or(1);
     for id in &ids {
         match app.session.execute("object.pdfPageInfo", &json!({"id": id})) {
@@ -256,13 +254,17 @@ pub(crate) fn placed_page_dialog(app: &mut DesignApp) -> Result<Dialog, String> 
         Some(Source::Bytes { name: asset.name.clone(), bytes: asset.data.load().ok()? })
     });
     app.import_preview = Some(Preview::new(job, shown));
-    Ok(Dialog::new(
-        ID,
-        json!({
-            "replace": true, "page": info["page"].as_u64().unwrap_or(1).to_string(), "pages": pages, "crop": info["crop"],
-            "artboards": info["artboards"], "ids": ids, "target": target, "revision": revision, JOB: job,
-        }),
-    ))
+    let page = info["page"].as_u64().unwrap_or(1).to_string();
+    let own = [
+        ("replace", json!(true)),
+        ("page", json!(page)),
+        ("pages", json!(pages)),
+        ("crop", info["crop"].clone()),
+        ("artboards", info["artboards"].clone()),
+        (JOB, json!(job)),
+    ];
+    fields.extend(own.map(|(key, value)| (key.to_string(), value)));
+    Ok(Dialog::new(ID, Value::Object(fields)))
 }
 
 /// Frees the preview, with its copy of the file, once its dialog is gone.

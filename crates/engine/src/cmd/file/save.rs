@@ -28,7 +28,7 @@ pub(super) fn file_save(s: &mut Session, p: &Value) -> Result<Value> {
     // Prepare paths for the destination without changing the live document until persistence succeeds.
     let destination = std::path::Path::new(&path);
     let from = st.path.as_deref().map(std::path::Path::new);
-    let linked = crate::cmd::native_links::for_destination(&st.doc, from, destination);
+    let linked = crate::cmd::native_links::for_save(&st.doc, from);
     let links_changed = linked.is_some();
     let mut saved = linked.unwrap_or_else(|| (*st.doc).clone());
     let title_changed = title_from_path(destination).is_some_and(|title| {
@@ -95,7 +95,7 @@ pub(super) fn file_save_a_copy(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
     let destination = std::path::Path::new(&path);
     let from = st.path.as_deref().map(std::path::Path::new);
-    let mut copy = crate::cmd::native_links::for_destination(&st.doc, from, destination).unwrap_or_else(|| (*st.doc).clone());
+    let mut copy = crate::cmd::native_links::for_save(&st.doc, from).unwrap_or_else(|| (*st.doc).clone());
     if let Some(title) = title_from_path(destination) {
         copy.title = title;
     }

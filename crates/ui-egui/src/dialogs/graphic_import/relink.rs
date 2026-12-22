@@ -88,13 +88,13 @@ pub(super) fn fresh(app: &DesignApp, graphic: &Value, source: &Source, info: Val
         return None;
     }
     let document = app.session.active()?;
-    let (target, revision) = (document.uid, document.revision);
+    let (target, graphics) = (document.uid, placements::graphics(document, graphic));
     let choices = Old::of(&document.doc, graphic)?.choices(&info);
     let mut d = place_dialog(&app.ui.place_options, source, info, Some(target));
     d.fields.extend(choices);
     note_opened(&mut d);
     d.fields.insert(GRAPHIC.into(), graphic.clone());
-    d.fields.insert("revision".into(), json!(revision));
+    d.fields.insert(placements::GRAPHICS.into(), graphics);
     Some(d)
 }
 
@@ -126,7 +126,7 @@ pub(crate) fn ask_relink(app: &mut DesignApp, graphic: &Value, source: &Source) 
 pub(super) fn scripted(app: &mut DesignApp, fields: &Map<String, Value>) -> Option<Dialog> {
     let source = Source::Path(fields.get("path")?.as_str()?.to_string());
     let mut d = dialog(app, fields.get(GRAPHIC)?, &source)?;
-    let own = ["info", "target", "revision", OPENED, JOB];
+    let own = ["info", "target", placements::GRAPHICS, OPENED, JOB];
     d.fields.extend(fields.iter().filter(|(key, _)| !own.contains(&key.as_str())).map(|(key, value)| (key.clone(), value.clone())));
     hold(app, &mut d, source);
     Some(d)
@@ -209,7 +209,7 @@ mod tests {
     }
 
     /// The dialog opens on the page, crop and paper the graphic has, or on page 1 when the file lacks the page. OK relinks
-    /// in one step; Cancel, and OK after the document or the file changed, relink nothing. With the switch off nothing is
+    /// in one step; Cancel, and OK after the graphic or the file changed, relink nothing. With the switch off nothing is
     /// asked.
     #[test]
     fn a_relink_opens_on_what_the_graphic_has() {
@@ -240,11 +240,13 @@ mod tests {
         assert_eq!(steps(&app), before + 1);
 
         assert!(ask_relink(&mut app, &graphic, &source));
-        app.run("frame.create", json!({"rect": [300, 300, 400, 400]})).unwrap();
+        let other = json!([{"name": "other.pdf", "base64": base64_encode(&[pdf(), b"\n".to_vec()].concat())}]);
+        app.run("links.relinkFiles", json!({"asset": graphic["asset"], "files": other})).unwrap();
         draft(&mut app).fields.insert("page".into(), json!("1"));
         assert!(ok(&mut app).is_err());
-        assert_eq!((draft(&mut app).s("page").as_str(), asset(&app, id).page), ("1", 1), "the dialog stays");
+        assert_eq!((draft(&mut app).s("page").as_str(), asset(&app, id).name.as_str()), ("1", "other.pdf"), "the dialog stays");
         cancel(&mut app);
+        app.run("edit.undo", json!({})).unwrap();
 
         // The file is saved again, shorter, while its options are open: OK waits for a look at the new file.
         assert!(ask_relink(&mut app, &graphic, &source));

@@ -382,7 +382,6 @@ fn write_links(
             // copies once opened beside them).
             let hash = crate::asset_io::content_hash(&bytes);
             let fingerprint = Fingerprint { size: bytes.len() as u64, mtime: super::links::UNVERIFIED_MTIME };
-            na.link_relative = relative_to.map(|_| link.clone());
             na.link_hash = Some(hash.clone());
             na.set_link(Some(link), Some(fingerprint));
             na.data = na.data.with_source(LinkedSource {
@@ -516,7 +515,8 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
     let links_dir = root.child(LINKS_FOLDER)?;
     let (packed, mut files, mut warnings) = write_links(&d, &root, &links_dir, None, Some(LINKS_FOLDER))?;
     let doc_path = package_output_path(&dir, &title, "designcraft")?;
-    root.write(&doc_path, &super::to_bytes(&packed)?)?;
+    let stored = super::native_links::stored_links(&packed, &doc_path);
+    root.write(&doc_path, &super::to_bytes(stored.as_ref().unwrap_or(&packed))?)?;
     files.insert(0, doc_path);
     // The font files, and what the report says about each font.
     let db = designcraft_fonts::FontDb::global().scoped(d.font_scope);

@@ -2708,6 +2708,7 @@ fn searched_ui_commands_run_without_parameters_and_keep_preferences() {
         "placed PDF selected",
         "text selected",
         "placed image selected",
+        "placed PDF with layers selected",
     ];
     // A two-page document, a saved workspace and non-default preferences, a host with window
     // controls, and file dialogs that are dismissed.
@@ -2752,6 +2753,14 @@ fn searched_ui_commands_run_without_parameters_and_keep_preferences() {
                 let png = designcraft_render::Rendered { width: 40, height: 20, pixels: vec![200; 40 * 20 * 4] }.to_png();
                 let f = app.run("frame.create", json!({"rect": [72, 72, 400, 400]})).unwrap()["id"].clone();
                 app.run("file.place", json!({"base64": designcraft_engine::cmd::base64_encode(&png), "name": "a.png", "frame": f})).unwrap();
+                app.run("selection.set", json!({"ids": [f]})).unwrap();
+            }
+            // Object Layer Options needs a graphic with layers.
+            7 => {
+                let layered = crate::dialogs::graphic_import::option_tests::layered_pdf(&[("Art", true)]);
+                let f = app.run("frame.create", json!({"rect": [72, 72, 400, 400]})).unwrap()["id"].clone();
+                let place = json!({"base64": designcraft_engine::cmd::base64_encode(&layered), "name": "layers.pdf", "frame": f});
+                app.run("file.place", place).unwrap();
                 app.run("selection.set", json!({"ids": [f]})).unwrap();
             }
             _ => {}

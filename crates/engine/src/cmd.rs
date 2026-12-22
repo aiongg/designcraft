@@ -13,6 +13,7 @@ mod color_theme;
 mod colorsettings;
 pub(crate) mod imagecolor;
 pub use imagecolor::selection_has_raster;
+pub use pdflayers::selection_can_have_layers;
 mod conditions;
 mod datamerge;
 mod edit;

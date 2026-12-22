@@ -106,14 +106,14 @@ pub fn has_time(f: &Fingerprint) -> bool {
     f.mtime != 0
 }
 
-/// The files that may hold `source`'s bytes, in the order they are tried: the absolute path,
-/// then the relative one resolved against the document. Paths [`crate::io::document_path`]
-/// refuses are left out.
+/// The files that may hold `source`'s bytes, in the order they are tried: the link, then the
+/// second place its record knows. Paths [`crate::io::document_path`] refuses are left out, and so
+/// is a second path that isn't absolute: it is as a file stores it, for a folder unknown here.
 pub fn candidates(source: &LinkedSource) -> Vec<PathBuf> {
     let document = source.document.as_deref();
     let mut out: Vec<PathBuf> = crate::io::document_path(&source.path, document).into_iter().collect();
-    if let (Some(relative), Some(document)) = (source.relative.as_deref(), document)
-        && let Ok(p) = crate::io::document_path(relative, Some(document))
+    if let Some(second) = source.relative.as_deref().filter(|p| Path::new(p).is_absolute())
+        && let Ok(p) = crate::io::document_path(second, document)
         && !out.contains(&p)
     {
         out.push(p);
@@ -266,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn the_relative_path_serves_when_the_absolute_one_does_not() {
+    fn the_second_place_serves_when_the_link_does_not() {
         let dir = Dir::new("relative");
         std::fs::create_dir_all(dir.0.join("moved/links")).unwrap();
         let away = dir.0.join("moved/links/a.png");
@@ -274,8 +274,10 @@ mod tests {
         let mut source = source_of(&away);
         source.path = dir.0.join("gone/links/a.png").to_string_lossy().into_owned();
         assert_eq!(read_linked(&source, None).err(), Some(Unavailable::Missing));
-        source.relative = Some("links/a.png".into());
         source.document = Some(dir.0.join("moved/doc.dcx"));
+        source.relative = Some("links/a.png".into());
+        assert_eq!(read_linked(&source, None).err(), Some(Unavailable::Missing), "a path as a file stores it isn't followed");
+        source.relative = Some(away.to_string_lossy().into_owned());
         assert_eq!(read_linked(&source, None).ok().map(|l| l.bytes), Some(b"original".to_vec()));
         // A changed file at the absolute path doesn't hide the one that holds the bytes.
         std::fs::create_dir_all(dir.0.join("gone/links")).unwrap();

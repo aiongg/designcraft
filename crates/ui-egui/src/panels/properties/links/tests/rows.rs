@@ -1,0 +1,211 @@
+//! The rows of the Links panel, their selection in documents with the same ids, and what Update Link says.
+
+use super::*;
+
+type DocId = (u64, u64);
+
+fn doc_id(h: &Harness<'_, DesignApp>) -> DocId {
+    h.state().session.active().map(|st| (st.uid, st.identity_epoch)).unwrap()
+}
+
+fn select(h: &mut Harness<'_, DesignApp>, items: Vec<ItemId>) {
+    h.state_mut().session.active_mut().unwrap().selection.items = items;
+    idle(h, 3);
+}
+
+/// Item `item` shows graphic `asset`.
+fn share(app: &mut DesignApp, item: ItemId, asset: AssetId) {
+    let doc = Arc::make_mut(&mut app.session.doc_mut().unwrap().doc);
+    let Content::Graphic(shown) = &mut doc.item_mut(item).unwrap().content else { panic!("a graphic") };
+    shown.asset = asset;
+}
+
+/// The three graphics of [`graphics`] with the first two placements in one group and nothing selected.
+fn grouped() -> (DesignApp, Vec<ItemId>, Vec<AssetId>) {
+    let (mut app, items, assets) = graphics();
+    share(&mut app, items[1], assets[0]);
+    app.session.active_mut().unwrap().selection.items.clear();
+    (app, items, assets)
+}
+
+/// A PDF of `pages` pages, `width` points wide.
+fn pdf(pages: u32, width: u32) -> Vec<u8> {
+    let mut s = designcraft_engine::Session::new();
+    s.execute("file.new", &json!({"pages": pages, "width": width, "height": 100, "facingPages": false})).unwrap();
+    let r = s.execute("file.exportPdf", &json!({})).unwrap();
+    designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap())
+}
+
+/// An embedded graphic that remembers a file on another computer is embedded and nothing else: the reason why such a link
+/// isn't followed belongs to a missing one.
+#[test]
+fn links_an_embedded_graphic_with_a_refused_link_says_it_is_embedded() {
+    let mut app = app();
+    let (_, asset) = add_graphic(&mut app, (72, 72), "logo.svg", None);
+    let tip = |app: &mut DesignApp, storage: Storage| {
+        let doc = Arc::make_mut(&mut app.session.doc_mut().unwrap().doc);
+        let a = Arc::make_mut(doc.assets.get_mut(&asset).unwrap());
+        (a.link, a.link_hash, a.storage) = (Some("//server/art/logo.svg".into()), Some("0".into()), storage);
+        let st = app.session.active().unwrap();
+        let values = designcraft_engine::cmd::preview_document_links(&st.doc, &app.session.cache, None);
+        let model = Model::new(&Arc::new(values), None, "");
+        let (status, tip) = model.find(LinkKey::Asset(asset)).unwrap().status.clone().unwrap();
+        (status.id(), tip)
+    };
+    let (status, reason) = tip(&mut app, Storage::Linked);
+    assert!(status == "missing" && reason.contains("another computer"), "{status}: {reason}");
+    let (status, words) = tip(&mut app, Storage::Embedded);
+    assert_eq!(status, "embedded");
+    assert!(words.starts_with("Embedded"), "{words}");
+}
+
+/// A graphic with one object and, on an earlier page, the picture of a table cell is a flat row named like its object.
+#[test]
+fn links_a_row_keeps_its_objects_name_when_a_cell_picture_comes_first() {
+    let values = vec![json!({"asset": 1, "name": "one.png", "status": "ok", "uses": [
+        {"id": null, "name": "", "page": "1", "pageIndex": 0},
+        {"id": 11, "name": "Cover", "page": "3", "pageIndex": 2}]})];
+    let model = Model::new(&Arc::new(values), None, "");
+    let row = model.find(LinkKey::Asset(AssetId(1))).unwrap();
+    assert!(row.children.is_empty());
+    assert_eq!(row.name, "Cover");
+}
+
+/// Two pages of one PDF and a PDF of that name in another folder, whose own folder has the same name.
+#[test]
+fn links_files_of_one_name_are_told_apart_also_when_one_is_listed_twice() {
+    let listed = |id: u64, path: &str| json!({"asset": id, "name": "catalog.pdf", "path": path, "status": "ok", "uses": [{"id": id + 10, "page": "1", "pageIndex": 0}]});
+    let values = vec![listed(1, "/a/art/catalog.pdf"), listed(2, "/a/art/catalog.pdf"), listed(3, "/b/art/catalog.pdf")];
+    let model = Model::new(&Arc::new(values), None, "");
+    let caption = |id: u64| model.find(LinkKey::Asset(AssetId(id))).unwrap().caption("");
+    assert_ne!(caption(1), caption(3), "two different files read the same");
+}
+
+/// Another document with the same ids, and the same document after a revert, have a selection and open groups of their
+/// own.
+#[test]
+fn links_selection_and_open_groups_belong_to_one_document() {
+    let (app, items, assets) = grouped();
+    let mut h = harness(app);
+    select(&mut h, vec![items[1]]);
+    assert_eq!((picked(&h), rows(&h).len()), (vec![LinkKey::Item(items[1])], 4));
+
+    let same_ids = h.state().session.active().unwrap().doc.as_ref().clone();
+    h.state_mut().run("file.new", json!({})).unwrap();
+    let other = h.state_mut().session.active_mut().unwrap();
+    other.doc = Arc::new(same_ids.clone());
+    other.bump_revision();
+    idle(&mut h, 3);
+    assert_eq!((picked(&h), rows(&h).len()), (Vec::new(), 2), "nothing is selected or open in the other document");
+    pick(&mut h, "embedded.svg");
+    assert_eq!(picked(&h), [LinkKey::Asset(assets[2])]);
+
+    h.state_mut().session.set_active(0);
+    idle(&mut h, 3);
+    assert_eq!((picked(&h), rows(&h).len()), (vec![LinkKey::Item(items[1])], 4), "back in the first one");
+
+    let mut reverted = designcraft_engine::DocState::new(same_ids, None);
+    reverted.uid = doc_id(&h).0;
+    *h.state_mut().session.active_mut().unwrap() = reverted;
+    idle(&mut h, 3);
+    assert_eq!((picked(&h), rows(&h).len()), (Vec::new(), 2), "after a revert");
+
+    h.state_mut().session.set_active(1);
+    idle(&mut h, 3);
+    assert_eq!(picked(&h), [LinkKey::Asset(assets[2])]);
+}
+
+/// The group loses its other placement: the selected one is a flat row and stays selected.
+#[test]
+fn links_a_placement_left_alone_stays_selected_as_its_graphics_row() {
+    let (app, items, assets) = grouped();
+    let mut h = harness(app);
+    let doc = doc_id(&h);
+    h.state_mut().ui.lists.links.of(doc).set(vec![LinkKey::Asset(assets[2]), LinkKey::Item(items[1])]);
+    idle(&mut h, 3);
+    h.state_mut().run("edit.clear", json!({"ids": [items[0].0]})).unwrap();
+    idle(&mut h, 3);
+    assert_eq!(rows(&h).len(), 2);
+    assert_eq!(picked(&h), [LinkKey::Asset(assets[2]), LinkKey::Asset(assets[0])]);
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    idle(&mut h, 3);
+    assert!(rows(&h).iter().any(|row| row.contains("2 placements")), "{:?}", rows(&h));
+}
+
+/// A group the user closes stays closed while the canvas selection inside it stays; selecting another placement opens it.
+#[test]
+fn links_a_closed_group_opens_again_only_for_another_selection() {
+    let (app, items, _) = grouped();
+    let mut h = harness(app);
+    select(&mut h, vec![items[1]]);
+    assert_eq!(rows(&h).len(), 4);
+    let doc = doc_id(&h);
+    h.state_mut().ui.links_views.of(doc).open.clear();
+    idle(&mut h, 5);
+    assert_eq!(rows(&h).len(), 2, "it stays closed");
+    select(&mut h, vec![items[0]]);
+    assert_eq!((picked(&h), rows(&h).len()), (vec![LinkKey::Item(items[0])], 4));
+}
+
+/// The question about edited text was asked of one document; answered over another one with the same ids, it must not
+/// replace that one's text.
+#[test]
+fn links_the_update_question_acts_on_the_document_it_was_asked_of() {
+    let dir = tempfile::tempdir().unwrap();
+    let linked = |app: &mut DesignApp, name: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, "One").unwrap();
+        let r = app.run("file.place", json!({"path": path.to_string_lossy(), "link": true, "rect": [72, 72, 300, 200]})).unwrap();
+        let story = StoryId(r["story"].as_u64().unwrap());
+        app.run("story.setText", json!({"story": story.0, "text": format!("Mine, {name}")})).unwrap();
+        std::fs::write(&path, "From the file").unwrap();
+        story
+    };
+    let mut app = app();
+    let first = linked(&mut app, "a.txt");
+    app.run("file.new", json!({"title": "Other"})).unwrap();
+    let second = linked(&mut app, "b.txt");
+    assert_eq!(first, second, "the two documents use the same ids");
+
+    app.session.set_active(0);
+    menu::run(&mut app, Run::Update(json!({"story": first.0})));
+    assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("updateLink"));
+    app.session.set_active(1);
+    let _ = crate::dialogs::confirm(&mut app);
+    assert_eq!(text(&app, second), "Mine, b.txt", "the other document's text");
+    assert!(app.ui.status.contains("nothing was changed"), "{}", app.ui.status);
+
+    // Nor may it when its own document was reverted meanwhile: the ids may name other things.
+    app.session.set_active(0);
+    menu::run(&mut app, Run::Update(json!({"story": first.0})));
+    let st = app.session.active_mut().unwrap();
+    let mut reverted = designcraft_engine::DocState::new(st.doc.as_ref().clone(), None);
+    reverted.uid = st.uid;
+    *st = reverted;
+    assert!(crate::dialogs::confirm(&mut app).is_err());
+    assert_eq!(text(&app, first), "Mine, a.txt");
+}
+
+/// Two PDFs lost the page they show: the status line names both, and nothing changes.
+#[test]
+fn links_update_reports_every_graphic_it_left_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    let mut assets = Vec::new();
+    for (name, width) in [("one.pdf", 200), ("two.pdf", 210)] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, pdf(2, width)).unwrap();
+        app.run("selection.set", json!({"ids": []})).unwrap();
+        let r = app.run("file.place", json!({"path": path.to_string_lossy(), "spread": 0})).unwrap();
+        let asset = AssetId(r["asset"].as_u64().unwrap());
+        let doc = Arc::make_mut(&mut app.session.doc_mut().unwrap().doc);
+        Arc::make_mut(doc.assets.get_mut(&asset).unwrap()).page = 1;
+        std::fs::write(&path, pdf(1, width + 50)).unwrap();
+        assets.push(asset.0);
+    }
+    let steps = undo(&app);
+    let r = run_update_links(&mut app, json!({"assets": assets})).unwrap();
+    assert_eq!((&r["updated"], undo(&app)), (&json!(0), steps), "{r}");
+    let status = &app.ui.status;
+    assert!(status.contains("one.pdf") && status.contains("two.pdf"), "{status}");
+}

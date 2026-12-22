@@ -10,7 +10,7 @@ use designcraft_doc::{ItemId, SourceKey};
 use serde_json::{Value, json};
 use web_time::Instant;
 
-use super::graphic_layers::{FileLayers, LayerChanges, LayerChoice, LayerFiles, NO_COMPS_READ, NO_LAYERS};
+use super::graphic_layers::{FileLayers, LayerChanges, LayerChoice, LayerFiles, NO_COMPS_READ, NO_LAYERS, has_layers};
 use super::{CommandSpec, bad, cmd, has_selection, targets};
 use crate::{Result, Session};
 
@@ -24,6 +24,15 @@ fn placed_pdf(s: &Session, id: ItemId) -> Option<Arc<Vec<u8>>> {
     let a = d.assets.get(&g.asset)?;
     let bytes = a.data.load().ok()?;
     designcraft_render::is_pdf(&bytes).then_some(bytes)
+}
+
+/// Whether a selected graphic's file is of a kind that can have layers, for the menus: they ask on every frame, so the
+/// file isn't read, and one that turns out to have none is refused when the command runs.
+pub fn selection_can_have_layers(s: &Session) -> bool {
+    s.active().is_some_and(|st| {
+        let mime = |id: &ItemId| Some(st.doc.assets.get(&st.doc.item(*id)?.graphic()?.asset)?.mime.as_str());
+        st.selection.items.iter().filter_map(mime).any(has_layers)
+    })
 }
 
 /// A placed PDF or PSD, with the layers of its file.

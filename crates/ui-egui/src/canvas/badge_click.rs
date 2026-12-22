@@ -219,11 +219,10 @@ fn act(app: &mut DesignApp, on: Hit) {
     let asset = on.of.asset;
     match on.kind {
         LinkBadge::Modified => {
-            let revision = |app: &DesignApp| app.session.active().map(|st| (st.uid, st.revision));
-            let (before, name) = (revision(app), name_of(app, asset));
-            crate::panels::properties::update_links(app, json!({"assets": [asset.0]}));
-            // Refused, asked about first, or found up to date after all: the document is as it was.
-            if revision(app) != before {
+            let name = name_of(app, asset);
+            let updated = crate::panels::properties::update_links(app, json!({"assets": [asset.0]}));
+            // Refused, or found up to date after all: nothing was updated. An update that warns has said so itself.
+            if updated.is_some_and(|r| r["updated"] != 0 && crate::panels::properties::update_warnings(&r).is_none()) {
                 let text = tr(&app.ui.language, "Updated {name}").replace("{name}", &name);
                 app.status_announced(text);
             }
@@ -260,3 +259,6 @@ pub(super) fn hover(app: &mut DesignApp, ui: &egui::Ui, resp: &egui::Response, x
     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     true
 }
+
+#[cfg(test)]
+mod tests;

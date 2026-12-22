@@ -1057,7 +1057,10 @@ pub struct Asset {
     /// clears them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_fingerprint: Option<Fingerprint>,
-    /// `link` relative to the document's folder, for finding the file after both moved.
+    /// A second place to look for the linked file. In a stored document it is relative to the
+    /// document's folder, for finding the file after both moved. In memory it is absolute, and
+    /// set only when it isn't `link`'s place: opening resolves it and saving writes it anew, so
+    /// nothing in memory depends on where the document is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_relative: Option<String>,
     /// The linked file's content hash (`sha256:` and hex digits).

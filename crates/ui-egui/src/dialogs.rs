@@ -5441,7 +5441,7 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             o.resize = PanelResize::from_key(&d.s("resize")).unwrap_or(o.resize);
             Ok(Value::Null)
         }
-        "updateLink" => crate::panels::properties::run_update_links(app, d.fields.get("target").cloned().unwrap_or_else(|| json!({}))),
+        "updateLink" => relink_forms::confirm_update(app, &d),
         "idmlLoss" => {
             let answer = if d.b("asDesigncraft") { crate::menus::LossyAnswer::SaveAsDesigncraft } else { crate::menus::LossyAnswer::SaveAnyway };
             if matches!(answer, crate::menus::LossyAnswer::SaveAnyway)

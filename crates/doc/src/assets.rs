@@ -87,13 +87,17 @@ impl Asset {
     /// Link the asset to another file, or to none (embedded). The size and time kept with a link
     /// ([`Asset::link_fingerprint`]) never outlive it: `loaded` is the new file's when `data` was
     /// read from it, and `None` when it wasn't (a copy of the bytes, a file found again by name).
+    /// The second place of another link ([`Asset::link_relative`]) goes too.
     pub fn set_link(&mut self, link: Option<String>, loaded: Option<Fingerprint>) {
+        if self.link != link {
+            self.link_relative = None;
+        }
         self.link_fingerprint = loaded.filter(|_| link.is_some());
         self.link = link;
     }
 
     /// Whether `other` holds the same file: the same type, PDF page and crop (with the crop's
-    /// recorded box), import options, link, bytes and following of the file
+    /// recorded box), import options, link and second place, bytes and following of the file
     /// ([`Asset::auto_embedded`]). Files at different paths stay apart even with identical bytes, since each can be updated or
     /// relinked on its own; so do a graphic that follows its file and one embedded by choice.
     /// Assets without bytes (a link that couldn't be read) are the same only when they link to
@@ -113,7 +117,8 @@ impl Asset {
         if self.import_options() != other.import_options() {
             return false;
         }
-        if self.link != other.link {
+        // Two documents' records of one link may each know another second place for it.
+        if self.link != other.link || self.link_relative != other.link_relative {
             return false;
         }
         match (self.data.is_empty(), other.data.is_empty()) {
@@ -857,6 +862,20 @@ mod tests {
         assert_eq!(d.assets.keys().copied().collect::<Vec<_>>(), vec![AssetId(1), AssetId(3)]);
         let crops: Vec<(AssetId, f64)> = d.spreads[0].items.iter().filter_map(|i| i.graphic().map(|g| (g.asset, g.crop[0]))).collect();
         assert_eq!(crops, vec![(AssetId(1), 1.0), (AssetId(1), 2.0)]);
+    }
+
+    /// Copies of one project record the same link, each with a place of its own beside it.
+    #[test]
+    fn records_of_one_link_with_other_second_places_stay_apart() {
+        let record = |id: u64, second: Option<&str>| Asset {
+            link: Some("/home/p.png".into()),
+            link_relative: second.map(str::to_string),
+            ..asset(id, b"one")
+        };
+        let mut assets = BTreeMap::new();
+        let ids = [record(1, Some("/one/p.png")), record(2, Some("/two/p.png")), record(3, None), record(4, Some("/two/p.png"))]
+            .map(|a| insert_asset(&mut assets, a));
+        assert_eq!(ids, [1, 2, 3, 2].map(AssetId));
     }
 
     /// A group holding `first` nested past [`MAX_DEPTH`] and a shallow graphic of asset 1 after it.

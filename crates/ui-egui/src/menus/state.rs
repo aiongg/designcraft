@@ -54,6 +54,9 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if id == "links.fileInfo" {
         return Some(app.session.active().is_some());
     }
+    if id == "app.layerOptions" {
+        return Some(designcraft_engine::cmd::selection_can_have_layers(&app.session));
+    }
     // The Control panel is drawn only over a document, and not in Presentation mode.
     if id == "window.controlBarFocus" {
         return Some(app.session.active().is_some() && app.ui.screen_mode != crate::ScreenMode::Presentation);
@@ -530,6 +533,7 @@ mod tests {
         let placed = app.run("file.place", json!({"base64": designcraft_engine::cmd::base64_encode(&png), "name": "a.png", "x": 0, "y": 0}));
         app.run("selection.set", json!({"ids": [placed.unwrap()["id"]]})).unwrap();
         assert!(menu_enabled(&app, "app.imageColorSettings"));
+        assert!(!menu_enabled(&app, "app.layerOptions"), "no graphic that can have layers selected");
     }
 
     /// The in-window menus grey Find Missing Links as the command palette does: with a document but no missing

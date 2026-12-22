@@ -22,7 +22,7 @@ Linked bytes are read when a render, export or check needs them. They are held i
 
 ## Copy and paste
 
-- **Between DesignCraft documents and windows** a graphic keeps everything it carries: its link and status, fitting options, crop, clipping path, layer options, wrap and swatch. The link's relative path is recorded for the folder of the document it is pasted into; a document that was never saved records it at its first save. A missing link pastes as missing.
+- **Between DesignCraft documents and windows** a graphic keeps everything it carries: its link and status, fitting options, crop, clipping path, layer options, wrap and swatch. The pasted link leads to the places the source document knows for the file (see [Save format](#save-format)), so it finds the file the source finds, also in a document that was never saved. A link the source misses pastes as missing.
 - **Into another app**, a Craft app included, the copy is a picture only, without the link and these attributes. Place the file there to bring in the full file.
 - **From another app**, a PDF or EPS on the clipboard pastes ahead of a bitmap of the same copy. `edit.pasteImage {prefer: "bitmap"}` in an application window takes the bitmap instead. Either is embedded.
 - **Files copied in a file manager**: each image file is placed at its actual size, all in one undo step, each a little right and down of the one before. Files that aren't images, over 256 MB or over 64 million pixels are named on the status line and left out. The image files paste ahead of text that only names them.
@@ -153,14 +153,14 @@ The dialog closes when no row is left. It is desktop only, and its menu row is d
 
 A document with any linked asset is written as format version 5; otherwise the version stays 2, 3 or 4 as the content needs. Older readers reject version 5 as too new.
 
-- A linked asset is saved as its record (absolute path, path relative to the document, size, modification time, SHA-256 hash) plus `proxies/<id>.jpg` or `.png`. The original is never written into the file.
-- The relative path is recomputed for the save's destination, so a document and its Links folder can move together.
+- A linked asset is saved as its record (absolute path, path relative to the document's folder, size, modification time, SHA-256 hash) plus `proxies/<id>.jpg` or `.png`. The original is never written into the file.
+- The relative path is for the folder of the saved file, so a document and its Links folder can move together. After such a move the two paths name different places. The document keeps both, and every later save, copy, undo step and recovery snapshot keeps them too; the relative path is written anew for each file. When the check after opening finds a linked graphic at the second place, that place becomes its link and the first is forgotten.
 - Automatic recovery snapshots use the same layout. A save or snapshot makes the proxy of a linked graphic that has none yet; recovery snapshots make it on their background thread.
 - **Save a Copy** with `embedLinks: true` copies every linked file in, making a portable document. A linked file that cannot be read stops that save with an error.
 
 ## Opening
 
-Opening reads no original and asks nothing of the file system: a background check looks for each link at its absolute path, then at its path relative to the document. A match on size and time is OK without a read; other candidates of the recorded size are hashed. When both paths exist, the file whose hash matches wins.
+Opening reads no original and asks nothing of the file system: a background check looks for each link at its absolute path, then at the place its relative path names from the document's folder. A match on size and time is OK without a read; other candidates of the recorded size are hashed. When both paths exist, the file whose hash matches wins.
 
 When that check finds missing graphics, Preferences › File Handling › Find Missing Links When Opening decides what happens, once per opened document:
 
@@ -179,7 +179,7 @@ The status line reports once: "N images will be saved as links to their files (L
 ## Packages, export and preflight
 
 - **Package** and **Copy Link(s) To** copy the original files disk to disk into `Links/` and relink to the copies, hash-checked. A linked asset stays linked, now to its copy. A missing or unreadable file is left as a missing link; no empty file is written in its place.
-- **Before PDF export, EPUB export and Print**, a document with missing or modified graphics asks first ("Links Need Attention"): Update and Continue, Continue Anyway, or Cancel back to the export settings. While links are still being checked the output goes ahead. Batch export, book export and commands run headless never ask; `links.summary` gives the same facts.
+- **Before PDF export, EPUB export and Print**, a document with missing or modified graphics asks first ("Links Need Attention"): Update and Continue, Continue Anyway, or Cancel back to the export settings. When the update has a warning, or leaves a link as it was, Update and Continue goes back to the export settings too and the status bar says why. While links are still being checked the output goes ahead. Batch export, book export and commands run headless never ask; `links.summary` gives the same facts.
 - **Export** (PDF, flattened output, EPS and the other formats, alpha wraps) uses the file on disk. When the link is Modified, the export uses the current file and warns. When the file is Missing, the export uses the proxy (a preview of at most 1024 px) and warns by name; with no proxy the image is skipped and the export warns ("image `x` was skipped: …"). A placed PDF whose layers are hidden or overridden is left out instead of drawn from the proxy, which shows every layer. HTML, EPUB, PowerPoint and IDML read linked files the same way; Package and Copy Link(s) To warn when they copy a Modified file.
 - **Preflight** reports `missingLink` (error) for Missing links, with the reason when the path is refused, and `modifiedLink` for Modified ones ("exports use the file as it is now").
 

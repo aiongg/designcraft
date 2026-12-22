@@ -368,11 +368,14 @@ fn row_of(value: &Value, lang: &str) -> Option<Row> {
     let uses = uses_of(value, lang);
     let file = text(&value["name"]);
     let status = LinkStatus::of(value);
-    let tip = value["refused"].as_str().map_or_else(|| tr(lang, status.tip()).to_owned(), str::to_owned);
+    // Why the path isn't followed explains a missing link. An embedded graphic may keep such a path and follows no file.
+    let refused = value["refused"].as_str().filter(|_| status == LinkStatus::Missing);
+    let tip = refused.map_or_else(|| tr(lang, status.tip()).to_owned(), str::to_owned);
     // The picture of a table cell is a use but no object: it has no row of its own.
     let group = asset.is_some() && uses.iter().filter(|used| used.id.is_some()).count() > 1;
     let first = uses.first();
-    let name = first.filter(|_| !group).map(|used| used.name.as_str()).filter(|name| !name.is_empty()).unwrap_or(&file).to_owned();
+    let object = uses.iter().find(|used| used.id.is_some());
+    let name = object.filter(|_| !group).map(|used| used.name.as_str()).filter(|name| !name.is_empty()).unwrap_or(&file).to_owned();
     // A group stands on a layer only when all its placements do.
     let layer = first.filter(|first| uses.iter().all(|used| used.layer == first.layer)).map(|used| used.layer.clone()).unwrap_or_default();
     let mut row = Row {
@@ -437,7 +440,8 @@ fn folders(path: &str, depth: usize) -> String {
     parts.get(from..).unwrap_or_default().join("/")
 }
 
-/// Gives the rows that share a name the folders that tell them apart: as few as do, or one when none does.
+/// Gives the rows that share a name the folders that tell their files apart: the fewest that tell apart as many as whole
+/// paths do, since one file can be listed more than once (two pages of a PDF).
 fn tell_apart(rows: &mut [Row]) {
     let mut named: HashMap<String, Vec<usize>> = HashMap::new();
     for (at, row) in rows.iter().enumerate() {
@@ -446,12 +450,9 @@ fn tell_apart(rows: &mut [Row]) {
     for same in named.into_values().filter(|same| same.len() > 1) {
         let paths: Vec<String> = same.iter().filter_map(|at| rows.get(*at)).map(|row| row.path.clone()).collect();
         let deepest = paths.iter().map(|path| path.split(['/', '\\']).count()).max().unwrap_or(1);
-        let differ = |depth: &usize| {
-            let shown: Vec<String> = paths.iter().map(|path| folders(path, *depth)).collect();
-            let distinct: HashSet<&String> = shown.iter().collect();
-            distinct.len() == shown.len()
-        };
-        let depth = (1..=deepest).find(differ).unwrap_or(1);
+        let told_apart = |depth: usize| paths.iter().map(|path| folders(path, depth)).collect::<HashSet<String>>().len();
+        let most = told_apart(deepest);
+        let depth = (1..=deepest).find(|depth| told_apart(*depth) == most).unwrap_or(1);
         for (at, path) in same.into_iter().zip(&paths) {
             if let Some(row) = rows.get_mut(at) {
                 row.folder = folders(path, depth);

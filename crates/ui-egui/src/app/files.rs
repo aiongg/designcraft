@@ -2593,14 +2593,17 @@ mod book_open_tests {
         let d = app.ui.dialog.as_mut().expect("the dialog offers the placed file's pages");
         assert_eq!((d.b("replace"), d.b("artboards"), d.s("page")), (true, true, "1".to_string()));
         d.fields.insert("page".into(), json!("2"));
-        // OK changes the placement the dialog was opened for, even with the selection gone.
-        app.session.doc_mut().unwrap().selection.items.clear();
         let draft = app.ui.dialog.clone();
-        app.session.doc_mut().unwrap().revision += 1;
-        assert!(dialogs::confirm(&mut app).is_err(), "a document edited since the dialog opened refuses");
+        let other = designcraft_render::Rendered { width: 40, height: 20, pixels: vec![200; 40 * 20 * 4] }.to_png();
+        let other = json!({"base64": designcraft_engine::cmd::base64_encode(&other), "name": "a.png", "frame": id.0});
+        app.run("file.place", other).unwrap();
+        assert!(dialogs::confirm(&mut app).is_err(), "the frame shows another file since the dialog opened");
+        app.run("edit.undo", json!({})).unwrap();
         assert_eq!(page(&app), 0);
+        // OK changes the placement the dialog was opened for, whatever else was edited and with the selection gone.
+        app.run("frame.create", json!({"rect": [300, 300, 400, 400]})).unwrap();
+        app.session.doc_mut().unwrap().selection.items.clear();
         app.ui.dialog = draft;
-        app.session.doc_mut().unwrap().revision -= 1;
         dialogs::confirm(&mut app).unwrap();
         assert_eq!(page(&app), 1);
         assert!(app.session.journal.iter().any(|(c, p)| c == "object.pdfPage" && p["page"] == 2));

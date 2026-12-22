@@ -139,6 +139,8 @@ impl Session {
         d.dictionaries = self.user_dictionaries.clone();
         let st = DocState::new(d, None);
         let uid = st.uid;
+        // What waits in the place cursor belongs to the document it was loaded in.
+        self.unload_place_cursor();
         match replace.and_then(|i| self.docs.get_mut(i).map(|d| (i, d))) {
             Some((i, d)) => {
                 *d = st;
@@ -184,6 +186,7 @@ impl Session {
         if let Some(a) = self.active
             && self.docs.get(a).is_some_and(|d| Some(d.uid) != prev_uid)
         {
+            self.unload_place_cursor();
             self.refresh_pasteboards_of(a);
         }
         self.sync_tool_doc();
@@ -206,6 +209,7 @@ impl Session {
         }
         self.active = Some(i);
         if Some(uid) != prev_uid {
+            self.unload_place_cursor();
             self.refresh_pasteboards_of(i);
         }
         self.sync_tool_doc();
