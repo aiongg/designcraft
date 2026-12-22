@@ -104,7 +104,9 @@ pub(super) fn own_params(p: &Value, parents: &[String]) -> Result<Option<Value>>
 pub(super) fn check_parents(p: &Value, members: &[Arc<MemberPages>]) -> Result<()> {
     match ParentPages::parse(p)? {
         ParentPages::Off => Ok(()),
-        ParentPages::All if members.iter().all(|member| member.parents.is_empty()) => Err(bad(super::ID, "`parentPages`: none of the documents has parent pages")),
+        ParentPages::All if members.iter().all(|member| member.parents.is_empty()) => {
+            Err(bad(super::ID, "`parentPages`: none of the documents has parent pages"))
+        }
         ParentPages::All => Ok(()),
         ParentPages::Named(names) => {
             let known = |name: &String| members.iter().any(|member| member.parents.contains(&selection::parent_key(name)));

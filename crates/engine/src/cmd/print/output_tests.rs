@@ -131,7 +131,13 @@ fn table() -> Vec<Key> {
         row("orientation", json!("landscape"), Applied, Applied),
         beside("position", json!("topLeft"), Applied, Applied, json!({"paper": {"size": "a5"}, "scaling": "exact"})),
         row("scale", json!({"width": 50, "height": 80}), Applied, Applied),
-        beside("tile", json!({"mode": "auto"}), Applied, Applied, json!({"paper": {"size": "custom", "width": 100, "height": 90}, "scaling": "exact"})),
+        beside(
+            "tile",
+            json!({"mode": "auto"}),
+            Applied,
+            Applied,
+            json!({"paper": {"size": "custom", "width": 100, "height": 90}, "scaling": "exact"}),
+        ),
         row("thumbnails", json!({"perSheet": 4}), Applied, Applied),
         // Chosen for one job.
         row("path", json!("out.pdf"), Noted, Applied),
