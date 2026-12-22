@@ -623,3 +623,41 @@ fn spot_overlaps_stay_spot_or_become_process() {
     let (_, r) = flattening(&mut s, json!({"compatibility": "1.7", "flatten": "high"}));
     assert_eq!(r["spots"], json!([]), "{r}");
 }
+
+/// COL-T06-S13 at PDF/X-1a: a spread with flattener settings of its own is flattened with those, its
+/// shadows included, and the other spread prints as it does without them, whichever comes first.
+#[test]
+fn pdf_x1a_flattens_each_spread_with_its_own_settings() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 2, "facingPages": false, "width": 240, "height": 240})).unwrap();
+    for si in 0..2 {
+        let mut square = |rect: [f64; 4], swatch: &str| {
+            let on = json!({"spread": {"kind": "doc", "index": si}, "rect": rect, "content": "unassigned"});
+            let id = s.execute("frame.create", &on).unwrap()["id"].as_u64().unwrap();
+            s.execute("object.stroke", &json!({"swatch": "[None]", "ids": [id]})).unwrap();
+            s.execute("object.fill", &json!({"swatch": swatch, "ids": [id]})).unwrap();
+            id
+        };
+        square([20.0, 20.0, 80.0, 80.0], "C=0 M=0 Y=100 K=0");
+        let glass = square([50.0, 50.0, 110.0, 110.0], "C=100 M=0 Y=0 K=0");
+        let shadowed = square([140.0, 140.0, 200.0, 200.0], "C=0 M=100 Y=0 K=0");
+        s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+        s.execute("object.dropShadow", &json!({"ids": [shadowed], "on": true, "distance": 8, "size": 6})).unwrap();
+    }
+    let params = json!({"standard": "x1a", "flatten": "high", "created": 0});
+    let (plain, plain_report) = flattening(&mut s, params.clone());
+    for (own, other) in [(0, 1), (1, 0)] {
+        let rough = json!({"rasterVectorBalance": 0, "lineArtPpi": 36, "gradientPpi": 36});
+        s.execute("layout.spreadFlattening", &json!({"spreads": [own], "mode": "custom", "settings": rough})).unwrap();
+        let (pdf, r) = flattening(&mut s, params.clone());
+        s.execute("layout.spreadFlattening", &json!({"spreads": [own], "mode": "default"})).unwrap();
+
+        let regions = |report: &Value, si: usize| report["spreads"][si]["regions"].as_array().unwrap().clone();
+        assert!(regions(&plain_report, own).iter().any(|r| r["kind"] == "vector"), "{plain_report}");
+        let made = regions(&r, own);
+        assert!(!made.is_empty() && made.iter().all(|r| r["kind"] == "raster" && r["ppi"] == json!(36.0)), "spread {own}: {r}");
+        assert_eq!(regions(&r, other), regions(&plain_report, other), "spread {other}");
+        assert!(printed(&pdf, own) != printed(&plain, own), "spread {own} is rough");
+        assert!(printed(&pdf, other) == printed(&plain, other), "spread {other} is as fine as without the override");
+    }
+}
