@@ -667,7 +667,7 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
             let Some(id) = s("id") else { return err("missing `id`") };
             // Replacing a modal cancels its transaction just like its Cancel button.
             // In particular, an uncommitted style preview must not leak into the new dialog.
-            crate::dialogs::cancel(app);
+            crate::dialogs::make_way(app);
             if id == "findChange" || app.ui.dialog.as_ref().is_some_and(|d| d.id == "findChange") {
                 app.session.reset_find_scope();
             }
