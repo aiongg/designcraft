@@ -242,6 +242,29 @@ fn rows<'a>(doc: &'a Document, set: &InkSet) -> Vec<Row<'a>> {
     out
 }
 
+/// What [`simulate_note`] says of the spot inks in `{spots}`.
+pub const SIMULATE_NOTE: &str = "Spot colors ({spots}) print as process colors. Do not use this for separations or final production.";
+/// The inks of [`SIMULATE_NOTE`] when there are more than it names.
+pub const SIMULATE_NOTE_MORE: &str = "{names} and {count} more";
+/// How many inks [`SIMULATE_NOTE`] names.
+const SIMULATE_NOTE_NAMES: usize = 5;
+
+/// What the user should know of Simulate Overprint for `doc`: every ink prints as process colour, so
+/// the spot inks with a plate of their own don't stay spots. `None` when `doc` has none. `tr`
+/// translates [`SIMULATE_NOTE`] and [`SIMULATE_NOTE_MORE`].
+pub fn simulate_note(doc: &Document, tr: impl Fn(&str) -> String) -> Option<String> {
+    let rows = rows(doc, &ink_set(doc));
+    let own_plate = |row: &&Row<'_>| !matches!(row.kind, InkKind::Process(_)) && row.plate.as_deref() == Some(row.name);
+    let spots: Vec<&str> = rows.iter().filter(own_plate).map(|row| row.name).collect();
+    let (named, more) = spots.split_at(spots.len().min(SIMULATE_NOTE_NAMES));
+    let names = match (named, more.len()) {
+        ([], _) => return None,
+        (_, 0) => named.join(", "),
+        (_, count) => tr(SIMULATE_NOTE_MORE).replace("{count}", &count.to_string()).replace("{names}", &named.join(", ")),
+    };
+    Some(tr(SIMULATE_NOTE).replace("{spots}", &names))
+}
+
 /// Every ink of [`ink_list`] by name, with what the trapping sequence needs of it.
 pub fn trap_slots(doc: &Document) -> Vec<(String, TrapSlot)> {
     let rows = rows(doc, &ink_set(doc));
@@ -434,6 +457,26 @@ mod tests {
             hidden: false,
             overprint: false,
         });
+    }
+
+    /// The note names the spots that lose a plate of their own, at most five of them.
+    #[test]
+    fn the_simulate_overprint_note_names_the_spots_with_a_plate() {
+        let mut d = Document::new(&NewDocument::default());
+        let note = |d: &Document| simulate_note(d, str::to_owned).unwrap_or_default();
+        assert_eq!(note(&d), "");
+        for name in ["Gold", "Navy", "Converted", "Aliased", "On Black"] {
+            spot(&mut d, name, Color::Cmyk { c: 0.0, m: 0.2, y: 0.8, k: 0.1 });
+        }
+        d.inks.to_process = vec!["Converted".into()];
+        d.inks.aliases = vec![("Aliased".into(), "Navy".into()), ("On Black".into(), "Black".into())];
+        assert!(note(&d).starts_with("Spot colors (Gold, Navy) print as process colors."), "{}", note(&d));
+        for name in ["A", "B", "C", "D"] {
+            spot(&mut d, name, Color::Cmyk { c: 0.5, m: 0.0, y: 0.0, k: 0.0 });
+        }
+        assert!(note(&d).contains("(Gold, Navy, A, B, C and 1 more)"), "{}", note(&d));
+        d.inks.all_to_process = true;
+        assert_eq!(note(&d), "");
     }
 
     #[test]

@@ -319,6 +319,61 @@ fn simulate_overprint_mixes_the_inks_that_overprint() {
     }
 }
 
+/// PRE-P04 S10: the first warning names the spots that lose their plates, as the Ink Manager has them.
+#[test]
+fn simulate_overprint_warns_first_about_the_spots_it_prints_as_process() {
+    let mut s = session(1);
+    swatch(&mut s, "Navy", [100, 80, 0, 40], true);
+    let first = |s: &mut Session, on: bool| {
+        let result = s.execute("file.print", &json!({"colorMode": "rgb", "simulateOverprint": on, "dryRun": true})).unwrap();
+        result["warnings"][0].as_str().unwrap_or_default().to_owned()
+    };
+    assert!(first(&mut s, true).starts_with("Spot colors (Gold, Navy) print as process colors"));
+    assert!(!first(&mut s, false).contains("Spot colors"));
+    s.execute("ink.options", &json!({"ink": "Gold", "toProcess": true})).unwrap();
+    assert!(first(&mut s, true).starts_with("Spot colors (Navy) print as process colors"));
+    s.execute("ink.options", &json!({"allToProcess": true})).unwrap();
+    assert!(!first(&mut s, true).contains("Spot colors"));
+}
+
+/// PRE-P04 S11: a swatch's overprint default, an object style's overprint and the footnote rule's mix with the cyan
+/// beneath them in the printed picture.
+#[test]
+fn simulate_overprint_shows_a_swatchs_a_styles_and_the_footnote_rules_overprint() {
+    let mut s = session(1);
+    swatch(&mut s, "C", [100, 0, 0, 0], false);
+    swatch(&mut s, "Gloss", [0, 0, 60, 0], true);
+    fill(&mut s, [0.0, 0.0, PAGE.0, PAGE.1], "C");
+    fill(&mut s, [10.0, 10.0, 50.0, 50.0], "Gloss");
+    s.execute("style.object.create", &json!({"name": "Varnished", "fromSelection": false, "fill": "Gold"})).unwrap();
+    let styled = s.execute("frame.create", &json!({"rect": [70, 10, 110, 50]})).unwrap()["id"].clone();
+    s.execute("style.object.apply", &json!({"name": "Varnished", "ids": [styled]})).unwrap();
+    let noted = s.execute("frame.create", &json!({"rect": [10, 60, 170, 115], "content": "text", "text": "Text"})).unwrap();
+    s.execute("text.select", &json!({"story": noted["story"], "anchor": 4, "focus": 4})).unwrap();
+    s.execute("footnote.insert", &json!({"text": "Note"})).unwrap();
+    s.execute("footnote.options", &json!({"rule": {"weight": 10, "width": 100, "color": "Gold"}})).unwrap();
+    let rule = {
+        let doc = &s.doc().unwrap().doc;
+        let item = doc.item(designcraft_doc::ItemId(noted["id"].as_u64().unwrap())).unwrap();
+        let story = item.text_frame().unwrap().story;
+        let center = s.cache.get(doc, story, None).frames[0].decos[0].rect.center();
+        let at = doc.text_xf(item) * center;
+        (at.x, at.y)
+    };
+    let mut reds = |on: bool| {
+        s.execute("swatch.options", &json!({"name": "Gloss", "overprint": on})).unwrap();
+        s.execute("style.object.edit", &json!({"name": "Varnished", "fill": {"overprint": on}})).unwrap();
+        s.execute("footnote.options", &json!({"rule": {"overprint": on}})).unwrap();
+        let (pdf, _) = printed(&mut s, json!({"colorMode": "rgb", "simulateOverprint": true, "plateResolution": 150}));
+        let seen = Seen::new(&pdf, 0);
+        [(30.0, 30.0), (90.0, 30.0), rule].map(|at| seen.at(at)[0])
+    };
+    let (mixed, alone) = (reds(true), reds(false));
+    for (what, (mixed, alone)) in ["swatch", "object style", "footnote rule"].into_iter().zip(mixed.into_iter().zip(alone)) {
+        assert!(mixed.saturating_add(60) < alone, "{what}: the cyan takes the red away, {mixed} against {alone}");
+    }
+}
+
 /// Black text and line art stay on the black ink in the document's own CMYK, and spots print as
 /// the CMYK of their colour.
 #[test]
