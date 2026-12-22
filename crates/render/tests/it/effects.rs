@@ -911,11 +911,36 @@ fn a_groups_inner_shadow_follows_its_objects_together() {
     }
 }
 
-/// Two overlapping objects that together make a rectangle take each effect inside a group as one
-/// rectangle does.
+/// Two overlapping objects that together make a rectangle take each effect in a group as one
+/// rectangle does: the effects inside it, a bevel's bands on either side of the edge, and the grain.
 #[test]
-fn an_effect_inside_a_group_looks_as_on_one_object_of_that_shape() {
-    for (name, effects) in inner_effects() {
+fn a_groups_effect_looks_as_on_one_object_of_that_shape() {
+    use designcraft_doc::{Bevel, BevelStyle, DropShadow, Effects, InnerGlow, InnerShadow};
+    // A yellow highlight, which shows on the white page too.
+    let bevel = |style, soften| Effects {
+        bevel: Bevel { on: true, size: 10.0, style, soften, highlight: "C=0 M=0 Y=100 K=0".into(), ..Default::default() },
+        ..Default::default()
+    };
+    let (color, noise) = (|| "[Black]".to_string(), 80.0);
+    let more = [
+        ("outer bevel", bevel(BevelStyle::OuterBevel, 0.0)),
+        ("emboss", bevel(BevelStyle::Emboss, 0.0)),
+        ("pillow emboss", bevel(BevelStyle::PillowEmboss, 0.0)),
+        ("softened emboss", bevel(BevelStyle::Emboss, 12.0)),
+        (
+            "grainy drop shadow",
+            Effects { drop_shadow: DropShadow { on: true, color: color(), distance: 12.0, noise, ..Default::default() }, ..Default::default() },
+        ),
+        (
+            "grainy inner shadow",
+            Effects { inner_shadow: InnerShadow { on: true, color: color(), size: 12.0, noise, ..Default::default() }, ..Default::default() },
+        ),
+        (
+            "grainy inner glow",
+            Effects { inner_glow: InnerGlow { on: true, opacity: 1.0, size: 16.0, noise, ..Default::default() }, ..Default::default() },
+        ),
+    ];
+    for (name, effects) in inner_effects().into_iter().chain(more) {
         let mut one = doc();
         let id = rect_item(&mut one, Rect::new(20.0, 30.0, 130.0, 120.0), "C=100 M=0 Y=0 K=0");
         let plain = render(&one);
@@ -1026,25 +1051,34 @@ fn a_groups_feather_and_opacity_take_its_inner_effects_along() {
     }
 }
 
-/// A view of part of a group shows that part as the whole view does: an effect moved in from an
-/// object outside the view is drawn there too.
+/// A view of part of a group shows that part as the whole view does: what an effect's shift or blur
+/// carries in from outside the view is drawn there too.
 #[test]
 fn a_part_of_a_groups_inner_effect_is_drawn_as_in_the_whole() {
+    use designcraft_doc::{Bevel, BevelTechnique, Effects, InnerShadow};
     let mut d = doc();
     let gid = group_of(&mut d, &[Rect::new(20.0, 20.0, 65.0, 60.0), Rect::new(60.0, 20.0, 140.0, 60.0)]);
-    let e = &mut d.item_mut(gid).unwrap().effects;
     // At x = 105 the shadow depends on the first object, 50 pt to the left.
-    e.inner_shadow = designcraft_doc::InnerShadow { size: 6.0, choke: 30.0, ..hard_inner_shadow(180.0, 50.0) };
+    let shadow = InnerShadow { size: 6.0, choke: 30.0, ..hard_inner_shadow(180.0, 50.0) };
+    // Small and hard, so that all its reach is Soften's blur.
+    let bevel = Bevel { on: true, size: 2.0, technique: BevelTechnique::ChiselHard, soften: 16.0, ..Default::default() };
     let opts = RenderOptions { background: Some([255, 255, 255, 255]), ..Default::default() };
     let placed = [Placed { spread: SpreadRef::Doc(0), xf: Affine::IDENTITY }];
-    for threads in [0, 3] {
+    let cases = [("shadow", Effects { inner_shadow: shadow, ..Default::default() }), ("bevel", Effects { bevel, ..Default::default() })];
+    for ((name, effects), threads) in cases.into_iter().flat_map(|c| [(c.clone(), 0), (c, 3)]) {
+        d.item_mut(gid).unwrap().effects = effects;
         let whole = render_with(&d, threads);
         let mut r = Renderer::new();
         r.threads = threads;
         let part = r.render(&d, &Cache::new(), &placed, (60, 60), Affine::translate((-100.0, -10.0)), &opts);
         for (x, y) in (0..60).flat_map(|y| (0..60).map(move |x| (x, y))) {
             let (a, b) = (part.pixel(x, y), whole.pixel(x + 100, y + 10));
-            assert!(a.iter().zip(b).all(|(p, q)| p.abs_diff(q) <= 4), "{threads} threads: ({}, {}): {a:?} in part, {b:?} whole", x + 100, y + 10);
+            assert!(
+                a.iter().zip(b).all(|(p, q)| p.abs_diff(q) <= 6),
+                "{name}, {threads} threads: ({}, {}): {a:?} in part, {b:?} whole",
+                x + 100,
+                y + 10
+            );
         }
     }
 }

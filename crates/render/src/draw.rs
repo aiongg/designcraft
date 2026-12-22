@@ -215,7 +215,8 @@ impl Renderer {
         let mut below = drawn && fx::casts_below(e);
         let inside = drawn && fx::has_inner(e);
         let reach = if below || inside { fx::group_reach(it, xf) } else { designcraft_geom::Rect::ZERO };
-        let bp = it.path.to_bezpath();
+        // A group has no path of its own: the grain of its effects starts at the corner of its objects' box.
+        let bp = it.feather_bounds().to_path(0.1);
         let who = fx::Caster { it, bp: &bp, xf, page };
         let inside = inside && rect_overlaps(reach, f.visible);
         if below {

@@ -150,7 +150,7 @@ fn band_blur(b: &Bevel) -> f64 {
     (bound(b.size).max(0.0) / 2.0 * edge_blur(b.technique)).hypot(b.soften.clamp(0.0, MAX_SOFTEN) / 2.0)
 }
 
-/// How far a bevel's bands outside the shape reach past it, wherever the light is.
+/// How far a bevel's bands reach from the shape's edge, outside it or inside, wherever the light is.
 pub(super) fn outer_reach(b: &Bevel) -> f64 {
     band_blur(b) * 3.2 + depth_length(b).abs() * altitude_factor(0.0) + 1.0
 }
