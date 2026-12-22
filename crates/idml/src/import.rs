@@ -1,6 +1,6 @@
 //! IDML package → Document.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use craft_idml::model::{TopLevelKind as TopKind, TopLevelNode};
@@ -101,6 +101,9 @@ pub struct Imported {
     /// The swatches of `document` made for colours and gradients that objects use and the package
     /// lists nowhere.
     pub unlisted_swatches: Vec<String>,
+    /// The assets of `document` the package embeds (`StoredState="Embedded"`, with their bytes):
+    /// the document's own copies, whatever file their link names.
+    pub embedded: BTreeSet<AssetId>,
 }
 
 /// Import with a custom reader for linked files, reporting the problems that did not stop it.
@@ -173,6 +176,7 @@ pub fn import_idml_linked(
     let style_warnings = std::mem::take(&mut im.style_warnings);
     let story_warnings = std::mem::take(&mut im.story_warnings);
     let unlisted_swatches = std::mem::take(&mut im.unlisted_swatches);
+    let embedded = std::mem::take(&mut im.embedded);
     // `finish` resolves what needs the whole document (hyperlinks, #1446) and so reports its own
     // warnings; it is called after this append, so they come back with the document.
     let (mut document, finishing) = im.finish(&root).map_err(|e| match e {
@@ -186,7 +190,7 @@ pub fn import_idml_linked(
     // A file can repeat a table's id inside its own cells; commands find tables by id.
     document.repair_table_ids();
     document.check().map_err(|e| IdmlError::Invalid(e.to_string()))?;
-    Ok(Imported { document, warnings, story_ids, style_warnings, story_warnings, unlisted_swatches })
+    Ok(Imported { document, warnings, story_ids, style_warnings, story_warnings, unlisted_swatches, embedded })
 }
 
 struct ItemCtx {
@@ -303,6 +307,8 @@ struct Importer<'r> {
     /// as bits), along with any SVG viewBox size sniffed from their bytes before linking, so
     /// later placements of that path, page and crop reuse them unread.
     linked_assets: HashMap<(String, u32, designcraft_doc::PdfCrop, Option<[u64; 4]>), (AssetId, Option<(f64, f64)>)>,
+    /// See [`Imported::embedded`].
+    embedded: BTreeSet<AssetId>,
     ctx: ItemCtx,
     sections: Vec<Section>,
     footnote_options: designcraft_doc::FootnoteOptions,
@@ -424,6 +430,7 @@ impl<'r> Importer<'r> {
             assets: BTreeMap::new(),
             asset_index: designcraft_doc::AssetIndex::new(),
             linked_assets: HashMap::new(),
+            embedded: BTreeSet::new(),
             ctx: ItemCtx { threads: Vec::new() },
             sections: Vec::new(),
             footnote_options: Default::default(),

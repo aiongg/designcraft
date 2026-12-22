@@ -368,9 +368,25 @@ pub(crate) fn import_idml_confined_report(
     let glyph = |family: &str, style: &str, gid: u32| glyph_char_in(font_scope, family, style, gid);
     let imported = designcraft_idml::import_idml_report_with_fonts(bytes, &read, &std::collections::HashMap::new(), &glyph)?;
     let mut d = imported.document;
+    record_embedded(&mut d, &imported.embedded);
     resolve_pdf_crops(&mut d, &std::collections::HashMap::new());
     drop_default_ink_settings(&mut d);
     Ok((d, imported.story_warnings))
+}
+
+/// Records the content hash of the graphics the package embeds (`embedded`), which marks a graphic
+/// with a link as the document's own copy ([`super::links::embedded_copy`]) rather than one
+/// compared with the file it came from.
+fn record_embedded(d: &mut Document, embedded: &std::collections::BTreeSet<designcraft_doc::AssetId>) {
+    for id in embedded {
+        let Some(asset) = d.assets.get_mut(id) else { continue };
+        // A graphic that follows its file, or was read from it, has its hash.
+        if asset.link.is_none() || asset.link_hash.is_some() {
+            continue;
+        }
+        let Some(hash) = asset.data.embedded_bytes().map(|b| crate::asset_io::content_hash(b)) else { continue };
+        std::sync::Arc::make_mut(asset).link_hash = Some(hash);
+    }
 }
 
 /// [`import_idml_confined_report`] with each graphic read from a file linked to it
@@ -534,13 +550,14 @@ fn import_within(
         #[cfg(target_arch = "wasm32")]
         let _ = (link, asset);
     };
-    let designcraft_idml::Imported { mut document, warnings, story_ids, story_warnings, .. } = designcraft_idml::import_idml_linked(
+    let designcraft_idml::Imported { mut document, warnings, story_ids, story_warnings, embedded, .. } = designcraft_idml::import_idml_linked(
         bytes,
         &read,
         previews,
         &|family, style, gid| glyph_char_in(font_scope, family, style, gid),
         &link_asset,
     )?;
+    record_embedded(&mut document, &embedded);
     #[cfg(not(target_arch = "wasm32"))]
     for asset in document.assets.values_mut() {
         if asset.storage != designcraft_doc::Storage::Linked
@@ -1334,6 +1351,54 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A graphic an IDML file embeds is the document's own: with its original file gone it is
+    /// listed as embedded, not as missing, and still is after a revert.
+    #[test]
+    fn graphics_embedded_in_an_idml_file_need_no_original() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut pdf = Session::new();
+        pdf.execute("file.new", &json!({})).unwrap();
+        let pdf = base64_decode(pdf.execute("file.exportPdf", &json!({})).unwrap()["base64"].as_str().unwrap());
+        // Too big to be kept in the document while following its file.
+        let noise: Vec<u8> = (0..200 * 200 * 4u32).map(|i| if i % 4 == 3 { 255 } else { (i.wrapping_mul(2_654_435_761) >> 24) as u8 }).collect();
+        let png = designcraft_render::Rendered { width: 200, height: 200, pixels: noise }.to_png();
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#.to_vec();
+        let files = [("photo.png", png), ("art.svg", svg), ("insert.pdf", pdf)];
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        for (i, (name, bytes)) in files.iter().enumerate() {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            s.execute("edit.deselectAll", &json!({})).unwrap();
+            s.execute("file.place", &json!({"path": path.to_string_lossy(), "x": 100 * i, "y": 10})).unwrap();
+            super::super::native_links::wait(&mut s);
+        }
+        let idml = dir.path().join("x.idml");
+        s.execute("file.exportIdml", &json!({"path": idml.to_string_lossy(), "embedImages": true})).unwrap();
+        for (name, _) in &files {
+            std::fs::remove_file(dir.path().join(name)).unwrap();
+        }
+
+        let mut opened = Session::new();
+        // The IDML file is the document's own, so it can be reverted to.
+        opened.prefs.save_format = crate::SaveFormat::Idml;
+        opened.execute("file.openIdml", &json!({"path": idml.to_string_lossy()})).unwrap();
+        for reverted in [false, true] {
+            if reverted {
+                opened.execute("frame.create", &json!({"rect": [72, 400, 200, 500]})).unwrap();
+                opened.execute("file.revert", &json!({})).unwrap();
+            }
+            super::super::native_links::wait(&mut opened);
+            let links = opened.execute("links.list", &json!({})).unwrap();
+            let links = links.as_array().unwrap();
+            assert_eq!(links.len(), files.len());
+            assert!(links.iter().all(|l| l["status"] == "embedded"), "reverted: {reverted}, {links:?}");
+            assert_eq!(opened.execute("links.summary", &json!({})).unwrap()["missing"], json!([]));
+            let issues = opened.execute("preflight.run", &json!({})).unwrap();
+            assert!(issues["issues"].as_array().unwrap().iter().all(|i| i["kind"] != "missingLink"), "{issues}");
+        }
+    }
+
     #[test]
     fn embedded_link_resolution_preserves_originals_and_image_bytes() {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -1350,7 +1415,7 @@ mod tests {
         let asset = doc.assets.values().next().unwrap();
         assert_eq!(std::path::Path::new(asset.link.as_deref().unwrap()), original.as_path(), "an existing original stays authoritative");
         assert_eq!(**asset.data.embedded_bytes().unwrap(), png);
-        assert_eq!(super::super::links::status_cached(asset, None, &mut Default::default()), "modified");
+        assert_eq!(super::super::links::status_cached(asset, None, &mut Default::default()), "embedded", "its changed file says nothing about it");
 
         std::fs::remove_file(&original).unwrap();
         std::fs::write(&copy, b"modified packaged copy").unwrap();
@@ -1358,7 +1423,7 @@ mod tests {
         let asset = doc.assets.values().next().unwrap();
         assert_eq!(asset.link.as_deref(), copy.to_str());
         assert_eq!(**asset.data.embedded_bytes().unwrap(), png, "rebinding must not replace embedded pixels");
-        assert_eq!(super::super::links::status_cached(asset, None, &mut Default::default()), "modified");
+        assert_eq!(super::super::links::status_cached(asset, None, &mut Default::default()), "embedded");
 
         std::fs::remove_file(&copy).unwrap();
         let packaged = package.join("x.idml");
@@ -1367,7 +1432,7 @@ mod tests {
             let asset = doc.assets.values().next().unwrap();
             assert_eq!(std::path::Path::new(asset.link.as_deref().unwrap()), original.as_path(), "keep a missing link when there is no candidate");
             assert_eq!(**asset.data.embedded_bytes().unwrap(), png);
-            assert_eq!(super::super::links::status_cached(asset, None, &mut Default::default()), "missing");
+            assert_eq!(super::super::links::status_cached(asset, None, &mut Default::default()), "embedded", "it needs no file");
         }
         let oversized = "a/".repeat(MAX_LINK_PATH_BYTES);
         assert!(packaged_link_candidates(&oversized, Some(&packaged)).is_empty());

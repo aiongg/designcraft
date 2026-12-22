@@ -595,6 +595,7 @@ impl<'r> Importer<'r> {
                 None => self.warnings.push(format!("graphic {id}: embedded WMF draws no bitmap that can be shown")),
             }
         }
+        let embedded = !data.is_empty() && model.link().is_some_and(|link| link.values.get("StoredState") == Some("Embedded"));
         let pdf_attribute = model.pdf_attribute();
         let page = pdf_attribute.as_ref().map(craft_idml::model::PdfAttribute::page_index).unwrap_or(0);
         // Where the box sits on the page needs the PDF parsed: the engine finds it after import.
@@ -660,6 +661,9 @@ impl<'r> Importer<'r> {
             (self.link_asset)(link, &mut asset);
         }
         let id = self.asset_index.insert_asset(&mut self.assets, asset);
+        if embedded {
+            self.embedded.insert(id);
+        }
         if let Some(key) = read_from {
             self.linked_assets.insert(key, (id, svg_size));
         }

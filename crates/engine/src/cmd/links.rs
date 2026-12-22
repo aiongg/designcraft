@@ -418,9 +418,13 @@ pub fn refused(link: &str, document: Option<&Path>) -> Option<crate::io::Refused
 }
 
 /// Whether an asset's linked file is gone ([`status_cached`] "missing" without reading the file). An
-/// asset can hold data while its file is missing: the document's preview of it. `document` is
-/// the document's file, which relative links are resolved against.
+/// asset can hold data while its file is missing: the document's preview of it. The document's own
+/// copy ([`embedded_copy`]) needs no file. `document` is the document's file, which relative links
+/// are resolved against.
 pub fn link_missing(a: &designcraft_doc::Asset, document: Option<&Path>) -> bool {
+    if embedded_copy(a) {
+        return false;
+    }
     let Some(link) = &a.link else { return false };
     #[cfg(not(target_arch = "wasm32"))]
     {
