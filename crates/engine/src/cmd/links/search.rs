@@ -292,7 +292,7 @@ fn find_missing_with(s: &mut Session, p: &Value, images: &mut ImageChecks) -> Re
             continue;
         }
         let Some(a) = d.assets.get(&aid) else { continue };
-        match relinked_file(a, &path, document, false) {
+        match relinked_file(a, &path, document, false, None) {
             // A file whose bytes or size changed since the search is another graphic.
             Ok((asset, _)) if !same_recorded_file(a, &asset) => {}
             Ok((asset, natural)) => {

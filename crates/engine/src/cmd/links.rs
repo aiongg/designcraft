@@ -29,6 +29,7 @@ use designcraft_doc::{
 use designcraft_geom::{Affine, Point};
 use serde_json::{Value, json};
 
+use super::import_param::ImportParam;
 use super::{CommandSpec, bad, cmd, has_doc, str_param};
 use crate::{EngineError, Result, Session};
 
@@ -40,7 +41,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Relink…",
             ["Window", "Links"],
             None,
-            "{path: string, asset|item|story (exactly one, an id), preserveDimensions?: bool (default: the Relink Preserves Image Dimensions preference), findOthers?: bool (default false)} → {name, warnings, asset?, item?, others?: {relinked, notFound: [names]}} — asset relinks every placement of a graphic; item relinks only that placed graphic; asset/item graphic relink keeps the selected PDF page and errors if it is missing. Each relinked placement takes the new file's size: a frame with auto-fit fits it again; else with preserveDimensions it fits the old graphic's box, centred and undistorted; else it keeps its scale, rotation and top-left corner and the frame crops it. A relink to a flat raster (JPEG, PNG, GIF, WebP, BMP, by the file's bytes; a TIFF may have layers) clears the relinked placements' layer options, and an asset relink fails, changing nothing, when a placement of the graphic nests too deeply in the document to be reached. story imports another text file into the linked story. findOthers, when the relinked graphic was missing: every other missing graphic is relinked in the same undo step, with the same size and layer-options rules, to the first file found where the relink's folder change moves its link, else to a file of its name in the new file's folder; a file counts when it is a regular file this session may read and holds the bytes the graphic recorded (a same-named file with other contents stays missing); `others` counts those relinked and names those still missing",
+            "{path: string, asset|item|story (exactly one, an id), preserveDimensions?: bool (default: the Relink Preserves Image Dimensions preference), findOthers?: bool (default false), import?: {pages?: one page, crop?, transparentBackground?, layers?, updateLayers?, clip?, png?} (as in file.place), showImportOptions?: bool (accepted and ignored: no dialog opens here, give the options as `import`)} → {name, warnings, asset?, item?, others?: {relinked, notFound: [names]}} — asset relinks every placement of a graphic; item relinks only that placed graphic; asset/item graphic relink from one PDF (or .ai) to another keeps the selected page, crop and import options and errors if the page is missing; a file of another type is read as when it is placed (page 1, the default crop of its kind, no import options), and a PNG's options stay for a PNG. `import` changes those named, for the chosen graphic only (not the others found); its layers and clip go to every placement relinked (clip \"none\" removes the clip; without `clip` a clip stays), and options the new file doesn't have are refused, changing nothing; `warnings` says what the file lacked (a page box, a clip that can't be made). A placement goes on hiding the layers chosen for it only when the new file is of the same type and has one of them. Each relinked placement takes the new file's size: a frame with auto-fit fits it again; else with preserveDimensions it fits the old graphic's box, centred and undistorted; else it keeps its scale, rotation and top-left corner and the frame crops it. A relink to a flat raster (JPEG, PNG, GIF, WebP, BMP, by the file's bytes; a TIFF may have layers) clears the relinked placements' layer options, and an asset relink fails, changing nothing, when a placement of the graphic nests too deeply in the document to be reached. story imports another text file into the linked story and takes no `import`. findOthers, when the relinked graphic was missing: every other missing graphic is relinked in the same undo step, with the same size and layer-options rules, to the first file found where the relink's folder change moves its link, else to a file of its name in the new file's folder; a file counts when it is a regular file this session may read and holds the bytes the graphic recorded (a same-named file with other contents stays missing); `others` counts those relinked and names those still missing",
             has_doc,
             relink
         ),
@@ -60,16 +61,17 @@ pub fn specs() -> Vec<CommandSpec> {
             "Relink to Files",
             [],
             None,
-            "{files: [{name, base64, path?: the file's path within a chosen folder}], asset?: id, preserveDimensions?: bool (as in links.relink)} — relink from files handed over by name (the web build's file and folder pickers, which give no path on disk): with `asset`, that graphic from the first file; otherwise each missing graphic from the file whose path ends most like its link (the same name at least, any case), all in one undo step; placements take the new file's size and graphics relinked to a flat raster lose their placements' layer options (as in links.relink), and the relink fails, changing nothing, when a placement can't be reached — a graphic those can't tell apart (two equally likely files, or one file named only like graphics linking to different files) stays missing. A file named like the link keeps the link's path → {relinked, notFound: [names no file matched], ambiguous: [names left missing], failed: [{name, error}: matching files that couldn't be read, their graphics left missing], unused: [files that matched nothing]}",
+            "{files: [{name, base64, path?: the file's path within a chosen folder}], asset?: id, preserveDimensions?: bool (as in links.relink), import?: {…} (as in links.relink; only with `asset`)} — relink from files handed over by name (the web build's file and folder pickers, which give no path on disk): with `asset`, that graphic from the first file; otherwise each missing graphic from the file whose path ends most like its link (the same name at least, any case), all in one undo step; placements take the new file's size and graphics relinked to a flat raster lose their placements' layer options (as in links.relink), and the relink fails, changing nothing, when a placement can't be reached — a graphic those can't tell apart (two equally likely files, or one file named only like graphics linking to different files) stays missing. A file named like the link keeps the link's path → {relinked, notFound: [names no file matched], ambiguous: [names left missing], failed: [{name, error}: matching files that couldn't be read, their graphics left missing], unused: [files that matched nothing], warnings?: [what the file lacked for `import`]}",
             has_doc,
             relink_files
         ),
+        // As for a folder relink: with nothing updated there is no undo step.
         cmd!(
-            "links.update",
+            on_document_change(|_, _| None) "links.update",
             "Update Link",
             ["Window", "Links"],
             None,
-            "{asset? | story?} — reload modified links from their files (all when neither); a linked text file is imported again into its story with the import options it was placed with, replacing edits made in the layout; an auto-embedded graphic is read again: still at most 48 KiB it stays auto-embedded, larger it links → {updated, warnings}",
+            "{asset? | story?} — reload modified links from their files (all when neither); a linked text file is imported again into its story with the import options it was placed with, replacing edits made in the layout; an auto-embedded graphic is read again: still at most 48 KiB it stays auto-embedded, larger it links. The page, crop and other import options stay, and so do the layers each placement hides, unless the graphic's option updateLayers is \"file\" (they then show as the new version saves them) or the new version has no layers that can be chosen (a warning says so). A PDF whose new version lacks the page shown keeps what it shows, with the warning \"page n no longer exists\", and the others update; with nothing updated there is no undo step → {updated, warnings?}",
             has_doc,
             update
         ),
@@ -96,7 +98,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Unlink",
             ["Window", "Links"],
             None,
-            "{asset|item|story (exactly one, an id)} → {name, asset?, warning?} — the graphic stops following its file: the bytes the document has (a modified file's newer bytes are not read) become embedded with no link record; a missing file's preview (at most 1024 px) is kept instead, with a warning, and with no preview it fails; item unlinks only that placement (a shared graphic's other placements stay linked); story stops following its text file (as links.embed {story})",
+            "{asset|item|story (exactly one, an id)} → {name, asset?, warning?} — the graphic stops following its file: the bytes the document has (a modified file's newer bytes are not read) become embedded with no link record; its import options stay; a missing file's preview (at most 1024 px) is kept instead, with the options baked in (a PDF's white paper too) and a warning, and with no preview it fails; item unlinks only that placement (a shared graphic's other placements stay linked); story stops following its text file (as links.embed {story})",
             has_doc,
             unlink::unlink
         ),
@@ -1417,39 +1419,50 @@ fn reload(path: impl AsRef<Path>) -> Result<(Vec<u8>, (u32, u32))> {
 
 /// The replacement for `a`: bytes read from the file at `read`, linked to it (its absolute path,
 /// and its path relative to the `document` file) with a new hash and proxy, and the graphic's
-/// natural size in points (for the size rule, [`size::apply_size_rule`]).
+/// natural size in points (for the size rule, [`size::apply_size_rule`]). `import`: the options asked for, for the file
+/// of a relink ([`import::read_another`]).
 fn relinked_file(
     a: &designcraft_doc::Asset,
     read: &Path,
     document: Option<&Path>,
     update: bool,
+    import: Option<&ImportParam>,
 ) -> Result<(Arc<designcraft_doc::Asset>, (f64, f64))> {
     // The size and time from before the read: a change during it is seen by the next check.
     let before = super::datamerge::fingerprint_of(read);
     let (bytes, px) = reload(read)?;
-    let (mut a, natural) = relinked_from(a, &bytes, px, &read.display().to_string(), update)?;
+    let (mut a, natural) = relinked_from(a, &bytes, px, &read.display().to_string(), update, import)?;
     a.name = file_name(&read.to_string_lossy());
     let file = FileLink::of(read, before);
     give_bytes(&mut a, bytes, Some(file), false, document);
     Ok((Arc::new(a), natural))
 }
 
-/// [`relinked_file`] without the natural size.
-fn relinked_asset(a: &designcraft_doc::Asset, read: &Path, document: Option<&Path>, update: bool) -> Result<Arc<designcraft_doc::Asset>> {
-    relinked_file(a, read, document, update).map(|(a, _)| a)
+/// `a` read again from its own file at `read` (Update); as an inner error, what to say of a file
+/// that no longer has the page `a` shows.
+fn relinked_asset(a: &Asset, read: &Path, document: Option<&Path>) -> Result<std::result::Result<Arc<Asset>, String>> {
+    match relinked_file(a, read, document, true, None) {
+        Ok((fresh, _)) => Ok(Ok(fresh)),
+        Err(e) => import::page_gone(a, read).map(Err).ok_or(e),
+    }
 }
 
 /// [`relinked_file`] from a file handed over as bytes with its name (the browser's file and
 /// folder pickers give no path). The bytes become the document's own copy. A file of the same
 /// name as the link keeps the link's record, so the document still knows the file on the computer
 /// the link came from; another name becomes the link.
-fn relinked_bytes(a: &designcraft_doc::Asset, name: &str, bytes: Vec<u8>) -> Result<(Arc<designcraft_doc::Asset>, (f64, f64))> {
+fn relinked_bytes(
+    a: &designcraft_doc::Asset,
+    name: &str,
+    bytes: Vec<u8>,
+    import: Option<&ImportParam>,
+) -> Result<(Arc<designcraft_doc::Asset>, (f64, f64))> {
     if designcraft_render::is_pdf(&bytes) {
         designcraft_render::check_pdf_input_size(bytes.len()).map_err(|e| bad("links", format!("{name}: {e}")))?;
     }
     let px =
         designcraft_render::image_size(&bytes).ok_or_else(|| bad("links", format!("{name}: {}", designcraft_render::unreadable_reason(&bytes))))?;
-    let (mut a, natural) = relinked_from(a, &bytes, px, name, false)?;
+    let (mut a, natural) = relinked_from(a, &bytes, px, name, false, import)?;
     let same = a.link.as_deref().is_some_and(|old| link_file_name(old).eq_ignore_ascii_case(name));
     if !same {
         a.set_link(Some(name.to_string()), None);
@@ -1486,15 +1499,20 @@ fn stored_file_name(link: &str) -> &str {
 /// `a` with a new file's type, page and pixel size (`px`), its PDF crop found on the new bytes
 /// (`label` names the file in errors), and the graphic's natural size in points as File › Place
 /// gives it: the cropped box of a PDF, else the file's natural size. The caller gives it the
-/// bytes and its name. `update`: the bytes are a new version of `a`'s own file (Update), not
-/// another file (Relink).
+/// bytes and its name. `update`: the bytes are a new version of `a`'s own file (Update), which is
+/// read as `a` is, not another file (Relink), which is read as `import` asks.
 fn relinked_from(
     a: &designcraft_doc::Asset,
     bytes: &[u8],
     px: (u32, u32),
     label: &str,
     update: bool,
+    import: Option<&ImportParam>,
 ) -> Result<(designcraft_doc::Asset, (f64, f64))> {
+    let mut a = a.clone();
+    if !update {
+        import::read_another(&mut a, bytes, label, import)?;
+    }
     let page = if designcraft_render::is_pdf(bytes) { a.page } else { 0 };
     let px = if page > 0 {
         designcraft_render::pdf_page_size(bytes, page as usize)
@@ -1503,7 +1521,6 @@ fn relinked_from(
     } else {
         px
     };
-    let mut a = a.clone();
     a.mime = designcraft_render::image_mime(bytes).to_string();
     a.pixels = Some(px);
     a.page = page;
@@ -1536,8 +1553,12 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
     let path = str_param(p, "path").ok_or_else(|| bad("links.relink", "missing path"))?.to_string();
     let preserve = size::preserve_param(s, p);
     let find_others = p.get("findOthers").and_then(Value::as_bool).unwrap_or(false);
+    let import = ImportParam::parse(p, "links.relink")?;
 
     if let LinkSelector::Story(sid) = selector {
+        if import.is_some() {
+            return Err(bad("links.relink", "`import` doesn't apply to a linked text story"));
+        }
         let (bytes, before) = read_text(&path)?;
         let name = file_name(&path);
         return s.edit(|d, _| {
@@ -1549,15 +1570,16 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
     if let LinkSelector::Item(iid) = selector {
         // Validate the target and source asset before reading or allocating anything. A failed
         // item check must leave both the asset map and the document id counter untouched.
-        let (aid, only_use, fresh, natural) = {
+        let (aid, old_mime, only_use, fresh, natural, chosen) = {
             let st = s.doc()?;
             let it = placed_item(&st.doc, iid, "links.relink")?;
             let g = it.graphic().ok_or_else(|| bad("links.relink", "item is not a placed graphic"))?;
             let a = st.doc.assets.get(&g.asset).ok_or_else(|| bad("links.relink", "placed graphic refers to a missing asset"))?;
             let aid = g.asset;
             let only_use = st.doc.asset_ref_count(aid) == Some(1);
-            let (fresh, natural) = relinked_file(a, Path::new(&path), st.path.as_deref().map(Path::new), false)?;
-            (aid, only_use, fresh, natural)
+            let (fresh, natural) = relinked_file(a, Path::new(&path), st.path.as_deref().map(Path::new), false, import.as_ref())?;
+            let chosen = import::Chosen::of(import.as_ref(), &fresh, natural)?;
+            (aid, a.mime.clone(), only_use, fresh, natural, chosen)
         };
         let flat = flat_raster(&fresh.mime);
         let others = if find_others { others::find_others(s, aid, Path::new(&path))? } else { None };
@@ -1599,12 +1621,14 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
                 g.layer_options = None;
             }
             size::resize(g, designcraft_doc::assets::GraphicBox::Fixed(frame), natural, preserve);
+            import::keep_item_layers(it, &fresh, &old_mime);
+            chosen.give(it);
 
             // Repeated placement-only relinks must not accumulate unused intermediate assets.
             if replacement_id != aid && !d.used_assets().contains(&aid) {
                 d.assets.remove(&aid);
             }
-            let mut r = json!({"name": name, "warnings": [], "item": iid.0, "asset": replacement_id.0});
+            let mut r = json!({"name": name, "warnings": chosen.warnings(), "item": iid.0, "asset": replacement_id.0});
             if let Some(mut others) = others {
                 // A graphic already showing the new file took this placement; it isn't another.
                 others.found.retain(|(id, ..)| *id != replacement_id);
@@ -1624,16 +1648,18 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
     let a = st.doc.assets.get(&aid).ok_or_else(|| bad("links.relink", "no such graphic"))?;
     // Build the replacement before the edit: a file that cannot be read leaves the document as it was.
-    let (fresh, natural) = relinked_file(a, Path::new(&path), st.path.as_deref().map(Path::new), false)?;
+    let (fresh, natural) = relinked_file(a, Path::new(&path), st.path.as_deref().map(Path::new), false, import.as_ref())?;
+    let chosen = import::Chosen::of(import.as_ref(), &fresh, natural)?;
     let others = if find_others { others::find_others(s, aid, Path::new(&path))? } else { None };
     let r = s.edit(|d, _| {
-        let mut r = json!({"name": fresh.name.clone(), "warnings": [], "asset": aid.0});
+        let mut r = json!({"name": fresh.name.clone(), "asset": aid.0});
         let mut batch = vec![(aid, fresh, natural)];
         if let Some(others) = others {
             r["others"] = others_result(&others);
             batch.extend(others.found);
         }
         put_relinked(d, batch, preserve, "links.relink")?;
+        r["warnings"] = json!(chosen.give_all(d, aid, "links.relink")?);
         Ok(r)
     })?;
     s.link_checks.images.clear();
@@ -1657,22 +1683,25 @@ pub(crate) fn flat_raster(mime: &str) -> bool {
 /// Puts relinked graphics into `d`: each asset of `fresh` takes the place of the one with its id,
 /// its placements take the new file's natural size (the size rule), and the placements of a
 /// graphic relinked to a flat raster lose their layer options, in one walk for the whole batch.
+/// A placement's own choice of layers stays only when the new file has them ([`import::keep_layers`]).
 /// Fails when a placement nests too deeply to be reached (`cmd` names the command); the
 /// caller's edit then changes nothing.
 fn put_relinked(d: &mut Document, fresh: Vec<(AssetId, Arc<Asset>, (f64, f64))>, preserve: bool, cmd: &str) -> Result<()> {
-    let (mut flat, mut natural) = (BTreeSet::new(), BTreeMap::new());
+    let (mut flat, mut natural, mut old) = (BTreeSet::new(), BTreeMap::new(), BTreeMap::new());
     for (aid, a, n) in fresh {
         if flat_raster(&a.mime) {
             flat.insert(aid);
         }
         natural.insert(aid, n);
-        d.assets.insert(aid, a);
+        if let Some(before) = d.assets.insert(aid, a) {
+            old.insert(aid, before.mime.clone());
+        }
     }
     size::apply_size_rule(d, &natural, preserve, cmd)?;
     if !d.drop_layer_options(&flat) {
         return Err(too_deep(cmd));
     }
-    Ok(())
+    import::keep_layers(d, &old, cmd)
 }
 
 /// The `others` of a `links.relink` result.
@@ -1793,7 +1822,7 @@ fn relink_folder_with(s: &mut Session, p: &Value, images: &mut ImageChecks) -> R
     let mut failed = Vec::new();
     for (aid, path) in todo {
         let a = d.assets.get(&aid).ok_or_else(|| bad("links.relinkFolder", "no such graphic"))?;
-        match relinked_file(a, &path, document, false) {
+        match relinked_file(a, &path, document, false, None) {
             Ok((asset, natural)) => fresh.push((aid, asset, natural)),
             Err(e) => {
                 let name = path.file_name().map_or_else(|| a.name.clone(), |n| n.to_string_lossy().to_string());
@@ -1888,16 +1917,23 @@ fn relink_files(s: &mut Session, p: &Value) -> Result<Value> {
         data.push(b64);
     }
     let preserve = size::preserve_param(s, p);
+    let import = ImportParam::parse(p, ID)?;
+    let one = p.get("asset").and_then(Value::as_u64).map(AssetId);
+    if import.is_some() && one.is_none() {
+        return Err(bad(ID, "`import` is for the graphic `asset` names"));
+    }
+    let mut chosen = import::Chosen::default();
     let st = s.doc()?;
     let (d, document) = (&st.doc, st.path.as_deref().map(Path::new));
     // Every replacement is built before the edit: a bad file leaves the document as it was.
     let mut fresh = Vec::new();
     let mut used = vec![false; files.len()];
     let (mut not_found, mut ambiguous, mut failed) = (Vec::new(), Vec::new(), Vec::new());
-    if let Some(aid) = p.get("asset").and_then(Value::as_u64).map(AssetId) {
+    if let Some(aid) = one {
         let a = d.assets.get(&aid).ok_or_else(|| bad(ID, "no such graphic"))?;
         let ((name, _), b64) = files.first().zip(data.first()).ok_or_else(|| bad(ID, "no file"))?;
-        let (asset, natural) = relinked_bytes(a, name, super::base64_decode(b64))?;
+        let (asset, natural) = relinked_bytes(a, name, super::base64_decode(b64), import.as_ref())?;
+        chosen = import::Chosen::of(import.as_ref(), &asset, natural)?;
         fresh.push((aid, asset, natural));
         if let Some(u) = used.first_mut() {
             *u = true;
@@ -1924,7 +1960,7 @@ fn relink_files(s: &mut Session, p: &Value) -> Result<Value> {
                 *u = true;
             }
             // A file that can't be read leaves its graphic missing and the others relinking.
-            match relinked_bytes(a, name, super::base64_decode(b64)) {
+            match relinked_bytes(a, name, super::base64_decode(b64), None) {
                 Ok((fresh_asset, natural)) => fresh.push((aid, fresh_asset, natural)),
                 Err(e) => failed.push(json!({"name": name, "error": e.to_string()})),
             }
@@ -1932,12 +1968,20 @@ fn relink_files(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let unused: Vec<String> = files.iter().zip(&used).filter(|(_, u)| !**u).map(|((n, _), _)| n.clone()).collect();
     let n = fresh.len();
+    let mut warnings = Vec::new();
     if n > 0 {
-        s.edit(|d, _| put_relinked(d, fresh, preserve, ID))?;
+        warnings = s.edit(|d, _| {
+            put_relinked(d, fresh, preserve, ID)?;
+            one.map_or(Ok(Vec::new()), |aid| chosen.give_all(d, aid, ID))
+        })?;
         s.link_checks.images.clear();
         designcraft_doc::asset_data::links_changed();
     }
-    Ok(json!({"relinked": n, "notFound": not_found, "ambiguous": ambiguous, "failed": failed, "unused": unused}))
+    let mut r = json!({"relinked": n, "notFound": not_found, "ambiguous": ambiguous, "failed": failed, "unused": unused});
+    if !warnings.is_empty() {
+        r["warnings"] = json!(warnings);
+    }
+    Ok(r)
 }
 
 /// Unembed reads and writes files: not on the web.
@@ -2128,6 +2172,7 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
         })
         .collect();
     let mut fresh = Vec::new();
+    let mut warnings = Vec::new();
     // The files are asked here, not the check the open of the document started: until that is in,
     // it says `checking`, and Update would do nothing to a file the Links panel shows as changed.
     for a in d
@@ -2137,7 +2182,10 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
         .filter(|a| image_status(a, document, images, None).0 == "modified")
     {
         if let Some(at) = update_source(a, document) {
-            fresh.push((a.id, relinked_asset(a, &at, document, true)?));
+            match relinked_asset(a, &at, document)? {
+                Ok(asset) => fresh.push((a.id, asset)),
+                Err(gone) => warnings.push(gone),
+            }
         }
     }
     let mut fresh_texts = Vec::new();
@@ -2147,13 +2195,14 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let n = fresh.len() + fresh_texts.len();
     if n == 0 {
-        return Ok(json!({"updated": 0}));
+        return Ok(if warnings.is_empty() { json!({"updated": 0}) } else { json!({"updated": 0, "warnings": warnings}) });
     }
+    let old = import::types_of(&d, fresh.iter().map(|(aid, _)| *aid));
     let r = s.edit(|d, _| {
         for (aid, a) in fresh {
             d.assets.insert(aid, a);
         }
-        let mut warnings = Vec::new();
+        warnings.extend(import::update_layers(d, &old, "links.update")?);
         for (sid, path, bytes, before) in &fresh_texts {
             warnings.extend(reimport(d, *sid, path, bytes, *before)?);
         }
@@ -2164,12 +2213,15 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     r
 }
 
+mod import;
 mod others;
 mod search;
 mod size;
 mod unlink;
 
 pub use search::{FILES_PER_ROOT, MissingLink, MissingSearch, default_search_roots, search_missing};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod import_tests;
 #[cfg(test)]
 mod tests;
 

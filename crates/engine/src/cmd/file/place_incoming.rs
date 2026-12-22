@@ -128,12 +128,12 @@ pub(super) fn page_of(source: &Asset, page: u32, size: (f64, f64), boxes: Option
 
 /// The box a page shows without a choice: the crop box, and of an artboard what is drawn on it, as a drawing is
 /// seldom as large as its artboard. One with nothing drawn shows whole.
-pub(super) fn default_crop(artboards: bool) -> PdfCrop {
+pub(crate) fn default_crop(artboards: bool) -> PdfCrop {
     if artboards { PdfCrop::ContentVisible } else { PdfCrop::Crop }
 }
 
 /// What to say when one of `pages` lacks the box `crop` and shows its crop box.
-pub(super) fn missing_box(bytes: &[u8], pages: &[u32], crop: PdfCrop) -> Option<&'static str> {
+pub(crate) fn missing_box(bytes: &[u8], pages: &[u32], crop: PdfCrop) -> Option<&'static str> {
     let text = match crop {
         PdfCrop::Trim => "Trim box missing; the page's crop box is used.",
         PdfCrop::Bleed => "Bleed box missing; the page's crop box is used.",

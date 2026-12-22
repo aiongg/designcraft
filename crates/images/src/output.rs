@@ -12,13 +12,7 @@ use crate::PngRead;
 /// beneath ([`Asset::opaque_paper`]).
 pub fn output_bytes(asset: &Asset) -> Result<OutputBytes, Unavailable> {
     let out = asset.output_bytes()?;
-    let read = if !out.proxied {
-        PngRead::of(asset.import_options())
-    } else if asset.opaque_paper() {
-        Some(PngRead::ON_PAPER)
-    } else {
-        PngRead::of_preview(asset)
-    };
+    let read = if out.proxied { preview_read(asset) } else { PngRead::of(asset.import_options()) };
     let Some(read) = read.filter(|r| r.changes(&out.bytes)) else { return Ok(out) };
     Ok(match read.reencoded(&out.bytes) {
         Some(png) => OutputBytes { bytes: Arc::new(png), ..out },
@@ -31,4 +25,15 @@ pub fn output_bytes(asset: &Asset) -> Result<OutputBytes, Unavailable> {
             OutputBytes { warning, ..out }
         }
     })
+}
+
+/// `preview`, the bytes of `asset`'s preview, as a PNG that shows by itself what the import options make of it, as
+/// [`output_bytes`] gives it for a missing file. `None` when they change nothing.
+pub fn baked_preview(asset: &Asset, preview: &[u8]) -> Option<Vec<u8>> {
+    preview_read(asset)?.reencoded(preview)
+}
+
+/// How the preview of `asset` is read: on the white of a page with opaque paper, or as its options read a PNG.
+fn preview_read(asset: &Asset) -> Option<PngRead> {
+    if asset.opaque_paper() { Some(PngRead::ON_PAPER) } else { PngRead::of_preview(asset) }
 }

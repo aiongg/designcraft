@@ -71,6 +71,6 @@ fn candidate(a: &Asset, path: &Path, document: Option<&Path>) -> Option<(Arc<Ass
     if !crate::io::is_file(path) {
         return None;
     }
-    let (fresh, natural) = relinked_file(a, path, document, false).ok()?;
+    let (fresh, natural) = relinked_file(a, path, document, false, None).ok()?;
     same_recorded_file(a, &fresh).then_some((fresh, natural))
 }

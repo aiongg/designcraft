@@ -143,6 +143,15 @@ impl ImportParam {
         page_list::parse_page_list(pages, count).map(Some).map_err(|e| bad(&self.command, e.message(artboards)))
     }
 
+    /// The one page asked for, from 0, of a file of `count` pages that takes another's place; `None` without a choice.
+    pub(crate) fn one_page(&self, count: usize, artboards: bool) -> Result<Option<u32>> {
+        match self.page_list(count, artboards)?.as_deref() {
+            None => Ok(None),
+            Some([page]) => Ok(Some(*page)),
+            Some(_) => Err(bad(&self.command, "A placement shows one page.")),
+        }
+    }
+
     /// The box of a PDF page to show, when one was chosen.
     pub(crate) fn crop(&self) -> Option<PdfCrop> {
         self.crop
