@@ -1209,7 +1209,7 @@ fn app_with_drop_frame() -> (DesignApp, u64, egui::Pos2, egui::Pos2) {
 
 /// A document with the one object `command` creates from `params`: the app, the object's id, the
 /// screen point of page point (80, 80) and that of (300, 300), off the object.
-fn app_with_drop_item(command: &str, params: serde_json::Value) -> (DesignApp, u64, egui::Pos2, egui::Pos2) {
+pub(crate) fn app_with_drop_item(command: &str, params: serde_json::Value) -> (DesignApp, u64, egui::Pos2, egui::Pos2) {
     let mut app = DesignApp::new(Session::new(), Services::default());
     app.run("file.new", json!({})).unwrap();
     let frame = app.run(command, params).unwrap()["id"].as_u64().unwrap();
