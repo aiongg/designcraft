@@ -54,7 +54,7 @@ fn prints_no_ink(d: &Document, name: &str, tint: f32) -> bool {
 }
 
 /// "fill", "fill and stroke", "fill, stroke and stroke gap".
-fn list(parts: &[&str]) -> String {
+pub(super) fn list(parts: &[&str]) -> String {
     match parts.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
         Some((last, _)) => (*last).to_string(),

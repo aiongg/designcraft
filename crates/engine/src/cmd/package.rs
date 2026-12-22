@@ -260,7 +260,7 @@ fn portable_names_equal(a: &str, b: &str) -> bool {
 }
 
 /// A portable single path component made from document metadata.
-fn safe_component(name: &str, fallback: &str) -> String {
+pub(super) fn safe_component(name: &str, fallback: &str) -> String {
     let leaf = name.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or("");
     let mut safe = String::new();
     for ch in leaf.trim().chars() {

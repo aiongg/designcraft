@@ -8,6 +8,7 @@ use designcraft_doc::xref::XREF_MARK;
 use designcraft_doc::{BlendSpace, Document, Item, Page, SpreadRef, Story};
 use designcraft_geom::Affine;
 
+use super::overset::Shown;
 use super::{Issue, white_overprint};
 use crate::preflight_profile::{PreflightProfile, Rule, Size};
 
@@ -15,7 +16,7 @@ use crate::preflight_profile::{PreflightProfile, Rule, Size};
 const SAME: f64 = 1e-6;
 
 /// The issues of these rules that are on in `profile`, thin strokes aside ([`thin_stroke`]).
-pub(super) fn check(d: &Document, cache: &Cache, profile: &PreflightProfile, out: &mut Vec<Issue>) {
+pub(super) fn check(d: &Document, cache: &Cache, shown: &Shown, profile: &PreflightProfile, out: &mut Vec<Issue>) {
     if profile.on(Rule::BlendSpace) {
         out.extend(blend_space(d, profile));
     }
@@ -23,7 +24,7 @@ pub(super) fn check(d: &Document, cache: &Cache, profile: &PreflightProfile, out
         duplicate_spots(d, out);
     }
     if profile.on(Rule::CrossReferences) {
-        cross_references(d, cache, out);
+        cross_references(d, cache, shown, out);
     }
     if profile.on(Rule::PageSize) {
         out.extend(d.pages().filter_map(|(at, _, page)| page_size(page, at, profile)));
@@ -71,8 +72,8 @@ fn duplicate_spots(d: &Document, out: &mut Vec<Issue>) {
     }
 }
 
-/// Cross-references without a destination, in any text (footnotes and cells included).
-fn cross_references(d: &Document, cache: &Cache, out: &mut Vec<Issue>) {
+/// Cross-references without a destination, in any text that shows (footnotes and cells included).
+fn cross_references(d: &Document, cache: &Cache, text: &Shown, out: &mut Vec<Issue>) {
     let mut anchors = HashSet::new();
     let mut any = false;
     crate::cmd::fonts::for_each_story(d, &mut |story| {
@@ -85,22 +86,20 @@ fn cross_references(d: &Document, cache: &Cache, out: &mut Vec<Issue>) {
     crate::cmd::fonts::for_each_story(d, &mut |story| {
         let gone: Vec<usize> =
             story.xrefs.iter().enumerate().filter(|(_, x)| x.target == 0 || !anchors.contains(&x.target)).map(|(k, _)| k).collect();
-        if gone.is_empty() {
-            return;
-        }
+        let Some(end) = text.end(story).filter(|_| !gone.is_empty()) else { return };
+        let visible = d.visible_spans(story);
         let shown = white_overprint::frame_ranges(cache, d, story);
         let marks: Vec<usize> = story.text.match_indices(XREF_MARK).map(|(at, _)| at).collect();
-        for at in gone.into_iter().filter_map(|k| marks.get(k)) {
+        for at in gone.into_iter().filter_map(|k| marks.get(k)).filter(|at| **at < end && visible.iter().any(|r| r.contains(*at))) {
             out.push(unresolved(d, story, &shown, *at));
         }
     });
 }
 
-/// The issue of the cross-reference at byte `at` of `story`. One in overset text is reported at
-/// the story's last frame.
+/// The issue of the cross-reference at byte `at` of `story`.
 fn unresolved(d: &Document, story: &Story, shown: &[(designcraft_doc::ItemId, std::ops::Range<usize>)], at: usize) -> Issue {
     let frames = white_overprint::frames_showing(story, shown, at..at + XREF_MARK.len_utf8());
-    let item = frames.into_iter().next().unwrap_or_else(|| story.frames.last().copied());
+    let item = frames.into_iter().next().flatten();
     let page = item.and_then(|id| d.find(id).zip(d.item(id))).and_then(|(loc, it)| super::page_of(d, loc.spread, it, d.parent_xf(&loc)));
     let message = "Unresolved cross-reference: its destination is not in the document".into();
     Issue::new(Rule::CrossReferences, "unresolvedCrossRef", message, item, page)
@@ -169,6 +168,11 @@ fn margin(rule: Rule, kind: &'static str, name: &str, sides: [f64; 4], min: f64)
     (!short.is_empty()).then(|| Issue::new(rule, kind, message(), None, None))
 }
 
+/// The weight of the stroke of `it` on the page; `xf` takes the item's coordinates to the spread's.
+pub(super) fn printed_weight(it: &Item, xf: Affine) -> f64 {
+    it.stroke.weight * xf.determinant().abs().sqrt()
+}
+
 /// A visible stroke that prints thinner than the profile allows; `xf` takes the item's
 /// coordinates to the spread's. A weight of 0 is a hairline asked for as such.
 pub(super) fn thin_stroke(it: &Item, xf: Affine, page: Option<usize>, profile: &PreflightProfile) -> Option<Issue> {
@@ -176,7 +180,7 @@ pub(super) fn thin_stroke(it: &Item, xf: Affine, page: Option<usize>, profile: &
         return None;
     }
     let min = profile.number(Rule::StrokeWeight, "minPt");
-    let weight = it.stroke.weight * xf.determinant().abs().sqrt();
+    let weight = printed_weight(it, xf);
     let message = || format!("Stroke of {} pt (< {min} pt)", (weight * 1000.0).round() / 1000.0);
     (weight < min - SAME).then(|| Issue::new(Rule::StrokeWeight, "thinStroke", message(), Some(it.id), page))
 }
