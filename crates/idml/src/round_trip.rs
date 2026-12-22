@@ -20,7 +20,7 @@ use designcraft_doc::{
 use designcraft_geom::{Affine, Point, Rect};
 use serde_json::Value;
 
-use crate::export::{range_attrs, range_overlays};
+use crate::export::{partly_visible, range_attrs, range_overlays};
 
 /// What [`round_trip_diff`] compares, in words for the interface.
 pub const COMPARED: &[&str] = &[
@@ -759,44 +759,53 @@ fn paragraph_strokes(p: &ParaProps) -> Vec<(String, &StrokeType)> {
     all.into_iter().filter(|(on, ..)| *on).map(|(_, name, kind)| (name.to_string(), kind)).collect()
 }
 
+/// The strokes a cell shows, by name.
 fn cell_strokes(cell: &designcraft_doc::Cell) -> Vec<(String, &StrokeType)> {
     let diagonal = (cell.diagonal.lines != designcraft_doc::DiagonalLines::None).then_some(("diagonal line", &cell.diagonal.stroke));
     let edges = EDGES.into_iter().zip(&cell.strokes);
-    edges.chain(diagonal).map(|(name, stroke)| (name.to_string(), &stroke.kind)).collect()
+    edges.chain(diagonal).filter(|(_, stroke)| stroke.is_visible()).map(|(name, stroke)| (name.to_string(), &stroke.kind)).collect()
 }
 
+/// The strokes a table shows around itself and between its cells, by name.
 fn table_strokes(t: &designcraft_doc::TableOptions) -> Vec<(String, &StrokeType)> {
-    let mut out = vec![("border".to_string(), &t.border.kind)];
-    out.extend(EDGES.into_iter().zip(&t.borders).filter_map(|(edge, stroke)| Some((format!("{edge} border"), &stroke.as_ref()?.kind))));
+    let mut all = vec![("border".to_string(), &t.border)];
+    all.extend(EDGES.into_iter().zip(&t.borders).filter_map(|(edge, stroke)| Some((format!("{edge} border"), stroke.as_ref()?))));
     for (what, strokes) in [("row", &t.row_strokes), ("column", &t.column_strokes)] {
-        if let Some(strokes) = strokes {
-            out.push((format!("first {what}"), &strokes.first_stroke.kind));
-            out.push((format!("next {what}"), &strokes.next_stroke.kind));
+        let Some(strokes) = strokes else { continue };
+        if strokes.first > 0 {
+            all.push((format!("first {what}"), &strokes.first_stroke));
+        }
+        if strokes.next > 0 {
+            all.push((format!("next {what}"), &strokes.next_stroke));
         }
     }
-    out
+    all.into_iter().filter(|(_, stroke)| stroke.is_visible()).map(|(name, stroke)| (name, &stroke.kind)).collect()
 }
 
-/// The strokes object, cell and table styles set, by name. Those of paragraph styles show on the
-/// paragraphs that have them.
+/// The strokes object, cell and table styles set that can show, by name. Those of paragraph styles
+/// show on the paragraphs that have them.
 fn style_strokes(s: &Styles) -> Vec<(String, &StrokeType)> {
-    let mut out: Vec<(String, &StrokeType)> =
-        s.object.iter().filter_map(|o| Some((format!("object style {}", o.name), &o.stroke.as_ref()?.kind))).collect();
+    let mut out: Vec<(String, &StrokeType)> = Vec::new();
+    let mut partly = Vec::new();
+    for o in &s.object {
+        out.extend(o.stroke.iter().filter(|stroke| !stroke.is_none()).map(|stroke| (format!("object style {}", o.name), &stroke.kind)));
+    }
     for c in &s.cell {
-        out.extend(c.stroke.iter().map(|stroke| (format!("cell style {}", c.name), &stroke.kind)));
-        let edges = EDGES.into_iter().zip(&c.strokes);
-        out.extend(edges.filter_map(|(edge, stroke)| Some((format!("cell style {} {edge}", c.name), stroke.kind.as_ref()?))));
+        out.extend(c.stroke.iter().filter(|stroke| stroke.is_visible()).map(|stroke| (format!("cell style {}", c.name), &stroke.kind)));
+        partly.extend(EDGES.into_iter().zip(&c.strokes).map(|(edge, stroke)| (format!("cell style {} {edge}", c.name), stroke)));
     }
     for t in &s.table {
-        out.extend(t.border.iter().map(|stroke| (format!("table style {}", t.name), &stroke.kind)));
-        let edges = EDGES.into_iter().zip(&t.borders);
-        out.extend(edges.filter_map(|(edge, stroke)| Some((format!("table style {} {edge}", t.name), stroke.kind.as_ref()?))));
+        out.extend(t.border.iter().filter(|stroke| stroke.is_visible()).map(|stroke| (format!("table style {}", t.name), &stroke.kind)));
+        partly.extend(EDGES.into_iter().zip(&t.borders).map(|(edge, stroke)| (format!("table style {} {edge}", t.name), stroke)));
         for (what, strokes) in [("row", &t.row_strokes), ("column", &t.column_strokes)] {
-            for (which, stroke) in [("first", &strokes.first_stroke), ("next", &strokes.next_stroke)] {
-                out.extend(stroke.kind.iter().map(|kind| (format!("table style {} {which} {what}", t.name), kind)));
+            for (which, count, stroke) in [("first", strokes.first, &strokes.first_stroke), ("next", strokes.next, &strokes.next_stroke)] {
+                if count != Some(0) {
+                    partly.push((format!("table style {} {which} {what}", t.name), stroke));
+                }
             }
         }
     }
+    out.extend(partly.into_iter().filter(|(_, stroke)| partly_visible(stroke)).filter_map(|(name, stroke)| Some((name, stroke.kind.as_ref()?))));
     out
 }
 

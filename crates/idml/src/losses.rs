@@ -1,8 +1,8 @@
 //! What the IDML writer leaves out without refusing the export: [`unwritten_kinds`].
 
 use designcraft_doc::{
-    CharAttrs, Content, DocSettings, Document, Effects, InkManager, Item, ObjectStyle, ParaAttrs, Story, StrokeType, Styles, TextWrap, TocScope,
-    index,
+    CharAttrs, Content, DocSettings, Document, Effects, GridAlign, InkManager, Item, ObjectStyle, ParaAttrs, Story, StrokeType, Styles, TextWrap,
+    TocScope, index,
 };
 
 /// What else of `d` than [`unwritten`](crate::unwritten) the writer leaves out, by the name the
@@ -36,10 +36,8 @@ fn document_kinds(d: &Document) -> Kinds {
     };
     let pages = || d.spreads.iter().flat_map(|s| &s.pages);
     // An import takes margins as the page's own only where they differ from the parent page's.
-    let like_parent = |p: &designcraft_doc::Page| {
-        let parent = d.parents.iter().find(|s| Some(s.id) == p.parent);
-        p.local_margins && parent.is_some_and(|s| s.pages.iter().any(|q| q.margins == p.margins && q.columns == p.columns))
-    };
+    let like_parent =
+        |p: &designcraft_doc::Page| p.local_margins && d.parent_page(p).is_some_and(|q| q.margins == p.margins && q.columns == p.columns);
     let anchored = |source: &designcraft_doc::HyperlinkSource| match source {
         designcraft_doc::HyperlinkSource::Item { id } => d.item(*id).is_none() && d.anchored_item(*id).is_some(),
         designcraft_doc::HyperlinkSource::Text { .. } => false,
@@ -179,7 +177,7 @@ impl TextLosses {
         self.optical_margin |= a.optical_margin == Some(true);
         self.hang |= a.list_hang == Some(true);
         self.symbol_numbers |= a.number_style == Some(designcraft_doc::NumberStyle::Symbols);
-        self.grid |= a.grid_reference.is_some() && a.grid_align.is_none();
+        self.grid |= a.grid_reference.is_some() && !matches!(a.grid_align, Some(GridAlign::AllLines | GridAlign::FirstLineOnly));
     }
 
     fn story(&mut self, s: &Story) {

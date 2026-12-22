@@ -142,7 +142,7 @@ impl DesignApp {
         let params = with_path(&request.params, "path", path.clone());
         let mut files = request.files.map_or_else(|| vec![path.clone()], |files| files(self, &params));
         // The files the user knows of. One that comes there later is not replaced.
-        let there: Vec<&String> = files.iter().filter(|file| std::path::Path::new(file).exists() || self.exports.will_write(file)).collect();
+        let there = self.files_there(&files);
         if let Some(params) = request.params.as_object_mut() {
             params.insert(OVERWRITE.into(), json!(there));
         }

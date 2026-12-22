@@ -34,6 +34,7 @@ pub(crate) use item::corner_names;
 #[cfg(test)]
 pub(crate) use item::path_to_uri;
 pub(crate) use story::{range_attrs, range_overlays};
+pub(crate) use styles::partly_visible;
 
 const NO_PARA_ID: &str = "ParagraphStyle/$ID/[No paragraph style]";
 /// The default TOC style, written for the first table of contents that has no saved TOC style of

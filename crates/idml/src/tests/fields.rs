@@ -466,7 +466,7 @@ const _: fn(&ParaAttrs) = |v| {
         arabic_justification: _,    // none over a style that has one comes back as the style's
         paragraph_kashida_width: _, // none over a style that has one comes back as the style's
         // Written but for the part named here, which the losses name.
-        grid_reference: _, // one without `grid_align`
+        grid_reference: _, // one whose text is not aligned to the grid
         rule_above: _,     // own dashes
         rule_below: _,     // own dashes
         number_style: _,   // Symbols

@@ -228,7 +228,7 @@ fn place_new(path: &Path, staged: tempfile::TempPath) -> Result<(), tempfile::Te
 /// Would a file written to `path` replace something? Asked under the write authority, so a file the
 /// automation read roots don't cover counts, and so does what the file system won't tell about.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn would_replace(path: impl AsRef<Path>) -> Result<bool, String> {
+pub fn would_replace(path: impl AsRef<Path>) -> Result<bool, String> {
     let path = path.as_ref();
     touch(path);
     crate::file_access::check_write(path)?;
@@ -255,7 +255,8 @@ pub(crate) fn check_replaceable(path: impl AsRef<Path>) -> Result<(), String> {
 pub(crate) enum Replace<'a> {
     /// Whatever is there.
     Any,
-    /// These, which the user or the script agreed to; they are told by the file they lead to.
+    /// These, which the user or the script agreed to; they are told by the file they lead to. So
+    /// agreeing to a file also covers another hard link to its contents.
     Only(&'a [PathBuf]),
 }
 
@@ -329,27 +330,38 @@ fn put_all_with(folder: &Path, files: Vec<Staged>, replace: Replace, write: &dyn
 
 #[cfg(not(target_arch = "wasm32"))]
 fn put_files(files: Vec<(PathBuf, tempfile::TempPath)>, agreed: &Agreed, write: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), String> {
+    let unchanged = |failure: String| format!("{failure}; no file was written");
     // All of them before the first is touched.
     let mut targets = std::collections::HashSet::new();
+    let mut there = Vec::new();
     for (path, _) in &files {
-        check_replaceable(path)?;
-        let target = write_target(path)?;
-        if target.existed && !agreed.covers(&target) {
-            return Err(not_agreed(path));
+        check_replaceable(path).map_err(unchanged)?;
+        let target = write_target(path).map_err(unchanged)?;
+        // A link that leads nowhere is there too: its file would be made.
+        if would_replace(path).map_err(unchanged)? && !agreed.covers(&target) {
+            return Err(unchanged(not_agreed(path)));
         }
-        if !targets.insert(target.path) {
-            return Err(format!("{}: two of the files would be written to it", path.display()));
+        if !targets.insert(target.path.clone()) {
+            return Err(unchanged(written_twice(path)));
         }
+        if target.existed {
+            there.push(target);
+        }
+    }
+    if let Some(twice) = same_file_twice(&there) {
+        return Err(unchanged(written_twice(twice)));
     }
     let mut started = Vec::with_capacity(files.len());
     for (path, file) in files {
         if let Err(mut failure) = put_file(&path, file, agreed, write, &mut started) {
+            let mut clean = true;
             for old in started.into_iter().rev() {
                 if let Err(e) = Replaced::put_back(old) {
+                    clean = false;
                     failure = format!("{failure}; {e}");
                 }
             }
-            return Err(failure);
+            return Err(if clean { unchanged(failure) } else { failure });
         }
     }
     Ok(())
@@ -377,21 +389,47 @@ fn put_file(
         }
         // Something came there since, or this file system can't rename without replacing.
         target = write_target(path)?;
+        // One of these files, where names differ only in what the file system takes as the same.
+        if started.iter().any(|placed| placed.is(&target)) {
+            return Err(written_twice(path));
+        }
     }
-    if !target.existed {
-        started.push(Replaced::Nothing(target.path));
-    } else if agreed.covers(&target) {
+    if would_replace(path)? && !agreed.covers(&target) {
+        return Err(not_agreed(path));
+    }
+    if target.existed {
         check_replaceable(path)?;
         started.push(Replaced::keep(target.path)?);
     } else {
-        return Err(not_agreed(path));
+        started.push(Replaced::Nothing(target.path));
     }
     write(path, &staged).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn not_agreed(path: &Path) -> String {
-    format!("{}: a file of this name is there, and nobody agreed to replace it; no file was written", path.display())
+    format!("{}: a file of this name is there, and nobody agreed to replace it", path.display())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn written_twice(path: &Path) -> String {
+    format!("{}: two of the files would be written to it", path.display())
+}
+
+/// The path of a file that is among `files` twice, under two names.
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+fn same_file_twice(files: &[WriteTarget]) -> Option<&Path> {
+    use std::os::unix::fs::MetadataExt;
+    let mut seen = std::collections::HashSet::new();
+    let twice = |file: &&WriteTarget| std::fs::metadata(&file.path).is_ok_and(|meta| !seen.insert((meta.dev(), meta.ino())));
+    files.iter().find(twice).map(|file| file.path.as_path())
+}
+
+/// The path of a file that is among `files` twice, under two names.
+#[cfg(all(not(unix), not(target_arch = "wasm32")))]
+fn same_file_twice(files: &[WriteTarget]) -> Option<&Path> {
+    let twice = |(i, file): &(usize, &WriteTarget)| files[..*i].iter().any(|other| same_existing_write_file(other, file));
+    files.iter().enumerate().find(twice).map(|(_, file)| file.path.as_path())
 }
 
 /// What a file put in place replaced, so it can be put back.
@@ -423,6 +461,12 @@ impl Replaced {
             Ok(kept) => Ok(Replaced::File(path, kept.into_temp_path())),
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
+    }
+
+    /// Is `target` the file this one is about?
+    fn is(&self, target: &WriteTarget) -> bool {
+        let (Replaced::Nothing(path) | Replaced::File(path, _)) = self;
+        *path == target.path || same_existing_write_file(&WriteTarget { path: path.clone(), existed: true }, target)
     }
 
     fn put_back(self) -> Result<(), String> {
@@ -812,17 +856,34 @@ mod put_tests {
         assert_eq!(names(dir.path()), ["a", "b", "c", "sub"]);
     }
 
-    /// A link and the file it leads to are one target.
+    /// A link that leads nowhere is written through only when it was agreed to.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_leads_nowhere_is_asked_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let (link, file) = (dir.path().join("link"), dir.path().join("file"));
+        std::os::unix::fs::symlink("file", &link).unwrap();
+        let staged = || vec![Staged::file(&link, b"new").unwrap()];
+        put_all(dir.path(), staged(), Replace::Only(&[])).unwrap_err();
+        assert!(!file.exists());
+        put_all(dir.path(), staged(), Replace::Only(std::slice::from_ref(&link))).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+    }
+
+    /// A link and the file it leads to are one target, and so are two names of one file.
     #[cfg(unix)]
     #[test]
     fn two_names_of_one_file_are_refused() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("b"), b"old").unwrap();
         std::os::unix::fs::symlink("b", dir.path().join("a")).unwrap();
-        let files = ["a", "b"].map(|name| Staged::file(&dir.path().join(name), b"new").unwrap());
-        let e = put_all(dir.path(), files.into(), Replace::Any).unwrap_err();
-        assert!(e.contains("two of the files"), "{e}");
-        assert_eq!(std::fs::read(dir.path().join("b")).unwrap(), b"old");
+        std::fs::hard_link(dir.path().join("b"), dir.path().join("c")).unwrap();
+        for two in [["a", "b"], ["b", "c"]] {
+            let files = two.map(|name| Staged::file(&dir.path().join(name), b"new").unwrap());
+            let e = put_all(dir.path(), files.into(), Replace::Any).unwrap_err();
+            assert!(e.contains("two of the files") && e.contains("no file was written"), "{e}");
+            assert_eq!(std::fs::read(dir.path().join("b")).unwrap(), b"old");
+        }
     }
 }
 
