@@ -12,7 +12,7 @@ use serde_json::json;
 use std::sync::Arc;
 
 use super::list::picked_swatch;
-use super::show;
+use super::names_swatch;
 use crate::DesignApp;
 
 struct Rig {

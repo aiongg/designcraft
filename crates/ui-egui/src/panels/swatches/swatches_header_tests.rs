@@ -3,7 +3,7 @@ use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::json;
 
 use super::list::{picked_swatch, set_tint};
-use super::show;
+use super::{names_swatch, show};
 use crate::DesignApp;
 
 fn harness(app: DesignApp) -> Harness<'static, DesignApp> {

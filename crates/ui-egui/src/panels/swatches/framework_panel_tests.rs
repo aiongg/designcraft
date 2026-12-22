@@ -8,7 +8,7 @@ use serde_json::Value;
 use serde_json::json;
 
 use super::list::selected_swatches;
-use super::{ColorMode, color_panel, gradient_panel, show};
+use super::{ColorMode, color_panel, gradient_panel, names_swatch, show};
 use crate::DesignApp;
 
 type Panel = fn(&mut DesignApp, &mut egui::Ui);
