@@ -17,6 +17,7 @@ mod package;
 mod place;
 mod place_captions;
 mod place_incoming;
+mod place_layout;
 mod place_pages;
 mod registry;
 mod save;
