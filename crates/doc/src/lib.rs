@@ -37,6 +37,7 @@ pub mod otf;
 pub mod output;
 pub mod page;
 pub mod page_range;
+mod mixed_inks;
 mod placed_spots;
 pub mod presets;
 pub mod ruby;
@@ -88,6 +89,7 @@ pub use page::*;
 pub use placed_spots::{PlacedSpot, SpotColor};
 pub use selection::*;
 pub use spot_sync::SyncedSpots;
+pub use mixed_inks::{GroupInkEdit, InkReplacement};
 pub use stories::StoryMap;
 pub use story::*;
 pub use structure::{
@@ -1448,6 +1450,9 @@ pub struct Document {
     /// the top level.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub color_groups: Vec<ColorGroup>,
+    /// Mixed ink groups: rows of the Swatches panel that hold swatches ([`Swatch::mixed`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mixed_ink_groups: Vec<designcraft_color::MixedInkGroup>,
     /// XML: the tags (Tags panel) and the paragraph style → tag map (Map Styles to Tags).
     #[serde(default, skip_serializing_if = "XmlSettings::is_empty")]
     pub xml: XmlSettings,

@@ -342,6 +342,7 @@ mod tests {
             named: true,
             hidden: false,
             imported: false,
+            mixed: None,
         });
     }
 

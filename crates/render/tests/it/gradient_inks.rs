@@ -12,7 +12,7 @@ fn halfway(intent: Intent, a: Color, b: Color) -> [u8; 4] {
     let mut d = Document::new(&NewDocument { width: 100.0, height: 20.0, facing_pages: false, ..Default::default() });
     d.settings.intent = intent;
     let gradient = Gradient { kind: GradientKind::Linear, stops: vec![GradientStop::new(0.0, a), GradientStop::new(1.0, b)] };
-    d.swatches.push(Swatch { name: "Magenta to Cyan".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false });
+    d.swatches.push(Swatch { name: "Magenta to Cyan".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false, mixed: None });
     let id = ItemId(d.alloc());
     let mut item = Item::new(id, d.default_layer(), Shape::Rectangle, shapes::rectangle(Rect::new(0.0, 0.0, 100.0, 20.0)));
     item.fill = Fill::swatch("Magenta to Cyan");

@@ -201,7 +201,7 @@ fn from_pdf(bytes: &[u8], file: String) -> std::result::Result<SwatchSource, Str
         for spot in spots {
             if names.insert(spot.name.clone()) {
                 let value = spot.color.swatch_value();
-                swatches.push(Swatch { name: spot.name, value, locked: false, named: true, hidden: false, imported: false });
+                swatches.push(Swatch { name: spot.name, value, locked: false, named: true, hidden: false, imported: false, mixed: None });
             }
         }
     }

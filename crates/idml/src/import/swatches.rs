@@ -118,7 +118,7 @@ impl<'r> Importer<'r> {
             self.swatch_names.insert(id.to_string(), name.to_string());
             order.push((
                 id.to_string(),
-                Swatch { name: name.to_string(), value: SwatchValue::Color { color: c, color_type: ty }, locked: false, named, hidden: false, imported: false },
+                Swatch { name: name.to_string(), value: SwatchValue::Color { color: c, color_type: ty }, locked: false, named, hidden: false, imported: false, mixed: None },
             ));
         }
         // Tints (after colours: they reference them).
@@ -133,7 +133,7 @@ impl<'r> Importer<'r> {
             self.swatch_names.insert(id.to_string(), name.clone());
             order.push((
                 id.to_string(),
-                Swatch { name, value: SwatchValue::Tint { base, tint: (t / 100.0) as f32 }, locked: false, named: true, hidden: false, imported: false },
+                Swatch { name, value: SwatchValue::Tint { base, tint: (t / 100.0) as f32 }, locked: false, named: true, hidden: false, imported: false, mixed: None },
             ));
         }
         self.read_stroke_styles(top);
@@ -158,7 +158,7 @@ impl<'r> Importer<'r> {
             let unnamed = !e.values.visible() || e.values.name().is_none_or(|n| n.is_empty() || n == "$ID/");
             let name = if unnamed { "Gradient".to_string() } else { e.values.name().unwrap_or_default().to_string() };
             let sw =
-                Swatch { name, value: SwatchValue::Gradient { gradient: Gradient { kind, stops } }, locked: false, named: !unnamed, hidden: false, imported: false };
+                Swatch { name, value: SwatchValue::Gradient { gradient: Gradient { kind, stops } }, locked: false, named: !unnamed, hidden: false, imported: false, mixed: None };
             if unnamed {
                 // Unnamed gradients become swatches only when something uses them.
                 self.hidden_swatches.insert(id.to_string(), sw);
@@ -205,7 +205,7 @@ impl<'r> Importer<'r> {
             let members = g.members().into_iter().filter_map(|r| self.swatch_names.get(r).cloned()).collect();
             (g.values.name().unwrap_or_default().to_string(), members)
         });
-        designcraft_doc::SwatchList { swatches: &mut self.swatches, groups: &mut self.color_groups }.adopt_groups(incoming);
+        designcraft_doc::SwatchList { swatches: &mut self.swatches, groups: &mut self.color_groups, mixed_groups: &mut Vec::new() }.adopt_groups(incoming);
     }
 
     fn color_for_ref(&self, r: &str, pending: &[(String, Swatch)]) -> Color {
@@ -281,6 +281,7 @@ impl<'r> Importer<'r> {
                         named: false,
                         hidden: false,
                         imported: false,
+                        mixed: None,
                     });
                     name
                 }

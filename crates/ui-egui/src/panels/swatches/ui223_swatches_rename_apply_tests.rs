@@ -233,6 +233,7 @@ fn fixture() -> (DesignApp, [u64; 2]) {
             named: true,
             hidden: false,
             imported: false,
+            mixed: None,
         });
         Ok(())
     })

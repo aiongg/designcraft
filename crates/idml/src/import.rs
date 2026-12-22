@@ -925,6 +925,7 @@ impl<'r> Importer<'r> {
             styles: Arc::new(std::mem::take(&mut self.styles)),
             swatches: std::mem::take(&mut self.swatches),
             color_groups: std::mem::take(&mut self.color_groups),
+            mixed_ink_groups: Vec::new(),
             conditions: std::mem::take(&mut self.conditions),
             inks: std::mem::take(&mut self.inks),
             color_profiles: Default::default(),

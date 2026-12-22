@@ -49,6 +49,7 @@ fn client() -> Session {
             named: true,
             hidden: false,
             imported: false,
+            mixed: None,
         });
         d.swatches.push(Swatch::color("Unused Red", Color::cmyk(0.0, 1.0, 1.0, 0.0)));
         let st = d.styles_mut();
@@ -269,7 +270,7 @@ fn a_loaded_gradient_takes_the_documents_colour_for_a_swatch_it_already_has() {
         let teal = d.resolve_color("Brand Teal", 1.0).unwrap();
         let mut gradient = designcraft_color::Gradient::default();
         gradient.stops[0] = designcraft_color::GradientStop { swatch: Some("Brand Teal".into()), ..designcraft_color::GradientStop::new(0.0, teal) };
-        d.swatches.push(Swatch { name: "Brand Fade".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false });
+        d.swatches.push(Swatch { name: "Brand Fade".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false, mixed: None });
         let mut faded = para("Faded", None, 9.0);
         faded.chars.fill = Some("Brand Fade".into());
         d.styles_mut().paragraph.push(faded);
@@ -468,7 +469,7 @@ fn a_gradient_swatch_brings_the_swatches_of_its_stops() {
         d.swatches.push(Swatch::color("Ink", Color::cmyk(1.0, 0.6, 0.0, 0.3)));
         let mut gradient = designcraft_color::Gradient::default();
         gradient.stops[1].swatch = Some("Ink".into());
-        d.swatches.push(Swatch { name: "Fade".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false });
+        d.swatches.push(Swatch { name: "Fade".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false, mixed: None });
         let mut ruled = para("Faded", None, 9.0);
         ruled.para.rule_below = Some(Rule { on: true, color: "Fade".into(), ..Default::default() });
         d.styles_mut().paragraph.push(ruled);

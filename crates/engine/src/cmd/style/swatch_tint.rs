@@ -61,7 +61,7 @@ fn push_tint(d: &mut Document, id: &str, base: &str, tint: f32, name: Option<&st
     let renames = free_name(d, id, &name)?;
     let name = Styles::unique_name(|n| d.swatch(n).is_some(), &name);
     let value = SwatchValue::Tint { base: base.to_string(), tint };
-    d.swatches.push(Swatch { name: name.clone(), value, locked: false, named: true, hidden: false, imported: false });
+    d.swatches.push(Swatch { name: name.clone(), value, locked: false, named: true, hidden: false, imported: false, mixed: None });
     Ok((name, renames))
 }
 

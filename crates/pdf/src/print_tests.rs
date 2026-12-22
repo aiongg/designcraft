@@ -321,6 +321,7 @@ fn default_cmyk_profile_is_written_where_appropriate() {
         named: true,
         hidden: false,
         imported: false,
+        mixed: None,
     });
     add_box(&mut d, Rect::new(40.0, 40.0, 120.0, 120.0), "Spot Gold", |_| {});
 
@@ -495,6 +496,7 @@ fn rgb_blend_spot_only_document_with_cmyk_alternate_attaches_default_cmyk() {
         named: true,
         hidden: false,
         imported: false,
+        mixed: None,
     });
     add_box(&mut d, Rect::new(10.0, 10.0, 100.0, 100.0), "Spot Gold", |_| {});
     let pdf_bytes = export_pdf(&d, &Cache::new(), &PdfOptions::default()).unwrap();

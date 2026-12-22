@@ -117,6 +117,7 @@ fn create_in(d: &mut Document, p: &Value) -> Result<(Value, Renames)> {
         named: !with_value || name != wanted,
         hidden: false,
         imported: false,
+        mixed: None,
     });
     Ok((json!({"name": name}), renames))
 }
@@ -129,7 +130,7 @@ fn create_gradient_swatch(d: &mut Document, p: &Value, g: &Value) -> Result<(Val
     let renames = free_name(d, ID, wanted)?;
     let name = Styles::unique_name(|n| d.swatch(n).is_some(), wanted);
     let mut made =
-        Swatch { name: name.clone(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false };
+        Swatch { name: name.clone(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false, mixed: None };
     follow(&mut made, &renames);
     d.swatches.push(made);
     Ok((json!({"name": name}), renames))
@@ -573,6 +574,7 @@ mod swatch_options_tests {
                 named: true,
                 hidden: false,
                 imported: false,
+                mixed: None,
             });
             let st = d.styles_mut();
             if let Some(p) = st.para_mut(designcraft_doc::BASIC_PARAGRAPH) {

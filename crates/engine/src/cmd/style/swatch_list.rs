@@ -173,11 +173,12 @@ fn replacement_param(id: &str, p: &Value) -> Result<Option<SwatchReplacement>> {
 /// step, when none did.
 fn rearrange(s: &mut Session, id: &str, f: impl FnOnce(&mut designcraft_doc::SwatchList) -> std::result::Result<usize, String>) -> Result<Value> {
     let d = &s.doc()?.doc;
-    let (mut swatches, mut groups) = (d.swatches.clone(), d.color_groups.clone());
-    let moved = f(&mut designcraft_doc::SwatchList { swatches: &mut swatches, groups: &mut groups }).map_err(|e| bad(id, e))?;
+    let (mut swatches, mut groups, mut mixed_groups) = (d.swatches.clone(), d.color_groups.clone(), d.mixed_ink_groups.clone());
+    let mut list = designcraft_doc::SwatchList { swatches: &mut swatches, groups: &mut groups, mixed_groups: &mut mixed_groups };
+    let moved = f(&mut list).map_err(|e| bad(id, e))?;
     if moved > 0 {
         s.edit(|d, _| {
-            (d.swatches, d.color_groups) = (swatches, groups);
+            (d.swatches, d.color_groups, d.mixed_ink_groups) = (swatches, groups, mixed_groups);
             Ok(())
         })?;
     }
