@@ -326,7 +326,7 @@ fn what_changes_before_the_file_is_read_out_is_said_after_it() {
         h.state_mut().place_paths(vec![path.to_string_lossy().to_string()]).unwrap();
         for fields in [first, second] {
             assert!(frame(&mut h).is_empty(), "{expected:?}: too early");
-            let Value::Object(fields) = fields else { unreachable!() };
+            let fields = fields.as_object().unwrap().clone();
             h.state_mut().ui.dialog.as_mut().unwrap().fields.extend(fields);
         }
         if changed {
