@@ -629,8 +629,9 @@ fn services(inbox: Inbox, ctx: egui::Context) -> Services {
         open_async: Some(Box::new(move |request: ImportRequest| {
             let inbox = open_inbox.clone();
             let ctx = ctx.clone();
-            let dialog = if request.purpose == "swatches" {
-                rfd::AsyncFileDialog::new().add_filter("Swatch Exchange (ASE)", &["ase"])
+            let dialog = if matches!(request.purpose.as_str(), "swatches" | "importSwatches") {
+                let extensions = &["ase", "designcraft", "idml", "indd", "indt", "pdf", "ai"];
+                rfd::AsyncFileDialog::new().add_filter("Swatch files and documents", extensions)
             } else if request.purpose == "shortcuts" {
                 rfd::AsyncFileDialog::new().add_filter("Shortcut set (JSON, InDesign text)", &["json", "txt"])
             } else if request.purpose.starts_with("presets:") {

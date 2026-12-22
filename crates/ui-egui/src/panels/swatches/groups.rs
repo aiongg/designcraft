@@ -17,7 +17,7 @@ use crate::list_select::DocKey;
 const OPENS_AFTER: f64 = 0.7;
 
 /// `one` for one thing, else `many` with the number in place of its "{n}", in the interface language.
-fn counted(lang: &str, one: &str, many: &str, n: usize) -> String {
+pub(crate) fn counted(lang: &str, one: &str, many: &str, n: usize) -> String {
     if n == 1 { tr(lang, one).to_owned() } else { tr(lang, many).replace("{n}", &n.to_string()) }
 }
 
@@ -40,7 +40,12 @@ fn reveal_id() -> Id {
     Id::unique("swatches-reveal")
 }
 
-/// The group row the list of `doc` scrolls to in this pass.
+/// The list of `doc` scrolls to `row` when it is drawn next.
+pub(super) fn reveal(ctx: &Context, doc: DocKey, row: RowKey) {
+    ctx.data_mut(|d| d.insert_temp(reveal_id(), (doc, row)));
+}
+
+/// The row the list of `doc` scrolls to in this pass.
 pub(super) fn take_reveal(ctx: &Context, doc: DocKey) -> Option<RowKey> {
     let (of, row) = ctx.data(|d| d.get_temp::<(DocKey, RowKey)>(reveal_id()))?;
     ctx.data_mut(|d| d.remove::<(DocKey, RowKey)>(reveal_id()));
@@ -53,7 +58,7 @@ fn present(app: &mut DesignApp, name: &str) {
     let row = RowKey::Group(name.to_owned());
     if let Some(ctx) = &app.egui_ctx {
         set_group_open(ctx, name, true);
-        ctx.data_mut(|d| d.insert_temp(reveal_id(), (doc, row.clone())));
+        reveal(ctx, doc, row.clone());
     }
     app.ui.lists.swatches.of(doc).set(vec![row]);
 }

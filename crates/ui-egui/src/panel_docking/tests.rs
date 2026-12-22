@@ -1624,7 +1624,7 @@ fn a_document_dropped_on_a_floating_panel_window_opens() {
     let mut file = craft_ui::runtime::drag::OsFile::default();
     file.name = "dropped.designcraft".to_owned();
     file.path = Some(path.clone());
-    open_window_drops(&mut app, &[file]);
+    open_window_drops(&mut app, "layers", &[file]);
     assert_eq!(app.session.documents().len(), 1, "the dropped document opens");
 }
 

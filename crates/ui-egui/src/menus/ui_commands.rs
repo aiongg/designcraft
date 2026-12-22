@@ -37,7 +37,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("app.save", "Save", Some("Cmd+S"), "{}"),
     ("app.quit", "Quit DesignCraft", Some("Cmd+Q"), "{} — close the window; each document with unsaved changes asks first"),
     ("app.saveCopyDialog", "Save a Copy…", Some("Cmd+Alt+S"), "{path?} — choose where to write a copy (the document stays as it is)"),
-    ("app.loadSwatches", "Load Swatches…", None, "{path?} — pick a swatch exchange (.ase) file"),
+    (
+        "app.loadSwatches",
+        "Load Swatches…",
+        None,
+        "{path?} — every swatch and colour group of a swatch exchange (.ase) file or of a .designcraft, .idml, .indd or .indt document, or the spot colours of a PDF (.pdf, .ai); without a path, choose the file in a dialog",
+    ),
     (
         "app.loadParagraphStyles",
         "Load Paragraph Styles…",
@@ -93,7 +98,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         Some("Cmd+Alt+Shift+P"),
         "{dir?} — the Package dialog (what the package carries, printing instructions), then the folder to create; with dir, packages into it at once (file.package)",
     ),
-    ("app.saveSwatches", "Save Swatches for Exchange…", None, "{path?} — write the colour swatches as .ase"),
+    (
+        "app.saveSwatches",
+        "Save Swatches for Exchange…",
+        None,
+        "{path?} — write the colour swatches and groups selected in the Swatches panel, or all when none is, as a swatch exchange (.ase) file; without a path, choose where in a dialog",
+    ),
     ("app.exportPng", "Export Page as PNG…", Some("Cmd+E"), "{}"),
     (
         "app.exportImages",

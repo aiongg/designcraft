@@ -7,6 +7,7 @@
 
 mod color_panel;
 mod defaults;
+mod files;
 mod footer;
 mod gradient_panel;
 mod groups;
@@ -20,8 +21,9 @@ mod view;
 pub use color_panel::color_panel;
 pub(crate) use color_panel::{panel_mode, set_mode};
 pub(crate) use defaults::{run_on_shown, shown};
+pub(crate) use files::{present_loaded, selected_names};
 pub use gradient_panel::gradient_panel;
-pub(crate) use groups::{create as create_group, deleted as groups_deleted, rename as rename_group};
+pub(crate) use groups::{counted, create as create_group, deleted as groups_deleted, rename as rename_group};
 pub(crate) use list::picked;
 pub use list::show;
 pub(crate) use marks::mode_icon;

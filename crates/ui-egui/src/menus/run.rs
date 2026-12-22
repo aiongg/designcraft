@@ -674,17 +674,7 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
                 Ok(Value::Null)
             }
         },
-        "app.loadSwatches" => {
-            if let Some(path) = p.get("path").and_then(Value::as_str) {
-                return Some(app.run("swatch.load", json!({"path": path})));
-            }
-            let request = app.import_request("swatches");
-            if let Some(open) = app.services.open_async.as_mut() {
-                open(request);
-                return Some(Ok(Value::Null));
-            }
-            app.ask_open("swatches", Bound::Document, |app, path| app.run("swatch.load", json!({"path": path})))
-        }
+        "app.loadSwatches" => crate::app::swatch_files::load(app, p),
         _ => return None,
     })
 }
@@ -730,23 +720,7 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         "app.loadCellStyles" => app.pick_styles("cell"),
         "app.loadTableStyles" => app.pick_styles("table"),
         "app.loadTableAndCellStyles" => app.pick_styles("tableAndCell"),
-        "app.saveSwatches" => {
-            let Some(path) = p.get("path").and_then(Value::as_str).map(str::to_string) else {
-                let p = p.clone();
-                return Some(app.ask_save("Swatches.ase", Bound::Document, move |app, path| {
-                    run_ui(app, "app.saveSwatches", &with_path(&p, "path", path)).unwrap_or(Ok(Value::Null))
-                }));
-            };
-            let r = match app.run("swatch.save", json!({})) {
-                Ok(r) => r,
-                Err(e) => return Some(Err(e)),
-            };
-            let bytes = designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap_or_default());
-            match app.services.write.as_mut() {
-                Some(w) => w(&path, &bytes).map(|_| json!({"path": path, "bytes": bytes.len()})),
-                None => Err("no writer".into()),
-            }
-        }
+        "app.saveSwatches" => crate::app::swatch_files::save(app, p),
         "app.storyEditor" => {
             let target = app.session.active().and_then(|st| {
                 let story = p.get("story").and_then(Value::as_u64).map(designcraft_doc::StoryId).or_else(|| {
