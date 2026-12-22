@@ -194,7 +194,7 @@ pub(super) fn print_with_backend(
     out["warnings"] = json!(warnings);
     out["jobs"] = json!(titles);
     out["submissions"] = json!(submissions);
-    out["colour"] = colors.describe(&s.doc()?.doc, &opts);
+    out["colour"] = colors.describe(&s.doc()?.doc);
     Ok(out)
 }
 

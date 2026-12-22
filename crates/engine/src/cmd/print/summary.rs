@@ -6,10 +6,10 @@
 
 use designcraft_doc::{Document, FlattenerSettings, OutputKind};
 use designcraft_geom::format_measure;
-use designcraft_pdf::{ColorConversion, PdfOptions};
+use designcraft_pdf::PdfOptions;
 use serde_json::{Value, json};
 
-use super::color::{self, ColorMode, ColorPlan, Handling};
+use super::color::{ColorMode, ColorPlan, Handling, PageColors, Pictures};
 use super::graphics::{Fonts, SendData};
 use super::{PageOrder, bitmap, build_job, groups, run};
 use crate::cmd::{export, str_param};
@@ -213,8 +213,12 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         Some((name, _)) => Line::named("flatten", "Transparency flattener", name.as_str()),
     };
     let color = match cx.colors.mode {
-        ColorMode::Unchanged if color::conversion(cx.opts) != ColorConversion::None => "Converted by the PDF output settings",
-        ColorMode::Unchanged => "Composite Leave Unchanged",
+        ColorMode::Unchanged => match (cx.colors.sent.pictures, &cx.colors.sent.pages) {
+            (Some(_), _) => "Written as RGB pictures",
+            (None, PageColors::Document) => "Composite Leave Unchanged",
+            (None, PageColors::Srgb) => "Written as sRGB",
+            (None, PageColors::Cmyk(_)) => "Written as CMYK",
+        },
         ColorMode::Gray => "Composite Gray",
         ColorMode::Rgb => "Composite RGB",
         ColorMode::Cmyk => "Composite CMYK",
@@ -243,21 +247,21 @@ fn lines_graphics(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     Ok(lines)
 }
 
-/// Who converts the colours, and into which profile: read from the conversion the file holds, whether
-/// the colour mode or the PDF output settings ask for it. Colours nothing converts have no lines unless
-/// the printer is chosen to convert them.
+/// Who converts the colours, and what the sent file holds. The document's own colours have no lines
+/// unless the printer is chosen to convert them.
 fn lines_color_management(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
-    let colors = cx.colors;
-    let profile = color::destination(cx.doc, cx.opts);
-    if profile.is_none() && colors.mode != ColorMode::Gray && colors.handling == Handling::App {
+    let (handling, sent) = (cx.colors.handling, &cx.colors.sent);
+    if handling == Handling::App && !sent.converted() && sent.pictures.is_none() {
         return Ok(Vec::new());
     }
-    let mut lines = vec![Line::new("colorHandling", "Color handling", if colors.handling == Handling::App { "DesignCraft" } else { "Printer" })];
-    lines.extend(profile.map(|name| Line::named("printerProfile", "Printer profile", name)));
-    if color::conversion(cx.opts) == ColorConversion::PreserveNumbers {
-        let kept = if designcraft_pdf::srgb_destination(&cx.opts.output) { "RGB" } else { "CMYK" };
-        lines.push(Line::new("preserveNumbers", "Preserved numbers", kept));
+    let mut lines = vec![Line::new("colorHandling", "Color handling", if handling == Handling::App { "DesignCraft" } else { "Printer" })];
+    match sent.pictures {
+        Some(pictures) => {
+            lines.push(Line::new("pictures", "Pages sent as", if pictures == Pictures::Gray { "Gray pictures" } else { "RGB pictures" }));
+        }
+        None => lines.extend(sent.profile(cx.doc).map(|name| Line::named("printerProfile", "Printer profile", name))),
     }
+    lines.extend(sent.preserved.map(|kept| Line::new("preserveNumbers", "Preserved numbers", kept)));
     Ok(lines)
 }
 
