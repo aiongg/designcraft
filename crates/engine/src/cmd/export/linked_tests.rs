@@ -243,3 +243,24 @@ fn html_and_epub_export_linked_inline_anchored_image_and_report_changes_or_missi
     assert!(!html["text"].as_str().unwrap().contains("<img"));
     assert!(html["warnings"].as_array().unwrap().is_empty(), "hidden anchored graphic must not warn: {}", warnings(&html));
 }
+
+/// The layers chosen for a linked PSD are drawn from the file on disk, not from the bytes that were placed, and the
+/// change is still reported.
+#[test]
+fn a_modified_psd_exports_the_chosen_layers_of_the_file_on_disk() {
+    use super::picture_layers_tests::{GREEN, RED, blue_over, choose, colours, page};
+    let dir = Dir::new("psd-layers");
+    let file = dir.0.join("art.psd");
+    let (mut s, _) = linked_session(&file, &blue_over(RED));
+    let id = s.doc().unwrap().doc.placed_items().into_iter().find(|it| it.graphic().is_some()).unwrap().id;
+    choose(&mut s, id, &["Blue"]);
+    for pdf in [true, false] {
+        assert_eq!(colours(&page(&mut s, pdf).0, true), [true, false, false], "pdf={pdf}: the file as it was placed");
+    }
+    std::fs::write(&file, blue_over(GREEN)).unwrap();
+    for pdf in [true, false] {
+        let (png, warnings) = page(&mut s, pdf);
+        assert_eq!(colours(&png, true), [false, true, false], "pdf={pdf}: the file on disk");
+        assert!(warnings.contains("has changed"), "pdf={pdf}: {warnings}");
+    }
+}

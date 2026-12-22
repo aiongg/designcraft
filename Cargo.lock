@@ -2805,6 +2805,7 @@ dependencies = [
  "craft-prepress",
  "craft-print",
  "craft-proof",
+ "craft-psd",
  "craft-settings",
  "craft-svg",
  "craft-xls",
