@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_doc::presets::{PresetEntry, same_name};
 use designcraft_doc::{DocSettings, Document, Page, Spread};
 use designcraft_geom::Rect;
@@ -21,6 +22,9 @@ use crate::presets::{PresetKind, decode};
 pub const AVAILABLE: bool = false;
 /// The warning commands give, while nothing traps, when they save trap presets.
 pub const UNAVAILABLE: &str = "trapping isn't built into this version yet: presets change no output";
+
+/// The same for commands that assign them to pages.
+pub const ASSIGNED_UNAVAILABLE: &str = "trapping isn't built into this version yet: assignments change no output";
 
 /// The built-in preset of pages without an assignment. A document may hold its own settings for it.
 pub const DEFAULT: &str = "[Default]";
@@ -308,16 +312,21 @@ pub fn assigned(page: &Page) -> Option<&str> {
     page.trap_preset.as_deref().map(str::trim).filter(|name| !name.is_empty() && !same_name(name, DEFAULT))
 }
 
-/// Assigns preset `name` to `page`; [`DEFAULT`] takes the page's assignment away. The caller has
-/// checked that the document has the preset. Returns whether the page changed.
-pub fn assign(page: &mut Page, name: &str) -> bool {
-    let to = if same_name(name, DEFAULT) {
+/// What a page assigned preset `name` stores: nothing for [`DEFAULT`].
+pub fn stored_name(name: &str) -> Option<&str> {
+    if same_name(name, DEFAULT) {
         None
     } else if same_name(name, NO_TRAP) {
         Some(NO_TRAP)
     } else {
         Some(name)
-    };
+    }
+}
+
+/// Assigns preset `name` to `page`; [`DEFAULT`] takes the page's assignment away. The caller has
+/// checked that the document has the preset. Returns whether the page changed.
+pub fn assign(page: &mut Page, name: &str) -> bool {
+    let to = stored_name(name);
     let changed = page.trap_preset.as_deref() != to;
     if changed {
         page.trap_preset = to.map(str::to_owned);
@@ -365,16 +374,35 @@ pub fn effective(doc: &Document, page: &Page) -> Effective {
     }
 }
 
-/// A sentence for each page of `doc` whose preset can't be used, in page order.
-pub fn warnings(doc: &Document) -> Vec<String> {
-    let warning = |(abs, _, page): (usize, usize, &Page)| {
-        let why = match effective(doc, page).fault? {
-            Fault::Missing => "this document lacks",
-            Fault::Unreadable => "this version can't read",
-        };
-        Some(format!("page {} names trap preset \"{}\", which {why}; using {DEFAULT}", abs + 1, assigned(page)?))
+/// The warning for `page`, at 1-based `position`, when the preset it names can't be used.
+pub fn warning(position: usize, page: &Page, effective: &Effective) -> Option<String> {
+    let why = match effective.fault? {
+        Fault::Missing => "this document lacks",
+        Fault::Unreadable => "this version can't read",
     };
-    doc.pages().filter_map(warning).collect()
+    Some(format!("page {position} names trap preset \"{}\", which {why}; using {DEFAULT}", assigned(page)?))
+}
+
+/// The [`warning`]s of the pages of `doc`, in page order.
+pub fn warnings(doc: &Document) -> Vec<String> {
+    doc.pages().filter_map(|(abs, _, page)| warning(abs + 1, page, &effective(doc, page))).collect()
+}
+
+/// The refusal of a page range that names nothing.
+pub const NO_RANGE: &str = "type a page range, or choose All";
+
+/// The 0-based pages the typed range `text` names in `doc`, ascending, each once; or why it names
+/// none. Blank text is refused: the range reader takes it for every page.
+pub fn named_pages(doc: &Document, text: &str, numbering: PageNumbering) -> std::result::Result<Vec<usize>, String> {
+    if text.trim().is_empty() {
+        return Err(NO_RANGE.to_owned());
+    }
+    let mut pages = resolve_page_range(Some(doc), text, doc.page_count(), numbering).map_err(|e| e.to_string())?;
+    if pages.is_empty() {
+        return Err(NO_RANGE.to_owned());
+    }
+    pages.sort_unstable();
+    Ok(pages)
 }
 
 /// How many pages of `doc` have no preset assigned and so use [`DEFAULT`].

@@ -45,6 +45,8 @@ pub struct SyncOptions {
     pub paragraph_styles: bool,
     pub character_styles: bool,
     pub swatches: bool,
+    /// Trap presets, the style source's own `[Default]` included. Off by default.
+    pub trap_presets: bool,
     /// Categories a later build added, kept through this build's rewrite.
     #[serde(flatten)]
     pub(crate) extra: serde_json::Map<String, Value>,
@@ -52,7 +54,7 @@ pub struct SyncOptions {
 
 impl Default for SyncOptions {
     fn default() -> Self {
-        Self { paragraph_styles: true, character_styles: true, swatches: true, extra: serde_json::Map::new() }
+        Self { paragraph_styles: true, character_styles: true, swatches: true, trap_presets: false, extra: serde_json::Map::new() }
     }
 }
 
@@ -556,6 +558,12 @@ fn writable_chapter(s: &Session, path: &str, command: &'static str) -> Result<()
 mod toc;
 
 #[cfg(not(target_arch = "wasm32"))]
+#[path = "book/trap_presets.rs"]
+mod trap_presets;
+#[cfg(not(target_arch = "wasm32"))]
+use trap_presets::conflicts as trap_conflicts;
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use toc::PendingToc;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -709,10 +717,9 @@ fn sync_styles(s: &Session, p: &Value) -> Result<Value> {
     let b = s.book.as_ref().ok_or_else(no_book)?;
     within_batch_limit(b.documents.len(), "book.syncStyles")?;
     let o = &b.sync_options;
-    let categories: Vec<&str> = [("paragraphStyles", o.paragraph_styles), ("characterStyles", o.character_styles), ("swatches", o.swatches)]
-        .into_iter()
-        .filter_map(|(name, on)| on.then_some(name))
-        .collect();
+    let kinds =
+        [("paragraphStyles", o.paragraph_styles), ("characterStyles", o.character_styles), ("swatches", o.swatches), ("trapPresets", o.trap_presets)];
+    let categories: Vec<&str> = kinds.into_iter().filter_map(|(name, on)| on.then_some(name)).collect();
     // A manifest edited by hand can turn every kind off; rewriting every chapter unchanged would report a sync that copied nothing.
     if categories.is_empty() {
         return Err(bad("book.syncStyles", "turn on at least one kind to synchronize"));
@@ -728,6 +735,7 @@ fn sync_styles(s: &Session, p: &Value) -> Result<Value> {
     let styles = src.styles.clone();
     // A kind that is turned off copies nothing, so the chapter keeps its own.
     let swatches = if o.swatches { src.swatches.clone() } else { Vec::new() };
+    let trap = if o.trap_presets { trap_presets::source(&src) } else { Default::default() };
     drop(src);
     // A name the source defines twice keeps its last definition, at its last position.
     let paragraph = if o.paragraph_styles { keep_last(&styles.paragraph, |x| x.name.as_str()) } else { Vec::new() };
@@ -765,15 +773,25 @@ fn sync_styles(s: &Session, p: &Value) -> Result<Value> {
                 }
             }
         }
+        trap_presets::put(&mut d, &trap);
         batch.stage(path, &d, loaded)?;
         n += 1;
     }
     batch.commit()?;
-    Ok(json!({"synced": n, "categories": categories, "outsideFolder": outside}))
+    let mut result = json!({"synced": n, "categories": categories, "outsideFolder": outside});
+    if !trap.warnings.is_empty() {
+        result["warnings"] = json!(trap.warnings);
+    }
+    Ok(result)
 }
 
 #[cfg(target_arch = "wasm32")]
 fn paginate(_: &Session, _: &Value) -> Result<Value> {
+    Err(EngineError::Other("books need a file system".into()))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn trap_conflicts(_: &Session) -> Result<Value> {
     Err(EngineError::Other("books need a file system".into()))
 }
 
@@ -1720,12 +1738,18 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "book.saveAs", "Save Book As…", [], None,
         "{path, overwrite?: bool} — write the book to a new .dcbook file and keep working on that one; the old file is not touched, and stored document paths are rewritten to name the same files (an existing file needs overwrite). The book's own file is saved as book.save saves it, without overwrite → {path, bytes}", has_book, save_as),
         cmd!(noundo "book.syncOptions", "Synchronize Options", [], None,
-        "{paragraphStyles?: bool, characterStyles?: bool, swatches?: bool} — the kinds book.syncStyles copies from the style source; stored in the book, at least one on (no params: the stored options) → {paragraphStyles, characterStyles, swatches}", has_book, |s, p| {
+        "{paragraphStyles?: bool, characterStyles?: bool, swatches?: bool, trapPresets?: bool (off in a new book)} — the kinds book.syncStyles copies from the style source; stored in the book, at least one on (no params: the stored options) → {paragraphStyles, characterStyles, swatches, trapPresets}", has_book, |s, p| {
             let mut b = s.book.as_ref().ok_or_else(no_book)?.clone();
             let (mut given, mut changed) = (false, false);
             {
                 let o = &mut b.sync_options;
-                for (key, on) in [("paragraphStyles", &mut o.paragraph_styles), ("characterStyles", &mut o.character_styles), ("swatches", &mut o.swatches)] {
+                let kinds = [
+                    ("paragraphStyles", &mut o.paragraph_styles),
+                    ("characterStyles", &mut o.character_styles),
+                    ("swatches", &mut o.swatches),
+                    ("trapPresets", &mut o.trap_presets),
+                ];
+                for (key, on) in kinds {
                     if let Some(v) = p.get(key) {
                         let v = v.as_bool().ok_or_else(|| bad("book.syncOptions", format!("`{key}` must be true or false")))?;
                         given = true;
@@ -1733,7 +1757,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         *on = v;
                     }
                 }
-                if given && !(o.paragraph_styles || o.character_styles || o.swatches) {
+                if given && !(o.paragraph_styles || o.character_styles || o.swatches || o.trap_presets) {
                     return Err(bad("book.syncOptions", "turn on at least one kind to synchronize"));
                 }
             }
@@ -1764,7 +1788,7 @@ pub fn specs() -> Vec<CommandSpec> {
             }
             Ok(result)
         }),
-        cmd!(noundo "book.syncStyles", "Synchronize Book", [], None, "{allowOutside?: bool} — the kinds book.syncOptions turns on (paragraph styles, character styles, swatches) go from the style source into every document (by name) (chapters outside the book's folder only with allowOutside, see book.outsideFolder) → {synced, categories, outsideFolder}", has_book, |s, p| {
+        cmd!(noundo "book.syncStyles", "Synchronize Book", [], None, "{allowOutside?: bool} — the kinds book.syncOptions turns on (paragraph styles, character styles, swatches, trap presets) go from the style source into every document (by name; no page is assigned a trap preset) (chapters outside the book's folder only with allowOutside, see book.outsideFolder) → {synced, categories, outsideFolder, warnings?: [the trap presets that were left out]}", has_book, |s, p| {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let b = s.book.as_ref().ok_or_else(no_book)?;
@@ -1778,6 +1802,8 @@ pub fn specs() -> Vec<CommandSpec> {
             forget_members(s);
             synced
         }),
+        cmd!(query "trap.bookConflicts", "Trap Preset Conflicts", [], None,
+        "{} → [{name, documents: [paths as the book stores them]}]: the trap presets that documents of the open book hold under one name with different settings, with the documents that hold them. `[Default]` counts where documents have their own settings for it. The documents are read from their files, so save them first", has_book, |s, _| trap_conflicts(s)),
         cmd!(query "book.outsideFolder", "Chapters Outside the Book's Folder", [], None, "{command?: \"book.paginate\"|\"book.syncStyles\"|\"book.refreshToc\"} — the chapters outside the book's own folder that update may rewrite, links resolved, to ask about first (default book.paginate, which rewrites only those whose numbering changes; book.refreshToc and an Entire Book toc.generate or toc.update may rewrite them all) → {chapters}", has_book, |s, p| {
             let b = s.book.as_ref().ok_or_else(no_book)?;
             // Only a missing `command` takes the default; one of another type is an error.

@@ -90,6 +90,9 @@ pub(crate) fn export_with_limit(doc: &Document, opts: &ExportOptions, embed_limi
     if presets > 0 {
         ex.warnings.push(format!("{presets} embedded preset(s) are not written to IDML"));
     }
+    if crate::unwritten_trap_assignments(doc) > 0 {
+        ex.warnings.push("trap preset assignments are not written to IDML".into());
+    }
     (zip_parts(&parts), ex.warnings)
 }
 

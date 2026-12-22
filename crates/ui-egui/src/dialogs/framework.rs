@@ -326,6 +326,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         style_forms::COPY_TO_GROUP_ID => Some(style_forms::COPY_TO_GROUP),
         style_forms::DELETE_GROUP_ID => Some(style_forms::DELETE_STYLE_GROUP),
         "ruby" => Some(style_forms::RUBY),
+        super::trap_assign_form::ID => Some(super::trap_assign_form::FORM),
         super::trap_forms::OPTIONS_ID => Some(super::trap_forms::OPTIONS),
         super::trap_forms::DELETE_ID => Some(super::trap_forms::DELETE),
         super::trap_forms::LOAD_ID => Some(super::trap_forms::LOAD),
