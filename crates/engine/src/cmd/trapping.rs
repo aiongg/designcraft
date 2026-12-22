@@ -19,7 +19,6 @@ const SAVE: &str = "trap.presetSave";
 const DUPLICATE: &str = "trap.presetDuplicate";
 const DELETE: &str = "trap.presetDelete";
 const LOAD: &str = "trap.presetLoad";
-const RESET: &str = "trap.presetReset";
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
