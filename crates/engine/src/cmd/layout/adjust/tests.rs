@@ -1158,3 +1158,46 @@ fn an_edge_counts_as_on_the_page_edge_up_to_a_hundredth_of_a_point() {
         assert_eq!(went.abs() < 1e-6, on || off > 0.0, "{off}: the guide went by {went}");
     }
 }
+
+fn spread_of_two(margins: Value) -> Session {
+    open(json!({"pages": 3, "facingPages": true, "width": 600, "height": 800, "margins": margins}))
+}
+
+fn origins(s: &Session) -> Vec<f64> {
+    s.doc().unwrap().doc.spreads[1].pages.iter().map(|p| p.x).collect()
+}
+
+#[test]
+fn an_object_over_the_spine_goes_with_its_page_when_the_binding_turns() {
+    let mut s = spread_of_two(json!(36));
+    assert_eq!(origins(&s), [0.0, 600.0]);
+    let id = frame_on(&mut s, 1, [100.0, 100.0, 620.0, 200.0]);
+    s.execute("layout.documentSetup", &json!({"binding": "rightToLeft", "adjustLayout": true})).unwrap();
+    assert_eq!(origins(&s), [600.0, 0.0], "the two pages change places");
+    near_rect(bounds(&s, id), Rect::new(700.0, 100.0, 1220.0, 200.0));
+}
+
+#[test]
+fn an_edge_on_a_spine_guide_stays_with_its_page_when_the_binding_turns() {
+    let mut s = spread_of_two(json!({"top": 36, "bottom": 36, "inside": 50, "outside": 80}));
+    s.execute("guide.add", &json!({"spread": 1, "orientation": "vertical", "position": 600, "spreadGuide": true})).unwrap();
+    let id = frame_on(&mut s, 1, [300.0, 100.0, 600.0, 200.0]);
+    s.execute("layout.documentSetup", &json!({"binding": "rightToLeft", "adjustLayout": true})).unwrap();
+    assert_eq!(origins(&s), [600.0, 0.0]);
+    let b = bounds(&s, id);
+    assert!(b.x0 > 600.0 && b.x1 < 1200.0 + 1e-6, "the object left its page: {b:?}");
+}
+
+/// The same change of places for pictures over the whole spread, with and without bleed.
+#[test]
+fn a_picture_over_the_spread_goes_on_filling_it_when_the_binding_turns() {
+    let mut s = spread_of_two(json!({"top": 36, "bottom": 36, "inside": 50, "outside": 80}));
+    s.execute("layout.documentSetup", &json!({"bleed": [9, 9, 0, 9]})).unwrap();
+    let rects = [[0.0, 0.0, 1200.0, 800.0], [-9.0, -9.0, 1209.0, 809.0]];
+    let ids = rects.map(|r| frame_on(&mut s, 1, r));
+    s.execute("layout.documentSetup", &json!({"binding": "rightToLeft", "adjustLayout": true})).unwrap();
+    assert_eq!(origins(&s), [600.0, 0.0]);
+    for (id, r) in ids.into_iter().zip(rects) {
+        near_rect(bounds(&s, id), Rect::new(r[0], r[1], r[2], r[3]));
+    }
+}
