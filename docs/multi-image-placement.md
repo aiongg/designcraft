@@ -92,7 +92,7 @@ Each source can instead supply `base64` and `name`, including on the web. `appen
 
 - **Pages** are numbers and ranges separated by commas (`3, 1-2`), or `all`. They are placed in the order listed, and may repeat. One page places as any picture does. Several load the place cursor, one entry each; with a `frame`, the first page fills it and the others wait. At most 1000 pages are taken at a time.
 - **Crop** takes the names of `pdfCrop`. A PDF shows its crop box by default, and an `.ai` file what is drawn on the artboard. A page without the trim, bleed or art box chosen shows its crop box, and `warnings` says so.
-- **Layers** are shown and hidden by name, or by `key` for one of several with the same name in a PSD; the ones not named show as the file saves them. Every picture made from the loaded file gets the choice, apart from one in a table cell, which shows the file's own layers. `object.graphicLayers` lists the layers of a placed graphic and `object.layerOptions {layers}` changes them.
+- **Layers** are shown and hidden by name, or by `key` for one of several with the same name in a PSD; the ones not named show as the file saves them. `layerComp` names a layer comp of a PSD, and `layers` then changes what that comp shows. Every picture made from the loaded file gets the choice, apart from one in a table cell, which shows the file's own layers. `object.graphicLayers` lists the layers of a placed graphic and `object.layerOptions {layers}` changes them.
 - **A clipping path** that can't be made (an empty channel, a damaged path) leaves the picture without one, with the reason in `warnings`.
 - An option that a file's format doesn't have is refused, and nothing is placed. A DesignCraft, IDML or INDD document takes only `pages`.
 
