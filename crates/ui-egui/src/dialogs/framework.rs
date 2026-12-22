@@ -257,7 +257,7 @@ pub(crate) fn main_window_rect(ctx: &egui::Context) -> egui::Rect {
 /// Announces the dialog's status line once it changed (`announce_status`). Called from the dialog's body, so the
 /// announcement goes to the live region of the window the dialog is in, which a screen reader follows while the dialog
 /// has the focus. A measuring run of the body announces nothing, so the status waits for the run that is shown.
-fn announce_status(app: &DesignApp, ui: &Ui, d: &mut Dialog) {
+pub(super) fn announce_status(app: &DesignApp, ui: &Ui, d: &mut Dialog) {
     if ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) {
         return;
     }
@@ -363,7 +363,6 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::pdf_export::STANDARD_ID => Some(super::pdf_export::STANDARD_FORM),
         "epubExport" => Some(super::export_forms::EPUB_EXPORT),
         "exportImages" => Some(super::image_export::FORM),
-        "printBooklet" => Some(super::export_forms::PRINT_BOOKLET),
         "colorSettings" => Some(super::document_forms::COLOR_SETTINGS),
         "assignProfiles" => Some(super::colormgmt_forms::ASSIGN_PROFILES),
         "imageColorSettings" => Some(super::colormgmt_forms::IMAGE_COLOR_SETTINGS),

@@ -424,7 +424,7 @@ fn a_stored_value_this_build_refuses_is_left_out() {
     crate::dialogs::open_print(&mut app);
     let d = app.ui.dialog.as_ref().unwrap();
     assert_eq!((d.s("copies"), d.s("duplex")), ("4".to_owned(), "default".to_owned()));
-    assert!(d.s("status").contains("sideways"), "{}", d.s("status"));
+    assert!(d.s(super::host::NOTICE).contains("sideways"), "{:?}", d.fields);
 }
 
 /// The Summary follows the other sections while the dialog is open.
@@ -476,7 +476,7 @@ fn a_printer_profile_goes_with_its_color_mode() {
     crate::dialogs::open_print(h.state_mut());
     kit::steps(&mut h, 3);
     let d = kit::draft(&h);
-    assert!(d.s("status").is_empty(), "every stored colour is used: {}", d.s("status"));
+    assert!(d.s(super::host::NOTICE).is_empty(), "every stored colour is used: {}", d.s(super::host::NOTICE));
     assert_eq!((d.s("colorMode"), d.s("printerProfile"), d.b("preserveCmyk")), ("cmyk".to_owned(), press.to_owned(), true));
 
     // With the printer converting, the profile stays in its field but not in the job.
@@ -548,7 +548,7 @@ fn separations_screen_and_choose_inks_for_the_job() {
     kit::click(&mut h, BUTTON, "Save", 0);
     crate::dialogs::open_print(h.state_mut());
     let d = h.state().ui.dialog.as_ref().unwrap();
-    assert!(d.s("status").is_empty(), "every stored choice is used: {}", d.s("status"));
+    assert!(d.s(super::host::NOTICE).is_empty(), "every stored choice is used: {}", d.s(super::host::NOTICE));
     assert_eq!((d.s("colorMode"), d.s("flip"), d.b("negative")), ("separations".to_owned(), "horizontal".to_owned(), true));
     assert!(d.b("allSpotsToProcess") && d.s("trapping") == "builtIn");
 
@@ -1069,6 +1069,105 @@ fn stored_guides_stay_until_their_box_changes() {
     }
 }
 
+/// Opened for pages picked elsewhere, the dialog has them in its range and says so until the range or Spreads says something
+/// else; the next one opens on the document again.
+#[test]
+fn a_scope_of_pages_starts_the_range() {
+    let mut app = kit::app(8, true);
+    let captions = |app: &mut DesignApp| {
+        let d = app.ui.dialog.clone().unwrap();
+        super::scope::captions(app, &d)
+    };
+    for (scope, caption, range, spreads) in [
+        (json!({"pages": [4, 3]}), "Printing pages 3 to 4", "3-4", false),
+        (json!({"pages": [3, 3, 99]}), "Printing page 3", "3", false),
+        (json!({"pages": [1, 3, 5]}), "Printing pages 1, 3, 5", "1, 3, 5", false),
+        (json!({"pages": [2], "spreads": true}), "Printing spread 2-3", "2-3", true),
+        (json!({"pages": [1, 5], "spreads": true}), "Printing spreads 1, 4-5", "1, 4-5", true),
+    ] {
+        let mut scope = scope;
+        scope["kind"] = json!("pages");
+        app.run("file.printDialog", json!({"scope": scope})).unwrap();
+        assert_eq!(captions(&mut app), [caption]);
+        let d = app.ui.dialog.as_mut().unwrap();
+        assert_eq!((d.s("section"), d.s("range"), d.s("pages"), d.b("spreads")), ("general".into(), "range".into(), range.into(), spreads));
+        // The caption is no lock.
+        d.fields.insert("spreads".into(), json!(!spreads));
+        assert!(captions(&mut app).is_empty(), "{caption}");
+    }
+    for unknown in [json!({"kind": "sheets"}), json!({"kind": "pages", "pages": [99]}), json!("pages"), Value::Null] {
+        app.run("file.printDialog", json!({"scope": unknown})).unwrap();
+        assert_eq!(app.ui.dialog.as_ref().unwrap().s("range"), "all", "{unknown}");
+    }
+
+    app.run("file.printDialog", json!({"scope": {"kind": "pages", "pages": [3]}})).unwrap();
+    let mut h = kit::harness(app);
+    assert!(says(&h, "Printing page 3"));
+    kit::click(&mut h, RADIO, "All", 0);
+    assert!(!says(&h, "Printing page 3"));
+    kit::click(&mut h, BUTTON, "Cancel", 0);
+    crate::dialogs::open_print(h.state_mut());
+    assert_eq!(kit::draft(&h).s("range"), "all");
+}
+
+/// Opened for a parent, the dialog prints that parent while Print Parent Pages is ticked, and the document when it isn't.
+#[test]
+fn a_scope_of_a_parent_prints_that_parent() {
+    let mut app = kit::app(4, false);
+    app.run("layout.parents.new", json!({"prefix": "B", "name": "Side"})).unwrap();
+    app.run("file.printDialog", json!({"scope": {"kind": "pages", "parents": ["B-Side"]}})).unwrap();
+    let mut h = kit::harness(app);
+    assert!(says(&h, "Printing parent page B-Side") && kit::disabled(&h, RADIO, "Range:", 0));
+    assert_eq!(print_params(kit::draft(&h))["parentPages"], json!(["B-Side"]));
+    kit::click(&mut h, CHECK, "Print Parent Pages", 0);
+    assert!(!says(&h, "Printing parent page") && !kit::disabled(&h, RADIO, "Range:", 0));
+    let params = print_params(kit::draft(&h));
+    assert_eq!((params.get("parentPages"), &params["pages"]), (None, &Value::Null));
+}
+
+/// Opened for documents of the book, also with none open, the dialog says which, has no page range, stands for the print
+/// `book.print` makes, and keeps no settings.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_scope_of_the_book_prints_its_documents() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = designcraft_engine::Session::new();
+    let paths: Vec<_> = ["a", "b", "c", "d", "e"].iter().map(|name| dir.path().join(format!("{name}.designcraft"))).collect();
+    for path in &paths {
+        session.execute("file.new", &json!({"pages": 2, "facingPages": false})).unwrap();
+        session.execute("file.saveAs", &json!({"path": path})).unwrap();
+        session.execute("file.close", &json!({})).unwrap();
+    }
+    session.execute("book.new", &json!({"path": dir.path().join("book.dcbook")})).unwrap();
+    session.execute("book.add", &json!({"paths": paths})).unwrap();
+    let mut app = DesignApp::new_for_panel_tests(session, crate::Services::default());
+    app.ui.language = "en".to_owned();
+    let open = |app: &mut DesignApp, documents: Value| {
+        app.run("file.printDialog", json!({"scope": {"kind": "book", "documents": documents}})).unwrap();
+        let d = app.ui.dialog.clone().unwrap();
+        super::scope::captions(app, &d)
+    };
+    assert_eq!(open(&mut app, json!([4])), ["Printing 1 selected document: e"]);
+    assert_eq!(open(&mut app, json!([0, 1, 2, 3])), ["Printing 4 selected documents: a, b, c and 1 more"]);
+    assert_eq!(open(&mut app, Value::Null), ["Printing the book: 5 documents, 10 pages"]);
+    let mut job = super::job_params(&app, app.ui.dialog.as_ref().unwrap());
+    assert!(app.session.execute("file.printSummary", &job).unwrap()["groups"].to_string().contains("10 pages in 5 documents"));
+    job["dryRun"] = json!(true);
+    assert_eq!(app.session.execute("book.print", &job).unwrap()["pages"], 10);
+
+    app.ui.dialog.as_mut().unwrap().fields.insert(super::SAVE.into(), json!(true));
+    assert!(crate::dialogs::confirm(&mut app).is_err());
+    assert!(app.ui.dialog.as_ref().unwrap().s("status").contains("no document to keep print settings"));
+
+    // An open document with unsaved changes prints as it was saved, and the dialog says so.
+    app.run("book.openDocument", json!({"index": 1})).unwrap();
+    app.run("layout.pages.insert", json!({"count": 1})).unwrap();
+    assert!(open(&mut app, Value::Null)[1].contains("b has unsaved changes"));
+    let h = kit::harness(app);
+    assert!(says(&h, "Printing the book: 5 documents, 10 pages"));
+    assert!(!kit::shows(&h, "Range:") && kit::shows(&h, "Print Parent Pages"));
+}
+
 /// A conversion stored for Leave Unchanged gives way to a mode chosen in the dialog, and the document's own CMYK, stored by
 /// name, is Same as Source.
 #[test]
@@ -1139,9 +1238,9 @@ fn a_refused_stored_value_survives_save() {
         let mut app = kit::app(1, false);
         store_unchecked(&mut app, &lost);
         crate::dialogs::open_print(&mut app);
-        let status = app.ui.dialog.as_ref().unwrap().s("status");
+        let notice = app.ui.dialog.as_ref().unwrap().s(super::host::NOTICE);
         for key in ["duplex", "fromLater", "colorManagement"] {
-            assert!(status.contains(key), "{key} is named: {status}");
+            assert!(notice.contains(key), "{key} is named: {notice}");
         }
         set(&mut app, "copies", json!(5));
         if print {
@@ -1280,8 +1379,8 @@ fn a_refused_setting_gives_way_to_every_control_of_its_group() {
         settings[key] = lost.clone();
         store_unchecked(&mut app, &settings);
         crate::dialogs::open_print(&mut app);
-        let status = app.ui.dialog.as_ref().unwrap().s("status");
-        assert!(status.contains(key), "{key} is named: {status}");
+        let notice = app.ui.dialog.as_ref().unwrap().s(super::host::NOTICE);
+        assert!(notice.contains(key), "{key} is named: {notice}");
         set(&mut app, "copies", json!(5));
         save(&mut app).unwrap();
         let kept = stored(&mut app);
@@ -1356,7 +1455,8 @@ fn edits(key: &str) -> Option<(&'static str, [Value; 2])> {
         "asBitmap" => ("asBitmap", on_off),
         "bitmapResolution" => ("bitmapResolution", [json!(450), json!(500)]),
         "pagesPerJob" => ("splitJobs", on_off),
-        "compression" | "tagged" | "compatibility" => return None,
+        "compression" => ("imageQuality", [json!("high"), json!("low")]),
+        "tagged" | "compatibility" => return None,
         _ => panic!("say here what changes `{key}`"),
     })
 }
@@ -1492,7 +1592,7 @@ fn save_writes_the_groups_that_changed_and_no_others() {
                 };
                 let opened = app.ui.dialog.as_ref().unwrap().clone();
                 let before = of_group(app);
-                let said = opened.s("status");
+                let said = opened.s(super::host::NOTICE);
                 for key in settings.as_object().unwrap().keys() {
                     assert_eq!(said.contains(&format!("`{key}` (")), named.contains(&key.as_str()), "{context}: `{key}` in {said}");
                 }
@@ -1533,6 +1633,47 @@ fn save_writes_the_groups_that_changed_and_no_others() {
     }
 }
 
+/// Where the job goes is no edit: with a file, a PDF sent as is or another printer, every stored group stays byte for byte,
+/// although the job leaves out what it has no use for.
+#[test]
+fn no_destination_drops_a_stored_group() {
+    let mut app = kit::app(3, false);
+    for Variant { settings, .. } in variants() {
+        for (field, value) in [("destination", json!("pdf")), ("passThrough", json!(true)), ("printer", json!("Press"))] {
+            let context = format!("{settings}, {field}");
+            store_unchecked(&mut app, &settings);
+            crate::dialogs::open_print(&mut app);
+            set(&mut app, field, value);
+            let (other, value) = if settings.get("duplex").is_some() { ("fonts", "complete") } else { ("duplex", "off") };
+            set(&mut app, other, json!(value));
+            save(&mut app).unwrap_or_else(|why| panic!("{context}: {why}"));
+            let after = stored(&mut app);
+            assert_eq!(after[other], value, "{context}");
+            for (key, value) in settings.as_object().unwrap() {
+                assert_eq!(&after[key], value, "{context}: `{key}`");
+            }
+        }
+    }
+}
+
+/// Opened for spreads picked in the Pages panel, the dialog prints them whole and leaves the stored order alone until its
+/// controls change.
+#[test]
+fn a_scope_changes_no_stored_setting() {
+    let mut app = kit::app(4, true);
+    let scope = json!({"scope": {"kind": "pages", "pages": [2], "spreads": true}});
+    store_unchecked(&mut app, &json!({"sequence": "odd"}));
+    app.run("file.printDialog", scope.clone()).unwrap();
+    assert_eq!(print_params(app.ui.dialog.as_ref().unwrap())["spreads"], true);
+    save(&mut app).unwrap();
+    assert_eq!((&stored(&mut app)["sequence"], stored(&mut app).get("spreads")), (&json!("odd"), None));
+
+    app.run("file.printDialog", scope).unwrap();
+    set(&mut app, "spreads", json!(false));
+    save(&mut app).unwrap();
+    assert_eq!(stored(&mut app)["sequence"], "all");
+}
+
 /// Of two stored settings that contradict each other, the one the dialog doesn't show has no effect when the other one
 /// changes.
 #[test]
@@ -1547,8 +1688,8 @@ fn a_kept_partner_does_not_come_alive() {
         let mut app = kit::app(3, false);
         store_unchecked(&mut app, &settings);
         crate::dialogs::open_print(&mut app);
-        let status = app.ui.dialog.as_ref().unwrap().s("status");
-        assert!(status.contains(&format!("`{named}` (contradicts")), "{status}");
+        let notice = app.ui.dialog.as_ref().unwrap().s(super::host::NOTICE);
+        assert!(notice.contains(&format!("`{named}` (contradicts")), "{notice}");
         set(&mut app, field, value);
         let left = |settings: &Value| settings.get(named).filter(|v| !v.is_null()).map_or(json!(""), Value::clone);
         assert_eq!(left(&print_params(app.ui.dialog.as_ref().unwrap())), partner);
@@ -1589,7 +1730,7 @@ fn a_setting_that_says_nothing_is_not_reported() {
         let mut app = kit::app(1, false);
         store_unchecked(&mut app, &settings);
         crate::dialogs::open_print(&mut app);
-        assert_eq!(app.ui.dialog.as_ref().unwrap().s("status"), "", "{settings}");
+        assert_eq!(app.ui.dialog.as_ref().unwrap().s(super::host::NOTICE), "", "{settings}");
     }
 }
 
@@ -1604,7 +1745,7 @@ fn settings_understood_in_part_stay_until_their_control_changes() {
     crate::dialogs::open_print(&mut app);
     let d = app.ui.dialog.as_ref().unwrap();
     for key in ["marks", "bleed", "pageNumbering", "printer"] {
-        assert!(d.s("status").contains(key), "{key} is named: {}", d.s("status"));
+        assert!(d.s(super::host::NOTICE).contains(key), "{key} is named: {}", d.s(super::host::NOTICE));
     }
     assert_eq!((d.b("marksCrop"), d.b("bleed")), (true, false));
     // With the printers there, the draft has a printer of its own.
@@ -1694,11 +1835,11 @@ fn a_value_a_row_cannot_hold_shows_or_is_the_default() {
 }
 
 /// A spooler with these queues, for a test.
-fn spooler(printers: fn(&str) -> Option<super::super::print_controls::Printers>) -> super::super::print_controls::Spooler {
+pub(super) fn spooler(printers: fn(&str) -> Option<super::super::print_controls::Printers>) -> super::super::print_controls::Spooler {
     super::super::print_controls::Spooler { printers, ..Default::default() }
 }
 
-fn two_printers(_: &str) -> Option<super::super::print_controls::Printers> {
+pub(super) fn two_printers(_: &str) -> Option<super::super::print_controls::Printers> {
     Some(super::super::print_controls::Printers { names: vec!["Office".into(), "Press".into()], default: Some("Office".into()) })
 }
 
@@ -1745,7 +1886,7 @@ fn a_failed_lookup_changes_nothing() {
     kit::steps(&mut h, 2);
     let d = kit::draft(&h);
     assert_eq!(d.s("printer"), "Office");
-    assert!(d.s("status").contains("Press") && !d.fields.contains_key("driverOptions"), "{}", d.s("status"));
+    assert!(d.s(super::host::NOTICE).contains("Press") && !d.fields.contains_key("driverOptions"), "{}", d.s(super::host::NOTICE));
 
     // Picked for the job, a printer the first list lacks stays; the one used last gives way to the default.
     for (given, expected) in [(json!({"printer": "Hidden"}), "Hidden"), (json!({}), "Office")] {
@@ -1808,7 +1949,7 @@ fn a_paper_the_queue_lacks_is_dropped_and_said() {
     kit::steps(&mut h, 2);
     let d = kit::draft(&h);
     assert_eq!(print_params(d)["media"], Value::Null);
-    assert!(d.s("status").contains("A4"), "{}", d.s("status"));
+    assert!(d.s(super::host::NOTICE).contains("A4"), "{}", d.s(super::host::NOTICE));
 }
 
 /// A layout the document no longer has is refused on General, whatever its name reads like, and has a tick to take away.

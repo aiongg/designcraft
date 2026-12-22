@@ -482,6 +482,8 @@ const NOT_SEARCHED: &[&str] = &[
     "app.loadGlyphInFind",
     // The Print dialog on a section: File › Print… (`file.print`) is the entry people search for.
     "file.printDialog",
+    // It needs the preset's name: File › Print Presets lists them.
+    "file.printWithPreset",
     // The agent settings, which Preferences › AI Agents shows.
     "app.agentSettings",
     // The interface keys Preferences sets; without a value it only reads them.

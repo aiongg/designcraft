@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use designcraft_compose::Cache;
 use designcraft_doc::Document;
 use designcraft_pdf::{OutputGuidance, PdfOptions};
 use serde_json::Value;
@@ -17,7 +18,7 @@ use crate::{Result, Session};
 
 /// What there is to say of the job with params `p` that prints the pages `jobs` of `doc` in `colors`. Nothing of pages
 /// that are sent as pictures: there no printer or RIP handles the transparency or the Paper swatch any more.
-pub(super) fn of_job(s: &Session, doc: &Arc<Document>, p: &Value, colors: &ColorPlan, opts: &PdfOptions, jobs: &JobList) -> Result<OutputGuidance> {
+pub(super) fn of_job(cache: &Cache, doc: &Arc<Document>, p: &Value, colors: &ColorPlan, opts: &PdfOptions, jobs: &JobList) -> Result<OutputGuidance> {
     let pictures = Separation::parse("file.print", p)?.pages != Pages::Composite
         || colors.mode == ColorMode::Gray
         || colors.proof.is_some()
@@ -31,7 +32,7 @@ pub(super) fn of_job(s: &Session, doc: &Arc<Document>, p: &Value, colors: &Color
         pages.dedup();
         pages
     });
-    guidance(&colors.document(doc), &s.cache, &PdfOptions { pages, ..opts.clone() })
+    guidance(&colors.document(doc), cache, &PdfOptions { pages, ..opts.clone() })
 }
 
 /// [`of_job`] as the warnings of the job.
@@ -49,5 +50,5 @@ pub fn print_ink_notes(s: &Session, given: &Value) -> Result<InkNotes> {
     let opts = export::options_for("file.print", p, doc.page_count())?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let jobs = visible_jobs(doc, &s.cache, p, &opts, &order)?.list;
-    Ok(InkNotes::from(&of_job(s, doc, p, &colors, &opts, &jobs)?))
+    Ok(InkNotes::from(&of_job(&s.cache, doc, p, &colors, &opts, &jobs)?))
 }

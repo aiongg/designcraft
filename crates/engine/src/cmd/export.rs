@@ -36,7 +36,7 @@ mod registry;
 mod settings;
 mod simulate_overprint;
 
-pub use booklet::booklet_spread_is_landscape;
+pub use booklet::{booklet_range_refusal, booklet_settings, is_booklet_job_setting};
 pub(crate) use flatten::{drawn_as_effects_image, effects_reach, printed_reach};
 #[cfg(test)]
 use flatten::{rasterize_effects, shadow_coverage};
@@ -45,6 +45,9 @@ pub use marks_bleed::{DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, MARK_MEMBERS, MA
 pub use pdf::check_export_pdf;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use pdf::pdf_export;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use pdf::printed_content_warnings;
+pub(crate) use pdf::without_nulls;
 pub(crate) use pdf::{PrintPdf, flatten_settings, options_for, output_param, pdf_to_analyze, print_pdf};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use pdf::{all_hidden, document_options, pdf_report_with};
@@ -61,6 +64,9 @@ pub use presets::{
     unusable_settings as unusable_pdf_settings,
 };
 pub use registry::specs;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use settings::book_print_params;
+pub(crate) use settings::{PER_JOB_KEYS, PRINT_KEYS};
 pub(crate) use settings::{
     PresetUse, Stored, book_page_numbering, book_params, effective_params, effective_params_with, ignore_spread_overrides, numbering, page_numbering,
 };

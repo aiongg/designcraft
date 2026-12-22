@@ -5,7 +5,7 @@ use craft_ui::patterns::form_dialogs::Param;
 use designcraft_engine::cmd::{InkNotes, PAPER_NOTE, print_ink_notes};
 use serde_json::{Value, json};
 
-use super::{job_params, output, print_choice};
+use super::{job_params, output, pass_through, print_choice};
 use crate::DesignApp;
 use crate::dialogs::{Dialog, ink_notes};
 use crate::i18n::tr;
@@ -46,8 +46,8 @@ pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
     if notes.paper {
         let text = format!("{} {}", tr(lang, "Note:"), tr(lang, PAPER_NOTE));
         rows.push(Param::content_line("paperNote", text));
-        // Composite CMYK pages can't be bitmaps.
-        if print_choice(d, "colorMode", json!("unchanged")) != "cmyk" {
+        // Composite CMYK pages can't be bitmaps, nor can a PDF sent as it is.
+        if !pass_through::on(d) && print_choice(d, "colorMode", json!("unchanged")) != "cmyk" {
             let advice = "If a printer driver prints the Paper swatch with a box or in the wrong color, print pages as bitmaps.";
             rows.push(Param::content_line("paperBitmap", tr(lang, advice).to_owned()).action(AS_BITMAP, tr(lang, "Print as Bitmap").to_owned()));
         }

@@ -97,13 +97,31 @@ fn centre(h: &Harness<'_, DesignApp>, roles: &[Role], label: &str, nth: usize) -
     node.rect().center()
 }
 
+/// The controls with one of `roles` named `name`, or with `part`, whose name contains it.
+fn named<'h>(h: &'h Harness<'_, DesignApp>, roles: &[Role], name: &'h str, part: bool) -> Vec<egui_kittest::Node<'h>> {
+    let has = |node: &egui_kittest::Node<'h>| roles.contains(&node.accesskit_node().role());
+    if part { h.query_all_by_label_contains(name).filter(has).collect() } else { h.query_all_by_label(name).filter(has).collect() }
+}
+
+/// Scrolls the `nth` control of [`named`] into view, as a user would, and waits until it stands still: a pane moves in a
+/// later frame than it is asked in, and one inside another later still.
+pub(crate) fn scroll_to(h: &mut Harness<'_, DesignApp>, roles: &[Role], name: &str, part: bool, nth: usize) {
+    for _ in 0..6 {
+        let before = named(h, roles, name, part).get(nth).map(|node| {
+            node.scroll_to_me();
+            node.rect()
+        });
+        steps(h, 4);
+        let after = named(h, roles, name, part).get(nth).map(|node| node.rect());
+        if before == after {
+            return;
+        }
+    }
+}
+
 /// Clicks the `nth` control named `label` that has one of `roles`.
 pub(crate) fn click(h: &mut Harness<'_, DesignApp>, roles: &[Role], label: &str, nth: usize) {
-    // A form taller than its scrolling pane scrolls the control into view first, as a user would.
-    if let Some(node) = h.query_all_by_label(label).filter(|node| roles.contains(&node.accesskit_node().role())).nth(nth) {
-        node.scroll_to_me();
-    }
-    steps(h, 2);
+    scroll_to(h, roles, label, false, nth);
     let at = centre(h, roles, label, nth);
     click_at(h, at);
 }
@@ -210,29 +228,38 @@ pub(crate) fn centre_containing(h: &Harness<'_, DesignApp>, roles: &[Role], part
     node.rect().center()
 }
 
+/// Whether the `nth` node with one of `roles` whose name contains `part` is disabled.
+pub(crate) fn disabled_named_like(h: &Harness<'_, DesignApp>, roles: &[Role], part: &str, nth: usize) -> bool {
+    let found: Vec<_> = h.query_all_by_label_contains(part).filter(|node| roles.contains(&node.accesskit_node().role())).collect();
+    found.get(nth).unwrap_or_else(|| panic!("no {roles:?} named like {part:?} (number {nth})")).accesskit_node().is_disabled()
+}
+
 /// Clicks the `nth` node with one of `roles` whose name contains `part`.
 pub(crate) fn click_named_like(h: &mut Harness<'_, DesignApp>, roles: &[Role], part: &str, nth: usize) {
-    // As in [`click`].
-    if let Some(node) = h.query_all_by_label_contains(part).filter(|node| roles.contains(&node.accesskit_node().role())).nth(nth) {
-        node.scroll_to_me();
-    }
-    steps(h, 2);
+    scroll_to(h, roles, part, true, nth);
     let at = centre_containing(h, roles, part, nth);
     click_at(h, at);
 }
 
-/// Types `text` over the `nth` field whose name contains `part` and leaves it with Tab, so the field commits.
-pub(crate) fn type_and_commit_named_like(h: &mut Harness<'_, DesignApp>, part: &str, nth: usize, text: &str) {
+/// Types `text` over what the `nth` field whose name contains `part` holds.
+pub(crate) fn type_into_named_like(h: &mut Harness<'_, DesignApp>, part: &str, nth: usize, text: &str) {
     click_named_like(h, FIELD, part, nth);
     key(h, Key::A, Modifiers::COMMAND);
     event(h, Event::Text(text.to_owned()));
     steps(h, 3);
+}
+
+/// Types `text` over the `nth` field whose name contains `part` and leaves it with Tab, so the field commits.
+pub(crate) fn type_and_commit_named_like(h: &mut Harness<'_, DesignApp>, part: &str, nth: usize, text: &str) {
+    type_into_named_like(h, part, nth, text);
     key(h, Key::Tab, Modifiers::NONE);
 }
 
 /// Opens the `nth` picker whose name contains `part` and picks the entry named `choice`.
 pub(crate) fn pick_named_like(h: &mut Harness<'_, DesignApp>, part: &str, nth: usize, choice: &str) {
     click_named_like(h, &[Role::ComboBox], part, nth);
+    // As in `pick`: the list's first pass has no entries.
+    steps(h, 3);
     let options = [Role::ListBoxOption, Role::MenuItem, Role::MenuItemRadio, Role::ListItem, Role::Row];
     let found: Vec<_> = h.query_all_by_label(choice).collect();
     let node = found

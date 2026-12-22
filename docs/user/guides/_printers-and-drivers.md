@@ -1,0 +1,25 @@
+---
+title: Printers and drivers
+description: Which settings count when the Print dialog and your printer both have one, and what to do when a print fails.
+order: 45
+---
+
+The settings in the **Print** dialog win over the printer's own settings for the same thing.
+
+## Which settings count
+
+1. What you set in the **Print** dialog: copies, collating, two-sided, scaling, paper, color, and the pages and their order.
+2. The printer's own options. On macOS and Linux they are in the **Print** dialog, under **Advanced**. On Windows they are in the printer's own dialog, behind the setup button next to the printer.
+3. The printer's defaults, for everything you left alone. **Two-sided:** and **Paper Size** have the choice **Printer default** for this.
+
+On Windows, the two-sided and grayscale choices you make in the printer's own dialog are copied into the **Print** dialog when you click OK there. You can still change them afterwards. The paper you pick in the printer's own dialog is not used.
+
+Leave the printer's own page layout features off, such as several pages per sheet, booklet or poster. DesignCraft already arranges the pages. To print a booklet, use **File**, then **Print Booklet…**.
+
+## See or change the driver
+
+**Advanced** in the **Print** dialog shows a **Printer** group with the driver, its options and its paper sizes. To use another driver, change it in your system's printer settings, then choose the refresh button next to the printer.
+
+## When a print fails
+
+The dialog stays open and says what went wrong and what to try. **Copy details** copies a report to send to whoever looks after the printer. It names the printer and the document's title, and leaves out the document's text, file paths and network addresses. **Save as PDF…** saves the same job as a file.

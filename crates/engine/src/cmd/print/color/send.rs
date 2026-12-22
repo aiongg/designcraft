@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use designcraft_color::Color;
+use designcraft_compose::Cache;
 use designcraft_doc::Document;
 use designcraft_pdf::{ColorConversion, PdfOptions, Standard};
 use serde_json::{Value, json};
@@ -28,14 +29,14 @@ impl ColorPlan {
         self.text_as_black.then_some(black)
     }
 
-    /// The job's PDF of `doc` for params `p` ([`Self::apply`]'s). Guides have no plate to print on.
-    pub(crate) fn export(&self, s: &Session, doc: &Arc<Document>, p: &Value) -> Result<crate::cmd::export::PrintPdf> {
+    /// The job's PDF of `doc`, composed in `cache`, for params `p` ([`Self::apply`]'s). Guides have no plate to print on.
+    pub(crate) fn export(&self, s: &Session, doc: &Arc<Document>, cache: &Cache, p: &Value) -> Result<crate::cmd::export::PrintPdf> {
         let doc = self.document(doc);
         let inks = self.proof.as_ref().filter(|proof| proof.keeps_inks());
         let intent = inks.map(|proof| designcraft_color::cms::for_document(&doc.color_profiles).proof_intent(&proof.setup));
         // Pages drawn onto sheets leave their form fields behind, so the frames show their text themselves.
         let on_sheets = SheetKeys::parse("file.print", p)?.active();
-        crate::cmd::export::pdf_report_with(s, &doc, &s.cache, p, |opts| {
+        crate::cmd::export::pdf_report_with(s, &doc, cache, p, |opts| {
             opts.text_black = self.text_black(opts);
             opts.form_fields = !on_sheets;
             opts.ink_shadows = self.from_plates;

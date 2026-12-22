@@ -939,6 +939,8 @@ pub struct Session {
     /// The command the gesture committed last ran, and what it returned from its final preview, for the canvas to say
     /// what it left undone.
     pub committed_result: Option<(String, Value)>,
+    /// Why the last `file.print` couldn't send its job, for [`Session::take_print_failure`].
+    pub(crate) print_failure: Option<cmd::PrintFailure>,
     pub(crate) refused_gesture: bool,
     /// The selection tool (`selection` or `directSelection`) chosen last: the one Cmd borrows.
     pub(crate) last_selection_tool: &'static str,
@@ -1015,6 +1017,12 @@ pub struct Session {
     pub(crate) book_rows: cmd::book::preflight::Rows,
     /// The colour theme, kept from document to document.
     pub(crate) color_themes: cmd::color_theme::ColorThemes,
+    /// What `book.print` and the Print dialog read of the book's documents.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) book_pages: cmd::BookPages,
+    /// The native print dialog's settings for a book printed while no document is open.
+    #[cfg(windows)]
+    staged_print_driver_settings: StagedPrintDriverSettings,
     /// Content Collector conveyor: collected objects as snippets (name, bytes).
     pub conveyor: Vec<(String, Vec<u8>)>,
     /// New Document's Preview: the preview document's uid and the uid of the document that was
@@ -1079,6 +1087,7 @@ impl Session {
             refused_gesture: false,
             committed_table_gesture: None,
             committed_result: None,
+            print_failure: None,
             last_selection_tool: "selection",
             journal: vec![],
             #[cfg(not(target_arch = "wasm32"))]
@@ -1121,6 +1130,10 @@ impl Session {
             book_members: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             book_rows: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            book_pages: Default::default(),
+            #[cfg(windows)]
+            staged_print_driver_settings: Default::default(),
             untitled: 0,
             new_document_preview: None,
             user_dictionaries: Arc::default(),

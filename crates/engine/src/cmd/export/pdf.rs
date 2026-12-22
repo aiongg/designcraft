@@ -52,7 +52,7 @@ fn page_position(id: &str, v: &Value, page_count: usize) -> Result<usize> {
 }
 
 /// `v` without its null members, at any depth: a null setting is one left out.
-pub(super) fn without_nulls(v: &Value) -> Value {
+pub(crate) fn without_nulls(v: &Value) -> Value {
     match v {
         Value::Object(m) => Value::Object(m.iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), without_nulls(v))).collect()),
         v => v.clone(),
@@ -380,12 +380,24 @@ pub(crate) fn content_warnings(d: &designcraft_doc::Document, cache: &designcraf
     let include = super::pdf_options::PdfJob::parse("file.exportPdf", p)?.include;
     let include = super::include::Include { guides: false, ..include };
     let prepared = super::include::prepare(d, &include, &mut options(p, d.page_count())?);
-    let d = &*prepared;
+    let mut out = text_warnings(&prepared, cache, p)?;
+    out.extend(white_box);
+    Ok(out)
+}
+
+/// [`content_warnings`] of a print with params `p`, without what its ink notes say.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn printed_content_warnings(d: &designcraft_doc::Document, cache: &designcraft_compose::Cache, p: &Value) -> Result<Vec<String>> {
+    let scoped = output_scope::scope("file.print", p)?.document(d);
+    text_warnings(&scoped, cache, &exported_part(p))
+}
+
+/// The text of `d` that an export with options `p` has no room or no characters for.
+fn text_warnings(d: &designcraft_doc::Document, cache: &designcraft_compose::Cache, p: &Value) -> Result<Vec<String>> {
     let pages = warned_pages(d, p)?;
     let mut out = crate::cmd::preflight::overset_warnings_in(d, cache, pages.as_deref());
     // Characters drawn as the font's missing-glyph box are in the file as boxes (#3339).
     out.extend(crate::cmd::preflight::missing_glyph_warnings_in(d, cache, pages.as_deref()));
-    out.extend(white_box);
     Ok(out)
 }
 

@@ -1,4 +1,4 @@
-//! Framework forms of EPUB Export Options (with the cover picker) and Print Booklet. They edit the
+//! Framework form of EPUB Export Options (with the cover picker). It edits the
 //! drafts the native bodies edit; OK and Cancel go through the host's `confirm` and `cancel`, so the files written and the
 //! settings kept are what the native windows produced.
 
@@ -21,8 +21,6 @@ use serde_json::{Value, json};
 
 /// EPUB Export Options.
 pub(crate) const EPUB_EXPORT: Form = Form::new(epub_export);
-/// Print Booklet.
-pub(crate) const PRINT_BOOKLET: Form = Form::new(print_booklet);
 
 /// How many characters wide a measure asks to be.
 const MARK_CHARS: u16 = 8;
@@ -92,73 +90,6 @@ fn epub_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool>
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Print Booklet
-
-/// Print Booklet: how pages pair up, the gap between them, and the paper each printer spread goes on.
-fn print_booklet(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
-    // The default orientation follows the Space Between Pages typed so far.
-    super::sync_booklet_orientation(app, d);
-    let lang = app.ui.language.clone();
-    let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
-    let kinds = captioned(&lang, &[("saddleStitch", "2-up Saddle Stitch"), ("twoUpConsecutive", "2-up Consecutive")]);
-    let papers: Vec<(String, String)> = std::iter::once((String::new(), tr("Printer Spread Size")))
-        .chain(super::BOOKLET_PAPERS.iter().map(|p| ((*p).to_owned(), tr(p))))
-        .chain(std::iter::once(("custom".to_owned(), tr("Custom"))))
-        .collect();
-    let orientations = captioned(&lang, &[("portrait", "Portrait"), ("landscape", "Landscape")]);
-    let duplexes = captioned(
-        &lang,
-        &[("auto", "Automatic"), ("default", "Printer default"), ("off", "One-sided"), ("longEdge", "Long edge"), ("shortEdge", "Short edge")],
-    );
-    let destinations: Vec<(String, String)> = std::iter::once((String::new(), tr("PDF File")))
-        .chain(
-            d.fields.get("printers").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(|p| (p.to_owned(), p.to_owned()))),
-        )
-        .collect();
-    Stack::new().id_salt("print_booklet").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr("Destination")).id_salt("print_booklet_destination").show(ui, |ui, _| {
-            field(ui, &tr("Print To:"), "booklet_destination", |ui| select(ui, d, "destination", &tr("Print To:"), &destinations, true));
-            let printing = !d.s("destination").is_empty();
-            field(ui, &tr("Copies:"), "booklet_copies", |ui| {
-                text_chars(ui, d, "copies", &tr("Copies:"), printing, 6);
-            });
-            field(ui, &tr("Two-sided:"), "booklet_duplex", |ui| select(ui, d, "duplex", &tr("Two-sided:"), &duplexes, printing));
-        });
-        FieldGroup::new(tr("Print Booklet")).id_salt("print_booklet_fields").show(ui, |ui, _| {
-            field(ui, &tr("Booklet Type:"), "booklet_type", |ui| select(ui, d, "type", &tr("Booklet Type:"), &kinds, true));
-            field(ui, &tr("Space Between Pages:"), "booklet_gap", |ui| {
-                text_chars(ui, d, "spaceBetween", &tr("Space Between Pages:"), true, MARK_CHARS);
-            });
-        });
-        GroupBox::new(tr("Paper"), None).id_salt("print_booklet_paper").show(ui, |ui, _| {
-            FieldGroup::new(tr("Paper")).id_salt("print_booklet_paper_fields").show(ui, |ui, _| {
-                field(ui, &tr("Paper Size:"), "booklet_paper", |ui| select(ui, d, "paper", &tr("Paper Size:"), &papers, true));
-                let custom = d.s("paper") == "custom";
-                field(ui, &tr("Width:"), "booklet_paper_width", |ui| {
-                    text_chars(ui, d, "paperWidth", &tr("Width:"), custom, MARK_CHARS);
-                });
-                field(ui, &tr("Height:"), "booklet_paper_height", |ui| {
-                    text_chars(ui, d, "paperHeight", &tr("Height:"), custom, MARK_CHARS);
-                });
-                let chosen = !d.s("paper").is_empty();
-                field(ui, &tr("Orientation:"), "booklet_orientation", |ui| {
-                    select(ui, d, "orientation", &tr("Orientation:"), &orientations, chosen);
-                });
-            });
-            note(ui, &tr("Printer spreads larger than the paper are scaled down to fit, and each is centred on its sheet."));
-            // craft-print can't ask for a paper size per job yet (storytold/craft-libs#4859).
-            if !d.s("destination").is_empty() && !d.s("paper").is_empty() {
-                note(ui, &tr("The printer uses the paper set for it, not this size: set the same paper in its settings."));
-            }
-        });
-        let status = d.s("status");
-        if !status.is_empty() {
-            Text::new(tr(&status)).tone(Tone::Bad).sizing(Sizing::FillWidth).show(ui);
-        }
-    });
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::table_layout_kit as kit;
@@ -184,65 +115,6 @@ mod tests {
         }));
         app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some(path.to_owned())));
         (app, writes)
-    }
-
-    /// File › Print Booklet… asks for the options first, and OK writes sheets of the paper size and orientation chosen.
-    #[test]
-    fn print_booklet_writes_sheets_of_the_chosen_paper() {
-        let (mut app, writes) = app_with_files("/tmp/designcraft-booklet.pdf");
-        app.run("app.printBooklet", json!({"paper": [500, 400], "type": "twoUpConsecutive"})).unwrap();
-        let d = app.ui.dialog.as_ref().expect("the options come first");
-        assert_eq!((d.s("paper"), d.s("type")), ("custom".to_owned(), "twoUpConsecutive".to_owned()), "a script's options fill the fields");
-        app.ui.dialog = None;
-        app.run("app.printBooklet", json!({"path": null})).unwrap();
-        let mut h = kit::harness(app);
-        let _ = h.get_by_role_and_label(Role::Dialog, "Print Booklet");
-        kit::pick(&mut h, "Paper Size:", "A4");
-        kit::pick(&mut h, "Orientation:", "Portrait");
-        kit::click(&mut h, BUTTON, "OK", 0);
-        h.state_mut().settle_dialogs();
-        let got = writes.lock().unwrap();
-        assert_eq!(got.len(), 1, "one file is written");
-        let sizes = designcraft_render::pdf_page_sizes(&got[0].1).expect("a PDF");
-        let a4 = designcraft_doc::build::PRESETS.iter().find(|p| p.name == "A4").unwrap();
-        for (w, h) in sizes {
-            assert!((w - a4.width).abs() < 0.5 && (h - a4.height).abs() < 0.5, "an A4 portrait sheet: {w} × {h}");
-        }
-    }
-
-    /// Print Booklet's Print To picks a printer, with Copies and Two-sided, and the options it gives `file.printBooklet` name
-    /// that printer and the chosen duplex. (OK isn't pressed: it would submit the job.)
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn print_booklet_prints_to_the_chosen_printer() {
-        let mut app = kit::app(4, false);
-        crate::dialogs::open_print_booklet(&mut app, &json!({})).unwrap();
-        app.ui.dialog.as_mut().unwrap().fields.insert("printers".into(), json!(["Office"]));
-        let mut h = kit::harness(app);
-        let _ = h.get_by_role_and_label(Role::Dialog, "Print Booklet");
-        assert_eq!(crate::dialogs::print_booklet_params(kit::draft(&h)).unwrap().get("print"), None, "a PDF file is the default");
-        kit::pick(&mut h, "Print To:", "Office");
-        kit::pick(&mut h, "Two-sided:", "Short edge");
-        kit::type_and_commit(&mut h, "Copies:", 0, "2");
-        let params = crate::dialogs::print_booklet_params(kit::draft(&h)).unwrap();
-        assert_eq!(
-            (&params["print"], &params["printer"], &params["copies"], &params["duplex"]),
-            (&json!(true), &json!("Office"), &json!(2), &json!("shortEdge"))
-        );
-        let mut dry = params;
-        dry["dryRun"] = json!(true);
-        let r = h.state_mut().session.execute("file.printBooklet", &dry).unwrap();
-        let command: Vec<&str> = r["command"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-        assert!(command.iter().any(|a| a.contains("Office")), "{command:?}");
-        assert!(command.iter().any(|a| a.ends_with("two-sided-short-edge") || a.ends_with("short-edge")), "{command:?}");
-        kit::type_and_commit(&mut h, "Copies:", 0, "0");
-        assert!(crate::dialogs::print_booklet_params(kit::draft(&h)).is_err(), "copies must be 1 or more");
-        kit::type_and_commit(&mut h, "Copies:", 0, "1000");
-        let e = crate::dialogs::print_booklet_params(kit::draft(&h)).unwrap_err();
-        assert!(e.contains("999"), "the refusal names the upper limit: {e}");
-        // The job can't choose the paper, so a chosen paper size says so.
-        kit::pick(&mut h, "Paper Size:", "A4");
-        let _ = h.get_by_label("The printer uses the paper set for it, not this size: set the same paper in its settings.");
     }
 
     /// Regression: EPUB Export Options keeps Split Document and its mode in the same fields, Choose… puts the picked image

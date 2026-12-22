@@ -19,7 +19,6 @@ mod edit;
 mod editorial;
 mod endnotes;
 mod export;
-pub use export::booklet_spread_is_landscape;
 pub(crate) use export::jobs as export_jobs;
 #[cfg(any(test, feature = "testing"))]
 pub use export::jobs::{Step as ExportStep, gate as export_gate};
@@ -28,6 +27,7 @@ pub use export::{
     Unknown as UnknownOutputSetting, check_export_pdf, check_pdf_preset, find_pdf_preset, from_params as output_settings_from_params,
     image_export_parts, image_export_size, image_files, pdf_preset, pdf_preset_description, pdf_presets, print_stored_keys, unusable_pdf_settings,
 };
+pub use export::{booklet_range_refusal, booklet_settings, is_booklet_job_setting};
 pub use export::{ExportCheck, ExportCheckEnd};
 pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, JobWatch, export_formats, export_hints, valid_file_name};
 pub use export::{PdfState, Unavailable, export_pdf_files, oversized_pages, pdf_unavailable, srgb_output};
@@ -101,6 +101,10 @@ pub use print::color::proof::{
     CMYK_NUMBERS as PRINT_PROOF_CMYK_NUMBERS, DEFAULT_PROOF_RESOLUTION as DEFAULT_PRINT_PROOF_RESOLUTION, PICTURES as PRINT_PROOF_PICTURES,
     PROOF_RESOLUTIONS as PRINT_PROOF_RESOLUTIONS, RGB_NUMBERS as PRINT_PROOF_RGB_NUMBERS,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use print::book::BookPages;
+#[cfg(not(target_arch = "wasm32"))]
+pub use print::book::{book_print_drawn_document, book_print_revision};
 pub use print::color::{
     DOUBLE_CONVERSION as PRINT_DOUBLE_CONVERSION, PageColors as PrintPageColors, Pictures as PrintPictures, SentColors as PrintSentColors,
     check_print_colors, print_sent_colors,
@@ -120,6 +124,9 @@ pub use print::paper::{
     SCALE_PERCENT as PRINT_SCALE_PERCENT, check_print_paper, paper_names as print_paper_sizes, paper_size as print_paper_size,
     tile_zero_point as print_tile_zero_point,
 };
+pub use print::presets::{
+    DEFAULT_PRESET as DEFAULT_PRINT_PRESET, DOCUMENT_SETTINGS as DOCUMENT_PRINT_SETTINGS, PrintOutput, preset_names as print_preset_names,
+};
 pub use print::selection::{PageSize, page_sizes, print_range};
 pub use print::separation::{
     DEFAULT_PLATE_RESOLUTION as DEFAULT_PRINT_PLATE_RESOLUTION, PLATE_RESOLUTIONS as PRINT_PLATE_RESOLUTIONS,
@@ -127,6 +134,15 @@ pub use print::separation::{
 };
 pub use proof::{PROOF_KEYS, PROOF_NEEDS_COLOR_MANAGEMENT, proof_condition, proof_json};
 pub use style::{edit_swatches, swatch_files};
+pub use print::{
+    PRINTER_KEYS as PRINT_PRINTER_KEYS, check_print_compression, file_params as print_file_params, print_app_page_keys, printer_accepts_pdf,
+};
+pub use print::{
+    PrintFailure, PrinterAbout, PrinterDriverKind, is_sequence_refusal as is_print_sequence_refusal, option_groups as printer_option_groups,
+    own_options as own_printer_options, read_own_options as read_printer_options,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use print::{PrintStage, describe_failure as describe_print_failure};
 mod qr;
 pub mod reference;
 mod rulers;

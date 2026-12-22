@@ -41,8 +41,9 @@ pub(super) fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
         ];
     }
     let mut rows = vec![Param::new(KEY, text("Trapping:"), choice(&lang, &CHOICES, ParamKind::choice))];
-    // The section's rows are made in every pass; the document is asked only while they show.
-    if on(d) && d.s("section") == super::output::SECTION.id {
+    // The section's rows are made in every pass; the document is asked only while they show. A book has none, nor has a
+    // preset without an open document.
+    if on(d) && d.fields.contains_key(super::DOCUMENT) && d.s("section") == super::output::SECTION.id {
         rows.push(Param::content_line("trappingMemory", memory(app, d, &lang)));
         rows.push(Param::new(CHECKLIST, text("Show Trapping Checklist"), ParamKind::bool(false)));
         if d.b(CHECKLIST) {
@@ -61,9 +62,8 @@ fn ask(app: &mut DesignApp, d: &Dialog, id: &'static str) -> Result<Value, Strin
     let given = json!({"colorMode": job["colorMode"], "plateResolution": job["plateResolution"], "spreads": job["spreads"]});
     let state = app.session.active().map(|st| (st.uid, st.identity_epoch, st.revision));
     let (Some((uid, epoch, revision)), Some(ctx)) = (state, app.egui_ctx.clone()) else { return Err(String::new()) };
-    let answer = trap_forms::kept(&ctx, id, (uid, epoch, revision, &given.to_string()), || {
-        app.session.execute(id, &given).map_err(|e| e.to_string())
-    });
+    let answer =
+        trap_forms::kept(&ctx, id, (uid, epoch, revision, &given.to_string()), || app.session.execute(id, &given).map_err(|e| e.to_string()));
     (*answer).clone()
 }
 

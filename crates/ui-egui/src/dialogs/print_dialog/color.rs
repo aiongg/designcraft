@@ -17,7 +17,7 @@ use designcraft_engine::cmd::{
 use serde_json::{Map, Value, json};
 
 use super::host::choice;
-use super::{SectionSpec, print_choice, seed_field, separations};
+use super::{SectionSpec, pass_through, print_choice, seed_field, separations};
 use crate::DesignApp;
 use crate::dialogs::{Dialog, proof_form};
 use crate::i18n::tr;
@@ -38,7 +38,7 @@ pub(super) const CONDITION: &str = "proofCondition";
 /// The action of the Customize… button.
 const CUSTOMIZE: &str = "customizeProof";
 
-const MODES: [(&str, &str); 5] = [
+pub(super) const MODES: [(&str, &str); 5] = [
     ("unchanged", "Composite Leave Unchanged"),
     ("gray", "Composite Gray"),
     ("rgb", "Composite RGB"),
@@ -84,7 +84,7 @@ pub(super) fn proofed_device(lang: &str, params: &Value) -> Option<String> {
     (management["source"] == "proof").then(|| soft_proof::device_name(lang, &proof_form::condition(&management["proof"]).target))
 }
 
-fn mode(d: &Dialog) -> String {
+pub(super) fn mode(d: &Dialog) -> String {
     chosen(d, "colorMode", "unchanged")
 }
 
@@ -179,6 +179,12 @@ fn sent(d: &Dialog) -> PrintSentColors {
     print_sent_colors(&super::print_params(d))
 }
 
+/// Whether the PDF settings convert the colours, so the printer can't be left to determine them. A PDF sent as is goes to the
+/// printer in whatever colours it has.
+fn rules_printer_out(d: &Dialog) -> bool {
+    !pass_through::on(d) && sent(d).rules_printer_out()
+}
+
 /// Whether the mode writes every colour as RGB or as CMYK.
 fn converts(d: &Dialog) -> bool {
     matches!(mode(d).as_str(), "rgb" | "cmyk")
@@ -240,7 +246,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     let lang = &app.ui.language;
     let (sent, by_app) = (sent(d), by_app(d));
     let mut handling = Param::new("colorHandling", tr(lang, "Color Handling:").to_owned(), choice(lang, &HANDLING, ParamKind::choice));
-    if sent.rules_printer_out() {
+    if rules_printer_out(d) {
         handling = handling.disabled_option("printer", tr(lang, SETTINGS_CONVERT).to_owned());
     }
     let mut rows = source_rows(lang, d);
@@ -250,7 +256,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     }
     rows.extend(preserve_rows(lang, d));
     if !by_app {
-        rows.push(line(lang, "colorNote", if sent.rules_printer_out() { SETTINGS_CONVERT } else { printer_note(&sent) }));
+        rows.push(line(lang, "colorNote", if rules_printer_out(d) { SETTINGS_CONVERT } else { printer_note(&sent) }));
     } else if sent.converted() && !proof(d) {
         rows.push(line(lang, "colorNote", PRINT_DOUBLE_CONVERSION));
     }
@@ -420,7 +426,7 @@ fn params(d: &Dialog, params: &mut Value) {
 /// The engine's refusal of the job's colours, with the settings it carries without a control. Output's check comes first
 /// and says what the standard rules out.
 fn check(d: &Dialog) -> Option<String> {
-    if sent(d).rules_printer_out() && !by_app(d) {
+    if rules_printer_out(d) && !by_app(d) {
         return Some(SETTINGS_CONVERT.to_owned());
     }
     let mut job = super::print_params(d);
