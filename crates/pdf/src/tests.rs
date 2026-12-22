@@ -3381,19 +3381,16 @@ fn rgb_numbers_convert_or_stay_into_srgb() {
     let adobe = designcraft_color::cms::ColorSettings { rgb: designcraft_color::cms::ADOBE_RGB.into(), ..Default::default() };
     let cms = designcraft_color::cms::Cms::new(&adobe).unwrap();
     let export = |d: &Document, conversion| {
-        let output = convert(conversion, Some(designcraft_color::cms::SRGB));
-        let opts = PdfOptions { output, compress: false, created: Some(0), ..Default::default() };
+        let opts = PdfOptions { output: convert(conversion, Some(designcraft_color::cms::SRGB)), ..Default::default() };
         crate::export::export_pdf_with_cms(d, &Cache::new(), &opts, &cms).unwrap().bytes
     };
-    let raw = {
-        let opts = PdfOptions { compress: false, created: Some(0), ..Default::default() };
-        String::from_utf8_lossy(&crate::export::export_pdf_with_cms(&d, &Cache::new(), &opts, &cms).unwrap().bytes).into_owned()
-    };
-    let fill = |s: &str| s.lines().find(|l| l.trim_end().ends_with(" rg")).map(str::to_string).expect("an RGB fill");
-    let kept = String::from_utf8_lossy(&export(&d, ColorConversion::PreserveNumbers)).into_owned();
-    let converted = String::from_utf8_lossy(&export(&d, ColorConversion::Destination)).into_owned();
-    assert_eq!(fill(&kept), fill(&raw), "the numbers stay");
-    assert_ne!(fill(&converted), fill(&raw), "the numbers convert");
+    let fills = |conversion| crate::x1a_tests::rgb_fills(&export(&d, conversion));
+    let own = fills(ColorConversion::None);
+    assert_eq!(own.len(), 1, "the box is the page's one RGB fill: {own:?}");
+    assert_eq!(fills(ColorConversion::PreserveNumbers), own, "the numbers stay");
+    let converted = fills(ColorConversion::Destination);
+    assert_eq!(converted.len(), 1);
+    assert_ne!(converted, own, "the numbers convert");
     d.swatches.push(Swatch::color("Ink", Color::cmyk(0.6, 0.3, 0.1, 0.05)));
     add_box(&mut d, Rect::new(200.0, 36.0, 300.0, 136.0), "Ink");
     assert!(!crate::default_cmyk::uses_device_cmyk(&export(&d, ColorConversion::PreserveNumbers)).unwrap());
