@@ -38,7 +38,7 @@ unsaved adoption never publishes disk freshness.
 |---|---|---|---|---|---|---|
 | InDesign document | `.indd` | read/write (native) | ✓ (converted to IDML in memory by [storytold/indd-utils](https://github.com/storytold/indd-utils), then the IDML importer; #21, #114) | ✗ | Converter warnings join the open result; unreadable files are open errors. Synthetic-bytes tests only; indd-utils reports 96.9% of IDML values reproduced on ~650 pairs. No real-file corpus test | 30% |
 | InDesign template | `.indt` | read/write | ✓ (as `.indd`) | ✗ | As `.indd` | 2% |
-| InDesign Markup | `.idml` | read/write | ✓ | ✓ | Synthetic fixtures in `crates/idml/src/tests.rs` (including editable anchored-object style setting import/export/re-import, #2920); exported files verified by opening in InDesign 2026 by hand; indd-utils' 98-document run imports 811 spreads / 2,866 stories / 5,812 items. Open: #193, #338, #339, #340, #211. No real-file corpus test | 20% |
+| InDesign Markup | `.idml` | read/write | ✓ | ✓ | Synthetic fixtures in `crates/idml/src/tests.rs` (including editable anchored-object style setting import/export/re-import, #2920); exported files verified by opening in InDesign 2026 by hand; indd-utils' 98-document run imports 811 spreads / 2,866 stories / 5,812 items. Generated documents are exported, checked for broken references (`file.idmlCheck`), read back and compared (`file.idmlRoundTrip`; `crates/idml/src/tests/round_trip.rs`); `cargo xtask idml-validate` checks a file against the RelaxNG schemas a developer supplies. Open: #193, #338, #339, #340, #211. No real-file corpus test | 20% |
 | DesignCraft native | `.designcraft` | — | ✓ | ✓ | zip + JSON, versioned; round-trip tests. Format 5 is written when any placed image is linked: the record (paths, size, time, hash) and a proxy under `proxies/`, never the original; older readers reject it. Documents without links keep versions 2 to 4 ([linked-artwork.md](linked-artwork.md)). Asset loading and compaction index by content hash, then confirm byte equality; equal-sized distinct files fall into separate search buckets (#727). Separate links, MIME types and PDF pages retain their identity | — |
 | InDesign book | `.indb` | read/write | ✗ (own `.dcbook`) | ✗ | Books are shallow (see gaps.md) | 2% |
 | InDesign library | `.indl`, `.inlx` | read/write | ✗ (own `.dclib`) | ✗ | | 1% |
@@ -65,6 +65,13 @@ guides on document and parent pages. Guide positions, orientation, Fit to Page, 
 layer survive interchange; literal XML and round-trip tests are in
 `crates/idml/src/tests/liquid_guides.rs`. Object liquid pins and resize constraints remain unmapped
 (#872); this is not full liquid-layout interchange support.
+
+IDML can't hold everything a document has. `file.idmlLosses` counts editorial notes, endnotes (kept as plain text),
+hyphenation exceptions, colour profiles, output settings, ink settings without a swatch, removed words, Compose Using,
+bookmarks and Script Labels; an export or a save as IDML that would lose any of them is refused without `allowLoss`.
+`file.idmlRoundTrip` compares pages, items, text and styles; it does not compare blend modes and effects, text wrap,
+tabs, paragraph rules and spacing, or where anchored objects sit, so an empty list is not proof that two documents are
+identical.
 
 ## Output
 
