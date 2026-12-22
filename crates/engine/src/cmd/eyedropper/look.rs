@@ -70,80 +70,8 @@ impl Look {
     // The attribute structs are taken apart field by field, so one that gains a field stops here until it has an option.
     fn copy(&self, src: &Item, dst: &mut Item, on: Attrs) {
         let set = |a: Attr| on.has(a);
-        // The Gradient Swatch tool's vector is in the source object's own space, so it stays behind.
-        let Fill { swatch, tint, gradient_angle, gradient_vector: _, overprint } = &src.fill;
-        if set(Attr::FillColor) {
-            dst.fill.swatch.clone_from(swatch);
-            (dst.fill.gradient_angle, dst.fill.gradient_vector) = (*gradient_angle, None);
-        }
-        if set(Attr::FillTint) {
-            dst.fill.tint = *tint;
-        }
-        if set(Attr::FillOverprint) {
-            dst.fill.overprint = *overprint;
-        }
-        let Stroke {
-            swatch,
-            tint,
-            weight,
-            kind,
-            align,
-            cap,
-            join,
-            miter_limit,
-            start,
-            end,
-            gap_swatch,
-            gap_tint,
-            overprint,
-            gap_overprint,
-            gradient_angle,
-            gradient_vector: _,
-        } = &src.stroke;
-        let to = &mut dst.stroke;
-        if set(Attr::StrokeColor) {
-            to.swatch.clone_from(swatch);
-            (to.gradient_angle, to.gradient_vector) = (*gradient_angle, None);
-        }
-        if set(Attr::StrokeTint) {
-            to.tint = *tint;
-        }
-        if set(Attr::StrokeWeight) {
-            to.weight = *weight;
-        }
-        if set(Attr::StrokeType) {
-            to.kind.clone_from(kind);
-        }
-        if set(Attr::StrokeAlign) {
-            to.align = *align;
-        }
-        if set(Attr::StrokeCap) {
-            to.cap = *cap;
-        }
-        if set(Attr::StrokeJoin) {
-            to.join = *join;
-        }
-        if set(Attr::StrokeMiter) {
-            to.miter_limit = *miter_limit;
-        }
-        if set(Attr::StrokeStart) {
-            to.start = *start;
-        }
-        if set(Attr::StrokeEnd) {
-            to.end = *end;
-        }
-        if set(Attr::GapColor) {
-            to.gap_swatch.clone_from(gap_swatch);
-        }
-        if set(Attr::GapTint) {
-            to.gap_tint = *gap_tint;
-        }
-        if set(Attr::StrokeOverprint) {
-            to.overprint = *overprint;
-        }
-        if set(Attr::GapOverprint) {
-            to.gap_overprint = *gap_overprint;
-        }
+        copy_fill(&src.fill, &mut dst.fill, on);
+        copy_stroke(&src.stroke, &mut dst.stroke, on);
         if set(Attr::Transparency) {
             (dst.opacity, dst.blend) = (src.opacity, src.blend);
         }
@@ -295,6 +223,85 @@ impl Look {
             }
         };
         Some((name, self.on.has(tint).then_some(amount)))
+    }
+}
+
+fn copy_fill(src: &Fill, dst: &mut Fill, on: Attrs) {
+    // The Gradient Swatch tool's vector is in the source object's own space, so it stays behind.
+    let Fill { swatch, tint, gradient_angle, gradient_vector: _, overprint } = src;
+    if on.has(Attr::FillColor) {
+        dst.swatch.clone_from(swatch);
+        (dst.gradient_angle, dst.gradient_vector) = (*gradient_angle, None);
+    }
+    if on.has(Attr::FillTint) {
+        dst.tint = *tint;
+    }
+    if on.has(Attr::FillOverprint) {
+        dst.overprint = *overprint;
+    }
+}
+
+fn copy_stroke(src: &Stroke, dst: &mut Stroke, on: Attrs) {
+    let Stroke {
+        swatch,
+        tint,
+        weight,
+        kind,
+        align,
+        cap,
+        join,
+        miter_limit,
+        start,
+        end,
+        gap_swatch,
+        gap_tint,
+        overprint,
+        gap_overprint,
+        gradient_angle,
+        gradient_vector: _,
+    } = src;
+    if on.has(Attr::StrokeColor) {
+        dst.swatch.clone_from(swatch);
+        (dst.gradient_angle, dst.gradient_vector) = (*gradient_angle, None);
+    }
+    if on.has(Attr::StrokeTint) {
+        dst.tint = *tint;
+    }
+    if on.has(Attr::StrokeWeight) {
+        dst.weight = *weight;
+    }
+    if on.has(Attr::StrokeType) {
+        dst.kind.clone_from(kind);
+    }
+    if on.has(Attr::StrokeAlign) {
+        dst.align = *align;
+    }
+    if on.has(Attr::StrokeCap) {
+        dst.cap = *cap;
+    }
+    if on.has(Attr::StrokeJoin) {
+        dst.join = *join;
+    }
+    if on.has(Attr::StrokeMiter) {
+        dst.miter_limit = *miter_limit;
+    }
+    if on.has(Attr::StrokeStart) {
+        dst.start = *start;
+    }
+    if on.has(Attr::StrokeEnd) {
+        dst.end = *end;
+    }
+    if on.has(Attr::GapColor) {
+        dst.gap_swatch.clone_from(gap_swatch);
+    }
+    if on.has(Attr::GapTint) {
+        dst.gap_tint = *gap_tint;
+    }
+    if on.has(Attr::StrokeOverprint) {
+        dst.overprint = *overprint;
+    }
+    if on.has(Attr::GapOverprint) {
+        dst.gap_overprint = *gap_overprint;
     }
 }
 

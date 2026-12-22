@@ -565,7 +565,13 @@ fn apply_color_to_text(s: &mut Session, l: &Loaded, look: &Look, slot: Slot) -> 
 /// Give `targets` the type attributes in `on`.
 fn apply_to_text(s: &mut Session, l: &Loaded, look: &TypeLook, on: Attrs, targets: &[Target], selection: Option<Selection>) -> Result<Applied> {
     let clash = l.clash(s);
-    let mut d = (*s.doc()?.doc).clone();
+    let st = s.doc()?;
+    // A story is locked with its first frame.
+    let frame = |t: &Target| st.doc.story(t.story).and_then(|story| story.frames.first().copied());
+    if targets.iter().filter_map(frame).any(|f| st.doc.find(f).is_some() && locked(&st.doc, f)) {
+        return Err(EngineError::Other(TEXT_LOCKED.into()));
+    }
+    let mut d = (*st.doc).clone();
     let mut changed = false;
     for t in targets {
         changed |= look.apply(&mut d, &l.library, clash, t, on);
@@ -596,10 +602,6 @@ fn apply_to_selection(s: &mut Session, l: &Loaded, slot: Slot) -> Result<Applied
             // A caret has no text to format.
             if sel.cells.is_none() && targets.iter().all(|t| t.range.is_empty()) {
                 return Ok((0, None));
-            }
-            let frame = sel.text.and_then(|t| t.frame);
-            if frame.is_some_and(|f| s.doc().is_ok_and(|st| locked(&st.doc, f))) {
-                return Err(EngineError::Other(TEXT_LOCKED.into()));
             }
             apply_to_text(s, l, look, look.on, &targets, None)
         }
@@ -665,74 +667,83 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // Loaded with only one colour: that one, whichever box is in front.
     let mode = Mode { slot: l.color_only.unwrap_or(mode.slot), ..mode };
-    let (n, notice) = match (&l.load, to) {
-        (Load::Object(look), to) => {
+    let (n, notice) = match &l.load {
+        Load::Object(look) => {
             let look = look.only(chosen(look.on.and(mode.objects(s)))?);
-            match to {
-                None if s.doc()?.selection.items.is_empty() => {
-                    if s.doc()?.selection.text.is_none() && s.doc()?.selection.cells.is_none() {
-                        return Err(bad(ID, "select objects or text, or give `to`"));
-                    }
-                    apply_color_to_text(s, &l, &look, mode.slot)?
-                }
-                None => {
-                    let ids = s.doc()?.selection.items.clone();
-                    apply_to_objects(s, &l, &look, &ids, false)?
-                }
-                Some(Place::Objects(ids)) => apply_to_objects(s, &l, &look, &ids, true)?,
-                Some(Place::Graphic { id, .. }) => {
-                    let id = id.ok_or_else(|| bad(ID, "missing `to.id`"))?;
-                    apply_to_objects(s, &l, &look, &[id], true)?
-                }
-                // On the selected text its colour, elsewhere the frame.
-                Some(Place::Text { frame, point }) => {
-                    let selected = s.doc()?.selection.text.filter(|t| !t.is_caret());
-                    let over = selected.is_some_and(|t| {
-                        super::text::char_under(s, frame, point, ID)
-                            .is_ok_and(|(story, at, cell)| (story, cell) == (t.story, t.cell) && t.range().contains(&at))
-                    });
-                    if over { apply_color_to_text(s, &l, &look, mode.slot)? } else { apply_to_objects(s, &l, &look, &[frame], true)? }
-                }
-            }
+            apply_look(s, &l, &look, mode.slot, to)?
         }
-        (Load::Text(look), to) => {
+        Load::Text(look) => {
             let on = chosen(look.on.and(mode.text(s)))?;
-            match to {
-                None => {
-                    let sel = s.doc()?.selection.clone();
-                    if sel.text.is_none() && sel.cells.is_none() {
-                        return Err(EngineError::Other(TYPE_ONLY.into()));
-                    }
-                    let targets = super::text::format_targets_pub(s);
-                    apply_to_text(s, &l, look, on, &targets, None)?
-                }
-                Some(Place::Text { frame, point }) => {
-                    let mut t = match drag {
-                        Some(to) => dragged(s, to, ID)?.ok_or_else(|| EngineError::Other(ONE_STORY.into()))?,
-                        None => {
-                            let (story, at, cell) = super::text::char_under(s, frame, point, ID)?;
-                            TextSel { story, anchor: at, focus: at, frame: Some(frame), cell }
-                        }
-                    };
-                    let st = s.doc()?;
-                    let end_frame = drag.and_then(|to| id_param(to, "endFrame")).unwrap_or(frame);
-                    if locked(&st.doc, frame) || locked(&st.doc, end_frame) {
-                        return Err(EngineError::Other(TEXT_LOCKED.into()));
-                    }
-                    if t.is_caret()
-                        && let Some(text) = st.doc.text_story(t.story, t.cell)
-                        && let Some((_, r)) = text.paras_touching(t.anchor..t.anchor).into_iter().next()
-                    {
-                        // A click takes the paragraph, with its return.
-                        (t.anchor, t.focus) = (r.start, (r.end + 1).min(text.len()));
-                    }
-                    let target = Target { story: t.story, cell: t.cell, range: t.range() };
-                    apply_to_text(s, &l, look, on, &[target], Some(Selection::text(t)))?
-                }
-                Some(_) => return Err(EngineError::Other(TYPE_ONLY.into())),
-            }
+            apply_type(s, &l, look, on, to, drag)?
         }
     };
     s.eyedropper.notices.extend(notice);
     Ok(json!({"applied": n}))
+}
+
+/// `eyedropper.apply` with an object's attributes.
+fn apply_look(s: &mut Session, l: &Loaded, look: &Look, slot: Slot, to: Option<Place>) -> Result<Applied> {
+    const ID: &str = "eyedropper.apply";
+    let ids = match to {
+        None => {
+            let sel = &s.doc()?.selection;
+            if sel.items.is_empty() && (sel.text.is_some() || sel.cells.is_some()) {
+                return apply_color_to_text(s, l, look, slot);
+            }
+            if sel.items.is_empty() {
+                return Err(bad(ID, "select objects or text, or give `to`"));
+            }
+            let ids = sel.items.clone();
+            return apply_to_objects(s, l, look, &ids, false);
+        }
+        Some(Place::Objects(ids)) => ids,
+        Some(Place::Graphic { id, .. }) => vec![id.ok_or_else(|| bad(ID, "missing `to.id`"))?],
+        // On the selected text its colour, elsewhere the frame.
+        Some(Place::Text { frame, point }) => {
+            let selected = s.doc()?.selection.text.filter(|t| !t.is_caret());
+            let over = selected.is_some_and(|t| {
+                super::text::char_under(s, frame, point, ID)
+                    .is_ok_and(|(story, at, cell)| (story, cell) == (t.story, t.cell) && t.range().contains(&at))
+            });
+            if over {
+                return apply_color_to_text(s, l, look, slot);
+            }
+            vec![frame]
+        }
+    };
+    apply_to_objects(s, l, look, &ids, true)
+}
+
+/// `eyedropper.apply` with type attributes; `drag` is its `to` when that is the text between two points.
+fn apply_type(s: &mut Session, l: &Loaded, look: &TypeLook, on: Attrs, to: Option<Place>, drag: Option<&Value>) -> Result<Applied> {
+    const ID: &str = "eyedropper.apply";
+    let (frame, point) = match to {
+        Some(Place::Text { frame, point }) => (frame, point),
+        None if s.doc()?.selection.text.is_some() || s.doc()?.selection.cells.is_some() => {
+            let targets = super::text::format_targets_pub(s);
+            return apply_to_text(s, l, look, on, &targets, None);
+        }
+        _ => return Err(EngineError::Other(TYPE_ONLY.into())),
+    };
+    let mut t = match drag {
+        Some(to) => dragged(s, to, ID)?.ok_or_else(|| EngineError::Other(ONE_STORY.into()))?,
+        None => {
+            let (story, at, cell) = super::text::char_under(s, frame, point, ID)?;
+            TextSel { story, anchor: at, focus: at, frame: Some(frame), cell }
+        }
+    };
+    let d = &s.doc()?.doc;
+    let end_frame = drag.and_then(|to| id_param(to, "endFrame")).unwrap_or(frame);
+    if locked(d, frame) || locked(d, end_frame) {
+        return Err(EngineError::Other(TEXT_LOCKED.into()));
+    }
+    if t.is_caret()
+        && let Some(text) = d.text_story(t.story, t.cell)
+        && let Some((_, r)) = text.paras_touching(t.anchor..t.anchor).into_iter().next()
+    {
+        // A click takes the paragraph, with its return.
+        (t.anchor, t.focus) = (r.start, (r.end + 1).min(text.len()));
+    }
+    let target = Target { story: t.story, cell: t.cell, range: t.range() };
+    apply_to_text(s, l, look, on, &[target], Some(Selection::text(t)))
 }

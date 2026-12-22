@@ -1,6 +1,6 @@
 use super::asian::bool_param;
 use super::story::selection_attrs;
-use super::{CellAddr, CharAttrs, ParaAttrs, Result, Session, StoryId, TextSel, Value, bad, compose, id_param, json, ok, point_param};
+use super::{CellAddr, CharAttrs, ParaAttrs, Result, Session, StoryId, TextSel, Value, bad, id_param, json, ok, point_param};
 
 /// The Eyedropper with text selected: the formatting of the text under `point` in `frame` goes to
 /// the selection, as InDesign's does (character style and overrides on the selected characters,

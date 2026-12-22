@@ -9,7 +9,7 @@
 use std::ops::Range;
 
 use designcraft_doc::story::{BASIC_PARAGRAPH, CharFormat, CharRun, NO_CHAR_STYLE, ParaFormat};
-use designcraft_doc::{CharAttrs, CharProps, Document, ParaAttrs, ParaProps, Story, StoryId, SwatchAdoption, SwatchClash};
+use designcraft_doc::{CharAttrs, CharProps, Document, ParaAttrs, ParaProps, Story, StoryId, Styles, SwatchAdoption, SwatchClash};
 
 use super::options::{Attr, Attrs, char_option, para_option};
 use crate::cmd::text::Target;
@@ -36,6 +36,25 @@ fn para_fields(on: Attrs) -> Vec<bool> {
 
 fn inverted(fields: &[bool]) -> Vec<bool> {
     fields.iter().map(|on| !on).collect()
+}
+
+/// Format `f` in a paragraph whose character attributes go from `old_base` to `new_base`, looking as it did except for what
+/// it takes: the attributes of a look, whether its style too, and the fields it doesn't cover.
+fn reformat(styles: &Styles, old_base: &CharProps, new_base: &CharProps, f: &CharFormat, takes: Option<(&CharFormat, bool, &[bool])>) -> CharFormat {
+    let mut wanted = styles.resolve_char(old_base, f);
+    let mut format = CharFormat { style: f.style.clone(), over: CharAttrs::default() };
+    let mut own = f.over.clone();
+    if let Some((look, with_style, not_covered)) = takes {
+        wanted.apply(&look.over);
+        if with_style {
+            format.style.clone_from(&look.style);
+        }
+        own.retain_fields(not_covered);
+    }
+    format.over = styles.resolve_char(new_base, &format).delta(&wanted);
+    // Overrides kept as they were, those that repeat the style's value included.
+    format.over.merge(&own);
+    format
 }
 
 impl TypeLook {
@@ -73,7 +92,7 @@ impl TypeLook {
 
         let Some(st) = d.text_story(target.story, target.cell) else { return false };
         let styles = d.styles.clone();
-        let (para_off, char_off, all) = (inverted(&para_on), inverted(&char_on), vec![true; char_on.len()]);
+        let (para_off, char_off) = (inverted(&para_on), inverted(&char_on));
         let runs: Vec<(Range<usize>, &CharFormat)> = st.runs().filter(|(r, _)| !r.is_empty() || st.is_empty()).collect();
         let mut paras: Vec<(usize, ParaFormat)> = Vec::new();
         let mut pieces: Vec<(Range<usize>, CharFormat)> = Vec::new();
@@ -103,18 +122,7 @@ impl TypeLook {
                     if piece.is_empty() && !(taken && st.is_empty()) {
                         continue;
                     }
-                    let mut wanted = styles.resolve_char(&old_base, f);
-                    let mut format = CharFormat { style: f.style.clone(), over: CharAttrs::default() };
-                    if taken {
-                        wanted.apply(&look_chars.over);
-                        if char_style {
-                            format.style.clone_from(&look_chars.style);
-                        }
-                    }
-                    format.over = styles.resolve_char(&new_base, &format).delta(&wanted);
-                    let mut own = f.over.clone();
-                    own.retain_fields(if taken { &char_off } else { &all });
-                    format.over.merge(&own);
+                    let format = reformat(&styles, &old_base, &new_base, f, taken.then_some((look_chars, char_style, &char_off)));
                     if format != **f {
                         pieces.push((piece, format));
                     }
