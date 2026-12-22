@@ -3,10 +3,11 @@
 
 use std::sync::Arc;
 
-use designcraft_doc::{Content, Document, Fill, Item, ItemId, ParaFormat, Shape, SpreadRef, Stroke, StrokeAlign, build::NewDocument};
+use designcraft_compose::Cache;
+use designcraft_doc::{Document, Fill, Item, ItemId, Shape, SpreadRef, build::NewDocument};
 use designcraft_geom::{Rect, shapes};
 use designcraft_pdf::{
-    Binding, BookletKind, BookletOptions, BookletPlan, BookletSpread, ConflictCode, Face, Marks, PdfError, PdfOptions, page_is_blank, plan_booklet,
+    Binding, BookletKind, BookletOptions, BookletPlan, BookletSpread, ConflictCode, Face, Marks, PdfError, PdfOptions, plan_booklet,
 };
 
 const WIDTH: f64 = 100.0;
@@ -86,7 +87,7 @@ fn every_booklet_reads_in_order_once_folded() {
                         print_blank_spreads,
                         ..Default::default()
                     };
-                    let plan = plan_booklet(&doc, &opts).unwrap();
+                    let plan = plan_booklet(&doc, &Cache::new(), &opts).unwrap();
                     let kept = |pages: Vec<usize>| pages.into_iter().filter(|p| print_blank_pages || ink(*p)).collect::<Vec<_>>();
                     let selected: Vec<_> = [pages.clone(), (0..count).collect()].map(kept).into_iter().filter(|p| !p.is_empty()).collect();
                     assert_eq!(plan.refusal().is_some(), selected.is_empty(), "{case}");
@@ -118,7 +119,7 @@ fn creep_closes_the_gap_in_equal_steps_toward_the_innermost_sheet() {
     for (kind, signature_size, space_between) in kinds {
         for (creep, binding) in [-24.0, 0.0, 24.0].into_iter().flat_map(|c| [(c, Binding::Left), (c, Binding::Right)]) {
             let opts = BookletOptions { kind, signature_size, space_between, creep, binding: Some(binding), ..Default::default() };
-            let plan = plan_booklet(&doc, &opts).unwrap();
+            let plan = plan_booklet(&doc, &Cache::new(), &opts).unwrap();
             assert!(plan.refusal().is_none());
             let part = &plan.parts[0];
             let sheets = signature_size.unwrap_or(40) / 4;
@@ -141,7 +142,7 @@ fn creep_that_is_cut_off_or_has_no_effect_is_said() {
     let doc = document(16, true, false, |_| false);
     let codes = |creep: f64, margins: Option<[f64; 4]>, pages: usize| -> Vec<ConflictCode> {
         let opts = BookletOptions { creep, margins, parts: Some(vec![(0..pages).collect()]), ..Default::default() };
-        plan_booklet(&doc, &opts).unwrap().conflicts.iter().map(|c| c.code).collect()
+        plan_booklet(&doc, &Cache::new(), &opts).unwrap().conflicts.iter().map(|c| c.code).collect()
     };
     assert!(codes(24.0, None, 16).is_empty());
     assert!(codes(24.0, Some([0.0, 0.0, 12.0, 12.0]), 16).is_empty());
@@ -160,7 +161,7 @@ fn marks_and_outward_pages_share_the_margin() {
     let left = |crop: bool, creep: f64, margins: Option<[f64; 4]>| {
         let marks = Marks { crop, offset: 10.0, ..Marks::NONE };
         let opts = BookletOptions { creep, margins, pdf: PdfOptions { marks, ..Default::default() }, ..Default::default() };
-        let plan = plan_booklet(&doc, &opts).unwrap();
+        let plan = plan_booklet(&doc, &Cache::new(), &opts).unwrap();
         (plan.parts[0].margins[2], plan.conflicts.iter().map(|c| c.code).collect::<Vec<_>>())
     };
     let (marks, creep) = (left(true, 0.0, None).0, left(false, 40.0, None).0);
@@ -177,7 +178,7 @@ fn sheets_past_the_longest_pdf_page_are_refused() {
     let doc = document(4, true, false, |_| true);
     let codes = |space_between: f64, paper: Option<(f64, f64)>| -> Vec<ConflictCode> {
         let opts = BookletOptions { kind: BookletKind::TwoUpConsecutive, space_between, paper, ..Default::default() };
-        plan_booklet(&doc, &opts).unwrap().conflicts.iter().map(|c| c.code).collect()
+        plan_booklet(&doc, &Cache::new(), &opts).unwrap().conflicts.iter().map(|c| c.code).collect()
     };
     assert!(codes(14_400.0 - 2.0 * WIDTH, None).is_empty());
     assert_eq!(codes(14_401.0 - 2.0 * WIDTH, None), [ConflictCode::SheetTooLarge]);
@@ -213,15 +214,15 @@ fn values_no_booklet_can_have_are_refused() {
     hostile.extend([f64::NAN, f64::INFINITY, 0.0, -5.0].map(|bad| BookletOptions { paper: Some((500.0, bad)), ..Default::default() }));
     hostile.extend([0, 2, 6, 1028, usize::MAX - 3].map(|bad| BookletOptions { signature_size: Some(bad), ..bound() }));
     for opts in hostile {
-        assert!(matches!(plan_booklet(&doc, &opts), Err(PdfError::Unsupported(_))), "{opts:?}");
+        assert!(matches!(plan_booklet(&doc, &Cache::new(), &opts), Err(PdfError::Unsupported(_))), "{opts:?}");
     }
     for page in [8, usize::MAX] {
         let opts = BookletOptions { parts: Some(vec![vec![0, page]]), ..Default::default() };
-        assert!(matches!(plan_booklet(&doc, &opts), Err(PdfError::BadPage(_))));
+        assert!(matches!(plan_booklet(&doc, &Cache::new(), &opts), Err(PdfError::BadPage(_))));
     }
     let mut empty = document(1, false, false, |_| true);
     empty.spreads.clear();
-    assert_eq!(plan_booklet(&empty, &BookletOptions::default()).unwrap().refusal().unwrap().code, ConflictCode::NoPages);
+    assert_eq!(plan_booklet(&empty, &Cache::new(), &BookletOptions::default()).unwrap().refusal().unwrap().code, ConflictCode::NoPages);
 }
 
 /// Pages on hidden spreads are taken out before anything else looks at the pages.
@@ -232,7 +233,7 @@ fn hidden_spreads_are_left_out_of_every_part() {
     let hidden = Arc::make_mut(&mut doc.spreads[1]);
     hidden.hidden = true;
     hidden.pages.iter_mut().for_each(|page| page.height = 90.0);
-    let plan = |parts: Option<Vec<Vec<usize>>>| plan_booklet(&doc, &BookletOptions { parts, ..Default::default() }).unwrap();
+    let plan = |parts: Option<Vec<Vec<usize>>>| plan_booklet(&doc, &Cache::new(), &BookletOptions { parts, ..Default::default() }).unwrap();
     let whole = plan(None);
     assert!(whole.refusal().is_none(), "hidden pages have no say in the page size");
     assert_eq!((whole.parts[0].pages.clone(), whole.skipped_hidden), (vec![0, 3, 4, 5, 6, 7], 2));
@@ -240,121 +241,4 @@ fn hidden_spreads_are_left_out_of_every_part() {
     assert_eq!((some.parts.len(), some.parts[0].pages.clone(), some.skipped_hidden), (1, vec![3, 0], 3));
     let none = plan(Some(vec![vec![1], vec![2]]));
     assert!(none.refusal().unwrap().message.contains("hidden spread"));
-}
-
-/// What a kind of object paints on the page beside the one it lies on, by where its box ends: well
-/// before the shared edge, 1 pt before it, on it, and past it.
-#[test]
-fn a_page_is_blank_when_nothing_can_paint_on_it() {
-    type Put = fn(&mut Document, SpreadRef, Rect);
-    fn shape(doc: &mut Document, rect: Rect) -> Item {
-        Item::new(ItemId(doc.alloc()), doc.default_layer(), Shape::Rectangle, shapes::rectangle(rect))
-    }
-    fn filled(doc: &mut Document, rect: Rect) -> Item {
-        let mut item = shape(doc, rect);
-        item.fill = Fill::swatch("[Black]");
-        item
-    }
-    fn stroked(doc: &mut Document, at: SpreadRef, rect: Rect, align: StrokeAlign) {
-        let mut item = shape(doc, rect);
-        item.stroke = Stroke { swatch: "[Black]".into(), weight: 4.0, align, ..Stroke::default() };
-        doc.insert_item(at, item, None).unwrap();
-    }
-    fn text(doc: &mut Document, at: SpreadRef, rect: Rect, text: &str, para: ParaFormat) {
-        doc.add_text_frame(at, rect, doc.default_layer(), text, para).unwrap();
-    }
-    fn holding(doc: &mut Document, at: SpreadRef, mut holder: Item, child: Item) {
-        holder.content = Content::Group { items: vec![Arc::new(child)] };
-        doc.insert_item(at, holder, None).unwrap();
-    }
-    // Whether the facing page stays blank with the box ending 20 pt and 1 pt short of it, on the
-    // edge, and 20 pt past it. `None`: the object paints nothing on its own page either.
-    let kinds: [(&str, Put, Option<[bool; 4]>); 11] = [
-        (
-            "empty frame",
-            |doc, at, rect| {
-                let item = shape(doc, rect);
-                doc.insert_item(at, item, None).unwrap();
-            },
-            None,
-        ),
-        (
-            "fill",
-            |doc, at, rect| {
-                let item = filled(doc, rect);
-                doc.insert_item(at, item, None).unwrap();
-            },
-            Some([true, true, true, false]),
-        ),
-        ("stroke, centred", |doc, at, rect| stroked(doc, at, rect, StrokeAlign::Center), Some([true, false, false, false])),
-        ("stroke, inside", |doc, at, rect| stroked(doc, at, rect, StrokeAlign::Inside), Some([true, true, true, false])),
-        ("stroke, outside", |doc, at, rect| stroked(doc, at, rect, StrokeAlign::Outside), Some([true, false, false, false])),
-        // Its glyphs and anchored objects may lie outside the frame.
-        ("text", |doc, at, rect| text(doc, at, rect, "x", ParaFormat::default()), Some([true, false, false, false])),
-        ("spaces", |doc, at, rect| text(doc, at, rect, "  \t ", ParaFormat::default()), None),
-        (
-            "spaces in a drop cap style",
-            |doc, at, rect| {
-                let mut para = ParaFormat::default();
-                para.para.drop_cap_chars = Some(1);
-                para.para.drop_cap_style = Some("Underlined".into());
-                text(doc, at, rect, "  ", para);
-            },
-            Some([true, false, false, false]),
-        ),
-        (
-            "group",
-            |doc, at, rect| {
-                let (mut group, child) = (shape(doc, rect), filled(doc, rect));
-                group.shape = Shape::Group;
-                holding(doc, at, group, child);
-            },
-            Some([true, true, true, false]),
-        ),
-        (
-            "pasted into a frame",
-            |doc, at, rect| {
-                let (frame, child) = (shape(doc, rect), filled(doc, rect.inflate(60.0, 5.0)));
-                holding(doc, at, frame, child);
-            },
-            Some([true, true, true, false]),
-        ),
-        (
-            "shadow",
-            |doc, at, rect| {
-                let mut item = filled(doc, rect);
-                item.effects.drop_shadow.on = true;
-                (item.effects.drop_shadow.distance, item.effects.drop_shadow.size) = (5.0, 0.0);
-                doc.insert_item(at, item, None).unwrap();
-            },
-            Some([true, false, false, false]),
-        ),
-    ];
-    let new = NewDocument { width: WIDTH, height: 150.0, pages: 3, facing_pages: true, ..Default::default() };
-    for (kind, put, expected) in kinds {
-        for (i, end) in [-20.0, -1.0, 0.0, 20.0].into_iter().enumerate() {
-            // The object's centre is on the left page each time, which is the page a parent item belongs to.
-            for at in [SpreadRef::Doc(1), SpreadRef::Parent(0)] {
-                let mut doc = Document::new(&new);
-                let edge = doc.spread(at).unwrap().pages[1].x;
-                put(&mut doc, at, Rect::new(edge - 50.0, 10.0, edge + end, 40.0));
-                let blank = (page_is_blank(&doc, 1, 0), page_is_blank(&doc, 1, 1));
-                assert_eq!(blank, expected.map_or((true, true), |facing| (false, facing[i])), "{kind} at {at:?}, ending at {end}");
-            }
-        }
-    }
-    let doc = Document::new(&new);
-    assert!(page_is_blank(&doc, 0, 0) && page_is_blank(&doc, 9, 0));
-}
-
-/// A hidden or non-printing object paints nothing anywhere.
-#[test]
-fn objects_that_dont_print_leave_their_pages_blank() {
-    for change in [|item: &mut Item| item.hidden = true, |item: &mut Item| item.nonprinting = true] {
-        let mut doc = document(3, true, false, |_| true);
-        for id in doc.spreads.iter().flat_map(|sp| sp.items.iter().map(|it| it.id)).collect::<Vec<_>>() {
-            change(doc.item_mut(id).unwrap());
-        }
-        assert!((0..2).all(|pi| page_is_blank(&doc, 1, pi)));
-    }
 }

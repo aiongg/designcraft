@@ -234,10 +234,10 @@ fn paper_param(p: &Value) -> Result<Option<(f64, f64)>> {
     }
 }
 
-/// The plan of `rq` on `doc`: the printer spreads that will be written, in order, with every
+/// The plan of `rq` on `doc`, whose text `cache` composes: the printer spreads that will be written, in order, with every
 /// conflict.
-fn plan(doc: &Document, rq: &Request) -> Result<BookletPlan> {
-    let mut plan = plan_booklet(doc, &rq.opts).map_err(|e| match e {
+fn plan(doc: &Document, cache: &designcraft_compose::Cache, rq: &Request) -> Result<BookletPlan> {
+    let mut plan = plan_booklet(doc, cache, &rq.opts).map_err(|e| match e {
         PdfError::Unsupported(message) => bad(ID, message),
         e => bad(ID, e.to_string()),
     })?;
@@ -300,7 +300,7 @@ pub(super) fn booklet_plan(s: &mut Session, p: &Value) -> Result<Value> {
     let planned = || {
         let rq = request(s, p)?;
         let st = s.doc()?;
-        let mut plan = plan(&st.doc, &rq)?;
+        let mut plan = plan(&st.doc, &s.cache, &rq)?;
         if rq.print {
             job(&rq, &plan, st.doc.title.clone())?;
             if cfg!(target_arch = "wasm32") {
@@ -385,7 +385,7 @@ fn print_booklet_with(
 ) -> Result<Value> {
     let rq = request(s, p)?;
     let st = s.doc()?;
-    let plan = plan(&st.doc, &rq)?;
+    let plan = plan(&st.doc, &s.cache, &rq)?;
     if let Some(refusal) = plan.refusal() {
         return Err(bad(ID, refusal.message.clone()));
     }

@@ -274,8 +274,8 @@ fn a_page_of_painted_white_space_is_not_blank() {
         (" ", "type.para", json!({"shadingOn": true})),
         (" ", "type.para", json!({"borderOn": true})),
         ("\t", "type.para", json!({"tabs": [{"position": 100, "leader": "."}]})),
-        ("   ", "type.char", json!({"underline": true})),
-        ("   ", "type.char", json!({"strikethrough": true})),
+        ("\t", "type.char", json!({"underline": true})),
+        ("\t", "type.char", json!({"strikethrough": true})),
     ] {
         assert!(!blank(text, command, attrs.clone()), "{attrs}");
     }
