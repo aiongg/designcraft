@@ -9,6 +9,8 @@ pub use craft_svg::tree::usvg;
 
 pub mod colour;
 mod eps;
+mod formats;
+mod heif;
 mod jpeg;
 mod paths;
 mod psd;
@@ -18,6 +20,8 @@ mod tone;
 mod wmf;
 pub use craft_ps::read::is_eps;
 pub use eps::{bounding_box as eps_bounding_box, eps_pixel_size, eps_png, eps_proxy, eps_size};
+pub use formats::{PlaceableFormat, damaged_placeable, placeable_by_content, placeable_by_name, placeable_formats};
+pub use heif::{HeifError, heif_png, heif_size, is_heif};
 pub use tone::{Tone, is_bitmap, tone};
 pub use wmf::{WmfBitmap, is_wmf, wmf_bitmap};
 
@@ -28,8 +32,13 @@ const MAX_SVG_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SVG_EVENTS: usize = 100_000;
 const MAX_SVG_DEPTH: usize = 64;
 
+/// How far into a file the PDF reader (`craft-pdf`) looks for the `%PDF-` header.
+const PDF_HEADER_WINDOW: usize = 1024;
+
+/// A PDF, a PDF-compatible Illustrator file included. Bytes may come before the header, as mail
+/// and download tools add, unless they make the file another known format.
 pub fn is_pdf(bytes: &[u8]) -> bool {
-    file_format(bytes) == Some(craft_file_formats::Format::Pdf)
+    bytes.starts_with(b"%PDF") || (bytes.get(..PDF_HEADER_WINDOW).unwrap_or(bytes).windows(5).any(|w| w == b"%PDF-") && file_format(bytes).is_none())
 }
 
 pub fn is_psd(bytes: &[u8]) -> bool {
@@ -41,19 +50,22 @@ pub fn is_svg(bytes: &[u8]) -> bool {
     file_format(bytes) == Some(craft_file_formats::Format::Svg)
 }
 
+/// The format `bytes` begin as. A PDF with bytes before its header is `None`: ask [`is_pdf`].
 pub fn file_format(bytes: &[u8]) -> Option<craft_file_formats::Format> {
-    craft_file_formats::detect("", bytes)
+    // The registry tells HEIF only in builds that turn its raster codecs on.
+    craft_file_formats::detect("", bytes).or_else(|| is_heif(bytes).then_some(craft_file_formats::Format::Heif))
 }
 
 /// MIME type of a placed graphic.
 pub fn mime(bytes: &[u8]) -> &'static str {
+    // A PDF-compatible Illustrator file is a PDF: placing it uses the PDF crop choices.
+    if is_pdf(bytes) {
+        return "application/pdf";
+    }
     match file_format(bytes) {
-        // A PDF-compatible Illustrator file is a PDF: placing it uses the PDF crop choices.
-        Some(craft_file_formats::Format::Illustrator) if bytes.starts_with(b"%PDF") => "application/pdf",
         Some(craft_file_formats::Format::Eps | craft_file_formats::Format::PostScript | craft_file_formats::Format::Illustrator) => {
             "application/postscript"
         }
-        Some(craft_file_formats::Format::Pdf) => "application/pdf",
         Some(craft_file_formats::Format::Psd) => "image/vnd.adobe.photoshop",
         Some(craft_file_formats::Format::Svg) => "image/svg+xml",
         Some(craft_file_formats::Format::Png) => "image/png",
@@ -62,6 +74,7 @@ pub fn mime(bytes: &[u8]) -> &'static str {
         Some(craft_file_formats::Format::WebP) => "image/webp",
         Some(craft_file_formats::Format::Tiff) => "image/tiff",
         Some(craft_file_formats::Format::Bmp) => "image/bmp",
+        Some(craft_file_formats::Format::Heif) => "image/heic",
         _ => "application/octet-stream",
     }
 }
@@ -369,6 +382,13 @@ pub fn pixel_size(bytes: &[u8]) -> Option<(u32, u32)> {
         let header = craft_psd::header::Header::from_bytes(bytes).ok()?;
         return Some((header.width, header.height));
     }
+    // The codecs have no size probe for HEIF: asking them would decode the picture.
+    if is_heif(bytes) {
+        return match heif_size(bytes) {
+            Ok((w, h)) | Err(HeifError::TooLarge(w, h)) => Some((w, h)),
+            Err(_) => None,
+        };
+    }
     craft_image_codecs::probe_size(bytes)
         .ok()
         .or_else(|| craft_image_codecs::inspect_raster(bytes).ok().flatten().map(|image| (image.width, image.height)))
@@ -383,6 +403,9 @@ const MAX_RGBA_BYTES: u64 = 1 << 30;
 
 /// Whether a raster's header gives it more pixels than [`decode_rgba`] decodes.
 pub fn too_large_to_decode(bytes: &[u8]) -> bool {
+    if is_heif(bytes) {
+        return matches!(heif_size(bytes), Err(HeifError::TooLarge(..)));
+    }
     // `image` limits only its own output, which can be a quarter of the RGBA copy or less.
     let dims = if is_psd(bytes) { pixel_size(bytes) } else { craft_image_codecs::probe_allocation_size(bytes).ok().or_else(|| pixel_size(bytes)) };
     dims.is_some_and(|(w, h)| over_rgba_budget(w, h))
@@ -423,6 +446,13 @@ pub fn decode_rgba_in(bytes: &[u8], read: &colour::ReadAs, display: &colour::Dis
     if decoded.layout().is_cmyk() {
         let raster = cmyk_raster(&decoded)?;
         return read.display_in(Pixels::Cmyk(raster), decoded.icc.as_deref(), display);
+    }
+    if is_heif(bytes)
+        && matches!(read.choice, colour::SourceChoice::Embedded)
+        && !display.ignores_embedded()
+        && let Some(rgba) = heif::described_colours(&decoded)
+    {
+        return Some(rgba);
     }
     let rgba = image::RgbaImage::from_raw(decoded.width(), decoded.height(), decoded.to_rgba8())?;
     let px = if decoded.layout().is_gray() { Pixels::Gray(rgba) } else { Pixels::Rgb(rgba) };
@@ -574,8 +604,12 @@ pub fn webp_icc_is_sane(bytes: &[u8]) -> bool {
     true
 }
 
-/// The ICC profile embedded in a PNG, JPEG, TIFF or WebP.
+/// The ICC profile embedded in a PNG, JPEG, TIFF, WebP or HEIC. It is read by decoding the file,
+/// under wider limits than [`decode_rgba`]'s, so a HEIC past those is not asked.
 pub(crate) fn embedded_icc(bytes: &[u8]) -> Option<Vec<u8>> {
+    if is_heif(bytes) && heif_size(bytes).is_err() {
+        return None;
+    }
     craft_image_codecs::embedded_icc(bytes).ok().flatten()
 }
 
@@ -695,5 +729,7 @@ pub fn render_svg(bytes: &[u8], max_side: u32) -> Option<(Vec<u8>, u32, u32)> {
     Some((pm.take(), w, h))
 }
 
+#[cfg(all(test, feature = "heif"))]
+mod heif_tests;
 #[cfg(test)]
 mod tests;

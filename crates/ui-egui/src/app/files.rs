@@ -1059,11 +1059,9 @@ fn file_name_of(name: &str) -> &str {
 }
 
 /// Graphics that can wait in the place cursor, several at a time: raster images, SVG, PSD and
-/// EPS. A PDF can't (it may ask which page), nor can text, media or documents.
+/// EPS. A PDF or AI file can't (it may ask which page), nor can text, media or documents.
 pub(crate) fn is_cursor_image(name: &str) -> bool {
-    std::path::Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "svg" | "psd" | "eps")
-    })
+    designcraft_render::placeable_by_name(name).is_some_and(|f| !f.paged)
 }
 
 /// Files that open as documents (when dropped or picked) rather than being placed: DesignCraft,

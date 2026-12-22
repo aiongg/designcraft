@@ -44,6 +44,8 @@ craft-html = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36
 craft-wordmodel = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc", version = "=0.1.0" }
 craft-csv = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc", version = "=0.1.0" }
 craft-image-codecs = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc", version = "=0.1.0" }
+# HEIC/HEIF decoding, only in builds with the `heif` feature (crates/images).
+craft-heif = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc", version = "=0.1.0", default-features = false }
 craft-jpeg = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc", version = "=0.1.0" }
 craft-psd = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc", version = "=0.1.0" }
 craft-file-formats = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc", version = "=0.1.0" }

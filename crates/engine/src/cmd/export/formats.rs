@@ -250,7 +250,8 @@ fn story_export_doc<'a>(
 }
 
 /// HTML and reflowable EPUB read embedded bytes only: every used linked asset gets its output
-/// bytes embedded, and EPS its preview. The session's own assets stay as they are.
+/// bytes embedded, EPS its preview, and HEIC a PNG (few of their readers open HEIC). The
+/// session's own assets stay as they are.
 fn eps_previews(d: &designcraft_doc::Document) -> (Cow<'_, designcraft_doc::Document>, Vec<String>) {
     // Match the exporter's reading order and visible story content (including Article exclusions),
     // not every asset in the document: unused or hidden graphics must not prevent an export.
@@ -271,9 +272,10 @@ fn eps_previews(d: &designcraft_doc::Document) -> (Cow<'_, designcraft_doc::Docu
         };
         let bytes = got.bytes;
         let eps = designcraft_images::is_eps(&bytes);
+        let heic = designcraft_images::is_heif(&bytes);
         // Embedded bytes the writers read as they are; a linked asset's bytes are read here
-        // (the writers only see embedded data), and EPS is replaced by its preview.
-        if !eps && !linked {
+        // (the writers only see embedded data), and EPS and HEIC are replaced.
+        if !eps && !heic && !linked {
             continue;
         }
         warnings.extend(got.warning);
@@ -283,12 +285,18 @@ fn eps_previews(d: &designcraft_doc::Document) -> (Cow<'_, designcraft_doc::Docu
                 warnings.push(format!("{}: unusable EPS preview; graphic omitted", a.name));
             }
             png.unwrap_or_default()
+        } else if heic {
+            let png = designcraft_images::heif_png(&bytes);
+            if png.is_none() {
+                warnings.push(format!("{}: the HEIC can't be decoded here; graphic omitted", a.name));
+            }
+            png.unwrap_or_default()
         } else {
             bytes.as_ref().clone()
         };
         if let Some(a) = out.to_mut().assets.get_mut(&id) {
             let a = Arc::make_mut(a);
-            if eps {
+            if eps || heic {
                 a.mime = "image/png".into();
             } else if got.proxied
                 && let Some(proxy) = &a.proxy

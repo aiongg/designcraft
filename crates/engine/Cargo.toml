@@ -12,6 +12,8 @@ workspace = true
 # Recovery-writer handshakes for other crates' tests (`designcraft_engine::recovery::testing`), and
 # a preset kind that travels in documents (`designcraft_engine::presets::testing`).
 testing = []
+# Placing HEIC/HEIF photos (`designcraft-images`), for a packager who has settled the HEVC patents.
+heif = ["designcraft-images/heif", "designcraft-render/heif"]
 
 [dependencies]
 craft-mime = { workspace = true }
@@ -66,6 +68,8 @@ same-file = { workspace = true }
 # The integration tests use the `testing` items too.
 designcraft-engine = { workspace = true, features = ["testing"] }
 craft-xls = { workspace = true, features = ["test-support"] }
+# Synthetic HEIC files; without the `heif` feature this builds no decoder.
+craft-heif = { workspace = true, features = ["test-support"] }
 designcraft-fonts = { workspace = true, features = ["testing"] }
 # Writes password-protected PDFs for the placing tests.
 craft-pdf = { workspace = true, features = ["cos"] }

@@ -23,6 +23,7 @@ mod keys;
 pub(crate) mod link_open;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod opening;
+mod place_formats;
 mod quit;
 mod screenshot;
 mod view;
@@ -30,6 +31,7 @@ mod view;
 #[cfg(test)]
 pub(crate) use files::browser_import_tests;
 pub use files::opens_as_document;
+pub use place_formats::{graphic_extensions, place_extensions};
 
 impl DesignApp {
     /// Installs the craft UI framework's runtime on `ctx`, on every target: the whole UI is the framework's.

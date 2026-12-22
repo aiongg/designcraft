@@ -8,6 +8,10 @@ description = "DesignCraft renderer: vello_cpu software rasterizer for canvas an
 [lints]
 workspace = true
 
+[features]
+# Placing HEIC/HEIF photos (`designcraft-images`), for a packager who has settled the HEVC patents.
+heif = ["designcraft-images/heif"]
+
 [dependencies]
 designcraft-geom = { workspace = true }
 designcraft-color = { workspace = true }

@@ -305,7 +305,7 @@ impl Exporter<'_> {
     /// [`Self::takes_kept_layers`] without the memo: parses the PDF.
     fn prepare_kept_layers(&mut self, asset: AssetId, hide: &[String], named: &[String]) -> bool {
         let Some((bytes, _, proxied)) = self.asset_output(asset) else { return false };
-        if proxied || !bytes.starts_with(b"%PDF") {
+        if proxied || !designcraft_images::is_pdf(&bytes) {
             return false;
         }
         #[cfg(test)]
@@ -385,7 +385,7 @@ impl Exporter<'_> {
         let Some(asset) = doc.assets.get(&g.asset) else { return false };
         let Some((bytes, _, proxied)) = self.asset_output(g.asset) else { return false };
         // A PDF by its bytes; a proxy (a raster) by the asset's type.
-        if !(if proxied { asset.mime == "application/pdf" } else { bytes.starts_with(b"%PDF") }) {
+        if !(if proxied { asset.mime == "application/pdf" } else { designcraft_images::is_pdf(&bytes) }) {
             return false;
         }
         if proxied {

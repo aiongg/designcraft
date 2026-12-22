@@ -103,7 +103,7 @@ external PDF/X certification.
 | EPS | `.eps` | ✓ (PostScript) | ~ preview only (no interpreter) | | <1% |
 | WMF | `.wmf` | ✓ | ~ only when embedded in IDML: the largest readable bitmap a plain-copy `META_STRETCHDIB`, `META_DIBSTRETCHBLT` or `META_DIBBITBLT` record draws | vectors and text are not drawn; import warns when part of the drawing is dropped or no bitmap can be shown; linked and placed `.wmf` files are not read (#2829) | <1% |
 | SVG | `.svg` | ✓ | ✓ (usvg) | | <1% |
-| HEIC | `.heic` | ✓ | ✗ | | <1% |
+| HEIC / HEIF | `.heic`, `.heif` | ✓ | ~ only in builds with the `heif` cargo feature (off by default: the HEVC decoder's patents are the distributor's decision): upright, with alpha and the ICC profile or the colours the container describes; written to IDML, HTML and reflowable EPUB as PNG | a build without the feature recognises the file and says it can't read it; image sequences and 4:2:2 or 4:4:4 pictures are refused with the reason; HDR gain maps and depth maps are ignored | <1% |
 | Word | `.docx` | ✓ styles, footnotes, tables, track changes, options | ✓ styles by name, footnotes, tables, tabs, breaks, moved text (#257), bullets and numbering from `numbering.xml` (#626; levels become list levels, parent numbers in a label level references), style mapping and conflicts | `.doc` not supported (InDesign reads it) | 2% |
 | RTF | `.rtf` | ✓ | ✓ | | <1% |
 | Excel | `.xlsx`, `.xls` | ✓ | ~ `.xlsx` and `.xls` first sheet's used range | cached numbers keep their precision and formula strings stay text; no sheet/range options; encrypted and BIFF5 `.xls` return an error | <1% |

@@ -16,6 +16,10 @@ workspace = true
 name = "designcraft-cli"
 path = "src/main.rs"
 
+[features]
+# Placing HEIC/HEIF photos (`designcraft-images`), for a packager who has settled the HEVC patents.
+heif = ["designcraft-engine/heif"]
+
 [dependencies]
 designcraft-engine = { workspace = true }
 designcraft-render = { workspace = true }

@@ -12,9 +12,8 @@ pub(crate) fn openable(file: &std::path::Path, reveal: bool) -> Result<(), &'sta
     if reveal {
         return Ok(());
     }
-    let ext = file.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
-    const PLACEABLE: [&str; 13] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg", "psd", "eps", "ai", "pdf"];
-    if PLACEABLE.contains(&ext.as_str()) { Ok(()) } else { Err("Edit Original opens only linked images and documents") }
+    let placeable = file.file_name().and_then(|n| n.to_str()).is_some_and(|n| designcraft_render::placeable_by_name(n).is_some());
+    if placeable { Ok(()) } else { Err("Edit Original opens only linked images and documents") }
 }
 
 // ---------------------------------------------------------------- Text

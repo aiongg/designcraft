@@ -648,11 +648,14 @@ fn passed_jpeg(data: &Arc<Vec<u8>>, mode: RasterMode) -> Option<OrientedImage> {
 
 /// `data` decoded by the shared codecs, upright, to 8-bit grey or RGB samples (with alpha when
 /// the file has it), and its embedded profile. CMYK is converted through its profile (or the
-/// working CMYK space) to display sRGB, and comes with no profile.
+/// working CMYK space) to display sRGB, and comes with no profile; so does a HEIC without one.
 fn decode_8bit(data: &[u8]) -> Option<(image::DynamicImage, Option<Vec<u8>>)> {
     use craft_image_codecs::ChannelLayout as L;
     let img = craft_image_codecs::decode(data).ok()?;
-    if img.layout().is_cmyk() {
+    // A HEIC without a profile describes its colours in its container: only the display decode
+    // reads those.
+    let own_colours = img.icc.is_none() && designcraft_images::is_heif(data);
+    if img.layout().is_cmyk() || own_colours {
         drop(img);
         return designcraft_images::decode_rgba(data).map(|rgba| (image::DynamicImage::ImageRgba8(rgba), None));
     }
