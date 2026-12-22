@@ -106,7 +106,7 @@ impl DesignApp {
             Err(e) => {
                 self.status(e.clone());
                 // A refused paste happens away from the keyboard focus: say it aloud too.
-                if matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteInto" | "edit.pasteSvg") {
+                if matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteInto" | "edit.pasteSvg" | "edit.pasteImage") {
                     self.ui.status_announce = Some(e.clone());
                 }
             }
@@ -128,6 +128,7 @@ impl DesignApp {
             {
                 self.paste_notice(dropped, v.get("warnings"))
             }
+            Ok(v) if id == "edit.pasteImage" => self.refused_files_notice(v.get("refused")),
             Ok(v) => self.row_start_notice(id, v),
         }
         self.note_dropped_actions(&r, status_before);

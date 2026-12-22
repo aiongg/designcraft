@@ -1,7 +1,7 @@
 //! A fake system clipboard for tests: what another app copied, and what Copy wrote here.
 
 use designcraft_engine::clipboard::{OBJECTS_MIME, OwnCopy, PRIVATE_MIME};
-use designcraft_engine::cmd::ClipboardFormats;
+use designcraft_engine::cmd::{ClipboardFormats, PastePrefer};
 
 #[derive(Default)]
 pub struct FakeClip {
@@ -12,6 +12,8 @@ pub struct FakeClip {
     pub svg: Option<String>,
     /// A PDF or EPS the clipboard holds: its name and bytes.
     pub graphic: Option<(String, Vec<u8>)>,
+    /// The files copied in a file manager.
+    pub files: Vec<std::path::PathBuf>,
     /// DesignCraft's own flavour.
     pub private: Option<Vec<u8>>,
     /// A craft-objects bundle.
@@ -30,21 +32,24 @@ pub type FakeClipboard = std::rc::Rc<std::cell::RefCell<FakeClip>>;
 pub fn copy_elsewhere(clip: &FakeClipboard, text: Option<&str>, image: Option<(u32, u32)>) {
     let mut c = clip.borrow_mut();
     (c.text, c.image, c.svg, c.graphic, c.private, c.objects, c.own) = (text.map(str::to_string), image, None, None, None, None, None);
+    c.files.clear();
 }
 
 /// Services over a fake clipboard that holds `text` and an image of `image` pixels.
 pub fn fake_clipboard(text: Option<&str>, image: Option<(u32, u32)>) -> (FakeClipboard, crate::Services) {
     let clip = FakeClipboard::default();
     copy_elsewhere(&clip, text, image);
-    let (t, i, a, w, o, b) = (clip.clone(), clip.clone(), clip.clone(), clip.clone(), clip.clone(), clip.clone());
+    let (t, i, a, w, o, b, f) = (clip.clone(), clip.clone(), clip.clone(), clip.clone(), clip.clone(), clip.clone(), clip.clone());
     let services = crate::Services {
         clipboard_text: Some(Box::new(move || t.borrow().text.clone())),
         clipboard_svg: Some(Box::new(move |_| a.borrow().svg.clone())),
-        clipboard_image: Some(Box::new(move |_| {
-            if let Some((name, bytes)) = i.borrow().graphic.clone() {
+        clipboard_files: Some(Box::new(move |_| Some(f.borrow().files.clone()).filter(|files| !files.is_empty()))),
+        clipboard_image: Some(Box::new(move |prefer, _| {
+            let (graphic, image) = (i.borrow().graphic.clone(), i.borrow().image);
+            if let Some((name, bytes)) = graphic.filter(|_| prefer == PastePrefer::Pdf || image.is_none()) {
                 return Some(crate::ClipboardImage::File { name, bytes });
             }
-            let (width, height) = i.borrow().image?;
+            let (width, height) = image?;
             // Sizes past the paste limit are refused before their pixels are read.
             let len = if u64::from(width) * u64::from(height) > designcraft_engine::cmd::MAX_PASTED_PIXELS { 0 } else { width * height * 4 };
             Some(crate::ClipboardImage::Pixels { width, height, rgba: vec![90; len as usize] })
@@ -55,6 +60,7 @@ pub fn fake_clipboard(text: Option<&str>, image: Option<(u32, u32)>) -> (FakeCli
             c.graphic = formats.pdf.clone().map(|pdf| ("Pasted graphic.pdf".to_string(), pdf));
             (c.private, c.objects) = (formats.private.clone(), formats.objects.clone());
             (c.image, c.svg, c.own) = (None, None, own);
+            c.files.clear();
             c.written.push(formats);
         })),
         clipboard_own: Some(Box::new(move || o.borrow().own.clone())),

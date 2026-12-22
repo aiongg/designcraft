@@ -2,18 +2,33 @@
 //! under control lands here, `ui.clipboard.set` plays another application's copy, and
 //! `ui.clipboard.get` reads it back. The user's real clipboard is never read or written.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 use designcraft_engine::clipboard::{OwnCopy, PRIVATE_MIME};
-use designcraft_engine::cmd::ClipboardFormats;
+use designcraft_engine::cmd::{ClipboardFormats, PastePrefer};
 
 use super::clipboard::Pasted;
-use super::{DesignApp, Value};
-use crate::services::Services;
+use super::{DesignApp, Value, json};
+use crate::services::{ClipboardImage, Services};
+
+/// What another application copied, as `ui.clipboard.set` gives it.
+#[derive(Default)]
+pub(crate) struct ForeignCopy {
+    pub(crate) text: Option<String>,
+    /// A PDF's bytes.
+    pub(crate) pdf: Option<Vec<u8>>,
+    /// A bitmap: its size and unpremultiplied RGBA.
+    pub(crate) bitmap: Option<(u32, u32, Vec<u8>)>,
+    /// The files copied in a file manager.
+    pub(crate) files: Vec<PathBuf>,
+}
 
 #[derive(Default)]
 struct ControlClip {
     text: Option<String>,
+    pdf: Option<Vec<u8>>,
+    bitmap: Option<(u32, u32, Vec<u8>)>,
+    files: Vec<PathBuf>,
     /// DesignCraft's own flavour of an object copy.
     private: Option<Vec<u8>>,
     /// What marks the last copy as made here, while nothing replaced it.
@@ -34,16 +49,27 @@ impl ControlClipboard {
         self.clip.borrow().text.clone()
     }
 
-    /// Another application copies `text`: whatever was copied here before is gone.
-    pub(crate) fn set_from_elsewhere(&mut self, text: String) {
-        *self.clip.borrow_mut() = ControlClip { text: Some(text), ..Default::default() };
+    /// Another application copies `copy`: whatever was copied here before is gone.
+    pub(crate) fn set_from_elsewhere(&mut self, copy: ForeignCopy) {
+        let ForeignCopy { text, pdf, bitmap, files } = copy;
+        *self.clip.borrow_mut() = ControlClip { text, pdf, bitmap, files, ..Default::default() };
         self.routed = true;
     }
 
     fn services(&self) -> Services {
-        let (text, own, objects) = (self.clip.clone(), self.clip.clone(), self.clip.clone());
+        let (text, own, objects, image, files) = (self.clip.clone(), self.clip.clone(), self.clip.clone(), self.clip.clone(), self.clip.clone());
         Services {
             clipboard_text: Some(Box::new(move || text.borrow().text.clone())),
+            clipboard_image: Some(Box::new(move |prefer, _| {
+                let clip = image.borrow();
+                let pdf = || Some(ClipboardImage::File { name: "Pasted graphic.pdf".into(), bytes: clip.pdf.clone()? });
+                let bitmap = || clip.bitmap.clone().map(|(width, height, rgba)| ClipboardImage::Pixels { width, height, rgba });
+                match prefer {
+                    PastePrefer::Pdf => pdf().or_else(bitmap),
+                    PastePrefer::Bitmap => bitmap().or_else(pdf),
+                }
+            })),
+            clipboard_files: Some(Box::new(move |_| Some(files.borrow().files.clone()).filter(|files| !files.is_empty()))),
             clipboard_own: Some(Box::new(move || own.borrow().own.clone())),
             clipboard_objects: Some(Box::new(move |mimes, _| {
                 let held = objects.borrow().private.clone()?;
@@ -59,6 +85,7 @@ fn swap_clipboard_services(a: &mut Services, b: &mut Services) {
     std::mem::swap(&mut a.clipboard_text, &mut b.clipboard_text);
     std::mem::swap(&mut a.clipboard_svg, &mut b.clipboard_svg);
     std::mem::swap(&mut a.clipboard_image, &mut b.clipboard_image);
+    std::mem::swap(&mut a.clipboard_files, &mut b.clipboard_files);
     std::mem::swap(&mut a.clipboard_write, &mut b.clipboard_write);
     std::mem::swap(&mut a.clipboard_own, &mut b.clipboard_own);
     std::mem::swap(&mut a.clipboard_objects, &mut b.clipboard_objects);
@@ -70,6 +97,7 @@ impl DesignApp {
     /// A paste that brings its own text (`ui.paste`, not empty) pastes that text. `Err` is the
     /// finished result of a paste that became another command or found nothing.
     pub(super) fn paste_input(&mut self, id: &str, params: Value, system_clipboard: bool) -> Result<(Value, Vec<String>), Result<Value, String>> {
+        let given = json!({"spread": params.get("spread"), "at": params.get("at")});
         let pasted = if system_clipboard {
             self.with_system_clipboard(id, params)
         } else if self.control_clipboard.routed && self.pastes_a_replaced_copy(id) {
@@ -81,7 +109,14 @@ impl DesignApp {
         };
         match pasted {
             Pasted::Params { params, dropped } => Ok((params, dropped)),
-            Pasted::Image(image) => Err(self.paste_clipboard_image(image)),
+            Pasted::Image(image) => {
+                let place = self.paste_place(&given);
+                Err(self.paste_image_at(image, place))
+            }
+            Pasted::Files(files) => {
+                let place = self.paste_place(&given);
+                Err(self.paste_files(&files, place))
+            }
             Pasted::Nothing => Err(self.nothing_to_paste()),
         }
     }
@@ -115,6 +150,6 @@ impl DesignApp {
         } else {
             return;
         };
-        *self.control_clipboard.clip.borrow_mut() = ControlClip { text: formats.text, private: formats.private, own };
+        *self.control_clipboard.clip.borrow_mut() = ControlClip { text: formats.text, private: formats.private, own, ..Default::default() };
     }
 }

@@ -1,3 +1,5 @@
+use designcraft_engine::cmd::PastePrefer;
+
 use super::state::{ImportRequest, ImportedFile};
 
 pub type ReadFn = Box<dyn Fn(&str) -> Result<Vec<u8>, String>>;
@@ -22,8 +24,7 @@ pub enum ClipboardImage {
     /// A bitmap (a screenshot, an image copied in a browser): unpremultiplied RGBA, rows top to
     /// bottom.
     Pixels { width: u32, height: u32, rgba: Vec<u8> },
-    /// An image file copied in a file manager, or a PDF or EPS the clipboard holds under its own
-    /// type: its name and contents.
+    /// A PDF or EPS the clipboard holds under its own type: its name and contents.
     File { name: String, bytes: Vec<u8> },
 }
 
@@ -49,9 +50,13 @@ pub const CLIPBOARD_WAIT: std::time::Duration = std::time::Duration::from_millis
 pub type ClipboardSvgFn = Box<dyn FnMut(std::time::Duration) -> Option<String>>;
 
 /// The system clipboard's image for Paste chosen from a menu: a PDF, else an EPS, else a bitmap,
-/// else the first image file of a copied file list. The argument is what is left of
+/// or with [`PastePrefer::Bitmap`] the bitmap first. The duration is what is left of
 /// [`CLIPBOARD_WAIT`]; `None` when it holds none or does not answer in time.
-pub type ClipboardImageFn = Box<dyn FnMut(std::time::Duration) -> Option<ClipboardImage>>;
+pub type ClipboardImageFn = Box<dyn FnMut(PastePrefer, std::time::Duration) -> Option<ClipboardImage>>;
+
+/// The files copied in a file manager, in its order, read within what is left of
+/// [`CLIPBOARD_WAIT`]; `None` when the clipboard holds none or does not answer in time.
+pub type ClipboardFilesFn = Box<dyn FnMut(std::time::Duration) -> Option<Vec<std::path::PathBuf>>>;
 
 /// Replaces the system clipboard's contents with a copy's formats, all in one write, and what
 /// marks the copy as this process's for [`ClipboardOwnFn`] (an object copy's snapshot, a text
@@ -112,9 +117,12 @@ pub struct Services {
     /// The system clipboard's SVG under its own type, read before its text: Paste prefers it to
     /// the text another app puts beside it.
     pub clipboard_svg: Option<ClipboardSvgFn>,
-    /// The system clipboard's image (a PDF or EPS, else a bitmap, else the first image file of a
-    /// copied file list), for Paste when the clipboard holds no text or only an image's address.
+    /// The system clipboard's image (a PDF or EPS, or a bitmap), for Paste when the clipboard
+    /// holds no text or only an image's address.
     pub clipboard_image: Option<ClipboardImageFn>,
+    /// The files copied in a file manager: Paste places the images among them. `None` on the web,
+    /// which has no file paths.
+    pub clipboard_files: Option<ClipboardFilesFn>,
     /// Copy and Cut put their formats on the system clipboard through it: text with its slice, or
     /// the copied objects in every flavour with their snapshot. `None`: Copy leaves the system
     /// clipboard alone.

@@ -10,7 +10,7 @@
 //! - `ui.pointer {events:[{kind: down|drag|up|move|doubleclick, x, y, space?: "doc"|"screen", mods?}], mods?}`:
 //!   drive the active tool through the same path as the mouse; an event's `mods` replace the request's
 //! - `ui.key {key, shift?, alt?, cmd?}`: synthetic keyboard input
-//! - `ui.clipboard.set {text}` / `ui.clipboard.get`: the clipboard control requests copy to and paste
+//! - `ui.clipboard.set {text?, pdf?, image?, files?}` / `ui.clipboard.get`: the clipboard control requests copy to and paste
 //!   from, in place of the system clipboard (another application's copy; what Copy and Cut wrote)
 //! - `ui.text {text}`: insert at the explicit caret, or type into a focused UI field
 //! - `ui.ime {preedit?, active?: [start, end], commit?}`: input method events, as the system IME
@@ -34,6 +34,7 @@ use designcraft_tools::{Mods, PointerEvent, PointerKind};
 use serde_json::{Value, json};
 
 use crate::DesignApp;
+use crate::app::control_clipboard::ForeignCopy;
 use crate::canvas::Xf;
 use crate::menus;
 
@@ -347,6 +348,35 @@ pub fn handle(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest) ->
     out
 }
 
+/// The copy `ui.clipboard.set` plays: at least one of `text`, `pdf` and `image` (files as base64)
+/// and `files` (paths, as a file manager copies them).
+fn foreign_copy(p: &Value) -> Result<ForeignCopy, String> {
+    let given = |key: &str| p.get(key).filter(|v| !v.is_null());
+    let text = |key: &str| given(key).map(|v| v.as_str().ok_or_else(|| format!("`{key}` must be a string"))).transpose();
+    let bytes = |key: &str| {
+        text(key)?
+            .map(|b64| {
+                designcraft_engine::cmd::check_pasted_base64(b64).map_err(|e| format!("`{key}`: {e}"))?;
+                Ok::<_, String>(designcraft_engine::cmd::base64_decode(b64))
+            })
+            .transpose()
+    };
+    let bitmap =
+        bytes("image")?.map(|b| designcraft_engine::cmd::pasted_pixels(&b).ok_or("`image` is not an image file that can be pasted")).transpose()?;
+    let files = match given("files") {
+        None => Vec::new(),
+        Some(list) => list
+            .as_array()
+            .and_then(|list| list.iter().map(|v| v.as_str().map(std::path::PathBuf::from)).collect::<Option<Vec<_>>>())
+            .ok_or("`files` must be a list of file paths")?,
+    };
+    let copy = ForeignCopy { text: text("text")?.map(str::to_string), pdf: bytes("pdf")?, bitmap, files };
+    if copy.text.is_none() && copy.pdf.is_none() && copy.bitmap.is_none() && copy.files.is_empty() {
+        return Err("missing `text`, `pdf`, `image` or `files`".into());
+    }
+    Ok(copy)
+}
+
 /// `ui.pointer`: canvas-space pointer events straight to the tool. Each event holds its own
 /// `mods`, else the request's `mods`; every event is read before the first one runs.
 fn control_pointer(app: &mut DesignApp, ctx: &egui::Context, p: &Value) -> Outcome {
@@ -538,8 +568,10 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
         // Another application's copy: Paste commands run afterwards by control read it, until a
         // Copy or Cut under control replaces it. The system clipboard is never touched.
         "ui.clipboard.set" => {
-            let Some(text) = s("text") else { return err("missing `text`") };
-            app.control_clipboard.set_from_elsewhere(text.to_string());
+            match foreign_copy(p) {
+                Ok(copy) => app.control_clipboard.set_from_elsewhere(copy),
+                Err(e) => return err(e),
+            }
             ok(Value::Null)
         }
         // What the control clipboard holds: the text of the last Copy or Cut under control, or of
@@ -1319,7 +1351,30 @@ mod tests {
         let user = user.borrow();
         assert!(user.written.is_empty(), "control copies must not reach the system clipboard");
         assert_eq!(user.text.as_deref(), Some("USER CLIPBOARD"));
-        assert!(call(&mut app, "ui.clipboard.set", json!({}))["ok"] == false, "`text` is required");
+        assert!(call(&mut app, "ui.clipboard.set", json!({}))["ok"] == false, "an empty copy is refused");
+    }
+
+    #[test]
+    fn control_clipboard_with_a_pdf_and_an_image_pastes_the_preferred_one() {
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        let ctx = crate::test_window::context();
+        app.session.execute("file.new", &json!({})).unwrap();
+        let pdf = app.session.execute("file.exportPdf", &json!({})).unwrap()["base64"].clone();
+        let png = designcraft_engine::cmd::base64_encode(&designcraft_engine::cmd::pasted_png(4, 4, vec![200; 64]).unwrap());
+        for (copy, params, mime) in [
+            (json!({"pdf": pdf, "image": png}), json!({}), "application/pdf"),
+            (json!({"pdf": pdf, "image": png}), json!({"prefer": "bitmap"}), "image/png"),
+            (json!({"pdf": pdf}), json!({"prefer": "bitmap"}), "application/pdf"),
+            (json!({"image": png}), json!({"prefer": "pdf"}), "image/png"),
+        ] {
+            let (req, _) = ControlRequest::new("ui.clipboard.set", copy);
+            let Outcome::Done(set) = handle(&mut app, &ctx, &req) else { panic!("unexpected screenshot") };
+            assert_eq!(set["ok"], true, "{set}");
+            let (req, _) = ControlRequest::new("engine.execute", json!({"command": "edit.pasteImage", "params": params}));
+            let Outcome::Done(r) = handle(&mut app, &ctx, &req) else { panic!("unexpected screenshot") };
+            let asset = designcraft_doc::AssetId(r["result"]["asset"].as_u64().unwrap_or_else(|| panic!("{r}")));
+            assert_eq!(app.session.active().unwrap().doc.assets[&asset].mime, mime, "{params}");
+        }
     }
 
     #[test]
