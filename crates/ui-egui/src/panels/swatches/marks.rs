@@ -19,7 +19,7 @@ use crate::theme::Tokens;
 /// What a Swatches panel row marks on its right, as InDesign's columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RowMarks {
-    /// [None], [Registration] and [Black] can't be edited ([Paper] can).
+    /// [None], [Registration] and [Black] can't be edited ([Paper] can), nor can a colour a placed graphic defines.
     pub(super) not_editable: bool,
     pub(super) kind: Option<ColorType>,
     pub(super) mode: Option<RowMode>,
@@ -64,8 +64,9 @@ fn type_label(color_type: ColorType) -> &'static str {
 
 const NOT_EDITABLE_LABEL: &str = "Cannot be edited";
 
-/// The marks of `sw`; a tint has the type and mode of its base in `swatches`.
-pub(super) fn row_marks(sw: &Swatch, find: FindSwatch<'_, '_>) -> RowMarks {
+/// The marks of `sw`, which a placed graphic defines when `placed`; a tint has the type and mode of its base in
+/// `swatches`.
+pub(super) fn row_marks(sw: &Swatch, placed: bool, find: FindSwatch<'_, '_>) -> RowMarks {
     let kind = sw.kind();
     let mode = match kind {
         SwatchKind::None => Some(RowMode::None),
@@ -83,7 +84,7 @@ pub(super) fn row_marks(sw: &Swatch, find: FindSwatch<'_, '_>) -> RowMarks {
         },
     };
     // Paper's colour can be edited, whatever the swatch is called (as the options dialog allows).
-    RowMarks { not_editable: sw.locked && kind != SwatchKind::Paper, kind: sw.color_type_with(find), mode }
+    RowMarks { not_editable: placed || sw.locked && kind != SwatchKind::Paper, kind: sw.color_type_with(find), mode }
 }
 
 /// A row's accessible name: the swatch's name, then what its marks show (colour type, colour
@@ -461,9 +462,8 @@ pub(super) fn mixed_group_icon() -> IconSpec<'static> {
 
 /// The marks at the end of a swatch row, outermost first: the colour mode, the colour type and whether it can be
 /// edited. A row with any mark keeps every column, so the marks stand in line from row to row. Each has a tooltip; the
-/// row's accessible name ([`row_label`]) says them all, so they are no part of its description. The tooltip of a mixed
-/// ink's mode lists the inks of `mix`.
-pub(super) fn with_marks<'r>(row: ListRow<'r>, lang: &str, marks: RowMarks, mix: Option<&MixedInk>) -> ListRow<'r> {
+/// row's accessible name ([`row_label`]) says them all, so they are no part of its description.
+pub(super) fn with_marks<'r>(row: ListRow<'r>, lang: &str, marks: RowMarks) -> ListRow<'r> {
     if marks.mode.is_none() && marks.kind.is_none() && !marks.not_editable {
         return row;
     }
@@ -479,34 +479,35 @@ pub(super) fn with_marks<'r>(row: ListRow<'r>, lang: &str, marks: RowMarks, mix:
             RowMode::Registration => &REGISTRATION,
             RowMode::MixedInk => &MIXED_INK,
         };
-        let name = tr(lang, mode.label());
-        (glyph, mix.map_or_else(|| name.to_owned(), |mix| format!("{name}: {}", inks_text(lang, mix))))
+        (glyph, mode.label())
     });
     let color_type = marks.kind.map(|color_type| {
         let glyph: &'static Mark = match color_type {
             ColorType::Process => &PROCESS,
             ColorType::Spot => &SPOT,
         };
-        (glyph, tr(lang, type_label(color_type)).to_owned())
+        (glyph, type_label(color_type))
     });
-    let not_editable = marks.not_editable.then(|| (&NOT_EDITABLE, tr(lang, NOT_EDITABLE_LABEL).to_owned()));
+    let not_editable = marks.not_editable.then_some((&NOT_EDITABLE, NOT_EDITABLE_LABEL));
     [mode, color_type, not_editable].into_iter().fold(row, |row, column| match column {
-        Some((glyph, name)) => row.trailing_field(Icon::new(IconSpec::glyph(glyph)).tooltip(name), |_| {}),
+        Some((glyph, name)) => row.trailing_field(Icon::new(IconSpec::glyph(glyph)).tooltip(tr(lang, name).to_owned()), |_| {}),
         None => row.trailing_space(Icon::new(IconSpec::glyph(&BLANK))),
     })
 }
 
-/// The row of `sw` in a list outside the panel: its chip, its name and its marks. `find` looks up what it is made from.
-pub(crate) fn swatch_row<'r>(lang: &str, sw: &Swatch, find: FindSwatch<'_, '_>) -> ListRow<'r> {
-    let (color, gradient) = crate::widgets::swatch_colors_with(find, &sw.name, 1.0);
-    let marks = row_marks(sw, find);
+/// The row of `sw` in a list outside the panel: its chip, its name and its marks. `find` looks up what it is made from;
+/// `inks`: a gradient with a Lab stop blends as a print document's does.
+pub(crate) fn swatch_row<'r>(lang: &str, sw: &Swatch, find: FindSwatch<'_, '_>, inks: bool) -> ListRow<'r> {
+    let (color, gradient) = crate::widgets::swatch_colors_with(find, &sw.name, 1.0, inks);
+    // Editing happens in the panel, so a graphic's claim on the swatch isn't shown here.
+    let marks = row_marks(sw, false, find);
     let row = ListRow::new(sw.name.clone()).accessible_name(row_label(lang, &sw.name, marks));
     let row = row.lead_painter(move |cx: &ContentPainterCx<'_>, slot: Rect| {
         let most = f32::from(Tokens::get(cx.painter.ctx()).swatch_chip_small);
         let well = Rect::from_center_size(slot.center(), Vec2::splat(slot.width().min(slot.height()).min(most)));
         crate::widgets::paint_chip(&cx.painter, well, color, gradient);
     });
-    with_marks(row, lang, marks, sw.mixed.as_ref())
+    with_marks(row, lang, marks)
 }
 
 /// The folder row of the colour group `name` with `members` swatches, in a list outside the panel.

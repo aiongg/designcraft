@@ -278,7 +278,7 @@ pub struct DesignApp {
     pub color_applied: bool,
     /// Dialogs of opens that finished while an open's profile alert waited for its answer, shown in turn once no
     /// dialog is open: a later open never replaces or answers an earlier one's question. Each holds the document
-    /// `(uid, identity_epoch)` it is about, if any.
+    /// `(uid, identity_epoch)` it is about, if any. The Spot colors replaced alert of any command waits here too.
     pub(crate) queued_open_dialogs: std::collections::VecDeque<(Option<(u64, u64)>, dialogs::Dialog)>,
     /// What a Paste that asked its profile question took from the clipboard, so its answer pastes that copy even
     /// when the clipboard holds another one by then.

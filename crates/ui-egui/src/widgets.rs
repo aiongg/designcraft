@@ -6,6 +6,7 @@
 
 pub mod color_drag;
 pub mod fill_stroke;
+pub(crate) mod gradient_edit;
 pub(crate) mod gradient_ramp;
 pub(crate) mod printable_chip;
 pub(crate) mod stop_color;
@@ -594,13 +595,18 @@ pub fn paint_stroke_chip(p: &egui::Painter, r: egui::Rect, color: Option<Color32
 
 /// Resolve a swatch to a display colour, or a gradient swatch to its ramp.
 pub fn swatch_colors(doc: &designcraft_doc::Document, name: &str, tint: f32) -> (Option<Color32>, Option<ChipGradient>) {
-    swatch_colors_with(&|name| doc.swatch(name), name, tint)
+    swatch_colors_with(&|name| doc.swatch(name), name, tint, doc.settings.intent == designcraft_doc::Intent::Print)
 }
 
-/// [`swatch_colors`] of a swatch in the list `find` looks in.
-pub fn swatch_colors_with(find: designcraft_color::swatch::FindSwatch<'_, '_>, name: &str, tint: f32) -> (Option<Color32>, Option<ChipGradient>) {
+/// [`swatch_colors`] of a swatch in the list `find` looks in; `inks`: of a print document, which blends Lab stops as inks.
+pub fn swatch_colors_with(
+    find: designcraft_color::swatch::FindSwatch<'_, '_>,
+    name: &str,
+    tint: f32,
+    inks: bool,
+) -> (Option<Color32>, Option<ChipGradient>) {
     if let Some(designcraft_color::SwatchValue::Gradient { gradient }) = find(name).map(|w| &w.value)
-        && let Some(gradient) = ChipGradient::of(gradient)
+        && let Some(gradient) = ChipGradient::of(&gradient_edit::blended(gradient, inks))
     {
         return (None, Some(gradient));
     }

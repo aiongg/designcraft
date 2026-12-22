@@ -2104,7 +2104,15 @@ mod paste_swatch_tests {
         s.edit(|d, _| {
             let shared = GradientStop { swatch: Some("Shared".into()), ..GradientStop::new(0.0, Color::rgb(1.0, 0.0, 0.0)) };
             let gradient = Gradient { kind: GradientKind::Linear, stops: vec![shared, GradientStop::new(1.0, Color::WHITE)] };
-            d.swatches.push(Swatch { name: "Sunset".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false, mixed: None });
+            d.swatches.push(Swatch {
+                name: "Sunset".into(),
+                value: SwatchValue::Gradient { gradient },
+                locked: false,
+                named: true,
+                hidden: false,
+                imported: false,
+                mixed: None,
+            });
             Ok(())
         })
         .unwrap();

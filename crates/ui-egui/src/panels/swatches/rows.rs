@@ -2,7 +2,7 @@
 //! a drag of them lands. Built from a swatch list and its groups, so any holder of them can show them.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use craft_behavior::{DisplayOrder, ItemSource};
@@ -10,9 +10,11 @@ use craft_ui_widgets::contract::{DropAt, ReorderMove};
 use craft_ui_widgets::tile_grid::TileGroup;
 use designcraft_color::{MixedInk, Swatch, SwatchValue};
 use designcraft_doc::{ColorGroup, Document};
+use designcraft_engine::cmd::Formula;
 use egui::Color32;
 
 use super::marks::{Corner, RowMarks, corner, row_marks};
+use super::spots::Spots;
 use super::view::SwatchFilter;
 use crate::DesignApp;
 use crate::list_select::DocKey;
@@ -119,16 +121,17 @@ pub(super) struct Rows {
     /// The rows that are swatches: the tiles of the chip sizes.
     tiles: Vec<usize>,
     filter: SwatchFilter,
+    spots: Arc<Spots>,
 }
 
 impl Rows {
-    fn new(rows: Vec<RowData>, filter: SwatchFilter) -> Self {
+    fn new(rows: Vec<RowData>, filter: SwatchFilter, spots: Arc<Spots>) -> Self {
         let mut at = HashMap::with_capacity(rows.len());
         for (i, row) in rows.iter().enumerate() {
             at.entry(row.key.clone()).or_insert(i);
         }
         let tiles = rows.iter().enumerate().filter(|(_, row)| matches!(row.kind, RowKind::Swatch(_))).map(|(i, _)| i).collect();
-        Rows { rows, at, tiles, filter }
+        Rows { rows, at, tiles, filter, spots }
     }
 }
 
@@ -221,6 +224,16 @@ impl Rows {
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &RowData> {
         self.rows.iter()
+    }
+
+    /// The swatches a placed graphic defines.
+    pub(super) fn placed(&self) -> &BTreeSet<String> {
+        self.spots.placed()
+    }
+
+    /// How spot colour `name` of `doc`, the document of these rows, is mixed and prints.
+    pub(super) fn formula(&self, doc: &Document, name: &str) -> Option<&Formula> {
+        self.spots.formula(doc, name)
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -432,8 +445,17 @@ pub(super) fn mixed_runs(doc: &Document) -> Vec<MixedRun> {
 
 /// The rows of `swatches`, `groups` and the mixed ink groups `mixed` that `filter` shows; `open` says which groups are
 /// unfolded. A filter for one type shows a group only when one of its swatches shows; the colour groups' own shows them
-/// all, and no top level.
-pub(super) fn rows(swatches: &[Swatch], groups: &[ColorGroup], mixed: &[MixedRun], filter: SwatchFilter, open: &dyn Fn(&RowKey) -> bool) -> Rows {
+/// all, and no top level. `inks`: of a print document, whose chips blend Lab stops as inks. `spots` are those of the
+/// document `swatches` are in.
+pub(super) fn rows(
+    swatches: &[Swatch],
+    groups: &[ColorGroup],
+    mixed: &[MixedRun],
+    inks: bool,
+    filter: SwatchFilter,
+    open: &dyn Fn(&RowKey) -> bool,
+    spots: Arc<Spots>,
+) -> Rows {
     let grouped: HashSet<&str> = groups.iter().flat_map(|g| g.swatches.iter().map(String::as_str)).collect();
     // A swatch that a damaged document also has in a colour group stands there.
     let mut run_of: HashMap<&str, &MixedRun> = HashMap::new();
@@ -451,8 +473,8 @@ pub(super) fn rows(swatches: &[Swatch], groups: &[ColorGroup], mixed: &[MixedRun
     let row = |w: &Swatch, group: Option<&str>, mixed_group: Option<&str>| RowData {
         key: RowKey::Swatch { group: group.map(str::to_owned), name: w.name.clone() },
         kind: RowKind::Swatch(SwatchRow {
-            chip: crate::widgets::swatch_colors_with(&find, &w.name, 1.0),
-            marks: row_marks(w, &find),
+            chip: crate::widgets::swatch_colors_with(&find, &w.name, 1.0, inks),
+            marks: row_marks(w, spots.placed().contains(&w.name), &find),
             corner: corner(w, &find),
             percent: match &w.value {
                 SwatchValue::Tint { tint, .. } => format!("{:.0}%", tint * 100.0),
@@ -498,7 +520,7 @@ pub(super) fn rows(swatches: &[Swatch], groups: &[ColorGroup], mixed: &[MixedRun
             out.extend(members.into_iter().map(|w| row(w, Some(&g.name), None)));
         }
     }
-    Rows::new(out, filter)
+    Rows::new(out, filter, spots)
 }
 
 /// Whether `filter` lists a colour group none of whose swatches it shows.
@@ -531,12 +553,15 @@ pub(super) fn cached(ctx: &egui::Context, doc: &Arc<Document>, (identity, revisi
         colors: designcraft_color::cms::generation(),
     };
     let id = egui::Id::unique("swatches-rows");
-    if let Some((held, rows)) = ctx.data(|d| d.get_temp::<(RowsKey, Arc<Rows>)>(id))
-        && held == key
+    let last = ctx.data(|d| d.get_temp::<(RowsKey, Arc<Rows>)>(id));
+    if let Some((held, rows)) = &last
+        && *held == key
     {
-        return rows;
+        return rows.clone();
     }
-    let rows = Arc::new(rows(&doc.swatches, &doc.color_groups, &mixed_runs(doc), filter, &open));
+    let spots = Spots::of(doc, key.colors, last.as_ref().map(|(_, rows)| &rows.spots));
+    let inks = doc.settings.intent == designcraft_doc::Intent::Print;
+    let rows = Arc::new(rows(&doc.swatches, &doc.color_groups, &mixed_runs(doc), inks, filter, &open, spots));
     ctx.data_mut(|d| d.insert_temp(id, (key, rows.clone())));
     rows
 }

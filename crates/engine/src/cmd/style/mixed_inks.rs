@@ -168,6 +168,18 @@ pub(super) fn edited(d: &Document, mix: &MixedInk, given: &Value) -> Result<Mixe
     Ok(mixed)
 }
 
+/// One warning when mixed inks of `d` hold a spot ink it has no swatch for, which draws and prints
+/// nothing.
+pub(crate) fn missing_ink_warning(d: &Document) -> Option<String> {
+    let spots: std::collections::HashSet<&str> = d.swatches.iter().filter(|w| w.is_spot_color()).map(|w| w.name.as_str()).collect();
+    let mut broken = d.swatches.iter().filter(|w| w.mixed.as_ref().is_some_and(|m| m.spots().any(|n| !spots.contains(n))));
+    let first = &broken.next()?.name;
+    Some(match broken.count() {
+        0 => format!("`{first}` uses a spot ink that isn't in the document"),
+        n => format!("`{first}` and {n} more mixed inks use a spot ink that isn't in the document"),
+    })
+}
+
 /// The colour each spot swatch of `d` prints as: its alias's.
 pub(super) fn printed_colors(d: &Document) -> HashMap<String, Color> {
     let set = designcraft_pdf::inks::ink_set(d);

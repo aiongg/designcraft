@@ -8,6 +8,7 @@ use designcraft_color::{Color, ColorType, Swatch, SwatchValue};
 use designcraft_doc::Document;
 use egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 
 const BUTTON: &[Role] = &[Role::Button];
@@ -205,6 +206,26 @@ fn swatch_options_gives_a_tint_another_base() {
     assert_eq!(kit::undo_steps(&h), steps + 1);
 }
 
+/// A swatch a placed graphic defines takes another type and nothing else: OK sends the type alone, which the command
+/// refuses with any other field.
+#[test]
+fn swatch_options_of_a_placed_swatch_sends_only_its_type() {
+    let mut app = app();
+    crate::panels::swatches::spot_tests::place_ink(&mut app, "Gold", [0.0, 0.3, 1.0, 0.0]);
+    crate::dialogs::open_swatch_options(&mut app, "Gold").unwrap();
+    let mut h = kit::harness(app);
+    let before = swatch(&h, "Gold");
+    assert!(kit::shows(&h, "This color comes from a placed graphic. Only its type and varnish setting can be changed."));
+    assert!(kit::disabled(&h, FIELD, "Swatch Name", 0) && kit::disabled(&h, FIELD, "C", 0));
+    kit::pick(&mut h, "Color Type", "Process");
+    kit::click(&mut h, BUTTON, "OK", 0);
+    assert!(!is_open(&h), "{}", kit::draft(&h).s("status"));
+    let sent: Vec<Value> = kit::journal(&h, "swatch.options").into_iter().map(|(_, params)| params).collect();
+    assert_eq!(sent, [json!({"name": "Gold", "spot": false})]);
+    let SwatchValue::Color { color, .. } = before.value else { panic!("{before:?}") };
+    assert_eq!(swatch(&h, "Gold").value, SwatchValue::Color { color, color_type: ColorType::Process });
+}
+
 /// A kind of swatch this build has no fields for is shown, not edited.
 #[test]
 fn a_kind_the_dialog_does_not_know_has_ok_off() {
@@ -271,4 +292,44 @@ fn gradient_swatches_are_added_as_variations_and_edited_for_every_use() {
     assert_eq!((after.stops[0].swatch.as_deref(), &after.stops[1]), (Some("Brand"), &before.stops[1]));
     let id = h.state().session.doc().unwrap().selection.items[0];
     assert_eq!(doc(&h).item(id).unwrap().fill.swatch, "Fade");
+}
+
+/// A value typed for one stop reaches it when a click on another stop ends the typing, and the next value goes to the stop
+/// clicked.
+#[test]
+fn a_typed_value_reaches_its_stop_when_another_is_clicked() {
+    let _settings = designcraft_engine::colormgmt::lock_settings();
+    for (field, text) in [("Opacity", "40"), ("Location", "30"), ("M", "50")] {
+        let mut h = new_dialog(app(), json!({"kind": "gradient", "name": "Sky"}));
+        kit::type_into(&mut h, field, 0, text);
+        let at = h.get_by_label("Color stop 2 of 2").rect().center();
+        kit::click_at(&mut h, at);
+        kit::type_and_commit(&mut h, "Opacity", 0, "70");
+        kit::click(&mut h, BUTTON, "Add", 0);
+        let SwatchValue::Gradient { gradient } = swatch(&h, "Sky").value else { panic!("no gradient") };
+        let mut want = doc(&h).default_gradient();
+        want.stops[1].opacity = 0.7;
+        match field {
+            "Opacity" => want.stops[0].opacity = 0.4,
+            "Location" => want.stops[0].offset = 0.3,
+            _ => want.stops[0].color = Color::cmyk(0.0, 0.5, 0.0, 0.0),
+        }
+        for (got, want) in gradient.stops.iter().zip(&want.stops) {
+            assert_eq!(got.color, want.color, "{field}");
+            assert!((got.offset - want.offset).abs() < 1e-4 && (got.opacity - want.opacity).abs() < 1e-4, "{field}: {got:?} for {want:?}");
+        }
+    }
+}
+
+/// The name for a variation goes on from a number only where the number before it is a swatch too.
+#[test]
+fn a_variations_name_keeps_a_number_that_is_part_of_the_name() {
+    for (have, next) in [(&["Dusk"][..], "Dusk 2"), (&["Dusk", "Dusk 2"], "Dusk 3"), (&["Dusk", "Dusk 2024"], "Dusk 2024 2")] {
+        let mut app = kit::app(1, false);
+        for name in have {
+            app.run("swatch.create", json!({"name": name, "color": "#336699"})).unwrap();
+        }
+        let doc = &app.session.doc().unwrap().doc;
+        assert_eq!(super::super::gradient_form::next_name(doc, have.last().unwrap()), next, "{have:?}");
+    }
 }

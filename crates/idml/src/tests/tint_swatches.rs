@@ -325,7 +325,8 @@ fn three_levels_of_text_colour_print_the_resolved_strength() {
 fn an_item_over_two_object_styles_prints_its_own_strength() {
     let mut d = red_and_tint();
     let paints = |partial: f32| ["Red", "Black 20%"].into_iter().flat_map(move |c| [(c, partial), (c, 1.0)]);
-    let in_styles = |partial: f32| -> Vec<Option<(&'static str, f32)>> { [None, Some(("[None]", 1.0))].into_iter().chain(paints(partial).map(Some)).collect() };
+    let in_styles =
+        |partial: f32| -> Vec<Option<(&'static str, f32)>> { [None, Some(("[None]", 1.0))].into_iter().chain(paints(partial).map(Some)).collect() };
     let style = |name: String, based_on: Option<String>, paint: Option<(&str, f32)>| designcraft_doc::ObjectStyle {
         name,
         based_on,

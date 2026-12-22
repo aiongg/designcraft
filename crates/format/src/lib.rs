@@ -129,6 +129,7 @@ pub fn load(bytes: &[u8]) -> Result<Document, FormatError> {
     doc.mark_differing_margins_local();
     doc.renumber_duplicate_items();
     doc.repair_table_ids();
+    doc.repair_mixed_inks();
     doc.infer_direct_cell_styles();
     doc.drop_dangling_story_frames();
     doc.migrate_legacy_buttons();

@@ -82,7 +82,7 @@ fn shows(h: &Harness<'_, Rig>, name: &str) -> bool {
     drawn(h, name).is_some_and(|rect| rect.height() >= 16.0 && h.state().viewport.contains_rect(rect))
 }
 fn rows_in_view(h: &Harness<'_, Rig>) -> Vec<(Option<String>, egui::Rect)> {
-    h.query_all_by_role(egui::accesskit::Role::TreeItem).map(|node| (node.label(), node.rect())).collect()
+    h.query_all_by_role(egui::accesskit::Role::TreeItem).map(|node| (node.accesskit_node().label(), node.rect())).collect()
 }
 /// Wheels the list until the row of `name` shows: down to its end, then up.
 fn reveal(h: &mut Harness<'_, Rig>, name: &str) -> egui::Pos2 {
@@ -691,8 +691,10 @@ fn installed_real_scroll_host_and_full_unicode_names_have_no_sdk_default_length_
         idle(&mut h, 2);
         key(&mut h, Key::End);
         assert!(shows(&h, "Brand"), "End scrolls to the last row");
-        let focused =
-            h.query_all_by_role(egui::accesskit::Role::TreeItem).find(|node| node.accesskit_node().is_focused()).and_then(|node| node.label());
+        let focused = h
+            .query_all_by_role(egui::accesskit::Role::TreeItem)
+            .find(|node| node.accesskit_node().is_focused())
+            .and_then(|node| node.accesskit_node().label());
         assert!(focused.is_some_and(|label| names_swatch(&label, "Brand")), "and moves the focus there");
         key(&mut h, Key::Home);
         assert!(!shows(&h, "Brand"));
