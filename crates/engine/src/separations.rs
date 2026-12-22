@@ -428,14 +428,16 @@ impl Sheet {
     /// The preview as opaque RGBA8 (`plates.width` × `plates.height`) of the inks `shown`
     /// marks (as [`Sheet::shown`] gives it; inks past its end are shown, so `&[]` shows every
     /// ink): every ink as the composite, several in their own colours, none as paper white, and
-    /// one alone as gray film (black is 100%) with `single_black`, else in its own colour. Several
-    /// inks draw a varnish clear. With an `overlay` that image turns gray and the marked areas show
-    /// in colour: over the ink limit in red, darker the further over, and rich black in blue.
+    /// one alone as gray film (black is 100%) with `single_black`, else in its own colour. A varnish
+    /// is transparent: several inks draw it clear, and alone it is film whatever `single_black` says.
+    /// With an `overlay` that image turns gray and the marked areas show in colour: over the ink
+    /// limit in red, darker the further over, and rich black in blue.
     pub fn image(&self, shown: &[bool], overlay: Overlay, single_black: bool) -> Vec<u8> {
         let p = &self.plates;
         let on: Vec<InkId> = p.inks.iter().map(|(id, _)| id).filter(|id| shown.get(id.index()).copied().unwrap_or(true)).collect();
+        let varnish = |id: InkId| self.varnish.get(id.index()).copied().unwrap_or(false);
         let film = match on[..] {
-            [id] if single_black => p.plane(id),
+            [id] if single_black || varnish(id) => p.plane(id),
             _ => None,
         };
         let mut rgb = if on.is_empty() {
@@ -445,9 +447,8 @@ impl Sheet {
             plane.iter().flat_map(|t| [255 - t; 3]).collect()
         } else {
             let mut drawn = vec![false; p.inks.len()];
-            let clear = |i: &usize| on.len() > 1 && self.varnish.get(*i).copied().unwrap_or(false);
-            for i in on.iter().map(|id| id.index()).filter(|i| !clear(i)) {
-                if let Some(d) = drawn.get_mut(i) {
+            for id in on.iter().filter(|id| !varnish(**id)) {
+                if let Some(d) = drawn.get_mut(id.index()) {
                     *d = true;
                 }
             }
@@ -599,8 +600,18 @@ mod tests {
         };
         assert!(sheet.image(&[], Overlay::None, true) == without(&["Gold"]), "every plate");
         assert!(without(&["Cyan"]) == without(&["Cyan", "Gold"]), "some plates");
-        let alone = sheet.image(&sheet.shown(Some("Gold"), &[]), Overlay::None, true);
-        assert!(alone.as_chunks::<4>().0.iter().any(|px| px[0] < 5), "the plate alone is film");
+        let alone = |sheet: &Sheet, single_black| sheet.image(&sheet.shown(Some("Gold"), &[]), Overlay::None, single_black);
+        let film = alone(&sheet, true);
+        assert!(film.as_chunks::<4>().0.iter().any(|px| px[0] < 5), "the plate alone is film");
+        assert!(alone(&sheet, false) == film, "also with single plates in their colours");
+        let others = ["Cyan", "Magenta", "Yellow", "Black"].map(String::from);
+        assert!(sheet.image(&sheet.shown(None, &others), Overlay::None, false) == film, "and with every other plate hidden");
+
+        s.execute("ink.options", &json!({"ink": "Gold", "varnish": false})).unwrap();
+        let sheet = self::sheet(&s);
+        assert!(alone(&sheet, true) == film, "an ordinary spot is film with single plates in black");
+        let coloured = alone(&sheet, false);
+        assert!(coloured.as_chunks::<4>().0.iter().any(|px| px[0].abs_diff(px[2]) > 50), "and gold without");
     }
 
     /// #2945: a page too large for 4 megapixels a plate at the dpi asked for is separated at a
@@ -764,7 +775,7 @@ mod tests {
         let tints: &[u8] = if coarse { &[0, 0, 51, 102, 204, 255, 255] } else { &[0, 0, 0, 1, 7, 90, 127, 128, 242, 243, 254, 255, 255] };
         let planes = (0..4 + spots).map(|_| (0..width * height).map(|_| tints[dice.below(tints.len())]).collect()).collect();
         let plates = plates_of(width, height, planes);
-        let varnish = vec![false; 4 + spots];
+        let varnish = (0..4 + spots).map(|i| i >= 4 && dice.below(2) == 0).collect();
         Sheet { spread: 0, area: Rect::new(0.0, 0.0, 1.0, 1.0), plates, varnish, cms: CmsConversion::fogra39(), warnings: Vec::new() }
     }
 
@@ -783,14 +794,15 @@ mod tests {
 
     /// The ink limit's reds, the rich black marks and the single-plate pictures against per-pixel
     /// integer arithmetic on generated plates: totals at, just over and far over the limit, Black at
-    /// the start, traces of colour under it, hidden plates and one plate alone. Half a step of each
-    /// ink neither empty nor full is the plates' rounding, which marks a total only when its whole
-    /// percentages are over the limit too.
+    /// the start, traces of colour under it, hidden plates, one plate alone and varnishes, which
+    /// count in every total. Half a step of each ink neither empty nor full is the plates' rounding,
+    /// which marks a total only when its whole percentages are over the limit too.
     #[test]
     fn marks_and_single_plates_match_a_per_pixel_model() {
         let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
-        // How often each case came up: over the limit, far over, its bytes exactly at it, rich black, one plate alone.
-        let mut seen = [0_usize; 5];
+        // How often each case came up: over the limit, far over, its bytes exactly at it, rich black, one plate alone,
+        // varnish on a plate alone with single plates in colour, varnish on one among others.
+        let mut seen = [0_usize; 7];
         for round in 0..400 {
             let sheet = generated(&mut dice, round % 2 == 0);
             let planes = &sheet.plates.planes;
@@ -803,13 +815,15 @@ mod tests {
             };
             let (base, red, blue) = (picture(Overlay::None), picture(Overlay::InkLimit(limit as f32)), picture(Overlay::RichBlack(start as f32)));
             let on: Vec<usize> = (0..planes.len()).filter(|i| shown[*i]).collect();
-            let colours = sheet.plates.composite(&shown, &sheet.cms);
+            let varnish = |i: usize| sheet.varnish[i];
+            let clear: Vec<bool> = shown.iter().enumerate().map(|(i, shown)| *shown && !varnish(i)).collect();
+            let colours = sheet.plates.composite(&clear, &sheet.cms);
             seen[4] += usize::from(on.len() == 1);
             let mut severe = 0;
             for (at, colour) in colours.as_chunks::<3>().0.iter().enumerate() {
                 let expected = match on[..] {
                     [] => [255; 3],
-                    [only] if single_black => [255 - planes[only][at]; 3],
+                    [only] if single_black || varnish(only) => [255 - planes[only][at]; 3],
                     _ => *colour,
                 };
                 let [r, g, b] = expected.map(u32::from);
@@ -831,6 +845,9 @@ mod tests {
                 ];
                 let what = format!("round {round}, pixel {at}, shown {shown:?}, limit {limit}, start {start}, excess {excess}, rich {rich}");
                 assert_eq!(right, [true; 3], "{what}: {:?} {:?} {:?} over {expected:?}", base[at], red[at], blue[at]);
+                let coated = on.iter().any(|i| varnish(*i) && planes[*i][at] > 0);
+                seen[5] += usize::from(coated && !single_black && on.len() == 1);
+                seen[6] += usize::from(coated && on.len() > 1);
                 severe += usize::from(far);
                 for (count, case) in seen.iter_mut().zip([over, far, excess == 0 && limit > 0, rich]) {
                     *count += usize::from(case);

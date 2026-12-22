@@ -698,6 +698,7 @@ pub struct UiState {
     #[serde(skip)]
     pub separations_kept: separations::Kept,
     /// Separations Preview: a plate shown alone is a black film; off, it shows in its ink's color.
+    /// A varnish is film either way.
     pub separations_single_black: bool,
     /// How the Swatches panel shows its list, in every document.
     pub swatches_view: crate::panels::swatches::SwatchesView,
