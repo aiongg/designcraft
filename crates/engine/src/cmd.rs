@@ -76,6 +76,7 @@ pub mod prefs;
 mod prepress;
 mod presets;
 mod print;
+mod proof;
 /// The name an `output.destination` or a printer profile gives the document's own CMYK.
 pub use designcraft_pdf::DOCUMENT_CMYK;
 pub use print::bitmap::{BITMAP_RESOLUTIONS as PRINT_BITMAP_RESOLUTIONS, DEFAULT_BITMAP_RESOLUTION as DEFAULT_PRINT_BITMAP_RESOLUTION};
@@ -86,6 +87,7 @@ pub use print::graphics::{
 pub use print::groups::{PAGES_PER_JOB as PRINT_PAGES_PER_JOB, check_print_parts};
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::job_options as print_job_options;
+pub use proof::{PROOF_KEYS, PROOF_NEEDS_COLOR_MANAGEMENT, proof_condition, proof_json};
 mod qr;
 pub mod reference;
 mod rulers;
@@ -259,6 +261,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(buttons::specs());
         v.extend(captions::specs());
         v.extend(colorsettings::specs());
+        v.extend(proof::specs());
         v.extend(imagecolor::specs());
         v.extend(color_theme::specs());
         v.extend(changes::specs());

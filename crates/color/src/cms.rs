@@ -29,7 +29,7 @@ pub use generic::GenericCmyk;
 pub use icc::IccProfile;
 pub use lab::{Lab, delta_e76, delta_e2000};
 use proof::clear_proof_cache;
-pub use proof::{PROCESS_PLATES, ProofLut, ProofSetup, ProofTarget};
+pub use proof::{PROCESS_PLATES, ProofLut, ProofSetup, ProofTarget, proof_profiles};
 
 use crate::Color;
 
