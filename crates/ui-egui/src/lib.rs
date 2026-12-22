@@ -309,6 +309,8 @@ pub struct DesignApp {
     pub story_editor_view: story_editor::EditorView,
     /// The spelling section of the text context menu, worked out at the right-click.
     pub spelling_context: Option<menus::SpellingContext>,
+    /// The parent item the canvas menu was opened on: the page (from 0) it shows on, and its id.
+    pub(crate) parent_item_context: Option<(usize, designcraft_doc::ItemId)>,
     control_rx: Option<Receiver<ControlRequest>>,
     /// Agents in the open window through the ArtCraft Launcher's switch ([`agents::Agents`]).
     #[cfg(not(target_arch = "wasm32"))]
@@ -394,6 +396,9 @@ pub struct DesignApp {
     /// A control-channel request is being handled: commands it runs never read or write the
     /// user's system clipboard (a control client must not see or replace it).
     pub(crate) in_control: bool,
+    /// The session's clipboards hold what a paste brought from another process, not a copy made here
+    /// ([`DesignApp::keeping_copies`]).
+    copy_from_elsewhere: bool,
     /// The last copy's rendered clipboard formats, being made on a worker thread; they are written
     /// when they arrive ([`DesignApp::poll_copy`]).
     #[cfg(not(target_arch = "wasm32"))]
@@ -460,6 +465,7 @@ pub struct DesignApp {
     pub(crate) updates_rt: updates_ui::Runtime,
     /// What the Data Merge panel's last command reported (a refusal or warnings), shown in the panel.
     pub(crate) data_merge_notice: Option<panels::datamerge::Notice>,
+    pub(crate) clipboard_size_status: Option<app::clipboard::BitmapSizeStatus>,
 }
 
 /// The preview a panel opened with `edit.preview`: it stays open while a panel holds it each frame.

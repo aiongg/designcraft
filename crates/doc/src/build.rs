@@ -506,7 +506,7 @@ impl Document {
         }
         for item in detached {
             if let Some(item) = self.item_mut(item) {
-                item.overrides = None;
+                item.detach();
             }
         }
     }
@@ -941,6 +941,7 @@ impl Document {
             let (si, pi) = self.page_loc(abs).ok_or(DocError::NoPage(abs))?;
             Arc::make_mut(&mut self.spreads[si]).pages[pi].parent = parent;
         }
+        self.stop_following(pages);
         self.sync_parent_margins();
         Ok(())
     }

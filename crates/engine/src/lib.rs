@@ -919,7 +919,7 @@ pub struct Session {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) staged_open: Option<cmd::ReadDocument>,
     pub(crate) find_context: Option<cmd::find::FindContext>,
-    /// The objects copied last, or pasted last from another process's copy.
+    /// The objects copied last, or, with no copy made here, pasted last from another process's copy.
     pub clipboard: Option<clipboard::ClipSnapshot>,
     /// Where the objects copied last in this session came from; it tells whether `clipboard` holds that copy.
     pub(crate) clip_origin: Option<clipboard::ClipOrigin>,
@@ -1589,6 +1589,7 @@ impl Session {
 
     /// The same post-edit layout sequence for ordinary edits and isolated Book TOC candidates.
     fn layout_after_edit(&mut self, spec: &CommandSpec, before: Option<&(u64, Arc<Document>, Selection)>) {
+        self.sync_overrides(spec, before);
         if spec.undoable && self.active().is_some_and(|st| st.doc.settings.smart_text_reflow.enabled) {
             let old = before.filter(|(uid, _, _)| self.active().is_some_and(|st| st.uid == *uid)).map(|(_, doc, _)| doc.as_ref());
             if !self.active().is_some_and(|st| cmd::primary_frame::keeps_pages(spec.id, old, &st.doc)) {
@@ -1610,6 +1611,24 @@ impl Session {
             }
         }
         self.autosize_changed(spec, before);
+    }
+
+    /// Local overrides take what the command changed on their parent items, in the same undo step.
+    fn sync_overrides(&mut self, spec: &CommandSpec, before: Option<&(u64, Arc<Document>, Selection)>) {
+        let Some((uid, old, _)) = before.filter(|_| spec.undoable) else { return };
+        let Some(st) = self.active_mut().filter(|st| st.uid == *uid && !Arc::ptr_eq(old, &st.doc)) else { return };
+        if !cmd::overrides::sync_needed(&st.doc, old) {
+            return;
+        }
+        let mut d = (*st.doc).clone();
+        if !cmd::overrides::sync(&mut d, old) {
+            return;
+        }
+        // Objects inside a copied group are new ones.
+        st.selection.items.retain(|id| d.item(*id).is_some() || st.doc.item(*id).is_none());
+        cmd::captions::clamp_text_selection(&d, &mut st.selection);
+        st.doc = Arc::new(d);
+        st.bump_revision();
     }
 
     /// Auto-size frames fit the text the command changed, in the same undo step.

@@ -97,6 +97,12 @@ pub(super) const CONTEXT_CANVAS: &[&str] = &[
     "cmd:edit.selectAll",
 ];
 
+/// Added to the object menu when a local override of a parent item is selected.
+pub(super) const CONTEXT_OVERRIDE: &[&str] = &["-", "ui:app.removeSelectedOverrides", "ui:app.detachSelectedOverrides"];
+
+/// First in the canvas menu on a parent item that shows on the page.
+pub(super) const CONTEXT_PARENT_ITEM: &[&str] = &["ui:app.overrideParentItem", "-"];
+
 /// The menu-bar path context menu rows are keyed by (Edit › Menus doesn't list them); rows
 /// inserted with `menu:` keep their menu bar path.
 const CONTEXT_PATH: &str = "Context";
@@ -120,10 +126,16 @@ pub(super) fn context_entries(app: &DesignApp, kind: ContextMenu) -> Vec<&'stati
             if text {
                 v.extend(CONTEXT_TEXT_FRAME);
             }
+            if !crate::panels::pages::selected_overrides(app).is_empty() {
+                v.extend(CONTEXT_OVERRIDE);
+            }
             v
         }
         ContextMenu::Text => CONTEXT_TEXT.to_vec(),
-        ContextMenu::Canvas => CONTEXT_CANVAS.to_vec(),
+        ContextMenu::Canvas => {
+            let on_parent_item = if app.parent_item_context.is_some() { CONTEXT_PARENT_ITEM } else { &[] };
+            on_parent_item.iter().chain(CONTEXT_CANVAS).copied().collect()
+        }
     }
 }
 

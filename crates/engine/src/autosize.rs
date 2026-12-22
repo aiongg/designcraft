@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use designcraft_compose::{ComposeOptions, ComposedStory, FrameSpec, compose, frame_specs};
-use designcraft_doc::{AutoSize, Document, Item, ItemId, StoryId};
+use designcraft_doc::{AutoSize, Document, FollowGroup, Item, ItemId, StoryId};
 use designcraft_geom::{Affine, Rect, shapes};
 
 /// Auto-size reference points, row-major from top-left (`TextFrameOptions::auto_size_ref`).
@@ -45,10 +45,15 @@ pub fn fit(d: &mut Document, mut todo: Vec<(ItemId, StoryId)>) -> bool {
         }
         let mut resized = Vec::new();
         for (fid, sid) in todo {
-            if let Some(r) = fitted(d, fid, sid)
-                && resize(d, fid, r)
-            {
-                resized.push((fid, sid));
+            if let Some(r) = fitted(d, fid, sid) {
+                // A frame that follows a parent item keeps following it: the user didn't resize it.
+                let follows = d.following(fid, FollowGroup::Transform);
+                if resize(d, fid, r) {
+                    resized.push((fid, sid));
+                    if let Some(copy) = follows {
+                        d.go_on_following(&copy, FollowGroup::Transform);
+                    }
+                }
             }
         }
         changed |= !resized.is_empty();

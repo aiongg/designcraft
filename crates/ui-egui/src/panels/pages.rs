@@ -12,6 +12,7 @@ use self::menu::{Act, MenuEntry, empty_entries, layout_entries, page_entries, pa
 pub(crate) use self::moved::settle_moved;
 pub(crate) use self::names::NamedList;
 use self::names::{ByName, Naming};
+pub(crate) use self::override_acts::{on_selected as on_selected_overrides, override_one, selected_overrides};
 pub(crate) use self::parent_acts::activate as activate_parent_command;
 #[cfg(test)]
 pub(crate) use self::selection::{selected_parent, selected_parents};
@@ -625,6 +626,7 @@ mod label_bar;
 mod menu;
 mod moved;
 mod names;
+mod override_acts;
 mod parent_acts;
 mod selection;
 mod spread_drop;

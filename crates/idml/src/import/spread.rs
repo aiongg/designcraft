@@ -210,7 +210,8 @@ impl<'r> Importer<'r> {
         let mut items = Vec::new();
         for item in model_spread.items() {
             let item_el = crate::xml::from_craft(item.to_el());
-            if let Some(it) = self.item(&item_el, shift) {
+            if let Some(mut it) = self.item(&item_el, shift) {
+                it.allow_override = !master || item_el.get("AllowOverrides") != Some("false");
                 items.push(Arc::new(it));
             }
         }

@@ -146,9 +146,10 @@ pub(super) fn context_menu(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
 /// - Typing: a click in a text frame places the caret there as a left click would, except
 ///   inside the selected text, which stays selected; elsewhere the text is left as it is.
 /// - On an object: it is selected first unless it already is, as the Selection tool would.
-/// - On nothing: the selection stays.
+/// - On nothing: the selection stays. A parent item that shows there is kept for Override Parent Item.
 fn context_target(app: &mut DesignApp, p: Point, zoom: f64) -> crate::menus::ContextMenu {
     use crate::menus::ContextMenu;
+    app.parent_item_context = None;
     if app.session.wants_text() {
         // As the Type tool's click finds the frame: an empty unfilled frame counts by its area.
         let text_frame =
@@ -165,7 +166,12 @@ fn context_target(app: &mut DesignApp, p: Point, zoom: f64) -> crate::menus::Con
         }
         return ContextMenu::Text;
     }
-    let Some((id, _)) = pick_at(app, p, zoom) else { return ContextMenu::Canvas };
+    let Some((id, _)) = pick_at(app, p, zoom) else {
+        // A locked parent item too: only its copy is changed.
+        let on = |st: &designcraft_engine::DocState| designcraft_tools::parent_item_at(&st.doc, &st.canvas_layout(), p, 4.0 / zoom.max(1e-6), true);
+        app.parent_item_context = app.session.active().and_then(on);
+        return ContextMenu::Canvas;
+    };
     let direct = app.session.tool_id() == "directSelection";
     let Some((target, selected)) = app.session.active().map(|st| {
         let target = if direct { id } else { st.doc.top_level_of(id).unwrap_or(id) };
@@ -656,6 +662,19 @@ fn canvas_events(app: &mut DesignApp, ui: &egui::Ui, wants_text: bool, vi: desig
             | egui::Event::Cut
             | egui::Event::Key { .. }
                 if composing => {}
+            #[cfg(not(target_arch = "wasm32"))]
+            egui::Event::Paste(t) if chord.is_some() => {
+                if let Some(id) = chord
+                    && crate::menus::enabled(app, id)
+                {
+                    if id == "edit.pasteInPlace" && wants_text && !t.is_empty() {
+                        let _ = app.run_clipboard_paste_event(id, json!({"text": t}));
+                    } else {
+                        let params = if wants_text && !t.is_empty() { json!({"text": t}) } else { serde_json::Value::Null };
+                        crate::menus::activate(app, id, &params);
+                    }
+                }
+            }
             egui::Event::Paste(t) if wants_text => {
                 // Formatted when the system clipboard still holds what was copied here;
                 // Shift (⇧⌘V) pastes without formatting.
@@ -671,15 +690,6 @@ fn canvas_events(app: &mut DesignApp, ui: &egui::Ui, wants_text: bool, vi: desig
                 // `run` puts the copied text on the system clipboard.
                 let id = if matches!(e, egui::Event::Cut) { "edit.cut" } else { "edit.copy" };
                 let _ = app.run(id, json!({}));
-            }
-            // Paste in Place's chord (⌘⌥⇧V unless rebound) arrives as a paste too.
-            #[cfg(not(target_arch = "wasm32"))]
-            egui::Event::Paste(_) if chord.is_some() => {
-                if let Some(id) = chord
-                    && crate::menus::enabled(app, id)
-                {
-                    crate::menus::activate(app, id, &serde_json::Value::Null);
-                }
             }
             // Without a native menu bar the copy and paste keys arrive only as these events.
             egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) if !app.native_menu => {

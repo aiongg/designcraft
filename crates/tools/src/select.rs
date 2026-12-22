@@ -133,6 +133,9 @@ enum Drag {
 /// Half the length of a path-type bracket, in screen pixels.
 const BRACKET_PX: f64 = 9.0;
 
+/// Why Cmd+Shift-click leaves a parent item alone.
+const OVERRIDE_REFUSED: &str = "This parent item doesn't allow overrides.";
+
 /// A selected type-on-a-path item's path (inner space), its inner → canvas transform and its
 /// brackets' arc lengths (start, end).
 fn path_type_of(cx: &ToolContext, id: ItemId) -> Option<(designcraft_geom::warp::PathWarp, designcraft_geom::Affine, f64, f64)> {
@@ -1314,6 +1317,10 @@ impl SelectionTool {
             && cx.pick(p).is_none()
             && let Some((page, id)) = cx.hit_parent_on_page(p)
         {
+            if cx.doc.item(id).is_some_and(|it| !it.allow_override) {
+                self.drag = Drag::None;
+                return vec![Action::Say(OVERRIDE_REFUSED)];
+            }
             self.drag = Drag::Pending { start: p, hit: true, content: false };
             return vec![Action::Exec("layout.overrideParentItems".into(), json!({"page": page, "ids": [id.0]}))];
         }
