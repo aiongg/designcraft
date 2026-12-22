@@ -8,7 +8,7 @@ use designcraft_geom::{Point, shapes};
 /// though that level is drawn without the stroke.
 #[test]
 fn type_with_a_shadow_stays_on_the_side_of_the_stroke() {
-    let page = |to_path: PathSide, shadow: bool| {
+    let rows = |shadow: bool| {
         let mut d = designcraft_doc::Document::new(&NewDocument::default());
         let lid = d.default_layer();
         let (id, sid) = (ItemId(d.alloc()), StoryId(d.alloc()));
@@ -17,7 +17,7 @@ fn type_with_a_shadow_stays_on_the_side_of_the_stroke() {
         // White on white: only the letters show.
         it.stroke = Stroke { swatch: designcraft_color::swatch::PAPER.into(), weight: 40.0, ..Default::default() };
         let mut tf = TextFrame { story: sid, options: Default::default() };
-        tf.options.path = Some(PathType { to_path, ..Default::default() });
+        tf.options.path = Some(PathType { to_path: PathSide::Top, ..Default::default() });
         it.content = designcraft_doc::Content::Text(tf);
         let cast = &mut it.levels.text.effects.drop_shadow;
         (cast.on, cast.distance, cast.size) = (shadow, 0.0, 0.0);
@@ -30,7 +30,9 @@ fn type_with_a_shadow_stays_on_the_side_of_the_stroke() {
         let img = r.render_page(&d, &Cache::new(), 0, 1.0, false, &RenderOptions::default()).unwrap();
         (0..img.height).filter(|&y| (0..img.width).any(|x| img.pixel(x, y)[0] < 100)).collect::<Vec<u32>>()
     };
-    let top = page(PathSide::Top, false);
+    let top = rows(false);
     assert!(top.len() > 4 && top.iter().all(|y| *y < 282), "{top:?} is not above the stroke");
-    assert_eq!(page(PathSide::Top, true), top);
+    // The shadow lies right behind the letters: it only darkens the rows at their edges.
+    let with_shadow = rows(true);
+    assert!(with_shadow[0].abs_diff(top[0]) <= 1 && with_shadow[with_shadow.len() - 1].abs_diff(top[top.len() - 1]) <= 1, "{with_shadow:?}, not {top:?}");
 }

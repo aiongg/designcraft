@@ -314,7 +314,10 @@ impl PathTextMap {
             starts.push(f64::INFINITY);
             let from = |k: usize| if k == 0 { f64::NEG_INFINITY } else { starts[k] };
             let steps = letters.iter().enumerate().map(|(k, l)| (l, x.0.max(from(k)), x.1.min(starts[k + 1])));
-            return steps.filter(|(_, a, b)| b - a > 1e-6).filter_map(|(l, a, b)| self.placed(self.foot(l, a)).map(|m| corners(a, b).map(|p| m * p))).collect();
+            return steps
+                .filter(|(_, a, b)| b - a > 1e-6)
+                .filter_map(|(l, a, b)| self.placed(self.foot(l, a)).map(|m| corners(a, b).map(|p| m * p)))
+                .collect();
         }
         let n = ((x.1 - x.0) / 2.0).ceil().clamp(1.0, 2000.0) as usize;
         let at = |k: usize| x.0 + (x.1 - x.0) * k as f64 / n as f64;
