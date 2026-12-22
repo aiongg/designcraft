@@ -286,22 +286,30 @@ fn command_row(app: &DesignApp, ui: &mut egui::Ui, label: &str, id: &str, params
         "window.resetWorkspace" => format!("{} {}", crate::i18n::tr(lang, "Reset"), crate::i18n::workspace_name(lang, &app.ui.workspace)),
         _ => crate::i18n::tr(lang, label).to_owned(),
     };
-    let mut row = MenuItem::new(row_label(&label)).enabled(menu_item_enabled(app, id, params));
+    let row = MenuItem::new(row_label(&label)).enabled(menu_item_enabled(app, id, params));
+    let mut row = marked_row(app, row, id, params);
+    if let Some(sc) = shortcut_label(app, id, params) {
+        row = row.shortcut(sc);
+    }
+    row.show(ui).ran
+}
+
+/// `row` of the command `id` with its mark, the role that goes with it and its description, for every menu the app draws. A
+/// command that is not a toggle has no mark.
+pub(crate) fn marked_row<'a>(app: &DesignApp, mut row: craft_ui::menu::MenuItem<'a>, id: &str, params: &Value) -> craft_ui::menu::MenuItem<'a> {
+    use craft_ui::contract::Props as _;
     if let Some(on) = checked(app, id, params) {
         // The Appearance rows are one choice, shown as radio rows as in the suite's other apps, and so are Page Numbering
         // and the liquid page rules.
         let one_choice = matches!(id, "window.theme" | "window.appearanceMode" | "view.pageNumbering" | "app.liquidRule");
         row = if one_choice { row.radio_mark(on) } else { row.check(on) };
     }
-    if let Some(sc) = shortcut_label(app, id, params) {
-        row = row.shortcut(sc);
-    }
     if id == "app.liquidRule"
         && let Some(text) = crate::page_rules::described(app, params)
     {
         row = row.description(text);
     }
-    row.show(ui).ran
+    row
 }
 
 /// The File › Open Recent submenu, whose files come before its fixed items.
