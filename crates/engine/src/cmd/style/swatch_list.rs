@@ -369,23 +369,32 @@ fn list_unnamed(
 /// once, under one name.
 pub(crate) type Brought = BTreeMap<usize, SwatchAdoption>;
 
-/// The name in `d` of the swatch `v.swatch`, brought in from the open document `v.from` with what it is
-/// made from (as `swatch.copy` does); `None` when `v` names no other document. `brought` is the
-/// command's, shared by all its calls.
-pub(crate) fn bring_swatch(s: &Session, d: &mut Document, v: &Value, id: &str, brought: &mut Brought) -> Result<Option<String>> {
-    let Some(from) = v.get("from").filter(|v| !v.is_null()) else { return Ok(None) };
+/// Where the swatch a paint or a gradient stop names is.
+pub(crate) enum SwatchHere {
+    /// No other document is named: the name is one of the active document's.
+    Own,
+    /// It was brought in and has this name here.
+    Brought(String),
+    /// The other document doesn't have it any more.
+    Gone,
+}
+
+/// Brings the swatch `v.swatch` from the open document `v.from` into `d` with what it is made from, as
+/// `swatch.copy` does. `brought` is the command's, shared by all its calls.
+pub(crate) fn bring_swatch(s: &Session, d: &mut Document, v: &Value, id: &str, brought: &mut Brought) -> Result<SwatchHere> {
+    let Some(from) = v.get("from").filter(|v| !v.is_null()) else { return Ok(SwatchHere::Own) };
     let from = document_param(s, id, Some(from))?;
     if s.active_index() == Some(from) {
-        return Ok(None);
+        return Ok(SwatchHere::Own);
     }
     let name = str_param(v, "swatch").ok_or_else(|| bad(id, "`from` needs `swatch`"))?;
     let src = &s.documents()[from].doc;
     if src.swatch(name).is_none() {
-        return Err(crate::EngineError::Other(crate::cmd::paint::SWATCH_GONE.into()));
+        return Ok(SwatchHere::Gone);
     }
     let op = brought.entry(from).or_insert_with(|| SwatchAdoption::new(SwatchClash::Number));
     d.adopt_swatches(&src.swatches, BTreeSet::from([name.to_string()]), op);
-    Ok(Some(op.renamed.get(name).cloned().unwrap_or_else(|| name.to_string())))
+    Ok(SwatchHere::Brought(op.renamed.get(name).cloned().unwrap_or_else(|| name.to_string())))
 }
 
 fn copy(s: &mut Session, p: &Value) -> Result<Value> {
