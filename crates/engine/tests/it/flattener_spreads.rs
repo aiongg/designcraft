@@ -324,7 +324,8 @@ fn uncompressed(d: &Document) -> Vec<u8> {
 /// the one of a document whose objects were made opaque by hand, with a list, footnotes or a form field on the parent.
 #[test]
 fn copied_parents_change_nothing_but_the_transparency() {
-    use designcraft_doc::{ListType, NoteRestart, NumberedList, ParaAttrs, ParaFormat, SpreadRef};
+    use designcraft_doc::notes::NoteRestart;
+    use designcraft_doc::{ListType, NumberedList, ParaAttrs, ParaFormat, SpreadRef};
     let mut s = pages(2);
     glass(&mut s, json!({"kind": "parent", "index": 0}));
     let field =
