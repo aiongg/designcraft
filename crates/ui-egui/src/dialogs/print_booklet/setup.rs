@@ -1,13 +1,12 @@
 //! Print Booklet's setup form: its rows, what is wrong with their fields, and what an edit does.
 
-use craft_behavior::{EditEvent, Mixed};
 use craft_ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind, ParamRows, open_fields};
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::contract::{Bind, Entry, Outcome as _, Props as _, Show as _};
 use craft_ui_widgets::pickers::ComboBox;
 use craft_ui_widgets::runtime::env::Label;
 use designcraft_geom::format_measure;
-use egui::Ui;
+use egui::{Context, Id, Ui};
 use serde_json::json;
 
 use super::plan::State;
@@ -306,25 +305,15 @@ pub(super) fn show(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, state: &State) 
     faults.extend(state.faults().0.iter().filter(|(key, _)| offered(&d.s("type"), key)).cloned());
     let faults: Vec<(String, Label)> = faults.into_iter().map(|(key, why)| (key, why.into())).collect();
     let out = ParamRows::new(tr(lang, "Print Booklet").to_owned(), &rows, Bind::given(fields.clone())).field_refusals(&faults).show(ui);
-    if let Some(now) = &out.values
-        && write_back(d, &fields, now)
-    {
-        edited(d);
-        ui.ctx().request_repaint();
-    }
-    // An edit of a measure that ended: its text in the document's unit.
-    if let Some(EditEvent::Commit { before: Mixed::Same(before), after, .. } | EditEvent::Set { before: Mixed::Same(before), after, .. }) =
-        out.events.ended()
-    {
-        for key in MEASURES {
-            if before.text(key) != after.text(key)
-                && !d.s(key).trim().is_empty()
-                && let Some(points) = length(d, key)
-            {
-                d.set_measure(key, points);
-            }
+    if let Some(now) = &out.values {
+        let typed: Vec<&str> = MEASURES.into_iter().filter(|key| fields.text(key) != now.text(key)).collect();
+        if write_back(d, &fields, now) {
+            edited(d);
+            ui.ctx().request_repaint();
         }
+        note_typed(ui.ctx(), typed);
     }
+    convert_typed(ui.ctx(), d);
     out.actions
         .iter()
         .find_map(|action| match action.as_str() {
@@ -333,6 +322,38 @@ pub(super) fn show(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, state: &State) 
             _ => None,
         })
         .or_else(|| (d.fields.remove(DEFINE).is_some()).then_some(Request::DefinePresets))
+}
+
+/// The measures typed into since the focus came to its place, with that place.
+type Typed = (Option<Id>, Vec<&'static str>);
+
+fn typed_id() -> Id {
+    Id::unique("print_booklet_typed_measures")
+}
+
+fn focused(ctx: &Context) -> Option<Id> {
+    ctx.memory(|memory| memory.focused())
+}
+
+fn note_typed(ctx: &Context, typed: Vec<&'static str>) {
+    if !typed.is_empty() {
+        let at = focused(ctx);
+        ctx.data_mut(|data| data.get_temp_mut_or_default::<Typed>(typed_id()).clone_from(&(at, typed)));
+    }
+}
+
+/// Shows a typed measure in the document's unit once the focus has left its field: a row reports each keystroke as an
+/// edit of its own, and a text that changes under the caret can't be typed.
+fn convert_typed(ctx: &Context, d: &mut Dialog) {
+    let Some((_, typed)) = ctx.data(|data| data.get_temp::<Typed>(typed_id())).filter(|(at, _)| *at != focused(ctx)) else { return };
+    ctx.data_mut(|data| data.remove::<Typed>(typed_id()));
+    for key in typed {
+        if !d.s(key).trim().is_empty()
+            && let Some(points) = length(d, key)
+        {
+            d.set_measure(key, points);
+        }
+    }
 }
 
 /// Puts the edits of this pass, from `before` to `now`, into the draft. Returns whether there were any.

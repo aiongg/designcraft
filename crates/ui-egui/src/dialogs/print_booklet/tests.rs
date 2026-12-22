@@ -684,8 +684,9 @@ fn typing_a_measure_leaves_the_other_fields_alone() {
         fields
     };
     let before = others(&h);
-    kit::type_into_named_like(&mut h, "Space Between Pages", 0, "36 pt");
-    assert_eq!(kit::draft(&h).s("spaceBetween"), "36 pt");
+    kit::type_into_named_like(&mut h, "Space Between Pages", 0, "3");
+    kit::type_text(&mut h, "6 pt");
+    assert_eq!(kit::draft(&h).s("spaceBetween"), "36 pt", "the text stays as typed");
     assert_eq!(others(&h), before);
     kit::key(&mut h, Key::Tab, Modifiers::NONE);
     let d = kit::draft(&h);

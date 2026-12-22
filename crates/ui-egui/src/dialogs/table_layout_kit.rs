@@ -218,6 +218,11 @@ pub(crate) fn disabled_named_like(h: &Harness<'_, DesignApp>, roles: &[Role], pa
 
 /// Clicks the `nth` node with one of `roles` whose name contains `part`.
 pub(crate) fn click_named_like(h: &mut Harness<'_, DesignApp>, roles: &[Role], part: &str, nth: usize) {
+    // As in `click`: a form taller than its pane scrolls the control into view first.
+    if let Some(node) = h.query_all_by_label_contains(part).filter(|node| roles.contains(&node.accesskit_node().role())).nth(nth) {
+        node.scroll_to_me();
+    }
+    steps(h, 2);
     let at = centre_containing(h, roles, part, nth);
     click_at(h, at);
 }
@@ -239,6 +244,8 @@ pub(crate) fn type_and_commit_named_like(h: &mut Harness<'_, DesignApp>, part: &
 /// Opens the `nth` picker whose name contains `part` and picks the entry named `choice`.
 pub(crate) fn pick_named_like(h: &mut Harness<'_, DesignApp>, part: &str, nth: usize, choice: &str) {
     click_named_like(h, &[Role::ComboBox], part, nth);
+    // As in `pick`: the list's first pass has no entries.
+    steps(h, 3);
     let options = [Role::ListBoxOption, Role::MenuItem, Role::MenuItemRadio, Role::ListItem, Role::Row];
     let found: Vec<_> = h.query_all_by_label(choice).collect();
     let node = found
