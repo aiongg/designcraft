@@ -1,7 +1,7 @@
 //! Export Images: the form, what it hands to the export, and what the export reports back. The draft's parameters are
 //! `image_export_params`' in the parent module, with the Draw Area round trip.
 
-use super::frame_forms::{captioned, field, select};
+use super::frame_forms::{captioned, field};
 use super::framework::Form;
 use super::{Dialog, checked_image_export_params, image_export_params};
 use crate::DesignApp;
@@ -9,10 +9,11 @@ use craft_theme::variant::Tone;
 use craft_ui_panels::sections::GroupBox;
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
-use craft_ui_widgets::contract::{Bind, Politeness, Props as _, Scroll, Show as _, ShowContainer as _, Sizing, announce};
+use craft_ui_widgets::contract::{Bind, Entry, Politeness, Props as _, Scroll, Show as _, ShowContainer as _, Sizing, announce};
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::form::FieldGroup;
 use craft_ui_widgets::layout_components::{Row, Stack};
+use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::text::TextField;
 use designcraft_geom::units::format_measure_prec;
 use egui::Ui;
@@ -67,6 +68,22 @@ fn check(ui: &mut Ui, d: &mut Dialog, key: &str, label: String, off: Option<Stri
         check = check.description(why.clone()).tooltip(why);
     }
     if let Some(next) = check.show(ui).events.committed().copied().filter(|next| *next != on) {
+        d.fields.insert(key.into(), json!(next));
+    }
+}
+
+/// A picker over the draft string of `key`, from `options` as (value, caption), `off` with the reason it can't be used.
+fn select(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, options: &[(String, String)], off: Option<String>) {
+    let now = d.s(key);
+    let entries: Vec<Entry<String>> = options.iter().map(|(value, caption)| Entry::new(value.clone(), caption.clone())).collect();
+    let mut picker = Select::new(label.to_owned(), Bind::given(now.clone()), &entries)
+        .keeps_name(true)
+        .id_salt(("image_export_select", key))
+        .enabled(off.is_none());
+    if let Some(why) = off {
+        picker = picker.description(why.clone()).tooltip(why);
+    }
+    if let Some(next) = picker.show(ui).events.committed().cloned().filter(|next| *next != now) {
         d.fields.insert(key.into(), json!(next));
     }
 }
@@ -144,7 +161,7 @@ fn export_group(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, tr: &impl Fn(&str)
     let lang = app.ui.language.as_str();
     FieldGroup::new(tr("Export")).id_salt("image_export_general_fields").show(ui, |ui, _| {
         let formats = captioned(lang, &[("jpeg", "JPEG"), ("png", "PNG"), ("tiff", "TIFF")]);
-        field(ui, &tr("Format:"), "format", |ui| select(ui, d, "format", &tr("Format:"), &formats, true));
+        field(ui, &tr("Format:"), "format", |ui| select(ui, d, "format", &tr("Format:"), &formats, None));
     });
     let now = part(d);
     let has_selection = super::has_image_export_selection(app);
@@ -185,7 +202,7 @@ fn export_group(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, tr: &impl Fn(&str)
     check(ui, d, "spreads", tr("Spreads"), off);
     FieldGroup::new(tr("Suffix")).id_salt("image_export_suffix_fields").show(ui, |ui, _| {
         let choices = captioned(lang, &[("page", "Page Number"), ("number", "Incremental Numbers"), ("size", "Page Size"), ("custom", "Custom")]);
-        field(ui, &tr("Suffix:"), "suffix_choice", |ui| select(ui, d, "suffixChoice", &tr("Suffix:"), &choices, true));
+        field(ui, &tr("Suffix:"), "suffix_choice", |ui| select(ui, d, "suffixChoice", &tr("Suffix:"), &choices, None));
         if d.s("suffixChoice") == "custom" {
             field(ui, &tr("Custom Suffix:"), "suffix", |ui| entry(ui, d, "suffix", &tr("Custom Suffix:"), None, 16));
         }
@@ -225,12 +242,9 @@ fn image_group(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, tr: &impl Fn(&str) 
         let mut presets: Vec<(String, String)> = RESOLUTIONS.iter().map(|ppi| ((*ppi).to_owned(), format!("{ppi} ppi"))).collect();
         presets.push((FROM_IMAGES.into(), tr("Highest Placed Image")));
         let presets = with_custom(d, "ppi", presets, &tr("Custom: {value}"));
-        field(ui, &tr("Resolution:"), "resolution", |ui| select(ui, d, "ppi", &tr("Resolution:"), &presets, !custom_size));
-        let off = if custom_size {
-            Some(tr("The width and height set the size."))
-        } else {
-            (d.s("ppi") == FROM_IMAGES).then(|| tr("The placed images set the resolution."))
-        };
+        let sized = custom_size.then(|| tr("The width and height set the size."));
+        field(ui, &tr("Resolution:"), "resolution", |ui| select(ui, d, "ppi", &tr("Resolution:"), &presets, sized.clone()));
+        let off = sized.clone().or_else(|| (d.s("ppi") == FROM_IMAGES).then(|| tr("The placed images set the resolution.")));
         field(ui, &tr("Resolution (ppi):"), "ppi", |ui| entry(ui, d, "ppi", &tr("Resolution (ppi):"), off.clone(), NUMBER_CHARS));
     });
     Row::new().id_salt("image_export_custom_dims").show(ui, |ui, _| {
@@ -248,28 +262,31 @@ fn image_group(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, tr: &impl Fn(&str) 
         let spaces: &[(&str, &str)] =
             if format == "png" { &[("rgb", "RGB"), ("gray", "Gray")] } else { &[("rgb", "RGB"), ("cmyk", "CMYK"), ("gray", "Gray")] };
         let spaces = captioned(lang, spaces);
-        field(ui, &tr("Color Space:"), "colorSpace", |ui| select(ui, d, "colorSpace", &tr("Color Space:"), &spaces, true));
+        field(ui, &tr("Color Space:"), "colorSpace", |ui| select(ui, d, "colorSpace", &tr("Color Space:"), &spaces, None));
         let jpeg = only("jpeg", "Only a JPEG has a quality.");
         let qualities = with_custom(d, "quality", captioned(lang, &QUALITIES), &tr("Custom: {value}"));
-        field(ui, &tr("Quality:"), "quality_preset", |ui| select(ui, d, "quality", &tr("Quality:"), &qualities, jpeg.is_none()));
+        field(ui, &tr("Quality:"), "quality_preset", |ui| select(ui, d, "quality", &tr("Quality:"), &qualities, jpeg.clone()));
         field(ui, &tr("Quality (1-100):"), "quality", |ui| entry(ui, d, "quality", &tr("Quality (1-100):"), jpeg.clone(), NUMBER_CHARS));
+        let method = only("jpeg", "Only a JPEG has a format method.");
         let methods = captioned(lang, &[("baseline", "Baseline"), ("progressive", "Progressive")]);
-        field(ui, &tr("Format Method:"), "jpegFormat", |ui| select(ui, d, "jpegFormat", &tr("Format Method:"), &methods, format == "jpeg"));
+        field(ui, &tr("Format Method:"), "jpegFormat", |ui| select(ui, d, "jpegFormat", &tr("Format Method:"), &methods, method.clone()));
+        let packing = only("tiff", "Only a TIFF has this compression.");
         let packings = captioned(lang, &[("none", "None"), ("lzw", "LZW"), ("zip", "ZIP"), ("packbits", "PackBits")]);
         field(ui, &tr("TIFF Compression:"), "compression", |ui| {
-            select(ui, d, "compression", &tr("TIFF Compression:"), &packings, format == "tiff");
+            select(ui, d, "compression", &tr("TIFF Compression:"), &packings, packing.clone());
         });
     });
 }
 
 fn options_group(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, tr: &impl Fn(&str) -> String) {
     let (format, space) = (d.s("format"), d.s("colorSpace"));
+    let settings = app.session.active().map(|st| designcraft_color::cms::for_document(&st.doc.color_profiles));
     let no_profile = match (format.as_str(), space.as_str()) {
         (_, "gray") => Some(tr("Gray images carry no profile.")),
         ("png", _) => Some(tr("A PNG is always marked as sRGB.")),
+        (_, "cmyk") if settings.as_ref().is_none_or(|cms| cms.cmyk_icc_profile().is_none()) => Some(tr("The working CMYK space has no profile.")),
         _ => None,
     };
-    let settings = app.session.active().map(|st| designcraft_color::cms::for_document(&st.doc.color_profiles));
     let profile = match space.as_str() {
         "cmyk" => settings.map(|cms| cms.settings().cmyk.clone()).unwrap_or_default(),
         _ => designcraft_color::cms::SRGB.to_owned(),
@@ -419,17 +436,12 @@ fn export(app: &mut DesignApp, mut d: Dialog, mut params: Value) -> Result<Value
 #[cfg(not(target_arch = "wasm32"))]
 fn report(app: &mut DesignApp, ended: crate::export_jobs::ExportDone) {
     let crate::export_jobs::ExportEnd::Written(result) = ended.end else { return };
-    let skipped = result["skippedHidden"].as_u64().unwrap_or(0);
-    if skipped == 0 && result["warnings"].as_array().is_some_and(|w| !w.is_empty()) {
-        return;
+    // Warnings in the status line stay, unless pages were left out as well.
+    let warned = result["warnings"].as_array().is_some_and(|w| !w.is_empty());
+    if !warned || result["skippedHidden"].as_u64().is_some_and(|n| n > 0) {
+        let said = crate::menus::image_export_summary(app, &result);
+        app.status(said);
     }
-    let files = result["files"].as_array().map_or(0, Vec::len);
-    let mut said = crate::i18n::tr(&app.ui.language, "Exported {count} image file(s)").replace("{count}", &files.to_string());
-    if skipped > 0 {
-        let left_out = crate::i18n::tr(&app.ui.language, "{n} pages on hidden spreads were left out.").replace("{n}", &skipped.to_string());
-        said = format!("{said}. {left_out}");
-    }
-    app.status(said);
 }
 
 #[cfg(test)]
@@ -464,8 +476,15 @@ mod tests {
         assert!(!kit::disabled(&h, combo, "Quality:", 0));
         kit::pick(&mut h, "Format:", "TIFF");
         assert!(!kit::disabled(&h, CHECK, "Transparent background", 0) && !kit::disabled(&h, combo, "TIFF Compression:", 0));
-        assert!(kit::disabled(&h, combo, "Quality:", 0));
         assert!(kit::disabled(&h, CHECK, "Simulate Overprint", 0));
+        for (roles, label) in [(combo, "Quality:"), (combo, "Format Method:"), (combo, "Resolution:")] {
+            if label == "Resolution:" {
+                kit::type_and_commit(&mut h, "Width (px):", 0, "400");
+            }
+            assert!(kit::disabled(&h, roles, label, 0), "{label}");
+            let node = h.query_all_by_label(label).find(|n| roles.contains(&n.accesskit_node().role())).unwrap();
+            assert!(node.accesskit_node().description().is_some_and(|why| !why.is_empty()), "{label} says why it is off");
+        }
 
         // Range starts as every page, written out.
         kit::click(&mut h, RADIO, "Range", 0);
