@@ -1,5 +1,7 @@
 //! The Links panel in a window of its own: the real panel, pointer and keys, with documents held in memory.
 
+use super::menu::{Actions, Entry, Part, Run};
+use super::rows::Model;
 use super::*;
 use designcraft_doc::{Asset, AssetData, AssetId, Content, Graphic, ItemId, Storage, StoryId, TextFileLink};
 use egui::accesskit::Role;
@@ -106,24 +108,7 @@ fn install_arabic_fixture(ctx: &egui::Context, language: &str) {
     let face = db.face(family, "Regular");
     assert!(face.family.eq_ignore_ascii_case(family), "the named fixture must resolve to {family}, not {}", face.family);
     assert!(!face.is_placeholder() && face.covers('\u{0627}'), "the Arabic face must contain a real alef glyph");
-    for key in [
-        "Name",
-        "Status",
-        "Page",
-        "Choose a link.",
-        "Relink…",
-        "Go To",
-        "Update",
-        "Unlink",
-        "Embed",
-        "Unembed…",
-        "Relink to Folder…",
-        "Embedded",
-        "Missing",
-        "No placed graphics.",
-        "Copy the file into the document",
-        "Keep the graphic in a file and link to it",
-    ] {
+    for key in ["Name", "Status", "Page", "Relink…", "Go To Link", "Update Link", "Embedded", "Missing", "No placed graphics."] {
         for c in crate::i18n::tr(language, key).chars().filter(|c| designcraft_fonts::is_rtl(*c) && c.is_alphabetic()) {
             assert!(face.covers(c), "{family} lacks the real glyph U+{:04X} from {key}", u32::from(c));
         }
@@ -142,12 +127,19 @@ fn install_arabic_fixture(ctx: &egui::Context, language: &str) {
 }
 
 /// Real production panel, runtime hooks and input hook, but no desktop window or native chooser.
-fn harness(mut app: DesignApp) -> Harness<'static, DesignApp> {
+fn harness(app: DesignApp) -> Harness<'static, DesignApp> {
+    harness_of(app, vec2(500.0, 700.0), |app, ui| {
+        let _ = craft_ui_widgets::runtime::inspect::record(ui, region(), |ui| links_panel(app, ui));
+    })
+}
+
+/// [`harness`] around what `show` draws, in a window of `size`.
+fn harness_of(mut app: DesignApp, size: egui::Vec2, show: fn(&mut DesignApp, &mut egui::Ui)) -> Harness<'static, DesignApp> {
     let ctx = egui::Context::default();
     app.install_framework(&ctx);
     let mut ready = false;
     let mut locale_fonts_ready = false;
-    let mut h = Harness::builder().with_context(ctx).with_size(vec2(500.0, 700.0)).build_ui_state(
+    let mut h = Harness::builder().with_context(ctx).with_size(size).build_ui_state(
         move |ui, app: &mut DesignApp| {
             if !ready {
                 crate::theme::install_fonts(ui.ctx(), &app.ui.language);
@@ -162,7 +154,7 @@ fn harness(mut app: DesignApp) -> Harness<'static, DesignApp> {
                     return;
                 }
             }
-            let _ = craft_ui_widgets::runtime::inspect::record(ui, region(), |ui| links_panel(app, ui));
+            show(app, ui);
             crate::dialogs::show(app, ui.ctx());
         },
         app,
@@ -189,13 +181,17 @@ fn idle(h: &mut Harness<'_, DesignApp>, frames: usize) {
     }
 }
 
-fn click_at(h: &mut Harness<'_, DesignApp>, rect: egui::Rect) {
+fn press_at(h: &mut Harness<'_, DesignApp>, rect: egui::Rect, button: PointerButton) {
     let pos = rect.center();
     frame(h, Some(Event::PointerMoved(pos)));
     for pressed in [true, false] {
-        frame(h, Some(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }));
+        frame(h, Some(Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE }));
     }
     idle(h, 3);
+}
+
+fn click_at(h: &mut Harness<'_, DesignApp>, rect: egui::Rect) {
+    press_at(h, rect, PointerButton::Primary);
 }
 
 fn click(h: &mut Harness<'_, DesignApp>, label: &str) {
@@ -224,6 +220,50 @@ fn pick(h: &mut Harness<'_, DesignApp>, name: &str) {
     click_at(h, rect);
 }
 
+/// A row of the open menu, as a person and a screen reader find it.
+#[derive(Debug)]
+struct MenuRow {
+    rect: egui::Rect,
+    disabled: bool,
+    focused: bool,
+    description: String,
+}
+
+/// The row `label` of the open menu. A menu that is closing keeps its rows under a hidden node while it fades.
+fn menu_row(h: &Harness<'_, DesignApp>, label: &str) -> Option<MenuRow> {
+    let shown = |node: &egui_kittest::Node<'_>| {
+        let mut at = Some(node.accesskit_node());
+        while let Some(node) = at {
+            if node.is_hidden() {
+                return false;
+            }
+            at = node.parent();
+        }
+        true
+    };
+    let row = |node: &egui_kittest::Node<'_>| matches!(node.accesskit_node().role(), Role::MenuItem | Role::MenuItemCheckBox);
+    h.query_all_by_label(label).find(|node| row(node) && shown(node)).map(|node| MenuRow {
+        rect: node.rect(),
+        disabled: node.accesskit_node().is_disabled(),
+        focused: node.is_focused(),
+        description: node.accesskit_node().description().unwrap_or_default(),
+    })
+}
+
+/// Opens the menu of the row whose name starts with `name`.
+fn open_row_menu(h: &mut Harness<'_, DesignApp>, name: &str) {
+    let rect = row(h, name);
+    press_at(h, rect, PointerButton::Secondary);
+}
+
+/// Chooses `label` in the menu of the row whose name starts with `name`.
+fn choose(h: &mut Harness<'_, DesignApp>, name: &str, label: &str) {
+    open_row_menu(h, name);
+    let item = menu_row(h, label).unwrap_or_else(|| panic!("no row {label}"));
+    assert!(!item.disabled, "{label}: {}", item.description);
+    click_at(h, item.rect);
+}
+
 fn header(h: &Harness<'_, DesignApp>, title: &str) -> Option<egui::Rect> {
     h.query_all_by_role_and_label(Role::ColumnHeader, title).next().map(|n| n.rect())
 }
@@ -249,7 +289,12 @@ fn key(h: &mut Harness<'_, DesignApp>, key: Key) {
 
 fn button(h: &Harness<'_, DesignApp>, label: &str) -> craft_ui_widgets::runtime::inspect::Element {
     let record = craft_ui_widgets::runtime::inspect::recorded(&h.ctx, region()).unwrap();
-    record.elements.iter().find(|e| e.component == "Button" && e.facts.as_ref().and_then(|f| f.name.as_deref()) == Some(label)).unwrap().clone()
+    record
+        .elements
+        .iter()
+        .find(|e| matches!(e.component, "Button" | "IconButton") && e.facts.as_ref().and_then(|f| f.name.as_deref()) == Some(label))
+        .unwrap()
+        .clone()
 }
 
 fn undo(app: &DesignApp) -> usize {
@@ -271,7 +316,7 @@ fn ui223_links_empty_list_drops_the_selected_link_before_undo_restores_it() {
     let (app, items, assets) = graphics();
     let mut h = harness(app);
     pick(&mut h, "photo.svg — studio-b");
-    assert!(!button(&h, "Go To").facts.as_ref().unwrap().disabled);
+    assert!(!button(&h, "Go To Link").facts.as_ref().unwrap().disabled);
 
     let deleted = h.state_mut().run("edit.clear", json!({"ids": items})).unwrap();
     assert_eq!(deleted["deleted"], 3);
@@ -280,11 +325,11 @@ fn ui223_links_empty_list_drops_the_selected_link_before_undo_restores_it() {
     h.state_mut().run("edit.undo", json!({})).unwrap();
     idle(&mut h, 3);
     assert_eq!(rows(&h).len(), 3, "the same links have returned");
-    assert!(h.query_by_label("Choose a link.").is_some(), "the empty list retired the old selection");
-    assert!(h.query_by_label("Go To").is_none(), "restoring the links does not select one");
+    assert!(picked(&h).is_empty() && h.query_by_label("1 selected").is_none(), "the empty list retired the old selection");
+    assert!(button(&h, "Go To Link").facts.as_ref().unwrap().disabled, "restoring the links does not select one");
 
     pick(&mut h, "photo.svg — studio-b");
-    let go = button(&h, "Go To");
+    let go = button(&h, "Go To Link");
     click_at(&mut h, go.rect);
     assert_last_command(h.state(), "links.goTo", json!({"item": items[1].0}));
 }
@@ -296,7 +341,7 @@ fn ui223_links_pointer_go_to_preserves_same_named_asset_identity() {
     pick(&mut h, "photo.svg — studio-b");
     let steps = undo(h.state());
     let count = command_count(h.state(), "links.goTo");
-    let go = button(&h, "Go To");
+    let go = button(&h, "Go To Link");
     assert!(!go.facts.as_ref().unwrap().disabled);
     click_at(&mut h, go.rect);
     assert_last_command(h.state(), "links.goTo", json!({"item": items[1].0}));
@@ -307,7 +352,7 @@ fn ui223_links_pointer_go_to_preserves_same_named_asset_identity() {
     idle(&mut h, 5);
     assert_eq!(h.state().session.journal, journal, "idle never replays the click");
     pick(&mut h, "photo.svg — studio-a");
-    click(&mut h, "Go To");
+    click(&mut h, "Go To Link");
     assert_eq!(h.state().session.active().unwrap().selection.items, vec![items[0]]);
 }
 
@@ -318,7 +363,7 @@ fn ui223_links_chosen_row_follows_the_canvas_selection() {
     pick(&mut h, "photo.svg — studio-a");
     h.state_mut().session.active_mut().unwrap().selection.items = vec![items[1]];
     idle(&mut h, 3);
-    click(&mut h, "Go To");
+    click(&mut h, "Go To Link");
     assert_last_command(h.state(), "links.goTo", json!({"item": items[1].0}));
 }
 
@@ -330,9 +375,13 @@ fn ui223_links_missing_graphic_update_and_embed_are_inert() {
     let before = Arc::clone(&h.state().session.active().unwrap().doc);
     let journal = h.state().session.journal.clone();
     let steps = undo(h.state());
-    for label in ["Update", "Embed"] {
-        let disabled = button(&h, label);
-        assert!(disabled.facts.as_ref().unwrap().disabled, "{label}");
+    let update = button(&h, "Update Link");
+    assert!(update.facts.as_ref().unwrap().disabled);
+    click_at(&mut h, update.rect);
+    open_row_menu(&mut h, "photo.svg — studio-b");
+    for label in ["Update Link", "Embed Link"] {
+        let disabled = menu_row(&h, label).unwrap();
+        assert!(disabled.disabled && disabled.description.contains("missing"), "{label} says why: {disabled:?}");
         click_at(&mut h, disabled.rect);
     }
     idle(&mut h, 5);
@@ -409,24 +458,24 @@ fn ui223_links_file_story_unlink_uses_story_payload_and_one_undo() {
     }
     let mut h = harness(app);
     pick(&mut h, "chapter.txt — studio-b");
-    assert!(!button(&h, "Update").facts.as_ref().unwrap().disabled, "text can always be imported again");
+    assert!(!button(&h, "Update Link").facts.as_ref().unwrap().disabled, "text can always be imported again");
     let before_update = undo(h.state());
-    click(&mut h, "Update");
+    click(&mut h, "Update Link");
     assert_last_command(h.state(), "links.update", json!({"story": stories[1].0}));
     assert_eq!(undo(h.state()), before_update, "a missing source is not a document edit");
     assert_eq!(text(h.state(), stories[1]), "Layout edits");
     assert!(h.state().ui.dialog.is_none(), "a missing source does not replace edited text");
     let steps = undo(h.state());
-    let count = command_count(h.state(), "links.embed");
-    click(&mut h, "Unlink");
-    assert_last_command(h.state(), "links.embed", json!({"story": stories[1].0}));
+    let count = command_count(h.state(), "links.unlink");
+    choose(&mut h, "chapter.txt — studio-b", "Unlink");
+    assert_last_command(h.state(), "links.unlink", json!({"story": stories[1].0}));
     let doc = &h.state().session.active().unwrap().doc;
     assert!(doc.story(stories[0]).unwrap().file_link.is_some());
     assert!(doc.story(stories[1]).unwrap().file_link.is_none());
     assert_eq!(text(h.state(), stories[1]), "Layout edits");
     assert_eq!(undo(h.state()), steps + 1);
     idle(&mut h, 5);
-    assert_eq!(command_count(h.state(), "links.embed"), count + 1);
+    assert_eq!(command_count(h.state(), "links.unlink"), count + 1);
     h.state_mut().run("edit.undo", json!({})).unwrap();
     assert_eq!(h.state().session.active().unwrap().doc.story(stories[1]).unwrap().file_link.as_ref().unwrap().path, "studio-b/chapter.txt");
 }
@@ -436,15 +485,17 @@ fn ui223_links_cancelled_relink_folder_and_unembed_leave_document_unchanged() {
     let (app, _, assets) = graphics();
     let mut h = harness(app);
     pick(&mut h, "embedded.svg");
-    for label in ["Relink…", "Relink to Folder…", "Unembed…"] {
+    // The footer replaces a file, and this graphic has none; the menu links it to one.
+    assert!(button(&h, "Relink…").facts.as_ref().unwrap().disabled);
+    for label in ["Relink…", "Relink to Folder…", "Unembed Link"] {
         let before = Arc::clone(&h.state().session.active().unwrap().doc);
         let journal = h.state().session.journal.clone();
         let status = h.state().ui.status.clone();
         let steps = undo(h.state());
-        click(&mut h, label);
+        choose(&mut h, "embedded.svg", label);
         assert_eq!(h.state().file_dialogs.queued(), 1, "{label} asks, not writes");
         let asked_status = h.state().ui.status.clone();
-        if label == "Unembed…" {
+        if label == "Unembed Link" {
             // Existing app.run reports the failed original-file attempt before asking for
             // a folder. Cancel must not erase that truthful message or report a success.
             assert!(asked_status.contains("its original file is missing or has changed"), "{asked_status}");
@@ -486,7 +537,7 @@ fn ui223_links_localized_actions_keep_asset_identity() {
     for language in ["fr", "ar"] {
         let (mut app, items, assets) = graphics();
         app.ui.language = language.into();
-        let label = crate::i18n::tr(language, "Go To").to_owned();
+        let label = crate::i18n::tr(language, "Go To Link").to_owned();
         let mut h = harness(app);
         pick(&mut h, "photo.svg — studio-b");
         let go = button(&h, &label);
@@ -521,8 +572,8 @@ fn ui_links_headers_sort_the_list_and_leave_the_document_alone() {
     let selected = picked(&h);
     press_header(&mut h, "Name");
     assert_eq!(picked(&h), selected);
-    assert!(!button(&h, "Go To").facts.as_ref().unwrap().disabled);
-    click(&mut h, "Go To");
+    assert!(!button(&h, "Go To Link").facts.as_ref().unwrap().disabled);
+    click(&mut h, "Go To Link");
     assert_eq!(h.state().session.active().unwrap().selection.items.len(), 1);
 
     assert!(Arc::ptr_eq(&h.state().session.active().unwrap().doc, &before), "sorting is panel state, not an edit");
@@ -619,30 +670,238 @@ fn ui_links_update_all_reloads_every_modified_link_in_one_undo_step() {
     }
     let text = |app: &DesignApp, s: StoryId| app.session.active().unwrap().doc.story(s).unwrap().text.clone();
     let mut h = harness(app);
-    let wait = |h: &mut Harness<'_, DesignApp>, enabled: bool| {
-        for _ in 0..400 {
-            idle(h, 1);
-            if button(h, "Update All").facts.as_ref().unwrap().disabled != enabled {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        panic!("Update All never became {}", if enabled { "enabled" } else { "disabled" });
-    };
+    wait_for_status(&mut h, "Modified", 0);
+    open_row_menu(&mut h, "one.txt");
+    let nothing = menu_row(&h, "Update All Links").unwrap();
+    assert!(nothing.disabled && !nothing.description.is_empty(), "{nothing:?}");
+    key(&mut h, Key::Escape);
     for name in ["one.txt", "two.txt"] {
         std::fs::write(dir.join(name), "After the render").unwrap();
     }
-    // The file check polls; wake it as the window coming back to the front does.
-    h.state_mut().links_worker.note_focus(egui::ViewportId::ROOT, false);
-    wait(&mut h, true);
+    wait_for_status(&mut h, "Modified", 2);
 
     let steps = undo(h.state());
-    click(&mut h, "Update All");
+    choose(&mut h, "one.txt", "Update All Links");
     assert_last_command(h.state(), "links.update", json!({}));
     assert!(stories.iter().all(|s| text(h.state(), *s) == "After the render"));
     assert_eq!(undo(h.state()), steps + 1, "every link updated in one step");
-    wait(&mut h, false);
+    wait_for_status(&mut h, "Modified", 0);
     h.state_mut().run("edit.undo", json!({})).unwrap();
     assert!(stories.iter().all(|s| text(h.state(), *s) == "Before"), "one undo restores them all");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Steps until `count` rows say `status` and none is still being checked. The file check polls: it is woken as the window
+/// coming back to the front does.
+fn wait_for_status(h: &mut Harness<'_, DesignApp>, status: &str, count: usize) {
+    h.state_mut().links_worker.note_focus(egui::ViewportId::ROOT, false);
+    for _ in 0..400 {
+        idle(h, 1);
+        let shown = rows(h);
+        if shown.iter().filter(|row| row.contains(status)).count() == count && !shown.iter().any(|row| row.contains("Checking")) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("never {count} rows {status}: {:?}", rows(h));
+}
+
+/// A bitmap `side` pixels wide, too large to be kept in the document when it is placed.
+fn png(side: u32, shade: u8) -> Vec<u8> {
+    let pixels = vec![shade; (side * side * 4) as usize];
+    crate::tests::past_auto_embed(&designcraft_render::Rendered { width: side, height: side, pixels }.to_png())
+}
+
+/// A document with a graphic placed from each of the files `names` of `dir`, 10 pixels wide and written here.
+fn placed(dir: &std::path::Path, names: &[&str]) -> (DesignApp, Vec<ItemId>, Vec<AssetId>) {
+    let mut app = app();
+    let (mut items, mut assets) = (Vec::new(), Vec::new());
+    for (index, name) in names.iter().enumerate() {
+        let path = dir.join(name);
+        std::fs::write(&path, png(10, 40 + 30 * index as u8)).unwrap();
+        let placed = app.run("file.place", json!({"path": path.to_string_lossy(), "spread": 0})).unwrap();
+        items.push(ItemId(placed["id"].as_u64().unwrap()));
+        assets.push(AssetId(placed["asset"].as_u64().unwrap()));
+    }
+    (app, items, assets)
+}
+
+fn pixels(app: &DesignApp, asset: AssetId) -> Option<(u32, u32)> {
+    app.session.active().unwrap().doc.assets[&asset].pixels
+}
+
+#[test]
+fn links_update_takes_only_the_modified_of_the_selected_rows_in_one_undo_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _, assets) = placed(dir.path(), &["one.png", "two.png", "same.png", "gone.png"]);
+    let mut h = harness(app);
+    for name in ["one.png", "two.png"] {
+        std::fs::write(dir.path().join(name), png(20, 200)).unwrap();
+    }
+    std::fs::remove_file(dir.path().join("gone.png")).unwrap();
+    wait_for_status(&mut h, "Modified", 2);
+    let doc = h.state().session.active().map(|st| (st.uid, st.identity_epoch)).unwrap();
+    h.state_mut().ui.lists.links.of(doc).set(assets.iter().copied().map(LinkKey::Asset).collect());
+    idle(&mut h, 3);
+
+    assert!(h.query_by_label("4 selected").is_some());
+    let _ = button(&h, "Relink to Folder…");
+    let steps = undo(h.state());
+    let before: Vec<_> = assets.iter().map(|asset| pixels(h.state(), *asset)).collect();
+    click(&mut h, "Update Link");
+    assert_last_command(h.state(), "links.update", json!({"assets": [assets[0].0, assets[1].0]}));
+    assert_eq!(undo(h.state()), steps + 1);
+    let changed: Vec<bool> = assets.iter().zip(&before).map(|(asset, before)| pixels(h.state(), *asset) != *before).collect();
+    assert_eq!(changed, [true, true, false, false]);
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    let after: Vec<_> = assets.iter().map(|asset| pixels(h.state(), *asset)).collect();
+    assert_eq!(after, before, "one undo takes both back");
+}
+
+#[test]
+fn links_update_of_graphics_and_an_edited_story_asks_before_anything_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _, assets) = placed(dir.path(), &["one.png"]);
+    let note = dir.path().join("note.txt");
+    std::fs::write(&note, "One").unwrap();
+    let placed = app.run("file.place", json!({"path": note.to_string_lossy(), "link": true, "rect": [72, 72, 300, 200]})).unwrap();
+    let story = StoryId(placed["story"].as_u64().unwrap());
+    app.run("story.setText", json!({"story": story.0, "text": "Mine"})).unwrap();
+    std::fs::write(&note, "From the file").unwrap();
+    std::fs::write(dir.path().join("one.png"), png(20, 200)).unwrap();
+    let before = pixels(&app, assets[0]);
+
+    menu::run(&mut app, Run::Update(json!({"assets": [assets[0].0], "stories": [story.0]})));
+    assert_eq!(app.ui.dialog.as_ref().map(|d| (d.id.as_str(), d.s("files"))), Some(("updateLink", "note.txt".to_owned())));
+    assert_eq!((text(&app, story).as_str(), pixels(&app, assets[0])), ("Mine", before));
+    crate::dialogs::confirm(&mut app).unwrap();
+    assert_eq!(text(&app, story), "From the file");
+    assert_ne!(pixels(&app, assets[0]), before);
+}
+
+#[test]
+fn links_unlink_on_one_placement_leaves_the_others_linked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, items, assets) = placed(dir.path(), &["one.png", "two.png"]);
+    let shown = |app: &DesignApp, item: ItemId| app.session.active().unwrap().doc.item(item).unwrap().graphic().unwrap().asset;
+    {
+        let doc = Arc::make_mut(&mut app.session.doc_mut().unwrap().doc);
+        let Content::Graphic(second) = &mut doc.item_mut(items[1]).unwrap().content else { panic!("a graphic") };
+        second.asset = assets[0];
+        doc.item_mut(items[1]).unwrap().name = "Logo".into();
+    }
+    let mut h = harness(app);
+    // The canvas selection opens the group.
+    h.state_mut().session.active_mut().unwrap().selection.items = vec![items[0]];
+    wait_for_status(&mut h, "Up to date", 1);
+    let steps = undo(h.state());
+    choose(&mut h, "Logo", "Unlink");
+    assert_last_command(h.state(), "links.unlink", json!({"item": items[1].0}));
+    assert_eq!(undo(h.state()), steps + 1);
+    let own = shown(h.state(), items[1]);
+    let doc = &h.state().session.active().unwrap().doc;
+    assert!(own != assets[0] && doc.assets[&own].link.is_none(), "the placement has a graphic of its own");
+    assert!(shown(h.state(), items[0]) == assets[0] && doc.assets[&assets[0]].link.is_some());
+}
+
+/// The row `id` of the menu for the rows `keys` of `values`, the last of which is the lead.
+fn entry(app: &mut DesignApp, values: &[Value], keys: &[LinkKey], id: &str) -> Entry {
+    let doc = app.session.active().map(|st| (st.uid, st.identity_epoch)).unwrap();
+    app.ui.lists.links.of(doc).set(keys.to_vec());
+    let model = Model::new(values, None, "");
+    let parts = Actions::of(app, Some(doc), values, &model).row_menu();
+    let mut entries = parts.into_iter().flat_map(|part| match part {
+        Part::Row(entry) => vec![entry],
+        Part::Submenu(_, entries) => entries,
+        Part::Rule => Vec::new(),
+    });
+    entries.find(|entry| entry.id == id).unwrap_or_else(|| panic!("no row {id}"))
+}
+
+#[test]
+fn links_actions_say_what_they_take_what_they_skip_and_why_they_are_disabled() {
+    let mut app = app();
+    let used = |id: u64, anchored: bool| json!({"id": id, "page": "1", "pageIndex": 0, "anchored": anchored});
+    let graphic = |id: u64, name: &str, status: &str, uses: Value| json!({"asset": id, "name": name, "status": status, "uses": uses});
+    let values = [
+        graphic(1, "twice.png", "modified", json!([used(11, false), used(12, true)])),
+        graphic(2, "fine.png", "ok", json!([used(21, false)])),
+        graphic(3, "gone.png", "missing", json!([used(31, false)])),
+        graphic(4, "pasted.png", "embedded", json!([used(41, false)])),
+        json!({"story": 5, "name": "text.txt", "status": "ok", "edited": true, "uses": [used(51, false)]}),
+    ];
+    let [twice, fine, gone, pasted] = [1, 2, 3, 4].map(|id| LinkKey::Asset(AssetId(id)));
+    let (free, anchored, story) = (LinkKey::Item(ItemId(11)), LinkKey::Item(ItemId(12)), LinkKey::Story(StoryId(5)));
+
+    // One placement: Relink and Unlink are its own, Update the graphic's, and it says so.
+    assert_eq!(entry(&mut app, &values, &[free], "relink").run, Ok(Run::Relink(free, Some(AssetId(1)))));
+    let update = entry(&mut app, &values, &[free], "update");
+    assert_eq!(update.run, Ok(Run::Update(json!({"asset": 1}))));
+    assert!(update.explanation().is_some_and(|text| text.contains("twice.png")), "{update:?}");
+    for id in ["relink", "unlink"] {
+        let refused = entry(&mut app, &values, &[anchored], id);
+        assert!(refused.run.as_ref().is_err_and(|reason| reason.contains("anchored")), "{refused:?}");
+    }
+
+    // Several rows, text among them.
+    let update = entry(&mut app, &values, &[fine, twice, gone, story], "update");
+    assert_eq!(update.run, Ok(Run::Update(json!({"assets": [1], "stories": [5]}))));
+    assert!(update.explanation().is_some_and(|text| text.contains("2 of the 4")), "{update:?}");
+    assert!(entry(&mut app, &values, &[fine, gone, pasted], "update").run.is_err());
+    let unlink = entry(&mut app, &values, &[fine, gone], "unlink");
+    assert_eq!(unlink.run, Ok(Run::Unlink { key: gone, ask: Some("gone.png".to_owned()) }), "only a preview would be kept");
+
+    // Embed or Unembed goes by the lead and takes the graphics stored that way.
+    let embed = entry(&mut app, &values, &[pasted, gone, fine], "embed");
+    assert!(matches!(&embed.run, Ok(Run::Command { id: "links.embed", params, .. }) if *params == json!({"asset": 2})), "{embed:?}");
+    assert_eq!(entry(&mut app, &values, &[fine, gone, pasted], "unembed").run, Ok(Run::Unembed(vec![4])));
+
+    // An embedded graphic has no path to copy, and only a graphic has file information.
+    assert!(entry(&mut app, &values, &[pasted], "copy_full").run.is_err_and(|reason| reason.contains("no file path")));
+    let copy = entry(&mut app, &values, &[fine, story, pasted], "copy_full");
+    assert!(copy.run.is_ok() && copy.explanation().is_some_and(|text| text.contains("1 of the 3")), "{copy:?}");
+    assert!(entry(&mut app, &values, &[fine, story], "file_info").run.is_err());
+
+    // A browser hands over a file for a whole graphic only.
+    app.services.open_async = Some(Box::new(|_| {}));
+    assert!(entry(&mut app, &values, &[free], "relink").run.is_err());
+    assert!(entry(&mut app, &values, &[twice], "relink").run.is_ok());
+}
+
+#[test]
+fn links_panel_menu_opens_by_key_runs_a_row_and_gives_the_focus_back() {
+    use craft_ui_widgets::runtime::focus::{self, FocusTarget};
+    let (mut app, _, _) = graphics();
+    app.ui.dock_tab = "links".into();
+    app.session.active_mut().unwrap().selection.items.clear();
+    let mut h = harness_of(app, vec2(1280.0, 800.0), |app, ui| {
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| crate::panel_docking::show(app, ui));
+    });
+    idle(&mut h, 6);
+    assert!(h.query_by_role_and_label(Role::Button, "Links Panel Menu").is_some());
+    let opener = egui::Id::unique("designcraft-links-panel-menu");
+    focus::request(&h.ctx, FocusTarget::Id(opener));
+    idle(&mut h, 3);
+
+    const SEARCH: &str = "Search for Missing Links in the Chosen Folder";
+    key(&mut h, Key::Enter);
+    assert!(menu_row(&h, SEARCH).is_some(), "Enter opens the menu");
+    let nothing = menu_row(&h, "Go To Link").unwrap();
+    assert!(nothing.disabled && !nothing.description.is_empty(), "nothing is selected: {nothing:?}");
+    key(&mut h, Key::Escape);
+    idle(&mut h, 6);
+    assert!(menu_row(&h, SEARCH).is_none() && focus::has(&h.ctx, opener), "Escape closes it and the button has the focus");
+
+    key(&mut h, Key::Enter);
+    for _ in 0..20 {
+        if menu_row(&h, SEARCH).unwrap().focused {
+            break;
+        }
+        key(&mut h, Key::ArrowDown);
+    }
+    let before = h.state().ui.relink_search_folder;
+    key(&mut h, Key::Enter);
+    idle(&mut h, 6);
+    assert_eq!(h.state().ui.relink_search_folder, !before);
+    assert!(menu_row(&h, SEARCH).is_none() && focus::has(&h.ctx, opener), "a row closes the menu and the button has the focus");
 }

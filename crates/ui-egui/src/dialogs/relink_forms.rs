@@ -1,5 +1,5 @@
 //! Relink File Extension (`relinkExtension`) and the question before unlinking a missing graphic
-//! (`unlinkMissing`), both from the Links panel's Link Options menu, and the status lines of the
+//! (`unlinkMissing`), both from the Links panel's menus, and the status lines of the
 //! relinks the Links panel starts.
 //!
 //! Relink File Extension relinks the chosen graphic, or every graphic whose file has the chosen
@@ -10,6 +10,7 @@
 use super::Dialog;
 use super::framework::Form;
 use crate::DesignApp;
+use crate::panels::properties::LinkKey;
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::{Shade, Text};
@@ -65,10 +66,10 @@ pub(crate) fn open_relink_extension(app: &mut DesignApp, p: &Value) -> Result<Va
     Ok(json!({"asset": asset}))
 }
 
-/// The question before graphic `asset` of document `uid`, named `name`, is unlinked while its
-/// file is missing.
-pub(crate) fn unlink_question(uid: u64, asset: u64, name: &str) -> Dialog {
-    Dialog::new(UNLINK_MISSING, json!({"uid": uid, "asset": asset, "name": name}))
+/// The question before the graphic or placement `key` of document `uid`, whose file `name` is
+/// missing, is unlinked.
+pub(crate) fn unlink_question(uid: u64, key: LinkKey, name: &str) -> Dialog {
+    Dialog::new(UNLINK_MISSING, json!({"uid": uid, "target": key.selector(), "name": name}))
 }
 
 /// `Err` when another document than the one dialog `d` was opened over (its `uid`) is active:
@@ -184,18 +185,18 @@ pub(crate) fn confirm_extension(app: &mut DesignApp, d: Dialog) -> Result<Value,
 
 /// The unlink question's Unlink: the graphic keeps its preview in the document.
 pub(crate) fn confirm_unlink(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
-    let Some(asset) = d.fields.get("asset").and_then(Value::as_u64) else { return Ok(Value::Null) };
+    let Some(target) = d.fields.get("target").cloned() else { return Ok(Value::Null) };
     if let Err(e) = same_document(app, &d) {
         app.status(e.clone());
         return Err(e);
     }
-    run_unlink(app, asset)
+    run_unlink(app, target)
 }
 
-/// `links.unlink {asset}`; its warning (a missing file's preview kept) or its error goes to the
+/// `links.unlink` for `target`, `{asset}`, `{item}` or `{story}`; its warning (a missing file's preview kept) or its error goes to the
 /// status line.
-pub(crate) fn run_unlink(app: &mut DesignApp, asset: u64) -> Result<Value, String> {
-    let r = app.run("links.unlink", json!({"asset": asset})).inspect_err(|e| app.status_error("Unlink", e))?;
+pub(crate) fn run_unlink(app: &mut DesignApp, target: Value) -> Result<Value, String> {
+    let r = app.run("links.unlink", target).inspect_err(|e| app.status_error("Unlink", e))?;
     if let Some(warning) = r["warning"].as_str() {
         app.status(warning.to_owned());
     }

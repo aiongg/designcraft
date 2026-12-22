@@ -2,6 +2,8 @@ use super::{DesignApp, FIELD_H, Tokens, Value, block, divider, json, sel_info, s
 use crate::app::file_dialogs::Bound;
 
 mod columns;
+mod footer;
+pub(crate) mod menu;
 mod navigate;
 mod rows;
 mod state;
@@ -11,33 +13,8 @@ mod tests;
 pub(crate) use state::show_placement;
 pub use state::{LinkKey, LinksViews, RowSize};
 
-/// Whether a Links action button was activated.
-struct LinkButton {
-    clicked: bool,
-}
-
-/// A Links action: `(kind, id, action)` names its target (an asset, a story, the document) and what it does.
-type LinkAction<'a> = (&'a str, u64, &'a str);
-
-/// A Links action button labelled `label` (translated here), tipped `tip` (translated by the caller) when given.
-fn link_button(app: &DesignApp, ui: &mut egui::Ui, key: LinkAction<'_>, label: &str, tip: Option<&str>, enabled: bool) -> LinkButton {
-    let (kind, target, action) = key;
-    // Keep document and actual asset/story identity explicit, independent of translated labels.
-    let uid = app.session.active().map(|st| st.uid);
-    let id = ui.make_persistent_id(("links_action", uid, (kind, target), action));
-    let label = crate::i18n::tr(&app.ui.language, label);
-    use craft_ui_widgets::contract::{Props as _, Show as _};
-    let mut button = craft_ui_widgets::buttons::Button::new(label.to_owned()).id(id).enabled(enabled);
-    if let Some(tip) = tip {
-        button = button.tooltip(tip.to_owned());
-    }
-    let out = button.show(ui);
-    // SDK activation is authoritative: egui's extra click rule need not match it.
-    LinkButton { clicked: out.clicked() }
-}
-
 /// Links: status (missing / modified / embedded), page and effective resolution of every placed
-/// graphic and linked text file; Relink, Go To Link, Update Link, Embed Link for the chosen row.
+/// graphic and linked text file, and what can be done with the selected ones.
 pub fn links_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
     // The installed runtime owns Escape and exposes it as an untaken window Cancel, so
     // egui's raw key_pressed no longer sees it. Give only our existing confirmation that
@@ -102,208 +79,31 @@ fn link_rows(app: &mut DesignApp, ui: &egui::Ui) -> Option<(std::sync::Arc<Vec<V
     Some((rows, unavailable))
 }
 
-/// The Links actions under the list: Relink…, Go To, Update and Embed (or Unlink, Unembed…) for the lead row, then
-/// Relink to Folder….
-fn link_actions(app: &mut DesignApp, ui: &mut egui::Ui, rows: &[Value], lead: Option<&rows::Row>) {
-    // The graphic or the linked story the row stands for: a placement's actions are its graphic's.
-    let chosen = lead.and_then(|row| match row.key {
-        LinkKey::Story(story) => Some(story.0),
-        LinkKey::Asset(_) | LinkKey::Item(_) => row.asset.map(|asset| asset.0),
-    });
-    ui.horizontal_wrapped(|ui| {
-        let (Some(aid), Some(key)) = (chosen, lead.map(|row| row.key)) else {
-            note(ui, crate::i18n::tr(&app.ui.language, "Choose a link."));
-            return;
-        };
-        // A linked text file is addressed by its story.
-        let is_text = matches!(key, LinkKey::Story(_));
-        let kind = if is_text { "story" } else { "asset" };
-        let target = if is_text { json!({"story": aid}) } else { json!({"asset": aid}) };
-        // A browser hands over the chosen files' bytes, not paths: they arrive through the inbox.
-        let browser = app.services.open_async.is_some();
-        if link_button(app, ui, (kind, aid, "relink"), "Relink…", None, true).clicked {
-            if browser {
-                // A linked text story is read from its path, which a browser doesn't give: say so rather than ignore
-                // the click.
-                if is_text {
-                    app.status(crate::i18n::tr(&app.ui.language, "A linked text file can't be relinked in the browser"));
-                } else {
-                    app.request_files(&format!("relink:{aid}"));
-                }
-            } else {
-                relink_link(app, aid, is_text);
-            }
-        }
-        if link_button(app, ui, (kind, aid, "go_to"), "Go To", None, true).clicked {
-            navigate::go_to_link(app, key);
-        }
-        let row = rows.iter().find(|r| r["asset"].as_u64() == Some(aid));
-        let status = row.and_then(|r| r["status"].as_str()).unwrap_or("");
-        let edited = rows.iter().any(|r| r["story"].as_u64() == Some(aid) && r["edited"].as_bool() == Some(true));
-        let edited_tip = crate::i18n::tr(&app.ui.language, "This story was edited in the layout: you'll be asked before those edits are replaced");
-        // A graphic is updated only when its file changed; a linked story can always be imported again.
-        let update = link_button(app, ui, (kind, aid, "update"), "Update", edited.then_some(edited_tip), is_text || status == "modified");
-        if update.clicked {
-            update_links(app, target.clone());
-        }
-        if is_text {
-            if link_button(app, ui, ("story", aid, "unlink"), "Unlink", None, true).clicked {
-                let _ = app.run("links.embed", target.clone());
-            }
-        } else if status == "embedded" {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let tip = crate::i18n::tr(&app.ui.language, "Keep the graphic in a file and link to it");
-                if link_button(app, ui, ("asset", aid, "unembed"), "Unembed\u{2026}", Some(tip), true).clicked {
-                    app.unembed_link(aid);
-                }
-            }
-        } else {
-            let tip = crate::i18n::tr(&app.ui.language, "Copy the file into the document");
-            let embed = link_button(app, ui, ("asset", aid, "embed"), "Embed", Some(tip), !matches!(status, "missing" | "modified"));
-            if embed.clicked
-                && let Err(e) = app.run("links.embed", target.clone())
-            {
-                app.status_error("Embed", e);
-            }
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        // The folder holding the moved graphics: missing links are looked up there by name. In a browser, which hands
-        // over files rather than paths, the folder's files are chosen instead.
-        let browser = app.services.open_async.is_some();
-        // A linked story's id is not an asset id: only a graphic row picks the starting folder.
-        let chosen_graphic = chosen.filter(|aid| rows.iter().any(|r| r["asset"].as_u64() == Some(*aid)));
-        let tip = crate::i18n::tr(&app.ui.language, "Choose the folder holding the moved graphics");
-        if link_button(app, ui, ("document", 0, "relink_folder"), "Relink to Folder…", Some(tip), true).clicked {
-            if browser {
-                app.request_files("relinkFiles");
-            } else if let Err(e) = relink_to_folder(app, chosen_graphic) {
-                app.status_error("Relink", e);
-            }
-        }
-        // Every graphic whose file changed, and every linked text file that did, in one undo step. The panel offers it
-        // only when something changed, so it never replaces content the user hasn't seen flagged.
-        let any_modified = rows.iter().any(|r| r["status"] == "modified");
-        let tip = crate::i18n::tr(&app.ui.language, "Reload every link whose file has changed");
-        if link_button(app, ui, ("document", 0, "update_all"), "Update All", Some(tip), any_modified).clicked {
-            update_links(app, json!({}));
-        }
-        link_options(app, ui, rows, chosen);
-    });
-}
-
-/// What a Link Options row asked for.
-enum LinkOption {
-    /// Relink File Extension… for the graphic.
-    Extension(u64),
-    FindMissing,
-    /// Unlink the graphic: its id, whether to ask first (its file is missing and it is not auto-embedded) and its name.
-    Unlink(u64, bool, String),
-    /// Search for Missing Links in the Chosen Folder, turned on or off.
-    SearchFolder(bool),
-}
-
-/// The Link Options menu button at the end of the Relink to Folder… row, and its menu: Relink File
-/// Extension…, Find Missing Links…, Unlink, and the check item Search for Missing Links in the
-/// Chosen Folder, which Relink… and Relink to Folder… follow. The menu gives the focus back to its
-/// button when it closes.
-fn link_options(app: &mut DesignApp, ui: &mut egui::Ui, rows: &[Value], chosen: Option<u64>) {
-    use craft_ui_widgets::buttons::IconButton;
-    use craft_ui_widgets::contract::{PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
-    use craft_ui_widgets::display::Divider;
-    use craft_ui_widgets::menu::{Menu, MenuItem};
-    use craft_ui_widgets::primitives::IconSpec;
-    let lang = app.ui.language.clone();
-    let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
-    // A graphic's row; a linked text file's row has a story instead.
-    let graphic = chosen.and_then(|aid| rows.iter().find(|r| r["asset"].as_u64() == Some(aid)));
-    // An auto-embedded graphic keeps its full bytes even when its file is missing, so it unlinks without asking.
-    let graphic = graphic.map(|r| {
-        let ask = r["status"] == "missing" && r["autoEmbedded"] != true;
-        (r["asset"].as_u64().unwrap_or_default(), r["status"].as_str().unwrap_or_default(), r["name"].as_str().unwrap_or_default(), ask)
-    });
-    // A browser hands over files, not paths: nothing can be looked up by name there.
-    let browser = app.services.open_async.is_some() || cfg!(target_arch = "wasm32");
-    let any_missing = rows.iter().any(|r| r["asset"].is_u64() && r["status"] == "missing" && r["autoEmbedded"] != true);
-    let search_folder = app.ui.relink_search_folder;
-    let label = tr("Link Options");
-    let uid = app.session.active().map(|st| st.uid);
-    let opener = IconButton::new(IconSpec::svg(crate::icons::id("menu")))
-        .id_salt(("links_options", uid))
-        .size(craft_theme::ControlSize::Sm)
-        .label(label.clone())
-        .tooltip(label.clone())
-        .popup(PopupKind::Menu)
-        .show(ui);
-    let shown = Menu::new(label).id_salt(("links_options_menu", uid)).opened_by(&opener, Trigger::Click).show(ui, |ui, _| {
-        let mut picked = None;
-        let desktop_only = tr(crate::dialogs::relink_forms::NEEDS_DESKTOP);
-        let mut extension = MenuItem::new(tr("Relink File Extension…")).id_salt("relink_extension").enabled(graphic.is_some() && !browser);
-        let mut find = MenuItem::new(tr("Find Missing Links…")).id_salt("find_missing").enabled(any_missing && !browser);
-        if browser {
-            extension = extension.disabled_reason(desktop_only.clone());
-            find = find.disabled_reason(desktop_only);
-        }
-        if extension.show(ui).ran
-            && let Some((aid, _, _, _)) = graphic
-        {
-            picked = Some(LinkOption::Extension(aid));
-        }
-        if find.show(ui).ran {
-            picked = Some(LinkOption::FindMissing);
-        }
-        // An embedded graphic has no link to drop, and a status still being checked can't yet tell whether to ask.
-        let unlinkable = graphic.filter(|(_, status, _, _)| !matches!(*status, "embedded" | "checking"));
-        if MenuItem::new(tr("Unlink")).id_salt("unlink").enabled(unlinkable.is_some()).show(ui).ran
-            && let Some((aid, _, name, ask)) = unlinkable
-        {
-            picked = Some(LinkOption::Unlink(aid, ask, name.to_owned()));
-        }
-        Divider::horizontal().show(ui);
-        // The browser relinks only the missing graphics, from files it is handed, and can't look
-        // for the others: the setting would change nothing there.
-        let mut search_item =
-            MenuItem::new(tr("Search for Missing Links in the Chosen Folder")).id_salt("search_folder").check(search_folder).enabled(!browser);
-        if browser {
-            search_item = search_item.disabled_reason(tr(crate::dialogs::relink_forms::NEEDS_DESKTOP));
-        }
-        if search_item.show(ui).ran {
-            picked = Some(LinkOption::SearchFolder(!search_folder));
-        }
-        picked
-    });
-    let result = match shown.inner.flatten() {
-        None => return,
-        Some(LinkOption::Extension(aid)) => app.run("links.relinkExtensionDialog", json!({"asset": aid})).map_err(|e| ("Relink File Extension", e)),
-        Some(LinkOption::FindMissing) => app.run("links.findMissingDialog", json!({})).map_err(|e| ("Find Missing Links", e)),
-        Some(LinkOption::Unlink(aid, true, name)) => {
-            let uid = app.session.active().map_or(0, |st| st.uid);
-            app.ui.dialog = Some(crate::dialogs::relink_forms::unlink_question(uid, aid, &name));
-            Ok(Value::Null)
-        }
-        // Its error is already in the status line.
-        Some(LinkOption::Unlink(aid, false, _)) => crate::dialogs::relink_forms::run_unlink(app, aid).or(Ok(Value::Null)),
-        Some(LinkOption::SearchFolder(on)) => {
-            app.run("links.searchChosenFolder", json!({"on": on})).map_err(|e| ("Search for Missing Links in the Chosen Folder", e))
-        }
-    };
-    if let Err((feature, e)) = result {
-        app.status_error(feature, e);
-    }
-}
-
 /// Relink… on the desktop: asks for the new file of graphic `aid` (linked story `aid` when
-/// `is_text`), starting where Preferences › File Handling › Default Relink Folder says. With Link
-/// Options › Search for Missing Links in the Chosen Folder on, a graphic's relink also relinks the
+/// `is_text`), starting where Preferences › File Handling › Default Relink Folder says. With the Links
+/// Panel Menu › Search for Missing Links in the Chosen Folder on, a graphic's relink also relinks the
 /// other missing graphics found beside the new file (`findOthers`), and the status line says how
 /// many.
 pub(crate) fn relink_link(app: &mut DesignApp, aid: u64, is_text: bool) {
-    let mut target = if is_text { json!({"story": aid}) } else { json!({"asset": aid}) };
-    if !is_text && app.ui.relink_search_folder {
+    if is_text {
+        relink_target(app, json!({"story": aid}), None);
+    } else {
+        relink_target(app, json!({"asset": aid}), Some(aid));
+    }
+}
+
+/// [`relink_link`] for placement `item` of graphic `asset` alone: its other placements keep their file.
+fn relink_placement(app: &mut DesignApp, item: u64, asset: u64) {
+    relink_target(app, json!({"item": item}), Some(asset));
+}
+
+/// Asks for the new file of `target`, the selector of `links.relink`; `asset` is the graphic it shows, `None` for a
+/// linked story.
+fn relink_target(app: &mut DesignApp, mut target: Value, asset: Option<u64>) {
+    if asset.is_some() && app.ui.relink_search_folder {
         target["findOthers"] = json!(true);
     }
-    let start = app.relink_start_folder((!is_text).then_some(aid));
+    let start = app.relink_start_folder(asset);
     let asked = app.ask_open_at("relink", Bound::Document, start, move |app, path| {
         app.remember_relink_pick(&path);
         if let Ok(r) = app.run("links.relink", crate::app::file_dialogs::with_path(&target, "path", path)) {
@@ -314,12 +114,6 @@ pub(crate) fn relink_link(app: &mut DesignApp, aid: u64, is_text: bool) {
     if let Err(e) = asked {
         app.status_error("Relink", e);
     }
-}
-
-/// A small dim note ("Choose a link."), in the framework's faint text.
-fn note(ui: &mut egui::Ui, text: &str) {
-    use craft_ui_widgets::contract::Show as _;
-    craft_ui_widgets::display::Text::new(text.to_owned()).shade(craft_ui_widgets::display::Shade::Faint).show(ui);
 }
 
 /// The proxy of a linked graphic, drawn to fit a square of `edge` points. `None` when the graphic has no proxy or it
@@ -354,15 +148,15 @@ fn proxy_thumb(ctx: &egui::Context, uid: u64, doc: &designcraft_doc::Document, a
 }
 
 impl DesignApp {
-    /// Unembed Link: the graphic is linked to its original file when that still holds the same
-    /// bytes, else to a copy written into a folder the user picks.
+    /// Unembed Link for `target`, `{asset}` or `{assets}`: each graphic is linked to its original file when
+    /// that still holds the same bytes, else to a copy written into a folder the user picks.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn unembed_link(&mut self, asset: u64) {
-        if self.run("links.unembed", json!({"asset": asset})).is_ok() {
+    fn unembed_links(&mut self, target: Value) {
+        if self.run("links.unembed", target.clone()).is_ok() {
             return;
         }
         let asked = self.ask_folder("Choose a folder for the linked file", Bound::Document, move |app, dir| {
-            app.run("links.unembed", json!({"asset": asset, "dir": dir})).inspect_err(|e| app.status_error("Unembed", e))
+            app.run("links.unembed", crate::app::file_dialogs::with_path(&target, "dir", dir)).inspect_err(|e| app.status_error("Unembed", e))
         });
         if let Err(e) = asked {
             self.status_error("Unembed", e);
@@ -371,22 +165,33 @@ impl DesignApp {
 }
 
 /// Relink to Folder: asks for the folder holding the moved graphics, starting where a relink of
-/// the chosen graphic `asset` would, and looks links up there by name: the missing ones while Link
-/// Options › Search for Missing Links in the Chosen Folder is on, else every graphic.
+/// the chosen graphic `asset` would, and looks links up there by name: the missing ones while the Links
+/// Panel Menu › Search for Missing Links in the Chosen Folder is on, else every graphic.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn relink_to_folder(app: &mut DesignApp, asset: Option<u64>) -> Result<Value, String> {
+    relink_from_folder(app, asset, None)
+}
+
+/// Asks for a folder, starting where a relink of graphic `from` would, and relinks to it by name: the graphics
+/// `assets`, missing or not, or the document's as [`relink_to_folder`] does.
+fn relink_from_folder(app: &mut DesignApp, from: Option<u64>, assets: Option<Vec<u64>>) -> Result<Value, String> {
     let title = crate::i18n::tr(&app.ui.language, "Relink to Folder").to_string();
-    let start = app.relink_start_folder(asset);
-    app.ask_folder_at(&title, Bound::Document, start, |app, dir| {
+    let start = app.relink_start_folder(from);
+    app.ask_folder_at(&title, Bound::Document, start, move |app, dir| {
         app.remember_relink_pick(&dir);
-        let missing_only = app.ui.relink_search_folder;
-        if let Ok(v) = app.run("links.relinkFolder", json!({"dir": dir, "missingOnly": missing_only})) {
+        let params = match &assets {
+            Some(assets) => json!({"dir": dir, "assets": assets, "missingOnly": false}),
+            None => json!({"dir": dir, "missingOnly": app.ui.relink_search_folder}),
+        };
+        if let Ok(v) = app.run("links.relinkFolder", params) {
             crate::dialogs::relink_forms::relink_folder_status(app, &v);
         }
         Ok(Value::Null)
     })
 }
 
-/// Update Link from the Links panel or the menu (`{asset}`, `{story}`, or `{}` for all): asks
+/// Update Link from the Links panel or the menu (`{asset}`, `{assets}`, `{story}`, `{stories}` beside or
+/// without `assets`, or `{}` for all): asks
 /// first when a linked text story edited in the layout would lose those edits, as InDesign's
 /// Links panel does. The `links.update` command itself doesn't ask (as in InDesign scripting).
 pub fn update_links(app: &mut DesignApp, target: Value) {
@@ -402,9 +207,10 @@ pub fn update_links(app: &mut DesignApp, target: Value) {
 /// The names of the linked text files `links.update target` would read again over edits made
 /// in the layout: stories edited here whose files changed too.
 pub(crate) fn edited_linked_stories(app: &mut DesignApp, target: &Value) -> Vec<String> {
-    let one = target.get("story").and_then(Value::as_u64);
-    let all = one.is_none() && target.get("asset").is_none() && target.get("assets").is_none();
-    let wanted = |r: &Value| (all || (one.is_some() && r["story"].as_u64() == one)) && r["edited"] == true;
+    let several = target.get("stories").and_then(Value::as_array).into_iter().flatten();
+    let stories: Vec<u64> = target.get("story").into_iter().chain(several).filter_map(Value::as_u64).collect();
+    let all = stories.is_empty() && target.get("asset").is_none() && target.get("assets").is_none();
+    let wanted = |r: &Value| (all || r["story"].as_u64().is_some_and(|story| stories.contains(&story))) && r["edited"] == true;
     // Which linked stories were edited in the layout is in the document. Only when one was are
     // the files asked whether it changed too: `links.list` asks every linked file, on this
     // thread, and a share that doesn't answer would hold up every other update.
@@ -419,9 +225,22 @@ pub(crate) fn edited_linked_stories(app: &mut DesignApp, target: &Value) -> Vec<
     rows.iter().filter(|r| wanted(r) && r["status"] == "modified").filter_map(|r| r["name"].as_str().map(str::to_owned)).collect()
 }
 
-/// Run `links.update`; its first warning goes to the status bar.
+/// Run `links.update`; its first warning goes to the status bar. The command takes the listed graphics in one undo
+/// step, but one story at a time: each of `target`'s `stories` is a run, and an undo step, of its own.
 pub(crate) fn run_update_links(app: &mut DesignApp, target: Value) -> Result<Value, String> {
-    let r = app.run("links.update", target)?;
+    let r = match target.get("stories").and_then(Value::as_array) {
+        None => app.run("links.update", target)?,
+        Some(stories) => {
+            let graphics = target.get("assets").map(|assets| json!({"assets": assets}));
+            let (mut updated, mut warnings) = (0, Vec::new());
+            for part in graphics.into_iter().chain(stories.iter().map(|story| json!({"story": story}))) {
+                let r = app.run("links.update", part)?;
+                updated += r["updated"].as_u64().unwrap_or(0);
+                warnings.extend(r["warnings"].as_array().into_iter().flatten().cloned());
+            }
+            json!({"updated": updated, "warnings": warnings})
+        }
+    };
     if let Some(w) = r["warnings"].as_array().and_then(|w| w.first()).and_then(Value::as_str) {
         app.status(w.to_string());
     }
