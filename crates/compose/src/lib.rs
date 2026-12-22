@@ -8241,7 +8241,7 @@ fn rule_decos(doc: &Document, r: &designcraft_doc::Rule, rect: Rect, (color, tin
     let kind = doc.stroke_kind(&r.kind);
     let (w, len) = (rect.height(), rect.width());
     let mut out = Vec::new();
-    if !matches!(kind, StrokeType::Solid) && r.gap_color != designcraft_color::swatch::NONE && w > 0.0 && len > 0.0 {
+    if kind.leaves_gaps(w, len) && r.gap_color != designcraft_color::swatch::NONE && w > 0.0 && len > 0.0 {
         let gap = if r.gap_color == designcraft_doc::TEXT_COLOR { text.0.clone() } else { r.gap_color.clone() };
         out.push(Deco { rect, color: gap, tint: r.gap_tint, overprint: r.gap_overprint, ..Deco::default() });
     }

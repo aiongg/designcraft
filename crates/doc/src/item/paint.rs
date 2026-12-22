@@ -212,6 +212,19 @@ impl StrokeType {
         Some(kept)
     }
 
+    /// Whether a stroke of this type (a named style resolved), `weight` points wide along a path at
+    /// most `length` points long, leaves gaps for a gap colour to fill. A pattern no renderer
+    /// expands ([`Self::expandable_dashes`]) draws solid, so it has none: a gap colour painted
+    /// anyway would show through an overprinting stroke.
+    pub fn leaves_gaps(&self, weight: f64, length: f64) -> bool {
+        match self {
+            StrokeType::Solid | StrokeType::Style { .. } => false,
+            StrokeType::Dashed { .. } => self.dashes(weight).is_some_and(|p| Self::expandable_dashes(&p, length)),
+            StrokeType::Dotted => Self::expandable_dashes(&[0.0, weight * 2.0], length),
+            _ => true,
+        }
+    }
+
     /// The bands of a striped type (start, width as fractions of the weight).
     pub fn bands(&self) -> Option<Vec<(f64, f64)>> {
         Some(match self {
