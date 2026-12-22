@@ -553,13 +553,7 @@ impl Spread {
         }
     }
 
-    /// Resize spread page bounds while keeping rulers in spread coordinates.
-    pub fn relayout_page_bounds(&mut self) {
-        for (x, page) in self.page_origins().into_iter().zip(&mut self.pages) {
-            page.x = x;
-        }
-    }
-
+    /// Where [`relayout`](Self::relayout) puts each page's left edge.
     fn page_origins(&self) -> Vec<f64> {
         let (first, last) = (self.pages.first().map(|p| p.side), self.pages.last().map(|p| p.side));
         let bound_rtl = first == Some(PageSide::Right) && last == Some(PageSide::Left);
