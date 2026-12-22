@@ -51,13 +51,13 @@ pub(super) struct PagePlates {
 }
 
 impl PagePlates {
-    /// The plates of a page that paints the inks `found`: `inks` in their order, then the page's
-    /// other inks, such as a placed graphic's, in the order they are painted.
-    pub(super) fn new(doc: &Document, inks: &[JobInk], found: &InkSet) -> Self {
+    /// The plates of a page that paints the inks `found`, for a job with `settings` and the inks `inks`:
+    /// those in their order, then the page's other inks in the order they are painted.
+    pub(super) fn new(doc: &Document, settings: &Separation, inks: &[JobInk], found: &InkSet) -> Self {
         let is = |ink: &JobInk, on_page: &Ink| on_page.is_spot() != matches!(ink.kind, InkKind::Process(_)) && same_ink(&ink.name, on_page.name());
         let mut out = Self::default();
         let mut listed = Vec::new();
-        for ink in inks.iter().filter(|ink| ink.own_plate) {
+        for ink in inks.iter().filter(|ink| ink.own_plate()) {
             let at = found.iter().find(|(_, on_page)| is(ink, on_page)).map(|(id, _)| id);
             listed.extend(at);
             match at {
@@ -68,7 +68,7 @@ impl PagePlates {
         }
         for (id, on_page) in found.iter().filter(|(id, on_page)| on_page.is_spot() && !listed.contains(id)) {
             let ink = inks.iter().find(|ink| is(ink, on_page)).cloned();
-            let ink = ink.unwrap_or_else(|| JobInk::new(doc, on_page.name().to_owned(), InkKind::Other));
+            let ink = ink.unwrap_or_else(|| settings.unlisted(doc, on_page.name()));
             if ink.print {
                 out.plates.push((id, ink));
             }
@@ -214,7 +214,7 @@ impl<'a> PageSink<'a> {
         let Separation { pages, film, mode, shape, .. } = *self.maker.settings;
         let plates = &band.plates;
         let PagePlates { plates: printed, absent } = match pages {
-            Pages::Plates | Pages::Proof => PagePlates::new(self.maker.doc, self.maker.inks, &plates.inks),
+            Pages::Plates | Pages::Proof => PagePlates::new(self.maker.doc, self.maker.settings, self.maker.inks, &plates.inks),
             Pages::Composite | Pages::Overprint => PagePlates::default(),
         };
         let budget = self.maker.budget;
@@ -236,6 +236,8 @@ impl<'a> PageSink<'a> {
                 let own_page = pages == Pages::Plates;
                 let screen = match ink.frequency.filter(|_| own_page) {
                     Some(lpi) => {
+                        ink.check_screen(f64::from(plates.dpi))
+                            .map_err(|why| format!("{why}. The page is separated at no more: choose a coarser screen"))?;
                         let screen = Screen::new(plates.dpi, lpi, ink.angle).map_err(|e| format!("{}: {e}", ink.name))?;
                         Some(screen.with_shape(ink.shape.unwrap_or(shape)))
                     }

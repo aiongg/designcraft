@@ -224,6 +224,14 @@ impl ColorOut<'_> {
     }
 }
 
+/// Whether a colour between `a` and `b` is one in their own numbers: both are RGB, or both ink (a grey
+/// is black ink). [`Color::lerp`] works any other pair out in RGB, two Lab colours too.
+pub(crate) fn share_numbers(a: &Color, b: &Color) -> bool {
+    let ink = |c: &Color| matches!(c, Color::Cmyk { .. } | Color::Gray { .. });
+    let rgb = |c: &Color| matches!(c, Color::Rgb { .. });
+    ink(a) && ink(b) || rgb(a) && rgb(b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,5 +1,6 @@
 use super::common::{device, norm, q, tf, to_path};
 use super::*;
+use crate::color_out::share_numbers;
 
 impl Exporter<'_> {
     /// Fill `p` with an item's fill paint, overprinting when the fill does.
@@ -76,10 +77,6 @@ impl Exporter<'_> {
 
     /// A gradient's stops in device colors: CMYK, RGB or Gray, as one space.
     fn device_gradient_stops(&mut self, g: &designcraft_color::Gradient, swatch: &str) -> Vec<Stop> {
-        let out = self.color_out();
-        // Lab stops take their output colour before midpoints are worked out: a midpoint between a
-        // Lab and a CMYK stop is then ink like both. With an Output conversion every stop becomes
-        // the destination's CMYK below.
         let mut g = std::borrow::Cow::Borrowed(g);
         // A stop holds its swatch's own colour; an ink alias may print it as another.
         let aliased: Vec<Option<Color>> = g.stops.iter().map(|s| self.aliased_stop(s)).collect();
@@ -97,26 +94,32 @@ impl Exporter<'_> {
                 s.color = white;
             }
         }
-        // Written before the midpoints are worked out, which are then in the space of the file already.
-        // Not into sRGB: midpoints come out in display RGB, and would read written stops as working RGB.
-        let written = out.to_cmyk.is_none() && !out.to_srgb && g.stops.iter().any(|s| matches!(s.color, Color::Lab { .. }));
-        if written {
-            for s in &mut g.to_mut().stops {
-                s.color = out.resolve(&s.color);
-            }
-        }
-        let mut expanded = g.expanded_stops();
         // Output conversion first: RGB stops become the destination's CMYK, so the stops stay in
-        // one space.
-        // Into sRGB only the authored stops are in the working RGB: the midpoints between RGB stops
-        // are display RGB already.
-        let mut authored = g.stops.iter().peekable();
-        for (o, c, _) in &mut expanded {
-            let own = authored.next_if(|s| s.offset == *o && s.color == *c).is_some();
-            if !written && (own || !out.to_srgb) {
-                *c = out.resolve(c);
+        // one space. A midpoint is halfway in the stops' own numbers, converted as a stop is. RGB,
+        // ink and Lab share no numbers: between them, and between two Lab stops, it is halfway
+        // between the two as the file holds them, inks as display RGB where the gradient is written
+        // in RGB.
+        let out = self.color_out();
+        let is_rgb = |c: &Color| matches!(c, Color::Rgb { .. });
+        let in_rgb = |c: &Color| {
+            if is_rgb(c) {
+                return *c;
             }
-        }
+            let [r, g, b] = out.cms.display_rgb(c);
+            Color::rgb(r, g, b)
+        };
+        let written = |c: &Color| {
+            let c = out.resolve(c);
+            if out.rgb_only { in_rgb(&c) } else { c }
+        };
+        let halfway = |a: &Color, b: &Color, t: f32| {
+            if share_numbers(a, b) {
+                return out.resolve(&a.lerp(b, t));
+            }
+            let (a, b) = (written(a), written(b));
+            if share_numbers(&a, &b) { a.lerp(&b, t) } else { in_rgb(&a).lerp(&in_rgb(&b), t) }
+        };
+        let mut expanded = g.expanded_with(&|c| out.resolve(c), &halfway);
         // Gray and CMYK stops blend as inks, so a gray stop beside a CMYK one is the K ink.
         if !self.rgb_only && expanded.iter().any(|(_, c, _)| matches!(c, Color::Cmyk { .. })) {
             for (_, c, _) in &mut expanded {
@@ -154,9 +157,8 @@ impl Exporter<'_> {
                 let [r, g, b] = self.cms.display_rgb(&c);
                 rgb::Color::new(q(r), q(g), q(b)).into()
             } else {
-                // Preserve RGB values, including already-interpolated display RGB, and
-                // leave every homogeneous gradient on its existing device-space path. The stops
-                // are already in the Output destination: converting them again would read
+                // A homogeneous gradient is written in its own device space. The stops are
+                // already in the Output destination: converting them again would read
                 // destination CMYK as working CMYK.
                 device(&c, ColorOut { to_cmyk: None, to_srgb: false, ..self.color_out() })
             };

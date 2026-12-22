@@ -67,7 +67,7 @@ fn merge_pdfs_inner(parts: &[(Vec<u8>, Vec<(f32, f32)>)], title: Option<&str>) -
 /// Plans the booklet `opts` asks for ([`plan_booklet`]) and writes it; a plan that can't be written
 /// is refused with its reason. The report's warnings hold the plan's conflicts too.
 pub fn export_booklet(doc: &Document, cache: &Cache, opts: &BookletOptions) -> Result<ExportReport> {
-    let plan = plan_booklet(doc, opts)?;
+    let plan = plan_booklet(doc, cache, opts)?;
     let mut report = write_booklet(doc, cache, opts, &plan)?;
     report.warnings.extend(plan.conflicts.into_iter().map(|c| c.message));
     Ok(report)
@@ -166,7 +166,7 @@ fn write_booklet_inner(
         .iter()
         .map(|spread| {
             let pages = spread.cells.iter().enumerate().filter_map(|(cell, page)| Some((cell, locate(*page)?)));
-            pages.filter_map(|(cell, at)| Some((cell, at, plan::cell_area(doc, opts, spread, cell, at)?))).collect()
+            pages.filter_map(|(cell, at)| Some((cell, at, plan::cell_area(doc, opts, plan.parts.get(spread.part)?, spread, cell, at)?))).collect()
         })
         .collect();
     let views: Vec<(usize, Rect)> = drawn.iter().flatten().map(|(_, (si, _), area)| (*si, *area)).collect();
@@ -204,7 +204,7 @@ fn write_booklet_inner(
             ex.clip = *area;
             draw_clipped(&mut s, Affine::translate((x - p.x, 0.0)), *area, |s| {
                 ex.spread(s, *si);
-                ex.guides(s, *si, *pi);
+                ex.guides(s, *si, *pi, part.placement.scale);
             });
         }
         if pdf_opts.marks.any() {

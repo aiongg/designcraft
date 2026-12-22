@@ -3,10 +3,12 @@
 use craft_ui::patterns::form_dialogs::Param;
 use serde_json::Value;
 
-use super::setup::papers;
-use super::{SectionSpec, job_params};
+use super::separations::PlacedInks;
+use super::setup::{paper_choice, papers};
+use super::{SectionSpec, add_paper, job_params, same_document};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
+use crate::dialogs::print_controls::paper;
 
 const ID: &str = "summary";
 
@@ -17,7 +19,12 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     if d.s("section") != ID {
         return Vec::new();
     }
-    let params = job_params(app, d);
+    if let Err(why) = same_document(app, d) {
+        return vec![Param::content_line("summary.error", crate::i18n::tr(&app.ui.language, &why).to_owned())];
+    }
+    let mut params = job_params(app, d);
+    params["placedInks"] = PlacedInks::Known.id().into();
+    add_paper(&paper(d, &paper_choice(d)), &mut params);
     let summary = match app.session.execute("file.printSummary", &params) {
         Ok(summary) => summary,
         // The job would be refused for the same reason.
@@ -33,7 +40,12 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
             let (key, value) = (text(&line["key"]), text(&line["value"]));
             // The engine names a queue's own paper by its key; the queue's list has its label.
             let paper = if key == "media" { papers(d).iter().find(|(paper, _)| *paper == value) } else { None };
-            let shown = paper.map_or_else(|| tr(&value), |(_, label)| label.clone());
+            let shown = match paper {
+                Some((_, label)) => label.clone(),
+                // A name is no text of ours, whatever it reads like.
+                None if line["name"] == true => value,
+                None => tr(&value),
+            };
             rows.push(Param::read_only_text(format!("summary.{key}"), tr(&text(&line["label"])), shown));
         }
     }

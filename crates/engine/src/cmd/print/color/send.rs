@@ -4,20 +4,27 @@ use std::sync::Arc;
 
 use designcraft_color::Color;
 use designcraft_doc::Document;
-use designcraft_pdf::PdfOptions;
+use designcraft_pdf::{ColorConversion, PdfOptions, Standard};
 use serde_json::{Value, json};
 
 use super::super::paper::SheetKeys;
-use super::{ColorMode, ColorPlan, destination, with_all_spots};
+use super::{ColorMode, ColorPlan, PageColors, Pictures, with_all_spots};
 use crate::{Result, Session};
 
 impl ColorPlan {
     /// The black text is drawn in with these PDF options, if any: the K ink, or RGB black where the
-    /// pages end up RGB or grey, as K alone shows there as a dark grey. Pages made from plates take the
-    /// K ink always, which prints on one plate and overprints.
+    /// pages end up RGB or grey, as colours or as pictures. K alone shows there as a dark grey. PDF/X-1a
+    /// holds no RGB, so pages rendered from it have the text in all four inks, the darkest it can hold;
+    /// no press prints them. Pages made from plates take the K ink always, which prints on one plate and
+    /// overprints.
     fn text_black(&self, opts: &PdfOptions) -> Option<Color> {
-        let rgb = !self.from_plates && (self.mode == ColorMode::Gray || designcraft_pdf::rgb_output(opts));
-        self.text_as_black.then(|| if rgb { Color::rgb(0.0, 0.0, 0.0) } else { Color::cmyk(0.0, 0.0, 0.0, 1.0) })
+        let black = match (self.sent.pictures, &self.sent.pages) {
+            _ if self.from_plates => Color::cmyk(0.0, 0.0, 0.0, 1.0),
+            (Some(_), _) if opts.standard == Standard::PdfX1a => Color::cmyk(1.0, 1.0, 1.0, 1.0),
+            (Some(_), _) | (None, PageColors::Srgb) => Color::rgb(0.0, 0.0, 0.0),
+            (None, _) => Color::cmyk(0.0, 0.0, 0.0, 1.0),
+        };
+        self.text_as_black.then_some(black)
     }
 
     /// `doc` with the inks this job prints. A composite device has no spot plates: spots print as
@@ -42,14 +49,30 @@ impl ColorPlan {
         })
     }
 
-    /// The job's colours as `file.print` reports them. `opts` are the job's PDF options; the
-    /// destination is a profile name, null without a conversion.
-    pub(crate) fn describe(&self, doc: &Document, opts: &PdfOptions) -> Value {
-        let (conversion, name) = self.written(opts);
+    /// The job's colours as `file.print` reports them: `writtenAs`, what the sent file's colours are
+    /// written as, with the profile they are in (`destination`, null for the document's own colours and
+    /// for grey) and whether they were converted into it.
+    pub(crate) fn describe(&self, doc: &Document) -> Value {
+        let written_as = match (self.sent.pictures, &self.sent.pages) {
+            (Some(Pictures::Gray), _) => "grayPictures",
+            (Some(Pictures::Rgb | Pictures::Proof), _) => "rgbPictures",
+            (Some(Pictures::Cmyk), _) => "cmykPictures",
+            (Some(Pictures::Plates), _) => "plates",
+            (None, PageColors::Document) => "document",
+            (None, PageColors::Srgb) => "srgb",
+            (None, PageColors::Cmyk(_)) => "cmyk",
+        };
+        let destination = self.sent.profile(doc);
+        let conversion = match (&destination, self.sent.preserved) {
+            (None, _) => ColorConversion::None,
+            (Some(_), Some(_)) => ColorConversion::PreserveNumbers,
+            (Some(_), None) => ColorConversion::Destination,
+        };
         json!({
             "mode": self.mode.id(),
             "handling": self.handling.id(),
-            "destination": destination(doc, conversion, name),
+            "writtenAs": written_as,
+            "destination": destination,
             "conversion": conversion.id(),
             "textAsBlack": self.text_as_black,
         })

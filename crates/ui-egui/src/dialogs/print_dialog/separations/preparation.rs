@@ -14,7 +14,7 @@ use designcraft_engine::screens::{LOW_RESOLUTION, LOW_RESOLUTION_RULINGS, RULING
 use serde_json::{Value, json};
 
 use super::super::host::choice;
-use super::super::print_choice;
+use super::super::{print_choice, same_document, say as notify};
 use super::{Entry, Ink, entries, entry_for, list, number, proof, resolution, to_json};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
@@ -27,7 +27,9 @@ const OWN_NOTES: &str = "_jobOwnNotes";
 /// Which placed files the others are about, and whether they are still being read.
 const PLACED: &str = "_jobPlaced";
 const READING: &str = "_jobReading";
-/// What they are about: the document's state and the job's settings the check takes.
+/// The state of the document they were asked for.
+const ASKED: &str = "_jobAsked";
+/// What the check was about: the document's state and the job's settings the check takes.
 const CHECKED: &str = "_jobChecked";
 /// What an action has to say: a text or, as `true`, the check's result for the polite live region, or an
 /// object with the `status` to show and say.
@@ -42,9 +44,27 @@ const ROUND: &str = "round";
 /// The words of `dotShape`.
 const SHAPES: [(&str, &str); 5] = [(ROUND, "Round"), ("ellipse", "Ellipse"), ("line", "Line"), ("square", "Square"), ("diamond", "Diamond")];
 
+/// Has the placed files read again if the document changed: for their notes, and for the inks they bring
+/// to a job of plates.
+pub(super) fn read_placed(app: &mut DesignApp, ctx: &egui::Context, d: &mut Dialog) {
+    let Some(st) = app.session.active() else { return };
+    let document = json!([st.uid, st.identity_epoch]);
+    let now = json!([document, st.revision]);
+    if d.fields.get(ASKED) == Some(&now) {
+        return;
+    }
+    if let Ok(files) = PlacedFiles::of(&app.session) {
+        let key = json!([document, files.key()]);
+        // Asked anew when the dialog opens and by Check Job.
+        app.placed_files.ask(ctx, key.clone(), files, !d.fields.contains_key(ASKED));
+        d.fields.insert(PLACED.into(), key);
+    }
+    d.fields.insert(ASKED.into(), now);
+}
+
 /// Checks the job again if it changed since the last time. The notes that need no file are there at
 /// once, those about placed graphics when their files have been read. Returns what an action has to say.
-pub(super) fn settle(app: &mut DesignApp, ctx: &egui::Context, d: &mut Dialog) -> Option<String> {
+pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
     let st = app.session.active()?;
     let document = json!([st.uid, st.identity_epoch]);
     let params = json!({
@@ -59,12 +79,6 @@ pub(super) fn settle(app: &mut DesignApp, ctx: &egui::Context, d: &mut Dialog) -
             Ok(checked) => checked["notes"].clone(),
             Err(why) => json!([{"severity": "warning", "message": why.to_string()}]),
         };
-        if let Ok(files) = PlacedFiles::of(&app.session) {
-            let key = json!([document, files.key()]);
-            // Asked anew when the dialog opens and by Check Job.
-            app.placed_files.ask(ctx, key.clone(), files, !d.fields.contains_key(CHECKED));
-            d.fields.insert(PLACED.into(), key);
-        }
         d.fields.insert(OWN_NOTES.into(), notes);
         d.fields.insert(CHECKED.into(), now);
     }
@@ -176,6 +190,11 @@ pub(super) fn shapes(lang: &str) -> Vec<Choice<String>> {
     SHAPES.into_iter().map(|(word, label)| Choice::new(word.to_owned(), tr(lang, label).to_owned())).collect()
 }
 
+/// Whether `shape` is one `file.print` knows; empty for none.
+pub(super) fn is_shape(shape: &str) -> bool {
+    shape.is_empty() || SHAPES.iter().any(|(word, _)| *word == shape)
+}
+
 /// The frequency `ink` prints at, typed or the document's.
 fn frequency(ink: &Ink, entry: &Entry) -> Option<f64> {
     if entry.frequency.trim().is_empty() { ink.frequency } else { number(&entry.frequency) }
@@ -261,9 +280,13 @@ pub(super) fn action(app: &mut DesignApp, d: &mut Dialog, id: &str) {
     let say = match id {
         CHECK => {
             d.fields.remove(CHECKED);
+            d.fields.remove(ASKED);
             Value::Bool(true)
         }
         CONVERT => {
+            if let Err(why) = same_document(app, d) {
+                return notify(d, why);
+            }
             let Some((_, scope)) = convertible(notes(d)) else { return };
             match app.run("prepress.convertRgbToCmyk", json!({"scope": scope, "images": false})) {
                 Ok(done) => match done["warnings"].as_array() {
@@ -371,6 +394,32 @@ mod tests {
         h.state_mut().session.execute("swatch.create", &json!({"name": "Spare", "color": {"c": 0, "m": 0, "y": 0, "k": 10}})).unwrap();
         kit::steps(&mut h, 1);
         assert!(noted(&h) && !reading(&h));
+    }
+
+    /// The spot ink of a placed PDF joins the list once the file has been read, with the preset that stands for every ink.
+    #[test]
+    fn a_placed_graphics_ink_joins_the_list_with_the_preset() {
+        let mut other = kit::app(1, false);
+        other.run("swatch.create", json!({"name": "Gold", "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}})).unwrap();
+        let id = other.run("frame.create", json!({"rect": [72, 72, 200, 200]})).unwrap()["id"].clone();
+        other.run("object.fill", json!({"swatch": "Gold", "ids": [id]})).unwrap();
+        let pdf = other.run("file.exportPdf", json!({})).unwrap()["base64"].clone();
+
+        let mut h = output();
+        kit::pick_named_like(&mut h, "Screening", 0, "85 lpi / 1200 dpi");
+        kit::steps(&mut h, 2);
+        h.state_mut().session.execute("file.place", &json!({"base64": pdf, "name": "gold.pdf", "x": 72, "y": 72, "width": 90})).unwrap();
+        let listed = |h: &egui_kittest::Harness<'_, crate::DesignApp>| super::list(kit::draft(h)).iter().any(|ink| ink.name == "Gold");
+        for _ in 0..500 {
+            kit::steps(&mut h, 1);
+            if listed(&h) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(listed(&h) && kit::picker_shows(&h, "Screening", "85 lpi / 1200 dpi"));
+        let params = print_params(kit::draft(&h));
+        assert!(params["inks"].as_array().unwrap().iter().any(|ink| ink["ink"] == "Gold" && ink["frequency"] == 85), "{params}");
     }
 
     /// Screening's choice that sets nothing says whose screens apply.

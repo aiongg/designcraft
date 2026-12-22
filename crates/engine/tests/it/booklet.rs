@@ -92,7 +92,7 @@ fn the_plan_is_what_the_booklet_writes() {
         let drawn = sheets(&mut s, params.clone());
         assert_eq!(p["spreads"].as_array().unwrap().len(), drawn.len(), "{params}");
         for (sp, ((w, _), runs)) in p["spreads"].as_array().unwrap().iter().zip(drawn) {
-            let part = &p["parts"][sp["part"].as_u64().unwrap() as usize];
+            let part = p["parts"].as_array().unwrap().iter().find(|part| part["part"] == sp["part"]).unwrap();
             assert!(near(part["sheetSize"][0].as_f64().unwrap(), w), "{params}");
             let scale = part["scale"].as_f64().unwrap();
             // Each page's box lies where the plan puts its page.
@@ -109,6 +109,45 @@ fn the_plan_is_what_the_booklet_writes() {
         }
     }
     assert_eq!(serde_json::to_value(&before).unwrap(), serde_json::to_value(&s.doc().unwrap().doc).unwrap(), "the document is untouched");
+}
+
+/// `visible` is what the PDF draws of each page. A sheet side pairs an odd page with an even one, so
+/// with only the odd or only the even pages black, the ink on it is one page's.
+#[test]
+fn the_plan_says_what_is_drawn_of_each_page() {
+    for parity in [0usize, 1] {
+        let mut s = document(8, json!({}));
+        for page in (1..=8).filter(|page| page % 2 == parity) {
+            ink(&mut s, page, 0.0, 200.0);
+        }
+        for params in [
+            json!({"creep": -20}),
+            json!({"creep": 20, "binding": "right"}),
+            json!({"creep": -20, "paper": [300, 300]}),
+            json!({"creep": -20, "paper": [300, 300], "scaleToFit": false}),
+            // Without margins the pages moved outward are cut, on their own sheet and on a larger paper.
+            json!({"creep": 20, "autoMargins": false}),
+            json!({"creep": 20, "autoMargins": false, "margins": [5, 5, 5, 5], "paper": [600, 400]}),
+            json!({"type": "perfectBound", "signatureSize": 8, "spaceBetween": 30, "creep": -30}),
+            json!({"type": "twoUp", "pages": "1-7", "spaceBetween": 7}),
+        ] {
+            let p = plan(&mut s, params.clone());
+            for (sp, ((w, _), runs)) in p["spreads"].as_array().unwrap().iter().zip(sheets(&mut s, params.clone())) {
+                let (cells, visible) = (sp["cells"].as_array().unwrap(), sp["visible"].as_array().unwrap());
+                assert!(cells.iter().zip(visible).all(|(cell, page)| cell.is_null() == page.is_null()), "{params}");
+                let black = cells.iter().zip(visible).find(|(cell, _)| cell.as_u64().is_some_and(|page| page as usize % 2 == parity));
+                let Some((_, page)) = black else {
+                    assert!(runs.is_empty(), "{params}: {runs:?}");
+                    continue;
+                };
+                let (x, width) = (page[0].as_f64().unwrap(), page[2].as_f64().unwrap());
+                let overflows = !sp["overflow"].as_array().unwrap().is_empty();
+                assert!(overflows || (x > -0.01 && x + width < w + 0.01), "{params}: {page} is on the sheet");
+                assert_eq!(runs.len(), 1, "{params}: {runs:?}");
+                assert!(near(runs[0].0, x.max(0.0)) && near(runs[0].1, (x + width).min(w)), "{params}: {runs:?} {page}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -170,6 +209,87 @@ fn bleed_between_pages_crosses_into_the_gap() {
     assert!(near(gap(&mut s, 6.0, -12.0).0, 206.0));
 }
 
+/// Negative creep moves the inner pages of a saddle stitch across the fold: each is cut there, so
+/// neither shows on the other's half.
+#[test]
+fn pages_moved_toward_each_other_stop_at_the_fold() {
+    let mut s = document(8, json!({}));
+    // On the inner sheet, page 6 is left of the fold at 200 and page 3 right of it; both move 10 pt.
+    let inner = json!({"creep": -20});
+    ink(&mut s, 6, 170.0, 200.0);
+    let left = &sheets(&mut s, inner.clone())[2].1;
+    assert!(left.len() == 1 && near(left[0].0, 180.0) && near(left[0].1, 200.0), "{left:?}");
+    let mut other = document(8, json!({}));
+    ink(&mut other, 3, 0.0, 30.0);
+    let right = &sheets(&mut other, inner)[2].1;
+    assert!(right.len() == 1 && near(right[0].0, 200.0) && near(right[0].1, 220.0), "{right:?}");
+}
+
+/// The marks are in the PDF, in the margins made for them.
+#[test]
+fn marks_are_drawn_in_the_margins() {
+    let mut s = document(4, json!({}));
+    let mut margin_ink = |marks: Value| {
+        let r = s.execute("file.printBooklet", &json!({"marks": marks, "autoMargins": false, "margins": [40, 40, 40, 40]})).unwrap();
+        let px = designcraft_render::decode_pixmap_page(&base64_decode(r["base64"].as_str().unwrap()), 0).unwrap();
+        let margin = (40.0 * f64::from(px.width()) / 480.0) as u16;
+        let dark = |x: u16, y: u16| px.sample(x, y).a > 128 && px.sample(x, y).r < 100;
+        (0..px.height()).map(|y| (0..margin).filter(|x| dark(*x, y)).count()).sum::<usize>()
+    };
+    assert_eq!(margin_ink(json!(false)), 0);
+    assert!(margin_ink(json!({"crop": true, "weight": 2})) > 0);
+}
+
+/// An object anchored in the text of one page can lie on the facing one, whose own frames are empty.
+#[test]
+fn an_anchored_object_on_the_facing_page_keeps_it() {
+    let mut s = document(4, json!({}));
+    let frame = json!({"spread": 1, "rect": [20, 20, 200, 200], "content": "text", "text": "x"});
+    let story = s.execute("frame.create", &frame).unwrap()["story"].clone();
+    let object = s.execute("frame.create", &json!({"spread": 1, "rect": [30, 100, 80, 200]})).unwrap()["id"].clone();
+    s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [object]})).unwrap();
+    let place = json!({
+        "ids": [object], "story": story, "pos": 1, "position": "custom", "xRelative": "pageEdge", "yRelative": "pageEdge",
+        "refPoint": 2, "objectPoint": 0, "xOffset": 20, "yOffset": 100
+    });
+    s.execute("anchored.insert", &place).unwrap();
+    let page_3 = json!({"pages": "3", "printBlankPages": false});
+    assert!(codes(&plan(&mut s, page_3.clone())).is_empty());
+    assert!(!sheets(&mut s, page_3)[0].1.is_empty(), "page 3 shows the object");
+}
+
+/// White space that paints keeps its page: rules, boxes, leaders and lines under spaces.
+#[test]
+fn a_page_of_painted_white_space_is_not_blank() {
+    let blank = |text: &str, command: &str, attrs: Value| {
+        let mut s = document(1, json!({}));
+        let story = s.execute("frame.create", &json!({"rect": [20, 20, 180, 200], "content": "text", "text": text})).unwrap()["story"].clone();
+        s.execute("text.select", &json!({"story": story, "anchor": 0, "focus": text.len()})).unwrap();
+        s.execute(command, &json!({"attrs": attrs})).unwrap();
+        codes(&plan(&mut s, json!({"printBlankPages": false}))) == ["blankPagesDropped", "noPages"]
+    };
+    for (text, command, attrs) in [
+        ("  \t \n ", "type.para", json!({"ruleAbove": {"on": true}})),
+        (" ", "type.para", json!({"ruleBelow": {"on": true}})),
+        (" ", "type.para", json!({"shadingOn": true})),
+        (" ", "type.para", json!({"borderOn": true})),
+        ("\t", "type.para", json!({"tabs": [{"position": 100, "leader": "."}]})),
+        ("\t", "type.char", json!({"underline": true})),
+        ("\t", "type.char", json!({"strikethrough": true})),
+    ] {
+        assert!(!blank(text, command, attrs.clone()), "{attrs}");
+    }
+    for (text, command, attrs) in [
+        ("  \t \n ", "type.para", json!({"align": "center"})),
+        ("   ", "type.para", json!({"tabs": [{"position": 100, "leader": "."}]})),
+        ("\t", "type.para", json!({"tabs": [{"position": 100, "leader": " "}]})),
+        (" ", "type.para", json!({"shadingOn": true, "shadingNonprinting": true})),
+        ("   ", "type.char", json!({"size": 30})),
+    ] {
+        assert!(blank(text, command, attrs.clone()), "{attrs}");
+    }
+}
+
 #[test]
 fn margins_hold_marks_and_bleed() {
     let mut s = document(8, json!({"bleed": 9}));
@@ -217,8 +337,11 @@ fn blank_pages_and_blank_sheets_can_be_left_out() {
     let two = |blank: bool| json!({"type": "perfectBound", "signatureSize": 8, "pages": "1-2", "printBlankSpreads": blank});
     assert_eq!(plan(&mut s, two(true))["spreads"].as_array().unwrap().len(), 4);
     assert_eq!(cells(&plan(&mut s, two(false))), json!([[null, 1], [2, null]]));
-    let mut empty = document(3, json!({}));
-    assert!(refusal(&mut empty, json!({"printBlankPages": false})).contains("no pages to impose"));
+    // An imposition of blank pages is skipped; the others keep the numbers they were asked for under.
+    let cover = plan(&mut s, json!({"printBlankPages": false, "pages": "4; 1-3"}));
+    assert_eq!(codes(&cover), ["blankPagesDropped"]);
+    assert_eq!((&cover["parts"][0]["part"], &cover["spreads"][0]["part"]), (&json!(2), &json!(2)));
+    assert!(refusal(&mut s, json!({"printBlankPages": false, "pages": "4"})).contains("every page of the range is blank"));
 }
 
 #[test]
@@ -256,4 +379,47 @@ fn options_that_dont_apply_are_refused_or_said_to_be_ignored() {
     assert_eq!(codes(&stored), ["optionIgnored"]);
     assert!(stored["conflicts"][0]["message"].as_str().unwrap().contains("scaling"));
     assert_eq!(cells(&stored), json!([[16, 1], [14, 3], [12, 5], [10, 7]]), "the front of each sheet");
+    for mode in ["rgb", "cmyk"] {
+        s.execute("document.outputSettings", &json!({"kind": "print", "settings": {"colorMode": mode}})).unwrap();
+        for print in [false, true] {
+            let stored = plan(&mut s, json!({"useDocumentSettings": true, "print": print}));
+            assert_eq!(codes(&stored), ["optionIgnored"], "{mode} {print}");
+            assert!(stored["conflicts"][0]["message"].as_str().unwrap().contains("colorMode"));
+        }
+    }
+}
+
+/// The keys a booklet reads in its own way are its own to judge, also while a stored setting this build refuses is replaced by
+/// another key of the job.
+#[test]
+fn a_booklets_paper_is_not_judged_as_prints() {
+    use designcraft_doc::{OutputKind, OutputParams};
+    let mut s = document(4, json!({}));
+    let stored = json!({"output": {"conversion": "destination", "destination": "Not loaded here"}, "paper": {"size": "letter"}});
+    s.edit(|doc, _| {
+        doc.settings.output.set(OutputKind::Print, Some(OutputParams(stored.as_object().unwrap().clone())));
+        Ok(())
+    })
+    .unwrap();
+    let given = json!({"useDocumentSettings": true, "print": true, "output": {"destination": designcraft_color::cms::SRGB}});
+    for (key, own) in [
+        ("paper", json!("A4")),
+        ("paper", json!([842, 1191])),
+        ("orientation", json!("landscape")),
+        ("duplex", json!("auto")),
+        ("scaleToFit", json!(false)),
+    ] {
+        let mut p = given.clone();
+        p[key] = own;
+        let planned = plan(&mut s, p.clone());
+        if p["paper"] == "A4" {
+            let size = &planned["parts"][0]["sheetSize"];
+            assert!(size.to_string().contains("595") && size.to_string().contains("84"), "{planned}");
+        }
+    }
+    // Its wrong values are refused in its own words, and what stays stored is still refused.
+    let mut p = given.clone();
+    p["paper"] = json!("No such size");
+    assert!(refusal(&mut s, p).contains("no paper size `No such size`"));
+    assert!(refusal(&mut s, json!({"useDocumentSettings": true, "paper": "A4"})).contains("Not loaded here"));
 }

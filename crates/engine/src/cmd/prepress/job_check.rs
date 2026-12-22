@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use super::printed::{Printed, each_printed};
 use crate::cmd::preflight::ink_limit;
 use crate::cmd::print::color::with_all_spots;
+use crate::cmd::print::separation::placed;
 use crate::cmd::{CommandSpec, LinkListChecks, bad, cmd, has_doc};
 use crate::{Result, Session, trapping};
 
@@ -221,10 +222,15 @@ pub(super) struct PlacedGraphic {
     pub(super) space: Option<PlacedSpace>,
 }
 
-/// The placed files that print, each once for a page, in page order. Finding them reads no file; what
-/// they say does, so an interface reads them on another thread.
+/// The placed files of a document. Finding them reads no file; what they say does, so an interface
+/// reads them on another thread.
 #[derive(Clone)]
-pub struct PlacedFiles(Vec<(usize, Arc<Asset>)>);
+pub struct PlacedFiles {
+    /// Those that print, each once for a page, in page order.
+    printed: Vec<(usize, Arc<Asset>)>,
+    /// The PDFs in use, on any layer: a job chooses its layers, and each PDF can bring inks.
+    pdfs: Vec<Arc<Asset>>,
+}
 
 impl PlacedFiles {
     /// Those of the active document.
@@ -243,17 +249,20 @@ impl PlacedFiles {
         });
         let files = on_pages.into_iter().filter_map(|(page, id)| Some((page, Arc::clone(d.assets.get(&id)?))));
         // A movie or a sound prints its poster, if anything.
-        Ok(PlacedFiles(files.filter(|(_, a)| media_kind(&a.mime).is_none()).collect()))
+        let printed = files.filter(|(_, a)| media_kind(&a.mime).is_none()).collect();
+        Ok(PlacedFiles { printed, pdfs: placed::pdfs(d).cloned().collect() })
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.printed.is_empty() && self.pdfs.is_empty()
     }
 
     /// Which files these are: the same until one is placed, moved to another page, linked anew or
     /// updated.
     pub fn key(&self) -> Value {
-        self.0.iter().map(|(page, a)| json!([page, a.name, a.data.key().0, a.link])).collect()
+        let file = |a: &Asset| json!([a.name, a.data.key().0, a.link]);
+        let printed: Vec<Value> = self.printed.iter().map(|(page, a)| json!([page, file(a)])).collect();
+        json!([printed, self.pdfs.iter().map(|a| json!([a.page, file(a)])).collect::<Vec<_>>()])
     }
 
     pub(super) fn read(&self, checks: &mut LinkListChecks) -> Vec<PlacedGraphic> {
@@ -262,7 +271,7 @@ impl PlacedFiles {
             let space = *spaces.entry(a.id).or_insert_with(|| space(checks, a));
             PlacedGraphic { name: a.name.clone(), page: *page, space }
         };
-        self.0.iter().map(&mut graphic).collect()
+        self.printed.iter().map(&mut graphic).collect()
     }
 
     /// The notes of `prepress.separationCheck` about them. Reads every file `checks` doesn't know.
@@ -270,6 +279,12 @@ impl PlacedFiles {
         let mut notes = Notes::default();
         image_modes(&self.read(checks), &mut notes);
         notes.warnings.into_iter().chain(notes.info).collect()
+    }
+
+    /// Finds the spot inks of the placed PDFs, which `placedInks: "known"` then lists. Reads every PDF not
+    /// looked at before.
+    pub fn find_inks(&self) {
+        placed::look_at(&self.pdfs);
     }
 }
 

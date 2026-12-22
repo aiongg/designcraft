@@ -18,7 +18,7 @@ use krilla::color::device_n::{self, Colorant, DeviceNSpace, Process};
 use krilla::color::separation::{self, SeparationColorant, SeparationSpace};
 use krilla::paint::Stop;
 
-use crate::color_out::ColorOut;
+use crate::color_out::{ColorOut, share_numbers};
 use crate::export::{Exporter, norm, q, regular};
 
 /// A process tint up to this puts no ink on its plate.
@@ -26,8 +26,9 @@ const NO_INK: f32 = 1e-6;
 
 /// A stop as inks.
 enum Ink {
-    /// CMYK tints (0..=1); `[Paper]` is all zero.
-    Process([f32; 4]),
+    /// CMYK tints (0..=1) as written, and the colour they come from. `[Paper]` is all zero and comes
+    /// from none, nor does a spot printed on a process plate, whose tint no conversion moves.
+    Process([f32; 4], Option<Color>),
     Spot {
         name: String,
         alternate: Color,
@@ -48,6 +49,11 @@ fn plain_inks(c: Color) -> Option<[f32; 4]> {
         Color::Gray { k } => Some([0.0, 0.0, 0.0, tint(k)]),
         Color::Rgb { .. } | Color::Lab { .. } => None,
     }
+}
+
+/// Whether a stop's midpoint needs a stop of its own: halfway along, the shading is there already.
+fn off_centre(midpoint: f32) -> bool {
+    (midpoint.clamp(0.01, 0.99) - 0.5).abs() > 1e-3
 }
 
 /// A tint within 0..=1; one that isn't a number is solid.
@@ -102,7 +108,7 @@ impl SheetSpots {
 struct Plates {
     /// Every plate by one colorant: only `[Registration]`, its tints and stops without ink.
     all: bool,
-    /// The process inks a stop sets, in CMYK order.
+    /// The process inks a stop or a midpoint sets, in CMYK order.
     process: Vec<usize>,
     /// Spots in the order the stops name them, with their colors.
     spots: Vec<(String, Color)>,
@@ -114,7 +120,7 @@ impl Plates {
         let mut v = vec![0.0f32; if self.all { 1 } else { self.process.len() + self.spots.len() }];
         match ink {
             Ink::All(tint) => v.fill(*tint),
-            Ink::Process(p) => {
+            Ink::Process(p, _) => {
                 for (slot, j) in v.iter_mut().zip(&self.process) {
                     *slot = p.get(*j).copied().unwrap_or(0.0);
                 }
@@ -143,35 +149,32 @@ impl Exporter<'_> {
     fn stop_ink(&self, stop: &designcraft_color::GradientStop) -> Option<Ink> {
         // Output conversion: an RGB stop prints as the destination's process inks.
         let out = self.color_out();
-        let process_inks = |c: Color| {
-            let c = out.resolve(&c);
-            Some(plain_inks(c).map_or(Ink::Other(c), Ink::Process))
-        };
-        let Some(mut n) = stop.swatch.as_deref() else { return process_inks(stop.color) };
+        let process = |c: Color| Some(plain_inks(out.resolve(&c)).map_or(Ink::Other(c), |inks| Ink::Process(inks, Some(c))));
+        let Some(mut n) = stop.swatch.as_deref() else { return process(stop.color) };
         let mut t = 1.0f32;
         for _ in 0..8 {
             // A swatch that's gone leaves the stop's own color.
-            let Some(sw) = self.doc.swatch(n) else { return process_inks(stop.color) };
+            let Some(sw) = self.doc.swatch(n) else { return process(stop.color) };
             match &sw.value {
-                SwatchValue::Paper { .. } => return Some(Ink::Process([0.0; 4])),
+                SwatchValue::Paper { .. } => return Some(Ink::Process([0.0; 4], None)),
                 SwatchValue::Tint { base, tint } => {
                     t *= tint;
                     n = base;
                 }
                 SwatchValue::Color { color_type: ColorType::Spot, .. } => {
                     if let Some(p) = crate::inks::process_alias(&self.inks, &sw.name) {
-                        return plain_inks(crate::inks::process_tint(p, t)).map(Ink::Process);
+                        return plain_inks(crate::inks::process_tint(p, t)).map(|inks| Ink::Process(inks, None));
                     }
-                    let (ink, process) = crate::inks::spot_output(self.doc, &self.inks, &sw.name);
+                    let (ink, as_process) = crate::inks::spot_output(self.doc, &self.inks, &sw.name);
                     let target =
                         self.doc.swatch(ink).filter(|w| matches!(w.value, SwatchValue::Color { color_type: ColorType::Spot, .. })).unwrap_or(sw);
                     let SwatchValue::Color { color, .. } = &target.value else { return None };
-                    if process || self.srgb {
-                        return process_inks(apply_tint(*color, t));
+                    if as_process || self.srgb {
+                        return process(apply_tint(*color, t));
                     }
                     return Some(Ink::Spot { name: target.name.clone(), alternate: *color, tint: unit(t) });
                 }
-                SwatchValue::Color { color, .. } => return process_inks(apply_tint(*color, t)),
+                SwatchValue::Color { color, .. } => return process(apply_tint(*color, t)),
                 SwatchValue::Registration => return Some(Ink::All(unit(t))),
                 SwatchValue::None | SwatchValue::Gradient { .. } => return None,
             }
@@ -221,22 +224,24 @@ impl Exporter<'_> {
         })
     }
 
-    /// The plates `inks`, a gradient's stops, print on.
-    fn gradient_plates(&mut self, inks: &[Ink]) -> Plates {
+    /// The plates `inks`, a gradient's stops, and `middles`, the process inks of its midpoints, print on.
+    fn gradient_plates(&mut self, inks: &[Ink], middles: &[Option<[f32; 4]>]) -> Plates {
         let on_every_plate = inks.iter().any(|i| matches!(i, Ink::All(_)));
-        let blank = |i: &Ink| matches!(i, Ink::Process(v) if v.iter().all(|t| *t <= NO_INK));
+        let blank = |i: &Ink| matches!(i, Ink::Process(v, _) if v.iter().all(|t| *t <= NO_INK));
         if on_every_plate && inks.iter().all(|i| matches!(i, Ink::All(_)) || blank(i)) {
             return Plates { all: true, process: Vec::new(), spots: Vec::new() };
         }
         let mut spots: Vec<(String, Color)> = Vec::new();
         let mut process = [on_every_plate; 4];
+        let mut uses = |v: &[f32; 4]| {
+            for (used, v) in process.iter_mut().zip(v) {
+                *used |= *v > NO_INK;
+            }
+        };
+        middles.iter().flatten().for_each(&mut uses);
         for i in inks {
             match i {
-                Ink::Process(v) => {
-                    for (used, v) in process.iter_mut().zip(v) {
-                        *used |= *v > NO_INK;
-                    }
-                }
+                Ink::Process(v, _) => uses(v),
                 Ink::Spot { name, alternate, .. } => {
                     if !spots.iter().any(|(n, _)| n == name) {
                         spots.push((name.clone(), *alternate));
@@ -310,29 +315,46 @@ impl Exporter<'_> {
         // Beside an ink with a plate of its own, a stop without inks takes its print values.
         let convert = !self.rgb_only && (has_spot || on_every_plate || on_process_plate);
         let with_inks = |i: Option<Ink>| match i? {
-            Ink::Other(c) => self.print_inks(&c).filter(|_| convert).map(Ink::Process),
+            Ink::Other(c) => self.print_inks(&c).filter(|_| convert).map(|inks| Ink::Process(inks, Some(c))),
             Ink::All(_) if self.rgb_only => None,
             ink => Some(ink),
         };
         let Some(inks) = inks.into_iter().map(with_inks).collect::<Option<Vec<Ink>>>() else {
             return self.unshaded(swatch, "a stop has no inks (RGB or [Registration])", has_spot);
         };
-        let plates = self.gradient_plates(&inks);
+        // The midpoint after each stop, where it isn't halfway anyway: between two process colours that
+        // share their numbers it is halfway in those, written as a stop of that colour is, as
+        // `device_gradient_stops` has it. Elsewhere `None`: halfway between the inks as written.
+        let middles: Vec<Option<[f32; 4]>> = g
+            .stops
+            .iter()
+            .zip(inks.windows(2))
+            .map(|(s, pair)| match pair {
+                [Ink::Process(_, Some(a)), Ink::Process(_, Some(b))] if off_centre(s.midpoint) && share_numbers(a, b) => {
+                    self.print_inks(&a.lerp(b, 0.5))
+                }
+                _ => None,
+            })
+            .collect();
+        let plates = self.gradient_plates(&inks, &middles);
         let space = match self.shading_space(&plates, overprint) {
             Ok(space) => space,
             Err(why) => return self.unshaded(swatch, &why, !plates.spots.is_empty()),
         };
         // Tints per colorant at each authored stop.
         let tints: Vec<Vec<f32>> = inks.iter().map(|i| plates.tints(i)).collect();
-        // A midpoint becomes a stop halfway between its neighbours' tints, as the display does.
+        // A midpoint becomes a stop of its own.
         let mut expanded: Vec<(f32, Vec<f32>, f32)> = Vec::with_capacity(tints.len() * 2);
         for (k, (s, v)) in g.stops.iter().zip(&tints).enumerate() {
             expanded.push((s.offset, v.clone(), s.opacity));
             let midpoint = s.midpoint.clamp(0.01, 0.99);
             if let (Some(n), Some(nv)) = (g.stops.get(k + 1), tints.get(k + 1))
-                && (midpoint - 0.5).abs() > 1e-3
+                && off_centre(s.midpoint)
             {
-                let mid: Vec<f32> = v.iter().zip(nv).map(|(a, b)| (a + b) / 2.0).collect();
+                let mid = match middles.get(k).copied().flatten() {
+                    Some(inks) => plates.tints(&Ink::Process(inks, None)),
+                    None => v.iter().zip(nv).map(|(a, b)| (a + b) / 2.0).collect(),
+                };
                 expanded.push((s.offset + (n.offset - s.offset) * midpoint, mid, (s.opacity + n.opacity) / 2.0));
             }
         }

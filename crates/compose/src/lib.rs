@@ -1685,7 +1685,7 @@ pub(crate) fn frame_specs_placed(doc: &Document, sid: StoryId, placed: &[(ItemId
             frame_wrap_exclusions(doc, sp, item, inv, &mut exclusions);
         }
         let (page_name, page, side) = match (spread_ref, spread) {
-            (Some(designcraft_doc::SpreadRef::Doc(si)), Some(sp)) if sp.parent.is_none() => {
+            (Some(designcraft_doc::SpreadRef::Doc(si)), Some(sp)) if !doc.is_laid_parent(si) => {
                 let pi = sp.page_at_x(center_x).unwrap_or(0);
                 let abs = doc.first_page_of_spread(si) + pi;
                 (Some(doc.page_name(abs)), Some(abs), sp.pages.get(pi).map(|p| p.side))
@@ -1760,7 +1760,11 @@ pub(crate) fn frame_specs_placed(doc: &Document, sid: StoryId, placed: &[(ItemId
             page_name,
             section_marker,
             page,
-            parent: matches!(spread_ref, Some(designcraft_doc::SpreadRef::Parent(_))) || spread.is_some_and(|sp| sp.parent.is_some()),
+            parent: match spread_ref {
+                Some(designcraft_doc::SpreadRef::Parent(_)) => true,
+                Some(designcraft_doc::SpreadRef::Doc(si)) => doc.is_laid_parent(si),
+                None => false,
+            },
             grid,
             frame_grid,
             left_page,
