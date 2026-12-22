@@ -20,6 +20,9 @@ pub(crate) fn place_media(s: &mut Session, p: &Value, replace: bool, asset: Asse
     let spread = super::spread_param(p, "file.place")?;
     let lid = s.doc()?.active_layer;
     let (px, py) = (p.get("x").and_then(Value::as_f64), p.get("y").and_then(Value::as_f64));
+    // A picture it takes the place of leaves as one replaced by a picture does.
+    let old = target.frame.and_then(|id| super::file::shown_graphic(s.doc().ok()?.doc.item(id)?).map(|(g, _)| g.asset));
+    let loaded = s.loaded_assets();
     let r = s.edit(|d, sel| {
         let fresh = AssetId(d.alloc());
         let aid = d.add_asset(Asset { id: fresh, ..asset });
@@ -74,11 +77,17 @@ pub(crate) fn place_media(s: &mut Session, p: &Value, replace: bool, asset: Asse
                 id
             }
         };
+        if let Some(old) = old.filter(|old| *old != aid && !loaded.contains(old) && !d.used_assets().contains(old)) {
+            d.assets.remove(&old);
+        }
         sel.items = vec![id];
         sel.text = None;
         sel.anchored = None;
         Ok(json!({"id": id.0, "asset": aid.0, "media": true}))
     })?;
+    if old.is_some() {
+        s.step_label = Some(crate::STEP_REPLACE);
+    }
     Ok(target.outcome(r))
 }
 

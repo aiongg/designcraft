@@ -88,9 +88,7 @@ impl DesignApp {
         Self::new_state(session, services)
     }
 
-    fn new_state(mut session: Session, services: Services) -> Self {
-        // Every frame applies the link checks (`poll_link_checks`), and no command may wait for a disk meanwhile.
-        session.background_links = true;
+    fn new_state(session: Session, services: Services) -> Self {
         // The app owns the monotonic origin for recovery timing and frame pacing; `now_ms` itself
         // is process-global so screenshot deadlines stay comparable across hosts.
         let now = now_ms() / 1000.0;
