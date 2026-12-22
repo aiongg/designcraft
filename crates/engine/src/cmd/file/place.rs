@@ -1,8 +1,8 @@
 #[cfg(not(target_arch = "wasm32"))]
 use super::EngineError;
+use super::bytes::base64_decode;
 #[cfg(test)]
 use super::bytes::base64_encode;
-use super::bytes::base64_decode;
 use super::{
     Affine, Arc, Asset, AssetId, Content, Graphic, Item, ItemId, PdfCrop, Rect, Result, Selection, Session, Shape, Value, bad, json, ok, shapes,
     str_param,
@@ -20,7 +20,7 @@ use crate::cmd::file_kind::{FileKind, has_artboards};
 use crate::cmd::import_param::ImportParam;
 use crate::cmd::links::{FileLink, flat_raster, give_placed};
 use crate::cmd::native_links::Pending;
-use crate::cmd::place_target::{Holds, refuse_locked, target};
+use crate::cmd::place_target::{Holds, check_named, refuse_locked, target};
 use crate::cmd::{graphic_layers, imagecolor, page_list};
 use crate::place_cursor::{PlacementChoices, STEP_LOAD, STEP_PLACE, STEP_REPLACE};
 
@@ -247,7 +247,7 @@ pub(super) fn switch(p: &Value, key: &str, default: bool, command: &str) -> Resu
 
 /// The assets the place cursor holds: in the document, but shown by nothing yet.
 fn loaded_assets(s: &Session) -> Vec<AssetId> {
-    s.loaded.iter().chain(&s.loaded_queue).filter_map(crate::LoadedPlace::asset).collect()
+    s.loaded_assets()
 }
 
 /// Puts `asset`, of natural `size`, into frame `fid`: over the graphic it replaces, so the frame's
@@ -570,7 +570,7 @@ fn showing(frame: &Item) -> Option<(&Item, Affine)> {
 }
 
 /// The graphic [`showing`] finds, with that transform.
-fn shown_graphic(frame: &Item) -> Option<(&Graphic, Affine)> {
+pub(crate) fn shown_graphic(frame: &Item) -> Option<(&Graphic, Affine)> {
     let (it, xf) = showing(frame)?;
     Some((it.graphic()?, xf))
 }
@@ -945,7 +945,7 @@ pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     let sr = crate::cmd::spread_param(p, "place.drop")?;
     let lid = s.doc()?.active_layer;
     let frame = crate::cmd::id_param(p, "frame");
-    refuse_locked(&s.doc()?.doc, frame, "place.drop")?;
+    check_named(&s.doc()?.doc, frame, Holds::Picture, "place.drop")?;
     let rect = crate::cmd::rect_param(p, "rect");
     let (x, y) = (crate::cmd::f64_or(p, "x", 0.0), crate::cmd::f64_or(p, "y", 0.0));
     let (caption, caption_on_click) = caption.split();

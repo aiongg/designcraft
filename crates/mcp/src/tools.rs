@@ -236,6 +236,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     "base64": string("Image bytes, base64 (alternative to path)"),
                     "name": string("Name for base64 images"),
                     "frame": int("Frame id to place into"),
+                    "replace": boolean("Without `frame`, x or y: into the one frame selected, in place of its picture (default true); false always makes a new frame"),
                     "spread": int("Spread index for a new frame (default 0)"),
                     "x": num("Left of the new frame (spread pt)"),
                     "y": num("Top of the new frame (spread pt)"),
@@ -654,7 +655,7 @@ fn dispatch(b: &mut dyn Backend, name: &str, a: &Args) -> Result<ToolResult, Str
             if !a.contains_key("path") && !a.contains_key("base64") {
                 return Err("give `path` or `base64`".into());
             }
-            j(exec(b, "file.place", pick(a, &["path", "base64", "name", "frame", "spread", "x", "y", "width"]))?)
+            j(exec(b, "file.place", pick(a, &["path", "base64", "name", "frame", "replace", "spread", "x", "y", "width"]))?)
         }
         "render_page" => render_page(b, a),
         "export_png" => {

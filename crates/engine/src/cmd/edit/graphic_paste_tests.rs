@@ -8,7 +8,10 @@ use crate::Session;
 
 /// A file too large to be auto-embedded: pixels that don't compress.
 fn photo(path: &Path) {
-    let mut seed = 7u32;
+    noise(path, 7);
+}
+
+fn noise(path: &Path, mut seed: u32) {
     let mut pixels = Vec::with_capacity(200 * 200 * 4);
     for _ in 0..200 * 200 {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -144,27 +147,89 @@ fn a_paste_in_the_same_document_reuses_the_linked_asset() {
     assert_eq!(assets.keys().collect::<Vec<_>>(), [&AssetId(placed["asset"].as_u64().unwrap())]);
 }
 
-/// After its folder has moved, a document finds its pictures by their relative paths. A copy from it links the pasted
-/// picture to the file where it is now, not to where it was recorded.
-#[test]
-fn a_graphic_copied_from_a_moved_folder_links_to_the_file_where_it_is_now() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let (before, after) = (dir.path().join("before"), dir.path().join("after"));
-    photo(&before.join("pics/photo.png"));
-    let mut s = Session::new();
-    new_doc(&mut s, Some(&before.join("source.designcraft")));
-    s.execute("file.place", &json!({"path": before.join("pics/photo.png"), "x": 40, "y": 40})).unwrap();
-    s.execute("file.save", &json!({})).unwrap();
-    std::fs::rename(&before, &after).unwrap();
+/// What an asset gives a reader and an export: the bytes its links find, and the bytes written out, with whether those
+/// are only the stored preview.
+fn found(asset: &Asset) -> (Option<Vec<u8>>, Option<(Vec<u8>, bool)>) {
+    // What an earlier load left in memory would hide a path that leads nowhere.
+    asset.data.evict();
+    let read = asset.data.load().ok().map(|bytes| bytes.to_vec());
+    asset.data.evict();
+    (read, asset.output_bytes().ok().map(|out| (out.bytes.to_vec(), out.proxied)))
+}
 
+fn reopened(file: &Path) -> Asset {
     let mut s = Session::new();
-    s.execute("file.open", &json!({"path": after.join("source.designcraft")})).unwrap();
-    s.execute("edit.selectAll", &json!({})).unwrap();
-    s.execute("edit.copy", &json!({})).unwrap();
-    new_doc(&mut s, Some(&dir.path().join("elsewhere/other.designcraft")));
-    s.execute("edit.paste", &json!({})).unwrap();
-    let (_, pasted) = graphic(&s.doc().unwrap().doc);
-    assert_eq!(pasted.link.as_deref().map(Path::new), Some(after.join("pics/photo.png").as_path()));
-    assert_eq!(pasted.link_relative.as_deref(), Some("../after/pics/photo.png"));
-    assert!(pasted.data.load().is_ok(), "its file is found");
+    s.execute("file.open", &json!({"path": file})).unwrap();
+    graphic(&s.doc().unwrap().doc).1
+}
+
+/// A document moved or copied away from where it was saved records two paths for each picture. Whichever of the two
+/// files are there, and however far the background check has come, a paste into another folder finds what the document
+/// finds, at once and after a save, and so does the document itself once it is saved. Nothing looks at the disk to
+/// decide it.
+#[test]
+fn pasted_and_saved_links_find_what_the_source_finds() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum At {
+        Nothing,
+        Original,
+        Changed,
+    }
+    #[derive(Clone, Copy, Debug)]
+    enum Check {
+        Pending,
+        Done,
+        Undone,
+    }
+    let put = |file: &Path, at: At| match at {
+        At::Nothing => drop(std::fs::remove_file(file)),
+        At::Original => photo(file),
+        At::Changed => noise(file, 99),
+    };
+    for recorded in [At::Nothing, At::Original, At::Changed] {
+        for beside in [At::Nothing, At::Original, At::Changed] {
+            for check in [Check::Pending, Check::Done, Check::Undone] {
+                let case = format!("{recorded:?} at the recorded path, {beside:?} beside the document, check {check:?}");
+                let dir = tempfile::TempDir::new().unwrap();
+                let (before, after) = (dir.path().join("before"), dir.path().join("after"));
+                photo(&before.join("pics/photo.png"));
+                let mut s = Session::new();
+                new_doc(&mut s, Some(&before.join("source.designcraft")));
+                s.execute("file.place", &json!({"path": before.join("pics/photo.png"), "x": 40, "y": 40})).unwrap();
+                s.execute("file.save", &json!({})).unwrap();
+                std::fs::create_dir_all(after.join("pics")).unwrap();
+                let source = after.join("source.designcraft");
+                std::fs::copy(before.join("source.designcraft"), &source).unwrap();
+                put(&before.join("pics/photo.png"), recorded);
+                put(&after.join("pics/photo.png"), beside);
+                let expected = found(&reopened(&source));
+
+                let mut s = Session::new();
+                s.execute("file.open", &json!({"path": source})).unwrap();
+                match check {
+                    Check::Pending => {}
+                    Check::Done => crate::cmd::native_links::wait(&mut s),
+                    Check::Undone => {
+                        s.execute("guide.add", &json!({"orientation": "vertical", "position": 20})).unwrap();
+                        crate::cmd::native_links::wait(&mut s);
+                        s.execute("edit.undo", &json!({})).unwrap();
+                    }
+                }
+                s.execute("edit.selectAll", &json!({})).unwrap();
+                s.execute("edit.copy", &json!({})).unwrap();
+                let target = dir.path().join("elsewhere/target.designcraft");
+                new_doc(&mut s, Some(&target));
+                let (pasted, looked_at) = crate::io::touched(|| s.execute("edit.paste", &json!({})));
+                pasted.unwrap();
+                assert!(!looked_at.iter().any(|path| path.ends_with("photo.png")), "{case}: {looked_at:?}");
+                assert_eq!(found(&graphic(&s.doc().unwrap().doc).1), expected, "{case}: pasted");
+                s.execute("file.save", &json!({})).unwrap();
+                assert_eq!(found(&reopened(&target)), expected, "{case}: pasted, saved and reopened");
+
+                s.execute("file.activate", &json!({"index": 0})).unwrap();
+                s.execute("file.save", &json!({})).unwrap();
+                assert_eq!(found(&reopened(&source)), expected, "{case}: the source, saved and reopened");
+            }
+        }
+    }
 }
