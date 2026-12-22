@@ -775,7 +775,7 @@ fn open_filters(purpose: &str) -> &'static [OpenFilter] {
         // A preset file, or a document whose embedded presets Import… takes: every extension
         // `craft_file_formats` gives a DesignCraft document.
         "presets" => &[
-            OpenFilter { name: "DesignCraft presets", extensions: &["json", "designcraft", "dcdoc"] },
+            OpenFilter { name: "Presets", extensions: &["json", "joboptions", "designcraft", "dcdoc"] },
             OpenFilter { name: "All files", extensions: &[ALL_FILES] },
         ],
         "icc" => &[OpenFilter { name: "ICC profile", extensions: &["icc", "icm"] }],

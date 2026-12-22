@@ -80,7 +80,7 @@ pub fn open(app: &mut DesignApp) -> Result<(), String> {
         .unwrap_or_default();
     // The packaged PDF's preset: the one last used for Export PDF, as InDesign suggests it.
     let last = app.ui.pdf_export.preset.clone();
-    let preset = crate::dialogs::pdf_presets().find(|p| *p == last).unwrap_or("Desktop Printing");
+    let preset = crate::pdf_presets::listed(app).into_iter().map(|p| p.name).find(|p| *p == last).unwrap_or_else(|| "Desktop Printing".to_owned());
     let doc = app.session.active().map(|d| d.uid);
     app.ui.dialog = Some(Dialog::new(
         ID,
@@ -226,9 +226,23 @@ fn page_table(lang: &str, d: &Dialog, page: &str) -> Option<Listed> {
     })
 }
 
+/// The PDF preset choice for the settings stored with the document.
+const DOCUMENT_SETTINGS: &str = "Current Document Settings";
+
 /// The `pdf` of `file.package`: false, or the options of the chosen PDF preset.
 fn pdf_param(d: &Dialog) -> Value {
-    if d.b("pdf") { crate::dialogs::pdf_preset_params(&d.s("pdfPreset")) } else { json!(false) }
+    if !d.b("pdf") {
+        return json!(false);
+    }
+    let preset = d.s("pdfPreset");
+    if preset == DOCUMENT_SETTINGS {
+        json!({"useDocumentSettings": true})
+    } else if designcraft_engine::cmd::pdf_preset(&preset).is_some() {
+        crate::dialogs::pdf_preset_params(&preset)
+    } else {
+        // The engine looks a saved preset up, and says what of it this version doesn't have.
+        json!({"preset": preset})
+    }
 }
 
 /// Package…: the Printing Instructions first when asked for, else the folder.
@@ -462,7 +476,11 @@ mod framework_form {
                     let name = tr(app, "PDF Preset:");
                     Field::new(name.clone()).id_salt("package_pdf_preset_field").enabled(d.b("pdf")).show(ui, |ui, _| {
                         let current = d.s("pdfPreset");
-                        let entries: Vec<_> = crate::dialogs::pdf_presets().map(|p| Entry::new(p.to_string(), tr(app, p))).collect();
+                        let stored = app.session.active().is_some_and(|st| st.doc.settings.output.pdf_export.is_some());
+                        let document = stored.then(|| Entry::new(DOCUMENT_SETTINGS.to_owned(), tr(app, DOCUMENT_SETTINGS)));
+                        let presets =
+                            crate::pdf_presets::listed(app).into_iter().map(|p| Entry::new(p.name.clone(), crate::pdf_presets::label(app, &p)));
+                        let entries: Vec<_> = document.into_iter().chain(presets).collect();
                         let out =
                             Select::new(name.clone(), Bind::given(current), &entries).id_salt("package_pdf_preset").enabled(d.b("pdf")).show(ui);
                         if let Some(value) = out.events.committed() {

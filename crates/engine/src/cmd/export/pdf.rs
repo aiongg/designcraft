@@ -157,9 +157,10 @@ fn output_param(id: &str, p: &Value) -> Result<OutputSettings> {
 fn profiles_param(id: &str, p: &Value, output: &OutputSettings) -> Result<Option<ProfilePolicy>> {
     let policy = match p.get("output").and_then(|o| o.get("profiles")) {
         None | Some(Value::Null) => return Ok(None),
-        Some(v) => v.as_str().and_then(ProfilePolicy::from_id).ok_or_else(|| {
-            bad(id, format!("`output.profiles` must be one of {}, not {v}", ProfilePolicy::ALL.map(ProfilePolicy::id).join(", ")))
-        })?,
+        Some(v) => v
+            .as_str()
+            .and_then(ProfilePolicy::from_id)
+            .ok_or_else(|| bad(id, format!("`output.profiles` must be one of {}, not {v}", ProfilePolicy::ALL.map(ProfilePolicy::id).join(", "))))?,
     };
     designcraft_pdf::check_profiles(Some(policy), output.conversion).map_err(|e| bad(id, e.to_string()))?;
     Ok(Some(policy))

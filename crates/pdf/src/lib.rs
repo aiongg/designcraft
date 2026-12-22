@@ -84,10 +84,10 @@ pub use export::{
     sheet_sizes, sheet_spreads, shown_parent_items,
 };
 pub use finish::{Finish, Finished, Protection, Thumbnail, finish};
-pub use profiles::{ProfilePolicy, check_profiles};
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
 pub use pdfx1a::check_pdfx1a;
 pub use pdfx3::check_pdfx3;
+pub use profiles::{ProfilePolicy, check_profiles};
 pub use transitions::{add_blend_space, add_catalog_entries, add_page_entries, add_transitions, first_page_ref};
 pub use version::mark_pdf13;
 

@@ -498,6 +498,8 @@ const NOT_SEARCHED: &[&str] = &[
     // The preset manager's file steps, which need its kind (and the preset to export); the manager offers them.
     "app.importPresets",
     "app.exportPresets",
+    // The PDF preset to export with, which File › PDF Presets gives.
+    "app.exportWithPreset",
     // Without a value `window.uiScale` resets the interface to 100%; `window.brightness` needs one and refuses without.
     "window.uiScale",
     "window.brightness",

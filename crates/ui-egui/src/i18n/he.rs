@@ -2843,6 +2843,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Other Styles:", "סגנונות אחרים:"),
     ("Overprint", "הדפסת יתר (Overprint)"),
     ("PDF Preset:", "ערכת הגדרות PDF:"),
+    ("PDF Presets", "ערכות הגדרות PDF"),
     ("PDF/X-1a:2003", "PDF/X-1a:2003"),
     ("Page Number:", "מספר עמוד:"),
     ("Page break before", "מעבר עמוד לפני"),

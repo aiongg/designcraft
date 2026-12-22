@@ -13,9 +13,9 @@ use craft_ui::patterns::presets::{PresetEvent, PresetFns, PresetFooterEvent, Pre
 use craft_ui::runtime::access::{Politeness, announce};
 use craft_ui::runtime::env::{Env, Label};
 use craft_ui_widgets::contract::Entry;
-use designcraft_doc::FlattenerSettings;
 use designcraft_doc::build::NewDocument;
 use designcraft_doc::presets::same_name;
+use designcraft_doc::{FlattenerSettings, PdfExportOutput};
 use designcraft_engine::cmd::export_batch::ExportJob;
 use designcraft_engine::presets::{self, KindOps, Listed, PresetKind, Source, unknown_kind};
 use serde_json::{Map, Value, json};
@@ -36,6 +36,11 @@ const OPENING: &str = "_opening";
 /// User presets waiting for the delete confirmation: `{kind, names}`. Deleting them can't be undone.
 const PENDING_DELETE: &str = "_pendingDelete";
 
+/// The most notes of a converted file the result repeats.
+const MAX_NOTES: usize = 3;
+/// The most characters of a preset's description its row shows.
+const MAX_CAPTION: usize = 120;
+
 /// Counts the openings: each one gets fresh list state (selection, scroll) under its own id.
 static OPENINGS: AtomicU64 = AtomicU64::new(0);
 
@@ -55,7 +60,7 @@ const EDITORS: &[(&str, Editor)] = &[
 ];
 
 /// The kinds whose default preset is chosen here: dialogs start from it and have no control of their own for it.
-const WITH_DEFAULT: &[&str] = &[FlattenerSettings::ID];
+const WITH_DEFAULT: &[&str] = &[FlattenerSettings::ID, PdfExportOutput::ID];
 
 fn editor(kind: &str) -> Option<&'static Editor> {
     EDITORS.iter().find(|(id, _)| *id == kind).map(|(_, editor)| editor)
@@ -243,7 +248,17 @@ struct RowsKey {
     language: String,
 }
 
-/// The rows of `kind`: the name, its summary as the detail line and tooltip, and the words that set it apart
+/// `text` on one line and cut to what a row can show; the tooltip has all of it.
+fn shortened(text: &str) -> String {
+    let mut line: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(MAX_CAPTION + 1).collect();
+    if line.chars().count() > MAX_CAPTION {
+        line.pop();
+        line.push('…');
+    }
+    line
+}
+
+/// The rows of `kind`: the name, its description or summary as the detail line and tooltip, and the words that set it apart
 /// ("built-in", "in document", "default") as a muted tag and in the accessible name.
 fn rows(app: &DesignApp, kind: &'static dyn KindOps) -> Vec<PresetRow<String>> {
     let lang = app.ui.language.as_str();
@@ -267,7 +282,9 @@ fn rows(app: &DesignApp, kind: &'static dyn KindOps) -> Vec<PresetRow<String>> {
                 .into_iter()
                 .map(|(label, value)| (crate::i18n::tr(lang, label).to_owned(), value))
                 .collect();
-            let caption = lines.iter().map(|(_, value)| value.as_str()).collect::<Vec<_>>().join(", ");
+            // What the user wrote about a preset says more of it than its settings do.
+            let own = listed.description.as_deref().filter(|_| listed.source != Source::BuiltIn);
+            let caption = own.map_or_else(|| lines.iter().map(|(_, value)| value.as_str()).collect::<Vec<_>>().join(", "), shortened);
             let mut spoken = listed.name.clone();
             for word in &words {
                 spoken.push_str(", ");
@@ -281,8 +298,9 @@ fn rows(app: &DesignApp, kind: &'static dyn KindOps) -> Vec<PresetRow<String>> {
             let mut row = PresetRow::item(key.clone(), listed.name.clone(), 0).accessible_name(spoken).automation_key(key);
             if !caption.is_empty() {
                 row = row.caption(caption);
-                let description = (listed.source == Source::BuiltIn).then(|| kind.description(&listed.name)).flatten();
-                let tooltip = description.map(|text| crate::i18n::tr(lang, text).to_owned()).into_iter();
+                let description = listed.description.as_deref();
+                let description = if listed.source == Source::BuiltIn { description.map(|text| crate::i18n::tr(lang, text)) } else { description };
+                let tooltip = description.map(str::to_owned).into_iter();
                 row = row.tooltip(tooltip.chain(lines.iter().map(|(label, value)| format!("{label}: {value}"))).collect::<Vec<_>>().join("\n"));
             }
             if !words.is_empty() {
@@ -755,6 +773,20 @@ fn import(app: &mut DesignApp, kind: &str, path: Option<&str>) -> Result<Value, 
     app.ask_open("presets", Bound::App, move |app, path| import_with(app, json!({"kind": id, "path": path})))
 }
 
+/// Files dropped on the manager: each is imported into the kind it shows. False when it isn't open.
+pub(crate) fn import_dropped(app: &mut DesignApp, paths: &[String]) -> bool {
+    let Some(kind) = app.ui.dialog.as_ref().filter(|d| d.id == ID).and_then(kind_of) else { return false };
+    let mut said = Vec::new();
+    for path in paths {
+        said.push(match app.run("preset.import", json!({"kind": kind.id(), "path": path})) {
+            Ok(r) => import_summary(&app.ui.language, &r),
+            Err(e) => e,
+        });
+    }
+    report(app, said.join(" "));
+    true
+}
+
 /// A preset file a browser delivered for Import….
 pub(crate) fn import_delivered(app: &mut DesignApp, kind: &str, name: &str, bytes: &[u8]) {
     let params = json!({"kind": kind, "base64": designcraft_engine::cmd::base64_encode(bytes), "name": name});
@@ -794,6 +826,20 @@ fn import_summary(lang: &str, r: &Value) -> String {
     for (list, words) in [(&replaced, "{n} replaced."), (&skipped, "{n} skipped."), (&unchanged, "{n} already there.")] {
         if !list.is_empty() {
             parts.push(tr(words).replace("{n}", &list.len().to_string()));
+        }
+    }
+    // A converted file: how much of it the preset has. What it hasn't is in the preset's description.
+    for converted in r["converted"].as_array().into_iter().flatten() {
+        let (applied, notes) = (converted["applied"].as_u64().unwrap_or(0), converted["notes"].as_array().map_or(0, Vec::len));
+        parts.push(
+            tr("{name}: {n} options applied, {m} not applied or changed.")
+                .replace("{name}", converted["name"].as_str().unwrap_or_default())
+                .replace("{n}", &applied.to_string())
+                .replace("{m}", &notes.to_string()),
+        );
+        parts.extend(converted["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).take(MAX_NOTES).map(|note| format!("{note}.")));
+        if notes > MAX_NOTES {
+            parts.push(tr("The preset's description has the rest.").to_owned());
         }
     }
     for error in r["errors"].as_array().into_iter().flatten() {
@@ -967,5 +1013,24 @@ mod tests {
         kit::key(&mut h, Key::Backspace, Modifiers::NONE);
         kit::steps(&mut h, 3);
         assert!(kit::shows(&h, "Delete Presets"), "Backspace opens the confirmation");
+    }
+
+    /// A job-options file dropped on the manager becomes a PDF preset, and the result says what of
+    /// it could not be used; dropped anywhere else it doesn't.
+    #[test]
+    fn a_dropped_job_options_file_is_imported_by_the_open_manager() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Provider.joboptions");
+        std::fs::write(&path, "<< /AddCropMarks true /AddRegMarks true >>").unwrap();
+        let drop = || vec![(path.to_string_lossy().into_owned(), None)];
+        let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        let saved = |app: &crate::DesignApp| designcraft_engine::presets::saved::<designcraft_doc::PdfExportOutput>(&app.session).len();
+        app.run("app.managePresets", json!({"kind": "pdfExport"})).unwrap();
+        app.open_dropped_batch(drop());
+        assert_eq!(saved(&app), 1);
+        let status = app.ui.dialog.take().unwrap().s("status");
+        assert!(status.contains("Provider") && status.contains("AddRegMarks"), "{status}");
+        app.open_dropped_batch(drop());
+        assert_eq!(saved(&app), 1);
     }
 }

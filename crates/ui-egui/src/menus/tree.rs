@@ -1,8 +1,10 @@
+use std::borrow::Cow;
+
 use super::bar::{Pick, row_label};
 use super::state::{checked, menu_item_enabled, shortcut_label};
 use super::tables::{MENUS, WORKSPACES};
 use super::ui_commands::shown;
-use super::{DesignApp, Item, Value, cmd_item, json};
+use super::{DesignApp, EXPORT_WITH_PRESET, Item, Value, cmd_item, json, pdf_preset_items};
 
 pub(super) fn parse_entries(entries: &[&str]) -> Vec<Item> {
     let mut out = Vec::new();
@@ -260,14 +262,14 @@ pub(super) fn menu_items(app: &DesignApp, ui: &mut egui::Ui, items: &[Item], pat
                     if sub == OPEN_RECENT {
                         recent_menu_items(app, ui, pick);
                     }
-                    hidden += menu_items(app, ui, children, &sub, pick);
+                    hidden += menu_items(app, ui, &with_live_items(app, &sub, children), &sub, pick);
                 });
             }
             Item::Cmd { id, .. } if !shown(app, id) => {}
             Item::Cmd { label, .. } if !app.ui.show_full_menus && app.ui.hidden_menu_items.contains(&menu_key(path, label)) => hidden += 1,
             Item::Cmd { label, id, params, shortcut: _ } => {
                 if command_row(app, ui, label, id, params) {
-                    *pick = Some(Pick::Run(id.clone(), params.clone()));
+                    *pick = Some(Pick::Run(id.clone(), picked_params(ui, id, params)));
                 }
             }
         }
@@ -284,9 +286,14 @@ fn command_row(app: &DesignApp, ui: &mut egui::Ui, label: &str, id: &str, params
     let label = match id {
         "window.workspace" => format!("[{}]", crate::i18n::workspace_name(lang, label)),
         "window.resetWorkspace" => format!("{} {}", crate::i18n::tr(lang, "Reset"), crate::i18n::workspace_name(lang, &app.ui.workspace)),
+        // The preset's own name, or a built-in's already translated.
+        EXPORT_WITH_PRESET => label.to_owned(),
         _ => crate::i18n::tr(lang, label).to_owned(),
     };
     let mut row = MenuItem::new(row_label(&label)).enabled(menu_item_enabled(app, id, params));
+    if id == EXPORT_WITH_PRESET {
+        row = row.tooltip(params["name"].as_str().unwrap_or_default().to_owned());
+    }
     if let Some(on) = checked(app, id, params) {
         // The Appearance rows are one choice, shown as radio rows as in the suite's other apps.
         row = if matches!(id, "window.theme" | "window.appearanceMode") { row.radio_mark(on) } else { row.check(on) };
@@ -295,6 +302,26 @@ fn command_row(app: &DesignApp, ui: &mut egui::Ui, label: &str, id: &str, params
         row = row.shortcut(sc);
     }
     row.show(ui).ran
+}
+
+/// The File › PDF Presets submenu, whose presets come before its fixed items.
+pub const PDF_PRESETS: &str = "File/PDF Presets";
+
+/// The rows of the submenu at `path`: its fixed `children`, after what it lists of the app's state now.
+pub fn with_live_items<'a>(app: &DesignApp, path: &str, children: &'a [Item]) -> Cow<'a, [Item]> {
+    if path != PDF_PRESETS {
+        return Cow::Borrowed(children);
+    }
+    Cow::Owned(pdf_preset_items(app).into_iter().chain(children.iter().cloned()).collect())
+}
+
+/// The parameters a picked row runs with: with Shift held, a PDF preset opens Export PDF first.
+pub fn picked_params(ui: &egui::Ui, id: &str, params: &Value) -> Value {
+    let mut params = params.clone();
+    if id == EXPORT_WITH_PRESET && ui.input(|i| i.modifiers.shift) {
+        params["review"] = json!(true);
+    }
+    params
 }
 
 /// The File › Open Recent submenu, whose files come before its fixed items.

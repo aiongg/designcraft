@@ -18,6 +18,7 @@ mod tree;
 mod ui_commands;
 pub(crate) mod window_fields;
 
+pub use crate::pdf_presets::{EXPORT_WITH_PRESET, menu_items as pdf_preset_items};
 /// A label as a framework menu row takes it: `&` doubled, since a single one marks the row's mnemonic.
 pub(crate) use bar::row_label;
 pub use bar::{menu_bar, menu_button};
@@ -55,8 +56,8 @@ pub use state::{
 };
 pub use tables::{CLASSIC_GROUPS, MENUS, TYPOGRAPHY_GROUPS, WORKSPACES, workspace_groups};
 pub use tree::{
-    APPEARANCE, AppMenuItem, MAC_APP_MENU, OPEN_RECENT, all_menu_items, appearance_items, has_shown_item, menu_key, menu_tree, native_label,
-    native_menu_tree, recent_items, recent_label,
+    APPEARANCE, AppMenuItem, MAC_APP_MENU, OPEN_RECENT, PDF_PRESETS, all_menu_items, appearance_items, has_shown_item, menu_key, menu_tree,
+    native_label, native_menu_tree, picked_params, recent_items, recent_label, with_live_items,
 };
 pub use ui_commands::{CJK_ONLY, UI_COMMANDS, shown, ui_label};
 
