@@ -2041,6 +2041,14 @@ impl Document {
         gradient
     }
 
+    /// `gradient` as the canvas blends it: in a print document its Lab stops as inks.
+    pub fn blended_gradient<'a>(&self, gradient: &'a designcraft_color::Gradient) -> std::borrow::Cow<'a, designcraft_color::Gradient> {
+        match self.settings.intent {
+            Intent::Print => gradient.lab_as_inks(&designcraft_color::cms::active()),
+            _ => std::borrow::Cow::Borrowed(gradient),
+        }
+    }
+
     /// Resolve a swatch reference to a display colour.
     /// A shadow's light angle: its own, or the document's Global Light.
     pub fn light_angle(&self, angle: f64, global: bool) -> f64 {

@@ -59,6 +59,7 @@ impl WellPaint {
             Srgba::new(r, g, b, alpha)
         };
         if let Some(g) = resolve_gradient(&doc.swatches, &self.swatch) {
+            let g = doc.blended_gradient(g);
             // Sampled, so a midpoint off the middle shows.
             const STEPS: u8 = 16;
             let at = |i: u8| f32::from(i) / f32::from(STEPS);
@@ -464,7 +465,7 @@ impl GradientFillBox {
         let wells = Wells::of(app);
         let (key, doc) = (active_document(app), app.session.active().map(|st| st.doc.clone()));
         let shown = wells.slot(app.ui.stroke_front).zip(doc.as_deref()).and_then(|(paint, doc)| {
-            let gradient = resolve_gradient(&doc.swatches, &paint.swatch)?.clone();
+            let gradient = doc.blended_gradient(resolve_gradient(&doc.swatches, &paint.swatch)?).into_owned();
             Some((gradient, paint.drag(key?, doc), doc.swatch(&paint.swatch).is_some_and(|w| !w.hidden).then(|| paint.swatch.clone())))
         });
         let label = tr(&app.ui.language, "Gradient Fill").to_owned();
@@ -476,7 +477,10 @@ impl GradientFillBox {
                     None => shown,
                 }
             }
-            None => GradientFillBox::new(label.clone(), Gradient::default(), None).tooltip(label),
+            None => {
+                let gradient = doc.map(|doc| doc.default_gradient()).unwrap_or_default();
+                GradientFillBox::new(label.clone(), gradient, None).tooltip(label)
+            }
         }
     }
 }

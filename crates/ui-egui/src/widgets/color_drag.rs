@@ -308,7 +308,7 @@ pub fn paint_chip_at_pointer(app: &DesignApp, ctx: &egui::Context) {
     let (color, gradient) = match &drag.paint {
         DragPaint::Swatch(name) => super::swatch_colors(doc, name, drag.tint),
         DragPaint::Colour(color) => (Some(super::opaque(designcraft_color::swatch::apply_tint(*color, drag.tint))), None),
-        DragPaint::Gradient { gradient, .. } => (None, super::ChipGradient::of(gradient)),
+        DragPaint::Gradient { gradient, .. } => (None, super::ChipGradient::of(&doc.blended_gradient(gradient))),
     };
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("colour drag chip")));
     let chip = Rect::from_min_size(at + vec2(12.0, 12.0), vec2(14.0, 14.0));

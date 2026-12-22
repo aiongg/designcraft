@@ -81,7 +81,7 @@ pub(crate) fn apply_color(app: &mut DesignApp) -> Result<Value, String> {
 }
 
 /// Apply Gradient (.): the gradient applied last, else the document's first gradient swatch, else
-/// a new white-to-black gradient (InDesign's default), on the fill or stroke in front.
+/// a new white-to-black gradient (the document's default one), on the fill or stroke in front.
 pub(crate) fn apply_gradient(app: &mut DesignApp) -> Result<Value, String> {
     let st = app.session.active().ok_or("no document")?;
     let known = app
@@ -97,8 +97,9 @@ pub(crate) fn apply_gradient(app: &mut DesignApp) -> Result<Value, String> {
     if crate::panels::colors_affect_text(app) {
         return Err("no gradient to apply yet: make one in the Gradient panel".into());
     }
-    let stops = json!([{"location": 0, "color": "#ffffff"}, {"location": 100, "color": "#000000"}]);
-    let r = app.run("object.gradient", json!({"stops": stops, "target": if stroke { "stroke" } else { "fill" }}))?;
+    let mut params = crate::gradient_stop::gradient_json(&st.doc.default_gradient());
+    params["target"] = json!(if stroke { "stroke" } else { "fill" });
+    let r = app.run("object.gradient", params)?;
     if let Some(sw) = r["swatch"].as_str() {
         app.ui.last_gradient = Some(sw.to_string());
     }
