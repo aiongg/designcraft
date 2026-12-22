@@ -47,6 +47,8 @@ pub(crate) struct Form {
     pub(crate) fixed_size: bool,
     /// Escape keeps what was typed in the focused field: a dialog that asks before it drops changes must see them all.
     pub(crate) escape_keeps_typing: bool,
+    /// What the dialog asks, for its accessible description.
+    pub(crate) description: Option<fn(&DesignApp, &Dialog) -> String>,
 }
 
 impl Form {
@@ -62,6 +64,7 @@ impl Form {
             initial_focus: None,
             fixed_size: false,
             escape_keeps_typing: false,
+            description: None,
         }
     }
 
@@ -102,6 +105,11 @@ impl Form {
 
     pub(crate) const fn escape_keeps_typing(mut self) -> Self {
         self.escape_keeps_typing = true;
+        self
+    }
+
+    pub(crate) const fn description(mut self, description: fn(&DesignApp, &Dialog) -> String) -> Self {
+        self.description = Some(description);
         self
     }
 }
@@ -323,6 +331,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::table_forms::INSERT_ROWS_ID | super::table_forms::INSERT_COLUMNS_ID => Some(super::table_forms::INSERT_TRACKS),
         super::table_sort_form::ID => Some(super::table_sort_form::FORM),
         "colorPicker" => Some(super::color_forms::COLOR_PICKER),
+        super::delete_swatch::ID => Some(super::delete_swatch::FORM),
         "swatchOptions" => Some(super::color_forms::SWATCH_OPTIONS),
         "colorGroupOptions" => Some(super::color_forms::COLOR_GROUP_OPTIONS),
         "layerSettings" => Some(super::color_forms::LAYER_SETTINGS),
@@ -386,6 +395,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     for (label, _) in form.extra.iter().chain(form.actions) {
         buttons.push(FooterButton::new(tr(label), DialogRole::Other).enabled(enabled).stays_open(true));
     }
+    let description = form.description.map(|describe| describe(app, &d));
     let mut opened = true;
     let mut from_form = None;
     let opening = opening(ctx, &dialog_id);
@@ -422,6 +432,10 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
         let dialog = in_own_window(dialog, own, !form.fixed_size);
         let dialog = match least {
             Some(least) => dialog.least_width(least),
+            None => dialog,
+        };
+        let dialog = match description {
+            Some(description) => dialog.description(description),
             None => dialog,
         };
         let dialog = match form.initial_focus {

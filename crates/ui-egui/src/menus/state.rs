@@ -24,6 +24,16 @@ pub(super) fn window_control_available(app: &DesignApp, id: &str) -> bool {
     app.custom_titlebar || (app.native_menu && id == "window.minimize")
 }
 
+/// Whether a command that uses the Eyedropper on the selection can run, or why not; `None` for the others.
+pub(super) fn eyedropper_on_selection(app: &DesignApp, id: &str) -> Option<Result<(), String>> {
+    use designcraft_engine::cmd::eyedropper;
+    match id {
+        "app.eyedropperPickUp" => Some(eyedropper::can_pick_up_selection(&app.session)),
+        "app.eyedropperApply" => Some(eyedropper::can_apply_to_selection(&app.session)),
+        _ => None,
+    }
+}
+
 /// Whether a UI command that needs a book, a service, a document or a selection can run; `None` for the
 /// commands it doesn't decide. [`enabled`] and [`menu_enabled`] both ask it first.
 fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
@@ -43,6 +53,10 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     }
     if matches!(id, "links.editOriginal" | "links.reveal") {
         return Some(app.services.open_path.is_some() && app.session.active().is_some());
+    }
+    // The Eyedropper on the selection: loaded and with something to act on.
+    if let Some(can) = eyedropper_on_selection(app, id) {
+        return Some(can.is_ok());
     }
     if id == "app.storyEditorTable" {
         return Some(crate::story_editor::visible(app));
@@ -536,6 +550,31 @@ mod tests {
         app.run("file.new", json!({})).unwrap();
         assert_eq!(menu_enabled(&app, "links.findMissingDialog"), enabled(&app, "links.findMissingDialog"));
         assert!(!menu_enabled(&app, "links.findMissingDialog"), "no missing graphic");
+    }
+
+    /// The Eyedropper's commands for the keyboard are off, and say why, until there is an object or text to load from,
+    /// attributes to give, and a selection that takes them.
+    #[test]
+    fn eyedropper_commands_need_a_source_a_load_and_a_target() {
+        let (pick_up, apply) = ("app.eyedropperPickUp", "app.eyedropperApply");
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let frame = app.run("frame.create", json!({"rect": [0, 0, 100, 100], "content": "text", "text": "a"})).unwrap();
+        app.run("selection.set", json!({"ids": []})).unwrap();
+        assert!(!menu_enabled(&app, pick_up));
+        app.run("selection.set", json!({"ids": [frame["id"]]})).unwrap();
+        assert_eq!((menu_enabled(&app, pick_up), menu_enabled(&app, apply)), (true, false), "nothing is loaded");
+        assert!(app.run(apply, json!({})).unwrap_err().contains("empty"));
+        app.run(pick_up, json!({})).unwrap();
+        assert!(menu_enabled(&app, apply));
+        app.run("selection.set", json!({"ids": []})).unwrap();
+        assert!(!menu_enabled(&app, apply), "nothing takes them");
+        // Type attributes go to text, not to its frame.
+        app.run("text.select", json!({"story": frame["story"], "anchor": 0, "focus": 1})).unwrap();
+        app.run(pick_up, json!({})).unwrap();
+        assert!(menu_enabled(&app, apply));
+        app.run("selection.set", json!({"ids": [frame["id"]]})).unwrap();
+        assert!(!menu_enabled(&app, apply));
     }
 
     #[test]

@@ -17,7 +17,7 @@ mod opentype;
 mod story;
 
 use asian::{auto_tcy_cmd, grid_settings_cmd, kenten_cmd, ruby_cmd, shatai_cmd, warichu_cmd};
-pub(crate) use caret::{char_under, story_of, text_between, validated_story_of};
+pub(crate) use caret::{char_shown_at, char_under, story_of, text_between, validated_story_of};
 use caret::{move_caret, para_bounds, place, release, select_around, select_at, sentence_bounds};
 pub use caret::{next_char, next_word, prev_char, prev_word};
 pub use edit::{PLACEHOLDER, quote_marks};
@@ -25,7 +25,7 @@ use edit::{change_case, delete, delete_surrounding, fill_placeholder, insert};
 pub(crate) use edit::{curl_quotes, delete_selection};
 pub use format::format_ranges;
 pub(crate) use format::{
-    Target, TypingFormat, apply_char_attrs, drop_typing_char_style, effective_char_format, forget_typing_swatch, format_chars, format_paras,
+    Target, TypingFormat, apply_char_attrs, drop_typing_char_style, effective_char_format, follow_typing_swatches, format_chars, format_paras,
     format_paras_with_options, format_targets, format_targets_pub, justification_order_error, justification_rows_changed, justification_rows_named,
     rename_typing_char_style, rename_typing_swatch, set_typing_char_style, validate_char_fill, validate_justification_order, validate_para_values,
 };

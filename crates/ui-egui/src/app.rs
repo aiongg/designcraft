@@ -175,6 +175,7 @@ impl DesignApp {
             injected_settle_hook: false,
             #[cfg(not(target_arch = "wasm32"))]
             pending_drops: Vec::new(),
+            default_swatches_doc: Default::default(),
             #[cfg(test)]
             logic_tick_ticks: 0,
             #[cfg(test)]

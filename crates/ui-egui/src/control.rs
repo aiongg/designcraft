@@ -215,6 +215,8 @@ pub fn inspect(app: &DesignApp, ctx: &egui::Context) -> Value {
         "frameworkOpacity": framework_opacity(app),
         // The rows selected in the list panels for the active document, in pick order.
         "listSelections": app.ui.lists.report(app.session.active()),
+        "swatchesView": app.ui.swatches_view,
+        "swatchRows": crate::panels::swatches::inspect_rows(app),
     })
 }
 
@@ -686,6 +688,10 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
                     d.fields.insert("doc".into(), crate::object_style_dialog::document_key(app));
                     d
                 }
+                "deleteSwatch" => match crate::dialogs::delete_swatch::dialog(app, fields) {
+                    Ok(d) => d,
+                    Err(e) => return err(e),
+                },
                 crate::dialogs::eyedropper_form::ID => crate::dialogs::eyedropper_form::dialog(app, fields),
                 "preferences" => crate::dialogs::preferences_dialog(app, fields),
                 _ => crate::dialogs::Dialog::new(id, fields),

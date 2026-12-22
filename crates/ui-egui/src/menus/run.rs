@@ -618,6 +618,9 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         }
         // The Eyedropper's clicks for the keyboard, on what is selected.
         "app.eyedropperPickUp" | "app.eyedropperApply" => {
+            if let Some(Err(why)) = super::state::eyedropper_on_selection(app, id) {
+                return Some(Err(crate::i18n::tr(&app.ui.language, &why).to_owned()));
+            }
             let target = if app.ui.stroke_front { "stroke" } else { "fill" };
             app.run(if id == "app.eyedropperPickUp" { "eyedropper.pickUp" } else { "eyedropper.apply" }, json!({"target": target}))
         }
@@ -1237,6 +1240,7 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         "app.swatchOptionsDialog" => {
             crate::dialogs::open_swatch_options(app, p.get("name").and_then(Value::as_str).unwrap_or("")).map(|()| Value::Null)
         }
+        "app.deleteSwatchDialog" => crate::dialogs::delete_swatch::open(app, p),
         "app.colorGroupOptionsDialog" => {
             crate::dialogs::open_color_group_options(app, p.get("name").and_then(Value::as_str).unwrap_or("")).map(|()| Value::Null)
         }
@@ -1541,6 +1545,7 @@ fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.ui.formatting_affects_text = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.formatting_affects_text);
             Ok(json!({"on": app.ui.formatting_affects_text}))
         }
+        "swatches.view" => crate::panels::swatches::set_view(app, p),
         "window.richBlack" => {
             app.ui.rich_black = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.rich_black);
             app.canvas.shown = None;

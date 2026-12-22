@@ -407,8 +407,10 @@ mod tests {
         hidden["hidden"] = json!(true);
         let mut black = color("[Black]");
         black["locked"] = json!(false);
+        let stop = |offset: f32| json!({"offset": offset, "color": {"model": "gray", "k": 0.0}, "swatch": "House"});
+        let sky = json!({"name": "Sky", "value": {"kind": "gradient", "gradient": {"kind": "Linear", "stops": [stop(0.0), stop(1.0)]}}});
         let list = json!([color("House"), 7, {"name": "No value"}, color("House"), hidden, tint("Kept", "House"), tint("Lost", "Gone"),
-            tint("Round", "Round"), tint("Of lost", "Lost"), black]);
+            tint("Round", "Round"), tint("Of lost", "Lost"), black, sky]);
         let mut prefs: crate::Prefs = serde_json::from_value(json!({"scaleStrokes": false, "defaultSwatches": list})).unwrap();
         prefs.sanitize();
         let factory = designcraft_color::default_swatches();
@@ -416,7 +418,9 @@ mod tests {
         assert!(!own.is_empty());
         let loaded = prefs.new_document_swatches();
         assert_eq!(loaded[..special.len()], *special, "with [Black] as it always is");
-        assert_eq!(loaded[special.len()..].iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["House", "Kept"]);
+        assert_eq!(loaded[special.len()..].iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["House", "Kept", "Sky"]);
+        let Some(designcraft_color::SwatchValue::Gradient { gradient }) = loaded.last().map(|w| &w.value) else { panic!("Sky") };
+        assert_eq!(Some(gradient.stops[0].color), designcraft_color::swatch::resolve(&loaded, "House", 1.0), "a stop shows its swatch's colour");
         assert!(!prefs.scale_strokes, "the rest of the file is kept");
         let prefs: crate::Prefs = serde_json::from_value(json!({"scaleStrokes": false, "defaultSwatches": "red"})).unwrap();
         assert!(prefs.default_swatches.is_none() && !prefs.scale_strokes);

@@ -1,14 +1,19 @@
-//! The Swatches panel's glyphs: the marks at the end of its rows, the colour group folder and the footer's actions.
+//! The Swatches panel's glyphs: the marks at the end of its rows and in its tiles' corners, the colour group folder and
+//! the footer's buttons.
 
+use craft_ui_widgets::contract::Props as _;
 use craft_ui_widgets::display::Icon;
 use craft_ui_widgets::list::ListRow;
 use craft_ui_widgets::primitives::{Glyph, IconSpec};
 use craft_ui_widgets::style::UiTokens;
-use designcraft_color::{ColorType, SwatchValue};
-use egui::{Color32, Rect, vec2};
+use designcraft_color::swatch::{FindSwatch, overprints_by_default_with};
+use designcraft_color::{ColorType, GradientShape, Swatch, SwatchKind, SwatchMode};
+use egui::{Color32, Rect, pos2, vec2};
 
+use super::view::SwatchFilter;
 use crate::i18n::tr;
 use crate::icons;
+use crate::theme::Tokens;
 
 /// What a Swatches panel row marks on its right, as InDesign's columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,64 +26,107 @@ pub(super) struct RowMarks {
     pub(super) overprints: bool,
 }
 
-/// The colour-mode column: the ink model, or the special swatches' own glyphs.
+/// The colour-mode column: the ink model, how a gradient runs, or the special swatches' own glyphs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowMode {
     Cmyk,
     Rgb,
     Gray,
     Lab,
+    Linear,
+    Radial,
     None,
     Registration,
 }
 
-/// The marks of `sw`, one of the document's `swatches` (a tint or gradient overprints as the spot colours it uses do).
-pub(super) fn row_marks(swatches: &[designcraft_color::swatch::Swatch], sw: &designcraft_color::swatch::Swatch) -> RowMarks {
-    use designcraft_color::Color;
-    let overprints = designcraft_color::swatch::overprints_by_default(swatches, &sw.name);
-    // Paper's colour can be edited, whatever the swatch is called (as the options dialog allows).
-    let not_editable = sw.locked && !matches!(sw.value, SwatchValue::Paper { .. });
-    match &sw.value {
-        SwatchValue::Color { color, color_type } => {
-            let mode = match color {
-                Color::Cmyk { .. } => RowMode::Cmyk,
-                Color::Rgb { .. } => RowMode::Rgb,
-                Color::Gray { .. } => RowMode::Gray,
-                Color::Lab { .. } => RowMode::Lab,
-            };
-            RowMarks { not_editable, kind: Some(*color_type), mode: Some(mode), overprints }
+impl RowMode {
+    fn label(self) -> &'static str {
+        match self {
+            RowMode::Cmyk => "CMYK",
+            RowMode::Rgb => "RGB",
+            RowMode::Gray => "Gray",
+            RowMode::Lab => "Lab",
+            RowMode::Linear => "Linear Gradient",
+            RowMode::Radial => "Radial Gradient",
+            RowMode::None => "None",
+            RowMode::Registration => "Registration",
         }
-        SwatchValue::None => RowMarks { not_editable, kind: None, mode: Some(RowMode::None), overprints },
-        SwatchValue::Registration => RowMarks { not_editable, kind: None, mode: Some(RowMode::Registration), overprints },
-        _ => RowMarks { not_editable, kind: None, mode: None, overprints },
     }
+}
+
+fn type_label(color_type: ColorType) -> &'static str {
+    match color_type {
+        ColorType::Process => "Process",
+        ColorType::Spot => "Spot",
+    }
+}
+
+const NOT_EDITABLE_LABEL: &str = "Cannot be edited";
+
+const OVERPRINTS_LABEL: &str = "Overprints";
+
+/// The marks of `sw`; a tint has the type and mode of its base in `swatches`, and a tint or gradient overprints as the
+/// spot colours it uses do.
+pub(super) fn row_marks(sw: &Swatch, find: FindSwatch<'_, '_>) -> RowMarks {
+    let kind = sw.kind();
+    let mode = match kind {
+        SwatchKind::None => Some(RowMode::None),
+        SwatchKind::Registration => Some(RowMode::Registration),
+        SwatchKind::Paper => None,
+        SwatchKind::Gradient(GradientShape::Linear) => Some(RowMode::Linear),
+        SwatchKind::Gradient(GradientShape::Radial) => Some(RowMode::Radial),
+        _ => match sw.mode_with(find) {
+            Some(SwatchMode::Cmyk) => Some(RowMode::Cmyk),
+            Some(SwatchMode::Rgb) => Some(RowMode::Rgb),
+            Some(SwatchMode::Gray) => Some(RowMode::Gray),
+            Some(SwatchMode::Lab) => Some(RowMode::Lab),
+            _ => None,
+        },
+    };
+    // Paper's colour can be edited, whatever the swatch is called (as the options dialog allows).
+    RowMarks { not_editable: sw.locked && kind != SwatchKind::Paper, kind: sw.color_type_with(find), mode, overprints: overprints_by_default_with(find, &sw.name) }
 }
 
 /// A row's accessible name: the swatch's name, then what its marks show (colour type, colour
 /// mode, that it can't be edited, that it overprints). [None] and [Registration] say their mode by name.
-#[cfg(test)]
 pub(super) fn row_label(lang: &str, name: &str, marks: RowMarks) -> String {
-    let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
-    let mut parts = vec![name.to_string()];
-    match marks.kind {
-        Some(ColorType::Process) => parts.push(tr("Process")),
-        Some(ColorType::Spot) => parts.push(tr("Spot")),
-        None => {}
+    let mode = marks.mode.filter(|mode| !matches!(mode, RowMode::None | RowMode::Registration));
+    let parts = [
+        marks.kind.map(type_label),
+        mode.map(RowMode::label),
+        marks.not_editable.then_some(NOT_EDITABLE_LABEL),
+        marks.overprints.then_some(OVERPRINTS_LABEL),
+    ];
+    parts.into_iter().flatten().fold(name.to_owned(), |label, part| format!("{label}, {}", tr(lang, part)))
+}
+
+/// The mark in the corner of a chip shown without its name: a triangle, with a dot for a spot colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Corner {
+    Process,
+    Spot,
+}
+
+/// The corner mark of `sw`. Special swatches and gradients have none, nor has a tint of a process colour in `swatches`.
+pub(super) fn corner(sw: &Swatch, find: FindSwatch<'_, '_>) -> Option<Corner> {
+    match sw.kind() {
+        SwatchKind::Process => Some(Corner::Process),
+        SwatchKind::Spot => Some(Corner::Spot),
+        SwatchKind::Tint => (sw.color_type_with(find) == Some(ColorType::Spot)).then_some(Corner::Spot),
+        _ => None,
     }
-    match marks.mode {
-        Some(RowMode::Cmyk) => parts.push(tr("CMYK")),
-        Some(RowMode::Rgb) => parts.push(tr("RGB")),
-        Some(RowMode::Gray) => parts.push(tr("Gray")),
-        Some(RowMode::Lab) => parts.push(tr("Lab")),
-        Some(RowMode::None | RowMode::Registration) | None => {}
+}
+
+/// Paints `mark` in the bottom right corner of the chip `r`, edged so it shows on any colour.
+pub(super) fn paint_corner(p: &egui::Painter, r: Rect, mark: Corner) {
+    let t = Tokens::get(p.ctx());
+    let side = r.width() * 0.5;
+    let corner = r.right_bottom();
+    let points = vec![corner, corner - vec2(side, 0.0), corner - vec2(0.0, side)];
+    p.add(egui::Shape::convex_polygon(points, t.panel, egui::Stroke::new(1.0, t.text)));
+    if mark == Corner::Spot {
+        p.circle_filled(corner - vec2(side, side) * 0.3, side * 0.17, t.text);
     }
-    if marks.not_editable {
-        parts.push(tr("Cannot be edited"));
-    }
-    if marks.overprints {
-        parts.push(tr("Overprints"));
-    }
-    parts.join(", ")
 }
 
 /// Whether accessible name `label` is swatch `name`'s row (its name, then its marks).
@@ -130,8 +178,14 @@ fn paint_overprints(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
     p.rect_stroke(over, 0.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside);
 }
 
+/// A grey `k` steps along a ramp of `n` from dark to light.
+fn ramp_grey(k: u8, n: u8) -> Color32 {
+    Color32::from_gray(30 + (225 / (n - 1)) * k)
+}
+
 /// The colour mode: CMYK's four inks meeting in the middle, RGB's three primaries, a grey ramp, Lab's
-/// two colour axes (green to red across, yellow to blue down) as a diamond on grey,
+/// two colour axes (green to red across, yellow to blue down) as a diamond on grey, a gradient's ramp across or out from
+/// the middle,
 /// [None]'s red slash and [Registration]'s target.
 fn paint_mode(p: &egui::Painter, r: egui::Rect, mode: RowMode, ink: egui::Color32) {
     let sq = egui::Rect::from_center_size(r.center(), vec2(11.0, 11.0));
@@ -178,6 +232,23 @@ fn paint_mode(p: &egui::Painter, r: egui::Rect, mode: RowMode, ink: egui::Color3
             }
             p.rect_stroke(sq, 0.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Outside);
         }
+        RowMode::Linear => {
+            const STEPS: u8 = 6;
+            let w = sq.width() / f32::from(STEPS);
+            for k in 0..STEPS {
+                let x = sq.min.x + w * f32::from(k);
+                p.rect_filled(Rect::from_min_max(pos2(x, sq.min.y), pos2(x + w, sq.max.y)), 0.0, ramp_grey(k, STEPS));
+            }
+            p.rect_stroke(sq, 0.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Outside);
+        }
+        RowMode::Radial => {
+            const RINGS: u8 = 4;
+            p.rect_filled(sq, 0.0, ramp_grey(0, RINGS));
+            for k in 1..RINGS {
+                p.circle_filled(c, sq.width() * 0.5 * f32::from(RINGS - k) / f32::from(RINGS - 1), ramp_grey(k, RINGS));
+            }
+            p.rect_stroke(sq, 0.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Outside);
+        }
         RowMode::None => {
             p.rect_filled(sq, 0.0, egui::Color32::WHITE);
             p.line_segment([sq.left_bottom(), sq.right_top()], egui::Stroke::new(1.5, rgb(220, 30, 30)));
@@ -220,6 +291,50 @@ impl Glyph for FooterAction {
     }
 }
 
+/// The footer's filter buttons: four chips, one plain chip, a ramp.
+impl Glyph for SwatchFilter {
+    fn paint(&self, painter: &egui::Painter, _tokens: &UiTokens, rect: Rect, color: Color32, _mirrored: bool) {
+        let sq = Rect::from_center_size(rect.center(), vec2(11.0, 11.0));
+        match self {
+            SwatchFilter::All => {
+                for (k, at) in [sq.left_top(), sq.right_top(), sq.left_bottom(), sq.right_bottom()].into_iter().enumerate() {
+                    let chip = Rect::from_two_pos(at, sq.center()).shrink2(vec2(0.5, 0.5));
+                    if k == 0 || k == 3 {
+                        painter.rect_filled(chip, 0.0, color);
+                    } else {
+                        painter.rect_stroke(chip, 0.0, egui::Stroke::new(1.0, color), egui::StrokeKind::Inside);
+                    }
+                }
+            }
+            SwatchFilter::Color => {
+                painter.rect_filled(sq, 0.0, color);
+            }
+            SwatchFilter::Gradient => {
+                const STEPS: u8 = 5;
+                let w = sq.width() / f32::from(STEPS);
+                for k in 0..STEPS {
+                    let x = sq.min.x + w * f32::from(k);
+                    let strength = f32::from(k + 1) / f32::from(STEPS);
+                    painter.rect_filled(Rect::from_min_max(pos2(x, sq.min.y), pos2(x + w, sq.max.y)), 0.0, color.gamma_multiply(strength));
+                }
+                painter.rect_stroke(sq, 0.0, egui::Stroke::new(1.0, color), egui::StrokeKind::Inside);
+            }
+        }
+    }
+}
+
+/// The filter's glyph.
+pub(super) fn filter_icon(filter: SwatchFilter) -> IconSpec<'static> {
+    static ALL: SwatchFilter = SwatchFilter::All;
+    static COLOR: SwatchFilter = SwatchFilter::Color;
+    static GRADIENT: SwatchFilter = SwatchFilter::Gradient;
+    IconSpec::glyph(match filter {
+        SwatchFilter::All => &ALL,
+        SwatchFilter::Color => &COLOR,
+        SwatchFilter::Gradient => &GRADIENT,
+    })
+}
+
 /// The folder the colour groups and New Color Group show: the existing artwork, not an icon provider's.
 fn folder(painter: &egui::Painter, rect: Rect, color: Color32) {
     let f = Rect::from_center_size(rect.center(), vec2(14.0, 10.0));
@@ -230,7 +345,7 @@ fn folder(painter: &egui::Painter, rect: Rect, color: Color32) {
 /// A colour group's folder.
 pub(super) static FOLDER: FooterAction = FooterAction::Group;
 
-/// The marks at the end of a swatch row, as the native columns draw them; `Blank` keeps an empty column's room.
+/// The marks at the end of a swatch row; `Blank` keeps an empty column's room.
 #[derive(Clone, Copy, craft_ui::contract::MemoProps)]
 enum Mark {
     NotEditable,
@@ -240,6 +355,8 @@ enum Mark {
     Rgb,
     Gray,
     Lab,
+    Linear,
+    Radial,
     NoColor,
     Registration,
     Overprints,
@@ -248,19 +365,22 @@ enum Mark {
 
 impl Glyph for Mark {
     fn paint(&self, painter: &egui::Painter, _tokens: &UiTokens, rect: Rect, color: Color32, _mirrored: bool) {
-        match self {
-            Mark::NotEditable => paint_not_editable(painter, rect, color),
-            Mark::Process => paint_color_type(painter, rect, ColorType::Process, color),
-            Mark::Spot => paint_color_type(painter, rect, ColorType::Spot, color),
-            Mark::Cmyk => paint_mode(painter, rect, RowMode::Cmyk, color),
-            Mark::Rgb => paint_mode(painter, rect, RowMode::Rgb, color),
-            Mark::Gray => paint_mode(painter, rect, RowMode::Gray, color),
-            Mark::Lab => paint_mode(painter, rect, RowMode::Lab, color),
-            Mark::NoColor => paint_mode(painter, rect, RowMode::None, color),
-            Mark::Registration => paint_mode(painter, rect, RowMode::Registration, color),
-            Mark::Overprints => paint_overprints(painter, rect, color),
-            Mark::Blank => {}
-        }
+        let mode = match self {
+            Mark::NotEditable => return paint_not_editable(painter, rect, color),
+            Mark::Process => return paint_color_type(painter, rect, ColorType::Process, color),
+            Mark::Spot => return paint_color_type(painter, rect, ColorType::Spot, color),
+            Mark::Overprints => return paint_overprints(painter, rect, color),
+            Mark::Blank => return,
+            Mark::Cmyk => RowMode::Cmyk,
+            Mark::Rgb => RowMode::Rgb,
+            Mark::Gray => RowMode::Gray,
+            Mark::Lab => RowMode::Lab,
+            Mark::Linear => RowMode::Linear,
+            Mark::Radial => RowMode::Radial,
+            Mark::NoColor => RowMode::None,
+            Mark::Registration => RowMode::Registration,
+        };
+        paint_mode(painter, rect, mode, color);
     }
 }
 
@@ -278,6 +398,10 @@ static GRAY: Mark = Mark::Gray;
 
 static LAB: Mark = Mark::Lab;
 
+static LINEAR: Mark = Mark::Linear;
+
+static RADIAL: Mark = Mark::Radial;
+
 static NO_COLOR: Mark = Mark::NoColor;
 
 static REGISTRATION: Mark = Mark::Registration;
@@ -288,32 +412,41 @@ static BLANK: Mark = Mark::Blank;
 
 /// The marks at the end of a swatch row, outermost first: the colour mode, the colour type, whether it can be edited
 /// and whether it overprints. A row with any mark keeps the first three columns, so the marks stand in line from row to
-/// row; the overprint mark is the innermost and takes room only in the rows that have it.
-pub(super) fn with_marks<'r>(mut row: ListRow<'r>, lang: &str, marks: RowMarks) -> ListRow<'r> {
+/// row; the overprint mark is the innermost and takes room only in the rows that have it. Each has a tooltip; the row's
+/// accessible name ([`row_label`]) says them all, so they are no part of its description.
+pub(super) fn with_marks<'r>(row: ListRow<'r>, lang: &str, marks: RowMarks) -> ListRow<'r> {
     if marks.mode.is_none() && marks.kind.is_none() && !marks.not_editable && !marks.overprints {
         return row;
     }
-    let blank = || Icon::new(IconSpec::glyph(&BLANK));
-    row = match marks.mode {
-        Some(RowMode::Cmyk) => row.trailing_icon(IconSpec::glyph(&CMYK), tr(lang, "CMYK").to_owned()),
-        Some(RowMode::Rgb) => row.trailing_icon(IconSpec::glyph(&RGB), tr(lang, "RGB").to_owned()),
-        Some(RowMode::Gray) => row.trailing_icon(IconSpec::glyph(&GRAY), tr(lang, "Gray").to_owned()),
-        Some(RowMode::Lab) => row.trailing_icon(IconSpec::glyph(&LAB), tr(lang, "Lab").to_owned()),
-        Some(RowMode::None) => row.trailing_icon(IconSpec::glyph(&NO_COLOR), tr(lang, "None").to_owned()),
-        Some(RowMode::Registration) => row.trailing_icon(IconSpec::glyph(&REGISTRATION), tr(lang, "Registration").to_owned()),
-        None => row.trailing_space(blank()),
+    let mode = marks.mode.map(|mode| {
+        let glyph: &'static Mark = match mode {
+            RowMode::Cmyk => &CMYK,
+            RowMode::Rgb => &RGB,
+            RowMode::Gray => &GRAY,
+            RowMode::Lab => &LAB,
+            RowMode::Linear => &LINEAR,
+            RowMode::Radial => &RADIAL,
+            RowMode::None => &NO_COLOR,
+            RowMode::Registration => &REGISTRATION,
+        };
+        (glyph, mode.label())
+    });
+    let color_type = marks.kind.map(|color_type| {
+        let glyph: &'static Mark = match color_type {
+            ColorType::Process => &PROCESS,
+            ColorType::Spot => &SPOT,
+        };
+        (glyph, type_label(color_type))
+    });
+    let not_editable = marks.not_editable.then_some((&NOT_EDITABLE, NOT_EDITABLE_LABEL));
+    let mark = |row: ListRow<'r>, (glyph, name): (&'static Mark, &str)| {
+        row.trailing_field(Icon::new(IconSpec::glyph(glyph)).tooltip(tr(lang, name).to_owned()), |_| {})
     };
-    row = match marks.kind {
-        Some(ColorType::Process) => row.trailing_icon(IconSpec::glyph(&PROCESS), tr(lang, "Process").to_owned()),
-        Some(ColorType::Spot) => row.trailing_icon(IconSpec::glyph(&SPOT), tr(lang, "Spot").to_owned()),
-        None => row.trailing_space(blank()),
-    };
-    row = if marks.not_editable {
-        row.trailing_icon(IconSpec::glyph(&NOT_EDITABLE), tr(lang, "Cannot be edited").to_owned())
-    } else {
-        row.trailing_space(blank())
-    };
-    if marks.overprints { row.trailing_icon(IconSpec::glyph(&OVERPRINTS), tr(lang, "Overprints").to_owned()) } else { row }
+    let row = [mode, color_type, not_editable].into_iter().fold(row, |row, column| match column {
+        Some(column) => mark(row, column),
+        None => row.trailing_space(Icon::new(IconSpec::glyph(&BLANK))),
+    });
+    if marks.overprints { mark(row, (&OVERPRINTS, OVERPRINTS_LABEL)) } else { row }
 }
 
 /// The colour-mode mark of `mode`, for a list of modes; HSB is entered as RGB and has none of its own.

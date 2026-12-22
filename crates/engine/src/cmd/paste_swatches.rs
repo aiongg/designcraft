@@ -84,8 +84,9 @@ impl PasteSwatches {
         name
     }
 
-    /// The swatch named `name`: the document's own when it has one (its definition wins, as
-    /// Paste adopts only the swatches a document lacks), else a new named swatch of `value`.
+    /// The swatch named `name` of the clipping being read: the one it has, else a new named swatch of
+    /// `value`. Where the clipping is pasted, a name taken there is numbered
+    /// ([`designcraft_doc::SwatchClash`]).
     pub(crate) fn named(&mut self, d: &mut Document, name: &str, value: SwatchValue) -> String {
         if self.names.insert(name.to_string()) {
             if let SwatchValue::Gradient { gradient } = &value {

@@ -26,20 +26,26 @@ pub fn status_bar(app: &mut DesignApp, ui: &mut egui::Ui) {
 /// Preflight menu, and the same refusal to run anything for a click that a longer press turns into something else.
 mod framework {
     use super::{DesignApp, json, panels};
+    use crate::widgets::color_drag::{ColorDrag, copy_rows, refuse_rows_behind};
+    use craft_behavior::{SelectionChange, keyed};
     use craft_ui_widgets::bars::{Bar, BarKind};
     use craft_ui_widgets::buttons::{Button, IconButton};
-    use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing, Trigger};
+    use craft_ui_widgets::contract::{
+        Bind, CollectionEvent, DropKind, DropPlace, Entry, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing, Trigger,
+    };
     use craft_ui_widgets::display::{Divider, Picture, Shade, Text};
     use craft_ui_widgets::list::ThumbAspect;
     use craft_ui_widgets::menu::{Menu, MenuItem};
     use craft_ui_widgets::pickers::Select;
     use craft_ui_widgets::primitives::IconSpec;
-    use craft_ui_widgets::runtime::env::UnitKind;
+    use craft_ui_widgets::runtime::drag::{dragging, ended_with};
+    use craft_ui_widgets::runtime::env::{Label, UnitKind};
     use craft_ui_widgets::style::{TypeRole, Variant};
-    use craft_ui_widgets::tabs::{DocumentTab, DocumentTabs, DocumentTabsEvent};
+    use craft_ui_widgets::tabs::{Tab, TabStrip};
     use craft_ui_widgets::text::{NumberField, NumberPick};
     use designcraft_doc::presets::same_name;
     use designcraft_engine::cmd::preflight::{resolved, working_name};
+    use std::borrow::Cow;
 
     /// Zoom percentage bounds, matching `canvas::view`'s `0.05..=40.0` clamp.
     const ZOOM_MIN_PERCENT: f64 = 5.0;
@@ -47,57 +53,113 @@ mod framework {
     /// Zoom presets listed in the status bar's dropdown (percent).
     const ZOOM_PRESETS: &[f64] = &[5.0, 12.5, 25.0, 50.0, 75.0, 100.0, 200.0, 400.0, 800.0, 1600.0];
 
+    /// An open document as its tab shows it.
+    struct DocTab {
+        uid: u64,
+        epoch: u64,
+        label: String,
+        close: String,
+        modified: bool,
+    }
+
     /// The document tab strip: a tab per document with its title, the zoom of the view and the unsaved mark, the close
-    /// button, and the overflow menu the strip has when the tabs run past its end.
+    /// button, and the overflow menu the strip has when the tabs run past its end. Swatch rows dragged from the active
+    /// document's Swatches list drop on another document's tab, which copies them there.
     pub(super) fn doc_tabs(app: &mut DesignApp, ui: &mut egui::Ui) {
         let lang = app.ui.language.clone();
         let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
         let zoom = app.view().map(|v| v.zoom).unwrap_or(1.0);
         let active = app.session.active_index();
-        let docs: Vec<(u64, String, bool)> = app.session.documents().iter().map(|d| (d.uid, d.title(), d.is_dirty())).collect();
         let preview = app.ui.screen_mode == crate::ScreenMode::Preview;
-        let tabs: Vec<DocumentTab<u64>> = docs
+        let docs: Vec<DocTab> = app
+            .session
+            .documents()
             .iter()
             .enumerate()
-            .map(|(i, (uid, title, dirty))| {
+            .map(|(i, d)| {
+                let title = d.title();
                 // The view-mode suffix only in Preview (InDesign shows its GPU mode there).
                 let suffix = if Some(i) == active && preview { " [Preview]" } else { "" };
-                let label = format!("{} @ {:.0}%{suffix}", crate::rtl::isolate(title), zoom * 100.0);
-                DocumentTab::new(*uid, label).modified(*dirty).close_label(format!("{} {title}", tr("Close")))
+                DocTab {
+                    uid: d.uid,
+                    epoch: d.identity_epoch,
+                    label: format!("{} @ {:.0}%{suffix}", crate::rtl::isolate(&title), zoom * 100.0),
+                    close: format!("{} {title}", tr("Close")),
+                    modified: d.is_dirty(),
+                }
             })
             .collect();
-        let selected = active.and_then(|i| docs.get(i)).map(|d| d.0);
+        let shown_doc = active.and_then(|i| docs.get(i)).map(|d| (d.uid, d.epoch));
         // The strip's band: the framework's `TabStrip` has no look of its own ("its row is as high as its tabs"), so the
         // host paints it, as main's own code did with the tab-strip colour and a rule along its bottom edge. A `Frame`
         // paints its fill behind what it shows and takes no margin of its own here, so the band is exactly the strip's
         // height and the tabs sit in it rather than below it.
         let t = crate::theme::Tokens::get(ui.ctx());
         let band = egui::Frame::NONE.fill(t.tab_strip).show(ui, |ui| {
-            let mut strip = DocumentTabs::new(tr("Documents"), &tabs);
-            if let Some(uid) = selected {
-                strip = strip.selected(uid);
+            let source = keyed(&docs, |d: &DocTab| d.uid).with_text(|d| Cow::Borrowed(d.label.as_str()));
+            let mut strip = TabStrip::new(tr("Documents")).can_close(|_: &u64| true);
+            if let Some((uid, _)) = shown_doc {
+                strip = strip.shown(uid);
             }
-            strip.show(ui).events
+            // The strip shows a tab that a drag it doesn't take rests on. Swatch rows are copied from the active document,
+            // so while they are dragged from it the strip takes them and it stays in front.
+            let rows = dragging::<ColorDrag>(ui.ctx()).is_some_and(|(drag, _)| drag.rows_source().is_some() && drag.rows_source() == shown_doc);
+            if rows {
+                strip = strip.takes_drop(DropKind::new(DropPlace::Onto, |drag: &ColorDrag, at| {
+                    at.key().is_some_and(|over| drag.rows_source().is_some_and(|(uid, _)| uid != *over))
+                }));
+            }
+            strip.show_items(ui, &source, &mut |key, _| {
+                let Some(doc) = docs.iter().find(|d| d.uid == *key) else { return Tab::new(Label::default()).closable(false) };
+                let tab = Tab::new(doc.label.clone()).close_label(doc.close.clone());
+                if doc.modified { tab.modified() } else { tab }
+            })
         });
-        let events = band.inner;
+        let shown = band.inner;
         // The rule along the band's bottom edge, in the border colour, as main's strip had it.
         ui.painter().line_segment([band.response.rect.left_bottom(), band.response.rect.right_bottom()], egui::Stroke::new(1.0, t.border));
-        let index_of = |uid: u64| docs.iter().position(|d| d.0 == uid);
-        for event in events {
+        let index_of = |uid: u64| docs.iter().position(|d| d.uid == uid);
+        let mut show_doc: Vec<u64> = Vec::new();
+        for event in shown.response.events {
             match event {
-                DocumentTabsEvent::Selected(uid) | DocumentTabsEvent::Picked(uid) => {
-                    app.home_over = None;
-                    if let Some(i) = index_of(uid) {
-                        let _ = app.run("file.activate", json!({"index": i}));
-                    }
-                }
-                DocumentTabsEvent::CloseRequested(uid) => {
-                    if let Some(i) = index_of(uid) {
-                        crate::menus::close_document(app, Some(i));
+                CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => show_doc.extend(keys.last().copied()),
+                // A click on the tab already shown brings its document forward, over the start screen.
+                CollectionEvent::Picked { key, .. } => show_doc.push(key),
+                CollectionEvent::Dropped { at, payload, .. } => {
+                    if let Some(drag) = payload.get::<ColorDrag>()
+                        && let Some(to) = at.key().and_then(|uid| docs.iter().find(|d| d.uid == *uid))
+                    {
+                        copy_rows(app, drag, (to.uid, to.epoch));
                     }
                 }
                 _ => {}
             }
+        }
+        for uid in show_doc {
+            activate(app, index_of(uid));
+        }
+        for uid in shown.closed {
+            if let Some(i) = index_of(uid) {
+                crate::menus::close_document(app, Some(i));
+            }
+        }
+        if let Some(uid) = shown.picked {
+            activate(app, index_of(uid));
+        }
+        // Rows whose document left the front during the drag, by a key or a script: no tab took them.
+        if let Some(end) = ended_with::<ColorDrag>(ui.ctx(), ui.layer_id())
+            && end.op.is_none()
+            && band.response.rect.contains(end.at)
+        {
+            refuse_rows_behind(app, &end.payload);
+        }
+    }
+
+    /// Shows the document at `index` of the tabs, over the start screen too.
+    fn activate(app: &mut DesignApp, index: Option<usize>) {
+        app.home_over = None;
+        if let Some(i) = index {
+            let _ = app.run("file.activate", json!({"index": i}));
         }
     }
 

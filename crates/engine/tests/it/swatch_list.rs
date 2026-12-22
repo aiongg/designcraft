@@ -178,6 +178,9 @@ fn copies_to_another_document_number_a_name_clash() {
     assert_eq!(r["reused"], json!(["Match"]));
     assert_eq!(r["renamed"], json!({"Brand": "Brand 2"}));
     assert_eq!(r["unknown"], json!(["brand"]), "names are compared exactly");
+    let again = run(&mut s, "swatch.copy", copied);
+    assert_eq!((&again["added"], &again["renamed"]), (&json!([]), &r["renamed"]), "copied again, the same swatches are used");
+    assert!(again["reused"].as_array().unwrap().contains(&json!("Brand 2")));
     assert_eq!((s.active_index(), undo_len(&s)), (Some(1), steps));
     let brand = s.doc().unwrap().doc.resolve_color("Brand", 1.0);
 
@@ -187,7 +190,7 @@ fn copies_to_another_document_number_a_name_clash() {
     assert_ne!(d.resolve_color("Brand", 1.0), brand, "this document's own keeps its colour");
     assert!(d.swatch("Accent").is_some());
     run(&mut s, "edit.undo", json!({}));
-    assert_eq!(names(&s), theirs, "one undo step");
+    assert_eq!(names(&s), theirs, "one undo step for both copies");
 
     // Copying only what is there already leaves no undo step.
     let steps = undo_len(&s);
@@ -223,4 +226,26 @@ fn default_swatches_are_what_new_documents_start_with() {
     run(&mut s, "swatch.setDefaults", json!({"swatches": null}));
     run(&mut s, "file.new", json!({}));
     assert_eq!(names(&s), factory);
+}
+
+/// Colour chosen for the next typed text follows a deletion of several swatches, also when an unnamed colour that takes
+/// one's place gets the name another of them had.
+#[test]
+fn the_next_typed_text_keeps_its_colour_when_names_change_hands() {
+    let mut s = Session::new();
+    run(&mut s, "file.new", json!({}));
+    color(&mut s, "Pick", 10, false);
+    color(&mut s, "C=10 M=0 Y=0 K=0", 20, false);
+    for name in ["Pick", "C=10 M=0 Y=0 K=0"] {
+        filled(&mut s, name);
+    }
+    let wanted = s.doc().unwrap().doc.resolve_color("Pick", 1.0);
+    let story = run(&mut s, "frame.create", json!({"rect": [72, 72, 300, 200], "content": "text", "text": "ab"}))["story"].as_u64().unwrap();
+    run(&mut s, "text.select", json!({"story": story, "anchor": 2, "focus": 2}));
+    run(&mut s, "type.char", json!({"attrs": {"fill": "Pick"}}));
+    run(&mut s, "swatch.delete", json!({"names": ["Pick", "C=10 M=0 Y=0 K=0"], "unnamed": true}));
+    run(&mut s, "text.insert", json!({"text": "x"}));
+    let d = &s.doc().unwrap().doc;
+    let fill = d.story(designcraft_doc::StoryId(story)).unwrap().char_format_at(2).over.fill.clone().unwrap();
+    assert_eq!(d.resolve_color(&fill, 1.0), wanted, "{fill}");
 }

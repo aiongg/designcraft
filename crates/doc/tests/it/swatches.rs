@@ -15,8 +15,8 @@ use proptest::prelude::*;
 /// A generated swatch. Components and tints are quarters, so colours computed two ways are equal.
 #[derive(Clone, Debug)]
 struct Made {
-    /// 0–2 a colour (CMYK, RGB, grey), 3 a tint, 4 a gradient. A tint or stop of a swatch that is no
-    /// earlier colour makes a plain colour or stop instead.
+    /// 0–2 a colour (CMYK, RGB, grey), 3 a tint, 4 a gradient. A tint of a swatch that is no earlier
+    /// colour is a plain colour instead, and so is a stop on one that is no earlier colour or tint.
     kind: u8,
     parts: [u8; 4],
     spot: bool,
@@ -42,15 +42,29 @@ fn name(i: usize) -> String {
     format!("S{i}")
 }
 
-fn swatch(all: &[Made], i: usize) -> Swatch {
-    let m = &all[i];
+fn color(m: &Made) -> Color {
     let [a, b, c, d] = m.parts.map(quarter);
-    let color = match m.kind {
+    match m.kind {
         1 => Color::rgb(a, b, c),
         2 => Color::gray(a),
         _ => Color::cmyk(a, b, c, d),
-    };
-    let of = Some(m.of).filter(|&of| of < i && is_color(&all[of])).map(name);
+    }
+}
+
+fn is_tint(all: &[Made], i: usize) -> bool {
+    all[i].kind == 3 && made_from(all, i).is_some()
+}
+
+/// The swatch that swatch `i` is a tint of or has a stop on.
+fn made_from(all: &[Made], i: usize) -> Option<usize> {
+    let of = all[i].of;
+    (of < i && (is_color(&all[of]) || all[i].kind == 4 && is_tint(all, of))).then_some(of)
+}
+
+fn swatch(all: &[Made], i: usize) -> Swatch {
+    let m = &all[i];
+    let color = color(m);
+    let of = made_from(all, i).filter(|_| !is_color(m)).map(name);
     let value = match (m.kind, of) {
         (3, Some(base)) => SwatchValue::Tint { base, tint: 0.5 },
         (4, of) => SwatchValue::Gradient {
@@ -139,6 +153,31 @@ fn look(d: &Document, name: &str) -> Vec<Option<Color>> {
     }
 }
 
+/// `d` with its generated swatches under the names `to` gives them.
+fn renamed(mut d: Document, to: &dyn Fn(usize) -> String) -> Document {
+    let own = d.swatches.iter().position(|w| w.name == name(0)).unwrap_or(d.swatches.len());
+    for i in (0..d.swatches.len() - own).filter(|&i| to(i) != name(i)) {
+        d.swatches[own + i].name = to(i);
+        d.rename_swatch_refs(&name(i), &to(i));
+    }
+    d
+}
+
+/// Names for the swatches of `all`, half of them the name another colour, or the swatch itself, has by its values: what
+/// takes a deleted swatch's place as an unnamed colour is named so.
+fn value_names(all: &[Made]) -> Vec<String> {
+    let mut taken: BTreeSet<String> = Document::new(&NewDocument::default()).swatches.into_iter().map(|w| w.name).collect();
+    let mut names = Vec::new();
+    for (i, m) in all.iter().enumerate() {
+        let like = &all[(i + m.of) % all.len()];
+        let by_value = Some(designcraft_color::swatch::value_name(color(like))).filter(|n| i % 2 == 0 && is_color(like) && !taken.contains(n));
+        let name = by_value.unwrap_or_else(|| name(i));
+        taken.insert(name.clone());
+        names.push(name);
+    }
+    names
+}
+
 /// Every tint and stop names a swatch of the document, and every group member is one.
 fn nothing_dangles(d: &Document) -> bool {
     d.swatches.iter().flat_map(Swatch::references).chain(d.color_groups.iter().flat_map(|g| g.swatches.clone())).all(|n| d.swatch(&n).is_some())
@@ -172,7 +211,9 @@ proptest! {
             used.extend(more);
         }
         let unused: BTreeSet<String> = (0..all.len()).filter(|&i| !all[i].hidden).map(name).filter(|n| !used.contains(n)).collect();
-        prop_assert_eq!(&u.d.unused_swatches().into_iter().collect::<BTreeSet<_>>(), &unused);
+        // The colours every new document starts with are unused too.
+        let found: BTreeSet<String> = u.d.unused_swatches().into_iter().filter(|n| names.contains(n)).collect();
+        prop_assert_eq!(&found, &unused);
         let mut d = u.d.clone();
         prop_assert!(d.delete_swatches(&unused.into_iter().collect::<Vec<_>>(), None).is_ok(), "unused swatches need no replacement");
     }
@@ -180,24 +221,50 @@ proptest! {
     /// Whatever goes, with an unnamed colour in its place everything looks as it did.
     #[test]
     fn deleting_as_unnamed_colours_changes_no_look((all, at, gone) in swatches_and_sites()) {
+        let to = value_names(&all);
+        let named = |n: &String| to[(0..all.len()).find(|&i| name(i) == *n).unwrap()].clone();
         let mut u = using(&all, &at);
+        u.d = renamed(u.d, &|i| to[i].clone());
+        let (at, gone) = (at.map(|n| named(&n)), gone.iter().map(named).collect::<BTreeSet<_>>());
+        let tints = |d: &Document, names: &[String]| names.iter().map(|n| matches!(d.swatch(n).unwrap().value, SwatchValue::Tint { .. })).collect::<Vec<_>>();
         let before: Vec<_> = at.iter().take(STYLE_SITE + 1).map(|n| look(&u.d, n)).collect();
-        let kept: Vec<String> = (0..all.len()).map(name).filter(|n| !gone.contains(n)).collect();
+        let kept: Vec<String> = to.iter().filter(|n| !gone.contains(*n)).cloned().collect();
         let looked: Vec<_> = kept.iter().map(|n| look(&u.d, n)).collect();
+        let were = tints(&u.d, &kept);
         u.d.delete_swatches(&gone.iter().cloned().collect::<Vec<_>>(), Some(&SwatchReplacement::Unnamed)).unwrap();
 
         let now = sites(&u);
-        prop_assert!(now.iter().all(|n| !gone.contains(n)), "{now:?}");
+        prop_assert!(gone.iter().filter_map(|n| u.d.swatch(n)).all(|w| w.hidden && !w.named), "only an unnamed colour may have the name of one that went");
+        prop_assert!(now.iter().all(|n| u.d.swatch(n).is_some()), "{:?}", now);
+        prop_assert_eq!(tints(&u.d, &kept), were, "a tint stays one");
         prop_assert_eq!(now.iter().take(STYLE_SITE + 1).map(|n| look(&u.d, n)).collect::<Vec<_>>(), before);
         prop_assert_eq!(kept.iter().map(|n| look(&u.d, n)).collect::<Vec<_>>(), looked);
         prop_assert!(nothing_dangles(&u.d));
     }
 
-    /// With a swatch in its place, what named a deleted swatch names that one, and nothing else changes.
+    /// With a swatch in its place, what named a deleted swatch names that one, and nothing else changes. A tint of a
+    /// deleted swatch is one of the replacement, on gradient stops too; a stop on a deleted swatch keeps its colour.
     #[test]
     fn deleting_with_a_replacement_moves_only_the_deleted_names((all, at, gone) in swatches_and_sites()) {
         let mut u = using(&all, &at);
+        let deleted = |i: usize| gone.contains(&name(i));
+        let retinted = |i: usize| is_tint(&all, i) && made_from(&all, i).is_some_and(deleted);
+        let black = u.d.resolve_color("[Black]", 0.5);
+        let looks: Vec<_> = (0..all.len())
+            .filter(|&i| !deleted(i))
+            .map(|i| {
+                let mut look = look(&u.d, &name(i));
+                let stop_on_retinted = all[i].kind == 4 && made_from(&all, i).is_some_and(|of| !deleted(of) && retinted(of));
+                if retinted(i) || stop_on_retinted {
+                    look[0] = black;
+                }
+                (i, look)
+            })
+            .collect();
         u.d.delete_swatches(&gone.iter().cloned().collect::<Vec<_>>(), Some(&SwatchReplacement::Swatch("[Black]".into()))).unwrap();
+        for (i, expected) in looks {
+            prop_assert_eq!(look(&u.d, &name(i)), expected, "{}", name(i));
+        }
         let expected = at.clone().map(|n| if gone.contains(&n) { "[Black]".to_string() } else { n });
         prop_assert_eq!(sites(&u), expected);
         prop_assert!(gone.iter().all(|n| u.d.swatch(n).is_none()));
@@ -221,10 +288,12 @@ proptest! {
     }
 
     /// Swatches brought into a document that has some of their names look as they did where they
-    /// came from, and the document's own look as they did.
+    /// came from, and the document's own look as they did. Brought again they change nothing.
+    /// A third of the names are another's with a number, as clashes make them.
     #[test]
     fn adopted_swatches_keep_their_look(theirs in prop::collection::vec(made(), 1..8), mine in prop::collection::vec(made(), 0..8)) {
-        let (src, mut d) = (with_swatches(&theirs), with_swatches(&mine));
+        let name = |i: usize| if i % 3 == 2 { format!("S{} 2", i - 2) } else { name(i) };
+        let (src, mut d) = (renamed(with_swatches(&theirs), &name), renamed(with_swatches(&mine), &name));
         let own: BTreeMap<String, _> = (0..mine.len()).map(|i| (name(i), look(&d, &name(i)))).collect();
         let before = d.swatches.len();
         let mut op = SwatchAdoption::default();
@@ -237,6 +306,12 @@ proptest! {
         prop_assert!(own.iter().all(|(n, was)| look(&d, n) == *was));
         prop_assert_eq!(d.swatches.len(), before + done.added.len());
         prop_assert_eq!(d.swatches.iter().map(|w| &w.name).collect::<BTreeSet<_>>().len(), d.swatches.len(), "names stay unique");
+
+        let (once, mut again) = (d.clone(), SwatchAdoption::default());
+        let done = d.adopt_swatches(&src.swatches, (0..theirs.len()).map(name).collect(), &mut again);
+        prop_assert_eq!(&d, &once);
+        prop_assert!(done.added.is_empty());
+        prop_assert_eq!(again.renamed, op.renamed, "under the same names");
     }
 
     /// Sorting is stable against a model that sorts by a word and a number, or by the colour's parts as whole
@@ -309,4 +384,36 @@ fn a_tint_that_outlives_its_base_keeps_its_look() {
     d.merge_swatches(&["Half".into(), "Base".into()], None).unwrap();
     assert_eq!(d.resolve_color("Half", 1.0), half);
     assert_eq!(d.resolve_color("Other half", 1.0), d.resolve_color("Half", 0.5));
+}
+
+/// A tint takes the replacement of its deleted base, and a gradient stop on the tint shows its new colour.
+#[test]
+fn a_stop_on_a_tint_follows_the_tints_new_base() {
+    let mut d = Document::new(&NewDocument::default());
+    d.swatches.push(Swatch::color("Red", Color::cmyk(0.0, 1.0, 1.0, 0.0)));
+    d.swatches.push(Swatch::color("Blue", Color::cmyk(1.0, 0.5, 0.0, 0.0)));
+    let tint = SwatchValue::Tint { base: "Red".into(), tint: 0.5 };
+    d.swatches.push(Swatch { value: tint, ..Swatch::color("Half", Color::BLACK) });
+    let stops = vec![GradientStop { swatch: Some("Half".into()), ..GradientStop::new(0.0, Color::BLACK) }, GradientStop::new(1.0, Color::WHITE)];
+    let gradient = Gradient { kind: GradientKind::Linear, stops };
+    d.swatches.push(Swatch { value: SwatchValue::Gradient { gradient }, ..Swatch::color("Sky", Color::BLACK) });
+    d.refresh_gradient_stops();
+    d.delete_swatches(&["Red".into()], Some(&SwatchReplacement::Swatch("Blue".into()))).unwrap();
+    let half = d.resolve_color("Half", 1.0);
+    assert_eq!(half, Some(Color::cmyk(0.5, 0.25, 0.0, 0.0)));
+    assert_eq!(look(&d, "Sky")[0], half);
+}
+
+/// A tint stays a tint when its base, named by its colour values, is deleted as an unnamed colour.
+#[test]
+fn a_tint_of_a_swatch_named_by_its_values_stays_a_tint() {
+    let mut d = Document::new(&NewDocument::default());
+    let base = d.swatches.iter().find(|w| !w.locked).unwrap().name.clone();
+    let tint = SwatchValue::Tint { base: base.clone(), tint: 0.5 };
+    d.swatches.push(Swatch { value: tint, ..Swatch::color("Half", Color::BLACK) });
+    let before = d.resolve_color("Half", 1.0);
+    d.delete_swatches(&[base], Some(&SwatchReplacement::Unnamed)).unwrap();
+    assert_eq!(d.resolve_color("Half", 1.0), before);
+    let SwatchValue::Tint { base, .. } = &d.swatch("Half").unwrap().value else { panic!("no longer a tint") };
+    assert!(d.swatch(base).unwrap().hidden);
 }

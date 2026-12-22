@@ -236,6 +236,17 @@ mod tests {
         [c, m, y, k]
     }
 
+    /// A press colour outside sRGB, given as Lab, comes back closer to its inks than by way of RGB.
+    #[test]
+    fn lab_converts_to_the_destination_without_passing_through_rgb() {
+        let conv = converter(ColorConversion::Destination, "");
+        let working = Cms::default();
+        let to = |model| working.convert(&Color::cmyk(1.0, 0.0, 0.0, 0.0), model, Intent::RelativeColorimetric);
+        let off = |c: Color| inks(c).iter().zip([1.0, 0.0, 0.0, 0.0]).map(|(a, b)| (a - b).abs()).sum::<f32>();
+        let (lab, rgb) = (off(conv.color(&to(designcraft_color::cms::Model::Lab))), off(conv.color(&to(designcraft_color::cms::Model::Rgb))));
+        assert!(lab < rgb, "from Lab {lab}, from RGB {rgb}");
+    }
+
     #[test]
     fn rgb_becomes_cmyk_and_cmyk_keeps_its_numbers_in_its_own_space() {
         let conv = converter(ColorConversion::Destination, "");

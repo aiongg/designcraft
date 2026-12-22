@@ -5,12 +5,13 @@ use designcraft_color::swatch::{NONE, resolve_gradient};
 use designcraft_doc::{AnchoredSel, CellAddr, Document, Fill, Graphic, Item, ItemId, StoryId};
 use serde_json::{Value, json};
 
+use super::style::SwatchHere;
 use super::{CommandSpec, bad, cmd, has_doc, str_param, targets};
 use crate::{EngineError, Result, Session};
 
 const LOCKED: &str = "That object is locked";
-const SWATCH_GONE: &str = "That swatch is no longer in the document.";
-const NO_IMAGE_STROKE: &str = "A placed image takes no stroke. Select the frame to stroke it.";
+pub(super) const SWATCH_GONE: &str = "That swatch is no longer in the document.";
+pub(super) const NO_IMAGE_STROKE: &str = "A placed image takes no stroke. Select the frame to stroke it.";
 const NO_IMAGE_GRADIENT: &str = "A gradient can't colour an image. Use the frame's fill.";
 const NO_IMAGE_COLOUR: &str = "Only greyscale and bitmap images take a colour. Select the frame to colour the area behind it.";
 const NO_IMAGE_FILE: &str = "The image's file can't be read, so it can't take a colour.";
@@ -31,6 +32,16 @@ pub fn target_ref(id: ItemId, anchored: Option<AnchoredSel>) -> Value {
         None => {}
     }
     v
+}
+
+/// The parameter `key` of a colour command; one given as null is left out.
+pub(crate) fn given<'a>(p: &'a Value, key: &str) -> Option<&'a Value> {
+    p.get(key).filter(|v| !v.is_null())
+}
+
+/// Whether the call names its objects, so the selection doesn't matter.
+pub(crate) fn names_objects(p: &Value) -> bool {
+    ["ids", "id", "anchored"].iter().any(|key| given(p, key).is_some())
 }
 
 /// An object a colour command changes.
@@ -109,27 +120,38 @@ pub(crate) struct PaintTargets {
     images_only: bool,
 }
 
+/// The targets of colour command `cmd`. An object anchored in text is refused when it, or anything
+/// that holds it, is locked, whichever way the call names it.
 pub(crate) fn paint_targets(s: &Session, p: &Value, cmd: &str) -> Result<PaintTargets> {
     let st = s.doc()?;
-    let content = match p.get("content") {
-        None | Some(Value::Null) => None,
+    let content = match given(p, "content") {
+        None => None,
         Some(v) => Some(v.as_bool().ok_or_else(|| bad(cmd, "content must be true or false"))?),
     };
-    let named = p.get("ids").is_some() || p.get("id").is_some();
-    let (objects, explicit) = if let Some(a) = p.get("anchored").filter(|a| !a.is_null()) {
-        (vec![painted_param(&st.doc, a, cmd, "anchored")?], true)
-    } else if let (false, Some(sel)) = (named, st.selection.anchored) {
-        (sel.object(&st.doc).map(|o| Painted::Anchored { sel, id: o.item.id }).into_iter().collect(), false)
-    } else {
-        (targets(s, p)?.into_iter().map(Painted::Item).collect(), named)
+    let by_id = match (given(p, "ids"), given(p, "id")) {
+        (Some(ids), _) if !ids.as_array().is_some_and(|a| a.iter().all(|id| id.as_u64().is_some())) => {
+            return Err(bad(cmd, format!("ids must be a list of object ids, not {ids}")));
+        }
+        (None, Some(id)) if id.as_u64().is_none() => return Err(bad(cmd, format!("id must be an object id, not {id}"))),
+        (ids, id) => ids.or(id).is_some(),
     };
-    let selected = !explicit && st.selection.content;
+    let objects: Vec<Painted> = match (given(p, "anchored"), st.selection.anchored) {
+        (Some(_), _) if by_id => return Err(bad(cmd, "give ids or anchored, not both")),
+        (Some(a), _) => vec![painted_param(&st.doc, a, cmd, "anchored")?],
+        (None, Some(sel)) if !by_id => sel.object(&st.doc).map(|o| Painted::Anchored { sel, id: o.item.id }).into_iter().collect(),
+        _ => targets(s, p)?.into_iter().map(Painted::Item).collect(),
+    };
+    let locked = |o: &Painted| o.is_anchored(&st.doc) && super::anchored::paint_locked(&st.doc, &s.cache, o.id());
+    if st.doc.has_anchored_items() && objects.iter().any(locked) {
+        return Err(refusal(LOCKED));
+    }
+    let selected = !names_objects(p) && st.selection.content;
     Ok(PaintTargets { objects, content: content.unwrap_or(selected), images_only: content == Some(true) })
 }
 
 impl PaintTargets {
     /// The targets as images inside their frames, and as objects.
-    fn split(&self, d: &Document) -> (Vec<Painted>, Vec<Painted>) {
+    pub(crate) fn split(&self, d: &Document) -> (Vec<Painted>, Vec<Painted>) {
         if !self.content {
             return (Vec::new(), self.objects.clone());
         }
@@ -138,17 +160,22 @@ impl PaintTargets {
         (images, if self.images_only { Vec::new() } else { objects })
     }
 
-    /// The objects whose stroke a colour may change. The image inside a frame has none: with only
-    /// images named, the refusal.
-    pub(crate) fn stroked(&self, d: &Document) -> Result<Vec<Painted>> {
-        let (images, objects) = self.split(d);
-        if objects.is_empty() && (!images.is_empty() || self.images_only) { Err(refusal(NO_IMAGE_STROKE)) } else { Ok(objects) }
+    /// The objects whose stroke a colour may change: the image inside a frame has none.
+    pub(crate) fn stroked(&self, d: &Document) -> Result<Taken> {
+        self.but_images(d, NO_IMAGE_STROKE)
     }
 
     /// The objects whose fill or stroke a gradient may change: an image takes none.
-    pub(crate) fn gradient_objects(&self, d: &Document) -> Result<Vec<Painted>> {
+    pub(crate) fn gradient_objects(&self, d: &Document) -> Result<Taken> {
+        self.but_images(d, NO_IMAGE_GRADIENT)
+    }
+
+    /// The targets that aren't images inside their frames, which don't take the paint because of
+    /// `why`. With only images named, that is the error.
+    pub(crate) fn but_images(&self, d: &Document, why: &'static str) -> Result<Taken> {
         let (images, objects) = self.split(d);
-        if objects.is_empty() && !images.is_empty() { Err(refusal(NO_IMAGE_GRADIENT)) } else { Ok(objects) }
+        let left = !images.is_empty() || self.images_only;
+        if left && objects.is_empty() { Err(refusal(why)) } else { Ok(Taken { objects, refusal: left.then_some(why) }) }
     }
 
     /// The images and objects whose fill takes `paint`.
@@ -171,6 +198,27 @@ impl PaintTargets {
             Some(reason) if images.is_empty() && objects.is_empty() => Err(refusal(reason)),
             _ => Ok(Filled { images, total, objects }),
         }
+    }
+}
+
+/// The targets that take a paint, and why the images named beside them don't.
+pub(crate) struct Taken {
+    pub(crate) objects: Vec<Painted>,
+    refusal: Option<&'static str>,
+}
+
+impl Taken {
+    /// Every target: the images inside frames count as their frames.
+    pub(crate) fn frames(targets: PaintTargets) -> Taken {
+        Taken { objects: targets.objects, refusal: None }
+    }
+
+    /// `out`, what the command returns, with the `refusal`.
+    pub(crate) fn told(&self, mut out: Value) -> Value {
+        if let Some(why) = self.refusal {
+            out["refusal"] = json!(why);
+        }
+        out
     }
 }
 
@@ -203,8 +251,11 @@ fn image_refuses(d: &Document, g: &Graphic, paint: FillPaint) -> Option<&'static
         FillPaint::None if !g.fill.is_none() => return None,
         _ => {}
     }
-    let Some(Ok(bytes)) = d.assets.get(&g.asset).map(|a| a.data.load()) else { return Some(NO_IMAGE_FILE) };
-    designcraft_images::tone(&bytes).is_none().then_some(NO_IMAGE_COLOUR)
+    match d.assets.get(&g.asset).and_then(|a| designcraft_render::takes_swatch(&a.data)) {
+        Some(true) => None,
+        Some(false) => Some(NO_IMAGE_COLOUR),
+        None => Some(NO_IMAGE_FILE),
+    }
 }
 
 /// The targets of a fill: the images that take it, of `total` named, and the objects.
@@ -236,15 +287,15 @@ impl Filled {
     }
 }
 
-/// Runs `f` on each of `objects` in one edit.
-pub(crate) fn edit_painted(s: &mut Session, objects: &[Painted], f: impl Fn(&mut Item)) -> Result<Value> {
+/// Runs `f` on each of the targets in one edit.
+pub(crate) fn edit_painted(s: &mut Session, targets: &Taken, f: impl Fn(&mut Item)) -> Result<Value> {
     s.edit(|d, _| {
-        for p in objects {
+        for p in &targets.objects {
             if let Some(it) = p.item_mut(d) {
                 f(it);
             }
         }
-        Ok(changed(d, objects))
+        Ok(targets.told(changed(d, &targets.objects)))
     })
 }
 
@@ -279,13 +330,21 @@ fn apply_paint(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let d = &s.doc()?.doc;
     let target = painted_param(d, p.get("to").ok_or_else(|| bad(ID, "missing to"))?, ID, "to")?;
-    let name = str_param(v, "swatch");
+    // Applied to a copy first: a drop that changes nothing leaves no undo step and no swatch behind.
+    let mut next = (**d).clone();
+    let asked = str_param(v, "swatch");
+    let mut brought = super::style::Brought::new();
+    let name = match super::style::bring_swatch(s, &mut next, v, ID, &mut brought)? {
+        SwatchHere::Own => asked.filter(|n| d.swatch(n).is_some()).map(str::to_string),
+        SwatchHere::Brought(name) => Some(name),
+        SwatchHere::Gone => None,
+    };
     let gradient = v.get("gradient").filter(|g| !g.is_null());
-    let paint = match (name.filter(|n| d.swatch(n).is_some()), v.get("color").filter(|c| !c.is_null()), gradient) {
-        (Some(name), _, _) => Paint::Swatch(name.to_string()),
+    let paint = match (name, v.get("color").filter(|c| !c.is_null()), gradient) {
+        (Some(name), _, _) => Paint::Swatch(name),
         (None, Some(c), _) => Paint::Colour(super::style::read_color(c).map_err(|e| bad(ID, format!("paint.color: {e}")))?),
-        (None, None, Some(g)) => Paint::Gradient(super::style::gradient_param(d, g, ID)?),
-        (None, None, None) if name.is_some() => return Err(refusal(SWATCH_GONE)),
+        (None, None, Some(g)) => Paint::Gradient(super::style::gradient_param(s, &mut next, g, ID, &mut brought)?),
+        (None, None, None) if asked.is_some() => return Err(refusal(SWATCH_GONE)),
         (None, None, None) => return Err(bad(ID, "paint needs a swatch, a color or a gradient")),
     };
     // An angle that comes with the paint replaces the target's own, and the Gradient Swatch tool's vector with it.
@@ -298,8 +357,6 @@ fn apply_paint(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(refusal(LOCKED));
     }
     let anchored = target.is_anchored(d);
-    // Applied to a copy first: a drop that changes nothing leaves no undo step and no swatch behind.
-    let mut next = (**d).clone();
     let swatch = match &paint {
         Paint::Swatch(name) => name.clone(),
         Paint::Colour(c) => super::style::color_swatch(&mut next, *c),
@@ -340,7 +397,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
         "Apply Swatch",
         [],
         None,
-        "{to: id | {story, index, id (default the anchored object, else a member of its group), table, row, col (for an object in a table cell), note (for one in a footnote)}, slot: fill|stroke, paint: {swatch?: name, color? (as object.color), gradient?: {kind, stops (as object.gradient), angle?}, angle?: degrees or null, tint?: 0..1 (default 1)}} → {changed: 0|1, swatch, target: object|anchored} — what a color dropped on an object does: one object's fill or stroke takes the paint, selected or not, and the selection stays. `swatch` is used while the document has it, else `color` or `gradient`; a stroke without weight gets the default one; an `angle` replaces the object's own gradient angle and vector. A locked object, or one in a locked group, frame or layer, is refused",
+        "{to: id | {story, index, id (default the anchored object, else a member of its group), table, row, col (for an object in a table cell), note (for one in a footnote)}, slot: fill|stroke, paint: {swatch?: name, from?: the open document `swatch` is in when it isn't the active one (its index or [uid, epoch], as swatch.copy), color? (as object.color), gradient?: {kind, stops (as object.gradient), angle?}, angle?: degrees or null, tint?: 0..1 (default 1)}} → {changed: 0|1, swatch, target: object|anchored} — what a color dropped on an object does: one object's fill or stroke takes the paint, selected or not, and the selection stays. `swatch` is used while its document has it, else `color` or `gradient`; a swatch `from` another document is brought in first as swatch.copy does, in the same undo step; a stroke without weight gets the default one; an `angle` replaces the object's own gradient angle and vector. A locked object, or one in a locked group, frame or layer, is refused",
         has_doc,
         apply_paint
     )]

@@ -89,13 +89,14 @@ pub fn panel_titles(app: &DesignApp) -> Vec<(String, String)> {
     all_panels().filter_map(|(id, _, _)| panel_title(app, id).map(|title| ((*id).to_owned(), title))).collect()
 }
 
-/// Panels that lay out their own scrolling parts (the Pages and History panels and the style panels: their rows over a
+/// Panels that lay out their own scrolling parts (the Pages, History and Swatches panels and the style panels: their rows over a
 /// footer, as the Trap Presets panel; the Special Characters panel: the characters over a footer; the Story Editor, whose text scrolls inside it).
 pub fn scrolls_itself(id: &str) -> bool {
     matches!(
         id,
         "pages"
             | "history"
+            | "swatches"
             | "specialCharacters"
             | "paragraphStyles"
             | "characterStyles"

@@ -95,6 +95,7 @@ fn the_color_panel_edits_the_gradient_stop_selected_in_the_gradient_panel() {
     app.run("selection.set", json!({"ids": [id]})).unwrap();
     // InDesign's default White → Black.
     app.run("object.gradient", json!({})).unwrap();
+    let _settings = designcraft_engine::colormgmt::lock_settings();
     let mut h = harness(app);
     h.run_steps(2);
     h.ctx.data_mut(|d| d.insert_temp(egui::Id::unique(GRAD_SEL), RampSel::Stop(1)));
@@ -119,6 +120,11 @@ fn the_color_panel_edits_the_gradient_stop_selected_in_the_gradient_panel() {
     let doc = h.state().session.doc().unwrap().doc.clone();
     let fill = &doc.item(designcraft_doc::ItemId(id)).unwrap().fill.swatch;
     let g = designcraft_color::swatch::resolve_gradient(&doc.swatches, fill).cloned().expect("still a gradient");
-    assert_eq!(g.stops[1].color, designcraft_color::Color::cmyk(1.0, 0.0, 0.0, 1.0), "C 100 on the black stop");
+    // The stop's RGB black in the inks it prints in, with C at 100.
+    let cms = designcraft_color::cms::active();
+    let [_, m, y, k] = cms.to_cmyk(&designcraft_color::Color::BLACK, cms.settings().intent);
+    let designcraft_color::Color::Cmyk { c: c2, m: m2, y: y2, k: k2 } = g.stops[1].color else { panic!("not CMYK: {:?}", g.stops[1].color) };
+    let same = [c2, m2, y2, k2].iter().zip([1.0, m, y, k]).all(|(got, want)| (got - want).abs() < 1e-3);
+    assert!(same, "C 100 on the black stop: {:?} for {:?}", [c2, m2, y2, k2], [1.0, m, y, k]);
     assert_eq!(g.stops[0].color, designcraft_color::Gradient::default().stops[0].color, "the white stop stays");
 }

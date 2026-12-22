@@ -25,7 +25,7 @@ use super::shared::{GRAD_SEL, RampSel, color_json, color32, set_stop, set_stop_c
 use crate::DesignApp;
 use crate::i18n::tr;
 use crate::theme::Tokens;
-use crate::widgets::color_drag::{ColorDrag, DragPaint, shown_angle};
+use crate::widgets::color_drag::{ColorDrag, DragPaint, refuse_closed, shown_angle};
 use crate::widgets::fill_stroke::paint_gradient;
 
 /// The gradient across `ramp`, sampled in bands.
@@ -498,7 +498,7 @@ pub fn gradient_panel(app: &mut DesignApp, ui: &mut Ui) {
         let thumb = GradientThumb::new(
             name(tr(&lang, "Gradient")),
             g.clone(),
-            is_gradient.then(|| ColorDrag::of(&st.doc, &fill.swatch, fill.tint, shown_angle(&fill))),
+            is_gradient.then(|| ColorDrag::of(identity, &st.doc, &fill.swatch, fill.tint, shown_angle(&fill))),
         )
         .id_salt(("gradient-thumb", identity))
         .enabled(has_item)
@@ -628,17 +628,20 @@ pub fn gradient_panel(app: &mut DesignApp, ui: &mut Ui) {
         None => {}
     }
     // A swatch or colour dropped on a stop colours that stop, elsewhere on the ramp it's a new stop there.
-    if let Some((drag, at, o)) = &ramp.dropped {
-        let color = app.session.active().and_then(|st| match &drag.paint {
-            DragPaint::Swatch(name) if name != NONE && resolve_gradient(&st.doc.swatches, name).is_none() => {
-                let color = st.doc.resolve_color(name, drag.tint)?;
+    if let Some((drag, at, o)) = ramp.dropped.as_ref().filter(|(drag, ..)| !refuse_closed(app, drag)) {
+        let color = drag.source_doc(app).and_then(|doc| match &drag.paint {
+            DragPaint::Swatch(name) if name != NONE && resolve_gradient(&doc.swatches, name).is_none() => {
+                let color = doc.resolve_color(name, drag.tint)?;
                 // A stop has no tint: a tinted swatch becomes the colour it shows.
                 Some(if drag.tint < 1.0 { ("color", json!(color)) } else { ("swatch", json!(name)) })
             }
             DragPaint::Colour(color) => Some(("color", json!(designcraft_color::swatch::apply_tint(*color, drag.tint)))),
             _ => None,
         });
+        // A swatch of another document is brought in with the stop.
+        let from = drag.from_other(app).map(|(uid, epoch)| json!([uid, epoch]));
         if let Some((key, color)) = color {
+            let from = from.filter(|_| key == "swatch");
             let mut stops = stops_json(&g);
             match at {
                 Some(i) => {
@@ -646,12 +649,16 @@ pub fn gradient_panel(app: &mut DesignApp, ui: &mut Ui) {
                         s.remove("swatch");
                         s.remove("color");
                         s.insert(key.to_string(), color);
+                        s.extend(from.map(|from| ("from".to_string(), from)));
                     }
                     sel = RampSel::Stop(*i);
                 }
                 None => {
                     let mut stop = json!({"location": *o as f64 * 100.0, "midpoint": 50.0});
                     stop[key] = color;
+                    if let Some(from) = from {
+                        stop["from"] = from;
+                    }
                     stops.push(stop);
                     sel = RampSel::Stop(g.stops.iter().filter(|s| s.offset <= *o).count());
                 }

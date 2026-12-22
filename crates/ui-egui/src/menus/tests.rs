@@ -2737,6 +2737,8 @@ fn searched_ui_commands_run_without_parameters_and_keep_preferences() {
             2 => {
                 let f = app.run("frame.create", json!({"rect": [72, 72, 400, 400], "content": "text", "text": "One"})).unwrap()["id"].clone();
                 app.run("selection.set", json!({"ids": [f]})).unwrap();
+                // Apply the Eyedropper's Attributes needs it loaded.
+                app.run("eyedropper.pickUp", json!({"from": f, "apply": false})).unwrap();
             }
             3 => {
                 app.run("frame.create", json!({"rect": [72, 72, 400, 400], "content": "text", "caret": true})).unwrap();

@@ -1352,6 +1352,34 @@ fn lab_swatches_stay_lab_through_a_round_trip() {
     }
 }
 
+/// Unnamed colours are named by rounded values: each object keeps its own colour when two share a name, or when a listed
+/// swatch only has the name.
+#[test]
+fn unnamed_colours_that_share_a_name_stay_apart_through_a_round_trip() {
+    let mut d = Document::new(&NewDocument::default());
+    d.swatches.push(Swatch { named: false, ..Swatch::color("L=60 a=40 b=-30", Color::lab(20.0, 0.0, 0.0)) });
+    d.swatches.push(Swatch { named: false, ..Swatch::color("C=10 M=20 Y=30 K=40", Color::cmyk(0.9, 0.0, 0.0, 0.0)) });
+    let colors = [Color::lab(60.0, 40.0, -30.0), Color::lab(60.4, 40.0, -30.0), Color::cmyk(0.1, 0.2, 0.3, 0.4), Color::rgb(0.2, 0.4, 0.6)];
+    let lid = d.default_layer();
+    for (i, color) in colors.into_iter().enumerate() {
+        let name = format!("unnamed {i}");
+        d.swatches.push(Swatch { named: false, hidden: true, ..Swatch::color(&name, color) });
+        let x = 40.0 + 60.0 * i as f64;
+        let id = designcraft_doc::ItemId(d.alloc());
+        let mut box_ = designcraft_doc::Item::new(id, lid, Shape::Rectangle, shapes::rectangle(Rect::new(x, 40.0, x + 50.0, 90.0)));
+        box_.fill = Fill::swatch(&name);
+        d.insert_item(SpreadRef::Doc(0), box_, None).unwrap();
+    }
+    let back = import_idml(&export_idml(&d)).unwrap();
+    let mut boxes: Vec<_> = back.spreads[0].items.iter().collect();
+    boxes.sort_by(|a, b| a.bounds().x0.total_cmp(&b.bounds().x0));
+    assert_eq!(boxes.len(), colors.len());
+    for (it, color) in boxes.iter().zip(colors) {
+        let got = back.resolve_color(&it.fill.swatch, 1.0).unwrap();
+        assert!(designcraft_color::swatch::same_unnamed(got, color), "{}: {got:?} for {color:?}", it.fill.swatch);
+    }
+}
+
 #[test]
 fn gradient_stops_keep_their_swatches_through_a_round_trip() {
     use designcraft_color::{ColorType, Gradient, GradientKind, GradientStop};

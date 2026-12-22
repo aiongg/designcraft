@@ -38,13 +38,17 @@ fn lab_prints_as_inks_and_shows_as_rgb_on_screen() {
     assert!(!print.warnings.iter().any(|w| w.contains("RGB")), "no RGB in the print file: {:?}", print.warnings);
 
     let sets = |content: &str, operator: &str| content.split_ascii_whitespace().any(|t| t == operator);
-    let options = PdfOptions { compress: false, ..Default::default() };
-    for (intent, writes, leaves_out) in [(Intent::Print, "k", "rg"), (Intent::Web, "rg", "k")] {
+    let plain = PdfOptions { compress: false, ..Default::default() };
+    let x4 = PdfOptions { standard: Standard::PdfX4, ..plain.clone() };
+    let archive = PdfOptions { standard: Standard::PdfA2b, created: Some(1_700_000_000), ..plain.clone() };
+    for (intent, options, inks) in
+        [(Intent::Print, &plain, true), (Intent::Print, &x4, true), (Intent::Web, &plain, false), (Intent::Print, &archive, false)]
+    {
         let mut d = document(intent);
         // The solid box alone.
         d.swatches.retain(|s| s.name != "Fade");
-        let report = export_pdf_with_report(&d, &Cache::new(), &options).unwrap();
+        let report = export_pdf_with_report(&d, &Cache::new(), options).unwrap();
         let content = page_content(&report.bytes);
-        assert!(sets(&content, writes) && !sets(&content, leaves_out), "{intent:?}: {content}");
+        assert_eq!((sets(&content, "k"), sets(&content, "rg")), (inks, !inks), "{intent:?} {:?}: {content}", options.standard);
     }
 }

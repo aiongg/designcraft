@@ -2,11 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use designcraft_color::Color;
-use designcraft_doc::{Document, Effects, Fill, Item, ItemId, LayerId, Levels, NewObjectColors, Shape, Stroke, SwatchAdoption, SwatchClash};
+use designcraft_doc::{Document, Effects, Fill, Item, ItemId, LayerId, Levels, NewObjectColors, Shape, Stroke, SwatchAdoption, Transparency};
 
 use super::Slot;
 use super::options::{Attr, Attrs};
+use crate::cmd::paint::Painted;
+use crate::cmd::style::ScreenColor;
 
 /// An object's attributes, held on an item of their own that is never placed.
 #[derive(Clone, Debug)]
@@ -18,8 +19,8 @@ pub(crate) struct Look {
     of_group: bool,
     /// The fill and the stroke show a colour.
     shows: [bool; 2],
-    /// A colour sampled from a placed graphic, in place of the fill's or the stroke's.
-    sampled: Option<(Slot, Color)>,
+    /// A colour sampled from a placed graphic, as it showed, in place of the fill's or the stroke's.
+    sampled: Option<(Slot, ScreenColor)>,
 }
 
 fn plain_item() -> Item {
@@ -48,7 +49,7 @@ impl Look {
     }
 
     /// `color`, sampled from a placed graphic, stands in for the fill's or the stroke's.
-    pub(super) fn with_sampled(mut self, slot: Slot, color: Color) -> Look {
+    pub(super) fn with_sampled(mut self, slot: Slot, color: ScreenColor) -> Look {
         self.sampled = Some((slot, color));
         self.shows[slot as usize] = true;
         match slot {
@@ -83,10 +84,11 @@ impl Look {
             if !takes {
                 continue;
             }
+            let Transparency { opacity, blend, effects } = from;
             if set(Attr::Transparency) {
-                (to.opacity, to.blend) = (from.opacity, from.blend);
+                (to.opacity, to.blend) = (*opacity, *blend);
             }
-            copy_effects(&from.effects, &mut to.effects, on);
+            copy_effects(effects, &mut to.effects, on);
         }
         // Only a group has these.
         if set(Attr::Isolation) && self.of_group && (dst.is_group() || dst.id == ItemId(0)) {
@@ -103,7 +105,7 @@ impl Look {
     }
 
     /// This look with its swatches brought into `d` from `library`, the source's swatches.
-    fn adopted(&self, d: &mut Document, library: &Document, clash: SwatchClash) -> Look {
+    fn adopted(&self, d: &mut Document, library: &Document, swatches: &mut SwatchAdoption) -> Look {
         let mut look = self.clone();
         // The sampled colour stands in below; the swatch under it isn't wanted.
         match look.sampled {
@@ -111,10 +113,12 @@ impl Look {
             Some((Slot::Stroke, _)) => look.item.stroke.swatch = designcraft_color::swatch::NONE.into(),
             None => {}
         }
-        d.adopt_item_styles_and_swatches(library, std::slice::from_mut(&mut look.item), &mut SwatchAdoption::new(clash));
+        d.adopt_item_styles_and_swatches(library, std::slice::from_mut(&mut look.item), swatches);
         match look.sampled {
-            Some((Slot::Fill, c)) if look.on.has(Attr::FillColor) => look.item.fill.swatch = crate::cmd::style::color_swatch(d, c),
-            Some((Slot::Stroke, c)) if look.on.has(Attr::StrokeColor) => look.item.stroke.swatch = crate::cmd::style::color_swatch(d, c),
+            Some((Slot::Fill, c)) if look.on.has(Attr::FillColor) => look.item.fill.swatch = crate::cmd::style::color_swatch(d, c.in_document()),
+            Some((Slot::Stroke, c)) if look.on.has(Attr::StrokeColor) => {
+                look.item.stroke.swatch = crate::cmd::style::color_swatch(d, c.in_document())
+            }
             _ => {}
         }
         look
@@ -128,24 +132,27 @@ impl Look {
         Look { item, on, ..self.clone() }
     }
 
-    /// Give objects `ids` of `d` these attributes. Whether any of them changed.
-    pub(super) fn apply(&self, d: &mut Document, library: &Document, clash: SwatchClash, ids: &[ItemId]) -> bool {
-        let look = self.adopted(d, library, clash);
-        let mut changed = false;
-        for id in ids {
-            let Some(mut it) = d.item(*id).cloned() else { continue };
-            look.put(&mut it);
-            if let Some(old) = d.item_mut(*id).filter(|old| **old != it) {
-                *old = it;
-                changed = true;
+    /// Give `targets` in `d` these attributes. How many of them changed.
+    pub(super) fn apply(&self, d: &mut Document, library: &Document, swatches: &mut SwatchAdoption, targets: &[Painted]) -> usize {
+        let look = self.adopted(d, library, swatches);
+        let mut changed = 0;
+        for t in targets {
+            let Some(old) = t.item(d) else { continue };
+            let mut new = old.clone();
+            look.put(&mut new);
+            if new != *old
+                && let Some(it) = t.item_mut(d)
+            {
+                *it = new;
+                changed += 1;
             }
         }
         changed
     }
 
     /// Give the colours and stroke new objects are drawn with these attributes. Whether they changed.
-    pub(super) fn apply_to_new_objects(&self, d: &mut Document, library: &Document, clash: SwatchClash) -> bool {
-        let look = self.adopted(d, library, clash);
+    pub(super) fn apply_to_new_objects(&self, d: &mut Document, library: &Document, swatches: &mut SwatchAdoption) -> bool {
+        let look = self.adopted(d, library, swatches);
         let old = d.settings.new_object.clone();
         let mut it = plain_item();
         let NewObjectColors {
@@ -205,7 +212,13 @@ impl Look {
 
     /// The fill's or the stroke's swatch and, when it is copied, its tint, for text: the swatch as `d` has it, brought in
     /// from `library`. None when this look has no colour there.
-    pub(super) fn text_color(&self, d: &mut Document, library: &Document, clash: SwatchClash, slot: Slot) -> Option<(String, Option<f32>)> {
+    pub(super) fn text_color(
+        &self,
+        d: &mut Document,
+        library: &Document,
+        swatches: &mut SwatchAdoption,
+        slot: Slot,
+    ) -> Option<(String, Option<f32>)> {
         let (color, tint) = slot.attrs();
         if !self.on.has(color) {
             return None;
@@ -215,11 +228,10 @@ impl Look {
             Slot::Stroke => (&self.item.stroke.swatch, self.item.stroke.tint),
         };
         let name = match self.sampled {
-            Some((s, c)) if s == slot => crate::cmd::style::color_swatch(d, c),
+            Some((s, c)) if s == slot => crate::cmd::style::color_swatch(d, c.in_document()),
             _ => {
-                let mut op = SwatchAdoption::new(clash);
-                d.adopt_swatches(&library.swatches, BTreeSet::from([swatch.clone()]), &mut op);
-                op.renamed.get(swatch).unwrap_or(swatch).clone()
+                d.adopt_swatches(&library.swatches, BTreeSet::from([swatch.clone()]), swatches);
+                swatches.renamed.get(swatch).unwrap_or(swatch).clone()
             }
         };
         Some((name, self.on.has(tint).then_some(amount)))
