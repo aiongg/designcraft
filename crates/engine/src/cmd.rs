@@ -19,8 +19,9 @@ mod editorial;
 mod endnotes;
 mod export;
 pub use export::booklet_spread_is_landscape;
-pub(crate) use export::pdf_export_report_with_progress;
+pub(crate) use export::jobs as export_jobs;
 pub(crate) use export::print_pdf;
+pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, export_formats, export_hints};
 pub use export::{
     Unknown as UnknownOutputSetting, check_export_pdf, from_params as output_settings_from_params, image_file_name, image_labels, pdf_preset,
     pdf_presets,

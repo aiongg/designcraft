@@ -18,7 +18,6 @@ pub mod colormgmt;
 #[cfg(not(target_arch = "wasm32"))]
 mod disk_version;
 pub mod dtd;
-mod export_job;
 pub mod file_access;
 pub mod flattener;
 pub mod guard;
@@ -31,6 +30,7 @@ pub mod recovery;
 pub mod sample;
 pub mod script;
 pub mod separations;
+mod snapshot;
 mod tooling;
 
 use std::sync::Arc;
@@ -962,8 +962,8 @@ pub struct Session {
     /// The user dictionaries and ignored words every open document uses
     /// ([`Document::dictionaries`]); see [`Session::set_user_dictionaries`].
     user_dictionaries: Arc<designcraft_doc::UserDictionaries>,
-    /// Background exports (`file.exportPdf {background: true}`), polled by `file.export.progress`.
-    pub(crate) export_jobs: export_job::Jobs,
+    /// The background exports ([`Session::export_jobs`]).
+    pub(crate) export_jobs: cmd::export_jobs::Jobs,
 }
 
 impl Default for Session {
@@ -1388,7 +1388,7 @@ impl Session {
         let nested = self.in_undo_step;
         self.in_undo_step = nested || spec.undoable;
         let outer_label = self.step_label.take();
-        let ran = (spec.run)(self, params);
+        let ran = if cmd::export_jobs::wanted(id, params) { cmd::export_jobs::start(self, spec, params) } else { (spec.run)(self, params) };
         self.in_undo_step = nested;
         if nested {
             self.step_label = outer_label;

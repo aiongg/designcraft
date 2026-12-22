@@ -50,6 +50,17 @@ pub enum Place {
     Sections(Arc<dyn SectionStore>),
 }
 
+impl Place {
+    /// The same presets, for another session.
+    pub(crate) fn share(&self) -> Place {
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Place::Folder(folder) => Place::Folder(folder.clone()),
+            Place::Sections(store) => Place::Sections(store.clone()),
+        }
+    }
+}
+
 impl Default for Place {
     fn default() -> Self {
         Place::Sections(Arc::new(MemorySections::default()))
