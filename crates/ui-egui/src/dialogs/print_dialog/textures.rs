@@ -6,7 +6,7 @@ use std::sync::Arc;
 use designcraft_doc::Document;
 use designcraft_render::{RenderOptions, Renderer};
 
-/// How many pictures are kept.
+/// How many pictures are kept, besides those the previews show.
 const KEPT: usize = 24;
 
 /// What a picture shows.
@@ -51,11 +51,20 @@ pub(crate) enum PagePicture {
     Failed,
 }
 
+struct Kept {
+    key: Key,
+    texture: Option<egui::TextureHandle>,
+    /// The last pass that showed it.
+    shown: u64,
+}
+
 /// The pictures. Each pass asks for the ones it shows between [`begin`](Self::begin) and [`finish`](Self::finish).
 #[derive(Default)]
 pub(crate) struct PageTextures {
-    /// The one asked for last comes last.
-    kept: Vec<(Key, Option<egui::TextureHandle>)>,
+    /// The one shown last comes last.
+    kept: Vec<Kept>,
+    /// Counts the passes.
+    pass: u64,
     /// What this pass asked for and is not there.
     wanted: Vec<Job>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -66,9 +75,8 @@ pub(crate) struct PageTextures {
 }
 
 impl PageTextures {
-    /// Takes the pictures that are done.
+    /// Takes the pictures that are done, before the new pass, so that what the last one showed is known.
     pub(crate) fn begin(&mut self, ctx: &egui::Context) {
-        self.wanted.clear();
         #[cfg(not(target_arch = "wasm32"))]
         {
             let done: Vec<Done> = self.worker.iter().flat_map(|worker| worker.done.try_iter()).collect();
@@ -79,21 +87,28 @@ impl PageTextures {
         }
         #[cfg(target_arch = "wasm32")]
         let _ = ctx;
+        self.wanted.clear();
+        self.pass += 1;
     }
 
     /// The picture of page `page` (from 0) of `pages` with `side` pixels along its longer side, in greys with `gray`. Until it is
     /// drawn, one of the page in another size stands in for it.
     pub(crate) fn get(&mut self, pages: Pages<'_>, page: usize, side: u32, gray: bool) -> PagePicture {
         let key = Key { version: pages.version, page, side, gray };
-        if let Some(at) = self.kept.iter().position(|(kept, _)| *kept == key) {
-            let entry = self.kept.remove(at);
-            let picture = entry.1.as_ref().map_or(PagePicture::Failed, |texture| PagePicture::Ready(texture.id()));
-            self.kept.push(entry);
-            return picture;
+        if let Some(at) = self.kept.iter().position(|kept| kept.key == key) {
+            return self.show(at);
         }
         self.wanted.push(Job { key, doc: pages.doc.clone(), cache: pages.cache.clone() });
-        let other = self.kept.iter().rev().find(|(kept, texture)| Key { side, ..*kept } == key && texture.is_some());
-        other.and_then(|(_, texture)| texture.as_ref()).map_or(PagePicture::Drawing, |texture| PagePicture::Ready(texture.id()))
+        let other = self.kept.iter().rposition(|kept| Key { side, ..kept.key } == key && kept.texture.is_some());
+        other.map_or(PagePicture::Drawing, |at| self.show(at))
+    }
+
+    /// The picture kept at `at`, which this pass shows.
+    fn show(&mut self, at: usize) -> PagePicture {
+        let kept = Kept { shown: self.pass, ..self.kept.remove(at) };
+        let picture = kept.texture.as_ref().map_or(PagePicture::Failed, |texture| PagePicture::Ready(texture.id()));
+        self.kept.push(kept);
+        picture
     }
 
     /// Has the first picture drawn that this pass asked for and is not there.
@@ -125,15 +140,21 @@ impl PageTextures {
         ctx.request_repaint();
     }
 
+    /// Keeps the picture. When there are more than [`KEPT`], those go that the last pass didn't show, the oldest first: one that
+    /// is shown would be asked for, and drawn, again.
     fn store(&mut self, ctx: &egui::Context, Done { key, picture }: Done) {
         let texture = picture.map(|picture| {
             let name = format!("print_page{}_{}", key.page, key.side);
             crate::widgets::load_texture(ctx, name, picture, egui::TextureOptions::LINEAR)
         });
-        self.kept.retain(|(kept, _)| kept.version == key.version && *kept != key);
-        self.kept.push((key, texture));
-        let over = self.kept.len().saturating_sub(KEPT);
-        self.kept.drain(..over);
+        self.kept.retain(|kept| kept.key.version == key.version && kept.key != key);
+        self.kept.push(Kept { key, texture, shown: self.pass });
+        let mut over = self.kept.len().saturating_sub(KEPT);
+        self.kept.retain(|kept| {
+            let goes = over > 0 && kept.shown < self.pass;
+            over -= usize::from(goes);
+            !goes
+        });
     }
 }
 
@@ -245,5 +266,36 @@ mod tests {
         s.execute("frame.create", &json!({"rect": [0, 0, 50, 50]})).unwrap();
         assert_eq!(textures.get(pages(&s), 3, 64, false), PagePicture::Drawing, "the document changed");
         assert_eq!(drawn(&mut textures, &ctx, &s, 99, 64), PagePicture::Failed);
+    }
+
+    /// A sheet of more pages than pictures are kept beside it comes to rest with a picture of each, also after a change of
+    /// size, when pictures of the old size stand in; the pictures no longer shown go.
+    #[test]
+    fn a_sheet_of_many_pages_comes_to_rest() {
+        const PAGES: usize = KEPT + 6;
+        let ctx = egui::Context::default();
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": PAGES})).unwrap();
+        let mut textures = PageTextures::default();
+        for side in [64, 128, 192] {
+            let mut passes = 0;
+            loop {
+                textures.begin(&ctx);
+                let shown: Vec<PagePicture> = (0..PAGES).map(|page| textures.get(pages(&s), page, side, false)).collect();
+                let resting = textures.wanted.is_empty();
+                assert!(side == 64 || shown.iter().all(|picture| matches!(picture, PagePicture::Ready(_))), "{side}: {shown:?}");
+                textures.finish(&ctx);
+                if resting {
+                    break;
+                }
+                passes += 1;
+                assert!(passes <= PAGES, "{side}: a picture is drawn twice");
+                let done = textures.worker.as_ref().unwrap().done.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+                textures.drawing = false;
+                textures.store(&ctx, done);
+            }
+            assert!(!textures.drawing);
+        }
+        assert!(textures.kept.len() <= PAGES + 1, "{}", textures.kept.len());
     }
 }

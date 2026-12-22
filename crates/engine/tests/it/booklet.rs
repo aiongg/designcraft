@@ -155,6 +155,9 @@ fn the_plan_says_what_is_drawn_of_each_page() {
             json!({"creep": 20, "binding": "right"}),
             json!({"creep": -20, "paper": [300, 300]}),
             json!({"creep": -20, "paper": [300, 300], "scaleToFit": false}),
+            // Without margins the pages moved outward are cut, on their own sheet and on a larger paper.
+            json!({"creep": 20, "autoMargins": false}),
+            json!({"creep": 20, "autoMargins": false, "margins": [5, 5, 5, 5], "paper": [600, 400]}),
             json!({"type": "perfectBound", "signatureSize": 8, "spaceBetween": 30, "creep": -30}),
             json!({"type": "twoUp", "pages": "1-7", "spaceBetween": 7}),
         ] {
@@ -168,6 +171,8 @@ fn the_plan_says_what_is_drawn_of_each_page() {
                     continue;
                 };
                 let (x, width) = (page[0].as_f64().unwrap(), page[2].as_f64().unwrap());
+                let overflows = !sp["overflow"].as_array().unwrap().is_empty();
+                assert!(overflows || (x > -0.01 && x + width < w + 0.01), "{params}: {page} is on the sheet");
                 assert_eq!(runs.len(), 1, "{params}: {runs:?}");
                 assert!(near(runs[0].0, x.max(0.0)) && near(runs[0].1, (x + width).min(w)), "{params}: {runs:?} {page}");
             }
@@ -265,6 +270,24 @@ fn marks_are_drawn_in_the_margins() {
     assert!(margin_ink(json!({"crop": true, "weight": 2})) > 0);
 }
 
+/// An object anchored in the text of one page can lie on the facing one, whose own frames are empty.
+#[test]
+fn an_anchored_object_on_the_facing_page_keeps_it() {
+    let mut s = document(4, json!({}));
+    let frame = json!({"spread": 1, "rect": [20, 20, 200, 200], "content": "text", "text": "x"});
+    let story = s.execute("frame.create", &frame).unwrap()["story"].clone();
+    let object = s.execute("frame.create", &json!({"spread": 1, "rect": [30, 100, 80, 200]})).unwrap()["id"].clone();
+    s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [object]})).unwrap();
+    let place = json!({
+        "ids": [object], "story": story, "pos": 1, "position": "custom", "xRelative": "pageEdge", "yRelative": "pageEdge",
+        "refPoint": 2, "objectPoint": 0, "xOffset": 20, "yOffset": 100
+    });
+    s.execute("anchored.insert", &place).unwrap();
+    let page_3 = json!({"pages": "3", "printBlankPages": false});
+    assert!(codes(&plan(&mut s, page_3.clone())).is_empty());
+    assert!(!sheets(&mut s, page_3)[0].1.is_empty(), "page 3 shows the object");
+}
+
 /// White space that paints keeps its page: rules, boxes, leaders and lines under spaces.
 #[test]
 fn a_page_of_painted_white_space_is_not_blank() {
@@ -281,8 +304,8 @@ fn a_page_of_painted_white_space_is_not_blank() {
         (" ", "type.para", json!({"shadingOn": true})),
         (" ", "type.para", json!({"borderOn": true})),
         ("\t", "type.para", json!({"tabs": [{"position": 100, "leader": "."}]})),
-        ("   ", "type.char", json!({"underline": true})),
-        ("   ", "type.char", json!({"strikethrough": true})),
+        ("\t", "type.char", json!({"underline": true})),
+        ("\t", "type.char", json!({"strikethrough": true})),
     ] {
         assert!(!blank(text, command, attrs.clone()), "{attrs}");
     }
@@ -398,4 +421,39 @@ fn options_that_dont_apply_are_refused_or_said_to_be_ignored() {
             assert!(stored["conflicts"][0]["message"].as_str().unwrap().contains("colorMode"));
         }
     }
+}
+
+/// The keys a booklet reads in its own way are its own to judge, also while a stored setting this build refuses is replaced by
+/// another key of the job.
+#[test]
+fn a_booklets_paper_is_not_judged_as_prints() {
+    use designcraft_doc::{OutputKind, OutputParams};
+    let mut s = document(4, json!({}));
+    let stored = json!({"output": {"conversion": "destination", "destination": "Not loaded here"}, "paper": {"size": "letter"}});
+    s.edit(|doc, _| {
+        doc.settings.output.set(OutputKind::Print, Some(OutputParams(stored.as_object().unwrap().clone())));
+        Ok(())
+    })
+    .unwrap();
+    let given = json!({"useDocumentSettings": true, "print": true, "output": {"destination": designcraft_color::cms::SRGB}});
+    for (key, own) in [
+        ("paper", json!("A4")),
+        ("paper", json!([842, 1191])),
+        ("orientation", json!("landscape")),
+        ("duplex", json!("auto")),
+        ("scaleToFit", json!(false)),
+    ] {
+        let mut p = given.clone();
+        p[key] = own;
+        let planned = plan(&mut s, p.clone());
+        if p["paper"] == "A4" {
+            let size = &planned["parts"][0]["sheetSize"];
+            assert!(size.to_string().contains("595") && size.to_string().contains("84"), "{planned}");
+        }
+    }
+    // Its wrong values are refused in its own words, and what stays stored is still refused.
+    let mut p = given.clone();
+    p["paper"] = json!("No such size");
+    assert!(refusal(&mut s, p).contains("no paper size `No such size`"));
+    assert!(refusal(&mut s, json!({"useDocumentSettings": true, "paper": "A4"})).contains("Not loaded here"));
 }

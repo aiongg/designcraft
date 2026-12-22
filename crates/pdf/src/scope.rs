@@ -38,7 +38,7 @@ pub struct ExportScope {
 impl ExportScope {
     /// `doc` as this scope prints it: the layers it takes are shown and print, and with `non_printing` no object is
     /// non-printing. The PDF writer, the renderer that makes images of effects and flattened regions, and
-    /// [`page_is_blank`](crate::page_is_blank) all go by those flags, so they agree on a document made here. A hidden layer
+    /// [`BlankCheck`](crate::BlankCheck) all go by those flags, so they agree on a document made here. A hidden layer
     /// that prints wraps text as a shown one does; its guides stay hidden.
     pub fn document<'a>(&self, doc: &'a Document) -> Cow<'a, Document> {
         let turned_on = |layer: &Layer| self.layers.takes(layer) && !crate::layer_exported(layer);

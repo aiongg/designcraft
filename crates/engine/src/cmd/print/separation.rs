@@ -6,8 +6,10 @@
 use std::ops::RangeInclusive;
 
 use craft_prepress::{Process, normalize_name};
+use designcraft_color::cms;
 use designcraft_doc::Document;
 use designcraft_pdf::inks::{self, InkKind};
+use designcraft_pdf::{ColorConversion, Standard};
 use serde_json::{Map, Value, json};
 
 use super::bool_opt;
@@ -16,6 +18,7 @@ use super::graphics::number;
 use crate::cmd::bad;
 use crate::{Result, Session};
 
+mod placed;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod plates;
 #[cfg(test)]
@@ -145,12 +148,23 @@ impl InkChoice {
             Some(Value::Bool(on)) => Some(*on),
             Some(_) => return Err(bad(id, "`inks`: `print` must be a boolean")),
         };
-        let frequency = number(id, entry, "frequency", SCREEN_FREQUENCIES)?.map(|lpi| (lpi * 10.0).round() / 10.0);
-        let angle = match object.get("angle") {
+        let frequency = match object.get("frequency") {
             None | Some(Value::Null) => None,
             Some(v) => {
-                Some(v.as_f64().filter(|a| a.is_finite()).map(turn).ok_or_else(|| bad(id, format!("`inks.angle` is a number of degrees, not {v}")))?)
+                let lpi = v.as_f64().filter(|lpi| SCREEN_FREQUENCIES.contains(lpi));
+                let (least, most) = (SCREEN_FREQUENCIES.start(), SCREEN_FREQUENCIES.end());
+                let lpi = lpi.ok_or_else(|| bad(id, format!("`inks.frequency` of {ink} is a number from {least} to {most}, not {v}")))?;
+                Some((lpi * 10.0).round() / 10.0)
             }
+        };
+        let angle = match object.get("angle") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(
+                v.as_f64()
+                    .filter(|a| a.is_finite())
+                    .map(turn)
+                    .ok_or_else(|| bad(id, format!("`inks.angle` of {ink} is a number of degrees, not {v}")))?,
+            ),
         };
         Ok(Self { ink, print, frequency, angle })
     }
@@ -231,22 +245,23 @@ impl Separation {
         if pages == Pages::Overprint && bool_opt(id, p, "asBitmap", false)? {
             return Err(bad(id, "`asBitmap` can't be used with `simulateOverprint`: pages are already bitmaps"));
         }
-        if pages == Pages::Plates {
-            choices.iter().try_for_each(|choice| check_frequency(id, choice.frequency, dpi))?;
-        }
         Ok(Self { mode, pages, film, dpi, choices })
     }
 
     /// The inks of the job on `doc`, whose Ink Manager settings are the job's, in the order their
-    /// plates print. An ink the job names that `doc` doesn't list, as a placed graphic's may be, comes last.
+    /// plates print: the document's, then those of its placed graphics. What the job sets for an ink
+    /// that isn't one of them has no effect.
     pub(crate) fn inks(&self, id: &str, doc: &Document) -> Result<Vec<JobInk>> {
-        let mut out: Vec<JobInk> = inks::ink_list(doc)
-            .into_iter()
-            .map(|ink| {
-                let own_plate = ink.plate.as_deref().is_some_and(|plate| same_ink(plate, &ink.name));
-                JobInk { print: ink.print, own_plate, ..JobInk::new(doc, ink.name, ink.kind) }
-            })
-            .collect();
+        let mut out: Vec<JobInk> = inks::ink_list(doc).into_iter().map(|ink| JobInk::new(doc, ink.name, ink.kind, ink.plate)).collect();
+        let separates = matches!(self.pages, Pages::Plates | Pages::Proof);
+        let placed = if separates { placed::spots(doc) } else { Vec::new() };
+        for name in placed {
+            if !out.iter().any(|ink| !matches!(ink.kind, InkKind::Process(_)) && same_ink(&ink.name, &name)) {
+                // All Spots to Process converts a placed graphic's spot inks too.
+                let plate = (!doc.inks.all_to_process).then(|| name.clone());
+                out.push(JobInk::new(doc, name, InkKind::Other, plate));
+            }
+        }
         let mut set = vec![false; out.len()];
         for choice in &self.choices {
             let exact = out.iter().position(|ink| same_ink(&ink.name, &choice.ink));
@@ -255,30 +270,41 @@ impl Separation {
                 let process = designcraft_doc::process_ink_name(&choice.ink)?;
                 out.iter().position(|ink| ink.name == process)
             });
-            let at = at.unwrap_or_else(|| {
-                let name = normalize_name(&choice.ink).into_owned();
-                out.push(JobInk { own_plate: !doc.inks.all_to_process, ..JobInk::new(doc, name, InkKind::Other) });
-                set.push(false);
-                out.len() - 1
-            });
+            let Some(at) = at else { continue };
             let (Some(ink), Some(set)) = (out.get_mut(at), set.get_mut(at)) else { continue };
             if std::mem::replace(set, true) {
                 return Err(twice(id, &ink.name));
             }
-            ink.print = choice.print.unwrap_or(ink.print);
-            ink.frequency = choice.frequency.or(ink.frequency);
-            ink.angle = choice.angle.unwrap_or(ink.angle);
+            ink.take(choice);
         }
         if self.pages == Pages::Plates {
-            out.iter().filter(|ink| ink.print).try_for_each(|ink| check_frequency(id, ink.frequency, self.dpi))?;
+            out.iter().filter(|ink| ink.print && ink.own_plate()).try_for_each(|ink| ink.check_screen(self.dpi)).map_err(|why| bad(id, why))?;
         }
         Ok(out)
     }
 
+    /// The ink `name` of a page that [`Self::inks`] doesn't list, with what the job sets for it.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn unlisted(&self, doc: &Document, name: &str) -> JobInk {
+        let mut ink = JobInk::new(doc, name.to_owned(), InkKind::Other, Some(name.to_owned()));
+        if let Some(choice) = self.choices.iter().find(|choice| same_ink(&choice.ink, name)) {
+            ink.take(choice);
+        }
+        ink
+    }
+
+    /// For each page a job of `pages` pages prints, the page it is made of, when every plate that prints
+    /// has ink on every page: the most there can be, as which plates are blank shows only once they are
+    /// made. `None` when the job prints its pages one for one.
+    pub(super) fn most_plates(&self, inks: &[JobInk], pages: usize) -> Option<Vec<usize>> {
+        let plates = inks.iter().filter(|ink| ink.print && ink.own_plate()).count();
+        (self.pages == Pages::Plates).then(|| (0..pages).flat_map(|page| std::iter::repeat_n(page, plates)).collect())
+    }
+
     /// The job's screens on its `inks`, as the Screening menu names them.
     pub(super) fn screening(&self, inks: &[JobInk]) -> String {
-        let turned = self.choices.iter().any(|choice| choice.angle.is_some());
-        let every = |frequency: Option<f64>| !turned && inks.iter().filter(|ink| ink.own_plate).all(|ink| ink.frequency == frequency);
+        let plates = || inks.iter().filter(|ink| ink.own_plate());
+        let every = |frequency: Option<f64>| plates().all(|ink| !ink.turned && ink.frequency == frequency);
         if every(None) {
             return "Default".into();
         }
@@ -301,14 +327,6 @@ pub(super) fn asks_for_proof(id: &str, p: &Value) -> Result<bool> {
 
 fn twice(id: &str, ink: &str) -> crate::EngineError {
     bad(id, format!("`inks` names `{ink}` twice"))
-}
-
-/// Refuses a screen whose dots would be smaller than two pixels.
-fn check_frequency(id: &str, frequency: Option<f64>, dpi: f64) -> Result<()> {
-    match frequency {
-        Some(lpi) if lpi > dpi / 2.0 => Err(bad(id, format!("`inks.frequency` {lpi} lpi is too high for {dpi} dpi"))),
-        _ => Ok(()),
-    }
 }
 
 /// Refuses the separation, overprint and film settings in `p` that `file.print` would refuse whatever
@@ -341,18 +359,45 @@ pub(crate) struct JobInk {
     pub(crate) kind: InkKind,
     /// Whether its plate prints.
     pub(crate) print: bool,
-    /// Whether it has a plate: a spot printed as process colour or on another ink's plate has none.
-    pub(crate) own_plate: bool,
+    /// The ink whose plate it prints on; `None` when it prints as process colour.
+    pub(crate) plate: Option<String>,
     /// Lines per inch of its halftone; `None` leaves screening to the device.
     pub(crate) frequency: Option<f64>,
     pub(crate) angle: f64,
+    /// Whether the job sets `angle`.
+    turned: bool,
 }
 
 impl JobInk {
-    fn new(doc: &Document, name: String, kind: InkKind) -> Self {
+    fn new(doc: &Document, name: String, kind: InkKind, plate: Option<String>) -> Self {
         let (frequency, angle) = document_screen(doc, &name);
         let print = inks::prints(doc, &name);
-        Self { name, kind, print, own_plate: true, frequency, angle: angle.unwrap_or(default_angle(kind)) }
+        Self { name, kind, print, plate, frequency, angle: angle.unwrap_or(default_angle(kind)), turned: false }
+    }
+
+    /// Whether it has a plate: a spot printed as process colour or on another ink's plate has none.
+    pub(crate) fn own_plate(&self) -> bool {
+        self.plate.as_deref().is_some_and(|plate| same_ink(plate, &self.name))
+    }
+
+    fn take(&mut self, choice: &InkChoice) {
+        self.print = choice.print.unwrap_or(self.print);
+        self.frequency = choice.frequency.or(self.frequency);
+        self.angle = choice.angle.unwrap_or(self.angle);
+        self.turned = choice.angle.is_some();
+    }
+
+    /// Why its halftone can't be made at `dpi`: its cells would be smaller than two pixels.
+    fn check_screen(&self, dpi: f64) -> std::result::Result<(), String> {
+        // With room for a resolution rounded to `f32`.
+        match self.frequency {
+            Some(lpi) if lpi > dpi / 2.0 * (1.0 + 1e-6) => Err(format!(
+                "`inks.frequency` of {}: {lpi} lpi is too high for {dpi:.0} dpi, which screens at most {:.0} lpi",
+                self.name,
+                (dpi / 2.0).floor()
+            )),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -365,19 +410,17 @@ pub(super) fn print_inks(s: &mut Session, p: &Value) -> Result<Value> {
         Some(_) => bool_opt(ID, p, "allSpotsToProcess", false)?,
     };
     let doc = super::color::with_all_spots(doc, all);
-    let plates: Vec<Option<String>> = inks::ink_list(&doc).into_iter().map(|ink| ink.plate).collect();
-    let inks: Vec<Value> = Separation::parse(ID, &json!({}))?
+    let inks: Vec<Value> = Separation::parse(ID, &json!({"colorMode": "separations"}))?
         .inks(ID, &doc)?
         .into_iter()
-        .zip(plates)
-        .map(|(ink, plate)| {
+        .map(|ink| {
             let kind = match ink.kind {
                 InkKind::Process(_) => "process",
                 InkKind::Spot => "spot",
                 InkKind::Other => "other",
             };
             json!({
-                "name": ink.name, "kind": kind, "print": ink.print, "plate": plate,
+                "name": ink.name, "kind": kind, "print": ink.print, "plate": ink.plate,
                 "frequency": ink.frequency, "angle": ink.angle, "defaultAngle": default_angle(ink.kind),
             })
         })
@@ -385,9 +428,62 @@ pub(super) fn print_inks(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"inks": inks, "allSpotsToProcess": all}))
 }
 
+/// Whether `settings` make the PDF of a job RGB, which keeps neither spot inks, K nor overprint: a
+/// conversion into sRGB, or PDF/A.
+fn makes_rgb(settings: &Map<String, Value>) -> bool {
+    let output = |key: &str| settings.get("output").and_then(|output| output.get(key)).and_then(Value::as_str);
+    let converts = output("conversion").is_some_and(|conversion| conversion != ColorConversion::None.id());
+    (converts && output("destination").is_some_and(|name| name.trim() == cms::SRGB)) || is_pdfa(settings)
+}
+
+fn is_pdfa(settings: &Map<String, Value>) -> bool {
+    settings.get("standard").and_then(Value::as_str).and_then(Standard::parse) == Some(Standard::PdfA2b)
+}
+
+/// Refuses settings that would make the PDF RGB before its pages are separated, for `mode`: its plates
+/// would hold neither spot inks nor overprint, and K text would spread over all of them.
+pub(super) fn check_keeps_inks(id: &str, p: &Value, mode: ColorMode) -> Result<()> {
+    let settings = p.as_object().filter(|settings| makes_rgb(settings));
+    let Some(settings) = settings else { return Ok(()) };
+    // PDF/X leaves the conversion into sRGB out.
+    if settings.get("standard").and_then(Value::as_str).and_then(Standard::parse).is_some_and(Standard::is_pdfx) {
+        return Ok(());
+    }
+    let plates = if mode == ColorMode::Separations { "`colorMode` `separations`" } else { "`simulateOverprint`" };
+    let other = if is_pdfa(settings) { "`standard` `a2b`" } else { "`output.destination` sRGB" };
+    Err(bad(id, format!("{plates} can't be used with {other}: the pages would be RGB before their plates are made, without spot inks and overprint")))
+}
+
+/// Said when a mode given for the job leaves out a stored setting that would make its plates RGB.
+#[cfg(not(target_arch = "wasm32"))]
+const LEFT_OUT: &str = "The saved conversion to RGB or PDF/A is left out: plates are made from the document's own inks";
+
+/// The settings a print with the parameters `given` starts from: a preset's or the document's.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn base(s: &Session, given: &Value) -> Option<Map<String, Value>> {
+    if let Some(preset) = given.get("preset").and_then(Value::as_str) {
+        return crate::cmd::export::pdf_preset(preset).map(|preset| preset.0);
+    }
+    let stored = given.get("useDocumentSettings") == Some(&Value::Bool(true));
+    let stored = s.doc().ok().filter(|_| stored)?.doc.settings.output.get(designcraft_doc::OutputKind::Print)?;
+    Some(stored.0.clone())
+}
+
+/// [`LEFT_OUT`], when it is so for a job that prints with `params`, over the settings `base` it started from.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn left_out(base: Option<&Map<String, Value>>, params: &Value, settings: &Separation) -> Option<&'static str> {
+    let plates = settings.pages != Pages::Composite;
+    let kept = params.as_object().is_some_and(makes_rgb);
+    (plates && !kept && base.is_some_and(makes_rgb)).then_some(LEFT_OUT)
+}
+
 /// Makes stored settings `base` ready for the job's own keys `given` to merge over them, where the
-/// job prints in `mode`: a stored choice that this mode refuses belongs to the mode it was stored
-/// with. Keys of `given` stay for the command to refuse.
+/// job prints in `mode`:
+/// - a stored choice that this mode refuses belongs to the mode it was stored with;
+/// - when the job gives the choice to print from plates, it replaces a stored conversion to RGB or PDF/A,
+///   which would leave the plates without their inks.
+///
+/// Keys of `given` stay for the command to refuse.
 pub(super) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, Value>, mode: ColorMode) {
     let proof = given.get("separationsOutput").or_else(|| base.get("separationsOutput")).and_then(Value::as_str) == Some("proof");
     let film = match mode {
@@ -401,5 +497,16 @@ pub(super) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, V
     }
     if matches!(mode, ColorMode::Unchanged | ColorMode::Separations) {
         base.remove("simulateOverprint");
+    }
+    let separates = mode == ColorMode::Separations && given.get("colorMode").is_some_and(|v| !v.is_null());
+    let overprints = mode != ColorMode::Unchanged && given.get("simulateOverprint") == Some(&Value::Bool(true));
+    if (separates || overprints) && makes_rgb(base) {
+        if let Some(Value::Object(output)) = base.get_mut("output") {
+            output.remove("conversion");
+            output.remove("destination");
+        }
+        if is_pdfa(base) {
+            base.remove("standard");
+        }
     }
 }

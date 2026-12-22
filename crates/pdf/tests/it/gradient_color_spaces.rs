@@ -192,12 +192,10 @@ fn midpoints_are_written_as_stops_in_every_destination() {
         let [_, midpoint, _] = shading_numbers(&adobe(&[from, to], 0.25), &opts);
         let [stop, ..] = shading_numbers(&adobe(&[middle, middle], 0.5), &opts);
         assert!(close(&midpoint, &stop), "{conversion:?} {destination}: the midpoint {midpoint:?}, the same colour as a stop {stop:?}");
-        // RGB beside an ink has its midpoint between the two as written, once they are in one space.
-        if conversion == ColorConversion::Destination {
-            let [start, midpoint, end] = shading_numbers(&adobe(&[from, cyan], 0.25), &opts);
-            let half: Vec<f32> = start.iter().zip(&end).map(|(a, b)| (a + b) / 2.0).collect();
-            assert!(close(&midpoint, &half), "{destination}: {start:?} {midpoint:?} {end:?}");
-        }
+        // RGB beside an ink has its midpoint between the two as written.
+        let [start, midpoint, end] = shading_numbers(&adobe(&[from, cyan], 0.25), &opts);
+        let half: Vec<f32> = start.iter().zip(&end).map(|(a, b)| (a + b) / 2.0).collect();
+        assert!(close(&midpoint, &half), "{conversion:?} {destination}: {start:?} {midpoint:?} {end:?}");
     }
     eprintln!("midpoints checked");
 }

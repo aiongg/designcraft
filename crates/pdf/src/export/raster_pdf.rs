@@ -1,6 +1,6 @@
 //! A print PDF of page rasters written row by row, for plates and proofs too large to hold whole.
 //!
-//! [`gray_pdf`](super::gray_pdf) and [`rgb_pdf`](super::rgb_pdf) take a page's pixels at once. A
+//! [`gray_pdf`](super::gray_pdf) takes a page's pixels at once. A
 //! [`RasterRows`] compresses the rows it is given and keeps only the result, so a page needs the
 //! memory of the rows at hand, and one of screened dots a bit per pixel.
 

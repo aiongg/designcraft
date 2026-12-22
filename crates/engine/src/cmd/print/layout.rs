@@ -11,7 +11,8 @@ use designcraft_pdf::{PageSheet, PdfOptions, page_sheets};
 use serde_json::{Value, json};
 
 use super::color::{ColorMode, ColorPlan};
-use super::paper::{Ask, Laid, SheetKeys, Sheets};
+use super::graphics::{Fonts, SendData};
+use super::paper::{Ask, Laid, SHEETS_AS_PAGES, SheetKeys, Sheets};
 use super::pdf_file::PdfFile;
 use super::selection::{self, JobList, Jobs};
 use super::separation::Film;
@@ -31,6 +32,9 @@ pub const OVERFLOW_WARNINGS: [&str; 2] = [OFF_PAPER, OFF_PRINTABLE];
 /// The refusal of margins that cover the paper.
 pub(super) const NO_PRINTABLE: &str = "`imageable` leaves nothing of the paper to print on";
 
+/// Papers whose sides differ by no more than this many points are one size: printers list whole points.
+pub(super) const SAME_PAPER: f64 = 1.0;
+
 /// Unprintable edges in points: left, top, right, bottom.
 type Margins = [f64; 4];
 
@@ -46,10 +50,12 @@ pub struct PrintPaper {
 }
 
 impl PrintPaper {
-    /// The default paper of the queue `printer` with its margins, `None` when the queue doesn't say. Asks the queue, so it
-    /// belongs on a worker thread.
-    pub fn default_of(printer: &str) -> Option<Self> {
-        printer_paper(printer, None, None).ok().flatten()
+    /// The default paper among the papers `catalog` of a Windows printer, with the margins its driver reports.
+    #[cfg(windows)]
+    pub fn default_in(catalog: &craft_print::WindowsPaperCatalog) -> Option<Self> {
+        let paper = catalog.papers.iter().find(|paper| Some(&paper.key) == catalog.default_key.as_ref())?;
+        let [width, height] = [paper.width, paper.height].map(|um| points_of(f64::from(um) / 1000.0));
+        Some(Self { width, height, label: Some(paper.name.clone()), margins: paper.margins.map(margins_of) })
     }
 
     fn area(&self) -> Rect {
@@ -61,6 +67,18 @@ impl PrintPaper {
         let [left, top, right, bottom] = self.margins.filter(|margins| margins.iter().all(|edge| *edge >= 0.0))?;
         let (x1, y1) = (self.width - right, self.height - bottom);
         (left < x1 && top < y1).then(|| Rect::new(left, top, x1, y1))
+    }
+
+    /// The margins of this paper as the edges of a sheet of `size` points on it: a printer may list a paper lying on its side.
+    /// `None` when they aren't known or the paper has another size.
+    pub fn margins_on(&self, [width, height]: [f64; 2]) -> Option<Margins> {
+        let near = |a: f64, b: f64| (a - b).abs() <= SAME_PAPER;
+        let margins = self.margins?;
+        if near(self.width, width) && near(self.height, height) {
+            Some(margins)
+        } else {
+            (near(self.width, height) && near(self.height, width)).then(|| turned_margins(margins, width > height))
+        }
     }
 
     /// The paper as `page` lies on it: printers turn a page that is wider than tall a quarter on paper that isn't, and the
@@ -89,7 +107,7 @@ pub fn drawn_document(doc: &Arc<Document>, p: &Value) -> Result<Arc<Document>> {
     Ok(scoped.unwrap_or(printed))
 }
 
-/// `file.printLayout`. The parameters are read by the functions `file.print` reads them with, in the same order, so the
+/// `file.printLayout`. The parameters are read by the functions [`run::print`] reads them with, in the same order, so the
 /// ones that command refuses are refused here in the same words, under this command's name.
 pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
     layout(s, given).map_err(|e| match e {
@@ -105,18 +123,25 @@ fn layout(s: &mut Session, given: &Value) -> Result<Value> {
     }
     let (file, p) = PdfFile::split("file.print", &selection::params(s, given)?)?;
     let p = &p;
-    let doc = &selection::printed_document(&s.doc()?.doc, p)?;
     let colors = ColorPlan::parse("file.print", p)?;
+    let p = &colors.apply(p);
     let keys = SheetKeys::parse("file.print", p)?;
     let p = &keys.page_params(p);
-    let opts = export::options_for("file.print", &colors.apply(p), doc.page_count())?;
+    let doc = &selection::printed_document(&s.doc()?.doc, p)?;
+    let opts = export::options_for("file.print", p, doc.page_count())?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, String::new(), craft_print::backend())?;
+    SendData::parse("file.print", p)?;
+    Fonts::parse("file.print", p)?;
     let run::Checked { per_job, separation, .. } = run::check(p, &job)?;
     let film = separation.film;
     let to_file = file.is_some();
     let on_paper = Sheets::find("file.print", p, &keys, ask(p, to_file), craft_print::backend())?;
-    let mut jobs = selection::visible_jobs(doc, p, &opts, &order)?;
+    let printers_own = if on_paper.is_none() { paper(ID, p)? } else { None };
+    let mut jobs = selection::visible_jobs(doc, &s.cache, p, &opts, &order)?;
+    // The browser prints nothing, so there `file.print` doesn't come this far.
+    #[cfg(not(target_arch = "wasm32"))]
+    separation.inks("file.print", &colors.document(doc))?;
     let list = std::mem::take(&mut jobs.list);
     let cx = LayoutCx { colors: &colors, keys: &keys, job: &job, to_file, film, jobs: &jobs };
     match on_paper {
@@ -127,14 +152,19 @@ fn layout(s: &mut Session, given: &Value) -> Result<Value> {
             }
             describe(doc, p, &cx, Placed::Planned(&sheets, &laid))
         }
-        None => describe(doc, p, &cx, Placed::Fitted(&job_sheets(doc, &opts, list)?)),
+        None => describe(doc, p, &cx, Placed::Fitted(&job_sheets(doc, &opts, list)?, printers_own.as_ref())),
     }
 }
 
-/// Whom to ask about the paper of the print `p`: nobody for a file, or when `paperSize` says that the caller has asked the
-/// printer.
+/// Whom to ask about the paper of the print `p`: only a printer that is named, and not when `paperSize` says that the caller
+/// has asked it.
 pub(super) fn ask(p: &Value, to_file: bool) -> Ask {
-    if to_file || p.get("paperSize").is_some_and(|size| !size.is_null()) { Ask::Nobody } else { Ask::Printer }
+    let named = str_param(p, "printer").is_some_and(|name| !name.trim().is_empty());
+    match named && p.get("paperSize").is_none_or(Value::is_null) {
+        _ if to_file => Ask::File,
+        true => Ask::Printer,
+        false => Ask::Nobody,
+    }
 }
 
 /// The settings of a print that say how its sheets are laid out.
@@ -151,8 +181,8 @@ pub(super) struct LayoutCx<'a> {
 
 /// What puts the pages of a print on its paper.
 pub(super) enum Placed<'a> {
-    /// The printer; these are the pages.
-    Fitted(&'a [PageSheet]),
+    /// The printer; these are the pages, and its paper when that is known.
+    Fitted(&'a [PageSheet], Option<&'a PrintPaper>),
     /// The engine, on the sheets of these jobs.
     Planned(&'a Sheets<'a>, &'a [Laid]),
 }
@@ -162,7 +192,7 @@ pub(super) fn describe(doc: &Document, p: &Value, cx: &LayoutCx<'_>, placed: Pla
     let LayoutCx { colors, keys, film, jobs, .. } = *cx;
     let mut out = match placed {
         Placed::Planned(sheets, laid) => planned(doc, p, sheets, laid, cx.to_file)?,
-        Placed::Fitted(sheets) => fitted_by_printer(doc, p, sheets, cx)?,
+        Placed::Fitted(sheets, paper) => fitted_by_printer(doc, p, sheets, paper, cx)?,
     };
     if let Some(warnings) = out["warnings"].as_array_mut() {
         warnings.extend(keys.warnings().into_iter().map(Value::from));
@@ -178,19 +208,19 @@ pub(super) fn describe(doc: &Document, p: &Value, cx: &LayoutCx<'_>, placed: Pla
     Ok(out)
 }
 
-/// The layout of a job that goes out as the PDF of its pages, which the printer puts on its paper.
-fn fitted_by_printer(doc: &Document, p: &Value, sheets: &[PageSheet], cx: &LayoutCx<'_>) -> Result<Value> {
+/// The layout of a job that goes out as the PDF of its pages, which the printer puts on its paper, `given_paper` when that is
+/// known.
+fn fitted_by_printer(doc: &Document, p: &Value, sheets: &[PageSheet], given_paper: Option<&PrintPaper>, cx: &LayoutCx<'_>) -> Result<Value> {
     let (film, to_file) = (cx.film, cx.to_file);
     let shrink = matches!(cx.job.scaling, craft_print::Scaling::ShrinkToFit);
     let shown = shown_sheet(p, sheets.len())?;
     let sheet = sheets.get(shown).ok_or_else(|| bad(ID, "nothing to print"))?;
-    let given_paper = paper(ID, p)?;
     let mut warnings = Vec::new();
     // A PDF file has no paper: its pages are the sheets.
     if given_paper.is_none() && !to_file {
         warnings.push(PAPER_UNKNOWN);
     }
-    let on_paper = given_paper.as_ref().map(|paper| paper.turned_for(sheet.media));
+    let on_paper = given_paper.map(|paper| paper.turned_for(sheet.media));
     let (to_paper, scale) = place(sheet.media, on_paper.as_ref(), shrink);
     let areas = on_paper.as_ref().map(|paper| (paper.area(), paper.printable().unwrap_or(paper.area())));
     let (mut entry, warning) = sheet_entry(doc, sheet, to_paper * mirror(sheet.media, film), areas);
@@ -200,7 +230,7 @@ fn fitted_by_printer(doc: &Document, p: &Value, sheets: &[PageSheet], cx: &Layou
         None => json!({"width": sheet.media.width(), "height": sheet.media.height(), "source": "document", "label": null}),
     };
     let imageable = on_paper.as_ref().and_then(|paper| paper.printable().and(paper.margins));
-    let scales = sheets.iter().map(|sheet| place(sheet.media, given_paper.as_ref().map(|paper| paper.turned_for(sheet.media)).as_ref(), shrink).1);
+    let scales = sheets.iter().map(|sheet| place(sheet.media, given_paper.map(|paper| paper.turned_for(sheet.media)).as_ref(), shrink).1);
     entry["number"] = json!(shown + 1);
     entry["scale"] = json!(scale);
     entry["scaleHeight"] = json!(scale);
@@ -240,12 +270,13 @@ fn planned(doc: &Document, p: &Value, sheets: &Sheets<'_>, laid: &[Laid], to_fil
         warnings.push(PAPER_UNKNOWN.to_owned());
     }
     for warning in laid.iter().flat_map(|job| &job.plan.warnings) {
-        if !warnings.contains(warning) {
+        // The preview has said so in its own words.
+        if warning != SHEETS_AS_PAGES && !warnings.contains(warning) {
             warnings.push(warning.clone());
         }
     }
     let area = sheet.area;
-    let imageable = sheets.margins_known().then(|| edges([area.x0, area.y0, width - area.x1, height - area.y1]));
+    let imageable = job.margins_known().then(|| edges([area.x0, area.y0, width - area.x1, height - area.y1]));
     entry["number"] = json!(shown + 1);
     entry["orientation"] = json!(standing(width > height));
     Ok(json!({
@@ -458,13 +489,16 @@ fn numbers<const N: usize>(id: &str, p: &Value, key: &str, valid: impl Fn(&[f64;
     numbers.map(Some).ok_or_else(|| bad(id, refusal))
 }
 
-/// The paper `media` of the queue `printer`, or its default one, with `margins` or the ones the queue reports.
+/// The paper `media` of the queue `printer`, or its default one, with `margins` or the ones the queue reports. A queue whose
+/// default paper is not in its own list has not said which it is; a `media` it doesn't list is refused.
 #[cfg(unix)]
 fn printer_paper(printer: &str, media: Option<&str>, margins: Option<Margins>) -> std::result::Result<Option<PrintPaper>, &'static str> {
     let catalog = craft_print::cups::media_catalog(printer);
     let Some(key) = media.or(catalog.default.as_deref()) else { return Ok(None) };
     let size = catalog.sizes.iter().find(|size| size.key == key);
-    let size = size.ok_or("the selected printer does not advertise this paper")?;
+    let Some(size) = size else {
+        return if media.is_some() { Err("`media`: the selected printer does not advertise this paper") } else { Ok(None) };
+    };
     let measured =
         || craft_print::cups::paper_margins(printer, key, size.width, size.height).map(|[left, bottom, right, top]| [left, top, right, bottom]);
     Ok(Some(PrintPaper { width: size.width, height: size.height, label: Some(size.label.clone()), margins: margins.or_else(measured) }))
@@ -474,14 +508,33 @@ fn printer_paper(printer: &str, media: Option<&str>, margins: Option<Margins>) -
 /// here.
 #[cfg(windows)]
 fn printer_paper(printer: &str, _: Option<&str>, margins: Option<Margins>) -> std::result::Result<Option<PrintPaper>, &'static str> {
-    let Some(catalog) = craft_print::windows_paper_catalog(printer) else { return Ok(None) };
-    let paper = catalog.papers.iter().find(|paper| Some(&paper.key) == catalog.default_key.as_ref());
-    Ok(paper.map(|paper| {
-        let points = |mm: f64| mm * 72.0 / 25.4;
-        let measured = || paper.margins.map(|[left, bottom, right, top]| [left, top, right, bottom].map(points));
-        let [width, height] = [paper.width, paper.height].map(|um| points(f64::from(um) / 1000.0));
-        PrintPaper { width, height, label: Some(paper.name.clone()), margins: margins.or_else(measured) }
-    }))
+    let paper = craft_print::windows_paper_catalog(printer).as_ref().and_then(PrintPaper::default_in);
+    Ok(paper.map(|paper| PrintPaper { margins: margins.or(paper.margins), ..paper }))
+}
+
+/// `mm` millimetres in points.
+#[cfg(any(windows, test))]
+fn points_of(mm: f64) -> f64 {
+    mm * 72.0 / 25.4
+}
+
+/// The margins craft-print reports for a Windows paper: left, bottom, right and top in millimetres.
+#[cfg(any(windows, test))]
+fn margins_of([left, bottom, right, top]: [f64; 4]) -> Margins {
+    [left, top, right, bottom].map(points_of)
+}
+
+/// The margins of a sheet of `size` points on the Windows printer with the papers `catalog`: `None` when it lists none of that
+/// size, `Some(None)` when it doesn't report them. Any of several forms of the size may be the one the job goes on, so each
+/// edge is the widest among them, and not known unless it is for all.
+#[cfg(any(windows, test))]
+pub fn windows_margins(catalog: &craft_print::WindowsPaperCatalog, size: [f64; 2]) -> Option<Option<Margins>> {
+    // The cast stops at the ends of the integer's range.
+    let [width, height] = size.map(|points| (points * 25.4 / 72.0 * 1000.0).round() as u32);
+    let sheet = craft_print::WindowsPaper { key: String::new(), name: String::new(), width, height, margins: Some([0.0; 4]) };
+    let forms: Vec<_> = catalog.papers.iter().filter(|paper| paper.same_size(&sheet)).collect();
+    let known = forms.iter().all(|paper| paper.margins.is_some());
+    (!forms.is_empty()).then(|| known.then(|| margins_of(sheet.conservative_margins(&catalog.papers))))
 }
 
 #[cfg(not(any(unix, windows)))]

@@ -222,3 +222,39 @@ fn a_queues_own_paper_is_its_key() {
     d.set_field("printer", json!("A third"));
     assert_eq!(print_params(&d)["paper"], json!({"size": "a4"}), "a named size is every printer's");
 }
+
+/// The Summary counts the sheets with the margins the queue has on the paper, as the job will, also of a paper the queue lists
+/// lying on its side. Without them there is no count, in the Summary and under the preview, and the Summary says why.
+#[cfg(unix)]
+#[test]
+fn the_sheets_are_counted_with_the_queues_margins() {
+    use crate::dialogs::print_controls::{QueueDraft, paper};
+    let mut app = kit::app(1, false);
+    app.run("file.new", json!({"width": 1190.55, "height": 1683.78})).unwrap();
+    let tiled = json!({"printer": "Office", "section": "summary", "paperSize": "paper:a4", "scaling": "exact", "tile": "auto"});
+    let mut d = super::draft(&mut app, tiled);
+    let queue = || QueueDraft::answered("Office", Vec::new());
+    for (queue, margins, sheets) in [
+        (queue(), None, None),
+        (queue().offering("A4", (595.0, 842.0), [0.0; 4]), Some([0.0; 4]), Some("4")),
+        (queue().offering("A4", (595.0, 842.0), [18.0; 4]), Some([18.0; 4]), Some("9")),
+        (queue().offering("Wide", (842.0, 595.0), [10.0, 20.0, 30.0, 40.0]), Some([20.0, 30.0, 40.0, 10.0]), Some("9")),
+    ] {
+        d.print_queue = queue;
+        assert_eq!(paper(&d, &super::setup::paper_choice(&d)).paper.unwrap().margins, margins);
+        let rows = (super::section("summary").unwrap().rows)(&mut app, &d);
+        let count = rows.iter().find(|row| row.key == "summary.sheets").map(|row| format!("{:?}", row.kind));
+        assert_eq!(count.is_some(), sheets.is_some(), "{count:?}");
+        if let (Some(count), Some(sheets)) = (count, sheets) {
+            assert!(count.contains(&format!("\"{sheets}\"")), "{count}, not {sheets}");
+        }
+        let why = rows.iter().any(|row| format!("{row:?}").contains("The number of sheets of paper isn't given"));
+        assert_eq!(why, sheets.is_none());
+    }
+    // The control channel's draft, on a queue without a word about its papers: no count under the preview either.
+    let mut h = open(1);
+    set(&mut h, "paperSize", json!("paper:a6"));
+    assert!(says(&h, "1 sheet"));
+    set(&mut h, "tile", json!("auto"));
+    assert!(!says(&h, " sheets"));
+}

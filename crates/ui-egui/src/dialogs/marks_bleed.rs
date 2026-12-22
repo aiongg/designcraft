@@ -3,7 +3,8 @@
 //! The draft's fields: `marksCrop`, `marksBleed`, `marksRegistration`, `marksColorBars`, `marksPageInfo`, `marksType`
 //! (`default` or `japanese`), `marksWeight`, `marksOffset`; `bleed` (Use Document Bleed Settings) and the job's own
 //! `bleedTop`, `bleedBottom`, `bleedInside`, `bleedOutside`; `slug` (Include Slug Area) and `slugTop` and so on;
-//! `bleedLinked` and `slugLinked`. A side the draft lacks is 0 for the bleed and the document's for the slug.
+//! `bleedLinked` and `slugLinked`, on when the draft lacks them. A side the draft lacks is 0 for the bleed and the document's for
+//! the slug.
 //!
 //! A dialog calls [`open`] once the draft is made, shows [`rows`] over [`shown`] (or calls [`show`], which does both), and
 //! takes [`params`], [`check`] and [`seed`].
@@ -91,6 +92,7 @@ pub(crate) fn open(d: &mut Dialog, doc: Option<&Document>) {
             None => {}
         }
     }
+    unlink_unequal(d);
 }
 
 /// Whether one of the marks is ticked.
@@ -98,13 +100,18 @@ fn any_mark(d: &Dialog) -> bool {
     MARKS.iter().any(|(field, _)| d.b(field))
 }
 
-/// Side `side` of the job's own bleed or slug (`group`), in points; `None` for text that is no measure.
+/// Side `side` of the job's own bleed or slug (`group`), in points; `None` for text that is no measure. A slug side that reads
+/// as the document's is the document's: its text is rounded.
 fn own_side(d: &Dialog, group: &str, side: usize) -> Option<f64> {
     let key = format!("{group}{}", SIDES[side]);
     match d.fields.get(&key) {
         None | Some(Value::Null) if group == "slug" => document(d).map(|doc| doc.slug[side]),
         None | Some(Value::Null) => Some(0.0),
-        Some(_) => d.m(&key).filter(|points| points.is_finite()),
+        Some(_) => {
+            let points = d.m(&key).filter(|points| points.is_finite())?;
+            let documents = document(d).map(|doc| doc.slug[side]).filter(|_| group == "slug");
+            Some(documents.filter(|of| format_measure(*of, d.unit) == format_measure(points, d.unit)).unwrap_or(points))
+        }
     }
 }
 
@@ -112,6 +119,22 @@ fn own_side(d: &Dialog, group: &str, side: usize) -> Option<f64> {
 fn own_sides(d: &Dialog, group: &str) -> Option<[f64; 4]> {
     let sides: Vec<f64> = (0..SIDES.len()).filter_map(|side| own_side(d, group, side)).collect();
     sides.try_into().ok()
+}
+
+/// Whether the sides of `group` change together. Only its button, or sides that are set to different measures, end it.
+fn linked(d: &Dialog, group: &str) -> bool {
+    d.fields.get(&format!("{group}Linked")).and_then(Value::as_bool).unwrap_or(true)
+}
+
+/// Ends the link of sides that are measures and differ, as another source than the linked fields set them. Text that is no
+/// measure, which a field holds on the way to one, says nothing about the sides.
+fn unlink_unequal(d: &mut Dialog) {
+    for group in ["bleed", "slug"] {
+        let differ = |sides: [f64; 4]| sides.iter().any(|side| format_measure(*side, d.unit) != format_measure(sides[0], d.unit));
+        if linked(d, group) && own_sides(d, group).is_some_and(differ) {
+            d.fields.insert(format!("{group}Linked"), json!(false));
+        }
+    }
 }
 
 /// `points`, or the limit `max` it passes only by the rounding of another unit.
@@ -141,30 +164,52 @@ fn slug_param(d: &Dialog) -> Option<Value> {
     if !d.b("slug") {
         return None;
     }
-    let untouched =
-        SIDES.iter().all(|side| d.fields.get(&format!("slug{side}")).is_none_or(Value::is_null) || d.s(&format!("slug{side}")).is_empty());
-    // The fields show three decimals of the document's unit.
-    let same = |own: [f64; 4], doc: [f64; 4]| own.iter().zip(doc).all(|(own, doc)| (own - doc).abs() < 0.002);
-    let documents = untouched || own_sides(d, "slug").zip(document(d)).is_some_and(|(own, doc)| same(own, doc.slug));
+    // Without a document to show, empty fields stand for each document's own.
+    let unset = |side: &str| {
+        let key = format!("slug{side}");
+        d.fields.get(&key).is_none_or(Value::is_null) || (document(d).is_none() && d.s(&key).is_empty())
+    };
+    let documents = SIDES.into_iter().all(unset) || own_sides(d, "slug").zip(document(d)).is_some_and(|(own, doc)| own == doc.slug);
     Some(if documents { json!(true) } else { side_list(d, "slug") })
 }
 
-/// The `marks` parameter. Registration marks, color bars and the mark type are named only when chosen.
+fn weight_fits(points: f64) -> bool {
+    points > 0.0 && points <= MAX_MARK_WEIGHT
+}
+
+/// The offset in the draft, in points.
+fn offset(d: &Dialog) -> Option<f64> {
+    d.m("marksOffset").map(|points| at_most(points, MAX_MARK_OFFSET))
+}
+
+fn offset_fits(points: f64) -> bool {
+    (0.0..=MAX_MARK_OFFSET).contains(&points)
+}
+
+/// The `marks` parameter. Registration marks, color bars and the mark type are named only when chosen. Without a mark the rows
+/// of the type, weight and offset take no input, so what the command wouldn't take of them is left out.
 pub(super) fn marks_params(d: &Dialog) -> Value {
     // The control channel's `marks: true`, before the dialog has shown it as marks.
     let plain = d.b("marks") && !any_mark(d);
     let on = |field: &str| d.b(field) || (plain && PLAIN_MARKS.contains(&field));
-    let mut marks = json!({
-        "weight": d.pt("marksWeight").unwrap_or(DEFAULT_MARK_WEIGHT),
-        "offset": d.m("marksOffset").map_or(DEFAULT_MARK_OFFSET, |points| at_most(points, MAX_MARK_OFFSET)),
-    });
+    let any = plain || any_mark(d);
+    let mut marks = json!({});
     for (field, member) in MARKS {
         if on(field) || PLAIN_MARKS.contains(&field) {
             marks[member] = json!(on(field));
         }
     }
-    if d.s("marksType") == "japanese" {
-        marks["type"] = json!("japanese");
+    let weight = d.pt("marksWeight").unwrap_or(DEFAULT_MARK_WEIGHT);
+    if any || weight_fits(weight) {
+        marks["weight"] = json!(weight);
+    }
+    let offset = offset(d).unwrap_or(DEFAULT_MARK_OFFSET);
+    if any || offset_fits(offset) {
+        marks["offset"] = json!(offset);
+    }
+    let style = d.s("marksType");
+    if style == "japanese" || (any && !matches!(style.as_str(), "" | "default")) {
+        marks["type"] = json!(style);
     }
     marks
 }
@@ -198,6 +243,7 @@ pub(super) fn seed(d: &mut Dialog, p: &Value) {
         }
         d.fields.remove(&format!("{group}Linked"));
     }
+    unlink_unequal(d);
     match p.get("marks") {
         Some(Value::Bool(on)) => {
             for (field, _) in MARKS {
@@ -226,12 +272,12 @@ pub(super) fn check(d: &Dialog) -> Option<String> {
     if any_mark(d) || d.b("marks") {
         match d.fields.contains_key("marksWeight").then(|| d.pt("marksWeight")) {
             Some(None) => return Some("Enter the mark weight as a measure.".into()),
-            Some(Some(weight)) if !(weight > 0.0 && weight <= MAX_MARK_WEIGHT) => return Some("The mark weight is from 0.05 to 6 pt.".into()),
+            Some(Some(weight)) if !weight_fits(weight) => return Some("The mark weight is from 0.05 to 6 pt.".into()),
             _ => {}
         }
-        match d.fields.contains_key("marksOffset").then(|| d.m("marksOffset")) {
+        match d.fields.contains_key("marksOffset").then(|| offset(d)) {
             Some(None) => return Some("Enter the mark offset as a measure.".into()),
-            Some(Some(offset)) if !(0.0..=MAX_MARK_OFFSET).contains(&at_most(offset, MAX_MARK_OFFSET)) => {
+            Some(Some(points)) if !offset_fits(points) => {
                 return Some(format!("The mark offset is from 0 to {}.", limit(MAX_MARK_OFFSET)));
             }
             _ => {}
@@ -268,7 +314,7 @@ fn weight_shown(d: &Dialog) -> String {
 }
 
 /// Turns a draft's `marks: true`, which the control channel may set, into the marks it stands for, so the check boxes show
-/// what prints and unticking them holds; and keeps the All Printer's Marks field right.
+/// what prints and unticking them holds; and keeps the All Printer's Marks and link fields right.
 pub(super) fn settle(d: &mut Dialog) {
     if d.b("marks") && !any_mark(d) {
         for field in PLAIN_MARKS {
@@ -277,6 +323,7 @@ pub(super) fn settle(d: &mut Dialog) {
     }
     d.fields.remove("marks");
     d.fields.insert(ALL_MARKS.into(), all_marks(d));
+    unlink_unequal(d);
 }
 
 fn all_marks(d: &Dialog) -> Value {
@@ -288,7 +335,7 @@ fn all_marks(d: &Dialog) -> Value {
 }
 
 /// Puts what the rows show into `fields`, where it is more than the draft's own values: the state of All Printer's Marks, the
-/// weight as its menu names it, numbers as measures, and a link only between equal sides.
+/// weight as its menu names it, numbers as measures, and the links.
 pub(super) fn shown(d: &Dialog, fields: &mut DialogFields) {
     match all_marks(d) {
         Value::Bool(on) => fields.set(ALL_MARKS, on),
@@ -305,9 +352,7 @@ pub(super) fn shown(d: &Dialog, fields: &mut DialogFields) {
         SIDES.iter().for_each(|side| measure(format!("{group}{side}")));
     }
     for group in ["bleed", "slug"] {
-        let key = format!("{group}Linked");
-        let equal = own_sides(d, group).is_some_and(|sides| sides.iter().all(|side| *side == sides[0]));
-        fields.set(key.as_str(), equal && d.fields.get(&key).and_then(Value::as_bool).unwrap_or(true));
+        fields.set(format!("{group}Linked"), linked(d, group));
     }
 }
 
@@ -458,6 +503,7 @@ fn link_row(label: String, group: &'static str) -> Param {
 
 /// Shows the rows over the draft in a dialog that is not made of them, and writes the edits back.
 pub(super) fn show(ui: &mut Ui, d: &mut Dialog, lang: &str) {
+    unlink_unequal(d);
     let rows = rows(lang, d);
     let mut fields = DialogFields::default();
     for row in &rows {
