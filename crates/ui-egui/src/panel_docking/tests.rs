@@ -1757,9 +1757,8 @@ fn a_low_icons_flyout_opens_with_its_room_inside_the_window() {
         .query_all_by_role_and_label(Role::Tab, crate::i18n::tr(&language, crate::dock::panel_label("attributes")))
         .next()
         .expect("the Attributes tab");
-    // The panel's last control: Overprint Gap, at the end of the check boxes' bottom row (`attribute_rows`).
-    let last =
-        h.query_all_by_role_and_label(Role::CheckBox, crate::i18n::tr(&language, "Overprint Gap")).next().expect("the Overprint Gap check box");
+    // The panel's last control: the About overprint button, under the check boxes (`about_overprint`).
+    let last = h.query_all_by_role_and_label(Role::Button, crate::i18n::tr(&language, "About overprint")).next().expect("the About overprint button");
     // The flyout is the nearest node with bounds holding both its tab strip and its body's last control: the flyout's
     // group. (Not every node above them has bounds, and `rect` wants them.)
     let mut holders = Vec::new();
