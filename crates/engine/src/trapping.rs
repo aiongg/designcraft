@@ -311,16 +311,21 @@ pub fn assigned(page: &Page) -> Option<&str> {
     page.trap_preset.as_deref().map(str::trim).filter(|name| !name.is_empty() && !same_name(name, DEFAULT))
 }
 
-/// Assigns preset `name` to `page`; [`DEFAULT`] takes the page's assignment away. The caller has
-/// checked that the document has the preset. Returns whether the page changed.
-pub fn assign(page: &mut Page, name: &str) -> bool {
-    let to = if same_name(name, DEFAULT) {
+/// What a page assigned preset `name` stores: nothing for [`DEFAULT`].
+pub fn stored_name(name: &str) -> Option<&str> {
+    if same_name(name, DEFAULT) {
         None
     } else if same_name(name, NO_TRAP) {
         Some(NO_TRAP)
     } else {
         Some(name)
-    };
+    }
+}
+
+/// Assigns preset `name` to `page`; [`DEFAULT`] takes the page's assignment away. The caller has
+/// checked that the document has the preset. Returns whether the page changed.
+pub fn assign(page: &mut Page, name: &str) -> bool {
+    let to = stored_name(name);
     let changed = page.trap_preset.as_deref() != to;
     if changed {
         page.trap_preset = to.map(str::to_owned);

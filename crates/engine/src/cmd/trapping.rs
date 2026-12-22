@@ -5,6 +5,8 @@
 //! commands add what a trap preset needs beyond that: `[Default]` is edited in place, a new preset
 //! starts from another one, and a deleted preset's pages get a replacement.
 
+pub(super) mod assign;
+
 use designcraft_doc::Document;
 use designcraft_doc::presets::{PresetEntry, same_name};
 use serde_json::{Map, Value, json};
