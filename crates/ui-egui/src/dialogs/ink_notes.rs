@@ -55,20 +55,20 @@ pub(super) fn simulate_overprint_row(app: &DesignApp, ui: &mut Ui, d: &mut Dialo
         let spots = doc.and_then(|doc| simulate_note(doc, |text| tr(lang, text).to_owned()));
         says.push(spots.unwrap_or_else(|| tr(lang, "Do not use this for separations or final production.").to_owned()));
     }
-    let mut row = Checkbox::new(Bind::given(on))
-        .label(tr(lang, "Simulate Overprint").to_owned())
-        .id_salt("pdf_export_simulate_overprint")
-        .enabled(ruled_out.is_none());
-    if !says.is_empty() {
-        row = row.description(says.join(" "));
-    }
-    let out = row.show(ui);
+    let out = simulate_overprint_box(lang, on, &says.join(" ")).enabled(ruled_out.is_none()).show(ui);
     if let Some(next) = out.events.committed().copied().filter(|next| *next != on) {
         d.fields.insert(SIMULATE.into(), json!(next));
     }
     for (at, line) in says.into_iter().enumerate() {
         note(ui, ("pdf_export_simulate_overprint_note", at), line);
     }
+}
+
+/// The Simulate Overprint box of Export PDF and Print. `says` is what stands under it, so that a screen reader reads it with
+/// the box; empty when nothing does.
+pub(super) fn simulate_overprint_box(lang: &str, on: bool, says: &str) -> Checkbox<'static> {
+    let row = Checkbox::new(Bind::given(on)).label(tr(lang, "Simulate Overprint").to_owned()).id_salt("simulate_overprint");
+    if says.is_empty() { row } else { row.description(says.to_owned()) }
 }
 
 /// What was last worked out of an export, and in which pass its dialog last showed it.
