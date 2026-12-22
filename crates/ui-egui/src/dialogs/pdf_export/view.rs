@@ -227,8 +227,9 @@ impl Profiles {
 }
 
 impl ProfileCatalog for Profiles {
-    fn kind(&self, name: &str) -> Option<ProfileKind> {
-        self.kinds.get(name).copied()
+    /// CMYK for every name: the engine says which profiles an export takes, and its refusal shows as the app's check.
+    fn kind(&self, _: &str) -> Option<ProfileKind> {
+        Some(ProfileKind::Cmyk)
     }
     fn rgb(&self) -> &str {
         &self.working.rgb
@@ -532,6 +533,9 @@ impl Host<'_> {
         if let Some(next) = self.menu(ui, "destination", labels, (self.d.s("destination"), offers), reason.as_deref()) {
             self.d.fields.insert("destination".into(), json!(next));
         }
+        if reason.is_none() && settings.standard.is_pdfx() && self.d.s("destination") == cms::SRGB {
+            note(ui, &self.tr("PDF/X files are CMYK: the sRGB destination is left out."));
+        }
         // A remembered destination that isn't loaded.
         if let Some(gone) = self.d.fields.get("destinationNote").and_then(Value::as_str) {
             Text::new(gone.to_owned()).sizing(Sizing::FillWidth).show(ui);
@@ -814,7 +818,8 @@ impl PdfExportHost for Host<'_> {
 
     fn shows(&self, path: &str) -> bool {
         // Presets of the user's own aren't kept yet, so there is nothing to make, rename or delete.
-        let left_out = NOT_OFFERED.contains(&path) || OWN_ROWS.contains(&path) || path == "preset.manage";
+        let own = OWN_ROWS.contains(&path) || OWN_GROUPS.contains(&path);
+        let left_out = own || NOT_OFFERED.contains(&path) || path == "preset.manage";
         !left_out && (path != "viewAfterSaving" || self.facts.viewer)
     }
 
@@ -845,11 +850,14 @@ impl PdfExportHost for Host<'_> {
 
     fn setting_lines(&self, _: &PdfSettings) -> Vec<(Label, String)> {
         let pages = super::pdf_export_pages(self.d).unwrap_or_else(|| self.tr("All"));
+        let set = |key: &str| self.tr(if self.d.s(key).is_empty() { "none" } else { "set" });
         vec![
             (Label::from(self.tr("Standard")), self.value_text("standard")),
             (Label::from(self.tr("Compatibility")), self.value_text("compatibility")),
             (Label::from(self.tr("Pages")), pages),
             (Label::from(self.tr("Export As")), self.tr(if self.d.b("spreads") { "Spreads" } else { "Pages" })),
+            (Label::from(self.tr("Open password")), set("openPassword")),
+            (Label::from(self.tr("Permissions password")), set("permissionsPassword")),
         ]
     }
 }

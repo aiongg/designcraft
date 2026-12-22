@@ -277,13 +277,14 @@ fn image_settings(d: &Dialog, class: &str) -> ImageCompression {
 /// The settings of the shared dialog the fields stand for. A field that doesn't read shows its default and keeps what
 /// it holds until its row is edited, so the command, not this, decides what it means.
 pub(super) fn settings(d: &Dialog) -> PdfSettings {
+    let rules = pdf_unavailable(&state(d));
     let mut s = PdfSettings {
         standard: shared_standard(&d.s("standard")),
         compatibility: version(d),
         thumbnails: d.b("thumbnails"),
         fast_web_view: d.b("fastWebView"),
         view_after_saving: d.b("viewAfter"),
-        create_layers: d.b("createLayers"),
+        create_layers: d.b("createLayers") && !rules.iter().any(|rule| rule.key == "createLayers"),
         include_non_printing: d.b("includeNonPrinting"),
         ..Default::default()
     };
@@ -307,8 +308,10 @@ pub(super) fn settings(d: &Dialog) -> PdfSettings {
     s.output.output_condition_id = d.s("outputConditionId");
     s.output.registry = d.s("registry");
     s.advanced.font_subset_percent = number(d, "fontSubsetPercent", 100.0);
-    s.security.open_password = d.s("openPassword");
-    s.security.permissions_password = d.s("permissionsPassword");
+    if passwords_ruled_out(&rules).is_none() {
+        s.security.open_password = d.s("openPassword");
+        s.security.permissions_password = d.s("permissionsPassword");
+    }
     s.security.printing = Printing::from_id(&d.s("printing")).unwrap_or_default();
     s.security.changes = Changes::from_id(&d.s("changes")).unwrap_or_default();
     s.security.copy = d.b("copy");
