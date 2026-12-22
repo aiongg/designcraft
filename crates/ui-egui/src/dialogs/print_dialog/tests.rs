@@ -1112,3 +1112,29 @@ fn a_stored_conversion_is_said_and_rules_the_printer_out() {
     assert_eq!(refused(&mut h, "rgb"), None, "the mode replaces the stored conversion");
     assert!(says(&h, "writes the pages in sRGB"));
 }
+
+/// A PDF standard that writes every colour as CMYK converts them as the stored settings do, and grey pages name no profile.
+#[test]
+fn the_notes_say_what_the_file_holds() {
+    let mut app = kit::app(1, false);
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    let set = |h: &mut egui_kittest::Harness<'_, DesignApp>, fields: &[(&str, &str)]| {
+        for (key, value) in fields {
+            h.state_mut().ui.dialog.as_mut().unwrap().fields.insert((*key).into(), json!(value));
+        }
+        kit::steps(h, 3);
+    };
+    go(&mut h, "Output");
+    assert!(!says(&h, "the colors are written in"));
+    set(&mut h, &[("standard", "x1a")]);
+    assert!(says(&h, "the colors are written in the document's CMYK"));
+    set(&mut h, &[("colorMode", "gray")]);
+    assert!(!says(&h, "the colors are written in"), "gray pictures are in no CMYK profile");
+    set(&mut h, &[("colorHandling", "printer")]);
+    assert_eq!(super::refusal(kit::draft(&h)).map(|(section, _)| section.id), Some("colorManagement"));
+    set(&mut h, &[("standard", "none")]);
+    assert!(super::refusal(kit::draft(&h)).is_none());
+    go(&mut h, "Color Management");
+    assert!(says(&h, "gray pictures"));
+}

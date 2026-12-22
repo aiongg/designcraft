@@ -65,6 +65,10 @@ fn model(k: Keys) -> Option<Printed> {
         (Some("cmyk"), false) => "cmyk",
         _ => return None,
     };
+    // PDF/A turns every colour into RGB and PDF/X-1a into CMYK, which leaves the printer nothing to determine.
+    if matches!(mode, "unchanged" | "gray") && matches!(k.standard, Some("a2b" | "x1a")) && k.handling == Some("printer") {
+        return None;
+    }
     let refused_standard = [("cmyk", "a2b"), ("rgb", "x4"), ("rgb", "x1a")];
     if refused_standard.iter().any(|&(m, s)| m == mode && Some(s) == k.standard) {
         return None;
@@ -298,7 +302,8 @@ fn labels_and_warnings_say_what_the_file_holds() {
                 assert_eq!(warned(DOUBLE_CONVERSION), !by_printer && (converted || mode == "gray"), "{what}: {summary}");
                 assert_eq!(warned(IDLE_DESTINATION), !converted && !destination.is_empty(), "{what}: {summary}");
                 assert_eq!(color_management(&summary, None), by_printer || converted || mode == "gray", "{what}: {summary}");
-                assert_eq!(color_management(&summary, Some("printerProfile")), converted, "{what}: {summary}");
+                assert_eq!(color_management(&summary, Some("printerProfile")), converted && mode != "gray", "{what}: {summary}");
+                assert_eq!(color_management(&summary, Some("pictures")), mode == "gray", "{what}: {summary}");
                 let output = summary["groups"].as_array().unwrap().iter().find(|g| g["id"] == "output").unwrap();
                 let unchanged = output["lines"][0]["value"] == "Composite Leave Unchanged";
                 assert_eq!(unchanged, mode == "unchanged" && !converted, "{what}: {summary}");
@@ -315,10 +320,6 @@ fn labels_and_warnings_say_what_the_file_holds() {
             }
         }
     }
-    // A conversion the PDF standard leaves out is none: nothing to warn of, and the printer may determine the colours.
-    let left_out = json!({"standard": "a2b", "output": {"conversion": "destination"}, "colorManagement": {"handling": "printer"}});
-    let summary = s.execute("file.printSummary", &left_out).unwrap();
-    assert!(!color_management(&summary, Some("printerProfile")), "{summary}");
     // The job itself says it too.
     let output = json!({"conversion": "destination", "destination": GENERIC_CMYK});
     let job = s.execute("file.print", &json!({"output": output, "dryRun": true})).unwrap();
