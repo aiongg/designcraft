@@ -22,6 +22,37 @@ pub(super) fn printer_media(_s: &mut Session, p: &Value) -> Result<Value> {
     )
 }
 
+/// Whether the queue `printer` takes a PDF as it is; `None` when that isn't known.
+///
+/// Stands in for `craft_print::printer_accepts_pdf` (craft-libs#10683) until the pinned craft-libs has it, and asks no
+/// printer. The real one may wait for a printer on the network, so it runs off the UI thread.
+pub fn printer_accepts_pdf(_printer: &str) -> Option<bool> {
+    None
+}
+
+/// `file.printerCapabilities`.
+pub(super) fn printer_capabilities(_s: &mut Session, p: &Value) -> Result<Value> {
+    const ID: &str = "file.printerCapabilities";
+    let printer = str_param(p, "printer")
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| bad(ID, "`printer` must be a non-empty printer name"))?;
+    // The web build lists no printers.
+    if !cfg!(target_arch = "wasm32") && !craft_print::printer_queues().iter().any(|queue| queue.name == printer) {
+        return Err(bad(ID, format!("unknown printer `{printer}`")));
+    }
+    Ok(capabilities(printer_accepts_pdf(printer)))
+}
+
+/// The capabilities of a printer that `takes_pdf`, as far as that is known.
+pub(super) fn capabilities(takes_pdf: Option<bool>) -> Value {
+    match takes_pdf {
+        Some(pdf) => json!({"pdf": pdf}),
+        None if cfg!(unix) => json!({"pdf": null, "reason": "It is not known whether the printer takes PDF"}),
+        None => json!({"pdf": null, "reason": "This system does not report whether the printer takes PDF"}),
+    }
+}
+
 pub(super) fn printer_options(_s: &mut Session, p: &Value) -> Result<Value> {
     let printer = str_param(p, "printer")
         .map(str::trim)

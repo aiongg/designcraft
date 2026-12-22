@@ -81,6 +81,7 @@ pub use print::graphics::{
 pub use print::groups::{PAGES_PER_JOB as PRINT_PAGES_PER_JOB, check_print_parts};
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::job_options as print_job_options;
+pub use print::{PRINTER_KEYS as PRINT_PRINTER_KEYS, check_print_compression, print_app_page_keys, printer_accepts_pdf};
 pub use print::separation::{
     DEFAULT_PLATE_RESOLUTION as DEFAULT_PRINT_PLATE_RESOLUTION, PLATE_RESOLUTIONS as PRINT_PLATE_RESOLUTIONS,
     SCREEN_FREQUENCIES as PRINT_SCREEN_FREQUENCIES, SCREEN_PRESETS as PRINT_SCREEN_PRESETS, check_print_separations,

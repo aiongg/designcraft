@@ -14,7 +14,9 @@ use super::order::ALL_HIDDEN;
 use super::separation::Separation;
 #[cfg(not(target_arch = "wasm32"))]
 use super::separation::{Pages, plates::PlateMaker};
-use super::{PageOrder, bitmap, build_job, color, groups};
+#[cfg(not(target_arch = "wasm32"))]
+use super::pdf_file::PdfFile;
+use super::{PageOrder, bitmap, build_job, color, groups, pass_through};
 use crate::cmd::{bad, export, export_batch};
 use crate::{Result, Session};
 
@@ -42,17 +44,20 @@ pub(super) struct Checked {
     /// The most pages a job may hold, if set.
     pub(super) per_job: Option<usize>,
     pub(super) separation: Separation,
+    /// The printer gets the PDF as it is.
+    pub(super) pass_through: bool,
 }
 
 /// Checks the keys that depend on each other or on the rest of `job`.
 pub(super) fn check(p: &Value, job: &craft_print::Job) -> Result<Checked> {
+    let pass_through = pass_through::parse("file.print", p)?;
     let bitmap = bitmap::resolution("file.print", p)?;
     if bitmap.is_some() {
         bitmap::check_mode("file.print", color::ColorMode::resolve("file.print", p)?)?;
     }
     let per_job = groups::pages_per_job("file.print", p)?;
     groups::check_copies("file.print", per_job, job)?;
-    Ok(Checked { bitmap, per_job, separation: Separation::parse("file.print", p)? })
+    Ok(Checked { bitmap, per_job, separation: Separation::parse("file.print", p)?, pass_through })
 }
 
 #[cfg(windows)]
@@ -87,6 +92,8 @@ pub(super) fn print_with_backend(
     let driver_settings = s.active_mut().and_then(|active| active.staged_print_driver_settings.0.take());
     // After the staged settings are taken, so a refused `preset` consumes them too.
     let p = &export::effective_params(s, "file.print", designcraft_doc::OutputKind::Print, p)?;
+    let (file, p) = PdfFile::split("file.print", p)?;
+    let p = &p;
     let colors = color::ColorPlan::parse("file.print", p)?;
     let p = &colors.apply(p);
     let d = &s.doc()?.doc;
@@ -95,7 +102,7 @@ pub(super) fn print_with_backend(
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let base_job = build_job("file.print", p, d.title.clone(), backend)?;
     let (send, fonts) = (SendData::parse("file.print", p)?, Fonts::parse("file.print", p)?);
-    let Checked { bitmap, per_job, separation } = check(p, &base_job)?;
+    let Checked { bitmap, per_job, separation, pass_through } = check(p, &base_job)?;
     #[cfg(unix)]
     if let Some((_, requested)) = base_job.options.iter().find(|(key, _)| key == "media")
         && let Some(printer) = &base_job.printer
@@ -110,6 +117,9 @@ pub(super) fn print_with_backend(
     };
     // In groups of `pagesPerJob`.
     let (jobs, skipped_hidden) = visible_jobs(d, p, &opts, &order)?;
+    if file.is_some() {
+        PdfFile::check_jobs("file.print", p, jobs.len())?;
+    }
     let parts: Vec<_> = jobs.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let ink_doc = colors.document(d);
@@ -119,7 +129,9 @@ pub(super) fn print_with_backend(
     let mut pictures = Pictures { doc: d, maker, bitmap, spreads: opts.spreads, dry, bitmap_pages: Vec::new(), plate_pages: Vec::new() };
     let mut out = Value::Null;
     let (mut total_pages, mut total_bytes) = (0usize, 0usize);
-    let (mut titles, mut warnings) = (Vec::new(), colors.warnings().into_iter().map(str::to_owned).collect::<Vec<_>>());
+    let told = colors.warnings().into_iter().filter(|text| file.is_none() || PdfFile::keeps(text));
+    let told = told.chain(file.iter().flat_map(PdfFile::notes));
+    let (mut titles, mut warnings) = (Vec::new(), told.map(str::to_owned).collect::<Vec<_>>());
     // Every job's PDF first, so a failing one sends nothing.
     let mut ready = Vec::new();
     let mut replaced = 0;
@@ -151,7 +163,11 @@ pub(super) fn print_with_backend(
         if pdf.pages == 0 {
             continue;
         }
-        let command = craft_print::command_preview(&job).map_err(|e| bad("file.print", e.to_string()))?;
+        // A file needs no spooler, so none is asked how it would send the job.
+        let command = match &file {
+            Some(_) => None,
+            None => Some(craft_print::command_preview(&job).map_err(|e| bad("file.print", e.to_string()))?),
+        };
         total_pages += pdf.pages;
         total_bytes += pdf.bytes.len();
         out = json!({"printer": job.printer, "copies": job.copies, "command": command});
@@ -162,7 +178,13 @@ pub(super) fn print_with_backend(
         return Err(bad("file.print", "no page has ink on a plate that prints"));
     }
     let mut submissions = Vec::new();
-    if !dry {
+    if let Some(file) = &file {
+        let (pdf, _) = ready.first().ok_or_else(|| bad("file.print", "there is no page to write"))?;
+        if !dry {
+            file.write(pdf)?;
+        }
+        out["path"] = json!(file.path());
+    } else if !dry {
         for (pdf, job) in &ready {
             match submit(pdf, job) {
                 Ok(receipt) => submissions.push(json!({"title": job.title, "receipt": receipt})),
@@ -188,7 +210,11 @@ pub(super) fn print_with_backend(
     }
     let Pictures { bitmap_pages, plate_pages, .. } = pictures;
     warnings.extend(picture_warnings(&separation, bitmap.is_some(), opts.standard));
-    warnings.extend(groups::size_warning(ready.iter().map(|(pdf, _)| pdf.len()).max().unwrap_or(0), ready.len()));
+    if file.is_none() {
+        warnings.extend(groups::size_warning(ready.iter().map(|(pdf, _)| pdf.len()).max().unwrap_or(0), ready.len()));
+    }
+    out["destination"] = json!(if file.is_some() { "file" } else { "printer" });
+    out["passThrough"] = json!(pass_through);
     out["graphics"] = json!({"sendData": send.id(), "replaced": replaced});
     out["fonts"] = json!({"mode": fonts.id(), "subsetFallbacks": subset_fallbacks});
     out["proof"] = json!(separation.pages == Pages::Proof);

@@ -13,8 +13,9 @@ use serde_json::{Value, json};
 
 use super::color::{self, ColorMode, ColorPlan, Handling};
 use super::graphics::{Fonts, SendData};
+use super::pdf_file::{PRINTER_KEYS, PdfFile};
 use super::separation::Pages;
-use super::{PageOrder, build_job, run};
+use super::{PageOrder, build_job, image_quality, run};
 use crate::cmd::{export, str_param};
 use crate::{Result, Session};
 
@@ -48,6 +49,8 @@ pub(super) struct SummaryCx<'a> {
     pub(super) checked: &'a run::Checked,
     pub(super) order: &'a PageOrder,
     pub(super) job: &'a craft_print::Job,
+    /// The file the job is saved to instead of printed, if it is.
+    pub(super) file: Option<&'a PdfFile>,
     /// The 0-based pages of every job, in the order they print.
     pub(super) pages: &'a [usize],
     /// How many PDF pages the jobs have together: a spread is one when spreads print.
@@ -80,6 +83,8 @@ const GROUPS: &[(&str, &str, Lines)] = &[
 /// same order, so what that command refuses is refused here with its message.
 pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
     let p = &export::effective_params(s, "file.print", OutputKind::Print, given)?;
+    let (file, p) = PdfFile::split("file.print", p)?;
+    let p = &p;
     let doc = &s.doc()?.doc;
     let page_count = doc.page_count();
     let colors = ColorPlan::parse("file.print", p)?;
@@ -88,15 +93,23 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
     let job = build_job("file.print", p, doc.title.clone(), craft_print::backend())?;
     let (mut pages, mut sheets) = (Vec::new(), 0);
     let checked = &run::check(p, &job)?;
-    for (_, resolved) in run::visible_jobs(doc, p, &opts, &order)?.0 {
+    let jobs = run::visible_jobs(doc, p, &opts, &order)?.0;
+    if file.is_some() {
+        PdfFile::check_jobs("file.print", p, jobs.len())?;
+    }
+    for (_, resolved) in jobs {
         let sheet_opts = PdfOptions { pages: resolved.clone(), spreads: opts.spreads, ..PdfOptions::default() };
         sheets += designcraft_pdf::sheet_spreads(doc, &sheet_opts).len();
         pages.extend(resolved.unwrap_or_else(|| (0..page_count).collect()));
     }
-    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, pages: &pages, sheets };
+    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, file: file.as_ref(), pages: &pages, sheets };
     let mut groups = Vec::new();
     for (id, label, lines) in GROUPS {
-        let lines = lines(&cx)?;
+        let mut lines = lines(&cx)?;
+        if file.is_some() {
+            // `printer` says where the job goes; a file has no use for the printer's other settings.
+            lines.retain(|line| line.key == "printer" || !PRINTER_KEYS.contains(&line.key));
+        }
         if !lines.is_empty() {
             let lines: Vec<Value> = lines.into_iter().map(|l| json!({"key": l.key, "label": l.label, "value": l.value})).collect();
             groups.push(json!({"id": id, "label": label, "lines": lines}));
@@ -113,8 +126,9 @@ fn lines_printer(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         Some(craft_print::Duplex::LongEdge) => "Long edge",
         Some(craft_print::Duplex::ShortEdge) => "Short edge",
     };
+    let printer = if cx.file.is_some() { "Save as PDF" } else { job.printer.as_deref().filter(|name| !name.is_empty()).unwrap_or("System default") };
     Ok(vec![
-        Line::new("printer", "Printer", job.printer.as_deref().filter(|name| !name.is_empty()).unwrap_or("System default")),
+        Line::new("printer", "Printer", printer),
         Line::new("copies", "Copies", job.copies.to_string()),
         Line::on_off("collate", "Collate", job.collate),
         Line::new("duplex", "Two-sided", sides),
@@ -190,6 +204,7 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         _ => "None".to_owned(),
     };
     let color = match cx.colors.mode {
+        _ if cx.checked.pass_through => "Printer decides",
         ColorMode::Unchanged => "Composite Leave Unchanged",
         ColorMode::Gray => "Composite Gray",
         ColorMode::Rgb => "Composite RGB",
@@ -197,13 +212,17 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         ColorMode::Separations => "Separations",
     };
     let mut lines = vec![Line::new("colorMode", "Color", color)];
+    if cx.checked.pass_through {
+        lines.push(Line::new("passThrough", "Send PDF as is", "On (the printer decides colors)"));
+    }
     if cx.colors.text_as_black {
         lines.push(Line::on_off("textAsBlack", "Text As Black", true));
     }
     lines.extend(lines_separation(cx)?);
+    lines.extend(image_quality::lines(cx));
     lines.extend([Line::new("standard", "Standard", standard), Line::new("flatten", "Transparency flattener", flatten)]);
     // Settings stored with the document that have no control in the dialog still print.
-    let others: Vec<&str> = ["compression", "output", "tagged"].into_iter().filter(|key| cx.params.get(key).is_some_and(|v| !v.is_null())).collect();
+    let others: Vec<&str> = ["output", "tagged"].into_iter().filter(|key| cx.params.get(key).is_some_and(|v| !v.is_null())).collect();
     if !others.is_empty() {
         lines.push(Line::new("otherSettings", "Other PDF settings", others.join(", ")));
     }
@@ -286,12 +305,17 @@ fn lines_advanced(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
 /// What to know before sending the job, one text each.
 fn warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
     let mut out = cx.colors.warnings();
+    if let Some(file) = cx.file {
+        out.retain(|text| PdfFile::keeps(text));
+        out.extend(file.notes());
+    }
     let marks = &cx.opts.marks;
     if (marks.crop || marks.bleed || marks.page_info) && cx.doc.settings.bleed.iter().all(|side| *side <= 0.0) {
         out.push("Marks are on but the document has no bleed set");
     }
     let mut sizes = cx.pages.iter().filter_map(|&page| cx.doc.page(page)).map(|page| (page.width, page.height));
-    if let Some((width, height)) = sizes.next()
+    if cx.file.is_none()
+        && let Some((width, height)) = sizes.next()
         && sizes.any(|(w, h)| (w - width).abs() > 0.01 || (h - height).abs() > 0.01)
     {
         out.push("The pages differ in size; the printer's scaling is applied to each");
