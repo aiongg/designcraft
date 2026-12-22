@@ -557,3 +557,32 @@ fn the_label_and_the_hidden_items_are_set_on_every_selected_parent() {
         assert_eq!(set(&h), ["D", ""], "D is not selected, list: {vertical}");
     }
 }
+
+/// Of several targets, those without parent items neither decide between Hide and Show nor change.
+#[test]
+fn a_target_without_parent_items_does_not_count() {
+    let activate = |h: &mut Installed| {
+        crate::menus::activate(h.state_mut(), "layout.pages.parentItems", &serde_json::Value::Null);
+        steps(h, 4);
+    };
+    // B is based on A and hides its items; A has no base.
+    let mut h = panel(2, false, 2, true);
+    h.state_mut().run("layout.parents.options", json!({"parent": "B", "basedOn": "A"})).unwrap();
+    h.state_mut().run("layout.pages.parentItems", json!({"parent": "B", "show": false})).unwrap();
+    steps(&mut h, 3);
+    click(&mut h, "A-Parent");
+    click_mods(&mut h, "B-Parent", Modifiers::SHIFT);
+    activate(&mut h);
+    let doc = document(&h);
+    let parents: Vec<bool> = doc.parents.iter().map(|sp| sp.pages[0].show_parent_items).collect();
+    // Page 1 has no parent; page 2 hides its parent's items.
+    let mut h = panel(2, false, 1, true);
+    h.state_mut().run("layout.pages.applyParent", json!({"pages": [0], "parent": null})).unwrap();
+    h.state_mut().run("layout.pages.parentItems", json!({"pages": [1], "show": false})).unwrap();
+    steps(&mut h, 3);
+    click(&mut h, "Page 1");
+    click_mods(&mut h, "Page 2", Modifiers::SHIFT);
+    activate(&mut h);
+    let pages: Vec<bool> = document(&h).pages().map(|(_, _, page)| page.show_parent_items).collect();
+    assert_eq!((parents, pages), (vec![true; 2], vec![true; 2]), "the hidden one is shown, the other stays as it was");
+}

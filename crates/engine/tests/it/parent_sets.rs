@@ -168,7 +168,6 @@ fn save_as_parent_keeps_the_overrides_of_its_base_chain_only() {
     d.check().unwrap();
 }
 
-/// The new parent's pages are where the spread's are, and stay there when it is laid out again.
 /// A page rule taken from the parent page is resolved: on a parent page, "controlled by parent" means Off.
 #[test]
 fn save_as_parent_keeps_the_page_rule_in_effect() {
@@ -191,6 +190,7 @@ fn save_as_parent_keeps_the_page_rule_in_effect() {
     }
 }
 
+/// The new parent's pages are where the spread's are, and stay there when it is laid out again.
 #[test]
 fn save_as_parent_keeps_the_page_order_of_either_binding() {
     for binding in ["leftToRight", "rightToLeft"] {
@@ -563,4 +563,14 @@ fn generated_parents_are_found_unused_and_deleted_as_their_links_say() {
         run(&mut s, "edit.undo", json!({}));
         assert!(*doc(&s) == before, "case {case}: undo");
     }
+}
+
+/// A target without parent items is left alone beside one that has them, and is not counted.
+#[test]
+fn hiding_parent_items_leaves_targets_without_any_alone() {
+    let mut s = session(1);
+    run(&mut s, "layout.parents.new", json!({"prefix": "B", "basedOn": "A"}));
+    let r = run(&mut s, "layout.pages.parentItems", json!({"parents": ["A", "B"], "show": false}));
+    let shows: Vec<bool> = doc(&s).parents.iter().map(|sp| sp.pages.iter().all(|p| p.show_parent_items)).collect();
+    assert_eq!((r, shows), (json!({"changed": 1}), vec![true, false]));
 }

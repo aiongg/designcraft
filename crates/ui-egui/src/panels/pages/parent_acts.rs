@@ -179,7 +179,7 @@ pub(super) fn pages_to_save(app: &DesignApp, doc: &Document) -> Result<Vec<usize
 }
 
 /// Why Hide Parent Items has nothing to act on, if so (no page with a parent, no parent with a base), and whether it
-/// hides: some of the spreads show their parent items. Every entry point asks this.
+/// hides: some of the spreads that have parent items show them. Every entry point asks this.
 pub(super) fn items_state(doc: &Document, target: &LabelTarget) -> (Option<&'static str>, bool) {
     let (spreads, reason): (Vec<SpreadRef>, _) = match target {
         LabelTarget::Pages(pages) => {
@@ -191,9 +191,12 @@ pub(super) fn items_state(doc: &Document, target: &LabelTarget) -> (Option<&'sta
             (parents, if ids.len() > 1 { "None of these parents is based on another one." } else { "This parent is not based on another one." })
         }
     };
-    let shows = spreads.iter().filter_map(|r| doc.spread(*r)).any(|sp| sp.pages.iter().any(|page| page.show_parent_items));
-    let applies = spreads.iter().any(|r| doc.takes_parent_items(*r));
-    ((!applies).then_some(reason), shows)
+    let shown = |r: &SpreadRef| doc.spread(*r).is_some_and(|sp| sp.pages.iter().any(|page| page.show_parent_items));
+    let with_items: Vec<SpreadRef> = spreads.iter().copied().filter(|r| doc.takes_parent_items(*r)).collect();
+    if with_items.is_empty() {
+        return (Some(reason), spreads.iter().any(shown));
+    }
+    (None, with_items.iter().any(shown))
 }
 
 /// A click on `pressed` with Alt (None: [None]): it applies to the selected `pages`, or, with none selected, the one
