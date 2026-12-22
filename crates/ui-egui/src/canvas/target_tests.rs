@@ -466,7 +466,7 @@ fn agreed(app: &mut DesignApp, after: &str) -> usize {
         "row, panel menu, page box, Properties, Margins and Columns, Control bar, spread, Paste; {after}"
     );
     let picked = crate::panels::pages::explicit_selection(app, &doc).unwrap_or_else(|| panic!("no page picked is said so {after}"));
-    assert_eq!(crate::panels::pages::pages_to_delete(app), [picked.clone(), picked], "the trash and Delete Page, {after}");
+    assert_eq!(crate::panels::pages::trash_and_menu_targets(app), [picked.clone(), picked], "the trash and Delete Page, {after}");
     current
 }
 

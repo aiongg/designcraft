@@ -509,7 +509,8 @@ pub struct UiState {
     /// The document (its uid) whose parents were being edited when it was last active, to notice that they are left.
     #[serde(skip)]
     pub pages_parents_edited: Option<u64>,
-    /// The parent a command selected, which the parents list makes its focused row in its next pass.
+    /// The parent a command selected, which the parents list makes its focused row in its next pass. The tiles, which have no
+    /// focused row, drop it.
     #[serde(skip)]
     pub pages_parent_focus: Option<designcraft_doc::SpreadId>,
     /// Pages selected in the Pages panel for one document (session-only; never carries over to

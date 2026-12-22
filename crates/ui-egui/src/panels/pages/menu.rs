@@ -4,7 +4,7 @@ use designcraft_doc::SpreadId;
 use serde_json::json;
 
 use super::names::NamedList;
-use super::parent_acts::{ParentAct, items_state, pages_to_save, panel_target};
+use super::parent_acts::{ParentAct, items_state, move_refusal, pages_to_save, panel_target};
 use super::selection::selected_parents;
 use super::spread_rows::{SpreadAct, spread_rows};
 use super::{layout_index, open_create_alternate, open_layout_options, open_panel_options};
@@ -292,6 +292,14 @@ pub(super) fn parent_menu_entries(app: &DesignApp, doc: &designcraft_doc::Docume
     let selected = selected_parents(app);
     let on = if selected.contains(&id) { selected } else { vec![id] };
     let mut entries = parent_entries(lang, doc, &on, false);
+    let refused = move_refusal(app, &on);
+    entries.push(MenuEntry::Item {
+        label: tr("Move Parent…"),
+        enabled: refused.is_none(),
+        check: None,
+        hint: refused.map(tr),
+        act: Act::Parent(ParentAct::Move(on.clone())),
+    });
     entries.push(MenuEntry::item(tr("Select Unused Parents"), Act::Parent(ParentAct::SelectUnused)));
     entries.push(items_entry(lang, doc, LabelTarget::Parents(on.clone())));
     entries.push(MenuEntry::Sep);
@@ -338,7 +346,8 @@ fn page_attributes(lang: &str, doc: &designcraft_doc::Document, target: LabelTar
 
 /// The entries of the menu of page `abs` in spread `si`, in InDesign's order: pages, parents, layouts and numbering,
 /// spreads. `apply_parent_pages` are the 0-based pages Apply Parent to Pages… opens with when they differ from the
-/// pages the other entries act on (the panel menu without a Pages panel selection).
+/// pages the other entries act on (the panel menu without a Pages panel selection). Without `allow_delete` the entries that
+/// delete pages are disabled.
 pub(super) fn page_entries(
     app: &DesignApp,
     (doc, layouts): (&designcraft_doc::Document, &[designcraft_doc::LayoutRange]),
@@ -397,6 +406,7 @@ pub(super) fn page_entries(
         hint: to_save.as_ref().err().map(|reason| tr(reason)),
         act: Act::Parent(ParentAct::FromPages(to_save.unwrap_or_default())),
     });
+    parents.push(MenuEntry::item(tr("Load Parent Pages…"), Act::Parent(ParentAct::Load)));
     parents.push(MenuEntry::item(tr("Select Unused Parents"), Act::Parent(ParentAct::SelectUnused)));
     parents.push(items_entry(lang, doc, target.clone()));
     parents.push(MenuEntry::Sep);
@@ -410,7 +420,14 @@ pub(super) fn page_entries(
     );
     entries.push(MenuEntry::Sub { label: tr("Parent Pages"), enabled: true, items: parents });
     entries.push(MenuEntry::Sep);
-    entries.extend(layout_entries(lang, layouts.len(), layout_index(layouts, abs)));
+    let layout = layout_index(layouts, abs);
+    let mut layout_rows = layout_entries(lang, layouts.len(), layout);
+    if !allow_delete {
+        // It deletes the layout's pages.
+        layout_rows.pop();
+        layout_rows.push(MenuEntry::item(tr("Delete Alternate Layout"), Act::DeleteAlternate(layout)).enabled(false));
+    }
+    entries.extend(layout_rows);
     entries.push(MenuEntry::item(tr("Numbering & Section Options…"), Act::Section(abs)));
     entries.push(page_attributes(lang, doc, target));
     entries.push(MenuEntry::Sep);
@@ -452,7 +469,7 @@ pub(super) fn parents_of(entries: &[MenuEntry]) -> Vec<SpreadId> {
             MenuEntry::Sub { items, .. } => parents_of(items),
             MenuEntry::Item { act, .. } | MenuEntry::Choice { act, .. } => match act {
                 Act::Parent(ParentAct::Options(id)) => vec![*id],
-                Act::Parent(ParentAct::Duplicate(ids) | ParentAct::Delete(ids) | ParentAct::Items { target: LabelTarget::Parents(ids), .. })
+                Act::Parent(ParentAct::Duplicate(ids) | ParentAct::Delete(ids) | ParentAct::Move(ids) | ParentAct::Items { target: LabelTarget::Parents(ids), .. })
                 | Act::ColorLabel { target: LabelTarget::Parents(ids), .. } => ids.clone(),
                 _ => Vec::new(),
             },

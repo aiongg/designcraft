@@ -104,7 +104,7 @@ fn the_delete_key_deletes_the_selected_parents() {
 }
 
 /// The Delete key deletes the parents that show as selected, also when the one with the focus was taken out of the
-/// selection or a command selected others. With none selected it deletes the focused one.
+/// selection or a command selected others. With none selected it deletes nothing.
 #[test]
 fn the_delete_key_spares_a_focused_parent_that_is_not_selected() {
     for vertical in [true, false] {
@@ -133,7 +133,8 @@ fn the_delete_key_spares_a_focused_parent_that_is_not_selected() {
         click_mods(&mut h, "B-Parent", Modifiers::COMMAND);
         assert_eq!(chosen(&h), "");
         key(&mut h, Key::Delete);
-        assert_eq!(prefixes(&h), "AC", "the focused one, list: {vertical}");
+        assert_eq!(prefixes(&h), "ABC", "list: {vertical}");
+        assert!(status(&h).contains("Select a parent"), "{}", status(&h));
     }
 }
 
@@ -556,4 +557,81 @@ fn the_label_and_the_hidden_items_are_set_on_every_selected_parent() {
         click(&mut h, "Hide Parent Items");
         assert_eq!(set(&h), ["D", ""], "D is not selected, list: {vertical}");
     }
+}
+
+/// Of several targets, those without parent items neither decide between Hide and Show nor change.
+#[test]
+fn a_target_without_parent_items_does_not_count() {
+    let activate = |h: &mut Installed| {
+        crate::menus::activate(h.state_mut(), "layout.pages.parentItems", &serde_json::Value::Null);
+        steps(h, 4);
+    };
+    // B is based on A and hides its items; A has no base.
+    let mut h = panel(2, false, 2, true);
+    h.state_mut().run("layout.parents.options", json!({"parent": "B", "basedOn": "A"})).unwrap();
+    h.state_mut().run("layout.pages.parentItems", json!({"parent": "B", "show": false})).unwrap();
+    steps(&mut h, 3);
+    click(&mut h, "A-Parent");
+    click_mods(&mut h, "B-Parent", Modifiers::SHIFT);
+    activate(&mut h);
+    let doc = document(&h);
+    let parents: Vec<bool> = doc.parents.iter().map(|sp| sp.pages[0].show_parent_items).collect();
+    // Page 1 has no parent; page 2 hides its parent's items.
+    let mut h = panel(2, false, 1, true);
+    h.state_mut().run("layout.pages.applyParent", json!({"pages": [0], "parent": null})).unwrap();
+    h.state_mut().run("layout.pages.parentItems", json!({"pages": [1], "show": false})).unwrap();
+    steps(&mut h, 3);
+    click(&mut h, "Page 1");
+    click_mods(&mut h, "Page 2", Modifiers::SHIFT);
+    activate(&mut h);
+    let pages: Vec<bool> = document(&h).pages().map(|(_, _, page)| page.show_parent_items).collect();
+    assert_eq!((parents, pages), (vec![true; 2], vec![true; 2]), "the hidden one is shown, the other stays as it was");
+}
+
+/// While only a parent shows as selected, nothing deletes the current page, however that state came about: the panel
+/// menu's rows are disabled, and Layout › Pages › Delete Page says to select pages. A page that shows as selected goes.
+#[test]
+fn only_a_page_that_shows_as_selected_is_deleted() {
+    use crate::panels::pages::menu::MenuEntry;
+    /// Whether the panel menu's Delete Page and Delete Spread are enabled.
+    fn rows(h: &Installed) -> Vec<bool> {
+        let doc = document(h);
+        let entries = crate::panels::pages::panel_entries(h.state(), &doc, &doc.layouts()).unwrap();
+        let row = |entry: &MenuEntry| match entry {
+            MenuEntry::Item { label, enabled, .. } if ["Delete Page", "Delete Spread"].contains(&label.as_str()) => Some(*enabled),
+            _ => None,
+        };
+        entries.iter().filter_map(row).collect()
+    }
+    let deletes_nothing = |h: &mut Installed, when: &str| {
+        assert_eq!((chosen(h).as_str(), selected(h, "Page 1"), selected(h, "Page 2")), ("A", false, false), "{when}");
+        let rows = rows(h);
+        assert!(!rows.is_empty() && !rows.contains(&true), "{when}: {rows:?}");
+        let before = document(h);
+        assert!(h.state_mut().run("app.deletePage", json!({})).is_err(), "{when}");
+        assert_eq!(document(h), before, "{when}");
+    };
+    let mut h = panel(5, true, 1, true);
+    crate::canvas::go_to_page(h.state_mut(), 1);
+    steps(&mut h, 4);
+    click(&mut h, "A-Parent");
+    deletes_nothing(&mut h, "after a click");
+    for (id, params) in [("file.new", json!({"pages": 2, "facingPages": false})), ("file.activate", json!({"index": 0}))] {
+        h.state_mut().run(id, params).unwrap();
+        steps(&mut h, 4);
+    }
+    deletes_nothing(&mut h, "after a document switch");
+    for on in [true, false] {
+        h.state_mut().run("layout.parents.edit", json!({"on": on})).unwrap();
+        steps(&mut h, 4);
+    }
+    crate::canvas::go_to_page(h.state_mut(), 1);
+    steps(&mut h, 4);
+    deletes_nothing(&mut h, "after Edit Parents");
+
+    click(&mut h, "Page 2");
+    click_mods(&mut h, "Page 4", Modifiers::COMMAND);
+    h.state_mut().run("app.deletePage", json!({})).unwrap();
+    steps(&mut h, 3);
+    assert_eq!(document(&h).page_count(), 3, "both selected pages went");
 }

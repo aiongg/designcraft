@@ -384,8 +384,9 @@ pub(crate) fn select_parent_row(app: &mut DesignApp, id: SpreadId) {
 
 /// Keeps the parents list in step with Edit Parents. While parents are edited and no pages are selected, the current
 /// parent's row is selected, so that it still is after they are left, and the page selection is empty, not unset, so
-/// that no command falls back to the current page. Leaving them without a page picked leaves the page
-/// selection unset, so that the page commands act on the current page.
+/// that no command falls back to the current page. Leaving them without a page picked leaves the page selection unset, so
+/// that the page commands act on the current page. The ones that delete don't while a parent stays selected
+/// ([`selected_pages`]).
 pub(crate) fn follow_parent(app: &mut DesignApp) {
     let Some(st) = app.session.active() else { return };
     let uid = st.uid;

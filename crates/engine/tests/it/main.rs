@@ -41,6 +41,7 @@ mod output_settings;
 mod page_owners;
 mod param_keys;
 mod parent_sets;
+mod parent_transfer;
 mod paste_levels;
 mod pdf_backend;
 #[cfg(not(target_arch = "wasm32"))]

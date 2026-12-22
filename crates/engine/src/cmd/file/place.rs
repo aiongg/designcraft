@@ -1035,19 +1035,7 @@ fn place_layout_page(s: &mut Session, p: &Value, bytes: &[u8], format: Option<cr
     } else if format == Some(craft_file_formats::Format::Idml) {
         let (mut src, story_warnings) = crate::cmd::interchange::import_idml_linking(bytes, str_param(p, "path").map(std::path::Path::new))
             .map_err(|e| bad(ID, e.to_string()))?;
-        let dst_doc = document_of(s);
-        for asset in src.assets.values_mut() {
-            if asset.storage == designcraft_doc::Storage::Linked {
-                let a = std::sync::Arc::make_mut(asset);
-                a.link_relative = a
-                    .link
-                    .as_deref()
-                    .and_then(|link| dst_doc.as_deref().and_then(|d| crate::cmd::native_links::relative_to(d, std::path::Path::new(link))));
-                if let Some(source) = designcraft_doc::LinkedSource::of(a, dst_doc.as_deref()) {
-                    a.data = designcraft_doc::AssetData::linked_under(a.data.key(), source);
-                }
-            }
-        }
+        crate::cmd::native_links::link_from(&mut src, document_of(s).as_deref());
         (src, story_warnings)
     } else {
         (from_bytes(bytes)?, Default::default())

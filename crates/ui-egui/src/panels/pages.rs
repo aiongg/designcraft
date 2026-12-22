@@ -436,7 +436,15 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     framework::show(app, ui, &doc, &mut plan);
 }
 
-/// The panel menu's page commands, acting on the selected pages (or the current page; Delete stays disabled when selection was explicitly cleared).
+/// The pages Delete Page deletes where no page is named (Layout › Pages, Quick Apply, the footer's trash): the ones the
+/// panel shows as selected. With none, such as while only a parent is selected, it deletes nothing.
+pub(crate) fn pages_to_delete(app: &DesignApp) -> Vec<usize> {
+    let Some(st) = app.session.active() else { return Vec::new() };
+    selected_pages(app, &st.doc, crate::canvas::current_page(app).unwrap_or(0), st.editing_parents)
+}
+
+/// The panel menu's page commands, acting on the selected pages, or the current page. The ones that delete are disabled while
+/// no page shows as selected.
 pub fn panel_menu(app: &mut DesignApp, ui: &mut egui::Ui) {
     reconcile_selection(app);
     let Some(doc) = app.session.active().map(|st| st.doc.clone()) else { return };
@@ -446,19 +454,18 @@ pub fn panel_menu(app: &mut DesignApp, ui: &mut egui::Ui) {
     framework::panel_menu(app, ui, (&doc, &layouts), &entries);
 }
 
-/// The panel menu's entries: for the selected pages, else the current one. Apply Parent to Pages… targets the Pages
-/// panel's selected pages, falling back to the Page tool's page, then the current page.
+/// The panel menu's entries: for the selected pages, else the current one, which the entries that delete leave alone.
+/// Apply Parent to Pages… targets the Pages panel's selected pages, falling back to the Page tool's page, then the current
+/// page.
 fn panel_entries(app: &DesignApp, doc: &designcraft_doc::Document, layouts: &[designcraft_doc::LayoutRange]) -> Option<Vec<MenuEntry>> {
     let editing_parents = app.session.active()?.editing_parents;
     let cur = crate::canvas::current_page(app).unwrap_or(0);
-    let explicit = explicit_selection(app, doc);
-    let unselected = explicit.as_ref().is_none_or(Vec::is_empty);
-    let explicit_empty = explicit.as_ref().is_some_and(Vec::is_empty);
-    let selected = explicit.unwrap_or_else(|| if !editing_parents && cur < doc.page_count() { vec![cur] } else { Vec::new() });
+    let unselected = explicit_selection(app, doc).is_none_or(|pages| pages.is_empty());
+    let selected = selected_pages(app, doc, cur, editing_parents);
     let lead = selected.first().copied().unwrap_or(cur);
     let (si, _) = doc.page_loc(lead).or_else(|| doc.page_loc(cur))?;
     let apply_parent_pages = unselected.then(|| vec![crate::dialogs::apply_parent_target_page(app)]);
-    Some(page_entries(app, (doc, layouts), &selected, (lead, si), !explicit_empty, apply_parent_pages))
+    Some(page_entries(app, (doc, layouts), &selected, (lead, si), !selected.is_empty(), apply_parent_pages))
 }
 
 /// The parents the panel menu's commands act on.
@@ -470,7 +477,7 @@ pub(crate) fn menu_parents(app: &DesignApp) -> Vec<SpreadId> {
 
 /// The pages the footer's trash and the panel menu's Delete Page act on.
 #[cfg(test)]
-pub(crate) fn pages_to_delete(app: &DesignApp) -> [Vec<usize>; 2] {
+pub(crate) fn trash_and_menu_targets(app: &DesignApp) -> [Vec<usize>; 2] {
     let doc = app.session.active().unwrap().doc.clone();
     let cur = crate::canvas::current_page(app).unwrap_or(0);
     [framework::trash_targets(app, &doc, cur), menu::deleted_by(&panel_entries(app, &doc, &doc.layouts()).unwrap())]

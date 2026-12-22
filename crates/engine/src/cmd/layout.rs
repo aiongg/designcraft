@@ -7,8 +7,11 @@ use super::{CommandSpec, bad, cmd, has_doc, ok, str_param};
 use crate::{Result, Session};
 
 pub(crate) mod adjust;
+mod incoming_parents;
 mod layers;
+mod load_parents;
 mod margins;
+mod move_parents;
 mod other_document;
 mod pages;
 mod parent_make;
@@ -23,6 +26,8 @@ pub use sections::chapter_numbering;
 pub fn specs() -> Vec<CommandSpec> {
     let mut v = registry::specs();
     v.extend(other_document::specs());
+    v.extend(move_parents::specs());
+    v.extend(load_parents::specs());
     v
 }
 

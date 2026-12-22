@@ -12,6 +12,8 @@ use craft_ui_panels::dialog::ButtonPlace;
 use craft_ui_widgets::runtime::focus::Initial;
 use egui::Ui;
 
+#[path = "parent_forms.rs"]
+pub(crate) mod parent_forms;
 #[path = "simple_forms.rs"]
 mod simple_forms;
 #[path = "style_forms.rs"]
@@ -266,6 +268,8 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         "pagesPanelOptions" => Some(simple_forms::PAGES_PANEL_OPTIONS),
         "newParent" => Some(simple_forms::NEW_PARENT),
         "parentOptions" => Some(simple_forms::PARENT_OPTIONS),
+        parent_forms::MOVE => Some(parent_forms::MOVE_FORM),
+        parent_forms::MOVE_ALERT | parent_forms::LOAD_ALERT => Some(parent_forms::ALERT_FORM),
         "insertTable" => Some(super::table_forms::INSERT),
         "convertTextToTable" | "convertTableToText" => Some(super::table_forms::CONVERT),
         "createGuides" => Some(super::layout_forms::CREATE_GUIDES),

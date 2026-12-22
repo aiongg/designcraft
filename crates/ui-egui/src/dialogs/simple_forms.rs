@@ -60,12 +60,12 @@ pub(crate) const NEW_PARENT: Form = Form::new(parent_options).width(440.0);
 pub(crate) const PARENT_OPTIONS: Form = Form::new(parent_options).width(440.0);
 
 /// `s` in the interface language.
-fn tr(app: &DesignApp, s: &str) -> String {
+pub(super) fn tr(app: &DesignApp, s: &str) -> String {
     crate::i18n::tr(&app.ui.language, s).to_owned()
 }
 
 /// A check box over the bool draft field `key`.
-fn check(ui: &mut Ui, d: &mut Dialog, key: &str, label: String, enabled: bool) {
+pub(super) fn check(ui: &mut Ui, d: &mut Dialog, key: &str, label: String, enabled: bool) {
     check_in(ui, d, key, label, None, enabled);
 }
 
@@ -116,7 +116,7 @@ fn text_field(ui: &mut Ui, d: &mut Dialog, key: &str, label: String) {
 }
 
 /// A menu over the string draft field `key`: `entries` are the values and their captions.
-fn choice(ui: &mut Ui, d: &mut Dialog, key: &str, label: String, entries: &[(String, String)], enabled: bool) {
+pub(super) fn choice(ui: &mut Ui, d: &mut Dialog, key: &str, label: String, entries: &[(String, String)], enabled: bool) {
     let current = d.s(key);
     let entries: Vec<Entry<String>> = entries.iter().map(|(value, caption)| Entry::new(value.clone(), caption.clone())).collect();
     let out = Select::new(label, Bind::given(current.clone()), &entries).id_salt(("simple_select", key)).enabled(enabled).show(ui);
@@ -126,7 +126,7 @@ fn choice(ui: &mut Ui, d: &mut Dialog, key: &str, label: String, entries: &[(Str
 }
 
 /// The text a dialog shows for its status line, if it has one, in the interface language.
-fn status(app: &DesignApp, d: &Dialog) -> Option<String> {
+pub(super) fn status(app: &DesignApp, d: &Dialog) -> Option<String> {
     d.fields.get("status").and_then(Value::as_str).map(|s| crate::i18n::tr(&app.ui.language, s).to_owned())
 }
 
@@ -1705,6 +1705,106 @@ mod tests {
             assert!(h.state().ui.dialog.is_none(), "one Escape closes {id}");
             assert_eq!(h.state().session.journal.len(), journal_before, "{id}: Escape runs no command");
             assert_eq!(h.state().session.doc().map(|s| s.doc.page_count()).ok(), pages_before.ok(), "{id}: the document is unchanged");
+        }
+    }
+
+    /// The labels of the parents of open document `i`, each with how many objects it holds.
+    fn parents_of(app: &DesignApp, i: usize) -> Vec<(String, usize)> {
+        app.session.documents()[i].doc.parents.iter().map(|sp| (sp.parent.as_ref().unwrap().label(), sp.items.len())).collect()
+    }
+
+    /// Two open documents. The active one has A-Parent and B-Chapter, each with an object, and B-Chapter selected; the other
+    /// has an empty A-Parent.
+    fn two_with_parents() -> DesignApp {
+        let mut app = app_of(1);
+        app.run("file.new", json!({"pages": 2, "facingPages": false})).unwrap();
+        let b = app.run("layout.parents.new", json!({"prefix": "B", "name": "Chapter"})).unwrap()["id"].as_u64().unwrap();
+        for index in [0, 1] {
+            app.run("frame.create", json!({"rect": [36, 36, 90, 90], "spread": {"kind": "parent", "index": index}})).unwrap();
+        }
+        crate::panels::pages::select_parent(&mut app, Some(designcraft_doc::SpreadId(b)));
+        app
+    }
+
+    fn choose_move(h: &mut Window) {
+        crate::menus::activate(h.state_mut(), "layout.parents.moveToDocument", &Value::Null);
+        steps(h, 3);
+    }
+
+    /// Move Parent… moves the selected parent at once when the other document has none like it, and otherwise asks first
+    /// what happens to the one there.
+    #[test]
+    fn move_parent_asks_only_about_a_parent_that_is_there() {
+        let mut h = open(two_with_parents());
+        choose_move(&mut h);
+        assert!(dialog(&h).id == "moveParent" && shows(&h, "B-Chapter"));
+        assert!(!dialog(&h).b("deleteAfterMoving"), "a copy unless told otherwise");
+        click(&mut h, Role::Button, "OK");
+        assert!(h.state().ui.dialog.is_none());
+        let named = |list: &[(&str, usize)]| list.iter().map(|(label, items)| ((*label).to_owned(), *items)).collect::<Vec<_>>();
+        assert_eq!(parents_of(h.state(), 0), named(&[("A-Parent", 0), ("B-Chapter", 1)]));
+        assert_eq!(parents_of(h.state(), 1).len(), 2);
+        assert!(h.state().ui.status.starts_with("Copied to") && h.state().ui.status.contains("B-Chapter"), "{}", h.state().ui.status);
+
+        let a = h.state().session.doc().unwrap().doc.parents[0].id;
+        crate::panels::pages::select_parent(h.state_mut(), Some(a));
+        choose_move(&mut h);
+        click(&mut h, Role::CheckBox, "Delete Parent After Moving");
+        click(&mut h, Role::Button, "OK");
+        assert_eq!(dialog(&h).id, "moveParentAlert");
+        assert!(shows(&h, "Some parent pages have the same name as parents in the other document.") && shows(&h, "A-Parent"));
+        assert_eq!(parents_of(h.state(), 0)[0].1, 0, "nothing moved yet");
+        assert_eq!(dialog(&h).s("conflicts"), "rename");
+        click(&mut h, Role::RadioButton, "Replace parent pages");
+        click(&mut h, Role::Button, "Move");
+        assert!(h.state().ui.dialog.is_none(), "{}", h.state().ui.status);
+        assert_eq!(parents_of(h.state(), 0), named(&[("A-Parent", 1), ("B-Chapter", 1)]));
+        assert_eq!(parents_of(h.state(), 1), named(&[("B-Chapter", 1)]), "it left this document");
+
+        // Cancel in the alert moves nothing. B-Chapter meets its own copy now.
+        let b = h.state().session.doc().unwrap().doc.parents[0].id;
+        crate::panels::pages::select_parent(h.state_mut(), Some(b));
+        choose_move(&mut h);
+        click(&mut h, Role::Button, "OK");
+        assert_eq!(dialog(&h).id, "moveParentAlert");
+        click(&mut h, Role::Button, "Cancel");
+        assert!(h.state().ui.dialog.is_none());
+        assert_eq!(parents_of(h.state(), 1).len(), 1);
+    }
+
+    /// Move Parent… without a parent or another document says why; a document closed while the dialog is open is refused
+    /// there, and the dialog stays.
+    #[test]
+    fn move_parent_says_what_is_missing() {
+        let mut app = two_with_parents();
+        crate::panels::pages::select_parent(&mut app, None);
+        let mut h = open(app);
+        choose_move(&mut h);
+        assert!(h.state().ui.dialog.is_none() && h.state().ui.status.contains("Select a parent"), "{}", h.state().ui.status);
+
+        let mut h = open(two_with_parents());
+        choose_move(&mut h);
+        h.state_mut().run("file.close", json!({"index": 0})).unwrap();
+        steps(&mut h, 3);
+        click(&mut h, Role::Button, "OK");
+        assert_eq!(dialog(&h).s("status"), "The document to move to is no longer open.");
+        assert_eq!(parents_of(h.state(), 0).len(), 2);
+        click(&mut h, Role::Button, "Cancel");
+        choose_move(&mut h);
+        assert!(h.state().ui.dialog.is_none() && h.state().ui.status.contains("another document"), "{}", h.state().ui.status);
+    }
+
+    /// With another page size alone, the alert says so and leaves nothing to choose.
+    #[test]
+    fn the_load_alert_offers_replace_only_for_parents_that_are_there() {
+        for same in [json!([]), json!(["A-Parent"])] {
+            let clash = same != json!([]);
+            let mut app = app_of(1);
+            app.ui.dialog = Some(Dialog::new("loadParents", json!({"path": "t.idml", "conflicts": "rename", "same": same, "sizesDiffer": true})));
+            let h = open(app);
+            assert!(shows(&h, "The loaded parent pages have a different page size."));
+            assert_eq!(shows(&h, "Some parent pages have the same name as parents in this document."), clash);
+            assert_eq!(disabled(&h, Role::RadioButton, "Replace parent pages"), !clash);
         }
     }
 }

@@ -1,6 +1,10 @@
 //! Type → Text Variables: define, list, delete and insert variables.
 
-use designcraft_doc::vars::{TextVariable, VarKind, var_char};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
+
+use designcraft_doc::vars::{TextVariable, VAR_MAX, VarKind, var_char, var_index};
+use designcraft_doc::{Document, Story, StoryId};
 use serde_json::{Value, json};
 
 use super::{CommandSpec, bad, cmd, has_doc, str_param};
@@ -474,6 +478,65 @@ fn define(s: &mut Session, p: &Value) -> Result<Value> {
         };
         Ok(json!({"index": i}))
     })
+}
+
+/// Makes the text variables in the stories `stories` of `src`, which are about to be copied into `d`, name `d`'s: the
+/// variable of the same name there, or a copy of `src`'s. A story holds its variables as positions in the document's
+/// list, so text copied without this shows whichever variables stand there. Returns the ones that came. `command` is
+/// refused when `d` has no room for one.
+pub(super) fn adopt(d: &mut Document, src: &mut Document, stories: &HashSet<StoryId>, command: &str) -> Result<Vec<TextVariable>> {
+    let mut used = BTreeSet::new();
+    for st in stories.iter().filter_map(|id| src.story(*id)) {
+        st.for_each_text(&mut |t| used.extend(t.text.chars().filter_map(var_index)));
+    }
+    let (mut moved, mut came) = (HashMap::new(), Vec::new());
+    for i in used {
+        let Some(v) = src.text_variables.get(i) else { continue };
+        let at = match d.text_variables.iter().position(|x| x.name == v.name) {
+            Some(at) => at,
+            None if d.text_variables.len() < VAR_MAX => {
+                d.text_variables.push(v.clone());
+                came.push(v.clone());
+                d.text_variables.len().saturating_sub(1)
+            }
+            None => {
+                let why = format!("this document has {VAR_MAX} text variables, the most it can hold: there is no room for `{}`", v.name);
+                return Err(bad(command, why));
+            }
+        };
+        if let Some(c) = var_char(at).filter(|_| at != i) {
+            moved.insert(i, c);
+        }
+    }
+    if moved.is_empty() {
+        return Ok(came);
+    }
+    // Every instance is as long in UTF-8 as any other, so the formatting runs stay where they are.
+    let rename = |t: &mut Story| {
+        let to = |c: char| var_index(c).and_then(|i| moved.get(&i).copied());
+        if t.text.chars().any(|c| to(c).is_some()) {
+            t.text = t.text.chars().map(|c| to(c).unwrap_or(c)).collect();
+        }
+    };
+    for id in stories {
+        if let Some(st) = src.story_mut(*id) {
+            each_text_mut(st, &rename);
+        }
+    }
+    Ok(came)
+}
+
+/// Changes `st` and every text in it: table cells, footnotes and endnotes.
+fn each_text_mut(st: &mut Story, f: &impl Fn(&mut Story)) {
+    f(st);
+    for t in st.tables.values_mut() {
+        for c in &mut Arc::make_mut(t).cells {
+            each_text_mut(&mut c.text, f);
+        }
+    }
+    for n in st.notes.iter_mut().chain(&mut st.endnotes) {
+        each_text_mut(&mut Arc::make_mut(n).text, f);
+    }
 }
 
 #[cfg(test)]

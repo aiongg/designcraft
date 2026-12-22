@@ -940,6 +940,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Delete Parent Spreads", "Radera mallsideuppslagen"),
     ("Duplicate Parent Spreads", "Duplicera mallsideuppslagen"),
     ("Save As Parent", "Spara som mallsida"),
+    ("Load Parent Pages…", "Läs in mallsidor…"),
+    ("Move Parent…", "Flytta mallsida…"),
     ("Select Unused Parents", "Markera oanvända mallsidor"),
     ("Hide Parent Items", "Dölj mallsideobjekt"),
     ("Show Parent Items", "Visa mallsideobjekt"),

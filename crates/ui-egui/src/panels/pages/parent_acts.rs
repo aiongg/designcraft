@@ -21,6 +21,10 @@ pub(super) enum ParentAct {
     Options(SpreadId),
     Duplicate(Vec<SpreadId>),
     Delete(Vec<SpreadId>),
+    /// Move Parent… to another open document.
+    Move(Vec<SpreadId>),
+    /// Load Parent Pages… from a file.
+    Load,
     /// Save As Parent: a parent of each spread that holds one of these pages.
     FromPages(Vec<usize>),
     SelectUnused,
@@ -38,6 +42,8 @@ impl ParentAct {
             ParentAct::Options(id) => open_parent_options(app, doc, id),
             ParentAct::Duplicate(ids) => duplicate(app, &ids),
             ParentAct::Delete(ids) => delete(app, &ids),
+            ParentAct::Move(ids) => crate::dialogs::framework::parent_forms::open_move(app, &ids),
+            ParentAct::Load => crate::menus::activate(app, "layout.parents.load", &Value::Null),
             ParentAct::FromPages(pages) => from_pages(app, &pages),
             ParentAct::SelectUnused => select_unused(app),
             ParentAct::Items { target, show } => show_items(app, doc, &target, show),
@@ -102,13 +108,16 @@ pub(super) fn delete(app: &mut DesignApp, ids: &[SpreadId]) {
     app.status_announced(text);
 }
 
-/// Delete in the parents list or on a parent's tile: deletes the selected parents, and `focused`, the one with the focus,
-/// only when none is selected.
-pub(super) fn delete_key(app: &mut DesignApp, focused: Option<SpreadId>) {
-    let selected = selected_parents(app);
-    let ids = if selected.is_empty() { focused.into_iter().collect() } else { selected };
+/// Delete in the parents list or on a parent's tile: deletes the parents that show as selected, not the one with the focus.
+pub(super) fn delete_key(app: &mut DesignApp) {
+    let ids = selected_parents(app);
+    if ids.is_empty() {
+        say(app, SELECT_A_PARENT);
+    }
     delete(app, &ids);
 }
+
+const SELECT_A_PARENT: &str = "Select a parent in the Pages panel.";
 
 /// Makes a parent of each spread that holds one of `pages`, and selects them.
 pub(super) fn from_pages(app: &mut DesignApp, pages: &[usize]) {
@@ -178,8 +187,16 @@ pub(super) fn pages_to_save(app: &DesignApp, doc: &Document) -> Result<Vec<usize
     Ok(vec![crate::canvas::current_page(app).unwrap_or(0)])
 }
 
+/// Why the parents `ids` can't be moved to another document, if so. Every entry point of Move Parent asks this.
+pub(super) fn move_refusal(app: &DesignApp, ids: &[SpreadId]) -> Option<&'static str> {
+    if app.session.documents().len() < 2 {
+        return Some("Open another document to move parents to it.");
+    }
+    ids.is_empty().then_some(SELECT_A_PARENT)
+}
+
 /// Why Hide Parent Items has nothing to act on, if so (no page with a parent, no parent with a base), and whether it
-/// hides: some of the spreads show their parent items. Every entry point asks this.
+/// hides: some of the spreads that have parent items show them. Every entry point asks this.
 pub(super) fn items_state(doc: &Document, target: &LabelTarget) -> (Option<&'static str>, bool) {
     let (spreads, reason): (Vec<SpreadRef>, _) = match target {
         LabelTarget::Pages(pages) => {
@@ -191,9 +208,12 @@ pub(super) fn items_state(doc: &Document, target: &LabelTarget) -> (Option<&'sta
             (parents, if ids.len() > 1 { "None of these parents is based on another one." } else { "This parent is not based on another one." })
         }
     };
-    let shows = spreads.iter().filter_map(|r| doc.spread(*r)).any(|sp| sp.pages.iter().any(|page| page.show_parent_items));
-    let applies = spreads.iter().any(|r| doc.takes_parent_items(*r));
-    ((!applies).then_some(reason), shows)
+    let shown = |r: &SpreadRef| doc.spread(*r).is_some_and(|sp| sp.pages.iter().any(|page| page.show_parent_items));
+    let with_items: Vec<SpreadRef> = spreads.iter().copied().filter(|r| doc.takes_parent_items(*r)).collect();
+    if with_items.is_empty() {
+        return (Some(reason), spreads.iter().any(shown));
+    }
+    (None, with_items.iter().any(shown))
 }
 
 /// A click on `pressed` with Alt (None: [None]): it applies to the selected `pages`, or, with none selected, the one
@@ -286,6 +306,13 @@ fn say(app: &mut DesignApp, reason: &str) -> bool {
 pub(crate) fn activate(app: &mut DesignApp, id: &str) -> bool {
     let Some(doc) = app.session.active().map(|st| st.doc.clone()) else { return false };
     let act = match id {
+        "layout.parents.moveToDocument" => {
+            let ids = selected_parents(app);
+            if let Some(reason) = move_refusal(app, &ids) {
+                return say(app, reason);
+            }
+            ParentAct::Move(ids)
+        }
         "layout.parents.duplicate" => ParentAct::Duplicate(selected_parents(app)),
         "layout.parents.delete" => ParentAct::Delete(selected_parents(app)),
         "layout.parents.fromSpread" => match pages_to_save(app, &doc) {
@@ -306,7 +333,7 @@ pub(crate) fn activate(app: &mut DesignApp, id: &str) -> bool {
     if let ParentAct::Duplicate(ids) | ParentAct::Delete(ids) = &act
         && ids.is_empty()
     {
-        return say(app, "Select a parent in the Pages panel.");
+        return say(app, SELECT_A_PARENT);
     }
     act.run(app, &doc);
     true

@@ -3799,6 +3799,8 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "importOptions" => crate::i18n::tr(&app.ui.language, "Import Options"),
         "spreadsheetImportOptions" => crate::i18n::tr(&app.ui.language, "Spreadsheet Import Options"),
         "loadStyles" => crate::i18n::tr(&app.ui.language, "Load Styles"),
+        framework::parent_forms::LOAD_ALERT => crate::i18n::tr(&app.ui.language, "Load Parent Page Alert"),
+        framework::parent_forms::MOVE | framework::parent_forms::MOVE_ALERT => crate::i18n::tr(&app.ui.language, "Move Parent"),
         "fittingOptions" => crate::i18n::tr(&app.ui.language, "Frame Fitting Options"),
         "qrCode" => crate::i18n::tr(&app.ui.language, "Generate QR Code"),
         "preferences" => crate::i18n::tr(&app.ui.language, "Preferences"),
@@ -3864,6 +3866,8 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         "closeDocument" => crate::i18n::tr(&app.ui.language, "  Save  ").to_string(),
         "updateLink" => crate::i18n::tr(&app.ui.language, "  Update  ").to_string(),
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
+        framework::parent_forms::LOAD_ALERT => crate::i18n::tr(&app.ui.language, "Load").to_string(),
+        framework::parent_forms::MOVE_ALERT => crate::i18n::tr(&app.ui.language, "Move").to_string(),
         relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Update Anyway").to_string(),
         "findFont" => crate::i18n::tr(&app.ui.language, "Replace All").to_string(),
@@ -5595,6 +5599,13 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             crate::menus::save_then(app, close)
         }
         "loadStyles" => framework::style_forms::confirm_load(app, d),
+        framework::parent_forms::MOVE | framework::parent_forms::MOVE_ALERT => framework::parent_forms::confirm_move(app, d),
+        framework::parent_forms::LOAD_ALERT => {
+            // Into the document the dialog was opened for, made active again; refused if it has closed.
+            let target = d.fields.get("target").and_then(Value::as_u64);
+            app.activate_import_target(&crate::ImportRequest { purpose: "parents".into(), target, ..Default::default() })?;
+            app.load_parents(json!({"path": d.s("path"), "conflicts": d.s("conflicts")}))
+        }
         "importOptions" => app.open_file(
             "file.place",
             json!({"path": d.s("path"), "removeStyles": d.b("removeStyles"), "styleConflicts": d.s("styleConflicts"), "styleMap": d.fields.get("map").cloned().unwrap_or(json!({}))}),
