@@ -66,7 +66,7 @@ fn shown_ends(doc: &Document, layout: &CanvasLayout, zoom: f64, wanted: &HashSet
     for slot in &layout.slots {
         let Some(spread) = doc.spread(slot.spread) else { continue };
         let mut todo: Vec<(&Item, Affine)> =
-            spread.items.iter().filter(|it| doc.layer(it.layer).is_none_or(|l| l.visible)).map(|it| (it.as_ref(), slot.xf)).collect();
+            spread.items.iter().filter(|it| doc.layer(it.layer).is_none_or(|l| l.visible)).map(|it| (&**it, slot.xf)).collect();
         while let Some((it, parent)) = todo.pop() {
             if it.hidden {
                 continue;
@@ -76,7 +76,7 @@ fn shown_ends(doc: &Document, layout: &CanvasLayout, zoom: f64, wanted: &HashSet
                 let color = layer_color(doc, it);
                 found.insert(it.id, End { in_port: port_on(it, m, false, zoom), out_port: port_on(it, m, true, zoom), color });
             }
-            todo.extend(it.shown_children().map(|c| (c.as_ref(), m)));
+            todo.extend(it.shown_children().map(|c| (&**c, m)));
         }
     }
     found

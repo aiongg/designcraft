@@ -5192,7 +5192,7 @@ How to read an entry:
 **Move** · menu: Object › Transform
 
 ```text
-{dx, dy, copy?: bool, ids?, toSpread?, content?: bool (move the placed graphic or pasted-in items inside each frame; the frame stays. Default: whether the selection is content, when neither ids nor copy is given)} → {moved, ids: the objects moved (with copy, the copies)}
+{dx, dy, copy?: bool, keepSelection?: bool (with copy: what was selected, or the caret, stays instead of the copies being selected), ids?, toSpread?, content?: bool (move the placed graphic or pasted-in items inside each frame; the frame stays. Default: whether the selection is content, when neither ids nor copy is given)} → {moved, ids: the objects moved (with copy, the copies)}
 ```
 
 ### `transform.resize`

@@ -231,10 +231,12 @@ impl Session {
 
     /// Which selection tool a Cmd-held press borrows while another tool is chosen: whichever of
     /// Selection and Direct Selection was chosen last. None for the selection tools themselves,
-    /// Hand, Zoom and a loaded place cursor, where Cmd means something else or nothing.
+    /// Hand, Zoom and a loaded place cursor, where Cmd means something else or nothing, and for the
+    /// Type tools, which select, move and resize frames with Cmd by their own rules
+    /// ([`designcraft_tools::type_frame`]).
     fn borrowed_selection_tool(&self) -> Option<&'static str> {
         match self.tool.id() {
-            "selection" | "directSelection" | "hand" | "zoom" | "freeTransform" | "placeGun" => None,
+            "selection" | "directSelection" | "hand" | "zoom" | "freeTransform" | "placeGun" | "type" | "verticalType" => None,
             _ => Some(self.last_selection_tool),
         }
     }
@@ -314,6 +316,12 @@ impl Session {
 
     pub fn tool_busy(&self) -> bool {
         self.tool.busy()
+    }
+
+    /// The [`PointerEvent::time`] until which the tool waits to see whether the press is held still. The
+    /// canvas sends a drag event then, though the pointer hasn't moved.
+    pub fn tool_hold_until(&self) -> Option<f64> {
+        self.temp_tool.as_deref().unwrap_or(self.tool.as_ref()).hold_until()
     }
 
     pub fn wants_text(&mut self) -> bool {

@@ -104,22 +104,7 @@ impl DesignApp {
         let status_before = std::mem::take(&mut self.ui.status);
         match &r {
             Err(e) => {
-                // A refused break is said in the user's language.
-                let story_step = id.starts_with("select.") && id.ends_with("FrameInStory");
-                self.status(match e.strip_prefix(id).and_then(|e| e.strip_prefix(": ")).filter(|_| story_step) {
-                    // So is the refusal at the end of a story, without the command's id.
-                    Some(why) => crate::i18n::tr(&self.ui.language, why).to_owned(),
-                    None if id == "text.insertBreak" => crate::i18n::tr(&self.ui.language, e).to_owned(),
-                    None => e.clone(),
-                });
-                // A refused paste happens away from the keyboard focus: say it aloud too.
-                // A refused break leaves the text and the caret as they were, so nothing else tells of it.
-                // At the end of a story nothing on the canvas changes, so the refusal is said too.
-                if matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteInto" | "edit.pasteSvg" | "text.insertBreak")
-                    || story_step
-                {
-                    self.ui.status_announce = Some(self.ui.status.clone());
-                }
+                self.refusal_notice(id, e);
             }
             // What was copied goes to the system clipboard too, whichever way Copy was chosen.
             Ok(v) if system_clipboard && matches!(id, "edit.copy" | "edit.cut") => self.copy_to_system_clipboard(v),
@@ -200,14 +185,7 @@ impl DesignApp {
                 }
                 UiRequest::Dialog { id, params } => dialogs::replace_dialog(self, dialogs::Dialog::new(&id, params)),
                 UiRequest::View { params } => canvas::apply_view_request(self, &params),
-                UiRequest::Status { text, params } => {
-                    let mut said = crate::i18n::tr(&self.ui.language, &text).to_owned();
-                    for (name, value) in params.as_object().into_iter().flatten() {
-                        let value = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
-                        said = said.replace(&format!("{{{name}}}"), &value);
-                    }
-                    self.status_announced(said);
-                }
+                UiRequest::Status { text, params } => self.say(&text, &params),
                 UiRequest::Pick { purpose, params } => {
                     let _ = params;
                     let _ = self.pick_and_open(&purpose);
@@ -245,6 +223,36 @@ impl DesignApp {
             }
             _ => id,
         }
+    }
+
+    /// The status text of refused command `id`, which some also say in the live region.
+    fn refusal_notice(&mut self, id: &str, e: &str) {
+        let story_step = id.starts_with("select.") && id.ends_with("FrameInStory");
+        // A refused break and the refusal at the end of a story (without the command's id) are said in the
+        // user's language.
+        let said = match e.strip_prefix(id).and_then(|e| e.strip_prefix(": ")).filter(|_| story_step) {
+            Some(why) => crate::i18n::tr(&self.ui.language, why),
+            None if id == "text.insertBreak" => crate::i18n::tr(&self.ui.language, e),
+            None => e,
+        };
+        self.status(said.to_owned());
+        // A refused paste happens away from the keyboard focus: say it aloud too. A refused break leaves
+        // the text and the caret as they were, and at the end of a story the selection stays, so nothing
+        // else tells of those.
+        if story_step || matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteInto" | "edit.pasteSvg" | "text.insertBreak") {
+            self.ui.status_announce = Some(self.ui.status.clone());
+        }
+    }
+
+    /// Shows and says the English message `text` in the user's language, its `{name}` placeholders filled
+    /// from `values`.
+    fn say(&mut self, text: &str, values: &Value) {
+        let mut said = crate::i18n::tr(&self.ui.language, text).to_owned();
+        for (name, value) in values.as_object().into_iter().flatten() {
+            let value = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+            said = said.replace(&format!("{{{name}}}"), &value);
+        }
+        self.status_announced(said);
     }
 
     /// Apply Parent names, in the status bar and the live region, the pages whose primary text frame

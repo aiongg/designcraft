@@ -4,7 +4,8 @@
 //! it (`table.resizeBorder`); with Alt pressed during the drag it adds or removes rows or columns
 //! (`table.dragTracks`). Dragging the lower-end corner of a table laid out in one frame resizes the
 //! whole table (`table.resizeTable`). Clicking or dragging a table's top edge, start edge, or top-start
-//! corner selects columns, rows, or the whole table (`table.select`).
+//! corner selects columns, rows, or the whole table (`table.select`). With Cmd held the press selects,
+//! moves or resizes a frame instead ([`crate::type_frame`]).
 //!
 //! IME: the marked text of a composition is a preview of `text.insert` at the caret (so it lays
 //! out in place like typed text), underlined, until the IME commits it (one `text.insert`, one
@@ -21,6 +22,7 @@ use serde_json::json;
 use crate::{
     Action, Cursor, Mods, Overlay, OverlayRole, PointerEvent, PointerKind, Tool, ToolContext, ToolKey, frame::snapped_drag_rect, rect_json,
     spread_json,
+    type_frame::{self, FrameGesture},
 };
 
 /// IME marked text shown at the caret through a preview of `text.insert`, not yet typed.
@@ -62,6 +64,8 @@ pub struct TypeTool {
     /// A press on empty page or pasteboard: a click (with or without Shift) deselects, as in
     /// InDesign; a drag draws a new text frame instead.
     deselect: bool,
+    /// A press with Cmd held: it selects, moves or resizes a frame.
+    frame: Option<FrameGesture>,
 }
 
 /// Reach outside a table's outer edge (in screen pixels) for row, column, and table selection.
@@ -666,6 +670,11 @@ fn underlines(cx: &ToolContext, ts: TextSel, r: Range<usize>) -> Vec<TextSeg> {
 }
 
 impl TypeTool {
+    /// What a press does; the first that matches takes it:
+    /// 1. with Cmd held, the object or handle under it ([`crate::type_frame`]);
+    /// 2. a table's corner, a row or column border, an outer edge, then selected whole rows or columns;
+    /// 3. the text frame or empty frame under it ([`text_target`]);
+    /// 4. empty page: a click deselects, a drag draws a text frame.
     fn pointer_down(&mut self, cx: &ToolContext, ev: &PointerEvent) -> Vec<Action> {
         self.start = Some(ev.pos);
         self.drawing = false;
@@ -677,6 +686,19 @@ impl TypeTool {
         self.edge = None;
         self.convert = None;
         self.deselect = false;
+        self.frame = None;
+        if ev.mods.cmd
+            && let Some((gesture, mut out)) = FrameGesture::press(cx, ev)
+        {
+            // A double click sent as such is a whole click: no release follows it.
+            if ev.kind == PointerKind::DoubleClick {
+                self.start = None;
+                out.extend(gesture.release(cx, ev));
+            } else {
+                self.frame = Some(gesture);
+            }
+            return out;
+        }
         if ev.kind == PointerKind::Down
             && let Some(c) = corner_at(cx, ev.pos)
         {
@@ -770,6 +792,9 @@ impl TypeTool {
 
     fn pointer_drag(&mut self, cx: &ToolContext, ev: &PointerEvent) -> Vec<Action> {
         let Some(a) = self.start else { return vec![] };
+        if let Some(gesture) = &mut self.frame {
+            return gesture.drag(cx, ev);
+        }
         if let Some(c) = self.corner.as_mut() {
             // A click with a little wobble must not resize.
             if !c.begun && (ev.pos - a).hypot() < cx.tol(3.0) {
@@ -899,6 +924,9 @@ impl TypeTool {
     fn pointer_up(&mut self, cx: &ToolContext, ev: &PointerEvent) -> Vec<Action> {
         self.guides.clear();
         let start = self.start.take();
+        if let Some(gesture) = self.frame.take() {
+            return gesture.release(cx, ev);
+        }
         // A modifier pressed or released since the last drag event changes what the release commits: preview again with
         // the release's modifiers first.
         if let Some(mut c) = self.corner.take() {
@@ -962,6 +990,12 @@ impl Tool for TypeTool {
     }
 
     fn key(&mut self, cx: &ToolContext, key: ToolKey, mods: Mods) -> Vec<Action> {
+        if key == ToolKey::Escape
+            && let Some(gesture) = self.frame.take()
+        {
+            self.start = None;
+            return vec![if gesture.begun() { Action::Cancel } else { Action::Handled }];
+        }
         if key == ToolKey::Escape
             && let Some(c) = self.corner.take()
         {
@@ -1035,6 +1069,9 @@ impl Tool for TypeTool {
     }
 
     fn overlays(&self, cx: &ToolContext) -> Vec<Overlay> {
+        if let Some(gesture) = &self.frame {
+            return gesture.overlays(cx);
+        }
         if self.drawing {
             return self.guides.clone();
         }
@@ -1062,6 +1099,15 @@ impl Tool for TypeTool {
     }
 
     fn cursor(&self, cx: &ToolContext, p: Point, m: Mods) -> Cursor {
+        if let Some(gesture) = &self.frame {
+            return gesture.cursor(cx);
+        }
+        if m.cmd
+            && self.start.is_none()
+            && let Some(c) = type_frame::hover_cursor(cx, p, m)
+        {
+            return c;
+        }
         if self.cell_drag.is_some() {
             return if m.alt { Cursor::Copy } else { Cursor::Move };
         }
@@ -1081,7 +1127,11 @@ impl Tool for TypeTool {
     }
 
     fn busy(&self) -> bool {
-        self.drawing || self.border.is_some() || self.corner.is_some() || self.edge.is_some()
+        self.drawing || self.border.is_some() || self.corner.is_some() || self.edge.is_some() || self.frame.is_some()
+    }
+
+    fn hold_until(&self) -> Option<f64> {
+        self.frame.as_ref()?.hold_until()
     }
 
     fn clear_document_gesture(&mut self) -> bool {
@@ -1097,7 +1147,10 @@ impl Tool for TypeTool {
         if self.corner.as_ref().is_some_and(|c| !c.begun) {
             self.corner = None;
         }
-        if !self.drawing && self.border.is_none() && self.corner.is_none() {
+        if self.frame.as_ref().is_some_and(|g| !g.begun()) {
+            self.frame = None;
+        }
+        if !self.drawing && self.border.is_none() && self.corner.is_none() && self.frame.is_none() {
             self.start = None;
         }
         had_edge

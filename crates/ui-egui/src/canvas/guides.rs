@@ -486,7 +486,7 @@ pub(super) fn moving_guides(app: &DesignApp, xf: &Xf, rect: Rect, g: &GuideDrag,
     Some(MovingGuides { guides, dx, dy })
 }
 
-fn with_selection_ctx<T>(app: &DesignApp, xf: &Xf, f: impl FnOnce(&designcraft_tools::ToolContext<'_>) -> T) -> Option<T> {
+pub(super) fn with_selection_ctx<T>(app: &DesignApp, xf: &Xf, f: impl FnOnce(&designcraft_tools::ToolContext<'_>) -> T) -> Option<T> {
     let st = app.session.active()?;
     let layout = st.canvas_layout();
     let vi = app.view_info();

@@ -1739,6 +1739,8 @@ impl Session {
         if let Some(o) = p.as_object_mut() {
             o.remove("ids");
             o.remove("id");
+            // Transform Again acts on the selection, which a copy it makes replaces.
+            o.remove("keepSelection");
             // A shear's origin is a point on the spread: Transform Again repeats it about the
             // reference point (`ref`) of whatever it is applied to. `own` stays: a turned
             // frame's shear repeats along each target's own axes.

@@ -1,3 +1,4 @@
+use super::guides::with_selection_ctx;
 use super::page_decor::dashed;
 use super::render::c32;
 use super::rulers::hair;
@@ -652,6 +653,24 @@ pub(super) fn draw_selection(app: &DesignApp, painter: &egui::Painter, xf: &Xf, 
     }
     draw_threads(app, painter, xf, doc, layout, sel);
     text_rect.or(union)
+}
+
+/// With a Type tool and the caret in a frame, Cmd (Ctrl elsewhere) shows the frame's outline and the
+/// handles a drag resizes it by. The frame isn't selected.
+pub(super) fn draw_caret_frame_handles(app: &DesignApp, painter: &egui::Painter, xf: &Xf) {
+    let typing = matches!(app.session.tool_id(), "type" | "verticalType");
+    if !typing || !painter.ctx().input(|i| i.modifiers.command) || !super::input::keyboard_pane(app) {
+        return;
+    }
+    let Some((id, handles)) = with_selection_ctx(app, xf, designcraft_tools::type_frame::handles).flatten() else { return };
+    let color = app.session.active().and_then(|st| st.doc.item(id).map(|it| layer_color(&st.doc, it))).unwrap_or(super::marks::SELECTION);
+    let at = handles.map(|h| xf.to_screen(h));
+    painter.add(egui::Shape::closed_line(vec![at[0], at[2], at[4], at[6]], Stroke::new(1.0, color)));
+    for h in at {
+        let r = Rect::from_center_size(h, vec2(6.5, 6.5));
+        painter.rect_filled(r, 0.0, super::marks::HANDLE_FILL);
+        painter.rect_stroke(r, 0.0, Stroke::new(hair(painter), color), StrokeKind::Inside);
+    }
 }
 
 /// How deep a selected group is walked for the text frames whose ports are drawn.

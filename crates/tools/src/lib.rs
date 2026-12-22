@@ -24,6 +24,7 @@ pub mod select;
 pub mod snap;
 mod text;
 pub mod thread;
+pub mod type_frame;
 pub mod wrap_anchors;
 mod xform;
 
@@ -264,6 +265,23 @@ pub struct ToolContext<'a> {
 impl ToolContext<'_> {
     pub fn tol(&self, px: f64) -> f64 {
         px / self.zoom.max(1e-9)
+    }
+
+    /// The same view with other things selected.
+    pub(crate) fn with_selection<'b>(&'b self, selection: &'b Selection) -> ToolContext<'b> {
+        ToolContext {
+            doc: self.doc,
+            selection,
+            cache: self.cache,
+            layout: self.layout,
+            zoom: self.zoom,
+            layer: self.layer,
+            snap: self.snap,
+            unit: self.unit,
+            stroke_in_front: self.stroke_in_front,
+            type_converts_frames: self.type_converts_frames,
+            loaded: self.loaded,
+        }
     }
 
     /// The frontmost item under a canvas point that a selection click picks: the first of
@@ -607,6 +625,11 @@ pub trait Tool: Send {
     }
     fn busy(&self) -> bool {
         false
+    }
+    /// The [`PointerEvent::time`] until which the tool waits to see whether the press is held still:
+    /// then it wants a drag event, though the pointer hasn't moved. `None`: it waits for nothing.
+    fn hold_until(&self) -> Option<f64> {
+        None
     }
     /// Active document changed: drop tool-local transient gesture state (such as `TypeTool`
     /// press/selection drags) without discarding an open document-mutating interaction or IME
