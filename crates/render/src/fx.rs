@@ -72,17 +72,42 @@ fn levels_outset(it: &Item, scale: f64) -> f64 {
     PART_LEVELS.into_iter().filter_map(|l| level_of(it, l)).map(|t| effects_outset(&t.effects, scale)).fold(0.0, f64::max)
 }
 
+/// The box of what `it` paints, `body`, with its shadows and glows where they fall (spread space): a shadow reaches as far as
+/// its distance on its own side only. It lies within `body` grown by [`outset_scaled`]. `scale` as there.
+pub(crate) fn with_effects(doc: &Document, it: &Item, body: Rect, scale: f64) -> Rect {
+    let cast = |e: &Effects, from: Rect| {
+        let mut out = from;
+        if e.drop_shadow.on {
+            let s = &e.drop_shadow;
+            let blur = blur_reach(s.size, s.spread, scale);
+            out = out.union((from + offset(doc.light_angle(s.angle, s.global_light), s.distance)).inflate(blur, blur));
+        }
+        if e.outer_glow.on {
+            let blur = blur_reach(e.outer_glow.size, e.outer_glow.spread, scale);
+            out = out.union(from.inflate(blur, blur));
+        }
+        out
+    };
+    // The object's own effects are cast by what the levels paint, their effects included.
+    let levels = PART_LEVELS.into_iter().filter_map(|l| level_of(it, l)).fold(body, |all, t| all.union(cast(&t.effects, body)));
+    cast(&it.effects, levels)
+}
+
+/// How far a shadow or glow of `size`, `pct` percent hardened, reaches round what casts it.
+fn blur_reach(size: f64, pct: f64, scale: f64) -> f64 {
+    bound(size).abs() * 1.6 + 1.0 + split(size, pct).1 * (scale - 1.0).max(0.0)
+}
+
 /// [`outset_scaled`] for one set of effects.
 fn effects_outset(e: &Effects, scale: f64) -> f64 {
-    let extra = |size: f64, pct: f64| split(size, pct).1 * (scale - 1.0).max(0.0);
     let mut o: f64 = 0.0;
     if e.drop_shadow.on {
         let s = &e.drop_shadow;
-        o = o.max(bound(s.distance).abs() + bound(s.size).abs() * 1.6 + 1.0 + extra(s.size, s.spread));
+        o = o.max(bound(s.distance).abs() + blur_reach(s.size, s.spread, scale));
     }
     if e.outer_glow.on {
         let g = &e.outer_glow;
-        o = o.max(bound(g.size).abs() * 1.6 + 1.0 + extra(g.size, g.spread));
+        o = o.max(blur_reach(g.size, g.spread, scale));
     }
     o
 }

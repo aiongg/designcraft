@@ -297,6 +297,11 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     if is_editor(&d) {
         return editor::save(app, d);
     }
+    // Lost since the dialog was last drawn: the user doesn't know of it yet.
+    if let Some(message) = model::unprotected(&mut d, &app.ui.language) {
+        d.fields.insert("section".into(), json!("security"));
+        return refuse(app, d, message, None);
+    }
     // Resolutions that don't read are said in the dialog's words, rather than the command's.
     if let Some((field, e)) = model::pdf_images_error(&d, &app.ui.language) {
         return refuse(app, d, e, Some(field));
@@ -349,6 +354,14 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     app.hand_over_export(request)
 }
 
+/// The options of an export that failed come back as `d`, without the passwords it had: says that they are typed again. The
+/// boxes that ask for them are still ticked, so nothing is exported before.
+pub(crate) fn ask_again_for_passwords(d: &mut Dialog, lang: &str) {
+    if d.id == ID && model::password_missing(d) {
+        view::add_status(d, tr(lang, "The passwords were not kept. Type them again under Security.").to_owned());
+    }
+}
+
 /// The export that waits for the answer to dialog `d` follows the flattener preset `old` to its name `new`.
 pub(crate) fn rename_flattener_held(d: &mut Dialog, old: &str, new: &str) {
     if let Some(held) = d.held_export.as_mut() {
@@ -381,6 +394,10 @@ fn confirm_book(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
     // The engine's rule decides; the dialog says it in its own words, not as the key it names.
     if designcraft_engine::cmd::book::check_export_merge(&app.session, &book_chapter_counts(&d), &params).is_err() {
         let message = tr(&app.ui.language, MERGE_NOTE).to_owned();
+        return refuse(app, d, message, Some("pages"));
+    }
+    // The files merge now, which takes no password.
+    if let Some(message) = model::unprotected(&mut d, &app.ui.language) {
         return refuse(app, d, message, Some("pages"));
     }
     if passwords_unconfirmed(&d) {

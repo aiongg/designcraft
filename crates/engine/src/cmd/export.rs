@@ -26,7 +26,7 @@ pub use names::{NameParts, file_name as valid_file_name, file_names};
 mod marks_bleed;
 mod pdf;
 mod pdf_check;
-pub use pdf_check::{ExportCheck, ExportCheckEnd};
+pub use pdf_check::{ExportCheck, ExportCheckEnd, preset_workflow as pdf_preset_workflow};
 mod pdf_job;
 mod pdf_options;
 mod pdf_rules;

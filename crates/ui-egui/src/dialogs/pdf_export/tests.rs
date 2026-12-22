@@ -302,6 +302,7 @@ fn passwords_are_kept_nowhere() {
     let back = draft(&app);
     assert_eq!(back.id, ID);
     assert!(!serde_json::to_string(back).unwrap().contains(SECRET));
+    assert!(back.s("status").contains("passwords were not kept"), "{}", back.s("status"));
     confirm(&mut app).unwrap_err();
     assert_eq!(draft(&app).s("section"), "security", "it doesn't go on without the password");
 }
@@ -394,6 +395,22 @@ fn a_changed_preset_is_remembered_as_that_preset_modified() {
 }
 
 // The dialog
+
+/// The held preset applied again is a reset, and is called one, also when some of its settings can't be used.
+#[test]
+fn going_back_to_the_held_preset_is_said_as_a_reset() {
+    let mut app = kit::app(1, false);
+    save_preset(&mut app, "Shop", json!({"spreads": true}));
+    save_preset(&mut app, "Lost", json!({"flatten": "No such flattener"}));
+    open_pdf_export(&mut app);
+    for name in ["Shop", "Lost"] {
+        let d = app.ui.dialog.as_mut().unwrap();
+        apply_pdf_preset(d, name);
+        let said = |held: &str| super::presets::applied("en", d, name, held).unwrap_or_else(|said| said);
+        assert!(said(name).starts_with(&format!("Options reset to {name}.")), "{}", said(name));
+        assert!(said("Desktop Printing").starts_with(&format!("Preset {name} applied.")), "{}", said("Desktop Printing"));
+    }
+}
 
 /// Picking a preset fills its settings, editing one marks the preset as modified, editing it back clears that, and
 /// Export writes the file and keeps the settings.
@@ -1239,6 +1256,102 @@ fn the_preset_row_saves_what_a_preset_keeps() {
     assert!(["pages", "security", "separateFiles"].iter().all(|key| kept.get(*key).is_none()), "{kept}");
     let d = draft(&app);
     assert!(d.s("preset") == "Shop" && !model::modified(d) && d.s("pages") == "2");
+    assert_eq!(d.s("openPassword"), "tiger", "saving takes nothing from the dialog");
+}
+
+/// Saving a preset leaves all that protects the file as it is: the passwords, their boxes and the permissions.
+#[test]
+fn saving_a_preset_leaves_the_protection_in_the_dialog() {
+    let mut app = kit::app(1, false);
+    open_pdf_export(&mut app);
+    let protection = [
+        ("openPassword", json!("tiger")),
+        ("openPasswordOn", json!(true)),
+        ("permissionsPassword", json!("lion")),
+        ("permissionsPasswordOn", json!(true)),
+        ("printing", json!("low")),
+        ("copy", json!(false)),
+    ];
+    for (key, value) in &protection {
+        set(&mut app, key, value.clone());
+    }
+    save_shown(&mut app, "Shop");
+    let mut h = kit::harness(app);
+    kit::steps(&mut h, 3);
+    for (key, value) in &protection {
+        assert_eq!(kit::draft(&h).fields.get(*key), Some(value), "{key}");
+    }
+    assert_eq!(pdf_export_params(kit::draft(&h))["security"]["printing"], "low");
+}
+
+/// New… in the preset row, with `name`.
+fn save_shown(app: &mut DesignApp, name: &str) {
+    use craft_pdf::settings::PdfPreset;
+    use craft_ui_patterns::patterns::form_dialogs::PdfPresetEvent;
+    let held = draft(app).s("preset");
+    let preset = PdfPreset { name: name.into(), description: String::new(), settings: Default::default() };
+    super::presets::carry_out(app, vec![PdfPresetEvent::Saved(Box::new(preset))], &held);
+}
+
+/// Whatever fills the open dialog again, a typed password is still there or the dialog says that it is gone, in its status
+/// and to a screen reader; and an export confirmed before it could say so isn't made.
+#[test]
+fn a_password_never_goes_unsaid() {
+    use craft_ui_patterns::patterns::form_dialogs::PdfPresetEvent;
+    const GONE: &str = "Passwords were removed";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Provider.json");
+    std::fs::write(&file, r#"{"format":"pdfExport","version":1,"fastWebView":true}"#).unwrap();
+    let import = json!({"kind": "pdfExport", "path": file.to_string_lossy()});
+    let field = |app: &mut DesignApp, key: &str, value: &str| {
+        app.ui.dialog.as_mut().unwrap().set_field(key, json!(value));
+    };
+    type Way<'a> = (&'a str, bool, Box<dyn Fn(&mut DesignApp) + 'a>);
+    let ways: Vec<Way<'_>> = vec![
+        ("save", true, Box::new(|app| save_shown(app, "Shop"))),
+        ("delete", true, Box::new(|app| super::presets::carry_out(app, vec![PdfPresetEvent::Deleted("Mine".into())], "Mine"))),
+        (
+            "manager",
+            true,
+            Box::new(|app| {
+                app.run("app.managePresets", json!({"kind": "pdfExport"})).unwrap();
+                cancel(app);
+            }),
+        ),
+        ("preset", false, Box::new(|app| field(app, "preset", "Commercial Printing"))),
+        ("standard", false, Box::new(|app| field(app, "standard", "x4"))),
+        ("version", false, Box::new(|app| field(app, "compatibility", "1.5"))),
+        ("import", false, Box::new(|app| drop(app.run("app.importPresets", import.clone()).unwrap()))),
+        ("review", false, Box::new(|app| drop(app.run("app.exportWithPreset", json!({"name": "Mine", "review": true})).unwrap()))),
+    ];
+    let opened = || {
+        let mut app = kit::app(1, false);
+        save_preset(&mut app, "Mine", json!({"spreads": true}));
+        open_pdf_export(&mut app);
+        field(&mut app, "preset", "Mine");
+        set(&mut app, "openPassword", json!("tiger"));
+        app
+    };
+    for (way, stays, go) in &ways {
+        let mut h = kit::harness(opened());
+        let _ = craft_ui::runtime::frame::take_output(&h.ctx);
+        go(h.state_mut());
+        let mut said = Vec::new();
+        for _ in 0..4 {
+            kit::steps(&mut h, 1);
+            said.extend(craft_ui::runtime::frame::take_output(&h.ctx).announcements);
+        }
+        let d = kit::draft(&h);
+        assert_eq!((d.id.as_str(), d.s("openPassword") == "tiger"), (ID, *stays), "{way}");
+        assert_eq!(d.s("status").contains(GONE), !stays, "{way}: {}", d.s("status"));
+        assert_eq!(said.iter().any(|text| text.contains(GONE)), !stays, "{way}: {said:?}");
+
+        let mut app = opened();
+        go(&mut app);
+        let confirmed = confirm(&mut app);
+        let expected = if *stays { PASSWORDS_ID } else { ID };
+        assert_eq!((draft(&app).id.as_str(), confirmed.is_err()), (expected, !stays), "{way}");
+    }
 }
 
 /// The manager opened from the dialog leaves it as it was. A held preset renamed there is followed; one deleted there
@@ -1389,13 +1502,18 @@ fn the_buttons_of_the_check_fix_what_they_are_about() {
 #[test]
 fn the_check_is_for_what_the_file_is_for() {
     let (_dir, mut app, _) = app_with_folder();
+    let small = json!({"downsample": "average", "ppi": 96});
+    save_preset(&mut app, "Web", json!({"compression": {"color": small, "gray": small}}));
     open_pdf_export(&mut app);
-    for (preset, workflow) in [("Screen and Email", "screen"), ("PDF/X-4", "print"), ("Review Copy", "review")] {
+    for (preset, workflow) in [("Screen and Email", "screen"), ("PDF/X-4", "print"), ("Web", "screen"), ("Review Copy", "review")] {
         apply_pdf_preset(app.ui.dialog.as_mut().unwrap(), preset);
         assert_eq!(checked(&mut app).workflow, workflow, "{preset}");
+        // One change after the other, each of which would make another preset's file one for print.
+        for (field, value) in [("colorDownsample", json!("none")), ("marksCrop", json!(true))] {
+            set(&mut app, field, value);
+            assert_eq!(checked(&mut app).workflow, workflow, "{preset}, with another {field}");
+        }
     }
-    set(&mut app, "thumbnails", json!(true));
-    assert_eq!(checked(&mut app).workflow, "review", "Review Copy, modified");
     set(&mut app, super::check::WORKFLOW, json!("print"));
     assert_eq!(checked(&mut app).workflow, "print");
     cancel(&mut app);

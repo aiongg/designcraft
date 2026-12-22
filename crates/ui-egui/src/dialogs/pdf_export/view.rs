@@ -1235,42 +1235,46 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
     if taken.get() || edited || shown_section != before.s("section") {
         d.focus_field = None;
     }
-    let protected = model::protected(&d);
+    let protection = model::protection(&d);
     model::write(&mut d, &opened_with, &settings);
-    // The pattern starts each opening with the switches off; those of the draft show from its second pass.
+    // The pattern starts each opening with the switches off; those of the draft show from its second pass. Its Reset turns
+    // them off too, also where there is no preset to go back to and nothing else changes: only the box itself, which is in
+    // Security, stops asking for a password.
     if first {
         ctx.request_repaint();
     } else {
         for (key, on) in PASSWORD_SWITCHES.into_iter().zip([switches.open, switches.permissions]) {
-            if on != before.b(key) {
+            if on != before.b(key) && (on || shown_section == "security") {
                 d.fields.insert(key.into(), json!(on));
             }
         }
     }
     let chosen_again = ["standard", "compatibility", "colorConversion"].iter().any(|key| d.fields.get(*key) != before.fields.get(*key));
-    let removed = if let Some(name) = &applied {
-        // A preset fits together as it is, and holds no password.
+    if applied.is_some() || chosen_again {
+        // The pattern has cleared the passwords already; what is removed here is said.
+        model::protect(&mut d, protection);
+    }
+    if let Some(name) = &applied {
+        // A preset fits together as it is.
         dialog_presets::apply(&mut d, name);
-        Some(tr(&lang, "Presets have none.").to_owned())
     } else if chosen_again {
-        model::settle(&mut d).map(|reason| tr(&lang, &reason).to_owned())
-    } else {
-        None
-    };
-    if let Some(reason) = removed.filter(|_| protected) {
-        announce(ctx, tr(&lang, "Passwords were removed: {reason}").replace("{reason}", &reason), Politeness::Polite);
+        model::settle(&mut d);
     }
     if edited {
         after_edit(ctx, &lang, &mut d, &before);
     }
     if let Some(name) = &applied {
-        match dialog_presets::applied(&lang, &d, name) {
+        match dialog_presets::applied(&lang, &d, name, &before.s("preset")) {
             Ok(said) => announce(ctx, said, Politeness::Polite),
             Err(said) => {
                 d.fields.insert("status".into(), json!(said));
                 d.announce_status = true;
             }
         }
+    }
+    if let Some(lost) = model::unprotected(&mut d, &lang) {
+        add_status(&mut d, lost);
+        ctx.request_repaint();
     }
     if std::mem::take(&mut d.announce_status) {
         let said = d.s("status");
@@ -1311,6 +1315,13 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
     if app.ui.dialog.is_none() {
         crate::dialogs::framework::closed(ctx);
     }
+}
+
+/// Shows `message` before what the status says, if anything, and has it announced.
+pub(super) fn add_status(d: &mut Dialog, message: String) {
+    let status = d.s("status");
+    d.fields.insert("status".into(), json!(if status.is_empty() { message } else { format!("{message} {status}") }));
+    d.announce_status = true;
 }
 
 /// Runs what a button of the dialog asks for. A failure is said in the status line.

@@ -669,6 +669,7 @@ fn export_with_form_fields(
         outputs: HashMap::new(),
         not_found: Vec::new(),
         images_by_content: ImageContentCache::default(),
+        bare: HashMap::new(),
         placed_widths: HashMap::new(),
         visible: HashMap::new(),
         #[cfg(test)]
@@ -810,6 +811,7 @@ fn export_with_form_fields(
         left_out_warning(doc, &sheets, opts, buttons_interactive(opts)).into_iter().collect()
     };
     ex.warn_kept_inks();
+    ex.warn_left_out_profiles();
     ex.check_placed_versions()?;
     if let Some(error) = ex.layer_error {
         return Err(error);

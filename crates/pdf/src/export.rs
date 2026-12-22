@@ -28,6 +28,7 @@ use krilla::tagging::{Artifact, ArtifactType, ContentTag, Identifier, Tag, TagGr
 use crate::color_out::ColorOut;
 use crate::{ExportReport, Failure, PdfError, PdfOptions, Result, Standard};
 
+mod bare;
 mod blank;
 mod booklet;
 mod common;
@@ -124,6 +125,9 @@ pub(crate) struct Exporter<'a> {
     // Immutable export options (including rgb_only) make bytes the complete conversion key.
     // PDF-page/SVG/media routing precedes this path. Failures remain per AssetId.
     images_by_content: ImageContentCache,
+    /// The pictures of an export that leaves profiles out ([`Exporter::without_profile`]), by asset
+    /// and [`images::ImageColour::key`].
+    bare: HashMap<(AssetId, u64), bare::Bare>,
     #[cfg(test)]
     image_conversions: usize,
     /// Placed PDFs (embedded as vector pages) and their page counts.
@@ -249,9 +253,11 @@ impl krilla::image::CustomImage for CoverageImage {
 }
 
 impl RasterMode {
-    /// For a file of `standard` that is written as `version`.
-    fn for_file(standard: Standard, version: PdfVersion) -> Self {
-        Self { interpolate: standard == Standard::None, tag_rgb: standard.is_pdfx() || version < PdfVersion::Pdf17, version }
+    /// For a file that `opts` ask for and that is written as `version`.
+    fn for_file(opts: &PdfOptions, version: PdfVersion) -> Self {
+        let standard = opts.standard;
+        let bare = standard == Standard::None && crate::profiles::leaves_out(opts);
+        Self { interpolate: standard == Standard::None, tag_rgb: standard.is_pdfx() || (version < PdfVersion::Pdf17 && !bare), bare, version }
     }
 }
 

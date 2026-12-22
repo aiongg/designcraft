@@ -69,19 +69,34 @@ pub(super) fn apply(d: &mut Dialog, name: &str) {
     }
 }
 
-/// What to say of preset `name` just applied. `Err`: some of its settings can't be used here.
-pub(super) fn applied(lang: &str, d: &Dialog, name: &str) -> Result<String, String> {
+/// The dialog now holds preset `name`, just saved from it: what it shows, but for the rows the standard greys. What
+/// protects the file isn't in the preset and stays.
+fn saved_as(d: &mut Dialog, name: &str) {
+    let kept = model::protection(d);
+    apply(d, name);
+    model::protect(d, kept);
+}
+
+/// What to say of preset `name` just applied to a dialog that held preset `held`: the same one again is a reset. `Err`: some
+/// of its settings can't be used here.
+pub(super) fn applied(lang: &str, d: &Dialog, name: &str, held: &str) -> Result<String, String> {
+    let reset = held == name;
     let row = d.pdf_presets.get(name);
     let unusable = row.map(|row| row.unusable.as_slice()).unwrap_or_default();
     if unusable.is_empty() {
-        return Ok(tr(lang, "Preset {name} applied. Review the settings before exporting.").replace("{name}", name));
+        let said = if reset { "Options reset to {name}." } else { "Preset {name} applied. Review the settings before exporting." };
+        return Ok(tr(lang, said).replace("{name}", name));
     }
     let mut named = unusable.iter().take(MAX_NAMED).map(String::as_str).collect::<Vec<_>>().join(", ");
     if unusable.len() > MAX_NAMED {
         named.push('…');
     }
-    let text = tr(lang, "Preset {name} applied. {n} option(s) could not be used: {keys}. Review the settings before exporting.");
-    Err(text.replace("{name}", name).replace("{n}", &unusable.len().to_string()).replace("{keys}", &named))
+    let text = if reset {
+        "Options reset to {name}. {n} option(s) could not be used: {keys}. Review the settings before exporting."
+    } else {
+        "Preset {name} applied. {n} option(s) could not be used: {keys}. Review the settings before exporting."
+    };
+    Err(tr(lang, text).replace("{name}", name).replace("{n}", &unusable.len().to_string()).replace("{keys}", &named))
 }
 
 /// Carries out what the user did in the preset row of the open dialog. `before` is the preset it held.
@@ -119,9 +134,8 @@ pub(super) fn carry_out(app: &mut DesignApp, events: Vec<PdfPresetEvent>, before
         }
         match done {
             Ok((held, said)) => {
-                // Saved, the preset is what the dialog shows, but for the rows the standard greys and the passwords.
                 if saves {
-                    apply(&mut d, &held);
+                    saved_as(&mut d, &held);
                 }
                 d.fields.insert("preset".into(), json!(held));
                 app.status_announced(said);
@@ -151,8 +165,11 @@ pub(super) fn section_of(refusal: &str) -> Option<&'static str> {
 
 /// Ends `before`, the dialog the one now open takes the place of.
 fn in_place_of(app: &mut DesignApp, before: Option<Dialog>) {
-    if before.is_none() {
-        return;
+    let Some(ended) = &before else { return };
+    if ended.id == ID && model::protected(ended) {
+        // Also one that waits for the answer about its links.
+        let next = [app.ui.dialog.as_mut(), app.link_open.held_output.as_mut()];
+        next.into_iter().flatten().filter(|d| d.id == ID).for_each(model::in_place_of_protected);
     }
     let shown = std::mem::replace(&mut app.ui.dialog, before);
     crate::dialogs::make_way(app);
@@ -187,7 +204,7 @@ pub(crate) fn export_at_once(app: &mut DesignApp, name: &str, path: Option<Strin
         return Ok(Value::Null);
     }
     // What can't be used here is looked at first: the file wouldn't be what the preset says.
-    if let Err(said) = applied(&app.ui.language, &d, name) {
+    if let Err(said) = applied(&app.ui.language, &d, name, "") {
         // An option by its key, with the name of what is missing after it.
         let first = d.pdf_presets.get(name).and_then(|row| row.unusable.first());
         let key = first.and_then(|first| first.split(' ').next());

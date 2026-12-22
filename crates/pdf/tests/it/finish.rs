@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use craft_pdf::cos::{self, Auth, CosError, Dict, ImageBudget, Object, SaveOptions, Stream};
 use designcraft_compose::Cache;
-use designcraft_doc::{Asset, AssetId, Content, Document, Graphic, Item, ItemId, Shape, SpreadRef, build::NewDocument};
+use designcraft_doc::{Asset, AssetId, Content, Document, Graphic, ImageColor, ImageProfile, Item, ItemId, Shape, SpreadRef, build::NewDocument};
 use designcraft_geom::{Affine, Rect, shapes};
 use designcraft_pdf::{
     Changes, Compatibility, Downsample, Finish, MonoCodec, PdfError, PdfOptions, Printing, Protection, SecuritySettings, Thumbnail,
@@ -23,15 +23,19 @@ fn place(d: &mut Document, page: usize, picture: impl Into<image::DynamicImage>)
     let picture = picture.into();
     let mut png = Vec::new();
     picture.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    place_file(d, page, png, (picture.width(), picture.height()), None);
+}
+
+/// Places the picture file `data` of `pixels` 100 pt wide on page `page`.
+fn place_file(d: &mut Document, page: usize, data: Vec<u8>, pixels: (u32, u32), color: Option<ImageColor>) {
     let asset = AssetId(d.alloc());
     d.assets.insert(
         asset,
         Arc::new(Asset {
             id: asset,
-            name: "picture.png".into(),
-            mime: "image/png".into(),
-            data: designcraft_doc::AssetData::embedded(png),
-            pixels: Some((picture.width(), picture.height())),
+            name: "picture".into(),
+            data: designcraft_doc::AssetData::embedded(data),
+            pixels: Some(pixels),
             ..Default::default()
         }),
     );
@@ -49,7 +53,7 @@ fn place(d: &mut Document, page: usize, picture: impl Into<image::DynamicImage>)
         wrap: Default::default(),
         fill: Default::default(),
         transparency: Default::default(),
-        color: None,
+        color,
     });
     d.insert_item(SpreadRef::Doc(page), item, None).unwrap();
 }
@@ -57,6 +61,26 @@ fn place(d: &mut Document, page: usize, picture: impl Into<image::DynamicImage>)
 /// Black and white, with no symmetry and rows that don't end on a byte.
 fn black_and_white(width: u32, height: u32) -> image::GrayImage {
     image::GrayImage::from_fn(width, height, |x, y| image::Luma([if (x * x + 3 * y) % 7 < 3 { 0 } else { 255 }]))
+}
+
+/// `picture`, black and white, as a TIFF of 1 bit a pixel.
+fn one_bit(picture: &image::GrayImage) -> Vec<u8> {
+    let (width, height) = picture.dimensions();
+    let row = |row: &[u8]| row.chunks(8).map(|px| px.iter().enumerate().fold(0, |byte, (i, v)| byte | ((v >> 7) << (7 - i)))).collect::<Vec<u8>>();
+    let data: Vec<u8> = picture.as_raw().chunks(width as usize).flat_map(row).collect();
+    // Size, 1 bit, no compression, 0 is black, the strip right after the directory.
+    let tags =
+        [(256, width), (257, height), (258, 1), (259, 1), (262, 1), (273, 8 + 2 + 9 * 12 + 4), (277, 1), (278, height), (279, data.len() as u32)];
+    let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+    tiff.extend((tags.len() as u16).to_le_bytes());
+    for (tag, value) in tags {
+        tiff.extend((tag as u16).to_le_bytes());
+        tiff.extend([4, 0, 1, 0, 0, 0]);
+        tiff.extend(u32::to_le_bytes(value));
+    }
+    tiff.extend([0; 4]);
+    tiff.extend(data);
+    tiff
 }
 
 fn open(pdf: &[u8], password: Option<&str>) -> Result<cos::Document, CosError> {
@@ -280,18 +304,28 @@ fn a_black_and_white_picture_in_an_rgb_file_is_coded() {
     }
 }
 
-/// Averaging makes a black-and-white picture grey, which the codec can't hold: the export says so.
+/// Averaging makes a black-and-white picture grey, which the codec can't hold: the export says so,
+/// whichever way the picture goes in.
 #[test]
 fn a_picture_that_downsampling_makes_grey_is_reported() {
-    let mut d = document(1);
-    place(&mut d, 0, black_and_white(400, 400));
-    let warned = |downsample| {
+    let picture = black_and_white(400, 400);
+    let [mut gray, mut bitmap, mut own_profile] = [document(1), document(1), document(1)];
+    place(&mut gray, 0, picture.clone());
+    place_file(&mut bitmap, 0, one_bit(&picture), (400, 400), None);
+    let mut rgb = Vec::new();
+    image::DynamicImage::from(picture).to_rgb8().write_to(&mut std::io::Cursor::new(&mut rgb), image::ImageFormat::Png).unwrap();
+    let color = ImageColor { profile: ImageProfile::Named(designcraft_color::cms::ADOBE_RGB.into()), intent: None };
+    place_file(&mut own_profile, 0, rgb, (400, 400), Some(color));
+
+    let warned = |d: &Document, downsample| {
         let mut opts = PdfOptions { created: Some(0), ..Default::default() };
         let mono = &mut opts.compression.mono;
         (mono.compression, mono.downsample, mono.ppi, mono.above_ppi) = (MonoCodec::CcittG4, downsample, 72.0, 72.0);
-        export_pdf_with_report(&d, &Cache::new(), &opts).unwrap().warnings.iter().any(|w| w.contains("ZIP"))
+        export_pdf_with_report(d, &Cache::new(), &opts).unwrap().warnings.iter().any(|w| w.contains("ZIP"))
     };
-    assert!(warned(Downsample::Average) && !warned(Downsample::Subsample));
+    for (way, d) in [("gray", &gray), ("1 bit", &bitmap), ("a profile of its own", &own_profile)] {
+        assert!(warned(d, Downsample::Average) && !warned(d, Downsample::Subsample), "{way}");
+    }
 }
 
 #[test]
