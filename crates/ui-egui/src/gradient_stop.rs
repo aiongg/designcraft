@@ -248,6 +248,10 @@ fn take(app: &mut DesignApp, name: &str) -> Result<Value, String> {
         Some(Err(_)) => return Err(say("A stop takes a colour swatch")),
         None => return Err(say(SELECT_GRADIENT)),
     };
+    // Colour edits go to the text, which has no stops of its own here.
+    if crate::panels::colors_affect_text(app) {
+        return Err(say(SELECT_GRADIENT));
+    }
     let target = Target::of(app).map_err(|why| say(why.text()))?;
     let Some(gradient) = &target.gradient else { return Err(say(SELECT_GRADIENT)) };
     let mut stops = gradient.stops.clone();

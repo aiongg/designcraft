@@ -12,6 +12,7 @@ use craft_ui_widgets::list::{List, ListRow, RowEvent, ThumbAspect, ThumbPoints, 
 use craft_ui_widgets::menu::Menu;
 use craft_ui_widgets::primitives::{ContentPainterCx, IconSpec};
 use craft_ui_widgets::runtime::env::{Env, UnitKind};
+use craft_ui_widgets::runtime::{focus, pointer};
 use craft_ui_widgets::style::TypeRole;
 use craft_ui_widgets::text::NumberField;
 use craft_ui_widgets::tile_grid::{CaptionPlace, GridEvent, Tile, TileGrid, TilePartEvent};
@@ -24,12 +25,12 @@ use super::marks::{FOLDER, paint_corner, row_label, with_marks};
 use super::menu::{self, Act, MenuCx, PanelState, SWATCH_ROW_MENU};
 use super::rows::{self, RowKey, RowKind, Rows, SwatchRow, group_open, set_group_open, swatch_names};
 use super::view::SwatchSize;
-use crate::DesignApp;
 use crate::i18n::tr;
 use crate::list_select::{DocKey, NameSelect, StyleGesture, applies, multi, style_gesture};
 use crate::theme::Tokens;
 use crate::widgets::color_drag::{ColorDrag, add_to_swatches};
 use crate::widgets::fill_stroke::FillStrokeProxy;
+use crate::{DesignApp, gradient_stop};
 
 /// The swatches the list has selected in the active document, in pick order.
 #[cfg(test)]
@@ -68,8 +69,8 @@ pub(super) fn set_tint(app: &mut DesignApp, percent: f64) -> Result<serde_json::
 /// A tint from here up is 100 %.
 pub(super) const FULL_TINT: f32 = 0.9995;
 
-/// The Swatches panel: the proxy, Formatting Affects and Tint row, the scrolling swatch list and the footer pinned under
-/// it.
+/// The Swatches panel: the proxy, Formatting Affects and Tint row, the scrolling swatch list and, pinned under it, the
+/// line of an armed gradient stop and the footer.
 ///
 /// The pinned footer is adapted from AlPaka1234's (storytold/designcraft#4706).
 pub fn show(app: &mut DesignApp, ui: &mut Ui) {
@@ -92,21 +93,35 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
     } else {
         stack.fill()
     };
-    let shown = stack.show(ui, |ui, _| {
-        let header = if identity == defaults::NO_DOCUMENT { no_document(app, ui) } else { header(app, ui, target.as_ref()) };
-        // After the header: a click there on the Fill or Stroke box brings it to the front.
-        let front = target.as_ref().map(|(fill, _, stroke, _)| if app.ui.stroke_front { stroke } else { fill });
-        let mut acts = list(app, ui, &doc, identity, list_id, front.map(String::as_str), measuring || short);
-        let divider = Divider::horizontal().show(ui).rect.height();
-        let mut state = panel_state(app, &doc, identity, front.map(String::as_str));
-        let tint = target.as_ref().map(|(_, fill, _, stroke)| if app.ui.stroke_front { *stroke } else { *fill });
-        state.front_tinted = tint.is_some_and(|t| t < FULL_TINT) && matches!(state.names.as_slice(), [one] if front == Some(one));
-        let (footer, asked) = super::footer::footer(app, ui, &doc, identity, &state);
-        acts.extend(asked);
-        let drawn = header + divider + footer + gaps;
-        if !measuring && header > 0.0 && footer > 0.0 && drawn.is_finite() && (drawn - chrome).abs() > 0.5 {
-            ui.data_mut(|d| d.insert_temp(chrome_id, drawn));
-            ui.ctx().request_repaint();
+    let shown = stack.show(ui, |ui, cx| {
+        let ctx = ui.ctx().clone();
+        // Escape stops select-by-name first.
+        let armed = gradient_stop::armed(app).is_some() && !crate::list_select::naming(&ctx);
+        // The list clears its picks on an Escape, so the panel takes it ahead of the list.
+        if armed && focus::has(&ctx, list_id) && cx.take_cancel() {
+            super::footer::disarm(app, &ctx, list_id);
+        }
+        let (acts, focused) = focus::focus_in_run(&ctx, || {
+            let header = if identity == defaults::NO_DOCUMENT { no_document(app, ui) } else { header(app, ui, target.as_ref()) };
+            // After the header: a click there on the Fill or Stroke box brings it to the front.
+            let front = target.as_ref().map(|(fill, _, stroke, _)| if app.ui.stroke_front { stroke } else { fill });
+            let mut acts = list(app, ui, &doc, identity, list_id, front.map(String::as_str), measuring || short);
+            let divider = Divider::horizontal().show(ui).rect.height();
+            let mut state = panel_state(app, &doc, identity, front.map(String::as_str));
+            let tint = target.as_ref().map(|(_, fill, _, stroke)| if app.ui.stroke_front { *stroke } else { *fill });
+            state.front_tinted = tint.is_some_and(|t| t < FULL_TINT) && matches!(state.names.as_slice(), [one] if front == Some(one));
+            let stop_line = super::footer::armed_stop(app, ui, list_id).map_or(0.0, |height| height + tokens.space.gap.row);
+            let (footer, asked) = super::footer::footer(app, ui, &doc, identity, &state);
+            acts.extend(asked);
+            let drawn = header + divider + stop_line + footer + gaps;
+            if !measuring && header > 0.0 && footer > 0.0 && drawn.is_finite() && (drawn - chrome).abs() > 0.5 {
+                ui.data_mut(|d| d.insert_temp(chrome_id, drawn));
+                ui.ctx().request_repaint();
+            }
+            acts
+        });
+        if armed && focused.is_some() && cx.take_cancel() {
+            super::footer::disarm(app, &ctx, list_id);
         }
         acts
     });
@@ -140,6 +155,7 @@ fn list(app: &mut DesignApp, ui: &mut Ui, doc: &Document, identity: DocKey, list
     // The list's area in the last pass: an Alt+Cmd press there arms select-by-name before the list sees it.
     let area = ui.data(|d| d.get_temp::<Rect>(area_id(list_id))).unwrap_or(Rect::NOTHING);
     let held = names.before(ui, area, list_id);
+    let armed = gradient_stop::armed(app).is_some();
     let picked = app.ui.lists.swatches.of(identity);
     let before = picked.bound().clone();
     let frame = Frame { doc, identity, list_id, lang: &lang, current: front.and_then(|name| rows.of_swatch(name)), natural };
@@ -148,7 +164,7 @@ fn list(app: &mut DesignApp, ui: &mut Ui, doc: &Document, identity: DocKey, list
         let out = grid(ui, &frame, &rows, &names, view.size, selection);
         after(app, ui, &frame, &rows, out, (names, held, before), false)
     } else {
-        let out = tree(ui, &frame, &rows, &names, view.size, selection, !before.items.is_empty());
+        let out = tree(ui, &frame, &rows, &names, view.size, selection, !armed && !before.items.is_empty());
         after(app, ui, &frame, &rows, out, (names, held, before), true)
     }
 }
@@ -178,7 +194,7 @@ fn tree(
     names: &NameSelect,
     size: SwatchSize,
     selection: Bind<'_, Selection>,
-    picked_any: bool,
+    slow_rename: bool,
 ) -> CollectionResponse<RowKey, RowEvent> {
     let (doc, identity, lang) = (frame.doc, frame.identity, frame.lang);
     let t = Tokens::get(ui.ctx());
@@ -191,8 +207,8 @@ fn tree(
     let list = if frame.natural { list.natural_height(true).sizing(Sizing::FillWidth) } else { list.sizing(Sizing::Fill) };
     list.rename(true)
         // With nothing picked the row in front shows as current only: its first click applies it, and a slow click on
-        // a swatch the user has picked renames it.
-        .slow_click_rename(picked_any)
+        // a swatch the user has picked renames it. While a gradient stop is armed, a second click colours another stop.
+        .slow_click_rename(slow_rename)
         .can_rename(|key: &RowKey| key.swatch().and_then(|name| doc.swatch(name)).is_some_and(|sw| !sw.locked))
         .current(frame.current.clone())
         .drag_payload(move |drag: &ListDrag<RowKey>| rows_drag(identity, drag))
@@ -349,8 +365,9 @@ fn after<E>(
 }
 
 /// A click on the row `key`, its `clicks`th in a row, or Enter on it (0). A plain click or Enter applies a swatch and
-/// folds a group; Shift and Cmd clicks only select. With Cmd+Shift+Alt a click selects its swatch alone, and a double
-/// click opens its options, without applying it.
+/// folds a group; Shift and Cmd clicks only select. While a gradient stop is armed, and with Alt always, the swatch goes
+/// to the selected stop instead. With Cmd+Shift+Alt a click selects its swatch alone, and a double click opens its
+/// options, without applying it.
 fn activated(app: &mut DesignApp, ui: &Ui, frame: &Frame<'_>, key: &RowKey, clicks: u8) -> Option<Act> {
     if frame.identity == defaults::NO_DOCUMENT {
         // Nothing to apply a default swatch to: a double click opens its options.
@@ -381,6 +398,9 @@ fn activated(app: &mut DesignApp, ui: &Ui, frame: &Frame<'_>, key: &RowKey, clic
             if clicks == 0 && several {
                 // Enter with several rows selected: which one to apply is unclear.
                 app.status(crate::list_select::select_one_to_apply(ui.ctx(), frame.lang));
+            } else if pointer::frame(ui.ctx()).click_mods.alt || gradient_stop::armed(app).is_some() {
+                // A swatch the stop refuses is not applied to the object either.
+                let _ = gradient_stop::take_swatch(app, name);
             } else {
                 let stroke = app.ui.stroke_front;
                 let _ = crate::panels::apply_swatch(app, stroke, name, None);
