@@ -142,6 +142,16 @@ fn section_of(refusal: &str) -> &'static str {
     named.iter().find(|(key, _)| refusal.contains(&format!("`{key}"))).map_or("general", |(_, section)| section)
 }
 
+/// Ends `before`, the dialog the one now open takes the place of.
+fn in_place_of(app: &mut DesignApp, before: Option<Dialog>) {
+    if before.is_none() {
+        return;
+    }
+    let shown = std::mem::replace(&mut app.ui.dialog, before);
+    crate::dialogs::make_way(app);
+    app.ui.dialog = shown;
+}
+
 /// Exports every page with preset `name`, to `path` or where the user says. What stops it, and `review`, open the dialog
 /// with the preset applied instead.
 pub(crate) fn export_at_once(app: &mut DesignApp, name: &str, path: Option<String>, review: bool) -> Result<Value, String> {
@@ -155,13 +165,16 @@ pub(crate) fn export_at_once(app: &mut DesignApp, name: &str, path: Option<Strin
     apply(&mut d, name);
     if review {
         app.ui.dialog = Some(d);
+        in_place_of(app, open);
         return Ok(Value::Null);
     }
     // What can't be used here is looked at first: the file wouldn't be what the preset says.
     if let Err(said) = applied(&app.ui.language, &d, name) {
         let first = d.pdf_presets.get(name).and_then(|row| row.unusable.first()).map(|key| section_of(&format!("`{key}`")));
         d.fields.insert("section".into(), json!(first.unwrap_or("general")));
-        return super::refuse(app, d, said);
+        let refused = super::refuse(app, d, said);
+        in_place_of(app, open);
+        return refused;
     }
     // The preset's own settings, not the dialog's reading of them: the file is then the one a script gets for the
     // preset. And not its name: Try Again repeats this export, whatever has become of the preset since.
@@ -175,13 +188,18 @@ pub(crate) fn export_at_once(app: &mut DesignApp, name: &str, path: Option<Strin
     if let Err(e) = check_export_pdf(&app.session, &params) {
         let message = e.to_string();
         d.fields.insert("section".into(), json!(section_of(&message)));
-        return super::refuse(app, d, message);
+        let refused = super::refuse(app, d, message);
+        in_place_of(app, open);
+        return refused;
     }
     // Missing or modified links are asked about as for the dialog's own export, which goes on from there. A script that
     // names the file is told of them by the export's warnings.
     let d = match if path.is_none() { link_forms::hold_output(app, d) } else { Ok(d) } {
         Ok(d) => d,
-        Err(held) => return held,
+        Err(held) => {
+            in_place_of(app, open);
+            return held;
+        }
     };
     app.ui.dialog = open;
     let request = ExportRequest { command: "file.exportPdf", params, extension: "pdf", dialog: Some(d), files: None, done: Some(super::exported) };

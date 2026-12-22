@@ -118,4 +118,32 @@ mod tests {
         app.run(EXPORT_WITH_PRESET, json!({"name": "PDF/X-4", "review": true})).unwrap();
         assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("pdfExport"));
     }
+
+    /// Export PDF opened by a row ends the dialog that was up as its Cancel does: Preferences puts
+    /// back the interface language it was previewing. An export at once leaves that dialog open.
+    #[test]
+    fn a_row_ends_the_dialog_it_replaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app();
+        let preferences = |app: &mut DesignApp| {
+            app.ui.language = "de".into();
+            app.ui.dialog = Some(crate::dialogs::Dialog::new("preferences", json!({"openedLanguage": "en"})));
+        };
+        let state = |app: &DesignApp| (app.ui.dialog.as_ref().map(|d| d.id.clone()).unwrap_or_default(), app.ui.language.clone());
+
+        preferences(&mut app);
+        app.run(EXPORT_WITH_PRESET, json!({"name": "PDF/X-4", "path": dir.path().join("a.pdf")})).unwrap();
+        app.session.wait_for_exports();
+        assert_eq!(state(&app), ("preferences".into(), "de".into()));
+
+        app.run(EXPORT_WITH_PRESET, json!({"name": "PDF/X-4", "review": true})).unwrap();
+        assert_eq!(state(&app), ("pdfExport".into(), "en".into()));
+
+        preferences(&mut app);
+        let file = json!({"format": "pdfExport", "version": 1, "output": {"conversion": "destination", "destination": "Press Hall 7"}});
+        let base64 = designcraft_engine::cmd::base64_encode(file.to_string().as_bytes());
+        app.run("preset.import", json!({"kind": "pdfExport", "name": "Hall.json", "base64": base64})).unwrap();
+        app.run(EXPORT_WITH_PRESET, json!({"name": "Hall"})).unwrap_err();
+        assert_eq!(state(&app), ("pdfExport".into(), "en".into()));
+    }
 }
