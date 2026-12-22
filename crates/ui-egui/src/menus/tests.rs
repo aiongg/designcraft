@@ -56,6 +56,7 @@ fn the_object_menu_is_in_indesigns_order() {
             "-",
             "Fitting",
             "Content",
+            "Display Performance",
             "-",
             "Effects",
             "object.cornerOptions",
