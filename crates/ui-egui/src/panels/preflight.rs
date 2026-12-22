@@ -27,16 +27,22 @@ pub(crate) const OPTIONS_COMMAND: &str = "app.preflightOptions";
 pub(crate) const PROFILES_COMMAND: &str = "app.defineProfiles";
 pub(crate) const FOR_ALL_COMMAND: &str = "app.preflightForAll";
 
+/// Command `id` as the panel menu's row names it. The parameter tells the row from Quick Apply's pick of the same
+/// command, which Quick Apply runs itself; the commands don't read it.
+pub(crate) fn menu_command(id: &str) -> craft_keymap::CommandRef {
+    craft_keymap::CommandRef::with_params(id, json!({"panel": "preflight"}))
+}
+
 /// The Preflight panel's own menu rows, which the dock shows on its tab strip.
 pub(crate) fn menu_rows() -> Vec<craft_ui_widgets::menu::PanelRow> {
     use craft_ui_widgets::menu::PanelRow;
-    [OPTIONS_COMMAND, PROFILES_COMMAND, FOR_ALL_COMMAND].map(|id| PanelRow::Command(craft_keymap::CommandRef::new(id))).into()
+    [OPTIONS_COMMAND, PROFILES_COMMAND, FOR_ALL_COMMAND].map(|id| PanelRow::Command(menu_command(id))).into()
 }
 
 /// The definitions of [`menu_rows`]'s commands for the board, labelled in `lang`; the app runs them.
 pub(crate) fn menu_defs(lang: &str) -> Vec<craft_keymap::CommandDef> {
-    use craft_keymap::{CommandDef, CommandKind, CommandRef, Dispatch, Scope};
-    let def = |id, label| CommandDef::new(CommandRef::new(id), crate::i18n::tr(lang, label), Scope::app()).with_dispatch(Dispatch::App);
+    use craft_keymap::{CommandDef, CommandKind, Dispatch, Scope};
+    let def = |id, label| CommandDef::new(menu_command(id), crate::i18n::tr(lang, label), Scope::app()).with_dispatch(Dispatch::App);
     vec![
         def(OPTIONS_COMMAND, "Preflight Options…"),
         def(PROFILES_COMMAND, "Define Profiles…"),
