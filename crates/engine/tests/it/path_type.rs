@@ -161,7 +161,8 @@ fn objects_that_take_no_type_on_their_path_say_why() {
     let text = text_frame(&mut s, 340.0, "Hello");
     let locked = line(&mut s, 440.0);
     on(&mut s, "object.lock", &[locked], json!({}));
-    for (id, reason) in [(compound, designcraft_doc::path_type::COMPOUND_PATH), (text, "This object already holds text."), (locked, "This object is locked.")]
+    for (id, reason) in
+        [(compound, designcraft_doc::path_type::COMPOUND_PATH), (text, "This object already holds text."), (locked, "This object is locked.")]
     {
         s.set_tool("selection");
         s.set_tool("typeOnPath");

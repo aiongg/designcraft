@@ -191,7 +191,8 @@ fn targets(s: &Session, p: &Value) -> Result<Vec<ItemId>> {
         }
         None if !st.selection.items.is_empty() => on_paths(&st.selection.items),
         None => {
-            let frame = designcraft_tools::caret_frame(&st.doc, &s.cache, &st.selection).ok_or_else(|| EngineError::Other(NOTHING_SELECTED.into()))?;
+            let frame =
+                designcraft_tools::caret_frame(&st.doc, &s.cache, &st.selection).ok_or_else(|| EngineError::Other(NOTHING_SELECTED.into()))?;
             on_paths(&[frame])
         }
     };

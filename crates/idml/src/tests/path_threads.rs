@@ -27,7 +27,8 @@ fn threaded(on_path: &str) -> Document {
     let story = format!(
         r#"<idPkg:Story {NS}><Story Self="s"><ParagraphStyleRange><CharacterStyleRange><Content>Before</Content><Br/><Table Self="tb"><Row Self="r0" Name="0"/><Column Self="c0" Name="0"/><Cell Self="ce" Name="0:0"/></Table></CharacterStyleRange></ParagraphStyleRange></Story></idPkg:Story>"#
     );
-    let designmap = format!(r#"<Document {NS} Self="d"><idPkg:Story src="Stories/Story_s.xml"/><idPkg:Spread src="Spreads/Spread_sp.xml"/></Document>"#);
+    let designmap =
+        format!(r#"<Document {NS} Self="d"><idPkg:Story src="Stories/Story_s.xml"/><idPkg:Spread src="Spreads/Spread_sp.xml"/></Document>"#);
     import_idml(&zip_files(&[("designmap.xml", &designmap), ("Spreads/Spread_sp.xml", &spread), ("Stories/Story_s.xml", &story)])).unwrap()
 }
 

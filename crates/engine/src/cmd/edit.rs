@@ -791,9 +791,7 @@ pub(crate) fn report_tables_as_text(result: &mut Value, n: usize) {
 /// Whether `story` is type on a path in every frame it runs through, so that none can hold a table.
 /// In a thread with an ordinary frame a table moves on to that frame.
 pub(crate) fn story_on_path(doc: &designcraft_doc::Document, story: designcraft_doc::StoryId) -> bool {
-    doc.story(story).is_some_and(|st| {
-        !st.frames.is_empty() && st.frames.iter().all(|&id| is_path_text(doc, id))
-    })
+    doc.story(story).is_some_and(|st| !st.frames.is_empty() && st.frames.iter().all(|&id| is_path_text(doc, id)))
 }
 
 /// Whether `id` is type on a path.

@@ -20,8 +20,9 @@ use designcraft_geom::{Affine, Point, Rect, Vec2};
 use serde_json::json;
 
 use crate::{
-    Action, Cursor, Mods, Overlay, OverlayRole, PointerEvent, PointerKind, Tool, ToolContext, ToolKey, frame::snapped_drag_rect, rect_json,
-    spread_json,
+    Action, Cursor, Mods, Overlay, OverlayRole, PointerEvent, PointerKind, Tool, ToolContext, ToolKey,
+    frame::snapped_drag_rect,
+    rect_json, spread_json,
     type_frame::{self, FrameGesture},
 };
 

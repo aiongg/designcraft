@@ -41,7 +41,8 @@ fn unknown_options_of_type_on_a_path_are_reported() {
     let story = format!(
         r#"<idPkg:Story {ns}><Story Self="s"><ParagraphStyleRange><CharacterStyleRange><Content>Along</Content></CharacterStyleRange></ParagraphStyleRange></Story></idPkg:Story>"#
     );
-    let designmap = format!(r#"<Document {ns} Self="d"><idPkg:Story src="Stories/Story_s.xml"/><idPkg:Spread src="Spreads/Spread_sp.xml"/></Document>"#);
+    let designmap =
+        format!(r#"<Document {ns} Self="d"><idPkg:Story src="Stories/Story_s.xml"/><idPkg:Spread src="Spreads/Spread_sp.xml"/></Document>"#);
     let files = [("designmap.xml", designmap.as_str()), ("Spreads/Spread_sp.xml", &spread), ("Stories/Story_s.xml", &story)];
     let r = import_idml_report(&zip_files(&files), &|_| None).unwrap();
     assert_eq!(options(&r.document), PathType { to_path: PathSide::Top, ..Default::default() });

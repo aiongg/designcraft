@@ -106,7 +106,8 @@ fn thread(s: &mut Session, p: &Value) -> Result<Value> {
     let out = s.edit(|d, sel| {
         let mut new_frame = || -> Result<ItemId> {
             if let Some((page, frame, dx)) = at.and_then(|at| parent_text_frame_at(d, sr, at)) {
-                return primary_frame::fill_on_page(d, page, (frame, dx))?.ok_or_else(|| bad("text.thread", "the parent's frame is already on the page"));
+                return primary_frame::fill_on_page(d, page, (frame, dx))?
+                    .ok_or_else(|| bad("text.thread", "the parent's frame is already on the page"));
             }
             let r = rect.or_else(|| click_frame_rect(d, sr, at?)).ok_or_else(|| bad("text.thread", "give two of from, to and rect"))?;
             if d.layer(layer).is_none_or(|l| l.locked || !l.visible) {
@@ -136,7 +137,10 @@ fn thread(s: &mut Session, p: &Value) -> Result<Value> {
         let frames: Vec<u64> = std::iter::once(joined.0).chain(flowed.iter().map(|f| f.0)).collect();
         *sel = Selection::items(vec![joined]);
         let left = characters_left(d, sid);
-        Ok((sid, json!({"story": sid.0, "from": from.0, "to": to.0, "frames": frames, "overset": left > 0, "charactersLeft": left, "pagesAdded": pages})))
+        Ok((
+            sid,
+            json!({"story": sid.0, "from": from.0, "to": to.0, "frames": frames, "overset": left > 0, "charactersLeft": left, "pagesAdded": pages}),
+        ))
     });
     let (sid, out) = out?;
     if mode == FlowMode::Fixed {

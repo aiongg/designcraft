@@ -3058,8 +3058,22 @@ struct BreakInput<'a> {
 }
 
 fn choose_paragraph_breaks(input: BreakInput<'_>) -> Vec<Break> {
-    let BreakInput { text, glyphs, hyphens, props: pp, tabs, slots, column: col, drop_cap, line_no, col_first_line, rtl, has_tabs, spacing, one_line } =
-        input;
+    let BreakInput {
+        text,
+        glyphs,
+        hyphens,
+        props: pp,
+        tabs,
+        slots,
+        column: col,
+        drop_cap,
+        line_no,
+        col_first_line,
+        rtl,
+        has_tabs,
+        spacing,
+        one_line,
+    } = input;
     let whole_words = one_line.then(|| on_path::whole_words(glyphs));
     let (glyphs, hyphens) = whole_words.as_ref().map_or((glyphs, hyphens), |(glyphs, hyphens)| (glyphs.as_slice(), hyphens.as_slice()));
     let width = |j: usize| -> f64 {

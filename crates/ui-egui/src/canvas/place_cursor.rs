@@ -134,8 +134,7 @@ pub(super) fn draw_loaded_text_preview(app: &DesignApp, painter: &egui::Painter,
     if !preview.is_empty() {
         let text_rect = Rect::from_min_max(pos2(r.min.x + 6.0, badge.max.y + 5.0), r.max - vec2(6.0, 6.0));
         if text_rect.is_positive() {
-            let galley =
-                painter.fonts_mut(|f| f.layout(preview.to_owned(), egui::FontId::proportional(10.0), t.text, text_rect.width().max(1.0)));
+            let galley = painter.fonts_mut(|f| f.layout(preview.to_owned(), egui::FontId::proportional(10.0), t.text, text_rect.width().max(1.0)));
             painter.with_clip_rect(text_rect).galley(text_rect.min, galley, t.text);
         }
     }
@@ -210,7 +209,9 @@ pub(super) fn flow_mode_notice(app: &mut DesignApp, ctx: &egui::Context) {
 /// What a click or drag with loaded text placed, as sentences for the status line and the live region.
 pub(crate) fn text_placed_message(lang: &str, frames: usize, pages: usize, left: usize, from_first_frame: bool) -> String {
     use crate::i18n::tr;
-    let counted = |one: &'static str, many: &'static str, n: usize| if n == 1 { tr(lang, one).to_owned() } else { tr(lang, many).replace("{n}", &n.to_string()) };
+    let counted = |one: &'static str, many: &'static str, n: usize| {
+        if n == 1 { tr(lang, one).to_owned() } else { tr(lang, many).replace("{n}", &n.to_string()) }
+    };
     let mut said = Vec::new();
     if from_first_frame {
         said.push(tr(lang, "Placed from the first frame of the thread.").to_owned());

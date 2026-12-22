@@ -388,7 +388,18 @@ impl TextFrameOptions {
                 }
             )*};
         }
-        follow!(columns, columns_kind, gutter, column_width, column_max_width, balance_columns, inset, vertical_justification, vj_paragraph_spacing_limit, ignore_wrap);
+        follow!(
+            columns,
+            columns_kind,
+            gutter,
+            column_width,
+            column_max_width,
+            balance_columns,
+            inset,
+            vertical_justification,
+            vj_paragraph_spacing_limit,
+            ignore_wrap
+        );
         changed
     }
 

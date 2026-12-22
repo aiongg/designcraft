@@ -86,10 +86,7 @@ fn known_value<T: Default>(tp: &craft_idml::model::TextPath, name: &str, read: f
 fn thread_names(item: &craft_idml::model::PageItem, text_path: Option<&craft_idml::model::TextPath>) -> (String, String) {
     let named = |key: &str| text_path.and_then(|tp| tp.values.get(key)).filter(|name| *name != "n");
     let or_none = |name: Option<&str>| name.unwrap_or("n").to_string();
-    (
-        or_none(named("PreviousTextFrame").or_else(|| item.previous_text_frame())),
-        or_none(named("NextTextFrame").or_else(|| item.next_text_frame())),
-    )
+    (or_none(named("PreviousTextFrame").or_else(|| item.previous_text_frame())), or_none(named("NextTextFrame").or_else(|| item.next_text_frame())))
 }
 
 impl<'r> Importer<'r> {

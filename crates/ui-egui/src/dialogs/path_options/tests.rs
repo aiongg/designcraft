@@ -52,7 +52,10 @@ fn the_form_previews_the_edited_options_and_ok_is_one_step() {
     let (mut h, id) = dialog_over(json!({"start": 40.123, "end": 300, "align": "center", "effect": "skew", "spacing": 3}));
     let (before, steps) = (options(&h, id), kit::undo_steps(&h));
     let d = kit::draft(&h);
-    assert_eq!((d.s("effect"), d.s("align"), d.s("toPath"), d.s("spacing"), d.b("flip")), ("skew".into(), "center".into(), "center".into(), "3".into(), false));
+    assert_eq!(
+        (d.s("effect"), d.s("align"), d.s("toPath"), d.s("spacing"), d.b("flip")),
+        ("skew".into(), "center".into(), "center".into(), "3".into(), false)
+    );
     assert_eq!(brackets(&h), texts("40.12", "300"));
     assert!(!kit::shows(&h, "Id"));
     for reopened in [false, true] {

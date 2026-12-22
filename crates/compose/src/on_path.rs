@@ -1,8 +1,8 @@
 //! Type on a path: the one line a path frame holds, and where it lies along the path.
 
 use designcraft_doc::{Document, Item, PathAlign, PathEffect, PathSide, PathType, Story, TextFrameOptions};
-use designcraft_geom::warp::PathWarp;
 use designcraft_geom::kurbo::ParamCurveArea as _;
+use designcraft_geom::warp::PathWarp;
 use designcraft_geom::{Affine, BezPath, Point, Rect, Shape as _, Vec2};
 
 use crate::breaker::{self, Spacing};
@@ -101,8 +101,9 @@ fn cuts_word(text: &str, rest: &[Glyph], line: &[Glyph], spacing: &Spacing, meas
 /// Whether a line of type on a path goes in its frame: the first one does, unless it cuts a word
 /// ([`cuts_word`]) or refers to a footnote the frame has no room for.
 pub(crate) fn fit_line(input: LineFitInput<'_>) -> LineFit {
-    let LineFitInput { doc, story, cols, opts, out, cur, notes, frame, column, line_glyphs, baseline, descent, carry, rest, measure, spacing, .. } =
-        input;
+    let LineFitInput {
+        doc, story, cols, opts, out, cur, notes, frame, column, line_glyphs, baseline, descent, carry, rest, measure, spacing, ..
+    } = input;
     let line_notes = if notes.active() { notes.refs_in(line_glyphs) } else { Vec::new() };
     let width = notes.area(&cols[cur.fi], cur.col).map_or(0.0, |r| r.width());
     let reserve = notes.reserve(doc, NoteColumn { frame_index: cur.fi, column_index: cur.col, width, frame }, &line_notes, opts);

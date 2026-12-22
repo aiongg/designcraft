@@ -319,7 +319,13 @@ fn run_keys(app: &mut DesignApp, ctx: &egui::Context, keys: Keys, typing: bool) 
     }
     // Esc with no shortcut of its own goes back to the Selection tool. With the place cursor loaded
     // the canvas takes it: it drops the current item only.
-    if keys.escape && !place_cursor_loaded(app) && !typing && app.session.tool_id() != "selection" && !app.session.tool_busy() && app.ui.flyout.is_none() {
+    if keys.escape
+        && !place_cursor_loaded(app)
+        && !typing
+        && app.session.tool_id() != "selection"
+        && !app.session.tool_busy()
+        && app.ui.flyout.is_none()
+    {
         app.select_tool("selection");
     }
 }

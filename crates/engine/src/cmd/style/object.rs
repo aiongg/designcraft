@@ -240,7 +240,12 @@ fn text_frame_param(
         {
             return Err(bad(cmd, "a text frame's columnMaxWidth must be at least its columnWidth"));
         }
-        let lengths = [("gutter", o.gutter), ("columnWidth", o.column_width), ("columnMaxWidth", widest), ("vjParagraphSpacingLimit", o.vj_paragraph_spacing_limit)];
+        let lengths = [
+            ("gutter", o.gutter),
+            ("columnWidth", o.column_width),
+            ("columnMaxWidth", widest),
+            ("vjParagraphSpacingLimit", o.vj_paragraph_spacing_limit),
+        ];
         let mut lengths = lengths.into_iter().filter(|(k, _)| given(k)).map(|(_, v)| v).chain(o.inset.into_iter().filter(|_| given("inset")));
         if !lengths.all(|v| v.is_finite() && (0.0..=15552.0).contains(&v)) {
             return Err(bad(cmd, "a text frame's gutter, widths and insets must be 0–15552 pt"));

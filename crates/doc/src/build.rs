@@ -733,13 +733,7 @@ impl Document {
 
     /// [`Self::insert_pages`] with the size, margins and columns of page `like` (`None`: those of
     /// the page before the new ones).
-    pub fn insert_pages_like(
-        &mut self,
-        after: Option<usize>,
-        count: usize,
-        parent: Option<SpreadId>,
-        like: Option<usize>,
-    ) -> Result<Vec<PageId>> {
+    pub fn insert_pages_like(&mut self, after: Option<usize>, count: usize, parent: Option<SpreadId>, like: Option<usize>) -> Result<Vec<PageId>> {
         if count == 0 {
             return Ok(vec![]);
         }

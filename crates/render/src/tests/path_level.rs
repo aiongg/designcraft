@@ -1,7 +1,7 @@
 //! Type on a path drawn as a level of its own.
 
 use super::*;
-use designcraft_doc::{Item, ItemId, PathSide, PathType, SpreadRef, Stroke, Story, StoryId, TextFrame};
+use designcraft_doc::{Item, ItemId, PathSide, PathType, SpreadRef, Story, StoryId, Stroke, TextFrame};
 use designcraft_geom::{Point, shapes};
 
 /// Type aligned to the top of its path's stroke stands there with an effect on the text alone too,
@@ -34,5 +34,8 @@ fn type_with_a_shadow_stays_on_the_side_of_the_stroke() {
     assert!(top.len() > 4 && top.iter().all(|y| *y < 282), "{top:?} is not above the stroke");
     // The shadow lies right behind the letters: it only darkens the rows at their edges.
     let with_shadow = rows(true);
-    assert!(with_shadow[0].abs_diff(top[0]) <= 1 && with_shadow[with_shadow.len() - 1].abs_diff(top[top.len() - 1]) <= 1, "{with_shadow:?}, not {top:?}");
+    assert!(
+        with_shadow[0].abs_diff(top[0]) <= 1 && with_shadow[with_shadow.len() - 1].abs_diff(top[top.len() - 1]) <= 1,
+        "{with_shadow:?}, not {top:?}"
+    );
 }

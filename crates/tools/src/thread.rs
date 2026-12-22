@@ -214,9 +214,7 @@ pub fn refuses_text(doc: &Document, id: ItemId) -> Option<&'static str> {
 pub fn parent_text_frame_at(doc: &Document, sr: SpreadRef, p: Point) -> Option<(usize, ItemId, f64)> {
     let SpreadRef::Doc(si) = sr else { return None };
     let pi = doc.spread(sr)?.page_at_x(p.x)?;
-    let found = parent_text_frames(doc, sr, pi)
-        .into_iter()
-        .find(|s| s.item.bounds().contains(p - designcraft_geom::Vec2::new(s.dx, 0.0)))?;
+    let found = parent_text_frames(doc, sr, pi).into_iter().find(|s| s.item.bounds().contains(p - designcraft_geom::Vec2::new(s.dx, 0.0)))?;
     Some((doc.first_page_of_spread(si).saturating_add(pi), found.item.id, found.dx))
 }
 

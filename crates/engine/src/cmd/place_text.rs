@@ -678,14 +678,7 @@ fn set_parent_frames(
 /// Set frames on document page `page`, threaded after `prev`, which moves on to the last, and
 /// list them in `made`: after a frame that overrides a parent's text frame an override of the
 /// parent's frame here, so that it does not show under one of another kind, else as `flow` says.
-fn flow_onto_page(
-    d: &mut Document,
-    page: usize,
-    flow: Flow,
-    prev: &mut designcraft_doc::ItemId,
-    made: &mut Vec<Made>,
-    cmd: &str,
-) -> Result<()> {
+fn flow_onto_page(d: &mut Document, page: usize, flow: Flow, prev: &mut designcraft_doc::ItemId, made: &mut Vec<Made>, cmd: &str) -> Result<()> {
     let (si, pi) = d.page_loc(page).ok_or_else(|| bad(cmd, "no such page"))?;
     let left_out = d.page(page).map(|p| p.overridden.clone());
     if let Some(frame) = super::primary_frame::continue_on_page(d, page, *prev)? {
@@ -1114,7 +1107,9 @@ pub(super) fn place_text(
             // Text placed into a cell oversets the cell, not the story around its table.
             let cell_overset = t.cell.is_some_and(|c| {
                 let cs = designcraft_compose::compose_story(d, sid, &Default::default());
-                d.story(sid).and_then(|st| st.find_table(c.table)).is_some_and(|t| crate::cmd::table::overset_owners(&cs, t).contains(&(c.row, c.col)))
+                d.story(sid)
+                    .and_then(|st| st.find_table(c.table))
+                    .is_some_and(|t| crate::cmd::table::overset_owners(&cs, t).contains(&(c.row, c.col)))
             });
             let overset = cell_overset || fit(d, sid).0.is_some();
             let mut out = json!({"story": sid.0, "pagesAdded": pages, "overset": overset, "warnings": warnings});

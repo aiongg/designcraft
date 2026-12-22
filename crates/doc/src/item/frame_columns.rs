@@ -148,7 +148,9 @@ mod tests {
     fn hostile_widths_keep_the_count_within_its_limits() {
         for kind in [ColumnsKind::FixedWidth, ColumnsKind::FlexibleWidth] {
             for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -50.0, 0.0, 1e-300, 1e300] {
-                for o in [options(kind, bad, 100.0, 10.0), options(kind, 100.0, bad, 10.0), options(kind, 100.0, 200.0, bad), options(kind, bad, bad, bad)] {
+                for o in
+                    [options(kind, bad, 100.0, 10.0), options(kind, 100.0, bad, 10.0), options(kind, 100.0, 200.0, bad), options(kind, bad, bad, bad)]
+                {
                     for measure in [300.0, bad] {
                         assert!(o.column_count_for(measure).is_none_or(|n| (1..=MAX_COLUMNS).contains(&n)), "{o:?} in {measure}");
                     }

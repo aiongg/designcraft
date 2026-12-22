@@ -69,8 +69,7 @@ pub(super) fn parent_frames_on_page(d: &Document, page: usize, before: ItemId) -
     let shown = designcraft_tools::thread::parent_text_frames(d, SpreadRef::Doc(si), pi);
     let same_page = d.page_of_item(before) == Some(page);
     let after = if same_page { thread.iter().position(|f| *f == from.id).map_or(thread.len(), |i| i + 1) } else { 0 };
-    let threaded: Vec<_> =
-        thread.iter().skip(after).filter_map(|f| shown.iter().find(|s| s.item.id == *f)).map(|s| (s.item.id, s.dx)).collect();
+    let threaded: Vec<_> = thread.iter().skip(after).filter_map(|f| shown.iter().find(|s| s.item.id == *f)).map(|s| (s.item.id, s.dx)).collect();
     if same_page || !threaded.is_empty() {
         return Some(threaded);
     }

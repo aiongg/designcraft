@@ -592,12 +592,11 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
             let before = source.file_link().and_then(|(_, before)| before);
             let options = merge_text_options(p, entry);
             let (loaded_text, item_warnings) =
-                crate::cmd::place_text::prepare_loaded_text(s, &options, (&source.name, &source.bytes), link_path, before, None, "place.load").map_err(
-                    |e| match e {
+                crate::cmd::place_text::prepare_loaded_text(s, &options, (&source.name, &source.bytes), link_path, before, None, "place.load")
+                    .map_err(|e| match e {
                         EngineError::BadParams { cmd, msg } => EngineError::BadParams { cmd, msg: format!("{}: {msg}", source.name) },
                         other => bad("place.load", format!("{}: {other}", source.name)),
-                    },
-                )?;
+                    })?;
             if sources.len() > 1 {
                 warnings.extend(item_warnings.into_iter().map(|w| format!("{}: {w}", source.name)));
             } else {

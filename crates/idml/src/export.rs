@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use designcraft_color::{Color, ColorType, GradientKind, SwatchValue, swatch};
 use designcraft_doc::{
-    CharAttrs, CharFormat, ColumnsKind, Content, Document, Item, ItemId, ListType, PageSide, ParaAttrs, ParaFormat, Rule, Shape, SpanColumns, Spread, Story,
-    TextFrameOptions, story as st,
+    CharAttrs, CharFormat, ColumnsKind, Content, Document, Item, ItemId, ListType, PageSide, ParaAttrs, ParaFormat, Rule, Shape, SpanColumns, Spread,
+    Story, TextFrameOptions, story as st,
 };
 use designcraft_geom::{Affine, PathData};
 
@@ -148,9 +148,8 @@ impl<'a> Ex<'a> {
         };
         ex.assign_swatch_ids();
         for s in d.stories.values().filter(|s| s.frames.len() > 1) {
-            let on_path = |id: ItemId| {
-                d.item(id).or_else(|| d.anchored_item(id)).and_then(Item::text_frame).is_some_and(|t| t.options.path.is_some())
-            };
+            let on_path =
+                |id: ItemId| d.item(id).or_else(|| d.anchored_item(id)).and_then(Item::text_frame).is_some_and(|t| t.options.path.is_some());
             // The `Self` that `TextPath::to_el` gives the text of a path object.
             let names: Vec<String> = s.frames.iter().map(|f| if on_path(*f) { format!("{}tp", uid(f.0)) } else { uid(f.0) }).collect();
             for (i, f) in s.frames.iter().enumerate() {

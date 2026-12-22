@@ -368,8 +368,7 @@ fn hand_pan(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::Response, xf: &
     let alt_hand_id = egui::Id::unique(("canvas_alt_hand", app.pane));
     let mut alt_hand: bool = ui.data(|d| d.get_temp(alt_hand_id)).unwrap_or(false);
     // With Cmd (Ctrl elsewhere) too, the press is for a frame: on one, the drag copies it.
-    let (press, alt, primary_down) =
-        ui.input(|i| (i.pointer.primary_pressed(), i.modifiers.alt && !i.modifiers.command, i.pointer.primary_down()));
+    let (press, alt, primary_down) = ui.input(|i| (i.pointer.primary_pressed(), i.modifiers.alt && !i.modifiers.command, i.pointer.primary_down()));
     if press && alt && wants_text && !tool_drag && !menu_open && resp.hovered() {
         alt_hand = true;
     }

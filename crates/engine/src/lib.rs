@@ -1788,8 +1788,7 @@ impl Session {
         let Some(st) = self.active() else { return };
         // Drop the holds no state shows any more: a redo branch an edit threw away, steps that
         // fell off the history.
-        let states: Vec<&Document> =
-            st.history.undo.iter().chain(&st.history.redo).map(|e| &*e.doc).chain([&*st.doc]).chain(before).collect();
+        let states: Vec<&Document> = st.history.undo.iter().chain(&st.history.redo).map(|e| &*e.doc).chain([&*st.doc]).chain(before).collect();
         let mut reachable: std::collections::HashMap<StoryId, Vec<Vec<usize>>> = std::collections::HashMap::new();
         let keep: Vec<bool> = st
             .reflow_holds

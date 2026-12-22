@@ -250,10 +250,9 @@ fn a_cmd_press_beside_the_frames_selects_and_rotates_as_with_other_tools() {
     s.set_tool("type");
     let before = doc(&s);
     // Nothing under the press, or only a locked layer: a marquee, never a new text frame.
-    for (from, to, want) in [
-        (Point::new(480.0, 90.0), Point::new(90.0, 310.0), vec![a, b]),
-        (Point::new(400.0, 420.0), Point::new(500.0, 480.0), vec![]),
-    ] {
+    for (from, to, want) in
+        [(Point::new(480.0, 90.0), Point::new(90.0, 310.0), vec![a, b]), (Point::new(400.0, 420.0), Point::new(500.0, 480.0), vec![])]
+    {
         click(&mut s, Point::new(200.0, 150.0), PLAIN);
         assert!(s.doc().unwrap().selection.text.is_some());
         drag_and_release(&mut s, from, to, CMD);

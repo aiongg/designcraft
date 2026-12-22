@@ -521,7 +521,8 @@ pub fn apply_view_request(app: &mut DesignApp, p: &Value) {
         }
     }
     // Scroll only as far as it takes to bring the top-left of a canvas rectangle into view.
-    if let (Some([x, y]), Some(rect)) = (p.get("reveal").and_then(Value::as_array).and_then(|a| Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?])), app.canvas_rect)
+    if let (Some([x, y]), Some(rect)) =
+        (p.get("reveal").and_then(Value::as_array).and_then(|a| Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?])), app.canvas_rect)
         && let Some(v) = app.view_mut()
     {
         const MARGIN_PX: f64 = 24.0;

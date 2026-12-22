@@ -39,7 +39,8 @@ fn dashes_and_dots_stay_on_the_solid_rule() {
     // A hairline down an endless frame doesn't take a segment per point.
     let tall = [Rect::new(0.0, 0.0, 100.0, 1e9), Rect::new(110.0, 0.0, 200.0, 1e9)];
     for kind in [ColumnRuleType::Dashed, ColumnRuleType::Dotted] {
-        let o = TextFrameOptions { column_rule_weight: 1e-3, column_rule_type: kind, column_rule_length: ColumnRuleLength::Column, ..Default::default() };
+        let o =
+            TextFrameOptions { column_rule_weight: 1e-3, column_rule_type: kind, column_rule_length: ColumnRuleLength::Column, ..Default::default() };
         assert!((2..100_000).contains(&column_rule_rects(&tall, &[], &o).len()));
     }
 }

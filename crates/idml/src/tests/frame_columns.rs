@@ -53,7 +53,9 @@ fn a_rule_as_long_as_the_columns_is_reported() {
 #[test]
 fn a_bad_maximum_width_leaves_a_usable_frame() {
     for bad in ["NaN", "inf", "-5", "1e300", "wide", ""] {
-        let pref = format!(r#"<TextFramePreference TextColumnCount="3" UseFlexibleColumnWidth="true" TextColumnFixedWidth="80" TextColumnMaxWidth="{bad}"/>"#);
+        let pref = format!(
+            r#"<TextFramePreference TextColumnCount="3" UseFlexibleColumnWidth="true" TextColumnFixedWidth="80" TextColumnMaxWidth="{bad}"/>"#
+        );
         let d = inset_fixture(&pref, "");
         let o = &d.spreads[0].items[0].text_frame().unwrap().options;
         assert_eq!((o.columns, o.columns_kind), (3, ColumnsKind::FlexibleWidth), "{bad}: the file's count stays");

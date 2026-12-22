@@ -1293,9 +1293,7 @@ fn loaded_drag_makes_a_frame_of_that_size_and_shift_autoflows() {
     let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Up, p1.x, p1.y).with_mods(shift));
     assert_eq!(
         a,
-        thread_exec(
-            serde_json::json!({"from": td.a.0, "rect": [320.0, 560.0, 470.0, 700.0], "spread": {"kind": "doc", "index": 0}, "flow": "auto"})
-        )
+        thread_exec(serde_json::json!({"from": td.a.0, "rect": [320.0, 560.0, 470.0, 700.0], "spread": {"kind": "doc", "index": 0}, "flow": "auto"}))
     );
     assert_eq!(t.cursor(&cx, td.at(500.0, 700.0), Mods::default()), Cursor::Arrow, "autoflow unloads");
 }
@@ -2919,7 +2917,8 @@ fn the_selection_tool_drags_a_path_type_bracket_along_its_path() {
     let mut t = create("selection");
     // Both brackets drawn across the path at 140 and 400 (a line and a tick each), and the mark halfway.
     let o = t.overlays(&cx);
-    let xs: Vec<f64> = o.iter().filter_map(|o| if let Overlay::Line { a, b, .. } = o { (a.x == b.x).then_some((a.x - off.x).round()) } else { None }).collect();
+    let xs: Vec<f64> =
+        o.iter().filter_map(|o| if let Overlay::Line { a, b, .. } = o { (a.x == b.x).then_some((a.x - off.x).round()) } else { None }).collect();
     assert_eq!(xs, [140.0, 400.0, 270.0], "{o:?}");
     assert_eq!(t.cursor(&cx, at(140.0, 300.0), Mods::default()), Cursor::PathBracket);
     assert_ne!(t.cursor(&cx, at(250.0, 300.0), Mods::default()), Cursor::PathBracket);
@@ -4051,13 +4050,22 @@ fn place_gun_text_click_drag_frame_and_keys() {
 
     // Clicking a text frame, unassigned frame, or incompatible item passes its id so the engine
     // places into eligible targets and rejects graphic/non-enclosing targets without consuming the queue.
-    assert_eq!(click(&mut t, 100.0, 100.0, Mods::default()), vec![Action::Exec("place.drop".into(), serde_json::json!({"frame": tf.0, "flow": "manual"}))]);
+    assert_eq!(
+        click(&mut t, 100.0, 100.0, Mods::default()),
+        vec![Action::Exec("place.drop".into(), serde_json::json!({"frame": tf.0, "flow": "manual"}))]
+    );
     assert_eq!(
         click(&mut t, 250.0, 100.0, Mods { shift: true, ..Mods::default() }),
         vec![Action::Exec("place.drop".into(), serde_json::json!({"frame": unassigned.0, "flow": "auto"}))]
     );
-    assert_eq!(click(&mut t, 400.0, 100.0, Mods::default()), vec![Action::Exec("place.drop".into(), serde_json::json!({"frame": graphic.0, "flow": "manual"}))]);
-    assert_eq!(click(&mut t, 150.0, 220.0, Mods::default()), vec![Action::Exec("place.drop".into(), serde_json::json!({"frame": line.0, "flow": "manual"}))]);
+    assert_eq!(
+        click(&mut t, 400.0, 100.0, Mods::default()),
+        vec![Action::Exec("place.drop".into(), serde_json::json!({"frame": graphic.0, "flow": "manual"}))]
+    );
+    assert_eq!(
+        click(&mut t, 150.0, 220.0, Mods::default()),
+        vec![Action::Exec("place.drop".into(), serde_json::json!({"frame": line.0, "flow": "manual"}))]
+    );
     // Clicking genuinely empty canvas places at the click point.
     let spread = spread_json(SpreadRef::Doc(0));
     let out = click(&mut t, 120.0, 320.0, Mods::default());
@@ -4079,7 +4087,10 @@ fn place_gun_text_click_drag_frame_and_keys() {
     let out = t.pointer(&cx, &PointerEvent::new(PointerKind::Up, p1.x, p1.y));
     assert_eq!(
         out,
-        vec![Action::Exec("place.drop".into(), serde_json::json!({"spread": spread, "x": 80.0, "y": 280.0, "flow": "manual", "rect": [80.0, 280.0, 280.0, 400.0]}))]
+        vec![Action::Exec(
+            "place.drop".into(),
+            serde_json::json!({"spread": spread, "x": 80.0, "y": 280.0, "flow": "manual", "rect": [80.0, 280.0, 280.0, 400.0]})
+        )]
     );
 
     // A thin drag past 3px but <= PLACE_DRAG_MIN previews the column click frame and omits `rect`.

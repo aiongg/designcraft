@@ -269,9 +269,8 @@ fn text_frame(s: &mut Session, page: usize, text: &str) -> (Value, StoryId) {
     let d = doc(s);
     let (si, pi) = d.page_loc(page).unwrap();
     let x = d.spreads[si].pages[pi].x + 72.0;
-    let r = s
-        .execute("frame.create", &json!({"spread": si, "rect": [x, 72, x + 200.0, 200], "content": "text", "text": text, "caret": false}))
-        .unwrap();
+    let r =
+        s.execute("frame.create", &json!({"spread": si, "rect": [x, 72, x + 200.0, 200], "content": "text", "text": text, "caret": false})).unwrap();
     (r["id"].clone(), StoryId(r["story"].as_u64().unwrap()))
 }
 
@@ -339,7 +338,8 @@ fn threading_an_empty_frame_on_a_new_page_removes_no_page() {
     let primary = doc(&s).settings.primary_story.unwrap();
     let last = doc(&s).story(primary).unwrap().frames[0];
     s.execute("layout.pages.insert", &json!({"after": 0, "parent": null})).unwrap();
-    let frame = s.execute("frame.create", &json!({"spread": 1, "rect": [72, 72, 272, 200], "content": "text", "caret": false})).unwrap()["id"].clone();
+    let frame =
+        s.execute("frame.create", &json!({"spread": 1, "rect": [72, 72, 272, 200], "content": "text", "caret": false})).unwrap()["id"].clone();
     s.execute("text.thread", &json!({"from": last.0, "to": frame})).unwrap();
     // The empty story joins the other one, which is the primary story from then on.
     let sid = doc(&s).settings.primary_story.unwrap();

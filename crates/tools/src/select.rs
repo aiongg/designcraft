@@ -2252,7 +2252,9 @@ impl Tool for SelectionTool {
                     },
                 ]
             }
-            Drag::None | Drag::Bracket { .. } | Drag::Centre(_) if !self.free => cx.selection.items.iter().flat_map(|id| path_marks::overlays(cx, *id)).collect(),
+            Drag::None | Drag::Bracket { .. } | Drag::Centre(_) if !self.free => {
+                cx.selection.items.iter().flat_map(|id| path_marks::overlays(cx, *id)).collect()
+            }
             _ => vec![],
         };
         // The loaded text cursor places text: the frame's corners aren't edited meanwhile.
@@ -2296,12 +2298,7 @@ impl Tool for SelectionTool {
         {
             return handle_cursor(h);
         }
-        if mods.alt
-            && !self.direct
-            && !self.free
-            && self.loaded.is_none()
-            && on_anchored_picture(cx, p)
-        {
+        if mods.alt && !self.direct && !self.free && self.loaded.is_none() && on_anchored_picture(cx, p) {
             return Cursor::Hand;
         }
         if self.direct {

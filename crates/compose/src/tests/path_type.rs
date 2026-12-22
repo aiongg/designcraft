@@ -5,7 +5,14 @@ use designcraft_doc::PathType;
 use designcraft_geom::{PathData, SubPath};
 
 /// `text` on the polyline `corners` of a document of `revision`.
-pub(super) fn on_path(text: &str, para: ParaAttrs, corners: &[Point], closed: bool, brackets: PathType, revision: u32) -> (Document, StoryId, ItemId) {
+pub(super) fn on_path(
+    text: &str,
+    para: ParaAttrs,
+    corners: &[Point],
+    closed: bool,
+    brackets: PathType,
+    revision: u32,
+) -> (Document, StoryId, ItemId) {
     let (mut d, sid, id) = doc_with(text, Rect::new(0.0, 0.0, 200.0, 100.0), para);
     d.settings.composition_revision = revision;
     put_on_path(&mut d, id, corners, closed, brackets);

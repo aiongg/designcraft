@@ -156,9 +156,7 @@ impl Tool for PlaceGun {
                 let click = (ev.pos - a).hypot() < cx.tol(3.0);
                 // A click on a table cell places into the cell; a drag from one draws a frame on
                 // the page as anywhere else. A cell takes no loaded text: the engine says so.
-                if click
-                    && let Some(cell) = cell_drop_at(cx, a)
-                {
+                if click && let Some(cell) = cell_drop_at(cx, a) {
                     return vec![Action::Exec(
                         "place.drop".into(),
                         json!({"story": cell.story.0, "table": cell.table, "row": cell.row, "col": cell.col, "pos": cell.pos}),

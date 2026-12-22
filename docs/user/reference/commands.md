@@ -1368,7 +1368,7 @@ How to read an entry:
 **Place…** · menu: File · shortcut: `Cmd+D`
 
 ```text
-{path?|base64?, name?, embed? (keep the file's bytes in the document; default: a graphic placed from a path links to its file, base64 bytes and the web always embed), frame?: id (place into), spread?, x?, y?, width?: finite number > 0 (null: absent), height? (video/audio), pdfPage?: n (1-based, Image Import Options), pdfCrop?: crop|art|trim|bleed|media|contentVisible|contentAll (the box the graphic shows; `width` is the whole page's), loadCursor? (with no frame to fill and no x/y, an image loads into the place cursor, as File › Place), append? (with loadCursor: queue the image after those already loaded instead of replacing them), layoutPage?: n (IDML / .designcraft: that page's objects as a group; the result's droppedActions? counts the button actions they lost because what they act on was not placed), page?, rect?: [x0,y0,x1,y1] (text: a new frame there), autoflow? (threads one frame per page column from the first frame on, adding pages until the text fits), removeStyles?, styleMap?: {imported name: document style}, styleConflicts?: useExisting|redefine|autoRename, link? (keep the file linked in the Links panel; default: the linkTextFiles preference), sheet?: {sheet? (a worksheet by its exact name; default: the first), range? ("A1:G15", "B3" or a range name; default: the used range), hidden? (include hidden rows and columns; default true), table?: formatted|unformatted|tabbedText|formattedOnce (default unformatted; formattedOnce: Update Link changes only the cell texts), tableStyle? (with unformatted; default [Basic Table]), align?: current|left|center|right (default current), pictures? (pictures in or over cells become graphic cells; default false), decimals?: 0-15 (fraction digits numbers keep; default: as the spreadsheet's General form shows them), quotes? (typographer's quotes in text cells; default false)} (Spreadsheet Import Options; other files ignore it; place.sheets lists a workbook's sheets and range names), colorProfile?: default|embedded|profile name, renderingIntent?: document|perceptual|relative|saturation|absolute (raster images only, not with loadCursor; without them the Color Settings policy for the image's colour model applies)} — places an image into `frame` when given; otherwise any explicit x/y/spread/width creates a new frame; otherwise uses the selected empty or graphic frame, or creates a new frame; text files (.txt, .docx, .rtf, .md) and spreadsheets (.xlsx, .xls, .ods) go into the insertion point, the selected frame or a new frame on `page`/`rect`; with the insertion point or a text selection in a table cell, into that cell, where every table (a spreadsheet's too) becomes tabbed text: one paragraph per row, cells joined by tabs. Text placed at an insertion point or in a cell is not linked (a warning says so) → for text, {story, pagesAdded, overset, warnings, cell?: {table, row, col} when it went into a cell}
+{path?|base64?, name?, embed? (keep the file's bytes in the document; default: a graphic placed from a path links to its file, base64 bytes and the web always embed), frame?: id (place into), spread?, x?, y?, width?: finite number > 0 (null: absent), height? (video/audio), pdfPage?: n (1-based, Image Import Options), pdfCrop?: crop|art|trim|bleed|media|contentVisible|contentAll (the box the graphic shows; `width` is the whole page's), loadCursor? (with no target frame, caret, or explicit position, loads the image or text file into the place cursor, as File › Place), append? (with loadCursor: queue after items already loaded instead of replacing them), layoutPage?: n (IDML / .designcraft: that page's objects as a group; the result's droppedActions? counts the button actions they lost because what they act on was not placed), page?, rect?: [x0,y0,x1,y1] (text: a new frame there), autoflow? (threads one frame per page column from the first frame on, adding pages until the text fits), removeStyles?, styleMap?: {imported name: document style}, styleConflicts?: useExisting|redefine|autoRename, link? (keep the file linked in the Links panel; default: the linkTextFiles preference), sheet?: {sheet? (a worksheet by its exact name; default: the first), range? ("A1:G15", "B3" or a range name; default: the used range), hidden? (include hidden rows and columns; default true), table?: formatted|unformatted|tabbedText|formattedOnce (default unformatted; formattedOnce: Update Link changes only the cell texts), tableStyle? (with unformatted; default [Basic Table]), align?: current|left|center|right (default current), pictures? (pictures in or over cells become graphic cells; default false), decimals?: 0-15 (fraction digits numbers keep; default: as the spreadsheet's General form shows them), quotes? (typographer's quotes in text cells; default false)} (Spreadsheet Import Options; other files ignore it; place.sheets lists a workbook's sheets and range names), colorProfile?: default|embedded|profile name, renderingIntent?: document|perceptual|relative|saturation|absolute (raster images only, not with loadCursor; without them the Color Settings policy for the image's colour model applies)} — places an image into `frame` when given; otherwise any explicit x/y/spread/width creates a new frame; otherwise uses the selected empty or graphic frame, or creates a new frame; text files (.txt, .docx, .rtf, .md) and spreadsheets (.xlsx, .xls, .ods) go into the insertion point, into `frame` when given, into a new frame when `page`/`rect`/`spread`/`x`/`y` is given, into the selected text or enclosed unassigned frame, or into the place cursor when `loadCursor` is set (otherwise a new frame); with the insertion point or a text selection in a table cell, into that cell, where every table (a spreadsheet's too) becomes tabbed text: one paragraph per row, cells joined by tabs. Text placed at an insertion point or in a cell is not linked (a warning says so) → for text, {story, pagesAdded, overset, warnings, cell?: {table, row, col} when it went into a cell}
 ```
 
 ### `file.presets`
@@ -3137,6 +3137,14 @@ How to read an entry:
 {}
 ```
 
+### `object.splitColumns`
+
+**Split Text Frame into Columns** · menu: Object
+
+```text
+{id? | ids?} — splits each multi-column text frame into threaded single-column text frames, one per column (default: the selected text frames, or the frames holding the text caret or selection) → {frames, created, skipped?}
+```
+
 ### `object.stroke`
 
 **Stroke**
@@ -3158,7 +3166,7 @@ How to read an entry:
 **Text Frame Options…** · menu: Object · shortcut: `Cmd+B`
 
 ```text
-{columns? (1..40), gutter? (pt, 0..15552), inset?: number|[t,l,b,r] (pt, each 0..15552; a list has four sides, null keeps that side), verticalJustification?: top|center|bottom|justify, paragraphSpacingLimit? (pt: Justify adds at most this between paragraphs, the rest between lines), columnsKind?: fixedNumber|fixedWidth|flexibleWidth, columnWidth? (pt, Fixed Width), firstBaseline?: ascent|capHeight|leading|xHeight|emboxHeight|fixed, firstBaselineMin? (pt), autoSize?: off|heightOnly|widthOnly|heightAndWidth|heightAndWidthProportionally, autoSizeReference?: topLeft|topCenter|topRight|leftCenter|center|rightCenter|bottomLeft|bottomCenter|bottomRight (the point that stays put), useMinimumHeight?: bool, minimumHeight? (pt), useMinimumWidth?: bool, minimumWidth? (pt), noLineBreaks?: bool, ignoreWrap?, balanceColumns?, columnRule?: bool, columnRuleWeight? (pt), columnRuleColor? (swatch name), columnRuleTint? (0..1), columnRuleOffset? (pt, horizontal), columnRuleTopInset? (pt), columnRuleBottomInset? (pt), baselineGrid?: {start? (pt), increment? (pt), relativeTo?: page|margin|frame|inset} (the frame's custom baseline grid; fields not given keep the frame's, or come from the document grid; null turns it off), vertical?: bool (sets the story direction of the frames' stories, as Type ▸ Story Direction), ids? (without ids or selected objects: the frame showing the text caret, or every frame holding part of the selected text)}
+{columns? (1..40), gutter? (pt, 0..15552), inset?: number|[t,l,b,r] (pt, each 0..15552; a list has four sides, null keeps that side), verticalJustification?: top|center|bottom|justify, paragraphSpacingLimit? (pt: Justify adds at most this between paragraphs, the rest between lines), columnsKind?: fixedNumber|fixedWidth|flexibleWidth, columnWidth? (pt: the width of Fixed Width columns, the narrowest of Flexible Width ones), columnMaxWidth? (pt, at least columnWidth: the widest Flexible Width column), firstBaseline?: ascent|capHeight|leading|xHeight|emboxHeight|fixed, firstBaselineMin? (pt), autoSize?: off|heightOnly|widthOnly|heightAndWidth|heightAndWidthProportionally, autoSizeReference?: topLeft|topCenter|topRight|leftCenter|center|rightCenter|bottomLeft|bottomCenter|bottomRight (the point that stays put), useMinimumHeight?: bool, minimumHeight? (pt), useMinimumWidth?: bool, minimumWidth? (pt), noLineBreaks?: bool, ignoreWrap?, balanceColumns?, columnRule?: bool, columnRuleWeight? (pt), columnRuleColor? (swatch name), columnRuleTint? (0..1), columnRuleOffset? (pt, horizontal), columnRuleTopInset? (pt), columnRuleBottomInset? (pt), columnRuleLength?: text|column (down the text, or the whole column), columnRuleType?: solid|dashed|dotted, columnRuleOverprint?: bool, baselineGrid?: {start? (pt), increment? (pt), relativeTo?: page|margin|frame|inset} (the frame's custom baseline grid; fields not given keep the frame's, or come from the document grid; null turns it off), vertical?: bool (sets the story direction of the frames' stories, as Type ▸ Story Direction), ids? (without ids or selected objects: the frame showing the text caret, or every frame holding part of the selected text)} → {changed, columns: [each text frame's column count]}. Fixed Width sizes the frame to its columns; Flexible Width counts the columns that fit the frame, whatever `columns` says
 ```
 
 ### `object.textWrap`
@@ -3348,7 +3356,7 @@ How to read an entry:
 **Cancel Image Placement**
 
 ```text
-{} — clears every loaded image
+{} — clears every loaded item
 ```
 
 ### `place.contactSheet`
@@ -3356,7 +3364,7 @@ How to read an entry:
 **Place Contact Sheet** · menu: File
 
 ```text
-{columns?: 3, rows?: 4, gutter?: 6, columnGutter?, rowGutter?, margin?: 36} — place all loaded images on new pages
+{columns?: 3, rows?: 4, gutter?: 6, columnGutter?, rowGutter?, margin?: 36} — place all loaded items on new pages
 ```
 
 ### `place.cycle`
@@ -3364,7 +3372,7 @@ How to read an entry:
 **Cycle Loaded Images**
 
 ```text
-{dir: 1|-1} — makes the next (1) or previous (-1) loaded image the current one
+{dir: 1|-1} — makes the next (1) or previous (-1) loaded item the current one
 ```
 
 ### `place.drop`
@@ -3372,7 +3380,7 @@ How to read an entry:
 **Place Loaded Graphic**
 
 ```text
-{spread?, x, y, rect?: [x0,y0,x1,y1], frame?: id, story?, table?, row?, col? (all four or none: a table cell; an empty or graphic cell becomes a graphic cell, a cell with text gets an inline anchored graphic), pos?: cell text byte for an inline graphic (default: the end of the cell's text)}
+{spread?, x, y, rect?: [x0,y0,x1,y1], frame?: id, flow?: manual|semi|auto|fixed (loaded text: one frame, one frame and load the rest again, add frames and pages, add frames only), autoflow? (true: flow auto), story?, table?, row?, col? (all four or none: a table cell, images only; an empty or graphic cell becomes a graphic cell, a cell with text gets an inline anchored graphic), pos?: cell text byte for an inline graphic (default: the end of the cell's text)}
 ```
 
 ### `place.grid`
@@ -3380,7 +3388,7 @@ How to read an entry:
 **Place Image Grid**
 
 ```text
-{spread?, rect: [x0,y0,x1,y1], columns?: 1, rows?: 1, gutter?: 6, columnGutter?, rowGutter?} — place queued images in row order
+{spread?, rect: [x0,y0,x1,y1], columns?: 1, rows?: 1, gutter?: 6, columnGutter?, rowGutter?} — place queued items in row order
 ```
 
 ### `place.load`
@@ -3388,7 +3396,7 @@ How to read an entry:
 **Load Place Cursor**
 
 ```text
-{path | base64, name?, files?: [{path | base64, name?, embed?}], append? (keep the images already loaded and queue these after them), embed? (keep every image's bytes in the document; default: images read from a path link to their files)} — load up to 1000 images into the place cursor, in order (then click/drag with the placeGun tool)
+{path | base64, name?, files?: [{path | base64, name?, embed?, removeStyles?, styleMap?, styleConflicts?, link?, autoflow?}], append? (keep items already loaded and queue these after them), embed? (keep every image's bytes in the document; default: images read from a path link to their files)} — load up to 1000 images or text files into the place cursor, in order (then click/drag with the placeGun tool)
 ```
 
 ### `place.sheets`
@@ -3404,7 +3412,7 @@ How to read an entry:
 **Skip Loaded Image**
 
 ```text
-{} — drops the current loaded image without placing it and loads the next; the last one ends placing
+{} — drops the current loaded item without placing it and loads the next; the last one ends placing
 ```
 
 ### `place.styles`
@@ -4164,7 +4172,7 @@ How to read an entry:
 **New Object Style…**
 
 ```text
-{name, fromSelection?: true (fill, stroke, corners, effects and text frame options of the first selected item), fill?: swatch | {swatch?, tint?}, stroke?: {swatch?, weight?, tint?, type?, …} (swatches must exist; tint and gapTint 0–1; unknown fill, stroke and stroke type keys are refused), corners?: {shape?, size?} | {corners: [{shape, size}] ×4}, paragraphStyle?: a paragraph style (null: none; the text of a frame the style is applied to takes it), applyNextStyle?: bool (each paragraph after the first takes the Next Style of the one before), textFrame?: {columns? (1–40), columnsKind?, gutter?, columnWidth?, balanceColumns?, inset?: [top, left, bottom, right] | one number for all four, verticalJustification?: top|center|bottom|justify, vjParagraphSpacingLimit?, ignoreWrap?} | null (Text Frame General Options, named as `document.inspect` names text frame options; lengths 0–15552 pt; other keys are refused; a frame keeps its baseline, auto-size and column rule settings; null: the style sets none), effects?: {dropShadow?, feather?, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?}, dropShadow?: {on?, color?, opacity? (0–1), angle?, globalLight?, distance?, size?, spread?}, feather?: width, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?} → {name} (made unique)
+{name, fromSelection?: true (fill, stroke, corners, effects and text frame options of the first selected item), fill?: swatch | {swatch?, tint?}, stroke?: {swatch?, weight?, tint?, type?, …} (swatches must exist; tint and gapTint 0–1; unknown fill, stroke and stroke type keys are refused), corners?: {shape?, size?} | {corners: [{shape, size}] ×4}, paragraphStyle?: a paragraph style (null: none; the text of a frame the style is applied to takes it), applyNextStyle?: bool (each paragraph after the first takes the Next Style of the one before), textFrame?: {columns? (1–40), columnsKind?, gutter?, columnWidth?, columnMaxWidth? (at least columnWidth), balanceColumns?, inset?: [top, left, bottom, right] | one number for all four, verticalJustification?: top|center|bottom|justify, vjParagraphSpacingLimit?, ignoreWrap?} | null (Text Frame General Options, named as `document.inspect` names text frame options; lengths 0–15552 pt; other keys are refused; a frame keeps its baseline, auto-size and column rule settings; null: the style sets none), effects?: {dropShadow?, feather?, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?}, dropShadow?: {on?, color?, opacity? (0–1), angle?, globalLight?, distance?, size?, spread?}, feather?: width, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?} → {name} (made unique)
 ```
 
 ### `style.object.delete`
@@ -4188,7 +4196,7 @@ How to read an entry:
 **Object Style Options…**
 
 ```text
-{name, rename?: new name (every use follows), fill?: swatch | {swatch?, tint?} | null, stroke?: {swatch?, weight?, tint?, type?, …} | null (swatches must exist; tint and gapTint 0–1; unknown fill, stroke and stroke type keys are refused), corners?: {shape?: none|rounded|inverseRounded|inset|bevel|fancy, size?} | {corners: [{shape, size}] ×4} | null (null: the style no longer sets it; items keep theirs), paragraphStyle?: a paragraph style (null: none; the text of a frame the style is applied to takes it), applyNextStyle?: bool (each paragraph after the first takes the Next Style of the one before), textFrame?: {columns? (1–40), columnsKind?, gutter?, columnWidth?, balanceColumns?, inset?: [top, left, bottom, right] | one number for all four, verticalJustification?: top|center|bottom|justify, vjParagraphSpacingLimit?, ignoreWrap?} | null (Text Frame General Options, named as `document.inspect` names text frame options; lengths 0–15552 pt; other keys are refused; a frame keeps its baseline, auto-size and column rule settings; null: the style sets none), effects?: {…} | null (the style no longer sets effects), dropShadow?, feather?, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?} — effect objects merge field by field into the style's effects (fields as in `document.inspect` item effects); values that aren't finite numbers are refused, the others clamped (opacities 0–1, sizes and distances ≥ 0); items using the style whose effects (fill, stroke, corners) match the style's (an item's defaults, when the style set none) take the new ones, items with their own keep them; the text of frames still in the old paragraph styles takes the new ones → {name, updated, restyled}
+{name, rename?: new name (every use follows), fill?: swatch | {swatch?, tint?} | null, stroke?: {swatch?, weight?, tint?, type?, …} | null (swatches must exist; tint and gapTint 0–1; unknown fill, stroke and stroke type keys are refused), corners?: {shape?: none|rounded|inverseRounded|inset|bevel|fancy, size?} | {corners: [{shape, size}] ×4} | null (null: the style no longer sets it; items keep theirs), paragraphStyle?: a paragraph style (null: none; the text of a frame the style is applied to takes it), applyNextStyle?: bool (each paragraph after the first takes the Next Style of the one before), textFrame?: {columns? (1–40), columnsKind?, gutter?, columnWidth?, columnMaxWidth? (at least columnWidth), balanceColumns?, inset?: [top, left, bottom, right] | one number for all four, verticalJustification?: top|center|bottom|justify, vjParagraphSpacingLimit?, ignoreWrap?} | null (Text Frame General Options, named as `document.inspect` names text frame options; lengths 0–15552 pt; other keys are refused; a frame keeps its baseline, auto-size and column rule settings; null: the style sets none), effects?: {…} | null (the style no longer sets effects), dropShadow?, feather?, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?} — effect objects merge field by field into the style's effects (fields as in `document.inspect` item effects); values that aren't finite numbers are refused, the others clamped (opacities 0–1, sizes and distances ≥ 0); items using the style whose effects (fill, stroke, corners) match the style's (an item's defaults, when the style set none) take the new ones, items with their own keep them; the text of frames still in the old paragraph styles takes the new ones → {name, updated, restyled}
 ```
 
 ### `style.paragraph.apply`
@@ -4965,6 +4973,14 @@ How to read an entry:
 {kind: column|frame|page|oddPage|evenPage|paragraph|forcedLine|discretionaryLine} — replaces the selected text with that break. Column, frame and page breaks end their paragraph, and the text after one goes on in the next column, in the next threaded frame, or in the next threaded frame on a later (odd, even) page; with none there it is overset, and no page or frame is added. In a body cell of a table in a story's text they set the row's Start Row instead; in header and footer rows, nested tables, footnotes and text on a path they are refused, and in the endnote frame every break is. → {inserted: the character's name, offset: its byte offset in the story's, cell's or footnote's text, notApplied?: [{reason}] where a discretionary line break has no effect because the document keeps its earlier composition rules}, or the row's keep options with startRow
 ```
 
+### `text.jumpLine`
+
+**Jump Line**
+
+```text
+{kind: on|from, frame?: id, text?} — makes a jump line for a threaded text frame (default: the selected one): a text frame that touches it and holds `text` (default: Continued on page, Continued from page) and the Next Page Number marker (`on`: under the frame, at its right edge) or the Previous Page Number marker (`from`: over the frame, at its left edge). Where the page has no room there, it goes just inside the frame's edge. It takes the document's default paragraph style, is not threaded and becomes the selection. Fails on a frame with no next (`on`) or previous (`from`) frame. → {id, story}
+```
+
 ### `text.move`
 
 **Move Caret**
@@ -5058,7 +5074,7 @@ How to read an entry:
 **Thread Text Frames**
 
 ```text
-{from?, to?, rect?: [x0,y0,x1,y1] (spread coords), spread?, autoflow?: bool} — threads frame `to` right after frame `from` (between `from` and the frame that followed it, if any). `to` is an empty frame or a text frame nothing threads into yet; its text joins the end of the story. Give `rect` in place of `from` or `to` to thread a new text frame made there on `spread`: `{from, rect}` adds it after `from`, `{rect, to}` in front of `to`. autoflow: then thread a frame per column on the pages that follow, adding pages at the end of the document until the story fits. Selects the frame that joined the thread. → {story, from, to, overset, pagesAdded}
+{from?, to?, rect?: [x0,y0,x1,y1] (spread coords), at?: [x,y] (spread coords), spread?, flow?: manual|auto|fixed, autoflow?: bool} — threads frame `to` right after frame `from` (between `from` and the frame that followed it, if any). `to` is an empty frame or a text frame nothing threads into yet; its text joins the end of the story. Give `rect` in place of `from` or `to` to thread a new text frame made there on `spread`: `{from, rect}` adds it after `from`, `{rect, to}` in front of `to`. `at` in place of `rect` is a click there: the parent page's text frame that shows at the point, overridden on the page, or a frame the width of the column from the point down. flow: `auto` then threads a frame per column on the pages that follow, adding pages at the end of the document until the story fits (`autoflow: true` is the same); `fixed` does so on the document's own pages only and leaves the rest overset; `manual` (the default) adds no more frames. Selects the frame that joined the thread. → {story, from, to, frames (the one that joined and those autoflow added), overset, charactersLeft, pagesAdded}
 ```
 
 ### `text.unthread`
@@ -5399,10 +5415,10 @@ How to read an entry:
 
 ### `type.onPath`
 
-**Type on a Path**
+**Type on a Path** · menu: Type › Type on a Path
 
 ```text
-{id: path, text?, start?: distance along the path, flip?, align?: baseline|ascender|descender|center} → {story} — the text cursor goes into it
+{id?: an empty open or closed path of one piece (default: the selected one), text?, start?: distance along the path, end?: distance along the path or null (the path's end; on a closed path all the way round to start), flip?, align?: baseline|ascender|descender|center} → {story} — the text cursor goes into it. On a closed path an end before the start runs over its first point
 ```
 
 ### `type.openType`
@@ -5429,12 +5445,36 @@ How to read an entry:
 {mirrorAlign?: bool (with a direction in attrs that differs from a paragraph's own and no align, the paragraph's alignment mirrors too: left and right swap, and left-justified and right-justified swap), attrs: {align?, leftIndent?, rightIndent?, spaceBefore?, spaceAfter?, sameParaStyleSpacing? (pt, each 0..15552), firstLineIndent?, lastLineIndent? (pt, each -15552..15552), wordSpaceMin?/wordSpaceDesired?/wordSpaceMax? (0..10, 1 = 100%), letterSpaceMin?/…Desired?/…Max? (-1..5), glyphScaleMin?/…Desired?/…Max? (0.5..2) (each row Minimum ≤ Desired ≤ Maximum), autoLeading? (0..5 of the type size), singleWordJustify?: left|center|right|fullyJustified, dropCapLines?, dropCapChars?, dropCapStyle?, dropCapAlignLeft?, dropCapScaleDescenders?, hyphenate?: bool (default true), composer?, opticalMargin?: bool (hang at each character's own size; a story with story.options opticalMargin overrides it), ignoreOpticalMargin?: bool (no hang in the paragraph), tabs?, ruleAbove?/ruleBelow?: {on?, weight? (0..1000 pt), color?, tint?, columnWidth?, offset?, leftIndent?, rightIndent?, type?, gapColor?, gapTint?, keepInFrame?: bool (ruleAbove), overprint?: bool, gapOverprint?: bool} (only the named rule fields change), …}} → null, or, with gridAlign in attrs, {notApplied: [{reason: table cell|footnote|frame is rotated|vertical text, count}]} where no baseline grid reaches some of the paragraphs
 ```
 
+### `type.pathMarks`
+
+**Marks of Type on a Path**
+
+```text
+{id?, zoom?: screen pixels per point (default 1)} → {start, end, centre: distances along the path, startPoint, endPoint, centrePoint, inPort, outPort: [x, y] in spread coordinates} — where the brackets, the centre mark and the thread ports of type on a path stand; the ports keep their size on the screen, so their place depends on the zoom
+```
+
 ### `type.pathOptions`
 
 **Type on a Path Options…** · menu: Type › Type on a Path
 
 ```text
-{id?, start?, end?: distance along the path or null (the path's end), flip?, align?: baseline|ascender|descender|center, delete?: true (Delete Type from Path)} — start and end are the brackets, both on the path: start ≤ end on an open path; on a closed path start > end wraps across its first point
+{id?, start?, end?: distance along the path or null (the path's end; on a closed path all the way round to start), flip?, align?: baseline|ascender|descender|center, effect?: rainbow|skew|ribbon3d|stairStep|gravity (how the letters follow the path), toPath?: top|center|bottom (the side of the path's stroke the type is aligned to), spacing?: 0 to 100 points the letters close up where the path bends sharply, delete?: true (Delete Type from Path: from id, or from every selected type on a path)} — start and end are the brackets, both on the path: start ≤ end on an open path; on a closed path start > end wraps across its first point. A changed flip turns the reading direction round and keeps the stretch of the path the type covers: the brackets are measured from the path's other end (start and end given with it are in the new direction). Without id every selected type on a path changes. → {start, end, flip, align, effect, toPath, spacing} of the first one, or for delete {deleted: true, objects: their ids, invisible: how many of them have neither a fill nor a stroke}. Deleting keeps the text of a story that has other frames
+```
+
+### `type.pathPlace`
+
+**Place Type on a Path**
+
+```text
+{id, from: [x, y], to?: [x, y]} → {start, end} — the brackets the Type on a Path tool gives type on path `id` for a click at `from`, or a drag from `from` to `to` (spread coordinates). On a closed path the drag goes the shorter way round
+```
+
+### `type.pathSlide`
+
+**Slide Type**
+
+```text
+{id?, by: points along the path, the way the type reads; negative is back} → {start, end} — moves the type along its path, the stretch it covers as long as before. On a closed path it goes round over the first point, unless the document composes by the first rules, where it stops there; on an open path it stops at the path's end, and type from end to end of the path can't move. Without id every selected type on a path moves, and the result is the first one's
 ```
 
 ### `type.pickUpFormat`
