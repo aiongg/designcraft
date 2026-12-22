@@ -260,12 +260,14 @@ impl<'a> Places<'a> {
         let (on_spread, xf) = self.on_spread(id)?;
         let (item, _) = self.text_frame(id)?;
         let frame = self.frames.get(&on_spread)?;
+        // Spread space: a frame inside a moved group is on the page the group puts it on.
+        let bounds = frame.item.transform_bounds_under(frame.xf);
         Some(Host {
             on_spread,
             text: xf * self.d.text_xf(item),
             layer: item.layer,
-            page: frame.first_page.map(|first| first + frame.spread.page_at_x(frame.item.bounds().center().x).unwrap_or(0)),
-            off_page: OffPage::of(frame.spread, frame.item.transform_bounds_under(frame.xf)),
+            page: frame.first_page.map(|first| first + frame.spread.page_at_x(bounds.center().x).unwrap_or(0)),
+            off_page: OffPage::of(frame.spread, bounds),
         })
     }
 }

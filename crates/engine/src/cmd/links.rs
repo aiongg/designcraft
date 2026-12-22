@@ -78,7 +78,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Update Link",
             ["Window", "Links"],
             None,
-            "{asset? | story? | assets?: [ids], stories?: [ids]} — reload modified links from their files in one undo step (all when none is given; the listed ones that aren't modified are left alone, and an unknown id changes nothing); a linked text file is imported again into its story with the import options it was placed with, replacing edits made in the layout; an auto-embedded graphic is read again: still at most 48 KiB it stays auto-embedded, larger it links. The page, crop and other import options stay, and so do the layers each placement hides, unless the graphic's option updateLayers is \"file\" (they then show as the new version saves them) or the new version has no layers that can be chosen (a warning says so). A PDF whose new version lacks the page shown keeps what it shows, with the warning \"page n no longer exists\", and the others update; with nothing updated there is no undo step → {updated, warnings?}",
+            "{asset? | story? | assets?: [ids], stories?: [ids]} — reload modified links from their files in one undo step (all when none is given; those named that aren't modified are left alone; an id that names no graphic or no linked story fails and changes nothing); a linked text file is imported again into its story with the import options it was placed with, replacing edits made in the layout; an auto-embedded graphic is read again: still at most 48 KiB it stays auto-embedded, larger it links. The page, crop and other import options stay, and so do the layers each placement hides, unless the graphic's option updateLayers is \"file\" (they then show as the new version saves them) or the new version has no layers that can be chosen (a warning says so). A PDF whose new version lacks the page shown keeps what it shows, with the warning \"page n no longer exists\", and the others update; with nothing updated there is no undo step → {updated, warnings?}",
             has_doc,
             update
         ),
@@ -2165,12 +2165,14 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let document = document.as_deref().map(Path::new);
     let listed = assets_param(&d, p, ID)?;
-    let listed_stories = ids_param(p, "stories", ID)?;
-    for id in listed_stories.iter().flatten() {
+    let only_stories = ids_param(p, "stories", ID)?.or(id_param(p, "story", ID)?.map(|id| vec![id]));
+    for id in only_stories.iter().flatten() {
         linked_story(&d, StoryId(*id), ID)?;
     }
-    let only_stories = listed_stories.or(id_param(p, "story", ID)?.map(|id| vec![id]));
-    let only_assets = listed.or(id_param(p, "asset", ID)?.map(|id| vec![AssetId(id)]));
+    let only_assets = match id_param(p, "asset", ID)? {
+        Some(id) => Some(vec![graphic_asset(&d, AssetId(id), ID)?.id]),
+        None => listed,
+    };
     let LinkListChecks { text: checks, images, .. } = &mut s.link_checks;
     let all = only_assets.is_none() && only_stories.is_none();
     // A link craft-docpath refuses is missing, so it is never read or refreshed.
