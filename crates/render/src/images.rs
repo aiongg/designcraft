@@ -69,7 +69,8 @@ impl Look {
             ImageProfile::Embedded => (SourceChoice::Embedded, None),
             ImageProfile::Named(name) => (resolved_profile(name).map_or(SourceChoice::Default, SourceChoice::Profile), Some(generation)),
         };
-        Look { read: ReadAs { choice, intent: c.intent.map(Into::into), png: PngRead::of(options) }, hash: h.finish().max(1), resolved_at, eps_preview: false }
+        let read = ReadAs { choice, intent: c.intent.map(Into::into), png: PngRead::of(options) };
+        Look { read, hash: h.finish().max(1), resolved_at, eps_preview: false }
     }
 
     /// Pixels already in display sRGB (proxies, which are made from decoded pixels): read as sRGB,

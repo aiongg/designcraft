@@ -12,6 +12,7 @@ const ID: &str = "links.info";
 /// use that is its own. Only that link's file is looked at.
 pub(super) fn info(s: &mut Session, p: &Value) -> Result<Value> {
     let selector = link_selector(p, ID)?;
+    crate::cmd::eps::settle(s);
     with_session_checks(s, |of, checks| {
         let places = &mut Places::of(of.d, of.cache);
         match selector {

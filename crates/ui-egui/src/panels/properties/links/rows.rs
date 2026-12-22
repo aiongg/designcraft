@@ -12,9 +12,9 @@ use craft_ui_widgets::contract::ColumnSort;
 use designcraft_doc::{AssetId, ItemId, StoryId};
 use serde_json::Value;
 
+use super::LinkKey;
 use super::columns::Column;
 use super::eps::{self, Drawn};
-use super::LinkKey;
 use crate::i18n::tr;
 
 /// Below this effective resolution a graphic is flagged as low for print.
