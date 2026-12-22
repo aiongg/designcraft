@@ -58,11 +58,9 @@ fn the_primary_story_flows_through_pages_inserted_into_it_in_one_undo_step() {
 /// Pages without a parent, pages outside the thread, and any page while Smart Text Reflow is off get no frame.
 #[test]
 fn pages_the_primary_story_does_not_reach_stay_empty() {
-    for (params, reflow) in [
-        (json!({"after": 1, "count": 2, "parent": null}), true),
-        (json!({"before": 0, "count": 2}), true),
-        (json!({"after": 1, "count": 2}), false),
-    ] {
+    for (params, reflow) in
+        [(json!({"after": 1, "count": 2, "parent": null}), true), (json!({"before": 0, "count": 2}), true), (json!({"after": 1, "count": 2}), false)]
+    {
         let (mut s, sid) = flowed(4);
         s.edit(|d, _| {
             d.settings.smart_text_reflow.enabled = reflow;

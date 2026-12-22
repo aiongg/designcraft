@@ -115,11 +115,7 @@ pub(super) fn entries(app: &DesignApp, doc: &Document, pages: &[usize]) -> Vec<M
             act: Act::Override(OverrideAct::Spreads { id, pages: pages.to_vec() }),
         }
     };
-    let all = [
-        (OVERRIDE, "Override All Parent Page Items"),
-        (REMOVE, "Remove All Local Overrides"),
-        (DETACH, "Detach All Objects from Parent"),
-    ];
+    let all = [(OVERRIDE, "Override All Parent Page Items"), (REMOVE, "Remove All Local Overrides"), (DETACH, "Detach All Objects from Parent")];
     std::iter::once(allow).chain(all.into_iter().map(on_spreads)).collect()
 }
 

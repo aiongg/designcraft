@@ -699,7 +699,9 @@ fn several_picked_parents_stay_while_the_canvas_turns_among_them() {
     let ids: Vec<_> = app.session.active().unwrap().doc.parents.iter().map(|p| p.id).collect();
     let picked = vec![0, 1, 2];
     select_parents(app, ids[..3].to_vec());
-    for (command, current, selected) in [(None, 2, picked.clone()), (Some("view.previousPage"), 1, picked.clone()), (Some("view.lastPage"), 3, vec![3])] {
+    for (command, current, selected) in
+        [(None, 2, picked.clone()), (Some("view.previousPage"), 1, picked.clone()), (Some("view.lastPage"), 3, vec![3])]
+    {
         if let Some(command) = command {
             h.state_mut().run(command, json!({})).unwrap();
         }

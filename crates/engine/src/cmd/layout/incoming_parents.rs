@@ -184,10 +184,8 @@ pub(super) fn bring(d: &mut Document, src: &Document, plan: &Plan, op: &mut Copi
     let mut replaced: Vec<(Arc<Spread>, usize)> = Vec::new();
     for (id, here) in &plan.coming {
         let Some((sp, info)) = parent_of(src, *id) else { continue };
-        let old = here
-            .filter(|_| plan.clash == Clash::Replace)
-            .and_then(|id| d.parent_index(id))
-            .and_then(|at| Some((d.parents.get(at)?.clone(), at)));
+        let old =
+            here.filter(|_| plan.clash == Clash::Replace).and_then(|id| d.parent_index(id)).and_then(|at| Some((d.parents.get(at)?.clone(), at)));
         let mut copy = Spread { items: Default::default(), hidden: false, ..Spread::clone(sp) };
         for pg in &mut copy.pages {
             pg.id = PageId(d.alloc());

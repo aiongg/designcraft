@@ -266,10 +266,7 @@ fn several_parents_are_duplicated_in_one_step() {
     let d = doc(&s);
     let (c, last) = (&d.parents[2], &d.parents[3]);
     assert_eq!(d.parents.len(), 4);
-    assert_eq!(
-        r,
-        json!({"id": last.id.0, "prefix": "D", "parents": [{"id": c.id.0, "prefix": "C"}, {"id": last.id.0, "prefix": "D"}]})
-    );
+    assert_eq!(r, json!({"id": last.id.0, "prefix": "D", "parents": [{"id": c.id.0, "prefix": "C"}, {"id": last.id.0, "prefix": "D"}]}));
     // B's copy is based on A, not on the copy of A made with it.
     assert_eq!((c.parent.as_ref().unwrap().based_on, last.parent.as_ref().unwrap().based_on), (Some(a), None));
     let story = |id: ItemId| d.item(id).unwrap().text_frame().unwrap().story;
@@ -553,8 +550,7 @@ fn generated_parents_are_found_unused_and_deleted_as_their_links_say() {
         assert!(any_set || unapplied == 0, "case {case}: an unused parent was on a page");
         let d = doc(&s);
         let parents: Vec<_> = d.parents.iter().map(|sp| (sp.id, sp.parent.as_ref().unwrap().based_on, sp.pages[0].parent)).collect();
-        let expected: Vec<_> =
-            (0..ids.len()).filter(|i| !gone.contains(i)).map(|i| (ids[i], left(links.base[i]), left(links.inner[i]))).collect();
+        let expected: Vec<_> = (0..ids.len()).filter(|i| !gone.contains(i)).map(|i| (ids[i], left(links.base[i]), left(links.inner[i]))).collect();
         assert_eq!(parents, expected, "case {case}: {links:?}, without {gone:?}");
         let pages: Vec<_> = d.pages().map(|(_, _, pg)| pg.parent).collect();
         assert_eq!(pages, links.pages.iter().map(|link| left(*link)).collect::<Vec<_>>(), "case {case}: {links:?}, without {gone:?}");

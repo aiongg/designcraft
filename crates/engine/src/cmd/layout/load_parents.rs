@@ -179,7 +179,9 @@ mod tests {
         // A variable of this document's own, so the template's Edition gets another index here.
         s.execute("variables.define", &json!({"name": "Volume", "type": "custom", "text": "IV"})).unwrap();
         let before = doc(&s).clone();
-        let r = s.execute("layout.parents.load", &json!({"base64": file_of(&template()), "name": "Template.designcraft", "conflicts": "rename"})).unwrap();
+        let r = s
+            .execute("layout.parents.load", &json!({"base64": file_of(&template()), "name": "Template.designcraft", "conflicts": "rename"}))
+            .unwrap();
         assert_eq!(came(&r), ["A-Parent > C-Parent", "B-Section > B-Section"]);
         assert_eq!(r["renamed"], json!([{"from": "A-Parent", "to": "C-Parent"}]));
         assert_eq!(r["replaced"], json!([]));

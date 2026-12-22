@@ -103,16 +103,14 @@ fn parent_alert(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
             Text::new(sizes.clone()).sizing(Sizing::FillWidth).show(ui);
         }
         let before = d.s("conflicts");
-        let shown = RadioGroup::new(what.clone(), Bind::given(before.clone())).id_salt("parent_alert_choice").enabled(!same.is_empty()).show(
-            ui,
-            |ui, _| {
+        let shown =
+            RadioGroup::new(what.clone(), Bind::given(before.clone())).id_salt("parent_alert_choice").enabled(!same.is_empty()).show(ui, |ui, _| {
                 Stack::new().show(ui, |ui, _| {
                     for (value, caption) in &choices {
                         Radio::new((*value).to_owned()).label(caption.clone()).enabled(!same.is_empty()).show(ui);
                     }
                 });
-            },
-        );
+            });
         let mut next = before.clone();
         for event in shown.output.events {
             event.apply(&mut next);

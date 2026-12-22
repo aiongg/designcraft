@@ -969,7 +969,7 @@ How to read an entry:
 **Paste** · menu: Edit · shortcut: `Cmd+V`
 
 ```text
-{inPlace?: bool, spread?: index (0), text?: the system clipboard's text (left out when the caller takes objects from it; formatted when it is the text copied here; with no insertion point it becomes a new text frame), html?: the system clipboard's HTML (another application's copy; at an insertion point outside table cells, markup holding a table pastes as formatted text with that table, else `text` pastes, with a warning when the markup's tables hold more than 250,000 cells together; ignored with clipboardPaste textOnly and with cells selected), at?: [x, y] (spread coords: the new text frame's centre), askProfiles?: bool, profiles?: {rgb?, cmyk?: keep|convert}} — copied objects and formatted text whose colour profiles differ from this document's follow the colour policy or `profiles`; with askProfiles and Ask When Pasting on, nothing is pasted and the result is {profileQuestion: {rgb?, cmyk?: {from, to}}}. With cells selected, tab-separated text or copied cells fill the cells from the top-left selected cell; refused when the table is too small. Text fills rows by lines and columns by TABs, each cell keeping its formatting; an insertion point in a cell counts as that cell selected when the text holds a TAB. Cells or a table copied here replace the selected cells from the top-left one, with their fill, strokes and cell style; the target's merges stay. With an insertion point in a cell and no cells selected, a copied table or copied cells are nested in that cell as a table (tables nest at most 8 deep). Result for a cell paste: {cells, rows, cols, skipped, warnings?}; for objects: {ids, droppedActions?: button actions the copies lost because what they act on stayed in the other document}
+{inPlace?: bool, spread?: index (0), text?: clipboard text (formatted when it is the text copied here), plainText?: bool (false; true uses destination formatting for supplied text and ignores html), html?: the system clipboard's HTML (another application's copy; at an insertion point outside table cells, markup holding a table pastes as formatted text with that table, else `text` pastes, with a warning when the markup's tables hold more than 250,000 cells together; ignored with clipboardPaste textOnly and with cells selected), at?: [x, y] (spread coordinates of a new text frame's center), askProfiles?: bool, profiles?: {rgb?, cmyk?: keep|convert}}. The desktop app can supply system clipboard text. If the engine receives no text, it pastes from the session clipboard according to the selection. With plainText false, null or an empty string supplies no text. With plainText true, supplied text must be a nonempty string. With no insertion point, text becomes a new text frame. Copied objects and formatted text whose colour profiles differ from this document's follow the colour policy or `profiles`; with askProfiles and Ask When Pasting on, nothing is pasted and the result is {profileQuestion: {rgb?, cmyk?: {from, to}}}. With cells selected, tab-separated text or copied cells fill the cells from the top-left selected cell; refused when the table is too small. Text fills rows by lines and columns by TABs, each cell keeping its formatting; an insertion point in a cell counts as that cell selected when the text holds a TAB. Cells or a table copied here replace the selected cells from the top-left one, with their fill, strokes and cell style; the target's merges stay. With an insertion point in a cell and no cells selected, a copied table or copied cells are nested in that cell as a table (tables nest at most 8 deep). With plainText true and text supplied, copied cells or a copied table paste as that text. Result for a cell paste: {cells, rows, cols, skipped, warnings?}; for objects: {ids, droppedActions?: button actions the copies lost because what they act on stayed in the other document}
 ```
 
 ### `edit.pasteImage`
@@ -985,7 +985,7 @@ How to read an entry:
 **Paste in Place** · menu: Edit · shortcut: `Cmd+Alt+Shift+V`
 
 ```text
-{spread?: index (0), text?: the system clipboard's text (at an insertion point), askProfiles?: bool, profiles?: {rgb?, cmyk?: keep|convert}} — colour profiles as edit.paste
+{spread?: index (0), text?: nonempty clipboard text at a caret, plainText?: bool (false; true uses destination formatting for supplied text), askProfiles?: bool, profiles?: {rgb?, cmyk?: keep|convert}} — at an insertion point or with cells selected, pastes as edit.paste does; colour profiles as edit.paste
 ```
 
 ### `edit.pasteInto`
@@ -993,7 +993,7 @@ How to read an entry:
 **Paste Into** · menu: Edit · shortcut: `Cmd+Alt+V`
 
 ```text
-{id?, text?: the system clipboard's text (at an insertion point; as edit.paste), askProfiles?: bool, profiles?: {rgb?, cmyk?: keep|convert}} — the copied objects become the content of the selected frame (or `id`), clipped by it; colour profiles as edit.paste
+{id?, askProfiles?: bool, profiles?: {rgb?, cmyk?: keep|convert}} — the copied objects become the content of the selected frame (or `id`), clipped by it; colour profiles as edit.paste
 ```
 
 ### `edit.pasteSvg`
@@ -1033,7 +1033,7 @@ How to read an entry:
 **Select All** · menu: Edit · shortcut: `Cmd+A`
 
 ```text
-{} — all items on the active spreads, or all text in the story
+{} — all items on the active spreads (in a window, not those on hidden spreads it doesn't show), or all text in the story
 ```
 
 ### `edit.stepAndRepeat`
@@ -1149,7 +1149,7 @@ How to read an entry:
 **Export Layouts and Versions…** · menu: File
 
 ```text
-{job?: {layouts?: [layout names] (default all), combine?: bool (PDF: all the layouts in one file), fileName?: "{document} - {layout}" (also {version}, {date}), versions: [{name, format: pdf|png|jpeg, bleed?, marks?: {crop?, bleed?, pageInfo?}, standard?: none|x4|a2b, spreads?, compressImages?, ppi?: 150, quality?: 85}], folders?: bool (default true: a folder per version)}, preset?: name (instead of or under `job`; also `preset.*` with kind `exportJob`), dir?: folder to write into, dryRun?: bool (list the files only), date?: "YYYY-MM-DD" (for {date})} → {files: [{path, version, layout, pages, bytes, base64? (no dir)}], warnings}
+{job?: {layouts?: [layout names] (default all), combine?: bool (PDF: all the layouts in one file), fileName?: "{document} - {layout}" (also {version}, {date}), versions: [{name, format: pdf|png|jpeg, bleed?, marks?: {crop?, bleed?, pageInfo?}, standard?: none|x4|a2b, spreads?, compressImages?, ppi?: 150, quality?: 85}], folders?: bool (default true: a folder per version)}, preset?: name (instead of or under `job`; also `preset.*` with kind `exportJob`), dir?: folder to write into, dryRun?: bool (list the files only), date?: "YYYY-MM-DD" (for {date})} → {files: [{path, version, layout, pages, bytes, base64? (no dir)}], warnings, skippedHidden? (how many pages on hidden spreads were left out)}
 ```
 
 ### `file.exportEpub`
@@ -1157,7 +1157,7 @@ How to read an entry:
 **Export EPUB (Reflowable)…** · menu: File
 
 ```text
-{path?, title?, author?, language?: "en", identifier?: str (dc:identifier; a stable urn:uuid by default), coverImage?: path (a PNG or JPEG as the cover), tocTitle?: str (the table of contents' title; from the language by default), cover?: bool (the first page as the cover image), embedFonts?: bool (package the stylesheet's fonts whose licence allows it, whole files), split?: "off"|"exportTags"|{style: name} (Split Document for this export, not stored; the document's `document.epubSplit` by default), fixedLayout?: bool (pre-paginated: each page as an image with its text)} → {path, bytes, warnings} (no path: {base64, bytes, warnings}); warnings name images without alt text, exported as decorative, and fonts that could not be embedded
+{path?, title?, author?, language?: "en", identifier?: str (dc:identifier; a stable urn:uuid by default), coverImage?: path (a PNG or JPEG as the cover), tocTitle?: str (the table of contents' title; from the language by default), cover?: bool (the first page as the cover image), embedFonts?: bool (package the stylesheet's fonts whose licence allows it, whole files), split?: "off"|"exportTags"|{style: name} (Split Document for this export, not stored; the document's `document.epubSplit` by default), fixedLayout?: bool (pre-paginated: each page as an image with its text)} → {path, bytes, warnings} (no path: {base64, bytes, warnings}); warnings name images without alt text, exported as decorative, and fonts that could not be embedded; skippedHidden: how many pages on hidden spreads were left out, when there are any (a story that is also on a visible spread is written whole)
 ```
 
 ### `file.exportFixedEpub`
@@ -1165,7 +1165,7 @@ How to read an entry:
 **Export EPUB (Fixed Layout)…** · menu: File
 
 ```text
-{path?, title?, author?, language?} — pre-paginated EPUB → {path, bytes, pages, warnings} (no path: {base64, bytes, pages, warnings}); warnings name the button actions it doesn't carry
+{path?, title?, author?, language?} — pre-paginated EPUB → {path, bytes, pages, warnings} (no path: {base64, bytes, pages, warnings}); warnings name the button actions it doesn't carry; skippedHidden: how many pages on hidden spreads were left out, when there are any
 ```
 
 ### `file.exportHtml`
@@ -1173,7 +1173,7 @@ How to read an entry:
 **Export HTML…** · menu: File
 
 ```text
-{path?, title?, language?} — one self-contained page (styles inline, images embedded), stories and graphics in reading order → {path, bytes, warnings} (no path: {text, bytes, warnings})
+{path?, title?, language?} — one self-contained page (styles inline, images embedded), stories and graphics in reading order → {path, bytes, warnings} (no path: {text, bytes, warnings}); skippedHidden: how many pages on hidden spreads were left out, when there are any (a story that is also on a visible spread is written whole)
 ```
 
 ### `file.exportIdml`
@@ -1213,7 +1213,7 @@ How to read an entry:
 **Export PowerPoint…** · menu: File
 
 ```text
-{path?, pages?: "1-3,5" | [1,3] (1-based positions; default all), pageNumbering?: absolute|section (how a string `pages` names pages: absolute, the default, by position; section, as the page box names them: page names such as ii, Prefix:N for page N of the section with that prefix, a prefix alone for its whole section, +n for the n-th page whatever its name; names match without case and Prefix:N- ends with that section), lineBreaks?: keep|reflow (keep: DesignCraft's lines, spacing and leading; reflow: one box per frame, PowerPoint sets the lines), rasterize?: bool (default true: objects PowerPoint can't show — placed PDF/EPS, type on a path, some effects — go in as 300 ppi images), embedFonts?: bool (default false, as PowerPoint's own save does; true embeds the TrueType fonts whose licences allow it), title?, author?} — every page as a slide of editable shapes, pictures, text boxes and tables → {path, bytes, slides, warnings} (no path: {base64, …})
+{path?, pages?: "1-3,5" | [1,3] (1-based positions; default all), pageNumbering?: absolute|section (how a string `pages` names pages: absolute, the default, by position; section, as the page box names them: page names such as ii, Prefix:N for page N of the section with that prefix, a prefix alone for its whole section, +n for the n-th page whatever its name; names match without case and Prefix:N- ends with that section), lineBreaks?: keep|reflow (keep: DesignCraft's lines, spacing and leading; reflow: one box per frame, PowerPoint sets the lines), rasterize?: bool (default true: objects PowerPoint can't show — placed PDF/EPS, type on a path, some effects — go in as 300 ppi images), embedFonts?: bool (default false, as PowerPoint's own save does; true embeds the TrueType fonts whose licences allow it), title?, author?} — every page as a slide of editable shapes, pictures, text boxes and tables → {path, bytes, slides, warnings} (no path: {base64, …}); skippedHidden: how many pages on hidden spreads were left out, when there are any
 ```
 
 ### `file.exportPresets`
@@ -2015,7 +2015,7 @@ How to read an entry:
 **Select All on Layer**
 
 ```text
-{id}
+{id} — in a window, not the objects on hidden spreads it doesn't show
 ```
 
 ### `layer.set`
@@ -2097,7 +2097,7 @@ How to read an entry:
 **Detach All Objects from Parent** · menu: Layout › Pages
 
 ```text
-{page (0-based)} — the page's overridden copies become ordinary items
+{page (0-based) | pages: [0-based] (every page of their spreads) | ids: local overrides} → {detached} — the overridden copies become ordinary items, and the parent items show again beneath them
 ```
 
 ### `layout.documentSetup`
@@ -2106,6 +2106,14 @@ How to read an entry:
 
 ```text
 {width?, height?, pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (objects and ruler guides follow the new page size, margins and bleed by the rules of layout.adjustment; default: whether those are enabled, for a change of size, margins or facing pages; without it they keep their distance from their page's edge), adjustFontSize?, fontSizeLimits?, minFontSize?, maxFontSize?, adjustLockedContent? (as for layout.adjust)} → the document setup (margins: the first page's), and adjusted? (as for layout.adjust)
+```
+
+### `layout.documentShuffle`
+
+**Allow Document Pages to Shuffle**
+
+```text
+{allow: bool} → {spreads, regrouped: how many spreads hold other pages than before} — off: every spread keeps its pages, and so do the spreads added later; on: all pages regroup
 ```
 
 ### `layout.marginsAndColumns`
@@ -2137,7 +2145,7 @@ How to read an entry:
 **Override All Parent Page Items** · menu: Layout › Pages · shortcut: `Cmd+Alt+Shift+L`
 
 ```text
-{page (0-based), ids?: parent items (default: all that show on the page)} → {ids} the page's editable copies
+{page (0-based) | pages: [0-based] (every page of their spreads), ids?: parent items (default: all visible ones that show there)} → {ids: the editable copies, skipped?: how many parent items don't allow overrides} — the other visible frames of a text frame's thread on the spread come along and stay threaded
 ```
 
 ### `layout.pageOptions`
@@ -2156,6 +2164,22 @@ How to read an entry:
 {pages: [1-based page numbers], width?, height?, preset?: "A4"|"Letter"|…, anchor?: 0–8 (reference point that stays put, row-major from the top-left; default 0), adjustLayout?: bool (objects and ruler guides follow the page's lines by the rules of layout.adjustment, whatever the anchor and the page's liquid rule; default: whether those are enabled, except on pages with a liquid rule)} → {pages: how many, adjusted? (as for layout.adjust)} — pages of their own size (Page tool); without an adjustment objects keep their place relative to the anchor, or follow the page's liquid rule
 ```
 
+### `layout.pages.add`
+
+**Add Page** · menu: Layout › Pages
+
+```text
+{page?: 0-based index of the page to follow (default: in the app the active page, which is the last page selected in the Pages panel, else the page in view; without a window the last page)} → {page: the new page (0-based), pages: 1, total, threaded: as for `layout.pages.insert`} — one page with the parent and the size of the page it follows; after the whole spread when that doesn't shuffle
+```
+
+### `layout.pages.addAtEnd`
+
+**Add Page at End of Document** · menu: Layout › Pages · shortcut: `Cmd+Shift+P`
+
+```text
+{} → {page: the new page (0-based), pages: 1, total, threaded: 0} — one page after the last, with its parent and size
+```
+
 ### `layout.pages.applyParent`
 
 **Apply Parent to Pages…** · menu: Layout › Pages
@@ -2169,7 +2193,7 @@ How to read an entry:
 **Color Label** · menu: Layout › Pages
 
 ```text
-{pages?: [0-based page indices] | parent?: id|"A-Parent"|"A" (one of the two), color: "none" | "parent" (pages only: the label of the page's parent) | Light Blue|Red|Green|Blue|Yellow|Magenta|Cyan|Gray|Black|Orange|Dark Green|Teal|Tan|Brown|Violet|Gold} → {labelled} — the colour label the Pages panel shows under a page; a parent's label shows on every page based on it that has none of its own
+{pages?: [0-based page indices] | parent?: id|"A-Parent"|"A" | parents?: [id|"A-Parent"|"A"] (one of the three), color: "none" | "parent" (pages only: the label of the page's parent) | Light Blue|Red|Green|Blue|Yellow|Magenta|Cyan|Gray|Black|Orange|Dark Green|Teal|Tan|Brown|Violet|Gold} → {labelled} — the colour label the Pages panel shows under a page; a parent's label shows on every page based on it that has none of its own
 ```
 
 ### `layout.pages.copyFromDocument`
@@ -2177,7 +2201,7 @@ How to read an entry:
 **Copy Pages from Document**
 
 ```text
-{document: index of the open document they come from (not this one), pages: [0-based page indices of that document] | 1-based range string, before?: 0-based page index (0: at the start), after?: 0-based page index (neither: at the end)} → {page: the first copy (0-based), pages: how many, droppedActions?: as `layout.pages.moveToDocument`, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — as `layout.pages.moveToDocument` brings them
+{document: index of the open document they come from (not this one), pages: [0-based page indices of that document] | 1-based range string, pageNumbering?: absolute|section (as `layout.pages.moveToDocument`), before?: 0-based page index (0: at the start), after?: 0-based page index (neither: at the end)} → {page: the first copy (0-based), pages: how many, links, droppedActions?: as `layout.pages.moveToDocument`, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — as `layout.pages.moveToDocument` brings them
 ```
 
 ### `layout.pages.delete`
@@ -2188,20 +2212,28 @@ How to read an entry:
 {pages: [0-based page indices]} → {deleted: how many pages were removed}
 ```
 
+### `layout.pages.duplicatePage`
+
+**Duplicate Page** · menu: Layout › Pages
+
+```text
+{page: 0-based index of the page to copy, atEnd?: bool (Duplicate Page at End of Document)} → {page: the copy (0-based)} — one page with all its settings and guides and the objects on it (each belongs to the page its centre is over; none beside the page), right after it or, when its spread doesn't shuffle, after that spread; hidden if the page's spread is. Its text is a copy of the stories, not part of their threads
+```
+
 ### `layout.pages.duplicateSpread`
 
 **Duplicate Spread** · menu: Layout › Pages
 
 ```text
-{spread, atEnd?: bool (Duplicate Spread at End of Document; the Pages panel's New Page button takes a dropped page there), to?: page index the copied pages move to in the same undo step (the Pages panel's Alt-drag)} or {spreads: [0-based spread indices], atEnd?: bool (Duplicate Spreads at End of Document)} → {page: the copy's first page (0-based)} — the spread's pages (size, margins, columns, guides, liquid rule) and items
+{spread, atEnd?: bool (Duplicate Spread at End of Document; the Pages panel's New Page button takes a dropped page there), to?: page index the copied pages move to in the same undo step (the Pages panel's Alt-drag)} or {spreads: [0-based spread indices], atEnd?: bool (Duplicate Spreads at End of Document)} → {page: the copy's first page (0-based)} — the spread's pages with all their settings and guides, hidden if the spread is, and its objects, those beside the pages too
 ```
 
 ### `layout.pages.insert`
 
-**Insert Pages…** · menu: Layout › Pages · shortcut: `Cmd+Shift+P`
+**Insert Pages…** · menu: Layout › Pages
 
 ```text
-{count?: 1 (1 to 9999), after?: 0-based page index (default: the last page; past it: at the end), before?: 0-based page index (instead of `after`; 0: at the start), parent?: id|"A-Parent"|"A"|null (default: the parent of the page they follow, or of the first page)}
+{count?: 1 (1 to 9999), after?: 0-based page index (default: the last page; past it: at the end), before?: 0-based page index (instead of `after`), parent?: id|"A-Parent"|"A"|null (default: the parent of the page they follow, or of the first page), join?: bool (default true: next to a page named by `after` or `before` in a spread that doesn't shuffle, they go into that spread, up to 10 pages; false: after or before the whole spread, so `before` 0 is the start of the document)} → {page: the first new page (0-based), pages: how many, total, threaded: how many text frames went on them} — a story that Smart Text Reflow lets flow, with a primary text frame on the page before the new ones and its next frame after them, goes on through the primary text frames of the new pages' parent; for such a story an odd `count` between facing pages gets one page more while Preserve Facing-Page Spreads is on. New pages have the size of the parent's page on their side, or of the page they follow when that has the same parent or they have none
 ```
 
 ### `layout.pages.move`
@@ -2209,7 +2241,7 @@ How to read an entry:
 **Move Pages…** · menu: Layout › Pages
 
 ```text
-{from, to} or {pages: [0-based page indices], before?: 0..=pageCount, after?: 0-based page index, to?: final start index}
+{from, to} or {pages: [0-based page indices] | 1-based range string ("3-5, 8"), pageNumbering?: absolute|section (how a string `pages` names pages: absolute, the default, by position; section, by the names the page box shows), before?: 0..=pageCount, after?: 0-based page index, to?: final start index} — the pages keep their order; refused when they are there already; a spread moved with all its pages stays together; a page that leaves a spread that doesn't shuffle becomes a spread of its own. A place inside such a spread is refused (`layout.pages.toSpread` adds pages there)
 ```
 
 ### `layout.pages.moveToDocument`
@@ -2217,7 +2249,23 @@ How to read an entry:
 **Move Pages to Document…** · menu: Layout › Pages
 
 ```text
-{pages: [0-based page indices] | 1-based range string ("1-3, 5", "all"), document: index of the open document they go to (not this one), before?: 0-based page index of that document (0: at the start), after?: 0-based page index of that document (neither: at the end), deleteAfterMoving?: bool (default true; false copies them)} → {document, page: the first of them there (0-based), pages: how many, droppedActions?: button actions the copies lost because what they act on stayed in this document, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — with their objects, and the styles, swatches, graphics, layers and parents those use that the other document lacks (one of the same name there is used as it is; an incoming cell or table style loses a shortcut that is not a valid chord, or that a style there or an earlier incoming style holds); an undo step in each document
+{pages: [0-based page indices] | 1-based range string ("1-3, 5", "all"), pageNumbering?: absolute|section (how a string `pages` names pages: absolute, the default, by position; section, by the names the page box shows), document: index of the open document they go to (not this one), before?: 0-based page index of that document (0: at the start), after?: 0-based page index of that document (neither: at the end), deleteAfterMoving?: bool (default true; false copies them)} → {document, page: the first of them there (0-based), pages: how many, links: {missing: [{asset, name}], modified: [{asset, name}]} (of the graphics that came along, as `links.summary` has them), droppedActions?: button actions the copies lost because what they act on stayed in this document, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — with their objects, and the styles, swatches, text variables, lists, stroke styles, conditions, composite fonts, mojikumi tables, graphics, layers and parents those and their styles use that the other document lacks (one of the same name there is used as it is, and so is a copy that was made there of the same parent before, whatever it is called now; an incoming cell or table style loses a shortcut that is not a valid chord, or that a style there or an earlier incoming style holds); an undo step in each document
+```
+
+### `layout.pages.parentItems`
+
+**Hide or Show Parent Items** · menu: Layout › Pages
+
+```text
+{pages?: [0-based page indices] | 1-based range string ("1-5, 8", "8-", "all"), parent?: id|"A-Parent"|"A", parents?: [id|"A-Parent"|"A"] (one of the three), show: bool} — hide or show the parent's items on every page of the pages' spreads, or on the own pages of a parent, or of several, those of the parent it is based on; the pages keep their parent, margins and overrides; spreads whose pages have no parent, and parents without a base, are left alone, and with nothing else given it is refused → {changed: how many spreads changed}
+```
+
+### `layout.pages.splitPage`
+
+**Split Page from Spread**
+
+```text
+{page: 1-based} → {page: its new number (1-based), spreads} — a page of a spread that doesn't shuffle becomes a spread of its own right after it, with its side, objects and ruler guides; facing pages only. A page of a hidden spread is visible afterwards
 ```
 
 ### `layout.pages.splitSpread`
@@ -2225,7 +2273,7 @@ How to read an entry:
 **Split Spread into Single Pages** · menu: Layout › Pages
 
 ```text
-{spread?: 0-based, page?: 1-based page (its spread, instead of `spread`)} → {spreads} — every page of the spread becomes a spread of its own, keeping its side, margins, objects and ruler guides; facing pages stay on, and the new spreads stop shuffling. PDF export of pages then has the bleed on all four sides
+{spread?: 0-based, page?: 1-based page (its spread, instead of `spread`)} → {spreads} — every page of the spread becomes a spread of its own, keeping its side, margins, objects and ruler guides; facing pages stay on, and the new spreads stop shuffling; those of a hidden spread stay hidden. PDF export of pages then has the bleed on all four sides
 ```
 
 ### `layout.pages.toSpread`
@@ -2233,7 +2281,7 @@ How to read an entry:
 **Add Page to Spread** · menu: Layout › Pages
 
 ```text
-{page (1-based), spread (0-based)} — the page joins that spread (up to 10 pages; the spread stops shuffling)
+{page?: 1-based, pages?: [1-based] (instead of `page`), spread: 0-based, at?: place in the spread, 0-based (default: the end)} → {spreads} — the pages join that spread in document order (up to 10 pages). `pages` needs a spread that doesn't shuffle; with `page` the spread stops shuffling
 ```
 
 ### `layout.parentPageSize`
@@ -2244,12 +2292,28 @@ How to read an entry:
 {parent: spread id, page: 0-based parent page index, width?, height?, anchor?: 0–8, adjustLayout?: bool (as for layout.pageSize)} → {parent, page, adjusted? (as for layout.adjust)} — resize only this parent page, keeping document page sizes independent
 ```
 
-### `layout.parents.delete`
+### `layout.parents.allowItemOverrides`
 
-**Delete Parent**
+**Allow Parent Item Overrides on Selection** · menu: Layout › Pages
 
 ```text
-{id: parent spread id} — unapply the parent and keep local overrides as ordinary items
+{ids?: items on parent spreads (default: the selection), allow: bool} → {changed} — whether pages may override the items; an id that is no parent item changes nothing, and overrides made before stay
+```
+
+### `layout.parents.copyFromDocument`
+
+**Copy Parents from Document**
+
+```text
+{document: index of the open document they come from (not this one), parents: [id|"A-Parent"|"A" there] | parent, conflicts?: rename|replace} → {parents: [{from, to, id}], replaced, renamed, detachedOverrides, droppedActions?, warnings?} — as `layout.parents.moveToDocument` brings them
+```
+
+### `layout.parents.delete`
+
+**Delete Parent Spread** · menu: Layout › Pages
+
+```text
+{id?: parent spread id | ids?: [parent spread ids] (one of the two)} — unapply the parents and keep local overrides as ordinary items; an unknown id deletes nothing → {deleted, unapplied: how many document pages had one of them}
 ```
 
 ### `layout.parents.duplicate`
@@ -2257,7 +2321,7 @@ How to read an entry:
 **Duplicate Parent Spread** · menu: Layout › Pages
 
 ```text
-{parent: id|"A-Parent"|"A"} — a copy with the next free prefix, its pages and items → {id, prefix}
+{parent?: id|"A-Parent"|"A" | parents?: [id|"A-Parent"|"A"] (one of the two)} — a copy of each with the next free prefix, its pages, items and base → {id, prefix, parents: [{id, prefix}]}, in the order given; id and prefix are the last copy's
 ```
 
 ### `layout.parents.edit`
@@ -2266,6 +2330,46 @@ How to read an entry:
 
 ```text
 {on?: bool, parent?: id|"A-Parent"|"A"} — show parent spreads on the canvas; `parent` shows that parent (and implies on). Turning on without `parent` shows the first parent
+```
+
+### `layout.parents.fromSpread`
+
+**Save As Parent** · menu: Layout › Pages
+
+```text
+{pages: [0-based page indices] | 1-based range string ("1-5, 8", "8-", "all")} — a new parent from each spread that holds one of the pages: its pages with their margins, columns and guides, and a copy of its objects, based on the parent of the spread's first page. The document's pages stay as they are → {parents: [{id, prefix, label}], mixed: whether the pages of a spread have different parents}
+```
+
+### `layout.parents.load`
+
+**Load Parent Pages…** · menu: Layout › Pages
+
+```text
+{path | base64, name?: the file's name with `base64` (`.idml` reads IDML), parents?: ["A-Parent"|"A"] (default: every parent of the file), conflicts?: rename|replace} → {loaded: [{from: label in the file, to: label here, id}], replaced: [label], renamed: [{from, to}], sizesDiffer, detachedOverrides, droppedActions?, warnings?} — the parents of another document (.designcraft or .idml), with the ones they are based on, their pages, objects and guides, and what their objects and those objects' styles use that this document lacks (this document's own of the same names stay). Each one remembers the file's name and its label there, and a later load from a file of that name finds it by them. A parent this document has, by that or else by its label, needs `conflicts`: `rename` brings the file's in beside it, under the next free prefix; `replace` puts it in its place, where a local override of an old object follows the new object of the same kind in the same place, and one without becomes an ordinary object (`detachedOverrides`). A prefix alone that is taken gets the next free one. `sizesDiffer`: a loaded page has another size than this document's pages, which keep theirs
+```
+
+### `layout.parents.load.list`
+
+**List Parents in File**
+
+```text
+{path | base64, name?, parents?: as `layout.parents.load`} → {parents: [{label, pages, width, height, basedOn, clashes, clashesWith?: label here}], sizesDiffer} — the parents `layout.parents.load` would bring; `clashes`: this document has that parent, so `conflicts` is needed
+```
+
+### `layout.parents.moveToDocument`
+
+**Move Parent…** · menu: Layout › Pages
+
+```text
+{parents: [id|"A-Parent"|"A"] | parent: id|"A-Parent"|"A", document: index of the open document they go to (not this one), deleteAfterMoving?: bool (default false: a copy), conflicts?: rename|replace} → {document, parents: [{from: label here, to: label there, id: its id there}], replaced: [label there], renamed: [{from, to}], detachedOverrides, droppedActions?, warnings?} — copies the parents with the ones they are based on, their pages and objects, and what those and their styles use that the other document lacks; an undo step in each document. A copy remembers which parent of which document it is of. A parent that the other document has a copy of, else has under the same label, needs `conflicts`: `rename` brings it in beside that one, under the next free prefix; `replace` puts it in that one's place, where a local override of an old object follows the new object of the same kind in the same place, and one without becomes an ordinary object (`detachedOverrides`). A prefix alone that is taken gets the next free one. Deleting unapplies the named parents here, as `layout.parents.delete`
+```
+
+### `layout.parents.moveToDocument.list`
+
+**List Parents to Move**
+
+```text
+{parents | parent, document: as `layout.parents.moveToDocument`} → {parents: [{label, pages, width, height, basedOn, clashes, clashesWith?: label there}]} — the parents that would go, with the ones they are based on; `clashes`: the other document has that parent, so `conflicts` is needed
 ```
 
 ### `layout.parents.new`
@@ -2284,12 +2388,20 @@ How to read an entry:
 {parent: id|"B-Parent"|"B", prefix?: 1–4 characters without `-`, name?, basedOn?: id|"A-Parent"|"A"|null (= [None]), pages?: 1–10, preset?: page size name, width?: points, height?: points, orientation?: portrait|landscape (applied after width/height: it puts the shorter side as width for portrait, as height for landscape, so it can swap them), adjustLayout?: bool (a new size adjusts as in layout.pageSize)} — edit a parent spread's name, base, page count, size and orientation → {parent, prefix, name, basedOn, adjusted? (as for layout.adjust)}
 ```
 
+### `layout.parents.selectUnused`
+
+**Select Unused Parents** · menu: Layout › Pages
+
+```text
+{} → {ids} — the parents that no document page has and that no parent in use is based on, directly or through others
+```
+
 ### `layout.removeOverrides`
 
 **Remove All Local Overrides** · menu: Layout › Pages
 
 ```text
-{page (0-based)} — deletes the page's overridden copies; the parent items show again
+{page (0-based) | pages: [0-based] (every page of their spreads) | ids: local overrides} → {removed} — deletes the overridden copies; the parent items show again
 ```
 
 ### `layout.rotateSpreadView`
@@ -2329,7 +2441,15 @@ How to read an entry:
 **Allow Selected Spread to Shuffle** · menu: Layout › Pages
 
 ```text
-{spread (0-based), allow: bool} — off keeps the spread's pages together when pages are added or removed
+{spreads?: [0-based], pages?: [1-based] (their spreads, instead of `spreads`), spread?: 0-based (one spread; default 0), allow?: bool (default true)} → {allow, spreads} — off keeps each spread's pages together when pages are added, moved or removed; on regroups them with the pages around them
+```
+
+### `layout.spreadVisibility`
+
+**Hide or Unhide Spread**
+
+```text
+{spreads?: [0-based], pages?: [1-based] (their spreads, instead of `spreads`), hidden: bool} → {changed: how many spreads changed, visible: how many are shown, hidden: [0-based indices of the hidden spreads]} — a hidden spread stays in the document with its page numbers, but is left out of exports, print and Presentation; one spread always stays visible. Facing pages that shuffle can regroup, as hidden pages share spreads only with hidden ones
 ```
 
 ## library

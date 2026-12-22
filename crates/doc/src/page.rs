@@ -808,7 +808,8 @@ mod tests {
         // The second time listed from the right, as a right-to-left pair is.
         for order in ["left to right", "from the right"] {
             // The page to the right has the exact middle of the gap, 400.
-            for (x, left) in [(-500.0, 0.0), (0.0, 0.0), (100.0, 0.0), (399.0, 0.0), (400.0, 700.0), (401.0, 700.0), (700.0, 700.0), (5000.0, 700.0)] {
+            for (x, left) in [(-500.0, 0.0), (0.0, 0.0), (100.0, 0.0), (399.0, 0.0), (400.0, 700.0), (401.0, 700.0), (700.0, 700.0), (5000.0, 700.0)]
+            {
                 assert_eq!(s.page_at_x(x).map(|i| s.pages[i].x), Some(left), "{x}, listed {order}");
             }
             s.pages.reverse();
