@@ -626,3 +626,6 @@ mod guide_selection_tests;
 mod successor_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
+mod type_frame_tests;
