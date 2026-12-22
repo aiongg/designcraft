@@ -225,12 +225,14 @@ enum Way {
     OtherDocument,
     SelectPage,
     FitSelection,
+    /// Fit Selection in Window over objects on two parents: the first selected one's is the current one.
+    FitSelectionOnTwo,
     /// The row of the parent whose page the Page tool holds.
     PickHeldRow,
 }
 
 impl Way {
-    const ALL: [Way; 25] = [
+    const ALL: [Way; 26] = [
         Way::PickRow,
         Way::OpenRow,
         Way::PageBox,
@@ -255,6 +257,7 @@ impl Way {
         Way::OtherDocument,
         Way::SelectPage,
         Way::FitSelection,
+        Way::FitSelectionOnTwo,
         Way::PickHeldRow,
     ];
 
@@ -309,9 +312,11 @@ impl Way {
             Way::Scroll => {
                 let st = app.session.active().unwrap();
                 let kept = app.view_key().and_then(|k| app.page_targets.get(&k)).is_some_and(|t| t.kept);
-                let stays = kept || st.selection.parent_page.is_some();
-                let centre = app.session.active().unwrap().canvas_layout().slot(sr).unwrap().bounds.center();
-                let r = app.canvas_rect.unwrap();
+                let (r, layout) = (app.canvas_rect.unwrap(), st.canvas_layout());
+                // Nor does the view go to another spread, which would give the current one up, when that is in the middle.
+                let there = super::view::middle_slot(app, &layout).is_some_and(|i| layout.slots[i].spread == sr);
+                let stays = kept || st.selection.parent_page.is_some() || there;
+                let centre = layout.slot(sr).unwrap().bounds.center();
                 let v = app.view_mut().unwrap();
                 v.origin = centre - designcraft_geom::Vec2::new(r.width() as f64 / 2.0 / v.zoom, r.height() as f64 / 2.0 / v.zoom);
                 return Some(if stays { cur } else { to });
@@ -379,6 +384,15 @@ impl Way {
                 let spread = json!({"kind": "parent", "index": to});
                 let frame = app.run("frame.create", json!({"spread": spread, "rect": [50, 50, 150, 150]})).unwrap();
                 app.run("selection.set", json!({"ids": [frame["id"]]})).unwrap();
+                app.run("view.fitSelection", json!({})).unwrap();
+            }
+            Way::FitSelectionOnTwo => {
+                // As far apart as there is, for another parent to be in the middle of the view.
+                let ids = [to, if to == 0 { count - 1 } else { 0 }].map(|index| {
+                    let spread = json!({"kind": "parent", "index": index});
+                    app.run("frame.create", json!({"spread": spread, "rect": [50, 50, 150, 150]})).unwrap()["id"].clone()
+                });
+                app.run("selection.set", json!({"ids": ids})).unwrap();
                 app.run("view.fitSelection", json!({})).unwrap();
             }
             Way::PickHeldRow => {

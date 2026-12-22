@@ -1052,6 +1052,9 @@ pub(crate) struct PageTarget {
     pub centre: designcraft_doc::SpreadId,
     /// Picked in the Pages panel and not on the canvas, so scrolling away doesn't give it up.
     pub kept: bool,
+    /// On a parent a command went to while another was in the middle of the view: it holds until the view goes to another
+    /// spread, also where the view shows nothing of the page.
+    pub gone_to: bool,
 }
 
 /// What the canvas texture currently shows.
