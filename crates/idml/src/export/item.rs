@@ -1,4 +1,5 @@
-use designcraft_doc::{BevelStyle, Level, Transparency};
+use craft_idml::model::EffectAttributes;
+use designcraft_doc::{BevelStyle, DirectionalShape, Effects, Level, Transparency};
 
 use super::common::{affine_s, bool_s, color_percent, p, tint_value, uid, with_props};
 use super::{Affine, ColumnsKind, Content, El, Ex, Item, Node, OBJECT_BUILTINS, PathData, Shape, TextFrameOptions, base64_encode, names, num, pt};
@@ -218,6 +219,7 @@ impl<'a> Ex<'a> {
                 Level::Object | Level::Graphic => continue,
             };
             if let Some(t) = it.transparency(level).filter(|t| !t.is_default()) {
+                self.note_lost_shadow_angle(&t.effects.drop_shadow);
                 el.push(self.transparency_el(name, &t, false, &id));
             }
         }
@@ -227,8 +229,35 @@ impl<'a> Ex<'a> {
     /// `FillTransparencySetting`, ...): a `BlendingSetting` and the effects that are on; `styled`
     /// also writes the drop shadow and feather that are off.
     pub(super) fn transparency_el(&self, element: &str, t: &Transparency, styled: bool, id_prefix: &str) -> El {
-        let fx = &t.effects;
-        self.note_lost_settings(fx);
+        let settings = craft_idml::model::TransparencySetting {
+            blend_mode: Some(names::blend_out(t.blend).into()),
+            opacity: Some(f64::from(t.opacity) * 100.0),
+            ..self.effect_settings(&t.effects, styled)
+        };
+        self.settings_el(element, &settings, &t.effects, id_prefix)
+    }
+
+    /// The `TransparencySetting` of an object style with the effects `e`: its drop shadow and feather, on or off.
+    pub(super) fn style_transparency_el(&self, e: &Effects) -> El {
+        let written = Effects {
+            drop_shadow: e.drop_shadow.clone(),
+            feather: e.feather,
+            feather_options: e.feather_options.clone(),
+            ..Default::default()
+        };
+        self.settings_el("TransparencySetting", &self.effect_settings(&written, true), &written, "")
+    }
+
+    /// `settings`, made from `e`, as the element `element` with every attribute of its effects.
+    fn settings_el(&self, element: &str, settings: &craft_idml::model::TransparencySetting, e: &Effects, id_prefix: &str) -> El {
+        self.note_lost_settings(e);
+        let mut el = settings.to_el_named(element, id_prefix);
+        self.effect_attributes(e).write(&mut el);
+        crate::xml::from_craft(el)
+    }
+
+    /// The effects of `fx` that are on, without blending; `styled` adds the drop shadow and feather that are off.
+    fn effect_settings(&self, fx: &Effects, styled: bool) -> craft_idml::model::TransparencySetting {
         let ds = &fx.drop_shadow;
         let (gf, df) = (&fx.gradient_feather, &fx.directional_feather);
         let feather_stops = gf.opacity_stops();
@@ -251,9 +280,9 @@ impl<'a> Ex<'a> {
             None
         };
         let directional_feather = df.on.then(|| craft_idml::model::DirectionalFeatherValues { applied: true, widths: df.widths.map(Some) });
-        let transparency = craft_idml::model::TransparencySetting {
-            blend_mode: Some(names::blend_out(t.blend).into()),
-            opacity: Some(f64::from(t.opacity) * 100.0),
+        craft_idml::model::TransparencySetting {
+            blend_mode: None,
+            opacity: None,
             drop_shadow: (ds.on || has_dormant_drop_shadow(ds) || styled).then(|| {
                 let a = self.d.light_angle(ds.angle, ds.global_light).to_radians();
                 craft_idml::model::DropShadowValues {
@@ -267,18 +296,11 @@ impl<'a> Ex<'a> {
                     blend_mode: Some(names::blend_out(ds.mode).into()),
                 }
             }),
-            feather: (fx.feather > 0.0 || styled).then(|| {
-                let corners = match fx.feather_options.corners {
-                    designcraft_doc::FeatherCorners::Sharp => "Sharp",
-                    designcraft_doc::FeatherCorners::Rounded => "Rounded",
-                    designcraft_doc::FeatherCorners::Diffused => "Diffusion",
-                };
-                craft_idml::model::FeatherValues {
-                    mode: Some(if fx.feather > 0.0 { "Standard" } else { "None" }.into()),
-                    width: Some(fx.feather),
-                    choke_amount: Some(fx.feather_options.choke),
-                    corner_type: Some(corners.into()),
-                }
+            feather: (fx.feather > 0.0 || styled).then(|| craft_idml::model::FeatherValues {
+                mode: Some(if fx.feather > 0.0 { "Standard" } else { "None" }.into()),
+                width: Some(fx.feather),
+                choke_amount: Some(fx.feather_options.choke),
+                corner_type: Some(names::feather_corners_out(fx.feather_options.corners).into()),
             }),
             gradient_feather,
             directional_feather,
@@ -291,7 +313,7 @@ impl<'a> Ex<'a> {
                     opacity: Some(f64::from(s.opacity) * 100.0),
                     angle: Some(self.d.light_angle(s.angle, s.global_light)),
                     distance: Some(s.distance),
-                    // The angle is resolved above; the document's global light is not written.
+                    // The light is resolved above, as the import resolves it.
                     use_global_light: Some(false),
                     choke_amount: Some(s.choke),
                     size: Some(s.size),
@@ -350,99 +372,60 @@ impl<'a> Ex<'a> {
                     invert_effect: Some(s.invert),
                 }
             }),
-        };
-        let mut el = crate::xml::from_craft(transparency.to_el_named(element, id_prefix));
-        if gf.on
-            && let Some(gf_el) = el.find_mut("GradientFeatherSetting")
-        {
-            let stop_els = gf_el.children.iter_mut().filter_map(|n| match n {
-                crate::xml::Node::El(e) if e.local() == "OpacityGradientStop" => Some(e),
-                _ => None,
-            });
-            // A stop's `Midpoint` is on the way to it from the stop before; the first has none.
-            for (stop_el, before) in stop_els.skip(1).zip(&feather_stops) {
-                stop_el.set("Midpoint", craft_idml::value::num(percent(before.midpoint)));
-            }
-        }
-        if let Some(ds_el) = el.find_mut("DropShadowSetting") {
-            set_drop_shadow_attrs(ds_el, ds);
-        }
-        el
-    }
-
-    /// Notes the settings of the effects of `e` that are on that the package has no value for: the export names each
-    /// once.
-    fn note_lost_settings(&self, e: &designcraft_doc::Effects) {
-        let noise = [
-            (e.inner_shadow.on, e.inner_shadow.noise),
-            (e.outer_glow.on, e.outer_glow.noise),
-            (e.inner_glow.on, e.inner_glow.noise),
-            (e.feather > 0.0, e.feather_options.noise),
-            (e.directional_feather.on, e.directional_feather.noise),
-        ];
-        let (b, plain) = (&e.bevel, designcraft_doc::Bevel::default());
-        let lost = [
-            ("effect noise", noise.iter().any(|(on, noise)| *on && *noise > 0.0)),
-            ("bevel technique", b.on && b.technique != plain.technique),
-            ("bevel softening", b.on && b.soften > 0.0),
-            ("bevel direction", b.on && b.direction != plain.direction),
-            ("bevel altitude", b.on && self.d.light_altitude(b.altitude, b.global_light) != plain.altitude),
-            ("bevel blend modes", b.on && (b.highlight_mode, b.shadow_mode) != (plain.highlight_mode, plain.shadow_mode)),
-        ];
-        let mut noted = self.lost_effect_settings.borrow_mut();
-        for (name, _) in lost.iter().filter(|(_, lost)| *lost) {
-            if !noted.contains(name) {
-                noted.push(*name);
-            }
-        }
-        let df = &e.directional_feather;
-        if df.on {
-            let settings = [("angle", df.angle != 0.0), ("choke", df.choke > 0.0), ("shape", df.shape != Default::default())];
-            self.lost_directional.borrow_mut().extend(settings.iter().filter(|(_, set)| *set).map(|(name, _)| *name));
         }
     }
 
-    /// The `TransparencySetting` children for `e`'s drop shadow and feather; `all` also writes the
-    /// effects that are off (`Mode="None"`), as an object style that sets effects does.
-    pub(super) fn effect_els(&self, e: &designcraft_doc::Effects, all: bool) -> Vec<El> {
-        let mut out = Vec::new();
-        self.note_lost_settings(e);
-        let ds = &e.drop_shadow;
-        if ds.on || has_dormant_drop_shadow(ds) || all {
-            let a = self.d.light_angle(ds.angle, ds.global_light).to_radians();
-            let mut ds_el = crate::xml::from_craft(
-                craft_idml::model::DropShadowValues {
-                    mode: Some(if ds.on { "Drop" } else { "None" }.into()),
-                    x_offset: Some(-ds.distance * a.cos()),
-                    y_offset: Some(ds.distance * a.sin()),
-                    color: Some(self.sw(&ds.color)),
-                    opacity: Some(f64::from(ds.opacity) * 100.0),
-                    size: Some(ds.size),
-                    spread: Some(ds.spread),
-                    blend_mode: Some(names::blend_out(ds.mode).into()),
-                }
-                .to_el(),
-            );
-            set_drop_shadow_attrs(&mut ds_el, ds);
-            out.push(ds_el);
-        }
-        if e.feather > 0.0 || all {
-            let corners = match e.feather_options.corners {
-                designcraft_doc::FeatherCorners::Sharp => "Sharp",
-                designcraft_doc::FeatherCorners::Rounded => "Rounded",
-                designcraft_doc::FeatherCorners::Diffused => "Diffusion",
-            };
-            out.push(crate::xml::from_craft(
-                craft_idml::model::FeatherValues {
-                    mode: Some(if e.feather > 0.0 { "Standard" } else { "None" }.into()),
-                    width: Some(e.feather),
-                    choke_amount: Some(e.feather_options.choke),
-                    corner_type: Some(corners.into()),
-                }
-                .to_el(),
-            ));
-        }
+    /// The attributes of `e`'s effects that [`Self::effect_settings`] leaves out. A bevel's light is resolved, as its
+    /// angle is.
+    fn effect_attributes(&self, e: &Effects) -> EffectAttributes {
+        let mut out = EffectAttributes::default();
+        let ds = out.drop_shadow.get_or_insert_default();
+        ds.noise = Some(e.drop_shadow.noise);
+        ds.knocked_out = Some(e.drop_shadow.knockout);
+        ds.honor_other_effects = Some(e.drop_shadow.honors_effects);
+        ds.use_global_light = Some(e.drop_shadow.global_light);
+        out.feather.get_or_insert_default().noise = Some(e.feather_options.noise);
+        out.inner_shadow.get_or_insert_default().noise = Some(e.inner_shadow.noise);
+        out.outer_glow.get_or_insert_default().noise = Some(e.outer_glow.noise);
+        out.inner_glow.get_or_insert_default().noise = Some(e.inner_glow.noise);
+        let (from, bevel) = (&e.bevel, out.bevel_and_emboss.get_or_insert_default());
+        bevel.technique = Some(names::bevel_technique_out(from.technique).into());
+        bevel.direction = Some(names::bevel_direction_out(from.direction).into());
+        bevel.soften = Some(from.soften);
+        bevel.altitude = Some(self.d.light_altitude(from.altitude, from.global_light));
+        bevel.highlight_blend_mode = Some(names::blend_out(from.highlight_mode).into());
+        bevel.shadow_blend_mode = Some(names::blend_out(from.shadow_mode).into());
+        let (from, df) = (&e.directional_feather, out.directional_feather.get_or_insert_default());
+        df.noise = Some(from.noise);
+        df.choke_amount = Some(from.choke);
+        df.angle = Some(from.angle);
+        // A stop's `Midpoint` is on the way to it from the stop before; the first has none.
+        let midpoints = e.gradient_feather.opacity_stops().into_iter().map(|s| Some(percent(s.midpoint)));
+        out.gradient_feather.get_or_insert_default().midpoints = std::iter::once(None).chain(midpoints).collect();
         out
+    }
+
+    /// Notes the settings of the effects of `e` that are on that the package has no value for.
+    fn note_lost_settings(&self, e: &Effects) {
+        let lost = [
+            (
+                "Use Global Light of inner shadows and bevels (they keep its angle and altitude)",
+                (e.inner_shadow.on && e.inner_shadow.global_light) || (e.bevel.on && e.bevel.global_light),
+            ),
+            ("directional feather shape", e.directional_feather.on && e.directional_feather.shape != DirectionalShape::default()),
+        ];
+        self.lost_effect_settings.borrow_mut().extend(lost.iter().filter(|(_, lost)| *lost).map(|(name, _)| *name));
+    }
+
+    /// Notes the own angle of the drop shadow `ds` of a stroke, fill, text or graphic level when its offsets don't
+    /// give it: only an object and an object style have a label for it.
+    fn note_lost_shadow_angle(&self, ds: &designcraft_doc::DropShadow) {
+        let same = ds.distance.abs() > 1e-6 && (ds.angle - self.d.light_angle(ds.angle, ds.global_light)).abs() < 1e-6;
+        if (ds.on || has_dormant_drop_shadow(ds)) && !same {
+            self.lost_effect_settings
+                .borrow_mut()
+                .insert("the own angle of a stroke, fill, text or graphic drop shadow on Use Global Light or without a distance");
+        }
     }
 
     fn image_el(&mut self, asset: &designcraft_doc::Asset, g: &designcraft_doc::Graphic) -> El {
@@ -540,6 +523,7 @@ impl<'a> Ex<'a> {
         // ContentTransparencySetting.
         if !g.transparency.is_default() {
             let id = el.get("Self").unwrap_or_default().to_string();
+            self.note_lost_shadow_angle(&g.transparency.effects.drop_shadow);
             el.push(self.transparency_el("TransparencySetting", &g.transparency, false, &id));
         }
         if !g.wrap.is_default() {
@@ -768,13 +752,6 @@ fn rendering_intent_out(intent: designcraft_color::cms::Intent) -> &'static str 
 /// Whether a drop shadow that is off has settings to keep for when it is turned on.
 fn has_dormant_drop_shadow(ds: &designcraft_doc::DropShadow) -> bool {
     !ds.on && *ds != designcraft_doc::DropShadow::default()
-}
-
-fn set_drop_shadow_attrs(ds_el: &mut El, ds: &designcraft_doc::DropShadow) {
-    ds_el.set("Noise", names::num(ds.noise));
-    ds_el.set("KnockedOut", ds.knockout);
-    ds_el.set("UseGlobalLight", ds.global_light);
-    ds_el.set("HonorOtherEffects", ds.honors_effects);
 }
 
 #[cfg(test)]

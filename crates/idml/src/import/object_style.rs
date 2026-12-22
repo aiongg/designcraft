@@ -85,11 +85,7 @@ impl<'r> Importer<'r> {
             fx.feather = f.width.unwrap_or(9.0);
             fx.feather_options.noise = noise("FeatherSetting");
             fx.feather_options.choke = finite(f.choke_amount).unwrap_or(0.0).clamp(0.0, 100.0);
-            fx.feather_options.corners = match f.corner_type.as_deref() {
-                Some("Sharp") => designcraft_doc::FeatherCorners::Sharp,
-                Some("Rounded") => designcraft_doc::FeatherCorners::Rounded,
-                _ => designcraft_doc::FeatherCorners::Diffused,
-            };
+            fx.feather_options.corners = f.corner_type.as_deref().map(names::feather_corners_in).unwrap_or_default();
         }
         if let Some(g) = settings.gradient_feather.as_ref().filter(|g| g.applied) {
             let stops = gradient_feather_stops(raw);

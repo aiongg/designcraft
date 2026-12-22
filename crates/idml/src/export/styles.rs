@@ -182,11 +182,7 @@ impl<'a> Ex<'a> {
         if !lost.is_empty() {
             self.warnings.push(format!("object style {name}: {} are not written to the style", lost.join(", ")));
         }
-        let mut t = El::new("TransparencySetting");
-        for c in self.effect_els(e, true) {
-            t.push(c);
-        }
-        t
+        self.style_transparency_el(e)
     }
 
     /// A style's Export Tagging as its EPUB export tag map.

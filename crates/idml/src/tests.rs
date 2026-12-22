@@ -5117,10 +5117,10 @@ fn gradient_and_directional_feathers_round_trip() {
     assert_eq!(effects, [linear, radial, stops, designcraft_doc::Effects::default()]);
 }
 
-/// The settings of a directional feather, and the noise of a basic one, that a package has are read; the export names
-/// those it leaves out, once, and only of a feather that is on.
+/// The settings of a directional feather and the noise of a basic one are read and written. Its shape is read
+/// and named in the export's report, only for a feather that is on.
 #[test]
-fn directional_feather_settings_are_read_and_named_when_not_written() {
+fn directional_feather_settings_are_read_and_written() {
     use designcraft_doc::DirectionalShape;
     let read = |attrs: &str| {
         feather_fixture(&format!(
@@ -5130,21 +5130,24 @@ fn directional_feather_settings_are_read_and_named_when_not_written() {
         ))
     };
     let mut d = read(r#"Angle="270" Noise="20" ChokeAmount="130" FollowShapeMode="AllEdges""#);
-    let e = d.spreads[0].items[0].effects.clone();
+    let mut e = d.spreads[0].items[0].effects.clone();
     let df = &e.directional_feather;
     assert_eq!((e.feather_options.noise, df.noise, df.choke, df.angle, df.shape), (35.0, 20.0, 100.0, -90.0, DirectionalShape::AllEdges));
-    let named = |d: &Document| -> Vec<String> {
-        let all = export_idml_report(d, &ExportOptions::default()).1;
-        all.into_iter().filter(|w| w.contains("directional feather")).collect()
+    let export = |d: &Document| {
+        let (bytes, warnings) = export_idml_report(d, &ExportOptions::default());
+        (import_idml(&bytes).unwrap().spreads[0].items[0].effects.clone(), warnings.iter().any(|w| w.contains("directional feather shape")))
     };
-    assert_eq!(named(&d).len(), 1);
-    assert!(["angle", "choke", "shape"].iter().all(|s| named(&d)[0].contains(s)), "{:?}", named(&d));
+    assert!(export(&d).1);
     let id = d.spreads[0].items[0].id;
+    d.item_mut(id).unwrap().effects.directional_feather.shape = DirectionalShape::FirstEdgeOnly;
+    e.directional_feather.shape = DirectionalShape::FirstEdgeOnly;
+    assert_eq!(export(&d), (e, false));
     d.item_mut(id).unwrap().effects.directional_feather.on = false;
-    assert!(named(&d).is_empty());
-    let plain = read(r#"Angle="0" ChokeAmount="0" FollowShapeMode="LeadingEdge""#);
-    assert_eq!(plain.spreads[0].items[0].effects.directional_feather.shape, DirectionalShape::FirstEdgeOnly);
-    assert!(named(&plain).is_empty());
+    assert!(!export(&d).1);
+    for plain in [r#"Angle="0" ChokeAmount="0" FollowShapeMode="LeadingEdge""#, r#"Angle="NaN" ChokeAmount="-5" Noise="x""#] {
+        let expected = designcraft_doc::DirectionalFeather { on: true, widths: [5.0, 3.0, 6.0, 4.0], ..Default::default() };
+        assert_eq!(read(plain).spreads[0].items[0].effects.directional_feather, expected, "{plain}");
+    }
 }
 
 #[test]
@@ -5822,6 +5825,8 @@ fn imports_shadows_glows_bevel_and_satin_with_indesign_defaults() {
     assert!(fx.inner_shadow.size > def.inner_shadow.size && fx.satin.size > def.satin.size && fx.bevel.size > def.bevel.size);
     // What the file leaves out takes the defaults.
     assert_eq!((fx.inner_shadow.mode, fx.outer_glow.mode, &fx.satin.color), (def.inner_shadow.mode, def.outer_glow.mode, &def.satin.color));
+    assert_eq!((fx.inner_shadow.noise, fx.outer_glow.noise, fx.inner_glow.noise), (0.0, 0.0, 0.0));
+    assert_eq!(fx.bevel, designcraft_doc::Bevel { on: true, size: 10.0, global_light: false, ..def.bevel.clone() });
     assert_eq!(d.spreads[0].items[1].effects, def);
 
     let off =
@@ -5864,6 +5869,18 @@ fn imports_the_style_technique_noise_and_blend_modes_of_effects() {
     assert_eq!((b.soften, b.altitude, b.highlight_mode, b.shadow_mode), (4.0, 55.0, BlendMode::Overlay, BlendMode::Darken));
     assert_eq!(fx.satin.mode, BlendMode::Screen);
     assert!(!rep.warnings.iter().any(|w| ["Bevel", "Glow", "Satin"].iter().any(|e| w.contains(e))), "{:?}", rep.warnings);
+
+    let odd = feather_fixture(
+        r#"<TransparencySetting>
+             <InnerShadowSetting Applied="true" Noise="NaN"/>
+             <OuterGlowSetting Applied="true" Noise="-3"/>
+             <BevelAndEmbossSetting Applied="true" Technique="Unheard" Direction="Sideways" Soften="1e9" Altitude="-900" UseGlobalLight="false"/>
+           </TransparencySetting>"#,
+    );
+    let fx = &odd.spreads[0].items[0].effects;
+    assert_eq!((fx.inner_shadow.noise, fx.outer_glow.noise), (0.0, 0.0));
+    let b = &fx.bevel;
+    assert_eq!((b.technique, b.direction, b.soften, b.altitude), (BevelTechnique::Smooth, BevelDirection::Up, designcraft_doc::MAX_SOFTEN, 0.0));
 }
 
 #[test]
@@ -5893,32 +5910,318 @@ fn shadows_glows_bevel_and_satin_round_trip() {
     assert_eq!((back.settings.global_light, back.settings.global_altitude), (45.0, 60.0));
 }
 
-/// The export names, once, the settings of effects that are on that it leaves out, a bevel's altitude also when that is
-/// the global light's.
+/// The export names, once, the settings of effects that are on that it can't write: Use Global Light of an inner shadow or
+/// a bevel, and the own angle of a drop shadow of a level, which has no label for it.
 #[test]
 fn the_export_names_the_effect_settings_it_leaves_out() {
-    use designcraft_doc::{BevelDirection, Effects, Item, ItemId};
-    let left_out = |altitude: f64, set: &dyn Fn(&mut Effects)| {
+    use designcraft_doc::{BevelDirection, Item, ItemId, Level, Transparency};
+    let left_out = |level: Level, set: &dyn Fn(&mut designcraft_doc::Effects)| {
         let mut d = Document::new(&NewDocument::default());
-        d.settings.global_altitude = altitude;
+        d.settings.global_light = 45.0;
         let lid = d.default_layer();
         for x in [40.0, 200.0] {
             let mut it = Item::new(ItemId(d.alloc()), lid, Shape::Rectangle, shapes::rectangle(Rect::new(x, 40.0, x + 100.0, 120.0)));
-            set(&mut it.effects);
+            let mut t = Transparency::default();
+            set(&mut t.effects);
+            assert!(it.set_transparency(level, t));
             d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
         }
         let said =
             export_idml_report(&d, &ExportOptions::default()).1.into_iter().filter(|w| w.starts_with("not written to IDML")).collect::<Vec<_>>();
         assert!(said.len() <= 1, "{said:?}");
-        ["noise", "softening", "direction", "altitude", "technique", "modes"].map(|name| said.iter().any(|w| w.contains(name)))
+        ["Use Global Light of inner shadows and bevels", "own angle"].map(|name| said.iter().any(|w| w.contains(name)))
     };
-    let nothing = [false; 6];
-    let shadow = |e: &mut Effects| (e.drop_shadow.on, e.drop_shadow.noise, e.drop_shadow.knockout) = (true, 40.0, true);
-    assert_eq!(left_out(30.0, &shadow), nothing, "a drop shadow is written whole");
-    assert_eq!(left_out(30.0, &|e| (e.outer_glow.noise, e.bevel.soften) = (40.0, 4.0)), nothing, "neither effect is on");
-    assert_eq!(left_out(30.0, &|e| (e.outer_glow.on, e.outer_glow.noise) = (true, 40.0)), [true, false, false, false, false, false]);
-    let bevel = |e: &mut Effects| (e.bevel.on, e.bevel.global_light, e.bevel.soften, e.bevel.direction) = (true, true, 4.0, BevelDirection::Down);
-    assert_eq!(left_out(60.0, &bevel), [false, true, true, true, false, false]);
+    let shadow = |global: bool, angle: f64| {
+        move |e: &mut designcraft_doc::Effects| {
+            let ds = &mut e.drop_shadow;
+            (ds.on, ds.noise, ds.knockout, ds.global_light, ds.angle) = (true, 40.0, true, global, angle);
+        }
+    };
+    for (level, global, angle, lost) in [
+        (Level::Object, true, 120.0, false),
+        (Level::Fill, true, 120.0, true),
+        (Level::Stroke, true, 120.0, true),
+        (Level::Fill, true, 45.0, false),
+        (Level::Fill, false, 120.0, false),
+    ] {
+        assert_eq!(left_out(level, &shadow(global, angle)), [false, lost], "{level:?} {global} {angle}");
+    }
+    let bevel = |on: bool, global: bool| {
+        move |e: &mut designcraft_doc::Effects| {
+            (e.outer_glow.on, e.outer_glow.noise) = (true, 40.0);
+            (e.bevel.on, e.bevel.global_light, e.bevel.soften, e.bevel.direction) = (on, global, 4.0, BevelDirection::Down);
+        }
+    };
+    for (on, global, lost) in [(true, true, true), (true, false, false), (false, true, false)] {
+        assert_eq!(left_out(Level::Object, &bevel(on, global)), [lost, false], "bevel on: {on}, global light: {global}");
+    }
+}
+
+/// Numbers that are the same on every run (splitmix64).
+struct Random(u64);
+
+impl Random {
+    fn bits(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let z = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    fn between(&mut self, low: f64, high: f64) -> f64 {
+        low + (high - low) * (self.bits() >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn share(&mut self) -> f32 {
+        self.between(0.0, 1.0) as f32
+    }
+    fn flag(&mut self) -> bool {
+        self.bits() & 1 == 0
+    }
+    fn pick<T: Clone>(&mut self, of: &[T]) -> T {
+        of[(self.bits() % of.len() as u64) as usize].clone()
+    }
+}
+
+/// Effects with every setting drawn at random, each on in three cases of four.
+fn random_effects(r: &mut Random) -> designcraft_doc::Effects {
+    use designcraft_color::{BlendMode, swatch};
+    use designcraft_doc as dd;
+    let on = |r: &mut Random| r.bits() & 3 != 0;
+    let color = |r: &mut Random| r.pick(&[swatch::BLACK, swatch::PAPER, "Brand"]).to_string();
+    let mode = |r: &mut Random| r.pick(&BlendMode::ALL);
+    let glow = |r: &mut Random| r.pick(&[dd::GlowTechnique::Softer, dd::GlowTechnique::Precise]);
+    let turn = |r: &mut Random| r.between(-179.0, 180.0);
+    let mut gradient = dd::GradientFeather {
+        on: on(r),
+        radial: r.flag(),
+        angle: turn(r),
+        vector: r.flag().then(|| [r.between(0.0, 40.0), r.between(0.0, 40.0), r.between(60.0, 90.0), r.between(-50.0, 90.0)]),
+        ..Default::default()
+    };
+    let mut stops: Vec<_> = (0..r.pick(&[2, 3, 5]))
+        .map(|_| dd::FeatherStop { location: r.share(), opacity: r.share(), midpoint: r.between(0.14, 0.86) as f32 })
+        .collect();
+    stops.sort_by(|a, b| a.location.total_cmp(&b.location));
+    if r.flag() {
+        let last = stops.len() - 1;
+        (stops[0].location, stops[last].location) = (0.0, 1.0);
+    }
+    gradient.set_stops(stops);
+    dd::Effects {
+        drop_shadow: dd::DropShadow {
+            on: on(r),
+            color: color(r),
+            opacity: r.share(),
+            angle: turn(r),
+            global_light: r.flag(),
+            distance: r.between(1.0, 40.0),
+            size: r.between(0.0, 40.0),
+            spread: r.between(0.0, 100.0),
+            mode: mode(r),
+            noise: r.between(0.0, 100.0),
+            knockout: r.flag(),
+            honors_effects: r.flag(),
+        },
+        feather: if on(r) { r.between(1.0, 40.0) } else { 0.0 },
+        feather_options: dd::FeatherOptions {
+            choke: r.between(0.0, 100.0),
+            corners: r.pick(&[dd::FeatherCorners::Sharp, dd::FeatherCorners::Rounded, dd::FeatherCorners::Diffused]),
+            noise: r.between(0.0, 100.0),
+        },
+        inner_shadow: dd::InnerShadow {
+            on: on(r),
+            color: color(r),
+            opacity: r.share(),
+            angle: turn(r),
+            global_light: r.flag(),
+            distance: r.between(0.0, 40.0),
+            size: r.between(0.0, 40.0),
+            choke: r.between(0.0, 100.0),
+            mode: mode(r),
+            noise: r.between(0.0, 100.0),
+        },
+        outer_glow: dd::OuterGlow {
+            on: on(r),
+            color: color(r),
+            opacity: r.share(),
+            size: r.between(0.0, 40.0),
+            spread: r.between(0.0, 100.0),
+            mode: mode(r),
+            technique: glow(r),
+            noise: r.between(0.0, 100.0),
+        },
+        gradient_feather: gradient,
+        inner_glow: dd::InnerGlow {
+            on: on(r),
+            color: color(r),
+            opacity: r.share(),
+            size: r.between(0.0, 40.0),
+            choke: r.between(0.0, 100.0),
+            center: r.flag(),
+            mode: mode(r),
+            technique: glow(r),
+            noise: r.between(0.0, 100.0),
+        },
+        bevel: dd::Bevel {
+            on: on(r),
+            size: r.between(0.0, 40.0),
+            depth: r.between(1.0, 1000.0),
+            angle: turn(r),
+            global_light: r.flag(),
+            highlight: color(r),
+            highlight_opacity: r.share(),
+            shadow: color(r),
+            shadow_opacity: r.share(),
+            altitude: r.between(0.0, 90.0),
+            technique: r.pick(&[dd::BevelTechnique::Smooth, dd::BevelTechnique::ChiselSoft, dd::BevelTechnique::ChiselHard]),
+            style: r.pick(&[dd::BevelStyle::InnerBevel, dd::BevelStyle::OuterBevel, dd::BevelStyle::Emboss, dd::BevelStyle::PillowEmboss]),
+            direction: r.pick(&[dd::BevelDirection::Up, dd::BevelDirection::Down]),
+            soften: r.between(0.0, dd::MAX_SOFTEN),
+            highlight_mode: mode(r),
+            shadow_mode: mode(r),
+        },
+        satin: dd::Satin {
+            on: on(r),
+            color: color(r),
+            opacity: r.share(),
+            angle: turn(r),
+            distance: r.between(0.0, 40.0),
+            size: r.between(0.0, 40.0),
+            invert: r.flag(),
+            mode: mode(r),
+        },
+        directional_feather: dd::DirectionalFeather {
+            on: on(r),
+            widths: std::array::from_fn(|_| r.between(0.0, 40.0)),
+            noise: r.between(0.0, 100.0),
+            choke: r.between(0.0, 100.0),
+            shape: r.pick(&[dd::DirectionalShape::FirstEdgeOnly, dd::DirectionalShape::LeadingEdges, dd::DirectionalShape::AllEdges]),
+            angle: turn(r),
+        },
+    }
+}
+
+/// What a package keeps of `e`: the settings of effects that are on, and of a drop shadow that is off. A light on Use
+/// Global Light is the document's `light` (angle and altitude), except the drop shadow's where `labelled`.
+fn effects_kept(e: &designcraft_doc::Effects, light: (f64, f64), labelled: bool) -> designcraft_doc::Effects {
+    use designcraft_doc::DirectionalShape;
+    let mut out = designcraft_doc::Effects { drop_shadow: e.drop_shadow.clone(), feather: e.feather, ..Default::default() };
+    if e.drop_shadow.global_light && !labelled {
+        out.drop_shadow.angle = light.0;
+    }
+    if e.feather > 0.0 {
+        out.feather_options = e.feather_options.clone();
+    }
+    if e.inner_shadow.on {
+        out.inner_shadow = e.inner_shadow.clone();
+        if std::mem::take(&mut out.inner_shadow.global_light) {
+            out.inner_shadow.angle = light.0;
+        }
+    }
+    if e.bevel.on {
+        out.bevel = e.bevel.clone();
+        if std::mem::take(&mut out.bevel.global_light) {
+            (out.bevel.angle, out.bevel.altitude) = light;
+        }
+    }
+    if e.outer_glow.on {
+        out.outer_glow = e.outer_glow.clone();
+    }
+    if e.inner_glow.on {
+        out.inner_glow = e.inner_glow.clone();
+    }
+    if e.satin.on {
+        out.satin = e.satin.clone();
+    }
+    if e.directional_feather.on {
+        out.directional_feather = e.directional_feather.clone();
+        out.directional_feather.shape = DirectionalShape::FirstEdgeOnly;
+    }
+    if e.gradient_feather.on {
+        out.gradient_feather = e.gradient_feather.clone();
+        // A dragged line has its own angle.
+        if let Some([x0, y0, x1, y1]) = e.gradient_feather.vector {
+            out.gradient_feather.angle = (y0 - y1).atan2(x1 - x0).to_degrees();
+        }
+    }
+    out
+}
+
+/// Whether two saved values are the same but for rounding.
+fn same_but_rounding(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| (a - b).abs() < 1e-4),
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_but_rounding(a, b)),
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len() && a.iter().all(|(key, a)| b.get(key).is_some_and(|b| same_but_rounding(a, b)))
+        }
+        (a, b) => a == b,
+    }
+}
+
+/// Random settings of every effect, on an object that follows an object style, its stroke, fill and text levels, a group,
+/// an object in it, and two object styles, one based on the other. A style keeps its drop shadow and feather.
+#[test]
+fn every_effect_setting_survives_a_round_trip() {
+    use designcraft_doc::{Content, Effects, Item, ItemId, Level, ObjectStyle, Transparency};
+    for seed in 0..40 {
+        let r = &mut Random(seed);
+        let mut d = Document::new(&NewDocument::default());
+        d.swatches.push(Swatch::color("Brand", Color::rgb(1.0, 0.0, 0.0)));
+        let light = (r.between(-179.0, 180.0), r.between(0.0, 90.0));
+        (d.settings.global_light, d.settings.global_altitude) = light;
+        let lid = d.default_layer();
+        let mut wanted: Vec<(&str, Level, Effects)> = Vec::new();
+        let mut draw = |r: &mut Random, place: &'static str, level: Level| {
+            let effects = random_effects(r);
+            wanted.push((place, level, effects_kept(&effects, light, level == Level::Object)));
+            Transparency { opacity: 0.5, effects, ..Default::default() }
+        };
+        for (name, based_on) in [("Base", None), ("Derived", Some("Base".to_string()))] {
+            let effects = Some(draw(r, name, Level::Object).effects);
+            d.styles_mut().object.push(ObjectStyle { name: name.into(), based_on, effects, ..Default::default() });
+        }
+        let mut frame = Item::new(ItemId(d.alloc()), lid, Shape::Rectangle, shapes::rectangle(Rect::new(40.0, 40.0, 140.0, 120.0)));
+        frame.object_style = "Derived".into();
+        for level in [Level::Object, Level::Stroke, Level::Fill] {
+            assert!(frame.set_transparency(level, draw(r, "frame", level)));
+        }
+        d.insert_item(SpreadRef::Doc(0), frame, None).unwrap();
+        let mut child = Item::new(ItemId(d.alloc()), lid, Shape::Rectangle, shapes::rectangle(Rect::new(40.0, 130.0, 140.0, 180.0)));
+        for level in [Level::Object, Level::Fill] {
+            assert!(child.set_transparency(level, draw(r, "child", level)));
+        }
+        let mut group = Item::new(ItemId(d.alloc()), lid, Shape::Group, Default::default());
+        group.content = Content::Group { items: vec![std::sync::Arc::new(child)] };
+        assert!(group.set_transparency(Level::Object, draw(r, "group", Level::Object)));
+        d.insert_item(SpreadRef::Doc(0), group, None).unwrap();
+        let (text, _) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(40.0, 200.0, 300.0, 300.0), lid, "Text", ParaFormat::default()).unwrap();
+        for level in [Level::Object, Level::Text] {
+            assert!(d.item_mut(text).unwrap().set_transparency(level, draw(r, "text", level)));
+        }
+
+        let back = import_idml(&export_idml(&d)).unwrap();
+        let items = &back.spreads[0].items;
+        assert_eq!(items.len(), 3, "seed {seed}");
+        let Content::Group { items: children } = &items[1].content else { panic!("seed {seed}: no group") };
+        for (place, level, want) in wanted {
+            let of = |it: &Item| it.transparency(level).unwrap().effects;
+            let (want, got) = match place {
+                "frame" => (want, of(&items[0])),
+                "child" => (want, of(&children[0])),
+                "group" => (want, of(&items[1])),
+                "text" => (want, of(&items[2])),
+                style => {
+                    let Effects { drop_shadow, feather, feather_options, .. } = want;
+                    let want = Effects { drop_shadow, feather, feather_options, ..Default::default() };
+                    (want, back.styles.object_effects(style).unwrap().clone())
+                }
+            };
+            // Angles have one spelling once sanitized.
+            let [want, got] = [want, got].map(|e| serde_json::to_value(e.sanitized().unwrap()).unwrap());
+            assert!(same_but_rounding(&want, &got), "seed {seed}, {place} {level:?}: wanted\n{want}\ngot\n{got}");
+        }
+    }
 }
 
 #[test]

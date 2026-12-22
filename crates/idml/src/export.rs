@@ -86,13 +86,9 @@ pub(crate) fn export_with_limit(doc: &Document, opts: &ExportOptions, embed_limi
     if exceptions > 0 {
         ex.warnings.push(format!("{exceptions} hyphenation exception(s) are not written to IDML: the words they cover can break differently"));
     }
-    let lost = ex.lost_effect_settings.take();
+    let lost: Vec<&str> = ex.lost_effect_settings.take().into_iter().collect();
     if !lost.is_empty() {
         ex.warnings.push(format!("not written to IDML: {}", lost.join(", ")));
-    }
-    let lost: Vec<&str> = ex.lost_directional.take().into_iter().collect();
-    if !lost.is_empty() {
-        ex.warnings.push(format!("directional feather settings not written to IDML: {}", lost.join(", ")));
     }
     (zip_parts(&parts), ex.warnings)
 }
@@ -124,9 +120,7 @@ struct Ex<'a> {
     /// Images written as links because the embed limit was reached (one line per placement).
     warnings: Vec<String>,
     /// The settings of the effects written that the package leaves out, each named once.
-    lost_effect_settings: std::cell::RefCell<Vec<&'static str>>,
-    /// The settings of directional feathers written that the package leaves out.
-    lost_directional: std::cell::RefCell<BTreeSet<&'static str>>,
+    lost_effect_settings: std::cell::RefCell<BTreeSet<&'static str>>,
     /// Object style name → whether its chain or `[None]` sets corners, found once per style.
     style_corners: HashMap<String, bool>,
     /// The TOC styles to write, with the stories generated from each.
@@ -155,7 +149,6 @@ impl<'a> Ex<'a> {
             embed_limit: MAX_EMBEDDED_BYTES,
             warnings: Vec::new(),
             lost_effect_settings: Default::default(),
-            lost_directional: Default::default(),
             style_corners: HashMap::new(),
             toc_styles: styles::toc_styles_out(d),
         };
