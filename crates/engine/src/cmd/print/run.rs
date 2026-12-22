@@ -14,6 +14,9 @@ use super::order::ALL_HIDDEN;
 use super::separation::Separation;
 #[cfg(not(target_arch = "wasm32"))]
 use super::separation::{Pages, plates::PlateMaker};
+use super::paper::SheetKeys;
+#[cfg(not(target_arch = "wasm32"))]
+use super::paper::{Ask, Sheets};
 use super::{PageOrder, bitmap, build_job, color, groups};
 use crate::cmd::{bad, export, export_batch};
 use crate::{Result, Session};
@@ -23,6 +26,7 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
     {
         let p = &export::effective_params(s, "file.print", designcraft_doc::OutputKind::Print, p)?;
         let p = &color::ColorPlan::parse("file.print", p)?.apply(p);
+        let p = &SheetKeys::parse("file.print", p)?.page_params(p);
         let d = &s.doc()?.doc;
         let opts = export::options(p, d.page_count())?;
         let order = PageOrder::parse("file.print", p, opts.spreads)?;
@@ -89,6 +93,8 @@ pub(super) fn print_with_backend(
     let p = &export::effective_params(s, "file.print", designcraft_doc::OutputKind::Print, p)?;
     let colors = color::ColorPlan::parse("file.print", p)?;
     let p = &colors.apply(p);
+    let sheet_keys = SheetKeys::parse("file.print", p)?;
+    let p = &sheet_keys.page_params(p);
     let d = &s.doc()?.doc;
     let page_count = d.page_count();
     let opts = export::options(p, page_count)?;
@@ -108,6 +114,7 @@ pub(super) fn print_with_backend(
         let driver_settings = driver_settings.filter(|settings| base_job.printer.as_deref() == Some(settings.printer()));
         craft_print::Job { driver_settings, ..base_job }
     };
+    let sheets = Sheets::find("file.print", p, &sheet_keys, Ask::Printer, backend)?;
     // In groups of `pagesPerJob`.
     let (jobs, skipped_hidden) = visible_jobs(d, p, &opts, &order)?;
     let parts: Vec<_> = jobs.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
@@ -116,10 +123,12 @@ pub(super) fn print_with_backend(
     let inks = separation.inks("file.print", &ink_doc)?;
     let destination = colors.plates_into(d);
     let maker = PlateMaker { doc: &ink_doc, settings: &separation, inks: &inks, destination };
-    let mut pictures = Pictures { doc: d, maker, bitmap, spreads: opts.spreads, dry, bitmap_pages: Vec::new(), plate_pages: Vec::new() };
+    let mut pictures = Pictures { doc: d, maker, bitmap, spreads: opts.spreads, dry, sources: None, bitmap_pages: Vec::new(), plate_pages: Vec::new() };
     let mut out = Value::Null;
-    let (mut total_pages, mut total_bytes) = (0usize, 0usize);
+    let (mut total_pages, mut total_sheets, mut total_bytes) = (0usize, 0usize, 0usize);
+    let mut paper = Value::Null;
     let (mut titles, mut warnings) = (Vec::new(), colors.warnings().into_iter().map(str::to_owned).collect::<Vec<_>>());
+    warnings.extend(sheet_keys.warnings());
     // Every job's PDF first, so a failing one sends nothing.
     let mut ready = Vec::new();
     let mut replaced = 0;
@@ -142,6 +151,17 @@ pub(super) fn print_with_backend(
             }
         }
         pictures.convert(&mut pdf, &mut job, resolved_pages).map_err(|error| bad("file.print", error))?;
+        // On paper, unless none of the job's pages has ink.
+        if let Some(sheets) = sheets.as_ref().filter(|_| pdf.pages > 0) {
+            let opts = export::options(&params, page_count)?;
+            let made = sheets.make((d, &opts, separation.film), pictures.sources.take().as_deref(), p, &mut pdf, &mut job, backend)?;
+            total_sheets += made.sheets;
+            if paper.is_null() {
+                paper = made.paper;
+            }
+        } else {
+            total_sheets += pdf.pages;
+        }
         for w in std::mem::take(&mut pdf.warnings) {
             if !warnings.contains(&w) {
                 warnings.push(w);
@@ -204,6 +224,8 @@ pub(super) fn print_with_backend(
     };
     out["bitmap"] = bitmap.map_or(Value::Null, |dpi| json!({"dpi": dpi, "pages": bitmap_pages}));
     out["pages"] = json!(total_pages);
+    out["sheets"] = json!(total_sheets);
+    out["paper"] = paper;
     out["skippedHidden"] = json!(skipped_hidden);
     out["bytes"] = json!(total_bytes);
     out["warnings"] = json!(warnings);
@@ -241,6 +263,8 @@ struct Pictures<'a> {
     bitmap: Option<f64>,
     spreads: bool,
     dry: bool,
+    /// The job's page each page of its PDF was made of, when the pages are plates.
+    sources: Option<Vec<usize>>,
     bitmap_pages: Vec<Value>,
     plate_pages: Vec<Value>,
 }
@@ -265,6 +289,7 @@ impl Pictures<'_> {
             let made = self.maker.make(&pdf.bytes, &job.title, &names())?;
             pdf.bytes = made.pdf.unwrap_or_default();
             pdf.pages = made.pages;
+            self.sources = Some(made.sources);
             pdf.warnings.extend(made.warnings);
             self.plate_pages.extend(made.reports);
         } else if let Some(dpi) = self.bitmap {
@@ -288,7 +313,7 @@ impl Pictures<'_> {
 }
 
 /// Jobs by title, with their 0-based pages (`None`: every page the parameters name).
-type JobList = Vec<(String, Option<Vec<usize>>)>;
+pub(super) type JobList = Vec<(String, Option<Vec<usize>>)>;
 
 /// [`jobs`] with each one's visible pages in print order, and how many pages were left out because their spread is
 /// hidden. A layout with none left is no job; a print with none left is refused.

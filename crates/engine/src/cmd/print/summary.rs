@@ -13,8 +13,9 @@ use serde_json::{Value, json};
 
 use super::color::{self, ColorMode, ColorPlan, Handling};
 use super::graphics::{Fonts, SendData};
+use super::paper::{Ask, SheetKeys, Sheets};
 use super::separation::Pages;
-use super::{PageOrder, build_job, run};
+use super::{PageOrder, build_job, groups, run};
 use crate::cmd::{export, str_param};
 use crate::{Result, Session};
 
@@ -48,10 +49,15 @@ pub(super) struct SummaryCx<'a> {
     pub(super) checked: &'a run::Checked,
     pub(super) order: &'a PageOrder,
     pub(super) job: &'a craft_print::Job,
+    /// The paper and how the pages go on it.
+    pub(super) keys: &'a SheetKeys,
     /// The 0-based pages of every job, in the order they print.
     pub(super) pages: &'a [usize],
     /// How many PDF pages the jobs have together: a spread is one when spreads print.
     pub(super) sheets: usize,
+    /// How many sheets of paper they take and what the user should know of them, when the engine makes them and that needs
+    /// no answer of the printer.
+    pub(super) laid: Option<(usize, Vec<String>)>,
 }
 
 impl SummaryCx<'_> {
@@ -83,17 +89,30 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
     let doc = &s.doc()?.doc;
     let page_count = doc.page_count();
     let colors = ColorPlan::parse("file.print", p)?;
+    let keys = &SheetKeys::parse("file.print", p)?;
+    let p = &keys.page_params(p);
     let opts = export::options(&colors.apply(p), page_count)?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, doc.title.clone(), craft_print::backend())?;
     let (mut pages, mut sheets) = (Vec::new(), 0);
     let checked = &run::check(p, &job)?;
-    for (_, resolved) in run::visible_jobs(doc, p, &opts, &order)?.0 {
+    let jobs = run::visible_jobs(doc, p, &opts, &order)?.0;
+    let mut laid = None;
+    if let Some(on_paper) = Sheets::find("file.print", p, keys, Ask::Nobody, craft_print::backend())? {
+        let (mut count, mut warnings) = (0, Vec::new());
+        for (_, pages) in jobs.iter().cloned().flat_map(|(title, pages)| groups::split(doc, title, pages, checked.per_job, opts.spreads)) {
+            let plan = on_paper.lay_out(doc, &PdfOptions { pages, ..opts.clone() }, checked.separation.film, None)?.plan;
+            count += plan.sheets.len();
+            warnings.extend(plan.warnings);
+        }
+        laid = Some((count, warnings));
+    }
+    for (_, resolved) in jobs {
         let sheet_opts = PdfOptions { pages: resolved.clone(), spreads: opts.spreads, ..PdfOptions::default() };
         sheets += designcraft_pdf::sheet_spreads(doc, &sheet_opts).len();
         pages.extend(resolved.unwrap_or_else(|| (0..page_count).collect()));
     }
-    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, pages: &pages, sheets };
+    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, keys, pages: &pages, sheets, laid };
     let mut groups = Vec::new();
     for (id, label, lines) in GROUPS {
         let lines = lines(&cx)?;
@@ -141,11 +160,22 @@ fn lines_general(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
 }
 
 fn lines_setup(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
-    let scaling = match cx.job.scaling {
-        craft_print::Scaling::Exact => "Actual Size",
-        _ => "Shrink to Fit",
-    };
-    Ok(vec![Line::new("scaling", "Scaling", scaling), Line::new("media", "Paper", str_param(cx.params, "media").unwrap_or("Printer default"))])
+    let (keys, measure) = (cx.keys, |points: f64| cx.measure(points));
+    let mut lines = vec![
+        match keys.paper_label(measure) {
+            Some(paper) => Line::new("paper", "Paper Size", paper),
+            None => Line::new("media", "Paper Size", str_param(cx.params, "media").unwrap_or("Printer default")),
+        },
+        Line::new("orientation", "Orientation", keys.orientation_label()),
+        Line::new("scale", "Scale", keys.scale_label()),
+    ];
+    lines.extend(keys.position_label().map(|position| Line::new("position", "Page Position", position)));
+    lines.extend(keys.tile_label(measure).map(|tile| Line::new("tile", "Tile", tile)));
+    lines.extend(keys.thumbnails_label().map(|thumbnails| Line::new("thumbnails", "Thumbnails", thumbnails)));
+    if let Some((count, _)) = &cx.laid {
+        lines.push(Line::new("sheets", "Sheets of paper", count.to_string()));
+    }
+    Ok(lines)
 }
 
 fn lines_marks_and_bleed(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
@@ -284,22 +314,29 @@ fn lines_advanced(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
 }
 
 /// What to know before sending the job, one text each.
-fn warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
-    let mut out = cx.colors.warnings();
+fn warnings(cx: &SummaryCx<'_>) -> Vec<String> {
+    let mut out: Vec<String> = cx.colors.warnings().into_iter().map(str::to_owned).collect();
+    out.extend(cx.keys.warnings());
+    for warning in cx.laid.iter().flat_map(|(_, warnings)| warnings) {
+        if !out.contains(warning) {
+            out.push(warning.clone());
+        }
+    }
     let marks = &cx.opts.marks;
     if (marks.crop || marks.bleed || marks.page_info) && cx.doc.settings.bleed.iter().all(|side| *side <= 0.0) {
-        out.push("Marks are on but the document has no bleed set");
+        out.push("Marks are on but the document has no bleed set".to_owned());
     }
     let mut sizes = cx.pages.iter().filter_map(|&page| cx.doc.page(page)).map(|page| (page.width, page.height));
     if let Some((width, height)) = sizes.next()
         && sizes.any(|(w, h)| (w - width).abs() > 0.01 || (h - height).abs() > 0.01)
     {
-        out.push("The pages differ in size; the printer's scaling is applied to each");
+        let whose = if cx.keys.active() { "the scale" } else { "the printer's scaling" };
+        out.push(format!("The pages differ in size; {whose} is applied to each"));
     }
     if let (Ok(Some(dpi)), Some(printer)) = (bitmap::resolution("file.print", cx.params), bitmap::printer_resolution(cx.job))
         && printer < dpi
     {
-        out.push("Printer resolution is lower than the bitmap resolution");
+        out.push("Printer resolution is lower than the bitmap resolution".to_owned());
     }
     out
 }

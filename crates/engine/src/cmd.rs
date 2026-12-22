@@ -82,6 +82,10 @@ pub use print::groups::{PAGES_PER_JOB as PRINT_PAGES_PER_JOB, check_print_parts}
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::job_options as print_job_options;
 pub use print::layout::{OVERFLOW_WARNINGS as PRINT_OVERFLOW_WARNINGS, PrintPaper};
+pub use print::paper::{
+    PAPER_SIDES as PRINT_PAPER_SIDES, PER_SHEET as PRINT_THUMBNAILS_PER_SHEET, SCALE_PERCENT as PRINT_SCALE_PERCENT, check_print_paper,
+    tile_zero_point as print_tile_zero_point,
+};
 pub use print::separation::{
     DEFAULT_PLATE_RESOLUTION as DEFAULT_PRINT_PLATE_RESOLUTION, PLATE_RESOLUTIONS as PRINT_PLATE_RESOLUTIONS,
     SCREEN_FREQUENCIES as PRINT_SCREEN_FREQUENCIES, SCREEN_PRESETS as PRINT_SCREEN_PRESETS, check_print_separations,

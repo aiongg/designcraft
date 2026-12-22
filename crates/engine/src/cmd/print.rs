@@ -14,6 +14,7 @@ pub(crate) mod layout;
 #[cfg(not(target_arch = "wasm32"))]
 mod layout_tests;
 mod order;
+pub(crate) mod paper;
 mod printers;
 mod run;
 #[cfg(test)]
@@ -37,7 +38,16 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(query "file.printers", "Printers", [], None, "{} → {printers: [names], default}", super::always, |_, _| Ok(printers::printers())),
         #[cfg(unix)]
-        cmd!(query "file.printerMedia", "Printer Paper Sizes", [], None, "{printer} → {sizes: [{key, label}], default}", super::always, printers::printer_media),
+        cmd!(query "file.printerMedia", "Printer Paper Sizes", [], None, "{printer} → {sizes: [{key, label, width, height (pt)}], default}", super::always, printers::printer_media),
+        cmd!(
+            query "file.paperSizes",
+            "Paper Sizes",
+            [],
+            None,
+            "{} → {sizes: [{id, name, width, height (pt)}]}: the named papers file.print takes as paper.size, each upright. file.printerMedia lists the papers of one printer",
+            super::always,
+            |_, _| Ok(paper::paper_sizes())
+        ),
         cmd!(
             query "file.printProfiles",
             "Printer Profiles",

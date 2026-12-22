@@ -337,7 +337,7 @@ impl Planner<'_> {
             Some(false) => [short, long],
             None => paper,
         };
-        let mut edges = if size == paper { margins } else { turned(margins, size[0] > size[1]) };
+        let mut edges = if size == paper { margins } else { turned_margins(margins, size[0] > size[1]) };
         let half = self.setup.orientation.reversed();
         if half {
             let [left, top, right, bottom] = edges;
@@ -556,9 +556,9 @@ fn grids(count: u8) -> Vec<(usize, usize)> {
     if short == long { vec![(short, long)] } else { vec![(long, short), (short, long)] }
 }
 
-/// The margins of a sheet that lies a quarter turned on the paper with `margins`. A landscape sheet lies anticlockwise, a
-/// portrait one on landscape paper clockwise, as craft-print turns them.
-fn turned([left, top, right, bottom]: [f64; 4], landscape: bool) -> [f64; 4] {
+/// The margins (left, top, right, bottom) of a sheet that lies a quarter turned on paper with the margins given. A landscape
+/// sheet lies anticlockwise on portrait paper, a portrait one clockwise on landscape paper, as craft-print turns them.
+pub fn turned_margins([left, top, right, bottom]: [f64; 4], landscape: bool) -> [f64; 4] {
     if landscape { [bottom, left, top, right] } else { [top, right, bottom, left] }
 }
 

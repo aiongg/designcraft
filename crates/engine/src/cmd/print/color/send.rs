@@ -7,6 +7,7 @@ use designcraft_doc::Document;
 use designcraft_pdf::PdfOptions;
 use serde_json::{Value, json};
 
+use super::super::paper::SheetKeys;
 use super::{ColorMode, ColorPlan, destination, with_all_spots};
 use crate::{Result, Session};
 
@@ -29,7 +30,12 @@ impl ColorPlan {
     /// The job's PDF for params `p` ([`Self::apply`]'s).
     pub(crate) fn export(&self, s: &Session, p: &Value) -> Result<designcraft_pdf::ExportReport> {
         let doc = self.document(&s.doc()?.doc);
-        crate::cmd::export::pdf_report_with(s, &doc, &s.cache, p, |opts| opts.text_black = self.text_black(opts))
+        // Pages drawn onto sheets leave their form fields behind, so the frames show their text themselves.
+        let on_sheets = SheetKeys::parse("file.print", p)?.active();
+        crate::cmd::export::pdf_report_with(s, &doc, &s.cache, p, |opts| {
+            opts.text_black = self.text_black(opts);
+            opts.form_fields = !on_sheets;
+        })
     }
 
     /// The job's colours as `file.print` reports them. `opts` are the job's PDF options; the

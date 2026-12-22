@@ -30,6 +30,8 @@ pub(crate) struct Made {
     pub(crate) pdf: Option<Vec<u8>>,
     /// How many pages `pdf` has.
     pub(crate) pages: usize,
+    /// For each page of `pdf`, the index of the job's page it was made of.
+    pub(crate) sources: Vec<usize>,
     /// What `file.print` reports of each page of the job, for plates and proofs.
     pub(crate) reports: Vec<Value>,
     pub(crate) warnings: Vec<String>,
@@ -87,7 +89,7 @@ impl PlateMaker<'_> {
         let (fallback, _) = printing_condition(&cms::for_document(&self.doc.color_profiles));
         let options = Options { overprint: true, fallback };
         let mut out = RasterPdf::default();
-        let (mut reports, mut warnings) = (Vec::new(), Vec::new());
+        let (mut reports, mut warnings, mut sources) = (Vec::new(), Vec::new(), Vec::new());
         for (index, points) in sizes.into_iter().enumerate() {
             let name = names.get(index).cloned().unwrap_or_else(|| (index + 1).to_string());
             let mut sink = PageSink::new(self, press(pdf, index, &options)?);
@@ -102,6 +104,7 @@ impl PlateMaker<'_> {
             .map_err(|e| format!("page {name} can't be separated: {e}"))?;
             sunk.map_err(|e| format!("page {name}: {e}"))?;
             let done = sink.finish(&mut out, points).map_err(|e| format!("page {name}: {e}"))?;
+            sources.resize(out.pages(), index);
             for warning in done.warnings {
                 let warning = format!("page {name} {warning}");
                 if !warnings.contains(&warning) {
@@ -115,7 +118,7 @@ impl PlateMaker<'_> {
         }
         let pages = out.pages();
         let pdf = if pages == 0 { None } else { Some(out.finish(title).map_err(|e| e.to_string())?) };
-        Ok(Made { pdf, pages, reports, warnings })
+        Ok(Made { pdf, pages, sources, reports, warnings })
     }
 }
 
