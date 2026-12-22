@@ -55,8 +55,8 @@ impl Device<'_> for Drawn {
     }
     fn push_clip_path(&mut self, _: &ClipPath) {}
     fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'_>>, _: BlendMode) {}
-    fn draw_glyph(&mut self, glyph: &Glyph<'_>, to_page: Affine, _: Affine, _: &Paint<'_>, _: &GlyphDrawMode) {
-        self.glyphs.push(to_page * Point::ZERO);
+    fn draw_glyph(&mut self, glyph: &Glyph<'_>, to_page: Affine, in_text: Affine, _: &Paint<'_>, _: &GlyphDrawMode) {
+        self.glyphs.push(to_page * in_text * Point::ZERO);
         match glyph.as_unicode() {
             Some(hayro_cmap::BfString::Char(c)) => self.text.push(c),
             Some(hayro_cmap::BfString::String(s)) => self.text.push_str(&s),
