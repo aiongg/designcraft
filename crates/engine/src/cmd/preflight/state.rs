@@ -58,30 +58,45 @@ impl PreflightPrefs {
 }
 
 /// An open document's live preflight. It is kept beside the document, so changing it is neither an
-/// undo step nor an unsaved change; whatever writes the document writes it too
-/// ([`DocPreflight::stamp`]).
+/// undo step nor an unsaved change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocPreflight {
-    /// What the document keeps: its own switch, when it was set, and the profile chosen for it.
+    /// What the document keeps, written whenever the document is ([`DocPreflight::stamp`]): its
+    /// own switch and the profile chosen for it. Only a choice made for this document changes it,
+    /// never what the options made of the document when it opened.
     pub stored: PreflightState,
     /// Whether the document is checked while it is edited.
     pub on: bool,
+    /// The name of the profile it is checked with; `None` is the working profile.
+    pub profile: Option<String>,
 }
 
 impl DocPreflight {
     pub(crate) fn of(d: &Document) -> Self {
-        DocPreflight { stored: d.preflight_state.clone(), on: d.preflight_state.on.unwrap_or(true) }
+        let stored = d.preflight_state.clone();
+        DocPreflight { on: stored.on.unwrap_or(true), profile: stored.profile.clone(), stored }
     }
 
     /// Applies the options to `d` as it opens.
     pub(crate) fn open(&mut self, d: &Document, prefs: &PreflightPrefs) {
         self.on = self.stored.on.unwrap_or(prefs.enable_for_all);
-        match prefs.on_open {
-            OnOpen::UseWorking => self.stored.profile = None,
-            OnOpen::UseEmbedded => {
-                if let Some(e) = embedded(d) {
-                    self.stored.profile = Some(e.name.clone());
-                }
+        self.profile = match prefs.on_open {
+            OnOpen::UseWorking => None,
+            OnOpen::UseEmbedded => embedded(d).map(|e| e.name.clone()).or_else(|| self.stored.profile.clone()),
+        };
+    }
+
+    /// Chooses profile `name` for the document; `None` is the working profile.
+    fn choose(&mut self, name: Option<String>) {
+        self.stored.profile.clone_from(&name);
+        self.profile = name;
+    }
+
+    /// Puts `to` wherever the document names profile `from`.
+    fn replace_name(&mut self, from: &str, to: Option<&str>) {
+        for name in [&mut self.stored.profile, &mut self.profile] {
+            if name.as_deref().is_some_and(|n| same_name(n, from)) {
+                *name = to.map(str::to_owned);
             }
         }
     }
@@ -144,7 +159,7 @@ fn working(s: &Session) -> Resolved {
 /// The active document's profile: the one chosen for it (its own copy, the user's, the
 /// built-in), else the working profile. The working profile without a document.
 pub fn resolved(s: &Session) -> Resolved {
-    match s.active().and_then(|st| st.preflight.stored.profile.as_deref()) {
+    match s.active().and_then(|st| st.preflight.profile.as_deref()) {
         None => working(s),
         Some(chosen) => locate(s, chosen).unwrap_or_else(|| Resolved { missing: Some(chosen.to_owned()), ..working(s) }),
     }
@@ -169,6 +184,24 @@ pub(super) fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "preflight.setOn", "Preflight Document", [], None,
             "{on: bool} → {on}: whether the document is checked while it is edited. Not an undo step or an unsaved change; the next save keeps it",
             has_doc, set_on),
+        cmd!(
+            "preflight.embed",
+            "Embed Preflight Profile",
+            [],
+            None,
+            "{name?: a user profile (default: the document's profile), replace?: bool = false} → {name}: keeps a copy of the profile in the document, which has room for one; `replace` lets it take the place of another",
+            has_doc,
+            embed
+        ),
+        cmd!(
+            "preflight.unembed",
+            "Remove Embedded Preflight Profile",
+            [],
+            None,
+            "{} → {name}: removes the profile kept in the document. A document checked with it goes on with the user profile of that name, else with the working profile",
+            has_doc,
+            unembed
+        ),
         cmd!(noundo "preflight.options", "Preflight Options", [], None,
             "{workingProfile?: string|null, embedWorking?: bool, onOpen?: useEmbedded|useWorking, layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool, enableForAll?: bool} → the options as stored; without parameters it only reads them. `workingProfile`: a built-in or a user profile, null for [Basic]; `embedWorking`: new documents keep a copy of it; `onOpen`: which profile a document opens with; `layers`, `nonPrinting`, `pasteboard`: the objects checked; `enableForAll`: whether documents opened or created later are checked while they are edited",
             always, options),
@@ -202,7 +235,7 @@ fn set_profile(s: &mut Session, p: &Value) -> Result<Value> {
         Some(Value::String(name)) => Some(named(s, CMD, name)?.name),
         _ => return Err(bad(CMD, "`name` is a profile's name, or null for the working profile")),
     };
-    s.doc_mut()?.preflight.stored.profile = name;
+    s.doc_mut()?.preflight.choose(name);
     Ok(json!({"profile": profile_json(&resolved(s))}))
 }
 
@@ -260,4 +293,75 @@ fn options(s: &mut Session, p: &Value) -> Result<Value> {
     let mut out = serde_json::to_value(next).map_err(|e| bad(CMD, e.to_string()))?;
     out["workingProfile"] = json!(working_name(s));
     Ok(out)
+}
+
+/// Whether a profile other than the document's own copy has `name`.
+fn elsewhere(s: &Session, name: &str) -> bool {
+    [Source::User, Source::BuiltIn].into_iter().any(|source| Kind::<PreflightProfile>::NEW.get(s, "", name, Some(source)).is_ok())
+}
+
+fn embed(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "preflight.embed";
+    let kind = Kind::<PreflightProfile>::NEW;
+    let replace = option(CMD, p, "replace", TRUE_FALSE, false)?;
+    let name = match p.get("name") {
+        None | Some(Value::Null) => resolved(s).name,
+        Some(Value::String(name)) => name.trim().to_owned(),
+        Some(_) => return Err(bad(CMD, "`name` is a profile's name")),
+    };
+    let held = embedded(&s.doc()?.doc).cloned();
+    let same = held.as_ref().is_some_and(|e| same_name(&e.name, &name));
+    let found = match kind.get(s, CMD, &name, Some(Source::User)) {
+        Ok(found) => found,
+        // The document's own copy, with no user profile to renew it from.
+        Err(_) if same => return Ok(json!({"name": held.map_or(name, |e| e.name)})),
+        // Says why: a built-in, or no profile of that name.
+        Err(_) => return kind.embed(s, CMD, &name, None).map(|name| json!({"name": name})),
+    };
+    if let Some(other) = held.as_ref().filter(|_| !same && !replace) {
+        return Err(bad(CMD, format!("profile `{}` is already embedded; pass replace", other.name)));
+    }
+    let entry = PresetEntry { name: found.name.clone(), settings: found.settings.unwrap_or_default() };
+    if held.as_ref() == Some(&entry) {
+        return Ok(json!({"name": entry.name}));
+    }
+    s.edit(|d, _| {
+        // The first entry is the embedded one; what else an older file carries stays.
+        let list = d.presets.0.entry(PreflightProfile::ID.to_owned()).or_default();
+        list.drain(..list.len().min(1));
+        list.retain(|e| !same_name(&e.name, &entry.name));
+        list.insert(0, entry);
+        Ok(())
+    })?;
+    s.presets_changed();
+    // A document checked with the copy that is gone goes on with the one in its place.
+    if let Some(other) = held.filter(|e| !same && !elsewhere(s, &e.name)) {
+        s.doc_mut()?.preflight.replace_name(&other.name, Some(&found.name));
+    }
+    Ok(json!({"name": found.name}))
+}
+
+fn unembed(s: &mut Session, _: &Value) -> Result<Value> {
+    const CMD: &str = "preflight.unembed";
+    let name = embedded(&s.doc()?.doc).map(|e| e.name.clone()).ok_or_else(|| bad(CMD, "the document has no embedded preflight profile"))?;
+    Kind::<PreflightProfile>::NEW.unembed(s, CMD, &name)?;
+    if !elsewhere(s, &name) {
+        s.doc_mut()?.preflight.replace_name(&name, None);
+    }
+    Ok(json!({"name": name}))
+}
+
+/// Open documents that name profile `from` of `source` name `to` once it is renamed. A document
+/// with a copy of its own under that name keeps to the copy.
+pub(crate) fn renamed(s: &mut Session, from: &str, to: &str, source: Source) {
+    let active = s.active_index();
+    for (i, st) in s.docs.iter_mut().enumerate() {
+        let follows = match source {
+            Source::Document => active == Some(i),
+            _ => !st.doc.presets.get(PreflightProfile::ID).iter().any(|e| same_name(&e.name, from)),
+        };
+        if follows {
+            st.preflight.replace_name(from, Some(to));
+        }
+    }
 }

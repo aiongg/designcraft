@@ -70,6 +70,10 @@ fn cant_travel<T: PresetKind>() -> String {
     format!("{} can't be kept in a document", T::LABEL)
 }
 
+fn one_in_document<T: PresetKind>() -> String {
+    format!("a document keeps one of the {}: remove the one it has first", T::LABEL)
+}
+
 // ---------- export ----------
 
 pub(super) fn export<T: PresetKind>(s: &Session, cmd: &str, name: &str, source: Source) -> Result<(String, Vec<u8>)> {
@@ -275,6 +279,10 @@ fn import_into_document<T: PresetKind>(
         let settings = serde_json::to_value(&value).map_err(|e| bad(cmd, e.to_string()))?;
         put.push(PresetEntry { name, settings });
     }
+    let new = put.iter().filter(|e| !by_name.contains_key(&e.name.to_lowercase())).count();
+    if T::ONE_IN_DOCUMENT && new > 0 && list.len() + new > 1 {
+        return Err(bad(cmd, one_in_document::<T>()));
+    }
     s.edit(|d, _| {
         for e in put {
             d.presets.put(T::ID, e);
@@ -305,6 +313,9 @@ pub(super) fn embed<T: PresetKind>(s: &mut Session, cmd: &str, name: &str, sourc
     let settings = serde_json::to_value(&value).map_err(|e| bad(cmd, e.to_string()))?;
     let entry = PresetEntry { name: stored.clone(), settings };
     s.doc()?;
+    if T::ONE_IN_DOCUMENT && !doc_entries(s, T::ID).is_empty() && !doc_entries(s, T::ID).iter().any(|e| same_name(&e.name, &stored)) {
+        return Err(bad(cmd, one_in_document::<T>()));
+    }
     // Embedding what the document already holds would add an undo step that changes nothing.
     if doc_entries(s, T::ID).contains(&entry) {
         return Ok(stored);

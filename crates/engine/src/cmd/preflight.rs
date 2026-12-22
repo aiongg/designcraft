@@ -19,13 +19,14 @@ use crate::{Result, Session};
 
 mod hyphenation;
 mod ink_limit;
+mod rules;
 mod scope;
 mod state;
 mod white_overprint;
 
 pub use scope::{Layers, Scope};
-pub(crate) use state::embed_working;
 pub use state::{DocPreflight, OnOpen, PreflightPrefs, Resolved, embedded, resolved, working_name};
+pub(crate) use state::{embed_working, renamed};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -460,6 +461,7 @@ pub fn check_document_with(
     if profile.on(Rule::LayerOverrides) && d.has_unwalked_graphic_layer_visibility_overrides() {
         out.push(Issue::new(Rule::LayerOverrides, "unsupportedGraphicLayers", designcraft_doc::GRAPHIC_LAYER_RENDERING_WARNING.into(), None, None));
     }
+    rules::check(d, cache, profile, &mut out);
     settle(profile, &mut out);
     scope::retain(d, cache, scope, &mut out);
     out
@@ -652,7 +654,7 @@ fn white_overprints(d: &Document, cache: &Cache, text: BTreeMap<Option<ItemId>, 
     out.extend(items);
 }
 
-/// The items on the document's pages, in order: placed graphics and empty text frames.
+/// The items on the document's pages, in order: strokes, placed graphics and empty text frames.
 fn page_items(d: &Document, document: Option<&Path>, profile: &PreflightProfile, links: &mut LinkListChecks, out: &mut Vec<Issue>) {
     // Carry the ancestor transform in the same order as rendering, retaining pre-order.
     for (si, sp) in d.spreads.iter().enumerate() {
@@ -661,6 +663,9 @@ fn page_items(d: &Document, document: Option<&Path>, profile: &PreflightProfile,
             let xf = parent * it.xf;
             pending.extend(it.children().iter().rev().map(|child| (child.as_ref(), xf)));
             let page = page_of(d, SpreadRef::Doc(si), it, parent);
+            if profile.on(Rule::StrokeWeight) {
+                out.extend(rules::thin_stroke(it, xf, page, profile));
+            }
             match &it.content {
                 Content::Graphic(g) => {
                     if g.layer_options.as_deref().is_some_and(designcraft_doc::GraphicLayerOptions::has_visibility_overrides) {

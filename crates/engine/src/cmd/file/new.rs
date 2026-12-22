@@ -108,7 +108,7 @@ pub(super) fn file_new(s: &mut Session, p: &Value) -> Result<Value> {
     crate::cmd::preflight::embed_working(s, &mut d);
     let i = s.add_document(DocState::new(d, None));
     // A new document follows the working profile, also with a copy of it embedded.
-    s.doc_mut()?.preflight.stored.profile = None;
+    s.doc_mut()?.preflight.profile = None;
     Ok(json!({"index": i}))
 }
 
@@ -142,6 +142,7 @@ impl Session {
         d.dictionaries = self.user_dictionaries.clone();
         crate::cmd::preflight::embed_working(self, &mut d);
         let mut st = DocState::new(d, None);
+        // As `file_new` leaves it: the switch from the options, the working profile.
         st.preflight.on = self.prefs.preflight.enable_for_all;
         let uid = st.uid;
         match replace.and_then(|i| self.docs.get_mut(i).map(|d| (i, d))) {
