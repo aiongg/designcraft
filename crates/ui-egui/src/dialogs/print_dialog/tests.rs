@@ -1094,6 +1094,24 @@ fn each_refused_setting_stays_until_its_control_changes() {
     }
 }
 
+/// Where the job goes is no control of a stored setting: a refused one the job has no use for stays too.
+#[test]
+fn a_refused_setting_outlasts_a_change_of_destination() {
+    let mut app = kit::app(1, false);
+    let lost = json!({"duplex": "sideways", "scaling": "huge", "colorMode": "sepia"});
+    store_unchecked(&mut app, &lost);
+    crate::dialogs::open_print(&mut app);
+    for destination in [json!("pdf"), json!("")] {
+        set(&mut app, "destination", destination);
+    }
+    set(&mut app, "passThrough", json!(true));
+    save(&mut app).unwrap();
+    let kept = stored(&mut app);
+    for key in ["duplex", "scaling", "colorMode"] {
+        assert_eq!(kept[key], lost[key], "{key}");
+    }
+}
+
 /// The draft belongs to the document it was opened on: with another one active it neither prints nor stores, shows
 /// nothing of the other one, and works again once its own is back.
 #[test]
