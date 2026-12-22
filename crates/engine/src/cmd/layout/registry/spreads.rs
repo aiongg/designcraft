@@ -192,7 +192,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Hide or Unhide Spread",
             [],
             None,
-            "{spreads?: [0-based], pages?: [1-based] (their spreads, instead of `spreads`), hidden: bool} → {changed: how many spreads changed, visible: how many are shown, hidden: [0-based indices of the hidden spreads]} — a hidden spread stays in the document with its page numbers, but is left out of exports, print and Presentation; one spread always stays visible",
+            "{spreads?: [0-based], pages?: [1-based] (their spreads, instead of `spreads`), hidden: bool} → {changed: how many spreads changed, visible: how many are shown, hidden: [0-based indices of the hidden spreads]} — a hidden spread stays in the document with its page numbers, but is left out of exports, print and Presentation; one spread always stays visible. Facing pages that shuffle can regroup, as hidden pages share spreads only with hidden ones",
             has_doc,
             spread_visibility
         ),
