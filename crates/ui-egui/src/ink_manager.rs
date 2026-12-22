@@ -762,9 +762,10 @@ impl craft_behavior::ItemSource<usize> for Rows {
     }
 }
 
-/// The ink table: one row per ink, its print toggle, type button, name, sequence number and density field. The table is
-/// one Tab stop: Up and Down move between rows, Space flips the selected row's print toggle, Right moves from the row
-/// into its type button (Space there converts the ink) and then its density field, and Tab leaves it.
+/// The ink table: one row per ink, its print toggle, type button, name, sequence number and density field. The rows
+/// are one Tab stop: Up and Down move between them, Space flips the selected row's print toggle, Right moves from the row
+/// into its type button (Space there converts the ink) and then its density field. Tab goes on from there to the column
+/// headers, the table's second stop, and then to the settings under the table.
 fn table(lang: &str, ui: &mut Ui, state: &mut State) {
     use columns::{DENSITY, NAME, PRINT, SEQUENCE, TYPE};
     use craft_behavior::{ColumnWidth, IconId, Selection, SelectionChange};
@@ -1101,12 +1102,13 @@ mod tests {
 
     /// The keyboard reaches a row's print toggle, type button and density field: Space on the row flips its print, Right
     /// moves from the row into its type button and density field, Space on the type button of an aliased spot converts it
-    /// and drops the alias, which output would follow first, and Tab from the field leaves the table, so it traps nothing.
+    /// and drops the alias, which output would follow first, and Tab from the field goes past the column headers to the
+    /// settings under the table, so the table traps nothing.
     #[test]
     fn keyboard_reaches_a_rows_toggle_type_and_density() {
         use egui::{Event, Key, Modifiers};
         use egui_kittest::Harness;
-        use egui_kittest::kittest::Queryable;
+        use egui_kittest::kittest::{NodeT as _, Queryable};
 
         struct Fixture {
             app: DesignApp,
@@ -1182,7 +1184,13 @@ mod tests {
         let gold = State::of(&h.state().draft).expect("the draft reads").edits[1].clone();
         assert!(gold.to_process && gold.alias.is_none() && gold.print, "Space converts the ink and leaves its print alone: {gold:?}");
         right_to(&mut h, "Neutral Density: Gold");
-        key(&mut h, Key::Tab);
-        assert!(focused(&h, |name| name.starts_with("Ink Alias: ")), "Tab leaves the table from the field for the ink's settings under it");
+        // The column headers are a stop of their own after the rows.
+        let mut passed = Vec::new();
+        while !focused(&h, |name| name.starts_with("Ink Alias: ")) {
+            assert!(passed.len() < 2, "Tab leaves the table from the field for the ink's settings under it, not for {passed:?}");
+            key(&mut h, Key::Tab);
+            let focus = h.query_all_by(|node| node.is_focused()).map(|node| node.accesskit_node());
+            passed.push(focus.map(|node| (node.role(), node.label())).collect::<Vec<_>>());
+        }
     }
 }
