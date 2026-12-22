@@ -78,10 +78,7 @@ impl Exporter<'_> {
     /// A gradient's stops in device colors: CMYK, RGB or Gray, as one space.
     fn device_gradient_stops(&mut self, g: &designcraft_color::Gradient, swatch: &str) -> Vec<Stop> {
         // Output conversion first: RGB stops become the destination's CMYK, so the stops stay in
-        // one space. A midpoint is halfway in the stops' own numbers, converted as a stop is. RGB
-        // and ink share no numbers, the file holds no Lab, and [Paper] prints no ink: there it is
-        // halfway between the two as the file holds them, and in display RGB where the file keeps
-        // both spaces.
+        // one space.
         let out = self.color_out();
         let is_rgb = |c: &Color| matches!(c, Color::Rgb { .. });
         let is_lab = |c: &Color| matches!(c, Color::Lab { .. });
@@ -104,6 +101,10 @@ impl Exporter<'_> {
             let c = own(s);
             if out.rgb_only && !is_rgb(&c) { display(&c) } else { c }
         };
+        // A midpoint is halfway in the stops' own numbers, converted as a stop is. RGB and ink share
+        // no numbers, the file holds no Lab, and [Paper] prints no ink: beside one of these it is
+        // halfway between the two as the file holds them, and in display RGB where the file keeps
+        // both spaces.
         let halfway = |a: &GradientStop, b: &GradientStop, t: f32| {
             let shares_numbers = is_rgb(&a.color) == is_rgb(&b.color) && ![a, b].into_iter().any(|s| is_lab(&s.color) || on_paper(s));
             if shares_numbers {
