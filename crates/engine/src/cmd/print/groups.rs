@@ -104,24 +104,27 @@ pub(super) fn split(
         .collect()
 }
 
-/// How many characters of a job's title the Windows queue shows.
+/// `title` as far as every queue shows it when `reserved` more ASCII characters follow: Windows keeps 100 characters of a
+/// job's title, CUPS 255 bytes.
 #[cfg(not(target_arch = "wasm32"))]
-const SHOWN_TITLE: usize = 100;
+fn shown_title(title: &str, reserved: usize) -> &str {
+    let (chars, bytes) = (100usize.saturating_sub(reserved), 255usize.saturating_sub(reserved));
+    let end = title.char_indices().take(chars).map(|(at, c)| at + c.len_utf8()).take_while(|end| *end <= bytes).last();
+    title.get(..end.unwrap_or(0)).unwrap_or_default()
+}
 
 /// Tells the jobs apart when a queue would show two with the same title, as when two sections both start at page 1 or a
-/// long title pushes the pages out of view: every title then ends in its job's number, within what the queue shows.
+/// long title pushes the pages out of view: every title then ends in its job's number, within what the queues show.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn tell_apart(jobs: &mut [(String, Option<Vec<usize>>)]) {
-    let shown = |title: &str| title.chars().take(SHOWN_TITLE).collect::<String>();
-    let distinct = jobs.iter().map(|(title, _)| shown(title)).collect::<std::collections::HashSet<_>>().len();
+    let distinct = jobs.iter().map(|(title, _)| shown_title(title, 0)).collect::<std::collections::HashSet<_>>().len();
     if distinct == jobs.len() {
         return;
     }
     let count = jobs.len();
     for (i, (title, _)) in jobs.iter_mut().enumerate() {
         let number = format!(" - job {} of {count}", i + 1);
-        let kept: String = title.chars().take(SHOWN_TITLE.saturating_sub(number.len())).collect();
-        *title = kept.trim_end().to_owned() + &number;
+        *title = shown_title(title, number.len()).trim_end().to_owned() + &number;
     }
 }
 
@@ -143,18 +146,31 @@ mod tests {
     use super::*;
     use designcraft_doc::build::NewDocument;
 
-    /// The Windows queue shows 100 characters of a title: the job's number is among them, whatever the title's length and
-    /// alphabet, and titles that differ within them stay.
+    /// Windows shows 100 characters of a title and CUPS 255 bytes: the job's number is within both, whatever the title's
+    /// length and alphabet, and titles that differ within them stay.
     #[test]
     fn jobs_are_told_apart_within_what_a_queue_shows() {
-        for length in [0, 10, 80, 99, 100, 101, 400] {
-            let title = "é".repeat(length);
-            let mut jobs: Vec<_> = (1..=12).map(|page| (format!("{title} (page {page})"), None)).collect();
-            let before = jobs.clone();
-            tell_apart(&mut jobs);
-            let shown: std::collections::HashSet<String> = jobs.iter().map(|(title, _)| title.chars().take(100).collect()).collect();
-            assert_eq!(shown.len(), jobs.len(), "{length}: {jobs:?}");
-            assert!(length > 80 || jobs == before, "{length}");
+        for letter in ["a", "é", "漢", "𠮷"] {
+            for length in [0, 10, 50, 61, 80, 85, 99, 100, 101, 400] {
+                let title = letter.repeat(length);
+                let mut jobs: Vec<_> = (1..=12).map(|page| (format!("{title} (page {page})"), None)).collect();
+                let before = jobs.clone();
+                tell_apart(&mut jobs);
+                let shown = |title: &str| {
+                    let mut out = String::new();
+                    for c in title.chars().take(100) {
+                        if out.len() + c.len_utf8() > 255 {
+                            break;
+                        }
+                        out.push(c);
+                    }
+                    out
+                };
+                let distinct: std::collections::HashSet<String> = jobs.iter().map(|(title, _)| shown(title)).collect();
+                assert_eq!(distinct.len(), jobs.len(), "{length} x {letter}: {jobs:?}");
+                let fits = before.iter().all(|(title, _)| shown(title) == *title);
+                assert!(!fits || jobs == before, "{length} x {letter}");
+            }
         }
     }
 

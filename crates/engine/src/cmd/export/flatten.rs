@@ -241,7 +241,8 @@ impl<'a> Contents<'a> {
         use designcraft_color::swatch::NONE;
         let painted = |g: &designcraft_compose::PlacedGlyph| {
             let style = story.styles.get(g.style as usize);
-            let blank = g.rendered_char.is_whitespace() || g.rendered_char == designcraft_doc::OBJECT_MARK;
+            // A tab that is drawn is a leader's glyph.
+            let blank = g.rendered_char.is_whitespace() && g.rendered_char != '\t' || g.rendered_char == designcraft_doc::OBJECT_MARK;
             g.visible && !blank && style.is_none_or(|st| st.fill != NONE || st.stroke != NONE && st.stroke_weight > 0.0)
         };
         if self.sharp || depth > MAX_STAND_IN_DEPTH || frame.lines.iter().flat_map(|line| &line.glyphs).any(painted) {

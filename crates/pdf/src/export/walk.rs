@@ -776,8 +776,9 @@ impl Exporter<'_> {
                     record_width(&drawn_graphic(it, g, doc), xf, &mut out);
                 }
             }
-            // A table cell's own graphic is not an item (#4331).
-            Drawn::Cell(g, xf) => record_width(g, xf, &mut out),
+            // A table cell's own graphic is not an item (#4331). One that doesn't show is measured too: the file holds
+            // whatever is drawn, and an image without a width goes in whole.
+            Drawn::Cell(g, xf, _) => record_width(g, xf, &mut out),
         });
         out
     }
@@ -796,8 +797,9 @@ impl Exporter<'_> {
 pub(super) enum Drawn<'a> {
     /// An item, its transform (item → spread) and the ids of the items it is drawn inside, outermost first.
     Item(&'a Item, Affine, &'a [ItemId]),
-    /// The graphic of a table cell and the transform of the box it is placed in (box → spread).
-    Cell(&'a designcraft_doc::Graphic, Affine),
+    /// The graphic of a table cell, the transform of the box it is placed in (box → spread) and the box (spread space) of
+    /// what the sheet shows of it, without area when that is nothing: it is written all the same.
+    Cell(&'a designcraft_doc::Graphic, Affine, Rect),
 }
 
 /// A story composed for the page it is shown on.
@@ -845,9 +847,7 @@ fn visit_item(
                 }
             }
             for (g, transform, shown) in cell_graphics(ft, text_xf) {
-                if shown.intersect(clip).area() > 0.0 {
-                    f(Drawn::Cell(g, transform));
-                }
+                f(Drawn::Cell(g, transform, shown.intersect(clip)));
             }
         }
     }
@@ -862,7 +862,7 @@ pub fn drawn_graphics(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Resul
     visit_drawn(doc, &mut |sid, page| cache.get(doc, sid, page), &views, &mut |drawn| {
         n += usize::from(match drawn {
             Drawn::Item(it, ..) => matches!(it.content, Content::Graphic(_)),
-            Drawn::Cell(..) => true,
+            Drawn::Cell(_, _, shown) => shown.area() > 0.0,
         });
     });
     Ok(n)
@@ -926,8 +926,8 @@ fn record_width(g: &designcraft_doc::Graphic, xf: Affine, out: &mut HashMap<Asse
 
 /// The graphic cells of `ft` and of its footnotes' and cells' text, each with its transform (`xf`:
 /// `ft`'s text space → spread; translated to the cell's inset box as `table_cell` draws it)
-/// and the box (spread space) of the part the cells around it let show. A graphic cell doesn't draw
-/// its text, so nothing in that counts, and neither does a graphic those cells hide.
+/// and the box (spread space) of the part the cells around it let show, without area when they hide
+/// it. A graphic cell doesn't draw its text, so nothing in that is listed.
 fn cell_graphics(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&designcraft_doc::Graphic, Affine, Rect)> {
     let mut out = Vec::new();
     let mut pending: Vec<(&designcraft_compose::FrameText, Affine, Vec<BezPath>)> = vec![(ft, xf, Vec::new())];
@@ -941,9 +941,7 @@ fn cell_graphics(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&desig
                     clips.push(outline);
                 }
                 clips.push(placed * g.xf * Rect::new(0.0, 0.0, g.size.0, g.size.1).to_path(0.1));
-                if let Some(shown) = common_box(&clips).filter(|shown| shown.area() > 0.0) {
-                    out.push((g, placed, shown));
-                }
+                out.push((g, placed, common_box(&clips).unwrap_or_default()));
             } else if let Some(frame) = cell.text.frames.first() {
                 // The tables nested in the cell show only inside it.
                 clips.push(outline);

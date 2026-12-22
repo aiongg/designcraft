@@ -321,7 +321,7 @@ fn picture_in_cell(
 fn a_picture_in_a_cell_counts_on_the_pages_it_shows_on() {
     let mut s = Session::new();
     s.execute("file.new", &json!({"width": 180, "height": 120, "pages": 3, "facingPages": true})).unwrap();
-    let frame = place_red(&mut s, 60);
+    let frame = place_red(&mut s, 600);
     s.edit(|d, _| {
         let item = d.item_mut(designcraft_doc::ItemId(frame.as_u64().unwrap())).unwrap();
         item.nonprinting = true;
@@ -335,6 +335,10 @@ fn a_picture_in_a_cell_counts_on_the_pages_it_shows_on() {
     assert_eq!(replaced(json!({"sendData": "none"})), 1);
     assert_eq!(replaced(json!({"sendData": "none", "pages": "3"})), 0);
     assert_eq!(replaced(json!({"sendData": "none", "spreads": true})), 1);
+    // Page 3's file holds the picture too, cut off by the page's edge: it is reduced all the same.
+    for pages in ["2", "3", "2-3"] {
+        assert_eq!(widest(&mut s, json!({"sendData": "proxy", "pages": pages})), 72, "page {pages}");
+    }
 }
 
 /// The graphic of a table cell is measured where the cell draws it, alone or beside a smaller frame with the same file.
