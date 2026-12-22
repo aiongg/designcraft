@@ -1,5 +1,6 @@
 //! Parents that come in from another document: with the pages that use them, by Load Parent Pages and by Move Parent.
 //! [`match_parents`] says which parent here is the same parent, a [`Plan`] what happens to each, [`bring`] does it.
+//! [`Incoming::copy_into`] is the whole of it for the commands that bring parents without pages.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -7,9 +8,9 @@ use std::sync::Arc;
 use designcraft_doc::{Document, Item, ItemId, PageId, ParentInfo, ParentOrigin, Spread, SpreadId, SpreadRef, StoryId};
 use designcraft_geom::Vec2;
 
-use super::Result;
-use super::other_document::walk_mut;
-use crate::cmd::object::CopiedFieldNames;
+use super::other_document::{adopt_layers, adopt_styles, walk_mut};
+use super::{Result, Session, Value, bad, json};
+use crate::cmd::object::{CopiedFieldNames, CopySource};
 
 /// What happens to an incoming parent that the document already has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +54,14 @@ pub(super) struct Came {
     pub(super) from: String,
     pub(super) id: SpreadId,
     pub(super) replaced: bool,
+}
+
+impl Brought {
+    /// The objects of the parents that came in.
+    pub(super) fn objects(&self, d: &Document) -> Vec<ItemId> {
+        let came: HashSet<SpreadId> = self.came.iter().map(|came| came.id).collect();
+        d.parents.iter().filter(|sp| came.contains(&sp.id)).flat_map(|sp| sp.items.iter().map(|it| it.id)).collect()
+    }
 }
 
 pub(super) fn parent_of(d: &Document, id: SpreadId) -> Option<(&Arc<Spread>, &ParentInfo)> {
@@ -300,4 +309,115 @@ fn follow_replaced(d: &mut Document, replaced: &[(Arc<Spread>, usize)]) -> usize
         },
     );
     detached
+}
+
+/// The `conflicts` parameter: what happens to a parent the document already has. `None`: the command refuses it.
+pub(super) fn conflicts_param(id: &str, p: &Value) -> Result<Option<Clash>> {
+    match p.get("conflicts") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => match v.as_str() {
+            Some("rename") => Ok(Some(Clash::Rename)),
+            Some("replace") => Ok(Some(Clash::Replace)),
+            _ => Err(bad(id, format!("`conflicts` is rename or replace, not {v}"))),
+        },
+    }
+}
+
+/// Parents of another document on their way into the active one.
+pub(super) struct Incoming {
+    src: Document,
+    /// The other document's name ([`ParentOrigin::source`]).
+    source: Option<String>,
+    roots: Vec<SpreadId>,
+}
+
+impl Incoming {
+    /// The parents `roots` of `src`, with the ones they are based on.
+    pub(super) fn new(mut src: Document, source: Option<String>, roots: Vec<SpreadId>) -> Self {
+        src.fix_parent_bases();
+        Incoming { src, source, roots }
+    }
+
+    fn plan(&self, d: &Document, clash: Clash) -> Plan {
+        Plan::new(d, &self.src, self.source.as_deref(), self.roots.iter().copied(), clash)
+    }
+
+    /// Refuses a clash that `conflicts` doesn't settle.
+    pub(super) fn check(&self, id: &str, d: &Document, conflicts: Option<Clash>) -> Result<()> {
+        match self.plan(d, Clash::Rename).refusal(d).filter(|_| conflicts.is_none()) {
+            Some(why) => Err(bad(id, why)),
+            None => Ok(()),
+        }
+    }
+
+    /// The parents that would come into `d`: label, pages, size and base, whether one of `d` is the same parent and which.
+    pub(super) fn list(&self, d: &Document) -> Vec<Value> {
+        let row = |(id, here): &(SpreadId, Option<SpreadId>)| {
+            let (sp, info) = parent_of(&self.src, *id)?;
+            let size = sp.pages.first().map(|pg| (pg.width, pg.height));
+            let mut row = json!({
+                "label": info.label(),
+                "pages": sp.pages.len(),
+                "width": size.map(|(w, _)| w),
+                "height": size.map(|(_, h)| h),
+                "basedOn": info.based_on.map(|base| label_of(&self.src, base)),
+                "clashes": here.is_some(),
+            });
+            if let Some(here) = here {
+                row["clashesWith"] = json!(label_of(d, *here));
+            }
+            Some(row)
+        };
+        self.plan(d, Clash::Rename).coming.iter().filter_map(row).collect()
+    }
+
+    /// Whether a page of the parents that would come into `d` has another size than `d`'s pages.
+    pub(super) fn sizes_differ(&self, d: &Document) -> bool {
+        let (w, h) = (d.settings.page_width, d.settings.page_height);
+        let coming = self.plan(d, Clash::Rename).ids();
+        let mut pages = coming.iter().filter_map(|id| parent_of(&self.src, *id)).flat_map(|(sp, _)| &sp.pages);
+        pages.any(|pg| (pg.width - w).abs() > 0.01 || (pg.height - h).abs() > 0.01)
+    }
+
+    /// Brings the parents into the active document, with their objects and what those use that it lacks, in one undo step.
+    /// `path` is the other document's file, `warnings` what is known about each of its stories.
+    pub(super) fn copy_into(
+        mut self,
+        s: &mut Session,
+        id: &str,
+        conflicts: Option<Clash>,
+        path: Option<&str>,
+        warnings: &HashMap<StoryId, Vec<String>>,
+    ) -> Result<Value> {
+        let st = s.doc()?;
+        self.check(id, &st.doc, conflicts)?;
+        let plan = self.plan(&st.doc, conflicts.unwrap_or(Clash::Rename));
+        let mut op = CopiedFieldNames::from_source(CopySource::other(&self.src, path, st.path.as_deref()));
+        s.edit(|d, sel| {
+            let stories = adopt_layers(d, &mut self.src, &[], &plan.ids());
+            let variables = crate::cmd::variables::adopt(d, &mut self.src, &stories, id)?;
+            let brought = bring(d, &self.src, &plan, &mut op)?;
+            let mut said = adopt_styles(d, &self.src, &brought.objects(d), &variables, id)?;
+            let mut copied: Vec<StoryId> = brought.stories.keys().copied().collect();
+            copied.sort_by_key(|story| story.0);
+            said.extend(copied.iter().filter_map(|story| warnings.get(story)).flatten().cloned());
+
+            let rows: Vec<(&Came, String)> = brought.came.iter().map(|came| (came, label_of(d, came.id))).collect();
+            let renamed = rows.iter().filter(|(came, to)| !came.replaced && came.from != *to);
+            let mut out = json!({
+                "parents": rows.iter().map(|(came, to)| json!({"from": came.from, "to": to, "id": came.id.0})).collect::<Vec<_>>(),
+                "replaced": rows.iter().filter(|(came, _)| came.replaced).map(|(_, to)| to).collect::<Vec<_>>(),
+                "renamed": renamed.map(|(came, to)| json!({"from": came.from, "to": to})).collect::<Vec<_>>(),
+                "detachedOverrides": brought.detached,
+            });
+            if !said.is_empty() {
+                out["warnings"] = json!(said);
+            }
+            if brought.came.iter().any(|came| came.replaced) {
+                // The replaced parents' objects are gone.
+                *sel = Default::default();
+            }
+            Ok(crate::cmd::object::with_dropped_actions(out, &op))
+        })
+    }
 }

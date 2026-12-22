@@ -316,6 +316,33 @@ pub(super) fn relative_to(document: &Path, target: &Path) -> Option<String> {
     Some(relative)
 }
 
+/// Point each linked asset of `d`, read from the file `document`, at the first of its files that is there: the absolute path,
+/// else the one relative to the document. An open looks for them in the background ([`start`]); a document that is only
+/// copied from has no state to keep that for.
+pub(crate) fn find_files(d: &mut Document, document: &Path) {
+    #[cfg(not(target_arch = "wasm32"))]
+    for asset in d.assets.values_mut().filter(|a| a.storage == Storage::Linked) {
+        let Some(source) = LinkedSource::of(asset, Some(document)) else { continue };
+        if let Some(found) = crate::asset_io::candidates(&source).into_iter().find(|p| crate::io::is_file(p)) {
+            adopt_path(Arc::make_mut(asset), &found, Some(document));
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = (d, document);
+}
+
+/// Has the linked assets of `d`, about to be copied into the document saved at `document` (`None`: never saved), name their
+/// files from there.
+pub(crate) fn link_from(d: &mut Document, document: Option<&Path>) {
+    for asset in d.assets.values_mut().filter(|a| a.storage == Storage::Linked) {
+        let a = Arc::make_mut(asset);
+        a.link_relative = a.link.as_deref().and_then(|link| relative_to(document?, Path::new(link)));
+        if let Some(source) = LinkedSource::of(a, document) {
+            a.data = AssetData::linked_under(a.data.key(), source);
+        }
+    }
+}
+
 /// An embedded asset of a document saved before linked storage: it has a link and no content
 /// hash, which every link recorded since carries.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
