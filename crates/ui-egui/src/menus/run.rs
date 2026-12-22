@@ -607,6 +607,15 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.ui.dialog = Some(crate::dialogs::Dialog::new("userDictionary", json!({"word": ""})));
             Ok(Value::Null)
         }
+        "app.eyedropperOptions" => {
+            app.ui.dialog = Some(crate::dialogs::eyedropper_form::dialog(app, json!({})));
+            Ok(Value::Null)
+        }
+        // The Eyedropper's clicks for the keyboard, on what is selected.
+        "app.eyedropperPickUp" | "app.eyedropperApply" => {
+            let target = if app.ui.stroke_front { "stroke" } else { "fill" };
+            app.run(if id == "app.eyedropperPickUp" { "eyedropper.pickUp" } else { "eyedropper.apply" }, json!({"target": target}))
+        }
         "app.qrCode" => {
             app.ui.dialog = Some(crate::dialogs::Dialog::new("qrCode", json!({})));
             Ok(Value::Null)

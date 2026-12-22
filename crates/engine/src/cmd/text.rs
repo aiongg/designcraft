@@ -17,9 +17,9 @@ mod opentype;
 mod story;
 
 use asian::{auto_tcy_cmd, grid_settings_cmd, kenten_cmd, ruby_cmd, shatai_cmd, warichu_cmd};
+pub(crate) use caret::{char_under, story_of, text_between, validated_story_of};
 use caret::{move_caret, para_bounds, place, release, select_around, select_at, sentence_bounds};
 pub use caret::{next_char, next_word, prev_char, prev_word};
-pub(crate) use caret::{story_of, validated_story_of};
 pub use edit::{PLACEHOLDER, quote_marks};
 use edit::{change_case, delete, delete_surrounding, fill_placeholder, insert};
 pub(crate) use edit::{curl_quotes, delete_selection};
@@ -73,7 +73,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Apply Text Attributes (Eyedropper)",
             [],
             None,
-            "{frame, point} — the Eyedropper with text selected: the character and paragraph formatting (styles and overrides) of the text under the point go to the selected text",
+            "{frame, point, paragraphOnly?: bool (leaves the characters' formatting)} — the Eyedropper with text selected: the character and paragraph formatting (styles and overrides) of the text under the point go to the selected text",
             has_text,
             pick_up_format
         ),

@@ -297,6 +297,35 @@ impl DesignApp {
         craft_ui_widgets::contract::announce(ctx, text, craft_ui_widgets::contract::Politeness::Polite);
     }
 
+    /// What the Eyedropper did, in the status line, which also names what it holds, and through the live region: it comes
+    /// from a click on the canvas or a command, away from where the focus is.
+    fn show_eyedropper_notices(&mut self, ctx: &egui::Context) {
+        let notices = self.session.take_eyedropper_notices();
+        if notices.is_empty() {
+            return;
+        }
+        let lang = self.ui.language.clone();
+        let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
+        let sets = self.session.eyedropper_sets().into_iter().map(tr).collect::<Vec<_>>().join(", ");
+        let (mut shown, mut said) = (Vec::new(), Vec::new());
+        for notice in &notices {
+            let text = match &notice.value {
+                // The value is itself a message.
+                Some(value) if notice.text == "{}" => tr(value),
+                Some(value) => tr(notice.text).replace("{}", value),
+                None => tr(notice.text),
+            };
+            shown.push(match notice.text {
+                "Eyedropper loaded" if !sets.is_empty() => tr("Eyedropper: loaded with {}").replace("{}", &sets),
+                "Eyedropper empty" => tr("Eyedropper: empty"),
+                _ => text.clone(),
+            });
+            said.push(text);
+        }
+        self.status(shown.join("; "));
+        craft_ui_widgets::contract::announce(ctx, said.join("; "), craft_ui_widgets::contract::Politeness::Polite);
+    }
+
     /// Queue and deadline work, run once per app callback.
     ///
     /// `logic_tick` runs on every call (a first pass, a later discarded pass, or a hidden
@@ -370,6 +399,7 @@ impl DesignApp {
                 menus::shortcuts(self, &ctx);
             }
             self.show_profile_notices(&ctx);
+            self.show_eyedropper_notices(&ctx);
         }
         let t0 = now_ms();
         let t = theme::Tokens::get(&ctx);

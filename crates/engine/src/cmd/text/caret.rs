@@ -137,6 +137,24 @@ fn hit_byte_extending(s: &Session, frame: ItemId, pt: Point) -> Option<(StoryId,
     hit_in(&fp, compose::hit)
 }
 
+/// The character under spread point `pt` in `frame` for the Eyedropper: its story (or cell story) and byte; at the end of a
+/// line, the one before it.
+pub(crate) fn char_under(s: &Session, frame: ItemId, pt: Point, cmd: &str) -> Result<(StoryId, usize, Option<CellAddr>)> {
+    let (sid, b, cell) = hit_byte_with(s, frame, pt, compose::hit_char).ok_or_else(|| miss(s, frame, pt, cmd))?;
+    let text = &s.doc()?.doc.text_story(sid, cell).ok_or(designcraft_doc::DocError::NoStory(sid))?.text;
+    let b = floor_char_boundary(text, b);
+    let at = if b >= text.len() || text[b..].starts_with('\n') { b.saturating_sub(1) } else { b };
+    Ok((sid, floor_char_boundary(text, at), cell))
+}
+
+/// The text a drag selects from a point in one text frame to a point in the same or another frame of its story. None when
+/// the points are in different stories or cells.
+pub(crate) fn text_between(s: &Session, from: (ItemId, Point), to: (ItemId, Point), cmd: &str) -> Result<Option<TextSel>> {
+    let (story, anchor, cell) = hit_byte(s, from.0, from.1).ok_or_else(|| miss(s, from.0, from.1, cmd))?;
+    let (end_story, focus, end_cell) = hit_byte_extending(s, to.0, to.1).ok_or_else(|| miss(s, to.0, to.1, cmd))?;
+    Ok(((story, cell) == (end_story, end_cell)).then_some(TextSel { story, anchor, focus, frame: Some(to.0), cell }))
+}
+
 const REPEATED_HEADER: &str = "This header row repeats the one at the start of the table. Edit it there.";
 const REPEATED_FOOTER: &str = "This footer row repeats the one at the end of the table. Edit it there.";
 

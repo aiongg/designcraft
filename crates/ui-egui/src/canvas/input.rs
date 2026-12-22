@@ -539,6 +539,11 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
                     let text = crate::i18n::tr(&app.ui.language, text).to_string();
                     app.status_announced(text);
                 }
+                // So is a click the Eyedropper refuses.
+                None if app.session.tool_id() == "eyedropper" => {
+                    let text = crate::i18n::tr(&app.ui.language, &err).to_string();
+                    app.status_announced(text);
+                }
                 None => app.status(err),
             }
         } else if let Some(g) = gesture
