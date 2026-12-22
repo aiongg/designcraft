@@ -414,6 +414,13 @@ fn restart_caret_blink(ctx: &egui::Context, e: &egui::Event) {
     }
 }
 
+/// Gives the canvas the key focus after a press on it. The dock doesn't know of it, for the canvas is no panel with a body
+/// of the framework's, so the panel that had the focus gives it up here.
+pub(super) fn take_focus(app: &mut DesignApp, resp: &egui::Response) {
+    resp.request_focus();
+    app.ui.docking_focused = Some(crate::panel_docking::CANVAS.to_owned());
+}
+
 /// Give an open menu priority, then handle wheel/zoom/pan, spring Zoom, guide drags and primary pointer routing.
 pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::Response, rect: Rect) {
     // A selection change made by a menu command or a forwarded key is announced here, ahead of
@@ -621,7 +628,7 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
         ui.ctx().request_repaint();
     }
     if resp.clicked() || resp.drag_started() {
-        resp.request_focus();
+        take_focus(app, resp);
     }
     // Arrow keys, Tab and Escape belong to the canvas (caret, nudge, tab character, deselect).
     // Without the lock egui moves focus to a neighbouring widget, and the next Space or Return
