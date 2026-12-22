@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use designcraft_doc::{ItemId, SourceKey};
+use designcraft_doc::{Content, ItemId, SourceKey};
 use serde_json::{Value, json};
 use web_time::Instant;
 
@@ -228,8 +228,9 @@ fn change_layers(s: &mut Session, graphics: &[Layered], choice: &LayerChoice) ->
     give_layers(s, next)
 }
 
-/// Has each graphic hide the layers beside it, in one undo step; `None`: it shows them as its file does. →
-/// `{ids, approximate, approximated}`.
+/// Has each graphic hide the layers beside it, in one undo step; `None`: it shows them as its file does. A PSD then has
+/// no layer options kept from an import any more: they would be a second choice, reported by preflight and written to IDML.
+/// → `{ids, approximate, approximated}`.
 fn give_layers(s: &mut Session, next: Vec<(&Layered, Option<Vec<String>>)>) -> Result<Value> {
     let ids: Vec<u64> = next.iter().map(|(graphic, _)| graphic.id.0).collect();
     let left_out = {
@@ -248,6 +249,11 @@ fn give_layers(s: &mut Session, next: Vec<(&Layered, Option<Vec<String>>)>) -> R
             if let Some(it) = d.item_mut(graphic.id) {
                 it.pdf_layer_override = hidden.is_some();
                 it.pdf_hidden_layers = hidden.unwrap_or_default();
+                if !graphic.file.is_pdf()
+                    && let Content::Graphic(g) = &mut it.content
+                {
+                    g.layer_options = None;
+                }
             }
         }
         Ok(r)
