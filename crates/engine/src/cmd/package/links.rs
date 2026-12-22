@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use designcraft_doc::{AssetId, Document, Fingerprint, LinkedSource, Storage};
+use designcraft_doc::{Asset, AssetId, Document, Fingerprint, LinkedSource, Storage};
 
 use super::names::{Taken, link_name};
 use super::output::{OutputRoot, path_error};
@@ -41,11 +41,25 @@ pub(super) struct Linked {
     pub(super) warnings: Vec<String>,
 }
 
+/// What a copy of `a`'s file is told by ([`LinkCopies::holds`]), going by the document: the file
+/// isn't read.
+pub(super) fn content_of(a: &Asset) -> String {
+    match a.data.embedded_bytes() {
+        Some(bytes) => crate::asset_io::content_hash(bytes),
+        None => a.link_hash.clone().or_else(|| a.link.clone()).unwrap_or_default(),
+    }
+}
+
 impl LinkCopies {
     /// Copies go into `dir`; with `once`, a file placed several times, by one document or by
     /// several, is copied once.
     pub(super) fn new(dir: PathBuf, once: bool) -> Self {
         LinkCopies { dir, taken: Taken::default(), by_content: once.then(HashMap::new), files: Vec::new() }
+    }
+
+    /// Whether a file with this content was copied.
+    pub(super) fn holds(&self, content: &str) -> bool {
+        self.by_content.as_ref().is_some_and(|known| known.contains_key(content))
     }
 
     /// Copies the files of the assets `ids` of `d`. `next` is called before each one and can stop

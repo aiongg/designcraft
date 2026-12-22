@@ -156,14 +156,7 @@ impl Destination {
 
     /// The free space where the package is staged, in bytes, where the system says.
     pub(super) fn free_space(&self) -> Option<u64> {
-        #[cfg(unix)]
-        {
-            let folder = existing_ancestor(&self.stage_in()).ok()?;
-            let found = rustix::fs::statvfs(folder.as_path()).ok()?;
-            Some(found.f_bavail.saturating_mul(found.f_frsize))
-        }
-        #[cfg(not(unix))]
-        None
+        disk::free_space(&existing_ancestor(&self.stage_in()).ok()?)
     }
 
     /// Makes the staging folder, after clearing away those that earlier runs left behind.

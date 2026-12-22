@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
-use super::disk::faults::{Fail, with};
+use super::disk::faults::{Fail, with, with_free};
 use super::progress::{CANCELLED, Progress};
 use super::staging::sweep;
 use crate::Session;
@@ -368,6 +368,44 @@ fn what_appears_meanwhile_is_not_replaced() {
             }
         }
     }
+}
+
+/// Files that several documents and links share take their room once. A volume that is too small is told of before
+/// anything is written; one that doesn't say how small it is refuses nothing.
+#[test]
+fn the_room_needed_counts_each_copy_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new();
+    let art = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/><!--{}--></svg>"##, "x".repeat(9000));
+    let size = art.len() as u64;
+    let mut documents = Vec::new();
+    for name in ["one", "two"] {
+        s.execute("file.new", &json!({})).unwrap();
+        // The same picture under two names.
+        for copy in ["a", "b"] {
+            let path = dir.path().join(format!("{name} {copy}.svg"));
+            std::fs::write(&path, &art).unwrap();
+            s.execute("edit.deselectAll", &json!({})).unwrap();
+            s.execute("file.place", &json!({"path": path, "x": 5, "y": 5})).unwrap();
+        }
+        crate::cmd::native_links::wait(&mut s);
+        documents.push(dir.path().join(format!("{name}.designcraft")));
+        s.execute("file.saveAs", &json!({"path": documents.last()})).unwrap();
+        s.execute("file.close", &json!({})).unwrap();
+    }
+    s.execute("book.new", &json!({"path": dir.path().join("Guide.dcbook")})).unwrap();
+    s.execute("book.add", &json!({"paths": documents})).unwrap();
+    let out = dir.path().join("Out");
+    let mut package = |free: Option<u64>| {
+        let r = with_free(free, || s.execute("book.package", &json!({"dir": out, "copyFonts": false})));
+        let made = out.exists();
+        let _ = std::fs::remove_dir_all(&out);
+        assert_eq!(r.is_ok(), made, "{r:?}");
+        r.map_err(|e| e.to_string())
+    };
+    assert!(package(Some(size - 1)).unwrap_err().contains("Not enough space"));
+    assert_eq!(package(Some(size)).unwrap()["copied"]["links"], 1);
+    package(None).unwrap();
 }
 
 /// A file that changes in the folder to be replaced, at any step before that folder is out of reach, keeps it.

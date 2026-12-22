@@ -74,6 +74,25 @@ pub(super) fn remove_empty_dir(path: &Path) -> io::Result<()> {
     std::fs::remove_dir(path)
 }
 
+/// The free bytes of the volume that holds `folder`; `None` when it doesn't say.
+pub(super) fn free_space(folder: &Path) -> Option<u64> {
+    #[cfg(test)]
+    if let Some(free) = faults::free() {
+        return free;
+    }
+    #[cfg(unix)]
+    {
+        let found = rustix::fs::statvfs(folder).ok()?;
+        // A volume without blocks doesn't tell its size.
+        (found.f_blocks > 0).then(|| found.f_bavail.saturating_mul(found.f_frsize))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = folder;
+        None
+    }
+}
+
 /// `f`, once more when it fails: a folder a scanner or a file manager holds for a moment.
 pub(super) fn twice(mut f: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     f().or_else(|_| f())
@@ -105,6 +124,19 @@ pub(super) mod faults {
     }
 
     thread_local!(static STATE: RefCell<State> = RefCell::default());
+    thread_local!(static FREE: std::cell::Cell<Option<Option<u64>>> = const { std::cell::Cell::new(None) });
+
+    pub(super) fn free() -> Option<Option<u64>> {
+        FREE.get()
+    }
+
+    /// Runs `f` on a volume that says it has `free` bytes left, or doesn't say.
+    pub(in crate::cmd::package) fn with_free<T>(free: Option<u64>, f: impl FnOnce() -> T) -> T {
+        FREE.set(Some(free));
+        let out = f();
+        FREE.set(None);
+        out
+    }
 
     pub(super) fn step(what: &'static str) -> io::Result<()> {
         let (at, meanwhile) = STATE.with_borrow_mut(|s| {

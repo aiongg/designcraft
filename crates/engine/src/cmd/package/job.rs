@@ -4,7 +4,7 @@
 //! Everything is written into a staging folder ([`super::staging`]). A document at a time is read,
 //! looked through and written; only then does the package take its place.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,7 +17,7 @@ use super::component::safe_component;
 use super::content::Used;
 use super::fonts::{self, FontCopies, FontRow};
 use super::guard::{Guard, InUse};
-use super::links::{LinkCopies, Relink};
+use super::links::{LinkCopies, Relink, content_of};
 use super::names::{Taken, unique_base, unique_name};
 use super::options::Options;
 use super::progress::{Progress, Step};
@@ -268,7 +268,7 @@ impl PackageJob {
             let name = member.name.clone();
             let failed = |e: EngineError| if in_book { EngineError::Other(format!("{name}: {e}")) } else { e };
             let mut prepared = self.prepare(member, in_book, progress).map_err(failed)?;
-            self.refuse_early(&prepared, guard.as_mut())?;
+            self.refuse_early(&prepared, staging.as_ref().map(|(_, written)| written), guard.as_mut())?;
             let (stage, mut written) = match staging.take() {
                 Some(staging) => staging,
                 None => self.stage()?,
@@ -360,17 +360,21 @@ impl PackageJob {
 
     /// What can be told of a document's part of the package before it is written: sources in the
     /// folder to be replaced, and the room it needs.
-    fn refuse_early(&self, m: &Prepared, guard: Option<&mut Guard>) -> Result<()> {
+    fn refuse_early(&self, m: &Prepared, written: Option<&Written>, guard: Option<&mut Guard>) -> Result<()> {
         if let Some(guard) = guard {
             let file = m.path.as_deref().map(Path::new);
             let fonts = m.fonts.iter().filter_map(FontRow::file);
             guard.keep(fonts.chain(file).map(Path::to_path_buf).chain(followed_files(&m.doc, file)))?;
         }
         let Some(free) = self.destination.free_space() else { return Ok(()) };
-        let missing: BTreeSet<AssetId> = m.rows.iter().filter(|row| row["status"] == "missing").filter_map(asset_of).collect();
-        let sizes = m.links.iter().filter(|id| !missing.contains(id)).filter_map(|id| m.doc.assets.get(id)).map(|a| a.data.len());
-        let document: u64 = m.doc.assets.values().filter_map(|a| a.data.embedded_bytes()).map(|b| b.len() as u64).sum();
-        let need = sizes.chain(m.fonts.iter().map(FontRow::bytes)).chain([document, document]).fold(0u64, u64::saturating_add);
+        // Only what is sure to be written: the files copied as they are, each once, and none that is
+        // in the staging folder already. A disk that turns out full ends in the rollback.
+        let unchanged: BTreeSet<AssetId> = m.rows.iter().filter(|row| row["status"] == "ok").filter_map(asset_of).collect();
+        let mut counted = HashSet::new();
+        let links = m.links.iter().filter(|id| unchanged.contains(id)).filter_map(|id| m.doc.assets.get(id));
+        let links = links.map(|a| (content_of(a), a.data.len())).filter(|(held, _)| written.is_none_or(|w| !w.links.holds(held)));
+        let fonts = m.fonts.iter().filter_map(FontRow::to_copy).filter(|(held, _)| written.is_none_or(|w| !w.fonts.holds(held)));
+        let need = links.chain(fonts).filter(|(held, _)| counted.insert(held.clone())).fold(0u64, |sum, (_, len)| sum.saturating_add(len));
         if need > free {
             let within = self.dir.display();
             return Err(EngineError::Other(format!("Not enough space in {within}: {} needed, {} free", size(need), size(free))));
