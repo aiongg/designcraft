@@ -20,12 +20,14 @@ pub(crate) mod host;
 mod marks_bleed;
 mod output;
 mod parts;
+mod preview;
 mod separations;
 mod settings;
 mod setup;
 mod summary;
 #[cfg(test)]
 mod tests;
+mod textures;
 
 /// The dialog's id.
 pub(crate) const ID: &str = "print";

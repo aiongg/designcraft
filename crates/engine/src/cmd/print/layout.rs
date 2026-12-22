@@ -8,6 +8,7 @@ use designcraft_pdf::{PageSheet, PdfOptions, page_sheets};
 use serde_json::{Value, json};
 
 use super::color::{ColorMode, ColorPlan};
+use super::separation::Film;
 use super::{PageOrder, build_job, run};
 use crate::cmd::{bad, export, str_param};
 use crate::{EngineError, Result, Session};
@@ -18,35 +19,44 @@ const ID: &str = "file.printLayout";
 const PAPER_UNKNOWN: &str = "The paper size is not known; the preview assumes paper that exactly fits the page";
 const OFF_PAPER: &str = "The page, bleed or marks do not fit the paper";
 const OFF_PRINTABLE: &str = "Part of the page falls outside the printable area";
+/// The warnings that say what a sheet's `overflow` shows.
+pub const OVERFLOW_WARNINGS: [&str; 2] = [OFF_PAPER, OFF_PRINTABLE];
 
 /// Unprintable edges in points: left, top, right, bottom.
 type Margins = [f64; 4];
 
 /// The paper a job prints on, in points.
-struct Paper {
-    width: f64,
-    height: f64,
+#[derive(Clone, Debug, PartialEq)]
+pub struct PrintPaper {
+    pub width: f64,
+    pub height: f64,
     /// The printer's name for it.
-    label: Option<String>,
-    /// `None`: not known.
-    margins: Option<Margins>,
+    pub label: Option<String>,
+    /// The edges the printer can't print on: left, top, right, bottom. `None`: not known.
+    pub margins: Option<Margins>,
 }
 
-impl Paper {
+impl PrintPaper {
+    /// The default paper of the queue `printer` with its margins, `None` when the queue doesn't say. Asks the queue, so it
+    /// belongs on a worker thread.
+    pub fn default_of(printer: &str) -> Option<Self> {
+        printer_paper(printer, None, None).ok().flatten()
+    }
+
     fn area(&self) -> Rect {
         Rect::new(0.0, 0.0, self.width, self.height)
     }
 
     /// The part the printer can print on, when its margins are known and leave any.
-    fn printable(&self) -> Option<Rect> {
-        let [left, top, right, bottom] = self.margins?;
+    pub fn printable(&self) -> Option<Rect> {
+        let [left, top, right, bottom] = self.margins.filter(|margins| margins.iter().all(|edge| *edge >= 0.0))?;
         let (x1, y1) = (self.width - right, self.height - bottom);
         (left < x1 && top < y1).then(|| Rect::new(left, top, x1, y1))
     }
 }
 
-/// `file.printLayout`. The parameters are read by the functions `file.print` reads them with, in the same order, so what
-/// that command refuses is refused here in the same words, under this command's name.
+/// `file.printLayout`. The parameters are read by the functions `file.print` reads them with, in the same order, so the
+/// ones that command refuses are refused here in the same words, under this command's name.
 pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
     layout(s, given).map_err(|e| match e {
         EngineError::BadParams { msg, .. } => bad(ID, msg),
@@ -61,7 +71,7 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
     let opts = export::options(&colors.apply(p), doc.page_count())?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, String::new(), craft_print::backend())?;
-    run::check(p, &job)?;
+    let film = run::check(p, &job)?.separation.film;
     let (sheets, skipped_hidden) = job_sheets(doc, p, &opts, &order)?;
     let shown = shown_sheet(p, sheets.len())?;
     let sheet = sheets.get(shown).ok_or_else(|| bad(ID, "nothing to print"))?;
@@ -72,7 +82,7 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
     }
     let paper = given_paper.as_ref();
     let shrink = matches!(job.scaling, craft_print::Scaling::ShrinkToFit);
-    let (entry, warning) = sheet_entry(doc, sheet, shown + 1, paper, shrink);
+    let (entry, warning) = sheet_entry(doc, sheet, shown + 1, paper, shrink, film);
     warnings.extend(warning);
     let paper = match paper {
         Some(paper) => json!({"width": paper.width, "height": paper.height, "source": "printer", "label": paper.label}),
@@ -81,6 +91,7 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
     let imageable = given_paper.as_ref().and_then(|paper| paper.printable().and(paper.margins));
     Ok(json!({
         "outputMode": output_mode(&colors),
+        "flip": {"horizontal": film.horizontal, "vertical": film.vertical},
         "paper": paper,
         "imageable": imageable.map(|[left, top, right, bottom]| json!({"left": left, "top": top, "right": right, "bottom": bottom})),
         "sheets": [entry],
@@ -114,9 +125,17 @@ fn shown_sheet(p: &Value, count: usize) -> Result<usize> {
 }
 
 /// `sheet`, the `number`th of the job, on `paper` (none: paper of its own size), in points from the paper's top left corner,
-/// and the warning when some of it doesn't print.
-fn sheet_entry(doc: &Document, sheet: &PageSheet, number: usize, paper: Option<&Paper>, shrink: bool) -> (Value, Option<&'static str>) {
+/// turned over as `film` says, and the warning when some of it doesn't print.
+fn sheet_entry(
+    doc: &Document,
+    sheet: &PageSheet,
+    number: usize,
+    paper: Option<&PrintPaper>,
+    shrink: bool,
+    film: Film,
+) -> (Value, Option<&'static str>) {
     let (to_paper, scale) = place(sheet.media, paper, shrink);
+    let to_paper = to_paper * mirror(sheet.media, film);
     let on_paper = |r: Rect| to_paper.transform_rect_bbox(r);
     let printed = on_paper(sheet.marks.unwrap_or(sheet.bleed));
     let (overflow, warning) = match paper {
@@ -150,11 +169,18 @@ fn sheet_entry(doc: &Document, sheet: &PageSheet, number: usize, paper: Option<&
 
 /// Takes `content` to its place on the paper, and by which factor it scales it: shrunk to fit and centred on the printable
 /// area (the whole paper when that isn't known) with `shrink`, else at its size and centred on the paper.
-fn place(content: Rect, paper: Option<&Paper>, shrink: bool) -> (Affine, f64) {
+fn place(content: Rect, paper: Option<&PrintPaper>, shrink: bool) -> (Affine, f64) {
     let area = paper.map(|paper| if shrink { paper.printable().unwrap_or(paper.area()) } else { paper.area() });
     let placed = place_on_paper((content.width(), content.height()), area.map(|area| (area.width(), area.height())), shrink);
     let corner = area.map_or(Affine::IDENTITY, |area| Affine::translate(area.origin().to_vec2()));
     (corner * placed.matrix() * Affine::translate(-content.origin().to_vec2()), placed.scale)
+}
+
+/// Turns what is on `media` over within it.
+fn mirror(media: Rect, film: Film) -> Affine {
+    let side = |on: bool, ends: f64| if on { (-1.0, ends) } else { (1.0, 0.0) };
+    let ((a, e), (d, f)) = (side(film.horizontal, media.x0 + media.x1), side(film.vertical, media.y0 + media.y1));
+    Affine::new([a, 0.0, 0.0, d, e, f])
 }
 
 fn xywh(r: Rect) -> [f64; 4] {
@@ -170,7 +196,7 @@ fn output_mode(colors: &ColorPlan) -> &'static str {
 
 /// The paper `p` names: `paperSize`, else the paper `media` of the printer, else the printer's default one; `None` when
 /// nothing says. Without `paperSize` this asks the printer, and may wait for it.
-fn paper(p: &Value) -> Result<Option<Paper>> {
+fn paper(p: &Value) -> Result<Option<PrintPaper>> {
     let size = numbers::<2>(p, "paperSize", |size| size.iter().all(|n| *n > 0.0), "`paperSize` must be [width, height] in points")?;
     let margins = numbers::<4>(
         p,
@@ -179,7 +205,7 @@ fn paper(p: &Value) -> Result<Option<Paper>> {
         "`imageable` must be the unprintable margins [left, top, right, bottom] in points",
     )?;
     let paper = match size {
-        Some([width, height]) => Some(Paper { width, height, label: None, margins }),
+        Some([width, height]) => Some(PrintPaper { width, height, label: None, margins }),
         None => match str_param(p, "printer").filter(|name| !name.trim().is_empty()) {
             Some(printer) => printer_paper(printer, str_param(p, "media"), margins)?,
             None => None,
@@ -202,31 +228,31 @@ fn numbers<const N: usize>(p: &Value, key: &str, valid: impl Fn(&[f64; N]) -> bo
 
 /// The paper `media` of the queue `printer`, or its default one, with `margins` or the ones the queue reports.
 #[cfg(unix)]
-fn printer_paper(printer: &str, media: Option<&str>, margins: Option<Margins>) -> Result<Option<Paper>> {
+fn printer_paper(printer: &str, media: Option<&str>, margins: Option<Margins>) -> Result<Option<PrintPaper>> {
     let catalog = craft_print::cups::media_catalog(printer);
     let Some(key) = media.or(catalog.default.as_deref()) else { return Ok(None) };
     let size = catalog.sizes.iter().find(|size| size.key == key);
     let size = size.ok_or_else(|| bad(ID, "the selected printer does not advertise this paper"))?;
     let measured =
         || craft_print::cups::paper_margins(printer, key, size.width, size.height).map(|[left, bottom, right, top]| [left, top, right, bottom]);
-    Ok(Some(Paper { width: size.width, height: size.height, label: Some(size.label.clone()), margins: margins.or_else(measured) }))
+    Ok(Some(PrintPaper { width: size.width, height: size.height, label: Some(size.label.clone()), margins: margins.or_else(measured) }))
 }
 
 /// The default paper of the queue `printer`, with `margins` or the ones its driver reports. `file.print` takes no `media`
 /// here.
 #[cfg(windows)]
-fn printer_paper(printer: &str, _: Option<&str>, margins: Option<Margins>) -> Result<Option<Paper>> {
+fn printer_paper(printer: &str, _: Option<&str>, margins: Option<Margins>) -> Result<Option<PrintPaper>> {
     let Some(catalog) = craft_print::windows_paper_catalog(printer) else { return Ok(None) };
     let paper = catalog.papers.iter().find(|paper| Some(&paper.key) == catalog.default_key.as_ref());
     Ok(paper.map(|paper| {
         let points = |mm: f64| mm * 72.0 / 25.4;
         let measured = || paper.margins.map(|[left, bottom, right, top]| [left, top, right, bottom].map(points));
         let [width, height] = [paper.width, paper.height].map(|um| points(f64::from(um) / 1000.0));
-        Paper { width, height, label: Some(paper.name.clone()), margins: margins.or_else(measured) }
+        PrintPaper { width, height, label: Some(paper.name.clone()), margins: margins.or_else(measured) }
     }))
 }
 
 #[cfg(not(any(unix, windows)))]
-fn printer_paper(_: &str, _: Option<&str>, _: Option<Margins>) -> Result<Option<Paper>> {
+fn printer_paper(_: &str, _: Option<&str>, _: Option<Margins>) -> Result<Option<PrintPaper>> {
     Ok(None)
 }
