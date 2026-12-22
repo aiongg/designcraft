@@ -13,27 +13,7 @@ fn setting_an_empty_path_changes_nothing() {
 /// with a wrong one would edit the draft and change nothing.
 #[test]
 fn every_control_writes_a_setting_of_its_effect() {
-    // Every key present: the ones left out at their defaults are given other values.
-    let mut e = designcraft_doc::Effects::default();
-    for noise in [
-        &mut e.drop_shadow.noise,
-        &mut e.inner_shadow.noise,
-        &mut e.outer_glow.noise,
-        &mut e.inner_glow.noise,
-        &mut e.feather_options.noise,
-        &mut e.directional_feather.noise,
-    ] {
-        *noise = 1.0;
-    }
-    (e.drop_shadow.global_light, e.inner_shadow.global_light) = (true, true);
-    (e.drop_shadow.knockout, e.drop_shadow.honors_effects) = (true, true);
-    e.outer_glow.technique = designcraft_doc::GlowTechnique::Precise;
-    (e.bevel.style, e.bevel.direction, e.bevel.soften) = (designcraft_doc::BevelStyle::Emboss, designcraft_doc::BevelDirection::Down, 1.0);
-    e.satin.mode = designcraft_color::BlendMode::Normal;
-    let df = &mut e.directional_feather;
-    (df.choke, df.shape, df.angle) = (1.0, designcraft_doc::DirectionalShape::AllEdges, 1.0);
-    e.gradient_feather.stops = vec![designcraft_doc::FeatherStop::default(); 2];
-    let fx = effects_json(&e);
+    let fx = designcraft_doc::Effects::default().settings();
     for (page, _) in PAGES.iter().skip(1) {
         let paths: Vec<_> = form::controls_of(page).into_iter().filter_map(|c| c.writes(page)).collect();
         assert!(!paths.is_empty(), "{page} has settings");

@@ -88,7 +88,7 @@ pub fn open_new(app: &mut DesignApp) {
         "stroke": it.as_ref().map(|i| i.stroke.clone()).unwrap_or_default(),
         // A style holds named corners (top left, top right, …), the item its path's.
         "corners": it.as_ref().map(|i| i.corners.path_to_named(&i.path)).unwrap_or_default(),
-        "fx": crate::effects_dialog::effects_json(&it.map(|i| i.effects).unwrap_or_default()),
+        "fx": it.map(|i| i.effects).unwrap_or_default().settings(),
         "hadEffects": from,
         "inc": {"fill": from, "stroke": from, "corners": from, "paragraph": from, "textFrame": frame.is_some()},
         "page": "general",
@@ -116,7 +116,7 @@ pub fn open_edit(app: &mut DesignApp, name: &str) -> Result<(), String> {
         "fill": os.fill.clone().unwrap_or_default(),
         "stroke": os.stroke.clone().unwrap_or_default(),
         "corners": os.corners.unwrap_or_default(),
-        "fx": crate::effects_dialog::effects_json(&os.effects.clone().unwrap_or_default()),
+        "fx": os.effects.clone().unwrap_or_default().settings(),
         "hadEffects": os.effects.is_some(),
         "inc": {
             "fill": os.fill.is_some(), "stroke": os.stroke.is_some(), "corners": os.corners.is_some(),

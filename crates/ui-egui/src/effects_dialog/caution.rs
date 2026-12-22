@@ -16,7 +16,7 @@ use egui::Ui;
 use serde_json::{Value, json};
 
 use super::form::{PageCx, dialog_doc};
-use super::{ID, OPENED, effects_json, ids, params, revision_key, targets};
+use super::{ID, OPENED, ids, params, revision_key, targets};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
@@ -107,7 +107,7 @@ fn drafted(mut t: Transparency, patch: &Value) -> Transparency {
         t.blend = blend;
     }
     if patch["effects"].is_object() {
-        let mut fx = effects_json(&t.effects);
+        let mut fx = t.effects.settings();
         merge(&mut fx, &patch["effects"]);
         if let Ok(effects) = serde_json::from_value::<Effects>(fx) {
             t.effects = effects;
