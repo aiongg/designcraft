@@ -657,6 +657,24 @@ fn good(key: &str) -> Value {
     }
 }
 
+/// A refusal of the command names its key first, so Print and Save show the section with the row it is about.
+#[test]
+fn each_refusal_leads_to_the_section_of_its_row() {
+    let mut app = kit::app(2, false);
+    for (job, section) in [
+        (json!({"layouts": ["flatten"]}), "general"),
+        (json!({"scaling": "marks"}), "setup"),
+        (json!({"flatten": "marks"}), "output"),
+        (json!({"sendData": "copies"}), "graphics"),
+        (json!({"colorManagement": {"handling": "copies"}}), "colorManagement"),
+    ] {
+        let mut dry = job.clone();
+        dry["dryRun"] = json!(true);
+        let why = app.session.execute("file.print", &dry).expect_err(&job.to_string()).to_string();
+        assert_eq!(super::named_section(&why).map(|spec| spec.id), Some(section), "{job}: {why}");
+    }
+}
+
 /// Every setting a document keeps is in one group, so none is forgotten when the settings are stored.
 #[test]
 fn every_stored_setting_is_in_one_group() {
@@ -749,6 +767,9 @@ fn variants() -> Vec<Variant> {
     add("bitmapResolution", json!({"bitmapResolution": "high"}), &["bitmapResolution"]);
     add("standard", json!({"standard": ""}), &[]);
     add("standard", json!({"standard": "  "}), &[]);
+    add("copies", json!({"copies": 0}), &[]);
+    // The dialog would write its neighbor in another way, so it shows when the two become one group.
+    add("colorMode", json!({"standard": -7, "colorMode": "gray"}), &["standard"]);
     // PDF/X leaves the conversion into sRGB out, so the printer may handle the colors: valid only beside the standard.
     let beside = Variant {
         key: "colorManagement",
