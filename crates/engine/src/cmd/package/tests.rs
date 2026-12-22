@@ -432,7 +432,7 @@ fn package_copies_the_fonts_their_licences_allow() {
     assert!(r["warnings"].to_string().contains(BITMAP), "{}", r["warnings"]);
     assert!(r["files"].to_string().contains("free.ttf"), "{}", r["files"]);
     let report = r["report"].as_str().unwrap();
-    assert!(report.contains(&format!("{RESTRICTED} Regular — not copied: its licence doesn't allow it")), "{report}");
+    assert!(report.contains(&format!("{RESTRICTED} Regular — not copied: its license doesn't allow it")), "{report}");
     assert!(report.contains(&format!("{FREE} Regular — copied\n")), "{report}");
     assert!(report.contains(&format!("{} Regular — included with DesignCraft", designcraft_fonts::DEFAULT_FAMILY)), "{report}");
     // The packaged document opens with its fonts.
@@ -486,7 +486,7 @@ fn package_copies_the_fallback_fonts_that_draw_text() {
     let report = r["report"].as_str().unwrap();
     let fallback = report.split("Fallback fonts").nth(1).unwrap_or_else(|| panic!("{report}"));
     assert!(fallback.contains(&format!("{HELPER} Regular — copied\n")), "{report}");
-    assert!(fallback.contains(&format!("{RESTRICTED} Regular — not copied: its licence doesn't allow it")), "{report}");
+    assert!(fallback.contains(&format!("{RESTRICTED} Regular — not copied: its license doesn't allow it")), "{report}");
     assert!(!fallback.contains(NAMED), "{report}");
     // The packaged document draws the same text with its fonts.
     let doc = r["files"][0].as_str().unwrap().to_string();

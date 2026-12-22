@@ -960,7 +960,7 @@ fn a_trapped_job_says_what_got_no_traps() {
     let mut alone = session(1);
     fill(&mut alone, [20.0, 20.0, 90.0, 100.0], "Gold");
     let (_, result) = printed(&mut alone, json!({"colorMode": "separations", "plateResolution": 300, "trapping": "builtIn"}));
-    assert!(mentions(&result, "no abutting colours need a trap"), "{result}");
+    assert!(mentions(&result, "no abutting colors need a trap"), "{result}");
 
     // A page that needs too much memory stops the job before anything is made.
     let mut s = Session::new();

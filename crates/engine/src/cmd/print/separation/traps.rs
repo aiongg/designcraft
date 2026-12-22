@@ -137,7 +137,7 @@ pub(in crate::cmd::print) fn job_warnings(pages: &[Value]) -> Vec<String> {
     let none = |key: &str| trapped.iter().all(|page| page[key] == 0);
     let full_widths = trapped.iter().all(|page| page["widthPx"]["default"] != 0 && page["widthPx"]["black"] != 0);
     if full_widths && ["traps", "thinSkipped", "imageEdgesSkipped"].into_iter().all(none) {
-        out.push("Trapping: no abutting colours need a trap".to_owned());
+        out.push("Trapping: no abutting colors need a trap".to_owned());
     }
     out
 }
