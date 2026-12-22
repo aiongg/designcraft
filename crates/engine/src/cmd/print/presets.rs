@@ -60,9 +60,8 @@ impl PresetKind for PrintOutput {
         Ok(())
     }
 
-    fn check_saved(&self, s: &Session, unchecked: &[String]) -> std::result::Result<(), String> {
-        let checked: Map<String, Value> = self.0.iter().filter(|(key, _)| !unchecked.contains(key)).map(|(k, v)| (k.clone(), v.clone())).collect();
-        export::from_params(s, OutputKind::Print, "preset.save", &Value::Object(checked), Unknown::Refuse).map(|_| ()).map_err(message)
+    fn check_saved(&self, s: &Session) -> std::result::Result<(), String> {
+        export::from_params(s, OutputKind::Print, "preset.save", &Value::Object(self.0.clone()), Unknown::Refuse).map(|_| ()).map_err(message)
     }
 
     fn summary(&self) -> Vec<(&'static str, String)> {

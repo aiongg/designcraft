@@ -19,6 +19,12 @@ fn save(s: &mut Session, name: &str, settings: &Value) {
     s.execute("preset.save", &json!({"kind": "print", "name": name, "settings": settings})).unwrap();
 }
 
+/// Saves `settings` as another version wrote them, checked by nobody.
+fn save_kept(s: &mut Session, name: &str, settings: &Value) {
+    let keys: Vec<&String> = settings.as_object().unwrap().keys().collect();
+    s.execute("preset.save", &json!({"kind": "print", "name": name, "settings": {}, "keep": keys, "from": settings})).unwrap();
+}
+
 fn get(s: &mut Session, name: &str) -> Value {
     s.execute("preset.get", &json!({"kind": "print", "name": name})).unwrap()["settings"].clone()
 }
@@ -69,7 +75,7 @@ fn sample(key: &str) -> Value {
 
 /// Every setting, with a value of this version, one of a later version and a member of a later version, and a setting of a
 /// later version: the store gives back what it was given, also after an export and an import. A save refuses what the
-/// document's settings refuse unless it is named as unchecked, and a job with the preset is the job with its settings.
+/// document's settings refuse unless it is kept from elsewhere, and a job with the preset is the job with its settings.
 #[test]
 fn a_preset_keeps_every_setting_and_prints_as_its_settings() {
     let dir = tempfile::tempdir().unwrap();
@@ -92,7 +98,7 @@ fn a_preset_keeps_every_setting_and_prints_as_its_settings() {
                     refusals += 1;
                     assert!(known || e.to_string().contains("`fromLater`"), "{e}");
                 }
-                s.execute("preset.save", &json!({"kind": "print", "name": "One", "settings": settings, "unchecked": [key]})).unwrap();
+                save_kept(&mut s, "One", &settings);
                 assert_eq!(get(&mut s, "One"), settings);
 
                 let file = s.execute("preset.export", &json!({"kind": "print", "name": "One"})).unwrap();
@@ -154,8 +160,7 @@ fn a_print_takes_its_settings_from_the_preset_it_names() {
         ("Odd", json!({"spreads": true, "sequence": "odd"}), json!({"spreads": false})),
         ("Far", json!({"colorMode": "cmyk", "colorManagement": {"profile": "No Such Profile"}}), json!({"colorManagement": null})),
     ] {
-        let keys: Vec<&String> = settings.as_object().unwrap().keys().collect();
-        s.execute("preset.save", &json!({"kind": "print", "name": name, "settings": settings, "unchecked": keys})).unwrap();
+        save_kept(&mut s, name, &settings);
         let refused = print(&mut s, json!({"preset": name})).unwrap_err();
         assert!(refused.contains(&format!("(from the print preset `{name}`)")), "{refused}");
         let mut call = instead;
@@ -169,8 +174,7 @@ fn a_print_takes_its_settings_from_the_preset_it_names() {
 fn a_job_names_the_preset_options_it_leaves_out() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = session();
-    let settings = json!({"copies": 2, "futureOption": true});
-    s.execute("preset.save", &json!({"kind": "print", "name": "Later", "settings": settings, "unchecked": ["futureOption"]})).unwrap();
+    save_kept(&mut s, "Later", &json!({"copies": 2, "futureOption": true}));
     let chapter = dir.path().join("a.designcraft");
     s.execute("file.saveAs", &json!({"path": chapter})).unwrap();
     s.execute("book.new", &json!({"path": dir.path().join("book.dcbook")})).unwrap();
@@ -197,6 +201,24 @@ fn a_print_preset_takes_no_name_that_means_something_else() {
     named("Mine").unwrap();
     s.execute("preset.rename", &json!({"kind": "print", "name": "Mine", "newName": "Commercial Printing"})).unwrap_err();
     s.execute("preset.save", &json!({"kind": "print", "name": "Job", "settings": {"pages": "1"}})).unwrap_err();
+}
+
+/// What `keep` names takes the place of the settings given, and is gone where `from` has none. The settings given are checked
+/// all the same, and what is chosen per job is never kept.
+#[test]
+fn a_save_keeps_the_settings_it_is_told_to() {
+    let mut s = session();
+    let settings = json!({"copies": 5, "duplex": "off", "collate": false});
+    let from = json!({"duplex": "sideways", "fromLater": 1, "flatten": "high"});
+    let mut keeping = |settings: &Value, keep: &[&str], from: &Value| {
+        s.execute("preset.save", &json!({"kind": "print", "name": "One", "settings": settings, "keep": keep, "from": from}))?;
+        s.execute("preset.get", &json!({"kind": "print", "name": "One"})).map(|preset| preset["settings"].clone())
+    };
+    let saved = keeping(&settings, &["duplex", "fromLater", "copies"], &from).unwrap();
+    assert_eq!(saved, json!({"duplex": "sideways", "fromLater": 1, "collate": false}));
+    assert!(keeping(&json!({"duplex": "sideways"}), &["fromLater"], &from).is_err());
+    assert!(keeping(&settings, &["pages"], &json!({"pages": "2"})).unwrap_err().to_string().contains("chosen per job"));
+    assert!(keeping(&settings, &["duplex"], &Value::Null).is_err());
 }
 
 /// An import keeps the settings and changes a name it may not have; a file that is no print preset changes nothing.

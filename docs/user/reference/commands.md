@@ -3527,7 +3527,7 @@ How to read an entry:
 **Save Preset**
 
 ```text
-{kind, name, settings, replace?: bool = true, unchecked?: [keys]} → {name}: saves a user preset; `replace: false` refuses a name a user preset has. Built-in names are refused, except print's [Default], which the user's then stands for. The settings of a print preset are the keys document.outputSettings stores for print, each a value file.print accepts; those `unchecked` names are saved as they are, for options taken from a preset or document of a later version
+{kind, name, settings, replace?: bool = true, keep?: [keys], from?: {settings}} → {name}: saves a user preset; `replace: false` refuses a name a user preset has. Built-in names are refused, except print's [Default], which the user's then stands for. The settings of a print preset are the keys document.outputSettings stores for print, each a value file.print accepts. `keep` names settings that are saved as `from` has them, unchecked, and left out where it has none: for options taken from a preset or document of a later version
 ```
 
 ### `preset.setDefault`

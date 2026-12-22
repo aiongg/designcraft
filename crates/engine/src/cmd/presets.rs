@@ -34,17 +34,26 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(json!({"name": found.name, "source": found.source, "settings": found.settings}))
         }),
         cmd!(noundo "preset.save", "Save Preset", [], None,
-        "{kind, name, settings, replace?: bool = true, unchecked?: [keys]} → {name}: saves a user preset; `replace: false` refuses a name a user preset has. Built-in names are refused, except print's [Default], which the user's then stands for. The settings of a print preset are the keys document.outputSettings stores for print, each a value file.print accepts; those `unchecked` names are saved as they are, for options taken from a preset or document of a later version",
+        "{kind, name, settings, replace?: bool = true, keep?: [keys], from?: {settings}} → {name}: saves a user preset; `replace: false` refuses a name a user preset has. Built-in names are refused, except print's [Default], which the user's then stands for. The settings of a print preset are the keys document.outputSettings stores for print, each a value file.print accepts. `keep` names settings that are saved as `from` has them, unchecked, and left out where it has none: for options taken from a preset or document of a later version",
         always, |s, p| {
             const CMD: &str = "preset.save";
             let k = kind_param(p, CMD)?;
             let settings = p.get("settings").ok_or_else(|| bad(CMD, "missing `settings`"))?;
             let replace = p.get("replace").and_then(Value::as_bool).unwrap_or(true);
-            let unchecked: Vec<String> = match p.get("unchecked") {
+            let keep: Vec<String> = match p.get("keep") {
                 None | Some(Value::Null) => Vec::new(),
-                Some(v) => serde_json::from_value(v.clone()).map_err(|_| bad(CMD, "`unchecked` is a list of setting names"))?,
+                Some(v) => serde_json::from_value(v.clone()).map_err(|_| bad(CMD, "`keep` is a list of setting names"))?,
             };
-            let name = k.save(s, CMD, name_param(p, CMD, "name")?, settings, replace, &unchecked)?;
+            let from = p.get("from").and_then(Value::as_object);
+            if from.is_none() && !keep.is_empty() {
+                return Err(bad(CMD, "`keep` needs the settings `from` as an object"));
+            }
+            let as_stored = |key: String| {
+                let value = from.and_then(|from| from.get(&key)).cloned().unwrap_or_default();
+                (key, value)
+            };
+            let kept = keep.into_iter().map(as_stored).collect();
+            let name = k.save(s, CMD, name_param(p, CMD, "name")?, settings, replace, kept)?;
             Ok(json!({"name": name}))
         }),
         cmd!(noundo "preset.duplicate", "Duplicate Preset", [], None,

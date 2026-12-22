@@ -31,7 +31,7 @@ use designcraft_doc::build::NewDocument;
 use designcraft_doc::presets::{PresetEntry, same_name};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::cmd::export_batch::ExportJob;
 use crate::cmd::{PrintOutput, bad};
@@ -88,8 +88,7 @@ pub trait PresetKind: Clone + PartialEq + Default + Serialize + DeserializeOwned
         Ok(())
     }
     /// Why `preset.save` refuses settings that [`Self::check`] reads: a kind that keeps what it can't use refuses it here.
-    /// The members `unchecked` names pass.
-    fn check_saved(&self, _s: &Session, _unchecked: &[String]) -> std::result::Result<(), String> {
+    fn check_saved(&self, _s: &Session) -> std::result::Result<(), String> {
         Ok(())
     }
     /// Called with the preset's name whenever settings are stored under a name, for a kind that
@@ -149,9 +148,9 @@ pub trait KindOps: Sync {
     fn check_name(&self, name: &str) -> std::result::Result<String, String>;
     /// Whether a user preset may take a built-in's name.
     fn shadows_builtins(&self) -> bool;
-    /// Saves a user preset; `replace: false` refuses a name a user preset has. The members `unchecked` names are saved
-    /// also where [`PresetKind::check_saved`] refuses them. Returns the name.
-    fn save(&self, s: &mut Session, cmd: &str, name: &str, settings: &Value, replace: bool, unchecked: &[String]) -> Result<String>;
+    /// Saves a user preset; `replace: false` refuses a name a user preset has. The members of `kept` then take the place of
+    /// those of `settings`, null for one left out, also where [`PresetKind::check_saved`] refuses them. Returns the name.
+    fn save(&self, s: &mut Session, cmd: &str, name: &str, settings: &Value, replace: bool, kept: Map<String, Value>) -> Result<String>;
     /// The name a copy of preset `name` takes unless the user names it: the first free one of
     /// `<name> copy`, `<name> copy 2`, … within the name limit.
     fn copy_name(&self, s: &Session, name: &str) -> Option<String>;
@@ -776,9 +775,21 @@ impl<T: PresetKind> KindOps for Kind<T> {
         T::BUILTIN_OVERRIDE
     }
 
-    fn save(&self, s: &mut Session, cmd: &str, name: &str, settings: &Value, replace: bool, unchecked: &[String]) -> Result<String> {
-        let mut v: T = serde_json::from_value(settings.clone()).map_err(|e| bad(cmd, format!("bad `settings`: {e}")))?;
-        v.check().and_then(|()| v.check_saved(s, unchecked)).map_err(|e| bad(cmd, e))?;
+    fn save(&self, s: &mut Session, cmd: &str, name: &str, settings: &Value, replace: bool, kept: Map<String, Value>) -> Result<String> {
+        let read = |settings: Value| serde_json::from_value::<T>(settings).map_err(|e| bad(cmd, format!("bad `settings`: {e}")));
+        let mut v = read(settings.clone())?;
+        v.check().and_then(|()| v.check_saved(s)).map_err(|e| bad(cmd, e))?;
+        if !kept.is_empty() {
+            let mut whole = settings.as_object().cloned().unwrap_or_default();
+            for (key, value) in kept {
+                if value.is_null() {
+                    whole.remove(&key);
+                } else {
+                    whole.insert(key, value);
+                }
+            }
+            v = read(Value::Object(whole))?;
+        }
         save::<T>(s, name, v, replace).map_err(|e| bad(cmd, e))
     }
 

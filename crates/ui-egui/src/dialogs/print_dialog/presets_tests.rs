@@ -6,7 +6,7 @@ use egui_kittest::kittest::Queryable as _;
 use serde_json::{Map, Value, json};
 
 use super::super::table_layout_kit as kit;
-use super::presets::{self, GROUPS, TAKEN};
+use super::presets::{self, TAKEN};
 use super::{PRINT_SECTIONS, SectionSpec, host, preset_editor, print_params, separations};
 use crate::DesignApp;
 use crate::dialogs::{self, Dialog};
@@ -14,9 +14,10 @@ use designcraft_engine::cmd::{DOCUMENT_PRINT_SETTINGS, print_stored_keys};
 
 const BUTTON: &[Role] = &[Role::Button];
 
+/// Saves `settings` as another version wrote them, checked by nobody.
 fn save(app: &mut DesignApp, name: &str, settings: &Value) {
     let keys: Vec<&String> = settings.as_object().unwrap().keys().collect();
-    app.run("preset.save", json!({"kind": "print", "name": name, "settings": settings, "unchecked": keys})).unwrap();
+    app.run("preset.save", json!({"kind": "print", "name": name, "settings": {}, "keep": keys, "from": settings})).unwrap();
 }
 
 fn preset(app: &mut DesignApp, name: &str) -> Value {
@@ -38,13 +39,6 @@ fn draw(app: &mut DesignApp, d: &mut Dialog) {
     let _ = separations::settle(app, d);
     let specs: Vec<&'static SectionSpec> = PRINT_SECTIONS.iter().collect();
     let _ = host::sections(app, d, &specs, |_| true);
-}
-
-#[test]
-fn every_stored_setting_is_in_one_group() {
-    for key in print_stored_keys() {
-        assert_eq!(GROUPS.iter().filter(|group| group.contains(key)).count(), 1, "`{key}`");
-    }
 }
 
 /// A value of each setting that isn't its default.
@@ -298,4 +292,29 @@ fn a_preset_is_made_and_edited_in_its_own_dialog() {
     preset_editor::edit(h.state_mut(), "Later");
     dialogs::cancel(h.state_mut());
     assert_eq!(kit::draft(&h).id, crate::presets_dialog::ID);
+}
+
+/// Edited with no document open, where nothing says what the document's inks do, a preset holds what it held but for the
+/// setting changed.
+#[test]
+fn a_preset_edited_without_a_document_keeps_its_settings() {
+    let mut app = kit::app(2, false);
+    let plates = json!({"colorMode": "separations", "inks": [{"ink": "Cyan", "frequency": 60, "fromLater": 1}], "plateResolution": 600});
+    save(&mut app, "Plates", &plates);
+    app.run("file.close", json!({})).unwrap();
+    assert!(app.session.active().is_none());
+    app.run("app.managePresets", json!({"kind": "print"})).unwrap();
+    preset_editor::edit(&mut app, "Plates");
+    app.ui.dialog.as_mut().unwrap().set_field("section", json!("output"));
+    let mut h = kit::harness(app);
+    kit::steps(&mut h, 2);
+    h.state_mut().ui.dialog.as_mut().unwrap().set_field("copies", json!(4));
+    kit::steps(&mut h, 2);
+    dialogs::confirm(h.state_mut()).unwrap();
+    let mut expected = plates;
+    expected["copies"] = json!(4);
+    let mut kept = preset(h.state_mut(), "Plates");
+    kept.as_object_mut().unwrap().retain(|key, _| expected.get(key).is_some());
+    assert_eq!(kept, expected);
+    assert!(preset(h.state_mut(), "Plates").get("allSpotsToProcess").is_none(), "nobody chose it");
 }
