@@ -713,7 +713,7 @@ fn check_said(s: &mut Session, p: &Value, job: &Value, sent: &super::color::Sent
 #[test]
 fn a_job_says_what_its_file_holds() {
     use super::color::{PageColors, Pictures, print_sent_colors};
-    use designcraft_color::cms::{COATED_FOGRA39, Cms, ColorSettings, DocProfile, Intent, SRGB};
+    use designcraft_color::cms::{COATED_FOGRA39, Cms, ColorSettings, DocProfile, GENERIC_CMYK, Intent, SRGB};
     use designcraft_color::{Color, Swatch};
     // A colour every profile can print: how one it can't is brought in differs between a profile's table, which the file is
     // converted with, and the press model behind it, which `inks` asks.
@@ -763,6 +763,9 @@ fn a_job_says_what_its_file_holds() {
             "cmyk" => !output.is_null() || standard == "a2b" || bitmap,
             _ => false,
         };
+        // PDF/X-1a names its CMYK in an ICC v2 profile, which the generic one isn't.
+        let cmyk = if output["destination"] == other { other } else { own_cmyk };
+        let refused = refused || (standard == "x1a" && cmyk == GENERIC_CMYK);
         assert_eq!(job.is_err(), refused, "{p}: {job:?}");
         let Ok(job) = job else { continue };
         printed += 1;
