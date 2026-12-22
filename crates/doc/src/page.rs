@@ -311,7 +311,15 @@ fn yes() -> bool {
     true
 }
 
+/// The trap preset that a page without an assignment uses.
+pub const DEFAULT_TRAP_PRESET: &str = "[Default]";
+
 impl Page {
+    /// The name of the trap preset assigned to this page. A stored [`DEFAULT_TRAP_PRESET`] or blank
+    /// name says no more than no assignment.
+    pub fn assigned_trap_preset(&self) -> Option<&str> {
+        self.trap_preset.as_deref().map(str::trim).filter(|name| !name.is_empty() && !crate::presets::same_name(name, DEFAULT_TRAP_PRESET))
+    }
     /// Set the page's origin in its spread. Ruler guides are in spread coordinates, so the page's
     /// own vertical guides move along and keep their place on the page. Spread guides belong to
     /// the page they lie over, which may not be this one: [`Spread::relayout`] moves those.

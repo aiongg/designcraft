@@ -16,12 +16,14 @@ use craft_ui_widgets::contract::Entry;
 use designcraft_doc::build::NewDocument;
 use designcraft_doc::presets::same_name;
 use designcraft_engine::cmd::export_batch::ExportJob;
-use designcraft_engine::presets::{self, KindOps, Listed, Source, unknown_kind};
+use designcraft_engine::preflight_profile::PreflightProfile;
+use designcraft_engine::presets::{self, KindOps, Listed, PresetKind as _, Source, unknown_kind};
 use serde_json::{Map, Value, json};
 
 use crate::DesignApp;
 use crate::app::file_dialogs::Bound;
 use crate::dialogs::Dialog;
+use crate::panels::preflight;
 
 pub const ID: &str = "presets";
 
@@ -35,8 +37,15 @@ const OPENING: &str = "_opening";
 /// User presets waiting for the delete confirmation: `{kind, names}`. Deleting them can't be undone.
 const PENDING_DELETE: &str = "_pendingDelete";
 
+/// A preflight profile step waiting for its confirmation: `{replace: name, held: name}` or `{remove: name}`. A document
+/// keeps one profile.
+const PENDING_PROFILE: &str = "_pendingProfile";
+
 /// Counts the openings: each one gets fresh list state (selection, scroll) under its own id.
 static OPENINGS: AtomicU64 = AtomicU64::new(0);
+
+/// [`designcraft_engine::trapping::UNAVAILABLE`] as a sentence.
+const NO_TRAPPING: &str = "Trapping isn't built into this version yet: trap presets change no output.";
 
 /// How a dialog changes a preset of a kind in its own dialog: `new` with nothing chosen, `edit` on the named user
 /// preset so its Save Preset replaces it, `copy` on the settings of a built-in's or a document's preset with a free
@@ -51,6 +60,14 @@ const EDITORS: &[(&str, Editor)] = &[
     ("document", Editor { new: new_document_preset, edit: edit_document_preset, copy: copy_document_preset }),
     ("trap", Editor { new: new_trap_preset, edit: edit_trap_preset, copy: copy_trap_preset }),
     ("exportJob", Editor { new: new_export_preset, edit: edit_export_preset, copy: copy_export_preset }),
+    (
+        crate::preflight_profile_dialog::KIND,
+        Editor {
+            new: crate::preflight_profile_dialog::new_from_manager,
+            edit: crate::preflight_profile_dialog::edit_from_manager,
+            copy: crate::preflight_profile_dialog::copy_from_manager,
+        },
+    ),
 ];
 
 fn editor(kind: &str) -> Option<&'static Editor> {
@@ -110,10 +127,7 @@ fn new_trap_preset(app: &mut DesignApp) {
 }
 
 fn edit_trap_preset(app: &mut DesignApp, name: &str) {
-    match app.run("preset.get", json!({"kind": "trap", "name": name, "source": "user"})) {
-        Ok(r) => crate::dialogs::trap_forms::open_user(app, Some(name), name, Some(r["settings"].clone())),
-        Err(e) => report(app, e),
-    }
+    crate::dialogs::trap_forms::open_user(app, Some(name), name, None);
 }
 
 fn copy_trap_preset(app: &mut DesignApp, settings: &Value, name: &str) {
@@ -160,6 +174,20 @@ pub(crate) fn open(app: &mut DesignApp, kind: &str, select: Option<&str>, return
     }
     app.ui.dialog = Some(dialog);
     Ok(Value::Null)
+}
+
+/// Opens the manager again on `kind` once the editor it opened closed. `manager` holds the fields it had: its selection
+/// stays, unless the editor `saved` a user preset, which is selected then, and Done still goes back where it would have.
+pub(crate) fn reopen(app: &mut DesignApp, manager: &Map<String, Value>, kind: &str, saved: Option<&str>) {
+    let mut dialog = Dialog::new(ID, Value::Object(manager.clone()));
+    dialog.fields.remove(STATUS);
+    dialog.fields.insert(KIND.into(), json!(kind));
+    dialog.fields.insert(OPENING.into(), json!(OPENINGS.fetch_add(1, Ordering::Relaxed)));
+    let listed = presets::kind(kind).map(|kind| kind.list(&app.session, false)).unwrap_or_default();
+    let saved = saved.and_then(|name| listed.iter().find(|l| l.source == Source::User && same_name(&l.name, name)).map(key_of));
+    let kept = selected_key(&dialog, kind).filter(|key| listed.iter().any(|l| key_of(l) == *key));
+    set_selected(&mut dialog, kind, saved.or(kept));
+    app.ui.dialog = Some(dialog);
 }
 
 /// Done, Escape or the close button: the manager closes, and Export Layouts opens again when it came from there.
@@ -461,6 +489,14 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
         // Asked for under another kind, which the user has left.
         d.fields.remove(PENDING_DELETE);
     }
+    if let Some(pending) = d.fields.get(PENDING_PROFILE).cloned()
+        && let Some(yes) = confirm_profile(ctx, &lang, opening, &pending)
+    {
+        d.fields.remove(PENDING_PROFILE);
+        if yes {
+            steps.push(Box::new(move |app: &mut DesignApp| run_profile_step(app, &pending)));
+        }
+    }
     app.ui.dialog = Some(d);
     for step in steps {
         // An editor hook replaces the manager: what follows it has nothing left to act on.
@@ -519,6 +555,7 @@ fn run_action(app: &mut DesignApp, kind: &'static dyn KindOps, action: Action, k
                 Ok(r) => {
                     let copy = r["name"].as_str().unwrap_or_default();
                     let message = tr(app, "Duplicated {name} as {copy}.").replace("{name}", &name).replace("{copy}", copy);
+                    let message = with_warning(&app.ui.language, message, &r);
                     report(app, message);
                 }
                 Err(e) => report(app, e),
@@ -530,13 +567,23 @@ fn run_action(app: &mut DesignApp, kind: &'static dyn KindOps, action: Action, k
                 report(app, e);
             }
         }
+        (Action::Embed, Some((Source::User, name))) if id == PreflightProfile::ID => match preflight::replaced_by(app, &name) {
+            Some(held) => ask_profile_step(app, json!({"replace": name, "held": held})),
+            None => run_profile_step(app, &json!({"replace": name})),
+        },
+        // Another entry than the embedded profile, which an older file can carry, is removed as any preset is.
+        (Action::Unembed, Some((_, name))) if id == PreflightProfile::ID && preflight::replaced_by(app, &name).is_none() => {
+            ask_profile_step(app, json!({"remove": name}));
+        }
         (Action::Embed, Some((source, name))) => match app.run("preset.embed", json!({"kind": id, "name": name, "source": source_word(source)})) {
-            Ok(_) => {
+            Ok(r) => {
                 let message = tr(app, "{name} is kept in the document.").replace("{name}", &name);
+                let message = with_warning(&app.ui.language, message, &r);
                 report(app, message);
             }
             Err(e) => report(app, e),
         },
+        (Action::Unembed, Some((_, name))) if asks_replacement(app, kind, &name) => {}
         (Action::Unembed, Some((_, name))) => match app.run("preset.unembed", json!({"kind": id, "name": name})) {
             Ok(_) => {
                 if let Some(d) = app.ui.dialog.as_mut().filter(|d| d.id == ID) {
@@ -565,7 +612,8 @@ fn rename(app: &mut DesignApp, kind: &'static dyn KindOps, key: &str, text: &str
                 set_selected(d, kind.id(), None);
             }
             let message = tr(app, "Renamed {name} to {newName}.").replace("{name}", name).replace("{newName}", renamed);
-            report(app, with_warning(message, &r));
+            let message = with_warning(&app.ui.language, message, &r);
+            report(app, message);
         }
         Err(e) => {
             forget_missing(app, kind);
@@ -574,9 +622,11 @@ fn rename(app: &mut DesignApp, kind: &'static dyn KindOps, key: &str, text: &str
     }
 }
 
-/// `message`, then the command's `warning` (what failed after the change was made), when there is one.
-fn with_warning(message: String, result: &Value) -> String {
+/// `message`, then the command's `warning`, when there is one: what failed after the change was made, or that this
+/// version does nothing with presets of the kind.
+fn with_warning(lang: &str, message: String, result: &Value) -> String {
     match result["warning"].as_str() {
+        Some(designcraft_engine::trapping::UNAVAILABLE) => format!("{message} {}", crate::i18n::tr(lang, NO_TRAPPING)),
         Some(warning) => format!("{message} {warning}"),
         None => message,
     }
@@ -594,6 +644,12 @@ fn forget_missing(app: &mut DesignApp, kind: &'static dyn KindOps) {
     }
 }
 
+/// Before the document's preset `name` goes: a trap preset that pages use needs a replacement, which its own dialog
+/// asks for. Whether that dialog opened, in place of the manager.
+fn asks_replacement(app: &mut DesignApp, kind: &'static dyn KindOps, name: &str) -> bool {
+    kind.id() == "trap" && crate::dialogs::trap_forms::in_use(app, name) && crate::dialogs::trap_forms::open_delete(app, &[name.to_owned()]).is_ok()
+}
+
 /// The pattern's Delete on the row `key`: a document's preset goes at once (its delete can be undone), a user preset
 /// waits for the confirmation, a built-in is refused.
 fn ask_delete(d: &mut Dialog, kind: &'static dyn KindOps, key: String, steps: &mut Steps) {
@@ -608,12 +664,8 @@ fn ask_delete(d: &mut Dialog, kind: &'static dyn KindOps, key: String, steps: &m
         Some((Source::BuiltIn, _)) => steps.push(Box::new(|app: &mut DesignApp| say(app, "Built-in presets can't be deleted."))),
         Some((Source::Document, name)) => {
             let names = vec![name.to_owned()];
-            let trap = kind.id() == "trap";
             steps.push(Box::new(move |app: &mut DesignApp| {
-                // Pages that use a trap preset need another one: its own dialog asks which.
-                if trap && names.iter().any(|name| crate::dialogs::trap_forms::in_use(app, name)) {
-                    let _ = crate::dialogs::trap_forms::open_delete(app, &names);
-                } else {
+                if !names.iter().any(|name| asks_replacement(app, kind, name)) {
                     delete(app, kind, Source::Document, &names);
                 }
             }));
@@ -662,6 +714,58 @@ fn confirm_delete(ctx: &egui::Context, lang: &str, opening: u64, names: &[String
     }
 }
 
+fn ask_profile_step(app: &mut DesignApp, step: Value) {
+    if let Some(d) = app.ui.dialog.as_mut().filter(|d| d.id == ID) {
+        d.fields.insert(PENDING_PROFILE.into(), step);
+    }
+}
+
+/// Embeds or removes the preflight profile a [`PENDING_PROFILE`] step names, and says so in the manager.
+fn run_profile_step(app: &mut DesignApp, step: &Value) {
+    let done = match step["replace"].as_str() {
+        Some(name) => preflight::embed_profile(app, name),
+        None => preflight::unembed_profile(app),
+    };
+    if done.is_ok()
+        && let Some(d) = app.ui.dialog.as_mut().filter(|d| d.id == ID)
+    {
+        set_selected(d, PreflightProfile::ID, None);
+    }
+    let message = app.ui.status.clone();
+    report(app, message);
+}
+
+/// Asks before the profile the document keeps is replaced or removed, over the manager: `Some(true)` to go on,
+/// `Some(false)` for Cancel or Escape, `None` while it stays open. Both can be undone, so Enter goes on.
+fn confirm_profile(ctx: &egui::Context, lang: &str, opening: u64, step: &Value) -> Option<bool> {
+    use craft_ui_panels::dialog::Dialog as FrameworkDialog;
+    use craft_ui_panels::sections::{DialogRole, FooterButton};
+    use craft_ui_widgets::contract::{Show as _, ShowContainer as _};
+    use craft_ui_widgets::display::Text;
+
+    let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
+    let text = |key: &str| step[key].as_str().unwrap_or_default();
+    let (title, question, accept) = if step["replace"].is_string() {
+        ("Embed Preflight Profile", preflight::replace_question(lang, text("held"), text("replace")), "Replace")
+    } else {
+        ("Remove Embedded Preflight Profile", preflight::remove_question(lang, text("remove")), "Remove")
+    };
+    let shown = egui::Area::new(egui::Id::unique("designcraft_presets_profile").with(opening)).order(egui::Order::Foreground).show(ctx, |ui| {
+        FrameworkDialog::new(tr(title))
+            .opened(Bind::given(true))
+            .buttons([FooterButton::new(tr(accept), DialogRole::Accept), FooterButton::new(tr("Cancel"), DialogRole::Cancel)])
+            .show(ui, |ui, _| {
+                Text::new(question.clone()).show(ui);
+            })
+            .output
+    });
+    match (shown.inner.picked, shown.inner.closed) {
+        (Some(0), _) => Some(true),
+        (Some(_), _) | (None, Some(_)) => Some(false),
+        (None, None) => None,
+    }
+}
+
 /// Deletes the presets `names` of `kind` in `source`: user presets the user confirmed, or a document's preset.
 fn delete(app: &mut DesignApp, kind: &'static dyn KindOps, source: Source, names: &[String]) {
     match app.run("preset.delete", json!({"kind": kind.id(), "names": names, "source": source_word(source)})) {
@@ -674,7 +778,8 @@ fn delete(app: &mut DesignApp, kind: &'static dyn KindOps, source: Source, names
                 ([name], _) => tr(app, "Deleted {name}.").replace("{name}", name),
                 _ => tr(app, "Deleted {n} presets.").replace("{n}", &names.len().to_string()),
             };
-            report(app, with_warning(message, &r));
+            let message = with_warning(&app.ui.language, message, &r);
+            report(app, message);
         }
         Err(e) => {
             forget_missing(app, kind);
@@ -732,7 +837,7 @@ pub(crate) fn import_delivered(app: &mut DesignApp, kind: &str, name: &str, byte
 fn import_with(app: &mut DesignApp, params: Value) -> Result<Value, String> {
     match app.run("preset.import", params) {
         Ok(r) => {
-            let message = import_summary(&app.ui.language, &r);
+            let message = with_warning(&app.ui.language, import_summary(&app.ui.language, &r), &r);
             report(app, message);
             Ok(r)
         }

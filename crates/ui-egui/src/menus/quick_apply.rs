@@ -485,6 +485,8 @@ const NOT_SEARCHED: &[&str] = &[
     "app.storyEditorTable",
     // The Presentation background, which B, W and G set while presenting.
     "view.presentationBackground",
+    // The document to open, by its place in the book, which a double-click in the Book panel gives.
+    "app.openBookMemberWithErrors",
     // The workspace to switch to or delete.
     "window.workspace",
     "window.deleteWorkspace",

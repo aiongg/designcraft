@@ -1,23 +1,26 @@
 //! Trap presets in a book: Synchronize copies the style source's into the other documents, and
 //! `trap.bookConflicts` lists the presets whose settings differ between documents. A book assigns
 //! none: each document's pages keep their own assignments.
+//!
+//! A preset this build can't read may come from a newer DesignCraft: Synchronize neither copies one
+//! from the source nor replaces one in another document, and says which it left.
 
 use std::collections::HashSet;
 
 use designcraft_doc::Document;
-use designcraft_doc::presets::{PresetEntry, same_name};
+use designcraft_doc::presets::{PresetEntry, name_key, same_name};
 use serde_json::{Value, json};
 
 use super::{chapters, load, no_book, refuse_unavailable, within_batch_limit};
 use crate::presets::{PresetKind as _, decode};
-use crate::trapping::{NO_TRAP, TrapSettings};
+use crate::trapping::{self, NO_TRAP, TrapSettings};
 use crate::{Result, Session};
 
 /// The trap presets of `doc` that lookups by name find: the first of each name, without a stored
 /// [`NO_TRAP`], which never counts.
 fn presets(doc: &Document) -> impl Iterator<Item = &PresetEntry> {
     let mut seen = HashSet::new();
-    doc.presets.get(TrapSettings::ID).iter().filter(move |e| !same_name(&e.name, NO_TRAP) && seen.insert(e.name.to_lowercase()))
+    doc.presets.get(TrapSettings::ID).iter().filter(move |e| !same_name(&e.name, NO_TRAP) && seen.insert(name_key(&e.name)))
 }
 
 /// The trap presets of a style source, its own `[Default]` included, to [`put`] into the other
@@ -25,8 +28,7 @@ fn presets(doc: &Document) -> impl Iterator<Item = &PresetEntry> {
 #[derive(Default)]
 pub(super) struct Source {
     entries: Vec<PresetEntry>,
-    /// A sentence for each preset left out: one this build can't read could be damaged, and would
-    /// replace a good one.
+    /// A sentence for each preset left out because this build can't read it.
     pub(super) warnings: Vec<String>,
 }
 
@@ -39,12 +41,26 @@ pub(super) fn source(doc: &Document) -> Source {
     Source { entries: readable, warnings }
 }
 
-/// Puts the source's presets into `doc`: over the ones of the same names, and new ones at the end.
-/// The document's other presets and its pages' assignments stay.
-pub(super) fn put(doc: &mut Document, source: &Source) {
-    for e in &source.entries {
-        doc.presets.put(TrapSettings::ID, e.clone());
+impl Source {
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
+}
+
+/// Puts the source's presets into `doc`, the book's document `chapter`: over the ones of the same
+/// names, and new ones at the end. The document's other presets and its pages' assignments stay, and
+/// so does a preset of the same name that this build can't read: a sentence for each.
+pub(super) fn put(doc: &mut Document, chapter: &str, source: &Source) -> Vec<String> {
+    let mut kept = Vec::new();
+    for e in &source.entries {
+        match trapping::entry(doc, &e.name) {
+            Some(own) if decode::<TrapSettings>(&own.settings).is_none() => {
+                kept.push(format!("trap preset \"{}\" in {chapter} can't be read by this version, so it was left as it is", own.name));
+            }
+            _ => doc.presets.put(TrapSettings::ID, e.clone()),
+        }
+    }
+    kept
 }
 
 /// A preset name and the settings each document holds under it.

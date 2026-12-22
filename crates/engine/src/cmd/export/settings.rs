@@ -76,6 +76,7 @@ const PER_JOB_KEYS: &[&str] = &[
     "driverOptions",
     "preset",
     "useDocumentSettings",
+    "preflight",
 ];
 
 /// The keys `kind` keeps.
@@ -168,7 +169,7 @@ pub(crate) fn effective_params_with(stored: Stored<'_>, id: &str, kind: OutputKi
 }
 
 /// The page numbering `p` asks for: `pageNumbering`, absolute when left out.
-fn numbering(id: &str, p: &Value) -> Result<PageNumbering> {
+pub(crate) fn numbering(id: &str, p: &Value) -> Result<PageNumbering> {
     match p.get("pageNumbering") {
         None | Some(Value::Null) => Ok(PageNumbering::Absolute),
         Some(Value::String(v)) if v == "absolute" => Ok(PageNumbering::Absolute),

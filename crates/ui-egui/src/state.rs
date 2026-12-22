@@ -518,6 +518,9 @@ pub struct UiState {
     /// The rows selected in the list panels (styles, swatches, layers), per document (session-only).
     #[serde(skip)]
     pub lists: crate::list_select::ListSelections,
+    /// The Preflight panel's closed categories, selected issue and page range (session-only).
+    #[serde(skip)]
+    pub(crate) preflight_list: crate::panels::preflight::PanelState,
     /// Which style groups the style panels show open, by kind and group path; a group not here is open (session-only).
     #[serde(skip)]
     pub style_groups_open: std::collections::HashMap<(designcraft_doc::StyleKind, String), bool>,
@@ -873,6 +876,7 @@ impl Default for UiState {
             pages_selected_parent: None,
             pages_selection: None,
             lists: Default::default(),
+            preflight_list: Default::default(),
             style_groups_open: Default::default(),
             style_current_shown: Default::default(),
             style_announcement: None,

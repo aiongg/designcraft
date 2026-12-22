@@ -1326,6 +1326,20 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         "app.assignProfiles" => crate::dialogs::colormgmt_forms::open_assign_profiles(app),
         "app.imageColorSettings" => crate::dialogs::colormgmt_forms::open_image_color_settings(app),
         "app.inkManager" => crate::ink_manager::open(app),
+        "app.defineProfiles" => {
+            crate::presets_dialog::open(app, crate::preflight_profile_dialog::KIND, p.get("select").and_then(Value::as_str), None)
+        }
+        "app.editPreflightProfile" => crate::preflight_profile_dialog::command(app, p),
+        "app.preflightOptions" => crate::preflight_options_dialog::open(app),
+        "app.preflightBook" => crate::book_preflight::open(app, p),
+        "app.openBookMemberWithErrors" => crate::book_preflight::open_member(app, p),
+        "app.preflightNow" => crate::panels::preflight::check_now(app),
+        "app.preflightRowLimit" => crate::preflight_output::open_row_limit(app),
+        "app.preflightSaveReport" => crate::preflight_output::save_report(app, p),
+        "app.preflightPageRange" => match p.get("text").and_then(Value::as_str) {
+            Some(text) => crate::panels::preflight::set_page_range(app, text).map(|()| Value::Null),
+            None => Err("app.preflightPageRange: missing `text`".into()),
+        },
         "view.separations" => separations_view(app, p),
         "view.separationsAll"
         | "view.separationsPlate1"
@@ -1618,6 +1632,14 @@ fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             flag(&mut app.ui.tag_markers)
         }
         "edit.dynamicSpelling" => flag(&mut app.ui.dynamic_spelling),
+        "app.preflightBeforeOutput" => {
+            let on = !app.session.prefs.preflight.check_before_output;
+            app.run("preflight.options", json!({"checkBeforeOutput": p.get("on").cloned().unwrap_or(json!(on))}))
+        }
+        "app.preflightForAll" => {
+            let on = !app.session.prefs.preflight.enable_for_all;
+            app.run("preflight.options", json!({"enableForAll": p.get("on").cloned().unwrap_or(json!(on))}))
+        }
         "window.split" => {
             let on = p.get("on").and_then(Value::as_bool).unwrap_or(!app.split);
             app.split = on;

@@ -10,6 +10,7 @@ use designcraft_doc::{CharFormat, CharProps, Document, FOOTNOTE_REF, ItemId, Par
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::Issue;
+use crate::preflight_profile::Rule;
 
 /// By language without patterns: a word found unhyphenated, the frame that shows it (`None`: a
 /// note's, a cell's or an unplaced story, which has no frame of its own) and the language's name
@@ -256,22 +257,17 @@ fn hyphenates(c: char) -> bool {
             | '\u{FF21}'..='\u{FF5A}' | '\u{10780}'..='\u{107BF}' | '\u{1DF00}'..='\u{1DFFF}')
 }
 
-pub(super) fn issue(language: &str, word: &str, item: Option<u64>, page: Option<usize>) -> Issue {
+fn issue(language: &str, word: &str, item: Option<ItemId>, page: Option<usize>) -> Issue {
     let word: String = word.chars().take(40).collect();
-    Issue {
-        severity: "warning",
-        kind: "hyphenationUnavailable",
-        message: format!("No hyphenation for language “{language}”: text such as “{word}” is not hyphenated"),
-        item,
-        page,
-    }
+    let message = format!("No hyphenation for language “{language}”: text such as “{word}” is not hyphenated");
+    Issue::new(Rule::Hyphenation, "hyphenationUnavailable", message, item, page)
 }
 
 /// One issue per language in [`Found`].
 pub(super) fn report(d: &Document, found: Found, out: &mut Vec<Issue>) {
     for (item, word, language) in found.into_values() {
         let page = item.and_then(|id| d.find(id).zip(d.item(id))).and_then(|(loc, it)| super::page_of(d, loc.spread, it, d.parent_xf(&loc)));
-        out.push(issue(&language, &word, item.map(|i| i.0), page));
+        out.push(issue(&language, &word, item, page));
     }
 }
 

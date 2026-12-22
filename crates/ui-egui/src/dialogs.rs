@@ -566,12 +566,12 @@ fn confirm_parent_options(app: &mut DesignApp, d: &Dialog) -> Result<Value, Stri
 
 /// How Print, Export PDF and Export Images read a typed page range: as the page box names pages,
 /// unless the preference shows absolute page numbers.
-fn typed_page_numbering(app: &DesignApp) -> PageNumbering {
+pub(crate) fn typed_page_numbering(app: &DesignApp) -> PageNumbering {
     if app.session.prefs.absolute_page_numbers { PageNumbering::Absolute } else { PageNumbering::Section }
 }
 
 /// [`typed_page_numbering`] as the `pageNumbering` parameter.
-fn page_numbering_param(app: &DesignApp) -> Value {
+pub(crate) fn page_numbering_param(app: &DesignApp) -> Value {
     json!(match typed_page_numbering(app) {
         PageNumbering::Absolute => "absolute",
         PageNumbering::Section => "section",
@@ -3798,6 +3798,8 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "newParent" => crate::i18n::tr(&app.ui.language, "New Parent"),
         "parentOptions" => crate::i18n::tr(&app.ui.language, "Parent Options"),
         "updateLink" => crate::i18n::tr(&app.ui.language, "Update Link"),
+        crate::panels::preflight::REPLACE_DIALOG => crate::i18n::tr(&app.ui.language, "Embed Preflight Profile"),
+        crate::panels::preflight::REMOVE_DIALOG => crate::i18n::tr(&app.ui.language, "Remove Embedded Preflight Profile"),
         "menus" => crate::i18n::tr(&app.ui.language, "Menu Customization"),
         "importOptions" => crate::i18n::tr(&app.ui.language, "Import Options"),
         "spreadsheetImportOptions" => crate::i18n::tr(&app.ui.language, "Spreadsheet Import Options"),
@@ -3836,6 +3838,11 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         crate::presets_dialog::ID => crate::i18n::tr(&app.ui.language, crate::presets_dialog::title(d)),
         crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package"),
         crate::ink_manager::ID => crate::i18n::tr(&app.ui.language, "Ink Manager"),
+        crate::preflight_profile_dialog::ID => crate::i18n::tr(&app.ui.language, "Preflight Profile Editor"),
+        crate::preflight_options_dialog::ID => crate::i18n::tr(&app.ui.language, "Preflight Options"),
+        crate::book_preflight::ID => crate::i18n::tr(&app.ui.language, "Preflight Book Options"),
+        crate::preflight_output::ALERT => crate::i18n::tr(&app.ui.language, "Preflight Errors"),
+        crate::preflight_output::ROW_LIMIT => crate::i18n::tr(&app.ui.language, "Limit Number Of Rows Per Error"),
         crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Printing Instructions"),
         crate::object_style_dialog::ID => crate::i18n::tr(&app.ui.language, crate::object_style_dialog::title(d)),
         id => match id.strip_prefix("cmd:").and_then(designcraft_engine::find_command) {
@@ -3866,6 +3873,10 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         "colorTheme" => crate::i18n::tr(&app.ui.language, "Add to Swatches").to_string(),
         "closeDocument" => crate::i18n::tr(&app.ui.language, "  Save  ").to_string(),
         "updateLink" => crate::i18n::tr(&app.ui.language, "  Update  ").to_string(),
+        crate::panels::preflight::REPLACE_DIALOG => crate::i18n::tr(&app.ui.language, "Replace").to_string(),
+        crate::book_preflight::ID => crate::i18n::tr(&app.ui.language, "Preflight").to_string(),
+        crate::panels::preflight::REMOVE_DIALOG => crate::i18n::tr(&app.ui.language, "Remove").to_string(),
+        crate::preflight_output::ALERT => crate::i18n::tr(&app.ui.language, "Show Preflight").to_string(),
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
         relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
         trap_forms::DELETE_ID => crate::i18n::tr(&app.ui.language, "Yes").to_string(),
@@ -4317,6 +4328,9 @@ pub fn cancel(app: &mut DesignApp) {
     }
     if let Some(d) = &d {
         trap_forms::cancelled(app, d);
+    }
+    if let Some(d) = d.take_if(|d| d.id == crate::preflight_profile_dialog::ID) {
+        crate::preflight_profile_dialog::cancelled(app, d);
     }
     crate::new_document::end_preview(app);
     if let Some(d) = d.as_mut()
@@ -4999,7 +5013,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 params["separateJobs"] = json!(d.b("separateJobs"));
             }
             // Missing or modified links are said before printing, not after.
-            let d = match link_forms::hold_output(app, d) {
+            let d = match crate::preflight_output::hold_links_and_preflight(app, d) {
                 Ok(d) => d,
                 Err(held) => return held,
             };
@@ -5104,6 +5118,8 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         }
         link_forms::WARNING => link_forms::confirm_warning(app, d),
         link_forms::OUTPUT => link_forms::confirm_output(app, d),
+        crate::preflight_output::ALERT => crate::preflight_output::confirm_alert(app, &d),
+        crate::preflight_output::ROW_LIMIT => crate::preflight_output::confirm_row_limit(app, &d),
         relink_forms::EXTENSION => relink_forms::confirm_extension(app, d),
         relink_forms::UNLINK_MISSING => relink_forms::confirm_unlink(app, d),
         "pdfExport" => {
@@ -5218,7 +5234,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 return Err(message);
             }
             // Missing or modified links are said before the file is asked for, not after the export.
-            if let Err(held) = link_forms::hold_output(app, d) {
+            if let Err(held) = crate::preflight_output::hold_links_and_preflight(app, d) {
                 return held;
             }
             let name = if !title.is_empty() {
@@ -5532,6 +5548,8 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             o.resize = PanelResize::from_key(&d.s("resize")).unwrap_or(o.resize);
             Ok(Value::Null)
         }
+        crate::panels::preflight::REPLACE_DIALOG => crate::panels::preflight::embed_profile(app, &d.s("name")),
+        crate::panels::preflight::REMOVE_DIALOG => crate::panels::preflight::unembed_profile(app),
         "updateLink" => crate::panels::properties::run_update_links(app, d.fields.get("target").cloned().unwrap_or_else(|| json!({}))),
         "idmlLoss" => {
             let answer = if d.b("asDesigncraft") { crate::menus::LossyAnswer::SaveAsDesigncraft } else { crate::menus::LossyAnswer::SaveAnyway };
@@ -5725,6 +5743,9 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             Ok(Value::Null)
         }
         crate::ink_manager::ID => crate::ink_manager::confirm(app, &d),
+        crate::preflight_profile_dialog::ID => crate::preflight_profile_dialog::confirm(app, &d),
+        crate::preflight_options_dialog::ID => crate::preflight_options_dialog::confirm(app, &d),
+        crate::book_preflight::ID => crate::book_preflight::confirm(app, &d),
         crate::package_dialog::ID | crate::package_dialog::INSTRUCTIONS => {
             let r = if d.id == crate::package_dialog::ID {
                 crate::package_dialog::confirm(app, &d)

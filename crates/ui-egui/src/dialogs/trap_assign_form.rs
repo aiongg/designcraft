@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use super::framework::Form;
 use super::text_forms::{field, line, pick};
-use super::trap_forms::{bound, elsewhere, engine_note, keep_open};
+use super::trap_forms::{bound, elsewhere, engine_note, keep_open, kept};
 use super::{Dialog, page_numbering_param, typed_page_numbering};
 use crate::DesignApp;
 use crate::i18n::tr;
@@ -77,7 +77,7 @@ fn runs(doc: &Document, numbering: PageNumbering) -> Vec<Run> {
         let assigned = trapping::assigned(page);
         // The preset's own spelling, so pages that spell it differently share a run.
         let preset = match assigned {
-            Some(name) => trapping::entry(doc, name).map_or(name, |e| e.name.as_str()),
+            Some(name) => trapping::entry(doc, name).map_or(name, |e| e.name.trim()),
             None => DEFAULT,
         };
         match runs.last_mut() {
@@ -92,22 +92,14 @@ fn runs(doc: &Document, numbering: PageNumbering) -> Vec<Run> {
     runs.into_iter().zip(ranges).map(|((run, _), range)| Run { range, ..run }).collect()
 }
 
-/// [`runs`] of the active document, worked out again only when the document or the numbering changed: the dialog asks
-/// for them in every pass.
-fn runs_of_active(app: &DesignApp, ctx: &egui::Context) -> std::sync::Arc<Vec<Run>> {
-    type Key = (u64, u64, u64, bool);
+/// [`runs`] of the active document, and whether a page uses its `[Default]` while that can't be read.
+fn runs_of_active(app: &DesignApp, ctx: &egui::Context) -> std::sync::Arc<(Vec<Run>, bool)> {
     let Some(st) = app.session.active() else { return Default::default() };
     let numbering = typed_page_numbering(app);
-    let key: Key = (st.uid, st.identity_epoch, st.revision, numbering == PageNumbering::Section);
-    let id = egui::Id::unique("trap_assign_runs");
-    if let Some((held, runs)) = ctx.data(|d| d.get_temp::<(Key, std::sync::Arc<Vec<Run>>)>(id))
-        && held == key
-    {
-        return runs;
-    }
-    let runs = std::sync::Arc::new(runs(&st.doc, numbering));
-    ctx.data_mut(|d| d.insert_temp(id, (key, runs.clone())));
-    runs
+    let named = if numbering == PageNumbering::Section { "section" } else { "absolute" };
+    kept(ctx, "trap_assign_runs", (st.uid, st.identity_epoch, st.revision, named), || {
+        (runs(&st.doc, numbering), st.doc.pages().any(|(_, _, page)| trapping::effective(&st.doc, page).default_unreadable))
+    })
 }
 
 struct Rows(Vec<String>);
@@ -205,7 +197,8 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     }
     let presets: Vec<(String, String)> =
         app.session.active().map(|st| trapping::rows(&st.doc).into_iter().map(|r| (r.name.clone(), r.name)).collect()).unwrap_or_default();
-    let runs = runs_of_active(app, ui.ctx());
+    let shown = runs_of_active(app, ui.ctx());
+    let (runs, default_unreadable) = &*shown;
     Stack::new().id_salt("trap_assign").fill_width().show(ui, |ui, _| {
         let label = tr("Trap Preset:");
         let now = d.s(PRESET);
@@ -235,11 +228,14 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         }
         range_field(ui, d, &lang, show_refusal);
         let picked = d.fields.get(PICKED).and_then(Value::as_u64).and_then(|at| usize::try_from(at).ok());
-        if let Some((at, run)) = assignments(ui, &lang, &runs, picked).and_then(|at| Some((at, runs.get(at)?))) {
+        if let Some((at, run)) = assignments(ui, &lang, runs, picked).and_then(|at| Some((at, runs.get(at)?))) {
             for (key, value) in [(PRESET, json!(run.preset)), (PAGES, json!("range")), (RANGE, json!(run.range)), (PICKED, json!(at))] {
                 d.fields.insert(key.into(), value);
             }
             d.fields.remove(REFUSED);
+        }
+        if *default_unreadable {
+            line(ui, &tr(trapping::DEFAULT_UNREADABLE));
         }
         let note = tr("Trapping is applied when separations are printed. It never shows in the editing view.");
         Text::new(note).role(TypeRole::Caption).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);

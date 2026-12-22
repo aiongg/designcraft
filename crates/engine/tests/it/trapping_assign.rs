@@ -234,6 +234,61 @@ fn a_missing_preset_falls_back_until_it_arrives() {
     assert_eq!((&rows[1]["effective"], rows[1].get("warning")), (&json!("gone"), None), "{rows}");
 }
 
+/// The active document of `s`, opened anew with the trap presets `entries` added as a damaged or newer
+/// file could hold them.
+fn reopened(s: &Session, entries: &[(&str, Value)]) -> Session {
+    let mut doc = (*s.doc().unwrap().doc).clone();
+    for (name, settings) in entries {
+        let entry = designcraft_doc::presets::PresetEntry { name: (*name).to_owned(), settings: settings.clone() };
+        doc.presets.0.entry("trap".to_owned()).or_default().push(entry);
+    }
+    let mut s = Session::new();
+    run(&mut s, "file.openBytes", json!({"base64": base64_encode(&file_bytes(&doc).unwrap()), "name": "Reopened.designcraft"}));
+    s
+}
+
+/// Whatever a file stores under a built-in's name, the built-in can be assigned and can replace a
+/// deleted preset. What reads the settings of an unreadable `[Default]` is refused, and the pages
+/// that use it say so.
+#[test]
+fn an_unreadable_built_in_can_still_be_given_to_pages() {
+    let newer = json!({"joinStyle": "made up later"});
+    let mut s = document(3, false, &["Coated"]);
+    run(&mut s, "trap.assign", json!({"preset": "Coated"}));
+    let mut s = reopened(&s, &[(DEFAULT, newer.clone()), ("[no trap preset]", newer)]);
+    run(&mut s, "trap.assign", json!({"preset": DEFAULT, "pages": "2"}));
+    run(&mut s, "trap.assign", json!({"preset": NO_TRAP, "pages": "3"}));
+    assert_eq!(assigned(&mut s), [Some("Coated".into()), None, Some(NO_TRAP.into())]);
+    let rows = run(&mut s, "trap.assignments", json!({}));
+    let told: Vec<bool> = rows.as_array().unwrap().iter().map(|r| r["defaultUnreadable"] == true && r["warning"].is_string()).collect();
+    assert_eq!(told, [false, true, false], "{rows}");
+    for (id, params) in [
+        ("trap.presetSave", json!({"name": DEFAULT, "settings": {"step": 20}})),
+        ("trap.presetDuplicate", json!({"name": DEFAULT})),
+        ("trap.presetSave", json!({"name": "New", "basedOn": DEFAULT})),
+    ] {
+        assert!(s.execute(id, &params).is_err(), "{id} {params}");
+    }
+    run(&mut s, "trap.presetDelete", json!({"names": ["Coated"], "replacement": DEFAULT}));
+    assert_eq!(assigned(&mut s), [None, None, Some(NO_TRAP.into())]);
+}
+
+/// A preset stored with spaces around its name is the one of that name: it is assigned, counted,
+/// renamed with its pages and found by a save, which adds no second one.
+#[test]
+fn a_stored_name_with_spaces_is_the_same_preset() {
+    let s = document(2, false, &[]);
+    let mut s = reopened(&s, &[("Coated ", json!({"widthDefault": 1.0}))]);
+    run(&mut s, "trap.assign", json!({"preset": "coated", "pages": "1"}));
+    run(&mut s, "trap.presetSave", json!({"name": "Coated", "settings": {"step": 20}}));
+    let rows = run(&mut s, "trap.presets", json!({}));
+    let own: Vec<_> = rows.as_array().unwrap().iter().filter(|r| r["source"] == "document").collect();
+    assert_eq!((own.len(), &own[0]["used"], &own[0]["settings"]["widthDefault"]), (1, &json!(1), &json!(1.0)), "{rows}");
+    run(&mut s, "trap.presetSave", json!({"name": "Coated", "newName": "Offset"}));
+    let rows = run(&mut s, "trap.assignments", json!({}));
+    assert_eq!((&rows[0]["effective"], rows[0].get("missing")), (&json!("Offset"), None), "{rows}");
+}
+
 /// Pages copied from another document bring the presets they name, except where this document has
 /// one of the name.
 #[test]

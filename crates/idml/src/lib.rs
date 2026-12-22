@@ -144,7 +144,7 @@ pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
 /// How many trap preset assignments the IDML writer leaves out: one for each document page that has
 /// one.
 pub(crate) fn unwritten_trap_assignments(d: &designcraft_doc::Document) -> usize {
-    d.pages().filter(|(_, _, page)| page.trap_preset.is_some()).count()
+    d.pages().filter(|(_, _, page)| page.assigned_trap_preset().is_some()).count()
 }
 
 /// How many ink aliases the IDML writer leaves out because they are turned off: a package has no

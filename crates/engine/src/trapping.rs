@@ -12,10 +12,11 @@ pub mod checklist;
 pub mod photos;
 pub mod plates;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
-use designcraft_doc::presets::{PresetEntry, same_name};
+use designcraft_doc::presets::{PresetEntry, name_key, same_name};
 use designcraft_doc::{DocSettings, Document, Page, Spread};
 use designcraft_geom::Rect;
 use serde::{Deserialize, Serialize};
@@ -31,7 +32,7 @@ pub const UNAVAILABLE: &str = "trapping isn't built into this version yet: prese
 pub const ASSIGNED_UNAVAILABLE: &str = "trapping isn't built into this version yet: assignments change no output";
 
 /// The built-in preset of pages without an assignment. A document may hold its own settings for it.
-pub const DEFAULT: &str = "[Default]";
+pub const DEFAULT: &str = designcraft_doc::DEFAULT_TRAP_PRESET;
 /// The built-in preset that means a page isn't trapped, whatever its settings say.
 pub const NO_TRAP: &str = "[No Trap Preset]";
 
@@ -216,13 +217,21 @@ impl PresetKind for TrapSettings {
         ]
     }
 
+    fn no_effect() -> Option<&'static str> {
+        (!AVAILABLE).then_some(UNAVAILABLE)
+    }
+
     fn document_delete_refusal(doc: &Document, name: &str) -> Option<String> {
-        let pages = assigned_pages(doc, name);
-        (!pages.is_empty()).then(|| in_use(name, &pages))
+        // Pages that name a built-in don't use what a damaged file stores under its name.
+        let pages = if is_builtin(name) { Vec::new() } else { assigned_pages(doc, name) };
+        (!pages.is_empty()).then(|| format!("{}; trap.presetDelete deletes it and takes a replacement", in_use(name, &pages)))
     }
 
     fn renamed_in_document(doc: &mut Document, from: &str, to: &str) {
-        rename_assigned(doc, from, to);
+        // As above: those pages keep the built-in.
+        if !is_builtin(from) {
+            rename_assigned(doc, from, to);
+        }
     }
 }
 
@@ -267,10 +276,14 @@ pub fn settings(doc: &Document, name: &str) -> Option<TrapSettings> {
     own.or_else(|| is_builtin(name).then(TrapSettings::default))
 }
 
+/// The built-in that `name` names, as it is spelled here.
+pub fn builtin_name(name: &str) -> Option<&'static str> {
+    [DEFAULT, NO_TRAP].into_iter().find(|b| same_name(b, name))
+}
+
 /// Whether `name` is [`DEFAULT`] or [`NO_TRAP`].
 pub fn is_builtin(name: &str) -> bool {
-    let name = name.trim();
-    same_name(name, DEFAULT) || same_name(name, NO_TRAP)
+    builtin_name(name).is_some()
 }
 
 /// The presets of `doc` as lists show them: the two built-ins, then the document's own in stored
@@ -290,18 +303,24 @@ pub fn rows(doc: &Document) -> Vec<Row> {
     let mut seen = std::collections::HashSet::new();
     for e in entries(doc).iter().filter(|e| !is_builtin(&e.name)) {
         // Lookups by name find the first of two entries that share one.
-        if seen.insert(e.name.to_lowercase())
+        if seen.insert(name_key(&e.name))
             && let Some(settings) = decode::<TrapSettings>(&e.settings)
         {
-            rows.push(Row { name: e.name.clone(), built_in: false, overridden: false, unreadable: false, settings });
+            rows.push(Row { name: e.name.trim().to_owned(), built_in: false, overridden: false, unreadable: false, settings });
         }
     }
     rows
 }
 
+/// How many presets of `doc` [`rows`] leaves out because this build can't read them.
+pub fn unreadable(doc: &Document) -> usize {
+    entries(doc).iter().filter(|e| !is_builtin(&e.name) && decode::<TrapSettings>(&e.settings).is_none()).count()
+}
+
 /// The presets of `doc` that no page uses, built-ins left out, in list order.
 pub fn unused(doc: &Document) -> Vec<String> {
-    rows(doc).into_iter().filter(|r| !r.built_in && assigned_pages(doc, &r.name).is_empty()).map(|r| r.name).collect()
+    let usage = Usage::of(doc);
+    rows(doc).into_iter().filter(|r| !r.built_in && usage.pages(&r.name) == 0).map(|r| r.name).collect()
 }
 
 /// The name a new preset of `doc` gets unless the user names it: `Trap Preset 1`, or the first
@@ -315,20 +334,17 @@ pub fn new_name(doc: &Document) -> String {
 
 // ---------- pages ----------
 
-/// The trap preset name stored on `page`: `None` without an assignment. A stored [`DEFAULT`] or
-/// blank name says no more than no assignment.
+/// The trap preset name assigned to `page`; `None` without an assignment.
 pub fn assigned(page: &Page) -> Option<&str> {
-    page.trap_preset.as_deref().map(str::trim).filter(|name| !name.is_empty() && !same_name(name, DEFAULT))
+    page.assigned_trap_preset()
 }
 
 /// What a page assigned preset `name` stores: nothing for [`DEFAULT`].
 pub fn stored_name(name: &str) -> Option<&str> {
-    if same_name(name, DEFAULT) {
-        None
-    } else if same_name(name, NO_TRAP) {
-        Some(NO_TRAP)
-    } else {
-        Some(name)
+    match builtin_name(name) {
+        Some(DEFAULT) => None,
+        Some(builtin) => Some(builtin),
+        None => Some(name.trim()),
     }
 }
 
@@ -361,6 +377,9 @@ pub struct Effective {
     pub settings: Option<TrapSettings>,
     /// Why the preset the page names isn't used; [`DEFAULT`] is instead.
     pub fault: Option<Fault>,
+    /// The page uses [`DEFAULT`], and the document's own settings for it can't be read by this
+    /// build: `settings` are the built-in ones.
+    pub default_unreadable: bool,
 }
 
 impl Effective {
@@ -371,17 +390,26 @@ impl Effective {
 
 /// What `page`, a document page of `doc`, is trapped with.
 pub fn effective(doc: &Document, page: &Page) -> Effective {
-    let default = |fault| Effective { preset: DEFAULT.to_owned(), settings: Some(settings(doc, DEFAULT).unwrap_or_default()), fault };
+    let default = |fault| {
+        let own = entry(doc, DEFAULT).map(|e| decode::<TrapSettings>(&e.settings));
+        let default_unreadable = matches!(own, Some(None));
+        Effective { preset: DEFAULT.to_owned(), settings: Some(own.flatten().unwrap_or_default()), fault, default_unreadable }
+    };
     match assigned(page) {
         None => default(None),
-        Some(name) if same_name(name, NO_TRAP) => Effective { preset: NO_TRAP.to_owned(), settings: None, fault: None },
-        Some(name) => match (entry(doc, name), settings(doc, name)) {
-            (Some(e), Some(settings)) => Effective { preset: e.name.clone(), settings: Some(settings), fault: None },
-            (Some(_), None) => default(Some(Fault::Unreadable)),
-            (None, _) => default(Some(Fault::Missing)),
+        Some(name) if same_name(name, NO_TRAP) => Effective { preset: NO_TRAP.to_owned(), settings: None, fault: None, default_unreadable: false },
+        Some(name) => match entry(doc, name).map(|e| (e, decode::<TrapSettings>(&e.settings))) {
+            Some((e, Some(settings))) => {
+                Effective { preset: e.name.trim().to_owned(), settings: Some(settings), fault: None, default_unreadable: false }
+            }
+            Some((_, None)) => default(Some(Fault::Unreadable)),
+            None => default(Some(Fault::Missing)),
         },
     }
 }
+
+/// The warning for pages with [`Effective::default_unreadable`].
+pub const DEFAULT_UNREADABLE: &str = "this version can't read the document's own settings for [Default]; pages that use it get the built-in settings";
 
 /// The warning for `page`, at 1-based `position`, when the preset it names can't be used.
 pub fn warning(position: usize, page: &Page, effective: &Effective) -> Option<String> {
@@ -392,9 +420,18 @@ pub fn warning(position: usize, page: &Page, effective: &Effective) -> Option<St
     Some(format!("page {position} names trap preset \"{}\", which {why}; using {DEFAULT}", assigned(page)?))
 }
 
-/// The [`warning`]s of the pages of `doc`, in page order.
+/// The [`warning`]s of the pages of `doc`, in page order, then [`DEFAULT_UNREADABLE`] once when it
+/// is so for any of them.
 pub fn warnings(doc: &Document) -> Vec<String> {
-    doc.pages().filter_map(|(abs, _, page)| warning(abs + 1, page, &effective(doc, page))).collect()
+    let mut warnings = Vec::new();
+    let mut default_unreadable = false;
+    for (abs, _, page) in doc.pages() {
+        let effective = effective(doc, page);
+        warnings.extend(warning(abs + 1, page, &effective));
+        default_unreadable |= effective.default_unreadable;
+    }
+    warnings.extend(default_unreadable.then(|| DEFAULT_UNREADABLE.to_owned()));
+    warnings
 }
 
 /// The refusal of a page range that names nothing.
@@ -414,15 +451,40 @@ pub fn named_pages(doc: &Document, text: &str, numbering: PageNumbering) -> std:
     Ok(pages)
 }
 
-/// How many pages of `doc` have no preset assigned and so use [`DEFAULT`].
-pub fn unassigned_pages(doc: &Document) -> usize {
-    doc.pages().filter(|(_, _, page)| assigned(page).is_none()).count()
+/// How many pages of a document use each preset, from one walk over the pages.
+#[derive(Clone, Debug, Default)]
+pub struct Usage {
+    unassigned: usize,
+    /// By [`name_key`].
+    assigned: HashMap<String, usize>,
+}
+
+impl Usage {
+    pub fn of(doc: &Document) -> Self {
+        let mut usage = Usage::default();
+        for (_, _, page) in doc.pages() {
+            match assigned(page) {
+                Some(name) => *usage.assigned.entry(name_key(name)).or_default() += 1,
+                None => usage.unassigned += 1,
+            }
+        }
+        usage
+    }
+
+    /// The pages without an assignment, which use [`DEFAULT`].
+    pub fn unassigned(&self) -> usize {
+        self.unassigned
+    }
+
+    /// The pages preset `name` is assigned to.
+    pub fn pages(&self, name: &str) -> usize {
+        self.assigned.get(&name_key(name)).copied().unwrap_or(0)
+    }
 }
 
 /// The 1-based positions of the document pages that preset `name` is assigned to, ascending. A page
 /// without an assignment uses [`DEFAULT`] but isn't assigned to it, so that name has none.
 pub fn assigned_pages(doc: &Document, name: &str) -> Vec<usize> {
-    let name = name.trim();
     doc.pages().filter(|(_, _, page)| assigned(page).is_some_and(|n| same_name(n, name))).map(|(abs, _, _)| abs + 1).collect()
 }
 
@@ -499,9 +561,9 @@ pub fn sheet_rect(settings: &DocSettings, spread: &Spread) -> Rect {
     [outset(settings.bleed), outset(settings.slug)].into_iter().flatten().fold(spread.bounds(), |sheet, r| sheet.union(r))
 }
 
-/// Why preset `name`, assigned to `pages`, can't be deleted without a replacement.
+/// That preset `name` is assigned to `pages`, so it can't be deleted without a replacement.
 pub fn in_use(name: &str, pages: &[usize]) -> String {
-    format!("preset \"{}\" is used by pages {}; give a replacement", name.trim(), page_list(pages))
+    format!("preset \"{}\" is used by pages {}", name.trim(), page_list(pages))
 }
 
 /// `3, 5-6` for the ascending positions 3, 5 and 6.

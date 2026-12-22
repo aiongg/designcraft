@@ -36,6 +36,7 @@ use serde_json::Value;
 
 use crate::cmd::bad;
 use crate::cmd::export_batch::ExportJob;
+use crate::preflight_profile::PreflightProfile;
 use crate::trapping::TrapSettings;
 use crate::{Result, Session};
 
@@ -74,6 +75,8 @@ pub trait PresetKind: Clone + PartialEq + Default + Serialize + DeserializeOwned
     const MAX_USER: usize = 500;
     /// Presets of this kind may be kept in a document.
     const TRAVELS: bool = false;
+    /// A document keeps at most one preset of this kind. One that already has more keeps them.
+    const ONE_IN_DOCUMENT: bool = false;
     /// A user preset may take a built-in's name and shadow it.
     const BUILTIN_OVERRIDE: bool = false;
     /// The built-in presets, in the order lists show them.
@@ -93,6 +96,10 @@ pub trait PresetKind: Clone + PartialEq + Default + Serialize + DeserializeOwned
     /// for a kind that travels. Unlike [`PresetKind::BUILTIN_OVERRIDE`], a user preset may not.
     fn document_override(_name: &str) -> bool {
         false
+    }
+    /// What to tell whoever stores a preset of this kind, when this version does nothing with it.
+    fn no_effect() -> Option<&'static str> {
+        None
     }
     /// Why `doc`'s entry `name` can't be deleted, when something in the document uses it.
     fn document_delete_refusal(_doc: &Document, _name: &str) -> Option<String> {
@@ -136,6 +143,8 @@ pub trait KindOps: Sync {
     fn label(&self) -> &'static str;
     fn travels(&self) -> bool;
     fn max_user(&self) -> usize;
+    /// [`PresetKind::no_effect`].
+    fn no_effect(&self) -> Option<&'static str>;
     /// The manager's lines for `settings`; `None` when they are not settings of this kind.
     fn summary(&self, settings: &Value) -> Option<Vec<(&'static str, String)>>;
     /// Built-ins in their order, then the active document's entries (travelling kinds) in stored
@@ -175,7 +184,11 @@ pub trait KindOps: Sync {
     /// Imports a preset file or a document's entries into the user presets or the active
     /// document's entries (`into`), resolving names that are taken by `on_conflict`.
     fn import(&self, s: &mut Session, cmd: &str, incoming: Incoming<'_>, on_conflict: OnConflict, into: Source) -> Result<Imported>;
-    /// Copies user preset `name` into the active document, replacing an entry of that name.
+    /// The names of `incoming` that the active document has with other settings: what an import into
+    /// it resolves by its conflict rule. Presets the import can't read are left out. Changes nothing.
+    fn conflicts(&self, s: &mut Session, cmd: &str, incoming: Incoming<'_>) -> Result<Vec<String>>;
+    /// Copies user preset `name` into the active document, replacing an entry of that name, unless
+    /// this build can't read that one.
     /// Returns the name.
     fn embed(&self, s: &mut Session, cmd: &str, name: &str, source: Option<Source>) -> Result<String>;
     /// Removes the active document's entry `name`.
@@ -190,10 +203,17 @@ impl<T> Kind<T> {
 }
 
 #[cfg(not(any(test, feature = "testing")))]
-static KINDS: &[&dyn KindOps] = &[&Kind::<NewDocument>::NEW, &Kind::<ExportJob>::NEW, &Kind::<ColorSettings>::NEW, &Kind::<TrapSettings>::NEW];
-#[cfg(any(test, feature = "testing"))]
 static KINDS: &[&dyn KindOps] =
-    &[&Kind::<NewDocument>::NEW, &Kind::<ExportJob>::NEW, &Kind::<ColorSettings>::NEW, &Kind::<TrapSettings>::NEW, &Kind::<testing::Travelling>::NEW];
+    &[&Kind::<NewDocument>::NEW, &Kind::<ExportJob>::NEW, &Kind::<ColorSettings>::NEW, &Kind::<TrapSettings>::NEW, &Kind::<PreflightProfile>::NEW];
+#[cfg(any(test, feature = "testing"))]
+static KINDS: &[&dyn KindOps] = &[
+    &Kind::<NewDocument>::NEW,
+    &Kind::<ExportJob>::NEW,
+    &Kind::<ColorSettings>::NEW,
+    &Kind::<TrapSettings>::NEW,
+    &Kind::<PreflightProfile>::NEW,
+    &Kind::<testing::Travelling>::NEW,
+];
 
 /// Every registered kind.
 pub fn kinds() -> &'static [&'static dyn KindOps] {
@@ -520,23 +540,24 @@ pub(crate) fn document_name<T: PresetKind>(name: &str) -> std::result::Result<St
     }
 }
 
-/// "document" for "Document Presets": the kind in messages.
+/// "document preset" for "Document Presets": one of the kind in messages.
 fn noun<T: PresetKind>() -> String {
-    T::LABEL.trim_end_matches(" Presets").to_lowercase()
+    let label = T::LABEL.to_lowercase();
+    label.strip_suffix('s').map(str::to_owned).unwrap_or(label)
 }
 
 fn not_found<T: PresetKind>(name: &str) -> String {
-    format!("no {} preset `{}`", noun::<T>(), name.trim())
+    format!("no {} `{}`", noun::<T>(), name.trim())
 }
 
 fn not_in_document<T: PresetKind>(name: &str) -> String {
-    format!("the document has no {} preset `{}`", noun::<T>(), name.trim())
+    format!("the document has no {} `{}`", noun::<T>(), name.trim())
 }
 
 fn folder_error<T: PresetKind>(name: &str, e: PresetFolderError) -> String {
     match e {
         PresetFolderError::BadName => bad_name(name),
-        PresetFolderError::NotFound => format!("no saved {} preset `{}`", noun::<T>(), name.trim()),
+        PresetFolderError::NotFound => format!("no saved {} `{}`", noun::<T>(), name.trim()),
         PresetFolderError::TooLarge => format!("`{}` is larger than a preset may be ({} MB)", name.trim(), MAX_FILE_BYTES >> 20),
         e => format!("`{}`: {e}", name.trim()),
     }
@@ -600,19 +621,24 @@ fn doc_entries<'a>(s: &'a Session, id: &str) -> &'a [PresetEntry] {
     s.active().map(|st| st.doc.presets.get(id)).unwrap_or_default()
 }
 
-/// Preset `name` of a list (`source`), or of the first list that has it: the document's entry,
-/// the user preset, the built-in. User presets keep the spelling asked for.
-fn find<T: PresetKind>(s: &Session, name: &str, source: Option<Source>) -> Option<(String, Source, T)> {
+/// Preset `name` of a list (`source`), or of the first list that has it: `entries` (a document's),
+/// the user preset (`user` finds it), the built-in. User presets keep the spelling asked for.
+fn find_in<T: PresetKind>(
+    entries: &[PresetEntry],
+    user: impl FnOnce(&str) -> Option<T>,
+    name: &str,
+    source: Option<Source>,
+) -> Option<(String, Source, T)> {
     let name = name.trim();
     let wanted = |src: Source| source.is_none_or(|x| x == src);
     if T::TRAVELS && wanted(Source::Document) {
-        let entry = doc_entries(s, T::ID).iter().find(|e| same_name(&e.name, name));
+        let entry = entries.iter().find(|e| same_name(&e.name, name));
         if let Some((e, v)) = entry.and_then(|e| decode::<T>(&e.settings).map(|v| (e, v))) {
             return Some((e.name.clone(), Source::Document, v));
         }
     }
     if wanted(Source::User)
-        && let Some(v) = load_user::<T>(s, name)
+        && let Some(v) = user(name)
     {
         return Some((name.to_owned(), Source::User, v));
     }
@@ -622,12 +648,37 @@ fn find<T: PresetKind>(s: &Session, name: &str, source: Option<Source>) -> Optio
     None
 }
 
+/// [`find_in`] with the active document's entries and the session's user presets.
+fn find<T: PresetKind>(s: &Session, name: &str, source: Option<Source>) -> Option<(String, Source, T)> {
+    find_in(doc_entries(s, T::ID), |name| load_user::<T>(s, name), name, source)
+}
+
 // ---------- typed API ----------
 
 /// Preset `name`: the active document's entry (travelling kinds), then the user preset, then the
 /// built-in; names match ignoring case.
 pub fn get<T: PresetKind>(s: &Session, name: &str) -> Option<T> {
     find::<T>(s, name, None).map(|(_, _, v)| v)
+}
+
+/// [`get`] with the preset's stored name and the list it is in.
+pub fn locate<T: PresetKind>(s: &Session, name: &str) -> Option<(String, Source, T)> {
+    locate_for(s, doc_entries(s, T::ID), name)
+}
+
+/// [`locate`] for a document that keeps `entries`, active or not.
+pub fn locate_for<T: PresetKind>(s: &Session, entries: &[PresetEntry], name: &str) -> Option<(String, Source, T)> {
+    let (name, source, value) = find_in::<T>(entries, |name| load_user::<T>(s, name), name, None)?;
+    let name = if source == Source::User { stored_name::<T>(s, &name) } else { name };
+    Some((name, source, value))
+}
+
+/// [`locate_for`] without a session: `saved` are the user presets as [`saved`] gave them.
+pub fn locate_among<T: PresetKind>(saved: &[(String, T)], entries: &[PresetEntry], name: &str) -> Option<(String, Source, T)> {
+    let user = |name: &str| saved.iter().find(|(stored, _)| same_name(stored, name));
+    let (name, source, value) = find_in::<T>(entries, |name| user(name).map(|(_, v)| v.clone()), name, None)?;
+    let name = if source == Source::User { user(&name).map_or(name, |(stored, _)| stored.clone()) } else { name };
+    Some((name, source, value))
 }
 
 /// Saves `value` as user preset `name`, checked, replacing a user preset of that name (ignoring
@@ -647,7 +698,7 @@ pub fn save<T: PresetKind>(s: &mut Session, name: &str, mut value: T, replace: b
         return Err(format!("a preset named `{name}` exists"));
     }
     if !exists && folder.list().len() >= T::MAX_USER {
-        return Err(format!("at most {} saved {} presets", T::MAX_USER, noun::<T>()));
+        return Err(format!("at most {} saved {}", T::MAX_USER, T::LABEL.to_lowercase()));
     }
     folder.save(&name, &value).map_err(|e| folder_error::<T>(&name, e))?;
     s.presets_changed();
@@ -725,6 +776,10 @@ impl<T: PresetKind> KindOps for Kind<T> {
 
     fn max_user(&self) -> usize {
         T::MAX_USER
+    }
+
+    fn no_effect(&self) -> Option<&'static str> {
+        T::no_effect()
     }
 
     fn summary(&self, settings: &Value) -> Option<Vec<(&'static str, String)>> {
@@ -871,6 +926,10 @@ impl<T: PresetKind> KindOps for Kind<T> {
         transfer::import::<T>(s, cmd, incoming, on_conflict, into)
     }
 
+    fn conflicts(&self, s: &mut Session, cmd: &str, incoming: Incoming<'_>) -> Result<Vec<String>> {
+        transfer::conflicts::<T>(s, cmd, incoming)
+    }
+
     fn embed(&self, s: &mut Session, cmd: &str, name: &str, source: Option<Source>) -> Result<String> {
         transfer::embed::<T>(s, cmd, name, source)
     }
@@ -901,8 +960,7 @@ fn rename_user<T: PresetKind>(s: &mut Session, cmd: &str, name: &str, new_name: 
     s.presets_changed();
     renamed.map_err(|e| bad(cmd, folder_error::<T>(&to, e)))?;
     let default_failed = put_default(s, T::ID, Some(to.clone()), |d| d.is_some_and(|d| same_name(d, &from))).err();
-    let mut failures: Vec<String> =
-        default_failed.map(|e| format!("the default {} preset still names `{from}`: {e}", noun::<T>())).into_iter().collect();
+    let mut failures: Vec<String> = default_failed.map(|e| format!("the default {} still names `{from}`: {e}", noun::<T>())).into_iter().collect();
     let moved = edit_kind_entries::<T>(&s.preset_place, &LEGACY_NAMES, |aliases| {
         aliases.values_mut().filter(|stored| same_name(stored, &from)).for_each(|stored| stored.clone_from(&to));
     });
@@ -933,12 +991,14 @@ fn rename_in_document<T: PresetKind>(s: &mut Session, cmd: &str, name: &str, new
         if list.iter().any(|e| !same_name(&e.name, name) && same_name(&e.name, &to)) {
             return Err(bad(cmd, format!("the document has a preset named `{to}`")));
         }
-        let entry = list.iter_mut().find(|e| same_name(&e.name, name)).ok_or_else(|| bad(cmd, not_found::<T>(name)))?;
-        if let Some(mut v) = decode::<T>(&entry.settings) {
-            v.set_name(&to);
-            entry.settings = serde_json::to_value(&v).map_err(|e| bad(cmd, e.to_string()))?;
+        let from = list.iter().find(|e| same_name(&e.name, name)).map(|e| e.name.clone()).ok_or_else(|| bad(cmd, not_found::<T>(name)))?;
+        for entry in list.iter_mut().filter(|e| same_name(&e.name, name)) {
+            if let Some(mut v) = decode::<T>(&entry.settings) {
+                v.set_name(&to);
+                entry.settings = serde_json::to_value(&v).map_err(|e| bad(cmd, e.to_string()))?;
+            }
         }
-        let from = std::mem::replace(&mut entry.name, to.clone());
+        d.presets.rename(T::ID, &from, &to);
         T::renamed_in_document(d, &from, &to);
         Ok(to.clone())
     })
@@ -963,7 +1023,7 @@ fn delete_user<T: PresetKind>(s: &mut Session, cmd: &str, names: &[String]) -> R
     }
     let default_failed = put_default(s, T::ID, None, |d| d.is_some_and(|d| deleted.iter().any(|n| same_name(n, d))))
         .err()
-        .map(|e| format!("the default {} preset still names a deleted one: {e}", noun::<T>()));
+        .map(|e| format!("the default {} still names a deleted one: {e}", noun::<T>()));
     let aliases_failed =
         edit_kind_entries::<T>(&s.preset_place, &LEGACY_NAMES, |aliases| aliases.retain(|_, stored| !deleted.iter().any(|n| same_name(n, stored))))
             .err()

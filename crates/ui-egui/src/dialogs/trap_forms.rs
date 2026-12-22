@@ -12,6 +12,7 @@ use craft_ui_widgets::form::{Field, Help};
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::primitives::IconSpec;
 use craft_ui_widgets::style::TypeRole;
+use designcraft_doc::presets::same_name;
 use designcraft_engine::presets::PresetKind as _;
 use designcraft_engine::trapping::{self, DEFAULT, EndStyle, JoinStyle, NO_TRAP, Placement, TrapSettings};
 use designcraft_geom::format_measure;
@@ -37,8 +38,10 @@ pub(crate) const OPTIONS: Form = Form::new(options).width(460.0);
 pub(crate) const DELETE: Form = Form::new(delete).width(420.0).fixed_size();
 pub(crate) const LOAD: Form = Form::new(load).width(420.0).fixed_size();
 
-/// What the panel and the options say while this version doesn't trap.
+/// What the panel and the options say while this version doesn't trap: of the document's presets, and of the user's,
+/// which no document gets by itself.
 const NO_ENGINE: &str = "Note: trapping isn't built into this version yet. Presets are saved with the document but change no output.";
+const NO_ENGINE_USER: &str = "Note: trapping isn't built into this version yet. Trap presets change no output.";
 /// The prefix of the draft fields that hold edited settings.
 const EDIT: &str = "s.";
 /// The widest trap the built-in engine makes, in points.
@@ -54,12 +57,16 @@ pub(crate) fn title(d: &Dialog) -> &'static str {
     }
 }
 
-/// The line that says trap presets change no output, while that is so.
+/// The line that says the document's trap presets change no output, while that is so.
 pub(crate) fn engine_note(ui: &mut Ui, lang: &str) {
+    note_line(ui, lang, NO_ENGINE);
+}
+
+fn note_line(ui: &mut Ui, lang: &str, note: &str) {
     if trapping::AVAILABLE {
         return;
     }
-    let note = tr(lang, NO_ENGINE).to_owned();
+    let note = tr(lang, note).to_owned();
     Row::new().id_salt("trap_engine_note").fill_width().show(ui, |ui, _| {
         Icon::new(IconSpec::svg(crate::icons::id("info"))).id_salt("trap_engine_note_icon").show(ui);
         let shown = Text::new(note.clone()).role(TypeRole::Caption).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
@@ -69,6 +76,28 @@ pub(crate) fn engine_note(ui: &mut Ui, lang: &str) {
 
 fn active_document(app: &DesignApp) -> Option<(u64, u64)> {
     app.session.active().map(|st| (st.uid, st.identity_epoch))
+}
+
+/// `make`'s value for one state of the active document, under `id`: worked out again only when `state`
+/// (the document's uid, epoch and revision, and what else the value depends on) is another one. For what the panel and
+/// the dialogs show in every pass and a walk over the pages works out.
+pub(crate) fn kept<T: Send + Sync + 'static>(
+    ctx: &egui::Context,
+    id: &'static str,
+    state: (u64, u64, u64, &str),
+    make: impl FnOnce() -> T,
+) -> std::sync::Arc<T> {
+    type Kept<T> = ((u64, u64, u64, String), std::sync::Arc<T>);
+    let id = egui::Id::unique(id);
+    let state = (state.0, state.1, state.2, state.3.to_owned());
+    if let Some((held, value)) = ctx.data(|d| d.get_temp::<Kept<T>>(id))
+        && held == state
+    {
+        return value;
+    }
+    let value = std::sync::Arc::new(make());
+    ctx.data_mut(|d| d.insert_temp::<Kept<T>>(id, (state, value.clone())));
+    value
 }
 
 /// A dialog bound to the active document.
@@ -106,7 +135,7 @@ pub(crate) fn open_options(app: &mut DesignApp, name: Option<&str>) -> Result<Va
     let fields = match name.map(str::trim) {
         None => json!({"new": true, "rename": trapping::new_name(&st.doc)}),
         Some(name) => {
-            let row = trapping::rows(&st.doc).into_iter().find(|r| designcraft_doc::presets::same_name(&r.name, name));
+            let row = trapping::rows(&st.doc).into_iter().find(|r| same_name(&r.name, name));
             let Some(row) = row else { return Err(format!("the document has no trap preset `{name}`")) };
             if row.name == NO_TRAP {
                 return Err(tr(&app.ui.language, NO_OPTIONS).to_owned());
@@ -122,10 +151,10 @@ pub(crate) fn open_options(app: &mut DesignApp, name: Option<&str>) -> Result<Va
 /// Why `[No Trap Preset]` can't be opened.
 pub(crate) const NO_OPTIONS: &str = "[No Trap Preset] has no options";
 
-/// The options form over a user preset, from the preset manager: `name` to change it, or a new one named `new_name`
-/// with the settings `base` (`None`: the defaults).
+/// The options form over a user preset, from the preset manager: `name` to change it, or without one a new preset
+/// named `new_name` with the settings `base` (`None`: the defaults).
 pub(crate) fn open_user(app: &mut DesignApp, name: Option<&str>, new_name: &str, base: Option<Value>) {
-    let mut fields = json!({"user": true, "base": base.unwrap_or_else(|| json!(TrapSettings::default()))});
+    let mut fields = json!({"user": true});
     match name {
         Some(name) => {
             fields["name"] = json!(name);
@@ -134,18 +163,30 @@ pub(crate) fn open_user(app: &mut DesignApp, name: Option<&str>, new_name: &str,
         None => {
             fields["new"] = json!(true);
             fields["rename"] = json!(new_name);
+            fields["base"] = base.unwrap_or_else(|| json!(TrapSettings::default()));
         }
     }
     super::replace_dialog(app, Dialog::new(OPTIONS_ID, fields));
 }
 
-/// The settings the form starts from: the preset's as they are now, or those a new one starts with.
+/// The settings the form starts from: the preset's as they are now, or those a new one starts with. `None` when the
+/// preset is gone.
 fn base(app: &DesignApp, d: &Dialog) -> Option<TrapSettings> {
     if let Some(base) = d.fields.get("base") {
         return serde_json::from_value(base.clone()).ok();
     }
+    if d.b("user") {
+        let name = d.s("name");
+        let saved = designcraft_engine::presets::saved::<TrapSettings>(&app.session);
+        return saved.into_iter().find(|(n, _)| same_name(n, &name)).map(|(_, settings)| settings);
+    }
     let doc = &app.session.active()?.doc;
     if d.b("new") { trapping::settings(doc, DEFAULT) } else { trapping::settings(doc, &d.s("name")) }
+}
+
+/// Why the options have nothing to change: the preset was deleted or renamed while they were open.
+fn gone(d: &Dialog) -> &'static str {
+    if d.b("user") { "This preset is no longer saved." } else { "The document no longer has this preset." }
 }
 
 /// `all` as select entries: the value as the settings store it, its caption in the interface language.
@@ -243,7 +284,8 @@ struct Hints {
 fn hints(s: &TrapSettings) -> Hints {
     const TOO_WIDE: &str = "The built-in engine traps at most 4 pt; the value stays as typed.";
     const NO_BLACK: &str = "Black width is 0";
-    let wide = |w: f64| (w > ENGINE_MAX_WIDTH).then_some(TOO_WIDE);
+    // While nothing traps there is no such engine to speak of.
+    let wide = |w: f64| (trapping::AVAILABLE && w > ENGINE_MAX_WIDTH).then_some(TOO_WIDE);
     let black = s.width_black > 0.0;
     let ratio = s.width_black / s.width_default;
     let usual_ratio = !black || s.width_default <= 0.0 || (1.5 - 1e-9..=2.0 + 1e-9).contains(&ratio);
@@ -280,7 +322,7 @@ fn options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.clone();
     let tr = |s: &str| tr(&lang, s).to_owned();
     let Some(base) = base(app, d) else {
-        line(ui, &tr("The document no longer has this preset."));
+        line(ui, &tr(gone(d)));
         return None;
     };
     let is_default = !user && !d.b("new") && d.s("name") == DEFAULT;
@@ -294,7 +336,7 @@ fn options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let a = Attrs::new(EDIT, &base);
     let mut reset = false;
     Stack::new().id_salt("trap_preset_options").fill_width().show(ui, |ui, _| {
-        engine_note(ui, &lang);
+        note_line(ui, &lang, if user { NO_ENGINE_USER } else { NO_ENGINE });
         let name = tr("Name:");
         field(ui, &name, "trap_name", |ui| text(ui, d, &Attrs::new("", &Value::Null), "rename", &name, renames));
         GroupBox::new(tr("Trap Width"), None).id_salt("trap_width").show(ui, |ui, _| {
@@ -356,6 +398,13 @@ fn help_line(ui: &mut Ui, text: &str) {
     Text::new(text.to_owned()).role(TypeRole::Caption).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
 }
 
+/// Keeps `d` open with the reason `why` gives, in the interface language.
+fn refuse(app: &mut DesignApp, d: Dialog, why: fn(&Dialog) -> &'static str) -> Result<Value, String> {
+    let reason = tr(&app.ui.language, why(&d)).to_owned();
+    keep_open(app, d, &reason);
+    Err(reason)
+}
+
 /// OK of the options: one `trap.presetSave`. A refusal keeps the dialog open.
 fn confirm_options(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     if d.b("user") {
@@ -364,6 +413,10 @@ fn confirm_options(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     if let Some(reason) = elsewhere(app, &d) {
         keep_open(app, d, &reason);
         return Err(reason);
+    }
+    // A save of its name would make another preset, with other settings than the form showed.
+    if base(app, &d).is_none() {
+        return refuse(app, d, gone);
     }
     let rename = d.s("rename").trim().to_owned();
     let params = if d.b("new") {
@@ -391,7 +444,7 @@ fn confirm_options(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
 
 /// OK over a user preset: `preset.save`, then the preset manager with the preset selected.
 fn confirm_user(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
-    let Some(base) = base(app, &d) else { return Err("no settings to save".into()) };
+    let Some(base) = base(app, &d) else { return refuse(app, d, gone) };
     let name = d.s("rename").trim().to_owned();
     let params = json!({"kind": TrapSettings::ID, "name": name, "settings": edited(&base, &d), "replace": !d.b("new")});
     let done = app.run("preset.save", params);
@@ -449,7 +502,8 @@ fn names_in(d: &Dialog) -> Vec<String> {
 /// The presets among `names` that pages of the active document use, with how many pages.
 fn used(app: &DesignApp, names: &[String]) -> Vec<(String, usize)> {
     let Some(st) = app.session.active() else { return Vec::new() };
-    names.iter().map(|n| (n.clone(), trapping::assigned_pages(&st.doc, n).len())).filter(|(_, pages)| *pages > 0).collect()
+    let usage = trapping::Usage::of(&st.doc);
+    names.iter().map(|n| (n.clone(), usage.pages(n))).filter(|(_, pages)| *pages > 0).collect()
 }
 
 /// Whether pages of the active document use preset `name`, so deleting it asks for a replacement.
@@ -470,6 +524,7 @@ fn delete(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.clone();
     let names = names_in(d);
     let used = used(app, &names);
+    d.fields.insert(SHOWN_USE.into(), json!(used));
     let question = match names.as_slice() {
         [name] => tr(&lang, "Delete the trap preset \"{name}\"?").replace("{name}", name),
         _ => tr(&lang, "Delete {n} trap presets?").replace("{n}", &names.len().to_string()),
@@ -498,18 +553,26 @@ fn delete(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     None
 }
 
+/// The draft field with the use of the presets as the dialog last showed it.
+const SHOWN_USE: &str = "shownUse";
+
 fn confirm_delete(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     if let Some(reason) = elsewhere(app, &d) {
         keep_open(app, d, &reason);
         return Err(reason);
     }
     let names = names_in(&d);
+    let used = used(app, &names);
+    // Without the choice of a replacement on screen, no pages are given one.
+    if !used.is_empty() && d.fields.get(SHOWN_USE) != Some(&json!(used)) {
+        return refuse(app, d, |_| "The pages that use these presets changed. Check the replacement.");
+    }
     let rows = |app: &DesignApp| -> Vec<String> {
         app.session.active().map(|st| trapping::rows(&st.doc).into_iter().map(|r| r.name).collect()).unwrap_or_default()
     };
     let at = rows(app).iter().position(|n| names.contains(n)).unwrap_or(0);
     let mut params = json!({"names": names});
-    if !used(app, &names).is_empty() {
+    if !used.is_empty() {
         params["replacement"] = json!(d.s("replacement"));
     }
     let done = app.run("trap.presetDelete", params);
@@ -560,12 +623,9 @@ pub(crate) fn pick_file(app: &mut DesignApp, path: Option<&str>) -> Result<Value
 /// Loads the presets of `source` (`path`, or `base64` and `name`), asking first when the document has presets of their
 /// names with other settings.
 pub(crate) fn load_from(app: &mut DesignApp, source: Value) -> Result<Value, String> {
-    let mut probe = source.clone();
-    probe["dryRun"] = json!(true);
-    let found = app.run("trap.presetLoad", probe).inspect_err(|e| app_says(app, e))?;
-    let conflicts = found["conflicts"].clone();
+    let conflicts = conflicts(app, &source).inspect_err(|e| app_says(app, e))?;
     if conflicts.as_array().is_none_or(Vec::is_empty) {
-        return load_now(app, source, "rename");
+        return load_now(app, source, "rename").inspect_err(|e| app_says(app, e));
     }
     // Kept beside the dialog: its draft is copied every pass, and a delivered file can be large.
     app.ui.trap_load = Some(std::sync::Arc::new(source));
@@ -574,13 +634,20 @@ pub(crate) fn load_from(app: &mut DesignApp, source: Value) -> Result<Value, Str
     Ok(Value::Null)
 }
 
+/// The names the presets of `source` would meet in the document, as a list.
+fn conflicts(app: &mut DesignApp, source: &Value) -> Result<Value, String> {
+    let mut probe = source.clone();
+    probe["dryRun"] = json!(true);
+    app.run("trap.presetLoad", probe).map(|found| found["conflicts"].clone())
+}
+
 fn app_says(app: &mut DesignApp, text: &str) {
     app.status_announced(text.to_owned());
 }
 
 fn load_now(app: &mut DesignApp, mut params: Value, on_conflict: &str) -> Result<Value, String> {
     params["onConflict"] = json!(on_conflict);
-    let r = app.run("trap.presetLoad", params).inspect_err(|e| app_says(app, e))?;
+    let r = app.run("trap.presetLoad", params)?;
     let mut loaded: Vec<String> =
         ["added", "replaced"].iter().flat_map(|k| r[*k].as_array().into_iter().flatten()).filter_map(Value::as_str).map(str::to_owned).collect();
     loaded.extend(r["renamed"].as_array().into_iter().flatten().filter_map(|v| v["to"].as_str()).map(str::to_owned));
@@ -627,8 +694,22 @@ fn confirm_load(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         keep_open(app, d, &reason);
         return Err(reason);
     }
-    let Some(source) = app.ui.trap_load.take() else { return Err("no file to load".into()) };
-    load_now(app, (*source).clone(), &d.s("onConflict"))
+    let Some(source) = app.ui.trap_load.clone() else { return Err("no file to load".into()) };
+    // The answer is for the names the question listed: with others it is asked again.
+    let done = match conflicts(app, &source) {
+        Ok(now) if Some(&now) != d.fields.get("names") && now.as_array().is_some_and(|names| !names.is_empty()) => {
+            let mut d = d;
+            d.fields.insert("names".into(), now);
+            return refuse(app, d, |_| "The presets of the document changed. Check the names again.");
+        }
+        Ok(_) => load_now(app, (*source).clone(), &d.s("onConflict")),
+        Err(e) => Err(e),
+    };
+    match &done {
+        Ok(_) => app.ui.trap_load = None,
+        Err(e) => keep_open(app, d, e),
+    }
+    done
 }
 
 /// OK of the trap preset dialogs.
@@ -679,6 +760,20 @@ mod tests {
         assert!(!status(&h).is_empty(), "the dialog says what it did");
         kit::type_and_commit(&mut h, "Default:", 0, "120 pt");
         assert_eq!(edit(&h, "widthDefault"), Some(designcraft_engine::trapping::MAX_WIDTH));
+    }
+
+    /// OK on a preset deleted while its options were open makes no other preset of that name: the dialog stays and says
+    /// so.
+    #[test]
+    fn ok_on_a_deleted_preset_keeps_the_dialog_open() {
+        let mut app = kit::app(1, false);
+        app.run("trap.presetSave", json!({"name": "Coated", "settings": {"widthDefault": 2}})).unwrap();
+        super::open_options(&mut app, Some("Coated")).unwrap();
+        app.ui.dialog.as_mut().unwrap().fields.insert(format!("{}step", super::EDIT), json!(20));
+        app.run("trap.presetDelete", json!({"names": ["Coated"]})).unwrap();
+        assert!(crate::dialogs::confirm(&mut app).is_err());
+        assert!(!app.ui.dialog.as_ref().unwrap().s("status").is_empty());
+        assert_eq!(app.run("trap.presetUnused", json!({})).unwrap(), json!([]));
     }
 
     fn edit(h: &egui_kittest::Harness<'_, crate::DesignApp>, key: &str) -> Option<f64> {
