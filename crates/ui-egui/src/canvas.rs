@@ -17,6 +17,7 @@ use crate::{DesignApp, ScreenMode, View, theme::Tokens};
 mod badge_click;
 mod caret;
 mod column_guides;
+mod drag_out;
 mod frames;
 mod guides;
 pub(crate) mod hidden_marks;
@@ -593,6 +594,9 @@ mod parent_canvas_tests;
 #[path = "guide_selection_tests.rs"]
 mod guide_selection_tests;
 
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
+mod snippet_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod successor_tests;

@@ -529,6 +529,14 @@ impl Session {
         }
     }
 
+    /// Give up the gesture in progress: the document goes back to how it began, and the tool waits for the next press.
+    pub fn abandon_gesture(&mut self) {
+        self.cancel_interaction();
+        self.temp_tool = None;
+        self.refused_gesture = false;
+        self.tool = designcraft_tools::create(self.tool.id());
+    }
+
     /// Cancel the interaction of the document with `uid`, active or not: a gesture that began in
     /// one document and lost it to another tab ends there, leaving the document as it began.
     pub fn cancel_interaction_of(&mut self, uid: u64) {

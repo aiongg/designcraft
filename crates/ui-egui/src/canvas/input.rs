@@ -585,6 +585,17 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
         }
     }
     app.after_engine();
+    if down
+        && let Some(at) = latest
+        && super::drag_out::take(app, ui.ctx(), at)
+    {
+        // The system's drag has the pointer: the canvas hears of no release.
+        ui.data_mut(|d| {
+            d.insert_temp(down_id, false);
+            d.remove::<CanvasPress>(press_id);
+        });
+        return;
+    }
     // Right-click: tools only see the primary button, so it starts no gesture; it opens the menu.
     if resp.secondary_clicked()
         && !down
