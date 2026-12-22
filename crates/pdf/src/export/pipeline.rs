@@ -453,9 +453,12 @@ fn export_with_form_fields(
     if archival.is_some() {
         ex.warn("PDF/A: CMYK colours were converted to RGB (no CMYK output intent profile is available yet)");
     }
-    if let Some(o) = crate::links::outline(doc, &sheets) {
+    if let Some(o) = opts.bookmarks.then(|| crate::links::outline(doc, &sheets)).flatten() {
         pdf.set_outline(o);
     }
+    // Before the groups of buttons' targets, so that the document's layers head the layer list.
+    let layer_groups: HashMap<designcraft_doc::LayerId, krilla::optional_content::OcgId> =
+        opts.layers.iter().flat_map(|l| l.iter()).map(|g| (g.layer, pdf.add_optional_content_group(g.name.clone(), g.visible))).collect();
     // The redo after the fields couldn't be added writes buttons as links.
     let interactive = buttons_interactive(opts) && hide_field_text;
     if interactive {
@@ -463,6 +466,7 @@ fn export_with_form_fields(
     }
     // Link annotations on tagged text by (story, paragraph), for the structure tree.
     let mut link_tags: HashMap<(designcraft_doc::StoryId, usize), Vec<Identifier>> = HashMap::new();
+    let guides = super::guides::by_spread(&opts.guides);
     for (sheet_idx, sh) in sheets.iter().enumerate() {
         let size = Size::from_wh(sh.media.width().max(1.0) as f32, sh.media.height().max(1.0) as f32).ok_or(PdfError::NoPages)?;
         let local = |r: Rect| {
@@ -482,7 +486,8 @@ fn export_with_form_fields(
         ex.clip = sh.bleed;
         if let Some(clip) = to_path(&sh.bleed.to_path(0.1)) {
             s.push_clip_path(&clip, &FillRule::NonZero);
-            ex.spread(&mut s, sh.spread);
+            ex.spread_in_layers(&mut s, sh.spread, &layer_groups);
+            ex.guides(&mut s, sh, guides.get(&sh.spread).map_or(&[], Vec::as_slice));
             s.pop();
         }
         if opts.tagged {
@@ -494,7 +499,7 @@ fn export_with_form_fields(
         }
         s.pop();
         s.finish();
-        let (plain, linked) = crate::links::annotations(doc, cache, &sheets, sheet_idx, interactive);
+        let (plain, linked) = crate::links::annotations(doc, cache, &sheets, sheet_idx, opts.hyperlinks, interactive);
         for a in plain {
             page.add_annotation(a);
         }
@@ -510,6 +515,7 @@ fn export_with_form_fields(
     if opts.tagged {
         pdf.set_tag_tree(ex.tag_tree(link_tags));
     }
+    ex.warn_annotations_on_hidden_layers(&views);
     let button_warnings: Vec<String> = if interactive {
         never_shown_warnings(doc, &sheets).into_iter().chain(never_hidden_warnings(&mut ex, doc, &sheets)).collect()
     } else {

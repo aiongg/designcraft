@@ -200,6 +200,32 @@ fn layered_and_resource_only_inputs_register_optional_content() {
     }
 }
 
+/// A document layer that starts hidden stays hidden, and first in the list, next to a placed PDF's
+/// layers.
+#[test]
+fn document_layers_keep_their_state_and_order_before_a_placed_files_layers() {
+    use craft_pdf::syntax::object::{Array, Dict, ObjectIdentifier, String as PdfString};
+
+    let doc = placed_document(layered_source(true));
+    let group = |layer, name: &str, visible| crate::LayerGroup { layer, name: name.into(), visible };
+    let layers = vec![group(doc.default_layer(), "Body", false), group(designcraft_doc::LayerId(9999), "Empty", true)];
+    let opts = PdfOptions { layers: Some(std::sync::Arc::new(layers)), ..Default::default() };
+    let bytes = export_pdf(&doc, &Cache::new(), &opts).unwrap();
+
+    let pdf = craft_pdf::syntax::Pdf::new(bytes).unwrap();
+    let xref = pdf.xref();
+    let properties = xref.get::<Dict<'_>>(xref.root_id()).unwrap().get::<Dict<'_>>(b"OCProperties").unwrap();
+    let config = properties.get::<Dict<'_>>(b"D").unwrap();
+    let names = |dict: &Dict<'_>, key: &[u8]| -> Vec<String> {
+        let ids: Vec<ObjectIdentifier> = dict.get::<Array<'_>>(key).unwrap().raw_iter().map(|value| value.as_obj_ref().unwrap().into()).collect();
+        let name = |id| xref.get::<Dict<'_>>(id).unwrap().get::<PdfString<'_>>(b"Name").unwrap().as_bytes().to_vec();
+        ids.into_iter().map(|id| String::from_utf8(name(id)).unwrap()).collect()
+    };
+    assert_eq!(names(&properties, b"OCGs"), ["Body", "Empty", "Hidden"]);
+    assert_eq!(names(&config, b"Order"), ["Body", "Empty", "Hidden"]);
+    assert_eq!(names(&config, b"OFF"), ["Body", "Hidden"]);
+}
+
 fn check_registered(bytes: &[u8], hidden: bool) {
     use craft_pdf::syntax::object::{Array, Dict, Name, Object, ObjectIdentifier};
 

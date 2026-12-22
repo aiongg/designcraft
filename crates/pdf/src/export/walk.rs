@@ -1,8 +1,10 @@
 use super::common::{TagEntry, blend, norm, rects_overlap, solid_fill, tf, to_path};
 use super::graphics::draw_coverage;
-use super::pipeline::{drawn_children, item_exported, layer_exported, shown_parent_items};
+use super::pipeline::{drawn_children, form_fields_exported, item_exported, layer_exported, shown_parent_items};
 use super::*;
-use designcraft_doc::{ItemId, ParaRole, StoryId, StructNode, StructRole, XmlContent, pdf_para_role};
+use designcraft_doc::{HyperlinkSource, ItemId, LayerId, ParaRole, StoryId, StructNode, StructRole, XmlContent, pdf_para_role};
+use krilla::optional_content::OcgId;
+use std::collections::HashSet;
 
 impl Exporter<'_> {
     /// Story `sid` composed for `page` ([`Cache::get`]), asked of the cache once per export.
@@ -12,8 +14,22 @@ impl Exporter<'_> {
     }
 
     pub(super) fn spread(&mut self, s: &mut Surface, si: usize) {
-        for (xf, it, page) in spread_items(self.doc, si) {
-            self.top_item(s, it, xf, page, page.is_some());
+        self.spread_in_layers(s, si, &HashMap::new());
+    }
+
+    /// Draw spread `si` with what is on each layer in `groups` inside that layer's optional content
+    /// group. The layer's group goes around the items' tagged content and the groups of the items
+    /// buttons show or hide: a mark started inside a tagged section would have to end inside it.
+    pub(super) fn spread_in_layers(&mut self, s: &mut Surface, si: usize, groups: &HashMap<LayerId, OcgId>) {
+        for items in spread_items(self.doc, si).chunk_by(|(_, a, _), (_, b, _)| a.layer == b.layer) {
+            let group = items.first().and_then(|(_, it, _)| groups.get(&it.layer));
+            let open = group.is_some_and(|&g| s.start_optional_content(g).is_ok());
+            for &(xf, it, page) in items {
+                self.top_item(s, it, xf, page, page.is_some());
+            }
+            if open && s.end_optional_content().is_err() {
+                self.warn("a layer couldn't be written as a PDF layer");
+            }
         }
     }
 
@@ -740,6 +756,43 @@ impl Exporter<'_> {
             for (xf, it, page) in spread_items(self.doc, si) {
                 self.visit_item(it, xf, page, clip, &mut stack, f);
             }
+        }
+    }
+
+    /// Warn when something drawn on `views` on a layer whose group starts off
+    /// ([`PdfOptions::layers`]) gets a link, form field or media annotation: the PDF writer can't
+    /// put an annotation in a group, so it works while the layer is off.
+    pub(super) fn warn_annotations_on_hidden_layers(&mut self, views: &[(usize, Rect)]) {
+        let (doc, opts) = (self.doc, self.opts);
+        let off: HashSet<LayerId> = opts.layers.iter().flat_map(|l| l.iter()).filter(|g| !g.visible).map(|g| g.layer).collect();
+        if off.is_empty() {
+            return;
+        }
+        let (mut linked, mut linked_text) = (HashSet::new(), HashSet::new());
+        if opts.hyperlinks {
+            for h in &doc.hyperlinks {
+                match &h.source {
+                    HyperlinkSource::Item { id } => _ = linked.insert(*id),
+                    HyperlinkSource::Text { story, .. } => _ = linked_text.insert(*story),
+                }
+            }
+            linked_text.extend(doc.stories.values().filter(|st| !st.xrefs.is_empty()).map(|st| st.id));
+        }
+        let fields = form_fields_exported(opts.standard);
+        let mut found = false;
+        let mut stack = Vec::new();
+        for &(si, clip) in views {
+            for (xf, it, page) in spread_items(doc, si).into_iter().filter(|(_, it, _)| off.contains(&it.layer)) {
+                self.visit_item(it, xf, page, clip, &mut stack, &mut |it, _, _| {
+                    found |= it.button.is_some()
+                        || (fields && (it.form_field.is_some() || (opts.media && it.media.is_some())))
+                        || linked.contains(&it.id)
+                        || it.text_frame().is_some_and(|t| linked_text.contains(&t.story));
+                });
+            }
+        }
+        if found {
+            self.warn("links, buttons, form fields and media on layers that start hidden work while their layer is hidden");
         }
     }
 
