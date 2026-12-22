@@ -242,7 +242,7 @@ pub(super) fn hair(painter: &egui::Painter) -> f32 {
     1.0 / painter.ctx().pixels_per_point()
 }
 
-const ZERO_POINT_DRAG: &str = "canvas_zero_point_drag";
+pub(super) const ZERO_POINT_DRAG: &str = "canvas_zero_point_drag";
 
 /// The ruler corner: drag from it and the zero point lands where the pointer is released, snapped as a dragged ruler guide is (`zero_point_at`); a click
 /// that stays in the corner leaves it; a double-click resets it. Locked, the corner ignores both.

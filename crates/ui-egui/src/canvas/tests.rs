@@ -431,6 +431,80 @@ fn linked_pictures_carry_the_link_badge() {
     assert!(paint(&mut app) > 0, "shown badges draw the missing-file circles");
 }
 
+/// A press on a link badge is the badge's, not the tool's: a double click on a Modified badge updates that graphic alone,
+/// once, a drag from one moves nothing, and a click on a Missing badge asks for the file to relink to. With the badges
+/// hidden the same press selects the graphic.
+#[test]
+fn clicks_on_link_badges_update_and_relink_and_never_reach_the_tool() {
+    let png = |width: u32| designcraft_render::Rendered { width, height: 10, pixels: vec![200; width as usize * 40] }.to_png();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({})).unwrap();
+    let mut frames = Vec::new();
+    for (i, name) in ["changed.png", "other.png", "gone.png"].into_iter().enumerate() {
+        let path = dir.path().join(name);
+        std::fs::write(&path, png(10)).unwrap();
+        let y = 100 + 150 * i;
+        let id = app.run("frame.create", json!({"rect": [100, y, 300, y + 100]})).unwrap()["id"].as_u64().unwrap();
+        app.run("file.place", json!({"path": path.to_string_lossy(), "frame": id})).unwrap();
+        frames.push(designcraft_doc::ItemId(id));
+    }
+    app.run("selection.set", json!({"ids": []})).unwrap();
+    std::fs::write(dir.path().join("changed.png"), png(20)).unwrap();
+    std::fs::write(dir.path().join("other.png"), png(30)).unwrap();
+    std::fs::remove_file(dir.path().join("gone.png")).unwrap();
+    let found = dir.path().join("found.png");
+    std::fs::write(&found, png(40)).unwrap();
+    app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some(found.to_string_lossy().into_owned())));
+
+    let mut h = fast_harness(app);
+    // The files are checked off the UI thread: frames pass until every badge shows its file's state.
+    let mut badges = Vec::new();
+    for _ in 0..1000 {
+        h.run_steps(1);
+        let ctx = h.ctx.clone();
+        let app = h.state_mut();
+        let xf = Xf::new(app.canvas_rect.unwrap(), app.view().unwrap());
+        let st = app.session.active().unwrap();
+        let (doc, layout) = (st.doc.clone(), st.canvas_layout());
+        let status = link_statuses(app, &ctx, &doc);
+        badges = link_badges(&doc, &layout, &xf, &status);
+        if badges.iter().map(|b| b.1).eq([LinkBadge::Modified, LinkBadge::Modified, LinkBadge::Missing]) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(badges.iter().map(|b| b.1).collect::<Vec<_>>(), [LinkBadge::Modified, LinkBadge::Modified, LinkBadge::Missing]);
+    let undo = |h: &Harness<'_, DesignApp>| h.state().session.active().unwrap().history.undo.len();
+    let selected = |h: &Harness<'_, DesignApp>| h.state().session.active().unwrap().selection.items.clone();
+    let width = |h: &Harness<'_, DesignApp>, i: usize| {
+        let doc = &h.state().session.active().unwrap().doc;
+        let Content::Graphic(g) = &doc.item(frames[i]).unwrap().content else { panic!("a graphic") };
+        doc.assets[&g.asset].pixels.unwrap().0
+    };
+    let steps = undo(&h);
+
+    corner_click(&mut h, badges[0].0);
+    assert_eq!((width(&h, 0), width(&h, 1)), (20, 10), "only the clicked graphic is read again");
+    assert_eq!(undo(&h), steps + 1, "one undo step");
+    assert!(h.state().ui.status.contains("changed.png"), "{}", h.state().ui.status);
+    corner_click(&mut h, badges[0].0);
+    assert_eq!(undo(&h), steps + 1, "the second press of the double click does nothing");
+
+    corner_drag(&mut h, badges[1].0, badges[1].0 + vec2(60.0, 40.0));
+    assert_eq!((undo(&h), width(&h, 1)), (steps + 1, 10), "a press dragged off the badge neither updates nor moves the graphic");
+
+    corner_click(&mut h, badges[2].0);
+    h.state_mut().settle_dialogs();
+    assert_eq!((undo(&h), width(&h, 2)), (steps + 2, 40), "the chosen file is linked in one undo step");
+    assert!(selected(&h).is_empty(), "no press reached the Selection tool");
+
+    h.state_mut().ui.link_badge = false;
+    corner_click(&mut h, badges[1].0);
+    assert_eq!(selected(&h), [frames[1]], "without badges the press selects the graphic");
+    assert_eq!((undo(&h), width(&h, 1)), (steps + 2, 10));
+}
+
 /// The badge is editing chrome for visible artwork, so inactive object states do not show it.
 #[test]
 fn link_badges_follow_the_active_object_state() {
