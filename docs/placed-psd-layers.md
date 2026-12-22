@@ -23,7 +23,7 @@ The reason stands in the dialog, over the list when no layers can be chosen and 
 
 - The file's colour mode or depth is one whose layers can't be drawn. The layers are listed and can't be changed.
 - The file is damaged, or too large to draw.
-- Drawing takes too long: over 20 seconds for the canvas and the dialog, 5 seconds in the browser, 5 minutes for an export. An export tries again what the canvas gave up; what took an export too long isn't tried again while the app runs.
+- Drawing takes too long: over 20 seconds for the canvas and the dialog, 5 seconds in the browser, 5 minutes for an export. An export tries again what the canvas gave up; what took an export too long isn't tried again for the same version of the file.
 - The linked file is missing, or has changed since it was placed or updated: the canvas shows the preview stored in the document. The chosen layers show once the file is back or the link is updated.
 - In the browser, the layers of a PSD of more than 2,000,000 pixels (about 1,600 × 1,250) can't be chosen, because drawing them would freeze the page.
 
