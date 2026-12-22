@@ -330,7 +330,7 @@ and the rows that didn't fit in any frame.
 
 Every link action runs headless through `execute`: `links.list`, `links.summary` (the missing and modified links, and
 how many are still being checked, the facts the window's warnings show), `links.relink` with `asset`, `item` (one placed
-graphic, an id from `links.list`'s `uses`) or `story` and optional `findOthers`, `links.relinkFolder` (also with
+graphic, an id from `links.list`'s `uses`) or `story` and optional `findOthers` and `import`, `links.relinkFolder` (also with
 `extension`), `links.findMissing {dirs?}`, `links.update`, `links.unlink`, `links.embed` and `links.unembed`. Exports never
 ask about links headless; their results keep their `warnings`. Details: [linked-artwork.md](linked-artwork.md).
 
