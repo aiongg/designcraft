@@ -1,4 +1,5 @@
-//! The swatch dialogs in the real dialog host, driven with pointer and key events.
+//! The swatch dialogs in the real dialog host, driven with pointer and key events. A caption names the one control of its
+//! field, colon included ("Swatch Name:"); controls that share a row keep their own names ("Tint", "Location").
 
 use super::super::table_layout_kit::{self as kit, FIELD};
 use super::NEW_ID;
@@ -96,12 +97,12 @@ fn a_name_that_cant_be_used_is_refused_in_the_dialog() {
     let before = doc(&h).clone();
     kit::click(&mut h, CHECK, "Name with Color Value", 0);
     for name in ["", "Brand"] {
-        kit::type_into(&mut h, "Swatch Name", 0, name);
+        kit::type_into(&mut h, "Swatch Name:", 0, name);
         kit::click(&mut h, BUTTON, "OK", 0);
         assert!(is_open(&h) && !kit::draft(&h).s("status").is_empty(), "{name:?}");
         assert_eq!(doc(&h), &before, "{name:?}");
     }
-    kit::type_into(&mut h, "Swatch Name", 0, "Brand 2");
+    kit::type_into(&mut h, "Swatch Name:", 0, "Brand 2");
     kit::click(&mut h, BUTTON, "OK", 0);
     assert!(!is_open(&h) && swatch(&h, "Brand 2").named);
 }
@@ -110,12 +111,12 @@ fn a_name_that_cant_be_used_is_refused_in_the_dialog() {
 #[test]
 fn a_new_spot_swatch_asks_for_a_name() {
     let mut h = new_dialog(app(), json!({}));
-    kit::pick(&mut h, "Color Type", "Spot");
+    kit::pick(&mut h, "Color Type:", "Spot");
     let before = doc(&h).clone();
     kit::click(&mut h, BUTTON, "OK", 0);
     assert!(is_open(&h));
     assert_eq!(doc(&h), &before);
-    kit::type_into(&mut h, "Swatch Name", 0, "Gold");
+    kit::type_into(&mut h, "Swatch Name:", 0, "Gold");
     kit::click(&mut h, BUTTON, "OK", 0);
     assert!(matches!(swatch(&h, "Gold").value, SwatchValue::Color { color_type: ColorType::Spot, .. }));
 }
@@ -127,7 +128,7 @@ fn a_new_tint_swatch_is_named_after_its_base_until_a_name_is_typed() {
     kit::type_and_commit(&mut h, "Tint", 0, "30");
     kit::click(&mut h, BUTTON, "Add", 0);
     kit::type_and_commit(&mut h, "Tint", 0, "60");
-    kit::type_into(&mut h, "Swatch Name", 0, "Soft Brand");
+    kit::type_into(&mut h, "Swatch Name:", 0, "Soft Brand");
     kit::click(&mut h, BUTTON, "OK", 0);
     assert!(!is_open(&h));
     for (name, percent) in [("Brand 30%", 30.0), ("Soft Brand", 60.0)] {
@@ -160,7 +161,7 @@ fn swatch_options_changes_only_what_was_edited() {
     kit::steps(&mut h, 3);
     kit::pick(&mut h, "Color Mode", "RGB");
     kit::type_and_commit(&mut h, "HEX", 0, "#e05010");
-    kit::type_into(&mut h, "Swatch Name", 0, "Brand Orange");
+    kit::type_into(&mut h, "Swatch Name:", 0, "Brand Orange");
     kit::click(&mut h, BUTTON, "OK", 0);
     assert!(!is_open(&h));
     let edited = swatch(&h, "Brand Orange");
@@ -198,7 +199,7 @@ fn swatch_options_gives_a_tint_another_base() {
     crate::dialogs::open_swatch_options(&mut app, "Brand 40%").unwrap();
     let mut h = kit::harness(app);
     let steps = kit::undo_steps(&h);
-    kit::pick(&mut h, "Base Color", "Slate");
+    kit::pick(&mut h, "Base Color:", "Slate");
     kit::type_and_commit(&mut h, "Tint", 0, "70");
     kit::click(&mut h, BUTTON, "OK", 0);
     let SwatchValue::Tint { base, tint } = swatch(&h, "Brand 40%").value else { panic!("still a tint") };
@@ -216,8 +217,8 @@ fn swatch_options_of_a_placed_swatch_sends_only_its_type() {
     let mut h = kit::harness(app);
     let before = swatch(&h, "Gold");
     assert!(kit::shows(&h, "This color comes from a placed graphic. Only its type and varnish setting can be changed."));
-    assert!(kit::disabled(&h, FIELD, "Swatch Name", 0) && kit::disabled(&h, FIELD, "C", 0));
-    kit::pick(&mut h, "Color Type", "Process");
+    assert!(kit::disabled(&h, FIELD, "Swatch Name:", 0) && kit::disabled(&h, FIELD, "C", 0));
+    kit::pick(&mut h, "Color Type:", "Process");
     kit::click(&mut h, BUTTON, "OK", 0);
     assert!(!is_open(&h), "{}", kit::draft(&h).s("status"));
     let sent: Vec<Value> = kit::journal(&h, "swatch.options").into_iter().map(|(_, params)| params).collect();
@@ -234,7 +235,7 @@ fn a_kind_the_dialog_does_not_know_has_ok_off() {
     let mut h = kit::harness(app);
     let before = doc(&h).clone();
     assert!(kit::shows(&h, "This swatch can't be edited here."));
-    assert!(kit::disabled(&h, BUTTON, "OK", 0) && kit::disabled(&h, FIELD, "Swatch Name", 0));
+    assert!(kit::disabled(&h, BUTTON, "OK", 0) && kit::disabled(&h, FIELD, "Swatch Name:", 0));
     kit::click(&mut h, BUTTON, "Close", 0);
     assert!(!is_open(&h));
     assert_eq!(doc(&h), &before);
@@ -251,7 +252,7 @@ fn with_no_document_the_dialogs_edit_the_default_swatches() {
     assert!(!is_open(&h));
     crate::dialogs::open_swatch_options(h.state_mut(), "House").unwrap();
     kit::steps(&mut h, 3);
-    kit::type_into(&mut h, "Swatch Name", 0, "House Red");
+    kit::type_into(&mut h, "Swatch Name:", 0, "House Red");
     kit::click(&mut h, BUTTON, "OK", 0);
     assert!(!is_open(&h));
     h.state_mut().run("file.new", json!({})).unwrap();
@@ -271,7 +272,7 @@ fn gradient_swatches_are_added_as_variations_and_edited_for_every_use() {
     let steps = kit::undo_steps(&h);
     kit::click(&mut h, BUTTON, "Add", 0);
     assert!(is_open(&h));
-    kit::type_and_commit(&mut h, "Opacity", 0, "40");
+    kit::type_and_commit(&mut h, "Opacity:", 0, "40");
     kit::click(&mut h, BUTTON, "Add", 0);
     kit::click(&mut h, BUTTON, "Done", 0);
     assert!(!is_open(&h));
@@ -285,7 +286,7 @@ fn gradient_swatches_are_added_as_variations_and_edited_for_every_use() {
     app.run("app.swatchOptionsDialog", json!({"name": "Fade"})).unwrap();
     let mut h = kit::harness(app);
     let before = gradient(&h, "Fade");
-    kit::type_and_commit(&mut h, "Opacity", 0, "40");
+    kit::type_and_commit(&mut h, "Opacity:", 0, "40");
     kit::click(&mut h, BUTTON, "OK", 0);
     let after = gradient(&h, "Fade");
     assert!(after.stops[0].opacity < before.stops[0].opacity);
@@ -299,18 +300,18 @@ fn gradient_swatches_are_added_as_variations_and_edited_for_every_use() {
 #[test]
 fn a_typed_value_reaches_its_stop_when_another_is_clicked() {
     let _settings = designcraft_engine::colormgmt::lock_settings();
-    for (field, text) in [("Opacity", "40"), ("Location", "30"), ("M", "50")] {
+    for (field, text) in [("Opacity:", "40"), ("Location", "30"), ("M", "50")] {
         let mut h = new_dialog(app(), json!({"kind": "gradient", "name": "Sky"}));
         kit::type_into(&mut h, field, 0, text);
         let at = h.get_by_label("Color stop 2 of 2").rect().center();
         kit::click_at(&mut h, at);
-        kit::type_and_commit(&mut h, "Opacity", 0, "70");
+        kit::type_and_commit(&mut h, "Opacity:", 0, "70");
         kit::click(&mut h, BUTTON, "Add", 0);
         let SwatchValue::Gradient { gradient } = swatch(&h, "Sky").value else { panic!("no gradient") };
         let mut want = doc(&h).default_gradient();
         want.stops[1].opacity = 0.7;
         match field {
-            "Opacity" => want.stops[0].opacity = 0.4,
+            "Opacity:" => want.stops[0].opacity = 0.4,
             "Location" => want.stops[0].offset = 0.3,
             _ => want.stops[0].color = Color::cmyk(0.0, 0.5, 0.0, 0.0),
         }
