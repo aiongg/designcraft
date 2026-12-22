@@ -349,10 +349,10 @@ fn refuse(app: &mut DesignApp, mut d: Dialog, spec: Option<&SectionSpec>, why: S
 
 /// The section whose parameter, or a member of it, the refusal `why` is about: after the command's own
 /// name, a refusal has it in backquotes before any value, which could itself read like a parameter.
-/// `None` when it names none.
+/// The checks of the job's PDF name Export PDF as the command. `None` when it names none.
 fn named_section(why: &str) -> Option<&'static SectionSpec> {
     let mut quoted = why.split('`').skip(1).step_by(2);
-    let key = quoted.find(|name| !["file.print", settings::COMMAND].contains(name))?.split('.').next()?;
+    let key = quoted.find(|name| !["file.print", "file.exportPdf", settings::COMMAND].contains(name))?.split('.').next()?;
     PRINT_SECTIONS.iter().find(|spec| spec.keys.contains(&key))
 }
 

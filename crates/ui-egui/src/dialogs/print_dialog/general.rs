@@ -130,6 +130,10 @@ fn seed(d: &mut Dialog, p: &Value) {
     for key in ["copies", "collate", "sequence", "reverseOrder", "spreads"] {
         seed_field(d, p, key);
     }
+    // The command prints one copy for 0, which the field would refuse.
+    if p["copies"].as_f64() == Some(0.0) {
+        d.fields.insert("copies".into(), json!(1));
+    }
 }
 
 fn params(d: &Dialog, p: &mut Value) {
