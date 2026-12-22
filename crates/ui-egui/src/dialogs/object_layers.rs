@@ -8,6 +8,9 @@ use serde_json::{Value, json};
 
 /// The dialog over the selected graphics; the error says that none has layers.
 pub(crate) fn dialog(app: &mut DesignApp) -> Result<Dialog, String> {
+    if !designcraft_engine::cmd::selection_can_have_layers(&app.session) {
+        return Err("Select a placed graphic with layers".into());
+    }
     let listed = app.session.execute("object.graphicLayers", &json!({})).map_err(|e| e.to_string())?;
     let layers = listed["layers"].as_array().into_iter().flatten().map(|layer| {
         json!({
@@ -70,7 +73,8 @@ mod tests {
     }
 
     /// A change goes by name to the graphics the dialog was opened for that have the layer, whatever is selected at OK, as
-    /// one undo step; the others stay as they were. A document that changed meanwhile refuses it.
+    /// one undo step; the others stay as they were. Other edits meanwhile are no matter; one that gives a graphic another
+    /// file refuses it.
     #[test]
     fn a_layer_changes_in_every_graphic_the_dialog_was_opened_for() {
         let mut app = kit::app(1, false);
@@ -93,6 +97,8 @@ mod tests {
         let d = app.ui.dialog.as_mut().unwrap();
         d.fields["layers"][0]["visible"] = json!(false);
         app.run("frame.create", json!({"rect": [0, 0, 10, 10]})).unwrap();
+        let other = base64_encode(&layered_pdf(&[("Text", true)]));
+        app.run("file.place", json!({"base64": other, "name": "other.pdf", "frame": text})).unwrap();
         assert!(ok(app).unwrap_err().contains("changed"));
         assert!(!app.ui.dialog.as_ref().unwrap().s("status").is_empty(), "the dialog stays and says why");
         assert_eq!(hidden(app, both), ["Photo"]);
