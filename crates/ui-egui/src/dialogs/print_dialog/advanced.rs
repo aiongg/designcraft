@@ -2,7 +2,7 @@
 //! kept in the draft's `driverOptions` (keyword to value) and goes with this job only.
 
 use craft_ui::patterns::form_dialogs::Param;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::SectionSpec;
 use crate::DesignApp;
@@ -144,6 +144,8 @@ pub(super) fn chosen(d: &Dialog) -> Vec<(String, String)> {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use crate::dialogs::print_controls::QueueDraft;
 

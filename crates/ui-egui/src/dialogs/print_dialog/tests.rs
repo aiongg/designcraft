@@ -407,3 +407,20 @@ fn every_layout_prints_until_one_is_unticked() {
     let left = print_params(kit::draft(&h))["layouts"].clone();
     assert!(left.as_array().is_some_and(|names| names.len() == 1 && !names.contains(&json!("Wide"))), "{left}");
 }
+
+/// Refresh replaces a queue the system no longer has, says so, and drops what was chosen for it; choosing another printer
+/// drops it too.
+#[test]
+fn a_printer_that_is_gone_is_replaced_with_its_choices() {
+    let mut app = kit::app(1, false);
+    let mut d = crate::dialogs::Dialog::new("print", json!({"printer": "No such queue", "media": "A4", "driverOptions": {"Tray": "Two"}}));
+    super::host::refresh(&mut app, &mut d);
+    assert_ne!(d.s("printer"), "No such queue");
+    assert!(d.fields.contains_key("printers"));
+    assert!(d.s("status").contains("No such queue"), "{}", d.s("status"));
+    assert!(!d.fields.contains_key("media") && !d.fields.contains_key("driverOptions"));
+
+    d.fields.insert("media".into(), json!("A4"));
+    d.set_field("printer", json!("New queue"));
+    assert!(!d.fields.contains_key("media"), "a paper belongs to the queue it was picked for");
+}

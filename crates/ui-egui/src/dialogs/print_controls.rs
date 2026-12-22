@@ -196,7 +196,6 @@ fn apply_driver_properties(
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
-    use crate::DesignApp;
     use craft_print::{DriverChoices, DriverSettings};
 
     fn mode() -> craft_print::rgb::DevMode {

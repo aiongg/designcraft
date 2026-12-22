@@ -226,7 +226,7 @@ fn printers(d: &Dialog, lang: &str) -> Vec<Printer> {
 
 /// Reads the system's printers again. A printer that is gone gives way to the default one, and the
 /// dialog says so.
-fn refresh(app: &mut DesignApp, d: &mut Dialog) {
+pub(super) fn refresh(app: &mut DesignApp, d: &mut Dialog) {
     let queues = match app.session.execute("file.printers", &json!({})) {
         Ok(queues) => queues,
         Err(e) => {
