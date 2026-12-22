@@ -47,7 +47,8 @@ impl Lifted {
     }
 
     /// Lay out `spreads`, which hold every page taken, and put the objects and guides back.
-    fn put(mut self, spreads: &mut [&mut Spread], pair: (PageSide, PageSide)) {
+    /// Returns the page each spread guide lay over when it was taken.
+    fn put(mut self, spreads: &mut [&mut Spread], pair: (PageSide, PageSide)) -> Vec<GuideOwner> {
         for sp in spreads.iter_mut() {
             // The sides decide which way a pair is laid out. `repaginate` gives them to the pages
             // that shuffle.
@@ -72,6 +73,7 @@ impl Lifted {
         if !self.guides.is_empty() {
             restore_guides(spreads, &self.guides);
         }
+        self.guides
     }
 }
 
@@ -298,11 +300,12 @@ impl Document {
         numbers.into_iter().skip(first).map(side).collect()
     }
 
-    /// Put new pages into spread `si` before its page `pi`; the caller repaginates.
-    pub(crate) fn put_pages(&mut self, si: usize, pi: usize, mut pages: Vec<Page>) {
+    /// Put new pages into spread `si` before its page `pi`; the caller repaginates. Returns the
+    /// page each spread guide of the spread lay over before: a new page can end up under one.
+    pub(crate) fn put_pages(&mut self, si: usize, pi: usize, mut pages: Vec<Page>) -> Vec<GuideOwner> {
         let sides = self.sides_by_number(self.first_page_of_spread(si).saturating_add(pi), pages.len());
         let pair = self.pair_sides();
-        let Some(sp) = self.spreads.get_mut(si).map(Arc::make_mut) else { return };
+        let Some(sp) = self.spreads.get_mut(si).map(Arc::make_mut) else { return Vec::new() };
         let mut lifted = Lifted::default();
         lifted.take(sp);
         if !sp.allow_shuffle {
@@ -318,7 +321,7 @@ impl Document {
         }
         let pi = pi.min(sp.pages.len());
         sp.pages.splice(pi..pi, pages);
-        lifted.put(&mut [sp], pair);
+        lifted.put(&mut [sp], pair)
     }
 
     /// Put new pages before spread `si`, in spreads of their own: standalone pages when the
