@@ -539,8 +539,8 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
                     let text = crate::i18n::tr(&app.ui.language, text).to_string();
                     app.status_announced(text);
                 }
-                // So is a click the Eyedropper refuses.
-                None if app.session.tool_id() == "eyedropper" => {
+                // So is a click the Eyedropper or the Color Theme tool refuses.
+                None if matches!(app.session.tool_id(), "eyedropper" | crate::panels::color_theme::ID) => {
                     let text = crate::i18n::tr(&app.ui.language, &err).to_string();
                     app.status_announced(text);
                 }
@@ -757,8 +757,8 @@ fn announce_table_move(app: &DesignApp, ctx: &egui::Context, before: TableSelect
     craft_ui_widgets::contract::announce(ctx, text, craft_ui_widgets::contract::Politeness::Polite);
 }
 
-/// A key for the active tool (caret movement, nudging, Backspace); Escape it leaves alone
-/// deselects.
+/// A key for the active tool (caret movement, nudging, Backspace); Escape it leaves alone hides the Color Theme
+/// panel of its tool, else deselects.
 fn tool_key(app: &mut DesignApp, key: egui::Key, modifiers: egui::Modifiers, vi: designcraft_engine::ViewInfo) {
     let k = match key {
         egui::Key::ArrowLeft => ToolKey::Left,
@@ -780,7 +780,7 @@ fn tool_key(app: &mut DesignApp, key: egui::Key, modifiers: egui::Modifiers, vi:
     // An Escape the tool did not take deselects, as everywhere else, only with no gesture in progress.
     let busy = app.session.tool_busy();
     let handled = app.session.tool_key(k, m, vi).unwrap_or(false);
-    if !handled && k == ToolKey::Escape && !busy {
+    if !handled && k == ToolKey::Escape && !busy && !crate::panels::color_theme::escape(app) {
         let _ = app.run("edit.deselectAll", json!({}));
     }
     app.after_engine();

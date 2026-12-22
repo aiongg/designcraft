@@ -1,6 +1,6 @@
 //! The Color Theme panel: the session's theme with what can be done with it, and a theme built from a base colour and a
-//! harmony rule. Also what the window does with the theme besides the panel: its messages, and showing what was added to the
-//! swatches.
+//! harmony rule. Also what the window does with the theme besides the panel: its messages, the status line while the
+//! Color Theme tool is over something it would colour, and the tool's Escape.
 
 #[cfg(test)]
 mod tests;
@@ -25,8 +25,11 @@ use craft_ui_widgets::style::TypeRole;
 use craft_ui_widgets::tabs::{Tab as TabItem, TabKind, TabStrip};
 use craft_ui_widgets::text::TextField;
 use designcraft_color::{Color, cms};
-use designcraft_doc::Intent as Purpose;
+use designcraft_doc::{Intent as Purpose, ItemId};
 use designcraft_engine::cmd::color_theme::{ColorTheme, THEME_RULES, ThemeConversion, ThemeRow, ThemeRowKind, ThemeVariation, rule_colors, rule_label};
+use designcraft_geom::Point;
+use designcraft_tools::Mods;
+use designcraft_tools::color_theme::ThemeSlot;
 use egui::{Color32, Context, Rect, Stroke, StrokeKind, Ui};
 use serde_json::{Value, json};
 
@@ -76,6 +79,7 @@ pub struct ThemePanel {
     focused: Option<usize>,
     /// There was a theme when the window last looked.
     had_theme: bool,
+    hover: Option<Hover>,
 }
 
 impl Default for ThemePanel {
@@ -91,6 +95,7 @@ impl Default for ThemePanel {
             gamut: None,
             focused: None,
             had_theme: false,
+            hover: None,
         }
     }
 }
@@ -555,6 +560,9 @@ pub(crate) fn follow(app: &mut DesignApp, ctx: &Context) {
     let said = said.join("; ");
     app.status(said.clone());
     announce(ctx, said, Politeness::Polite);
+    if let Some(hover) = &mut app.ui.color_theme.hover {
+        hover.over = true;
+    }
 }
 
 /// After command `id` added colours of a theme to the swatches, the Swatches panel has them selected, their group open.
@@ -565,4 +573,72 @@ pub(crate) fn present_added(app: &mut DesignApp, id: &str, done: &Result<Value, 
     let Ok(done) = done else { return };
     let names: Vec<String> = done["swatches"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
     present_loaded(app, &names, &[]);
+}
+
+/// Whether Escape is for the Color Theme tool: there is a theme to clear, or its panel to hide.
+pub(crate) fn takes_escape(app: &DesignApp) -> bool {
+    app.session.tool_id() == ID && app.session.active().is_some() && (app.session.color_theme().is_some() || visible(app))
+}
+
+/// Escape with the Color Theme tool: the first clears the theme, the next hides the panel. Whether it did either.
+pub(crate) fn escape(app: &mut DesignApp) -> bool {
+    if !takes_escape(app) {
+        return false;
+    }
+    if app.session.color_theme().is_some() {
+        let _ = app.run("colorTheme.clear", json!({}));
+    } else {
+        crate::panel_docking::hide(app, ID);
+    }
+    true
+}
+
+/// What a click would colour, said in the status line while the pointer rests on it.
+#[derive(Clone, Debug)]
+struct Hover {
+    /// The canvas pane the pointer is over.
+    pane: u8,
+    target: (u64, ItemId, ThemeSlot, [u8; 3]),
+    text: String,
+    /// The status line when the pointer came: a message since then stays.
+    before: String,
+    /// A message with the same words came since then.
+    over: bool,
+}
+
+/// The pointer is at canvas point `at` of the pane drawn, where the Color Theme tool would colour something, or not (`None`).
+pub(crate) fn hover(app: &mut DesignApp, ctx: &Context, at: Option<Point>, mods: Mods) {
+    let view = app.view_info();
+    let to = at.and_then(|at| app.session.color_theme_target(at, mods, view));
+    let color = app.session.color_theme().and_then(|theme| theme.colors().get(theme.active()).copied());
+    let pane = app.pane;
+    let found = to.zip(color).and_then(|(to, color)| {
+        let st = app.session.active()?;
+        Some(((st.uid, to.id, to.slot, color), super::layers::item_label(&st.doc, st.doc.item(to.id)?)))
+    });
+    let held = app.ui.color_theme.hover.as_ref();
+    let Some((target, name)) = found else {
+        if held.is_some_and(|hover| hover.pane == pane) {
+            app.ui.color_theme.hover = None;
+            ctx.request_repaint();
+        }
+        return;
+    };
+    if held.is_some_and(|hover| hover.pane == pane && hover.target == target) {
+        return;
+    }
+    let text = match target.2 {
+        ThemeSlot::Fill => "Apply {color} to the fill of {name}",
+        ThemeSlot::Stroke => "Apply {color} to the stroke of {name}",
+        ThemeSlot::Text => "Apply {color} to the text of {name}",
+    };
+    let text = tr(&app.ui.language, text).replace("{color}", &hex(target.3)).replace("{name}", &crate::rtl::isolate(&name));
+    app.ui.color_theme.hover = Some(Hover { pane, target, text, before: app.ui.status.clone(), over: false });
+    ctx.request_repaint();
+}
+
+/// What the status line shows in place of its message, while the pointer rests on something the tool would colour.
+pub(crate) fn hover_text(app: &DesignApp) -> Option<&str> {
+    let hover = app.ui.color_theme.hover.as_ref()?;
+    (app.session.tool_id() == ID && !hover.over && hover.before == app.ui.status).then_some(hover.text.as_str())
 }

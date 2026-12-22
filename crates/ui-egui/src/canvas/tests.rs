@@ -6647,3 +6647,55 @@ fn enter_places_the_armed_table_cursors_table() {
     assert_eq!(n, 2, "Enter without the pointer over the canvas makes a table too");
     assert!(corner_near(frame, Point::new(margin.x0, margin.y0)), "the frame's top left {frame:?} is at the margin corner {margin:?}");
 }
+
+/// The first theme the Color Theme tool picks opens its panel. Over an object the status line says what a click colours,
+/// but leaves a message its room. Escape clears the theme, the next hides the panel, and only a third leaves the tool.
+#[test]
+fn the_color_theme_tool_shows_its_panel_and_target_and_escape_clears_before_it_hides() {
+    use crate::panels::color_theme::{ID, hover_text};
+    use crate::test_window::Window;
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({})).unwrap();
+    app.run("frame.create", json!({"rect": [100, 100, 300, 300], "content": "unassigned"})).unwrap();
+    app.run("object.color", json!({"color": "#ff0000", "target": "fill"})).unwrap();
+    let mut h = crate::test_window::open(app, vec2(1400.0, 900.0));
+    h.state_mut().app.select_tool(ID);
+    h.run_steps(2);
+    let [on, off] = {
+        let app = &h.state().app;
+        let layout = CanvasLayout::new(&app.session.doc().unwrap().doc, false);
+        let xf = Xf::new(app.canvas_rect.unwrap(), app.view().unwrap());
+        [Point::new(200.0, 200.0), Point::new(150.0, 600.0)].map(|p| xf.to_screen(layout.slots[0].xf * p))
+    };
+    let has_theme = |h: &Harness<'_, Window>| h.state().app.session.color_theme().is_some();
+    let showing = |h: &Harness<'_, Window>| crate::panel_docking::showing(&h.state().app, ID);
+    let selected = |h: &Harness<'_, Window>| h.state().app.session.active().unwrap().selection.items.clone();
+    let escape = |h: &mut Harness<'_, Window>| {
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+    };
+    assert!(!showing(&h));
+    let before = selected(&h);
+    h.hover_at(on);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos: on, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        h.run_steps(2);
+    }
+    assert!(has_theme(&h) && showing(&h));
+    assert_eq!(hover_text(&h.state().app), None, "what the click did is still to be read: {}", h.state().app.ui.status);
+    h.hover_at(off);
+    h.run_steps(2);
+    assert_eq!(hover_text(&h.state().app), None);
+    h.hover_at(on);
+    h.run_steps(2);
+    assert!(hover_text(&h.state().app).is_some_and(|text| text.contains("fill")));
+
+    escape(&mut h);
+    assert!(!has_theme(&h) && showing(&h));
+    assert_eq!(hover_text(&h.state().app), None, "a click would pick a theme");
+    escape(&mut h);
+    assert!(!showing(&h));
+    assert_eq!((h.state().app.session.tool_id(), selected(&h)), (ID, before));
+    escape(&mut h);
+    assert_eq!(h.state().app.session.tool_id(), "selection");
+}
