@@ -40,6 +40,48 @@ impl Request {
     }
 }
 
+/// What the pictures are drawn from, read once for each dialog.
+enum Drawable {
+    /// A PDF, an .ai file or a picture.
+    Graphic(std::sync::Arc<Vec<u8>>),
+}
+
+impl Drawable {
+    fn open(source: &Source) -> Result<Self, String> {
+        Ok(Self::Graphic(match source {
+            Source::Path(path) => std::sync::Arc::new(designcraft_engine::io::read_file(path)?),
+            Source::Bytes { bytes, .. } => bytes.clone(),
+        }))
+    }
+
+    /// The page or picture of `request`, whole, at most [`SIDE`] pixels a side.
+    fn picture(&self, request: &Request) -> Result<ColorImage, String> {
+        let drawn = match self {
+            Self::Graphic(bytes) => {
+                designcraft_render::import_preview(bytes, request.page, u32::from(SIDE), &request.options, request.hidden.as_deref())?
+            }
+        };
+        let [width, height] = [drawn.width as usize, drawn.height as usize];
+        if drawn.pixels.is_empty() || width.checked_mul(height).and_then(|n| n.checked_mul(4)) != Some(drawn.pixels.len()) {
+            return Err("the page is empty".into());
+        }
+        Ok(ColorImage::from_rgba_premultiplied([width, height], &drawn.pixels))
+    }
+
+    /// What the crop of `request` keeps of its page.
+    fn kept(&self, request: &Request) -> Option<[f64; 4]> {
+        let Self::Graphic(bytes) = self;
+        designcraft_render::pdf_crop_box(bytes, usize::try_from(request.page).ok()?, request.crop?).map(|(kept, _)| kept)
+    }
+
+    /// Draws `request`, keeping the picture of the request drawn before when it still holds.
+    fn draw(&self, request: Request, before: Option<&Request>) -> Drawn {
+        let picture = if before.is_some_and(|before| before.same_picture(&request)) { None } else { Some(self.picture(&request)) };
+        let kept = self.kept(&request);
+        Drawn { request, picture, kept }
+    }
+}
+
 /// What came of a request.
 struct Drawn {
     request: Request,
@@ -57,6 +99,8 @@ pub(crate) struct Preview {
     /// The thread that draws, once something was asked of it. It ends when the sender goes.
     #[cfg(not(target_arch = "wasm32"))]
     worker: Option<(std::sync::mpsc::Sender<Request>, std::sync::mpsc::Receiver<Drawn>)>,
+    #[cfg(target_arch = "wasm32")]
+    drawable: Option<Result<Drawable, String>>,
     asked: Option<Request>,
     /// The request on show, with what its crop keeps.
     shown: Option<(Request, Option<[f64; 4]>)>,
@@ -67,47 +111,21 @@ pub(crate) struct Preview {
     pub(super) said_reason: String,
 }
 
-/// The picture of `request`, at most [`SIDE`] pixels a side.
-fn picture(bytes: &[u8], request: &Request) -> Result<ColorImage, String> {
-    let drawn = designcraft_render::import_preview(bytes, request.page, u32::from(SIDE), &request.options, request.hidden.as_deref())?;
-    let size = [drawn.width as usize, drawn.height as usize];
-    if size.contains(&0) || size[0].checked_mul(size[1]).and_then(|n| n.checked_mul(4)) != Some(drawn.pixels.len()) {
-        return Err("the page is empty".into());
-    }
-    Ok(ColorImage::from_rgba_premultiplied(size, &drawn.pixels))
-}
-
-/// Draws `request`, keeping the picture of the request drawn before when it still holds.
-fn draw(bytes: &[u8], request: Request, before: Option<&Request>) -> Drawn {
-    let picture = if before.is_some_and(|before| before.same_picture(&request)) { None } else { Some(picture(bytes, &request)) };
-    let page = usize::try_from(request.page).unwrap_or(usize::MAX);
-    let kept = request.crop.and_then(|crop| designcraft_render::pdf_crop_box(bytes, page, crop)).map(|(kept, _)| kept);
-    Drawn { request, picture, kept }
-}
-
 /// Reads the file and draws the newest request each time, until the preview is gone.
 #[cfg(not(target_arch = "wasm32"))]
-fn serve(
-    source: &Source,
-    requests: &std::sync::mpsc::Receiver<Request>,
-    results: &std::sync::mpsc::Sender<Drawn>,
-    repaint: impl Fn(),
-) {
-    let bytes = match source {
-        Source::Path(path) => designcraft_engine::io::read_file(path).map(std::sync::Arc::new),
-        Source::Bytes { bytes, .. } => Ok(bytes.clone()),
-    };
+fn serve(source: &Source, requests: &std::sync::mpsc::Receiver<Request>, results: &std::sync::mpsc::Sender<Drawn>, repaint: impl Fn()) {
+    let drawable = Drawable::open(source);
     let mut before: Option<Request> = None;
     while let Ok(mut request) = requests.recv() {
         while let Ok(newer) = requests.try_recv() {
             request = newer;
         }
-        let drawn = match &bytes {
+        let failed = |reason: String| Drawn { request: request.clone(), picture: Some(Err(reason)), kept: None };
+        let drawn = match &drawable {
             // A page that makes a decoder panic costs its preview, not the thread.
-            Ok(bytes) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(bytes, request.clone(), before.as_ref()))).unwrap_or_else(|_| {
-                Drawn { request: request.clone(), picture: Some(Err("the page can't be drawn".into())), kept: None }
-            }),
-            Err(e) => Drawn { request: request.clone(), picture: Some(Err(e.clone())), kept: None },
+            Ok(drawable) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drawable.draw(request.clone(), before.as_ref())))
+                .unwrap_or_else(|_| failed("the page can't be drawn".into())),
+            Err(e) => failed(e.clone()),
         };
         before = Some(request);
         if results.send(drawn).is_err() {
@@ -124,6 +142,8 @@ impl Preview {
             source,
             #[cfg(not(target_arch = "wasm32"))]
             worker: None,
+            #[cfg(target_arch = "wasm32")]
+            drawable: None,
             asked: None,
             shown: None,
             texture: None,
@@ -162,9 +182,10 @@ impl Preview {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            // Files are bytes in a browser.
-            let Source::Bytes { bytes, .. } = source else { return };
-            let drawn = draw(bytes, request.clone(), self.shown.as_ref().map(|(shown, _)| shown));
+            let drawn = match self.drawable.get_or_insert_with(|| Drawable::open(source)) {
+                Ok(drawable) => drawable.draw(request.clone(), self.shown.as_ref().map(|(shown, _)| shown)),
+                Err(e) => Drawn { request: request.clone(), picture: Some(Err(e.clone())), kept: None },
+            };
             self.asked = Some(request);
             self.take(ctx, drawn);
         }

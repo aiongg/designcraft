@@ -1,7 +1,7 @@
 //! The files a Place, a drop or a browser's delivery handed over, placed strictly in the order they came. A file whose
 //! import options are asked for pauses the queue: OK places it, Cancel skips it, and the files after it go on.
 
-use super::files::is_cursor_image;
+use super::files::{graphic_warnings, is_cursor_image};
 use super::{DesignApp, ImportRequest, ImportedFile, Value, dialogs, json};
 use crate::i18n::tr;
 use std::collections::VecDeque;
@@ -365,7 +365,7 @@ impl DesignApp {
         }
     }
 
-    /// Keeps the warnings about a placed file for the end while more files wait: their alert would stop them.
+    /// Keeps the warnings about placed text or a document for the end while more files wait: their alert would stop them.
     fn hold_warnings(&mut self) {
         if self.imports.waiting.is_empty() && self.imports.warnings.is_empty() {
             return;
@@ -557,13 +557,20 @@ impl DesignApp {
         let crop = paged.and_then(|(artboards, _)| self.ui.place_options.last_crop(artboards));
         let choices = crop.map_or(json!({}), |crop| json!({"import": {"crop": crop.name()}}));
         let placed = self.place_at(source, to, choices, 1)?;
-        if let Some((artboards, pages)) = paged.filter(|(_, pages)| *pages > 1) {
+        let artboards = paged.is_some_and(|(artboards, _)| artboards);
+        // A document in the place cursor says how many pages it has on offer.
+        let on_offer = || placed["pages"].as_u64().filter(|_| is_document(source)).and_then(|n| usize::try_from(n).ok());
+        if let Some(pages) = paged.map(|(_, pages)| pages).or_else(on_offer).filter(|pages| *pages > 1) {
             let message = if artboards {
                 "{name}: placed artboard 1 of {pages}. Show Import Options chooses artboards."
             } else {
                 "{name}: placed page 1 of {pages}. Show Import Options chooses pages."
             };
             let message = tr(&self.ui.language, message).replace("{pages}", &pages.to_string()).replace("{name}", &source.name());
+            let message = match graphic_warnings("file.place", &placed, &self.ui.language) {
+                Some(warnings) => format!("{message} {warnings}"),
+                None => message,
+            };
             self.status_announced(message);
         }
         Ok(placed)
@@ -783,6 +790,16 @@ impl DesignApp {
         dialog.document = self.session.active().map(|st| (st.uid, st.identity_epoch));
         Some(dialog)
     }
+}
+
+/// Whether `source` is a layout document, by its name or its content.
+fn is_document(source: &Source) -> bool {
+    use craft_file_formats::Format;
+    let format = match source {
+        Source::Path(path) => craft_file_formats::detect(path, &[]),
+        Source::Bytes { name, bytes } => craft_file_formats::detect(name, bytes),
+    };
+    matches!(format, Some(Format::DesignCraft | Format::DesignCraftJson | Format::Idml | Format::Indd))
 }
 
 /// Whether a delivered file is an image that can wait in the place cursor, by its name or its content.

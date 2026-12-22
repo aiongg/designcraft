@@ -369,7 +369,15 @@ fn confirm_page(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         None => app.run("object.pdfPage", params),
     };
     match shown {
-        Ok(shown) => Ok(shown),
+        Ok(shown) => {
+            // A page that lacks the box to crop to.
+            let warnings: Vec<&str> = shown["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            if !warnings.is_empty() {
+                let said = warnings.iter().map(|warning| tr(&app.ui.language, warning)).collect::<Vec<_>>().join(" ");
+                app.status_announced(said);
+            }
+            Ok(shown)
+        }
         Err(e) => keep(app, d, e),
     }
 }

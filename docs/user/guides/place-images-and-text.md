@@ -40,7 +40,7 @@ A PDF with one page is placed without this dialog.
 
 ## Place Word or RTF text with your styles
 
-**File**, then **Place with Import Options…** (Ctrl+Shift+D) opens an **Import Options** dialog for `.docx` and `.rtf` files, where you can map the file's styles to your document's styles before the text lands. For other file types it places the file straight away.
+**File**, then **Place with Import Options…** (Ctrl+Shift+D) opens an **Import Options** dialog for `.docx` and `.rtf` files, where you can map the file's styles to your document's styles before the text lands. For pictures, PDFs and layout documents it opens the options of their format, such as the pages and the crop of a PDF. A file whose format has no options is placed straight away. To be asked for every file you place, turn on **File**, **Place Options**, **Show Import Options**.
 
 ## If a file cannot be placed
 

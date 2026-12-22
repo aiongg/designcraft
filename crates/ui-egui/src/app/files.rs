@@ -560,6 +560,7 @@ impl DesignApp {
         let placed = self.open_file("file.place", params)?;
         if let Some(note) = placed.get("note").and_then(Value::as_str)
             && self.ui.status != locked
+            && placed.get("warnings").is_none()
         {
             self.status_announced(crate::i18n::tr(&self.ui.language, note).to_owned());
         }
@@ -637,7 +638,12 @@ impl DesignApp {
             }
             self.ui.dialog = Some(dialogs::Dialog::new("alert", json!({"title": title, "file": file, "message": e})));
         } else if let Ok(result) = &r {
-            self.show_warnings("Import Warnings", &file, result);
+            // What a graphic could not keep needs no answer, and an alert would stop the files after it.
+            match graphic_warnings(cmd, result, &self.ui.language) {
+                Some(warnings) if file.is_empty() => self.status_announced(warnings),
+                Some(warnings) => self.status_announced(format!("{file}: {warnings}")),
+                None => self.show_warnings("Import Warnings", &file, result),
+            }
             self.ask_open_profiles(&file, result);
         }
         r
@@ -882,8 +888,17 @@ fn file_name_of(name: &str) -> &str {
     name.rsplit(['/', '\\']).next().unwrap_or(name)
 }
 
+/// The warnings of a graphic `cmd` placed or loaded, in the interface language; `None` when `result` has none or is about
+/// text or a document.
+pub(super) fn graphic_warnings(cmd: &str, result: &Value, lang: &str) -> Option<String> {
+    let graphic = matches!(cmd, "file.place" | "place.load") && ["asset", "assets", "loaded"].iter().any(|key| result.get(*key).is_some());
+    let warnings: Vec<&str> = result.get("warnings").filter(|_| graphic)?.as_array()?.iter().filter_map(Value::as_str).collect();
+    (!warnings.is_empty()).then(|| warnings.iter().map(|warning| crate::i18n::tr(lang, warning)).collect::<Vec<_>>().join(" "))
+}
+
 /// Graphics that can wait in the place cursor, several at a time: raster images, SVG, PSD and
-/// EPS. A PDF or AI file can't (it may ask which page), nor can text, media or documents.
+/// EPS. A PDF or AI file is loaded by itself, with its pages on offer; text, media
+/// and documents aren't loaded.
 pub(crate) fn is_cursor_image(name: &str) -> bool {
     designcraft_render::placeable_by_name(name).is_some_and(|f| !f.paged)
 }
@@ -1630,8 +1645,8 @@ pub(crate) mod browser_import_tests {
         doc.assets[&g.asset].name.clone()
     }
 
-    /// #3685: Place with Import Options asks a multi-page PDF's page, as File › Place does, rather
-    /// than placing its first page.
+    /// #3685: Place with Import Options asks a multi-page PDF's page with Show Import Options off too, rather than
+    /// placing its first page.
     #[test]
     fn place_with_options_asks_a_multi_page_pdf_its_page() {
         let dir = tempfile::tempdir().unwrap();
