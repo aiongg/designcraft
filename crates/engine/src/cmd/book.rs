@@ -875,7 +875,8 @@ pub(crate) fn unmergeable(p: &Value) -> Vec<&'static str> {
 /// (`prints`) keeps the colours and flattening of a standard or a PDF version in its merged pages, so it may ask for one.
 pub(super) fn refuse_unmergeable(id: &str, p: &Value, prints: bool) -> Result<()> {
     let kept = |name: &str| prints && ["standard", "compatibility"].contains(&name);
-    match unmergeable(p).into_iter().find(|name| !kept(name)) {
+    let p = if prints { super::export::exported_part(p) } else { std::borrow::Cow::Borrowed(p) };
+    match unmergeable(&p).into_iter().find(|name| !kept(name)) {
         Some(name) => Err(bad(id, format!("`{name}` isn't supported when pages of several chapters are merged"))),
         None => Ok(()),
     }

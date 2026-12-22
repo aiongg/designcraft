@@ -226,7 +226,7 @@ fn job_document<'a>(doc: &'a designcraft_doc::Document, id: &str, p: &Value) -> 
     })
 }
 
-/// Keys that `file.print` and `file.printBooklet` give a meaning of their own, not the one of
+/// Keys that `file.print`, `book.print` and `file.printBooklet` give a meaning of their own, not the one of
 /// `file.exportPdf`: how many pages on a sheet, how a composite shows overprint, whole fonts for the job, and the paper. And those that
 /// mean the same but that a print draws by itself ([`PdfOptions::scope`], [`PdfOptions::guides`]): read as an export's too, they
 /// would apply twice.
@@ -234,7 +234,7 @@ pub(super) const PRINTS_OTHERWISE: [&str; 7] = ["thumbnails", "simulateOverprint
 
 /// Whether command `id` prints the PDF rather than writes it to a file.
 fn prints(id: &str) -> bool {
-    matches!(id, "file.print" | super::booklet::ID)
+    matches!(id, "file.print" | "book.print" | super::booklet::ID)
 }
 
 /// What of the params `p` of command `id` are options of `file.exportPdf`.
@@ -243,7 +243,7 @@ fn as_exported<'a>(id: &str, p: &'a Value) -> std::borrow::Cow<'a, Value> {
 }
 
 /// What of the params `p` of a print are options of `file.exportPdf`.
-pub(super) fn exported_part(p: &Value) -> std::borrow::Cow<'_, Value> {
+pub(crate) fn exported_part(p: &Value) -> std::borrow::Cow<'_, Value> {
     let mut out = std::borrow::Cow::Borrowed(p);
     if PRINTS_OTHERWISE.iter().any(|key| p.get(*key).is_some()) {
         out.to_mut().as_object_mut().into_iter().for_each(|o| o.retain(|key, _| !PRINTS_OTHERWISE.contains(&key.as_str())));

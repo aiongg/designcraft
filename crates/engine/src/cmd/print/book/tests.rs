@@ -485,6 +485,34 @@ fn parent_pages_print_from_the_documents_that_have_them() {
     assert_eq!(printed(&mut s, &json!({"parentPages": true})).2["pages"], 4, "one of a, two of b, one of c");
 }
 
+/// The settings that a print and Export PDF have under one name mean for a book what they mean for a document, in the print
+/// and in the dialog's queries.
+#[test]
+fn a_book_reads_the_settings_it_shares_with_an_export_as_a_print() {
+    let (_dir, mut s) = book();
+    for settings in [
+        json!({"thumbnails": {"perSheet": 2}, "paper": {"size": "letter"}}),
+        json!({"simulateOverprint": true, "colorMode": "rgb", "plateResolution": 150}),
+        json!({"fonts": "complete"}),
+        json!({"layers": "all"}),
+        json!({"includeNonPrinting": true}),
+        json!({"guides": {"rulers": true, "baselineGrid": true}}),
+    ] {
+        assert!(printed(&mut s, &settings).2["pages"].as_u64().unwrap() > 0, "{settings}");
+        let mut of_book = settings;
+        of_book["documents"] = json!([0, 1, 2]);
+        for query in ["file.printSummary", "file.printLayout"] {
+            s.execute(query, &of_book).unwrap_or_else(|e| panic!("{query} {of_book}: {e}"));
+        }
+    }
+    // The paper of a printer, which none here has.
+    for command in ["file.print", "book.print", "file.printBooklet"] {
+        export::options_for(command, &json!({"media": "A4"}), 1).unwrap_or_else(|e| panic!("{command}: {e}"));
+    }
+    let said = refusal(&mut s, &json!({"thumbnails": true}));
+    assert!(said.contains("perSheet"), "{said}");
+}
+
 /// The dialog's queries describe the job `book.print` sends, and refuse what it refuses.
 #[test]
 fn the_summary_and_the_layout_describe_the_print() {

@@ -48,7 +48,7 @@ pub(crate) use pdf::pdf_export;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use pdf::printed_content_warnings;
 pub(crate) use pdf::without_nulls;
-pub(crate) use pdf::{PrintPdf, flatten_settings, options_for, output_param, pdf_to_analyze, print_pdf};
+pub(crate) use pdf::{PrintPdf, exported_part, flatten_settings, options_for, output_param, pdf_to_analyze, print_pdf};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use pdf::{all_hidden, document_options, pdf_report_with};
 pub(crate) use pdf::{
