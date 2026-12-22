@@ -17,6 +17,7 @@ use designcraft_geom::Rect;
 
 pub use designcraft_pdf::{RasterReason, RegionKind};
 pub use job::{FlattenJob, SpreadJob, job, override_id};
+pub use pictures::TransparentPages;
 pub(crate) use pictures::{SpreadPlan, fitting_ppi, plan_spread};
 pub(crate) use presets::settings_object;
 pub use presets::{FlattenSource, Resolved, STROKES_NOTE, STROKES_OPTION, builtin, choice, choices, default_choice, resolve, resolve_preset};
