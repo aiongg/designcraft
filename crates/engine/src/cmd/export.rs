@@ -45,13 +45,13 @@ pub use marks_bleed::{DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, MARK_MEMBERS, MA
 pub use pdf::check_export_pdf;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use pdf::pdf_export;
+pub(crate) use pdf::{PrintPdf, flatten_settings, options_for, output_param, pdf_to_analyze, print_pdf};
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use pdf::{PrintPdf, all_hidden, document_options, pdf_report_with};
+pub(crate) use pdf::{all_hidden, document_options, pdf_report_with};
 pub(crate) use pdf::{
     all_spots_param, check_export_options, check_pdf_options, content_warnings, export_guidance, page_counts, pages_param, pdf_report,
     with_their_spreads,
 };
-pub(crate) use pdf::{flatten_settings, options_for, output_param, pdf_to_analyze, print_pdf};
 pub(crate) use pdf_job::page_limit;
 pub use pdf_job::{export_pdf_files, oversized_pages};
 pub(crate) use pdf_options::{refuse_file_export_only, refuse_for_print};

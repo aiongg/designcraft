@@ -219,7 +219,7 @@ pub struct Print {
 
 /// Spread `si` as Export PDF prints it with `print`: one page for the spread, with the document bleed, without printer's
 /// marks. With the area the page covers.
-fn printed(doc: &Document, cache: &Cache, si: usize, print: &Print) -> Result<(Rect, crate::cmd::export::PrintPdf)> {
+fn printed(doc: &Document, cache: &Cache, si: usize, print: &Print) -> Result<(Rect, crate::cmd::PrintPdf)> {
     let missing = || EngineError::Other(format!("spread {si} does not exist"));
     let sp = doc.spreads.get(si).ok_or_else(missing)?;
     let first = doc.first_page_of_spread(si);
