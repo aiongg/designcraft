@@ -127,6 +127,14 @@ impl Fonts {
         }
     }
 
+    /// The choice as the Download menu names it.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Subset => "Subset",
+            Self::Complete => "Complete",
+        }
+    }
+
     /// The share of a font's glyphs (percent) above which the PDF embeds all of them.
     pub(crate) fn subset_percent(self) -> f64 {
         match self {

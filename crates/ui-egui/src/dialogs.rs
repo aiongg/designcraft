@@ -58,7 +58,6 @@ pub(crate) mod table_style_forms;
 pub(crate) mod text_forms;
 pub use options::{open_color_group_options, open_layer_options, open_swatch_options};
 pub use print_dialog::open_print;
-pub(crate) use print_dialog::print_params;
 pub(crate) use table_forms::{
     default_style_dialog, open_alternating_fills, open_alternating_strokes, open_insert_tracks, open_table_options, open_with_default_style,
 };

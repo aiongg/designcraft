@@ -4,7 +4,7 @@ use super::super::table_layout_kit as kit;
 use super::{print_params, print_seed, settings::stored_form};
 use crate::DesignApp;
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::{Value, json};
 
 const BUTTON: &[Role] = &[Role::Button];
@@ -61,9 +61,11 @@ fn print_edits_the_draft_and_shows_a_refusal() {
     kit::type_and_commit_named_like(&mut h, "Weight", 0, "0.5 pt");
     kit::type_and_commit_named_like(&mut h, "Offset", 0, "8 pt");
     go(&mut h, "Output");
-    kit::click(&mut h, CHECK, "Print in grayscale", 0);
+    kit::pick_named_like(&mut h, "Color", 0, "Composite Gray");
+    kit::click(&mut h, CHECK, "Text As Black", 0);
     kit::pick_named_like(&mut h, "Standard", 0, "PDF/X-4");
     kit::pick_named_like(&mut h, "Transparency Flattener", 0, "Medium Resolution");
+    go(&mut h, "Graphics");
     kit::click(&mut h, CHECK, "Compress images", 0);
 
     let d = kit::draft(&h);
@@ -72,7 +74,7 @@ fn print_edits_the_draft_and_shows_a_refusal() {
         ("2".to_owned(), "range".to_owned(), "1-3".to_owned(), "odd".to_owned(), true, "exact".to_owned())
     );
     assert_eq!(d.s("duplex"), "shortEdge");
-    assert!(d.b("grayscale"));
+    assert_eq!((d.s("colorMode"), d.b("textAsBlack")), ("gray".to_owned(), true));
     assert_eq!(
         (d.b("bleed"), d.b("marksCrop"), d.b("marksBleed"), d.b("marksPageInfo"), d.s("standard"), d.s("flatten"), d.b("compressImages")),
         (true, true, false, true, "x4".to_owned(), "medium".to_owned(), true)
@@ -83,7 +85,8 @@ fn print_edits_the_draft_and_shows_a_refusal() {
     assert_eq!(params["reverseOrder"], true);
     assert_eq!(params["scaling"], "exact");
     assert_eq!(params["duplex"], "shortEdge");
-    assert_eq!(params["grayscale"], true);
+    assert_eq!((&params["colorMode"], &params["textAsBlack"]), (&json!("gray"), &json!(true)));
+    assert!(params.get("grayscale").is_none(), "one key names the colour mode");
     assert_eq!(params["marks"], json!({"crop": true, "bleed": false, "pageInfo": true, "weight": 0.5, "offset": 8.0}));
     assert_eq!(params["bleed"], true);
     assert_eq!(params["standard"], "x4");
@@ -243,7 +246,17 @@ fn stored_settings_survive_the_dialog() {
         ("collate", &[json!(true), json!(false)]),
         ("duplex", &[json!("default"), json!("off"), json!("longEdge"), json!("shortEdge")]),
         ("scaling", &[json!("shrinkToFit"), json!("exact")]),
-        ("grayscale", &[json!(false), json!(true)]),
+        ("colorMode", &[json!("unchanged"), json!("gray"), json!("rgb"), json!("cmyk")]),
+        ("textAsBlack", &[json!(false), json!(true)]),
+        (
+            "colorManagement",
+            &[
+                json!({"handling": "app"}),
+                json!({"handling": "printer"}),
+                json!({"handling": "app", "preserveRgb": true}),
+                json!({"handling": "app", "preserveRgb": true, "preserveCmyk": true}),
+            ],
+        ),
         ("sequence", &[json!("all"), json!("odd"), json!("even")]),
         ("reverseOrder", &[json!(false), json!(true)]),
         ("bleed", &[json!(false), json!(true)]),
@@ -260,6 +273,12 @@ fn stored_settings_survive_the_dialog() {
         ("standard", &[json!("none"), json!("x1a"), json!("x4")]),
         ("flatten", &[json!(false), json!("high"), json!("low"), json!(150)]),
         ("compressImages", &[json!(false), json!(true)]),
+        ("sendData", &[json!("all"), json!("optimized"), json!("proxy"), json!("none")]),
+        ("outputResolution", &[json!(72), json!(1200.5)]),
+        ("fonts", &[json!("subset"), json!("complete")]),
+        ("asBitmap", &[json!(false), json!(true)]),
+        ("bitmapResolution", &[json!(150), json!(600)]),
+        ("pagesPerJob", &[json!(1), json!(25)]),
         ("compression", &[json!({"color": {"downsample": "bicubic", "ppi": 150}})]),
         ("tagged", &[json!(true)]),
     ];
@@ -391,4 +410,140 @@ fn the_summary_lists_the_draft() {
     kit::click(&mut h, CHECK, "Crop Marks", 0);
     go(&mut h, "Summary");
     assert!(says(&h, "no bleed"));
+}
+
+/// Whether the check box named `label` takes no input.
+fn check_disabled(h: &egui_kittest::Harness<'_, DesignApp>, label: &str) -> bool {
+    h.get_by_role_and_label(Role::CheckBox, label).accesskit_node().is_disabled()
+}
+
+/// A printer profile belongs to a composite mode: Color Management says why it takes none, takes one once the mode
+/// converts, and the document keeps the mode and its profile together.
+#[test]
+fn a_printer_profile_goes_with_its_color_mode() {
+    let press = designcraft_color::cms::GENERIC_CMYK;
+    let mut app = kit::app(1, false);
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    go(&mut h, "Color Management");
+    assert!(picker_disabled(&h, "Printer Profile"));
+    assert!(says(&h, "Pick Composite RGB or Composite CMYK"));
+
+    go(&mut h, "Output");
+    kit::pick_named_like(&mut h, "Color", 0, "Composite CMYK");
+    go(&mut h, "Color Management");
+    assert!(!picker_disabled(&h, "Printer Profile"));
+    assert!((check_disabled(&h, "Preserve RGB Numbers"), check_disabled(&h, "Preserve CMYK Numbers")) == (true, false));
+    assert!(says(&h, "converted twice"));
+    kit::pick_named_like(&mut h, "Printer Profile", 0, press);
+    kit::click(&mut h, CHECK, "Preserve CMYK Numbers", 0);
+    let management = json!({"handling": "app", "profile": press, "preserveCmyk": true});
+    assert_eq!(print_params(kit::draft(&h))["colorManagement"], management);
+    kit::click(&mut h, BUTTON, "Save", 0);
+    assert_eq!(stored(h.state_mut())["colorManagement"], management);
+
+    crate::dialogs::open_print(h.state_mut());
+    kit::steps(&mut h, 3);
+    let d = kit::draft(&h);
+    assert!(d.s("status").is_empty(), "every stored colour is used: {}", d.s("status"));
+    assert_eq!((d.s("colorMode"), d.s("printerProfile"), d.b("preserveCmyk")), ("cmyk".to_owned(), press.to_owned(), true));
+
+    // With the printer converting, the profile stays in its field but not in the job.
+    go(&mut h, "Color Management");
+    kit::pick_named_like(&mut h, "Color Handling", 0, "Let Printer Determine Colors");
+    assert!(picker_disabled(&h, "Printer Profile") && check_disabled(&h, "Preserve CMYK Numbers"));
+    assert!(!says(&h, "converted twice"));
+    let d = kit::draft(&h);
+    assert_eq!(d.s("printerProfile"), press);
+    assert_eq!(print_params(d)["colorManagement"], json!({"handling": "printer"}));
+}
+
+/// Settings kept in the older form open as Composite Gray, and a colour mode the PDF standard can't hold keeps the
+/// dialog open on Output with the reason.
+#[test]
+fn old_gray_opens_and_a_ruled_out_mode_is_refused() {
+    let mut app = kit::app(1, false);
+    app.run("document.outputSettings", json!({"kind": "print", "settings": {"grayscale": true}})).unwrap();
+    crate::dialogs::open_print(&mut app);
+    let d = app.ui.dialog.as_mut().unwrap();
+    assert_eq!(d.s("colorMode"), "gray");
+    d.fields.insert("colorMode".into(), json!("rgb"));
+    d.fields.insert("standard".into(), json!("x4"));
+    d.fields.insert("save".into(), json!(true));
+    assert!(crate::dialogs::confirm(&mut app).is_err());
+    let d = app.ui.dialog.as_mut().expect("the dialog stays open");
+    assert_eq!(d.s("section"), "output");
+    assert!(d.s("status").contains("PDF/X"), "{}", d.s("status"));
+    d.fields.insert("standard".into(), json!("none"));
+    d.fields.insert("save".into(), json!(true));
+    crate::dialogs::confirm(&mut app).unwrap();
+    let kept = stored(&mut app);
+    assert_eq!(kept["colorMode"], "rgb");
+    assert!(kept.get("grayscale").is_none(), "stored in the new form: {kept}");
+}
+
+/// With alternate layouts, Print each of them unless the ticks say otherwise: the ticks shown are the ones that print.
+#[test]
+fn every_layout_prints_until_one_is_unticked() {
+    let mut app = kit::app(2, false);
+    app.run("layout.createAlternate", json!({"name": "Wide", "width": 900, "height": 600})).unwrap();
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    kit::click(&mut h, RADIO, "Layouts:", 0);
+    let all = print_params(kit::draft(&h))["layouts"].clone();
+    assert!(all.as_array().is_some_and(|names| names.len() == 2 && names.contains(&json!("Wide"))), "{all}");
+    kit::click(&mut h, CHECK, "Wide", 0);
+    let left = print_params(kit::draft(&h))["layouts"].clone();
+    assert!(left.as_array().is_some_and(|names| names.len() == 1 && !names.contains(&json!("Wide"))), "{left}");
+}
+
+/// Refresh replaces a queue the system no longer has, says so, and drops what was chosen for it; choosing another printer
+/// drops it too.
+#[test]
+fn a_printer_that_is_gone_is_replaced_with_its_choices() {
+    let mut app = kit::app(1, false);
+    let mut d = crate::dialogs::Dialog::new("print", json!({"printer": "No such queue", "media": "A4", "driverOptions": {"Tray": "Two"}}));
+    super::host::refresh(&mut app, &mut d);
+    assert_ne!(d.s("printer"), "No such queue");
+    assert!(d.fields.contains_key("printers"));
+    assert!(d.s("status").contains("No such queue"), "{}", d.s("status"));
+    assert!(!d.fields.contains_key("media") && !d.fields.contains_key("driverOptions"));
+
+    d.fields.insert("media".into(), json!("A4"));
+    d.set_field("printer", json!("New queue"));
+    assert!(!d.fields.contains_key("media"), "a paper belongs to the queue it was picked for");
+}
+
+/// Output Resolution takes input only for the choice that uses it, and the dialog says so; page groups with collated
+/// copies keep the dialog open until Collate is off.
+#[test]
+fn graphics_and_page_groups_follow_the_choices_they_depend_on() {
+    let mut app = kit::app(5, false);
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    let disabled = |h: &egui_kittest::Harness<'_, DesignApp>| {
+        let mut found = h.query_all_by_label_contains("Output Resolution").filter(|node| kit::FIELD.contains(&node.accesskit_node().role()));
+        found.next().expect("the Output Resolution field").accesskit_node().is_disabled()
+    };
+    go(&mut h, "Graphics");
+    assert!(disabled(&h) && says(&h, "applies to Optimized Subsampling"));
+    kit::pick_named_like(&mut h, "Send Data", 0, "Optimized Subsampling");
+    assert!(!disabled(&h) && !says(&h, "applies to Optimized Subsampling"));
+    assert_eq!(print_params(kit::draft(&h))["sendData"], "optimized");
+
+    go(&mut h, "Advanced");
+    kit::click(&mut h, CHECK, "Split into jobs of", 0);
+    kit::steps(&mut h, 2);
+    let draft = |h: &mut egui_kittest::Harness<'_, DesignApp>, key: &str, value: Value| {
+        h.state_mut().ui.dialog.as_mut().unwrap().fields.insert(key.into(), value);
+        kit::steps(h, 3);
+    };
+    let refusal = |h: &egui_kittest::Harness<'_, DesignApp>| super::refusal(kit::draft(h)).map(|(section, _)| section.id);
+    assert_eq!(refusal(&h), None, "one copy has nothing to collate");
+    draft(&mut h, "copies", json!(2));
+    assert_eq!(refusal(&h), Some("advanced"));
+    assert!(says(&h, "Turn Collate off"));
+    draft(&mut h, "collate", json!(false));
+    assert_eq!(refusal(&h), None);
+    assert_eq!(print_params(kit::draft(&h))["pagesPerJob"], 10);
 }

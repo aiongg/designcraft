@@ -209,6 +209,8 @@ fn hidden_spreads_are_left_out_before_odd_pages_are_counted() {
     let heights: Vec<_> = designcraft_render::pdf_page_sizes(&sent[0]).unwrap().into_iter().map(|(_, h)| (h / 100.0).round()).collect();
     assert_eq!(heights, [1.0, 4.0, 6.0], "pages 1, 2, 4, 5 and 6 show");
     assert_eq!(result["skippedHidden"], 1);
+    let summary = s.execute("file.printSummary", &json!({"sequence": "odd"})).unwrap();
+    assert!(summary.to_string().contains(r#""key":"pages","label":"Pages","value":"3""#), "{summary}");
     let refused = print_with_backend(&mut s, &json!({"pages": "3"}), None, |_, _| panic!("nothing to spool")).unwrap_err().to_string();
     assert!(refused.contains("every page of the range is on a hidden spread"), "{refused}");
 }

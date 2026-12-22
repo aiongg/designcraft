@@ -1,6 +1,7 @@
 //! `file.print`: the PDF of each job, then its submission to the spooler.
 
 use designcraft_doc::Document;
+use designcraft_pdf::PdfOptions;
 use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
@@ -25,12 +26,9 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
         let d = &s.doc()?.doc;
         let opts = export::options(p, d.page_count())?;
         let order = PageOrder::parse("file.print", p, opts.spreads)?;
-        let job_pages = order.job_pages(d, opts.pages.as_deref())?;
         let job = build_job("file.print", p, String::new(), craft_print::backend())?;
         check(p, &job)?;
-        if job_pages.all_hidden() {
-            return Err(bad("file.print", ALL_HIDDEN));
-        }
+        visible_jobs(d, p, &opts, &order)?;
         Err(bad("file.print", "printing isn't available on the web: export a PDF and print it"))
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -39,16 +37,16 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// What [`check`] reads.
 #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "nothing prints on the web"))]
-struct Checked {
+pub(super) struct Checked {
     /// The resolution to print pages as bitmaps at, if they are.
-    bitmap: Option<f64>,
+    pub(super) bitmap: Option<f64>,
     /// The most pages a job may hold, if set.
-    per_job: Option<usize>,
-    separation: Separation,
+    pub(super) per_job: Option<usize>,
+    pub(super) separation: Separation,
 }
 
 /// Checks the keys that depend on each other or on the rest of `job`.
-fn check(p: &Value, job: &craft_print::Job) -> Result<Checked> {
+pub(super) fn check(p: &Value, job: &craft_print::Job) -> Result<Checked> {
     let bitmap = bitmap::resolution("file.print", p)?;
     if bitmap.is_some() {
         bitmap::check_mode("file.print", color::ColorMode::resolve("file.print", p)?)?;
@@ -111,21 +109,9 @@ pub(super) fn print_with_backend(
         let driver_settings = driver_settings.filter(|settings| base_job.printer.as_deref() == Some(settings.printer()));
         craft_print::Job { driver_settings, ..base_job }
     };
-    let jobs = jobs(d, p)?;
-    // The visible pages of each job in print order, in groups of `pagesPerJob`. A layout with
-    // none is left out.
-    let mut parts = Vec::new();
-    let mut skipped_hidden = 0;
-    for (title, pages) in jobs {
-        let job = order.job_pages(d, pages.as_deref().or(opts.pages.as_deref()))?;
-        skipped_hidden += job.skipped;
-        if !job.all_hidden() {
-            parts.extend(groups::split(d, title, job.pages, per_job, opts.spreads));
-        }
-    }
-    if parts.is_empty() && skipped_hidden > 0 {
-        return Err(bad("file.print", ALL_HIDDEN));
-    }
+    // In groups of `pagesPerJob`.
+    let (jobs, skipped_hidden) = visible_jobs(d, p, &opts, &order)?;
+    let parts: Vec<_> = jobs.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let ink_doc = colors.document(d);
     let inks = separation.inks("file.print", &ink_doc)?;
@@ -134,7 +120,7 @@ pub(super) fn print_with_backend(
     let mut pictures = Pictures { doc: d, maker, bitmap, spreads: opts.spreads, dry, bitmap_pages: Vec::new(), plate_pages: Vec::new() };
     let mut out = Value::Null;
     let (mut total_pages, mut total_bytes) = (0usize, 0usize);
-    let (mut titles, mut warnings) = (Vec::new(), colors.warnings());
+    let (mut titles, mut warnings) = (Vec::new(), colors.warnings().into_iter().map(str::to_owned).collect::<Vec<_>>());
     // Every job's PDF first, so a failing one sends nothing.
     let mut ready = Vec::new();
     let mut replaced = 0;
@@ -302,9 +288,30 @@ impl Pictures<'_> {
     }
 }
 
+/// Jobs by title, with their 0-based pages (`None`: every page the parameters name).
+type JobList = Vec<(String, Option<Vec<usize>>)>;
+
+/// [`jobs`] with each one's visible pages in print order, and how many pages were left out because their spread is
+/// hidden. A layout with none left is no job; a print with none left is refused.
+pub(super) fn visible_jobs(d: &Document, p: &Value, opts: &PdfOptions, order: &PageOrder) -> Result<(JobList, usize)> {
+    let mut out = Vec::new();
+    let mut skipped = 0;
+    for (title, pages) in jobs(d, p)? {
+        let job = order.job_pages(d, pages.as_deref().or(opts.pages.as_deref()))?;
+        skipped += job.skipped;
+        if !job.all_hidden() {
+            out.push((title, job.pages));
+        }
+    }
+    if out.is_empty() && skipped > 0 {
+        return Err(bad("file.print", ALL_HIDDEN));
+    }
+    Ok((out, skipped))
+}
+
 /// The jobs `p` asks for: each one's title and its 0-based pages (`None`: the pages `p` names). `layouts` prints their
 /// pages, in one job or a job each.
-pub(super) fn jobs(d: &Document, p: &Value) -> Result<Vec<(String, Option<Vec<usize>>)>> {
+fn jobs(d: &Document, p: &Value) -> Result<JobList> {
     Ok(match p.get("layouts") {
         None | Some(Value::Null) => vec![(d.title.clone(), None)],
         Some(v) => {

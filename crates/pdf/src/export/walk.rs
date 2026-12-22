@@ -1,4 +1,4 @@
-use super::common::{TagEntry, blend, norm, rects_overlap, solid_fill, tf, to_path};
+use super::common::{TagEntry, blend, device, norm, rects_overlap, solid_fill, tf, to_path};
 use super::graphics::draw_coverage;
 use super::pipeline::{drawn_children, item_exported, layer_exported, shown_parent_items};
 use super::*;

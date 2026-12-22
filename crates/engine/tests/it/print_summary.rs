@@ -45,3 +45,36 @@ fn the_summary_and_the_dry_run_agree() {
     }
     assert!(refused > 0);
 }
+
+/// The colour lines are the job's: the same mode, profile and refusals as the dry run, and its warnings.
+#[test]
+fn the_summary_names_the_colors_the_job_prints_in() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    let press = designcraft_color::cms::GENERIC_CMYK;
+    for (p, mode) in [
+        (json!({"grayscale": true}), "Composite Gray"),
+        (json!({"colorMode": "rgb"}), "Composite RGB"),
+        (json!({"colorMode": "cmyk", "textAsBlack": true}), "Composite CMYK"),
+        (json!({"colorMode": "cmyk", "colorManagement": {"profile": press}}), "Composite CMYK"),
+    ] {
+        let summary = s.execute("file.printSummary", &p).unwrap();
+        let mut dry = p.clone();
+        dry["dryRun"] = json!(true);
+        let job = s.execute("file.print", &dry).unwrap();
+        assert_eq!(value(&summary, "output", "colorMode"), mode);
+        if let Some(profile) = job["colour"]["destination"].as_str() {
+            assert_eq!(value(&summary, "colorManagement", "printerProfile"), profile, "{p}");
+        }
+        for warning in summary["warnings"].as_array().unwrap() {
+            assert!(job["warnings"].as_array().unwrap().contains(warning), "{warning} of {p}");
+        }
+        assert!(!summary["warnings"].as_array().unwrap().is_empty(), "converting twice is warned of: {p}");
+    }
+    for refused in [json!({"colorMode": "cmyk", "standard": "a2b"}), json!({"colorManagement": {"profile": press}})] {
+        let mut dry = refused.clone();
+        dry["dryRun"] = json!(true);
+        let (summary, job) = (s.execute("file.printSummary", &refused).unwrap_err(), s.execute("file.print", &dry).unwrap_err());
+        assert_eq!(summary.to_string(), job.to_string());
+    }
+}

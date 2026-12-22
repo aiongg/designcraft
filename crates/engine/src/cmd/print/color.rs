@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use designcraft_color::cms::{self, ProfileKind};
 use designcraft_doc::Document;
-use designcraft_pdf::{ColorConversion, DOCUMENT_CMYK, Standard};
+use designcraft_pdf::{ColorConversion, DOCUMENT_CMYK, PdfOptions, Standard};
 use serde_json::{Map, Value, json};
 
 use super::bool_opt;
@@ -23,6 +23,8 @@ mod tests;
 /// Said in the job's warnings and in the Print dialog when DesignCraft converts the colours.
 pub const DOUBLE_CONVERSION: &str =
     "DesignCraft converts the colors. Turn off color management in the printer's own settings, or colors are converted twice.";
+/// The job warning for grey pages.
+const GRAY_PAGES: &str = "Composite Gray prints each page as an image, placed graphics included.";
 
 /// `colorMode`: what the sent pages' colours are written as.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -115,7 +117,7 @@ pub(crate) struct ColorPlan {
     /// The printer profile by name; `None` is Same as Source.
     profile: Option<String>,
     /// The mode's own colours keep their numbers.
-    preserve: bool,
+    pub(crate) preserve: bool,
     /// The job's All Spots to Process; `None` takes the document's.
     all_spots: Option<bool>,
     /// The pages are made from plates, so the PDF keeps its inks and overprint until then.
@@ -205,6 +207,12 @@ impl ColorPlan {
         self.converted().filter(|_| !self.from_plates)
     }
 
+    /// The conversion of the pages sent and its destination, for a job whose PDF is written with `opts`.
+    pub(crate) fn written<'a>(&'a self, opts: &'a PdfOptions) -> (ColorConversion, &'a str) {
+        let mixed = self.converted().filter(|_| self.from_plates);
+        mixed.unwrap_or((opts.output.conversion, opts.output.destination.as_str()))
+    }
+
     /// The CMYK profile a picture of the plates is written in, and whether the press's numbers stay
     /// as they are: when asked for, and when both are the same profile.
     #[cfg(not(target_arch = "wasm32"))]
@@ -242,6 +250,33 @@ impl ColorPlan {
             output.insert("destination".into(), json!(destination));
         }
         p
+    }
+
+    /// What the user should know about this job's colours before the pages are made.
+    pub(crate) fn warnings(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.converts_twice() {
+            out.push(DOUBLE_CONVERSION);
+        }
+        if self.mode == ColorMode::Gray {
+            out.push(GRAY_PAGES);
+        }
+        out
+    }
+
+    /// Whether DesignCraft converts the colours, so a printer that manages colour would convert
+    /// them again.
+    fn converts_twice(&self) -> bool {
+        self.handling == Handling::App && self.mode != ColorMode::Unchanged
+    }
+}
+
+/// The profile that `conversion` into `name` writes `doc`'s colours in; `None` without a conversion.
+pub(super) fn destination(doc: &Document, conversion: ColorConversion, name: &str) -> Option<String> {
+    match name.trim() {
+        _ if conversion == ColorConversion::None => None,
+        "" | DOCUMENT_CMYK => Some(cms::for_document(&doc.color_profiles).settings().cmyk.clone()),
+        name => Some(name.to_string()),
     }
 }
 
