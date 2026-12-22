@@ -37,7 +37,8 @@ pub use catalog::{SPLIT_IN_TWO_COLUMNS, TOOL_GROUPS, ToolInfo, tool_info};
 pub use layout::{CanvasLayout, SpreadSlot};
 pub use nav::ZoomTool;
 /// The exact text an IME commit types (see [`Tool::ime_commit`]).
-pub use text::{ime_commit_text, text_caret};
+pub use text::{caret_frame, ime_commit_text, text_caret};
+pub use thread::selected_message;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mods {

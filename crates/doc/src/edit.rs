@@ -846,6 +846,26 @@ impl Document {
         it.locked || self.layer(it.layer).is_some_and(|l| l.locked) || self.ancestor_locked(id)
     }
 
+    /// True if `id` is on a spread and shows there: neither it nor a group around it is hidden, no
+    /// group around it shows another of its states, and its layer is visible (a group's layer, for
+    /// what it holds).
+    pub fn is_shown(&self, id: ItemId) -> bool {
+        let Some(loc) = self.find(id) else { return false };
+        let Some(top) = self.spread(loc.spread).and_then(|sp| sp.items.get(loc.top())) else { return false };
+        if self.layer(top.layer).is_some_and(|l| !l.visible) {
+            return false;
+        }
+        let mut it: &Arc<Item> = top;
+        for &i in &loc.path[1..] {
+            let Some(next) = it.children().get(i) else { return false };
+            if it.hidden || !it.shown_children().any(|c| c.id == next.id) {
+                return false;
+            }
+            it = next;
+        }
+        !it.hidden
+    }
+
     /// True if a group around `id` is locked (the item's own lock and its layer's are not
     /// looked at): the lock `id` inherits.
     pub fn ancestor_locked(&self, id: ItemId) -> bool {

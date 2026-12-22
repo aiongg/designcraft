@@ -14,7 +14,7 @@
 use std::ops::{ControlFlow, Range};
 
 use designcraft_compose as compose;
-use designcraft_doc::{ItemId, SpreadRef, StoryId, TextSel};
+use designcraft_doc::{CellAddr, Document, ItemId, Selection, SpreadRef, StoryId, TextSel};
 use designcraft_geom::{Affine, Point, Rect, Vec2};
 use serde_json::json;
 
@@ -596,6 +596,33 @@ fn caret_line(cx: &ToolContext, ts: TextSel, pos: usize) -> Option<TextSeg> {
 pub fn text_caret(cx: &ToolContext) -> Option<(Point, Point)> {
     let ts = cx.selection.text?;
     caret_line(cx, ts, ts.focus)?.shown()
+}
+
+/// The text frame that shows the caret, or the first selected table cell: the one a click put it in
+/// while its text is still there, else the one its text is composed in, and for overset text the
+/// frame clicked last or the story's first. `None` with no text or cells selected.
+pub fn caret_frame(doc: &Document, cache: &compose::Cache, sel: &Selection) -> Option<ItemId> {
+    let ts = sel.text.or_else(|| {
+        let c = sel.cells?;
+        let cell = CellAddr { table: c.table, row: c.range.r0, col: c.range.c0 };
+        Some(TextSel { story: c.story, anchor: 0, focus: 0, frame: None, cell: Some(cell) })
+    })?;
+    let frames = &doc.story(ts.story)?.frames;
+    let clicked = ts.frame.filter(|f| frames.contains(f));
+    let cs = cache.get(doc, ts.story, None);
+    let composed = match ts.cell {
+        Some(c) => match c.footnote_id() {
+            Some(id) => compose::find_note(&cs, id).map(|(fi, _)| fi),
+            None => compose::find_cell_placed(&cs, c.table, c.row, c.col).map(|f| f.frame),
+        },
+        // Where one frame's text ends and the next one's starts, both show the caret.
+        None => cs
+            .frames
+            .iter()
+            .position(|f| Some(f.frame) == clicked && f.range.start <= ts.focus && ts.focus <= f.range.end)
+            .or_else(|| compose::caret(&cs, ts.focus).map(|c| c.0)),
+    };
+    composed.and_then(|fi| cs.frames.get(fi)).map(|f| f.frame).or(clicked).or_else(|| frames.first().copied())
 }
 
 /// Underlines under bytes `r` of the selection's text, in their frames' text space.

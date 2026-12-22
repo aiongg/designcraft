@@ -84,6 +84,7 @@ mod scripts;
 mod select;
 pub mod spelling;
 mod states;
+mod story_frames;
 mod strokes;
 mod style;
 pub mod table;
@@ -269,6 +270,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(path_type::specs());
         v.extend(qr::specs());
         v.extend(select::specs());
+        v.extend(story_frames::specs());
         v.extend(package::specs());
         v.extend(print::specs());
         v.extend(text::specs());

@@ -465,9 +465,26 @@ pub fn set_zoom(app: &mut DesignApp, z: f64) {
     zoom_at(app, rect.center(), z / cur);
 }
 
+/// Scroll to item `id` when no part of it is in view (keeps zoom).
+fn show_item(app: &mut DesignApp, id: designcraft_doc::ItemId) {
+    let Some(st) = app.session.active() else { return };
+    let Some((loc, it)) = st.doc.find(id).and_then(|l| st.doc.item_at(&l).map(|it| (l, it))) else { return };
+    let bounds = st.doc.parent_xf(&loc).transform_rect_bbox(it.bounds());
+    let Some(b) = st.canvas_layout().slot(loc.spread).map(|s| s.xf.transform_rect_bbox(bounds)) else { return };
+    let (Some(v), Some(rect)) = (app.view().filter(|v| v.fitted), app.canvas_rect) else { return };
+    let (w, h) = (rect.width() as f64 / v.zoom, rect.height() as f64 / v.zoom);
+    let in_view = b.x1 > v.origin.x && b.x0 < v.origin.x + w && b.y1 > v.origin.y && b.y0 < v.origin.y + h;
+    if !in_view {
+        go_to_spread_rect(app, loc.spread, bounds);
+    }
+}
+
 pub fn apply_view_request(app: &mut DesignApp, p: &Value) {
     if let Some(r) = p.get("showSpread").and_then(|v| serde_json::from_value::<SpreadRef>(v.clone()).ok()) {
         show_spread(app, r);
+    }
+    if let Some(id) = p.get("showItem").and_then(Value::as_u64) {
+        show_item(app, designcraft_doc::ItemId(id));
     }
     // Power Zoom (Hand tool, Alt-press): zoom out to the spread, aim a view-sized rectangle, zoom
     // back in where it was released.

@@ -105,10 +105,19 @@ impl DesignApp {
         match &r {
             Err(e) => {
                 // A refused break is said in the user's language.
-                self.status(if id == "text.insertBreak" { crate::i18n::tr(&self.ui.language, e).to_owned() } else { e.clone() });
+                let story_step = id.starts_with("select.") && id.ends_with("FrameInStory");
+                self.status(match e.strip_prefix(id).and_then(|e| e.strip_prefix(": ")).filter(|_| story_step) {
+                    // So is the refusal at the end of a story, without the command's id.
+                    Some(why) => crate::i18n::tr(&self.ui.language, why).to_owned(),
+                    None if id == "text.insertBreak" => crate::i18n::tr(&self.ui.language, e).to_owned(),
+                    None => e.clone(),
+                });
                 // A refused paste happens away from the keyboard focus: say it aloud too.
                 // A refused break leaves the text and the caret as they were, so nothing else tells of it.
-                if matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteInto" | "edit.pasteSvg" | "text.insertBreak") {
+                // At the end of a story nothing on the canvas changes, so the refusal is said too.
+                if matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteInto" | "edit.pasteSvg" | "text.insertBreak")
+                    || story_step
+                {
                     self.ui.status_announce = Some(self.ui.status.clone());
                 }
             }

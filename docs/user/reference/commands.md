@@ -3577,12 +3577,28 @@ How to read an entry:
 {} — the frontmost object on the spread (layers included)
 ```
 
+### `select.firstFrameInStory`
+
+**First Frame in Story** · menu: Object › Select · shortcut: `Cmd+Alt+Shift+PageUp`
+
+```text
+{} — as select.nextFrameInStory, the story's first frame that shows
+```
+
 ### `select.lastBelow`
 
 **Last Object Below** · menu: Object › Select · shortcut: `Cmd+Alt+Shift+[`
 
 ```text
 {} — the backmost object on the spread
+```
+
+### `select.lastFrameInStory`
+
+**Last Frame in Story** · menu: Object › Select · shortcut: `Cmd+Alt+Shift+PageDown`
+
+```text
+{} — as select.nextFrameInStory, the story's last frame that shows
 ```
 
 ### `select.nextAbove`
@@ -3601,12 +3617,28 @@ How to read an entry:
 {}
 ```
 
+### `select.nextFrameInStory`
+
+**Next Frame in Story** · menu: Object › Select · shortcut: `Cmd+Alt+PageDown`
+
+```text
+{} — selects the text frame the story of the selected text frame (or of the one the caret is in) goes on in; hidden frames are skipped, and after the last frame it is refused → {id, index: its place in the story's frames, from 0, count: how many frames the story has}
+```
+
 ### `select.nextInGroup`
 
 **Next Object in Group** · menu: Object › Select
 
 ```text
 {}
+```
+
+### `select.previousFrameInStory`
+
+**Previous Frame in Story** · menu: Object › Select · shortcut: `Cmd+Alt+PageUp`
+
+```text
+{} — as select.nextFrameInStory, the frame before
 ```
 
 ### `select.previousInGroup`

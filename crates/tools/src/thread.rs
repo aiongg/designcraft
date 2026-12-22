@@ -44,6 +44,19 @@ pub fn port_center(doc: &Document, layout: &CanvasLayout, id: ItemId, out: bool,
     Some(c + edge * (step.min(len / 2.0) / len))
 }
 
+/// What to say when `id` becomes the selected object: the [`Action::Status`](crate::Action::Status)
+/// text and its values. A threaded frame says its place in its story.
+pub fn selected_message(doc: &Document, id: ItemId) -> (String, Value) {
+    let item = doc.item(id);
+    let frames = item.and_then(Item::text_frame).and_then(|t| doc.story(t.story)).map(|s| s.frames.as_slice()).unwrap_or_default();
+    if frames.len() > 1
+        && let Some(at) = frames.iter().position(|f| *f == id)
+    {
+        return ("Frame {n} of {m} in story selected.".into(), json!({"n": at + 1, "m": frames.len()}));
+    }
+    (if item.is_some_and(Item::is_group) { "Group selected." } else { "Frame selected." }.into(), json!({}))
+}
+
 /// The port of a selected text frame under `p` (canvas): (frame, out port?).
 pub fn port_at(cx: &ToolContext, p: Point) -> Option<(ItemId, bool)> {
     let half = cx.tol(PORT_SIZE_PX / 2.0 + PORT_SLOP_PX);
