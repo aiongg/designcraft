@@ -1,16 +1,18 @@
 //! The Links panel and the canvas: the rows follow the canvas selection, and Go To Link shows a row's graphic there.
 
+use std::sync::Arc;
+
 use craft_behavior::DisplayOrder as _;
-use craft_ui_widgets::contract::{Politeness, announce};
 use designcraft_doc::{Content, Document, Item, ItemId, SpreadRef};
 use designcraft_engine::DocState;
 use serde_json::{Value, json};
 
 use super::LinkKey;
 use super::rows::Model;
+use super::state::LinksView;
 use crate::DesignApp;
 use crate::i18n::tr;
-use crate::list_select::DocKey;
+use crate::list_select::ListSelection;
 
 /// What is selected on the canvas, as the rows follow it: the items, the anchored object and the story holding the
 /// caret. Items and stories share one id counter. The caret's place is left out, so typing in a linked story doesn't
@@ -54,13 +56,20 @@ fn selected_rows(st: &DocState, model: &Model) -> Vec<LinkKey> {
     rows
 }
 
-/// Selects the rows of what is linked in the canvas selection when that has changed, or the row
-/// [`show_placement`](super::show_placement) asked for, and opens their groups. A canvas selection without linked
-/// content leaves the rows alone. Returns the row to scroll to: the first one in the list, which becomes the lead.
-pub(super) fn follow(app: &mut DesignApp, ctx: &egui::Context, doc: DocKey, model: &Model) -> Option<LinkKey> {
-    let st = app.session.active()?;
+/// What following the canvas asks of the list.
+#[derive(Debug, Default)]
+pub(super) struct Followed {
+    /// The row to scroll to: the first of the rows selected, which is the lead.
+    pub reveal: Option<LinkKey>,
+    /// What to announce.
+    pub say: Option<String>,
+}
+
+/// Selects in `list` the rows of what is linked in the canvas selection of `st` when that has changed, or the row
+/// [`show_placement`](super::show_placement) asked for, and opens their groups in `view`. A canvas selection without
+/// linked content leaves the rows alone.
+pub(super) fn follow(st: &DocState, view: &mut LinksView, list: &mut ListSelection<LinkKey>, model: &Model, lang: &str) -> Followed {
     let now = canvas_selection(st);
-    let view = app.ui.links_views.of(doc);
     let asked = view.show.take();
     let changed = view.followed.as_ref() != Some(&now);
     // The panel's first pass shows what is selected without saying it.
@@ -75,23 +84,16 @@ pub(super) fn follow(app: &mut DesignApp, ctx: &egui::Context, doc: DocKey, mode
     };
     view.followed = Some(now);
     if rows.is_empty() {
-        return None;
+        return Followed::default();
     }
     view.open.extend(rows.iter().filter_map(|key| model.group_of(*key)));
     let lines = model.lines(&view.open, 0.0);
     let first = rows.iter().copied().min_by_key(|key| lines.index_of(key).unwrap_or(usize::MAX));
-    let list = app.ui.lists.links.of(doc);
-    let moved = list.lead() != first.as_ref();
+    let news = list.lead() != first.as_ref() && asked.is_none() && !first_pass;
     list.set(rows);
     list.bound().lead = first;
-    if moved
-        && asked.is_none()
-        && !first_pass
-        && let Some(row) = first.and_then(|key| model.find(key))
-    {
-        announce(ctx, tr(&app.ui.language, "Selected link: {name}").replace("{name}", &row.name), Politeness::Polite);
-    }
-    first
+    let named = first.filter(|_| news).and_then(|key| model.find(key));
+    Followed { reveal: first, say: named.map(|row| tr(lang, "Selected link: {name}").replace("{name}", &row.name)) }
 }
 
 /// Whether the canvas had to change between the document's pages and the parent pages to show item `id`. The change
@@ -126,7 +128,7 @@ pub(crate) fn go_to_link(app: &mut DesignApp, key: LinkKey) {
     let doc = (st.uid, st.identity_epoch);
     let document = st.path.as_deref().map(std::path::Path::new);
     let values = designcraft_engine::cmd::preview_document_links(&st.doc, &app.session.cache, document);
-    let model = Model::new(&values, None, &app.ui.language);
+    let model = Model::new(&Arc::new(values), None, &app.ui.language);
     let key = model.current(key).unwrap_or(key);
     let row = model.find(key);
     let first = row.and_then(|row| row.uses.first()).copied();

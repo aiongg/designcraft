@@ -7,12 +7,11 @@ use craft_ui_widgets::menu::{Menu, MenuItem};
 use designcraft_doc::AssetId;
 use serde_json::{Value, json};
 
-use super::rows::{Model, Row, value_of};
+use super::rows::{Model, Row};
 use super::{LinkKey, navigate};
 use crate::DesignApp;
 use crate::dialogs::relink_forms;
 use crate::i18n::tr;
-use crate::list_select::DocKey;
 
 const CHOOSE: &str = "Choose a link.";
 const PART_OF_DOCUMENT: &str = "This graphic is part of the document: it has no file to update";
@@ -136,10 +135,13 @@ pub(crate) fn show(ui: &mut egui::Ui, parts: &[Part]) -> Option<Run> {
 /// The rows of the Links Panel Menu. The dock draws the menu apart from the panel, so they stand for the links the
 /// panel last listed; no file is asked again for them.
 pub(crate) fn panel_parts(app: &mut DesignApp) -> Vec<Part> {
-    let doc = app.session.active().map(|st| (st.uid, st.identity_epoch));
-    let values = doc.and_then(|doc| app.ui.links_views.get(doc)).map(|view| std::sync::Arc::clone(&view.listed)).unwrap_or_default();
-    let model = Model::new(&values, None, &app.ui.language);
-    Actions::of(app, doc, &values, &model).panel_menu()
+    let Some(doc) = app.session.active().map(|st| (st.uid, st.identity_epoch)) else {
+        return Actions::of(app, &[], None, &Model::default()).panel_menu();
+    };
+    let model = app.ui.links_views.get(doc).and_then(|view| view.model.clone()).unwrap_or_default();
+    let picked = app.ui.lists.links.of(doc);
+    let (keys, lead) = (picked.keys().to_vec(), picked.lead().copied());
+    Actions::of(app, &keys, lead, &model).panel_menu()
 }
 
 /// A selected row and what `links.list` says of its link.
@@ -155,9 +157,9 @@ struct Pick<'a> {
 }
 
 impl<'a> Pick<'a> {
-    fn of(row: &'a Row, values: &'a [Value]) -> Self {
+    fn of(row: &'a Row, model: &'a Model) -> Self {
         static UNLISTED: Value = Value::Null;
-        let value = value_of(values, row.key, row.asset).unwrap_or(&UNLISTED);
+        let value = model.value(row.key).unwrap_or(&UNLISTED);
         let status = value["status"].as_str().unwrap_or_default();
         let anchored =
             |item: u64| value["uses"].as_array().into_iter().flatten().any(|used| used["id"].as_u64() == Some(item) && used["anchored"] == true);
@@ -209,21 +211,14 @@ pub(crate) struct Actions<'a> {
 }
 
 impl<'a> Actions<'a> {
-    /// The actions for the rows of `model` selected in document `doc`, whose links `values` lists.
-    pub fn of(app: &mut DesignApp, doc: Option<DocKey>, values: &'a [Value], model: &'a Model) -> Self {
-        let (keys, lead) = match doc {
-            Some(doc) => {
-                let list = app.ui.lists.links.of(doc);
-                (list.keys().to_vec(), list.lead().copied())
-            }
-            None => (Vec::new(), None),
-        };
-        let picks: Vec<Pick<'a>> = keys.iter().filter_map(|key| model.find(*key)).map(|row| Pick::of(row, values)).collect();
+    /// The actions for the selected rows `keys` of `model`, in pick order, whose lead is `lead`.
+    pub fn of(app: &DesignApp, keys: &[LinkKey], lead: Option<LinkKey>, model: &'a Model) -> Self {
+        let picks: Vec<Pick<'a>> = keys.iter().filter_map(|key| model.find(*key)).map(|row| Pick::of(row, model)).collect();
         let lead = picks.iter().position(|pick| Some(pick.row.key) == lead).unwrap_or(picks.len().saturating_sub(1));
         Actions {
             picks,
             lead,
-            values,
+            values: model.values(),
             browser: in_browser(app),
             search_folder: app.ui.relink_search_folder,
             info_shown: app.ui.links_info_shown,

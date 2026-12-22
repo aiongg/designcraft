@@ -8,6 +8,7 @@ mod info;
 mod inspect;
 pub(crate) mod menu;
 mod navigate;
+mod pass;
 mod rows;
 mod state;
 mod table;
@@ -22,10 +23,11 @@ pub use state::{LinkKey, LinksViews, RowSize};
 /// Links: status (missing / modified / embedded), page and effective resolution of every placed
 /// graphic and linked text file, and what can be done with the selected ones.
 pub fn links_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
+    let measuring = pass::measuring(ui);
     // The installed runtime owns Escape and exposes it as an untaken window Cancel, so
     // egui's raw key_pressed no longer sees it. Give only our existing confirmation that
     // real event; never invent a key, bypass a popup, or confirm/replace the story here.
-    if app.ui.dialog.as_ref().is_some_and(|d| d.id == "updateLink") && !egui::Popup::is_any_open(ui.ctx()) {
+    if !measuring && app.ui.dialog.as_ref().is_some_and(|d| d.id == "updateLink") && !egui::Popup::is_any_open(ui.ctx()) {
         use craft_ui_widgets::runtime::keys::{Intent, with_window_intents};
         if with_window_intents(ui.ctx(), crate::i18n::is_rtl(&app.ui.language), |keys| keys.take(Intent::Cancel)) {
             crate::dialogs::cancel(app);
@@ -33,65 +35,78 @@ pub fn links_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
     }
     // The panel scrolls itself, so its height is known here: inside a scrolling body no height bounds it.
     let room = info::panel_room(ui);
+    let pass = pass::Pass::of(app, ui, room, measuring);
+    // The body can run several times in a pass, to measure it and then to show it, so it only reads the app.
+    let shared: &DesignApp = app;
     use craft_ui_widgets::contract::{Props as _, ShowContainer as _};
-    craft_ui_widgets::layout_components::Stack::new()
+    let mut shown = craft_ui_widgets::layout_components::Stack::new()
         .id_salt("links_panel_body")
         .fill_width()
         .scroll(craft_ui_widgets::contract::Scroll::vertical())
-        .show(ui, |ui, _| table::links_body(app, ui, room));
+        .show(ui, |ui, _| table::links_body(shared, &pass, ui, room));
+    // `settle` answers only when a run showed the body, and that run's outcome is the one `inner` holds.
+    let ran = shown.settle(|_, _| ()).is_some();
+    if ran && let Some(outcome) = shown.inner {
+        pass.finish(app, ui.ctx(), outcome);
+    }
 }
 
 /// The placed graphics and linked text files the Links panel lists, and whether their statuses could not be checked;
-/// `None` without a document.
-fn link_rows(app: &mut DesignApp, ui: &egui::Ui) -> Option<(std::sync::Arc<Vec<Value>>, bool)> {
+/// `None` without a document. A `measuring` run gets what is known so far.
+///
+/// Whether a linked file is still there and unchanged is asked of the file system, and a network path may take an
+/// operating-system timeout to answer: the links are listed from the document, and their statuses come from a check on
+/// a background worker.
+#[cfg(not(target_arch = "wasm32"))]
+fn link_rows(app: &mut DesignApp, ui: &egui::Ui, measuring: bool) -> Option<(std::sync::Arc<Vec<Value>>, bool)> {
     let details = info::details_wanted(app);
     let st = app.session.active()?;
-    // Whether a linked file is still there and unchanged is asked of the file system, and a
-    // network path may take an operating-system timeout to answer: native builds list the links
-    // from the document and take their statuses from a check on a background worker.
-    #[cfg(not(target_arch = "wasm32"))]
-    let refresh = {
-        let doc = std::sync::Arc::clone(&st.doc);
-        let snapshot = crate::links_worker::Snapshot {
-            key: crate::links_worker::Key::new(st.uid, &doc, st.path.as_deref()),
-            doc: std::sync::Arc::clone(&doc),
-            cache: std::sync::Arc::clone(&app.session.cache),
-            document: st.path.as_ref().map(std::path::PathBuf::from),
-            details,
-        };
-        let refresh = app.links_worker.rows(ui.ctx(), snapshot);
-        // A file the check read and found unchanged isn't read again, in this session or the next.
-        if !refresh.verified.is_empty() {
-            designcraft_engine::cmd::remember_link_files(&mut app.session, &doc, &refresh.verified);
-        }
-        refresh
+    let doc = std::sync::Arc::clone(&st.doc);
+    let snapshot = crate::links_worker::Snapshot {
+        key: crate::links_worker::Key::new(st.uid, &doc, st.path.as_deref()),
+        doc: std::sync::Arc::clone(&doc),
+        cache: std::sync::Arc::clone(&app.session.cache),
+        document: st.path.as_ref().map(std::path::PathBuf::from),
+        details,
     };
-    #[cfg(not(target_arch = "wasm32"))]
-    let rows = std::sync::Arc::clone(&refresh.values);
-    // Web builds have no filesystem to wait for: the list is refreshed at most twice a second.
-    #[cfg(target_arch = "wasm32")]
-    let rows = {
-        let key = egui::Id::unique("links_panel");
-        let now = ui.input(|i| i.time);
-        let rev = (st.uid, st.revision, details);
-        let cached: Option<(f64, (u64, u64, bool), Vec<Value>)> = ui.data(|d| d.get_temp(key));
-        match cached {
-            Some((at, r, rows)) if r == rev && now - at < 0.5 => rows,
-            _ => {
-                let rows =
-                    app.session.execute("links.list", &json!({"details": details})).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
-                ui.data_mut(|d| d.insert_temp(key, (now, rev, rows.clone())));
-                rows
-            }
-        }
+    let known = if measuring { app.links_worker.peek(&snapshot) } else { app.links_worker.rows(ui.ctx(), snapshot) };
+    // A file the check read and found unchanged isn't read again, in this session or the next.
+    if !known.verified.is_empty() {
+        designcraft_engine::cmd::remember_link_files(&mut app.session, &doc, &known.verified);
+    }
+    Some((known.values, known.unavailable))
+}
+
+/// [`link_rows`] in the browser, which has no file system to wait for: the list is made again at most twice a second.
+#[cfg(target_arch = "wasm32")]
+fn link_rows(app: &mut DesignApp, ui: &egui::Ui, measuring: bool) -> Option<(std::sync::Arc<Vec<Value>>, bool)> {
+    use std::sync::Arc;
+    /// When the rows were listed, for which state of which document, and the rows.
+    type Listed = (f64, (u64, u64, u64, bool), Arc<Vec<Value>>);
+    let details = info::details_wanted(app);
+    let st = app.session.active()?;
+    let of = (st.uid, st.identity_epoch, st.revision, details);
+    let memory = egui::Id::unique("links_panel");
+    let now = ui.input(|i| i.time);
+    let last: Option<Listed> = ui.data(|d| d.get_temp(memory));
+    if let Some((at, listed_of, rows)) = &last
+        && *listed_of == of
+        && (measuring || now - at < 0.5)
+    {
+        return Some((Arc::clone(rows), false));
+    }
+    if measuring {
+        return Some((Arc::new(designcraft_engine::cmd::preview_document_links(&st.doc, &app.session.cache, None)), false));
+    }
+    let listed = app.session.execute("links.list", &json!({"details": details}));
+    let fresh = listed.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    // What is made from the rows is kept while they are the same allocation.
+    let rows = match last {
+        Some((_, _, rows)) if *rows == fresh => rows,
+        _ => Arc::new(fresh),
     };
-    #[cfg(target_arch = "wasm32")]
-    let rows = std::sync::Arc::new(rows);
-    #[cfg(not(target_arch = "wasm32"))]
-    let unavailable = refresh.unavailable;
-    #[cfg(target_arch = "wasm32")]
-    let unavailable = false;
-    Some((rows, unavailable))
+    ui.data_mut(|d| d.insert_temp::<Listed>(memory, (now, of, Arc::clone(&rows))));
+    Some((rows, false))
 }
 
 /// Relink… on the desktop: asks for the new file of graphic `aid` (linked story `aid` when

@@ -442,19 +442,31 @@ impl State {
             self.structure = Some(Structure { key, _pin: Arc::downgrade(&snapshot.doc), rows });
             self.shown = None;
         }
-        let checked = self.checked.get(&key.uid);
-        let checked_at = checked.map(|checked| checked.finished);
+        let checked_at = self.checked.get(&key.uid).map(|checked| checked.finished);
         if let Some((at, rows)) = &self.shown
             && *at == checked_at
         {
             return Arc::clone(rows);
         }
         let document = self.structure.as_ref().map_or(&[][..], |structure| &structure.rows);
-        let same_bytes =
-            |id: AssetId| checked.is_some_and(|checked| checked.held.get(&id).copied() == snapshot.doc.assets.get(&id).map(|asset| asset.data.key()));
-        let rows = Arc::new(with_statuses(document, checked.map(|checked| checked.rows.as_slice()), same_bytes));
+        let rows = Arc::new(self.checked_rows(document, snapshot));
         self.shown = Some((checked_at, Arc::clone(&rows)));
         rows
+    }
+
+    /// The rows `document` of `snapshot` with what the latest check of it found.
+    fn checked_rows(&self, document: &[Value], snapshot: &Snapshot) -> Vec<Value> {
+        let checked = self.checked.get(&snapshot.key.uid);
+        let same_bytes =
+            |id: AssetId| checked.is_some_and(|checked| checked.held.get(&id).copied() == snapshot.doc.assets.get(&id).map(|asset| asset.data.key()));
+        with_statuses(document, checked.map(|checked| checked.rows.as_slice()), same_bytes)
+    }
+
+    /// The rows [`Self::rows`] would give now, for a run that only measures: it asks no file, takes no check's result
+    /// and keeps nothing.
+    pub(crate) fn peek(&self, snapshot: &Snapshot) -> Rows {
+        let values = self.shown_rows(snapshot.key).unwrap_or_else(|| Arc::new(self.checked_rows(&self.preview(snapshot), snapshot)));
+        Rows { values, unavailable: self.retry_at.is_some(), verified: Vec::new() }
     }
 
     /// The rows [`Self::rows`] last returned, when they were for the document state `key`; asks

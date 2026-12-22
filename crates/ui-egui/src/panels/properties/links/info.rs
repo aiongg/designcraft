@@ -1,7 +1,5 @@
 //! The Links panel's Link Info: what is known about the selected link, under the list.
 
-use std::sync::Arc;
-
 use craft_ui_widgets::contract::{Props as _, Scroll, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::{Divider, Picture, PictureSize, Shade, Text};
 use craft_ui_widgets::layout_components::Stack;
@@ -12,11 +10,12 @@ use egui::{Rect, pos2};
 use serde_json::Value;
 
 use super::columns::{self, Column};
-use super::rows::{LOW_PPI, LinkStatus, Model, Use, pair, ppi_text, size_text, text, time_text, uses_of, value_of};
+use super::pass::Listed;
+use super::rows::{LOW_PPI, LinkStatus, Use, pair, ppi_text, size_text, text, time_text, uses_of};
 use super::{LinkKey, proxy_thumb};
 use crate::DesignApp;
 use crate::i18n::{tr, tr_context};
-use crate::list_select::DocKey;
+use crate::list_select::{DocKey, ListSelection};
 
 /// The most of the panel's height the section takes.
 const SHARE: f32 = 0.45;
@@ -47,46 +46,43 @@ pub(super) fn details_wanted(app: &DesignApp) -> bool {
 
 /// The selected row the panel tells about: the lead, or the row picked last when the lead isn't selected.
 pub(crate) fn lead_link(app: &mut DesignApp, doc: DocKey) -> Option<LinkKey> {
-    let picked = app.ui.lists.links.of(doc);
+    lead_of(app.ui.lists.links.of(doc))
+}
+
+fn lead_of(picked: &ListSelection<LinkKey>) -> Option<LinkKey> {
     picked.lead().filter(|key| picked.contains(key)).or_else(|| picked.keys().last()).copied()
 }
 
-/// The section for the selected rows, in a panel `room` points high. Nothing while Link Information is off.
-pub(super) fn section(app: &mut DesignApp, ui: &mut egui::Ui, doc: DocKey, model: &Model, values: &[Value], room: f32) {
+/// The section for the rows `picked` in the list `listed`, in a panel `room` points high. Nothing while Link Information
+/// is off.
+pub(super) fn section(app: &DesignApp, ui: &mut egui::Ui, listed: &Listed, picked: &ListSelection<LinkKey>, room: f32, lang: &str) {
     if !app.ui.links_info_shown {
         return;
     }
-    let lang = app.ui.language.clone();
-    let count = app.ui.lists.links.of(doc).keys().len();
-    let lead = lead_link(app, doc);
+    let count = picked.keys().len();
     let top = ui.cursor().top();
     Divider::horizontal().id_salt("links_info_rule").show(ui);
-    let title = tr(&lang, "Link Information").to_owned();
+    let title = tr(lang, "Link Information").to_owned();
     ui.horizontal_wrapped(|ui| {
         Text::new(title.clone()).role(TypeRole::BodyStrong).show(ui);
         if count > 1 {
-            let picked = tr(&lang, "{n} links selected").replace("{n}", &count.to_string());
+            let picked = tr(lang, "{n} links selected").replace("{n}", &count.to_string());
             Text::new(picked).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
         }
     });
-    let shown = lead.and_then(|key| {
-        let asset = model.find(key)?.asset;
-        Some((key, asset, value_of(values, key, asset)?))
-    });
+    let shown = lead_of(picked).and_then(|key| Some((key, listed.model.find(key)?.asset, listed.model.value(key)?)));
     let Some((key, asset, value)) = shown else {
-        let hint = tr(&lang, "Select a link to see its details.").to_owned();
+        let hint = tr(lang, "Select a link to see its details.").to_owned();
         Text::new(hint).role(TypeRole::Caption).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
         return;
     };
-    let fields = groups(value, key, &lang);
-    let document = app.session.active().map(|st| Arc::clone(&st.doc));
-    let thumb = asset
-        .filter(|_| app.ui.links_thumb_info)
-        .zip(document)
-        .and_then(|(asset, document)| proxy_thumb(ui.ctx(), doc.0, &document, asset.0, f32::from(THUMB)));
+    let fields = groups(value, key, lang);
+    // Decoded in a measuring run too, once for both: whether it can be decides the layout.
+    let thumb =
+        asset.filter(|_| app.ui.links_thumb_info).and_then(|asset| proxy_thumb(ui.ctx(), listed.doc.0, &listed.document, asset.0, f32::from(THUMB)));
     let left = (room * SHARE - (ui.cursor().top() - top)).max(1.0);
     // Each row has a scroll position of its own, so another row's details start at the top.
-    Stack::new().id_salt(("links_info", doc, key)).fill_width().scroll(Scroll::vertical()).room_height(left).show(ui, |ui, _| {
+    Stack::new().id_salt(("links_info", listed.doc, key)).fill_width().scroll(Scroll::vertical()).room_height(left).show(ui, |ui, _| {
         if let Some(texture) = &thumb {
             let (id, size) = (texture.id(), texture.size_vec2());
             Picture::painter("", ThumbAspect::SQUARE, move |cx, slot| {

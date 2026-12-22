@@ -9,6 +9,7 @@ use designcraft_doc::{AssetId, Document, ItemId, StoryId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::rows::Model;
 use crate::DesignApp;
 use crate::list_select::DocKey;
 
@@ -90,8 +91,20 @@ pub struct LinksView {
     pub followed: Option<Vec<u64>>,
     /// A placement whose row the next pass selects and scrolls to ([`show_placement`]).
     pub show: Option<(AssetId, ItemId)>,
-    /// The `links.list` rows the panel last showed, for the panel menu, which the dock draws outside the panel.
-    pub listed: Arc<Vec<Value>>,
+    /// The rows the panel last showed, for its next pass and for the panel menu, which the dock draws outside the panel.
+    pub(super) model: Option<Arc<Model>>,
+}
+
+impl LinksView {
+    /// The rows made from the `links.list` values `values`, kept until the values, the sort or the language change.
+    pub(super) fn model(&mut self, values: &Arc<Vec<Value>>, lang: &str) -> Arc<Model> {
+        if let Some(kept) = self.model.as_ref().filter(|model| model.made_from(values, self.sort.as_ref(), lang)) {
+            return Arc::clone(kept);
+        }
+        let model = Arc::new(Model::new(values, self.sort.as_ref(), lang));
+        self.model = Some(Arc::clone(&model));
+        model
+    }
 }
 
 /// The Links panel of every open document. Session state, never saved.

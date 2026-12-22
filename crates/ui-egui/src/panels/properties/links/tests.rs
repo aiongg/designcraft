@@ -21,47 +21,65 @@ fn app() -> DesignApp {
     app
 }
 
-/// Relative sources in an unsaved document are refused before filesystem access. The SVG
-/// bytes and all document content are in memory; none of these fixtures writes a file.
+/// Puts a graphic named `name`, linked to `path` or embedded, in a new frame at `at`. The SVG bytes and all document
+/// content are in memory; none of these fixtures writes a file.
+fn add_graphic(app: &mut DesignApp, at: (u64, u64), name: &str, path: Option<&str>) -> (ItemId, AssetId) {
+    let (x, y) = at;
+    let item = ItemId(app.run("frame.create", json!({"rect": [x, y, x + 72, y + 72]})).unwrap()["id"].as_u64().unwrap());
+    let doc = Arc::make_mut(&mut app.session.doc_mut().unwrap().doc);
+    let asset = AssetId(doc.alloc());
+    doc.assets.insert(
+        asset,
+        Arc::new(Asset {
+            id: asset,
+            name: name.into(),
+            mime: "image/svg+xml".into(),
+            link: path.map(str::to_owned),
+            storage: if path.is_some() { Storage::Linked } else { Storage::Embedded },
+            data: AssetData::embedded(SVG.to_vec()),
+            pixels: Some((32, 32)),
+            ..Default::default()
+        }),
+    );
+    doc.item_mut(item).unwrap().content = Content::Graphic(Graphic {
+        transparency: Default::default(),
+        layer_options: None,
+        asset,
+        size: (72.0, 72.0),
+        xf: designcraft_geom::Affine::IDENTITY,
+        clip: None,
+        auto_fit: Default::default(),
+        fit_align: 4,
+        crop: [0.0; 4],
+        wrap: Default::default(),
+        fill: Default::default(),
+        color: None,
+    });
+    (item, asset)
+}
+
+/// Two linked graphics of one name and an embedded one. Relative sources in an unsaved document are refused before
+/// filesystem access.
 fn graphics() -> (DesignApp, Vec<ItemId>, Vec<AssetId>) {
     let mut app = app();
-    let mut items = Vec::new();
-    let mut assets = Vec::new();
-    for (index, path) in [Some("studio-a/photo.svg"), Some("studio-b/photo.svg"), None].into_iter().enumerate() {
-        let x = 72 + index * 100;
-        let item = ItemId(app.run("frame.create", json!({"rect": [x, 72, x + 72, 144]})).unwrap()["id"].as_u64().unwrap());
-        let doc = Arc::make_mut(&mut app.session.doc_mut().unwrap().doc);
-        let asset = AssetId(doc.alloc());
-        doc.assets.insert(
-            asset,
-            Arc::new(Asset {
-                id: asset,
-                name: if path.is_some() { "photo.svg" } else { "embedded.svg" }.into(),
-                mime: "image/svg+xml".into(),
-                link: path.map(str::to_owned),
-                storage: if path.is_some() { Storage::Linked } else { Storage::Embedded },
-                data: AssetData::embedded(SVG.to_vec()),
-                pixels: Some((32, 32)),
-                ..Default::default()
-            }),
-        );
-        doc.item_mut(item).unwrap().content = Content::Graphic(Graphic {
-            transparency: Default::default(),
-            layer_options: None,
-            asset,
-            size: (72.0, 72.0),
-            xf: designcraft_geom::Affine::IDENTITY,
-            clip: None,
-            auto_fit: Default::default(),
-            fit_align: 4,
-            crop: [0.0; 4],
-            wrap: Default::default(),
-            fill: Default::default(),
-            color: None,
-        });
-        items.push(item);
-        assets.push(asset);
-    }
+    let placed = [(72, "photo.svg", Some("studio-a/photo.svg")), (172, "photo.svg", Some("studio-b/photo.svg")), (272, "embedded.svg", None)]
+        .map(|(x, name, path)| add_graphic(&mut app, (x, 72), name, path));
+    let (items, assets) = placed.into_iter().unzip();
+    (app, items, assets)
+}
+
+/// The name of the graphic at `at` in [`many`].
+fn numbered(at: usize) -> String {
+    format!("{at:02}.svg")
+}
+
+/// A document with `count` embedded graphics, more than the list shows at once, and nothing selected. Their statuses
+/// are known without a look at any file.
+fn many(count: usize) -> (DesignApp, Vec<ItemId>, Vec<AssetId>) {
+    let mut app = app();
+    let placed = (0..count).map(|at| add_graphic(&mut app, (72 + 80 * (at as u64 % 5), 72 + 80 * (at as u64 / 5)), &numbered(at), None));
+    let (items, assets) = placed.collect::<Vec<_>>().into_iter().unzip();
+    app.run("selection.set", json!({"ids": []})).unwrap();
     (app, items, assets)
 }
 
@@ -595,6 +613,70 @@ fn ui_links_sort_headers_are_reached_and_pressed_by_keyboard() {
     panic!("Tab never reached the Name header: {:?}", rows(&h));
 }
 
+/// The announcements of the next `frames` frames.
+fn said(h: &mut Harness<'_, DesignApp>, frames: usize) -> Vec<String> {
+    let _ = craft_ui::runtime::frame::take_output(&h.ctx);
+    let mut said = Vec::new();
+    for _ in 0..frames {
+        frame(h, None);
+        said.extend(craft_ui::runtime::frame::take_output(&h.ctx).announcements);
+    }
+    said
+}
+
+/// The framework measures the panel before it shows it: what a pass takes only once must reach the pass that shows.
+#[test]
+fn links_the_row_of_a_graphic_selected_or_asked_for_elsewhere_is_scrolled_to() {
+    let (app, items, assets) = many(40);
+    let mut h = harness(app);
+    let doc = h.state().session.active().map(|st| (st.uid, st.identity_epoch)).unwrap();
+    let in_view = |h: &Harness<'_, DesignApp>, name: &str| {
+        let area: egui::Rect = h.ctx.data(|d| d.get_temp(pass::area_memory(doc))).unwrap();
+        let shown = |n: &egui_kittest::Node<'_>| n.accesskit_node().label().is_some_and(|label| label.starts_with(name));
+        h.query_all_by_role(Role::TreeItem).any(|n| shown(&n) && area.expand(0.5).contains_rect(n.rect()))
+    };
+    assert!(in_view(&h, &numbered(0)) && !in_view(&h, &numbered(30)), "the list is longer than its area: {:?}", rows(&h));
+    for (at, asked) in [(30, false), (3, true), (39, false), (20, true)] {
+        let name = numbered(at);
+        if asked {
+            show_placement(h.state_mut(), assets[at], items[at]);
+        } else {
+            h.state_mut().session.active_mut().unwrap().selection.items = vec![items[at]];
+        }
+        let said = said(&mut h, 4);
+        assert_eq!(picked(&h), [LinkKey::Asset(assets[at])]);
+        assert!(in_view(&h, &name), "{name} is not in {:?}", rows(&h));
+        // What asks for a row says so itself.
+        assert_eq!(said.iter().any(|text| text.contains(&name)), !asked, "{name}: {said:?}");
+    }
+}
+
+#[test]
+fn links_a_changed_summary_is_announced_but_not_the_first_one_of_a_document() {
+    let (mut app, items, _) = many(3);
+    app.session.active_mut().unwrap().selection.items = vec![items[1]];
+    let mut h = harness(app);
+    let about_links = |said: Vec<String>| said.into_iter().filter(|text| text.contains("link")).collect::<Vec<_>>();
+    // The output holds what was said since the harness opened.
+    let opening = craft_ui::runtime::frame::take_output(&h.ctx).announcements;
+    assert_eq!(about_links(opening), Vec::<String>::new());
+
+    h.state_mut().run("edit.clear", json!({"ids": [items[2].0]})).unwrap();
+    let changed = about_links(said(&mut h, 4));
+    assert!(changed.iter().any(|text| text.starts_with("2 links")), "{changed:?}");
+    assert_eq!(about_links(said(&mut h, 4)), Vec::<String>::new(), "once");
+
+    let app = h.state_mut();
+    app.run("file.new", json!({})).unwrap();
+    let (item, _) = add_graphic(app, (72, 72), "other.svg", None);
+    app.session.active_mut().unwrap().selection.items = vec![item];
+    assert_eq!(about_links(said(&mut h, 4)), Vec::<String>::new(), "another document");
+    assert_eq!(rows(&h).len(), 1);
+    h.state_mut().session.set_active(0);
+    assert_eq!(about_links(said(&mut h, 4)), Vec::<String>::new(), "back to the first one");
+    assert_eq!(rows(&h).len(), 2);
+}
+
 /// The rows say their status in words, the panel follows the canvas into a closed group, and its own Go To Link leaves
 /// the rows picked in it.
 #[test]
@@ -810,11 +892,9 @@ fn links_unlink_on_one_placement_leaves_the_others_linked() {
 }
 
 /// The row `id` of the menu for the rows `keys` of `values`, the last of which is the lead.
-fn entry(app: &mut DesignApp, values: &[Value], keys: &[LinkKey], id: &str) -> Entry {
-    let doc = app.session.active().map(|st| (st.uid, st.identity_epoch)).unwrap();
-    app.ui.lists.links.of(doc).set(keys.to_vec());
-    let model = Model::new(values, None, "");
-    let parts = Actions::of(app, Some(doc), values, &model).row_menu();
+fn entry(app: &DesignApp, values: &[Value], keys: &[LinkKey], id: &str) -> Entry {
+    let model = Model::new(&Arc::new(values.to_vec()), None, "");
+    let parts = Actions::of(app, keys, keys.last().copied(), &model).row_menu();
     let mut entries = parts.into_iter().flat_map(|part| match part {
         Part::Row(entry) => vec![entry],
         Part::Submenu(_, entries) => entries,
@@ -839,43 +919,43 @@ fn links_actions_say_what_they_take_what_they_skip_and_why_they_are_disabled() {
     let (free, anchored, story) = (LinkKey::Item(ItemId(11)), LinkKey::Item(ItemId(12)), LinkKey::Story(StoryId(5)));
 
     // One placement: Relink and Unlink are its own, Update the graphic's, and it says so.
-    assert_eq!(entry(&mut app, &values, &[free], "relink").run, Ok(Run::Relink(free, Some(AssetId(1)))));
-    let update = entry(&mut app, &values, &[free], "update");
+    assert_eq!(entry(&app, &values, &[free], "relink").run, Ok(Run::Relink(free, Some(AssetId(1)))));
+    let update = entry(&app, &values, &[free], "update");
     assert_eq!(update.run, Ok(Run::Update(json!({"asset": 1}))));
     assert!(update.explanation().is_some_and(|text| text.contains("twice.png")), "{update:?}");
     for id in ["relink", "unlink"] {
-        let refused = entry(&mut app, &values, &[anchored], id);
+        let refused = entry(&app, &values, &[anchored], id);
         assert!(refused.run.as_ref().is_err_and(|reason| reason.contains("anchored")), "{refused:?}");
     }
 
     // Several rows, text among them.
-    let update = entry(&mut app, &values, &[fine, twice, gone, story], "update");
+    let update = entry(&app, &values, &[fine, twice, gone, story], "update");
     assert_eq!(update.run, Ok(Run::Update(json!({"assets": [1], "stories": [5]}))));
     assert!(update.explanation().is_some_and(|text| text.contains("2 of the 4")), "{update:?}");
-    assert!(entry(&mut app, &values, &[fine, gone, pasted], "update").run.is_err());
-    let unlink = entry(&mut app, &values, &[fine, gone], "unlink");
+    assert!(entry(&app, &values, &[fine, gone, pasted], "update").run.is_err());
+    let unlink = entry(&app, &values, &[fine, gone], "unlink");
     assert_eq!(unlink.run, Ok(Run::Unlink { key: gone, ask: Some("gone.png".to_owned()) }), "only a preview would be kept");
 
     // Embed or Unembed goes by the lead and takes the graphics stored that way.
-    let embed = entry(&mut app, &values, &[pasted, gone, fine], "embed");
+    let embed = entry(&app, &values, &[pasted, gone, fine], "embed");
     assert!(matches!(&embed.run, Ok(Run::Command { id: "links.embed", params, .. }) if *params == json!({"asset": 2})), "{embed:?}");
-    assert_eq!(entry(&mut app, &values, &[fine, gone, pasted], "unembed").run, Ok(Run::Unembed(vec![4])));
+    assert_eq!(entry(&app, &values, &[fine, gone, pasted], "unembed").run, Ok(Run::Unembed(vec![4])));
 
     // An embedded graphic has no path to copy, and only a graphic has file information.
-    assert!(entry(&mut app, &values, &[pasted], "copy_full").run.is_err_and(|reason| reason.contains("no file path")));
-    let copy = entry(&mut app, &values, &[fine, story, pasted], "copy_full");
+    assert!(entry(&app, &values, &[pasted], "copy_full").run.is_err_and(|reason| reason.contains("no file path")));
+    let copy = entry(&app, &values, &[fine, story, pasted], "copy_full");
     assert!(copy.run.is_ok() && copy.explanation().is_some_and(|text| text.contains("1 of the 3")), "{copy:?}");
-    assert!(entry(&mut app, &values, &[fine, story], "file_info").run.is_err());
+    assert!(entry(&app, &values, &[fine, story], "file_info").run.is_err());
 
     // Relink to Folder looks for graphics.
-    assert!(entry(&mut app, &values, &[], "relink_folder").run.is_ok());
-    let refused = entry(&mut app, &values[4..], &[story], "relink_folder");
+    assert!(entry(&app, &values, &[], "relink_folder").run.is_ok());
+    let refused = entry(&app, &values[4..], &[story], "relink_folder");
     assert!(refused.run.is_err_and(|reason| reason == "No placed graphics."));
 
     // A browser hands over a file for a whole graphic only.
     app.services.open_async = Some(Box::new(|_| {}));
-    assert!(entry(&mut app, &values, &[free], "relink").run.is_err());
-    assert!(entry(&mut app, &values, &[twice], "relink").run.is_ok());
+    assert!(entry(&app, &values, &[free], "relink").run.is_err());
+    assert!(entry(&app, &values, &[twice], "relink").run.is_ok());
 }
 
 #[test]

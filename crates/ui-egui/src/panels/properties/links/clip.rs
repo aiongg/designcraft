@@ -1,5 +1,7 @@
 //! Copy Info: the paths of the selected links as text on the clipboard.
 
+use std::sync::Arc;
+
 use serde_json::{Value, json};
 
 use super::LinkKey;
@@ -54,17 +56,17 @@ fn picked_in_order(app: &mut DesignApp, doc: DocKey) -> Vec<LinkKey> {
 
 /// The links as the panel lists them; before it was shown, as the document alone gives them. No file is asked.
 #[cfg(not(target_arch = "wasm32"))]
-fn listed(app: &DesignApp) -> Vec<Value> {
-    let Some(st) = app.session.active() else { return Vec::new() };
+fn listed(app: &DesignApp) -> Arc<Vec<Value>> {
+    let Some(st) = app.session.active() else { return Arc::default() };
     let key = crate::links_worker::Key::new(st.uid, &st.doc, st.path.as_deref());
     if let Some(rows) = app.links_worker.shown_rows(key) {
-        return rows.to_vec();
+        return rows;
     }
     let document = st.path.as_deref().map(std::path::Path::new);
-    designcraft_engine::cmd::preview_document_links(&st.doc, &app.session.cache, document)
+    Arc::new(designcraft_engine::cmd::preview_document_links(&st.doc, &app.session.cache, document))
 }
 
 #[cfg(target_arch = "wasm32")]
-fn listed(app: &mut DesignApp) -> Vec<Value> {
-    app.session.execute("links.list", &json!({})).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()
+fn listed(app: &mut DesignApp) -> Arc<Vec<Value>> {
+    Arc::new(app.session.execute("links.list", &json!({})).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default())
 }

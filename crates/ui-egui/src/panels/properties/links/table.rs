@@ -7,26 +7,26 @@ use craft_behavior::{ColumnWidth, IconId, Selection};
 use craft_theme::variant::Tone;
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::contract::{
-    Bind, CollectionEvent, ColumnEvent, ColumnSpec, Politeness, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing, announce,
+    Bind, CollectionEvent, ColumnEvent, ColumnSpec, Lazy, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
 };
 use craft_ui_widgets::display::{Badge, Divider, Icon, Shade, Spinner, Text};
 use craft_ui_widgets::list::{CellStatus, ListRow, RowEvent, ThumbAspect, ThumbPoints, ThumbSize};
 use craft_ui_widgets::menu::{Menu, MenuItem};
 use craft_ui_widgets::primitives::IconSpec;
-use craft_ui_widgets::runtime::focus;
+use craft_ui_widgets::runtime::measure;
 use craft_ui_widgets::style::{DataColor, TypeRole, Variant};
 use craft_ui_widgets::table::Table;
-use designcraft_doc::Document;
+use designcraft_doc::{Document, StoryId};
 use egui::{Color32, Rect, pos2};
-use serde_json::{Value, json};
 
 use super::columns::{self, Column, next_sort};
 use super::menu::{self, Actions, Run};
+use super::pass::{self, Draft, LinkedStory, Listed, Outcome, Pass};
 use super::rows::{Line, LinkStatus, Model};
-use super::{LinkKey, RowSize, footer, info, link_rows, navigate, proxy_thumb};
+use super::{LinkKey, RowSize, footer, info, proxy_thumb};
 use crate::DesignApp;
 use crate::i18n::{tr, tr_context};
-use crate::list_select::{DocKey, NameSelect, SELECT_BY_NAME, applies, multi_table};
+use crate::list_select::{SELECT_BY_NAME, applies, multi_table};
 
 /// The room between a row's edges and its thumbnail, top and bottom together.
 const THUMB_PAD: f32 = 4.0;
@@ -34,75 +34,64 @@ const THUMB_PAD: f32 = 4.0;
 const NAME_MIN: f32 = 90.0;
 
 /// The panel under its keyboard handling: the linked stories, the list, its summary, the footer and the Link Info. `room`
-/// is the height of the panel.
-pub(super) fn links_body(app: &mut DesignApp, ui: &mut egui::Ui, room: f32) {
-    let lang = app.ui.language.clone();
-    linked_stories(app, ui, &lang);
-    let listed = link_rows(app, ui);
-    let doc = app.session.active().map(|st| (st.uid, st.identity_epoch));
-    let (Some((values, unavailable)), Some(doc)) = (listed, doc) else {
-        summary(ui, None, &Model::default(), &lang);
-        return;
+/// is the height of the panel. It runs to be measured and to be shown, so it has no effect of its own: what it changes
+/// or asks for is in what it returns.
+pub(super) fn links_body(app: &DesignApp, pass: &Pass, ui: &mut egui::Ui, room: f32) -> Outcome {
+    let lang = pass.lang.as_str();
+    let update_story = linked_stories(ui, pass.listed.as_ref().map(|listed| listed.doc.0), &pass.stories, lang);
+    let summary = |ui: &mut egui::Ui, empty: bool| {
+        let role = if empty { TypeRole::Body } else { TypeRole::Caption };
+        Text::new(pass.summary.clone()).role(role).shade(Shade::Muted).show(ui);
     };
-    if unavailable && !values.is_empty() {
-        Text::new(tr(&lang, "Link status is unavailable.").to_owned()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+    let Some(listed) = &pass.listed else {
+        summary(ui, true);
+        return Outcome { draft: None, update_story };
+    };
+    let model = &*listed.model;
+    let mut draft = listed.draft.clone();
+    if listed.unavailable && !model.values().is_empty() {
+        Text::new(tr(lang, "Link status is unavailable.").to_owned()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
     }
-    let view = app.ui.links_views.of(doc);
-    view.listed = Arc::clone(&values);
-    let model = Model::new(&values, view.sort.as_ref(), &lang);
-    keep_selection(app, doc, &model);
     if model.rows.is_empty() {
-        summary(ui, Some(doc), &model, &lang);
-        return;
+        summary(ui, true);
+        return Outcome { draft: Some(draft), update_story };
     }
-    let from_list = list(app, ui, doc, &values, &model);
-    summary(ui, Some(doc), &model, &lang);
+    let (from_list, actions) = list(app, ui, listed, &mut draft, lang);
+    summary(ui, false);
     ui.add_space(6.0);
-    let lead = app.ui.lists.links.of(doc).lead().copied();
-    let actions = Actions::of(app, Some(doc), &values, &model);
-    let from_footer = footer::show(ui, doc, lead, &actions);
-    info::section(app, ui, doc, &model, &values, room);
-    if let Some(run) = from_list.or(from_footer) {
-        menu::run(app, run);
-    }
+    let picked = draft.picked.of(listed.doc);
+    let from_footer = footer::show(ui, listed.doc, picked.lead().copied(), &actions);
+    info::section(app, ui, listed, picked, room, lang);
+    draft.run = from_list.or(from_footer);
+    Outcome { draft: Some(draft), update_story }
 }
 
-/// The stories placed with Place and Link, each with its Update while its parent has changed.
-fn linked_stories(app: &mut DesignApp, ui: &mut egui::Ui, lang: &str) {
-    let stories = app.session.execute("story.links", &json!({})).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+/// The stories placed with Place and Link in document `uid`, each with its Update while its parent has changed. Returns
+/// the story whose Update was pressed.
+fn linked_stories(ui: &mut egui::Ui, uid: Option<u64>, stories: &[LinkedStory], lang: &str) -> Option<StoryId> {
     if stories.is_empty() {
-        return;
+        return None;
     }
+    let mut update = None;
     Text::new(tr(lang, "Linked Stories").to_owned()).role(TypeRole::BodyStrong).show(ui);
-    for l in &stories {
+    for linked in stories {
         ui.horizontal(|ui| {
-            let label =
-                tr(lang, "Story {story} ← story {parent}").replace("{story}", &l["story"].to_string()).replace("{parent}", &l["parent"].to_string());
+            let label = tr(lang, "Story {story} ← story {parent}")
+                .replace("{story}", &linked.story.0.to_string())
+                .replace("{parent}", &linked.parent.0.to_string());
             Text::new(label).show(ui);
-            if l["outOfDate"].as_bool().unwrap_or(false) {
+            if linked.out_of_date {
                 Badge::new(tr(lang, "⚠ out of date").to_owned()).variant(Variant::look(craft_theme::Emphasis::Soft, Tone::Warn)).show(ui);
                 // The document and the story are in the id: a held press can't end on another story's button.
-                let id = ui.make_persistent_id(("links_linked_story", app.session.active().map(|st| st.uid), l["story"].as_u64()));
+                let id = ui.make_persistent_id(("links_linked_story", uid, linked.story.0));
                 if Button::new(tr(lang, "Update").to_owned()).id(id).show(ui).clicked() {
-                    let _ = app.run("story.updateLink", json!({"story": l["story"]}));
+                    update = Some(linked.story);
                 }
             }
         });
     }
     Divider::horizontal().show(ui);
-}
-
-/// Drops the selected rows the list no longer has. A placement whose group is down to one row is selected as that row.
-fn keep_selection(app: &mut DesignApp, doc: DocKey, model: &Model) {
-    let picked = app.ui.lists.links.of(doc);
-    for key in picked.keys().to_vec() {
-        if let Some(now) = model.current(key).filter(|now| *now != key)
-            && !picked.contains(&now)
-        {
-            picked.rename(&key, now);
-        }
-    }
-    picked.settle(|key| model.knows(*key));
+    update
 }
 
 fn column_specs(lang: &str) -> Vec<ColumnSpec> {
@@ -139,111 +128,102 @@ struct Look<'a> {
     lang: &'a str,
     size: RowSize,
     thumbnails: bool,
+    /// The list is only measured.
+    measuring: bool,
     /// The ink of an icon on a selected row.
     selected_ink: Color32,
 }
 
-/// Shows the list and applies what the user did in it. Returns what a row's menu runs, or Go To Link for the row a double
-/// click or Enter activated.
-fn list(app: &mut DesignApp, ui: &mut egui::Ui, doc: DocKey, values: &[Value], model: &Model) -> Option<Run> {
-    let lang = app.ui.language.clone();
-    let reveal = navigate::follow(app, ui.ctx(), doc, model);
+/// Shows the list and takes what the user did in it into `draft`. Returns what a row's menu runs, or Go To Link for the
+/// row a double click or Enter activated, and the actions of the rows selected after it.
+fn list<'m>(app: &DesignApp, ui: &mut egui::Ui, listed: &'m Listed, draft: &mut Draft, lang: &str) -> (Option<Run>, Actions<'m>) {
+    let (doc, model) = (listed.doc, &*listed.model);
     let look = Look {
         ctx: ui.ctx().clone(),
         uid: doc.0,
-        doc: Arc::clone(&app.session.active()?.doc),
-        lang: &lang,
+        doc: Arc::clone(&listed.document),
+        lang,
         size: app.ui.links_row_size,
         thumbnails: app.ui.links_thumb_name,
+        measuring: pass::measuring(ui),
         selected_ink: crate::theme::Tokens::get(ui.ctx()).on_row_selected,
     };
-    let view = app.ui.links_views.of(doc);
-    let sort = view.sort.clone();
-    let lines = model.lines(&view.open, look.size.height());
-    let saved = columns::layout(app.ui.links_columns.as_ref());
+    let lines = model.lines(&draft.view.open, look.size.height()).thumbnails(look.thumbnails);
+    let saved = columns::layout(draft.columns.as_ref());
     let mut arranged = saved.clone();
-    let list_id = egui::Id::unique(("links_list", doc));
-    let mut names = NameSelect::load(ui.ctx(), list_id, &lang);
-    // The list's area in the last pass: an Alt+Cmd press there arms select-by-name before the list sees it.
-    let area_id = list_id.with("area");
-    let area = ui.data(|d| d.get_temp::<Rect>(area_id)).unwrap_or(Rect::NOTHING);
-    let held = names.before(ui, area, list_id);
-    let mut selection: Selection<LinkKey> = app.ui.lists.links.of(doc).bound().clone();
+    let list_id = pass::list_id(doc);
+    let mut names = listed.names.clone();
+    let mut selection: Selection<LinkKey> = draft.picked.of(doc).bound().clone();
     let before = selection.clone();
-    let mut table = multi_table(Table::<LinkKey>::new(tr(&lang, "Links").to_owned(), column_specs(&lang)), &names)
+    // The list scrolls its own rows and the panel around it scrolls to the list. The mark is there in every pass, since
+    // the panel glides to where it last stood.
+    Lazy::new("links_list_mark", 0.0).reveal(listed.show_list).mark(ui);
+    let mut table = multi_table(Table::<LinkKey>::new(tr(lang, "Links").to_owned(), column_specs(lang)), &names)
         .id(list_id)
         .tree(true)
         .max_rows(rows_shown(look.size))
         .sizing(Sizing::FillWidth)
-        .sort(sort)
+        .sort(draft.view.sort.clone())
         .column_layout(Bind::bound(&mut arranged))
         .selection(Bind::bound(&mut selection));
-    if let Some(key) = reveal {
+    if let Some(key) = listed.reveal {
         table = table.reveal(key);
     }
     let mut out = table.show_items(ui, &lines, &mut |_, icx| match lines.get(icx.at) {
         Some(line) => row(line, &look, icx.row.selected).cells(icx.cells()).state(icx.row.clone()),
         None => ListRow::spacer(),
     });
-    ui.data_mut(|d| d.insert_temp(area_id, out.response.rect));
-    // The list scrolls its own rows; the panel around it brings the row into view too.
-    if let Some(row) = reveal.and_then(|key| out.shown.iter().find(|row| row.key == key)) {
-        ui.scroll_to_rect(row.rect, None);
-    }
-    names.after(ui, held, before, &mut selection, &mut out.events);
+    draft.area = out.response.rect;
+    names.after(ui, listed.held, before, &mut selection, &mut out.events);
     if arranged != saved {
-        app.ui.links_columns = Some(arranged);
+        draft.columns = Some(arranged);
     }
-    let picked = app.ui.lists.links.of(doc);
+    let picked = draft.picked.of(doc);
     *picked.bound() = selection;
     picked.settle(|key| model.knows(*key));
     // The row menu opens for a row's request alone: the header's columns have a menu of their own.
-    let menu_id = list_id.with("row-menu");
-    let mut open = ui.data(|d| d.get_temp::<bool>(menu_id)).unwrap_or_default();
     for event in &out.events {
         if let CollectionEvent::ContextMenu(request) = event {
-            let picked = app.ui.lists.links.of(doc);
             if !picked.contains(&request.key) {
                 picked.set(vec![request.key]);
             }
-            open = true;
+            draft.menu_open = true;
         }
     }
-    let activated = apply(app, doc, model, std::mem::take(&mut out.events)).filter(|_| applies(ui.ctx())).map(Run::GoTo);
-    let parts = Actions::of(app, Some(doc), values, model).row_menu();
-    let row_menu = Menu::context(tr(&lang, "Links").to_owned(), &out.response).id(menu_id.with("menu")).open(Bind::bound(&mut open));
+    let actions = Actions::of(app, picked.keys(), picked.lead().copied(), model);
+    let activated = take_events(draft, model, std::mem::take(&mut out.events)).filter(|_| applies(ui.ctx())).map(Run::GoTo);
+    // Made only once the menu is open.
+    let mut parts = None;
+    let row_menu =
+        Menu::context(tr(lang, "Links").to_owned(), &out.response).id(pass::menu_memory(doc).with("menu")).open(Bind::bound(&mut draft.menu_open));
     let shown = row_menu.show(ui, |ui, _| {
-        let chosen = menu::show(ui, &parts);
+        let chosen = menu::show(ui, parts.get_or_insert_with(|| actions.row_menu()));
         Divider::horizontal().show(ui);
-        let by_name = MenuItem::new(tr(&lang, SELECT_BY_NAME).to_owned()).id_salt(SELECT_BY_NAME).show(ui).ran;
+        let by_name = MenuItem::new(tr(lang, SELECT_BY_NAME).to_owned()).id_salt(SELECT_BY_NAME).show(ui).ran;
         (chosen, by_name)
     });
-    ui.data_mut(|d| d.insert_temp(menu_id, open));
     let (chosen, by_name) = shown.inner.unwrap_or_default();
-    if by_name {
-        names.arm(ui.ctx(), list_id);
-    }
-    names.keep(ui.ctx());
-    chosen.or(activated)
+    draft.name_a_row = by_name;
+    (chosen.or(activated), actions)
 }
 
-/// Applies what the list reported to the panel's view. Returns the activated row.
-fn apply(app: &mut DesignApp, doc: DocKey, model: &Model, events: Vec<CollectionEvent<LinkKey, RowEvent>>) -> Option<LinkKey> {
+/// Takes what the list reported into the panel's view. Returns the activated row.
+fn take_events(draft: &mut Draft, model: &Model, events: Vec<CollectionEvent<LinkKey, RowEvent>>) -> Option<LinkKey> {
     let mut activated = None;
+    let view = &mut draft.view;
     for event in events {
         match event {
             CollectionEvent::Activate(key) => activated = Some(key),
             CollectionEvent::Open(change) => {
-                let open = &mut app.ui.links_views.of(doc).open;
                 let mut rows: Vec<_> = model.find(change.key).into_iter().collect();
                 while let Some(row) = rows.pop() {
                     if let LinkKey::Asset(asset) = row.key
                         && !row.children.is_empty()
                     {
                         if change.open {
-                            open.insert(asset);
+                            view.open.insert(asset);
                         } else {
-                            open.remove(&asset);
+                            view.open.remove(&asset);
                         }
                     }
                     if change.all {
@@ -251,13 +231,10 @@ fn apply(app: &mut DesignApp, doc: DocKey, model: &Model, events: Vec<Collection
                     }
                 }
             }
-            CollectionEvent::Column(ColumnEvent::Sort { key, .. }) => {
-                let view = app.ui.links_views.of(doc);
-                view.sort = next_sort(view.sort.as_ref(), &key);
-            }
-            CollectionEvent::Column(ColumnEvent::Unsorted) => app.ui.links_views.of(doc).sort = None,
+            CollectionEvent::Column(ColumnEvent::Sort { key, .. }) => view.sort = next_sort(view.sort.as_ref(), &key),
+            CollectionEvent::Column(ColumnEvent::Unsorted) => view.sort = None,
             // The header's own reset shows every column; the panel's default hides some.
-            CollectionEvent::Column(ColumnEvent::Reset) => app.ui.links_columns = None,
+            CollectionEvent::Column(ColumnEvent::Reset) => draft.columns = None,
             _ => {}
         }
     }
@@ -298,10 +275,14 @@ fn row<'r>(line: &Line<'_>, look: &Look<'_>, selected: bool) -> ListRow<'r> {
     row
 }
 
-/// The proxy before the name, or the icon of the kind of file without one.
+/// The proxy before the name, or the icon of the kind of file without one. A row that is only measured declares the room
+/// it takes: its proxy is decoded once the row shows.
 fn thumbnail<'r>(row: ListRow<'r>, line: &Line<'_>, look: &Look<'_>) -> ListRow<'r> {
     let height = look.size.height();
     let size = ThumbSize::Custom(ThumbPoints::new(height as u16));
+    if look.measuring || measure::active(&look.ctx) {
+        return row.thumb(size, |_, _| {});
+    }
     let story = matches!(line.row.key, LinkKey::Story(_));
     let proxy = line.row.asset.and_then(|asset| proxy_thumb(&look.ctx, look.uid, &look.doc, asset.0, height - THUMB_PAD));
     match proxy {
@@ -336,25 +317,4 @@ fn status_cell<'r>(row: ListRow<'r>, line: &Line<'_>, look: &Look<'_>, selected:
     };
     let icon = if selected { icon.data_color(DataColor::new(look.selected_ink)) } else { icon };
     row.cell_field(column, Icon::new(icon).tone(tone).id_salt(("links_status", line.row.key)), |_| {})
-}
-
-/// The summary line last shown, and the document it was of.
-type Counted = (DocKey, String);
-
-/// The line under the list. A change of its counts while the list isn't focused is announced; the first line of a
-/// document isn't, nor are counts still being found out.
-fn summary(ui: &mut egui::Ui, doc: Option<DocKey>, model: &Model, lang: &str) {
-    let text = model.summary(lang);
-    let role = if model.rows.is_empty() { TypeRole::Body } else { TypeRole::Caption };
-    Text::new(text.clone()).role(role).shade(Shade::Muted).show(ui);
-    let Some(doc) = doc.filter(|_| !model.checking()) else { return };
-    let memory = egui::Id::unique("links_summary");
-    let last = ui.data(|d| d.get_temp::<Counted>(memory));
-    let changed = last.as_ref().is_some_and(|(of, line)| *of == doc && *line != text);
-    if changed && !focus::has(ui.ctx(), egui::Id::unique(("links_list", doc))) {
-        announce(ui.ctx(), text.clone(), Politeness::Polite);
-    }
-    if last.is_none_or(|(of, line)| of != doc || line != text) {
-        ui.data_mut(|d| d.insert_temp::<Counted>(memory, (doc, text)));
-    }
 }

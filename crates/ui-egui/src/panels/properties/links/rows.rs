@@ -4,7 +4,8 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Arc, OnceLock};
 
 use craft_behavior::{DisplayOrder, ItemSource, SizeHint};
 use craft_ui_widgets::contract::ColumnSort;
@@ -19,7 +20,7 @@ use crate::i18n::tr;
 pub(super) const LOW_PPI: f64 = 150.0;
 
 /// The state of a link, as the Status column shows it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum LinkStatus {
     Ok,
     /// Linked and up to date, with the whole file kept in the document (a small image).
@@ -299,20 +300,46 @@ impl Use {
     }
 }
 
-/// The `links.list` value the row `key` is made from; `asset` is the graphic of that row.
-pub(super) fn value_of(values: &[Value], key: LinkKey, asset: Option<AssetId>) -> Option<&Value> {
-    let mut left: Vec<&Value> = values.iter().rev().collect();
-    while let Some(value) = left.pop() {
-        let found = match key {
-            LinkKey::Story(story) => value["story"].as_u64() == Some(story.0),
-            LinkKey::Asset(_) | LinkKey::Item(_) => asset.is_some_and(|asset| value["asset"].as_u64() == Some(asset.0)),
-        };
-        if found {
-            return Some(value);
+/// The key of the row a `links.list` value makes; `None` for a value that names neither a graphic nor a story.
+fn key_of(value: &Value) -> Option<LinkKey> {
+    let graphic = value["asset"].as_u64().map(|id| LinkKey::Asset(AssetId(id)));
+    graphic.or_else(|| value["story"].as_u64().map(|id| LinkKey::Story(StoryId(id))))
+}
+
+/// The links the file of a `links.list` value holds.
+fn nested_links(value: &Value) -> &[Value] {
+    value["children"].as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+/// Where something stands in a tree: its position among the roots, then in each level under them.
+type Path = Vec<usize>;
+
+/// The path of every keyed node under `roots`. A key met more than once, a file listed again inside another one, stands
+/// for the least deep node: the graphic the document places itself.
+fn paths<'t, T, K: Eq + Hash>(roots: &'t [T], key: impl Fn(&T) -> Option<K>, children: impl Fn(&'t T) -> &'t [T]) -> HashMap<K, Path> {
+    let mut found = HashMap::new();
+    let mut level: Vec<(Path, &'t T)> = roots.iter().enumerate().map(|(at, node)| (vec![at], node)).collect();
+    while !level.is_empty() {
+        let mut next = Vec::new();
+        for (path, node) in level {
+            for (at, child) in children(node).iter().enumerate() {
+                let mut below = path.clone();
+                below.push(at);
+                next.push((below, child));
+            }
+            if let Some(key) = key(node) {
+                found.entry(key).or_insert(path);
+            }
         }
-        left.extend(value["children"].as_array().into_iter().flatten().rev());
+        level = next;
     }
-    None
+    found
+}
+
+/// The node at `path` under `roots`.
+fn at_path<'t, T>(roots: &'t [T], path: &[usize], children: impl Fn(&'t T) -> &'t [T]) -> Option<&'t T> {
+    let (first, rest) = path.split_first()?;
+    rest.iter().try_fold(roots.get(*first)?, |node, at| children(node).get(*at))
 }
 
 /// The uses of a `links.list` value in page order; what is on no page comes last.
@@ -333,8 +360,11 @@ fn page_of(uses: &[Use]) -> String {
 
 /// The row of a `links.list` value; `None` for a value that names neither a graphic nor a story.
 fn row_of(value: &Value, lang: &str) -> Option<Row> {
-    let asset = value["asset"].as_u64().map(AssetId);
-    let key = asset.map(LinkKey::Asset).or_else(|| value["story"].as_u64().map(|id| LinkKey::Story(StoryId(id))))?;
+    let key = key_of(value)?;
+    let asset = match key {
+        LinkKey::Asset(asset) => Some(asset),
+        LinkKey::Item(_) | LinkKey::Story(_) => None,
+    };
     let uses = uses_of(value, lang);
     let file = text(&value["name"]);
     let status = LinkStatus::of(value);
@@ -369,7 +399,7 @@ fn row_of(value: &Value, lang: &str) -> Option<Row> {
     if group {
         row.children = uses.into_iter().filter_map(|used| placement(&row, used)).collect();
     }
-    row.children.extend(value["children"].as_array().into_iter().flatten().filter_map(|nested| row_of(nested, lang)));
+    row.children.extend(nested_links(value).iter().filter_map(|nested| row_of(nested, lang)));
     Some(row)
 }
 
@@ -445,18 +475,42 @@ fn sort_rows(rows: &mut Vec<Row>, sort: &ColumnSort) {
     rows.extend(valued.into_iter().map(|(_, row)| row));
 }
 
+/// A number that differs when what any of `rows` shows, or their order, does: what the list measures its columns by.
+fn content_stamp(rows: &[Row], lang: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for row in rows {
+        row.key.hash(&mut hasher);
+        // The icon tells states apart that share their words.
+        row.status.hash(&mut hasher);
+        row.low_resolution().hash(&mut hasher);
+        (&row.accessible, row.caption(lang), row.tip()).hash(&mut hasher);
+        Column::ALL.map(|column| row.cell(column, lang)).hash(&mut hasher);
+        // Nested, so a row that moves into a group or out of it counts.
+        content_stamp(&row.children, lang).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 /// The panel's rows in display order, groups with what is in them.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Model {
+    /// What the rows were made from.
+    values: Arc<Vec<Value>>,
+    sort: Option<ColumnSort>,
+    lang: String,
     pub rows: Vec<Row>,
+    /// Where each row is in `rows`.
+    row_paths: HashMap<LinkKey, Path>,
+    /// Where the value of each graphic and linked text file is in `values`.
+    value_paths: HashMap<LinkKey, Path>,
+    stamp: u64,
     /// The row of each placement and of each frame of a linked text file, and the group it is in.
     places: HashMap<ItemId, (LinkKey, Option<AssetId>)>,
-    keys: HashSet<LinkKey>,
 }
 
 impl Model {
     /// The rows of the `links.list` values `values`, sorted by `sort` (the document's order without one).
-    pub fn new(values: &[Value], sort: Option<&ColumnSort>, lang: &str) -> Self {
+    pub fn new(values: &Arc<Vec<Value>>, sort: Option<&ColumnSort>, lang: &str) -> Self {
         let mut rows: Vec<Row> = values.iter().filter_map(|value| row_of(value, lang)).collect();
         tell_apart(&mut rows);
         for row in &mut rows {
@@ -475,18 +529,41 @@ impl Model {
                 places.insert(*item, (group.map_or(row.key, |_| LinkKey::Item(*item)), group));
             }
         }
-        let mut keys = HashSet::new();
-        let mut left: Vec<&Row> = rows.iter().collect();
-        while let Some(row) = left.pop() {
-            keys.insert(row.key);
-            left.extend(&row.children);
+        Model {
+            row_paths: paths(&rows, |row| Some(row.key), |row| row.children.as_slice()),
+            value_paths: paths(values.as_slice(), key_of, nested_links),
+            stamp: content_stamp(&rows, lang),
+            values: Arc::clone(values),
+            sort: sort.cloned(),
+            lang: lang.to_owned(),
+            rows,
+            places,
         }
-        Model { rows, places, keys }
+    }
+
+    /// Whether [`Self::new`] would give the same model. The values are the same only as the same allocation, which this
+    /// model keeps: an edit, an undo and another document each come with values of their own.
+    pub fn made_from(&self, values: &Arc<Vec<Value>>, sort: Option<&ColumnSort>, lang: &str) -> bool {
+        Arc::ptr_eq(&self.values, values) && self.sort.as_ref() == sort && self.lang == lang
+    }
+
+    /// The document's links, as `links.list` gives them.
+    pub fn values(&self) -> &[Value] {
+        &self.values
+    }
+
+    /// The `links.list` value the row `key` is made from: a placement's is its graphic's.
+    pub fn value(&self, key: LinkKey) -> Option<&Value> {
+        let link = match key {
+            LinkKey::Item(_) => LinkKey::Asset(self.find(key)?.asset?),
+            LinkKey::Asset(_) | LinkKey::Story(_) => key,
+        };
+        at_path(self.values(), self.value_paths.get(&link)?, nested_links)
     }
 
     /// Whether a row has the key `key`, in an open group or a closed one.
     pub fn knows(&self, key: LinkKey) -> bool {
-        self.keys.contains(&key)
+        self.row_paths.contains_key(&key)
     }
 
     /// The row showing item `item`: a placed graphic, or a frame of a linked text file.
@@ -523,14 +600,7 @@ impl Model {
     }
 
     pub fn find(&self, key: LinkKey) -> Option<&Row> {
-        let mut left: Vec<&Row> = self.rows.iter().collect();
-        while let Some(row) = left.pop() {
-            if row.key == key {
-                return Some(row);
-            }
-            left.extend(&row.children);
-        }
-        None
+        at_path(&self.rows, self.row_paths.get(&key)?, |row| row.children.as_slice())
     }
 
     fn count(&self, status: LinkStatus) -> usize {
@@ -560,8 +630,14 @@ impl Model {
 
     /// The lines shown while the groups `open` are open, each `height` points high.
     pub fn lines(&self, open: &HashSet<AssetId>, height: f32) -> Lines<'_> {
-        let mut lines = Lines { lines: Vec::new(), index: HashMap::new(), height };
+        let mut lines = Lines { lines: Vec::new(), index: HashMap::new(), height, revision: 0 };
         lines.push(&self.rows, 0, open);
+        let mut hasher = DefaultHasher::new();
+        (self.stamp, height.to_bits()).hash(&mut hasher);
+        for line in &lines.lines {
+            (line.row.key, line.depth, line.open).hash(&mut hasher);
+        }
+        lines.revision = hasher.finish();
         lines
     }
 }
@@ -580,6 +656,7 @@ pub(crate) struct Lines<'m> {
     lines: Vec<Line<'m>>,
     index: HashMap<LinkKey, usize>,
     height: f32,
+    revision: u64,
 }
 
 impl<'m> Lines<'m> {
@@ -596,6 +673,14 @@ impl<'m> Lines<'m> {
                 self.push(&row.children, depth + 1, open);
             }
         }
+    }
+
+    /// The lines with a thumbnail before each name when `on`, which moves the name.
+    pub fn thumbnails(mut self, on: bool) -> Self {
+        let mut hasher = DefaultHasher::new();
+        (self.revision, on).hash(&mut hasher);
+        self.revision = hasher.finish();
+        self
     }
 
     pub fn get(&self, at: usize) -> Option<&Line<'m>> {
@@ -631,6 +716,11 @@ impl DisplayOrder<LinkKey> for Lines<'_> {
 
     fn text(&self, at: usize) -> Option<Cow<'_, str>> {
         self.lines.get(at).map(|line| Cow::Borrowed(line.row.name.as_str()))
+    }
+
+    /// Everything a row is measured from: the list keeps its columns' widths while this stays.
+    fn revision(&self) -> Option<u64> {
+        Some(self.revision)
     }
 }
 
@@ -677,7 +767,7 @@ mod tests {
 
     #[test]
     fn placements_group_under_their_graphic_and_same_named_files_say_their_folder() {
-        let model = Model::new(&values(), None, "");
+        let model = Model::new(&Arc::new(values()), None, "");
         let closed = model.lines(&HashSet::new(), 34.0);
         assert_eq!(keys(&closed), [asset(1), asset(2), asset(3), asset(4), LinkKey::Story(StoryId(6))]);
         assert!(closed.has_children(0) && !closed.open(0) && !closed.has_children(1));
@@ -716,6 +806,63 @@ mod tests {
         assert_eq!(model.current(item(21)), Some(asset(2)), "a placement left alone is its graphic's row");
     }
 
+    /// The picture of a table cell is a use without an object.
+    #[test]
+    fn a_picture_in_a_table_cell_counts_on_its_graphics_row_and_gets_no_row() {
+        let cell = |page: u64| json!({"id": null, "page": page.to_string(), "pageIndex": page - 1, "ppi": 72.0});
+        let placed = |id: u64, page: u64| json!({"id": id, "page": page.to_string(), "pageIndex": page - 1, "ppi": 300.0});
+        let model = Model::new(
+            &Arc::new(vec![
+                json!({"asset": 1, "name": "one.png", "status": "ok", "uses": [placed(11, 3), cell(1)]}),
+                json!({"asset": 2, "name": "two.png", "status": "ok", "uses": [placed(21, 4), cell(2), placed(22, 1)]}),
+            ]),
+            None,
+            "",
+        );
+        let row = |id: u64| model.find(asset(id)).unwrap();
+        assert!(row(1).children.is_empty(), "one object is no group");
+        assert_eq!((row(1).page.as_str(), row(1).page_index), ("1 (+1)", Some(0)), "the cell's page is the first");
+        assert!(row(1).low_resolution());
+        assert_eq!(row(2).children.iter().map(|child| child.key).collect::<Vec<_>>(), [LinkKey::Item(ItemId(22)), LinkKey::Item(ItemId(21))]);
+        assert_eq!(row(2).page, "1 (+2)");
+    }
+
+    /// The list keeps its columns' widths while the revision stays, so whatever changes a row must change it, and an edit
+    /// that changes none must not.
+    #[test]
+    fn the_lines_have_another_revision_when_what_they_show_changes_and_only_then() {
+        let revision = |values: Vec<Value>, sort: Option<&ColumnSort>, open: &[u64], lang: &str, height: f32, thumbnails: bool| {
+            let open: HashSet<AssetId> = open.iter().copied().map(AssetId).collect();
+            Model::new(&Arc::new(values), sort, lang).lines(&open, height).thumbnails(thumbnails).revision()
+        };
+        let edited = |at: usize, key: &str, value: Value| {
+            let mut values = values();
+            values[at][key] = value;
+            values
+        };
+        let mut layer = values();
+        layer[0]["uses"][1]["layer"] = json!("Photos");
+        let by_name = next_sort(None, &Column::Name.key());
+        let seen = [
+            revision(values(), None, &[], "", 34.0, true),
+            revision(edited(1, "status", json!("modified")), None, &[], "", 34.0, true),
+            // Both say "Up to date": only one has an icon.
+            revision(edited(1, "autoEmbedded", json!(true)), None, &[], "", 34.0, true),
+            revision(edited(1, "colorSpace", json!("CMYK")), None, &[], "", 34.0, true),
+            revision(layer, None, &[], "", 34.0, true),
+            revision(values(), by_name.as_ref(), &[], "", 34.0, true),
+            revision(values(), None, &[1], "", 34.0, true),
+            revision(values(), None, &[4], "", 34.0, true),
+            revision(values(), None, &[], "ru", 34.0, true),
+            revision(values(), None, &[], "", 22.0, true),
+            revision(values(), None, &[], "", 34.0, false),
+        ];
+        assert_eq!(seen.iter().collect::<HashSet<_>>().len(), seen.len(), "{seen:?}");
+        assert_eq!(revision(values(), None, &[], "", 34.0, true), seen[0], "the same links listed again");
+        // Only Link Info shows it.
+        assert_eq!(revision(edited(1, "createdAt", json!(1)), None, &[], "", 34.0, true), seen[0]);
+    }
+
     #[test]
     fn every_header_cycles_and_rows_without_a_value_stay_last_both_ways() {
         let value = |id: u64, name: &str, status: &str, more: Value| {
@@ -725,7 +872,7 @@ mod tests {
         };
         let used =
             |page: u64, layer: &str, ppi: f64| json!([{"id": 100 + page, "page": page.to_string(), "pageIndex": page, "layer": layer, "ppi": ppi}]);
-        let values = [
+        let values = Arc::new(vec![
             value(
                 1,
                 "b.png",
@@ -745,7 +892,7 @@ mod tests {
                 "ok",
                 json!({"type": "PNG", "colorSpace": "RGB", "actualPpi": [72, 72], "bytes": 500, "modifiedAt": 5_000, "uses": used(2, "Text", 300.0)}),
             ),
-        ];
+        ]);
         let order = |sort: Option<&ColumnSort>| keys(&Model::new(&values, sort, "").lines(&HashSet::new(), 22.0));
         let ids = |ids: [u64; 4]| ids.map(asset).to_vec();
         for column in Column::ALL {
