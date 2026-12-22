@@ -1218,3 +1218,18 @@ fn an_object_beside_its_page_in_a_gap_keeps_its_size() {
     assert_eq!(origins(&s), [0.0, 600.0], "the resize closes the gap");
     near_rect(bounds(&s, id), Rect::new(602.0, 100.0, 625.0, 200.0));
 }
+
+/// Rules 24 and 26: the page rule moves the objects of its page, and the other page doesn't change.
+#[test]
+fn a_page_rule_beside_an_objects_page_counts_the_same_on_either_side() {
+    for (resized, rect) in [(3, [100.0, 100.0, 900.0, 200.0]), (2, [300.0, 100.0, 1100.0, 200.0])] {
+        let mut s = spread_of_two(json!(36));
+        s.execute("layout.adjustment", &json!({"enabled": true})).unwrap();
+        s.execute("liquid.pageRule", &json!({"rule": "reCenter", "pages": [resized]})).unwrap();
+        let id = frame_on(&mut s, 1, rect);
+        let was = bounds(&s, id);
+        s.execute("layout.pageSize", &json!({"pages": [resized], "width": 700})).unwrap();
+        let is = bounds(&s, id);
+        assert!((is.x0 - was.x0).abs() < 1e-6 && (is.x1 - was.x1).abs() < 1e-6, "page {resized} resized: {was:?} became {is:?}");
+    }
+}
