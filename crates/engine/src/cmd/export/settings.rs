@@ -49,6 +49,7 @@ pub const PRINT_KEYS: &[&str] = &[
     "collate",
     "duplex",
     "scaling",
+    "colorMode",
     "grayscale",
     "sequence",
     "reverseOrder",
@@ -56,7 +57,7 @@ pub const PRINT_KEYS: &[&str] = &[
 
 /// Keys chosen for one job or one machine, never stored. `media` is `file.print`'s paper key;
 /// `file.exportPdf`'s interactive-media flag of the same name is in [`PDF_KEYS`].
-const PER_JOB_KEYS: &[&str] = &[
+pub(super) const PER_JOB_KEYS: &[&str] = &[
     "path",
     "parentPages",
     "separateSizes",
@@ -168,7 +169,7 @@ pub(crate) fn effective_params_with(stored: Stored<'_>, id: &str, kind: OutputKi
 }
 
 /// The page numbering `p` asks for: `pageNumbering`, absolute when left out.
-fn numbering(id: &str, p: &Value) -> Result<PageNumbering> {
+pub(super) fn numbering(id: &str, p: &Value) -> Result<PageNumbering> {
     match p.get("pageNumbering") {
         None | Some(Value::Null) => Ok(PageNumbering::Absolute),
         Some(Value::String(v)) if v == "absolute" => Ok(PageNumbering::Absolute),
@@ -279,6 +280,7 @@ fn resolve(
         },
         (None, false) => Map::new(),
     };
+    crate::cmd::print::color::settle_stored(&mut merged, given);
     for (k, v) in given {
         if k != "preset" && k != "useDocumentSettings" {
             merge_setting(&mut merged, k, v);
@@ -299,6 +301,7 @@ fn stored_base(kind: OutputKind, id: &str, stored: &Map<String, Value>, given: &
     // Only `given`'s keys of `kind` merge here: its per-job keys aren't settings, and a stored key
     // this build doesn't know stays in the trial so it is still refused.
     let mut trial = stored.clone();
+    crate::cmd::print::color::settle_stored(&mut trial, given);
     for (k, v) in given {
         if k != "preset" && k != "useDocumentSettings" && keys(kind).contains(&k.as_str()) {
             merge_setting(&mut trial, k, v);
