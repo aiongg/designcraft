@@ -88,13 +88,12 @@ pub(super) fn add_params(d: &Dialog, import: &mut Map<String, Value>) {
     if !shown(d) {
         return;
     }
-    let layers = layers(d);
-    let changes: Vec<Value> = layers.iter().filter(|layer| layer.visible != layer.original).map(Layer::change).collect();
-    // A graphic that is relinked has a choice already. Left alone here, each of its placements goes on with its own; an
-    // empty list goes back to what the file shows.
+    // The placements of a graphic that is relinked have choices of their own: only what was changed here goes to them.
     let relinks = Job::of(d) == Job::Relink;
-    let chosen = if relinks { layers != with_rows(d, d.fields.get(relink::OPENED).map(|opened| &opened["layers"])) } else { !changes.is_empty() };
-    if chosen {
+    let opened = d.fields.get(relink::OPENED).filter(|_| relinks).map(|opened| &opened["layers"]);
+    let changed = layers(d).into_iter().zip(with_rows(d, opened)).filter(|(layer, before)| layer.visible != before.visible);
+    let changes: Vec<Value> = changed.map(|(layer, _)| layer.change()).collect();
+    if !changes.is_empty() {
         import.insert("layers".into(), json!(changes));
     }
     if let Some(update) = UpdateLayers::from_name(&d.s("updateLayers")).filter(|update| relinks || *update != UpdateLayers::default()) {

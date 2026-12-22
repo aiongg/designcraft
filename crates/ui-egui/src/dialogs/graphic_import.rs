@@ -45,6 +45,7 @@ const TWO_PANES: f32 = 560.0;
 const DIALOG_WIDTH_SHARE: f32 = 0.8;
 
 const SINGLE_PAGE: &str = "Enter a single page number; one page is placed at a time";
+const FILE_CHANGED: &str = "The file has changed. Check its options, then choose OK again.";
 const SINGLE_ARTBOARD: &str = "Enter a single artboard number; one artboard is placed at a time";
 
 /// What OK does.
@@ -322,6 +323,28 @@ pub(super) fn keep(app: &mut DesignApp, mut d: Dialog, reason: String) -> Result
     Err(reason)
 }
 
+/// Looks at the file `d` is about once more before OK. The error is why OK can't go on: the file can't be read, or it isn't
+/// the one the choices were made for, and `d` then shows the file as it is now.
+fn read_again(app: &mut DesignApp, d: &mut Dialog, source: &Source) -> Result<(), String> {
+    if !matches!(source, Source::Path(_)) {
+        return Ok(());
+    }
+    let info = app.inspect_again(d, source)?;
+    let same = d.fields.get("info").filter(|shown| shown.is_object()).is_none_or(|shown| *shown == info);
+    d.fields.insert("info".into(), info);
+    if same {
+        return Ok(());
+    }
+    // A file of another kind has options the draft holds nothing for.
+    if let Value::Object(defaults) = defaults(&d.fields) {
+        for (key, value) in defaults {
+            d.fields.entry(key).or_insert(value);
+        }
+    }
+    app.import_preview = Some(Preview::new(job(d), Some(source.clone())));
+    Err(FILE_CHANGED.into())
+}
+
 /// The dialog's OK.
 pub(super) fn confirm(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     match Job::of(&d) {
@@ -335,11 +358,8 @@ pub(super) fn confirm(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
 /// that would empty another document's place cursor.
 fn confirm_place(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
     let source = app.import_source(&d).unwrap_or_else(|| Source::Path(d.s("path")));
-    if matches!(source, Source::Path(_)) {
-        match app.inspect_again(&d, &source) {
-            Ok(info) => d.fields.insert("info".into(), info),
-            Err(e) => return keep(app, d, e),
-        };
+    if let Err(e) = read_again(app, &mut d, &source) {
+        return keep(app, d, e);
     }
     let facts = Facts::of(&d);
     let pages = match (chosen(&d, &facts), image::problem(&d)) {

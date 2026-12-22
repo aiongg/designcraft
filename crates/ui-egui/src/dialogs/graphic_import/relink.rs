@@ -2,7 +2,7 @@
 //! what isn't changed here goes on as Relink without options has it.
 
 use super::super::{Dialog, placements, relink_forms};
-use super::{Facts, JOB, Preview, Source, chosen, image, import_param, job, keep, layers, place_dialog};
+use super::{Facts, JOB, Preview, Source, chosen, image, import_param, job, keep, layers, place_dialog, read_again};
 use crate::DesignApp;
 use crate::app::file_dialogs::with_path;
 use crate::i18n::tr;
@@ -136,11 +136,8 @@ pub(super) fn scripted(app: &mut DesignApp, fields: &Map<String, Value>) -> Opti
 pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
     let held = app.import_preview.as_ref().filter(|preview| preview.job == job(&d)).and_then(Preview::source).cloned();
     let source = held.unwrap_or_else(|| Source::Path(d.s("path")));
-    if matches!(source, Source::Path(_)) {
-        match app.inspect_again(&d, &source) {
-            Ok(info) => d.fields.insert("info".into(), info),
-            Err(e) => return keep(app, d, e),
-        };
+    if let Err(e) = read_again(app, &mut d, &source) {
+        return keep(app, d, e);
     }
     let facts = Facts::of(&d);
     if let Some(problem) = chosen(&d, &facts).err().or_else(|| image::problem(&d)) {
@@ -211,7 +208,8 @@ mod tests {
     }
 
     /// The dialog opens on the page, crop and paper the graphic has, or on page 1 when the file lacks the page. OK relinks
-    /// in one step; Cancel, and OK after the document changed, relink nothing. With the switch off nothing is asked.
+    /// in one step; Cancel, and OK after the document or the file changed, relink nothing. With the switch off nothing is
+    /// asked.
     #[test]
     fn a_relink_opens_on_what_the_graphic_has() {
         let folder = tempfile::tempdir().unwrap();
@@ -246,6 +244,23 @@ mod tests {
         assert!(ok(&mut app).is_err());
         assert_eq!((draft(&mut app).s("page").as_str(), asset(&app, id).page), ("1", 1), "the dialog stays");
         cancel(&mut app);
+
+        // The file is saved again, shorter, while its options are open: OK waits for a look at the new file.
+        assert!(ask_relink(&mut app, &graphic, &source));
+        std::fs::write(&path, layered_pdf(&[("Art", true)])).unwrap();
+        draft(&mut app).fields.insert("page".into(), json!("1"));
+        assert!(ok(&mut app).is_err());
+        assert_eq!((Facts::of(draft(&mut app)).pages, asset(&app, id).page), (1, 1));
+        ok(&mut app).unwrap();
+        assert_eq!(asset(&app, id).page, 0);
+
+        // The browser hands over bytes, which outlast a refused OK.
+        assert!(ask_relink(&mut app, &graphic, &bytes("handed.pdf", pdf())));
+        draft(&mut app).fields.insert("page".into(), json!("9"));
+        assert!(ok(&mut app).is_err());
+        draft(&mut app).fields.insert("page".into(), json!("3"));
+        ok(&mut app).unwrap();
+        assert_eq!((asset(&app, id).name.as_str(), asset(&app, id).page), ("handed.pdf", 2));
 
         app.ui.place_options.show_import_options = false;
         assert!(!ask_relink(&mut app, &graphic, &source));

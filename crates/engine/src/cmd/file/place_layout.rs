@@ -73,7 +73,8 @@ pub(super) fn place_document(s: &mut Session, p: &Value, import: Option<&ImportP
     };
     let Pages { pages, mut warnings, .. } = pages;
     let page = pages.first().ok_or_else(|| bad(ID, "no page to place"))?;
-    let (r, more) = place_page(s, page, spread, at, 1.0, ID)?;
+    let (mut r, more) = place_page(s, page, spread, at, 1.0, ID)?;
+    r["documentPages"] = json!(layout.page_count());
     s.end_caption();
     warnings.extend(more);
     Ok(with_warnings(r, &warnings))
@@ -188,7 +189,7 @@ fn load(s: &mut Session, layout: &LayoutSource, file: Pages, append: bool, comma
     check_cursor_room(s, count, append, command)?;
     let (skipped, warnings) = (file.skipped.clone(), file.warnings.clone());
     fill_cursor(s, file.entries().collect(), append);
-    let mut r = json!({"pages": count, "loaded": true, "remaining": loaded_count(s), "name": layout.name()});
+    let mut r = json!({"pages": count, "loaded": true, "remaining": loaded_count(s), "name": layout.name(), "documentPages": layout.page_count()});
     if !skipped.is_empty() {
         r["skipped"] = json!(skipped);
     }

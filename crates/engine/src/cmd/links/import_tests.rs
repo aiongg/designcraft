@@ -291,6 +291,23 @@ fn a_relink_gives_the_layers_and_the_clip_chosen_to_every_placement() {
     assert_eq!(hiding(&s), [false; 2], "the layers the file shows are no choice");
 }
 
+/// Placements that differ in the layers they hide go on differing in the ones the relink doesn't name.
+#[test]
+fn a_relink_changes_only_the_layers_named_in_each_placement() {
+    let dir = TempDir::new("relink-layers-named");
+    let a = write(&dir, "a.pdf", &two_layer_pdf());
+    let b = write(&dir, "b.pdf", &[two_layer_pdf(), b"\n".to_vec()].concat());
+    let mut s = session();
+    let (first, asset) = place(&mut s, &a, 0, json!({}));
+    let second = copy(&mut s, first);
+    s.execute("object.layerOptions", &json!({"ids": [second.0], "layers": [{"name": "Blue", "visible": false}]})).unwrap();
+    let import = json!({"layers": [{"name": "Red", "visible": false}]});
+    s.execute("links.relink", &json!({"asset": asset.0, "path": b.to_string_lossy(), "import": import})).unwrap();
+    let hides = |id: ItemId, name: &str| item(&s, id).pdf_hidden_layers.iter().any(|hidden| hidden == name);
+    assert_eq!([hides(first, "Blue"), hides(first, "Red")], [false, true]);
+    assert_eq!([hides(second, "Blue"), hides(second, "Red")], [true, true]);
+}
+
 /// The colour of the page at (`x`, 50).
 fn pixel(s: &Session, x: u32) -> [u8; 4] {
     let mut renderer = designcraft_render::Renderer::new();

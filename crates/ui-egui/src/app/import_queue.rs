@@ -197,6 +197,15 @@ impl ImportQueue {
     }
 }
 
+/// Runs `f` within the folders `roots`, those of the request that named a file. A file of the person at the keyboard has
+/// none, also when an agent's OK or input is what gets to it.
+fn within<T>(roots: Option<&Arc<AutomationRoots>>, f: impl FnOnce() -> T) -> T {
+    match roots {
+        Some(_) => file_access::confine(roots, f),
+        None => file_access::unconfined(f),
+    }
+}
+
 /// `over`'s keys written into `params`.
 pub(super) fn merge(params: &mut Value, over: Value) {
     if let (Some(params), Value::Object(over)) = (params.as_object_mut(), over) {
@@ -322,11 +331,11 @@ impl DesignApp {
     pub(super) fn queue_delivered(&mut self, files: Vec<ImportedFile>) {
         let several = files.iter().filter(|f| f.request.purpose == "place" || (f.request.purpose == "drop" && is_placed(&f.name))).count() > 1;
         let append = several || self.imports.asking.is_some();
-        let switch = self.ui.place_options.show_import_options;
+        let (switch, roots) = (self.ui.place_options.show_import_options, file_access::current());
         self.imports.waiting.extend(files.into_iter().map(|file| {
             let placing = matches!(file.request.purpose.as_str(), "place" | "drop");
             let ask = switch || file.request.options;
-            Entry { file: Incoming::Delivered { file, append }, document: None, roots: None, ask, hold: placing, over_dialog: false }
+            Entry { file: Incoming::Delivered { file, append }, document: None, roots: roots.clone(), ask, hold: placing, over_dialog: false }
         }));
         // What failed is in the status line or an alert.
         let _ = self.run_imports();
@@ -352,7 +361,7 @@ impl DesignApp {
             let hold = placing && (entry.hold || !self.imports.waiting.is_empty() || !self.imports.refused.is_empty());
             let stops = matches!(entry.file, Incoming::Place { .. });
             let roots = entry.roots.clone();
-            let step = file_access::confine(roots.as_ref(), || self.import_entry(entry));
+            let step = within(roots.as_ref(), || self.import_entry(entry));
             let step = if hold { self.hold_refused(step, Some(&name)) } else { step };
             if let Some(asking) = &mut self.imports.asking {
                 asking.hold = hold;
@@ -638,8 +647,8 @@ impl DesignApp {
         let choices = crop.map_or(json!({}), |crop| json!({"import": {"crop": crop.name()}}));
         let placed = self.place_at(source, to, choices, 1)?;
         let artboards = paged.is_some_and(|(artboards, _)| artboards);
-        // A document in the place cursor says how many pages it has on offer.
-        let on_offer = || placed["pages"].as_u64().filter(|_| is_document(source)).and_then(|n| usize::try_from(n).ok());
+        // A layout document says how many pages it has.
+        let on_offer = || placed["documentPages"].as_u64().filter(|_| is_document(source)).and_then(|n| usize::try_from(n).ok());
         if let Some(pages) = paged.map(|(_, pages)| pages).or_else(on_offer).filter(|pages| *pages > 1) {
             let message = if artboards {
                 "{name}: placed artboard 1 of {pages}. Show Import Options chooses artboards."
@@ -705,8 +714,13 @@ impl DesignApp {
 
     /// `import.inspect` of `source`, the file `d` is about, as it is now.
     pub(crate) fn inspect_again(&mut self, d: &dialogs::Dialog, source: &Source) -> Result<Value, String> {
-        let roots = self.imports.asking.as_ref().filter(|_| self.imports.owns(d)).and_then(|asking| asking.roots.clone());
-        file_access::confine(roots.as_ref(), || self.session.execute("import.inspect", &source.params())).map_err(|e| e.to_string())
+        let roots = self.imports.asking.as_ref().filter(|_| self.imports.owns(d)).map(|asking| asking.roots.clone());
+        let params = source.params();
+        let info = match roots {
+            Some(roots) => within(roots.as_ref(), || self.session.execute("import.inspect", &params)),
+            None => self.session.execute("import.inspect", &params),
+        };
+        info.map_err(|e| e.to_string())
     }
 
     /// OK of the import options `d`: places its file with `choices` in the document it was asked for, `pages` of its
@@ -723,7 +737,7 @@ impl DesignApp {
         };
         let activated = asking.to.request.as_ref().map_or(Ok(()), |request| self.activate_import_target(request));
         let place = || self.place_at(&asking.source, &asking.to, choices, pages);
-        match activated.and_then(|()| file_access::confine(asking.roots.as_ref(), place)) {
+        match activated.and_then(|()| within(asking.roots.as_ref(), place)) {
             Ok(placed) => {
                 self.imports.placed = self.imports.placed.saturating_add(1);
                 if let Some(batch) = asking.batch.filter(|_| asking.to.takes_frame) {
@@ -783,11 +797,11 @@ impl DesignApp {
         self.imports.owns(d)
     }
 
-    /// Lets every waiting file go, with its bytes.
+    /// Lets every waiting file go, with its bytes. The dialog that is open keeps the file it holds: `release_preview` frees
+    /// that once the dialog is gone.
     pub(crate) fn end_imports(&mut self) {
         self.imports =
             ImportQueue { jobs: self.imports.jobs, drops: self.imports.drops, frame_taken: self.imports.frame_taken, ..Default::default() };
-        self.import_preview = None;
     }
 
     /// Ends the queue when the dialog it waits for is gone or replaced, or the document its file is for has closed.

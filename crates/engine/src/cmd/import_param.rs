@@ -161,6 +161,11 @@ impl ImportParam {
         self.clip
     }
 
+    /// The layers to show and hide, by name.
+    pub(crate) fn layer_changes(&self) -> Option<&BTreeMap<String, bool>> {
+        self.layers.as_ref()
+    }
+
     /// Whether the layers to show were chosen, be it the ones the file shows.
     pub(crate) fn chooses_layers(&self) -> bool {
         self.layers.is_some()

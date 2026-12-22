@@ -185,6 +185,7 @@ fn place_several(s: &mut Session, p: &Value, incoming: Incoming) -> Result<Value
         let r = load_file(s, incoming, caption_waits, append, ID)?;
         return Ok(with_warnings(r, &warnings));
     };
+    check_named(&s.doc()?.doc, Some(frame), Holds::Picture, ID)?;
     check_cursor_room(s, incoming.pages.len().saturating_sub(1), append, ID)?;
     check_pages(&incoming, ID)?;
     let (caption, caption_on_click) = caption.split();

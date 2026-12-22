@@ -1342,7 +1342,7 @@ pub(crate) mod browser_import_tests {
     #[test]
     fn layout_place_and_open_preserve_explicit_intent() {
         let mut source = Session::new();
-        source.execute("file.new", &json!({"title": "source"})).unwrap();
+        source.execute("file.new", &json!({"title": "source", "pages": 2})).unwrap();
         source.execute("frame.create", &json!({"rect": [10, 10, 50, 50], "content": "text", "text": "placed"})).unwrap();
         let native = designcraft_engine::cmd::to_bytes(&source.doc().unwrap().doc).unwrap();
         let idml = designcraft_idml::export_idml(&source.doc().unwrap().doc);
@@ -1352,6 +1352,8 @@ pub(crate) mod browser_import_tests {
             deliver(&mut app, request, name, bytes.clone());
             assert_eq!(app.session.documents().len(), 1);
             assert_eq!(app.session.doc().unwrap().doc.title, "A");
+            assert!(app.ui.status.contains("page 1 of 2"), "{}", app.ui.status);
+            app.run("place.drop", json!({"x": 36, "y": 36})).unwrap();
             assert!(app.session.doc().unwrap().doc.stories.values().any(|s| s.text == "placed"));
             app.run("edit.undo", json!({})).unwrap();
             assert!(app.session.doc().unwrap().doc.stories.is_empty());

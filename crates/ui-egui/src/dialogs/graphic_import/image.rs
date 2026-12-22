@@ -165,7 +165,7 @@ pub(super) fn add_params(d: &Dialog, import: &mut Map<String, Value>) {
         };
         // A clip the graphic has and the dialog doesn't show stays, unless one is chosen or turned off.
         let opened = d.fields.get(relink::OPENED);
-        let had = opened.is_some_and(|opened| opened["clip"] == true || opened["alpha"] != "none");
+        let had = opened.is_some_and(|opened| opened["clip"] == true || (!opened["alpha"].is_null() && opened["alpha"] != "none"));
         if Job::of(d) != Job::Relink || clip != "none" || had {
             import.insert("clip".into(), clip);
         }

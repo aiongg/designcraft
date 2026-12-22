@@ -7,14 +7,14 @@ use std::path::Path;
 use std::sync::Arc;
 
 use designcraft_doc::assets::Placement;
-use designcraft_doc::{Asset, AssetId, Content, Document, Graphic, ImportOptions, Item, PdfCrop, UpdateLayers};
+use designcraft_doc::{Asset, AssetId, ClippingPath, Content, Document, Graphic, ImportOptions, Item, PdfCrop, UpdateLayers};
 
 use super::too_deep;
 use crate::cmd::file::{default_crop, missing_box};
 use crate::cmd::file_kind::{FileKind, has_artboards};
+use crate::cmd::graphic_layers::FileLayer;
 use crate::cmd::import_param::ImportParam;
 use crate::cmd::{bad, clip_source, graphic_layers};
-use crate::place_cursor::PlacementChoices;
 use crate::{EngineError, Result};
 
 /// Has `a`, a copy of a graphic that is relinked, read the file `bytes` called `name` as `import` asks. What it leaves
@@ -44,7 +44,9 @@ pub(super) fn read_another(a: &mut Asset, bytes: &[u8], name: &str, import: Opti
 /// What the `import` of a relink chose for the placements it touches, rather than for the file.
 #[derive(Default)]
 pub(super) struct Chosen {
-    choices: PlacementChoices,
+    /// The file's layers, and which to show and hide. A placement keeps its own choice of the others.
+    layers: Option<(Vec<FileLayer>, BTreeMap<String, bool>)>,
+    clip: Option<Arc<ClippingPath>>,
     /// A clip was asked for and there is none: the one made for the old picture goes.
     unclipped: bool,
     /// What the file didn't have, for the result.
@@ -57,14 +59,15 @@ impl Chosen {
     pub(super) fn of(import: Option<&ImportParam>, fresh: &Asset, size: (f64, f64)) -> Result<Self> {
         let Some(import) = import else { return Ok(Self::default()) };
         let bytes = fresh.data.load().map_err(|e| EngineError::Other(format!("{}: {e}", fresh.name)))?;
-        let choices = PlacementChoices { hidden_layers: import.hidden_layers(&bytes)?, layers_chosen: import.chooses_layers(), clip: None };
-        let mut chosen = Self { choices, ..Self::default() };
+        import.hidden_layers(&bytes)?;
+        let layers = import.layer_changes().map(|changes| (graphic_layers::file_layers(&bytes), changes.clone()));
+        let mut chosen = Self { layers, ..Self::default() };
         if let Some(clip) = import.clip() {
             match clip_source::build(&bytes, size, clip) {
-                Ok(clip) => chosen.choices.clip = clip.map(Arc::new),
+                Ok(clip) => chosen.clip = clip.map(Arc::new),
                 Err(reason) => chosen.warnings.push(reason),
             }
-            chosen.unclipped = chosen.choices.clip.is_none();
+            chosen.unclipped = chosen.clip.is_none();
         }
         chosen.warnings.extend(missing_box(&bytes, &[fresh.page], fresh.pdf_crop).map(str::to_string));
         Ok(chosen)
@@ -72,16 +75,25 @@ impl Chosen {
 
     /// Gives `it`, relinked already, these choices.
     pub(super) fn give(&self, it: &mut Item) {
-        self.choices.give(it);
+        if let Some((layers, changes)) = &self.layers {
+            let own = it.has_pdf_layer_override().then_some(it.pdf_hidden_layers.as_slice());
+            let hidden = graphic_layers::hidden_after(layers, own, changes);
+            it.pdf_layer_override = hidden.is_some();
+            it.pdf_hidden_layers = hidden.unwrap_or_default();
+        }
         if let Content::Graphic(g) = &mut it.content {
-            self.clip(g);
+            self.settle(g);
         }
     }
 
-    fn clip(&self, g: &mut Graphic) {
+    fn settle(&self, g: &mut Graphic) {
+        if self.layers.is_some() {
+            // The older choice of an imported document, which stands in while the item has none.
+            g.layer_options = None;
+        }
         if self.unclipped {
             g.clip = None;
-        } else if let Some(clip) = &self.choices.clip {
+        } else if let Some(clip) = &self.clip {
             g.clip = Some(Arc::clone(clip));
         }
     }
@@ -90,24 +102,21 @@ impl Chosen {
     /// a placement nests too deeply to be reached (`cmd` names the command).
     pub(super) fn give_all(&self, d: &mut Document, id: AssetId, cmd: &str) -> Result<Vec<String>> {
         let mut warnings = self.warnings.clone();
-        if !self.choices.layers_chosen && !self.unclipped && self.choices.clip.is_none() {
+        if self.layers.is_none() && !self.unclipped && self.clip.is_none() {
             return Ok(warnings);
         }
         let mut in_a_cell = false;
         let reached = d.placements_of_mut(&BTreeSet::from([id]), &mut |placement| match placement {
             Placement::Item(it) => self.give(it),
             Placement::Cell(g, _) => {
-                self.clip(g);
-                if self.choices.layers_chosen {
-                    g.layer_options = None;
-                }
+                self.settle(g);
                 in_a_cell = true;
             }
         });
         if !reached {
             return Err(too_deep(cmd));
         }
-        if in_a_cell && self.choices.hidden_layers.is_some() {
+        if in_a_cell && self.layers.as_ref().is_some_and(|(layers, changes)| graphic_layers::hidden_after(layers, None, changes).is_some()) {
             warnings.push("A table cell doesn't keep which layers show: the picture shows them as its file does.".to_string());
         }
         Ok(warnings)

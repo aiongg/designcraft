@@ -31,12 +31,12 @@ The same dialog has separate filters for **Graphics**, **Text (Word, RTF, plain,
 
 ## Place a page of a PDF
 
-1. Choose **File**, then **Place…** and pick a PDF with more than one page.
-2. In the **Place PDF** dialog, type the page number in **Page**. The label shows the page count.
-3. Pick a box in **Crop to:**. The choices are **Crop**, **Trim**, **Bleed**, **Art** and **Media**.
-4. Click **OK**.
+1. Choose **File**, then **Place with Import Options…** and pick a PDF.
+2. In the **PDF Import Options** dialog, turn the preview to the page you want, or choose **All** or type a **Range** such as `3, 1-2`.
+3. Pick a box in **Crop to:**. The choices are **Bounding Box (Visible Layers Only)**, **Bounding Box (All Layers)**, **Crop**, **Trim**, **Bleed**, **Art** and **Media**.
+4. Click **OK**. Several pages load the place cursor; click once for each.
 
-A PDF with one page is placed without this dialog.
+**File**, then **Place…** places the first page without asking. To be asked every time, turn on **File**, **Place Options**, **Show Import Options**.
 
 ## Place Word or RTF text with your styles
 

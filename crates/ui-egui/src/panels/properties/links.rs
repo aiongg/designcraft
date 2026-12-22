@@ -150,15 +150,18 @@ fn relink_target(app: &mut DesignApp, mut target: Value, asset: Option<u64>) {
     }
 }
 
-/// The proxy of a linked graphic, drawn to fit a square of `edge` points. `None` when the graphic has no proxy or it
-/// can't be decoded; the answer is kept per proxy so a failed decode isn't retried every frame.
+/// The proxy of a linked graphic as its import options read it, drawn to fit a square of `edge` points. `None` when the
+/// graphic has no proxy or it can't be decoded; the answer is kept per proxy so a failed decode isn't retried every frame.
 fn proxy_thumb(ctx: &egui::Context, uid: u64, doc: &designcraft_doc::Document, asset: u64, edge: f32) -> Option<egui::TextureHandle> {
-    let proxy = doc.assets.get(&designcraft_doc::AssetId(asset))?.proxy.as_ref()?;
-    let key = egui::Id::NULL.with(("links_thumb", uid, asset, proxy.data.key().0, edge.to_bits()));
+    let shown = doc.assets.get(&designcraft_doc::AssetId(asset))?;
+    let proxy = shown.proxy.as_ref()?;
+    let look = designcraft_render::images::Look::preview(shown);
+    let key = egui::Id::NULL.with(("links_thumb", uid, asset, look.key(proxy.data.key()).0, shown.opaque_paper(), edge.to_bits()));
     if let Some(cached) = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(key)) {
         return cached;
     }
-    let tex = designcraft_render::images::decoded(&proxy.data, 0).and_then(|pm| {
+    let tex = designcraft_render::images::decoded_as(&proxy.data, 0, &look).and_then(|pm| {
+        let pm = if shown.opaque_paper() { std::sync::Arc::new(designcraft_render::on_white(&pm)) } else { pm };
         let (w, h) = (pm.width() as usize, pm.height() as usize);
         if w == 0 || h == 0 {
             return None;

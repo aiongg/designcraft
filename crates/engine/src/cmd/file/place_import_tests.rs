@@ -58,7 +58,8 @@ fn chosen_pages_load_in_the_order_listed() {
     assert_eq!(document(&s).spreads[0].items.iter().count(), 2);
 }
 
-/// Several pages go into a frame only when it is named: the first fills it and the others wait.
+/// Several pages go into a frame only when it is named: the first fills it and the others wait. A text frame with text
+/// refuses them, as it does one page.
 #[test]
 fn the_first_of_several_pages_fills_the_frame_named() {
     let mut s = session();
@@ -77,6 +78,14 @@ fn the_first_of_several_pages_fills_the_frame_named() {
     assert_eq!(asset(&s, &frame).page, 1);
     assert_eq!(waiting(&s).iter().map(|g| g.page).collect::<Vec<_>>(), [1, 2, 2]);
     assert!(place(&mut s, json!({"x": 10})).unwrap_err().to_string().contains("place cursor"));
+
+    let text = s.execute("frame.create", &json!({"rect": [200, 50, 300, 150], "content": "text", "text": "Kept"})).unwrap()["id"].clone();
+    let before = s.doc().unwrap().doc.clone();
+    for pages in ["1", "2-3"] {
+        let e = place(&mut s, json!({"frame": text, "import": {"pages": pages}})).unwrap_err().to_string();
+        assert!(e.contains("holds text"), "{pages}: {e}");
+        assert!(Arc::ptr_eq(&before, &s.doc().unwrap().doc) && waiting(&s).len() == 3, "{pages}");
+    }
 }
 
 /// The cursor's limit counts every page, and a load over it changes nothing.
