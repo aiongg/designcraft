@@ -2734,11 +2734,6 @@ pub(crate) fn print_params(d: &Dialog) -> Value {
     params
 }
 
-/// The PDF presets a document can be exported with, by name (Custom aside): the engine's built-in presets.
-pub(crate) fn pdf_presets() -> impl Iterator<Item = &'static str> {
-    designcraft_engine::cmd::pdf_presets().into_iter().map(|(name, _)| name)
-}
-
 /// The `file.exportPdf` options of PDF preset `preset`: the engine's, which the Export PDF dialog sets too.
 pub(crate) fn pdf_preset_params(preset: &str) -> Value {
     match designcraft_engine::cmd::pdf_preset(preset) {
@@ -2834,7 +2829,7 @@ mod pdf_preset_tests {
     /// name (`preset`, File › Package) and one picked in the dialog are the same file.
     #[test]
     fn a_preset_by_name_is_what_the_dialog_exports_for_it() {
-        let names: Vec<&str> = pdf_presets().collect();
+        let names: Vec<&str> = designcraft_engine::cmd::pdf_presets().into_iter().map(|(name, _)| name).collect();
         let listed: Vec<&str> = PDF_EXPORT_PRESETS.iter().copied().filter(|p| *p != "Custom").collect();
         assert_eq!(names, listed, "the dialog lists the engine's presets");
         for name in names {

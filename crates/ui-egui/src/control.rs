@@ -494,6 +494,27 @@ fn control_paste(app: &mut DesignApp, ctx: &egui::Context, p: &Value) -> Outcome
     ok(Value::Null)
 }
 
+/// `ui.key`: a key pressed and released with its modifiers, and the text it types.
+fn control_key(app: &mut DesignApp, ctx: &egui::Context, p: &Value) -> Outcome {
+    let s = |k: &str| p.get(k).and_then(Value::as_str);
+    let Some(k) = s("key").and_then(key_from) else { return err("unknown or missing `key`") };
+    let b = |n: &str| p.get(n).and_then(Value::as_bool).unwrap_or(false);
+    let m = egui::Modifiers {
+        alt: b("alt"),
+        ctrl: b("ctrl"),
+        shift: b("shift"),
+        mac_cmd: b("cmd") && cfg!(target_os = "macos"),
+        command: b("cmd"),
+    };
+    app.control_synthetic.push(egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m });
+    app.control_synthetic.push(egui::Event::Key { key: k, physical_key: None, pressed: false, repeat: false, modifiers: m });
+    if let Some(t) = s("text") {
+        app.control_synthetic.push(egui::Event::Text(t.to_string()));
+    }
+    ctx.request_repaint();
+    ok(Value::Null)
+}
+
 fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest) -> Outcome {
     let p = &req.params;
     let s = |k: &str| p.get(k).and_then(Value::as_str);
@@ -523,24 +544,7 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
         "ui.tool.select" => wrap(app.run("tool.select", json!({"tool": s("tool").unwrap_or("")}))),
         "ui.tool.list" => ok(serde_json::to_value(designcraft_tools::TOOL_GROUPS).unwrap_or_default()),
         "ui.pointer" => control_pointer(app, ctx, p),
-        "ui.key" => {
-            let Some(k) = s("key").and_then(key_from) else { return err("unknown or missing `key`") };
-            let b = |n: &str| p.get(n).and_then(Value::as_bool).unwrap_or(false);
-            let m = egui::Modifiers {
-                alt: b("alt"),
-                ctrl: b("ctrl"),
-                shift: b("shift"),
-                mac_cmd: b("cmd") && cfg!(target_os = "macos"),
-                command: b("cmd"),
-            };
-            app.control_synthetic.push(egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m });
-            app.control_synthetic.push(egui::Event::Key { key: k, physical_key: None, pressed: false, repeat: false, modifiers: m });
-            if let Some(t) = s("text") {
-                app.control_synthetic.push(egui::Event::Text(t.to_string()));
-            }
-            ctx.request_repaint();
-            ok(Value::Null)
-        }
+        "ui.key" => control_key(app, ctx, p),
         // What Ctrl/Cmd+V delivers from the system clipboard: text, SVG markup copied in an
         // illustration app (pasted as editable paths when no text is being edited), or an image
         // (`image`: an image file as base64, pasted as a placed image).
