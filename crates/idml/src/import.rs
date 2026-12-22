@@ -461,6 +461,9 @@ impl<'r> Importer<'r> {
                         self.settings.global_light = a;
                         self.has_global_light_angle = true;
                     }
+                    if let Some(a) = e.num("GlobalLightAltitude") {
+                        self.settings.global_altitude = a.clamp(0.0, 90.0);
+                    }
                 }
                 TopKind::TextPreference => {
                     let a = &mut self.settings.advanced_type;

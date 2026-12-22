@@ -5780,59 +5780,56 @@ fn imports_shadows_glows_bevel_and_satin_with_indesign_defaults() {
         feather_fixture(r#"<TransparencySetting><SatinSetting Applied="false" Size="15"/><OuterGlowSetting Applied="false"/></TransparencySetting>"#);
     assert_eq!(off.spreads[0].items[0].effects, def);
 
-    let rep = import_idml_report(
-        &feather_fixture_zip(r#"<TransparencySetting><BevelAndEmbossSetting Applied="true" Style="Emboss" Size="10"/></TransparencySetting>"#),
-        &|_| None,
-    )
-    .unwrap();
-    assert!(rep.document.spreads[0].items[0].effects.bevel.on);
-    assert!(rep.warnings.iter().any(|w| w.contains("Emboss") && w.contains("Bevel")), "{:?}", rep.warnings);
+    // A style or technique of another name is reported, not dropped silently.
+    let t = r#"<TransparencySetting><BevelAndEmbossSetting Applied="true" Style="Ridge"/><OuterGlowSetting Applied="true" Technique="Hard"/></TransparencySetting>"#;
+    let rep = import_idml_report(&feather_fixture_zip(t), &|_| None).unwrap();
+    let fx = &rep.document.spreads[0].items[0].effects;
+    assert_eq!((fx.bevel.style, fx.outer_glow.technique), (def.bevel.style, def.outer_glow.technique));
+    for name in ["Ridge", "Hard"] {
+        assert!(rep.warnings.iter().any(|w| w.contains(name)), "{name}: {:?}", rep.warnings);
+    }
+}
 
-    // A satin blend mode or outer glow technique the model can't keep is reported, not dropped silently.
-    let warnings = |satin: &str, glow: &str| {
-        let t = format!(
-            r#"<TransparencySetting><OuterGlowSetting Applied="true" Technique="{glow}"/><SatinSetting Applied="true" BlendMode="{satin}"/></TransparencySetting>"#
-        );
-        let rep = import_idml_report(&feather_fixture_zip(&t), &|_| None).unwrap();
-        let fx = &rep.document.spreads[0].items[0].effects;
-        assert!(fx.outer_glow.on && fx.satin.on, "{fx:?}");
-        rep.warnings
-    };
-    let w = warnings("Screen", "Precise");
-    assert!(w.iter().any(|w| w.contains("Satin") && w.contains("Screen")), "{w:?}");
-    assert!(w.iter().any(|w| w.contains("Outer Glow") && w.contains("Precise")), "{w:?}");
-    let w = warnings("Multiply", "Softer");
-    assert!(!w.iter().any(|w| w.contains("Satin") || w.contains("Outer Glow")), "{w:?}");
-
-    // Non-default Bevel highlight/shadow blend modes and nonzero Soften warn; defaults do not.
-    let bevel_warnings = |hi: &str, sh: &str, soften: &str| {
-        let t = format!(
-            r#"<TransparencySetting><BevelAndEmbossSetting Applied="true" Style="InnerBevel" HighlightBlendMode="{hi}" ShadowBlendMode="{sh}" Soften="{soften}"/></TransparencySetting>"#
-        );
-        let rep = import_idml_report(&feather_fixture_zip(&t), &|_| None).unwrap();
-        assert!(rep.document.spreads[0].items[0].effects.bevel.on);
-        rep.warnings
-    };
-    let w = bevel_warnings("Multiply", "Screen", "4");
-    assert!(w.iter().any(|w| w.contains("Bevel") && w.contains("highlight") && w.contains("Multiply")), "{w:?}");
-    assert!(w.iter().any(|w| w.contains("Bevel") && w.contains("shadow") && w.contains("Screen")), "{w:?}");
-    assert!(w.iter().any(|w| w.contains("Bevel") && w.contains("soften")), "{w:?}");
-    let w = bevel_warnings("Screen", "Multiply", "0");
-    assert!(!w.iter().any(|w| w.contains("Bevel")), "{w:?}");
+/// Every setting of a bevel, the techniques, the noise and the satin's mode are read, without a warning; a number out
+/// of range at its limit.
+#[test]
+fn imports_the_style_technique_noise_and_blend_modes_of_effects() {
+    use designcraft_color::BlendMode;
+    use designcraft_doc::{BevelDirection, BevelStyle, BevelTechnique, GlowTechnique};
+    let t = r#"<TransparencySetting>
+         <FeatherSetting Mode="Standard" Width="9" Noise="11"/>
+         <InnerShadowSetting Applied="true" Noise="12"/>
+         <OuterGlowSetting Applied="true" Technique="Precise" Noise="13"/>
+         <InnerGlowSetting Applied="true" Technique="Softer" Noise="300"/>
+         <BevelAndEmbossSetting Applied="true" Style="PillowEmboss" Technique="ChiselSoft" Direction="Down" Soften="4" Altitude="55"
+           UseGlobalLight="false" HighlightBlendMode="Overlay" ShadowBlendMode="Darken"/>
+         <SatinSetting Applied="true" BlendMode="Screen"/>
+         <DirectionalFeatherSetting Applied="true" TopWidth="3" Noise="14"/>
+       </TransparencySetting>"#;
+    let rep = import_idml_report(&feather_fixture_zip(t), &|_| None).unwrap();
+    let fx = &rep.document.spreads[0].items[0].effects;
+    let noise = (fx.feather_options.noise, fx.inner_shadow.noise, fx.outer_glow.noise, fx.inner_glow.noise, fx.directional_feather.noise);
+    assert_eq!(noise, (11.0, 12.0, 13.0, 100.0, 14.0));
+    assert_eq!((fx.outer_glow.technique, fx.inner_glow.technique), (GlowTechnique::Precise, GlowTechnique::Softer));
+    let b = &fx.bevel;
+    assert_eq!((b.style, b.technique, b.direction), (BevelStyle::PillowEmboss, BevelTechnique::ChiselSoft, BevelDirection::Down));
+    assert_eq!((b.soften, b.altitude, b.highlight_mode, b.shadow_mode), (4.0, 55.0, BlendMode::Overlay, BlendMode::Darken));
+    assert_eq!(fx.satin.mode, BlendMode::Screen);
+    assert!(!rep.warnings.iter().any(|w| ["Bevel", "Glow", "Satin"].iter().any(|e| w.contains(e))), "{:?}", rep.warnings);
 }
 
 #[test]
 fn shadows_glows_bevel_and_satin_round_trip() {
-    use designcraft_doc::{Bevel, GlowTechnique, InnerGlow, InnerShadow, Item, ItemId, OuterGlow, Satin};
+    use designcraft_doc::{Bevel, BevelStyle, GlowTechnique, InnerGlow, InnerShadow, Item, ItemId, OuterGlow, Satin};
     let mut d = Document::new(&NewDocument::default());
-    d.settings.global_light = 45.0;
+    (d.settings.global_light, d.settings.global_altitude) = (45.0, 60.0);
     let lid = d.default_layer();
     let effects = designcraft_doc::Effects {
         inner_shadow: InnerShadow { on: true, distance: 3.0, size: 8.0, choke: 20.0, angle: 120.0, global_light: true, ..Default::default() },
-        outer_glow: OuterGlow { on: true, size: 22.5, spread: 43.0, opacity: 0.5, ..Default::default() },
+        outer_glow: OuterGlow { on: true, size: 22.5, spread: 43.0, opacity: 0.5, technique: GlowTechnique::Precise, ..Default::default() },
         inner_glow: InnerGlow { on: true, size: 15.0, choke: 25.0, center: true, technique: GlowTechnique::Precise, ..Default::default() },
-        bevel: Bevel { on: true, size: 10.0, depth: 250.0, angle: 120.0, global_light: true, ..Default::default() },
-        satin: Satin { on: true, size: 15.0, invert: true, ..Default::default() },
+        bevel: Bevel { on: true, size: 10.0, depth: 250.0, angle: 120.0, global_light: true, style: BevelStyle::Emboss, ..Default::default() },
+        satin: Satin { on: true, size: 15.0, invert: true, mode: designcraft_color::BlendMode::Screen, ..Default::default() },
         ..Default::default()
     };
     let mut it = Item::new(ItemId(d.alloc()), lid, Shape::Rectangle, shapes::rectangle(Rect::new(40.0, 40.0, 140.0, 120.0)));
@@ -5845,14 +5842,15 @@ fn shadows_glows_bevel_and_satin_round_trip() {
     expected.bevel.angle = 45.0;
     expected.bevel.global_light = false;
     assert_eq!(back.spreads[0].items[0].effects, expected);
+    assert_eq!((back.settings.global_light, back.settings.global_altitude), (45.0, 60.0));
 }
 
-/// The export says once that noise and a bevel's shading are left out, only when an effect that is on uses them, and
-/// also when the bevel takes its altitude from the global light.
+/// The export names, once, the settings of effects that are on that it leaves out, a bevel's altitude also when that is
+/// the global light's.
 #[test]
 fn the_export_names_the_effect_settings_it_leaves_out() {
-    use designcraft_doc::{Effects, Item, ItemId};
-    let lines = |altitude: f64, set: &dyn Fn(&mut Effects)| {
+    use designcraft_doc::{BevelDirection, Effects, Item, ItemId};
+    let left_out = |altitude: f64, set: &dyn Fn(&mut Effects)| {
         let mut d = Document::new(&NewDocument::default());
         d.settings.global_altitude = altitude;
         let lid = d.default_layer();
@@ -5861,12 +5859,18 @@ fn the_export_names_the_effect_settings_it_leaves_out() {
             set(&mut it.effects);
             d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
         }
-        export_idml_report(&d, &ExportOptions::default()).1.iter().filter(|w| w.contains("noise")).count()
+        let said =
+            export_idml_report(&d, &ExportOptions::default()).1.into_iter().filter(|w| w.starts_with("not written to IDML")).collect::<Vec<_>>();
+        assert!(said.len() <= 1, "{said:?}");
+        ["noise", "softening", "direction", "altitude", "technique", "modes"].map(|name| said.iter().any(|w| w.contains(name)))
     };
-    assert_eq!(lines(30.0, &|e| (e.drop_shadow.on, e.bevel.on) = (true, true)), 0, "nothing is left out");
-    assert_eq!(lines(30.0, &|e| e.drop_shadow.noise = 40.0), 0, "the shadow is off");
-    assert_eq!(lines(30.0, &|e| (e.drop_shadow.on, e.drop_shadow.noise) = (true, 40.0)), 1);
-    assert_eq!(lines(60.0, &|e| (e.bevel.on, e.bevel.global_light) = (true, true)), 1);
+    let nothing = [false; 6];
+    let shadow = |e: &mut Effects| (e.drop_shadow.on, e.drop_shadow.noise, e.drop_shadow.knockout) = (true, 40.0, true);
+    assert_eq!(left_out(30.0, &shadow), nothing, "a drop shadow is written whole");
+    assert_eq!(left_out(30.0, &|e| (e.outer_glow.noise, e.bevel.soften) = (40.0, 4.0)), nothing, "neither effect is on");
+    assert_eq!(left_out(30.0, &|e| (e.outer_glow.on, e.outer_glow.noise) = (true, 40.0)), [true, false, false, false, false, false]);
+    let bevel = |e: &mut Effects| (e.bevel.on, e.bevel.global_light, e.bevel.soften, e.bevel.direction) = (true, true, 4.0, BevelDirection::Down);
+    assert_eq!(left_out(60.0, &bevel), [false, true, true, true, false, false]);
 }
 
 #[test]
@@ -5876,7 +5880,7 @@ fn imports_global_light_for_inner_shadow_and_bevel() {
           <idPkg:Spread src="Spreads/Spread_s.xml"/>
         </Document>"#;
     let prefs = r#"<idPkg:Preferences xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging">
-          <TransparencyPreference BlendingSpace="RGB" GlobalLightAngle="45"/>
+          <TransparencyPreference BlendingSpace="RGB" GlobalLightAngle="45" GlobalLightAltitude="70"/>
         </idPkg:Preferences>"#;
     let rect = |id: &str, inner: &str| {
         format!(
@@ -5904,7 +5908,7 @@ fn imports_global_light_for_inner_shadow_and_bevel() {
         rect(
             "local",
             r#"<InnerShadowSetting Applied="true" UseGlobalLight="false" Angle="120"/>
-               <BevelAndEmbossSetting Applied="true" UseGlobalLight="false" Angle="35"/>"#,
+               <BevelAndEmbossSetting Applied="true" UseGlobalLight="false" Angle="35" Altitude="20"/>"#,
         ),
         rect(
             "default_flag",
@@ -5918,12 +5922,12 @@ fn imports_global_light_for_inner_shadow_and_bevel() {
     let global_fx = &d.spreads[0].items[0].effects;
     assert_eq!(global_fx.inner_shadow.angle, 45.0);
     assert!(!global_fx.inner_shadow.global_light);
-    assert_eq!(global_fx.bevel.angle, 45.0);
+    assert_eq!((global_fx.bevel.angle, global_fx.bevel.altitude), (45.0, 70.0));
     assert!(!global_fx.bevel.global_light);
     let local_fx = &d.spreads[0].items[1].effects;
     assert_eq!(local_fx.inner_shadow.angle, 120.0);
     assert!(!local_fx.inner_shadow.global_light);
-    assert_eq!(local_fx.bevel.angle, 35.0);
+    assert_eq!((local_fx.bevel.angle, local_fx.bevel.altitude), (35.0, 20.0));
     assert!(!local_fx.bevel.global_light);
     let default_fx = &d.spreads[0].items[2].effects;
     assert_eq!(default_fx.inner_shadow.angle, 120.0);

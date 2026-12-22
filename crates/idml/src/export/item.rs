@@ -1,4 +1,4 @@
-use designcraft_doc::{Level, Transparency};
+use designcraft_doc::{BevelStyle, Level, Transparency};
 
 use super::common::{affine_s, bool_s, color_percent, p, tint_value, uid, with_props};
 use super::{Affine, ColumnsKind, Content, El, Ex, Item, Node, OBJECT_BUILTINS, PathData, Shape, TextFrameOptions, base64_encode, names, num, pt};
@@ -303,7 +303,7 @@ impl<'a> Ex<'a> {
                     blend_mode: Some(names::blend_out(g.mode).into()),
                     color: Some(self.sw(&g.color)),
                     opacity: Some(f64::from(g.opacity) * 100.0),
-                    technique: None,
+                    technique: Some(glow_technique_out(g.technique).into()),
                     spread: Some(g.spread),
                     size: Some(g.size),
                 }
@@ -325,7 +325,7 @@ impl<'a> Ex<'a> {
                 let b = &fx.bevel;
                 craft_idml::model::BevelAndEmbossValues {
                     applied: true,
-                    style: Some("InnerBevel".into()),
+                    style: Some(bevel_style_out(b.style).into()),
                     size: Some(b.size),
                     depth: Some(b.depth),
                     angle: Some(self.d.light_angle(b.angle, b.global_light)),
@@ -340,8 +340,7 @@ impl<'a> Ex<'a> {
                 let s = &fx.satin;
                 craft_idml::model::SatinValues {
                     applied: true,
-                    // The model's satin has no blend mode; InDesign's default applies.
-                    blend_mode: None,
+                    blend_mode: Some(names::blend_out(s.mode).into()),
                     color: Some(self.sw(&s.color)),
                     opacity: Some(f64::from(s.opacity) * 100.0),
                     angle: Some(s.angle),
@@ -358,10 +357,10 @@ impl<'a> Ex<'a> {
         out
     }
 
-    /// Notes whether an effect of `e` that is on has settings the package has no value for: the export says so once.
+    /// Notes the settings of the effects of `e` that are on that the package has no value for: the export names each
+    /// once.
     fn note_lost_settings(&self, e: &designcraft_doc::Effects) {
         let noise = [
-            (e.drop_shadow.on, e.drop_shadow.noise),
             (e.inner_shadow.on, e.inner_shadow.noise),
             (e.outer_glow.on, e.outer_glow.noise),
             (e.inner_glow.on, e.inner_glow.noise),
@@ -369,11 +368,19 @@ impl<'a> Ex<'a> {
             (e.directional_feather.on, e.directional_feather.noise),
         ];
         let (b, plain) = (&e.bevel, designcraft_doc::Bevel::default());
-        let shading = (self.d.light_altitude(b.altitude, b.global_light), b.technique, b.highlight_mode, b.shadow_mode);
-        let lost = noise.iter().any(|(on, noise)| *on && *noise > 0.0)
-            || b.on && shading != (plain.altitude, plain.technique, plain.highlight_mode, plain.shadow_mode);
-        if lost {
-            self.lost_effect_settings.set(true);
+        let lost = [
+            ("effect noise", noise.iter().any(|(on, noise)| *on && *noise > 0.0)),
+            ("bevel technique", b.on && b.technique != plain.technique),
+            ("bevel softening", b.on && b.soften > 0.0),
+            ("bevel direction", b.on && b.direction != plain.direction),
+            ("bevel altitude", b.on && self.d.light_altitude(b.altitude, b.global_light) != plain.altitude),
+            ("bevel blend modes", b.on && (b.highlight_mode, b.shadow_mode) != (plain.highlight_mode, plain.shadow_mode)),
+        ];
+        let mut noted = self.lost_effect_settings.borrow_mut();
+        for (name, _) in lost.iter().filter(|(_, lost)| *lost) {
+            if !noted.contains(name) {
+                noted.push(*name);
+            }
         }
     }
 
@@ -717,6 +724,15 @@ fn glow_technique_out(t: designcraft_doc::GlowTechnique) -> &'static str {
     match t {
         designcraft_doc::GlowTechnique::Softer => "Softer",
         designcraft_doc::GlowTechnique::Precise => "Precise",
+    }
+}
+
+fn bevel_style_out(style: BevelStyle) -> &'static str {
+    match style {
+        BevelStyle::InnerBevel => "InnerBevel",
+        BevelStyle::OuterBevel => "OuterBevel",
+        BevelStyle::Emboss => "Emboss",
+        BevelStyle::PillowEmboss => "PillowEmboss",
     }
 }
 

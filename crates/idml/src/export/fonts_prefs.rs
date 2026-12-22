@@ -136,6 +136,7 @@ impl<'a> Ex<'a> {
             designcraft_doc::BlendSpace::Rgb => "RGB",
         }));
         tp.set("GlobalLightAngle", names::num(s.global_light));
+        tp.set("GlobalLightAltitude", names::num(s.global_altitude));
         root.push(tp);
         // Split Document: the style is a reference, a built-in one by its `$ID/` name; an empty
         // one splits on the styles' export tags.

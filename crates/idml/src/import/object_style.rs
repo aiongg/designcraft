@@ -1,7 +1,7 @@
 use designcraft_geom::corners::Corner;
 
 use super::values::{finite, tint};
-use designcraft_doc::{Bevel, GlowTechnique, InnerGlow, InnerShadow, OuterGlow, Satin};
+use designcraft_doc::{Bevel, BevelDirection, BevelStyle, BevelTechnique, GlowTechnique, InnerGlow, InnerShadow, OuterGlow, Satin};
 
 use super::{DirectionalFeather, DropShadow, Effects, El, GradientFeather, Importer, Stroke, names};
 
@@ -71,8 +71,11 @@ impl<'r> Importer<'r> {
         if let Some(ds) = settings.drop_shadow.as_ref() {
             fx.drop_shadow = self.drop_shadow_from_model(ds, raw.find("DropShadowSetting"));
         }
+        // The model leaves out the effects' noise.
+        let noise = |setting: &str| raw.find(setting).and_then(|e| e.num("Noise")).map_or(0.0, |n| n.clamp(0.0, 100.0));
         if let Some(f) = settings.feather.as_ref().filter(|f| f.mode.as_deref().is_some_and(|m| m != "None")) {
             fx.feather = f.width.unwrap_or(9.0);
+            fx.feather_options.noise = noise("FeatherSetting");
             fx.feather_options.choke = finite(f.choke_amount).unwrap_or(0.0).clamp(0.0, 100.0);
             fx.feather_options.corners = match f.corner_type.as_deref() {
                 Some("Sharp") => designcraft_doc::FeatherCorners::Sharp,
@@ -85,7 +88,7 @@ impl<'r> Importer<'r> {
         }
         if let Some(df) = settings.directional_feather.as_ref().filter(|df| df.applied) {
             let w = |value| finite(value).unwrap_or(0.0).max(0.0);
-            fx.directional_feather = DirectionalFeather { on: true, widths: df.widths.map(w), ..Default::default() };
+            fx.directional_feather = DirectionalFeather { on: true, widths: df.widths.map(w), noise: noise("DirectionalFeatherSetting") };
         }
         // Missing attributes take InDesign's defaults, which the model's defaults follow.
         let opacity = |o: Option<f64>, def: f32| finite(o).map_or(def, |o| (o / 100.0).clamp(0.0, 1.0) as f32);
@@ -111,14 +114,13 @@ impl<'r> Importer<'r> {
                 size: len(s.size, def.size),
                 choke: percent(s.choke_amount, def.choke),
                 mode: mode(s.blend_mode.as_deref(), def.mode),
-                noise: def.noise,
+                noise: noise("InnerShadowSetting"),
             };
         }
         if let Some(g) = settings.outer_glow.as_ref().filter(|g| g.applied) {
             let def = OuterGlow::default();
-            // The outer glow is always Softer, InDesign's default.
-            if let Some(t) = g.technique.as_deref().filter(|t| *t != "Softer") {
-                self.warn_once(format!("Outer Glow technique `{t}` is not available; read as Softer"));
+            if let Some(t) = g.technique.as_deref().filter(|t| !matches!(*t, "Softer" | "Precise")) {
+                self.warn_once(format!("Outer Glow technique `{t}` is unknown; read as Softer"));
             }
             fx.outer_glow = OuterGlow {
                 on: true,
@@ -127,8 +129,8 @@ impl<'r> Importer<'r> {
                 size: len(g.size, def.size),
                 spread: percent(g.spread, def.spread),
                 mode: mode(g.blend_mode.as_deref(), def.mode),
-                technique: def.technique,
-                noise: def.noise,
+                technique: technique(g.technique.as_deref()),
+                noise: noise("OuterGlowSetting"),
             };
         }
         if let Some(g) = settings.inner_glow.as_ref().filter(|g| g.applied) {
@@ -142,31 +144,27 @@ impl<'r> Importer<'r> {
                 center: g.source.as_deref() == Some("CenterSourced"),
                 mode: mode(g.blend_mode.as_deref(), def.mode),
                 technique: technique(g.technique.as_deref()),
-                noise: def.noise,
+                noise: noise("InnerGlowSetting"),
             };
         }
         if let Some(b) = settings.bevel_and_emboss.as_ref().filter(|b| b.applied) {
             let def = Bevel::default();
-            if let Some(style) = b.style.as_deref().filter(|s| *s != "InnerBevel") {
-                self.warn_once(format!("Bevel and Emboss style `{style}` is not available; read as Inner Bevel"));
-            }
-            // The model of these values has no blend modes and no softening: highlights are read as Screen, shadows as
-            // Multiply, not softened. Warn when the file asks otherwise.
-            if let Some(bevel_el) = raw.find("BevelAndEmbossSetting") {
-                for (attr, kind, default) in [("HighlightBlendMode", "highlight", "Screen"), ("ShadowBlendMode", "shadow", "Multiply")] {
-                    if let Some(m) = bevel_el.prop(attr) {
-                        let m = m.trim();
-                        if !m.is_empty() && m != default {
-                            self.warn_once(format!("Bevel and Emboss {kind} blend mode `{m}` is not available; read as {default}"));
-                        }
-                    }
+            let style = match b.style.as_deref() {
+                None | Some("InnerBevel") => BevelStyle::InnerBevel,
+                Some("OuterBevel") => BevelStyle::OuterBevel,
+                Some("Emboss") => BevelStyle::Emboss,
+                Some("PillowEmboss") => BevelStyle::PillowEmboss,
+                Some(style) => {
+                    self.warn_once(format!("Bevel and Emboss style `{style}` is unknown; read as Inner Bevel"));
+                    BevelStyle::InnerBevel
                 }
-                if bevel_el.num("Soften").is_some_and(|s| s > 0.0) {
-                    self.warn_once("Bevel and Emboss softening is not available; read as 0".into());
-                }
-            }
-            let angle =
-                if b.use_global_light.unwrap_or(def.global_light) { self.settings.global_light } else { finite(b.angle).unwrap_or(def.angle) };
+            };
+            // The model of these values leaves out the other settings.
+            let el = raw.find("BevelAndEmbossSetting");
+            let given = |name: &str| el.and_then(|e| e.prop(name)).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+            let global = b.use_global_light.unwrap_or(def.global_light);
+            let altitude = if global { Some(self.settings.global_altitude) } else { el.and_then(|e| e.num("Altitude")) };
+            let angle = if global { self.settings.global_light } else { finite(b.angle).unwrap_or(def.angle) };
             fx.bevel = Bevel {
                 on: true,
                 size: len(b.size, def.size),
@@ -177,21 +175,21 @@ impl<'r> Importer<'r> {
                 highlight_opacity: opacity(b.highlight_opacity, def.highlight_opacity),
                 shadow: b.shadow_color.as_deref().filter(|c| !c.is_empty() && *c != "n").map_or(def.shadow, |c| self.swatch_ref(c)),
                 shadow_opacity: opacity(b.shadow_opacity, def.shadow_opacity),
-                altitude: def.altitude,
-                technique: def.technique,
-                style: def.style,
-                direction: def.direction,
-                soften: def.soften,
-                highlight_mode: def.highlight_mode,
-                shadow_mode: def.shadow_mode,
+                altitude: altitude.map_or(def.altitude, |a| a.clamp(0.0, 90.0)),
+                technique: match given("Technique").as_deref() {
+                    Some("ChiselHard") => BevelTechnique::ChiselHard,
+                    Some("ChiselSoft") => BevelTechnique::ChiselSoft,
+                    _ => BevelTechnique::Smooth,
+                },
+                style,
+                direction: if given("Direction").as_deref() == Some("Down") { BevelDirection::Down } else { BevelDirection::Up },
+                soften: el.and_then(|e| e.num("Soften")).map_or(def.soften, |v| v.clamp(0.0, designcraft_doc::MAX_SOFTEN)),
+                highlight_mode: mode(given("HighlightBlendMode").as_deref(), def.highlight_mode),
+                shadow_mode: mode(given("ShadowBlendMode").as_deref(), def.shadow_mode),
             };
         }
         if let Some(s) = settings.satin.as_ref().filter(|s| s.applied) {
             let def = Satin::default();
-            // The satin is always multiplied, InDesign's default.
-            if let Some(m) = s.blend_mode.as_deref().filter(|m| *m != "Multiply") {
-                self.warn_once(format!("Satin blend mode `{m}` is not available; read as Multiply"));
-            }
             fx.satin = Satin {
                 on: true,
                 color: s.color.as_deref().filter(|c| !c.is_empty() && *c != "n").map_or(def.color, |c| self.swatch_ref(c)),
@@ -200,7 +198,7 @@ impl<'r> Importer<'r> {
                 distance: len(s.distance, def.distance),
                 size: len(s.size, def.size),
                 invert: s.invert_effect.unwrap_or(def.invert),
-                mode: def.mode,
+                mode: mode(s.blend_mode.as_deref(), def.mode),
             };
         }
     }
