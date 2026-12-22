@@ -45,6 +45,23 @@ pub(crate) fn flatten_x1a(pdf: &[u8], dpi: f32, pages: &[PageGraphics], warnings
     Ok(bytes)
 }
 
+/// [`crate::pdfx::write_condition`] on a flattened file. The flattener leaves out the profile of a
+/// condition it knows as registered, and PDF/X-1a then takes no other identifier, so one that
+/// needs the profile is refused.
+pub(crate) fn write_condition(pdf: Vec<u8>, output: &crate::OutputSettings) -> crate::Result<Vec<u8>> {
+    if !crate::pdfx::has_condition(output) {
+        return Ok(pdf);
+    }
+    let before = check_pdfx1a(&pdf);
+    let written = crate::pdfx::write_condition(pdf, output)?;
+    match check_pdfx1a(&written).into_iter().find(|issue| !before.contains(issue)) {
+        Some(issue) => Err(PdfError::Unsupported(format!(
+            "output.outputConditionId: with this identifier and registry, {issue}: choose an output intent with an ICC v2 profile, or leave both empty"
+        ))),
+        None => Ok(written),
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn flatten_warnings(totals: &FlattenTotals, dpi: f32) -> Vec<String> {
     craft_prepress::pdfx1a::flatten_warnings(totals, dpi)

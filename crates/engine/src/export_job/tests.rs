@@ -69,7 +69,7 @@ fn a_pdf_export_reports_each_page_in_order() {
     let doc = s.doc().unwrap().doc.clone();
     let cache = s.cache.clone();
     let mut seen = Vec::new();
-    crate::cmd::pdf_export_report_with_progress(&doc, &cache, &json!({}), &mut |p| seen.push(p), &|| false).unwrap();
+    crate::cmd::pdf_export_report_with_progress(&doc, &cache, &json!({}), None, &mut |p| seen.push(p), &|| false).unwrap();
     let pages: Vec<_> = seen.iter().filter(|p| p.phase == "pages").collect();
     assert!(!pages.is_empty(), "page progress was reported: {seen:?}");
     let last = pages.last().unwrap();

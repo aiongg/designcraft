@@ -32,6 +32,7 @@ mod booklet;
 mod common;
 mod graphics;
 mod grayscale;
+mod guides;
 mod images;
 mod metadata;
 mod paint;
@@ -45,15 +46,16 @@ use graphics::CoverageImage;
 pub use grayscale::{GrayPage, gray_pdf};
 #[cfg(test)]
 use images::ConstantImageHasher;
-pub(crate) use images::SRGB_ICC;
 use images::{CmykImage, GreyImage, ImageContentCache, OrientedImage, RasterMode, SrgbImage, embedded_icc, is_grey, is_grey_icc};
+pub(crate) use images::{SRGB_ICC, icc_for_pdf17};
 pub(crate) use metadata::civil;
 #[cfg(test)]
 pub(crate) use pipeline::export_pdf_with_cms;
+pub(crate) use pipeline::relabel_pdf_header;
 pub(crate) use pipeline::{MARK_LEN, Sheet, exported_items, mark_start};
 pub use pipeline::{
     drawn_children, export_pdf, export_pdf_with_report, export_pdf_with_report_progress, export_pdf_with_report_progress_cancel, item_exported,
-    layer_exported, print_color, sheet_spreads, shown_parent_items,
+    layer_exported, print_color, sheet_sizes, sheet_spreads, shown_parent_items,
 };
 #[cfg(test)]
 impl std::hash::Hasher for ConstantImageHasher {
@@ -213,8 +215,9 @@ impl krilla::image::CustomImage for CoverageImage {
 }
 
 impl RasterMode {
-    fn for_standard(standard: Standard) -> Self {
-        Self { interpolate: standard == Standard::None, tag_rgb: standard.is_pdfx() }
+    /// For a file of `standard` that is written as `version`.
+    fn for_file(standard: Standard, version: PdfVersion) -> Self {
+        Self { interpolate: standard == Standard::None, tag_rgb: standard.is_pdfx() || version < PdfVersion::Pdf17, version }
     }
 }
 

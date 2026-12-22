@@ -2,7 +2,7 @@ use super::common::{tf, to_path};
 use super::images::ImageContentCache;
 use super::metadata::{date_time, export_time, file_info_metadata};
 use super::*;
-use crate::ExportProgress;
+use crate::{Compatibility, ExportProgress};
 
 /// Export `doc` as PDF bytes.
 pub fn export_pdf(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<Vec<u8>> {
@@ -93,6 +93,18 @@ pub fn sheet_spreads(doc: &Document, opts: &PdfOptions) -> Vec<usize> {
     sheets(doc, opts).map(|v| v.iter().map(|s| s.spread).collect()).unwrap_or_default()
 }
 
+/// The size of each exported PDF page (in page order), before any cropping to the largest page.
+pub fn sheet_sizes(doc: &Document, opts: &PdfOptions) -> Result<Vec<crate::SheetSize>> {
+    let opts = PdfOptions { crop_oversized: false, ..opts.clone() };
+    let size = |s: Sheet| crate::SheetSize { width: s.media.width(), height: s.media.height(), label: s.label };
+    Ok(sheets(doc, &opts)?.into_iter().map(size).collect())
+}
+
+/// `r` without what lies beyond the largest page starting at `media`'s top left corner.
+fn within_largest_page(r: Rect, media: Rect) -> Rect {
+    r.intersect(Rect::new(media.x0, media.y0, media.x0 + crate::MAX_PAGE_SIDE, media.y0 + crate::MAX_PAGE_SIDE))
+}
+
 fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
     let count = doc.page_count();
     let pages: Vec<usize> = match &opts.pages {
@@ -135,7 +147,12 @@ fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
         } else {
             bleed
         };
-        out.push(Sheet { spread: si, trim, bleed, media, label });
+        out.push(if opts.crop_oversized {
+            let cut = |r| within_largest_page(r, media);
+            Sheet { spread: si, trim: cut(trim), bleed: cut(bleed), media: cut(media), label }
+        } else {
+            Sheet { spread: si, trim, bleed, media, label }
+        });
     }
     Ok(out)
 }
@@ -147,7 +164,7 @@ pub(crate) fn mark_start(opts: &PdfOptions, bleed: [f64; 4]) -> f64 {
 
 /// Whether an export is CMYK print output: transparency blends in CMYK, in the document's CMYK
 /// working space or the Output destination when converting (which PDF/X also carries as its
-/// output intent). True when the document blends in CMYK, in PDF/X, and with an Output colour
+/// output intent, unless Output names another). True when the document blends in CMYK, in PDF/X, and with an Output colour
 /// conversion to CMYK; RGB exports ([`crate::rgb_output`]: PDF/A, sRGB Output) are not.
 pub fn print_color(doc: &Document, opts: &PdfOptions) -> bool {
     !crate::rgb_output(opts)
@@ -208,9 +225,10 @@ pub(crate) fn form_fields_exported(standard: Standard) -> bool {
 }
 
 /// Whether buttons carry their actions as push-button fields with event actions: an interactive
-/// PDF of a standard that takes form fields. Otherwise a button keeps one link annotation.
+/// PDF of a standard that takes form fields, at a version with optional content (PDF 1.5), which
+/// showing and hiding objects needs. Otherwise a button keeps one link annotation.
 pub(crate) fn buttons_interactive(opts: &PdfOptions) -> bool {
-    opts.media && form_fields_exported(opts.standard)
+    opts.media && opts.version().has_layers() && form_fields_exported(opts.standard)
 }
 
 /// Form fields (Buttons and Forms) and, for interactive PDF, video and sound; not in PDF/X
@@ -231,7 +249,12 @@ fn add_form_fields(
     interactive: bool,
 ) -> bool {
     let fields = crate::forms::collect(doc, sheets);
-    let media = if opts.media { crate::forms::collect_media(doc, sheets) } else { Vec::new() };
+    let mut media = if opts.media { crate::forms::collect_media(doc, sheets) } else { Vec::new() };
+    // Screen annotations and the renditions they play are PDF 1.5.
+    if !media.is_empty() && !opts.version().has_layers() && form_fields_exported(opts.standard) {
+        warnings.push(format!("PDF {}: video and sound were left out (they need PDF 1.5 or later)", opts.version().id()));
+        media.clear();
+    }
     let buttons = interactive && crate::forms::actions::any(doc, sheets);
     // The button pass also hides the widgets of form fields that start hidden.
     let actions = buttons || (interactive && crate::forms::actions::any_hidden_field(doc, sheets));
@@ -359,7 +382,9 @@ fn left_out_warning(doc: &Document, sheets: &[Sheet], opts: &PdfOptions, failed:
         });
     }
     (n > 0).then(|| {
-        if form_fields_exported(opts.standard) {
+        if form_fields_exported(opts.standard) && opts.media && !opts.version().has_layers() {
+            format!("PDF {}: {n} button actions were left out (they need PDF 1.5 or later)", opts.version().id())
+        } else if form_fields_exported(opts.standard) {
             format!("{n} button actions were left out: only an interactive PDF carries them")
         } else {
             format!("{}: {n} button actions were left out", opts.standard.label())
@@ -382,14 +407,19 @@ fn export_with_form_fields(
     crate::check_compression(&opts.compression)?;
     crate::check_output(&opts.output)?;
     let sheets = sheets(doc, opts)?;
-    let (version, archival) = match opts.standard {
-        Standard::None => (PdfVersion::Pdf17, None),
+    let version = match opts.version() {
         // PDF/X-1a starts as the PDF/X-4 print file, then is flattened.
-        Standard::PdfX4 | Standard::PdfX1a => (PdfVersion::Pdf16, None),
-        Standard::PdfA2b => (PdfVersion::Pdf17, Some(Archival::A2_B)),
+        _ if opts.standard == Standard::PdfX1a => PdfVersion::Pdf16,
+        Compatibility::Pdf13 | Compatibility::Pdf14 => PdfVersion::Pdf14,
+        Compatibility::Pdf15 => PdfVersion::Pdf15,
+        Compatibility::Pdf16 => PdfVersion::Pdf16,
+        Compatibility::Pdf17 | Compatibility::Pdf20 => PdfVersion::Pdf17,
     };
+    let archival = (opts.standard == Standard::PdfA2b).then_some(Archival::A2_B);
     let configuration = write::configuration(version, archival)?;
     let mut warnings = Vec::new();
+    warnings.extend(crate::pdfx::unused_intent(opts));
+    warnings.extend(crate::profiles::overridden(opts));
     // Output: colour conversion to a CMYK destination; PDF/A stays RGB. Into sRGB the export
     // writes RGB only (`rgb_only`), which PDF/X can't be.
     let srgb = crate::srgb_destination(&opts.output);
@@ -410,9 +440,18 @@ fn export_with_form_fields(
     let mut x1a_process = None;
     let (base, cmyk_icc) = if print_color(doc, opts) {
         // An output intent only for PDF/X, as in InDesign; a converting export blends in, and
-        // names as its output intent, the destination.
-        let intent_cms = to_cmyk.as_ref().map_or(cms, |conv| conv.destination());
+        // names as its output intent, the destination, unless Output names another profile.
+        let written = to_cmyk.as_ref().map_or(cms, |conv| conv.destination());
+        let named = crate::pdfx::named_intent(opts, cms)?;
+        let intent_cms = named.as_ref().unwrap_or(written);
         let (settings, icc, warning) = crate::pdfx::print_settings_and_profile_with(intent_cms, opts.standard.is_pdfx())?;
+        if named.is_some() {
+            if warning.is_some() {
+                let name = opts.output.output_intent.trim();
+                return Err(PdfError::Unsupported(format!("output.outputIntent: the profile `{name}` can't be written to a PDF")));
+            }
+            warnings.extend(crate::pdfx::intent_mismatch(written, intent_cms));
+        }
         // The profile written then no longer names the space the colours were converted for.
         let warning = match (warning, &to_cmyk) {
             (Some(_), Some(conv)) => Some(format!(
@@ -435,6 +474,7 @@ fn export_with_form_fields(
         (krilla::SerializeSettings::default(), None)
     };
     let settings = krilla::SerializeSettings { compress_content_streams: opts.compress, configuration, ..base };
+    let converter = to_cmyk.clone();
     let title = opts.title.clone().unwrap_or_else(|| doc.title.clone());
     let created = opts.created.or_else(export_time);
     let metadata = Metadata { created: created.map(date_time), ..file_info_metadata(doc, opts.title.as_deref(), opts.author.as_deref()) };
@@ -494,9 +534,12 @@ fn export_with_form_fields(
     if archival.is_some() {
         ex.warn("PDF/A: CMYK colours were converted to RGB (no CMYK output intent profile is available yet)");
     }
-    if let Some(o) = crate::links::outline(doc, &sheets) {
+    if let Some(o) = opts.bookmarks.then(|| crate::links::outline(doc, &sheets)).flatten() {
         pdf.set_outline(o);
     }
+    // Before the groups of buttons' targets, so that the document's layers head the layer list.
+    let layer_groups: HashMap<designcraft_doc::LayerId, krilla::optional_content::OcgId> =
+        opts.layers.iter().flat_map(|l| l.iter()).map(|g| (g.layer, pdf.add_optional_content_group(g.name.clone(), g.visible))).collect();
     // The redo after the fields couldn't be added writes buttons as links.
     let interactive = buttons_interactive(opts) && hide_field_text;
     if interactive {
@@ -504,6 +547,7 @@ fn export_with_form_fields(
     }
     // Link annotations on tagged text by (story, paragraph), for the structure tree.
     let mut link_tags: HashMap<(designcraft_doc::StoryId, usize), Vec<Identifier>> = HashMap::new();
+    let guides = super::guides::by_spread(&opts.guides);
     for (sheet_idx, sh) in sheets.iter().enumerate() {
         if should_cancel() {
             return Err(PdfError::Cancelled);
@@ -527,7 +571,8 @@ fn export_with_form_fields(
         ex.clip = sh.bleed;
         if let Some(clip) = to_path(&sh.bleed.to_path(0.1)) {
             s.push_clip_path(&clip, &FillRule::NonZero);
-            ex.spread(&mut s, sh.spread);
+            ex.spread_in_layers(&mut s, sh.spread, &layer_groups);
+            ex.guides(&mut s, sh, guides.get(&sh.spread).map_or(&[], Vec::as_slice));
             s.pop();
         }
         if opts.tagged {
@@ -539,7 +584,7 @@ fn export_with_form_fields(
         }
         s.pop();
         s.finish();
-        let (plain, linked) = crate::links::annotations(doc, cache, &sheets, sheet_idx, interactive);
+        let (plain, linked) = crate::links::annotations(doc, cache, &sheets, sheet_idx, opts.hyperlinks, interactive);
         for a in plain {
             page.add_annotation(a);
         }
@@ -559,6 +604,7 @@ fn export_with_form_fields(
         return Err(PdfError::Cancelled);
     }
     progress(ExportProgress::page(sheets.len(), sheets.len()));
+    ex.warn_annotations_on_hidden_layers(&views);
     let button_warnings: Vec<String> = if interactive {
         never_shown_warnings(doc, &sheets).into_iter().chain(never_hidden_warnings(&mut ex, doc, &sheets)).collect()
     } else {
@@ -574,6 +620,7 @@ fn export_with_form_fields(
     progress(ExportProgress::phase("finishing"));
     let mut bytes = writer.finish().map_err(PdfError::from)?;
     let mut warnings = ex.warnings;
+    let mut standard_issues = Vec::new();
     if ex.has_optional_content {
         bytes = crate::optional_content::register(&bytes)?;
     }
@@ -591,14 +638,18 @@ fn export_with_form_fields(
             None => warnings.push("PDF/X-4: the XMP metadata date couldn't be added".into()),
         }
     }
-    bytes = crate::default_cmyk::attach(bytes, cmyk_icc.as_deref(), cms, opts.standard, &mut warnings)?;
+    let written = converter.as_ref().map_or(cms, |conv| conv.destination());
+    bytes = crate::profiles::attach(bytes, cmyk_icc.as_deref(), cms, written, opts, &mut warnings)?;
     if opts.standard == Standard::PdfX4 {
-        for issue in crate::pdfx::check_pdfx4(&bytes) {
-            warnings.push(format!("PDF/X-4: {issue}"));
-        }
+        bytes = crate::pdfx::write_condition(bytes, &opts.output)?;
+        standard_issues = crate::pdfx::check_pdfx4(&bytes);
+        warnings.extend(standard_issues.iter().map(|issue| format!("PDF/X-4: {issue}")));
     }
     if opts.standard == Standard::PdfX1a {
         bytes = crate::pdfx1a::flatten_x1a(&bytes, opts.flatten_dpi, &page_graphics(doc, &sheets), &mut warnings)?;
+        bytes = crate::pdfx1a::write_condition(bytes, &opts.output)?;
+        // The flattener has made each of these a warning.
+        standard_issues = crate::pdfx1a::check_pdfx1a(&bytes);
     }
     if display_doc_title {
         // Apply after standard conversion too: PDF/X-1a writes a new catalog when flattening.
@@ -607,8 +658,11 @@ fn export_with_form_fields(
             None => warnings.push("the PDF document title viewer preference couldn't be set".into()),
         }
     }
+    if opts.standard == Standard::PdfX1a && opts.version() == Compatibility::Pdf13 {
+        bytes = crate::mark_pdf13(&bytes).ok_or_else(|| PdfError::Write("PDF/X-1a: the file couldn't be marked as PDF 1.3".into()))?;
+    }
     warnings.dedup();
-    Ok(ExportReport { bytes, pages: sheets.len(), warnings })
+    Ok(ExportReport { bytes, pages: sheets.len(), warnings, standard_issues })
 }
 
 /// Each sheet's name and the names of the graphics placed on it, for PDF/X-1a's errors.
@@ -631,7 +685,7 @@ fn page_graphics(doc: &Document, sheets: &[Sheet]) -> Vec<crate::pdfx1a::PageGra
 
 /// `data` with its `%PDF-x.y` header (within the first 1024 bytes, where readers look for it)
 /// changed from `from` to `to`, both the same length. `None` when the header isn't `from`.
-pub(super) fn relabel_pdf_header(data: &[u8], from: &[u8], to: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn relabel_pdf_header(data: &[u8], from: &[u8], to: &[u8]) -> Option<Vec<u8>> {
     if from.len() != to.len() {
         return None;
     }

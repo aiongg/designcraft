@@ -1,8 +1,8 @@
 use super::flatten::{flatten, interactive_effects_kept, rasterize_effects, rasterize_layered, shadow_masks, transparent, undecodable_in_effects};
-use super::formats::write_file;
 use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
+use designcraft_doc::FlattenerSettings;
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
-use designcraft_pdf::{CompressionSettings, ImageCodec, ImageCompression, MonoCompression, OutputSettings};
+use designcraft_pdf::{Compatibility, CompressionSettings, ImageCodec, ImageCompression, MonoCompression, OutputSettings};
 
 /// The `pages` parameter: a range string of positions ("1-3,5"), a list or a number of 1-based
 /// positions. A range of section page names is turned into positions before this, by
@@ -138,6 +138,22 @@ fn output_param(id: &str, p: &Value) -> Result<OutputSettings> {
     Ok(output)
 }
 
+/// The `compatibility` parameter: the PDF version of the file, one `standard` can be. `None` is
+/// the standard's own.
+fn compatibility_param(id: &str, p: &Value, standard: Standard) -> Result<Option<Compatibility>> {
+    let v = match p.get("compatibility") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(v) => v,
+    };
+    let all = Standard::None.versions();
+    let version = v.as_str().and_then(Compatibility::from_id).filter(|c| all.contains(c)).ok_or_else(|| {
+        let ids: Vec<&str> = all.iter().map(|c| c.id()).collect();
+        bad(id, format!("`compatibility` must be one of {} (as text), not {v}", ids.join(", ")))
+    })?;
+    standard.check_version(version).map_err(|e| bad(id, e))?;
+    Ok(Some(version))
+}
+
 pub(crate) fn options(p: &Value, page_count: usize) -> Result<PdfOptions> {
     options_for("file.exportPdf", p, page_count)
 }
@@ -165,18 +181,20 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         Some(s) => Standard::parse(s).ok_or_else(|| bad(id, format!("unknown standard `{s}` (none, x4, x1a, a2b)")))?,
         None => Standard::None,
     };
+    let compatibility = compatibility_param(id, p, standard)?;
     let created = match p.get("created") {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_i64().ok_or_else(|| bad(id, "`created`: Unix seconds, an integer"))?),
     };
     let compress_images = p.get("compressImages").and_then(Value::as_bool).unwrap_or(false);
     let compression = compression_param(id, p, compress_images)?;
-    Ok(PdfOptions {
+    let mut opts = PdfOptions {
         pages,
         spreads,
         bleed,
         marks,
         standard,
+        compatibility,
         compress_images,
         compress: compression.compress_text,
         compression,
@@ -187,7 +205,27 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         media: p.get("media").and_then(Value::as_bool).unwrap_or(false),
         created,
         ..PdfOptions::default()
-    })
+    };
+    super::pdf_options::apply(id, p, &mut opts)?;
+    Ok(opts)
+}
+
+/// The options `p` asks for in an export of `d`, without the pages on hidden spreads unless
+/// `includeHiddenSpreads` asks for them, and how many pages that left out. The range is resolved
+/// first, so it always counts every page of the document.
+pub(super) fn document_options(d: &designcraft_doc::Document, p: &Value) -> Result<(PdfOptions, usize)> {
+    let mut opts = options(p, d.page_count())?;
+    if p.get("includeHiddenSpreads").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok((opts, 0));
+    }
+    let (pages, skipped) = d.visible_pages(opts.pages.as_deref());
+    if skipped > 0 {
+        if pages.is_empty() {
+            return Err(EngineError::Other("export: every page of the range is on a hidden spread".into()));
+        }
+        opts.pages = Some(pages);
+    }
+    Ok((opts, skipped))
 }
 
 /// Every page sharing a spread with one of `pages` (0-based), for an export that puts whole
@@ -218,7 +256,7 @@ pub(crate) fn content_warnings(d: &designcraft_doc::Document, cache: &designcraf
 /// The pages (0-based) whose problems an export with options `p` warns about, `None` for all:
 /// the selection widened to the spreads it touches when the export puts whole spreads on a sheet.
 fn warned_pages(d: &designcraft_doc::Document, p: &Value) -> Result<Option<Vec<usize>>> {
-    let opts = options(p, d.page_count())?;
+    let (opts, _) = document_options(d, p)?;
     Ok(opts.pages.as_deref().map(|pages| if opts.spreads { with_their_spreads(d, pages) } else { pages.to_vec() }))
 }
 
@@ -227,29 +265,24 @@ pub(super) fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
     if p.get("background").and_then(Value::as_bool) == Some(true) {
         return crate::export_job::start_pdf(s, p);
     }
-    let doc = s.doc()?.doc.clone();
-    let cache = s.cache.clone();
-    let r = pdf_export_report_with_progress(&doc, &cache, p, &mut |_| {}, &|| false)?;
-    match str_param(p, "path") {
-        Some(path) => {
-            write_file(path, &r.bytes)?;
-            Ok(json!({"path": path, "bytes": r.bytes.len(), "pages": r.pages, "warnings": r.warnings}))
-        }
-        None => Ok(json!({"base64": crate::cmd::base64_encode(&r.bytes), "bytes": r.bytes.len(), "pages": r.pages, "warnings": r.warnings})),
-    }
+    let flatten_with = flatten_settings(s, "file.exportPdf", p)?;
+    let source = super::pdf_job::Source { doc: &s.doc()?.doc, cache: &s.cache, flatten: flatten_with.as_ref() };
+    super::pdf_job::run(&source, p, &mut |_| {}, &|| false)
 }
 
 /// The PDF `file.exportPdf` writes for `p`, with its warnings: the print PDF
 /// ([`pdf_report`]) with its view options, timings and transitions, plus the overset text the
-/// exported pages have no room for. It needs no session, so a background export can run it.
+/// exported pages have no room for. It needs no session, so a background export can run it:
+/// `flatten_with` is what [`flatten_settings`] made of `p`.
 pub(crate) fn pdf_export_report_with_progress(
     doc: &designcraft_doc::Document,
     cache: &designcraft_compose::Cache,
     p: &Value,
+    flatten_with: Option<&FlattenerSettings>,
     progress: &mut dyn FnMut(designcraft_pdf::ExportProgress),
     should_cancel: &dyn Fn() -> bool,
 ) -> Result<designcraft_pdf::ExportReport> {
-    let mut r = pdf_report_with_progress(doc, cache, p, progress, should_cancel)?;
+    let mut r = pdf_report_with_progress(doc, cache, p, flatten_with, progress, should_cancel)?;
     if should_cancel() {
         return Err(EngineError::Other("export cancelled".into()));
     }
@@ -258,14 +291,10 @@ pub(crate) fn pdf_export_report_with_progress(
     Ok(r)
 }
 
-/// Transparency Flattener presets (`flatten`): High / Medium / Low Resolution, or a ppi.
-pub(crate) fn flatten_ppi(id: &str, p: &Value) -> Result<Option<f64>> {
-    Ok(match p.get("flatten") {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => None,
-        Some(Value::String(s)) if crate::flattener::preset_ppi(s).is_some() => crate::flattener::preset_ppi(s),
-        Some(Value::Bool(true)) => Some(300.0),
-        Some(v) => Some(v.as_f64().filter(|v| (36.0..=1200.0).contains(v)).ok_or_else(|| bad(id, "`flatten`: high|medium|low or 36–1200 ppi"))?),
-    })
+/// The settings the `flatten` parameter of command `id` asks for ([`crate::flattener::resolve`]);
+/// `None` keeps transparency live.
+pub(crate) fn flatten_settings(s: &Session, id: &str, p: &Value) -> Result<Option<FlattenerSettings>> {
+    Ok(crate::flattener::resolve(s, id, p.get("flatten"))?.map(|(_, settings)| settings))
 }
 
 /// How many placements of `d` that its export still draws have layer visibility overrides: on
@@ -357,17 +386,17 @@ fn story_overrides(
 
 const MAX_OVERRIDE_DEPTH: usize = 64;
 
-/// The print PDF of `opts`' pages: the transparency flattener at `ppi` (if any), placed PDFs
-/// with hidden layers and soft effects as images, the PDF boxes of placed graphics, the PDF
-/// itself and its transparency blend space. Export PDF and File › Print add their view options
-/// to it ([`pdf_export`]); Separations Preview separates it as it is.
+/// The print PDF of `opts`' pages: the transparency flattener with the settings `flatten_with`
+/// (if any), placed PDFs with hidden layers and soft effects as images, the PDF boxes of placed
+/// graphics, the PDF itself and its transparency blend space. Export PDF and File › Print add
+/// their view options to it ([`pdf_export`]); Separations Preview separates it as it is.
 pub(crate) fn print_pdf(
     d: &designcraft_doc::Document,
     cache: &designcraft_compose::Cache,
     opts: &PdfOptions,
-    ppi: Option<f64>,
+    flatten_with: Option<&FlattenerSettings>,
 ) -> Result<designcraft_pdf::ExportReport> {
-    print_pdf_with_progress(d, cache, opts, ppi, &mut |_| {}, &|| false)
+    print_pdf_with_progress(d, cache, opts, flatten_with, &mut |_| {}, &|| false)
 }
 
 /// [`print_pdf`], reporting progress as it flattens transparency, rasterizes soft effects and
@@ -376,13 +405,17 @@ pub(crate) fn print_pdf_with_progress(
     d: &designcraft_doc::Document,
     cache: &designcraft_compose::Cache,
     opts: &PdfOptions,
-    ppi: Option<f64>,
+    flatten_with: Option<&FlattenerSettings>,
     progress: &mut dyn FnMut(designcraft_pdf::ExportProgress),
     should_cancel: &dyn Fn() -> bool,
 ) -> Result<designcraft_pdf::ExportReport> {
     use designcraft_pdf::ExportProgress;
-    // PDF/X-1a: craft-prepress flattens the PDF in its inks; `ppi` sets its resolution.
+    // PDF/X-1a: craft-prepress flattens the PDF in its inks, at the settings' resolution.
     let x1a = opts.standard == Standard::PdfX1a;
+    if opts.version() == Compatibility::Pdf13 && !x1a {
+        return Err(EngineError::Other("PDF 1.3 has no transparency, and this build can't flatten a file for it yet: use PDF 1.4 or later".into()));
+    }
+    let ppi = flatten_with.map(crate::flattener::renderer_ppi);
     let mut opts = opts.clone();
     if x1a {
         opts.flatten_dpi = ppi.unwrap_or(300.0) as f32;
@@ -476,32 +509,42 @@ pub(crate) fn print_pdf_with_progress(
 /// dialog says it before asking where to save.
 pub fn check_export_pdf(s: &Session, p: &Value) -> Result<()> {
     let p = super::settings::effective_params(s, "file.exportPdf", designcraft_doc::OutputKind::PdfExport, p)?;
-    options(&p, s.doc()?.doc.page_count()).map(drop)
+    document_options(&s.doc()?.doc, &p).map(drop)
 }
 
 /// The PDF that File › Export PDF writes for `p`, with its warnings: the print PDF
 /// ([`print_pdf`]) with its view options, timings and transitions. File › Print prints it.
 pub(crate) fn pdf_export(s: &Session, p: &Value) -> Result<designcraft_pdf::ExportReport> {
-    pdf_report(&s.doc()?.doc, &s.cache, p)
+    pdf_report(s, &s.doc()?.doc, &s.cache, p)
 }
 
-/// [`pdf_export`] of `doc`: `file.package` writes its PDF of the packaged copy with it.
-pub(crate) fn pdf_report(doc: &designcraft_doc::Document, cache: &designcraft_compose::Cache, p: &Value) -> Result<designcraft_pdf::ExportReport> {
-    pdf_report_with_progress(doc, cache, p, &mut |_| {}, &|| false)
+/// [`pdf_export`] of `doc`: `file.package` writes its PDF of the packaged copy with it. The saved
+/// flattener presets `p` may name are `s`'s.
+pub(crate) fn pdf_report(
+    s: &Session,
+    doc: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    p: &Value,
+) -> Result<designcraft_pdf::ExportReport> {
+    let flatten_with = flatten_settings(s, "file.exportPdf", p)?;
+    pdf_report_with_progress(doc, cache, p, flatten_with.as_ref(), &mut |_| {}, &|| false)
 }
 
-/// [`pdf_report`], reporting progress as it writes.
+/// [`pdf_report`] with the flattener settings already resolved, reporting progress as it writes.
 pub(crate) fn pdf_report_with_progress(
     doc: &designcraft_doc::Document,
     cache: &designcraft_compose::Cache,
     p: &Value,
+    flatten_with: Option<&FlattenerSettings>,
     progress: &mut dyn FnMut(designcraft_pdf::ExportProgress),
     should_cancel: &dyn Fn() -> bool,
 ) -> Result<designcraft_pdf::ExportReport> {
-    let opts = options(p, doc.page_count())?;
-    let ppi = flatten_ppi("file.exportPdf", p)?;
+    let (mut opts, _) = document_options(doc, p)?;
+    let job = super::pdf_options::PdfJob::parse("file.exportPdf", p)?;
+    let prepared = super::include::prepare(doc, &job.include, &mut opts);
+    let doc: &designcraft_doc::Document = &prepared;
     let (cat, dest) = view_options("file.exportPdf", p)?;
-    let mut r = print_pdf_with_progress(doc, cache, &opts, ppi, progress, should_cancel)?;
+    let mut r = print_pdf_with_progress(doc, cache, &opts, flatten_with, progress, should_cancel)?;
     let spreads = designcraft_pdf::sheet_spreads(doc, &opts);
     let mut cat = cat;
     if let Some(dest) = dest
@@ -532,6 +575,7 @@ pub(crate) fn pdf_report_with_progress(
             None => r.warnings.push("page transitions couldn't be added to this PDF".into()),
         }
     }
+    super::pdf_job::finish(doc, cache, &opts, &job, &mut r)?;
     Ok(r)
 }
 
@@ -566,9 +610,9 @@ fn view_options(id: &str, p: &Value) -> Result<(String, Option<&'static str>)> {
 
 /// Refuses PDF options `p` that [`pdf_report`] would refuse for a document of `pages` pages,
 /// without exporting: `file.package` checks them before it writes anything. A refusal names command `id`.
-pub(crate) fn check_pdf_options(id: &str, p: &Value, pages: usize) -> Result<()> {
+pub(crate) fn check_pdf_options(s: &Session, id: &str, p: &Value, pages: usize) -> Result<()> {
     options_for(id, p, pages)?;
-    flatten_ppi(id, p)?;
+    flatten_settings(s, id, p)?;
     view_options(id, p)?;
     Ok(())
 }

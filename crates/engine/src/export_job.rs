@@ -208,6 +208,8 @@ struct Job {
     _fonts: Option<Arc<crate::FontScope>>,
     /// `file.exportPdf` parameters without `path` and `background`.
     params: Value,
+    /// The flattener settings `params` asks for: a saved preset is the session's to look up.
+    flatten: Option<designcraft_doc::FlattenerSettings>,
     path: String,
 }
 
@@ -230,6 +232,7 @@ pub(crate) fn start_pdf(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = st.doc.clone();
     let fonts = st.fonts.clone();
     let cache = s.cache.clone();
+    let flatten = crate::cmd::flatten_settings(s, ID, p)?;
     let mut params = p.clone();
     if let Some(o) = params.as_object_mut() {
         o.remove("path");
@@ -241,7 +244,7 @@ pub(crate) fn start_pdf(s: &mut Session, p: &Value) -> Result<Value> {
     let roots = crate::file_access::current();
     let shared = Arc::new(Shared::new(st.uid));
     let id = s.export_jobs.insert(shared.clone());
-    let job = Job { doc, cache, _fonts: fonts, params, path };
+    let job = Job { doc, cache, _fonts: fonts, params, flatten, path };
 
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -278,7 +281,7 @@ fn run(job: Job, shared: Arc<Shared>) {
 fn export(job: Job, shared: &Shared) -> std::result::Result<Outcome, String> {
     let should_cancel = || shared.cancelled();
     let mut report = |p: designcraft_pdf::ExportProgress| shared.set(p.phase, p.done, p.total, &p.page);
-    let outcome = crate::cmd::pdf_export_report_with_progress(&job.doc, &job.cache, &job.params, &mut report, &should_cancel);
+    let outcome = crate::cmd::pdf_export_report_with_progress(&job.doc, &job.cache, &job.params, job.flatten.as_ref(), &mut report, &should_cancel);
     let r = match outcome {
         Ok(r) => r,
         Err(e) => {

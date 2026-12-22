@@ -1,9 +1,10 @@
-//! Default CMYK colour profile attachment for PDF export.
+//! Default CMYK and RGB colour profile attachment for PDF export.
 //!
 //! Writes `/DefaultCMYK [/ICCBased <icc> <gen> R]` into every resource scope that does not already
 //! define one (Pages, inherited `/Pages` ancestors, Form XObjects, SMask forms, TilingPatterns,
-//! and Type3 fonts). PDF/X-4 reuses the catalog output intent's `/DestOutputProfile` stream; plain
-//! print exports embed one shared Flate-compressed ICC profile stream.
+//! and Type3 fonts), and `/DefaultRGB` in the same walk when the profile inclusion policy asks for
+//! it ([`crate::profiles`]). PDF/X-4 reuses the catalog output intent's `/DestOutputProfile` stream;
+//! plain print exports embed one shared Flate-compressed ICC profile stream.
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
@@ -25,7 +26,7 @@ const MAX_DEPTH: usize = 32;
 /// Maximum object-number probes beyond trailer `/Size` before treating the xref as damaged.
 const MAX_ID_PROBES: usize = 65_536;
 
-/// Maximum `scan_stream` invocations across a document before aborting `CmykScan`.
+/// Maximum `scan_stream` invocations across a document before aborting `DeviceScan`.
 const MAX_SCAN_STREAMS: usize = 65_536;
 
 fn damaged() -> PdfError {
@@ -44,39 +45,93 @@ fn scan_limit() -> PdfError {
     PdfError::Write("the exported PDF exceeds the DefaultCMYK stream scan budget".into())
 }
 
+/// Which stream a default colour space's profile is read from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reuse {
+    /// A stream of its own.
+    No,
+    /// The PDF/X output intent's four-channel `/DestOutputProfile`, else a stream of its own.
+    OutputIntent,
+    /// Any profile stream of the file with the same bytes, else a stream of its own.
+    Same,
+}
+
+/// A profile to attach as a default colour space.
+#[derive(Clone, Copy)]
+pub(crate) struct Attached<'b> {
+    pub(crate) icc: &'b [u8],
+    pub(crate) reuse: Reuse,
+}
+
+/// The default colour spaces [`apply_defaults`] writes, by the device space they stand for.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Defaults<'b> {
+    pub(crate) cmyk: Option<Attached<'b>>,
+    pub(crate) rgb: Option<Attached<'b>>,
+    /// Write `/DefaultRGB` into soft masks too. A luminosity mask that blends in DeviceRGB takes
+    /// its values as they are, and in an ICC-based space their CIE luminance, which would change
+    /// how much shows; PDF/X, whose masks blend in CMYK, needs every RGB colour characterized.
+    pub(crate) rgb_in_masks: bool,
+}
+
 /// Ensures every page and nested resource scope in `bytes` carries `/DefaultCMYK` mapped to an
 /// `/ICCBased` 4-channel ICC profile stream, unless that scope already defines `/DefaultCMYK`.
 ///
 /// When `reuse_output_intent` is true and the PDF has a 4-channel `GTS_PDFX` `/DestOutputProfile`,
 /// `/DefaultCMYK` references that stream directly without embedding a duplicate profile.
 pub(crate) fn apply(bytes: &[u8], icc: &[u8], reuse_output_intent: bool) -> Result<Vec<u8>> {
-    let old_size = trailer_size(bytes, damaged, encrypted)?;
+    let reuse = if reuse_output_intent { Reuse::OutputIntent } else { Reuse::No };
+    apply_defaults(bytes, &Defaults { cmyk: Some(Attached { icc, reuse }), ..Default::default() })
+}
+
+/// Ensures every page and nested resource scope in `bytes` carries the default colour spaces of
+/// `defaults`, unless that scope already defines them.
+pub(crate) fn apply_defaults(bytes: &[u8], defaults: &Defaults<'_>) -> Result<Vec<u8>> {
+    let mut next_id = trailer_size(bytes, damaged, encrypted)?;
     let pdf = Pdf::new(bytes.to_vec()).map_err(|_| damaged())?;
     if pdf.pages().is_empty() {
         return Ok(bytes.to_vec());
     }
 
-    let existing_icc = if reuse_output_intent { output_intent_profile(&pdf) } else { None };
-    let (icc_id, new_icc_body) = match existing_icc {
-        Some(id) => (id, None),
-        None => {
-            if icc.is_empty() {
-                return Err(damaged());
+    let mut spaces = Vec::new();
+    let mut streams = Vec::new();
+    for (key, channels, attached, in_masks) in
+        [(b"DefaultCMYK".as_slice(), 4, defaults.cmyk, true), (b"DefaultRGB".as_slice(), 3, defaults.rgb, defaults.rgb_in_masks)]
+    {
+        let Some(Attached { icc, reuse }) = attached else { continue };
+        let existing = match reuse {
+            Reuse::No => None,
+            Reuse::OutputIntent => output_intent_profile(&pdf),
+            Reuse::Same => profile_stream(&pdf, icc, channels),
+        };
+        let id = match existing {
+            Some(id) => id,
+            None => {
+                if icc.is_empty() {
+                    return Err(damaged());
+                }
+                let id = next_object_id(&pdf, next_id)?;
+                next_id = id.obj_number.checked_add(1).ok_or_else(damaged)?;
+                streams.push((key, id, encode_icc_stream(icc, channels)?));
+                id
             }
-            (next_object_id(&pdf, old_size)?, Some(encode_icc_stream(icc)?))
-        }
-    };
+        };
+        spaces.push(DefaultSpace { key, space: format!("[/ICCBased {} {} R]", id.obj_number, id.gen_number), in_masks });
+    }
 
-    let mut updater = Updater::new(&pdf, icc_id);
+    let mut updater = Updater::new(&pdf, spaces);
     for page in pdf.pages().iter() {
         updater.visit_page(page)?;
     }
+    updater.visit_masks()?;
 
     if updater.changes.is_empty() {
         return Ok(bytes.to_vec());
     }
-    if let Some(body) = new_icc_body {
-        updater.changes.insert(icc_id, body);
+    for (key, id, body) in streams {
+        if updater.written.contains(key) {
+            updater.changes.insert(id, body);
+        }
     }
     let ordered: Vec<(ObjectIdentifier, Vec<u8>)> = updater.changes.into_iter().collect();
     append_with(bytes, &ordered, None, damaged, encrypted)
@@ -113,8 +168,13 @@ pub(crate) fn attach(
 /// transparency group, image, shading, tiling pattern, special color space alternate/base, or
 /// Type3 font glyph).
 pub(crate) fn uses_device_cmyk(bytes: &[u8]) -> Result<bool> {
+    uses_device(bytes, Model::Cmyk)
+}
+
+/// [`uses_device_cmyk`] for the device space of `model`.
+pub(crate) fn uses_device(bytes: &[u8], model: Model) -> Result<bool> {
     let pdf = Pdf::new(bytes.to_vec()).map_err(|_| damaged())?;
-    let mut scan = CmykScan::default();
+    let mut scan = DeviceScan { model, ..Default::default() };
     for page in pdf.pages().iter() {
         if scan.page(page)? {
             return Ok(true);
@@ -131,6 +191,16 @@ fn output_intent_profile(pdf: &Pdf) -> Option<ObjectIdentifier> {
     })
 }
 
+/// The profile stream of `pdf` with `channels` components whose decoded bytes are `icc`.
+pub(crate) fn profile_stream(pdf: &Pdf, icc: &[u8], channels: i32) -> Option<ObjectIdentifier> {
+    pdf.objects().into_iter().filter_map(Object::into_stream).find_map(|s| {
+        let same = s.dict().get::<i32>(b"N") == Some(channels)
+            && s.dict().get::<Name<'_>>(b"Type").is_none()
+            && s.decoded_within(icc.len().saturating_add(1)).is_ok_and(|data| *data == *icc);
+        same.then(|| s.obj_id())
+    })
+}
+
 /// Returns the first object number `>= start` not already present in the cross-reference table.
 fn next_object_id(pdf: &Pdf, start: i32) -> Result<ObjectIdentifier> {
     let mut id = start.max(1);
@@ -144,11 +214,11 @@ fn next_object_id(pdf: &Pdf, start: i32) -> Result<ObjectIdentifier> {
     Err(damaged())
 }
 
-fn encode_icc_stream(icc: &[u8]) -> Result<Vec<u8>> {
+fn encode_icc_stream(icc: &[u8], channels: i32) -> Result<Vec<u8>> {
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(icc).map_err(|_| damaged())?;
     let compressed = encoder.finish().map_err(|_| damaged())?;
-    let mut out = format!("<</N 4/Filter/FlateDecode/Length {}>>\nstream\n", compressed.len()).into_bytes();
+    let mut out = format!("<</N {channels}/Filter/FlateDecode/Length {}>>\nstream\n", compressed.len()).into_bytes();
     out.extend_from_slice(&compressed);
     out.extend_from_slice(b"\nendstream");
     Ok(out)
@@ -161,9 +231,22 @@ enum ScopeOwner<'a> {
     Stream(Stream<'a>),
 }
 
+/// A default colour space to write: its key, its value, and whether soft masks get it.
+struct DefaultSpace {
+    key: &'static [u8],
+    space: String,
+    in_masks: bool,
+}
+
 struct Updater<'a> {
     pdf: &'a Pdf,
-    default_cmyk: String,
+    defaults: Vec<DefaultSpace>,
+    /// The keys written into some scope.
+    written: HashSet<&'static [u8]>,
+    /// Soft-mask groups still to visit, with their depth: they wait for the other scopes when they
+    /// get fewer default spaces, so that a form drawn outside a mask as well gets them all.
+    masks: Vec<(Stream<'a>, usize)>,
+    in_mask: bool,
     changes: BTreeMap<ObjectIdentifier, Vec<u8>>,
     seen_res: HashSet<ObjectIdentifier>,
     seen_cs: HashSet<ObjectIdentifier>,
@@ -173,10 +256,13 @@ struct Updater<'a> {
 }
 
 impl<'a> Updater<'a> {
-    fn new(pdf: &'a Pdf, icc_id: ObjectIdentifier) -> Self {
+    fn new(pdf: &'a Pdf, defaults: Vec<DefaultSpace>) -> Self {
         Self {
             pdf,
-            default_cmyk: format!("[/ICCBased {} {} R]", icc_id.obj_number, icc_id.gen_number),
+            defaults,
+            written: HashSet::new(),
+            masks: Vec::new(),
+            in_mask: false,
             changes: BTreeMap::new(),
             seen_res: HashSet::new(),
             seen_cs: HashSet::new(),
@@ -184,6 +270,23 @@ impl<'a> Updater<'a> {
             seen_streams: HashSet::new(),
             seen_fonts: HashSet::new(),
         }
+    }
+
+    /// The entries this scope's `/ColorSpace` dictionary `cs` lacks.
+    fn missing(&self, cs: Option<&Dict<'_>>) -> Vec<(&'static [u8], String)> {
+        self.defaults
+            .iter()
+            .filter(|d| (d.in_masks || !self.in_mask) && !cs.is_some_and(|cs| has_entry(cs, d.key)))
+            .map(|d| (d.key, d.space.clone()))
+            .collect()
+    }
+
+    fn visit_masks(&mut self) -> Result<()> {
+        self.in_mask = true;
+        while let Some((form, depth)) = self.masks.pop() {
+            self.visit_stream(&form, depth)?;
+        }
+        Ok(())
     }
 
     fn visit_page(&mut self, page: &'a Page<'a>) -> Result<()> {
@@ -219,8 +322,11 @@ impl<'a> Updater<'a> {
         if !self.seen_owners.insert(page_id) {
             return Ok(());
         }
-        let res_bytes = format!("<</ColorSpace<</DefaultCMYK {}>>>>", self.default_cmyk);
-        let updated = edited_with(raw, &[(b"Resources", res_bytes.as_bytes())], damaged)?;
+        let missing = self.missing(None);
+        let spaces = new_color_spaces(&missing);
+        let res_bytes = [b"<</ColorSpace".as_slice(), spaces.as_slice(), b">>".as_slice()].concat();
+        let updated = edited_with(raw, &[(b"Resources", res_bytes.as_slice())], damaged)?;
+        self.written.extend(missing.iter().map(|(key, _)| *key));
         self.changes.insert(page_id, updated);
         Ok(())
     }
@@ -239,29 +345,32 @@ impl<'a> Updater<'a> {
             return Ok(());
         }
         let res_dict = owner_dict.get::<Dict<'a>>(b"Resources").ok_or_else(damaged)?;
-        self.ensure_default_cmyk(&res_dict, res_ref, owner)?;
+        self.ensure_defaults(&res_dict, res_ref, owner)?;
         self.walk_children(&res_dict, depth)
     }
 
-    fn ensure_default_cmyk(&mut self, res_dict: &Dict<'a>, res_ref: Option<ObjectIdentifier>, owner: Option<ScopeOwner<'a>>) -> Result<()> {
+    fn ensure_defaults(&mut self, res_dict: &Dict<'a>, res_ref: Option<ObjectIdentifier>, owner: Option<ScopeOwner<'a>>) -> Result<()> {
         let cs_opt = if has_entry(res_dict, b"ColorSpace") { Some(res_dict.get::<Dict<'a>>(b"ColorSpace").ok_or_else(damaged)?) } else { None };
-        if cs_opt.as_ref().is_some_and(|cs| has_entry(cs, b"DefaultCMYK")) {
+        let missing = self.missing(cs_opt.as_ref());
+        if missing.is_empty() {
             return Ok(());
         }
+        let entries: Vec<(&[u8], &[u8])> = missing.iter().map(|(key, space)| (*key, space.as_bytes())).collect();
+        self.written.extend(missing.iter().map(|(key, _)| *key));
 
         if let Some(cs_ref) = res_dict.get_ref(b"ColorSpace").map(ObjectIdentifier::from) {
             if !self.seen_cs.insert(cs_ref) {
                 return Ok(());
             }
             let cs_dict = cs_opt.as_ref().ok_or_else(damaged)?;
-            let updated_cs = edited_with(cs_dict, &[(b"DefaultCMYK", self.default_cmyk.as_bytes())], damaged)?;
+            let updated_cs = edited_with(cs_dict, &entries, damaged)?;
             self.changes.insert(cs_ref, updated_cs);
             return Ok(());
         }
 
         let new_cs = match cs_opt.as_ref() {
-            Some(cs_dict) => edited_with(cs_dict, &[(b"DefaultCMYK", self.default_cmyk.as_bytes())], damaged)?,
-            None => format!("<</DefaultCMYK {}>>", self.default_cmyk).into_bytes(),
+            Some(cs_dict) => edited_with(cs_dict, &entries, damaged)?,
+            None => new_color_spaces(&missing),
         };
 
         if let Some(res_id) = res_ref {
@@ -323,7 +432,11 @@ impl<'a> Updater<'a> {
                     && let Some(smask) = gs.get::<Dict<'a>>(b"SMask")
                     && let Some(form) = smask.get::<Stream<'a>>(b"G")
                 {
-                    self.visit_stream(&form, next)?;
+                    if self.defaults.iter().all(|d| d.in_masks) {
+                        self.visit_stream(&form, next)?;
+                    } else {
+                        self.masks.push((form, next));
+                    }
                 }
             }
         }
@@ -371,16 +484,48 @@ impl<'a> Updater<'a> {
     }
 }
 
-fn is_device_cmyk(cs: &Object<'_>, res: &Resources<'_>, depth: usize) -> Result<bool> {
+/// A `/ColorSpace` dictionary of only `entries`.
+fn new_color_spaces(entries: &[(&'static [u8], String)]) -> Vec<u8> {
+    let mut out = b"<<".to_vec();
+    for (key, space) in entries {
+        out.push(b'/');
+        out.extend_from_slice(key);
+        out.push(b' ');
+        out.extend_from_slice(space.as_bytes());
+    }
+    out.extend_from_slice(b">>");
+    out
+}
+
+/// A device colour space to look for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Model {
+    Rgb,
+    #[default]
+    Cmyk,
+}
+
+impl Model {
+    /// Whether `name` is this model's device space, or its abbreviation in inline images.
+    fn is(self, name: &[u8]) -> bool {
+        match self {
+            Self::Rgb => matches!(name, b"DeviceRGB" | b"RGB"),
+            Self::Cmyk => matches!(name, b"DeviceCMYK" | b"CMYK"),
+        }
+    }
+}
+
+fn is_device(cs: &Object<'_>, res: &Resources<'_>, depth: usize, model: Model) -> Result<bool> {
     if depth >= MAX_DEPTH {
         return Err(depth_limit());
     }
     match cs {
         Object::Name(n) => match n.as_ref() {
-            b"DeviceCMYK" | b"CMYK" => Ok(true),
-            b"DeviceRGB" | b"RGB" | b"DeviceGray" | b"G" | b"CalGray" | b"CalRGB" | b"Lab" | b"Pattern" | b"DefaultCMYK" => Ok(false),
+            name if model.is(name) => Ok(true),
+            b"DeviceCMYK" | b"CMYK" | b"DeviceRGB" | b"RGB" | b"DeviceGray" | b"G" | b"CalGray" | b"CalRGB" | b"Lab" | b"Pattern"
+            | b"DefaultCMYK" => Ok(false),
             other => match res.get_color_space(&Name::new_unescaped(other)) {
-                Some(named) if !matches!(named, Object::Name(ref m) if m.as_ref() == other) => is_device_cmyk(&named, res, depth + 1),
+                Some(named) if !matches!(named, Object::Name(ref m) if m.as_ref() == other) => is_device(&named, res, depth + 1, model),
                 _ => Ok(false),
             },
         },
@@ -390,11 +535,11 @@ fn is_device_cmyk(cs: &Object<'_>, res: &Resources<'_>, depth: usize) -> Result<
                 return Ok(false);
             };
             match family.as_ref() {
-                b"DeviceCMYK" | b"CMYK" => Ok(true),
-                b"Indexed" | b"I" | b"Pattern" => items.next().map_or(Ok(false), |base| is_device_cmyk(&base, res, depth + 1)),
+                name if model.is(name) => Ok(true),
+                b"Indexed" | b"I" | b"Pattern" => items.next().map_or(Ok(false), |base| is_device(&base, res, depth + 1, model)),
                 b"Separation" | b"DeviceN" => {
                     let _names = items.next();
-                    items.next().map_or(Ok(false), |alt| is_device_cmyk(&alt, res, depth + 1))
+                    items.next().map_or(Ok(false), |alt| is_device(&alt, res, depth + 1, model))
                 }
                 _ => Ok(false),
             }
@@ -435,8 +580,10 @@ fn find_font_with_id<'a>(res: &Resources<'a>, name: &Name<'_>) -> Option<(Dict<'
     None
 }
 
+/// Looks for the device space of `model` in what the pages draw.
 #[derive(Default)]
-struct CmykScan<'a> {
+struct DeviceScan<'a> {
+    model: Model,
     active_streams: HashSet<ObjectIdentifier>,
     active_fonts: HashSet<ObjectIdentifier>,
     completed_false_streams: HashSet<StreamKey<'a>>,
@@ -444,11 +591,11 @@ struct CmykScan<'a> {
     scan_calls: usize,
 }
 
-impl<'a> CmykScan<'a> {
+impl<'a> DeviceScan<'a> {
     fn page(&mut self, page: &'a Page<'a>) -> Result<bool> {
         let res = page.resources();
         if let Some(g) = page.raw().get::<Dict<'_>>(b"Group")
-            && Self::group(&g, res)?
+            && self.group(&g, res)?
         {
             return Ok(true);
         }
@@ -459,9 +606,9 @@ impl<'a> CmykScan<'a> {
         self.content(data, res, 0, &mut hit_cycle)
     }
 
-    fn group(group: &Dict<'_>, res: &Resources<'_>) -> Result<bool> {
+    fn group(&self, group: &Dict<'_>, res: &Resources<'_>) -> Result<bool> {
         match group.get::<Object<'_>>(b"CS") {
-            Some(cs) => is_device_cmyk(&cs, res, 0),
+            Some(cs) => is_device(&cs, res, 0, self.model),
             None => Ok(false),
         }
     }
@@ -476,17 +623,18 @@ impl<'a> CmykScan<'a> {
             let last = op.operands().last().cloned();
             let name = || last.clone().and_then(Object::into_name);
             match operator {
-                b"k" | b"K" => return Ok(true),
+                b"k" | b"K" if self.model == Model::Cmyk => return Ok(true),
+                b"rg" | b"RG" if self.model == Model::Rgb => return Ok(true),
                 b"cs" | b"CS" => {
                     if let Some(n) = name()
-                        && is_device_cmyk(&Object::Name(n), res, 0)?
+                        && is_device(&Object::Name(n), res, 0, self.model)?
                     {
                         return Ok(true);
                     }
                 }
                 b"sh" => {
                     if let Some(sh) = name().and_then(|n| res.get_shading(&n))
-                        && Self::shading(sh, res)?
+                        && self.shading(sh, res)?
                     {
                         return Ok(true);
                     }
@@ -512,7 +660,7 @@ impl<'a> CmykScan<'a> {
                 b"Do" => {
                     if let Some(xo) = name().and_then(|n| res.get_x_object(&n)) {
                         let hit = match xo.dict().get::<Name<'_>>(b"Subtype").as_deref() {
-                            Some(b"Image") => Self::image(&xo, res)?,
+                            Some(b"Image") => self.image(&xo, res)?,
                             Some(b"Form") => self.form(&xo, res, depth, hit_cycle)?,
                             _ => false,
                         };
@@ -523,7 +671,7 @@ impl<'a> CmykScan<'a> {
                 }
                 b"BI" | b"EI" => {
                     if let Some(Object::Stream(img)) = last
-                        && Self::inline_image(&img, res)?
+                        && self.inline_image(&img, res)?
                     {
                         return Ok(true);
                     }
@@ -543,35 +691,35 @@ impl<'a> CmykScan<'a> {
         Ok(false)
     }
 
-    fn image(img: &Stream<'_>, res: &Resources<'_>) -> Result<bool> {
+    fn image(&self, img: &Stream<'_>, res: &Resources<'_>) -> Result<bool> {
         if img.dict().get::<bool>(b"ImageMask") == Some(true) {
             return Ok(false);
         }
         match img.dict().get::<Object<'_>>(b"ColorSpace") {
-            Some(cs) => is_device_cmyk(&cs, res, 0),
+            Some(cs) => is_device(&cs, res, 0, self.model),
             None => Ok(false),
         }
     }
 
-    fn inline_image(img: &Stream<'_>, res: &Resources<'_>) -> Result<bool> {
+    fn inline_image(&self, img: &Stream<'_>, res: &Resources<'_>) -> Result<bool> {
         if img.dict().get::<bool>(b"IM") == Some(true) || img.dict().get::<bool>(b"ImageMask") == Some(true) {
             return Ok(false);
         }
         let cs = img.dict().get::<Object<'_>>(b"CS").or_else(|| img.dict().get::<Object<'_>>(b"ColorSpace"));
         match cs {
-            Some(cs) => is_device_cmyk(&cs, res, 0),
+            Some(cs) => is_device(&cs, res, 0, self.model),
             None => Ok(false),
         }
     }
 
-    fn shading(sh: Object<'_>, res: &Resources<'_>) -> Result<bool> {
+    fn shading(&self, sh: Object<'_>, res: &Resources<'_>) -> Result<bool> {
         let dict = match sh {
             Object::Dict(d) => d,
             Object::Stream(s) => s.dict().clone(),
             _ => return Ok(false),
         };
         match dict.get::<Object<'_>>(b"ColorSpace") {
-            Some(cs) => is_device_cmyk(&cs, res, 0),
+            Some(cs) => is_device(&cs, res, 0, self.model),
             None => Ok(false),
         }
     }
@@ -579,7 +727,7 @@ impl<'a> CmykScan<'a> {
     fn pattern(&mut self, pat: Object<'a>, res: &Resources<'a>, depth: usize, hit_cycle: &mut bool) -> Result<bool> {
         match pat {
             Object::Dict(d) => match d.get::<Object<'_>>(b"Shading") {
-                Some(sh) => Self::shading(sh, res),
+                Some(sh) => self.shading(sh, res),
                 None => Ok(false),
             },
             Object::Stream(s) => self.form(&s, res, depth, hit_cycle),
@@ -606,7 +754,7 @@ impl<'a> CmykScan<'a> {
         }
         if check_group
             && let Some(g) = stream.dict().get::<Dict<'_>>(b"Group")
-            && Self::group(&g, &res)?
+            && self.group(&g, &res)?
         {
             return Ok(true);
         }

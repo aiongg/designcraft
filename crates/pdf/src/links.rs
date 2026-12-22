@@ -237,18 +237,20 @@ mod visual_link_tests {
 }
 
 /// Link annotations for the sheet at `idx`; those on text come apart, with their paragraph.
-/// `buttons_as_fields`: buttons are written as fields with their actions, so they get no link.
+/// `hyperlinks`: link the document's hyperlinks and cross-references; a button's action isn't one of
+/// them. `buttons_as_fields`: buttons are written as fields with their actions, so they get no link.
 pub(crate) fn annotations(
     doc: &Document,
     cache: &designcraft_compose::Cache,
     sheets: &[Sheet],
     idx: usize,
+    hyperlinks: bool,
     buttons_as_fields: bool,
 ) -> (Vec<Annotation>, Vec<StoryLink>) {
     let sh = &sheets[idx];
     let mut out = Vec::new();
     let mut tagged = Vec::new();
-    for h in &doc.hyperlinks {
+    for h in doc.hyperlinks.iter().filter(|_| hyperlinks) {
         let para = match &h.source {
             HyperlinkSource::Text { story, start, .. } => doc.story(*story).map(|st| (*story, st.para_at((*start).min(st.len())))),
             HyperlinkSource::Item { .. } => None,
@@ -310,7 +312,7 @@ pub(crate) fn annotations(
         out.push(Annotation::new_link(LinkAnnotation::new(rect, target), Some(it.name.clone())));
     }
     // Cross-references link to their destination's page.
-    if doc.stories.values().any(|st| !st.xrefs.is_empty()) {
+    if hyperlinks && doc.stories.values().any(|st| !st.xrefs.is_empty()) {
         let index = cache.xref_index(doc);
         for st in doc.stories.values().filter(|st| !st.xrefs.is_empty()) {
             for ((pos, _), x) in st.text.match_indices(designcraft_doc::XREF_MARK).zip(&st.xrefs) {

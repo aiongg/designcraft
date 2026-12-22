@@ -56,6 +56,7 @@
 
 mod color_out;
 mod export;
+mod finish;
 mod gradient_inks;
 pub mod inks;
 mod links;
@@ -67,16 +68,20 @@ mod forms;
 mod optional_content;
 mod pdfx;
 mod pdfx1a;
+mod profiles;
 mod svg_options;
 mod transitions;
+mod version;
 pub use export::{
     BookletKind, BookletOptions, GrayPage, booklet_pairs, drawn_children, export_booklet, export_pdf, export_pdf_with_report,
     export_pdf_with_report_progress, export_pdf_with_report_progress_cancel, gray_pdf, item_exported, layer_exported, merge_pdfs, print_color,
-    sheet_spreads, shown_parent_items,
+    sheet_sizes, sheet_spreads, shown_parent_items,
 };
+pub use finish::{Finish, Finished, Protection, Thumbnail, finish};
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
 pub use pdfx1a::check_pdfx1a;
 pub use transitions::{add_blend_space, add_catalog_entries, add_page_entries, add_transitions, first_page_ref};
+pub use version::mark_pdf13;
 
 /// PDF standard to target.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -112,7 +117,7 @@ impl Standard {
     }
 
     /// The standard's name as a warning says it.
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::None => "PDF",
             Self::PdfX4 => "PDF/X-4",
@@ -151,8 +156,8 @@ impl Default for Marks {
 }
 
 pub use craft_pdf::settings::{
-    ColorConversion, CompressionSettings, DOCUMENT_CMYK, Downsample, ImageCodec, ImageCompression, JpegQuality, MonoCodec, MonoCompression,
-    OutputSettings,
+    Changes, ColorConversion, Compatibility, CompressionSettings, DOCUMENT_CMYK, Downsample, ImageCodec, ImageCompression, JpegQuality, MonoCodec,
+    MonoCompression, OutputSettings, Printing, ProfileInclusion, SecuritySettings,
 };
 
 /// The JPEG quality (1–100) an Image Quality choice is written at.
@@ -188,28 +193,34 @@ pub fn check_compression_values(c: &CompressionSettings) -> Result<()> {
     craft_pdf::settings::PdfSettings { compression: c.clone(), ..Default::default() }.check_values().map_err(|e| PdfError::Unsupported(e.message))
 }
 
-/// Refuse Output settings this export doesn't honour, naming the setting: it converts colours
-/// (`conversion`, `destination`, a CMYK profile or sRGB) and names a CMYK destination, or the
-/// working CMYK, as the PDF/X output intent; it writes no other profiles, output condition or trapping key.
+/// The longest output condition, identifier and registry name, in characters.
+const MAX_CONDITION_TEXT: usize = 100;
+
+/// Refuse Output settings this export doesn't honour, naming the setting. It converts colours
+/// (`conversion`, `destination`, a CMYK profile or sRGB), writes the profiles `profiles` asks for
+/// when the policy goes with the conversion, and in PDF/X the output intent (`outputIntent`,
+/// `outputCondition`, `outputConditionId`, `registry`: up to 100 characters each, without control
+/// characters; whether the profile is one a PDF/X file takes is checked when exporting). It
+/// writes no trapping key.
 pub fn check_output(o: &OutputSettings) -> Result<()> {
-    let refuse = |key: &str, what: &str| Err(PdfError::Unsupported(format!("output.{key} can't be honoured: {what}")));
-    if let Some(p) = o.profiles {
-        return refuse("profiles", &format!("`{}` (profile inclusion follows the standard; leave it unset)", p.id()));
-    }
-    for (key, v) in [
-        ("outputIntent", &o.output_intent),
-        ("outputCondition", &o.output_condition),
-        ("outputConditionId", &o.output_condition_id),
-        ("registry", &o.registry),
-    ] {
-        if !v.trim().is_empty() {
-            return refuse(key, "the PDF/X output intent is the destination, or the working CMYK without a conversion; leave it empty");
+    profiles::check(o)?;
+    for (key, v) in [("outputCondition", &o.output_condition), ("outputConditionId", &o.output_condition_id), ("registry", &o.registry)] {
+        if v.chars().any(char::is_control) {
+            return Err(PdfError::Unsupported(format!("output.{key} can't have line breaks or other control characters")));
+        }
+        if v.trim().chars().count() > MAX_CONDITION_TEXT {
+            return Err(PdfError::Unsupported(format!("output.{key} can have up to {MAX_CONDITION_TEXT} characters")));
         }
     }
     if o.trapped {
-        return refuse("trapped", "this export doesn't trap, so it doesn't mark the file trapped");
+        return Err(PdfError::Unsupported("output.trapped can't be honoured: this export doesn't trap, so it doesn't mark the file trapped".into()));
     }
     Ok(())
+}
+
+/// Refuse passwords a file of PDF version `version` without a standard can't carry.
+pub fn check_security(s: &SecuritySettings, version: Compatibility) -> Result<()> {
+    s.check(craft_pdf::settings::Standard::None, version).map_err(|e| PdfError::Unsupported(e.message))
 }
 
 /// Whether Output converts into sRGB: the destination [`designcraft_color::cms::SRGB`] with
@@ -224,6 +235,25 @@ pub fn rgb_output(opts: &PdfOptions) -> bool {
     opts.standard == Standard::PdfA2b || (srgb_destination(&opts.output) && !opts.standard.is_pdfx())
 }
 
+/// The longest side of a PDF page, in points (200 in).
+pub const MAX_PAGE_SIDE: f64 = 14_400.0;
+
+/// An output page with its name(s) and its full size in points, bleed and marks included.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SheetSize {
+    pub label: String,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl SheetSize {
+    /// Whether the page is larger than a PDF page can be.
+    pub fn oversized(&self) -> bool {
+        // Unit conversions leave a page of exactly 200 in a hair over.
+        self.width.max(self.height) > MAX_PAGE_SIDE + 0.01
+    }
+}
+
 /// Export options.
 #[derive(Clone, Debug)]
 pub struct PdfOptions {
@@ -235,6 +265,10 @@ pub struct PdfOptions {
     pub bleed: bool,
     pub marks: Marks,
     pub standard: Standard,
+    /// The PDF version asked for; `None` is the standard's. Read [`Self::version`]. PDF 1.3 has no
+    /// transparency and this writer doesn't flatten (except for PDF/X-1a): it writes the file with
+    /// the PDF 1.4 settings, and the caller flattens it and then calls [`mark_pdf13`].
+    pub compatibility: Option<Compatibility>,
     /// Write colour and greyscale images whose class's codec is `auto` as JPEG quality 90 when
     /// they have no transparency. A JPEG is passed through unchanged unless it is downsampled or
     /// converted; a CMYK raster (placed, or converted into the Output destination) is never made
@@ -260,12 +294,51 @@ pub struct PdfOptions {
     pub tagged: bool,
     /// Interactive PDF: placed video and sound are embedded and play in Screen annotations.
     pub media: bool,
+    /// Write the bookmarks as the file's outline.
+    pub bookmarks: bool,
+    /// Write hyperlinks as link annotations; without them the text and frames are drawn all the same.
+    pub hyperlinks: bool,
+    /// Create PDF Layers: each of these layers is an optional content group (top layer first), and what
+    /// is drawn on it is inside the group. `None` writes the layers as plain page content. Which layers
+    /// are drawn at all is the document's own choice (visible and printable).
+    pub layers: Option<std::sync::Arc<Vec<LayerGroup>>>,
+    /// Visible Guides and Grids: hairlines drawn over the pages they cross, as artifacts.
+    pub guides: std::sync::Arc<Vec<GuideLine>>,
+    /// A font is embedded whole when at least this share (0–100 %) of its glyphs is used: 100 subsets
+    /// every font that isn't used completely.
+    pub font_subset_percent: f64,
+    /// A font with at most this many glyphs is embedded whole, whatever [`Self::font_subset_percent`] says.
+    pub font_subset_threshold: u32,
+    /// Crop Image Data to Frames: leave out the pixels of a placed image that no frame shows.
+    pub crop_to_frames: bool,
+    /// Cut a page larger than [`MAX_PAGE_SIDE`], with its bleed and marks, to that size from its top
+    /// left corner. Without it such a page is written at its size ([`sheet_sizes`] tells).
+    pub crop_oversized: bool,
     /// PDF/X-1a: the resolution (pixels per inch) craft-prepress's flattener rasterizes complex
     /// transparent regions at.
     pub flatten_dpi: f32,
     /// Soft drop shadows drawn as their shadow color through a coverage mask, by item id (spread
     /// items only). Items without one draw the simple offset silhouette.
     pub shadows: std::sync::Arc<std::collections::HashMap<designcraft_doc::ItemId, ShadowMask>>,
+}
+
+/// A document layer written as an optional content group ([`PdfOptions::layers`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayerGroup {
+    pub layer: designcraft_doc::LayerId,
+    pub name: String,
+    /// Whether the group is on when the file opens.
+    pub visible: bool,
+}
+
+/// One guide or grid line of a spread, in spread coordinates ([`PdfOptions::guides`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GuideLine {
+    pub spread: usize,
+    pub from: designcraft_geom::Point,
+    pub to: designcraft_geom::Point,
+    /// The line's colour on screen.
+    pub rgb: [u8; 3],
 }
 
 /// A soft drop shadow's coverage over `rect` (spread coordinates): `width` × `height` greys,
@@ -286,6 +359,7 @@ impl Default for PdfOptions {
             bleed: false,
             marks: Marks::NONE,
             standard: Standard::None,
+            compatibility: None,
             compress_images: false,
             compression: CompressionSettings::default(),
             output: OutputSettings::default(),
@@ -295,6 +369,14 @@ impl Default for PdfOptions {
             created: None,
             tagged: false,
             media: false,
+            bookmarks: true,
+            hyperlinks: true,
+            layers: None,
+            guides: Default::default(),
+            font_subset_percent: 100.0,
+            font_subset_threshold: 0,
+            crop_to_frames: false,
+            crop_oversized: false,
             flatten_dpi: 300.0,
             shadows: Default::default(),
         }
@@ -307,6 +389,9 @@ pub struct ExportReport {
     pub bytes: Vec<u8>,
     pub pages: usize,
     pub warnings: Vec<String>,
+    /// What keeps the file from meeting its standard, without the standard's name; each is a
+    /// warning too.
+    pub standard_issues: Vec<String>,
 }
 
 /// Where an export is, reported to the callback of [`export_pdf_with_report_progress`].
