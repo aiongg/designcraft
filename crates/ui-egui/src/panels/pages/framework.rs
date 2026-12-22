@@ -29,7 +29,7 @@ use craft_ui_widgets::runtime::drag::{self, DragPreview, DropZone};
 use craft_ui_widgets::runtime::env::{Direction, Label, with_env};
 use craft_ui_widgets::style::{ComponentStyle, Flags, FocusLook, StyleColor, StyleCx, TypeRole, Variant};
 use designcraft_doc::{LabelSource, SpreadId, SpreadRef};
-use egui::text::{LayoutJob, TextWrapping};
+use egui::text::{CCursor, LayoutJob, TextWrapping};
 use egui::{Color32, Pos2, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use serde_json::json;
 
@@ -1220,17 +1220,23 @@ fn section_marker(app: &mut DesignApp, ui: &mut Ui, p: &Plan, abs: usize, center
     }
 }
 
-/// A spread's label under its thumbnails, with the badge on the spread of the current page; a click selects its pages
+/// A spread's label under its thumbnails, with the badge on the spread of the targeted page and that page's name
+/// underlined; a click selects its pages
 /// and goes to the spread (Shift/Cmd adjusts selection without navigating). A label wider than `room` is cut short and
 /// shown whole in its tooltip.
 fn spread_badge(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &Plan, (si, first): (usize, usize), center: Pos2, room: f32) {
-    let label = spread_label(app, doc, first, doc.spreads[si].pages.len());
+    let (label, target) = spread_label(app, doc, (first, doc.spreads[si].pages.len()), p.target);
     // White on the badge; the theme's text colour elsewhere, so it reads on a light panel.
     let badge = p.cur_spread == Some(si) && !p.editing_parents;
     let ink = if badge { Color32::WHITE } else { Tokens::get(ui.ctx()).text_strong };
     let mut job = LayoutJob::simple_singleline(label.clone(), crate::theme::semibold(11.0), ink);
     job.wrap = TextWrapping::truncate_at_width(room - 7.0);
     let galley = ui.painter().layout_job(job);
+    // The targeted page's name is underlined.
+    let line = target.map(|chars| {
+        let [a, b] = [chars.start, chars.end].map(|at| galley.pos_from_cursor(CCursor::new(at)).center().x);
+        a.min(b)..=a.max(b)
+    });
     let at = Rect::from_center_size(center, vec2(galley.size().x + 7.0, 12.5));
     let mut cell = PageCell::button(label.clone()).id_salt(("pages_spread_label", si));
     if galley.elided {
@@ -1241,7 +1247,11 @@ fn spread_badge(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
             if badge {
                 painter.rect_filled(rect, 0.0, BADGE);
             }
-            painter.galley(rect.center() - galley.size() / 2.0, galley, ink);
+            let text_at = rect.center() - galley.size() / 2.0;
+            if let Some(line) = line {
+                painter.hline(text_at.x + line.start()..=text_at.x + line.end(), rect.max.y - 1.5, Stroke::new(1.0, ink));
+            }
+            painter.galley(text_at, galley, ink);
         })
         .show_at(ui, at);
     if let Some(click) = out.click {

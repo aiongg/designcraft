@@ -1,8 +1,8 @@
 //! Pages panel: parents at the top, document spreads with live thumbnails below.
 
+use designcraft_doc::SpreadId;
 #[cfg(test)]
 use designcraft_doc::{Document, PageId};
-use designcraft_doc::{SpreadId, SpreadRef};
 use egui::Color32;
 use serde_json::json;
 
@@ -178,26 +178,44 @@ const LAYOUT_COL_MIN: f32 = 96.0;
 /// inside the spread.
 /// The names read left to right as the thumbnails are drawn, so a spread bound right to left
 /// lists its second page first.
-pub(crate) fn spread_label(app: &DesignApp, doc: &designcraft_doc::Document, first: usize, n: usize) -> String {
+///
+/// With it, the characters that stand for the page `target`: its name, or the dash for a page a range leaves out.
+pub(crate) fn spread_label(
+    app: &DesignApp,
+    doc: &designcraft_doc::Document,
+    (first, n): (usize, usize),
+    target: Option<usize>,
+) -> (String, Option<std::ops::Range<usize>>) {
     let mut order: Vec<usize> = (first..first + n).collect();
     // In the order the thumbnails are drawn: by each page's x (a right-to-left pair shows its second page on the left).
     if let Some(sp) = doc.page_loc(first).and_then(|(si, _)| doc.spreads.get(si)) {
         let x = |abs: usize| sp.pages.get(abs.saturating_sub(first)).map_or(0.0, |p| p.x);
         order.sort_by(|&a, &b| x(a).total_cmp(&x(b)));
     }
-    let names: Vec<String> = order.into_iter().map(|abs| app.session.page_label(abs)).collect();
     let starts = |abs: usize| abs == 0 || doc.sections.iter().any(|s| s.start == abs);
-    match (names.first(), names.last()) {
-        (Some(a), Some(b)) if names.len() > 1 => {
-            if !app.session.prefs.absolute_page_numbers && (first + 1..first + n).any(starts) {
-                names.join(", ")
-            } else {
-                format!("{a}\u{2013}{b}")
-            }
-        }
-        (Some(a), _) => a.clone(),
-        _ => String::new(),
+    let apart = !app.session.prefs.absolute_page_numbers && (first + 1..first + n).any(starts);
+    if !apart && order.len() > 2 {
+        order.drain(1..order.len() - 1);
     }
+    let target = target.filter(|abs| (first..first + n).contains(abs));
+    let mut text = String::new();
+    let (mut chars, mut mark, mut dash) = (0, None, None);
+    for (at, abs) in order.into_iter().enumerate() {
+        if at > 0 {
+            let between = if apart { ", " } else { "\u{2013}" };
+            text.push_str(between);
+            dash = Some(chars..chars + between.chars().count());
+            chars += between.chars().count();
+        }
+        let name = app.session.page_label(abs);
+        let len = name.chars().count();
+        if target == Some(abs) {
+            mark = Some(chars..chars + len);
+        }
+        text.push_str(&name);
+        chars += len;
+    }
+    (text, mark.or(dash.filter(|_| target.is_some())))
 }
 
 /// A row of the Pages panel's parents list: [None] (`parent` = `None`) or a parent.
@@ -256,12 +274,14 @@ struct Plan {
     parents_h: f32,
     space: f32,
     pages_h: f32,
-    /// The current page and its spread.
+    /// The targeted page, while document pages are edited.
+    target: Option<usize>,
+    /// The current page (the first without a target) and its spread.
     cur: usize,
     cur_spread: Option<usize>,
     /// Document pages currently selected in the Pages panel (0-based absolute indices).
     selected_pages: Vec<usize>,
-    /// The parent (index in `doc.parents`) the canvas shows while parents are edited.
+    /// The parent (index in `doc.parents`) targeted while parents are edited.
     cur_parent: Option<usize>,
     /// Outside Edit Parents, the parent clicked in the list (the panel menu acts on it).
     selected_parent: Option<SpreadId>,
@@ -281,16 +301,8 @@ fn tile_width(icon_h: f32, unit_w: f32) -> f32 {
 impl Plan {
     fn new(app: &DesignApp, ui: &egui::Ui, doc: &designcraft_doc::Document, version: (u64, u64), editing_parents: bool) -> Plan {
         let aspect = (doc.settings.page_width / doc.settings.page_height.max(1.0)) as f32;
-        // While parents are edited, the row of the parent the canvas shows is selected.
-        let cur_parent = if editing_parents {
-            let layout = app.session.active().map_or_else(|| designcraft_tools::CanvasLayout::new(doc, true), |st| st.canvas_layout_for(true));
-            crate::canvas::current_slot(app, &layout).and_then(|i| layout.slots.get(i)).and_then(|s| match s.spread {
-                SpreadRef::Parent(i) => Some(i),
-                SpreadRef::Doc(_) => None,
-            })
-        } else {
-            None
-        };
+        // While parents are edited, the row of the targeted parent is selected.
+        let cur_parent = editing_parents.then(|| crate::canvas::current_parent_page(app)).flatten().map(|(i, _)| i);
         let selected_parent = selected_parent(app).filter(|id| !editing_parents && doc.parent_index(*id).is_some());
         let mut rows = vec![ParentRow::none(aspect)];
         rows.extend(doc.parents.iter().enumerate().map(|(i, p)| ParentRow::new(i, p, aspect)));
@@ -338,7 +350,8 @@ impl Plan {
         .clamp(parents_min, parents_max)
         .min(natural);
         let pages_h = (space - parents_h).max(ROW_H);
-        let cur = crate::canvas::current_page(app).unwrap_or(0);
+        let target = crate::canvas::current_page(app).filter(|_| !editing_parents);
+        let cur = target.unwrap_or(0);
         let cur_spread = doc.page_loc(cur).map(|l| l.0);
         let selected_pages = selected_pages(app, doc, cur, editing_parents);
         let tallest = doc.spreads.iter().flat_map(|sp| sp.pages.iter().map(|p| p.height)).fold(doc.settings.page_height, f64::max).max(1.0);
@@ -361,6 +374,7 @@ impl Plan {
             parents_h,
             space,
             pages_h,
+            target,
             cur,
             cur_spread,
             selected_pages,

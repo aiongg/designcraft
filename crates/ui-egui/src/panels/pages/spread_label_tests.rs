@@ -12,7 +12,7 @@ fn app() -> DesignApp {
 /// Read the label displayed for each document spread.
 fn labels(app: &DesignApp) -> Vec<String> {
     let doc = app.session.doc().unwrap().doc.clone();
-    (0..doc.spreads.len()).map(|si| spread_label(app, &doc, doc.first_page_of_spread(si), doc.spreads[si].pages.len())).collect()
+    (0..doc.spreads.len()).map(|si| spread_label(app, &doc, (doc.first_page_of_spread(si), doc.spreads[si].pages.len()), None).0).collect()
 }
 
 /// Section boundaries split a spread label instead of implying continuous numbering.
