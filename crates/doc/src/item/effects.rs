@@ -462,6 +462,8 @@ impl Default for Satin {
 
 /// The fewest and the most stops a gradient feather has.
 pub const FEATHER_STOPS: std::ops::RangeInclusive<usize> = 2..=32;
+/// The midpoints a gradient feather's stop can have: InDesign's 13–87 %.
+pub const FEATHER_MIDPOINTS: std::ops::RangeInclusive<f32> = 0.13..=0.87;
 
 /// An opacity along a gradient feather.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -470,8 +472,8 @@ pub struct FeatherStop {
     /// Fraction (0–1) of the way along the gradient.
     pub location: f32,
     pub opacity: f32,
-    /// Where the opacity is halfway to the next stop's, as a fraction (0.13–0.87) of the way to it. The last stop's
-    /// says nothing.
+    /// Where the opacity is halfway to the next stop's, as a fraction ([`FEATHER_MIDPOINTS`]) of the way to it. The
+    /// last stop's says nothing.
     pub midpoint: f32,
 }
 
@@ -481,9 +483,23 @@ impl Default for FeatherStop {
     }
 }
 
-/// A midpoint kept to InDesign's 13–87 %, or 0.5 when it isn't a finite number.
+impl FeatherStop {
+    /// The opacity at `location` between this stop and `next`, the one after it: `a + (b - a) * t^N` with
+    /// `N = ln 0.5 / ln midpoint`, as [`GradientFeather::ramp`] draws it.
+    pub fn opacity_towards(&self, next: &FeatherStop, location: f32) -> f32 {
+        let length = next.location - self.location;
+        if length <= 0.0 {
+            return next.opacity;
+        }
+        let t = f64::from(((location - self.location) / length).clamp(0.0, 1.0));
+        let n = 0.5f64.ln() / kept_midpoint(self.midpoint).ln();
+        self.opacity + (next.opacity - self.opacity) * t.powf(n) as f32
+    }
+}
+
+/// A midpoint kept to [`FEATHER_MIDPOINTS`], or 0.5 when it isn't a finite number.
 fn kept_midpoint(m: f32) -> f64 {
-    if m.is_finite() { f64::from(m).clamp(0.13, 0.87) } else { 0.5 }
+    f64::from(if m.is_finite() { m.clamp(*FEATHER_MIDPOINTS.start(), *FEATHER_MIDPOINTS.end()) } else { 0.5 })
 }
 
 /// `stops` in their ranges, in order along the gradient and no more than [`FEATHER_STOPS`] (the first ones and the
@@ -545,7 +561,7 @@ impl Default for GradientFeather {
 }
 
 impl GradientFeather {
-    /// Midpoint clamped to InDesign's 13–87% (`0.13..=0.87`) range, or `0.5` when non-finite.
+    /// The midpoint kept to [`FEATHER_MIDPOINTS`], or `0.5` when it isn't a finite number.
     pub fn effective_midpoint(&self) -> f64 {
         kept_midpoint(self.midpoint)
     }
@@ -880,6 +896,7 @@ mod gradient_feather_tests {
             let mut gf = GradientFeather::default();
             gf.set_stops(given.clone());
             let ramp = gf.ramp();
+            let kept = gf.opacity_stops();
             assert!(ramp.first().unwrap().0 == 0.0 && ramp.last().unwrap().0 == 1.0, "case {case} {given:?}: {ramp:?}");
             assert!(ramp.windows(2).all(|w| w[0].0 <= w[1].0), "case {case} {given:?}: {ramp:?}");
             let mut turned = gf.clone();
@@ -892,6 +909,11 @@ mod gradient_feather_tests {
                 let got = read(&ramp, t);
                 // A chord of the curve is at most 1/32 off it.
                 assert!((got - want).abs() <= 1.0 / 32.0 + 1e-4, "case {case} {given:?} at {t}: {got}, expected {want}");
+                let between = kept.windows(2).find(|w| t >= f64::from(w[0].location) && t < f64::from(w[1].location));
+                if let Some(w) = between {
+                    let on = f64::from(w[0].opacity_towards(&w[1], t as f32));
+                    assert!((on - want).abs() < 1e-3, "case {case} {given:?} on the curve at {t}: {on}, expected {want}");
+                }
                 // The mirror image has the mirrored midpoint, whose curve is another one: only the stops and the halfway
                 // points match, and a straight ramp everywhere.
                 if sorted.iter().all(|s| s.midpoint == 0.5) {

@@ -32,6 +32,7 @@ fn every_control_writes_a_setting_of_its_effect() {
     e.satin.mode = designcraft_color::BlendMode::Normal;
     let df = &mut e.directional_feather;
     (df.choke, df.shape, df.angle) = (1.0, designcraft_doc::DirectionalShape::AllEdges, 1.0);
+    e.gradient_feather.stops = vec![designcraft_doc::FeatherStop::default(); 2];
     let fx = effects_json(&e);
     for (page, _) in PAGES.iter().skip(1) {
         let paths: Vec<_> = form::controls_of(page).into_iter().filter_map(|c| c.writes(page)).collect();
