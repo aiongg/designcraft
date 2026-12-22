@@ -406,10 +406,8 @@ type Edges = (Option<f64>, Option<f64>, (bool, bool));
 
 /// Where rules 10 and 18 put the edges of an extent. An edge without an answer is `None` in it.
 fn aligned(at: (f64, f64), edges: [&Table; 2], zone: f64) -> Option<Edges> {
-    let near = [
-        nearest(&edges[0].lines, at.0 - edges[0].origin.0, Side::Lo, zone),
-        nearest(&edges[1].lines, at.1 - edges[1].origin.0, Side::Hi, zone),
-    ];
+    let near =
+        [nearest(&edges[0].lines, at.0 - edges[0].origin.0, Side::Lo, zone), nearest(&edges[1].lines, at.1 - edges[1].origin.0, Side::Hi, zone)];
     let along = |t: &Table, n: &Near, x: f64| match n {
         Near::Unsure => None,
         Near::Free => mapped(t, x),
@@ -553,9 +551,7 @@ fn same_lines(a: &Geo, b: &Geo) -> bool {
 fn touched(a: &Geo, b: &Geo) -> bool {
     let near = |x: (f64, f64), y: (f64, f64)| (x.0 - y.0).abs() < EQUAL && (x.1 - y.1).abs() < EQUAL;
     let moved = |(o, n): (&Axis, &Axis)| (o.size - n.size).abs() >= EQUAL || !near(o.bleed, n.bleed) || !near(o.margin, n.margin);
-    a.axes.iter().zip(&b.axes).any(moved)
-        || a.columns.len() != b.columns.len()
-        || a.columns.iter().zip(&b.columns).any(|(x, y)| !near(*x, *y))
+    a.axes.iter().zip(&b.axes).any(moved) || a.columns.len() != b.columns.len() || a.columns.iter().zip(&b.columns).any(|(x, y)| !near(*x, *y))
 }
 
 /// How many the model is sure of, and how many more it can't decide.
@@ -1776,13 +1772,8 @@ fn spreads_of_three_and_four_pages_follow_the_model() {
     let mut exact = 0;
     for kind in 0..16usize {
         let gaps = kind % 5 == 0;
-        let case = format!(
-            "{} pages, sizes differ {}, right to left {}, kept {}, gaps {gaps}",
-            3 + kind % 2,
-            kind & 2 != 0,
-            kind & 4 != 0,
-            kind & 8 != 0
-        );
+        let case =
+            format!("{} pages, sizes differ {}, right to left {}, kept {}, gaps {gaps}", 3 + kind % 2, kind & 2 != 0, kind & 4 != 0, kind & 8 != 0);
         let mut rng = Rng::new(600 + kind as u64);
         let n = 3 + kind % 2;
         let d = long_spread(&mut rng, n, kind & 2 != 0, kind & 4 != 0, kind & 8 != 0, gaps);

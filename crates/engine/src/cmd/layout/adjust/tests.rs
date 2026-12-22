@@ -881,7 +881,9 @@ fn mirrored_and_scaled_objects_land_where_a_plain_twin_does() {
 
 #[test]
 fn a_document_bound_right_to_left_adjusts_each_object_with_its_own_page() {
-    let mut s = open(json!({"pages": 3, "facingPages": true, "width": 600, "height": 800, "margins": {"top": 36, "bottom": 36, "inside": 50, "outside": 80}}));
+    let mut s = open(
+        json!({"pages": 3, "facingPages": true, "width": 600, "height": 800, "margins": {"top": 36, "bottom": 36, "inside": 50, "outside": 80}}),
+    );
     s.execute("layout.documentSetup", &json!({"binding": "rightToLeft", "margins": {"top": 36, "bottom": 36, "inside": 50, "outside": 80}})).unwrap();
     let boxes = |s: &Session| s.doc().unwrap().doc.spreads[1].pages.iter().map(|p| (p.id, p.margin_rect())).collect::<Vec<_>>();
     let old = boxes(&s);
@@ -1027,10 +1029,17 @@ fn off_keeps_every_object_and_guide_at_its_place_on_its_page() {
             for sp in after.spreads.iter().chain(&after.parents) {
                 for it in &sp.items {
                     let Some((page, was)) = items.get(&it.id.0) else { continue };
-                    let pg = sp.pages.iter().find(|p| p.id.0 == *page).unwrap_or_else(|| panic!("facing {facing}, {command} {params}: {:?} left its page", it.id));
+                    let pg = sp
+                        .pages
+                        .iter()
+                        .find(|p| p.id.0 == *page)
+                        .unwrap_or_else(|| panic!("facing {facing}, {command} {params}: {:?} left its page", it.id));
                     let now = it.bounds() - designcraft_geom::Vec2::new(pg.x, 0.0);
                     assert!(
-                        (now.x0 - was.x0).abs() < 1e-6 && (now.x1 - was.x1).abs() < 1e-6 && (now.y0 - was.y0).abs() < 1e-6 && (now.y1 - was.y1).abs() < 1e-6,
+                        (now.x0 - was.x0).abs() < 1e-6
+                            && (now.x1 - was.x1).abs() < 1e-6
+                            && (now.y0 - was.y0).abs() < 1e-6
+                            && (now.y1 - was.y1).abs() < 1e-6,
                         "facing {facing}, {command} {params}: {:?} went from {was:?} to {now:?}",
                         it.id
                     );

@@ -115,7 +115,11 @@ fn by_spread(pages: &[PageBox]) -> HashMap<SpreadRef, Vec<&PageBox>> {
 /// in a gap, the ones to the right in the middle of it.
 fn page_for_x<'a>(pages: &[&'a PageBox], x: f64) -> Option<&'a PageBox> {
     let away = |p: &PageBox| (p.bounds.x0 - x).max(x - p.bounds.x1).max(0.0);
-    pages.iter().copied().find(|p| x >= p.bounds.x0 && x < p.bounds.x1).or_else(|| pages.iter().copied().min_by(|a, b| away(a).total_cmp(&away(b)).then(b.bounds.x0.total_cmp(&a.bounds.x0))))
+    pages
+        .iter()
+        .copied()
+        .find(|p| x >= p.bounds.x0 && x < p.bounds.x1)
+        .or_else(|| pages.iter().copied().min_by(|a, b| away(a).total_cmp(&away(b)).then(b.bounds.x0.total_cmp(&a.bounds.x0))))
 }
 
 /// Each top-level item with the page its centre is on, or is nearest to.
@@ -272,8 +276,7 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
             let refill = refilled(from, page, neighbours, &pages);
             // A change of any page an edge lies over moves that edge, whichever page has the centre,
             // and so does a page between them that pushes the pages apart.
-            let changed =
-                page.changed || edges.iter().any(|p| p.changed) || pushed_apart(from, page, edges, neighbours, &pages) || refill.is_some();
+            let changed = page.changed || edges.iter().any(|p| p.changed) || pushed_apart(from, page, edges, neighbours, &pages) || refill.is_some();
             if !changed || held.holds(it) {
                 if changed {
                     report.kept_hidden += usize::from(held.hides(it));
@@ -435,14 +438,7 @@ fn page_at_edge<'a>(pages: &[&'a PageBox], x: f64, side: Side) -> Option<&'a Pag
 
 /// Where an object of `page` with bounds `from` goes; `edges` are the pages its left and right
 /// edges go by.
-fn placement(
-    from: Rect,
-    page: &PageChange<'_>,
-    edges: [&PageChange<'_>; 2],
-    guides: &GuideLines,
-    opts: &AdjustOptions,
-    resize: bool,
-) -> Placement {
+fn placement(from: Rect, page: &PageChange<'_>, edges: [&PageChange<'_>; 2], guides: &GuideLines, opts: &AdjustOptions, resize: bool) -> Placement {
     let (low, _) = near(edges[0], guides);
     let (high, _) = near(edges[1], guides);
     let (_, level) = near(page, guides);
