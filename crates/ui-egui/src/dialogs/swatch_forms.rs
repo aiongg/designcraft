@@ -99,20 +99,20 @@ impl NewKind {
     }
 
     /// `swatch.create`'s parameters for the draft, without the name.
-    fn create_params(self, doc: &Document, d: &Dialog) -> Result<Value, Refusal> {
+    fn create_params(self, app: &DesignApp, doc: &Document, d: &Dialog) -> Result<Value, Refusal> {
         match self {
             NewKind::Color => {
-                let color = draft_color(d).ok_or_else(|| Refusal::new("Enter a color"))?;
+                let color = draft_color(d).ok_or_else(|| Refusal::new(tr(app, "Enter a color")))?;
                 Ok(json!({"color": color, "spot": is_spot(d)}))
             }
             NewKind::Tint => {
                 let base = d.s("base");
                 if !bases(doc, "").iter().any(|(name, _)| *name == base) {
-                    return Err(Refusal::at("base", format!("`{}` isn't a color swatch", crate::rtl::isolate(&base))));
+                    return Err(Refusal::at("base", not_a_color(app, &base)));
                 }
                 Ok(json!({"base": base, "tint": draft_tint(d)}))
             }
-            NewKind::Gradient => Ok(json!({"gradient": gradient_form::params(d)?})),
+            NewKind::Gradient => Ok(json!({"gradient": gradient_form::params(app, d)?})),
         }
     }
 }
@@ -150,15 +150,27 @@ fn accepts(d: &Dialog) -> bool {
 
 /// `app.newColorSwatchDialog {kind?, type?, base?, name?}`.
 pub(crate) fn open_new(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
-    let kind = match p.get("kind").and_then(Value::as_str) {
+    let kind = match text_param(app, p, "kind")? {
         None => NewKind::Color,
-        Some(id) => NewKind::parse(id).ok_or_else(|| format!("unknown kind {id} (color, tint or gradient)"))?,
+        Some(id) => NewKind::parse(id).ok_or_else(|| tr(app, "unknown kind {name} (color, tint or gradient)").replace("{name}", id))?,
     };
     let (doc, _) = crate::panels::swatches::shown(app);
     let mut fields = kind.draft(app, &doc, p)?;
     fields.insert("kind".into(), json!(kind.id()));
     app.ui.dialog = Some(bound(app, NEW_ID, fields));
     Ok(Value::Null)
+}
+
+/// The text parameter `key`; one that isn't text is refused.
+fn text_param<'a>(app: &DesignApp, p: &'a Value, key: &str) -> Result<Option<&'a str>, String> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_str().map(Some).ok_or_else(|| tr(app, "{name} must be text").replace("{name}", key)),
+    }
+}
+
+fn not_a_color(app: &DesignApp, name: &str) -> String {
+    tr(app, "{name} isn't a color swatch").replace("{name}", &format!("`{}`", crate::rtl::isolate(name)))
 }
 
 /// A dialog that acts on what the Swatches panel shows now: the active document, or with none open the default swatches.
@@ -181,12 +193,12 @@ fn front(app: &mut DesignApp) -> Option<(String, f32)> {
 }
 
 fn color_draft(app: &mut DesignApp, doc: &Document, p: &Value) -> Result<Map<String, Value>, String> {
-    let spot = match p.get("type").and_then(Value::as_str) {
+    let spot = match text_param(app, p, "type")? {
         None | Some("process") => false,
         Some("spot") => true,
-        Some(t) => return Err(format!("unknown type {t} (process or spot)")),
+        Some(t) => return Err(tr(app, "unknown type {name} (process or spot)").replace("{name}", t)),
     };
-    let name = p.get("name").and_then(Value::as_str);
+    let name = text_param(app, p, "name")?;
     let picked = crate::panels::swatches::picked(app).and_then(|name| doc.resolve_color(&name, 1.0));
     let shown = picked.or_else(|| front(app).and_then(|(name, _)| doc.resolve_color(&name, 1.0)));
     let color = shown.unwrap_or_else(|| Color::cmyk(0.0, 0.5, 1.0, 0.0));
@@ -201,9 +213,9 @@ fn color_draft(app: &mut DesignApp, doc: &Document, p: &Value) -> Result<Map<Str
 
 fn tint_draft(app: &mut DesignApp, doc: &Document, p: &Value) -> Result<Map<String, Value>, String> {
     let bases = bases(doc, "");
-    let base = match p.get("base").and_then(Value::as_str) {
+    let base = match text_param(app, p, "base")? {
         Some(name) if bases.iter().any(|(n, _)| n == name) => name.to_owned(),
-        Some(name) => return Err(format!("`{name}` isn't a color swatch")),
+        Some(name) => return Err(not_a_color(app, name)),
         None => {
             // The picked swatch, or for a tint the colour it is made from; else the first one of the user's own.
             let picked = crate::panels::swatches::picked(app).map(|name| match doc.swatch(&name).map(|w| &w.value) {
@@ -212,11 +224,11 @@ fn tint_draft(app: &mut DesignApp, doc: &Document, p: &Value) -> Result<Map<Stri
             });
             let own = |name: &String| doc.swatch(name).is_some_and(|w| !w.locked);
             let first = || bases.iter().map(|(name, _)| name).find(|name| own(name)).or(bases.first().map(|(name, _)| name)).cloned();
-            picked.filter(|name| bases.iter().any(|(n, _)| n == name)).or_else(first).ok_or("No color swatch to make a tint of")?
+            picked.filter(|name| bases.iter().any(|(n, _)| n == name)).or_else(first).ok_or_else(|| tr(app, "No color swatch to make a tint of"))?
         }
     };
     let shown = front(app).map(|(_, tint)| f64::from(tint) * 100.0).filter(|t| (0.0..100.0).contains(t));
-    let name = p.get("name").and_then(Value::as_str);
+    let name = text_param(app, p, "name")?;
     let mut f = Map::new();
     f.insert("swatchName".into(), json!(name.unwrap_or_default()));
     f.insert("nameTyped".into(), json!(name.is_some()));
@@ -606,9 +618,9 @@ fn content(d: &Dialog) -> Value {
 /// Adds the draft's swatch.
 fn add(app: &mut DesignApp, d: &Dialog) -> Result<Value, Refusal> {
     check_document(app, d)?;
-    let kind = NewKind::parse(&d.s("kind")).ok_or_else(|| Refusal::new("This swatch can't be edited here."))?;
+    let kind = NewKind::parse(&d.s("kind")).ok_or_else(|| Refusal::new(tr(app, "This swatch can't be edited here.")))?;
     let (doc, _) = crate::panels::swatches::shown(app);
-    let mut p = kind.create_params(&doc, d)?;
+    let mut p = kind.create_params(app, &doc, d)?;
     p["name"] = json!(check_name(app, &doc, d, None)?);
     if name_follows_color(d) {
         p["nameWithValue"] = json!(true);

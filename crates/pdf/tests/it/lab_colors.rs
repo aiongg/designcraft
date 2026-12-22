@@ -37,7 +37,17 @@ fn lab_prints_as_inks_and_shows_as_rgb_on_screen() {
     let print = print.unwrap();
     assert!(!print.warnings.iter().any(|w| w.contains("RGB")), "no RGB in the print file: {:?}", print.warnings);
 
-    let sets = |content: &str, operator: &str| content.split_ascii_whitespace().any(|t| t == operator);
+    // How many numbers each fill colour is given in: PDF/A sets RGB through a colour space (`scn`), not `rg`.
+    let fills = |content: &str| {
+        let (mut numbers, mut fills) = (0, Vec::new());
+        for token in content.split_ascii_whitespace() {
+            if matches!(token, "k" | "rg" | "g" | "sc" | "scn") {
+                fills.push(numbers);
+            }
+            numbers = if token.parse::<f32>().is_ok() { numbers + 1 } else { 0 };
+        }
+        fills
+    };
     let plain = PdfOptions { compress: false, ..Default::default() };
     let x4 = PdfOptions { standard: Standard::PdfX4, ..plain.clone() };
     let archive = PdfOptions { standard: Standard::PdfA2b, created: Some(1_700_000_000), ..plain.clone() };
@@ -49,6 +59,6 @@ fn lab_prints_as_inks_and_shows_as_rgb_on_screen() {
         d.swatches.retain(|s| s.name != "Fade");
         let report = export_pdf_with_report(&d, &Cache::new(), options).unwrap();
         let content = page_content(&report.bytes);
-        assert_eq!((sets(&content, "k"), sets(&content, "rg")), (inks, !inks), "{intent:?} {:?}: {content}", options.standard);
+        assert_eq!(fills(&content), [if inks { 4 } else { 3 }], "{intent:?} {:?}: {content}", options.standard);
     }
 }

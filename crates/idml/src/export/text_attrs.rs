@@ -1,11 +1,8 @@
-use designcraft_doc::{CharProps, ParaProps, TEXT_COLOR};
-
-use super::common::{bool_s, p, pct};
+use super::common::{bool_s, color_percent, p, pct, tint_value};
 use super::{CHAR_BUILTINS, CharAttrs, El, Ex, ListType, ParaAttrs, SpanColumns, escape_id, names, num, st};
 
 impl<'a> Ex<'a> {
-    /// Write character attributes `a`, set over the resolved attributes `above`.
-    pub(super) fn char_attrs(&mut self, el: &mut El, props: &mut Vec<El>, a: &CharAttrs, above: &CharProps) {
+    pub(super) fn char_attrs(&mut self, el: &mut El, props: &mut Vec<El>, a: &CharAttrs) {
         if let Some(v) = a.leading_aki {
             el.set("LeadingAki", num(v.unwrap_or(-1.0)));
         }
@@ -25,7 +22,18 @@ impl<'a> Ex<'a> {
             el.set("CharacterAlignment", crate::cjk::alignment_out(v));
         }
         self.char_font_attrs(el, props, a);
-        self.char_paint_attrs(el, a, above);
+        if let Some(v) = &a.fill {
+            el.set("FillColor", self.sw(v));
+        }
+        if let Some(v) = a.fill_tint {
+            el.set("FillTint", tint_value(v));
+        }
+        if let Some(v) = &a.stroke {
+            el.set("StrokeColor", self.sw(v));
+        }
+        if let Some(v) = a.stroke_tint {
+            el.set("StrokeTint", tint_value(v));
+        }
         if let Some(v) = a.stroke_weight {
             el.set("StrokeWeight", num(v));
         }
@@ -47,7 +55,7 @@ impl<'a> Ex<'a> {
         if let Some(v) = a.ligatures {
             el.set("Ligatures", bool_s(v));
         }
-        self.char_decoration_attrs(el, a, above);
+        self.char_decoration_attrs(el, a);
         if let Some(list) = &a.otf_features {
             for (tag, _, attr) in designcraft_doc::otf::TOGGLES {
                 el.set(attr, bool_s(designcraft_doc::otf::is_on(list, tag)));
@@ -65,26 +73,13 @@ impl<'a> Ex<'a> {
             el.set("NoBreak", bool_s(v));
         }
         self.char_arabic_attrs(el, a);
-        self.char_cjk_layout_attrs(el, props, a, above);
-        self.cjk_settings_chars(el, props, a, above);
+        self.char_cjk_layout_attrs(el, props, a);
+        self.cjk_settings_chars(el, props, a);
         if let Some(list) = &a.conditions {
             el.set("AppliedConditions", list.iter().map(|c| format!("Condition/{}", escape_id(c))).collect::<Vec<_>>().join(" "));
         }
         if let Some(v) = &a.language {
             el.set("AppliedLanguage", format!("$ID/{v}"));
-        }
-    }
-
-    fn char_paint_attrs(&self, el: &mut El, a: &CharAttrs, above: &CharProps) {
-        let fill = self.paint_own(a.fill.as_deref(), a.fill_tint, (&above.fill, above.fill_tint));
-        let stroke = self.paint_own(a.stroke.as_deref(), a.stroke_tint, (&above.stroke, above.stroke_tint));
-        for (kind, (color, tint)) in [("Fill", fill), ("Stroke", stroke)] {
-            if let Some(v) = color {
-                el.set(&format!("{kind}Color"), v);
-            }
-            if let Some(v) = tint {
-                el.set(&format!("{kind}Tint"), v);
-            }
         }
     }
 
@@ -157,24 +152,10 @@ impl<'a> Ex<'a> {
         }
     }
 
-    fn char_decoration_attrs(&self, el: &mut El, a: &CharAttrs, above: &CharProps) {
-        for (k, w, o, c, t, above) in [
-            (
-                "Underline",
-                a.underline_weight,
-                a.underline_offset,
-                a.underline_color.as_deref(),
-                a.underline_tint,
-                (above.underline_color.as_str(), above.underline_tint),
-            ),
-            (
-                "StrikeThru",
-                a.strikethrough_weight,
-                a.strikethrough_offset,
-                a.strikethrough_color.as_deref(),
-                a.strikethrough_tint,
-                (above.strikethrough_color.as_str(), above.strikethrough_tint),
-            ),
+    fn char_decoration_attrs(&self, el: &mut El, a: &CharAttrs) {
+        for (k, w, o, c, t) in [
+            ("Underline", a.underline_weight, a.underline_offset, &a.underline_color, a.underline_tint),
+            ("StrikeThru", a.strikethrough_weight, a.strikethrough_offset, &a.strikethrough_color, a.strikethrough_tint),
         ] {
             if let Some(w) = w {
                 el.set(&format!("{k}Weight"), num(w.unwrap_or(-9999.0)));
@@ -182,24 +163,21 @@ impl<'a> Ex<'a> {
             if let Some(o) = o {
                 el.set(&format!("{k}Offset"), num(o.unwrap_or(-9999.0)));
             }
-            let (color, tint) = self.paint_own(c, t, above);
-            if let Some(color) = color {
-                el.set(&format!("{k}Color"), if c == Some("") { TEXT_COLOR.into() } else { color });
+            if let Some(c) = c {
+                el.set(&format!("{k}Color"), if c.is_empty() { "Text Color".into() } else { self.sw(c) });
             }
-            if let Some(tint) = tint {
-                el.set(&format!("{k}Tint"), tint);
+            if let Some(t) = t {
+                el.set(&format!("{k}Tint"), tint_value(t));
             }
         }
     }
 
-    fn char_cjk_layout_attrs(&mut self, el: &mut El, props: &mut Vec<El>, a: &CharAttrs, above: &CharProps) {
+    fn char_cjk_layout_attrs(&mut self, el: &mut El, props: &mut Vec<El>, a: &CharAttrs) {
         if let Some(r) = a.ruby.as_ref() {
             el.set("RubyFlag", if r.is_empty() { "0" } else { "1" });
             el.set("RubyString", r.as_str());
         }
-        let fill = self.paint_mark(a.ruby_fill.as_deref(), a.ruby_fill_tint, (&above.ruby_fill, above.ruby_fill_tint), 1.0);
-        let stroke = self.paint_mark(a.ruby_stroke.as_deref(), a.ruby_stroke_tint, (&above.ruby_stroke, above.ruby_stroke_tint), 1.0);
-        if let Some((family, style)) = crate::ruby::write(el, props, a, fill, stroke) {
+        if let Some((family, style)) = crate::ruby::write(el, props, a, |n| self.sw(n)) {
             self.note_font(&family, &style);
         }
         if let Some(k) = a.kenten {
@@ -403,7 +381,7 @@ impl<'a> Ex<'a> {
         }
     }
 
-    fn para_columns_and_list_attrs(&mut self, el: &mut El, props: &mut Vec<El>, a: &ParaAttrs, above: &ParaProps) {
+    fn para_columns_and_list_attrs(&mut self, el: &mut El, props: &mut Vec<El>, a: &ParaAttrs) {
         let span = craft_idml::model::ParagraphSpanValues {
             kind: a.span_columns.map(|span| match span {
                 SpanColumns::Single => "SingleColumn".into(),
@@ -425,10 +403,10 @@ impl<'a> Ex<'a> {
         }
         props.extend(span_properties.into_iter().map(crate::xml::from_craft));
         if let Some(r) = &a.rule_above {
-            self.rule(el, props, "RuleAbove", r, &above.rule_above);
+            self.rule(el, props, "RuleAbove", r);
         }
         if let Some(r) = &a.rule_below {
-            self.rule(el, props, "RuleBelow", r, &above.rule_below);
+            self.rule(el, props, "RuleBelow", r);
         }
         if let Some(tabs) = &a.tabs {
             let values: Vec<_> = tabs
@@ -477,23 +455,19 @@ impl<'a> Ex<'a> {
         props.extend(list.to_els().into_iter().map(crate::xml::from_craft));
     }
 
-    fn para_box_attrs(&self, el: &mut El, props: &mut Vec<El>, a: &ParaAttrs, above: &ParaProps) {
+    fn para_box_attrs(&self, el: &mut El, props: &mut Vec<El>, a: &ParaAttrs) {
         let corners = |values: Option<[designcraft_geom::corners::Corner; 4]>| {
             values.map(|corners| corners.map(|corner| (names::corner_out(corner.shape).to_string(), corner.size)))
         };
-        let (shading_color, shading_tint) = self.paint_own(a.shading_color.as_deref(), a.shading_tint, (&above.shading_color, above.shading_tint));
-        let (border_color, border_tint) = self.paint_own(a.border_color.as_deref(), a.border_tint, (&above.border_color, above.border_tint));
-        let (border_gap_color, border_gap_tint) =
-            self.paint_own(a.border_gap_color.as_deref(), a.border_gap_tint, (&above.border_gap_color, above.border_gap_tint));
         let values = craft_idml::model::ParagraphBoxValues {
             shading_on: a.shading_on,
-            shading_color,
-            shading_tint,
+            shading_color: a.shading_color.as_ref().map(|color| self.sw(color)),
+            shading_tint: a.shading_tint.map(color_percent),
             shading_offsets: a.shading_offsets,
             shading_overprint: a.shading_overprint,
             border_on: a.border_on,
-            border_color,
-            border_tint,
+            border_color: a.border_color.as_ref().map(|color| self.sw(color)),
+            border_tint: a.border_tint.map(color_percent),
             border_weights: a.border_weights,
             border_offsets: a.border_offsets,
             border_type: a.border_type.as_ref().map(names::stroke_type_out),
@@ -505,8 +479,8 @@ impl<'a> Ex<'a> {
             border_bottom: a.border_bottom.map(|origin| names::box_bottom_out(origin).to_string()),
             border_display_if_splits: a.border_display_if_splits,
             border_merge: a.border_merge,
-            border_gap_color,
-            border_gap_tint,
+            border_gap_color: a.border_gap_color.as_ref().map(|color| self.sw(color)),
+            border_gap_tint: a.border_gap_tint.map(color_percent),
             border_overprint: a.border_overprint,
             border_gap_overprint: a.border_gap_overprint,
             shading_width: a.shading_width.map(|width| names::box_width_out(width).to_string()),
@@ -553,15 +527,14 @@ impl<'a> Ex<'a> {
         self.para_nested_styles(props, a, parent);
         self.para_alignment_attrs(el, a, parent);
         self.para_flow_attrs(el, a);
-        let above = self.above(|| parent.map(|p| self.d.styles.resolve_para_style(p).0).unwrap_or_default());
-        self.para_columns_and_list_attrs(el, props, a, &above);
-        self.para_box_attrs(el, props, a, &above);
+        self.para_columns_and_list_attrs(el, props, a);
+        self.para_box_attrs(el, props, a);
     }
 }
 
 impl Ex<'_> {
     /// Kenten Settings, Kenten Color and Shatai of a character range or style.
-    fn cjk_settings_chars(&self, el: &mut El, props: &mut Vec<El>, a: &CharAttrs, above: &CharProps) {
+    fn cjk_settings_chars(&self, el: &mut El, props: &mut Vec<El>, a: &CharAttrs) {
         use designcraft_doc::cjk_settings::KentenKind;
         if let Some(k) = a.kenten_kind
             && a.kenten != Some(false)
@@ -601,17 +574,16 @@ impl Ex<'_> {
             el.set("KentenCharacterSet", v);
         }
         // The text's own colour is the string "Text Color" (a property); a swatch is a reference.
-        let text = (a.fill_tint.unwrap_or(above.fill_tint), a.stroke_tint.unwrap_or(above.stroke_tint));
-        let fill = self.paint_mark(a.kenten_fill.as_deref(), a.kenten_fill_tint, (&above.kenten_fill, above.kenten_fill_tint), text.0);
-        let stroke = self.paint_mark(a.kenten_stroke.as_deref(), a.kenten_stroke_tint, (&above.kenten_stroke, above.kenten_stroke_tint), text.1);
-        for (color_key, tint_key, (color, tint)) in [("KentenFillColor", "KentenTint", fill), ("KentenStrokeColor", "KentenStrokeTint", stroke)] {
+        for (key, color) in [("KentenFillColor", &a.kenten_fill), ("KentenStrokeColor", &a.kenten_stroke)] {
             match color {
-                Some(c) if c == TEXT_COLOR => props.push(p(color_key, "string", c)),
-                Some(c) => el.set(color_key, c),
+                Some(c) if c.is_empty() => props.push(p(key, "string", "Text Color")),
+                Some(c) => el.set(key, self.sw(c)),
                 None => {}
             }
+        }
+        for (key, tint) in [("KentenTint", a.kenten_fill_tint), ("KentenStrokeTint", a.kenten_stroke_tint)] {
             if let Some(t) = tint {
-                el.set(tint_key, t);
+                el.set(key, t.map_or_else(|| "-1".to_string(), tint_value));
             }
         }
         if let Some(w) = a.kenten_stroke_weight {

@@ -50,7 +50,7 @@ pub(super) fn color_percent(value: f32) -> f64 {
     color_units(value, 100.0)
 }
 
-pub(super) fn tint_value(value: f32) -> String {
+pub(crate) fn tint_value(value: f32) -> String {
     color_percent(value).to_string()
 }
 
@@ -75,11 +75,6 @@ pub(super) fn tint_bases(d: &Document) -> Tints {
     };
     let tints = d.swatches.iter().filter(|s| matches!(s.value, SwatchValue::Tint { .. }));
     tints.map(|s| (s.name.clone(), base_of(&s.name))).collect()
-}
-
-/// Whether `tint` is given and isn't 100 %.
-pub(super) fn not_full(tint: impl Into<Option<f32>>) -> bool {
-    tint.into().is_some_and(|t| (t - 1.0).abs() >= f32::EPSILON || t.is_nan())
 }
 
 /// (space, value) for a colour.

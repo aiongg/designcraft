@@ -327,6 +327,6 @@ fn the_next_typed_text_keeps_its_colour_when_names_change_hands() {
     run(&mut s, "swatch.delete", json!({"names": ["Pick", "C=10 M=0 Y=0 K=0"], "unnamed": true}));
     run(&mut s, "text.insert", json!({"text": "x"}));
     let d = &s.doc().unwrap().doc;
-    let fill = d.story(designcraft_doc::StoryId(story)).unwrap().char_format_at(2).over.fill.clone().unwrap();
+    let fill = d.story(designcraft_doc::StoryId(story)).unwrap().char_format_of(2).over.fill.clone().unwrap();
     assert_eq!(d.resolve_color(&fill, 1.0), wanted, "{fill}");
 }

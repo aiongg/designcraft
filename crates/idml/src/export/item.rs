@@ -1,6 +1,6 @@
 use designcraft_doc::{Level, Transparency};
 
-use super::common::{affine_s, bool_s, not_full, p, uid, with_props};
+use super::common::{affine_s, bool_s, p, tint_value, uid, with_props};
 use super::{Affine, ColumnsKind, Content, El, Ex, Item, Node, OBJECT_BUILTINS, PathData, Shape, TextFrameOptions, base64_encode, names, num, pt};
 
 impl<'a> Ex<'a> {
@@ -62,9 +62,8 @@ impl<'a> Ex<'a> {
         let os = if it.object_style.is_empty() { designcraft_doc::NO_OBJECT_STYLE } else { &it.object_style };
         el.set("AppliedObjectStyle", names::style_self("ObjectStyle", OBJECT_BUILTINS, os));
         el.set("ItemTransform", affine_s(xf));
-        let (fill, tint) = self.paint(&it.fill.swatch, it.fill.tint, || self.style_gives_tint(os, |s| s.fill.as_ref().map(|f| f.tint)));
-        el.set("FillColor", fill);
-        el.set("FillTint", tint);
+        el.set("FillColor", self.sw(&it.fill.swatch));
+        el.set("FillTint", tint_value(it.fill.tint));
         el.set("OverprintFill", bool_s(it.fill.overprint));
         if let Some([x0, y0, x1, y1]) = it.fill.gradient_vector {
             // Gradient Swatch tool vector: start, length and angle in the item's space.
@@ -82,7 +81,7 @@ impl<'a> Ex<'a> {
         } else if let Some(a) = it.stroke.gradient_angle {
             el.set("GradientStrokeAngle", num(a));
         }
-        self.stroke_attrs(&mut el, &it.stroke, os);
+        self.stroke_attrs(&mut el, &it.stroke);
         // Corner options: map path-order corners to the named corners by geometry. An item without
         // corners whose object style chain sets some writes None, so an import does not give it
         // the style's corners.
@@ -101,7 +100,7 @@ impl<'a> Ex<'a> {
         let mut el = with_props(el, props);
         self.append_transparency(&mut el, it, os);
         if let Content::Text(t) = &it.content {
-            el.push(self.text_frame_pref(&t.options));
+            el.push(text_frame_pref(&t.options, self.flat_paint(&t.options.column_rule_color, t.options.column_rule_tint)));
             if let Some(g) = t.options.baseline_grid {
                 el.push(
                     El::new("BaselineFrameGridOption")
@@ -159,22 +158,6 @@ impl<'a> Ex<'a> {
             _ => {}
         }
         el
-    }
-
-    /// Whether object style `name`, or one it is based on, gives a tint other than 100 % for what
-    /// `tint` reads.
-    pub(super) fn style_gives_tint(&self, name: &str, tint: impl Fn(&designcraft_doc::ObjectStyle) -> Option<f32>) -> bool {
-        let styles = &self.d.styles;
-        let mut cur = styles.object_style(name);
-        // As deep as the other styles are followed.
-        for _ in 0..32 {
-            let Some(s) = cur else { break };
-            if not_full(tint(s)) {
-                return true;
-            }
-            cur = s.based_on.as_deref().and_then(|b| styles.object_style(b));
-        }
-        false
     }
 
     /// Whether object style `name`, a style it is based on, or `[None]` (which an import reads
@@ -466,10 +449,11 @@ impl<'a> Ex<'a> {
             el.set("ImageRenderingIntent", rendering_intent_out(intent));
         }
         // The swatch that colours a greyscale or bitmap image; written only when it exists.
-        if !g.fill.is_none() && self.swatch_ids.contains_key(&g.fill.swatch) {
-            let (fill, tint) = self.paint(&g.fill.swatch, g.fill.tint, || false);
-            el.set("FillColor", fill);
-            el.set("FillTint", tint);
+        if !g.fill.is_none()
+            && let Some(id) = self.swatch_ids.get(&g.fill.swatch)
+        {
+            el.set("FillColor", id.clone());
+            el.set("FillTint", tint_value(g.fill.tint));
         }
         let wanted = !data.is_empty() && embedding;
         // An image with no link of its own has nowhere else to live, so it is always embedded
@@ -558,7 +542,6 @@ impl<'a> Ex<'a> {
     }
 }
 
-/// `rule_color` is the IDML reference of the column rule's swatch.
 /// An item's Object Export Options as InDesign writes them: typed-in alt text (`SourceCustom`,
 /// tagged from structure), or decorative (`SourceDecorativeImage`, an artifact). None for an item
 /// with neither, so its IDML is as before; InDesign takes its defaults for the other options.
@@ -592,41 +575,38 @@ fn text_wrap_pref(w: &designcraft_doc::TextWrap) -> El {
     el
 }
 
-impl Ex<'_> {
-    pub(super) fn text_frame_pref(&self, o: &TextFrameOptions) -> El {
-        // The rule's tint is a percentage: nothing says this attribute takes -1.
-        let (rule_color, rule_tint) = self.paint(&o.column_rule_color, o.column_rule_tint, || true);
-        crate::xml::from_craft(
-            craft_idml::model::TextFramePreferences {
-                column_count: Some(f64::from(o.columns.max(1))),
-                column_gutter: Some(o.gutter),
-                fixed_column_width: (o.column_width > 0.0).then_some(o.column_width),
-                fixed_width: o.columns_kind == ColumnsKind::FixedWidth,
-                flexible_width: o.columns_kind == ColumnsKind::FlexibleWidth,
-                balance_columns: o.balance_columns,
-                inset: Some(o.inset),
-                vertical_justification: Some(names::vj_out(o.vertical_justification).into()),
-                vertical_threshold: Some(o.vj_paragraph_spacing_limit),
-                first_baseline: Some(names::first_baseline_out(o.first_baseline).into()),
-                minimum_first_baseline: Some(o.first_baseline_min),
-                ignore_wrap: o.ignore_wrap,
-                auto_sizing_type: Some(names::auto_size_out(o.auto_size).into()),
-                auto_sizing_reference: Some(names::REF_POINTS[(o.auto_size_ref as usize).min(8)].into()),
-                use_minimum_height: o.auto_size_use_min_height,
-                minimum_height: Some(o.auto_size_min_height),
-                use_minimum_width: o.auto_size_use_min_width,
-                minimum_width: Some(o.auto_size_min_width),
-                no_line_breaks: o.auto_size_no_line_breaks,
-                column_rule_override: o.column_rule,
-                column_rule_width: Some(o.column_rule_weight),
-                column_rule_tint: Some(rule_tint),
-                column_rule_offset: Some(o.column_rule_offset),
-                column_rule_top_inset: Some(o.column_rule_top_inset),
-                column_rule_bottom_inset: Some(o.column_rule_bottom_inset),
-            }
-            .to_el(&rule_color),
-        )
-    }
+/// `rule_color` is the IDML reference of the column rule's swatch, `rule_tint` its percentage.
+pub(super) fn text_frame_pref(o: &TextFrameOptions, (rule_color, rule_tint): (String, f64)) -> El {
+    crate::xml::from_craft(
+        craft_idml::model::TextFramePreferences {
+            column_count: Some(f64::from(o.columns.max(1))),
+            column_gutter: Some(o.gutter),
+            fixed_column_width: (o.column_width > 0.0).then_some(o.column_width),
+            fixed_width: o.columns_kind == ColumnsKind::FixedWidth,
+            flexible_width: o.columns_kind == ColumnsKind::FlexibleWidth,
+            balance_columns: o.balance_columns,
+            inset: Some(o.inset),
+            vertical_justification: Some(names::vj_out(o.vertical_justification).into()),
+            vertical_threshold: Some(o.vj_paragraph_spacing_limit),
+            first_baseline: Some(names::first_baseline_out(o.first_baseline).into()),
+            minimum_first_baseline: Some(o.first_baseline_min),
+            ignore_wrap: o.ignore_wrap,
+            auto_sizing_type: Some(names::auto_size_out(o.auto_size).into()),
+            auto_sizing_reference: Some(names::REF_POINTS[(o.auto_size_ref as usize).min(8)].into()),
+            use_minimum_height: o.auto_size_use_min_height,
+            minimum_height: Some(o.auto_size_min_height),
+            use_minimum_width: o.auto_size_use_min_width,
+            minimum_width: Some(o.auto_size_min_width),
+            no_line_breaks: o.auto_size_no_line_breaks,
+            column_rule_override: o.column_rule,
+            column_rule_width: Some(o.column_rule_weight),
+            column_rule_tint: Some(rule_tint),
+            column_rule_offset: Some(o.column_rule_offset),
+            column_rule_top_inset: Some(o.column_rule_top_inset),
+            column_rule_bottom_inset: Some(o.column_rule_bottom_inset),
+        }
+        .to_el(&rule_color),
+    )
 }
 
 /// `<ClippingPathSettings>` with the outline, in the image's inner space, where its
