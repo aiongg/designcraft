@@ -203,3 +203,15 @@ fn select_all_reaches_hidden_spreads_the_view_shows() {
     s.execute("edit.selectAll", &json!({})).unwrap();
     assert_eq!(s.doc().unwrap().selection.items.len(), 2);
 }
+
+/// Before the first page of a spread that doesn't shuffle is a place in it; the start of the
+/// document, as the Insert Pages dialog asks for it, isn't.
+#[test]
+fn pages_before_the_first_page_join_its_spread_and_pages_at_the_start_do_not() {
+    let mut s = session(2);
+    s.execute("layout.documentShuffle", &json!({"allow": false})).unwrap();
+    s.execute("layout.pages.insert", &json!({"before": 0})).unwrap();
+    assert_eq!(spreads(&mut s)[0].0, 2);
+    s.execute("layout.pages.insert", &json!({"before": 0, "join": false})).unwrap();
+    assert_eq!(spreads(&mut s).iter().map(|sp| sp.0).collect::<Vec<_>>(), [1, 2, 1]);
+}

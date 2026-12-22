@@ -1158,6 +1158,21 @@ mod tests {
         assert_eq!(crate::canvas::current_page(h.state()), Some(2));
     }
 
+    /// At Start and At End of Document make spreads of their own next to one that would take the pages.
+    #[test]
+    fn insert_pages_at_an_end_of_the_document_joins_no_spread() {
+        for place in ["At Start of Document", "At End of Document"] {
+            let mut app = app_of(3);
+            app.run("layout.documentShuffle", json!({"allow": false})).unwrap();
+            let spreads = app.session.doc().unwrap().doc.spreads.len();
+            crate::dialogs::open_insert_pages(&mut app, 0);
+            let mut h = open(app);
+            pick(&mut h, "Insert:", place);
+            click(&mut h, Role::Button, "OK");
+            assert_eq!(h.state().session.doc().unwrap().doc.spreads.len(), spreads + 1, "{place}");
+        }
+    }
+
     #[test]
     fn insert_pages_inserts_the_count_where_asked_in_one_undo_step() {
         let mut app = app_of(3);

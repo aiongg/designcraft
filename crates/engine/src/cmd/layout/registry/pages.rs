@@ -14,7 +14,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Insert Pages…",
             ["Layout", "Pages"],
             Some("Cmd+Shift+P"),
-            "{count?: 1 (1 to 9999), after?: 0-based page index (default: the last page; past it: at the end), before?: 0-based page index (instead of `after`; 0: at the start), parent?: id|\"A-Parent\"|\"A\"|null (default: the parent of the page they follow, or of the first page), join?: bool (default true: next to a page named by `after` or `before` in a spread that doesn't shuffle, they go into that spread, up to 10 pages; false: after or before the whole spread)}",
+            "{count?: 1 (1 to 9999), after?: 0-based page index (default: the last page; past it: at the end), before?: 0-based page index (instead of `after`), parent?: id|\"A-Parent\"|\"A\"|null (default: the parent of the page they follow, or of the first page), join?: bool (default true: next to a page named by `after` or `before` in a spread that doesn't shuffle, they go into that spread, up to 10 pages; false: after or before the whole spread, so `before` 0 is the start of the document)}",
             has_doc,
             |s, p| {
                 const ID: &str = "layout.pages.insert";
@@ -51,13 +51,13 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                     (a, None) => Some(a.unwrap_or(n.saturating_sub(1))),
                 };
                 // The page whose spread they join when it doesn't shuffle, and whether they go before
-                // it. The start and the end of the document always get spreads of their own.
+                // it. Without a page named, at the end of the document, they get spreads of their own.
                 let join = match p.get("join") {
                     None | Some(Value::Null) => true,
                     Some(v) => v.as_bool().ok_or_else(|| bad(ID, format!("`join` must be true or false, not {v}")))?,
                 };
                 let named = match (p.get("after").and_then(Value::as_u64), p.get("before").and_then(Value::as_u64)) {
-                    (_, Some(b)) if b > 0 => usize::try_from(b).ok().map(|b| (b, true)),
+                    (_, Some(b)) => usize::try_from(b).ok().map(|b| (b, true)),
                     (Some(a), None) => usize::try_from(a).ok().filter(|a| *a < n).map(|a| (a, false)),
                     _ => None,
                 };
