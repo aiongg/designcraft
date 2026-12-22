@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use designcraft_compose::page_markers::{self, Marks};
 use designcraft_doc::{Document, Item, ItemId, SpreadRef, Story, StoryId};
 use designcraft_geom::Rect;
 
@@ -87,6 +88,14 @@ pub fn damage_with(old: &Document, new: &Document, cache: Option<&designcraft_co
             }
         }
     }
+    // Page numbers in unchanged stories follow the frames of other stories (a jump line's number is
+    // the page its thread goes on to).
+    let marks = |sid: StoryId, st: &Arc<Story>| cache.map_or_else(|| Marks::of(st), |c| c.page_marks(sid, st));
+    if frames_differ(old, new) {
+        let names = |d: &Document, sid: StoryId| page_markers::page_names(d, sid, &[], true);
+        let renamed = |sid: StoryId, st: &Arc<Story>| marks(sid, st).neighbours && names(old, sid) != names(new, sid);
+        stories.extend(new.stories.iter().filter(|(sid, st)| renamed(**sid, st)).map(|(sid, _)| *sid));
+    }
     // Stories.
     let ids: std::collections::BTreeSet<StoryId> = old.stories.keys().chain(new.stories.keys()).copied().collect();
     let mut changed_text = false;
@@ -132,12 +141,23 @@ pub fn damage_with(old: &Document, new: &Document, cache: Option<&designcraft_co
     if changed_text && new.stories.values().any(|s| shows_other_text(new, s)) {
         return None;
     }
+    // Text can carry an anchored frame of a thread to another page, which only composing it tells.
+    if changed_text && new.has_anchored_items() && new.stories.iter().any(|(sid, st)| marks(*sid, st).neighbours) {
+        return None;
+    }
     // Parent-page frames aren't in `out` (parents are compared above); anything on a parent
     // spread already returned None.
     if out.iter().any(|(r, _)| !matches!(r, SpreadRef::Doc(_))) {
         return None;
     }
     Some(out)
+}
+
+/// Whether an item or a story's frames differ between two documents with as many spreads.
+fn frames_differ(old: &Document, new: &Document) -> bool {
+    old.spreads.iter().zip(&new.spreads).any(|(a, b)| !Arc::ptr_eq(a, b))
+        || old.stories.len() != new.stories.len()
+        || new.stories.iter().any(|(sid, b)| old.stories.get(sid).is_none_or(|a| !Arc::ptr_eq(a, b) && a.frames != b.frames))
 }
 
 /// Stories of the text frames in an item (groups included).
@@ -437,6 +457,29 @@ mod tests {
         anchored.story_mut(host).unwrap().insert_object(0, designcraft_doc::AnchoredObject::new(it, Default::default()));
         assert!(changed_frame_areas(&on_spread, &anchored, fid).is_none(), "spread to anchor");
         assert!(changed_frame_areas(&anchored, &on_spread, fid).is_none(), "anchor to spread");
+    }
+
+    /// Moving a frame of a thread to another page repaints the jump line that names its page, on
+    /// a spread where nothing else changed.
+    #[test]
+    fn a_jump_line_repaints_when_its_thread_goes_on_to_another_page() {
+        let mut d = Document::new(&NewDocument { pages: 3, facing_pages: false, ..Default::default() });
+        let lid = d.default_layer();
+        let mut add = |page: usize, rect: Rect, text: &str| d.add_text_frame(SpreadRef::Doc(page), rect, lid, text, ParaFormat::default()).unwrap();
+        let (f1, _) = add(0, Rect::new(72.0, 72.0, 300.0, 200.0), "The thread");
+        let (f2, _) = add(2, Rect::new(72.0, 72.0, 300.0, 200.0), "");
+        let foot = Rect::new(72.0, 200.0, 300.0, 220.0);
+        let (_, jump) = add(0, foot, &designcraft_doc::story::NEXT_PAGE_NUMBER.to_string());
+        d.thread(f1, f2).unwrap();
+        let cache = designcraft_compose::Cache::new();
+        let _ = cache.get(&d, jump, None);
+        let old = d.clone();
+        let frame = d.remove_item_keep_story(f2).unwrap();
+        d.insert_item(SpreadRef::Doc(1), frame, None).unwrap();
+        for cache in [None, Some(&cache)] {
+            let areas = damage_with(&old, &d, cache).unwrap();
+            assert!(areas.iter().any(|(sr, r)| *sr == SpreadRef::Doc(0) && r.contains(foot.center())), "{areas:?}");
+        }
     }
 
     #[test]

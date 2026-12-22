@@ -318,15 +318,6 @@ impl crate::Document {
         }
         self.number_starts().footnote(sid)
     }
-
-    /// Absolute page an item sits on (its center), None on parent pages / pasteboard-only spreads.
-    pub fn page_of_item(&self, id: crate::ItemId) -> Option<usize> {
-        let loc = self.find(id)?;
-        let crate::SpreadRef::Doc(si) = loc.spread else { return None };
-        let sp = self.spread(loc.spread)?;
-        let c = self.item_at(&loc)?.bounds().center();
-        Some(self.first_page_of_spread(si) + sp.page_at_x(c.x).unwrap_or(0))
-    }
 }
 
 #[cfg(test)]

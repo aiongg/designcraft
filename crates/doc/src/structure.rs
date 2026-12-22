@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
+use designcraft_geom::Rect;
 use serde::{Deserialize, Serialize};
 
 use crate::{Document, Item, ItemId, Story, StoryId};
@@ -187,15 +188,13 @@ impl Document {
         let mut keyed: Vec<((usize, i64, i64), ItemId)> = Vec::new();
         for (si, sp) in self.spreads.iter().enumerate() {
             let first = self.first_page_of_spread(si);
-            for top in &sp.items {
-                top.walk(&mut |it: &Item| {
-                    if !it.xml_tag.is_empty() {
-                        let b = it.bounds();
-                        let page = first + sp.page_at_x(b.center().x).unwrap_or(0);
-                        keyed.push(((page, (b.y0 * 10.0) as i64, (b.x0 * 10.0) as i64), it.id));
-                    }
-                });
-            }
+            sp.walk_placed(&mut |it, around| {
+                if !it.xml_tag.is_empty() {
+                    let b = it.bounds_under(around).unwrap_or(Rect::ZERO);
+                    let page = first + sp.page_at_x(b.center().x).unwrap_or(0);
+                    keyed.push(((page, (b.y0 * 10.0) as i64, (b.x0 * 10.0) as i64), it.id));
+                }
+            });
         }
         keyed.sort_by_key(|(k, _)| *k);
         keyed.into_iter().map(|(_, i)| i).collect()

@@ -27,6 +27,18 @@ pub struct Placement {
 /// The placements of `sid`'s anchored frames, from their host stories composed by `host`. Each
 /// host is asked for once, however many of the frames it holds.
 pub(crate) fn placements(doc: &Document, sid: StoryId, host: &mut dyn FnMut(StoryId) -> Arc<ComposedStory>) -> Vec<(ItemId, Placement)> {
+    placements_for(doc, sid, false, host)
+}
+
+/// [`placements`], and with `threads` those of the anchored frames of every other thread, which a
+/// next or previous page number can follow ([`crate::page_markers`]). A frame anchored in `sid`
+/// itself is left out: it would need the composition it is asked for.
+pub(crate) fn placements_for(
+    doc: &Document,
+    sid: StoryId,
+    threads: bool,
+    host: &mut dyn FnMut(StoryId) -> Arc<ComposedStory>,
+) -> Vec<(ItemId, Placement)> {
     let Some(st) = doc.story(sid) else { return Vec::new() };
     let mut anchored = None;
     let mut hosts: HashMap<StoryId, Arc<ComposedStory>> = HashMap::new();
@@ -38,6 +50,15 @@ pub(crate) fn placements(doc: &Document, sid: StoryId, host: &mut dyn FnMut(Stor
         let items = anchored.get_or_insert_with(|| doc.anchored_items());
         if let Some(p) = locate(doc, items, sid, fid, &mut hosts, host, 0) {
             out.push((fid, p));
+        }
+    }
+    if threads && doc.has_anchored_items() {
+        let items: &[(StoryId, &Item)] = anchored.get_or_insert_with(|| doc.anchored_items());
+        let threaded = |it: &Item| it.text_frame().is_some_and(|tf| tf.story != sid && doc.story(tf.story).is_some_and(|st| st.frames.len() > 1));
+        for (_, it) in items.iter().filter(|(_, it)| threaded(it)) {
+            if let Some(p) = locate(doc, items, sid, it.id, &mut hosts, host, 0) {
+                out.push((it.id, p));
+            }
         }
     }
     out

@@ -28,6 +28,7 @@ impl<'r> Importer<'r> {
             index_refs: Vec::new(),
             objects: Vec::new(),
             literal_marks: 0,
+            page_number: st::PAGE_NUMBER,
         };
         self.walk_story_nodes(&source.children, &mut b, &default_para, &CharAttrs::default(), &CharFormat::default(), None);
         let StoryBuilder { text, mut paras, runs, last, tables: tbls, notes, anchors, xrefs, index_refs, objects, link_srcs, literal_marks, .. } = b;
@@ -153,10 +154,8 @@ impl<'r> Importer<'r> {
         for node in nodes {
             match node {
                 Node::ProcessingInstruction { target, data } => {
-                    if target == "ACE"
-                        && let Some(ch) = ace_char(data)
-                    {
-                        b.push(&ch.to_string(), cf);
+                    if target == "ACE" {
+                        b.push_ace(data, cf);
                     }
                 }
                 Node::Paragraph(range) => self.paragraph_node(node, range, b, pf, cf),
@@ -218,7 +217,10 @@ impl<'r> Importer<'r> {
         let ncf = self.range_format(range.character_style(), &c, pchars, cf);
         let bt = range.paragraph_break_type();
         b.last = ncf.clone();
+        let outer = b.page_number;
+        b.page_number = c.get("PageNumberType").and_then(names::page_number_in).unwrap_or(outer);
         self.walk_story_nodes(&range.children, b, pf, pchars, &ncf, bt);
+        b.page_number = outer;
     }
 
     fn table_node(&mut self, node: &craft_idml::model::TextNode, b: &mut StoryBuilder, pf: &ParaFormat, cf: &CharFormat) {
@@ -544,9 +546,7 @@ fn content_node(parts: &[craft_idml::model::ContentPart], b: &mut StoryBuilder, 
                 b.push_literal(&text, cf);
             }
             craft_idml::model::ContentPart::Ace(ace) => {
-                if let Some(ch) = ace_char(&ace.code().to_string()) {
-                    b.push(&ch.to_string(), cf);
-                }
+                b.push_ace(&ace.code().to_string(), cf);
             }
             craft_idml::model::ContentPart::Pi { .. } => {}
         }
@@ -601,6 +601,8 @@ struct StoryBuilder {
     /// `HyperlinkTextSource` Self and the byte range of the text it wrapped (#1446).
     link_srcs: Vec<(String, usize, usize)>,
     objects: Vec<designcraft_doc::AnchoredObject>,
+    /// The marker that an automatic page number is in the current range (`PageNumberType`).
+    page_number: char,
 }
 
 /// A cross-reference source as saved: its id, its format's id, and its text with each page number
@@ -613,6 +615,14 @@ struct XrefSource {
 }
 
 impl StoryBuilder {
+    /// The special character with IDML code `code`, if it is one we have.
+    fn push_ace(&mut self, code: &str, f: &CharFormat) {
+        if let Some(ch) = ace_char(code) {
+            let ch = if ch == st::PAGE_NUMBER { self.page_number } else { ch };
+            self.push(&ch.to_string(), f);
+        }
+    }
+
     /// [`Self::push`] for text read from the file, which may hold our marker characters literally.
     fn push_literal(&mut self, s: &str, f: &CharFormat) {
         let kept: String = s.chars().filter(|&c| !is_payload_mark(c)).collect();

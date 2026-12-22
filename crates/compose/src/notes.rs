@@ -22,6 +22,7 @@ use designcraft_doc::notes::NoteRestart;
 use designcraft_doc::{Document, FOOTNOTE_REF, ItemId, Story, TextFrameOptions};
 use designcraft_geom::{Point, Rect};
 
+use crate::page_markers::PageNames;
 use crate::shape::{Glyph, SubstCtx};
 use crate::{ComposeOptions, ComposedStory, Deco, FrameSpec, PlacedNote};
 
@@ -70,6 +71,21 @@ fn stack_height<'a>(notes: impl IntoIterator<Item = &'a NoteMetrics>, space_betw
     h.map_or(0.0, |h| h + descent)
 }
 
+/// What a footnote's composed text depends on.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct NoteKey {
+    index: usize,
+    label: String,
+    label_style: Option<(String, Range<usize>)>,
+    width: u64,
+    /// The page side sets towards/away-from-spine alignment and spine-relative anchored objects.
+    left_page: bool,
+    right_page: bool,
+    /// The page the note is on, for its page numbers, section markers and variables.
+    page: Option<usize>,
+    names: PageNames,
+}
+
 pub(crate) struct Notes {
     /// Byte offsets of the reference characters (index = footnote index).
     refs: Vec<usize>,
@@ -79,8 +95,8 @@ pub(crate) struct Notes {
     pub num: u32,
     pub key: Option<usize>,
     pub placed: Vec<Placed>,
-    /// Composed footnote text by (index, label, width).
-    cache: HashMap<(usize, String, Option<(String, std::ops::Range<usize>)>, u64, bool, bool), (Arc<ComposedStory>, NoteMetrics)>,
+    /// Composed footnote texts.
+    cache: HashMap<NoteKey, (Arc<ComposedStory>, NoteMetrics)>,
     notes: Vec<Arc<designcraft_doc::Footnote>>,
     /// Footnotes span the columns of their frame.
     span: bool,
@@ -171,8 +187,16 @@ impl Notes {
         let label = format!("{before}{mark}{after}{}", o.separator);
         // The mark's own style, for the mark alone.
         let label_style = o.mark_style(self.numbers[k]).map(|s| (s, before.len()..before.len() + mark.len()));
-        // The page side sets towards/away-from-spine alignment and spine-relative anchored objects.
-        let key = (k, label.clone(), label_style.clone(), w.to_bits(), f.left_page, f.right_page);
+        let key = NoteKey {
+            index: k,
+            label: label.clone(),
+            label_style: label_style.clone(),
+            width: w.to_bits(),
+            left_page: f.left_page,
+            right_page: f.right_page,
+            page: f.page,
+            names: f.page_names(),
+        };
         if let Some(c) = self.cache.get(&key) {
             return c.clone();
         }
@@ -184,6 +208,8 @@ impl Notes {
             exclusions: vec![],
             outline: None,
             page_name: f.page_name.clone(),
+            next_page_name: f.next_page_name.clone(),
+            prev_page_name: f.prev_page_name.clone(),
             section_marker: f.section_marker.clone(),
             page: f.page,
             parent: f.parent,
@@ -194,7 +220,7 @@ impl Notes {
             page_rect: None,
         };
         let nopts = ComposeOptions {
-            page_name: opts.page_name.clone(),
+            page_names: opts.page_names.clone(),
             section_marker: opts.section_marker.clone(),
             page: opts.page,
             running: opts.running.clone(),

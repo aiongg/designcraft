@@ -3,7 +3,7 @@ use super::export::{
     separations_view,
 };
 use super::invoke::guide_spread;
-use super::state::{is_window_control, menu_enabled, window_control_available};
+use super::state::{is_window_control, menu_enabled, page_number_marker, window_control_available};
 use super::tables::workspace_groups;
 use super::tree::recent_label;
 use super::{DesignApp, ScreenMode, Value, json};
@@ -1397,7 +1397,10 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             }
             None => Err("`view` must be \"list\" or \"grid\"".into()),
         },
-        "app.insertCurrentPageNumber" => app.run("text.insert", json!({"text": "\u{e000}", "raw": true})),
+        "app.insertCurrentPageNumber" | "app.insertNextPageNumber" | "app.insertPreviousPageNumber" => match page_number_marker(id) {
+            Some(marker) if menu_enabled(app, id) => app.run("text.insert", json!({"text": marker.to_string(), "raw": true})),
+            _ => Err("place the insertion point in text to insert a marker".into()),
+        },
         "app.insertIndentToHere" => app.run("text.insert", json!({"text": designcraft_doc::INDENT_HERE.to_string(), "raw": true})),
         "app.insertEmSpace" | "app.insertEnSpace" => {
             if !menu_enabled(app, id) {

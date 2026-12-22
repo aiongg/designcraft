@@ -39,6 +39,7 @@ mod list_deletes;
 #[cfg(not(target_arch = "wasm32"))]
 mod output_settings;
 mod page_commands;
+mod page_markers;
 mod page_owners;
 mod pages_in_threads;
 mod param_keys;

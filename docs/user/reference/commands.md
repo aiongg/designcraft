@@ -3808,6 +3808,14 @@ How to read an entry:
 {story?, frame?: a text frame of the story (default: the stories of the text selection or the selected frames), opticalMargin?: bool — Optical Margin Alignment: punctuation and letter edges hang outside the frame in every paragraph of the story except those with ignoreOpticalMargin, opticalMarginSize?: pt (0.1–1296, default 12) — the type size the hang amounts are set for} → {stories}
 ```
 
+### `story.pageMarkers`
+
+**Page Markers**
+
+```text
+{story?: id (default the story of `frame`, else of the text selection), frame?: id (only the markers set in this frame), page?: page index (a parent page's story: as this page shows it)} → {markers: [{story, frame, pos, kind: "current"|"next"|"previous"|"section", text (as shown, empty when nothing shows), tracked: the frame whose neighbour a next or previous marker shows, or null, cell?: {table, row, col}, note?: id (`pos` is in this cell's or footnote's text)}]}, in text order; markers in overset text are left out
+```
+
 ### `story.placeAndLink`
 
 **Place and Link** · menu: Edit

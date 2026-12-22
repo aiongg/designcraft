@@ -185,8 +185,9 @@ pub fn mark_for(c: char) -> Option<MarkKind> {
         designcraft_doc::ANCHOR_MARK => Some(Destination),
         story::TABLE_ANCHOR => Some(TableAnchor),
         // Generated text with nothing to show (an empty or undefined variable, a cross-reference
-        // without a target, a section marker without text): a tint a little wider than nothing.
-        story::SECTION_MARKER | designcraft_doc::XREF_MARK => Some(Tint),
+        // without a target, a section marker without text, a next or previous page number without a
+        // next or previous frame): a tint a little wider than nothing.
+        story::SECTION_MARKER | story::NEXT_PAGE_NUMBER | story::PREV_PAGE_NUMBER | designcraft_doc::XREF_MARK => Some(Tint),
         c if designcraft_doc::vars::var_index(c).is_some() => Some(Tint),
         _ => None,
     }
@@ -404,6 +405,8 @@ mod tests {
             designcraft_doc::vars::var_char(0).unwrap(),
             designcraft_doc::XREF_MARK,
             story::SECTION_MARKER,
+            story::NEXT_PAGE_NUMBER,
+            story::PREV_PAGE_NUMBER,
         ];
         for c in specials {
             let text = format!("ab{c}cd");

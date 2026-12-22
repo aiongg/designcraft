@@ -89,6 +89,14 @@ for kinds with ids, `target` the anchor a cross-reference points to, `caption` t
 the stretches of text with conditions or a tracked change. `from` and `to` limit both lists to the characters that
 start inside them; `story` defaults to the story of the text selection.
 
+What the page number and section markers of a story show is read with `story.pageMarkers {story?, frame?, page?}`,
+which changes nothing: the numbers are derived when the story is composed, so its text holds only the marker characters.
+Each marker is `{story, frame, pos, kind, text, tracked}`: `kind` is `current`, `next`, `previous` or `section`, `text`
+what it shows (empty when nothing), and `tracked` the frame whose next or previous frame in its thread a `next` or
+`previous` marker shows. That is the topmost frame of another thread that the marker's frame touches or overlaps, else
+the marker's own frame. Markers in a table cell or a footnote carry `cell` or `note`, and their `pos` counts in that text.
+`page` reads a parent page's story as that document page shows it.
+
 Document structure runs through `engine.execute` too: `xml.tags`, `xml.tag`, `xml.addUntagged`, `xml.newElement`,
 `xml.moveElement`, `xml.deleteElement`, `xml.setAttribute`, and `xml.structure` to read the tree back
 ([agents.md](agents.md#structure-and-tags)).

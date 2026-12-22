@@ -24,7 +24,7 @@ fn story_any(st: &Story, depth: usize, f: &impl Fn(&Story) -> bool) -> bool {
 
 /// Calls `f` with the story and every embedded table cell, footnote and endnote text that
 /// [`has_vars`] looks at.
-fn story_each(st: &Story, depth: usize, f: &mut impl FnMut(&Story)) {
+pub(crate) fn story_each(st: &Story, depth: usize, f: &mut impl FnMut(&Story)) {
     f(st);
     if depth >= MAX_NESTING {
         return;
@@ -94,7 +94,7 @@ pub(crate) fn place(doc: &Document, cs: &ComposedStory, pos: usize) -> Option<(u
     let ft = cs.frames.get(fi)?;
     let loc = doc.find(ft.frame)?;
     let SpreadRef::Doc(si) = loc.spread else { return None };
-    let b = doc.item(ft.frame)?.bounds();
+    let b = doc.spread_bounds(&loc)?;
     let pi = doc.spreads.get(si)?.page_at_x(b.center().x).unwrap_or(0);
     Some((doc.first_page_of_spread(si) + pi, ((b.y0 + baseline) * 10.0) as i64, ((b.x0 + x) * 10.0) as i64))
 }

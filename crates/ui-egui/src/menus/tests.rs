@@ -3223,6 +3223,39 @@ fn type_panel_items_open_their_panels_and_the_marker_shortcut_inserts_a_page_num
     assert_eq!(d.story(designcraft_doc::StoryId(story.as_u64().unwrap())).unwrap().text, "Page \u{e000}");
 }
 
+#[test]
+fn page_number_markers_go_in_at_the_caret_and_nowhere_without_one() {
+    use designcraft_doc::{NEXT_PAGE_NUMBER, PAGE_NUMBER, PREV_PAGE_NUMBER};
+    let markers = [
+        ("app.insertCurrentPageNumber", PAGE_NUMBER),
+        ("app.insertNextPageNumber", NEXT_PAGE_NUMBER),
+        ("app.insertPreviousPageNumber", PREV_PAGE_NUMBER),
+    ];
+    let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({})).unwrap();
+    let frame = app.run("frame.create", json!({"rect": [36, 36, 300, 200], "content": "text", "text": "ab"})).unwrap();
+    let story = frame["story"].clone();
+    app.run("selection.set", json!({"ids": [frame["id"]]})).unwrap();
+    for (id, _) in markers {
+        assert!(!menu_enabled(&app, id), "{id}");
+        assert!(run_ui(&mut app, id, &Value::Null).unwrap().is_err(), "{id}");
+        assert_eq!(story_text(&app, &story), "ab", "{id}");
+    }
+    for (id, marker) in markers {
+        app.run("text.select", json!({"story": story, "anchor": 1, "focus": 1})).unwrap();
+        assert!(menu_enabled(&app, id), "{id}");
+        run_ui(&mut app, id, &Value::Null).unwrap().unwrap();
+        assert_eq!(story_text(&app, &story), format!("a{marker}b"), "{id}");
+        app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(story_text(&app, &story), "ab", "{id}: one undo step");
+        // Selected text is replaced, as by typing.
+        app.run("text.select", json!({"story": story, "anchor": 0, "focus": 2})).unwrap();
+        run_ui(&mut app, id, &Value::Null).unwrap().unwrap();
+        assert_eq!(story_text(&app, &story), marker.to_string(), "{id}");
+        app.run("edit.undo", json!({})).unwrap();
+    }
+}
+
 /// A key press with `modifiers` through the window's shortcut dispatch, one frame.
 fn press(app: &mut crate::DesignApp, ctx: &egui::Context, key: egui::Key, modifiers: egui::Modifiers) {
     let events = [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }).to_vec();
@@ -3377,7 +3410,7 @@ fn native_insert_shortcuts_leave_the_document_alone_while_a_field_has_focus() {
         native_frame(&mut app, &ctx, vec![], None);
     }
     assert!(ctx.text_edit_focused());
-    for id in ["app.insertEmSpace", "app.insertEnSpace", "app.insertCurrentPageNumber"] {
+    for id in ["app.insertEmSpace", "app.insertEnSpace", "app.insertCurrentPageNumber", "app.insertNextPageNumber"] {
         native_frame(&mut app, &ctx, vec![], Some(id));
         native_frame(&mut app, &ctx, vec![], None);
         assert_eq!(story_text(&app, &story), "ab", "{id}");
