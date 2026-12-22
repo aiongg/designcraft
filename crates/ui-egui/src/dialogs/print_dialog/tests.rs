@@ -1835,10 +1835,10 @@ fn the_notes_say_what_the_file_holds() {
     assert!(says(&h, "the colors are written in the document's CMYK"));
     set(&mut h, &[("colorMode", "gray")]);
     assert!(!says(&h, "the colors are written in"), "gray pictures are in no CMYK profile");
-    set(&mut h, &[("colorHandling", "printer")]);
+    set(&mut h, &[("colorMode", "unchanged"), ("colorHandling", "printer")]);
     assert_eq!(super::refusal(kit::draft(&h)).map(|(section, _)| section.id), Some("colorManagement"));
-    set(&mut h, &[("standard", "none")]);
-    assert!(super::refusal(kit::draft(&h)).is_none());
+    set(&mut h, &[("colorMode", "gray")]);
+    assert!(super::refusal(kit::draft(&h)).is_none(), "pictures are sent without the standard");
     go(&mut h, "Color Management");
     assert!(says(&h, "gray pictures"));
 }

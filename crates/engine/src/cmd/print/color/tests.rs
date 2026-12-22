@@ -66,7 +66,7 @@ fn model(k: Keys) -> Option<Printed> {
         _ => return None,
     };
     // PDF/A turns every colour into RGB and PDF/X-1a into CMYK, which leaves the printer nothing to determine.
-    if matches!(mode, "unchanged" | "gray") && matches!(k.standard, Some("a2b" | "x1a")) && k.handling == Some("printer") {
+    if mode == "unchanged" && matches!(k.standard, Some("a2b" | "x1a")) && k.handling == Some("printer") {
         return None;
     }
     let refused_standard = [("cmyk", "a2b"), ("rgb", "x4"), ("rgb", "x1a")];
@@ -351,6 +351,33 @@ fn a_stored_profile_goes_with_its_mode() {
     }
     let refusal = s.execute("file.bookletPlan", &json!({"print": true, "colorMode": "rgb"})).unwrap_err().to_string();
     assert!(refusal.contains("booklets"), "a mode given to the booklet itself: {refusal}");
+}
+
+/// Stored settings printing refuses stop a booklet only where it uses them: the others it leaves out, and says so.
+#[test]
+fn a_booklet_leaves_out_stored_settings_that_only_printing_refuses() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 4})).unwrap();
+    for (settings, names, booklet, printed_booklet) in [
+        (json!({"standard": "a2b", "colorManagement": {"handling": "printer"}}), "`standard`", true, true),
+        (json!({"standard": "x1a", "colorManagement": {"handling": "printer"}, "marks": true}), "`colorManagement`", true, true),
+        (json!({"duplex": "sideways"}), "`duplex`", true, false),
+    ] {
+        let stored = designcraft_doc::OutputParams(settings.as_object().unwrap().clone());
+        s.edit(|d, _| {
+            d.settings.output.set(OutputKind::Print, Some(stored));
+            Ok(())
+        })
+        .unwrap();
+        assert!(s.execute("file.printSummary", &json!({"useDocumentSettings": true})).is_err(), "{settings}");
+        for (print, plans) in [(false, booklet), (true, printed_booklet)] {
+            let plan = s.execute("file.bookletPlan", &json!({"useDocumentSettings": true, "print": print}));
+            assert_eq!(plan.is_ok(), plans, "{settings}, print {print}: {plan:?}");
+            let Ok(plan) = plan else { continue };
+            let left_out = |c: &Value| c["code"] == "optionIgnored" && c["message"].as_str().unwrap().contains(names);
+            assert!(plan["conflicts"].as_array().unwrap().iter().any(left_out), "{settings}, print {print}: {plan}");
+        }
+    }
 }
 
 /// `output` is checked as given, not as the mode rewrites it: what can't print can't be stored either.
