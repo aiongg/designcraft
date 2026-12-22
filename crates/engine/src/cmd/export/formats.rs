@@ -469,9 +469,7 @@ pub(super) fn export_text(s: &mut Session, p: &Value) -> Result<Value> {
     let text = match format {
         "rtf" => Some(designcraft_textimport::export::rtf(doc, story)),
         // The header names the encoding.
-        "tagged" if encoding == "utf16" => {
-            Some(designcraft_textimport::tagged::tagged_text(doc, story).replacen("<ASCII-WIN>", "<UNICODE-WIN>", 1))
-        }
+        "tagged" if encoding == "utf16" => Some(designcraft_textimport::tagged::tagged_text(doc, story).replacen("<ASCII-WIN>", "<UNICODE-WIN>", 1)),
         "tagged" => Some(designcraft_textimport::tagged::tagged_text(doc, story)),
         "docx" => None,
         _ => Some(designcraft_textimport::export::plain_text(doc, story)),

@@ -66,7 +66,7 @@ are not checked; the package it writes is), as is input it queues that would, an
 | `agent.folders` | — | The folders this channel's requests may open and save files in: `read_folder`, `write_folder` (on `--control`: `unrestricted: true`) |
 | `ui.render` | `{path?, page?, scale?, bleed?}` | Render a document page headlessly (PNG; base64 if no path); without a canvas, document mode defaults to page 0; parent editing mode requires an explicit 0-based `page` |
 | `app.open` / `app.save` / `app.export` | | Files |
-| `app.quit` | | Quit without asking about unsaved changes (the `app.quit` command, like ⌘Q, asks) |
+| `app.quit` | `force?` | Quit without asking about unsaved changes (the `app.quit` command, like ⌘Q, asks). While background exports run it answers `{"ok": false, "exportsRunning": true}`; `force: true` cancels them |
 
 A window started with `--control`, or one that lets agents in, keeps its dialogs inside the main window, so `ui.click`,
 `ui.key` and `ui.screenshot` reach them. Otherwise dialogs open in OS windows of their own on the desktop.
