@@ -163,6 +163,7 @@ pub(super) fn defaults() -> Value {
         "separationsOutput": "plates",
         "plateResolution": DEFAULT_PRINT_PLATE_RESOLUTION,
         "screening": "default",
+        "dotShape": "round",
         "inks": [],
         "flip": "none",
         "negative": false,

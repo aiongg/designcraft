@@ -51,7 +51,7 @@ fn convert(s: &mut Session, p: &Value) -> Result<Value> {
     let RgbToCmyk { swatches, unnamed, skipped_locked, renamed } = done;
     let mut out = json!({"swatches": swatches, "unnamed": unnamed, "skippedLocked": skipped_locked, "images": images});
     if swatches + unnamed == 0 {
-        out["message"] = json!("no RGB colours to convert");
+        out["message"] = json!("no RGB colors to convert");
         return Ok(out);
     }
     if !renamed.is_empty() {
@@ -65,7 +65,7 @@ fn convert(s: &mut Session, p: &Value) -> Result<Value> {
         crate::cmd::text::rename_typing_swatch(s, from, to);
     }
     if !cms.settings().enabled {
-        out["warnings"] = json!(["color management is off: the colours were converted by formula, without a profile"]);
+        out["warnings"] = json!(["color management is off: the colors were converted by formula, without a profile"]);
     }
     Ok(out)
 }

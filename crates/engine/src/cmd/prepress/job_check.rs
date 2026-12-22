@@ -122,10 +122,10 @@ fn flattener(named: bool, standard: Standard, notes: &mut Notes) {
     if standard == Standard::PdfX1a {
         notes.info("flattener", "PDF/X-1a flattens transparency in its inks: spot inks and overprinting in transparent areas are kept.");
     } else if named {
-        let lost = "The transparency flattener makes pictures of transparent areas: spot inks in them print as process colours, and overprinting there is lost.";
+        let lost = "The transparency flattener makes pictures of transparent areas: spot inks in them print as process colors, and overprinting there is lost.";
         notes.warn("flattener", lost);
     } else {
-        let kept = "Transparency is separated without a flattener. Opacity, gradient feathers and a drop shadow on its own print in their inks; objects with other soft effects, such as glows, print as pictures in process colours.";
+        let kept = "Transparency is separated without a flattener. Opacity, gradient feathers and a drop shadow on its own print in their inks; objects with other soft effects, such as glows, print as pictures in process colors.";
         notes.info("flattener", kept);
     }
 }
@@ -190,7 +190,7 @@ fn rgb_colors(d: &Document, items: &[Item], notes: &mut Notes) {
     if count == 0 {
         return;
     }
-    let colors = counted(count, "RGB colour", "RGB colours");
+    let colors = counted(count, "RGB color", "RGB colors");
     let note = notes.warn("rgbColor", format!("{colors} will be converted to CMYK through the press profile when separating."));
     (note["count"], note["swatches"], note["unnamed"], note["locked"]) = (json!(count), json!(swatches), json!(unnamed), json!(locked));
     note["items"] = listed(names.into_iter().map(|name| json!({"swatch": name})));
@@ -265,15 +265,15 @@ fn image_modes(placed: &[PlacedGraphic], notes: &mut Notes) {
         of(&[PlacedSpace::Gray]),
         "grayImage",
         false,
-        "placed graphic is in greyscale and prints on the Black plate, or in the swatch it is coloured with.",
-        "placed graphics are in greyscale and print on the Black plate, or in the swatch they are coloured with.",
+        "placed graphic is in grayscale and prints on the Black plate, or in the swatch it is colored with.",
+        "placed graphics are in grayscale and print on the Black plate, or in the swatch they are colored with.",
     );
     tell(
         of(&[PlacedSpace::Other, PlacedSpace::Unknown]),
         "unknownImageMode",
         false,
-        "placed graphic is in a colour mode this check can't tell. Look at its plates in Separations Preview.",
-        "placed graphics are in a colour mode this check can't tell. Look at their plates in Separations Preview.",
+        "placed graphic is in a color mode this check can't tell. Look at its plates in Separations Preview.",
+        "placed graphics are in a color mode this check can't tell. Look at their plates in Separations Preview.",
     );
 }
 
@@ -331,9 +331,9 @@ fn spots_converted(inks: &[DocInk], notes: &mut Notes) {
         [] => return,
         [ink] => match &ink.plate {
             Some(plate) => format!("{} prints on the {plate} plate.", ink.name),
-            None => format!("{} prints as process colour.", ink.name),
+            None => format!("{} prints as process color.", ink.name),
         },
-        _ => format!("{} spot inks have no plate of their own: they print on another plate or as process colour.", gone.len()),
+        _ => format!("{} spot inks have no plate of their own: they print on another plate or as process color.", gone.len()),
     };
     let note = notes.info("spotConverted", message);
     note["count"] = json!(gone.len());

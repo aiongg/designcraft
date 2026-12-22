@@ -13,7 +13,7 @@ pub struct Ruling {
 pub const RULINGS: [Ruling; 4] = [
     Ruling { lpi: 65.0, used_for: "coarse" },
     Ruling { lpi: 85.0, used_for: "newspaper" },
-    Ruling { lpi: 133.0, used_for: "four-colour magazine" },
+    Ruling { lpi: 133.0, used_for: "four-color magazine" },
     Ruling { lpi: 177.0, used_for: "very fine work" },
 ];
 

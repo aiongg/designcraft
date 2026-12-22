@@ -312,7 +312,7 @@ impl Plates {
         let scale = DPI / 72.0;
         let size = ((PAGE.0 * scale) as u32, (PAGE.1 * scale) as u32);
         let pages = designcraft_render::PrintPages::open(&sent[0]).unwrap();
-        let plane = |page: usize| pages.render_rgb(page, size).unwrap().chunks_exact(3).map(|px| 255 - px[0]).collect();
+        let plane = |page: usize| pages.render_rgb(page, size).unwrap().as_chunks::<3>().0.iter().map(|px| 255 - px[0]).collect();
         let plates = result["separations"]["pages"][0]["plates"].as_array().unwrap();
         let planes = plates.iter().enumerate().map(|(page, plate)| (plate["ink"].as_str().unwrap().to_owned(), plane(page))).collect();
         let warnings = result["warnings"].as_array().unwrap().iter().map(ToString::to_string).collect();

@@ -37,7 +37,7 @@ pub const SCREEN_FREQUENCIES: RangeInclusive<f64> = 10.0..=400.0;
 pub const SCREEN_PRESETS: [(f64, f64); 3] = [(60.0, 600.0), (85.0, 1200.0), (150.0, 2400.0)];
 
 /// The words of `dotShape`.
-pub const DOT_SHAPES: [(&str, DotShape); 5] = [
+pub(crate) const DOT_SHAPES: [(&str, DotShape); 5] = [
     ("round", DotShape::Round),
     ("ellipse", DotShape::Ellipse),
     ("line", DotShape::Line),

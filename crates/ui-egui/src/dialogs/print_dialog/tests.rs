@@ -247,7 +247,9 @@ fn stored_settings_survive_the_dialog() {
         ("duplex", &[json!("default"), json!("off"), json!("longEdge"), json!("shortEdge")]),
         ("scaling", &[json!("shrinkToFit"), json!("exact")]),
         ("colorMode", &[json!("unchanged"), json!("gray"), json!("rgb"), json!("cmyk"), json!("separations")]),
-        ("inks", &[json!([{"ink": "Gold", "print": false}, {"ink": "Cyan", "frequency": 62.5, "angle": 15}])]),
+        ("inks", &[json!([{"ink": "Gold", "print": false}, {"ink": "Cyan", "frequency": 62.5, "angle": 15, "dotShape": "diamond"}])]),
+        // Round is left out of the job.
+        ("dotShape", &[json!("line")]),
         ("allSpotsToProcess", &[json!(false), json!(true)]),
         ("plateResolution", &[json!(150), json!(1200)]),
         ("separationsOutput", &[json!("plates"), json!("proof")]),
