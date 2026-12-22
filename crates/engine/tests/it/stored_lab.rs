@@ -28,7 +28,7 @@ fn a_lab_colour_is_stored_as_entered_and_survives_saving() {
     s.execute("object.color", &json!({"color": entered})).unwrap();
     let plum = Color::lab(60.0, 40.0, -30.5);
     assert_eq!(fill(&s, id), Some(plum));
-    // The form the file format's version rule looks for.
+    // The form a saved document holds.
     assert_eq!(json!(plum), json!({"model": "lab", "l": 60.0, "a": 40.0, "b": -30.5}));
     s.execute("swatch.create", &json!({"name": "Plum", "color": entered})).unwrap();
     s.execute("file.saveAs", &json!({"path": path})).unwrap();
@@ -57,8 +57,21 @@ fn lab_colours_that_share_a_name_keep_their_own_values() {
     assert_eq!(apply(60.0).0, whole);
 }
 
+/// Two RGB colours outside sRGB can look the same on screen; each keeps the document's own numbers.
 #[test]
-fn lab_and_hsb_colours_out_of_range_name_the_field_and_change_nothing() {
+fn rgb_colours_that_look_alike_keep_their_own_numbers_in_a_wide_gamut_document() {
+    let _settings = colormgmt::lock_settings();
+    let (mut s, id) = boxed();
+    s.execute("color.assignProfiles", &json!({"rgb": cms::ADOBE_RGB})).unwrap();
+    let (first, second) = (Color::rgb(0.0, 1.0, 0.0), Color::rgb(0.1, 1.0, 0.0));
+    s.execute("object.color", &json!({"color": first})).unwrap();
+    assert_eq!(first.to_hex(), second.to_hex(), "alike on screen");
+    s.execute("object.color", &json!({"color": second})).unwrap();
+    assert_eq!(fill(&s, id), Some(second));
+}
+
+#[test]
+fn a_colour_with_a_bad_field_names_it_and_changes_nothing() {
     let (mut s, id) = boxed();
     let before = fill(&s, id);
     for (color, field) in [
@@ -68,6 +81,11 @@ fn lab_and_hsb_colours_out_of_range_name_the_field_and_change_nothing() {
         (json!({"model": "lab", "l": 50, "a": 0, "b": "20"}), "lab: b"),
         (json!({"model": "hsb", "h": 400, "s": 0.5, "b": 0.5}), "hsb: h"),
         (json!({"model": "hsb", "h": 40, "s": 50, "b": 0.5}), "hsb: s"),
+        (json!({"model": "cmyk", "c": 1.2, "m": 0, "y": 0, "k": 0}), "cmyk: c"),
+        (json!({"model": "rgb", "r": 0, "g": 0}), "rgb: b"),
+        (json!({"model": "gray", "k": -1}), "gray: k"),
+        (json!({"model": "hsl", "h": 40, "s": 0.5, "l": 0.5}), "model is"),
+        (json!({"c": 10, "m": 20, "y": 30}), "(k is"),
     ] {
         let stops = json!([{"location": 0, "color": color}, {"location": 100, "color": "#000000"}]);
         for (command, params) in [

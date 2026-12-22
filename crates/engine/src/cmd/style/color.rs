@@ -358,9 +358,8 @@ fn color_cells(s: &mut Session, p: &Value, color: designcraft_color::Color, stro
     Ok(json!({"swatch": name, "cells": true}))
 }
 
-/// A process swatch holding this colour, to the precision its name shows for CMYK (whole percents) and
-/// RGB (0-255) and within [`LAB_SAME`] for Lab, else a new unnamed one (hidden from the Swatches panel
-/// until Add to Swatches): CMYK values a fraction of a percent apart would otherwise add hidden
+/// A process swatch holding this colour ([`designcraft_color::swatch::same_unnamed`]), else a new unnamed
+/// one (hidden from the Swatches panel until Add to Swatches): CMYK values a fraction of a percent apart would otherwise add hidden
 /// "C=0 M=50 Y=100 K=0 2" twins. Lab colours that share a name get a number after it.
 pub(crate) fn color_swatch(d: &mut designcraft_doc::Document, color: designcraft_color::Color) -> String {
     if let Some(n) = existing_color_swatch(d, color) {
@@ -378,13 +377,8 @@ pub(crate) fn color_swatch(d: &mut designcraft_doc::Document, color: designcraft
     name
 }
 
-/// How far apart each value of two Lab colours may be for them to share a swatch.
-const LAB_SAME: f32 = 0.05;
-
 /// The process swatch [`color_swatch`] reuses for this colour, if there is one.
 fn existing_color_swatch(d: &designcraft_doc::Document, color: designcraft_color::Color) -> Option<String> {
-    use designcraft_color::Color;
-    let shown = value_name(color);
     let process = |w: &&Swatch| match &w.value {
         SwatchValue::Color { color: c, color_type: designcraft_color::ColorType::Process } => Some(*c),
         _ => None,
@@ -393,13 +387,7 @@ fn existing_color_swatch(d: &designcraft_doc::Document, color: designcraft_color
         .iter()
         .find(|w| process(w) == Some(color))
         .or_else(|| {
-            d.swatches.iter().find(|w| {
-                process(w).is_some_and(|c| match (c, color) {
-                    // Lab values stay as entered, and the name shows whole units only.
-                    (Color::Lab { l, a, b }, Color::Lab { l: l2, a: a2, b: b2 }) => [l - l2, a - a2, b - b2].iter().all(|d| d.abs() <= LAB_SAME),
-                    _ => std::mem::discriminant(&c) == std::mem::discriminant(&color) && value_name(c) == shown,
-                })
-            })
+            d.swatches.iter().find(|w| process(w).is_some_and(|c| designcraft_color::swatch::same_unnamed(c, color)))
         })
         .map(|w| w.name.clone())
 }
