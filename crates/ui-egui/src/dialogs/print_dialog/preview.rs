@@ -175,8 +175,11 @@ impl Preview {
         let model = match app.session.execute("file.printLayout", &source.params) {
             Ok(layout) => {
                 document = layout["document"].clone();
-                d.fields.insert(setup::FIT.into(), layout["fitPercent"].clone());
-                d.fields.insert(setup::SHEETS.into(), layout["sheetCount"].clone());
+                // Those of a book are of its first document only.
+                if document.is_null() {
+                    d.fields.insert(setup::FIT.into(), layout["fitPercent"].clone());
+                    d.fields.insert(setup::SHEETS.into(), layout["sheetCount"].clone());
+                }
                 PreviewModel::new(&layout, &source, d.unit)
             }
             Err(why) => {

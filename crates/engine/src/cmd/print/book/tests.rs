@@ -407,6 +407,63 @@ fn a_book_is_saved_as_one_pdf() {
     assert!(why.contains("`path` writes one file; use `separateSizes: false`"), "{why}");
 }
 
+/// The pages of a job go on sheets together, whatever document they are of, for a file as for a printer.
+#[test]
+fn a_book_goes_on_sheets_as_one_document_does() {
+    let (dir, mut s) = book();
+    let sizes = |pdf: &[u8]| designcraft_render::pdf_page_sizes(pdf).unwrap();
+    let sheets = |s: &mut Session, p: &Value| {
+        let mut sent = Vec::new();
+        let result = print_with(s, p, craft_print::backend(), |pdf, _| {
+            sent.push(pdf.to_vec());
+            Ok("ok".into())
+        });
+        let result = result.unwrap_or_else(|e| panic!("{p}: {e}"));
+        assert_eq!(result["sheets"], sent.iter().map(|pdf| sizes(pdf).len()).sum::<usize>(), "{p}");
+        (sent, result)
+    };
+    let (plain, r) = sheets(&mut s, &json!({}));
+    assert_eq!((&r["sheets"], &r["paper"], sizes(&plain[0]).len()), (&json!(9), &Value::Null, 9));
+
+    // The pages are wider than tall, so the paper lies across.
+    let (letter, r) = sheets(&mut s, &json!({"paper": {"size": "letter"}}));
+    assert!(sizes(&letter[0]).iter().all(|size| (size.0 - 792.0).abs() < 0.1 && (size.1 - 612.0).abs() < 0.1));
+    assert_eq!((&r["pages"], &r["paper"]["name"]), (&json!(9), &json!("Letter")));
+
+    // Thumbnails run on from one document into the next, and start a sheet with each job.
+    for per_sheet in [2, 4, 9, 16] {
+        for (per_job, jobs) in [(None, vec![9]), (Some(5), vec![5, 4])] {
+            let p = json!({"paper": {"size": "letter"}, "thumbnails": {"perSheet": per_sheet}, "pagesPerJob": per_job});
+            let (_, r) = sheets(&mut s, &p);
+            assert_eq!(r["sheets"], jobs.iter().map(|pages: &usize| pages.div_ceil(per_sheet)).sum::<usize>(), "{p}");
+            assert_eq!(r["pages"], 9);
+        }
+    }
+
+    // Every page has one size, so a document of 4 pages takes 4 of the 9 parts of the book's sheets.
+    let tiled = json!({"paper": {"size": "letter"}, "scale": {"width": 800, "height": 800}, "tile": {"mode": "auto", "overlap": 18}});
+    let count = |r: &Value| r["sheets"].as_u64().unwrap();
+    let whole = count(&sheets(&mut s, &tiled).1);
+    let mut first = tiled.clone();
+    first["documents"] = json!([0]);
+    let first = count(&sheets(&mut s, &first).1);
+    assert!(first > 4 && whole * 4 == first * 9, "{first} of {whole}");
+    let layout = s.execute("file.printLayout", &json!({"documents": [0, 1, 2], "paper": tiled["paper"], "scale": tiled["scale"], "tile": tiled["tile"]}));
+    let layout = layout.unwrap();
+    assert_eq!((&layout["sheetCount"], &layout["document"]["index"], &layout["paper"]["source"]), (&json!(first), &json!(0), &json!("paper")));
+
+    // Plates each have a sheet of their own; pages without ink have none.
+    let plates = json!({"paper": {"size": "a5"}, "colorMode": "separations", "plateResolution": 150});
+    assert_eq!(sheets(&mut s, &plates).1["sheets"], 8);
+
+    let path = dir.path().join("sheets.pdf");
+    let r = print_with(&mut s, &json!({"path": path, "paper": {"size": "letter"}}), None, |_, _| panic!("a file is not submitted")).unwrap();
+    assert!(!warned(&r, "paper"), "nobody is asked for the paper of a file: {r}");
+    assert_eq!(sizes(&std::fs::read(&path).unwrap()), sizes(&letter[0]));
+    let why = refusal(&mut s, &json!({"thumbnails": {"perSheet": 4}, "colorMode": "separations"}));
+    assert!(why.contains("`thumbnails`") && !why.contains("file.print"), "{why}");
+}
+
 /// Parent pages print from the documents that have them.
 #[test]
 fn parent_pages_print_from_the_documents_that_have_them() {
