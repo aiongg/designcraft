@@ -1,0 +1,618 @@
+//! Pages between spreads: moving, joining and splitting them, and the shuffle and hidden flags.
+//!
+//! A spread *shuffles* while [`Spread::allow_shuffle`] is on: [`Document::repaginate`] regroups its
+//! pages. An *island* doesn't shuffle and holds several pages; a *standalone page* is alone in a
+//! spread that doesn't shuffle.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use crate::build::{GuideOwner, MAX_SPREAD_PAGES, lift_items, record_guides, restore_guides, settle_sections};
+use crate::{DocError, Document, Guide, Item, ItemId, ItemList, Orientation, Page, PageId, PageSide, Result, Spread, SpreadId};
+use designcraft_geom::Affine;
+
+/// Refusal of a change that would leave every spread hidden.
+pub(crate) const ONE_VISIBLE: &str = "at least one spread must stay visible";
+
+/// Where [`Document::relocate`] puts pages. Spread and page indices are those before the move.
+#[derive(Clone, Copy)]
+enum Slot {
+    /// Before spread n (after the last one: the number of spreads).
+    Between(usize),
+    /// Before page n of a spread that shuffles, which makes room.
+    Inside(usize, usize),
+    /// Into a spread, before its page n.
+    Join(usize, usize),
+}
+
+/// Objects and guides taken off spreads while their pages change, to go back with their pages.
+#[derive(Default)]
+struct Lifted {
+    /// Placed relative to their page, with their place in the stacking order.
+    items: HashMap<PageId, Vec<(usize, Arc<Item>)>>,
+    guides: Vec<GuideOwner>,
+    count: usize,
+}
+
+impl Lifted {
+    /// Call in document order: objects that meet on a spread stack in the order they were taken.
+    fn take(&mut self, sp: &mut Spread) {
+        record_guides(sp, &mut self.guides);
+        let mut items = Vec::new();
+        lift_items(sp, &mut items);
+        for (page, it) in items {
+            self.items.entry(page).or_default().push((self.count, it));
+            self.count += 1;
+        }
+    }
+
+    /// Lay out `spreads`, which hold every page taken, and put the objects and guides back.
+    fn put(mut self, spreads: &mut [&mut Spread], pair: (PageSide, PageSide)) {
+        for sp in spreads.iter_mut() {
+            // The sides decide which way a pair is laid out. `repaginate` gives them to the pages
+            // that shuffle.
+            if !sp.allow_shuffle
+                && let [a, b] = sp.pages.as_mut_slice()
+            {
+                set_side(a, pair.0);
+                set_side(b, pair.1);
+            }
+            sp.relayout();
+            let mut placed = Vec::new();
+            for p in &sp.pages {
+                for (n, mut it) in self.items.remove(&p.id).unwrap_or_default() {
+                    let m = Arc::make_mut(&mut it);
+                    m.xf = Affine::translate((p.x, 0.0)) * m.xf;
+                    placed.push((n, it));
+                }
+            }
+            placed.sort_by_key(|(n, _)| *n);
+            sp.items.extend(placed.into_iter().map(|(_, it)| it));
+        }
+        if !self.guides.is_empty() {
+            restore_guides(spreads, &self.guides);
+        }
+    }
+}
+
+/// Put a page on `side`. A page that crosses the spine keeps its inside and outside margins, so its
+/// dragged column guides mirror with them.
+fn set_side(p: &mut Page, side: PageSide) {
+    if (p.side == PageSide::Left) != (side == PageSide::Left) && p.columns.positions.is_some() {
+        p.columns = p.columns.mirrored(p.margin_rect().width());
+    }
+    p.side = side;
+}
+
+/// Take the horizontal spread guides off `sp`: they cross every page of it, whichever stores them.
+fn take_row_guides(sp: &mut Spread) -> Vec<Guide> {
+    let mut rows = Vec::new();
+    for p in &mut sp.pages {
+        let (taken, own): (Vec<Guide>, Vec<Guide>) =
+            std::mem::take(&mut p.guides).into_iter().partition(|g| g.spread && g.orientation == Orientation::Horizontal);
+        p.guides = own;
+        rows.extend(taken);
+    }
+    rows
+}
+
+/// A [`Document::relocate`] under way: it is given the spreads in order and builds the new list.
+struct Relocation<'a> {
+    moving: &'a [usize],
+    slot: Slot,
+    /// Whether a page from a spread that shuffles still does in a spread of its own.
+    singles_shuffle: bool,
+    /// The spreads that stay in place, those that go between them, and the pages that join one.
+    out: Vec<Arc<Spread>>,
+    units: Vec<Arc<Spread>>,
+    joining: Vec<Page>,
+    /// Where in `out` they go; none: at the end.
+    dest: Option<usize>,
+    /// The page of the spread they join that they go before, counting only the pages that stay.
+    join_at: usize,
+    /// The transition and view rotation of the spread they join.
+    head: Head,
+    /// What lands between the pages of a hidden spread is hidden with them.
+    veiled: bool,
+    changed: HashSet<SpreadId>,
+    lifted: Lifted,
+}
+
+/// A spread's transition and view rotation, which its first page stores.
+type Head = (Option<crate::PageTransition>, u8);
+
+fn head_of(sp: &Spread) -> Head {
+    sp.pages.first().map_or((None, 0), |p| (p.transition, p.view_rotation))
+}
+
+impl<'a> Relocation<'a> {
+    fn new(moving: &'a [usize], slot: Slot, singles_shuffle: bool) -> Self {
+        Relocation {
+            moving,
+            slot,
+            singles_shuffle,
+            out: Vec::new(),
+            units: Vec::new(),
+            joining: Vec::new(),
+            dest: None,
+            join_at: 0,
+            head: (None, 0),
+            veiled: false,
+            changed: HashSet::new(),
+            lifted: Lifted::default(),
+        }
+    }
+
+    /// The next spread of the document, `si`, whose first page is `first`.
+    fn spread(&mut self, si: usize, first: usize, sp: Arc<Spread>, new_id: &mut dyn FnMut() -> SpreadId) {
+        let goes: Vec<bool> = (0..sp.pages.len()).map(|k| self.moving.binary_search(&first.saturating_add(k)).is_ok()).collect();
+        match self.slot {
+            Slot::Between(k) if k == si => self.dest = Some(self.out.len()),
+            Slot::Inside(k, at) if k == si => return self.open(sp, &goes, at, new_id),
+            Slot::Join(k, at) if k == si => return self.join(sp, &goes, at),
+            _ => {}
+        }
+        let joins = matches!(self.slot, Slot::Join(..));
+        if !goes.contains(&true) {
+            self.out.push(sp);
+        } else if !joins && !goes.contains(&false) {
+            self.units.push(sp);
+        } else {
+            let mut sp = Arc::unwrap_or_clone(sp);
+            let stay = self.take_pages(&mut sp, &goes, new_id);
+            if !stay.is_empty() {
+                sp.pages = stay;
+                self.out.push(Arc::new(sp));
+            }
+        }
+    }
+
+    /// Make room before page `at` of a spread that shuffles.
+    fn open(&mut self, sp: Arc<Spread>, goes: &[bool], at: usize, new_id: &mut dyn FnMut() -> SpreadId) {
+        let mut sp = Arc::unwrap_or_clone(sp);
+        self.veiled = sp.hidden;
+        let mut stay = self.take_pages(&mut sp, goes, new_id);
+        let tail = stay.split_off(goes.iter().take(at).filter(|go| !**go).count());
+        let rest = Spread { id: new_id(), pages: tail, items: ItemList::new(), parent: None, allow_shuffle: sp.allow_shuffle, hidden: sp.hidden };
+        self.changed.insert(rest.id);
+        sp.pages = stay;
+        self.push_unless_empty(sp);
+        self.dest = Some(self.out.len());
+        self.push_unless_empty(rest);
+    }
+
+    fn push_unless_empty(&mut self, sp: Spread) {
+        if !sp.pages.is_empty() {
+            self.out.push(Arc::new(sp));
+        }
+    }
+
+    /// The spread the pages join, before its page `at`.
+    fn join(&mut self, sp: Arc<Spread>, goes: &[bool], at: usize) {
+        let mut sp = Arc::unwrap_or_clone(sp);
+        self.head = head_of(&sp);
+        // No page of a spread that pages join gets a spread of its own.
+        sp.pages = self.take_pages(&mut sp, goes, &mut || SpreadId(0));
+        sp.allow_shuffle = false;
+        self.join_at = goes.iter().take(at).filter(|go| !**go).count();
+        self.dest = Some(self.out.len());
+        self.out.push(Arc::new(sp));
+    }
+
+    /// Take the pages marked in `goes` out of `sp`, with its objects and guides, and return those
+    /// that stay. `sp` is left without pages.
+    fn take_pages(&mut self, sp: &mut Spread, goes: &[bool], new_id: &mut dyn FnMut() -> SpreadId) -> Vec<Page> {
+        let joins = matches!(self.slot, Slot::Join(..));
+        let island = !sp.allow_shuffle;
+        let head = head_of(sp);
+        // Horizontal spread guides stay with an island, and each page that leaves it gets its own.
+        let mut rows = if island { take_row_guides(sp) } else { Vec::new() };
+        self.changed.insert(sp.id);
+        self.lifted.take(sp);
+        let joining = self.joining.len();
+        let mut stay = Vec::new();
+        for (mut p, go) in std::mem::take(&mut sp.pages).into_iter().zip(goes) {
+            if !go {
+                stay.push(p);
+                continue;
+            }
+            if joins {
+                self.joining.push(p);
+                continue;
+            }
+            if island {
+                (p.transition, p.view_rotation) = head;
+                p.guides.extend(rows.iter().cloned());
+            }
+            let id = new_id();
+            self.changed.insert(id);
+            let allow_shuffle = !island && self.singles_shuffle;
+            self.units.push(Arc::new(Spread { id, pages: vec![p], items: ItemList::new(), parent: None, allow_shuffle, hidden: false }));
+        }
+        if let Some(p) = stay.first_mut() {
+            if island {
+                (p.transition, p.view_rotation) = head;
+            }
+            p.guides.append(&mut rows);
+        } else if let Some(p) = self.joining.get_mut(joining) {
+            // Every page of it joins another spread: its guides go along.
+            p.guides.append(&mut rows);
+        }
+        stay
+    }
+
+    /// The spreads of the document after the move, laid out, with every object and guide.
+    fn assemble(self, pair: (PageSide, PageSide)) -> Vec<Arc<Spread>> {
+        let Relocation { mut out, mut units, joining, dest, join_at, head, veiled, changed, lifted, .. } = self;
+        let dest = dest.unwrap_or(out.len()).min(out.len());
+        if !joining.is_empty() {
+            if let Some(sp) = out.get_mut(dest).map(Arc::make_mut) {
+                let at = join_at.min(sp.pages.len());
+                sp.pages.splice(at..at, joining);
+                if let Some(p) = sp.pages.first_mut() {
+                    (p.transition, p.view_rotation) = head;
+                }
+            }
+        } else {
+            if veiled {
+                units.iter_mut().for_each(|sp| Arc::make_mut(sp).hidden = true);
+            }
+            out.splice(dest..dest, units);
+        }
+        let mut open: Vec<&mut Spread> = out.iter_mut().filter(|sp| changed.contains(&sp.id)).map(Arc::make_mut).collect();
+        lifted.put(&mut open, pair);
+        out
+    }
+}
+
+fn full(have: usize, more: usize) -> DocError {
+    DocError::Invalid(format!(
+        "a spread holds at most {MAX_SPREAD_PAGES} pages: this one has {have}, {more} more would make {}",
+        have.saturating_add(more)
+    ))
+}
+
+impl Document {
+    fn page_ids(&self) -> Vec<PageId> {
+        self.spreads.iter().flat_map(|sp| sp.pages.iter().map(|p| p.id)).collect()
+    }
+
+    /// The sides of a pair of pages, in the order the spread lists them.
+    fn pair_sides(&self) -> (PageSide, PageSide) {
+        match (self.settings.facing_pages, self.settings.right_to_left_binding) {
+            (false, _) => (PageSide::Single, PageSide::Single),
+            (true, false) => (PageSide::Left, PageSide::Right),
+            (true, true) => (PageSide::Right, PageSide::Left),
+        }
+    }
+
+    /// The sides page numbers give to the `count` pages from `first` on.
+    fn sides_by_number(&self, first: usize, count: usize) -> Vec<PageSide> {
+        let (facing, rtl) = (self.settings.facing_pages, self.settings.right_to_left_binding);
+        let numbers = self.page_numbers(first.saturating_add(count));
+        let side = |n: u32| match facing {
+            false => PageSide::Single,
+            true if (n % 2 == 1) != rtl => PageSide::Right,
+            true => PageSide::Left,
+        };
+        numbers.into_iter().skip(first).map(side).collect()
+    }
+
+    /// Put new pages into spread `si` before its page `pi`; the caller repaginates.
+    pub(crate) fn put_pages(&mut self, si: usize, pi: usize, mut pages: Vec<Page>) {
+        let sides = self.sides_by_number(self.first_page_of_spread(si).saturating_add(pi), pages.len());
+        let pair = self.pair_sides();
+        let Some(sp) = self.spreads.get_mut(si).map(Arc::make_mut) else { return };
+        let mut lifted = Lifted::default();
+        lifted.take(sp);
+        if !sp.allow_shuffle {
+            for (p, side) in pages.iter_mut().zip(sides) {
+                set_side(p, side);
+            }
+            // A spread's transition and view rotation are its first page's.
+            if pi == 0
+                && let (Some(new), Some(old)) = (pages.first_mut(), sp.pages.first())
+            {
+                (new.transition, new.view_rotation) = (old.transition, old.view_rotation);
+            }
+        }
+        let pi = pi.min(sp.pages.len());
+        sp.pages.splice(pi..pi, pages);
+        lifted.put(&mut [sp], pair);
+    }
+
+    /// Put new pages before spread `si`, in spreads of their own: standalone pages when the
+    /// document's pages don't shuffle. The caller repaginates.
+    pub(crate) fn put_spreads(&mut self, si: usize, mut pages: Vec<Page>) {
+        let si = si.min(self.spreads.len());
+        let shuffle = self.settings.shuffle_pages;
+        let groups = if shuffle {
+            vec![pages]
+        } else {
+            let sides = self.sides_by_number(self.first_page_of_spread(si), pages.len());
+            for (p, side) in pages.iter_mut().zip(sides) {
+                set_side(p, side);
+            }
+            pages.into_iter().map(|p| vec![p]).collect()
+        };
+        let mut new = Vec::with_capacity(groups.len());
+        for pages in groups {
+            let mut sp = Spread { id: SpreadId(self.alloc()), pages, items: ItemList::new(), parent: None, allow_shuffle: shuffle, hidden: false };
+            sp.relayout();
+            new.push(Arc::new(sp));
+        }
+        self.spreads.splice(si..si, new);
+    }
+
+    /// Insert `count` pages into the spread of page `abs`, right after that page or `before` it.
+    /// Meant for a spread that doesn't shuffle: one that shuffles regroups.
+    pub fn insert_pages_in_spread(&mut self, abs: usize, before: bool, count: usize, parent: Option<SpreadId>) -> Result<Vec<PageId>> {
+        let (si, pi) = self.page_loc(abs).ok_or(DocError::NoPage(abs))?;
+        let have = self.spreads.get(si).map_or(0, |sp| sp.pages.len());
+        if have.saturating_add(count) > MAX_SPREAD_PAGES {
+            return Err(full(have, count));
+        }
+        let step = usize::from(!before);
+        let pages = self.make_inserted_pages(abs.saturating_add(step), count, parent);
+        let ids = pages.iter().map(|p| p.id).collect();
+        self.put_pages(si, pi.saturating_add(step), pages);
+        self.repaginate();
+        Ok(ids)
+    }
+
+    /// Whether every spread of several pages shuffles.
+    pub fn supports_multi_page_move(&self) -> bool {
+        !self.spreads.iter().any(|sp| !sp.allow_shuffle && sp.pages.len() > 1)
+    }
+
+    /// Move absolute page `from` so it ends up at index `to` ([`Self::move_pages`]).
+    pub fn move_page(&mut self, from: usize, to: usize) -> Result<()> {
+        let n = self.page_count();
+        if from >= n || to >= n {
+            return Err(DocError::NoPage(from.max(to)));
+        }
+        if from == to {
+            return Ok(());
+        }
+        self.move_pages(&[from], to.saturating_add(usize::from(from < to)))
+    }
+
+    /// Move distinct absolute `pages` (preserving their order relative to one another) to the gap
+    /// before `insert_at` (`0..=page_count()`; items and guides travel with their pages).
+    ///
+    /// A spread moved with all its pages stays as it is. A page that leaves others behind in a
+    /// spread that doesn't shuffle becomes a standalone page. A gap inside such a spread is
+    /// refused: [`Self::pages_to_spread`] adds pages to it.
+    pub fn move_pages(&mut self, pages: &[usize], insert_at: usize) -> Result<()> {
+        let moving = self.distinct_positions(pages)?;
+        if insert_at > self.page_count() {
+            return Err(DocError::NoPage(insert_at));
+        }
+        let (Some(&first), Some(&last)) = (moving.first(), moving.last()) else {
+            return Ok(());
+        };
+        if last.saturating_sub(first).saturating_add(1) == moving.len() && (first..=last.saturating_add(1)).contains(&insert_at) {
+            // The order stays. Pages at the end of an island still leave it for the gap next to it.
+            let leaves_island = match (self.page_loc(first), self.page_loc(last)) {
+                (Some((a, _)), Some((b, _))) if a == b => {
+                    self.spreads.get(a).is_some_and(|sp| !sp.allow_shuffle && sp.pages.len() > moving.len())
+                        && self.page_loc(insert_at).is_none_or(|(_, pi)| pi == 0)
+                }
+                _ => false,
+            };
+            if !leaves_island {
+                return Ok(());
+            }
+        }
+        let slot = match self.page_loc(insert_at) {
+            None => Slot::Between(self.spreads.len()),
+            Some((si, 0)) => Slot::Between(si),
+            Some((si, pi)) if self.spreads.get(si).is_some_and(|sp| sp.allow_shuffle) => Slot::Inside(si, pi),
+            Some(_) => return Err(DocError::Invalid("Can't insert inside a spread that does not shuffle: choose before or after it".into())),
+        };
+        self.relocate(&moving, slot)
+    }
+
+    /// Move absolute page `abs` (with the objects on it) to the end of spread `to`, which stops
+    /// shuffling (Layout › Pages: spreads of up to 10 pages).
+    pub fn page_to_spread(&mut self, abs: usize, to: usize) -> Result<()> {
+        let (si, _) = self.page_loc(abs).ok_or(DocError::NoPage(abs))?;
+        if si == to {
+            return Ok(());
+        }
+        self.pages_to_spread(&[abs], to, None)
+    }
+
+    /// Move distinct absolute `pages`, in document order, into spread `to` before its page `at`
+    /// (none: at its end). The spread stops shuffling and keeps its hidden flag. Pages of the
+    /// spread itself can be among them.
+    pub fn pages_to_spread(&mut self, pages: &[usize], to: usize, at: Option<usize>) -> Result<()> {
+        let moving = self.distinct_positions(pages)?;
+        let Some(sp) = self.spreads.get(to) else { return Err(DocError::Invalid(format!("no spread {to}"))) };
+        let have = sp.pages.len();
+        let at = at.unwrap_or(have);
+        if at > have {
+            return Err(DocError::Invalid(format!("no place {at} in a spread of {have} pages")));
+        }
+        let first = self.first_page_of_spread(to);
+        let own = moving.iter().filter(|&&p| p >= first && p < first.saturating_add(have)).count();
+        let more = moving.len().saturating_sub(own);
+        if have.saturating_add(more) > MAX_SPREAD_PAGES && more > 0 {
+            return Err(full(have, more));
+        }
+        let gap = first.saturating_add(at);
+        let in_place = match (moving.first(), moving.last()) {
+            (Some(&a), Some(&b)) => more == 0 && b.saturating_sub(a).saturating_add(1) == moving.len() && (a..=b.saturating_add(1)).contains(&gap),
+            _ => true,
+        };
+        if in_place {
+            return Ok(());
+        }
+        self.relocate(&moving, Slot::Join(to, at))
+    }
+
+    /// Take page `abs` out of its island: it becomes a standalone page right after it, with its
+    /// side, objects and guides and the spread's transition and view rotation. Returns its new
+    /// index.
+    pub fn split_page(&mut self, abs: usize) -> Result<usize> {
+        let (si, pi) = self.page_loc(abs).ok_or(DocError::NoPage(abs))?;
+        let Some((sp, page)) = self.spreads.get(si).and_then(|sp| Some((sp, sp.pages.get(pi)?))) else { return Err(DocError::NoPage(abs)) };
+        let n = abs.saturating_add(1);
+        if sp.pages.len() < 2 {
+            return Err(DocError::Invalid(format!("page {n} is not in a spread with other pages")));
+        }
+        if sp.allow_shuffle {
+            return Err(DocError::Invalid(format!("page {n} is in a spread that shuffles: turn off Allow Selected Spread to Shuffle first")));
+        }
+        // The same limit as `split_spread`: a single-sided page picks its parent page by its place.
+        if page.side == PageSide::Single {
+            return Err(DocError::Invalid(format!("page {n} is single-sided: only facing pages can be split")));
+        }
+        let id = page.id;
+        self.relocate(&[abs], Slot::Between(si.saturating_add(1)))?;
+        Ok(self.page_ids().iter().position(|p| *p == id).unwrap_or(abs))
+    }
+
+    /// `pages` sorted, each once; refused when one is past the last page.
+    fn distinct_positions(&self, pages: &[usize]) -> Result<Vec<usize>> {
+        let n = self.page_count();
+        if let Some(&p) = pages.iter().find(|p| **p >= n) {
+            return Err(DocError::NoPage(p));
+        }
+        let mut v = pages.to_vec();
+        v.sort_unstable();
+        v.dedup();
+        Ok(v)
+    }
+
+    /// Move the pages `moving` (sorted, distinct, on the document) to `slot` and regroup the pages
+    /// that shuffle. Refused, with nothing changed, when only hidden spreads would be left.
+    fn relocate(&mut self, moving: &[usize], slot: Slot) -> Result<()> {
+        let was = (self.spreads.clone(), self.sections.clone(), self.next_id);
+        let before = self.page_ids();
+        let stacking: HashMap<ItemId, usize> = self.spreads.iter().flat_map(|sp| sp.items.iter()).enumerate().map(|(n, it)| (it.id, n)).collect();
+        let pair = self.pair_sides();
+        let mut work = Relocation::new(moving, slot, self.settings.shuffle_pages);
+        let mut first = 0_usize;
+        for (si, sp) in std::mem::take(&mut self.spreads).into_iter().enumerate() {
+            let next = first.saturating_add(sp.pages.len());
+            work.spread(si, first, sp, &mut || SpreadId(self.alloc()));
+            first = next;
+        }
+        self.spreads = work.assemble(pair);
+        if self.spreads.iter().all(|sp| sp.hidden) && was.0.iter().any(|sp| !sp.hidden) {
+            (self.spreads, self.sections, self.next_id) = was;
+            return Err(DocError::Invalid(ONE_VISIBLE.into()));
+        }
+        self.sections_follow_pages(&before, moving);
+        self.repaginate();
+        self.restack(&stacking);
+        Ok(())
+    }
+
+    /// Move the section starts after the pages `before` listed changed places, `moving` (indices
+    /// in `before`) being the ones moved.
+    ///
+    /// Each section anchors within its own old span: its first page if that stayed behind,
+    /// otherwise its first page that did, otherwise (all its pages moved) its first page. The
+    /// anchors are distinct pages, so moving a whole numbered section keeps every section.
+    fn sections_follow_pages(&mut self, before: &[PageId], moving: &[usize]) {
+        let n = before.len();
+        let now: HashMap<PageId, usize> = self.page_ids().into_iter().enumerate().map(|(i, id)| (id, i)).collect();
+        let new_place = |i: usize| before.get(i).and_then(|id| now.get(id)).copied();
+        let mut sections = std::mem::take(&mut self.sections);
+        sections.sort_by_key(|s| s.start);
+        let had_zero = sections.first().is_some_and(|s| s.start == 0);
+        let starts: Vec<usize> = sections.iter().map(|s| s.start).collect();
+        for (idx, sec) in sections.iter_mut().enumerate() {
+            let start = sec.start;
+            let end = starts.iter().skip(idx).copied().find(|&next| next > start).unwrap_or(n).min(n);
+            let anchor = (start..end).find(|i| moving.binary_search(i).is_err()).unwrap_or(start);
+            if let Some(place) = new_place(anchor) {
+                sec.start = place;
+            }
+        }
+        if had_zero
+            && !sections.iter().any(|s| s.start == 0)
+            && let Some(first) = sections.first_mut()
+        {
+            first.start = 0;
+        }
+        sections.sort_by_key(|s| s.start);
+        self.sections = settle_sections(sections, n);
+    }
+
+    /// Stack the objects of each spread in the order `stacking` gives them.
+    fn restack(&mut self, stacking: &HashMap<ItemId, usize>) {
+        let place = |it: &Arc<Item>| stacking.get(&it.id).copied().unwrap_or(usize::MAX);
+        for sp in &mut self.spreads {
+            if sp.items.iter().is_sorted_by_key(place) {
+                continue;
+            }
+            let sp = Arc::make_mut(sp);
+            let mut items: Vec<Arc<Item>> = sp.items.iter().cloned().collect();
+            items.sort_by_key(place);
+            sp.items = items.into();
+        }
+    }
+
+    /// Allow Document Pages to Shuffle: whether new spreads shuffle, and every spread with it. On
+    /// regroups all pages; off moves nothing. Returns how many spreads hold other pages than before.
+    pub fn set_document_shuffle(&mut self, allow: bool) -> usize {
+        self.settings.shuffle_pages = allow;
+        for sp in self.spreads.iter_mut().filter(|sp| sp.allow_shuffle != allow) {
+            Arc::make_mut(sp).allow_shuffle = allow;
+        }
+        if !allow {
+            return 0;
+        }
+        let pages = |sp: &Spread| sp.pages.iter().map(|p| p.id).collect::<Vec<_>>();
+        let before: HashSet<Vec<PageId>> = self.spreads.iter().map(|sp| pages(sp)).collect();
+        self.repaginate_if_needed();
+        self.spreads.iter().filter(|sp| !before.contains(&pages(sp))).count()
+    }
+
+    /// Allow Selected Spread to Shuffle: on regroups the pages, off leaves them where they are.
+    pub fn set_spreads_shuffle(&mut self, spreads: &[usize], allow: bool) -> Result<()> {
+        if let Some(si) = spreads.iter().find(|si| **si >= self.spreads.len()) {
+            return Err(DocError::Invalid(format!("no spread {si}")));
+        }
+        for si in spreads {
+            if let Some(sp) = self.spreads.get_mut(*si).filter(|sp| sp.allow_shuffle != allow) {
+                Arc::make_mut(sp).allow_shuffle = allow;
+            }
+        }
+        if allow {
+            self.repaginate_if_needed();
+        }
+        Ok(())
+    }
+
+    /// Hide or show spreads. Returns those that changed, by their index before. Refused, with
+    /// nothing changed, when no spread would stay visible.
+    pub fn set_spreads_hidden(&mut self, spreads: &[usize], hidden: bool) -> Result<Vec<usize>> {
+        if let Some(si) = spreads.iter().find(|si| **si >= self.spreads.len()) {
+            return Err(DocError::Invalid(format!("no spread {si}")));
+        }
+        let named: HashSet<usize> = spreads.iter().copied().collect();
+        let changes = |(si, sp): (usize, &Arc<Spread>)| (named.contains(&si) && sp.hidden != hidden).then_some(si);
+        let changed: Vec<usize> = self.spreads.iter().enumerate().filter_map(changes).collect();
+        if hidden && !changed.is_empty() && self.spreads.iter().enumerate().all(|(si, sp)| sp.hidden || named.contains(&si)) {
+            return Err(DocError::Invalid(ONE_VISIBLE.into()));
+        }
+        for si in &changed {
+            if let Some(sp) = self.spreads.get_mut(*si) {
+                Arc::make_mut(sp).hidden = hidden;
+            }
+        }
+        // Pages next to a hidden spread can have lost their pair while it was hidden.
+        let lone = |si: &usize| self.spreads.get(*si).is_some_and(|sp| sp.allow_shuffle && sp.pages.len() == 1);
+        if !hidden && self.settings.facing_pages && changed.iter().any(lone) {
+            self.repaginate_if_needed();
+        }
+        Ok(changed)
+    }
+}
+
+#[cfg(test)]
+mod tests;

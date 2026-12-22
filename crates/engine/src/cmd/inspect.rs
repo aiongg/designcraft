@@ -80,7 +80,7 @@ fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
         .enumerate()
         .map(|(si, sp)| {
             json!({
-                "index": si,
+                "index": si, "shuffle": sp.allow_shuffle, "hidden": sp.hidden,
                 "pages": sp.pages.iter().enumerate().map(|(pi, p)| {
                     let abs = d.first_page_of_spread(si) + pi;
                     let (label, label_from) = d.page_color_label(p);
@@ -107,7 +107,8 @@ fn inspect(s: &mut Session, _p: &Value) -> Result<Value> {
         .collect();
     Ok(json!({
         "title": st.title(), "path": st.path, "dirty": st.is_dirty(), "pageCount": d.page_count(),
-        "settings": {"pageWidth": d.settings.page_width, "pageHeight": d.settings.page_height, "facingPages": d.settings.facing_pages, "intent": d.settings.intent},
+        "settings": {"pageWidth": d.settings.page_width, "pageHeight": d.settings.page_height, "facingPages": d.settings.facing_pages, "intent": d.settings.intent,
+            "shufflePages": d.settings.shuffle_pages},
         "spreads": spreads,
         "parents": d.parents.iter().map(|p| {
             let based_on = p.parent.as_ref().and_then(|i| i.based_on).and_then(|b| d.parents.iter().find(|x| x.id == b)).and_then(|x| x.parent.as_ref()).map(|i| i.label());

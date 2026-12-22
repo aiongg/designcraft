@@ -7,7 +7,7 @@ mod setup;
 mod sizes;
 mod spreads;
 
-use super::{CommandSpec, Result, Value, bad};
+use super::{CommandSpec, Result, Session, Value, bad};
 
 pub fn specs() -> Vec<CommandSpec> {
     let mut v = pages::specs();
@@ -19,6 +19,24 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(layers::specs());
     v.extend(labels::specs());
     v
+}
+
+/// Run a change to pages and spreads as one undo step, or none when it leaves the spreads and the
+/// shuffle setting as they are.
+fn edit_spreads(s: &mut Session, f: impl FnOnce(&mut designcraft_doc::Document) -> Result<Value>) -> Result<Value> {
+    let old = s.doc()?.doc.clone();
+    let mut new = (*old).clone();
+    let out = f(&mut new)?;
+    let same = old.spreads.len() == new.spreads.len()
+        && old.spreads.iter().zip(&new.spreads).all(|(a, b)| std::sync::Arc::ptr_eq(a, b))
+        && old.settings.shuffle_pages == new.settings.shuffle_pages;
+    if same {
+        return Ok(out);
+    }
+    s.edit(|d, _| {
+        *d = new;
+        Ok(out)
+    })
 }
 
 /// The page indices a `layout.pages.*` command was given, in the order it passed them.
