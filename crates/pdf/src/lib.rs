@@ -79,9 +79,9 @@ mod transitions;
 mod version;
 mod whole_fonts;
 pub use export::{
-    BookletKind, BookletOptions, GrayPage, booklet_pairs, drawn_children, export_booklet, export_pdf, export_pdf_with_report,
-    export_pdf_with_report_progress, export_pdf_with_report_progress_cancel, gray_pdf, item_exported, layer_exported, merge_pdfs, print_color,
-    sheet_sizes, sheet_spreads, shown_parent_items,
+    BookletKind, BookletOptions, Contents, GrayPage, Place, PlacedImage, booklet_pairs, drawn_children, export_booklet, export_contents, export_pdf,
+    export_pdf_with_report, export_pdf_with_report_progress, export_pdf_with_report_progress_cancel, gray_pdf, item_exported, layer_exported,
+    merge_pdfs, placed_images, print_color, sheet_sizes, sheet_spreads, shown_parent_items,
 };
 pub use finish::{Finish, Finished, Protection, Thumbnail, finish};
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
@@ -417,6 +417,8 @@ pub struct ExportReport {
     /// What keeps the file from meeting its standard, without the standard's name; each is a
     /// warning too.
     pub standard_issues: Vec<String>,
+    /// The placed files that weren't found, each with its warning in `warnings`.
+    pub not_found: Vec<(designcraft_doc::AssetId, String)>,
 }
 
 /// Where an export is, reported to the callback of [`export_pdf_with_report_progress`].

@@ -138,6 +138,7 @@ fn export_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions) ->
         warnings,
         images: HashMap::new(),
         outputs: HashMap::new(),
+        not_found: Vec::new(),
         images_by_content: ImageContentCache::default(),
         placed_widths: HashMap::new(),
         visible: HashMap::new(),
@@ -227,8 +228,8 @@ fn export_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions) ->
     if ex.has_optional_content {
         bytes = crate::optional_content::register(&bytes)?;
     }
-    let mut warnings = ex.warnings;
+    let (mut warnings, not_found) = (ex.warnings, ex.not_found);
     bytes = crate::default_cmyk::attach(bytes, cmyk_icc.as_deref(), &cms, Standard::None, &mut warnings)?;
     warnings.dedup();
-    Ok(ExportReport { bytes, pages: pairs.len(), warnings, standard_issues: Vec::new() })
+    Ok(ExportReport { bytes, pages: pairs.len(), warnings, standard_issues: Vec::new(), not_found })
 }

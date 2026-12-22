@@ -1,4 +1,5 @@
 use super::flatten::{flatten, interactive_effects_kept, rasterize_effects, rasterize_layered, shadow_masks, transparent, undecodable_in_effects};
+use super::missing_links::MissingLink;
 use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
 use designcraft_doc::FlattenerSettings;
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
@@ -487,7 +488,8 @@ pub(crate) fn print_pdf_with_progress(
     let doc: &designcraft_doc::Document = fx_doc.as_ref().unwrap_or(base2);
     let boxed = crate::cmd::interchange::with_pdf_boxes(doc);
     let doc: &designcraft_doc::Document = &boxed;
-    let mut r = designcraft_pdf::export_pdf_with_report_progress_cancel(doc, cache, opts, progress, should_cancel).map_err(super::pdf_job::failure)?;
+    let mut r =
+        designcraft_pdf::export_pdf_with_report_progress_cancel(doc, cache, opts, progress, should_cancel).map_err(super::pdf_job::failure)?;
     // Flattening and effect rasterization replace placements (and drop their layer choice), so
     // warn when the exported document has fewer placements with one than the source. A flattened
     // image also shows what it covers at the PDF's default layers, even where the copy keeps the
@@ -540,20 +542,27 @@ pub fn check_export_pdf(s: &Session, p: &Value) -> Result<()> {
     document_options(&s.doc()?.doc, &p).map(drop)
 }
 
+/// The PDF an export makes, with what to say about it.
+#[derive(Clone, Debug)]
+pub(crate) struct PdfFile {
+    pub bytes: Vec<u8>,
+    pub pages: usize,
+    pub warnings: Vec<String>,
+    /// See [`designcraft_pdf::ExportReport::standard_issues`].
+    pub standard_issues: Vec<String>,
+    /// The images drawn without their linked file; each is a warning too.
+    pub missing_links: Vec<MissingLink>,
+}
+
 /// The PDF that File › Export PDF writes for `p`, with its warnings: the print PDF
 /// ([`print_pdf`]) with its view options, timings and transitions. File › Print prints it.
-pub(crate) fn pdf_export(s: &Session, p: &Value) -> Result<designcraft_pdf::ExportReport> {
+pub(crate) fn pdf_export(s: &Session, p: &Value) -> Result<PdfFile> {
     pdf_report(s, &s.doc()?.doc, &s.cache, p)
 }
 
 /// [`pdf_export`] of `doc`: `file.package` writes its PDF of the packaged copy with it. The saved
 /// flattener presets `p` may name are `s`'s.
-pub(crate) fn pdf_report(
-    s: &Session,
-    doc: &designcraft_doc::Document,
-    cache: &designcraft_compose::Cache,
-    p: &Value,
-) -> Result<designcraft_pdf::ExportReport> {
+pub(crate) fn pdf_report(s: &Session, doc: &designcraft_doc::Document, cache: &designcraft_compose::Cache, p: &Value) -> Result<PdfFile> {
     let flatten_with = flatten_settings(s, "file.exportPdf", p)?;
     pdf_report_with_progress(doc, cache, p, flatten_with.as_ref(), &mut |_| {}, &|| false)
 }
@@ -566,13 +575,14 @@ pub(crate) fn pdf_report_with_progress(
     flatten_with: Option<&FlattenerSettings>,
     progress: &mut dyn FnMut(designcraft_pdf::ExportProgress),
     should_cancel: &dyn Fn() -> bool,
-) -> Result<designcraft_pdf::ExportReport> {
+) -> Result<PdfFile> {
     let (mut opts, _) = document_options(doc, p)?;
     let job = super::pdf_options::PdfJob::parse("file.exportPdf", p)?;
     let prepared = super::include::prepare(doc, &job.include, &mut opts);
     let doc: &designcraft_doc::Document = &prepared;
     let (cat, dest) = view_options("file.exportPdf", p)?;
     let mut r = print_pdf_with_progress(doc, cache, &opts, flatten_with, progress, should_cancel)?;
+    let missing_links = super::missing_links::report(doc, cache, &opts, &mut r)?;
     let spreads = designcraft_pdf::sheet_spreads(doc, &opts);
     let mut cat = cat;
     if let Some(dest) = dest
@@ -604,7 +614,7 @@ pub(crate) fn pdf_report_with_progress(
         }
     }
     super::pdf_job::finish(doc, cache, &opts, &job, &mut r)?;
-    Ok(r)
+    Ok(PdfFile { bytes: r.bytes, pages: r.pages, warnings: r.warnings, standard_issues: r.standard_issues, missing_links })
 }
 
 /// The catalog entries of the interactive view options in `p` (page mode and layout) and the

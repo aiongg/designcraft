@@ -7,6 +7,7 @@ use super::images::{
 };
 use super::pipeline::{relabel_catalog_version, relabel_pdf_header};
 use super::*;
+use designcraft_doc::Unavailable;
 
 impl Exporter<'_> {
     /// A placed PDF as krilla embeds it. krilla refuses a PDF newer than the file it writes (the
@@ -83,12 +84,19 @@ impl Exporter<'_> {
         let out = match asset.output_bytes() {
             Ok(out) => {
                 if let Some(w) = out.warning {
+                    if out.unavailable.is_some_and(|why| why != Unavailable::TooLarge) {
+                        self.not_found.push((id, w.clone()));
+                    }
                     self.warn(w);
                 }
                 Some((out.bytes, name, out.proxied))
             }
             Err(e) => {
-                self.warn(format!("image `{name}` was skipped: {e}"));
+                let w = format!("image `{name}` was skipped: {e}");
+                if e != Unavailable::TooLarge {
+                    self.not_found.push((id, w.clone()));
+                }
+                self.warn(w);
                 None
             }
         };
@@ -245,7 +253,11 @@ impl Exporter<'_> {
             if data.is_empty() {
                 // A linked file that wasn't found when the document was opened: nothing to decode.
                 let at = asset.link.as_deref().map(|l| format!(" ({l})")).unwrap_or_default();
-                self.warn(format!("image `{}` is missing{at} and was skipped", asset.name));
+                let w = format!("image `{}` is missing{at} and was skipped", asset.name);
+                if !self.not_found.iter().any(|(a, _)| *a == id) {
+                    self.not_found.push((id, w.clone()));
+                }
+                self.warn(w);
             } else {
                 self.warn(format!("image `{}` could not be decoded and was skipped", asset.name));
             }

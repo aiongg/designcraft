@@ -30,8 +30,9 @@ use crate::{ExportReport, Failure, PdfError, PdfOptions, Result, Standard};
 
 mod booklet;
 mod common;
-mod failure;
+mod contents;
 mod crop;
+mod failure;
 mod graphics;
 mod grayscale;
 mod guides;
@@ -43,8 +44,9 @@ mod walk;
 
 pub use booklet::{BookletKind, BookletOptions, booklet_pairs, export_booklet, merge_pdfs};
 use common::TagEntry;
-pub(crate) use failure::kind as failure_kind;
 pub(crate) use common::{norm, q, registration, regular, solid_fill, tf, to_path};
+pub use contents::{Contents, Place, PlacedImage, export_contents, placed_images};
+pub(crate) use failure::kind as failure_kind;
 use graphics::CoverageImage;
 pub use grayscale::{GrayPage, gray_pdf};
 #[cfg(test)]
@@ -91,6 +93,8 @@ pub(crate) struct Exporter<'a> {
     images: HashMap<AssetId, Option<OrientedImage>>,
     /// Each asset's output bytes, read once per export (`None`: nothing to export, warned once).
     outputs: HashMap<AssetId, Option<Output>>,
+    /// The placed files that weren't found, each with its warning ([`ExportReport::not_found`]).
+    not_found: Vec<(AssetId, String)>,
     /// Each raster asset's widest placed width in points (see [`Exporter::placed_widths_on`]).
     placed_widths: HashMap<AssetId, f64>,
     /// The part of each image its placements show, with Crop Image Data to Frames (see
