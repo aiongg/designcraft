@@ -2,6 +2,8 @@
 //! image with the swatch applied to it; colour images, and images with alpha or spot channels,
 //! keep their own colours.
 
+use crate::colour::ReadAs;
+
 /// The kind of image a swatch colours.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tone {
@@ -31,6 +33,22 @@ pub fn tone(bytes: &[u8]) -> Option<Tone> {
         craft_image_codecs::ToneClass::Bitmap => Some(Tone::Bitmap),
         craft_image_codecs::ToneClass::Gray => Some(Tone::Gray),
     }
+}
+
+/// [`is_bitmap`] of the pixels `read` shows: a bitmap its import options make opaque is a
+/// greyscale image, so its white stays.
+pub fn is_bitmap_as(bytes: &[u8], read: &ReadAs) -> bool {
+    is_bitmap(bytes) && read.png.is_none_or(|p| !p.changes(bytes))
+}
+
+/// [`tone`] of the pixels `read` shows: that of the file [`crate::PngRead::reencoded`] writes for
+/// them.
+pub fn tone_as(bytes: &[u8], read: &ReadAs) -> Option<Tone> {
+    use craft_image_codecs::RasterColorType as C;
+    let Some(png) = read.png.filter(|p| p.changes(bytes)) else { return tone(bytes) };
+    let see_through = crate::png_facts(bytes)?.transparency && !png.makes_opaque(bytes);
+    let info = craft_image_codecs::inspect_raster(bytes).ok().flatten()?;
+    (!see_through && matches!(info.color_type, C::Bitmap | C::Gray | C::GrayAlpha)).then_some(Tone::Gray)
 }
 
 #[cfg(test)]

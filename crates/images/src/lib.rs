@@ -11,8 +11,10 @@ pub mod colour;
 mod eps;
 mod formats;
 mod jpeg;
+mod output;
 mod paths;
 mod png_facts;
+mod png_read;
 mod psd;
 mod resolution;
 mod tiff_reduced;
@@ -23,7 +25,9 @@ pub use eps::{bounding_box as eps_bounding_box, eps_pixel_size, eps_png, eps_pro
 pub use formats::{
     HEIF_REASON, PlaceableFormat, damaged_placeable, heif_refusal, is_heif, placeable_by_content, placeable_by_name, placeable_formats,
 };
-pub use tone::{Tone, is_bitmap, tone};
+pub use output::output_bytes;
+pub use png_read::PngRead;
+pub use tone::{Tone, is_bitmap, is_bitmap_as, tone, tone_as};
 pub use wmf::{WmfBitmap, is_wmf, wmf_bitmap};
 
 /// CSS pixels (SVG user units) → points.
@@ -414,7 +418,8 @@ pub fn decode_rgba(bytes: &[u8]) -> Option<image::RgbaImage> {
     decode_rgba_as(bytes, &colour::ReadAs::STORED)
 }
 
-/// [`decode_rgba`] with the source profile and intent of a placed image's Image Color Settings.
+/// [`decode_rgba`] with the source profile and intent of a placed image's Image Color Settings,
+/// and a PNG's import options.
 pub fn decode_rgba_as(bytes: &[u8], read: &colour::ReadAs) -> Option<image::RgbaImage> {
     decode_rgba_in(bytes, read, &colour::DisplayColour::active())
 }
@@ -432,9 +437,13 @@ pub fn decode_rgba_in(bytes: &[u8], read: &colour::ReadAs, display: &colour::Dis
     // An EPS is drawn as its proxy (preview, simple PostScript or placeholder); the document
     // keeps the EPS itself.
     if is_eps(bytes) {
-        return decode_rgba_in(&eps_proxy(bytes)?.0, read, display);
+        // The proxy is a PNG the options aren't for.
+        return decode_rgba_in(&eps_proxy(bytes)?.0, &read.without_png(), display);
     }
-    let decoded = craft_image_codecs::decode_with(bytes, &decode_options()).ok()?;
+    let mut decoded = craft_image_codecs::decode_with(bytes, &decode_options()).ok()?;
+    if let Some(png) = &read.png {
+        png.apply(&mut decoded, bytes);
+    }
     if decoded.layout().is_cmyk() {
         let raster = cmyk_raster(&decoded)?;
         return read.display_in(Pixels::Cmyk(raster), decoded.icc.as_deref(), display);
@@ -619,7 +628,11 @@ pub fn decode_rgba_reduced_as(bytes: &[u8], shrink: u8, read: &colour::ReadAs) -
     if too_large_to_decode(bytes) {
         return None;
     }
-    let (rgba, has_colour) = jpeg::decode_reduced(bytes, shrink)?;
+    let (mut rgba, has_colour) = jpeg::decode_reduced(bytes, shrink)?;
+    // The preview of a placed PNG may be a JPEG.
+    if let Some(png) = &read.png {
+        png.apply_rgba(&mut rgba, bytes);
+    }
     let icc = embedded_icc(bytes);
     let px = if has_colour { Pixels::Rgb(rgba) } else { Pixels::Gray(rgba) };
     read.display(px, icc.as_deref())

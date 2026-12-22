@@ -16,11 +16,12 @@
 use std::sync::Arc;
 
 use designcraft_color::{Color, cms::Cms};
+use designcraft_doc::ImportOptions;
 use image::RgbaImage;
 
 pub use craft_cms::{Builtin, ColorSpace, Intent, Profile, Transform, TransformOptions};
 
-use crate::CmykRaster;
+use crate::{CmykRaster, PngRead};
 
 /// Embedded profiles larger than this are ignored.
 pub const MAX_ICC_BYTES: usize = 16 << 20;
@@ -91,18 +92,34 @@ pub enum SourceChoice {
     Profile(Arc<Profile>),
 }
 
-/// How one placed image reads its pixels: the source profile and the intent (`None`: the
-/// document's image intent).
+/// How one placed image reads its pixels: the source profile, the intent (`None`: the
+/// document's image intent) and a PNG's import options (`None`: as stored).
 #[derive(Clone, Debug)]
 pub struct ReadAs {
     pub choice: SourceChoice,
     pub intent: Option<Intent>,
+    pub png: Option<PngRead>,
 }
 
 impl ReadAs {
     /// The embedded profile when usable, else the document default, with the document's image
-    /// intent: an image without Image Color Settings.
-    pub const STORED: ReadAs = ReadAs { choice: SourceChoice::Embedded, intent: None };
+    /// intent: an image without Image Color Settings and import options.
+    pub const STORED: ReadAs = ReadAs { choice: SourceChoice::Embedded, intent: None, png: None };
+
+    /// An image without Image Color Settings, with its asset's import options.
+    pub fn imported(options: &ImportOptions) -> ReadAs {
+        ReadAs { png: PngRead::of(options), ..ReadAs::STORED }
+    }
+
+    /// The preview of such an image, whose asset has `options`: its pixels are display sRGB.
+    pub fn preview(options: &ImportOptions) -> ReadAs {
+        ReadAs { png: PngRead::of_preview(options), ..ReadAs::STORED }
+    }
+
+    /// These choices without a PNG's import options.
+    pub fn without_png(&self) -> ReadAs {
+        ReadAs { png: None, ..self.clone() }
+    }
 
     /// [`to_display_rgba_as`] with these choices and the active display colour.
     pub fn display(&self, px: Pixels, embedded_icc: Option<&[u8]>) -> Option<RgbaImage> {

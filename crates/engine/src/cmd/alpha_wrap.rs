@@ -7,8 +7,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use designcraft_doc::{AlphaOutline, AssetData, AssetId, Document, Item, OutlineKind, PathFallback};
+use designcraft_doc::{AlphaOutline, Asset, AssetId, Document, Item, OutlineKind, PathFallback};
 use designcraft_geom::{BezPath, PathData, Point};
+use designcraft_images::colour::ReadAs;
 
 /// Images larger than this many pixels aren't traced (their contour follows the frame).
 const MAX_PIXELS: u64 = 40_000_000;
@@ -36,7 +37,7 @@ pub(crate) fn sync(doc: &mut Document) {
     let colour = designcraft_color::cms::generation();
     doc.alpha_outlines.retain(|o| {
         wanted.contains(&(o.asset, o.kind.clone(), o.threshold))
-            && assets.get(&o.asset).is_some_and(|a| o.traced_from(&a.data))
+            && assets.get(&o.asset).is_some_and(|a| o.traced_from(a))
             && (o.kind != OutlineKind::Edges || o.colour == colour)
     });
     let traced: BTreeSet<(AssetId, &OutlineKind, u8)> = doc.alpha_outlines.iter().map(|o| (o.asset, &o.kind, o.threshold)).collect();
@@ -58,9 +59,10 @@ pub(crate) fn sync(doc: &mut Document) {
                 continue;
             }
             let Some(proxy) = a.proxy.as_ref().and_then(|p| Some((p.data.load().ok()?, a.pixels?))) else { continue };
-            trace_bytes(&proxy.0, a.data.key(), Some(proxy.1), &key).unwrap_or_else(|| no_outline(a.data.key(), &key))
+            trace_bytes(&proxy.0, &ReadAs::preview(a.import_options()), a.pixels_key(), Some(proxy.1), &key)
+                .unwrap_or_else(|| no_outline(a.pixels_key(), &key))
         } else {
-            trace(&a.data, &key).unwrap_or_else(|| no_outline(a.data.key(), &key))
+            trace(a, &key).unwrap_or_else(|| no_outline(a.pixels_key(), &key))
         };
         new.push(Arc::new(o));
     }
@@ -139,19 +141,19 @@ fn no_outline(source: designcraft_doc::SourceKey, key: &Key) -> AlphaOutline {
     }
 }
 
-/// The outline of the pixels of `data` more opaque than the threshold (an image with no
+/// The outline of the pixels `image` shows more opaque than the threshold (an image with no
 /// transparency gives its rectangle), of those darker than 255 minus the threshold over white
 /// (Edges), or the saved path the key names (Path). None for an image that can't be read or is
 /// too large to trace.
-pub(crate) fn trace(data: &AssetData, key: &Key) -> Option<AlphaOutline> {
-    let bytes = data.load();
+pub(crate) fn trace(image: &Asset, key: &Key) -> Option<AlphaOutline> {
+    let (bytes, source) = (image.data.load(), image.pixels_key());
     if let OutlineKind::Path(name) = &key.kind {
         return Some(match bytes {
-            Ok(b) => path_outline(&b, data.key(), key, name),
-            Err(e) => AlphaOutline { fallback: Some(PathFallback::Unreadable(e.to_string())), ..no_outline(data.key(), key) },
+            Ok(b) => path_outline(&b, source, key, name),
+            Err(e) => AlphaOutline { fallback: Some(PathFallback::Unreadable(e.to_string())), ..no_outline(source, key) },
         });
     }
-    trace_bytes(&bytes.ok()?, data.key(), None, key)
+    trace_bytes(&bytes.ok()?, &ReadAs::imported(image.import_options()), source, None, key)
 }
 
 /// The outline of the path saved in `bytes` under `name` (empty: the clipping path, else the
@@ -213,9 +215,10 @@ fn path_outline(bytes: &[u8], source: designcraft_doc::SourceKey, key: &Key, nam
     o
 }
 
-/// [`trace`] of encoded `bytes` standing for the data under `source`. With `size`, the outline
-/// is scaled to an image of that size (a preview traced for the original it stands for).
-fn trace_bytes(bytes: &[u8], source: designcraft_doc::SourceKey, size: Option<(u32, u32)>, key: &Key) -> Option<AlphaOutline> {
+/// [`trace`] of encoded `bytes`, read as `read` says, standing for the pixels under `source`. With
+/// `size`, the outline is scaled to an image of that size (a preview traced for the original it
+/// stands for).
+fn trace_bytes(bytes: &[u8], read: &ReadAs, source: designcraft_doc::SourceKey, size: Option<(u32, u32)>, key: &Key) -> Option<AlphaOutline> {
     let Key { asset, threshold, .. } = *key;
     let edges = key.kind == OutlineKind::Edges;
     // Read before decoding: settings changed during the decode retrace at the next sync.
@@ -224,7 +227,7 @@ fn trace_bytes(bytes: &[u8], source: designcraft_doc::SourceKey, size: Option<(u
     if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS {
         return None;
     }
-    let img = designcraft_images::decode_rgba(bytes)?;
+    let img = designcraft_images::decode_rgba_as(bytes, read)?;
     if img.width() != w || img.height() != h {
         return None;
     }
@@ -406,6 +409,7 @@ fn rings(mask: &[bool], cols: usize, rows: usize) -> Option<(Vec<Vec<(i32, i32)>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use designcraft_doc::{AssetData, ImportOptions};
     use serde_json::json;
 
     use crate::Session;
@@ -434,12 +438,16 @@ mod tests {
         designcraft_render::Rendered { width: size as u32, height: size as u32, pixels }.to_png()
     }
 
+    fn image_of(png: Vec<u8>) -> Asset {
+        Asset { data: AssetData::embedded(png), ..Default::default() }
+    }
+
     /// An outline too detailed for composition (here 4,096 separate dots, 20,480 path elements
     /// on the finest grid) is traced on a coarser grid until composition can follow it.
     #[test]
     fn a_fragmented_outline_is_traced_coarser_until_composition_can_follow_it() {
         let dots = png_sized(256, |x, y| x % 4 == 0 && y % 4 == 0);
-        let o = trace(&AssetData::embedded(dots), &ALPHA).unwrap();
+        let o = trace(&image_of(dots), &ALPHA).unwrap();
         let elements = o.outer.to_bezpath().elements().len() + o.holes.to_bezpath().elements().len();
         assert!(elements > 0 && elements <= designcraft_compose::MAX_CONTOUR_POINTS, "{elements} path elements");
     }
@@ -462,14 +470,14 @@ mod tests {
     fn traces_outer_boundaries_and_holes_apart() {
         // A ring: a square with a square hole.
         let data = png(|x, y| (8..56).contains(&x) && (8..56).contains(&y) && !((24..40).contains(&x) && (24..40).contains(&y)));
-        let o = trace(&AssetData::embedded(data), &ALPHA).unwrap();
+        let o = trace(&image_of(data), &ALPHA).unwrap();
         assert_eq!((o.width, o.height), (64, 64));
         assert_eq!((o.outer.subpaths.len(), o.holes.subpaths.len()), (1, 1));
         let (a, b) = (o.outer.bounds().unwrap(), o.holes.bounds().unwrap());
         assert_eq!((a.x0, a.y0, a.x1, a.y1), (8.0, 8.0, 56.0, 56.0));
         assert_eq!((b.x0, b.y0, b.x1, b.y1), (24.0, 24.0, 40.0, 40.0));
         // An opaque image's outline is its rectangle.
-        let o = trace(&AssetData::embedded(png(|_, _| true)), &ALPHA).unwrap();
+        let o = trace(&image_of(png(|_, _| true)), &ALPHA).unwrap();
         let a = o.outer.bounds().unwrap();
         assert_eq!((a.x0, a.y0, a.x1, a.y1, o.holes.subpaths.len()), (0.0, 0.0, 64.0, 64.0, 0));
     }
@@ -609,9 +617,21 @@ mod tests {
         .unwrap();
         let d = &s.doc().unwrap().doc;
         let o = d.alpha_outline(g.asset, &OutlineKind::Alpha, designcraft_doc::DEFAULT_ALPHA_THRESHOLD).unwrap();
-        assert!(o.traced_from(&narrower));
+        assert!(o.traced_from(&d.assets[&g.asset]) && d.assets[&g.asset].data == narrower);
         let b = o.outer.bounds().unwrap();
         assert_eq!((b.x0, b.x1), (24.0, 40.0), "the new image's outline");
+
+        // The same file read without its transparency: the whole picture shows.
+        s.edit(|d, _| {
+            let mut a = (*d.assets[&g.asset]).clone();
+            a.set_import(ImportOptions { png_transparency: false, ..ImportOptions::STORED });
+            d.assets.insert(g.asset, Arc::new(a));
+            Ok(())
+        })
+        .unwrap();
+        let o = s.doc().unwrap().doc.alpha_outline(g.asset, &OutlineKind::Alpha, designcraft_doc::DEFAULT_ALPHA_THRESHOLD).unwrap().clone();
+        let b = o.outer.bounds().unwrap();
+        assert_eq!((b.x0, b.x1), (0.0, 64.0), "an opaque picture's outline");
     }
 
     /// An outline traced after others is still found: a threshold lower than a kept outline's

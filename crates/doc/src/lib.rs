@@ -1310,8 +1310,8 @@ pub struct AlphaOutline {
     pub outer: designcraft_geom::PathData,
     /// The boundaries of transparent holes those areas enclose (wound the other way).
     pub holes: designcraft_geom::PathData,
-    /// The image data it was traced from: a relink or link update replaces the asset's data
-    /// under the same id, and the outline is traced again.
+    /// The pixels it was traced from ([`Asset::pixels_key`]): a relink, a link update or other
+    /// import options replace them under the same asset id, and the outline is traced again.
     pub source: SourceKey,
     /// Detect Edges: the colour settings generation (`designcraft_color::cms::generation`) it was
     /// traced under, since a CMYK image's colours over white depend on them; 0 for Alpha Channel.
@@ -1335,9 +1335,9 @@ impl AlphaOutline {
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Traced from `data`, the asset's current image data.
-    pub fn traced_from(&self, data: &AssetData) -> bool {
-        self.source == data.key()
+    /// Traced from the pixels `asset` shows.
+    pub fn traced_from(&self, asset: &Asset) -> bool {
+        self.source == asset.pixels_key()
     }
 }
 
