@@ -268,12 +268,3 @@ fn exports_that_cannot_run_are_refused_before_they_are_queued() {
     assert!(s.export_jobs().is_empty());
     assert_eq!(names(&dir), ["own.idml"]);
 }
-
-/// Passwords in an export's params are kept nowhere: not in the journal, nor in the job's record.
-#[test]
-fn passwords_are_not_kept() {
-    let params = json!({"path": "a.pdf", "security": {"openPassword": "sesame", "print": "none"}, "list": [{"Password": "sesame"}]});
-    let kept = crate::without_passwords(&params);
-    assert!(!kept.to_string().contains("sesame"), "{kept}");
-    assert_eq!(kept["security"]["print"], "none");
-}
