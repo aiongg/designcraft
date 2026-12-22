@@ -669,6 +669,10 @@ fn run_action(app: &mut DesignApp, kind: &'static dyn KindOps, action: Action, k
                     let copy = r["name"].as_str().unwrap_or_default();
                     let message = tr(app, "Duplicated {name} as {copy}.").replace("{name}", &name).replace("{copy}", copy);
                     let message = with_warning(&app.ui.language, message, &r);
+                    // A copy is made to be changed: Edit… and the default act on it next.
+                    if let Some(d) = app.ui.dialog.as_mut().filter(|d| d.id == ID) {
+                        select_user(d, id, copy);
+                    }
                     report(app, message);
                 }
                 Err(e) => report(app, e),
@@ -1136,6 +1140,18 @@ mod tests {
     fn row<'a>(h: &'a Harness, name: &str) -> egui_kittest::Node<'a> {
         let lead = format!("{name}, ");
         h.query_all_by(move |n| n.role() == Role::TreeItem && n.label().is_some_and(|l| l.starts_with(&lead))).next().expect("a row of that name")
+    }
+
+    /// Duplicate chooses the copy, of a user's preset and of a built-in one.
+    #[test]
+    fn duplicate_selects_the_copy() {
+        for name in ["A", "Letter"] {
+            let mut h = manager(name);
+            kit::click(&mut h, &[Role::Button], "Duplicate", 0);
+            kit::steps(&mut h, 2);
+            let selected = super::selected_key(kit::draft(&h), "document").unwrap_or_default();
+            assert!(selected.starts_with("user:") && selected != format!("user:{name}"), "{name}: {selected}");
+        }
     }
 
     /// The browser's keys: the arrows move the focus, Space selects the focused row.
