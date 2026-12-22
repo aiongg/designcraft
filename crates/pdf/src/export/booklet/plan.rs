@@ -3,8 +3,8 @@
 
 use craft_pages::imposition::Binding;
 
-use super::super::impose::{self, Face, Params, Style, creep_shift, drop_blank_sheets, impose};
 use super::super::blank::BlankCheck;
+use super::super::impose::{self, Face, Params, Style, creep_shift, drop_blank_sheets, impose};
 use super::super::pipeline::{bleed_lr, used_bleed};
 use super::super::sheets::{Placement, TOLERANCE, cut, place_on_paper};
 use super::*;

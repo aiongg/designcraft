@@ -8,8 +8,7 @@ use designcraft_color::{Color, Swatch};
 use designcraft_compose::Cache;
 use designcraft_doc::{
     AnchorPosition, AnchorRelative, AnchoredObject, Arrowhead, BlendSpace, Cap, Content, Document, Fill, Item, ItemId, PageId, ParaFormat, PathType,
-    Shape, SpreadId, SpreadRef, Story, StoryId, Stroke, StrokeAlign, StrokeType, Table,
-    build::NewDocument,
+    Shape, SpreadId, SpreadRef, Story, StoryId, Stroke, StrokeAlign, StrokeType, Table, build::NewDocument,
 };
 use designcraft_geom::{Affine, PathData, Point, Rect, SubPath, shapes};
 use designcraft_pdf::{BlankCheck, BookletKind, BookletOptions, PdfOptions, export_pdf, plan_booklet, write_booklet};
@@ -24,8 +23,8 @@ const INK: &str = "Ink";
 fn painted(pdf: &[u8], height: f64) -> Vec<Vec<Rect>> {
     use hayro_interpret::font::Glyph;
     use hayro_interpret::{
-        BlendMode, ClipPath, Context, Device, GlyphDrawMode, Image, InterpreterCache, InterpreterSettings, Paint, PathDrawMode, SoftMask, StrokeProps,
-        interpret_page,
+        BlendMode, ClipPath, Context, Device, GlyphDrawMode, Image, InterpreterCache, InterpreterSettings, Paint, PathDrawMode, SoftMask,
+        StrokeProps, interpret_page,
     };
     #[derive(Default)]
     struct Marks {
@@ -40,10 +39,8 @@ fn painted(pdf: &[u8], height: f64) -> Vec<Vec<Rect>> {
             }
         }
         fn stroke(&mut self, path: &kurbo::BezPath, at: kurbo::Affine, p: &StrokeProps) {
-            let style = kurbo::Stroke::new(f64::from(p.line_width))
-                .with_join(p.line_join)
-                .with_caps(p.line_cap)
-                .with_miter_limit(f64::from(p.miter_limit));
+            let style =
+                kurbo::Stroke::new(f64::from(p.line_width)).with_join(p.line_join).with_caps(p.line_cap).with_miter_limit(f64::from(p.miter_limit));
             let outline = kurbo::stroke(path.iter(), &style, &kurbo::StrokeOpts::default(), 0.05);
             if !outline.elements().is_empty() {
                 self.add((at * outline).bounding_box());
