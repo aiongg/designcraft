@@ -1,0 +1,369 @@
+use designcraft_color::SwatchValue;
+use egui::accesskit::Role;
+use egui::vec2;
+use egui::{Event, Key, Modifiers, PointerButton};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use serde_json::Value;
+use serde_json::json;
+
+use super::list::selected_swatches;
+use super::{ColorMode, color_panel, gradient_panel, show};
+use crate::DesignApp;
+
+type Panel = fn(&mut DesignApp, &mut egui::Ui);
+
+struct State {
+    app: DesignApp,
+    panels: Vec<Panel>,
+}
+
+/// A frame with its fill set, and the Swatches panel's own swatches.
+fn app_with_frame() -> DesignApp {
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({})).unwrap();
+    app.run("frame.create", json!({"rect": [72, 72, 300, 300], "content": "unassigned"})).unwrap();
+    app.run("swatch.create", json!({"name": "Port Fill", "color": "#108080"})).unwrap();
+    app
+}
+
+/// `panels` side by side, on the installed framework.
+fn harness(mut app: DesignApp, panels: Vec<Panel>) -> Harness<'static, State> {
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx, "");
+    app.install_framework(&ctx);
+    app.raw_input_hook(&ctx, &mut egui::RawInput::default());
+    // Frames 50 ms apart: a double click's two presses fall within the double-click time.
+    let mut h = Harness::builder().with_context(ctx).with_size(vec2(760.0, 900.0)).with_step_dt(0.05).build_ui_state(
+        |ui, state: &mut State| {
+            let panels = state.panels.clone();
+            ui.horizontal_top(|ui| {
+                for (k, panel) in panels.into_iter().enumerate() {
+                    ui.push_id(k, |ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(360.0);
+                            panel(&mut state.app, ui);
+                        });
+                    });
+                }
+            });
+        },
+        State { app, panels },
+    );
+    h.input_mut().max_texture_side = Some(8192);
+    steps(&mut h, 3);
+    h
+}
+
+fn steps(h: &mut Harness<'_, State>, count: usize) {
+    for _ in 0..count {
+        let mut raw = std::mem::take(h.input_mut());
+        let ctx = h.ctx.clone();
+        h.state_mut().app.raw_input_hook(&ctx, &mut raw);
+        *h.input_mut() = raw;
+        h.step();
+    }
+}
+
+fn event(h: &mut Harness<'_, State>, event: Event) {
+    h.input_mut().events.push(event);
+    steps(h, 1);
+}
+
+fn press(h: &mut Harness<'_, State>, pos: egui::Pos2, button: PointerButton, pressed: bool) {
+    event(h, Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE });
+}
+
+fn click_with(h: &mut Harness<'_, State>, pos: egui::Pos2, button: PointerButton) {
+    event(h, Event::PointerMoved(pos));
+    press(h, pos, button, true);
+    press(h, pos, button, false);
+    steps(h, 2);
+}
+
+fn click_at(h: &mut Harness<'_, State>, pos: egui::Pos2) {
+    click_with(h, pos, PointerButton::Primary);
+}
+
+/// Longer than the double-click time, so the next click is a click of its own.
+fn wait(h: &mut Harness<'_, State>) {
+    steps(h, 40);
+}
+
+fn key(h: &mut Harness<'_, State>, key: Key, modifiers: Modifiers) {
+    for pressed in [true, false] {
+        event(h, Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+    }
+    steps(h, 2);
+}
+
+/// A press at `from`, a drag in steps to `to` and the release there.
+fn drag(h: &mut Harness<'_, State>, from: egui::Pos2, to: egui::Pos2) {
+    event(h, Event::PointerMoved(from));
+    press(h, from, PointerButton::Primary, true);
+    for i in 1..=10 {
+        event(h, Event::PointerMoved(from + (to - from) * (i as f32 / 10.0)));
+    }
+    press(h, to, PointerButton::Primary, false);
+    steps(h, 4);
+}
+
+fn rect_of(h: &Harness<'_, State>, role: Role, label: &str) -> egui::Rect {
+    h.get_by_role_and_label(role, label).rect()
+}
+
+fn row(h: &Harness<'_, State>, name: &str) -> Option<egui::Rect> {
+    h.query_by(|node| node.role() == Role::TreeItem && node.label().is_some_and(|label| names_swatch(&label, name))).map(|node| node.rect())
+}
+
+/// Picks `option` from the `Select` named `label`.
+fn pick(h: &mut Harness<'_, State>, label: &str, option: &str) {
+    let at = rect_of(h, Role::ComboBox, label).center();
+    click_at(h, at);
+    let at = rect_of(h, Role::ListBoxOption, option).center();
+    click_at(h, at);
+}
+
+fn calls(h: &Harness<'_, State>, from: usize, command: &str) -> Vec<Value> {
+    h.state().app.session.journal[from..].iter().filter(|(id, _)| id == command).map(|(_, params)| params.clone()).collect()
+}
+
+fn undo_len(h: &Harness<'_, State>) -> usize {
+    h.state().app.session.active().unwrap().history.undo.len()
+}
+
+fn gradient(h: &Harness<'_, State>) -> Option<designcraft_color::Gradient> {
+    let st = h.state().app.session.active().unwrap();
+    let id = st.selection.items[0];
+    designcraft_color::swatch::resolve_gradient(&st.doc.swatches, &st.doc.item(id).unwrap().fill.swatch).cloned()
+}
+
+fn fill(h: &Harness<'_, State>) -> designcraft_color::Color {
+    let st = h.state().app.session.active().unwrap();
+    let id = st.selection.items[0];
+    st.doc.resolve_color(&st.doc.item(id).unwrap().fill.swatch, 1.0).unwrap()
+}
+
+fn spin_buttons(h: &Harness<'_, State>, label: &str) -> usize {
+    h.query_all_by(|node| node.role() == Role::SpinButton && node.label().as_deref() == Some(label)).count()
+}
+
+/// The Color panel's mode is a framework Select: picking a model shows that model's channels, and the mode is
+/// kept for the next pass.
+#[test]
+fn installed_colour_mode_select_shows_the_picked_models_channels() {
+    let mut app = app_with_frame();
+    app.run("object.color", json!({"color": {"c": 0, "m": 50, "y": 100, "k": 0}})).unwrap();
+    let mut h = harness(app, vec![color_panel as Panel]);
+    pick(&mut h, "Color Mode", "RGB");
+    assert!(["R", "G", "B"].iter().all(|channel| spin_buttons(&h, channel) == 1), "the RGB channels");
+    assert_eq!(spin_buttons(&h, "M"), 0);
+    pick(&mut h, "Color Mode", "CMYK");
+    assert!(["C", "M", "Y", "K"].iter().all(|channel| spin_buttons(&h, channel) == 1), "the CMYK channels");
+    assert_eq!(h.ctx.data(|d| d.get_temp::<ColorMode>(egui::Id::unique("color_panel_mode"))), Some(ColorMode::Cmyk));
+}
+
+/// A typed channel value applies as a percent on Enter, as one `object.color` and one undo step: M 1 is 1 %.
+#[test]
+fn installed_typed_channel_value_applies_once_as_a_percent() {
+    let mut app = app_with_frame();
+    app.run("object.color", json!({"color": {"c": 0, "m": 50, "y": 100, "k": 0}})).unwrap();
+    let mut h = harness(app, vec![color_panel as Panel]);
+    pick(&mut h, "Color Mode", "CMYK");
+    let journal = h.state().app.session.journal.len();
+    let undo = undo_len(&h);
+    let field = h.get_by(|node| node.role() == Role::SpinButton && node.label().as_deref() == Some("M")).rect().center();
+    click_at(&mut h, field);
+    key(&mut h, Key::A, Modifiers::COMMAND);
+    event(&mut h, Event::Text("1".into()));
+    steps(&mut h, 2);
+    let designcraft_color::Color::Cmyk { m, .. } = fill(&h) else { panic!("not CMYK") };
+    assert!((m - 0.5).abs() < 1e-6, "nothing applies while typing: {m}");
+    key(&mut h, Key::Enter, Modifiers::NONE);
+    let designcraft_color::Color::Cmyk { c, m, y, k } = fill(&h) else { panic!("not CMYK") };
+    assert!(c == 0.0 && (m - 0.01).abs() < 1e-6 && (y - 1.0).abs() < 1e-6 && k == 0.0, "{c} {m} {y} {k}");
+    assert_eq!(calls(&h, journal, "object.color").len(), 1);
+    assert_eq!(undo_len(&h), undo + 1);
+}
+
+/// A row's menu moves its swatch into a colour group: one `swatch.moveToGroup`, one undo step, and the row then
+/// stands under the group's folder.
+#[test]
+fn installed_row_menu_moves_the_swatch_into_a_colour_group() {
+    let mut app = app_with_frame();
+    let group = app.run("swatch.newColorGroup", json!({})).unwrap()["name"].as_str().unwrap().to_string();
+    let mut h = harness(app, vec![show as Panel]);
+    let before = row(&h, "Port Fill").expect("the swatch's row");
+    let journal = h.state().app.session.journal.len();
+    let undo = undo_len(&h);
+    click_with(&mut h, before.center(), PointerButton::Secondary);
+    let at = rect_of(&h, Role::MenuItem, "Move to Color Group").center();
+    click_at(&mut h, at);
+    let at = rect_of(&h, Role::MenuItem, &group).center();
+    click_at(&mut h, at);
+    assert_eq!(calls(&h, journal, "swatch.moveToGroup"), [json!({"swatches": ["Port Fill"], "group": group})]);
+    assert_eq!(undo_len(&h), undo + 1);
+    let doc = &h.state().app.session.active().unwrap().doc;
+    assert!(doc.color_groups.iter().any(|g| g.name == group && g.swatches.iter().any(|n| n == "Port Fill")));
+    let folder = rect_of(&h, Role::TreeItem, &group);
+    let after = row(&h, "Port Fill").expect("the swatch's row in its group");
+    assert!(after.top() >= folder.bottom(), "the row stands under its folder");
+}
+
+/// A click on a folder folds it and the next unfolds it; a double click opens Color Group Options and leaves the
+/// folder as its first click left it.
+#[test]
+fn installed_folder_click_folds_and_double_click_opens_the_groups_options() {
+    let mut app = app_with_frame();
+    let group = app.run("swatch.newColorGroup", json!({"swatches": ["Port Fill"]})).unwrap()["name"].as_str().unwrap().to_string();
+    let mut h = harness(app, vec![show as Panel]);
+    assert!(row(&h, "Port Fill").is_some());
+    let folder = rect_of(&h, Role::TreeItem, &group).center();
+    click_at(&mut h, folder);
+    assert!(row(&h, "Port Fill").is_none(), "folded");
+    wait(&mut h);
+    click_at(&mut h, folder);
+    assert!(row(&h, "Port Fill").is_some(), "unfolded");
+    wait(&mut h);
+    event(&mut h, Event::PointerMoved(folder));
+    for _ in 0..2 {
+        press(&mut h, folder, PointerButton::Primary, true);
+        press(&mut h, folder, PointerButton::Primary, false);
+    }
+    steps(&mut h, 3);
+    assert!(h.state().app.ui.dialog.is_some(), "Color Group Options");
+    assert!(row(&h, "Port Fill").is_none(), "the double click's first click folded it");
+}
+
+/// A click at `pos` with `mods` held from before the press until after the release.
+fn click_holding(h: &mut Harness<'_, State>, pos: egui::Pos2, mods: Modifiers) {
+    event(h, Event::ModifiersChanged(mods));
+    event(h, Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        event(h, Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: mods });
+    }
+    event(h, Event::ModifiersChanged(Modifiers::NONE));
+    steps(h, 2);
+}
+
+/// A plain click applies its swatch; Cmd- and Shift-clicks only select, so the object's fill stays. The footer's
+/// Delete then removes every selected swatch in one `swatch.delete` and one undo step, which Undo restores. With a
+/// colour group row also picked, Delete is disabled.
+#[test]
+fn installed_modified_clicks_only_select_and_delete_takes_every_selected_swatch_in_one_undo() {
+    let mut app = app_with_frame();
+    app.run("swatch.create", json!({"name": "Port Two", "color": "#c03060"})).unwrap();
+    app.run("swatch.create", json!({"name": "Port Three", "color": "#3060c0"})).unwrap();
+    let mut h = harness(app, vec![show as Panel]);
+    // The chip: a click there never starts the name's slow-click rename.
+    let chip = |h: &Harness<'_, State>, name: &str| {
+        let rect = row(h, name).expect("the swatch's row");
+        egui::pos2(rect.left() + 10.0, rect.center().y)
+    };
+    let fill_swatch = |h: &Harness<'_, State>| {
+        let st = h.state().app.session.active().unwrap();
+        st.doc.item(st.selection.items[0]).unwrap().fill.swatch.clone()
+    };
+    let at = chip(&h, "Port Fill");
+    click_at(&mut h, at);
+    assert_eq!(fill_swatch(&h), "Port Fill", "a plain click applies");
+    wait(&mut h);
+    let at = chip(&h, "Port Two");
+    click_holding(&mut h, at, Modifiers::COMMAND);
+    wait(&mut h);
+    let at = chip(&h, "Port Three");
+    click_holding(&mut h, at, Modifiers::SHIFT);
+    assert_eq!(fill_swatch(&h), "Port Fill", "modified clicks only select");
+    let selected = selected_swatches(&h.state().app);
+    assert!(["Port Two", "Port Three"].iter().all(|name| selected.iter().any(|s| s == name)), "both picked: {selected:?}");
+
+    let before = h.state().app.session.active().unwrap().doc.swatches.clone();
+    let journal = h.state().app.session.journal.len();
+    let undo = undo_len(&h);
+    let delete = h.get_by(|node| node.role() == Role::Button && node.label().is_some_and(|label| label.starts_with("Delete"))).rect().center();
+    click_at(&mut h, delete);
+    let doc = &h.state().app.session.active().unwrap().doc;
+    assert!(selected.iter().all(|name| doc.swatch(name).is_none()), "every selected swatch goes");
+    assert!(before.iter().filter(|w| !selected.contains(&w.name)).all(|w| doc.swatch(&w.name).is_some()), "the others stay");
+    assert_eq!(calls(&h, journal, "swatch.delete").len(), 1, "one command");
+    assert_eq!(undo_len(&h), undo + 1, "one undo step");
+    h.state_mut().app.run("edit.undo", json!({})).unwrap();
+    steps(&mut h, 2);
+    assert_eq!(h.state().app.session.active().unwrap().doc.swatches, before);
+
+    // A colour group row picked with a swatch row: Delete refuses, says why, and deletes nothing.
+    use egui_kittest::kittest::NodeT as _;
+    h.state_mut().app.run("swatch.newColorGroup", json!({"name": "Kit"})).unwrap();
+    steps(&mut h, 2);
+    wait(&mut h);
+    let at = chip(&h, "Port Two");
+    click_holding(&mut h, at, Modifiers::COMMAND);
+    wait(&mut h);
+    let at = row(&h, "Kit").expect("the group's row").center();
+    click_holding(&mut h, at, Modifiers::COMMAND);
+    let delete = h.get_by(|node| node.role() == Role::Button && node.label().is_some_and(|label| label.starts_with("Delete")));
+    assert!(delete.accesskit_node().is_disabled(), "a mixed selection disables Delete");
+    let reason = "Select swatches or color groups, not both";
+    assert!(delete.accesskit_node().description().is_some_and(|d| d.contains(reason)), "and says why");
+    let groups = h.state().app.session.active().unwrap().doc.color_groups.len();
+    let at = delete.rect().center();
+    click_at(&mut h, at);
+    let doc = &h.state().app.session.active().unwrap().doc;
+    assert!(doc.swatch("Port Two").is_some() && doc.color_groups.len() == groups, "nothing goes");
+}
+
+/// The Gradient panel's Type is a framework Select: Radial makes the selection's gradient radial.
+#[test]
+fn installed_gradient_type_select_sets_the_kind() {
+    let mut app = app_with_frame();
+    app.run("object.gradient", json!({})).unwrap();
+    let mut h = harness(app, vec![gradient_panel as Panel]);
+    let journal = h.state().app.session.journal.len();
+    pick(&mut h, "Type", "Radial");
+    assert_eq!(gradient(&h).unwrap().kind, designcraft_color::GradientKind::Radial);
+    assert_eq!(calls(&h, journal, "object.gradient"), [json!({"kind": "radial", "target": "fill"})]);
+}
+
+/// A click under the ramp, away from the stops, adds a stop there; before the fill is a gradient that gives it the
+/// default one with the new stop.
+#[test]
+fn installed_click_under_the_ramp_adds_a_stop() {
+    let mut h = harness(app_with_frame(), vec![gradient_panel as Panel]);
+    assert!(gradient(&h).is_none());
+    let ramp = rect_of(&h, Role::Group, "Gradient ramp");
+    click_at(&mut h, egui::pos2(ramp.center().x, ramp.bottom() - 4.0));
+    let g = gradient(&h).expect("the click gives the fill a gradient");
+    assert_eq!(g.stops.len(), 3, "White, the new stop, Black");
+    assert!(g.stops[0].offset < g.stops[1].offset && g.stops[1].offset < g.stops[2].offset);
+}
+
+/// A swatch row dragged from the Swatches list onto the middle of the Gradient panel's ramp is a new stop there.
+#[test]
+fn installed_swatch_dragged_onto_the_ramp_is_a_new_stop() {
+    let mut h = harness(app_with_frame(), vec![gradient_panel as Panel, show as Panel]);
+    let from = row(&h, "C=100 M=0 Y=0 K=0").expect("cyan's row");
+    let ramp = rect_of(&h, Role::Group, "Gradient ramp");
+    drag(&mut h, egui::pos2(from.left() + 10.0, from.center().y), egui::pos2(ramp.center().x, ramp.top() + 17.0));
+    let g = gradient(&h).expect("the drop gives the fill a gradient");
+    assert_eq!(g.stops.len(), 3, "White, cyan, Black");
+    assert_eq!(g.stops[1].color, designcraft_color::Color::cmyk(1.0, 0.0, 0.0, 0.0));
+    assert!((g.stops[1].offset - 0.5).abs() < 0.05, "{}", g.stops[1].offset);
+}
+
+/// The Gradient panel's thumbnail dragged onto the Swatches list keeps the selection's gradient as a swatch, which
+/// the object then uses by name.
+#[test]
+fn installed_gradient_thumbnail_dropped_on_the_list_becomes_a_swatch() {
+    let mut app = app_with_frame();
+    app.run("object.gradient", json!({})).unwrap();
+    let mut h = harness(app, vec![gradient_panel as Panel, show as Panel]);
+    let named = |h: &Harness<'_, State>| h.state().app.session.active().unwrap().doc.swatches.iter().filter(|w| !w.hidden).count();
+    let before = named(&h);
+    let thumb = rect_of(&h, Role::Button, "Gradient").center();
+    let to = row(&h, "[Black]").expect("a row of the list").center();
+    drag(&mut h, thumb, to);
+    assert_eq!(named(&h), before + 1);
+    let st = h.state().app.session.active().unwrap();
+    assert!(matches!(st.doc.swatch("New Gradient Swatch").map(|w| &w.value), Some(SwatchValue::Gradient { .. })));
+    assert_eq!(st.doc.item(st.selection.items[0]).unwrap().fill.swatch, "New Gradient Swatch");
+}
