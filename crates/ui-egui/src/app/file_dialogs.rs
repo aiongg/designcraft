@@ -110,6 +110,17 @@ pub(crate) fn new_dialogs(ctx: std::sync::Arc<std::sync::OnceLock<egui::Context>
     }))
 }
 
+/// What a save dialog opens with.
+struct SaveDialog<'a> {
+    /// The file name it suggests.
+    name: &'a str,
+    title: Option<&'a str>,
+    /// The formats to choose from, `(label, extension)`; with none, that of the name.
+    formats: &'a [(&'a str, &'a str)],
+    /// Where it starts, when not where the last file was saved.
+    folder: Option<PathBuf>,
+}
+
 impl DesignApp {
     /// Ask for a file to open for `purpose` (`open`, `place`, `relink`…: it sets the file types).
     /// `then` runs with its path on a later frame; Cancel runs nothing.
@@ -302,7 +313,7 @@ impl DesignApp {
         bound: Bound,
         then: impl FnOnce(&mut DesignApp, String) -> Result<Value, String> + 'static,
     ) -> Result<Value, String> {
-        self.ask_save_with(name, None, formats, None, bound, Box::new(then), None)
+        self.ask_save_with(&SaveDialog { name, title: None, formats, folder: None }, bound, Box::new(then), None)
     }
 
     /// As [`DesignApp::ask_save`], the dialog titled `title` when given.
@@ -314,7 +325,7 @@ impl DesignApp {
         bound: Bound,
         then: impl FnOnce(&mut DesignApp, String) -> Result<Value, String> + 'static,
     ) -> Result<Value, String> {
-        self.ask_save_with(name, title, &[], None, bound, Box::new(then), None)
+        self.ask_save_with(&SaveDialog { name, title, formats: &[], folder: None }, bound, Box::new(then), None)
     }
 
     /// As [`DesignApp::ask_save`], starting in `folder`, and running `cancelled` when the dialog is
@@ -329,20 +340,18 @@ impl DesignApp {
         then: impl FnOnce(&mut DesignApp, String) -> Result<Value, String> + 'static,
         cancelled: impl FnOnce(&mut DesignApp) + 'static,
     ) -> Result<Value, String> {
-        self.ask_save_with(name, None, &[], folder, bound, Box::new(then), Some(Box::new(cancelled)))
+        self.ask_save_with(&SaveDialog { name, title: None, formats: &[], folder }, bound, Box::new(then), Some(Box::new(cancelled)))
     }
 
     #[track_caller]
     fn ask_save_with(
         &mut self,
-        name: &str,
-        title: Option<&str>,
-        formats: &[(&str, &str)],
-        folder: Option<PathBuf>,
+        asked: &SaveDialog<'_>,
         bound: Bound,
         then: Box<dyn FnOnce(&mut DesignApp, String) -> Result<Value, String>>,
         cancelled: Option<Cancelled>,
     ) -> Result<Value, String> {
+        let &SaveDialog { name, title, formats, ref folder } = asked;
         if self.services.download.is_some() {
             return then(self, name.to_string());
         }
