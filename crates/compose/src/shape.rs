@@ -1549,6 +1549,15 @@ pub(crate) fn stand_in_offset(starts: Option<&[(usize, usize)]>, at: usize, to_s
     found.ok().map_or(at, |i| if to_shaped { starts[i].1 } else { starts[i].0 })
 }
 
+/// How far the text's diacritic positioning moves glyph `gid`: right and up, in points. Only marks move.
+fn mark_offset(face: &FontFace, gid: u32, p: &CharProps) -> (f64, f64) {
+    if !face.glyph_is_mark(gid) {
+        return (0.0, 0.0);
+    }
+    let ems = |v: f64| v.clamp(-1000.0, 1000.0) / 1000.0 * p.size;
+    (ems(p.diacritic_x_offset) * p.h_scale, ems(p.diacritic_y_offset) * p.v_scale)
+}
+
 /// Shapes `range` of `text` in `face` into `out`: the story text, or `replacement` drawn in its place
 /// (generated text: a page number, a variable's value, a cross-reference). Hyphens the face lacks are
 /// shaped as its hyphen-minus ([`with_stand_in_hyphens`]); glyphs keep the original text and bytes.
@@ -1744,9 +1753,7 @@ fn shape_segment(
             track_hang = tracking.max(0.0);
             adv += track;
         }
-        let mark = face.glyph_is_mark(sg.gid);
-        let mark_x = if mark { p.diacritic_x_offset.clamp(-1000.0, 1000.0) / 1000.0 * p.size * hs } else { 0.0 };
-        let mark_y = if mark { p.diacritic_y_offset.clamp(-1000.0, 1000.0) / 1000.0 * p.size * p.v_scale } else { 0.0 };
+        let (mark_x, mark_y) = mark_offset(face, sg.gid, p);
         out.push(Glyph {
             face: fref,
             gid: sg.gid,

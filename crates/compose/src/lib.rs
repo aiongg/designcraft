@@ -7108,6 +7108,27 @@ fn squeezed_placement(measure: f64, width: f64, last_align: Align, hang_left: bo
     (0.0, width > measure && matches!(last_align, Align::Center | Align::Right))
 }
 
+/// Single Word Justification, Full Justify: shares `extra` among the letter gaps of the line's one
+/// word, which starts at glyph `seg`.
+fn spread_letters(line: &[Glyph], seg: usize, extra: f64, sp: &Spacing, add: &mut [f64]) {
+    // A discretionary line break takes no share, and one that ends the line is not its last letter.
+    let zero_width_break = |g: &Glyph| sp.zero_width_breaks && g.ch == story::DISCRETIONARY_LINE_BREAK;
+    let last_letter = line.iter().rposition(|g| !zero_width_break(g)).unwrap_or(0);
+    let gaps: Vec<_> = line
+        .iter()
+        .enumerate()
+        .take(last_letter)
+        .skip(seg)
+        .filter(|(i, g)| !g.moji.active && (!g.locked_advance || g.break_after != Some(false)) && !inside_tcy_group(line, *i))
+        .filter(|(_, g)| !zero_width_break(g))
+        .map(|(i, _)| i)
+        .collect();
+    let per = extra / gaps.len().max(1) as f64;
+    for i in gaps {
+        add[i] += per;
+    }
+}
+
 /// Position glyphs `s..e` within `[x0, x1]` of the column between the x positions `column`; returns (glyphs, end x, word-space ratio, whether the
 /// line is set from the start of its measure though its alignment would put it elsewhere).
 ///
@@ -7229,26 +7250,7 @@ fn layout_line(
     } else if justify_this && spaces.is_empty() && line.len() > seg + 1 && !last {
         // Single word: Single Word Justification.
         match pp.single_word_justify {
-            Align::FullyJustified => {
-                // A discretionary line break takes no share, and one that ends the line is not its last letter.
-                let zero_width_break = |g: &Glyph| sp.zero_width_breaks && g.ch == story::DISCRETIONARY_LINE_BREAK;
-                let last_letter = line.iter().rposition(|g| !zero_width_break(g)).unwrap_or(0);
-                let gaps: Vec<_> = line
-                    .iter()
-                    .enumerate()
-                    .take(last_letter)
-                    .skip(seg)
-                    .filter(|(i, g)| !g.moji.active && (!g.locked_advance || g.break_after != Some(false)) && !inside_tcy_group(&line, *i))
-                    .filter(|(_, g)| !zero_width_break(g))
-                    .map(|(i, _)| i)
-                    .collect();
-                if !gaps.is_empty() {
-                    let per = extra / gaps.len() as f64;
-                    for i in gaps {
-                        add[i] += per;
-                    }
-                }
-            }
+            Align::FullyJustified => spread_letters(&line, seg, extra, sp, &mut add),
             // After a tab the word moves by widening the tab, so text before it stays put.
             Align::Center | Align::Right => {
                 let shift = if pp.single_word_justify == Align::Center { extra / 2.0 } else { extra };

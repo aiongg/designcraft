@@ -10326,6 +10326,7 @@ fn paragraph_script_reads_a_text_variable_replacement() {
 
 #[test]
 fn kinsoku_priority_modes_map_to_breaker_policies() {
+    let doc = Document::new(&NewDocument::default());
     let mut pp = ParaProps::default();
     let story = designcraft_doc::Story::new(designcraft_doc::StoryId::default());
     for (kind, priority) in [
@@ -10337,10 +10338,10 @@ fn kinsoku_priority_modes_map_to_breaker_policies() {
         ("KinsokuSomethingElse", 0),
     ] {
         pp.kinsoku_type = kind.to_string();
-        let sp = spacing_for(&pp, 12.0, &story, true);
+        let sp = spacing_for(&doc, &pp, 12.0, &story, true, false);
         assert_eq!(sp.kinsoku_priority, priority, "{kind}");
         assert!(sp.kinsoku_cjk, "{kind}");
-        assert!(!spacing_for(&pp, 12.0, &story, false).kinsoku_cjk, "{kind}: Latin text is not biased");
+        assert!(!spacing_for(&doc, &pp, 12.0, &story, false, false).kinsoku_cjk, "{kind}: Latin text is not biased");
     }
 }
 
