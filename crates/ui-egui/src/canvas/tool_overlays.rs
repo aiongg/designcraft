@@ -198,7 +198,7 @@ fn draw_content_ghost(painter: &egui::Painter, xf: &Xf, doc: &Document, layout: 
 fn ghost_texture(ctx: &egui::Context, doc: &Document, g: &designcraft_doc::Graphic) -> Option<egui::TextureHandle> {
     let asset = doc.assets.get(&g.asset)?;
     // A 72 ppi proxy is enough for a faint preview.
-    super::proxy_texture(ctx, "content_ghost", &asset.data, asset.page, g.size.0, 1.0, 4096)
+    super::proxy_texture(ctx, "content_ghost", asset, g.size.0, 1.0, 4096)
 }
 
 /// An object's liquid controls on an object-based page, as InDesign draws them in orange: a

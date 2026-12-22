@@ -552,7 +552,7 @@ impl<'a> Exporter<'a> {
         let a = self.doc.assets.get(&asset)?.clone();
         // A changed file is used as it is on disk, a missing one by its preview (both warned);
         // with neither the image is left out like a missing file.
-        let bytes = match a.output_bytes() {
+        let bytes = match designcraft_images::output_bytes(&a) {
             Ok(out) => {
                 if let Some(w) = out.warning {
                     self.warn(w);

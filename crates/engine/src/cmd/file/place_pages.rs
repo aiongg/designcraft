@@ -1,28 +1,21 @@
 //! Every page of the PDF in the place cursor placed at one point, one over the other.
 
-use designcraft_doc::{Asset, AssetId, ItemId, LayerId, PdfCrop, Selection, SpreadRef};
+use designcraft_doc::{Asset, AssetId, ItemId, LayerId, Selection, SpreadRef};
 use designcraft_geom::{Affine, Point, Rect};
 use serde_json::{Value, json};
 
 use super::bad;
-use super::place::{MAX_LOADED_IMAGES, crop_pdf_from, insert_graphic, new_graphic, validate_placement};
+use super::place::{MAX_LOADED_IMAGES, insert_graphic, new_graphic, validate_placement};
 use super::place_captions::add_beside;
+use super::place_incoming::page_of;
 use crate::cmd::captions::Setup;
 use crate::{LoadedGraphic, Result, Session};
 
 const ID: &str = "place.drop";
 
-/// How many pages a click on Alt places of the graphic `asset` was made from: a PDF's (also a PDF compatible
-/// .ai file's artboards), 1 for any other file.
-pub(super) fn page_count(asset: &Asset, bytes: &[u8]) -> u32 {
-    if asset.mime != "application/pdf" {
-        return 1;
-    }
-    designcraft_render::pdf_page_count(bytes).and_then(|n| u32::try_from(n).ok()).unwrap_or(1).max(1)
-}
-
 /// `place.drop {allPages: true}`: a frame for each page of `loaded`, all with their top left at `at`, each as large as
-/// its page (or the box of it the graphic was loaded with), the first page at the back. One edit; they are selected.
+/// its page (or the box of it the graphic was loaded with), the first page at the back, and with the graphic's choices.
+/// One edit; they are selected.
 /// The file gets one `caption`, beside its first page. That page's frame, and the result.
 pub(super) fn drop_all(
     s: &mut Session,
@@ -48,22 +41,11 @@ pub(super) fn drop_all(
     // The file may have changed since it was loaded: the pages it has now are placed.
     let sizes = designcraft_render::pdf_page_sizes(&bytes).filter(|sizes| !sizes.is_empty()).ok_or_else(unreadable)?;
     let mut pages = Vec::with_capacity(sizes.len());
-    for (page, (w, h)) in (0u32..).zip(sizes.into_iter().take(MAX_LOADED_IMAGES)) {
+    for (page, whole) in (0u32..).zip(sizes.into_iter().take(MAX_LOADED_IMAGES)) {
         let (asset, size) = if page == source.page {
             (None, loaded.size)
         } else {
-            let mut asset = Asset {
-                page,
-                pixels: Some((w.round().max(1.0) as u32, h.round().max(1.0) as u32)),
-                pdf_recorded_box: None,
-                proxy: None,
-                ..(*source).clone()
-            };
-            let size = crop_pdf_from(&mut asset, &bytes).unwrap_or_else(|| {
-                // A page without the box chosen shows whole.
-                asset.pdf_crop = PdfCrop::Crop;
-                (w.max(1e-3), h.max(1e-3))
-            });
+            let (asset, size) = page_of(&source, page, whole, &bytes);
             (Some(asset), size)
         };
         let frame = Rect::new(at.x, at.y, at.x + size.0, at.y + size.1);
@@ -80,7 +62,8 @@ pub(super) fn drop_all(
                     d.add_asset(Asset { id: fresh, ..asset })
                 }
             };
-            ids.push(insert_graphic(d, spread, layer, frame, new_graphic(asset, size, Affine::translate(at.to_vec2()), None))?);
+            let graphic = new_graphic(asset, size, Affine::translate(at.to_vec2()), None);
+            ids.push(insert_graphic(d, spread, layer, frame, graphic, loaded.choices.as_deref())?);
         }
         let first = ids.get(..1).unwrap_or_default();
         let captions = caption.map(|setup| add_beside(d, first, setup, layer, ID)).transpose()?;

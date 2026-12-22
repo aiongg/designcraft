@@ -9,11 +9,19 @@ use super::place_replace_tests::{png, session};
 use crate::STEP_PLACE;
 
 /// A PDF with an empty page of each of `sizes`.
-fn pdf(sizes: &[(u32, u32)]) -> Vec<u8> {
-    let kids: Vec<String> = (0..sizes.len()).map(|i| format!("{} 0 R", 3 + i)).collect();
+pub(super) fn pdf(sizes: &[(u32, u32)]) -> Vec<u8> {
+    pdf_of(&sizes.iter().map(|(w, h)| (format!("/MediaBox [0 0 {w} {h}]"), "")).collect::<Vec<_>>())
+}
+
+/// A PDF with a page for each of `pages`: its boxes, and what it draws.
+pub(super) fn pdf_of(pages: &[(String, &str)]) -> Vec<u8> {
+    let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", 3 + 2 * i)).collect();
     let mut objects =
-        vec!["<< /Type /Catalog /Pages 2 0 R >>".to_string(), format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), sizes.len())];
-    objects.extend(sizes.iter().map(|(w, h)| format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Resources << >> >>")));
+        vec!["<< /Type /Catalog /Pages 2 0 R >>".to_string(), format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len())];
+    for (i, (boxes, content)) in pages.iter().enumerate() {
+        objects.push(format!("<< /Type /Page /Parent 2 0 R {boxes} /Resources << >> /Contents {} 0 R >>", 4 + 2 * i));
+        objects.push(format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()));
+    }
     let mut out = "%PDF-1.4\n".to_string();
     let mut offsets = Vec::new();
     for (i, object) in objects.iter().enumerate() {

@@ -400,11 +400,13 @@ impl<'a> Writer<'a> {
         Some(self.node(co::NodeKind::Group(co::Group { children: vec![frame, node], clip: co::ClipMode::Outline, ..Default::default() })))
     }
 
-    /// The graphic's file as the format takes it, with its pixel size: PNG and JPEG as stored,
-    /// other rasters as PNG, PDF, EPS and SVG drawn to a PNG.
+    /// The graphic's file as the format takes it, with its pixel size: PNG and JPEG as stored (a
+    /// PNG its import options change, as they show it), other rasters as PNG, PDF, EPS and SVG drawn to a PNG.
     fn embeddable(&self, g: &designcraft_doc::Graphic) -> Option<(&'static str, Vec<u8>, (u32, u32))> {
         let asset = self.doc.assets.get(&g.asset)?;
-        let bytes = asset.data.load().ok()?;
+        let stored = asset.data.load().ok()?;
+        let changed = designcraft_images::PngRead::of(asset.import_options()).and_then(|read| read.reencoded(&stored));
+        let bytes = changed.map_or(stored, std::sync::Arc::new);
         let png = bytes.starts_with(b"\x89PNG\r\n\x1a\n");
         let jpeg = bytes.starts_with(&[0xff, 0xd8, 0xff]);
         if png || jpeg {

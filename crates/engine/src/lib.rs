@@ -71,7 +71,7 @@ impl From<designcraft_doc::DocError> for EngineError {
 
 pub type Result<T> = std::result::Result<T, EngineError>;
 
-pub use place_cursor::{LoadedGraphic, LoadedPlace, NAMED_STEPS, PendingCaption, STEP_PLACE, STEP_REPLACE};
+pub use place_cursor::{LoadedGraphic, LoadedPlace, NAMED_STEPS, PendingCaption, PlacementChoices, STEP_PLACE, STEP_REPLACE};
 
 #[derive(Clone, Debug)]
 pub struct HistoryEntry {
