@@ -99,7 +99,7 @@ pub use styles::*;
 pub use swatch_list::{
     ColorGroupDeletion, MAX_GROUP_NAME, SwatchDeletion, SwatchList, SwatchMerge, SwatchOrder, SwatchReplacement, repaired_swatches,
 };
-pub use swatch_refs::{AdoptedStyles, AdoptedSwatches, SwatchAdoption, SwatchClash, SwatchSite, SwatchUsage};
+pub use swatch_refs::{AdoptedStyles, AdoptedSwatches, SwatchAdoption, SwatchClash, SwatchPart, SwatchSite, SwatchSlot, SwatchUsage};
 pub use table::*;
 pub use xref::{ANCHOR_MARK, CrossRef, TextAnchor, XREF_MARK, XrefFormat};
 

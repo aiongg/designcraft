@@ -93,14 +93,16 @@ fn find_change(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool>
             format_settings(app, ui, d);
         }
     });
-    None
+    super::find_color::wants_new_swatch(d).then_some(true)
 }
 
-/// Find/Change › Object: the Find and Change Object Format boxes, kind, layer and label, and Find Next, Change, Change
+/// Find/Change › Object: the Color section, the Find and Change Object Format boxes, kind, layer and label, and Find Next, Change, Change
 /// All, Change/Find and Find All over objects.
 fn object_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, lang: &str) {
-    use super::object_format;
+    use super::{find_color, object_format};
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
+    let filtered = object_format::criteria(d).as_object().is_some_and(|c| !c.is_empty());
+    find_color::section(app, ui, d, lang, filtered);
     let any = || (String::new(), tr("(any)"));
     let kinds: Vec<(String, String)> =
         std::iter::once(any()).chain(["text", "graphic", "shape", "line", "group"].iter().map(|kind| ((*kind).to_owned(), tr(kind)))).collect();
@@ -122,19 +124,29 @@ fn object_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, lang: &str) {
     });
     object_format::format_box(ui, d, lang, false);
     let criteria = object_format::criteria(d);
-    let change = object_format::change(d);
-    let selected = app.session.active().is_some_and(|st| !st.selection.items.is_empty());
+    let change = find_color::change_of(d, object_format::change(d));
+    // With a Find Color the same commands also go through text, styles and the defaults, and answer for each.
+    let color = find_color::request_of(d, &criteria);
+    let by_color = color.is_some();
+    let selected = match &color {
+        Some(request) => change.is_some() && find_color::selected_is_use(app, ui, request),
+        None => app.session.active().is_some_and(|st| !st.selection.items.is_empty()),
+    };
+    let criteria = color.unwrap_or(criteria);
     let mut change_params = criteria.clone();
     change_params["change"] = change.clone().unwrap_or_else(|| json!({}));
     let mut change_selected = change_params.clone();
     change_selected["selected"] = json!(true);
-    // The status is stored in English and translated where it is shown.
+    // The status is stored in English and translated where it is shown, but for one of a color search, whose parts are
+    // put together in the interface language.
     let next_status = |r: Result<Value, String>| match r {
+        r if by_color => find_color::next_status(lang, r),
         Ok(Value::Null) => "No matches".to_string(),
         Ok(_) => "Found".to_string(),
         Err(e) => e,
     };
     let changed = |r: Result<Value, String>| match r {
+        r if by_color => find_color::changed_status(lang, r),
         Ok(v) => format!("{} changed", v["changed"].as_u64().unwrap_or(0)),
         Err(e) => e,
     };
@@ -156,6 +168,7 @@ fn object_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, lang: &str) {
         }
         if Button::new(tr("Find All")).id_salt("find_all_objects").show(ui).clicked() {
             status = Some(match app.run("find.objects", criteria.clone()) {
+                r if by_color => find_color::found_status(lang, r),
                 Ok(r) => format!("{} found", r["ids"].as_array().map_or(0, Vec::len)),
                 Err(e) => e,
             });

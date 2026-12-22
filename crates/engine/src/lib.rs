@@ -907,6 +907,8 @@ pub struct Session {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) staged_open: Option<cmd::ReadDocument>,
     pub(crate) find_context: Option<cmd::find::FindContext>,
+    /// Where Find Next by color stands.
+    pub(crate) color_find: Option<cmd::find::ColorFind>,
     /// The objects copied last, or pasted last from another process's copy.
     pub clipboard: Option<clipboard::ClipSnapshot>,
     /// Where the objects copied last in this session came from; it tells whether `clipboard` holds that copy.
@@ -1032,6 +1034,7 @@ impl Session {
             #[cfg(not(target_arch = "wasm32"))]
             staged_open: None,
             find_context: None,
+            color_find: None,
             clipboard: None,
             clip_origin: None,
             recovery_dir: None,
