@@ -165,11 +165,13 @@ fn version_warnings(report: &VersionReport, warnings: &mut Vec<String>) {
     }
     for d in report.dropped.iter().filter(|d| d.used > 0) {
         let also = if d.names.contains("ObjectExportOption") { ", and the alternative text in them" } else { "" };
+        let kept = if d.names.contains("TopLeftCornerRadius") { "; corners of one shape keep it, with one radius for all" } else { "" };
         let places = if d.used == 1 { "place" } else { "places" };
-        warnings.push(format!("Version {written} has no {}{also}: left out in {} {places}", d.feature.label, d.used));
+        warnings.push(format!("Version {written} has no {}{also}: left out in {} {places}{kept}", d.feature.label, d.used));
     }
-    if report.orphaned > 0 {
-        warnings.push(format!("{} hyperlink(s), sections or other references to something left out were left out with it", report.orphaned));
+    let links = report.orphaned.get("Hyperlink").copied().unwrap_or(0);
+    if links > 0 {
+        warnings.push(format!("{links} hyperlink(s) from or to something left out were left out with it"));
     }
 }
 
