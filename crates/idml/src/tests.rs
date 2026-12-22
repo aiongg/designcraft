@@ -5288,6 +5288,28 @@ fn shadows_glows_bevel_and_satin_round_trip() {
     assert_eq!(back.spreads[0].items[0].effects, expected);
 }
 
+/// The export says once that noise and a bevel's shading are left out, only when an effect that is on uses them, and
+/// also when the bevel takes its altitude from the global light.
+#[test]
+fn the_export_names_the_effect_settings_it_leaves_out() {
+    use designcraft_doc::{Effects, Item, ItemId};
+    let lines = |altitude: f64, set: &dyn Fn(&mut Effects)| {
+        let mut d = Document::new(&NewDocument::default());
+        d.settings.global_altitude = altitude;
+        let lid = d.default_layer();
+        for x in [40.0, 200.0] {
+            let mut it = Item::new(ItemId(d.alloc()), lid, Shape::Rectangle, shapes::rectangle(Rect::new(x, 40.0, x + 100.0, 120.0)));
+            set(&mut it.effects);
+            d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
+        }
+        export_idml_report(&d, &ExportOptions::default()).1.iter().filter(|w| w.contains("noise")).count()
+    };
+    assert_eq!(lines(30.0, &|e| (e.drop_shadow.on, e.bevel.on) = (true, true)), 0, "nothing is left out");
+    assert_eq!(lines(30.0, &|e| e.drop_shadow.noise = 40.0), 0, "the shadow is off");
+    assert_eq!(lines(30.0, &|e| (e.drop_shadow.on, e.drop_shadow.noise) = (true, 40.0)), 1);
+    assert_eq!(lines(60.0, &|e| (e.bevel.on, e.bevel.global_light) = (true, true)), 1);
+}
+
 #[test]
 fn imports_global_light_for_inner_shadow_and_bevel() {
     let designmap = r#"<Document xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging" Self="d">

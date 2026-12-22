@@ -86,8 +86,8 @@ fn paint(ctx: &mut RenderContext, f: &Frame, area: Rect, g: Grain) {
     if !(r.width() > 0.0 && r.height() > 0.0) {
         return;
     }
-    // The first copy whose pixels are no smaller than the device's.
-    let level = ((f.px / CELL).log2().ceil().max(0.0) as usize).min(LEVELS - 1);
+    // The first copy whose pixels are no smaller than the device's, give or take a rounding error.
+    let level = (((f.px / CELL).log2() - 1e-3).ceil().max(0.0) as usize).min(LEVELS - 1);
     let side = CELL * (1usize << level) as f64;
     // A shift by whole pixels of the coarsest copy keeps every copy's pixels over the same cells.
     let step = CELL * (1usize << (LEVELS - 1)) as f64;
