@@ -25,6 +25,9 @@ use crate::dialogs::Dialog;
 /// opened any other way has none, and its export asks for the file.
 pub(crate) const EXPORT_PATH: &str = "exportPath";
 
+/// The param with the files the user agreed to replace, also when an answer runs the export again.
+const OVERWRITE: &str = "overwrite";
+
 /// The files an export with these params (their `path` included) writes.
 pub(crate) type FilesOf = fn(&DesignApp, &Value) -> Vec<String>;
 
@@ -34,7 +37,7 @@ pub(crate) type FilesOf = fn(&DesignApp, &Value) -> Vec<String>;
 pub(crate) struct ExportRequest {
     /// The engine command that writes the files (`file.exportPdf`).
     pub command: &'static str,
-    /// Its params, without `path` and `background`.
+    /// Its params, without `path`, `background` and `overwrite`.
     pub params: Value,
     /// The file extension, without its dot.
     pub extension: &'static str,
@@ -115,7 +118,14 @@ impl DesignApp {
     /// export whose target the user has just named, or whose files may have appeared since, comes through here.
     /// `asked`: a save dialog named `path`, and has asked about replacing it. `again`: the failed export this one is run
     /// for, whose row goes once this one has started.
-    fn replace_then_export(&mut self, request: ExportRequest, path: String, document: u64, asked: bool, again: Option<u64>) -> Result<Value, String> {
+    fn replace_then_export(
+        &mut self,
+        mut request: ExportRequest,
+        path: String,
+        document: u64,
+        asked: bool,
+        again: Option<u64>,
+    ) -> Result<Value, String> {
         // `files` and the question are about the active document. One that is gone is `start_export`'s to report.
         if let Some(at) = self.session.documents().iter().position(|st| st.uid == document) {
             if self.session.active_index() != Some(at) {
@@ -131,8 +141,14 @@ impl DesignApp {
         self.remember_pdf_export_name(&path);
         let params = with_path(&request.params, "path", path.clone());
         let mut files = request.files.map_or_else(|| vec![path.clone()], |files| files(self, &params));
+        // The files the user knows of. One that comes there later is not replaced.
+        let there: Vec<&String> = files.iter().filter(|file| std::path::Path::new(file).exists() || self.exports.will_write(file)).collect();
+        if let Some(params) = request.params.as_object_mut() {
+            params.insert(OVERWRITE.into(), json!(there));
+        }
         if asked {
-            files.retain(|file| *file != path);
+            // The save dialog doesn't know what a waiting export is to write.
+            files.retain(|file| *file != path || !std::path::Path::new(file).exists());
         }
         self.ask_replace_files(Bound::Document, &files, move |app, _| {
             let started = app.start_export(request, path, document)?;
@@ -169,9 +185,13 @@ impl DesignApp {
             return self.end_export(ExportDone { request, path, document, end }, None);
         }
         let mut params = with_path(&request.params, "path", path.clone());
+        let files = request.files.map_or_else(|| vec![path.clone()], |files| files(self, &params));
         // An export onto the document's own file updates what the session knows of that file.
         let own = self.session.active().is_some_and(|st| st.path.as_deref() == Some(path.as_str()));
         if own || !export_formats().any(|f| f.command == request.command && !f.quick) {
+            if let Some(params) = params.as_object_mut() {
+                params.remove(OVERWRITE);
+            }
             let end = ended(self.run(request.command, params));
             return self.end_export(ExportDone { request, path, document, end }, None);
         }
@@ -188,7 +208,7 @@ impl DesignApp {
         if foreground {
             self.exports.foreground = Some(id);
         }
-        self.exports.runs.push(Run { id, request, path, document });
+        self.exports.runs.push(Run { id, request, path, document, files });
         self.keep_foreground_export();
         if let Some(watch) = self.session.watch_export(id) {
             self.exports.open.insert(id, watch);
@@ -551,7 +571,7 @@ pub(crate) struct Exports {
 impl Exports {
     /// Whether an unfinished export from a dialog is to write `path`.
     pub(crate) fn will_write(&self, path: &str) -> bool {
-        self.runs.iter().any(|run| run.path == path)
+        self.runs.iter().any(|run| run.files.iter().any(|file| file == path))
     }
 
     /// Quit waits for an answer about the exports, or for them to end.
@@ -573,6 +593,8 @@ struct Run {
     request: ExportRequest,
     path: String,
     document: u64,
+    /// The files it is to write.
+    files: Vec<String>,
 }
 
 /// A failed export, to run or change again.

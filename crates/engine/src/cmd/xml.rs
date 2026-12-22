@@ -673,7 +673,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 Ok(json!({"root": root_name(d), "elements": elements, "tree": tree}))
             }
         ),
-        cmd!(noundo "file.exportXml", "Export XML…", ["File"], None, "{path?, background?: bool (see file.export)} — the tagged content in reading order → {path, bytes} (no path: {text})", has_doc, |s, p| {
+        cmd!(noundo "file.exportXml", "Export XML…", ["File"], None, "{path?, background?: bool, overwrite?: bool | [path] (both see file.export)} — the tagged content in reading order → {path, bytes} (no path: {text})", has_doc, |s, p| {
             let text = export_xml(&s.doc()?.doc);
             match str_param(p, "path") {
                 Some(path) => {

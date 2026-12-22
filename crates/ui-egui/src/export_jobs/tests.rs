@@ -124,7 +124,13 @@ fn a_failed_export_keeps_its_options_but_no_password() {
     assert!(std::path::Path::new(&path).exists());
     assert!(app.session.export_job(plain).is_none(), "the failed row makes way for the new one");
 
-    app.exports.failed.push(FailedRun::of(&Run { id: 99, request: request(json!({"openPassword": "sesame"})), path, document: doc }));
+    app.exports.failed.push(FailedRun::of(&Run {
+        id: 99,
+        request: request(json!({"openPassword": "sesame"})),
+        path,
+        document: doc,
+        files: Vec::new(),
+    }));
     let kept = &app.exports.failed[0];
     assert!(kept.locked && !kept.request.params.to_string().contains("sesame"));
     let dialog = kept.request.dialog.as_ref().unwrap();
@@ -201,6 +207,22 @@ fn choosing_another_folder_asks_before_replacing() {
         assert_eq!(std::fs::read(&first).unwrap() != b"mine", replaced);
         assert_eq!(app.session.export_job(failed).is_none(), replaced);
     }
+}
+
+/// Nobody was asked about a file that came to the export's place after it had started: it stays.
+#[test]
+fn an_export_from_the_window_leaves_a_file_it_did_not_ask_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf").to_string_lossy().into_owned();
+    let mut app = app();
+    let gate = Gate::hold(&path, ExportStep::Preparing);
+    let id = app.export_to(request(json!({})), path.clone()).unwrap()["job"].as_u64().unwrap();
+    gate.reached();
+    std::fs::write(&path, b"mine").unwrap();
+    drop(gate);
+    app.session.wait_for_exports();
+    assert_eq!(app.session.export_job(id).unwrap().state, JobState::Failed);
+    assert_eq!(std::fs::read(&path).unwrap(), b"mine");
 }
 
 /// A foreground export goes on under any dialog that takes the place of its progress, which comes back afterwards;
