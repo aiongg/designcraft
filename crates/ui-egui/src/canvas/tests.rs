@@ -1010,8 +1010,9 @@ fn column_guides_are_picked_only_where_a_drag_can_move_them() {
     h.state_mut().run("layout.parents.edit", json!({"on": false})).unwrap();
     h.run_steps(2);
 
-    // Gutters wider than the margin box: the even split cannot be moved.
-    h.state_mut().run("layout.marginsAndColumns", json!({"pages": [0], "columns": 2, "gutter": 1000})).unwrap();
+    // Gutters wider than the margin box of a page made narrower: the even split cannot be moved.
+    h.state_mut().run("layout.marginsAndColumns", json!({"pages": [0], "columns": 2, "gutter": 400})).unwrap();
+    h.state_mut().run("layout.pageSize", json!({"pages": [1], "width": 300})).unwrap();
     h.run_steps(2);
     let x = h.state().session.active().unwrap().doc.spreads[0].pages[0].column_rects()[0].x1;
     assert!(hit(&h, SpreadRef::Doc(0), x).is_none());

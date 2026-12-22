@@ -1,0 +1,253 @@
+//! Layout › Margins and Columns: the values it takes for each side, count and gutter, and the check that they fit every
+//! page before one changes.
+
+use std::sync::Arc;
+
+use designcraft_doc::{Document, MAX_COLUMNS, MAX_PAGE_SIDE, Page};
+
+use super::adjust::{AdjustMode, FontBasis, LayoutSnapshot, adjust_layout, adjust_mode, adjust_options, with_report};
+use super::margins::scale_columns;
+use super::parents::parent_spread_index;
+use super::{Result, Session, Value, bad, json};
+
+const ID: &str = "layout.marginsAndColumns";
+
+/// How far a gutter may differ from the page's and still count as unchanged, in points. A dialog
+/// shows the gutter in the ruler unit, rounded (inches to four decimals: up to 0.0036 pt
+/// off), so an OK that leaves the field alone can send back a slightly different number.
+const GUTTER_TOLERANCE: f64 = 0.01;
+
+/// The least width and height, in points, of a margin box and of a column.
+const LEAST_ROOM: f64 = 1.0;
+
+/// What the command sets on each page; a value left out stays each page's own.
+#[derive(Clone, Copy, Debug, Default)]
+struct Edit {
+    /// Top, bottom, inside, outside.
+    margins: [Option<f64>; 4],
+    columns: Option<u32>,
+    gutter: Option<f64>,
+}
+
+impl Edit {
+    fn parse(p: &Value) -> Result<Edit> {
+        let number = |key: &str| match p.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(v) => v.as_f64().filter(|n| n.is_finite()).map(Some).ok_or_else(|| bad(ID, format!("{key}: a number"))),
+        };
+        Ok(Edit {
+            margins: parse_margins(p)?,
+            // Counts outside 1 to 216 go to the nearer end, and a gutter is never negative.
+            columns: number("columns")?.map(|n| n.round().clamp(1.0, f64::from(MAX_COLUMNS)) as u32),
+            gutter: number("gutter")?.map(|g| g.max(0.0)),
+        })
+    }
+
+    fn apply(&self, pg: &mut Page) {
+        let width_before = pg.margin_rect().width();
+        let [top, bottom, inside, outside] = self.margins;
+        let m = &mut pg.margins;
+        for (side, new) in [(&mut m.top, top), (&mut m.bottom, bottom), (&mut m.inside, inside), (&mut m.outside, outside)] {
+            *side = new.unwrap_or(*side);
+        }
+        scale_columns(pg, width_before);
+        // A new count or gutter re-divides the columns evenly: dragged column positions are what
+        // the new value replaces. A value sent unchanged keeps them.
+        if let Some(count) = self.columns.filter(|c| *c != pg.columns.count) {
+            pg.columns.count = count;
+            pg.columns.positions = None;
+        }
+        if let Some(gutter) = self.gutter.filter(|g| (g - pg.columns.gutter).abs() > GUTTER_TOLERANCE) {
+            pg.columns.gutter = gutter;
+            pg.columns.positions = None;
+        }
+    }
+
+    /// Why the values don't fit `pg`, which messages call `place`.
+    fn misfit(&self, pg: &Page, place: &str) -> Option<String> {
+        let mut pg = pg.clone();
+        self.apply(&mut pg);
+        let m = &pg.margins;
+        let (width, height) = (pg.width - m.inside - m.outside, pg.height - m.top - m.bottom);
+        // A size that is no number has no room either.
+        let has_room = width >= LEAST_ROOM && height >= LEAST_ROOM;
+        if !has_room {
+            return Some(format!("margins leave no room on {place}"));
+        }
+        let (count, gutter) = (pg.columns.count.max(1), pg.columns.gutter);
+        let column = (width - f64::from(count - 1) * gutter) / f64::from(count);
+        let fits = column >= LEAST_ROOM || pg.columns.valid_positions(width).is_some();
+        (!fits).then(|| format!("{count} columns with a {} pt gutter do not fit {place}", (gutter * 1000.0).round() / 1000.0))
+    }
+}
+
+/// The `margins` parameter: one number for the four sides, or the sides to change.
+fn parse_margins(p: &Value) -> Result<[Option<f64>; 4]> {
+    const SIDES: [&str; 4] = ["top", "bottom", "inside", "outside"];
+    let side = |v: &Value| v.as_f64().filter(|m| (0.0..=MAX_PAGE_SIDE).contains(m)).ok_or_else(|| bad(ID, "margins: 0 to 216 in"));
+    match p.get("margins") {
+        None | Some(Value::Null) => Ok([None; 4]),
+        Some(Value::Object(sides)) => {
+            if let Some(key) = sides.keys().find(|key| !SIDES.contains(&key.as_str())) {
+                return Err(bad(ID, format!("margins: no side `{key}` (top, bottom, inside, outside)")));
+            }
+            let mut margins = [None; 4];
+            for (margin, key) in margins.iter_mut().zip(SIDES) {
+                *margin = sides.get(key).map(side).transpose()?;
+            }
+            Ok(margins)
+        }
+        Some(v @ Value::Number(_)) => side(v).map(|m| [Some(m); 4]),
+        Some(_) => Err(bad(ID, "margins: a number or {top?, bottom?, inside?, outside?}")),
+    }
+}
+
+/// The `pages` parameter: indices below `count`, each once; without it every page.
+fn parse_pages(p: &Value, count: usize) -> Result<Vec<usize>> {
+    let list = match p.get("pages") {
+        None | Some(Value::Null) => return Ok((0..count).collect()),
+        Some(v) => v.as_array().filter(|a| !a.is_empty()).ok_or_else(|| bad(ID, "pages: a list of page indices"))?,
+    };
+    let mut pages = Vec::with_capacity(list.len());
+    for v in list {
+        let page = v.as_u64().and_then(|n| usize::try_from(n).ok()).filter(|n| *n < count);
+        pages.push(page.ok_or_else(|| bad(ID, format!("pages: no page {v} (0 to {})", count.saturating_sub(1))))?);
+    }
+    pages.sort_unstable();
+    pages.dedup();
+    Ok(pages)
+}
+
+fn page_mut(d: &mut Document, parent: Option<usize>, page: usize) -> Option<&mut Page> {
+    let (spread, page) = match parent {
+        Some(parent) => (d.parents.get_mut(parent)?, page),
+        None => {
+            let (spread, page) = d.page_loc(page)?;
+            (d.spreads.get_mut(spread)?, page)
+        }
+    };
+    Arc::make_mut(spread).pages.get_mut(page)
+}
+
+/// The first of `pages` the edit doesn't fit, as an error.
+fn check(s: &Session, parent: Option<usize>, pages: &[usize], edit: &Edit) -> Result<()> {
+    let d = &s.doc()?.doc;
+    let sheet = parent.and_then(|i| d.parents.get(i));
+    for &page in pages {
+        let (pg, place) = match sheet {
+            Some(sp) => {
+                let label = sp.parent.as_ref().map(|i| i.label()).unwrap_or_default();
+                (sp.pages.get(page), format!("page {} of parent {label}", page + 1))
+            }
+            None => (d.page(page), format!("page {}", s.page_label(page))),
+        };
+        if let Some(misfit) = pg.and_then(|pg| edit.misfit(pg, &place)) {
+            return Err(bad(ID, misfit));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn margins_and_columns(s: &mut Session, p: &Value) -> Result<Value> {
+    let d = &s.doc()?.doc;
+    let parent = match p.get("parent") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(parent_spread_index(d, v).ok_or_else(|| bad(ID, "no such parent"))?),
+    };
+    let count = parent.map_or_else(|| d.page_count(), |i| d.parents.get(i).map_or(0, |sp| sp.pages.len()));
+    let pages = parse_pages(p, count)?;
+    let edit = Edit::parse(p)?;
+    let mode = adjust_mode(ID, p, d)?;
+    let opts = adjust_options(ID, p, d, FontBasis::MarginBox)?;
+    check(s, parent, &pages, &edit)?;
+    s.edit(|d, _| {
+        let before = (mode != AdjustMode::Off).then(|| LayoutSnapshot::take(d, mode));
+        for &page in &pages {
+            let Some(pg) = page_mut(d, parent, page) else { continue };
+            edit.apply(pg);
+            pg.local_margins |= parent.is_none();
+        }
+        if parent.is_some() {
+            d.sync_parent_margins();
+        }
+        let adjusted = before.map(|b| adjust_layout(ID, d, &b, &opts)).transpose()?;
+        Ok(with_report(json!({"pages": pages.len()}), mode, adjusted))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use designcraft_doc::Margins;
+
+    /// Three single pages, 600 x 800 pt, with margins of 36 pt and one column with a 12 pt gutter.
+    fn pages() -> Session {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 3, "facingPages": false, "width": 600, "height": 800, "margins": 36, "gutter": 12})).unwrap();
+        s
+    }
+
+    fn page(s: &Session, abs: usize) -> &Page {
+        s.doc().unwrap().doc.page(abs).unwrap()
+    }
+
+    #[test]
+    fn a_side_changes_alone_and_the_rest_stays_each_pages_own() {
+        let mut s = pages();
+        s.execute(ID, &json!({"pages": [2], "margins": 50, "columns": 2, "gutter": 20})).unwrap();
+        let before = [0, 1, 2].map(|abs| page(&s, abs).clone());
+        let r = s.execute(ID, &json!({"pages": [0, 2], "margins": {"top": 60}})).unwrap();
+        assert_eq!(r, json!({"pages": 2}));
+        for abs in [0, 2] {
+            let was = &before[abs];
+            assert_eq!(page(&s, abs).margins, Margins { top: 60.0, ..was.margins });
+            assert_eq!(page(&s, abs).columns, was.columns);
+        }
+        assert_eq!(page(&s, 1), &before[1]);
+    }
+
+    #[test]
+    fn values_that_do_not_fit_a_page_are_refused_before_any_page_changes() {
+        let mut s = pages();
+        s.execute("layout.pageSize", &json!({"pages": [2], "width": 200, "height": 300})).unwrap();
+        let (before, steps) = (s.doc().unwrap().doc.clone(), s.doc().unwrap().history.undo.len());
+        let mut refuse = |params: Value, names: &[&str]| {
+            let e = s.execute(ID, &params).unwrap_err().to_string();
+            assert!(names.iter().all(|name| e.contains(name)), "{params}: {e}");
+            assert_eq!((&s.doc().unwrap().doc, s.doc().unwrap().history.undo.len()), (&before, steps), "{params}");
+        };
+        // The first page has room for each.
+        refuse(json!({"margins": 100}), &["page 2"]);
+        refuse(json!({"margins": {"bottom": 264}}), &["page 2"]);
+        refuse(json!({"columns": 10, "gutter": 30}), &["page 2", "10", "30"]);
+        refuse(json!({"margins": {"inside": 80, "outside": 80}, "columns": 3, "gutter": 19}), &["page 2"]);
+        for params in [
+            json!({"margins": -1}),
+            json!({"margins": 1e9}),
+            json!({"margins": {"top": "wide"}}),
+            json!({"margins": {"left": 3}}),
+            json!({"margins": "wide"}),
+            json!({"columns": "two"}),
+            json!({"gutter": true}),
+            json!({"pages": [0, 3], "columns": 2}),
+            json!({"pages": [-1]}),
+            json!({"pages": []}),
+            json!({"parent": "A", "pages": [9]}),
+        ] {
+            refuse(params, &[]);
+        }
+        // A least column and margin box of 1 pt still fit.
+        s.execute(ID, &json!({"pages": [1], "margins": {"inside": 80, "outside": 80}, "columns": 3, "gutter": 18.5})).unwrap();
+        s.execute(ID, &json!({"pages": [1], "margins": {"top": 149, "bottom": 150}})).unwrap();
+    }
+
+    #[test]
+    fn a_count_and_a_gutter_out_of_range_go_to_the_nearest_value() {
+        let mut s = pages();
+        for (given, taken) in [(json!({"columns": 99_999, "gutter": -4}), (MAX_COLUMNS, 0.0)), (json!({"columns": 0}), (1, 0.0))] {
+            s.execute(ID, &given).unwrap();
+            let columns = &page(&s, 0).columns;
+            assert_eq!((columns.count, columns.gutter), taken, "{given}");
+        }
+    }
+}

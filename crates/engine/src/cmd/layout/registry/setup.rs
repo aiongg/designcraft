@@ -3,10 +3,10 @@
 use super::super::adjust::{
     AdjustMode, FontBasis, LayoutSnapshot, adjust_layout, adjust_mode, adjust_options, adjustment_command, parse_bool_param, with_report,
 };
-use super::super::margins::{column_guides_unlocked, move_column_guide, scale_columns, set_margins_columns};
+use super::super::margins::{column_guides_unlocked, move_column_guide, scale_columns};
+use super::super::margins_columns::margins_and_columns;
 use super::super::page_dims::{parse_page_dim, with_size_warnings};
 use super::super::pages::{document_setup, resize_spread_pages};
-use super::super::parents::parent_spread_index;
 use super::super::sections::start_number;
 use super::super::{CommandSpec, Margins, Result, Value, bad, cmd, has_doc};
 
@@ -17,45 +17,9 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Margins and Columns…",
             ["Layout"],
             None,
-            "{pages?: [index] (default all), margins?: number|{top,bottom,inside,outside}, columns?, gutter?, adjustLayout?: bool (objects and ruler guides follow the margins and columns by the rules of layout.adjustment; default: whether those are enabled), adjustFontSize?: bool (text follows the margin box), fontSizeLimits?: bool, minFontSize?: pt, maxFontSize?: pt, adjustLockedContent?: bool (as for layout.adjust), parent? (a parent's prefix, label or index)} → {adjusted? (as for layout.adjust)} — document pages take these as their own margins; with `parent` the parent's pages change instead (`pages` then indexes them), and so do the document pages without their own",
+            "{pages?: [index] (default all), margins?: number|{top?,bottom?,inside?,outside?} (0 to 216 in), columns? (1 to 216, the nearer one outside), gutter?, adjustLayout?: bool (objects and ruler guides follow the margins and columns by the rules of layout.adjustment; default: whether those are enabled), adjustFontSize?: bool (text follows the margin box), fontSizeLimits?: bool, minFontSize?: pt, maxFontSize?: pt, adjustLockedContent?: bool (as for layout.adjust), parent? (a parent's prefix, label or index)} → {pages: how many, adjusted? (as for layout.adjust)} — a value left out stays each page's own; document pages take the values as their own margins; with `parent` the parent's pages change instead (`pages` then indexes them), and so do the document pages without their own; refused, with no page changed, when a page's margin box or its columns would be under 1 pt",
             has_doc,
-            |s, p| {
-                const ID: &str = "layout.marginsAndColumns";
-                let pages: Option<Vec<usize>> =
-                    p.get("pages").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(|v| v as usize).collect());
-                let parent = match p.get("parent") {
-                    None | Some(Value::Null) => None,
-                    Some(v) => Some(parent_spread_index(&s.doc()?.doc, v).ok_or_else(|| bad(ID, "no such parent"))?),
-                };
-                let p = p.clone();
-                let mode = adjust_mode(ID, &p, &s.doc()?.doc)?;
-                let opts = adjust_options(ID, &p, &s.doc()?.doc, FontBasis::MarginBox)?;
-                s.edit(|d, _| {
-                    let before = (mode != AdjustMode::Off).then(|| LayoutSnapshot::take(d, mode));
-                    if let Some(pi) = parent {
-                        let n = d.parents.get(pi).map_or(0, |sp| sp.pages.len());
-                        let sp = d.parents.get_mut(pi).map(std::sync::Arc::make_mut);
-                        if let Some(sp) = sp {
-                            for qi in pages.clone().unwrap_or_else(|| (0..n).collect()) {
-                                if let Some(pg) = sp.pages.get_mut(qi) {
-                                    set_margins_columns(pg, &p);
-                                }
-                            }
-                        }
-                        d.sync_parent_margins();
-                    } else {
-                        let all: Vec<usize> = pages.clone().unwrap_or_else(|| (0..d.page_count()).collect());
-                        for abs in all {
-                            let Some((si, pi)) = d.page_loc(abs) else { continue };
-                            let Some(pg) = d.spreads.get_mut(si).map(std::sync::Arc::make_mut).and_then(|sp| sp.pages.get_mut(pi)) else { continue };
-                            set_margins_columns(pg, &p);
-                            pg.local_margins = true;
-                        }
-                    }
-                    let adjusted = before.map(|b| adjust_layout(ID, d, &b, &opts)).transpose()?;
-                    Ok(with_report(Value::Null, mode, adjusted))
-                })
-            }
+            margins_and_columns
         ),
         cmd!(
             "layout.adjustment",

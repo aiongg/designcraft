@@ -1,6 +1,6 @@
 use super::adjust::place::{Held, transform_item};
 use super::parents::parent_spread_index;
-use super::{Margins, Result, Session, Value, bad, has_doc, json};
+use super::{Result, Session, Value, bad, has_doc, json};
 
 /// The deepest nesting of groups and of notes and cells in stories that font scaling looks into.
 const MAX_ADJUST_DEPTH: usize = 64;
@@ -396,43 +396,15 @@ fn push_run(out: &mut Vec<designcraft_doc::CharRun>, len: usize, format: designc
     }
 }
 
-/// Apply the `margins`, `columns` and `gutter` params of `layout.marginsAndColumns` to one page.
-pub(super) fn set_margins_columns(pg: &mut designcraft_doc::Page, p: &Value) {
-    let width_before = pg.margin_rect().width();
-    match p.get("margins") {
-        Some(Value::Number(n)) => pg.margins = Margins::uniform(n.as_f64().unwrap_or(36.0)),
-        Some(v @ Value::Object(_)) => {
-            if let Ok(m) = serde_json::from_value(v.clone()) {
-                pg.margins = m;
-            }
-        }
-        _ => {}
-    }
-    scale_columns(pg, width_before);
-    // A new count or gutter re-divides the columns evenly: dragged column positions are what
-    // the new value replaces. The dialog always sends both, so an unchanged value keeps them.
-    if let Some(c) = p.get("columns").and_then(Value::as_u64) {
-        let c = u32::try_from(c).unwrap_or(u32::MAX).clamp(1, 216);
-        if c != pg.columns.count {
-            pg.columns.count = c;
-            pg.columns.positions = None;
-        }
-    }
-    if let Some(g) = p.get("gutter").and_then(Value::as_f64).filter(|g| g.is_finite()) {
-        let g = g.max(0.0);
-        if (g - pg.columns.gutter).abs() > GUTTER_TOLERANCE {
-            pg.columns.gutter = g;
-            pg.columns.positions = None;
-        }
-    }
-}
+/// Margin boxes whose widths differ by less, in points, are equally wide: measures go through a dialog's rounded text.
+const SAME_WIDTH: f64 = 0.01;
 
 /// Dragged column positions are measured across the margin box. When the box was
 /// `width_before` wide and now has another width, they scale with it, as InDesign's do; a set
 /// that doesn't scale into a valid one goes back to the even split rather than stay hidden.
 pub(super) fn scale_columns(pg: &mut designcraft_doc::Page, width_before: f64) {
     let width = pg.margin_rect().width();
-    if (width - width_before).abs() <= GUTTER_TOLERANCE {
+    if (width - width_before).abs() <= SAME_WIDTH {
         return;
     }
     let Some(positions) = pg.columns.positions.as_mut() else { return };
@@ -458,11 +430,6 @@ pub(super) fn set_page_width(pg: &mut designcraft_doc::Page, width: f64) {
     pg.width = width;
     scale_columns(pg, before);
 }
-
-/// How far a gutter may differ from the page's and still count as unchanged, in points. The
-/// dialog shows the gutter in the ruler unit, rounded (inches to four decimals: up to 0.0036 pt
-/// off), so an OK that leaves the field alone sends back a slightly different number.
-const GUTTER_TOLERANCE: f64 = 0.01;
 
 /// Column guides can be dragged: a document is open and View › Grids & Guides › Lock Column
 /// Guides is off.

@@ -1698,7 +1698,7 @@ fn margins_without_a_box_are_no_lines() {
             let mut s = fill(&mut rng, &new, 40);
             let changes = [
                 ("layout.marginsAndColumns", json!({"margins": wide(54.0, 72.0), "adjustLayout": true})),
-                ("layout.marginsAndColumns", json!({"margins": wide(inside.min(350.0), top.min(450.0)), "adjustLayout": true})),
+                ("layout.documentSetup", json!({"margins": wide(inside.min(350.0), top.min(450.0)), "adjustLayout": true})),
                 ("layout.documentSetup", json!({"width": 900, "height": 1100, "adjustLayout": true})),
                 ("layout.adjust", json!({"width": 500, "margins": wide(20.0, 30.0)})),
             ];
