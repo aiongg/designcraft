@@ -155,6 +155,7 @@ fn add(s: &mut Session, p: &Value) -> Result<Value> {
                 locked: false,
                 named: true,
                 hidden: false,
+                overprint: false,
             });
             names.push(label);
         }

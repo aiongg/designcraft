@@ -290,6 +290,7 @@ mod tests {
             locked: false,
             named: true,
             hidden: false,
+            overprint: false,
         });
     }
 

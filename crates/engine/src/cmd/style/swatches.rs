@@ -20,6 +20,7 @@ pub(super) fn create_swatch(s: &mut Session, p: &Value) -> Result<Value> {
             locked: false,
             named: true,
             hidden: false,
+            overprint: false,
         });
         Ok(json!({"name": name}))
     })
@@ -65,7 +66,7 @@ fn create_gradient_swatch(s: &mut Session, p: &Value, g: &Value) -> Result<Value
     let name = str_param(p, "name").unwrap_or("New Gradient Swatch").to_string();
     s.edit(|d, _| {
         let name = Styles::unique_name(|n| d.swatch(n).is_some(), &name);
-        d.swatches.push(Swatch { name: name.clone(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false });
+        d.swatches.push(Swatch { name: name.clone(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, overprint: false });
         Ok(json!({"name": name}))
     })
 }
@@ -525,6 +526,7 @@ mod swatch_options_tests {
                 locked: false,
                 named: true,
                 hidden: false,
+                overprint: false,
             });
             let st = d.styles_mut();
             if let Some(p) = st.para_mut(designcraft_doc::BASIC_PARAGRAPH) {

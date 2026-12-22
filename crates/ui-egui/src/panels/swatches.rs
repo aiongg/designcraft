@@ -3402,6 +3402,7 @@ mod ui223_swatches_rename_apply_tests {
                 locked: false,
                 named: true,
                 hidden: false,
+                overprint: false,
             });
             Ok(())
         })
