@@ -225,10 +225,26 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
     Ok(opts)
 }
 
+/// The refusal of an export whose pages are all on hidden spreads.
+pub(crate) fn all_hidden() -> EngineError {
+    EngineError::Other("export: every page of the range is on a hidden spread".into())
+}
+
+/// How many pages an export of `d` with `p` writes, and how many it leaves out on hidden spreads.
+pub(crate) fn page_counts(d: &designcraft_doc::Document, p: &Value) -> Result<(usize, usize)> {
+    let opts = options(p, d.page_count())?;
+    let asked = opts.pages.as_ref().map_or(d.page_count(), Vec::len);
+    if p.get("includeHiddenSpreads").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok((asked, 0));
+    }
+    let (_, skipped) = d.visible_pages(opts.pages.as_deref());
+    Ok((asked.saturating_sub(skipped), skipped))
+}
+
 /// The options `p` asks for in an export of `d`, without the pages on hidden spreads unless
 /// `includeHiddenSpreads` asks for them, and how many pages that left out. The range is resolved
 /// first, so it always counts every page of the document.
-pub(super) fn document_options(d: &designcraft_doc::Document, p: &Value) -> Result<(PdfOptions, usize)> {
+pub(crate) fn document_options(d: &designcraft_doc::Document, p: &Value) -> Result<(PdfOptions, usize)> {
     let mut opts = options(p, d.page_count())?;
     if p.get("includeHiddenSpreads").and_then(Value::as_bool).unwrap_or(false) {
         return Ok((opts, 0));
@@ -236,7 +252,7 @@ pub(super) fn document_options(d: &designcraft_doc::Document, p: &Value) -> Resu
     let (pages, skipped) = d.visible_pages(opts.pages.as_deref());
     if skipped > 0 {
         if pages.is_empty() {
-            return Err(EngineError::Other("export: every page of the range is on a hidden spread".into()));
+            return Err(all_hidden());
         }
         opts.pages = Some(pages);
     }

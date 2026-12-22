@@ -217,3 +217,21 @@ fn characters_a_chapter_draws_as_missing_glyph_boxes_are_warned_about_with_its_f
     assert_eq!(missing(&export(&mut s, json!({"pages": "4"})).0).len(), 1);
     assert!(missing(&export(&mut s, json!({"pages": "1-3,5"})).0).is_empty());
 }
+
+/// Pages on hidden spreads stay out of the book; a chapter with nothing else to show is left out alone.
+#[test]
+fn hidden_pages_stay_out_of_the_book() {
+    let (d, mut s) = book();
+    s.execute("file.open", &json!({"path": d.path().join("b.designcraft").to_string_lossy()})).unwrap();
+    let doc = std::sync::Arc::make_mut(&mut s.active_mut().unwrap().doc);
+    std::sync::Arc::make_mut(doc.spreads.last_mut().unwrap()).hidden = true;
+    s.execute("file.save", &json!({})).unwrap();
+    s.execute("file.close", &json!({})).unwrap();
+    // Page 5 of the book is the second page of its second chapter.
+    for (pages, written) in [("all", 4), ("3,5", 1)] {
+        let (r, pdf) = export(&mut s, json!({"pages": pages}));
+        assert_eq!((&r["pages"], &r["skippedHidden"]), (&json!(written), &json!(1)), "{pages}");
+        assert_eq!(designcraft_render::pdf_page_count(&pdf), Some(written));
+    }
+    assert!(s.execute("book.exportPdf", &json!({"pages": "5"})).unwrap_err().to_string().contains("hidden spread"));
+}
