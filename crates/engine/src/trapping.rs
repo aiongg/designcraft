@@ -212,13 +212,21 @@ impl PresetKind for TrapSettings {
         ]
     }
 
+    fn no_effect() -> Option<&'static str> {
+        (!AVAILABLE).then_some(UNAVAILABLE)
+    }
+
     fn document_delete_refusal(doc: &Document, name: &str) -> Option<String> {
-        let pages = assigned_pages(doc, name);
-        (!pages.is_empty()).then(|| in_use(name, &pages))
+        // Pages that name a built-in don't use what a damaged file stores under its name.
+        let pages = if is_builtin(name) { Vec::new() } else { assigned_pages(doc, name) };
+        (!pages.is_empty()).then(|| format!("{}; trap.presetDelete deletes it and takes a replacement", in_use(name, &pages)))
     }
 
     fn renamed_in_document(doc: &mut Document, from: &str, to: &str) {
-        rename_assigned(doc, from, to);
+        // As above: those pages keep the built-in.
+        if !is_builtin(from) {
+            rename_assigned(doc, from, to);
+        }
     }
 }
 
@@ -288,6 +296,11 @@ pub fn rows(doc: &Document) -> Vec<Row> {
         }
     }
     rows
+}
+
+/// How many presets of `doc` [`rows`] leaves out because this build can't read them.
+pub fn unreadable(doc: &Document) -> usize {
+    entries(doc).iter().filter(|e| !is_builtin(&e.name) && decode::<TrapSettings>(&e.settings).is_none()).count()
 }
 
 /// The presets of `doc` that no page uses, built-ins left out, in list order.
@@ -490,9 +503,9 @@ pub fn sheet_rect(settings: &DocSettings, spread: &Spread) -> Rect {
     [outset(settings.bleed), outset(settings.slug)].into_iter().flatten().fold(spread.bounds(), |sheet, r| sheet.union(r))
 }
 
-/// Why preset `name`, assigned to `pages`, can't be deleted without a replacement.
+/// That preset `name` is assigned to `pages`, so it can't be deleted without a replacement.
 pub fn in_use(name: &str, pages: &[usize]) -> String {
-    format!("preset \"{}\" is used by pages {}; give a replacement", name.trim(), page_list(pages))
+    format!("preset \"{}\" is used by pages {}", name.trim(), page_list(pages))
 }
 
 /// `3, 5-6` for the ascending positions 3, 5 and 6.

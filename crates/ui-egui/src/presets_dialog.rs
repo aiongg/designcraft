@@ -38,6 +38,9 @@ const PENDING_DELETE: &str = "_pendingDelete";
 /// Counts the openings: each one gets fresh list state (selection, scroll) under its own id.
 static OPENINGS: AtomicU64 = AtomicU64::new(0);
 
+/// [`designcraft_engine::trapping::UNAVAILABLE`] as a sentence.
+const NO_TRAPPING: &str = "Trapping isn't built into this version yet: trap presets change no output.";
+
 /// How a dialog changes a preset of a kind in its own dialog: `new` with nothing chosen, `edit` on the named user
 /// preset so its Save Preset replaces it, `copy` on the settings of a built-in's or a document's preset with a free
 /// name, so the copy exists only once the user saves it. A kind without one shows no New… or Edit….
@@ -110,10 +113,7 @@ fn new_trap_preset(app: &mut DesignApp) {
 }
 
 fn edit_trap_preset(app: &mut DesignApp, name: &str) {
-    match app.run("preset.get", json!({"kind": "trap", "name": name, "source": "user"})) {
-        Ok(r) => crate::dialogs::trap_forms::open_user(app, Some(name), name, Some(r["settings"].clone())),
-        Err(e) => report(app, e),
-    }
+    crate::dialogs::trap_forms::open_user(app, Some(name), name, None);
 }
 
 fn copy_trap_preset(app: &mut DesignApp, settings: &Value, name: &str) {
@@ -519,6 +519,7 @@ fn run_action(app: &mut DesignApp, kind: &'static dyn KindOps, action: Action, k
                 Ok(r) => {
                     let copy = r["name"].as_str().unwrap_or_default();
                     let message = tr(app, "Duplicated {name} as {copy}.").replace("{name}", &name).replace("{copy}", copy);
+                    let message = with_warning(&app.ui.language, message, &r);
                     report(app, message);
                 }
                 Err(e) => report(app, e),
@@ -531,12 +532,14 @@ fn run_action(app: &mut DesignApp, kind: &'static dyn KindOps, action: Action, k
             }
         }
         (Action::Embed, Some((source, name))) => match app.run("preset.embed", json!({"kind": id, "name": name, "source": source_word(source)})) {
-            Ok(_) => {
+            Ok(r) => {
                 let message = tr(app, "{name} is kept in the document.").replace("{name}", &name);
+                let message = with_warning(&app.ui.language, message, &r);
                 report(app, message);
             }
             Err(e) => report(app, e),
         },
+        (Action::Unembed, Some((_, name))) if asks_replacement(app, kind, &name) => {}
         (Action::Unembed, Some((_, name))) => match app.run("preset.unembed", json!({"kind": id, "name": name})) {
             Ok(_) => {
                 if let Some(d) = app.ui.dialog.as_mut().filter(|d| d.id == ID) {
@@ -565,7 +568,8 @@ fn rename(app: &mut DesignApp, kind: &'static dyn KindOps, key: &str, text: &str
                 set_selected(d, kind.id(), None);
             }
             let message = tr(app, "Renamed {name} to {newName}.").replace("{name}", name).replace("{newName}", renamed);
-            report(app, with_warning(message, &r));
+            let message = with_warning(&app.ui.language, message, &r);
+            report(app, message);
         }
         Err(e) => {
             forget_missing(app, kind);
@@ -574,9 +578,11 @@ fn rename(app: &mut DesignApp, kind: &'static dyn KindOps, key: &str, text: &str
     }
 }
 
-/// `message`, then the command's `warning` (what failed after the change was made), when there is one.
-fn with_warning(message: String, result: &Value) -> String {
+/// `message`, then the command's `warning`, when there is one: what failed after the change was made, or that this
+/// version does nothing with presets of the kind.
+fn with_warning(lang: &str, message: String, result: &Value) -> String {
     match result["warning"].as_str() {
+        Some(designcraft_engine::trapping::UNAVAILABLE) => format!("{message} {}", crate::i18n::tr(lang, NO_TRAPPING)),
         Some(warning) => format!("{message} {warning}"),
         None => message,
     }
@@ -594,6 +600,12 @@ fn forget_missing(app: &mut DesignApp, kind: &'static dyn KindOps) {
     }
 }
 
+/// Before the document's preset `name` goes: a trap preset that pages use needs a replacement, which its own dialog
+/// asks for. Whether that dialog opened, in place of the manager.
+fn asks_replacement(app: &mut DesignApp, kind: &'static dyn KindOps, name: &str) -> bool {
+    kind.id() == "trap" && crate::dialogs::trap_forms::in_use(app, name) && crate::dialogs::trap_forms::open_delete(app, &[name.to_owned()]).is_ok()
+}
+
 /// The pattern's Delete on the row `key`: a document's preset goes at once (its delete can be undone), a user preset
 /// waits for the confirmation, a built-in is refused.
 fn ask_delete(d: &mut Dialog, kind: &'static dyn KindOps, key: String, steps: &mut Steps) {
@@ -608,12 +620,8 @@ fn ask_delete(d: &mut Dialog, kind: &'static dyn KindOps, key: String, steps: &m
         Some((Source::BuiltIn, _)) => steps.push(Box::new(|app: &mut DesignApp| say(app, "Built-in presets can't be deleted."))),
         Some((Source::Document, name)) => {
             let names = vec![name.to_owned()];
-            let trap = kind.id() == "trap";
             steps.push(Box::new(move |app: &mut DesignApp| {
-                // Pages that use a trap preset need another one: its own dialog asks which.
-                if trap && names.iter().any(|name| crate::dialogs::trap_forms::in_use(app, name)) {
-                    let _ = crate::dialogs::trap_forms::open_delete(app, &names);
-                } else {
+                if !names.iter().any(|name| asks_replacement(app, kind, name)) {
                     delete(app, kind, Source::Document, &names);
                 }
             }));
@@ -674,7 +682,8 @@ fn delete(app: &mut DesignApp, kind: &'static dyn KindOps, source: Source, names
                 ([name], _) => tr(app, "Deleted {name}.").replace("{name}", name),
                 _ => tr(app, "Deleted {n} presets.").replace("{n}", &names.len().to_string()),
             };
-            report(app, with_warning(message, &r));
+            let message = with_warning(&app.ui.language, message, &r);
+            report(app, message);
         }
         Err(e) => {
             forget_missing(app, kind);
@@ -732,7 +741,7 @@ pub(crate) fn import_delivered(app: &mut DesignApp, kind: &str, name: &str, byte
 fn import_with(app: &mut DesignApp, params: Value) -> Result<Value, String> {
     match app.run("preset.import", params) {
         Ok(r) => {
-            let message = import_summary(&app.ui.language, &r);
+            let message = with_warning(&app.ui.language, import_summary(&app.ui.language, &r), &r);
             report(app, message);
             Ok(r)
         }

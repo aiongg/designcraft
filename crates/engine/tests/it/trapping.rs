@@ -1,5 +1,6 @@
 //! Trap presets of a document: edits are one undo step each, the built-ins keep their names, and
 //! loading takes the presets of another file without the damage a bad one could do.
+use designcraft_doc::presets::PresetEntry;
 use designcraft_engine::Session;
 use designcraft_engine::cmd::{base64_encode, file_bytes};
 use serde_json::{Value, json};
@@ -42,6 +43,26 @@ fn refused(s: &mut Session, calls: &[(&str, Value)]) {
 /// The document as a file, for a load.
 fn as_file(s: &Session) -> String {
     base64_encode(&file_bytes(&s.doc().unwrap().doc).unwrap())
+}
+
+fn entry(name: &str, settings: Value) -> PresetEntry {
+    PresetEntry { name: name.to_owned(), settings }
+}
+
+/// An opened document that holds exactly the trap entries `entries`, as a newer build or a damaged
+/// file may have them.
+fn holding(entries: Vec<PresetEntry>) -> Session {
+    let mut s = new_document();
+    let mut doc = (*s.doc().unwrap().doc).clone();
+    doc.presets.0.insert("trap".to_owned(), entries);
+    let file = base64_encode(&file_bytes(&doc).unwrap());
+    run(&mut s, "file.openBytes", json!({"name": "Holding.designcraft", "base64": file}));
+    s
+}
+
+/// Settings this build can't read.
+fn newer() -> Value {
+    json!({"joinStyle": "fromTheFuture", "step": 33.0})
 }
 
 /// Saving an existing preset changes the settings it names and no other, as one undo step, and
@@ -170,37 +191,117 @@ fn a_load_takes_the_presets_of_another_document() {
     );
 }
 
-/// An entry this build can't read, as a newer one may write, keeps its place: the document opens,
-/// lists don't show it, and no save, copy or load writes over it. `[Default]` falls back to the
-/// built-in settings.
+/// An entry this build can't read keeps its place: the document opens, the list doesn't show it, and
+/// no save, embed or load writes over it. `[Default]` falls back to the built-in settings.
 #[test]
 fn an_unreadable_preset_is_never_written_over() {
-    let mut s = new_document();
-    run(&mut s, "trap.presetSave", json!({"name": "Coated"}));
-    run(&mut s, "trap.presetSave", json!({"name": "[Default]", "settings": {"step": 20}}));
-    let mut doc = (*s.doc().unwrap().doc).clone();
-    for entry in doc.presets.0.get_mut("trap").unwrap() {
-        entry.settings["joinStyle"] = json!("fromTheFuture");
-    }
-    let held = doc.presets.clone();
-    let file = base64_encode(&file_bytes(&doc).unwrap());
-    run(&mut s, "file.openBytes", json!({"name": "Newer.designcraft", "base64": file}));
-
+    let held = [entry("Coated", newer()), entry("[Default]", newer())];
+    let mut s = holding(held.to_vec());
     let shown = rows(&mut s);
     assert!(shown.iter().all(|r| r["source"] == "builtIn"), "{shown:?}");
     assert_eq!(shown[0]["settings"], shown[1]["settings"]);
     assert_eq!((&shown[0]["unreadable"], shown[0].get("overridden")), (&json!(true), None));
+    run(&mut s, "preset.save", json!({"kind": "trap", "name": "Coated", "settings": {"step": 20}}));
     refused(
         &mut s,
         &[
             ("trap.presetSave", json!({"name": "coated", "settings": {"step": 20}})),
             ("trap.presetSave", json!({"name": "[Default]", "settings": {"step": 20}})),
             ("preset.save", json!({"kind": "trap", "into": "document", "name": "Coated", "settings": {}})),
+            ("preset.embed", json!({"kind": "trap", "name": "Coated"})),
         ],
     );
     let mut other = new_document();
     run(&mut other, "trap.presetSave", json!({"name": "Coated"}));
     run(&mut s, "trap.presetLoad", json!({"base64": as_file(&other), "onConflict": "replace"}));
     let now = &s.doc().unwrap().doc.presets;
-    assert!(held.get("trap").iter().all(|e| now.get("trap").contains(e)));
+    assert!(held.iter().all(|e| now.get("trap").contains(e)));
+}
+
+/// A dry run changes nothing and names what the load then renames, replaces or skips, whatever the
+/// rule: a name the document has with other settings or for a preset it can't read, not one that
+/// comes with the same settings or can't be read itself. Skip adds nothing for such a name.
+#[test]
+fn a_dry_run_names_what_the_load_meets() {
+    let from = holding(vec![
+        entry("same", json!({"step": 20.0})),
+        entry("OTHER", json!({"step": 30.0})),
+        entry("Held", json!({"step": 30.0})),
+        entry("Broken", newer()),
+        entry("New", json!({"step": 30.0})),
+    ]);
+    let file = as_file(&from);
+    for on in ["rename", "replace", "skip"] {
+        let known = |name: &str| entry(name, json!({"step": 20.0}));
+        let mut s = holding(vec![known("Same"), known("Other"), entry("Held", newer()), known("Broken")]);
+        let (at, before) = (steps(&s), rows(&mut s).len());
+        let asked = run(&mut s, "trap.presetLoad", json!({"base64": file, "dryRun": true}));
+        assert_eq!((steps(&s), rows(&mut s).len()), (at, before), "{on}");
+        let r = run(&mut s, "trap.presetLoad", json!({"base64": file, "onConflict": on}));
+        let from = |v: &Value| v.get("from").unwrap_or(v).clone();
+        let met: Vec<Value> = ["replaced", "renamed", "skipped"].iter().flat_map(|k| r[*k].as_array().unwrap().iter().map(from)).collect();
+        let asked = asked["conflicts"].as_array().unwrap();
+        assert!(!asked.is_empty() && asked.len() == met.len() && asked.iter().all(|n| met.contains(n)), "{on}: {asked:?} {r}");
+        if on == "skip" {
+            assert_eq!(rows(&mut s).len(), before + 1, "only New comes: {r}");
+        }
+    }
+}
+
+/// A damaged file can hold several entries of one name, or one under a built-in's. A reset, a delete
+/// and a rename leave none behind that takes the place of the first, and the pages that aren't
+/// trapped stay so when a stray `[No Trap Preset]` entry is renamed.
+#[test]
+fn damaged_entries_go_with_their_name() {
+    let twice = |a: &str, b: &str| vec![entry(a, json!({"step": 20.0})), entry(b, json!({"step": 30.0}))];
+    let mut s = holding(twice("[Default]", "[DEFAULT]"));
+    run(&mut s, "trap.presetReset", json!({}));
+    assert_eq!(settings(&mut s, "[Default]"), settings(&mut s, "[No Trap Preset]"));
+
+    for (id, params, left) in [
+        ("trap.presetDelete", json!({"names": ["Web"]}), None),
+        ("trap.presetSave", json!({"name": "Web", "newName": "Print"}), Some("Print")),
+        ("preset.rename", json!({"kind": "trap", "source": "document", "name": "Web", "newName": "Print"}), Some("Print")),
+    ] {
+        let mut s = holding(twice("Web", "WEB"));
+        run(&mut s, id, params);
+        assert_eq!(names(&mut s).get(2).map(String::as_str), left, "{id}");
+        assert!(names(&mut s).len() <= 3, "{id}");
+    }
+
+    let mut s = holding(vec![entry("[No Trap Preset]", json!({"step": 20.0}))]);
+    run(&mut s, "trap.assign", json!({"preset": "[No Trap Preset]", "pages": "all"}));
+    let page = |s: &Session| s.doc().unwrap().doc.page(0).unwrap().trap_preset.clone();
+    let before = page(&s);
+    run(&mut s, "preset.rename", json!({"kind": "trap", "source": "document", "name": "[No Trap Preset]", "newName": "Mine"}));
+    assert_eq!(page(&s), before);
+}
+
+/// The shared commands can't give a used preset's pages another one, so their refusal names the
+/// command that can.
+#[test]
+fn a_used_preset_is_refused_with_the_command_that_deletes_it() {
+    let mut s = new_document();
+    run(&mut s, "trap.presetSave", json!({"name": "Coated"}));
+    run(&mut s, "trap.assign", json!({"preset": "Coated", "pages": "all"}));
+    for (id, params) in [
+        ("preset.unembed", json!({"kind": "trap", "name": "Coated"})),
+        ("preset.delete", json!({"kind": "trap", "source": "document", "names": ["Coated"]})),
+    ] {
+        let why = s.execute(id, &params).unwrap_err().to_string();
+        assert!(why.contains("trap.presetDelete"), "{id}: {why}");
+    }
+}
+
+/// A save as IDML that would drop the document's presets counts them and is refused.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_idml_save_is_refused_while_it_would_drop_presets() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Traps.idml");
+    let mut s = new_document();
+    run(&mut s, "trap.presetSave", json!({"name": "Coated"}));
+    assert_eq!(run(&mut s, "file.idmlLosses", json!({}))["presets"], 1);
+    assert!(s.execute("file.saveAs", &json!({"path": path.to_str().unwrap()})).is_err());
+    assert!(!path.exists());
 }

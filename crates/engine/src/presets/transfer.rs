@@ -105,7 +105,16 @@ pub(super) fn import<T: PresetKind>(s: &mut Session, cmd: &str, incoming: Incomi
         Source::User => {}
     }
     let mut report = Imported { kind: T::ID, ..Imported::default() };
-    let entries = match incoming {
+    let entries = read::<T>(s, cmd, incoming, &mut report)?;
+    match into {
+        Source::Document => import_into_document::<T>(s, cmd, entries, on_conflict, report, false),
+        _ => import_into_user::<T>(s, cmd, entries, on_conflict, report),
+    }
+}
+
+/// The presets of `incoming`, checked; `report` takes those of a document that can't be read.
+fn read<T: PresetKind>(s: &Session, cmd: &str, incoming: Incoming<'_>, report: &mut Imported) -> Result<Vec<(String, T)>> {
+    Ok(match incoming {
         Incoming::File { name, bytes } => vec![read_file::<T>(s, cmd, name, bytes)?],
         Incoming::Entries(list) => list
             .iter()
@@ -117,11 +126,7 @@ pub(super) fn import<T: PresetKind>(s: &mut Session, cmd: &str, incoming: Incomi
                 }
             })
             .collect(),
-    };
-    match into {
-        Source::Document => import_into_document::<T>(s, cmd, entries, on_conflict, report),
-        _ => import_into_user::<T>(s, cmd, entries, on_conflict, report),
-    }
+    })
 }
 
 /// A preset file as a name (the file name's stem) and checked settings.
@@ -157,8 +162,9 @@ fn entry<T: PresetKind>(e: &PresetEntry) -> std::result::Result<(String, T), Str
 ///
 /// `current(name)` is the target's preset of that name: `None` when there is none, `Some(None)`
 /// when it can't be read as the kind. `reserved(name)`: the target refuses the name (a built-in's,
-/// one in square brackets). An entry meeting a reserved name or a preset that can't be read (it
-/// may come from a newer DesignCraft) always takes another name. Two entries with one name: the
+/// one in square brackets). An entry meeting a reserved name always takes another name. A preset that
+/// can't be read may come from a newer DesignCraft and is never replaced: an entry meeting it is
+/// skipped by [`OnConflict::Skip`] and takes another name otherwise. Two entries with one name: the
 /// second meets the first as a conflict.
 fn plan<T: PresetKind>(
     entries: Vec<(String, T)>,
@@ -178,8 +184,9 @@ fn plan<T: PresetKind>(
     };
     for (name, value) in entries {
         let planned = index.get(&name.to_lowercase()).copied();
+        let is_reserved = reserved(&name);
         let existing = match planned {
-            _ if reserved(&name) => Some(None),
+            _ if is_reserved => Some(None),
             Some(i) => writes.get(i).map(|(_, v)| Some(v.clone())),
             None => current(&name),
         };
@@ -191,6 +198,7 @@ fn plan<T: PresetKind>(
         match (existing, on_conflict) {
             (Some(v), _) if same_settings(&v, &value, &name) => report.unchanged.push(name),
             (Some(_), OnConflict::Skip) => report.skipped.push(name),
+            (None, OnConflict::Skip) if !is_reserved => report.skipped.push(name),
             (Some(_), OnConflict::Replace) => {
                 report.replaced.push(name.clone());
                 // A replaced slot keeps its key: the new name differs from the old one in case at most.
@@ -251,12 +259,27 @@ fn import_into_user<T: PresetKind>(
     }
 }
 
+/// The names an import of `incoming` into the active document would meet there with other settings,
+/// each once.
+pub(super) fn conflicts<T: PresetKind>(s: &mut Session, cmd: &str, incoming: Incoming<'_>) -> Result<Vec<String>> {
+    let mut report = Imported::default();
+    let entries = read::<T>(s, cmd, incoming, &mut report)?;
+    // What Skip leaves out is what the import meets. An entry that only meets an earlier one of the
+    // same import is no conflict with the document.
+    let mut skipped = import_into_document::<T>(s, cmd, entries, OnConflict::Skip, report, true)?.skipped;
+    let mut held: std::collections::HashSet<String> = doc_entries(s, T::ID).iter().map(|e| e.name.trim().to_lowercase()).collect();
+    skipped.retain(|name| held.remove(&name.to_lowercase()));
+    Ok(skipped)
+}
+
+/// `dry_run` stops before the edit, with the report of what it would do.
 fn import_into_document<T: PresetKind>(
     s: &mut Session,
     cmd: &str,
     entries: Vec<(String, T)>,
     on_conflict: OnConflict,
     mut report: Imported,
+    dry_run: bool,
 ) -> Result<Imported> {
     let list = doc_entries(s, T::ID).to_vec();
     // The first entry of each name ignoring case, as `same_name` compares them.
@@ -266,7 +289,7 @@ fn import_into_document<T: PresetKind>(
     }
     let current = |n: &str| by_name.get(&n.to_lowercase()).map(|e| decode::<T>(&e.settings));
     let writes = plan::<T>(entries, on_conflict, &mut report, &current, &|n: &str| document_name::<T>(n).is_err());
-    if writes.is_empty() {
+    if writes.is_empty() || dry_run {
         return Ok(report);
     }
     let mut put = Vec::with_capacity(writes.len());
@@ -287,6 +310,16 @@ fn import_into_document<T: PresetKind>(
 
 // ---------- embedding ----------
 
+/// The active document's entry `name`, which a write of that name replaces, with its settings. One
+/// this build can't read is refused: it may come from a newer DesignCraft and is never replaced.
+fn replaceable<'a, T: PresetKind>(s: &'a Session, cmd: &str, name: &str) -> Result<Option<(&'a PresetEntry, T)>> {
+    let Some(e) = doc_entries(s, T::ID).iter().find(|e| same_name(&e.name, name)) else { return Ok(None) };
+    match decode::<T>(&e.settings) {
+        Some(held) => Ok(Some((e, held))),
+        None => Err(bad(cmd, format!("the document's preset `{}` can't be read; it may come from a newer DesignCraft", e.name))),
+    }
+}
+
 pub(super) fn save_in_document<T: PresetKind>(s: &mut Session, cmd: &str, name: &str, mut value: T, replace: bool) -> Result<String> {
     if !T::TRAVELS {
         return Err(bad(cmd, cant_travel::<T>()));
@@ -296,10 +329,7 @@ pub(super) fn save_in_document<T: PresetKind>(s: &mut Session, cmd: &str, name: 
     value.set_name(&name);
     let settings = serde_json::to_value(&value).map_err(|e| bad(cmd, e.to_string()))?;
     s.doc()?;
-    if let Some(e) = doc_entries(s, T::ID).iter().find(|e| same_name(&e.name, &name)) {
-        let Some(held) = decode::<T>(&e.settings) else {
-            return Err(bad(cmd, format!("the document's preset `{}` can't be read; it may come from a newer DesignCraft", e.name)));
-        };
+    if let Some((e, held)) = replaceable::<T>(s, cmd, &name)? {
         if !replace {
             return Err(bad(cmd, format!("the document has a preset named `{}`", e.name)));
         }
@@ -337,6 +367,7 @@ pub(super) fn embed<T: PresetKind>(s: &mut Session, cmd: &str, name: &str, sourc
     if doc_entries(s, T::ID).contains(&entry) {
         return Ok(stored);
     }
+    replaceable::<T>(s, cmd, &stored)?;
     s.edit(|d, _| {
         d.presets.put(T::ID, entry);
         Ok(())

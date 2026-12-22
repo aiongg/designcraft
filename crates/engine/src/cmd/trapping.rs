@@ -25,10 +25,15 @@ const LOAD: &str = "trap.presetLoad";
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(query "trap.status", "Trapping Status", [], None,
-        "{} → {engine: none|builtIn (what traps separated output: `none` means trap presets are saved but change no output), presets: how many the active document has of its own}",
+        "{} → {engine: none|builtIn (what traps separated output: `none` means trap presets are saved but change no output), presets: how many the active document has of its own, unreadable?: how many more it holds that this version can't read}",
         always, |s, _| {
             let presets = s.active().map_or(0, |st| trapping::rows(&st.doc).iter().filter(|r| !r.built_in).count());
-            Ok(json!({"engine": if trapping::AVAILABLE { "builtIn" } else { "none" }, "presets": presets}))
+            let unreadable = s.active().map_or(0, |st| trapping::unreadable(&st.doc));
+            let mut status = json!({"engine": if trapping::AVAILABLE { "builtIn" } else { "none" }, "presets": presets});
+            if unreadable > 0 {
+                status["unreadable"] = json!(unreadable);
+            }
+            Ok(status)
         }),
         cmd!(query "trap.presets", "Trap Presets", [], None,
         "{} → [{name, source: builtIn|document, overridden?: true (the document has its own settings for `[Default]`), unreadable?: true (it has some that this version can't read, so `settings` are the built-in ones; trap.presetReset removes them), used: how many pages it is assigned to, summary: [text], settings}]: `[Default]`, `[No Trap Preset]`, then the document's trap presets",
@@ -71,7 +76,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Load Trap Presets",
             [],
             None,
-            "{path?|base64?, name? (the file name; a preset file's stem names its preset), onConflict?: rename|replace|skip = rename, dryRun?: bool} → {kind, added, replaced, renamed: [{from, to}], skipped, unchanged, errors: [{name, message}], warnings?}: adds the trap presets a DesignCraft document keeps, or the one in a preset file (.json), to the active document. The built-ins aren't loaded: a document's own `[Default]` is skipped, and a warning says so. IDML trap presets aren't read. `dryRun: true` loads nothing and returns {conflicts: [names]}, the names the active document has with other settings",
+            "{path?|base64?, name? (the file name; a preset file's stem names its preset), onConflict?: rename|replace|skip = rename, dryRun?: bool} → {kind, added, replaced, renamed: [{from, to}], skipped, unchanged, errors: [{name, message}], warnings?}: adds the trap presets a DesignCraft document keeps, or the one in a preset file (.json), to the active document. The built-ins aren't loaded: a document's own `[Default]` is skipped, and a warning says so. IDML trap presets aren't read. A preset of the document that this version can't read is never replaced: the incoming one takes another name, or is left out with `skip`. `dryRun: true` loads nothing and returns {conflicts: [names]}, the names the active document has with other settings",
             has_doc,
             load
         ),
@@ -178,10 +183,7 @@ fn put(s: &mut Session, cmd: &str, from: Option<&str>, name: &str, settings: &Tr
     let settings = serde_json::to_value(settings).map_err(|e| bad(cmd, e.to_string()))?;
     s.edit(|d, _| {
         if let Some(from) = from.filter(|from| *from != name) {
-            let entry = d.presets.0.get_mut(TrapSettings::ID).and_then(|list| list.iter_mut().find(|e| same_name(&e.name, from)));
-            if let Some(entry) = entry {
-                entry.name = name.to_owned();
-            }
+            d.presets.rename(TrapSettings::ID, from, name);
             trapping::rename_assigned(d, from, name);
         }
         d.presets.put(TrapSettings::ID, PresetEntry { name: name.to_owned(), settings });
@@ -282,7 +284,7 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     if replacement.is_none()
         && let Some((name, pages)) = names.iter().map(|n| (n, trapping::assigned_pages(doc, n))).find(|(_, pages)| !pages.is_empty())
     {
-        return Err(bad(DELETE, trapping::in_use(name, &pages)));
+        return Err(bad(DELETE, format!("{}; give a `replacement`", trapping::in_use(name, &pages))));
     }
     let reassigned = s.edit(|d, _| {
         let mut reassigned = 0;
@@ -302,14 +304,6 @@ const IDML: &str = "IDML trap presets aren't read";
 
 fn idml_name(name: &str) -> bool {
     std::path::Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("idml"))
-}
-
-/// Whether `doc` has a preset `name` with other settings than the incoming ones.
-fn taken(doc: &Document, name: &str, incoming: &Value) -> bool {
-    trapping::entry(doc, name).is_some_and(|e| match (decode::<TrapSettings>(&e.settings), decode::<TrapSettings>(incoming)) {
-        (Some(held), Some(incoming)) => held != incoming,
-        _ => true,
-    })
 }
 
 fn load(s: &mut Session, p: &Value) -> Result<Value> {
@@ -333,9 +327,7 @@ fn load(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(LOAD, "No trap presets in that file"));
         }
         if dry_run {
-            let doc = &s.doc()?.doc;
-            let taken = own.iter().filter(|e| taken(doc, &e.name, &e.settings)).map(|e| e.name.clone());
-            return Ok(json!({"conflicts": taken.collect::<Vec<_>>()}));
+            return Ok(json!({"conflicts": kind.conflicts(s, LOAD, Incoming::Entries(&own))?}));
         }
         left_out.extend(builtins.into_iter().map(|e| e.name));
         kind.import(s, LOAD, Incoming::Entries(&own), on_conflict, Source::Document)?
@@ -343,10 +335,9 @@ fn load(s: &mut Session, p: &Value) -> Result<Value> {
         check_preset_file(LOAD, &file_name, &bytes)?;
         let stem = std::path::Path::new(&file_name).file_stem().and_then(|n| n.to_str()).unwrap_or_default();
         if dry_run {
-            // The load says what is wrong with a file that holds no preset.
-            let settings = serde_json::from_slice(&bytes).unwrap_or_default();
-            let taken = !trapping::is_builtin(stem) && taken(&s.doc()?.doc, stem, &settings);
-            return Ok(json!({"conflicts": if taken { vec![stem.trim()] } else { Vec::new() }}));
+            let own = !trapping::is_builtin(stem);
+            let conflicts = if own { kind.conflicts(s, LOAD, Incoming::File { name: &file_name, bytes: &bytes })? } else { Vec::new() };
+            return Ok(json!({"conflicts": conflicts}));
         }
         if trapping::is_builtin(stem) {
             left_out.push(stem.trim().to_owned());
