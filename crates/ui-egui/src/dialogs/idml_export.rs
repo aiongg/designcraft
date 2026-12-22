@@ -4,14 +4,17 @@
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::contract::{
-    Bind, Gap, Politeness, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, announce,
+    Bind, Entry, Gap, Politeness, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, announce,
 };
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::list::{List, ListRow};
+use craft_ui_widgets::pickers::Select;
+use designcraft_idml::version::ExportVersion;
 use egui::Ui;
 use serde_json::{Value, json};
 
+use super::frame_forms::field;
 use super::framework::{Form, idml_loss_lines};
 use super::link_forms::Names;
 use crate::DesignApp;
@@ -42,20 +45,47 @@ pub(crate) fn title(d: &Dialog) -> &'static str {
 
 /// File › Export › IDML: the options, then the file.
 pub fn open_idml_export(app: &mut DesignApp) {
-    app.ui.dialog = Some(Dialog::new(OPTIONS, json!({"embedImages": app.ui.idml_embed_images})));
+    app.ui.dialog = Some(Dialog::new(OPTIONS, json!({"compatibility": app.ui.idml_compatibility, "embedImages": app.ui.idml_embed_images})));
 }
 
 /// Book panel › Export Book to IDML: the options, then the folder. `documents`: the indices of the
 /// documents, the whole book without them.
 pub(crate) fn open_book_idml_export(app: &mut DesignApp, documents: Option<Vec<usize>>) {
-    app.ui.dialog = Some(Dialog::new(OPTIONS, json!({"embedImages": app.ui.idml_embed_images, "book": true, "documents": documents})));
+    app.ui.dialog = Some(Dialog::new(
+        OPTIONS,
+        json!({"compatibility": app.ui.idml_compatibility, "embedImages": app.ui.idml_embed_images, "book": true, "documents": documents}),
+    ));
 }
 
 fn options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
-    let label = crate::i18n::tr(&app.ui.language, "Embed Images").to_owned();
-    let note = crate::i18n::tr(&app.ui.language, "Without it, the file links to the images where they are now.").to_owned();
+    let lang = app.ui.language.clone();
+    let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
+    let label = tr("Embed Images");
+    let current = ExportVersion::default();
+    let versions: Vec<Entry<String>> = std::iter::once(Entry::new("current".to_owned(), tr("Current ({n})").replace("{n}", current.as_str())))
+        .chain(ExportVersion::ALL.iter().rev().filter(|v| **v != current).map(|v| Entry::new(v.to_string(), v.to_string())))
+        .collect();
+    let picked = d.s("compatibility");
+    let version = ExportVersion::parse(&picked).unwrap_or_default();
+    let mut reads = tr("For applications that read IDML version {n} and later.").replace("{n}", version.as_str());
+    if version != current {
+        reads = format!("{reads} {}", tr("What that version lacks is left out and listed after the export."));
+    }
+    let note = tr("Without it, the file links to the images where they are now.");
     let status = d.s("status");
     Stack::new().id_salt("idml_export").fill_width().show(ui, |ui, _| {
+        let caption = tr("Compatibility:");
+        field(ui, &caption, "idml_compatibility", |ui| {
+            let out = Select::new(caption.clone(), Bind::given(picked.clone()), &versions)
+                .keeps_name(true)
+                .id_salt("idml_compatibility")
+                .description(reads.clone())
+                .show(ui);
+            if let Some(next) = out.events.committed().cloned() {
+                d.fields.insert("compatibility".into(), json!(next));
+            }
+        });
+        Text::new(reads.clone()).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
         let mut on = d.b("embedImages");
         for event in Checkbox::new(Bind::given(on)).label(label.clone()).id_salt("idml_embed_images").show(ui).events {
             event.apply(&mut on);
@@ -74,8 +104,9 @@ pub(crate) fn confirm(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         return app.run("app.saveDialog", json!({}));
     }
     app.ui.idml_embed_images = d.b("embedImages");
+    app.ui.idml_compatibility = d.s("compatibility");
     if d.b("book") {
-        let mut params = json!({"embedImages": d.b("embedImages")});
+        let mut params = json!({"compatibility": d.s("compatibility"), "embedImages": d.b("embedImages")});
         if let Some(documents) = d.fields.get("documents").filter(|v| v.is_array()) {
             params["documents"] = documents.clone();
         }
@@ -88,7 +119,7 @@ pub(crate) fn confirm(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         }
         app.hand_over_export(crate::export_jobs::ExportRequest {
             command: "file.exportIdml",
-            params: json!({"embedImages": d.b("embedImages"), "allowLoss": true}),
+            params: json!({"compatibility": d.s("compatibility"), "embedImages": d.b("embedImages"), "allowLoss": true}),
             extension: "idml",
             dialog: Some(d),
             files: None,
@@ -273,7 +304,7 @@ mod tests {
         let exports = |app: &DesignApp| app.session.journal.iter().filter(|c| c.0 == "file.exportIdml").count();
         app.run("app.exportIdml", json!({})).unwrap();
         let options = app.ui.dialog.take().unwrap();
-        assert!(options.id == OPTIONS && options.b("embedImages"));
+        assert!(options.id == OPTIONS && options.b("embedImages") && options.s("compatibility") == "current");
         confirm(&mut app, options).unwrap();
         let asked = app.ui.dialog.clone().unwrap();
         assert_eq!((asked.id.as_str(), &asked.fields["hyphenationExceptions"]), (LOSS, &json!(1)));

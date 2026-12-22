@@ -66,6 +66,11 @@ layer survive interchange; literal XML and round-trip tests are in
 `crates/idml/src/tests/liquid_guides.rs`. Object liquid pins and resize constraints remain unmapped
 (#872); this is not full liquid-layout interchange support.
 
+`compatibility` writes a file for an older IDML version (14.0, 12.0, 10.0, 8.0, 6.0). Features that a published
+document dates later are left out with every reference to them, and named in the warnings; text never is: the version
+goes up instead. Names no source dates are written for every version, so an old application may still refuse a file. The
+table and its sources are in `crates/idml/src/version.rs`.
+
 IDML can't hold everything a document has. `file.idmlLosses` counts editorial notes, endnotes (kept as plain text),
 hyphenation exceptions, colour profiles, output settings, ink settings without a swatch, removed words, Compose Using,
 bookmarks and Script Labels; an export or a save as IDML that would lose any of them is refused without `allowLoss`.

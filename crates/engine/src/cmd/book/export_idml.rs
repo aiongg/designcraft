@@ -19,6 +19,11 @@ pub(super) fn export_idml(s: &Session, p: &Value) -> Result<Value> {
     let flag = |key: &str| p.get(key).and_then(Value::as_bool);
     let dir = str_param(p, "dir").filter(|d| !d.trim().is_empty()).ok_or_else(|| bad(ID, "missing `dir`, the folder for the files"))?;
     crate::file_access::check_write(Path::new(dir)).map_err(EngineError::Other)?;
+    let opts = designcraft_idml::ExportOptions {
+        embed_images: flag("embedImages").unwrap_or(true),
+        version: crate::cmd::interchange::idml_version(ID, p)?,
+        ..Default::default()
+    };
     let (documents, files) = planned(s, p, Path::new(dir))?;
     let b = s.book.as_ref().ok_or_else(no_book)?;
     within_batch_limit(documents.len(), ID)?;
@@ -39,7 +44,6 @@ pub(super) fn export_idml(s: &Session, p: &Value) -> Result<Value> {
     if b.numbering_needs_update {
         warnings.push("Numbering is out of date; update it first so the page numbers in the files are right".to_string());
     }
-    let opts = designcraft_idml::ExportOptions { embed_images: flag("embedImages").unwrap_or(true), ..Default::default() };
     let mut staged = Vec::with_capacity(files.len());
     let mut written = Vec::with_capacity(files.len());
     // One document in memory at a time.
@@ -60,15 +64,16 @@ pub(super) fn export_idml(s: &Session, p: &Value) -> Result<Value> {
         if !lost.is_empty() && flag("allowLoss") != Some(true) {
             return Err(bad(ID, format!("{name}: {}; pass allowLoss to export anyway", idml_losses_text(&lost))));
         }
-        let (bytes, notes) = crate::cmd::interchange::idml_bytes(&d, &opts).map_err(|e| EngineError::Other(format!("{name}: {e}")))?;
+        let exported = crate::cmd::interchange::write_idml(&d, &opts, true).map_err(|e| EngineError::Other(format!("{name}: {e}")))?;
         crate::file_access::check_write(file).map_err(EngineError::Other)?;
-        staged.push(Staged::file(file, &bytes).map_err(EngineError::Other)?);
+        staged.push(Staged::file(file, &exported.bytes).map_err(EngineError::Other)?);
         written.push(json!({
             "document": name,
             "index": index,
             "path": file.to_string_lossy(),
-            "bytes": bytes.len(),
-            "warnings": notes,
+            "bytes": exported.bytes.len(),
+            "targetVersion": exported.version.as_str(),
+            "warnings": exported.warnings,
             "losses": idml_losses_json(&lost),
         }));
     }

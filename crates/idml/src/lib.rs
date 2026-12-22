@@ -67,7 +67,7 @@ mod tests;
 pub use check::{Checked, Problem, ProblemKind, check};
 pub use craft_idml::is_idml;
 pub use craft_idml::value::{base64_decode, base64_encode};
-pub use export::{ExportOptions, export_idml, export_idml_report, export_idml_steps, export_idml_with};
+pub use export::{ExportOptions, Exported, export_idml, export_idml_report, export_idml_steps, export_idml_with};
 pub use import::{
     GlyphChar, Imported, import_idml, import_idml_linked, import_idml_report, import_idml_report_with_fonts, import_idml_report_with_previews,
     import_idml_with,
@@ -205,7 +205,7 @@ pub(crate) fn unwritten_ink_settings(d: &designcraft_doc::Document) -> usize {
 
 /// The IDML package mimetype (content of the first, stored `mimetype` entry).
 pub const MIMETYPE: &str = craft_idml::MIMETYPE;
-/// The DOM version written to every part.
+/// The DOM version of the current version ([`version::ExportVersion`]), written to every part.
 pub const DOM_VERSION: &str = craft_idml::DOM_VERSION;
 
 #[derive(Debug, thiserror::Error)]

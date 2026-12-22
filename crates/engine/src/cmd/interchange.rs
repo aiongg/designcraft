@@ -19,7 +19,7 @@ mod round_trip;
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(query "file.exportIdml", "Export IDML…", [], None,
-            "{path?, background?: bool (see file.export), embedImages?: true, allowLoss?, validate?} — writes an IDML package to `path` → {path, bytes, targetVersion: the DOM version written, losses (as file.idmlLosses), warnings?, problems?}, or returns {base64, …} without a path. Refused when IDML can't keep some of the document (see file.idmlLosses) unless allowLoss. `validate` runs file.idmlCheck's check on the result: its findings are in `problems` and `warnings` and don't stop the export. `warnings` names each image written as a link because the embedded-image limit was reached, and each Bounding Box crop of a PDF that can't be read, written with only its size, and says when hyphenation exceptions are not written. An own-file path refuses with onDiskChanged if the disk contents changed, or diskVersionUnavailable when verification is unavailable; use a different path to keep the edits",
+            "{path?, background?: bool (see file.export), compatibility?: current|14.0|12.0|10.0|8.0|6.0, embedImages?: true, allowLoss?, validate?} — writes an IDML package to `path` → {path, bytes, targetVersion: the DOM version written, losses (as file.idmlLosses), warnings?, problems?}, or returns {base64, …} without a path. Refused when IDML can't keep some of the document (see file.idmlLosses) unless allowLoss. `compatibility` writes the file for that IDML version and later: what the version lacks is left out and named in `warnings`, text is always kept (the version goes up when it has to, see targetVersion), and a name no published source dates is written for every version, so an old application may still refuse the file. `validate` runs file.idmlCheck's check on the result: its findings are in `problems` and `warnings` and don't stop the export. `warnings` names each image written as a link because the embedded-image limit was reached, and each Bounding Box crop of a PDF that can't be read, written with only its size, and says when hyphenation exceptions are not written. An own-file path refuses with onDiskChanged if the disk contents changed, or diskVersionUnavailable when verification is unavailable; use a different path to keep the edits",
             has_doc, export_idml),
         cmd!(query "file.idmlCheck", "Check IDML", [], None,
             "{path | base64} — reads an IDML package without opening it and lists its structural faults → {problems: [{part, element, id (the element's Self, or the nearest one around it), kind: not a package|missing part|unlisted part|duplicate part|unreadable part|mixed versions|duplicate id|escaped id|dangling reference|override without copy|cycle|illegal character|bad value, message}] (at most 200), more: problems past those, parts: XML parts read}. It is not a schema validator",
@@ -46,12 +46,13 @@ fn export_idml(s: &mut Session, p: &Value) -> Result<Value> {
     let opts = designcraft_idml::ExportOptions {
         embed_images: p.get("embedImages").and_then(Value::as_bool).unwrap_or(true),
         ink_densities: idml_ink_densities(doc),
+        version: idml_version("file.exportIdml", p)?,
     };
     let lost = designcraft_idml::unwritten(doc);
     if !lost.is_empty() && p.get("allowLoss").and_then(Value::as_bool) != Some(true) {
         return Err(bad("file.exportIdml", format!("{}; pass allowLoss to export anyway", super::file::idml_losses_text(&lost))));
     }
-    let (bytes, mut warnings) = idml_bytes(doc, &opts)?;
+    let designcraft_idml::Exported { bytes, mut warnings, version } = write_idml(doc, &opts, true)?;
     // A debug build always checks what it wrote, so a writer that breaks a reference shows in tests.
     let checked = (cfg!(debug_assertions) || p.get("validate").and_then(Value::as_bool) == Some(true)).then(|| designcraft_idml::check(&bytes));
     if let Some(checked) = &checked {
@@ -72,7 +73,7 @@ fn export_idml(s: &mut Session, p: &Value) -> Result<Value> {
         }
         None => json!({"base64": base64_encode(&bytes), "bytes": bytes.len()}),
     };
-    out["targetVersion"] = json!(designcraft_idml::DOM_VERSION);
+    out["targetVersion"] = json!(version.as_str());
     out["losses"] = super::file::idml_losses_json(&lost);
     if let Some(checked) = &checked {
         out["problems"] = check_json(checked)["problems"].take();
@@ -81,6 +82,24 @@ fn export_idml(s: &mut Session, p: &Value) -> Result<Value> {
         out["warnings"] = json!(warnings);
     }
     Ok(out)
+}
+
+/// The IDML version `compatibility` asks for; the current one without it.
+pub(crate) fn idml_version(id: &str, p: &Value) -> Result<designcraft_idml::version::ExportVersion> {
+    use designcraft_idml::version::ExportVersion;
+    let asked = match p.get("compatibility") {
+        None | Some(Value::Null) => return Ok(ExportVersion::default()),
+        Some(asked) => asked,
+    };
+    let version = match asked.as_str() {
+        Some("current") => Some(ExportVersion::default()),
+        Some(version) => ExportVersion::parse(version),
+        None => None,
+    };
+    version.ok_or_else(|| {
+        let known: Vec<&str> = ExportVersion::ALL.iter().rev().map(|v| v.as_str()).collect();
+        bad(id, format!("`compatibility`: one of current, {}, not {asked}", known.join(", ")))
+    })
 }
 
 fn idml_check(_: &mut Session, p: &Value) -> Result<Value> {
@@ -224,17 +243,17 @@ fn with_pdf_layer_variants(doc: &Document, embed: bool) -> Result<Option<Documen
 /// write it). The warnings also name what else is left out, such as buttons and form fields, for a
 /// save as much as an export.
 pub(crate) fn idml_bytes(doc: &Document, opts: &designcraft_idml::ExportOptions) -> Result<(Vec<u8>, Vec<String>)> {
-    write_idml(doc, opts, true)
+    write_idml(doc, opts, true).map(|written| (written.bytes, written.warnings))
 }
 
 /// [`idml_bytes`] with every placed PDF as its file shows it: a package that links its files
 /// (File › Package) has nowhere to keep a layer choice.
 pub(crate) fn idml_bytes_as_placed(doc: &Document, opts: &designcraft_idml::ExportOptions) -> Result<(Vec<u8>, Vec<String>)> {
-    write_idml(doc, opts, false)
+    write_idml(doc, opts, false).map(|written| (written.bytes, written.warnings))
 }
 
 /// Every IDML file is written here. `layer_choices`: with the placed PDFs' layer choices.
-fn write_idml(doc: &Document, opts: &designcraft_idml::ExportOptions, layer_choices: bool) -> Result<(Vec<u8>, Vec<String>)> {
+pub(crate) fn write_idml(doc: &Document, opts: &designcraft_idml::ExportOptions, layer_choices: bool) -> Result<designcraft_idml::Exported> {
     // Every IDML write gives inks the densities the Ink Manager shows.
     let with_densities;
     let opts = if opts.ink_densities.is_empty() {
@@ -247,17 +266,17 @@ fn write_idml(doc: &Document, opts: &designcraft_idml::ExportOptions, layer_choi
     let doc = doc.as_ref();
     // After the boxes: a crop is the one the file was placed with, whatever layers show.
     let layered = if layer_choices { with_pdf_layer_variants(doc, opts.embed_images)? } else { None };
-    let (bytes, mut warnings) = write_steps(layered.as_ref().unwrap_or(doc), opts)?;
-    warnings.extend(unread);
+    let mut written = write_steps(layered.as_ref().unwrap_or(doc), opts)?;
+    written.warnings.extend(unread);
     let kinds = designcraft_idml::unwritten_kinds(doc);
     if !kinds.is_empty() {
-        warnings.push(format!("not written to IDML: {}", kinds.join(", ")));
+        written.warnings.push(format!("not written to IDML: {}", kinds.join(", ")));
     }
-    Ok((bytes, warnings))
+    Ok(written)
 }
 
 /// The IDML writer, telling the job it runs in how far it is and stopping when that is cancelled.
-fn write_steps(doc: &Document, opts: &designcraft_idml::ExportOptions) -> Result<(Vec<u8>, Vec<String>)> {
+fn write_steps(doc: &Document, opts: &designcraft_idml::ExportOptions) -> Result<designcraft_idml::Exported> {
     use super::export::jobs::{Step, step};
     let mut stopped = None;
     let written = designcraft_idml::export_idml_steps(doc, opts, &mut |number, of| match step(Step::Page { number, of }) {
