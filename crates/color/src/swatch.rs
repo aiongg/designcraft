@@ -120,6 +120,13 @@ pub enum SwatchMode {
     Gray,
 }
 
+/// Finds a swatch of a list by its name.
+pub type FindSwatch<'f, 'a> = &'f dyn Fn(&str) -> Option<&'a Swatch>;
+
+fn find_in<'a>(swatches: &'a [Swatch]) -> impl Fn(&str) -> Option<&'a Swatch> {
+    move |name| swatches.iter().find(|s| s.name == name)
+}
+
 /// How many tints of tints are followed to a colour.
 pub const MAX_TINT_DEPTH: u8 = 8;
 
@@ -141,12 +148,12 @@ impl Swatch {
     }
 
     /// The swatch whose colour this one shows: itself, or for a tint the colour at the end of its
-    /// bases in `swatches`. `None` when a base is missing or the bases go round in a circle.
-    fn color_source<'a>(&'a self, swatches: &'a [Swatch]) -> Option<&'a Swatch> {
-        let mut w = self;
+    /// bases. `None` when a base is missing or the bases go round in a circle.
+    fn color_source<'s, 'a: 's>(&'s self, find: FindSwatch<'_, 'a>) -> Option<&'s Swatch> {
+        let mut w: &'s Swatch = self;
         for _ in 0..=MAX_TINT_DEPTH {
             let SwatchValue::Tint { base, .. } = &w.value else { return Some(w) };
-            w = swatches.iter().find(|s| s.name == *base)?;
+            w = find(base)?;
         }
         None
     }
@@ -154,7 +161,12 @@ impl Swatch {
     /// Whether the swatch prints as process or spot; a tint prints as its base in `swatches`.
     /// `None` for `[None]`, `[Paper]`, `[Registration]` and gradients.
     pub fn color_type(&self, swatches: &[Swatch]) -> Option<ColorType> {
-        match self.color_source(swatches)?.value {
+        self.color_type_with(&find_in(swatches))
+    }
+
+    /// [`Swatch::color_type`] in the list `find` looks in.
+    pub fn color_type_with(&self, find: FindSwatch<'_, '_>) -> Option<ColorType> {
+        match self.color_source(find)?.value {
             SwatchValue::Color { color_type, .. } => Some(color_type),
             _ => None,
         }
@@ -163,7 +175,12 @@ impl Swatch {
     /// The colour model of the swatch; a tint has its base's in `swatches`. `None` for `[None]`,
     /// `[Registration]` and gradients.
     pub fn mode(&self, swatches: &[Swatch]) -> Option<SwatchMode> {
-        match self.color_source(swatches)?.value {
+        self.mode_with(&find_in(swatches))
+    }
+
+    /// [`Swatch::mode`] in the list `find` looks in.
+    pub fn mode_with(&self, find: FindSwatch<'_, '_>) -> Option<SwatchMode> {
+        match self.color_source(find)?.value {
             SwatchValue::Color { color, .. } | SwatchValue::Paper { color } => Some(match color {
                 Color::Cmyk { .. } => SwatchMode::Cmyk,
                 Color::Rgb { .. } => SwatchMode::Rgb,
@@ -259,23 +276,44 @@ pub fn value_name(c: Color) -> String {
 /// Resolve a swatch name + tint into a display colour. `None` for `[None]` or unknown names.
 /// Gradients resolve to their first stop (callers that render gradients use [`resolve_gradient`]).
 pub fn resolve(swatches: &[Swatch], name: &str, tint: f32) -> Option<Color> {
-    resolve_depth(swatches, name, tint, 0)
+    resolve_with(&find_in(swatches), name, tint)
 }
 
-fn resolve_depth(swatches: &[Swatch], name: &str, tint: f32, depth: u8) -> Option<Color> {
+/// [`resolve`] in the list `find` looks in.
+pub fn resolve_with(find: FindSwatch<'_, '_>, name: &str, tint: f32) -> Option<Color> {
+    resolve_depth(find, name, tint, 0)
+}
+
+fn resolve_depth(find: FindSwatch<'_, '_>, name: &str, tint: f32, depth: u8) -> Option<Color> {
     if depth > MAX_TINT_DEPTH {
         return None;
     }
-    let s = swatches.iter().find(|s| s.name == name)?;
+    let s = find(name)?;
     let base = match &s.value {
         SwatchValue::None => return None,
         SwatchValue::Paper { color } => return Some(*color),
         SwatchValue::Registration => Color::cmyk(1.0, 1.0, 1.0, 1.0),
         SwatchValue::Color { color, .. } => *color,
-        SwatchValue::Tint { base, tint: t } => return resolve_depth(swatches, base, t * tint, depth + 1),
+        SwatchValue::Tint { base, tint: t } => return resolve_depth(find, base, t * tint, depth + 1),
         SwatchValue::Gradient { gradient } => gradient.stops.first().map(|s| s.color)?,
     };
     Some(apply_tint(base, tint))
+}
+
+/// How far apart each value of two Lab colours may be for them to share an unnamed swatch.
+const LAB_SAME: f32 = 0.05;
+
+/// Whether two colours can share an unnamed swatch: the same model with the same numbers, CMYK to a whole percent, RGB
+/// and grey to one step in 255, and Lab, whose values stay as entered, to within [`LAB_SAME`].
+pub fn same_unnamed(a: Color, b: Color) -> bool {
+    let same = |a: &[f32], b: &[f32], steps: f32| a.iter().zip(b).all(|(a, b)| (a * steps).round() == (b * steps).round());
+    match (a, b) {
+        (Color::Cmyk { c, m, y, k }, Color::Cmyk { c: c2, m: m2, y: y2, k: k2 }) => same(&[c, m, y, k], &[c2, m2, y2, k2], 100.0),
+        (Color::Rgb { r, g, b }, Color::Rgb { r: r2, g: g2, b: b2 }) => same(&[r, g, b], &[r2, g2, b2], 255.0),
+        (Color::Gray { k }, Color::Gray { k: k2 }) => same(&[k], &[k2], 255.0),
+        (Color::Lab { l, a, b }, Color::Lab { l: l2, a: a2, b: b2 }) => [l - l2, a - a2, b - b2].iter().all(|d| d.abs() <= LAB_SAME),
+        _ => false,
+    }
 }
 
 pub fn resolve_gradient<'a>(swatches: &'a [Swatch], name: &str) -> Option<&'a Gradient> {

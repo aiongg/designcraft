@@ -62,6 +62,23 @@ fn gradient_stops(doc: &designcraft_doc::Document, stops: &[Value], cmd: &str) -
     Ok(v)
 }
 
+/// `stops` with the swatches they name `from` another document brought into `next`, by their names there. A
+/// stop whose swatch that document no longer has keeps the colour given with it.
+fn bring_stops(s: &Session, next: &mut designcraft_doc::Document, stops: &[Value], cmd: &str, brought: &mut super::Brought) -> Result<Vec<Value>> {
+    let mut named = stops.to_vec();
+    for st in &mut named {
+        match super::bring_swatch(s, next, st, cmd, brought)? {
+            super::SwatchHere::Own => {}
+            super::SwatchHere::Brought(name) => st["swatch"] = json!(name),
+            super::SwatchHere::Gone if st.get("color").is_none_or(Value::is_null) => {
+                return Err(crate::EngineError::Other(crate::cmd::paint::SWATCH_GONE.into()));
+            }
+            super::SwatchHere::Gone => st["swatch"] = Value::Null,
+        }
+    }
+    Ok(named)
+}
+
 /// [`gradient_stops`] of the active document, with the swatches of stops that name one `from` another
 /// document brought in: then the document's swatches with them too, for the edit to store.
 fn brought_stops(s: &Session, stops: &[Value], cmd: &str) -> Result<(Vec<designcraft_color::GradientStop>, Option<Vec<Swatch>>)> {
@@ -70,19 +87,22 @@ fn brought_stops(s: &Session, stops: &[Value], cmd: &str) -> Result<(Vec<designc
         return Ok((gradient_stops(doc, stops, cmd)?, None));
     }
     let mut next = (**doc).clone();
-    let (mut named, mut brought) = (stops.to_vec(), super::Brought::new());
-    for st in &mut named {
-        if let Some(name) = super::bring_swatch(s, &mut next, st, cmd, &mut brought)? {
-            st["swatch"] = json!(name);
-        }
-    }
+    let named = bring_stops(s, &mut next, stops, cmd, &mut super::Brought::new())?;
     Ok((gradient_stops(&next, &named, cmd)?, Some(next.swatches)))
 }
 
-/// The gradient `{kind?, stops}` of `cmd`'s params.
-pub(crate) fn gradient_param(doc: &designcraft_doc::Document, p: &Value, cmd: &str) -> Result<designcraft_color::Gradient> {
+/// The gradient `{kind?, stops}` of `cmd`'s params for `d`, which gets the swatches the stops name
+/// `from` another document.
+pub(crate) fn gradient_param(
+    s: &Session,
+    d: &mut designcraft_doc::Document,
+    p: &Value,
+    cmd: &str,
+    brought: &mut super::Brought,
+) -> Result<designcraft_color::Gradient> {
     let stops = p.get("stops").and_then(Value::as_array).ok_or_else(|| bad(cmd, "a gradient needs stops"))?;
-    let edit = GradientEdit { kind: gradient_kind(p, cmd)?, stops: Some(gradient_stops(doc, stops, cmd)?), reverse: false, swatches: None };
+    let stops = bring_stops(s, d, stops, cmd, brought)?;
+    let edit = GradientEdit { kind: gradient_kind(p, cmd)?, stops: Some(gradient_stops(d, &stops, cmd)?), reverse: false, swatches: None };
     Ok(edit.apply(None))
 }
 
@@ -120,14 +140,14 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
         return gradient_cells(s, &edit, angle);
     }
     let d = &s.doc()?.doc;
-    let objects = crate::cmd::paint::paint_targets(s, p, ID)?.gradient_objects(d)?;
-    if (from.is_some() || to.is_some()) && objects.iter().any(|o| o.is_anchored(d)) {
+    let targets = crate::cmd::paint::paint_targets(s, p, ID)?.gradient_objects(d)?;
+    if (from.is_some() || to.is_some()) && targets.objects.iter().any(|o| o.is_anchored(d)) {
         return Err(bad(ID, "a gradient vector applies to objects on a page; use angle for an anchored object"));
     }
     s.edit(|d, _| {
         edit.bring(d);
         let mut out = Value::Null;
-        for target in &objects {
+        for target in &targets.objects {
             let Some(it) = target.item(d) else { continue };
             let (xf, cur_name) = (it.xf, if stroke { it.stroke.swatch.clone() } else { it.fill.swatch.clone() });
             let cur = designcraft_color::swatch::resolve_gradient(&d.swatches, &cur_name).cloned();
@@ -157,7 +177,7 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
                 out = gradient_json(&name, &g);
             }
         }
-        Ok(out)
+        Ok(targets.told(out))
     })
 }
 
@@ -261,7 +281,7 @@ pub(super) fn apply_color(s: &mut Session, p: &Value) -> Result<Value> {
     let color = p.get("color").ok_or_else(|| bad("object.color", "missing or bad color"))?;
     let color = read_color(color).map_err(|e| bad("object.color", e))?;
     let stroke = str_param(p, "target") == Some("stroke");
-    let named = ["ids", "id", "anchored"].iter().any(|k| p.get(k).is_some());
+    let named = crate::cmd::paint::names_objects(p);
     // Formatting Affects Container with cells selected: the cells' fill or the chosen edges' stroke.
     if !named && p.get("cells").and_then(Value::as_bool).unwrap_or(false) && s.doc()?.selection.cells.is_some() {
         return color_cells(s, p, color, stroke);
@@ -291,15 +311,15 @@ pub(super) fn apply_color(s: &mut Session, p: &Value) -> Result<Value> {
         let targets = crate::cmd::paint::paint_targets(s, p, "object.color")?;
         let d = &s.doc()?.doc;
         if stroke {
-            let objects = targets.stroked(d)?;
+            let targets = targets.stroked(d)?;
             return s.edit(|d, _| {
                 let name = color_swatch(d, color);
-                for it in &objects {
+                for it in &targets.objects {
                     if let Some(it) = it.item_mut(d) {
                         (it.stroke.swatch, it.stroke.tint) = (name.clone(), 1.0);
                     }
                 }
-                Ok(json!({"swatch": name}))
+                Ok(targets.told(json!({"swatch": name})))
             });
         }
         let filled = targets.filled(d, FillPaint::Colour)?;
@@ -358,9 +378,8 @@ fn color_cells(s: &mut Session, p: &Value, color: designcraft_color::Color, stro
     Ok(json!({"swatch": name, "cells": true}))
 }
 
-/// A process swatch holding this colour, to the precision its name shows for CMYK (whole percents) and
-/// RGB (0-255) and within [`LAB_SAME`] for Lab, else a new unnamed one (hidden from the Swatches panel
-/// until Add to Swatches): CMYK values a fraction of a percent apart would otherwise add hidden
+/// A process swatch holding this colour ([`designcraft_color::swatch::same_unnamed`]), else a new unnamed
+/// one (hidden from the Swatches panel until Add to Swatches): CMYK values a fraction of a percent apart would otherwise add hidden
 /// "C=0 M=50 Y=100 K=0 2" twins. Lab colours that share a name get a number after it.
 pub(crate) fn color_swatch(d: &mut designcraft_doc::Document, color: designcraft_color::Color) -> String {
     if let Some(n) = existing_color_swatch(d, color) {
@@ -378,13 +397,8 @@ pub(crate) fn color_swatch(d: &mut designcraft_doc::Document, color: designcraft
     name
 }
 
-/// How far apart each value of two Lab colours may be for them to share a swatch.
-const LAB_SAME: f32 = 0.05;
-
 /// The process swatch [`color_swatch`] reuses for this colour, if there is one.
 fn existing_color_swatch(d: &designcraft_doc::Document, color: designcraft_color::Color) -> Option<String> {
-    use designcraft_color::Color;
-    let shown = value_name(color);
     let process = |w: &&Swatch| match &w.value {
         SwatchValue::Color { color: c, color_type: designcraft_color::ColorType::Process } => Some(*c),
         _ => None,
@@ -392,15 +406,7 @@ fn existing_color_swatch(d: &designcraft_doc::Document, color: designcraft_color
     d.swatches
         .iter()
         .find(|w| process(w) == Some(color))
-        .or_else(|| {
-            d.swatches.iter().find(|w| {
-                process(w).is_some_and(|c| match (c, color) {
-                    // Lab values stay as entered, and the name shows whole units only.
-                    (Color::Lab { l, a, b }, Color::Lab { l: l2, a: a2, b: b2 }) => [l - l2, a - a2, b - b2].iter().all(|d| d.abs() <= LAB_SAME),
-                    _ => std::mem::discriminant(&c) == std::mem::discriminant(&color) && value_name(c) == shown,
-                })
-            })
-        })
+        .or_else(|| d.swatches.iter().find(|w| process(w).is_some_and(|c| designcraft_color::swatch::same_unnamed(c, color))))
         .map(|w| w.name.clone())
 }
 
@@ -430,13 +436,38 @@ pub(super) fn sample_color(s: &mut Session, p: &Value) -> Result<Value> {
             None => Err(bad(ID, "no placed image under the point")),
         };
     };
-    let hex = color.to_hex();
     let mut params = p.clone();
-    params["color"] = json!(hex);
+    params["color"] = color.param();
     let mut result = apply_color(s, &params)?;
-    result["color"] = json!(hex);
+    result["color"] = json!(color.hex());
     result["from"] = json!(from.0);
     Ok(result)
+}
+
+/// A colour as the screen shows it (sRGB), such as one sampled off the page. Not a document's colour until it is given to
+/// one, whose RGB numbers can mean other colours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScreenColor([u8; 3]);
+
+impl ScreenColor {
+    fn hex(self) -> String {
+        let [r, g, b] = self.0;
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
+
+    /// The active document's colour that shows as this one.
+    pub(crate) fn in_document(self) -> designcraft_color::Color {
+        designcraft_color::cms::active().color_shown_as(self.0.map(|v| f32::from(v) / 255.0))
+    }
+
+    /// [`ScreenColor::in_document`] as a colour parameter, in its own numbers: a hex string would do, but
+    /// [`designcraft_color::Color::to_hex`] gives the numbers of the screen.
+    fn param(self) -> Value {
+        match self.in_document() {
+            designcraft_color::Color::Rgb { r, g, b } => json!({"model": "rgb", "r": r, "g": g, "b": b}),
+            other => json!(other.to_hex()),
+        }
+    }
 }
 
 /// The colour the page shows at `at` on spread `sr` where a placed graphic shows an opaque pixel, and the graphic's frame,
@@ -447,7 +478,7 @@ pub(crate) fn sampled_color(
     sr: designcraft_doc::SpreadRef,
     at: designcraft_geom::Point,
     mut hidden: Vec<designcraft_doc::ItemId>,
-) -> Option<(designcraft_doc::ItemId, designcraft_color::Color)> {
+) -> Option<(designcraft_doc::ItemId, ScreenColor)> {
     let (from, file_color) = image_color_at(d, sr, at, &hidden)?;
     // The sampled image, and every group or frame holding it, stays: leaving it out would sample
     // the bare paper instead of the image.
@@ -478,7 +509,7 @@ fn shown_color_at(
     sr: designcraft_doc::SpreadRef,
     at: designcraft_geom::Point,
     hidden: Vec<designcraft_doc::ItemId>,
-) -> Option<designcraft_color::Color> {
+) -> Option<ScreenColor> {
     let placed = [designcraft_render::Placed { spread: sr, xf: designcraft_geom::Affine::IDENTITY }];
     let view = designcraft_geom::Affine::scale(SAMPLE_SCALE) * designcraft_geom::Affine::translate((-at.x, -at.y));
     let opts = designcraft_render::RenderOptions { paper: true, hidden, rich_black: true, blend_space_view: true, ..Default::default() };
@@ -490,11 +521,11 @@ fn shown_color_at(
     // Premultiplied, over the paper (an image on the pasteboard has no page under it).
     let paper = d.resolve_color(designcraft_color::swatch::PAPER, 1.0).unwrap_or(designcraft_color::Color::WHITE).to_rgba8(1.0);
     let over = |c: u8, p: u8| (u32::from(c) + u32::from(p) * (255 - u32::from(a)) / 255).min(255) as u8;
-    Some(designcraft_color::Color::rgb8(over(r, paper[0]), over(g, paper[1]), over(b, paper[2])))
+    Some(ScreenColor([over(r, paper[0]), over(g, paper[1]), over(b, paper[2])]))
 }
 
 enum SampleHit {
-    Pixel(designcraft_doc::ItemId, designcraft_color::Color),
+    Pixel(designcraft_doc::ItemId, ScreenColor),
     Blocked,
     Pass,
 }
@@ -557,12 +588,12 @@ fn fill_covers(d: &designcraft_doc::Document, fill: &designcraft_doc::Fill, bp: 
 /// asset blocks the point, or no opaque graphic pixel lies under it. Items in `excluded` do not
 /// block graphics behind them, though a graphic in `excluded` (or inside an excluded group) can
 /// still be sampled itself.
-pub(crate) fn image_color_at(
+fn image_color_at(
     d: &designcraft_doc::Document,
     sr: designcraft_doc::SpreadRef,
     at: designcraft_geom::Point,
     excluded: &[designcraft_doc::ItemId],
-) -> Option<(designcraft_doc::ItemId, designcraft_color::Color)> {
+) -> Option<(designcraft_doc::ItemId, ScreenColor)> {
     let sp = d.spread(sr)?;
     let mut items: Vec<&designcraft_doc::Item> = sp.items.iter().map(|i| &**i).collect();
     items.sort_by_key(|i| d.layer_rank(i.layer));
@@ -640,7 +671,7 @@ fn sample_item(
             if !clipped {
                 let gp = g.xf.inverse() * inner;
                 if let Some([r, gr, b, _]) = designcraft_render::sample_graphic_pixel(d, it, g, xf, gp, SAMPLE_SCALE) {
-                    return SampleHit::Pixel(it.id, designcraft_color::Color::rgb8(r, gr, b));
+                    return SampleHit::Pixel(it.id, ScreenColor([r, gr, b]));
                 }
             }
             if !excluded_self && fill_covers(d, &it.fill, &bp, inner) { SampleHit::Blocked } else { SampleHit::Pass }

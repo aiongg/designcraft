@@ -10,6 +10,7 @@ use designcraft_doc::{Document, SwatchAdoption, SwatchClash, SwatchOrder, Swatch
 use super::color::check_text_nesting;
 use super::{CommandSpec, Result, Session, Swatch, Value, bad, cmd, has_doc, json, ok, str_param};
 use crate::HistoryEntry;
+use crate::cmd::text::follow_typing_swatches;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -99,7 +100,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Copy Swatches to Document",
             [],
             None,
-            "{names: [string], from?: document (default the active one), to: document (its index among the open ones, or its [uid, epoch] (ui.inspect))} → {added: [names there], reused: [names], renamed: {name: name there}, unknown: [names]} — with the swatches they are made from; one that document defines alike is reused, one it defines differently comes in as \"<name> 2\"; an unnamed color or gradient is listed there, a gradient as \"New Gradient Swatch\"; special swatches are skipped; one undo step in that document",
+            "{names: [string], from?: document (default the active one), to: document (its index among the open ones, or its [uid, epoch] (ui.inspect))} → {added: [names there], reused: [names], renamed: {name: name there}, unknown: [names]} — with the swatches they are made from; one that document defines alike is reused, one it defines differently comes in as \"<name> 2\", or is that one when it is there already; an unnamed color or gradient is listed there, a gradient as \"New Gradient Swatch\"; special swatches are skipped; one undo step in that document",
             has_doc,
             copy
         ),
@@ -154,17 +155,6 @@ fn flag(id: &str, p: &Value, key: &str) -> Result<bool> {
     }
 }
 
-/// Text typed next no longer names the swatches `gone`: it takes what replaced them, else the
-/// colour of the text it is typed into.
-fn follow_typing(s: &mut Session, gone: &[String], to: &BTreeMap<String, String>) {
-    for name in gone {
-        match to.get(name) {
-            Some(to) => crate::cmd::text::rename_typing_swatch(s, name, to),
-            None => crate::cmd::text::forget_typing_swatch(s, name),
-        }
-    }
-}
-
 /// Runs the list operation `f`, which returns how many swatches it moved: no edit, and so no undo
 /// step, when none did.
 fn rearrange(s: &mut Session, id: &str, f: impl FnOnce(&mut designcraft_doc::SwatchList) -> std::result::Result<usize, String>) -> Result<Value> {
@@ -210,7 +200,7 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     }
     check_text_nesting(d, ID)?;
     let done = s.edit(|d, _| d.delete_swatches(&names, replacement.as_ref()).map_err(|e| bad(ID, e)))?;
-    follow_typing(s, &done.deleted, &done.replaced);
+    follow_typing_swatches(s, &done.deleted.iter().map(|n| (n.clone(), done.replaced.get(n).cloned())).collect());
     Ok(json!({"deleted": done.deleted.len(), "replaced": done.replaced.len()}))
 }
 
@@ -250,7 +240,7 @@ fn merge(s: &mut Session, p: &Value) -> Result<Value> {
     let into = nullable(ID, p, "into")?.flatten().map(str::to_string);
     check_text_nesting(&s.doc()?.doc, ID)?;
     let done = s.edit(|d, _| d.merge_swatches(&names, into.as_deref()).map_err(|e| bad(ID, e)))?;
-    follow_typing(s, &done.gone, &done.gone.iter().map(|n| (n.clone(), done.into.clone())).collect());
+    follow_typing_swatches(s, &done.gone.iter().map(|n| (n.clone(), Some(done.into.clone()))).collect());
     Ok(json!({"into": done.into, "merged": done.gone.len()}))
 }
 
@@ -369,23 +359,32 @@ fn list_unnamed(
 /// once, under one name.
 pub(crate) type Brought = BTreeMap<usize, SwatchAdoption>;
 
-/// The name in `d` of the swatch `v.swatch`, brought in from the open document `v.from` with what it is
-/// made from (as `swatch.copy` does); `None` when `v` names no other document. `brought` is the
-/// command's, shared by all its calls.
-pub(crate) fn bring_swatch(s: &Session, d: &mut Document, v: &Value, id: &str, brought: &mut Brought) -> Result<Option<String>> {
-    let Some(from) = v.get("from").filter(|v| !v.is_null()) else { return Ok(None) };
+/// Where the swatch a paint or a gradient stop names is.
+pub(crate) enum SwatchHere {
+    /// No other document is named: the name is one of the active document's.
+    Own,
+    /// It was brought in and has this name here.
+    Brought(String),
+    /// The other document doesn't have it any more.
+    Gone,
+}
+
+/// Brings the swatch `v.swatch` from the open document `v.from` into `d` with what it is made from, as
+/// `swatch.copy` does. `brought` is the command's, shared by all its calls.
+pub(crate) fn bring_swatch(s: &Session, d: &mut Document, v: &Value, id: &str, brought: &mut Brought) -> Result<SwatchHere> {
+    let Some(from) = v.get("from").filter(|v| !v.is_null()) else { return Ok(SwatchHere::Own) };
     let from = document_param(s, id, Some(from))?;
     if s.active_index() == Some(from) {
-        return Ok(None);
+        return Ok(SwatchHere::Own);
     }
     let name = str_param(v, "swatch").ok_or_else(|| bad(id, "`from` needs `swatch`"))?;
     let src = &s.documents()[from].doc;
     if src.swatch(name).is_none() {
-        return Err(crate::EngineError::Other(crate::cmd::paint::SWATCH_GONE.into()));
+        return Ok(SwatchHere::Gone);
     }
     let op = brought.entry(from).or_insert_with(|| SwatchAdoption::new(SwatchClash::Number));
     d.adopt_swatches(&src.swatches, BTreeSet::from([name.to_string()]), op);
-    Ok(Some(op.renamed.get(name).cloned().unwrap_or_else(|| name.to_string())))
+    Ok(SwatchHere::Brought(op.renamed.get(name).cloned().unwrap_or_else(|| name.to_string())))
 }
 
 fn copy(s: &mut Session, p: &Value) -> Result<Value> {
@@ -410,7 +409,7 @@ fn copy(s: &mut Session, p: &Value) -> Result<Value> {
     let mut op = SwatchAdoption::new(SwatchClash::Number);
     let mut done = there.adopt_swatches(&src.swatches, known.clone(), &mut op);
     let listed = list_unnamed(&mut there, &known, &mut op, &mut done)?;
-    done.reused.retain(|n| src.swatch(n).is_some_and(|w| !w.locked));
+    done.reused.retain(|n| there.swatch(n).is_some_and(|w| !w.locked));
     if there.swatches != s.documents()[to].doc.swatches {
         s.in_document(to, |s| -> Result<()> {
             let st = s.doc()?;
@@ -424,9 +423,7 @@ fn copy(s: &mut Session, p: &Value) -> Result<Value> {
                 *d = there;
                 Ok(())
             })?;
-            for (old, new) in &listed {
-                crate::cmd::text::rename_typing_swatch(s, old, new);
-            }
+            follow_typing_swatches(s, &listed.into_iter().map(|(old, new)| (old, Some(new))).collect());
             s.record_undo_entry(before);
             Ok(())
         })?;

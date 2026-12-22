@@ -110,28 +110,51 @@ pub fn parse_color(v: &Value) -> Option<designcraft_color::Color> {
 }
 
 /// A colour parameter in any form the commands take: a hex string, an RGB array, `{c, m, y, k}`,
-/// `{gray}` or `{model, …}`. The error starts "bad color" and, for Lab and HSB, names the field that
-/// is missing or out of its range.
+/// `{gray}` or `{model, …}`. The error starts "bad color" and, for an object, names the first field that
+/// is missing or, in a `{model, …}` form, out of its range.
 pub fn read_color(v: &Value) -> std::result::Result<designcraft_color::Color, String> {
-    let model = v.get("model").and_then(Value::as_str);
-    match model {
-        Some("lab") => {
-            let [l, a, b] = ranged(v, "lab", [("l", 0.0, 100.0), ("a", -128.0, 127.0), ("b", -128.0, 127.0)])?;
-            Ok(designcraft_color::Color::lab(l, a, b))
+    use designcraft_color::Color;
+    const UNIT: std::ops::RangeInclusive<f64> = 0.0..=1.0;
+    let bare = || "bad color".to_string();
+    match v {
+        Value::String(s) => Color::from_hex(s).ok_or_else(bare),
+        // `{model, …}` is the colour's own form (as `color.convert` takes it): fractions, never guessed.
+        Value::Object(o) if o.contains_key("model") => match v["model"].as_str() {
+            Some(m @ "rgb") => ranged(v, m, [("r", UNIT), ("g", UNIT), ("b", UNIT)]).map(|[r, g, b]| Color::rgb(r, g, b)),
+            Some(m @ "cmyk") => ranged(v, m, [("c", UNIT), ("m", UNIT), ("y", UNIT), ("k", UNIT)]).map(|[c, m, y, k]| Color::cmyk(c, m, y, k)),
+            Some(m @ "gray") => ranged(v, m, [("k", UNIT)]).map(|[k]| Color::gray(k)),
+            Some(m @ "lab") => ranged(v, m, [("l", 0.0..=100.0), ("a", -128.0..=127.0), ("b", -128.0..=127.0)]).map(|[l, a, b]| Color::lab(l, a, b)),
+            Some(m @ "hsb") => ranged(v, m, [("h", 0.0..=360.0), ("s", UNIT), ("b", UNIT)]).map(|[h, s, b]| Color::from_hsb(h, s, b)),
+            _ => Err("bad color (model is rgb, cmyk, gray, lab or hsb)".to_string()),
+        },
+        // One scale per colour, not per component: [1, 128, 255] is 0..255. Only an RGB array whose
+        // components are all within 0..1 is read as fractions (the older form).
+        Value::Array(a) if a.len() >= 3 => {
+            let v: Vec<f64> = a.iter().take(3).map(Value::as_f64).collect::<Option<_>>().ok_or_else(bare)?;
+            let scale = if v.iter().any(|&x| x > 1.0) { 255.0 } else { 1.0 };
+            Ok(Color::rgb((v[0] / scale) as f32, (v[1] / scale) as f32, (v[2] / scale) as f32))
         }
-        Some("hsb") => {
-            let [h, s, b] = ranged(v, "hsb", [("h", 0.0, 360.0), ("s", 0.0, 1.0), ("b", 0.0, 1.0)])?;
-            Ok(designcraft_color::Color::from_hsb(h, s, b))
+        // Bare CMYK is always 0..100, as documented: C 1 % is a real tint, so values of 1 or less can't
+        // mean fractions (#910).
+        Value::Object(o) => {
+            let number = |k: &str| o.get(k).and_then(Value::as_f64).ok_or_else(|| format!("bad color ({k} is a number, 0-100)"));
+            if o.contains_key("gray") {
+                let gray = number("gray")?;
+                return Ok(Color::gray(if gray > 1.0 { gray / 100.0 } else { gray } as f32));
+            }
+            let ink = |k: &str| number(k).map(|x| (x / 100.0) as f32);
+            Ok(Color::cmyk(ink("c")?, ink("m")?, ink("y")?, ink("k")?))
         }
-        _ => other_color(v).ok_or_else(|| "bad color".to_string()),
+        _ => Err(bare()),
     }
 }
 
-/// The three `fields` (name, least, most) of the `model` colour `v`.
-fn ranged(v: &Value, model: &str, fields: [(&str, f64, f64); 3]) -> std::result::Result<[f32; 3], String> {
-    let mut out = [0.0f32; 3];
-    for (slot, (name, min, max)) in out.iter_mut().zip(fields) {
-        // A float's last bit is not out of range, as for `model_color`.
+/// The `fields` (name and range) of the `model` colour `v`.
+fn ranged<const N: usize>(v: &Value, model: &str, fields: [(&str, std::ops::RangeInclusive<f64>); N]) -> std::result::Result<[f32; N], String> {
+    let mut out = [0.0f32; N];
+    for (slot, (name, range)) in out.iter_mut().zip(fields) {
+        let (min, max) = (*range.start(), *range.end());
+        // A float's last bit (100.0 / 100.0 ≠ 1.0 after an f32 round trip) is not out of range.
         let slack = (max - min) * 1e-4;
         let x = v.get(name).and_then(Value::as_f64).filter(|x| (min - slack..=max + slack).contains(x));
         *slot = x
@@ -142,49 +165,6 @@ fn ranged(v: &Value, model: &str, fields: [(&str, f64, f64); 3]) -> std::result:
             .clamp(min, max) as f32;
     }
     Ok(out)
-}
-
-fn other_color(v: &Value) -> Option<designcraft_color::Color> {
-    use designcraft_color::Color;
-    match v {
-        Value::String(s) => Color::from_hex(s),
-        // `{model, …}` is the colour's own form (as `color.convert` takes it): fractions, never guessed.
-        Value::Object(o) if o.contains_key("model") => model_color(v),
-        // One scale per colour, not per component: [1, 128, 255] is 0..255. Only an RGB array whose
-        // components are all within 0..1 is read as fractions (the older form).
-        Value::Array(a) if a.len() >= 3 => {
-            let v = [a[0].as_f64()?, a[1].as_f64()?, a[2].as_f64()?];
-            let scale = if v.iter().any(|&x| x > 1.0) { 255.0 } else { 1.0 };
-            Some(Color::rgb((v[0] / scale) as f32, (v[1] / scale) as f32, (v[2] / scale) as f32))
-        }
-        // Bare CMYK is always 0..100, as documented: C 1 % is a real tint, so values of 1 or less can't
-        // mean fractions (#910).
-        Value::Object(o) => {
-            if o.contains_key("gray") {
-                let gray = o.get("gray").and_then(Value::as_f64)?;
-                return Some(Color::gray(if gray > 1.0 { gray / 100.0 } else { gray } as f32));
-            }
-            let g = |k: &str| o.get(k).and_then(Value::as_f64).map(|x| (x / 100.0) as f32);
-            Some(Color::cmyk(g("c")?, g("m")?, g("y")?, g("k")?))
-        }
-        _ => None,
-    }
-}
-
-/// `{model: rgb|cmyk|gray, …}` with every component in 0..=1; anything else is not a colour.
-fn model_color(v: &Value) -> Option<designcraft_color::Color> {
-    use designcraft_color::Color;
-    let color: Color = serde_json::from_value(v.clone()).ok()?;
-    // A float's last bit (100.0 / 100.0 ≠ 1.0 after an f32 round trip) is not out of range.
-    let unit = |x: f32| x.is_finite() && (-1e-4..=1.0 + 1e-4).contains(&x);
-    let q = |x: f32| x.clamp(0.0, 1.0);
-    match color {
-        Color::Rgb { r, g, b } => [r, g, b].into_iter().all(unit).then(|| Color::rgb(q(r), q(g), q(b))),
-        Color::Cmyk { c, m, y, k } => [c, m, y, k].into_iter().all(unit).then(|| Color::cmyk(q(c), q(m), q(y), q(k))),
-        Color::Gray { k } => unit(k).then_some(Color::Gray { k: q(k) }),
-        // `read_color` reads these.
-        Color::Lab { .. } => None,
-    }
 }
 
 /// The swatch name of a colour value ("C=… M=… Y=… K=…" / "R=… G=… B=…" / "L=… a=… b=…").

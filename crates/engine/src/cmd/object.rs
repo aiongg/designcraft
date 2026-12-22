@@ -294,7 +294,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Swap Fill and Stroke",
             [],
             None,
-            "{ids?} — each object's fill and stroke colours (and tints) trade places; locked objects stay as they are. With nothing selected: those of new shapes",
+            "{ids?} — each object's fill and stroke colours (and tints) trade places; locked objects stay as they are, and an image selected inside its frame has no stroke to swap. With nothing selected: those of new shapes",
             has_doc,
             |s, p| {
                 if nothing_targeted(s, p)? {
@@ -306,7 +306,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         }
                     });
                 }
-                recolour(s, p, "object.swapFillStroke", swap_fill_stroke)
+                recolour(s, p, "object.swapFillStroke", swap_fill_stroke, false)
             }
         ),
         cmd!(
@@ -314,7 +314,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Default Fill and Stroke",
             [],
             None,
-            "{ids?} — no fill and a black stroke; locked objects stay as they are. With nothing selected: for new shapes",
+            "{ids?} — no fill and a black stroke; an image selected inside its frame loses its own colour and the frame stays; locked objects stay as they are. With nothing selected: for new shapes",
             has_doc,
             |s, p| {
                 if nothing_targeted(s, p)? {
@@ -326,7 +326,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         }
                     });
                 }
-                recolour(s, p, "object.defaultFillStroke", default_fill_stroke)
+                recolour(s, p, "object.defaultFillStroke", default_fill_stroke, true)
             }
         ),
         cmd!(
@@ -334,7 +334,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Stroke",
             [],
             None,
-            "{swatch?, tint?: 0–1, weight?: 0–1000 pt, align?: center|inside|outside, type?: {kind: solid|dashed|dotted|thickThin|thinThick|thinThin|thickThick|thinThickThin|thickThinThick|wavy|hashed|stripes|style, pattern?: [dash, gap, …] (dashed: required, 1 to 64 lengths in points, each 0 or 0.1 to 10000, not all 0), bands?: [[start, width], …] (stripes: required, 1 to 64 bands as fractions of stroke weight, width above 0, ending inside 0–1), name?: string (style: required, a stroke style of the document)} (other kinds take no extra fields; unknown type fields are errors), cap?: butt|round|projecting, join?: miter|round|bevel, miterLimit?: 1–500, start?, end?: none|simple|simpleWide|triangle|triangleWide|barbed|curved|circle|circleSolid|square|squareSolid|bar, gapSwatch?, gapTint?: 0–1, gapOverprint?: bool, ids?, anchored?: {story, index} (as object.fill), content?: bool} (a value out of range or not listed is an error). With nothing selected: the stroke of new shapes. The image inside a frame takes no stroke colour (`content`, or a selection made inside a frame)",
+            "{swatch?, tint?: 0–1, weight?: 0–1000 pt, align?: center|inside|outside, type?: {kind: solid|dashed|dotted|thickThin|thinThick|thinThin|thickThick|thinThickThin|thickThinThick|wavy|hashed|stripes|style, pattern?: [dash, gap, …] (dashed: required, 1 to 64 lengths in points, each 0 or 0.1 to 10000, not all 0), bands?: [[start, width], …] (stripes: required, 1 to 64 bands as fractions of stroke weight, width above 0, ending inside 0–1), name?: string (style: required, a stroke style of the document)} (other kinds take no extra fields; unknown type fields are errors), cap?: butt|round|projecting, join?: miter|round|bevel, miterLimit?: 1–500, start?, end?: none|simple|simpleWide|triangle|triangleWide|barbed|curved|circle|circleSolid|square|squareSolid|bar, gapSwatch?, gapTint?: 0–1, gapOverprint?: bool, ids?, anchored?: {story, index} (as object.fill), content?: bool} (a value out of range or not listed is an error). With nothing selected: the stroke of new shapes. The image inside a frame takes no stroke colour (`content`, or a selection made inside a frame); beside other objects `refusal` in the result says so",
             has_doc,
             |s, p| {
                 let kind: Option<designcraft_doc::StrokeType> = p
@@ -445,8 +445,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 let targets = super::paint::paint_targets(s, p, "object.stroke")?;
                 // Weight, type and the like stay the frame's, also with the image inside it selected.
                 let colours = str_param(p, "swatch").is_some() || tint.is_some() || p.get("content") == Some(&json!(true));
-                let objects = if colours { targets.stroked(&s.doc()?.doc)? } else { targets.objects };
-                super::paint::edit_painted(s, &objects, move |i| {
+                let targets = if colours { targets.stroked(&s.doc()?.doc)? } else { super::paint::Taken::frames(targets) };
+                super::paint::edit_painted(s, &targets, move |i| {
                     if tint_only && i.stroke.is_none() {
                         return;
                     }
@@ -1125,9 +1125,7 @@ pub fn specs() -> Vec<CommandSpec> {
 /// new shapes.
 pub(crate) fn nothing_targeted(s: &Session, p: &Value) -> Result<bool> {
     let st = s.doc()?;
-    Ok(p.get("ids").is_none()
-        && p.get("id").is_none()
-        && p.get("anchored").is_none_or(Value::is_null)
+    Ok(!super::paint::names_objects(p)
         && p.get("content") != Some(&Value::Bool(true))
         && st.selection.items.is_empty()
         && st.selection.anchored.is_none()
@@ -1282,7 +1280,8 @@ fn line_create(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Deep-copy items `ids` from `src` into `dst` spread `to` (fresh ids; text frames get story copies;
-/// the styles and swatches they name that `dst` lacks come along).
+/// the styles and swatches they name that `dst` lacks come along, and a listed swatch it has keeps
+/// its definition).
 pub fn duplicate_from(dst: &mut Document, src: &Document, ids: &[ItemId], to: SpreadRef, off: Vec2) -> Result<Vec<ItemId>> {
     duplicate_from_with_story_map(dst, src, ids, to, off).map(|(items, _)| items)
 }
@@ -3887,35 +3886,41 @@ fn has_editable_selection_or_text(s: &Session) -> std::result::Result<(), String
     has_editable_selection(s)
 }
 
-/// Runs `f` on each unlocked target in one edit (one undo step).
-fn edit_unlocked(s: &mut Session, p: &Value, f: impl Fn(&mut Item)) -> Result<Value> {
-    let ids = targets(s, p)?;
+/// Runs `f` on each target of colour command `cmd` that isn't locked, in one edit. The image inside a
+/// frame has only a fill: with `clears_images` it loses its colour, else the command isn't for it.
+fn recolour(s: &mut Session, p: &Value, cmd: &str, f: impl Fn(&mut Item), clears_images: bool) -> Result<Value> {
+    let targets = super::paint::paint_targets(s, p, cmd)?;
+    let d = &s.doc()?.doc;
+    let (images, objects) = targets.split(d);
+    if images.is_empty() && objects.is_empty() {
+        return Err(bad(cmd, super::NOTHING_SELECTED));
+    }
+    // An anchored object that is locked was refused with the targets.
+    let open = |t: &super::paint::Painted| t.is_anchored(d) || t.item(d).is_some_and(|it| unlocked(d, it));
+    let mut taken = if clears_images { super::paint::Taken::frames(targets) } else { targets.but_images(d, super::paint::NO_IMAGE_STROKE)? };
+    taken.objects = objects.into_iter().filter(&open).collect();
+    let mut images: Vec<_> = images.into_iter().filter(|t| clears_images && open(t)).collect();
+    if images.is_empty() && taken.objects.is_empty() {
+        return Err(bad(cmd, "the selected objects are locked"));
+    }
+    images.retain(|t| t.item(d).and_then(Item::graphic).is_some_and(|g| !g.fill.is_none()));
+    let changed = images.len() + taken.objects.len();
+    if changed == 0 {
+        return Ok(json!({"changed": 0}));
+    }
     s.edit(|d, _| {
-        let mut changed = 0;
-        for id in &ids {
-            if d.item(*id).is_some_and(|it| unlocked(d, it))
-                && let Some(it) = d.item_mut(*id)
-            {
-                f(it);
-                changed += 1;
+        for t in &images {
+            if let Some(g) = t.item_mut(d).and_then(Item::graphic_mut) {
+                g.fill = Fill::none();
             }
         }
-        Ok(json!({"changed": changed}))
+        for t in &taken.objects {
+            if let Some(it) = t.item_mut(d) {
+                f(it);
+            }
+        }
+        Ok(taken.told(json!({"changed": changed})))
     })
-}
-
-/// Runs `f` on the selected anchored object, or as [`edit_unlocked`].
-fn recolour(s: &mut Session, p: &Value, cmd: &str, f: impl Fn(&mut Item)) -> Result<Value> {
-    let named = p.get("ids").is_some() || p.get("id").is_some();
-    if let (false, Some(sel)) = (named, s.doc()?.selection.anchored) {
-        super::anchored::check_unlocked(s, sel, cmd)?;
-        return s.edit(|d, _| {
-            f(&mut sel.object_mut(d).ok_or_else(|| bad(cmd, "no such anchored object"))?.item);
-            Ok(json!({"changed": 1}))
-        });
-    }
-    has_editable_selection(s).map_err(|e| bad(cmd, e))?;
-    edit_unlocked(s, p, f)
 }
 
 /// A stroke that gets a colour needs a weight to show it.

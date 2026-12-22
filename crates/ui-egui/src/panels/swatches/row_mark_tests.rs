@@ -1,7 +1,11 @@
 use designcraft_color::swatch::{Swatch, default_swatches};
 use designcraft_color::{Color, ColorType, SwatchValue};
 
-use super::marks::{RowMarks, RowMode, row_label, row_marks};
+use super::marks::{self, RowMarks, RowMode, row_label};
+
+fn row_marks(sw: &Swatch, all: &[Swatch]) -> RowMarks {
+    marks::row_marks(sw, &|name| all.iter().find(|s| s.name == name))
+}
 
 /// A row's accessible name says what its marks show.
 #[test]

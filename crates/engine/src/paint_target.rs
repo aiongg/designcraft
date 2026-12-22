@@ -3,8 +3,9 @@
 //!
 //! The search goes front to back through what the renderer paints. The objects anchored in a text
 //! frame (in its footnotes and table cells too) come before the frame that holds them, and the
-//! frame's own fill and stroke come last. Objects shown from a parent page are not the spread's own
-//! and take no drop.
+//! frame's own fill and stroke come last. Two kinds of object take no drop of their own: an object
+//! pasted into a frame (with what is anchored in its text), where the frame takes it, and an object
+//! shown from a parent page, which is not the spread's.
 
 use std::collections::HashMap;
 use std::sync::Arc;

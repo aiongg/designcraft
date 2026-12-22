@@ -385,19 +385,25 @@ impl SwatchList<'_> {
             });
         }
         self.remove(&merge.gone);
-        refresh_gradient_stops(self.swatches);
     }
 
     /// Takes swatches `names` out of the list and its colour groups. A gradient stop that named
     /// one keeps its colour, and a tint of one becomes a colour of its own.
     pub fn remove(&mut self, names: &[String]) {
+        self.replace(names, &BTreeMap::new(), Vec::new());
+    }
+
+    /// [`SwatchList::remove`], with the swatches `new` in their stead: a tint based on a key of `to`
+    /// is then based on its value. The swatches that go, `new` and the bases change as one, so a new
+    /// swatch may have the name of one that goes.
+    fn replace(&mut self, names: &[String], to: &BTreeMap<String, String>, new: Vec<Swatch>) {
         let gone: HashSet<&str> = names.iter().map(String::as_str).collect();
         let orphans: Vec<(usize, SwatchValue)> = self
             .swatches
             .iter()
             .enumerate()
             .filter(|(_, w)| !gone.contains(w.name.as_str()))
-            .filter(|(_, w)| matches!(&w.value, SwatchValue::Tint { base, .. } if gone.contains(base.as_str())))
+            .filter(|(_, w)| matches!(&w.value, SwatchValue::Tint { base, .. } if gone.contains(base.as_str()) && !to.contains_key(base)))
             .filter_map(|(i, w)| Some((i, shown_as_color(w, self.swatches, ColorType::Process)?)))
             .collect();
         for (i, value) in orphans {
@@ -413,11 +419,21 @@ impl SwatchList<'_> {
         for g in self.groups.iter_mut() {
             g.swatches.retain(|w| !gone.contains(w.as_str()));
         }
+        for w in self.swatches.iter_mut() {
+            if let SwatchValue::Tint { base, .. } = &mut w.value
+                && let Some(to) = to.get(base)
+            {
+                base.clone_from(to);
+            }
+        }
+        self.swatches.extend(new);
+        refresh_gradient_stops(self.swatches);
     }
 }
 
 /// Give gradient stops that name a color swatch that swatch's current color. Stops whose swatch is
-/// gone or isn't a color keep the color they have.
+/// gone or isn't a color keep the color they have. Whatever changes what a swatch resolves to ends
+/// with this: a stop is drawn in the color it holds.
 pub(crate) fn refresh_gradient_stops(swatches: &mut [Swatch]) {
     let mut fresh: Vec<(usize, usize, Color)> = Vec::new();
     for (wi, w) in swatches.iter().enumerate() {
@@ -488,6 +504,7 @@ pub fn repaired_swatches(list: Vec<Swatch>) -> Vec<Swatch> {
             }
         }
     }
+    refresh_gradient_stops(&mut out);
     out
 }
 
@@ -588,22 +605,14 @@ impl Document {
         self.drop_inks(&gone, |n| plates.get(n).cloned());
         if !replaced.is_empty() {
             self.repoint(&replaced);
-            for w in self.swatches.iter_mut().filter(|w| !gone.contains(w.name.as_str())) {
-                if let SwatchValue::Tint { base, .. } = &mut w.value
-                    && let Some(to) = replaced.get(base)
-                {
-                    base.clone_from(to);
-                }
-            }
         }
-        self.swatch_list().remove(&names);
-        for mut w in new {
+        for w in &mut new {
             // A stop of a kept gradient that named a deleted swatch.
             if let SwatchValue::Gradient { gradient } = &mut w.value {
                 gradient.stops.iter_mut().filter(|s| s.swatch.as_deref().is_some_and(|n| gone.contains(n))).for_each(|s| s.swatch = None);
             }
-            self.swatches.push(w);
         }
+        self.swatch_list().replace(&names, &replaced, new);
         Ok(SwatchDeletion { deleted: names, replaced })
     }
 

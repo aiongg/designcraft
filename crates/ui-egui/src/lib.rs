@@ -336,6 +336,8 @@ pub struct DesignApp {
     /// raw input before a pass so hidden logic cannot replay a previous drop.
     #[cfg(not(target_arch = "wasm32"))]
     pending_drops: Vec<PendingDrop>,
+    /// The document the Swatches panel shows the default swatches from, made again when they change.
+    pub(crate) default_swatches_doc: std::cell::RefCell<Option<std::sync::Arc<designcraft_doc::Document>>>,
     #[cfg(test)]
     logic_tick_ticks: u32,
     #[cfg(test)]

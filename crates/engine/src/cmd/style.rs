@@ -21,8 +21,8 @@ mod sort;
 pub(crate) mod swatch_list;
 mod swatches;
 
+pub(crate) use color::{ScreenColor, color_swatch, gradient_param, gradient_swatch_of, sampled_color};
 use color::{apply_color, apply_gradient, sample_color};
-pub(crate) use color::{color_swatch, gradient_param, gradient_swatch_of, sampled_color};
 pub(crate) use object::follow_style as follow_object_style;
 use object::{apply_object, clear_object_overrides, create_object, delete_object, duplicate_object, edit_object};
 use paragraph::{apply_char, apply_para, create_char, create_para, delete_char, delete_para, edit_char, edit_para, export_tag_key, redefine};
@@ -30,7 +30,7 @@ pub(crate) use paragraph::{apply_char_style, apply_para_style, check_grep_styles
 use save::save_styles;
 pub(crate) use shortcut::drop_adopted_taken as drop_adopted_taken_shortcuts;
 pub(crate) use shortcut::drop_taken as drop_taken_shortcuts;
-pub(crate) use swatch_list::{Brought, bring_swatch};
+pub(crate) use swatch_list::{Brought, SwatchHere, bring_swatch};
 use swatches::{add_to_swatches, create_swatch, load_swatches, new_swatch, save_swatches, swatch_options};
 pub use swatches::{parse_color, read_color};
 

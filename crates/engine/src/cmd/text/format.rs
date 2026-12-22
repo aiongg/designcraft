@@ -14,7 +14,7 @@ pub(super) fn pick_up_format(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
     let sel = st.selection.text.ok_or_else(|| bad(ID, "select the text to format"))?;
     let src = st.doc.text_story(sid, cell).ok_or(designcraft_doc::DocError::NoStory(sid))?;
-    let chars = src.char_format_at(at).clone();
+    let chars = src.char_format_of(at).clone();
     let para = src.paras.get(src.para_at(at)).cloned().ok_or(designcraft_doc::DocError::NoStory(sid))?;
     let (a, e) = (sel.anchor.min(sel.focus), sel.anchor.max(sel.focus));
     s.typing_format = None;
@@ -787,34 +787,24 @@ pub(crate) fn drop_typing_char_style(s: &mut Session, name: &str) {
     }
 }
 
-/// A swatch promoted to a named color keeps any not-yet-inserted text pointing at it.
-pub(crate) fn rename_typing_swatch(s: &mut Session, from: &str, to: &str) {
+/// Not-yet-inserted text follows a change of swatch names: `to` gives the new name of each swatch
+/// that changed, or none for one that is gone, whose text takes the color it is typed into. All
+/// names change at once, so one may take the name another had.
+pub(crate) fn follow_typing_swatches(s: &mut Session, to: &std::collections::BTreeMap<String, Option<String>>) {
     let Some(uid) = s.active().map(|st| st.uid) else { return };
-    if let Some(pending) = &mut s.typing_format
-        && pending.doc == uid
-    {
-        for name in [&mut pending.attrs.fill, &mut pending.attrs.stroke, &mut pending.attrs.underline_color, &mut pending.attrs.strikethrough_color]
-            .into_iter()
-            .flatten()
-        {
-            if name == from {
-                *name = to.to_string();
+    if let Some(pending) = s.typing_format.as_mut().filter(|p| p.doc == uid) {
+        let a = &mut pending.attrs;
+        for slot in [&mut a.fill, &mut a.stroke, &mut a.underline_color, &mut a.strikethrough_color] {
+            if let Some(new) = slot.as_ref().and_then(|name| to.get(name)) {
+                slot.clone_from(new);
             }
         }
     }
 }
 
-/// A deleted swatch that nothing used no longer colors not-yet-inserted text.
-pub(crate) fn forget_typing_swatch(s: &mut Session, name: &str) {
-    let Some(uid) = s.active().map(|st| st.uid) else { return };
-    if let Some(pending) = s.typing_format.as_mut().filter(|p| p.doc == uid) {
-        let a = &mut pending.attrs;
-        for slot in [&mut a.fill, &mut a.stroke, &mut a.underline_color, &mut a.strikethrough_color] {
-            if slot.as_deref() == Some(name) {
-                *slot = None;
-            }
-        }
-    }
+/// A swatch promoted to a named color keeps any not-yet-inserted text pointing at it.
+pub(crate) fn rename_typing_swatch(s: &mut Session, from: &str, to: &str) {
+    follow_typing_swatches(s, &std::collections::BTreeMap::from([(from.to_string(), Some(to.to_string()))]));
 }
 
 fn swapped_colors(cp: &designcraft_doc::CharProps) -> CharAttrs {
