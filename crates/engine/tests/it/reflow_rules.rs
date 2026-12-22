@@ -339,7 +339,7 @@ fn threading_an_empty_frame_on_a_new_page_removes_no_page() {
     let sid = doc(&s).settings.primary_story.unwrap();
     let last = doc(&s).story(sid).unwrap().frames[0];
     s.execute("layout.pages.insert", &json!({"after": 0, "parent": null})).unwrap();
-    let (frame, _) = text_frame(&mut s, 1, "");
+    let frame = s.execute("frame.create", &json!({"spread": 1, "rect": [72, 72, 272, 200], "content": "text", "caret": false})).unwrap()["id"].clone();
     s.execute("text.thread", &json!({"from": last.0, "to": frame})).unwrap();
     type_at_end(&mut s, sid, "A few words.");
     let d = doc(&s);
