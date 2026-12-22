@@ -2097,4 +2097,66 @@ mod framework_path {
         steps(&mut h, 4);
         assert_eq!(ids(&h), orig_narrow);
     }
+
+    /// Show Vertically gives each spread a row of its own, in one column; without it spreads lie side by side and wrap
+    /// inside the panel.
+    #[test]
+    fn show_vertically_puts_the_spreads_in_one_column() {
+        let mut h = open(app_with(9, true), vec2(300.0, 900.0));
+        let labels = ["2–3", "4–5", "6–7", "8–9"];
+        let places = |h: &Installed| labels.map(|label| h.get_by_label(label).rect());
+        h.state_mut().ui.pages_panel.pages_vertical = true;
+        steps(&mut h, 4);
+        let column = places(&h);
+        assert!(column.windows(2).all(|w| w[1].min.y > w[0].max.y && (w[1].center().x - w[0].center().x).abs() < 1.0), "{column:?}");
+
+        h.state_mut().ui.pages_panel.pages_vertical = false;
+        steps(&mut h, 4);
+        let wrapped = places(&h);
+        assert!(wrapped[0].min.y == wrapped[1].min.y && wrapped[1].min.x > wrapped[0].max.x, "side by side: {wrapped:?}");
+        assert!(wrapped[3].min.y > wrapped[0].max.y, "and wrapped: {wrapped:?}");
+        for page in 1..=9 {
+            let at = h.get_by_label(&format!("Page {page}")).rect();
+            assert!(at.min.x >= 0.0 && at.max.x <= 300.0, "page {page} lies inside the panel: {at:?}");
+        }
+    }
+
+    /// With spreads side by side, a page dropped beside another goes next to that one, not to the end of its row.
+    #[test]
+    fn a_page_dropped_between_spreads_side_by_side_lands_there() {
+        let mut app = app_with(6, false);
+        app.ui.pages_panel.pages_vertical = false;
+        let mut h = open(app, vec2(300.0, 760.0));
+        let ids = |h: &Installed| document(h).pages().map(|(_, _, page)| page.id).collect::<Vec<_>>();
+        let orig = ids(&h);
+        let (first, third) = (h.get_by_label("Page 1").rect(), h.get_by_label("Page 3").rect());
+        assert_eq!(first.min.y, third.min.y, "one row");
+        drag(&mut h, first.center(), third.right_center() + vec2(2.0, 0.0), Modifiers::NONE);
+        assert_eq!(ids(&h), [orig[1], orig[2], orig[0], orig[3], orig[4], orig[5]]);
+    }
+
+    /// Turning state icons off takes them out of a page's state and moves no thumbnail and no label.
+    #[test]
+    fn state_icons_come_and_go_without_moving_the_thumbnails() {
+        let mut app = app_with(3, true);
+        app.run("frame.create", json!({"spread": 1, "rect": [700, 100, 800, 200]})).unwrap();
+        let doc = Arc::make_mut(&mut app.session.doc_mut().unwrap().doc);
+        let pair = Arc::make_mut(&mut doc.spreads[1]);
+        pair.pages[0].view_rotation = 1;
+        for item in pair.items.iter_mut() {
+            Arc::make_mut(item).opacity = 0.5;
+        }
+        let mut h = open(app, vec2(300.0, 700.0));
+        let places = |h: &Installed| ["Page 1", "Page 2", "Page 3", "2–3"].map(|label| h.get_by_label(label).rect());
+        let told = |h: &Installed, label: &str| h.get_by_label(label).accesskit_node().description().unwrap_or_default();
+        let before = places(&h);
+        assert!(told(&h, "Page 3").contains("uses transparency") && !told(&h, "Page 2").contains("uses transparency"));
+        assert!(["Page 2", "Page 3"].iter().all(|page| told(&h, page).contains("rotated spread")), "both pages of the rotated spread");
+
+        let opts = &mut h.state_mut().ui.pages_panel;
+        (opts.icon_transparency, opts.icon_rotated) = (false, false);
+        steps(&mut h, 4);
+        assert!(["Page 2", "Page 3"].iter().all(|page| !told(&h, page).contains("transparency") && !told(&h, page).contains("rotated")));
+        assert_eq!(places(&h), before);
+    }
 }

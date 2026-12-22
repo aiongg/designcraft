@@ -49,3 +49,19 @@ fn rtl_binding_labels_spreads_in_visual_left_to_right_order() {
     // section that starts on page 3 stays inside the spread, so the names stay apart.
     assert_eq!(labels(&app)[1], "2, 1, 2");
 }
+
+/// The part of a label marked for the targeted page is that page's own name, whichever side the page is on.
+#[test]
+fn a_spread_label_marks_the_targeted_pages_name() {
+    let mut app = app();
+    app.run("file.new", json!({"facingPages": true, "pages": 9, "binding": "rightToLeft"})).unwrap();
+    app.run("layout.section", json!({"page": 3, "startNumber": 1})).unwrap();
+    let doc = app.session.doc().unwrap().doc.clone();
+    for abs in 0..doc.page_count() {
+        let (si, _) = doc.page_loc(abs).unwrap();
+        let (label, mark) = spread_label(&app, &doc, (doc.first_page_of_spread(si), doc.spreads[si].pages.len()), Some(abs));
+        let mark = mark.unwrap();
+        let marked: String = label.chars().skip(mark.start).take(mark.len()).collect();
+        assert_eq!(marked, app.session.page_label(abs), "in {label}");
+    }
+}

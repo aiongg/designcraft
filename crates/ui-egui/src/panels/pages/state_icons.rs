@@ -247,3 +247,88 @@ pub(super) fn shown(ctx: &egui::Context, doc: &Document, version: (u64, u64), sr
 pub(super) fn forget(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove_temp::<Shared>(cache_id()));
 }
+
+#[cfg(test)]
+mod tests {
+    use designcraft_doc::build::NewDocument;
+    use designcraft_doc::{ItemId, Shape};
+    use designcraft_geom::{Rect, shapes};
+
+    use super::*;
+
+    /// Pages 1, 2–3, 4–5…, all with parent A; a spread's left page starts at x 0 and its right page a page width on.
+    fn document(pages: usize) -> Document {
+        Document::new(&NewDocument { pages, ..Default::default() })
+    }
+
+    /// Adds a half transparent box whose top left corner is at `(x, y)`.
+    fn add_translucent(d: &mut Document, sr: SpreadRef, (x, y): (f64, f64)) {
+        let path = shapes::rectangle(Rect::new(x, y, x + 40.0, y + 40.0));
+        let mut item = Item::new(ItemId(d.alloc()), d.default_layer(), Shape::Rectangle, path);
+        item.opacity = 0.5;
+        d.insert_item(sr, item, None).unwrap();
+    }
+
+    fn transparent(d: &Document, sr: SpreadRef) -> Vec<bool> {
+        page_states(d, sr).iter().map(|s| s.transparency).collect()
+    }
+
+    /// The document's second spread: pages 2 and 3.
+    const PAIR: SpreadRef = SpreadRef::Doc(1);
+
+    #[test]
+    fn a_translucent_item_is_only_the_page_its_centre_is_on_and_only_while_its_layer_shows() {
+        let mut d = document(3);
+        let right = d.spreads[1].pages[1].x;
+        let height = d.spreads[1].pages[0].height;
+        for pasteboard in [(-200.0, 50.0), (right * 2.0 + 100.0, 50.0), (50.0, -100.0), (50.0, height + 60.0)] {
+            add_translucent(&mut d, PAIR, pasteboard);
+        }
+        assert_eq!(transparent(&d, PAIR), [false, false], "the pasteboard is no page");
+        // Its left edge is on page 2, its centre on page 3.
+        add_translucent(&mut d, PAIR, (right - 10.0, 50.0));
+        assert_eq!(transparent(&d, PAIR), [false, true]);
+        d.layers[0].visible = false;
+        assert_eq!(transparent(&d, PAIR), [false, false], "a hidden layer");
+    }
+
+    #[test]
+    fn a_parents_translucent_item_counts_on_the_pages_that_show_it() {
+        let mut d = document(3);
+        add_translucent(&mut d, SpreadRef::Parent(0), (50.0, 50.0));
+        assert_eq!(transparent(&d, PAIR), [true, false], "it is on the parent's left page");
+        // Page 2 takes a parent based on that one.
+        let base = d.parents[0].id;
+        let b = d.add_parent("B", "Parent", 1, 0.0, designcraft_doc::Margins::uniform(36.0));
+        Arc::make_mut(&mut d.parents[1]).parent.as_mut().unwrap().based_on = Some(base);
+        d.apply_parent(&[1], Some(b)).unwrap();
+        assert_eq!(transparent(&d, PAIR), [true, false], "through the parent it is based on");
+        assert_eq!(transparent(&d, SpreadRef::Parent(1)), [false, false], "a parent answers for its own items");
+        Arc::make_mut(&mut d.spreads[1]).pages[0].show_parent_items = false;
+        assert_eq!(transparent(&d, PAIR), [false, false], "the page hides its parent's items");
+    }
+
+    #[test]
+    fn a_held_state_is_kept_until_something_it_is_read_from_changes() {
+        let mut d = document(5);
+        let base = d.parents[0].id;
+        let b = d.add_parent("B", "Parent", 1, 0.0, designcraft_doc::Margins::uniform(36.0));
+        Arc::make_mut(&mut d.parents[1]).parent.as_mut().unwrap().based_on = Some(base);
+        d.apply_parent(&[1, 2], Some(b)).unwrap();
+        let mut cache = Cache::default();
+        let before = cache.states(&d, (1, 1), PAIR);
+        cache.states(&d, (1, 1), SpreadRef::Doc(2));
+
+        add_translucent(&mut d, SpreadRef::Doc(2), (50.0, 50.0));
+        assert!(Arc::ptr_eq(&before, &cache.states(&d, (1, 2), PAIR)), "another spread's edit computes nothing here");
+        add_translucent(&mut d, SpreadRef::Parent(0), (50.0, 50.0));
+        assert!(cache.states(&d, (1, 3), PAIR)[0].transparency, "an edit to the parent its parent is based on shows");
+        d.layers[0].visible = false;
+        assert!(!cache.states(&d, (1, 4), PAIR)[0].transparency, "hiding the layer shows");
+
+        cache.states(&d, (1, 4), SpreadRef::Doc(2));
+        d.spreads.pop();
+        cache.states(&d, (1, 5), PAIR);
+        assert_eq!(cache.spreads.len(), 1, "a deleted spread is let go");
+    }
+}
