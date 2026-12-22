@@ -191,30 +191,20 @@ fn write_images(app: &mut DesignApp, cmd: &'static str, mut params: Value) -> Re
     Ok(r)
 }
 
-/// Export IDML: native paths go through the engine's checked writer; the web
-/// exports bytes through the platform download writer.
+/// Export IDML: the options, then the file; with a `path`, straight to it with the engine's params in `p`.
 pub(super) fn export_idml(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
-    let st = app.session.active().ok_or("no document")?;
+    app.session.active().ok_or("no document")?;
     let Some(path) = p.get("path").and_then(Value::as_str).map(str::to_string) else {
-        let name = format!("{}.idml", st.doc.title);
-        return ask_then_export(app, &name, p.clone(), export_idml);
+        crate::dialogs::open_idml_export(app);
+        return Ok(Value::Null);
     };
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let r = app.run("file.exportIdml", json!({"path": path}))?;
+    // The engine's own writer, which knows whether the document's own file changed on disk.
+    if app.services.download.is_none() {
+        let r = app.run("file.exportIdml", with_path(p, "path", path.clone()))?;
         show_export_warnings(app, &path, &r);
-        Ok(r)
+        return Ok(r);
     }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let r = app.run("file.exportIdml", json!({}))?;
-        let bytes = designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap_or_default());
-        let w = app.services.write.as_mut().ok_or("no writer")?;
-        w(&path, &bytes)?;
-        let out = json!({"path": path, "bytes": bytes.len(), "warnings": r["warnings"].as_array().cloned().unwrap_or_default()});
-        show_export_warnings(app, &path, &out);
-        Ok(out)
-    }
+    export_bytes(app, p, "idml", "file.exportIdml")
 }
 
 /// Export EPUB / Text: ask for a path (default extension `ext`), run `cmd` without one and write

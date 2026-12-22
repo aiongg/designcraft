@@ -29,6 +29,7 @@ pub const MENUS: &[(&str, &[&str])] = &[
             "ui:app.exportImages",
             "ui:app.exportArea",
             "ui:app.exportIdml",
+            "ui:app.exportIdmlRepair",
             "ui:app.exportEpub",
             "ui:app.exportFixedEpub",
             "ui:app.exportInteractivePdf",

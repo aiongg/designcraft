@@ -24,7 +24,9 @@ mod find_glyph;
 pub(crate) mod find_missing;
 pub(crate) mod frame_forms;
 pub(crate) mod framework;
+pub(crate) mod idml_export;
 pub(crate) mod image_export;
+pub use idml_export::open_idml_export;
 pub(crate) mod import_forms;
 mod layout_forms;
 pub(crate) mod link_forms;
@@ -4067,6 +4069,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "closeDocument" => crate::i18n::tr(&app.ui.language, "Unsaved Changes"),
         export::QUIT | export::CLOSE | export::PROGRESS | export::DETAILS => crate::i18n::tr(&app.ui.language, export::title(d)),
         "idmlLoss" => crate::i18n::tr(&app.ui.language, "Save as IDML"),
+        idml_export::OPTIONS | idml_export::LOSS | idml_export::REPAIRED => crate::i18n::tr(&app.ui.language, idml_export::title(d)),
         "deletePages" => crate::i18n::tr(&app.ui.language, "Warning"),
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Chapters Outside the Book's Folder"),
         "pagesPanelOptions" => crate::i18n::tr(&app.ui.language, "Panel Options"),
@@ -4149,6 +4152,10 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
         relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Update Anyway").to_string(),
+        idml_export::OPTIONS => crate::i18n::tr(&app.ui.language, "Export…").to_string(),
+        idml_export::LOSS if d.s("purpose") == "repair" => crate::i18n::tr(&app.ui.language, "Repair Anyway").to_string(),
+        idml_export::LOSS => crate::i18n::tr(&app.ui.language, "Export Anyway").to_string(),
+        idml_export::REPAIRED => crate::i18n::tr(&app.ui.language, "Save As…").to_string(),
         "findFont" => crate::i18n::tr(&app.ui.language, "Replace All").to_string(),
         "newDocument" => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Create")),
         crate::export_batch_dialog::ID => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Export…")),
@@ -4160,6 +4167,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         "newDocument" => "Close",
         "findFont" => "Done",
         export::QUIT => "Don't Quit",
+        idml_export::REPAIRED => "Close",
         _ => "Cancel",
     };
     (ok_label, cancel_label)
@@ -4607,7 +4615,7 @@ pub fn cancel(app: &mut DesignApp) {
         app.asked_paste = None;
         colormgmt_forms::show_after_profile_alert(app, d);
     }
-    if d.as_ref().is_some_and(|d| d.id == "idmlLoss")
+    if d.as_ref().is_some_and(|d| matches!(d.id.as_str(), "idmlLoss" | idml_export::LOSS))
         && let Err(e) = crate::menus::answer_idml_loss(app, crate::menus::LossyAnswer::Cancel)
     {
         app.status(e);
@@ -5809,7 +5817,8 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             Ok(Value::Null)
         }
         "updateLink" => crate::panels::properties::run_update_links(app, d.fields.get("target").cloned().unwrap_or_else(|| json!({}))),
-        "idmlLoss" => {
+        idml_export::OPTIONS | idml_export::REPAIRED => idml_export::confirm(app, d),
+        "idmlLoss" | idml_export::LOSS => {
             let answer = if d.b("asDesigncraft") { crate::menus::LossyAnswer::SaveAsDesigncraft } else { crate::menus::LossyAnswer::SaveAnyway };
             if matches!(answer, crate::menus::LossyAnswer::SaveAnyway)
                 && d.b("dontAskAgain")
