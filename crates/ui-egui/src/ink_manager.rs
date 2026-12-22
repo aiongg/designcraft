@@ -681,10 +681,10 @@ fn form(lang: &str, ui: &mut Ui, d: &mut Dialog) {
     let Some(mut state) = State::of(d) else { return };
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     // A number typed for an ink that is no longer selected has no field left to leave.
-    for at in (0..state.inks.len()).filter(|at| *at != state.selected).collect::<Vec<_>>() {
-        state.settle_sequence(at);
-    }
     let mut renumbered = 0;
+    for at in (0..state.inks.len()).filter(|at| *at != state.selected).collect::<Vec<_>>() {
+        renumbered = renumbered.max(state.settle_sequence(at));
+    }
     Stack::new().id_salt("ink_manager_form").fill_width().gap(Gap::Section).show(ui, |ui, _| {
         options::note(ui, &tr("These settings change output. Colors in the document are not changed."));
         table(lang, ui, &mut state);

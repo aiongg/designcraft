@@ -65,7 +65,7 @@ impl<'a> Ex<'a> {
         let settings = inks.settings(name).cloned().unwrap_or_else(|| InkSettings::named(name));
         let angle = settings.angle.map_or_else(|| crate::unset_angle(process.then_some(name)), |_| settings.resolved_angle());
         let ink_type = settings.resolved_ink_type();
-        let alias = inks.aliases.iter().find(|(a, _)| !process && inks.uses_aliases() && a == name).map(|(_, to)| {
+        let alias = inks.aliases.iter().find(|(a, _)| !process && !inks.disable_aliases && a == name).map(|(_, to)| {
             if designcraft_doc::is_process_ink(to) { format!("$ID/Process {to}") } else { to.clone() }
         });
         InkDefinition {
@@ -146,9 +146,12 @@ impl<'a> Ex<'a> {
         for (ink, order) in graphic.inks.iter_mut().zip(trap_sequence(&slots)) {
             ink.trap_order = order.unwrap_or(1) as usize;
         }
-        let unused = crate::unused_aliases(d);
-        if unused > 0 {
-            self.warnings.push(format!("{unused} ink alias(es) that are turned off are not written to IDML"));
+        let off = crate::unwritten_aliases(d);
+        if off > 0 {
+            self.warnings.push(format!("{off} ink alias(es) that are turned off are not written to IDML"));
+        } else if d.inks.all_to_process && !d.inks.aliases.is_empty() {
+            // All Spots to Process has no attribute either: it is written as each ink's own conversion.
+            self.warnings.push("IDML has no All Spots to Process: in the package, an aliased spot prints in the colors of the ink its alias names".into());
         }
         if d.inks.use_lab_for_spots {
             self.warnings.push("Use Standard Lab Values For Spots is not written to IDML".into());
