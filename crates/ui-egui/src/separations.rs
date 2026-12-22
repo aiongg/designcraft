@@ -35,7 +35,13 @@ pub struct Separations {
     /// The inks hidden while no single plate is picked. Kept across spreads; a spread that
     /// doesn't print one ignores it.
     pub hidden: Vec<String>,
+    /// Show Traps: the plates as they are after trapping. Off until chosen, and with the preview;
+    /// always off while [`designcraft_engine::trapping::AVAILABLE`] is false.
+    pub traps: bool,
 }
+
+/// Why Show Traps can't be turned on, while that is so.
+pub(crate) const NO_TRAPS: &str = "Trapping isn't built into this version yet";
 
 /// The percentages Ink Limit and Rich Black start from when they are chosen: the last ones used.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -529,6 +535,7 @@ pub fn inspect(app: &DesignApp) -> serde_json::Value {
         "richBlack": view.rich_black,
         "singlePlatesInBlack": app.ui.separations_single_black,
         "hidden": view.hidden,
+        "traps": view.traps,
         "shown": current.as_ref().map(|sheet| view.shown(sheet)),
         "pending": preview.pending.len(),
         "lastMs": preview.last_ms,

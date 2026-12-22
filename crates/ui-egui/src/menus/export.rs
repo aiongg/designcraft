@@ -289,6 +289,7 @@ struct SeparationsParams {
     toggle: Option<String>,
     process: bool,
     single_black: Option<bool>,
+    traps: Option<bool>,
     /// `Some(None)` is an explicit null.
     ink_limit: Option<Option<f32>>,
     rich_black: Option<Option<f32>>,
@@ -296,7 +297,7 @@ struct SeparationsParams {
 }
 
 impl SeparationsParams {
-    fn read(p: &Value, single_black: bool) -> Result<Self, String> {
+    fn read(p: &Value, single_black: bool, traps: bool) -> Result<Self, String> {
         let given = |key: &str| p.get(key).is_some_and(|v| !v.is_null());
         let toggle = match p.get("toggle") {
             None | Some(Value::Null) => None,
@@ -323,6 +324,15 @@ impl SeparationsParams {
             Some(Value::String(s)) if s == "toggle" => Some(!single_black),
             Some(_) => return Err("`singlePlatesInBlack` must be true or false".into()),
         };
+        let traps = match p.get("traps") {
+            None | Some(Value::Null) => None,
+            Some(Value::Bool(on)) => Some(*on),
+            Some(Value::String(s)) if s == "toggle" => Some(!traps),
+            Some(_) => return Err("`traps` must be true or false".into()),
+        };
+        if traps == Some(true) && !designcraft_engine::trapping::AVAILABLE {
+            return Err(crate::separations::NO_TRAPS.into());
+        }
         let percent = |key: &str, range: std::ops::RangeInclusive<f64>, refusal: &str| match p.get(key) {
             None => Ok(None),
             Some(Value::Null) => Ok(Some(None)),
@@ -344,7 +354,7 @@ impl SeparationsParams {
         if view.is_some() && on.is_some() {
             return Err("give `view` or `on`, not both".into());
         }
-        Ok(SeparationsParams { view, toggle, process, single_black, ink_limit, rich_black, on })
+        Ok(SeparationsParams { view, toggle, process, single_black, traps, ink_limit, rich_black, on })
     }
 
     /// Sets the marks: a percentage given turns its mark on, in place of the other, and is kept for the next time.
@@ -434,8 +444,8 @@ fn pick_plates(app: &mut DesignApp, p: &Value, sep: &mut Separations) -> Result<
 /// View › Separations Preview (`view.separations`): updates the view, the plate, the hidden plates
 /// and the marks, and reports the plates of the spread nearest the view center.
 pub(super) fn separations_view(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
-    let params = SeparationsParams::read(p, app.ui.separations_single_black)?;
     let mut sep = app.ui.separations.clone().unwrap_or_default();
+    let params = SeparationsParams::read(p, app.ui.separations_single_black, sep.traps)?;
     let mut on = app.ui.separations.is_some();
     if let Some(turn) = pick_plates(app, p, &mut sep)? {
         on = turn;
@@ -448,7 +458,10 @@ pub(super) fn separations_view(app: &mut DesignApp, p: &Value) -> Result<Value, 
     }
     let mut kept = app.ui.separations_kept;
     params.mark(&mut sep, &mut kept);
-    on |= sep.ink_limit.is_some() || params.rich_black.flatten().is_some() || params.toggle.is_some();
+    if let Some(traps) = params.traps {
+        sep.traps = traps;
+    }
+    on |= params.traps == Some(true) || sep.ink_limit.is_some() || params.rich_black.flatten().is_some() || params.toggle.is_some();
     if let Some(turn) = params.on {
         on = turn;
     }
@@ -489,6 +502,7 @@ pub(super) fn separations_view(app: &mut DesignApp, p: &Value) -> Result<Value, 
         "inkLimit": sep.ink_limit,
         "richBlack": sep.rich_black,
         "hidden": sep.hidden,
+        "traps": on && sep.traps,
         "singlePlatesInBlack": app.ui.separations_single_black,
     });
     if on && app.session.active().is_some() {
