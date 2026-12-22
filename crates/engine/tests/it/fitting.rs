@@ -244,7 +244,9 @@ fn container_and_content_step_through_a_group() {
         let selection = &s.doc().unwrap().selection;
         (selection.items.iter().map(|id| id.0).collect::<Vec<_>>(), selection.content)
     };
-    let select = |s: &mut Session, ids: &[u64]| s.doc_mut().unwrap().selection = designcraft_doc::Selection::items(ids.iter().map(|&id| ItemId(id)).collect());
+    let select = |s: &mut Session, ids: &[u64]| {
+        s.doc_mut().unwrap().selection = designcraft_doc::Selection::items(ids.iter().map(|&id| ItemId(id)).collect());
+    };
     select(&mut s, &[photo, other]);
     s.execute("select.content", &json!({})).unwrap();
     assert_eq!(selected(&s), (vec![photo, other], true), "both graphics");
@@ -342,7 +344,8 @@ fn an_object_style_gives_frames_its_fitting_options() {
     let mut s = session();
     let png = picture(40, 20, 0..0);
     let [follows, own] = [100, 250].map(|x| placed(&mut s, [f64::from(x), 100.0, f64::from(x) + 100.0, 200.0], &png, "a.png"));
-    s.execute("style.object.create", &json!({"name": "Photo", "fromSelection": false, "frameFitting": {"fitting": "fitProportionally", "align": 0}})).unwrap();
+    let fitting = json!({"fitting": "fitProportionally", "align": 0});
+    s.execute("style.object.create", &json!({"name": "Photo", "fromSelection": false, "frameFitting": fitting})).unwrap();
     s.execute("style.object.apply", &json!({"name": "Photo", "ids": [follows, own]})).unwrap();
     let (frame, content) = frame_and_content(&s, follows);
     assert!(covers(frame, content) && (content.y0 - frame.y0).abs() < 1e-6, "{content:?} in {frame:?}");

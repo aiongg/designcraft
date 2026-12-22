@@ -414,9 +414,8 @@ pub(crate) mod framework {
             .into_iter()
             .enumerate()
             {
-                let clicked =
-                    cell(ui, rect, 148.0, row, 20.0, can, |ui, at| kit::icon_button_with_reason(ui, at, id(icon), icon, &tr(name), (!can).then(|| tr(why))));
-                if clicked {
+                let reason = (!can).then(|| tr(why));
+                if cell(ui, rect, 148.0, row, 20.0, can, |ui, at| kit::icon_button_with_reason(ui, at, id(icon), icon, &tr(name), reason)) {
                     let _ = app.run(command, json!({}));
                     // The canvas takes the keyboard back, for what is selected now.
                     ui.memory_mut(|m| {
