@@ -965,6 +965,46 @@ fn ink_density_and_print_flag_round_trip() {
     check(&import_idml_with(&output, &|_| None).unwrap());
 }
 
+/// A package holds each ink's trapping type, order and screen, and an alias to a process ink. A document that set none
+/// of them writes what a package holds for an unset ink, which reads back as nothing.
+#[test]
+fn ink_trapping_and_screens_round_trip() {
+    use designcraft_color::ColorType;
+    use designcraft_doc::inks::InkType;
+    let color = Color::cmyk(0.0, 0.2, 0.8, 0.1);
+    let mut d = Document::new(&NewDocument::default());
+    for name in ["Gold", "Navy"] {
+        d.swatches.push(Swatch { value: SwatchValue::Color { color, color_type: ColorType::Spot }, ..Swatch::color(name, color) });
+    }
+    let round_trip = |d: &Document| {
+        let (bytes, warnings) = export_idml_report(d, &ExportOptions::default());
+        (import_idml_with(&bytes, &|_| None).unwrap().inks, zip_text(&bytes, "Resources/Graphic.xml"), warnings)
+    };
+    let (unset, _, _) = round_trip(&d);
+    assert!(unset.inks.iter().all(|s| s.ink_type.is_none() && s.trap_sequence.is_none() && s.angle.is_none() && s.frequency.is_none()), "{unset:?}");
+
+    // Gold before the four process inks.
+    for (name, order) in [("Gold", 1), ("Cyan", 2), ("Magenta", 3), ("Yellow", 4), ("Black", 5)] {
+        d.inks.set(name, |s| s.trap_sequence = Some(order));
+    }
+    d.inks.set("Gold", |s| {
+        s.ink_type = Some(InkType::Opaque);
+        s.angle = Some(15.0);
+        s.frequency = Some(133.3);
+    });
+    d.inks.aliases = vec![("Navy".into(), "Cyan".into())];
+    let (back, xml, _) = round_trip(&d);
+    let gold = back.settings("Gold").unwrap();
+    assert_eq!((gold.ink_type, gold.trap_sequence, gold.angle, gold.frequency), (Some(InkType::Opaque), Some(1), Some(15.0), Some(133.3)), "{xml}");
+    assert_eq!(back.settings("Cyan").unwrap().trap_sequence, Some(2));
+    assert_eq!(back.aliases, d.inks.aliases);
+
+    // Written, an alias nobody uses would take effect in the package.
+    d.inks.disable_aliases = true;
+    let (back, _, warnings) = round_trip(&d);
+    assert!(back.aliases.is_empty() && warnings.iter().any(|w| w.contains("alias")), "{warnings:?}");
+}
+
 fn assert_fixture_settings_and_pages(d: &Document) {
     assert_eq!(d.title, "Fixture");
     assert!(d.settings.facing_pages);

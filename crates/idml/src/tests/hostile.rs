@@ -179,6 +179,22 @@ fn malformed_ink_neutral_densities_are_ignored() {
     }
 }
 
+/// Trapping and screen attributes that can't be read, or that hold what every package holds for an ink nobody set,
+/// store nothing.
+#[test]
+fn malformed_and_unset_ink_screens_and_trapping_are_ignored() {
+    let cyan = |attributes: &str| format!(r#"<Ink Self="Ink/$ID/Process Cyan" Name="$ID/Process Cyan" {attributes}/>"#);
+    for attributes in [
+        r#"InkType="Sparkle" TrapOrder="-4" Angle="NaN" Frequency="1e9""#,
+        r#"InkType="" TrapOrder="" Angle="" Frequency="""#,
+        r#"TrapOrder="99999999999" Angle="inf" Frequency="0""#,
+        r#"InkType="Normal" TrapOrder="1" Angle="75" Frequency="70""#,
+    ] {
+        let imported = import_on_a_small_stack(with_inks(&cyan(attributes))).unwrap();
+        assert!(imported.document.inks.inks.is_empty(), "{attributes}: {:?}", imported.document.inks);
+    }
+}
+
 /// Opacity that isn't a number or lies outside 0–100 % in a level's `BlendingSetting` is dropped
 /// or clamped: the fill level stays a finite opacity in 0–1.
 #[test]

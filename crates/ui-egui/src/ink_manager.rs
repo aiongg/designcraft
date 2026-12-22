@@ -1,12 +1,15 @@
 //! The Ink Manager: every ink of the document (`ink.list`), process inks first, with its plate output toggle, its
-//! type and its neutral density, then Convert to Process for the selected spot, All Spots to Process and Reset
-//! Density. Edits stay in the dialog's draft; OK runs one `ink.options` with every change (one undo step), and OK
-//! with no change runs nothing. Cancel and Escape discard.
+//! type, its number in the trapping sequence and its neutral density; the selected ink's alias, trapping and screen
+//! settings ([`options`]); and the settings of the document's inks as a whole. Edits stay in the dialog's draft; OK runs
+//! one `ink.options` with every change (one undo step), and OK with no change runs nothing. Cancel and Escape discard.
 //!
 //! The draft lives in `app.ui.dialog` like every other dialog's, so the control channel's `ui.dialog.confirm` and
-//! `ui.dialog.cancel` work on it: `list` is the `ink.list` result the dialog opened with, `rows` one edit per ink
-//! (`print`, `density` as typed, `toProcess`), `allToProcess` and `selected` the draft of the rest.
+//! `ui.dialog.cancel` work on it: `list` is the `ink.list` result the dialog opened with, `rows` one [`Edit`] per ink,
+//! `allToProcess`, `disableAliases`, `useLabForSpots` and `selected` the draft of the rest.
 
+mod options;
+
+use designcraft_doc::inks::{InkType, TrapSlot, checked_angle, checked_frequency, move_in_trap_sequence, trap_sequence};
 use egui::Ui;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -24,7 +27,7 @@ const DENSITY_RANGE: std::ops::RangeInclusive<f64> = 0.001..=10.0;
 const DENSITY_CHARS: u16 = 7;
 
 /// How many rows the table shows before it scrolls.
-const ROWS_SHOWN: u16 = 12;
+const ROWS_SHOWN: u16 = 8;
 
 /// One ink as `ink.list` lists it.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -38,9 +41,16 @@ struct Ink {
     /// The typed density, else the default.
     neutral_density: Option<f64>,
     default_neutral_density: Option<f64>,
-    /// The spot swatch its alias chain ends at, as the plates follow it, when that isn't itself.
-    alias_end: Option<String>,
+    /// The ink it is aliased to, whether or not aliases are used.
+    alias: Option<String>,
     to_process: bool,
+    ink_type: InkType,
+    default_ink_type: InkType,
+    /// What the trapping sequence sorts it by once moved ([`TrapSlot`]).
+    stored_sequence: Option<u32>,
+    angle: f64,
+    default_angle: f64,
+    frequency: Option<f64>,
     /// The inks of the same ink `ink.list` lists, at most a few of them.
     duplicates: Vec<Duplicate>,
     /// How many more inks of the same ink there are than `duplicates` lists.
@@ -70,9 +80,24 @@ impl Ink {
         }
     }
 
+    /// The angle the user typed for this ink, `None` where it uses the default.
+    fn typed_angle(&self) -> Option<f64> {
+        (!same_density(self.angle, self.default_angle)).then_some(self.angle)
+    }
+
     /// The row's draft as the dialog opens.
     fn edit(&self) -> Edit {
-        Edit { print: self.print, density: self.typed_density().map(density_text).unwrap_or_default(), to_process: self.to_process }
+        Edit {
+            print: self.print,
+            density: self.typed_density().map(density_text).unwrap_or_default(),
+            to_process: self.to_process,
+            alias: self.alias.clone(),
+            ink_type: self.ink_type,
+            trap_sequence: self.stored_sequence,
+            sequence: String::new(),
+            angle: self.typed_angle().map(number_text).unwrap_or_default(),
+            frequency: self.frequency.map(number_text).unwrap_or_default(),
+        }
     }
 }
 
@@ -84,6 +109,69 @@ struct Edit {
     /// The density as typed; empty for the default.
     density: String,
     to_process: bool,
+    /// The ink its Ink Alias names.
+    #[serde(default)]
+    alias: Option<String>,
+    #[serde(default)]
+    ink_type: InkType,
+    /// What the trapping sequence sorts it by once moved.
+    #[serde(default)]
+    trap_sequence: Option<u32>,
+    /// The sequence number being typed; empty once it has moved the ink.
+    #[serde(default)]
+    sequence: String,
+    /// The screen angle and frequency as typed; empty for the default angle, and for the output device's screen.
+    #[serde(default)]
+    angle: String,
+    #[serde(default)]
+    frequency: String,
+}
+
+/// Where an ink prints, in the draft.
+#[derive(Clone, Debug, PartialEq)]
+enum Plate {
+    Own,
+    /// On the plate of this ink.
+    On(String),
+    Process,
+}
+
+/// A field of a row that takes typed text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Typed {
+    Sequence,
+    Density,
+    Angle,
+    Frequency,
+}
+
+impl Typed {
+    const ALL: [Self; 4] = [Self::Sequence, Self::Density, Self::Angle, Self::Frequency];
+
+    /// The field's name for an ink, with `{ink}` in the ink's place.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Density => "Neutral Density: {ink}",
+            Self::Sequence => "Trapping Sequence: {ink}",
+            Self::Angle => "Angle: {ink}",
+            Self::Frequency => "Frequency: {ink}",
+        }
+    }
+
+    /// Whether the field takes `text`, with `plates` inks in the trapping sequence.
+    fn takes(self, text: &str, plates: usize) -> bool {
+        match self {
+            Self::Density => parse_density(text).is_ok(),
+            Self::Sequence => text.trim().is_empty() || sequence_number(text, plates).is_some(),
+            Self::Angle => parse_number(text, checked_angle).is_ok(),
+            Self::Frequency => parse_number(text, checked_frequency).is_ok(),
+        }
+    }
+}
+
+/// A number of a trapping sequence of `plates` inks.
+fn sequence_number(text: &str, plates: usize) -> Option<u32> {
+    text.trim().parse::<u32>().ok().filter(|n| (1..=plates).contains(&(*n as usize)))
 }
 
 /// Two densities are the same when they round to the same thousandth.
@@ -117,14 +205,54 @@ fn parse_density(text: &str) -> Result<Option<f64>, ()> {
     if v.is_finite() && DENSITY_RANGE.contains(&v) { Ok(Some(v)) } else { Err(()) }
 }
 
+/// An angle or a frequency as the dialog writes it: up to three decimals.
+fn number_text(v: f64) -> String {
+    round_density(v).to_string()
+}
+
+/// The value an angle or frequency field's text asks for, as `check` keeps it: `Ok(None)` for an empty field.
+fn parse_number(text: &str, check: fn(f64) -> Option<f32>) -> Result<Option<f64>, ()> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let v = text.replace(',', ".").parse().ok().and_then(check).ok_or(())?;
+    Ok(Some(round_density(f64::from(v))))
+}
+
 /// The dialog's draft, read from and written back to the dialog's fields.
 struct State {
     inks: Vec<Ink>,
-    /// All Spots to Process as the dialog opened.
-    all_before: bool,
+    /// The switches as the dialog opened.
+    before: Switches,
     edits: Vec<Edit>,
-    all: bool,
+    now: Switches,
     selected: usize,
+}
+
+/// What the dialog sets for every ink at once.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Switches {
+    all_to_process: bool,
+    disable_aliases: bool,
+    use_lab_for_spots: bool,
+}
+
+impl Switches {
+    /// The switches among `fields`, each as `or` has it when it isn't there.
+    fn read(fields: &Map<String, Value>, or: Switches) -> Switches {
+        let flag = |key: &str, or: bool| fields.get(key).and_then(Value::as_bool).unwrap_or(or);
+        Switches {
+            all_to_process: flag("allToProcess", or.all_to_process),
+            disable_aliases: flag("disableAliases", or.disable_aliases),
+            use_lab_for_spots: flag("useLabForSpots", or.use_lab_for_spots),
+        }
+    }
+
+    /// Each with its name in `ink.list`, `ink.options` and the draft.
+    fn named(self) -> [(&'static str, bool); 3] {
+        [("allToProcess", self.all_to_process), ("disableAliases", self.disable_aliases), ("useLabForSpots", self.use_lab_for_spots)]
+    }
 }
 
 impl State {
@@ -135,83 +263,298 @@ impl State {
         if inks.is_empty() || edits.len() != inks.len() {
             return None;
         }
-        let all_before = list.get("allToProcess").and_then(Value::as_bool).unwrap_or(false);
-        let all = d.fields.get("allToProcess").and_then(Value::as_bool).unwrap_or(all_before);
+        let before = Switches::read(list.as_object()?, Switches::default());
+        let now = Switches::read(&d.fields, before);
         let selected = d.fields.get("selected").and_then(Value::as_u64).map_or(0, |n| n as usize).min(inks.len() - 1);
-        Some(State { inks, all_before, edits, all, selected })
+        Some(State { inks, before, edits, now, selected })
     }
 
     fn store(&self, d: &mut Dialog) {
         d.fields.insert("rows".into(), serde_json::to_value(&self.edits).unwrap_or(Value::Null));
-        d.fields.insert("allToProcess".into(), json!(self.all));
+        for (key, on) in self.now.named() {
+            d.fields.insert(key.into(), json!(on));
+        }
         d.fields.insert("selected".into(), json!(self.selected));
     }
 
-    /// Every density field holds a usable entry.
+    /// Every field holds a usable entry.
     fn valid(&self) -> bool {
-        self.edits.iter().all(|e| parse_density(&e.density).is_ok())
+        self.faults().next().is_none()
+    }
+
+    /// The fields that hold an unusable entry, by row.
+    fn faults(&self) -> impl Iterator<Item = (usize, Typed)> + '_ {
+        (0..self.inks.len()).flat_map(move |at| Typed::ALL.into_iter().map(move |field| (at, field))).filter(move |(at, field)| !self.usable(*at, *field))
+    }
+
+    /// Whether row `at`'s `field` holds a usable entry.
+    fn usable(&self, at: usize, field: Typed) -> bool {
+        let edit = &self.edits[at];
+        let text = match field {
+            // An ink without a plate has no number to refuse.
+            Typed::Sequence if self.plate(at) != Plate::Own => return true,
+            Typed::Sequence => &edit.sequence,
+            Typed::Density => &edit.density,
+            Typed::Angle => &edit.angle,
+            Typed::Frequency => &edit.frequency,
+        };
+        // Counting the plates takes a pass over the inks, so only a number that needs it does.
+        let plates = if field == Typed::Sequence && !text.trim().is_empty() { self.plates() } else { 0 };
+        field.takes(text, plates)
+    }
+
+    /// What `field` takes, for an entry it doesn't.
+    fn range_text(&self, lang: &str, field: Typed) -> String {
+        let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
+        match field {
+            Typed::Density => tr("0.001 to 10"),
+            Typed::Sequence => tr("1 to {n}").replace("{n}", &self.plates().to_string()),
+            Typed::Angle => tr("a number of degrees"),
+            Typed::Frequency => tr("10 to 400"),
+        }
+    }
+
+    /// How many inks print on plates of their own.
+    fn plates(&self) -> usize {
+        (0..self.inks.len()).filter(|at| self.plate(*at) == Plate::Own).count()
+    }
+
+    fn row(&self, name: &str) -> Option<usize> {
+        self.inks.iter().position(|i| i.name == name)
+    }
+
+    /// Where row `at` prints, as output resolves it: along its aliases, then by the conversion of the ink at their end.
+    fn plate(&self, at: usize) -> Plate {
+        self.plate_when(at, !self.now.disable_aliases)
+    }
+
+    fn plate_when(&self, at: usize, aliases: bool) -> Plate {
+        let ink = &self.inks[at];
+        if ink.kind == "process" {
+            return Plate::Own;
+        }
+        if self.now.all_to_process {
+            return Plate::Process;
+        }
+        let mut end = at;
+        for _ in 0..self.inks.len() {
+            match self.edits[end].alias.as_deref().filter(|_| aliases).and_then(|to| self.row(to)) {
+                Some(next) => end = next,
+                None => break,
+            }
+        }
+        if self.inks[end].spot() && self.edits[end].to_process {
+            Plate::Process
+        } else if end == at {
+            Plate::Own
+        } else {
+            Plate::On(self.inks[end].name.clone())
+        }
+    }
+
+    /// The inks row `at` can print on: those with a plate of their own, which no alias back to `at` can have, and the
+    /// one it names now.
+    fn alias_targets(&self, at: usize) -> Vec<&str> {
+        let now = self.edits[at].alias.as_deref();
+        (0..self.inks.len())
+            .filter(|i| *i != at && self.inks[*i].kind != "other")
+            .filter(|i| self.plate_when(*i, true) == Plate::Own || now == Some(self.inks[*i].name.as_str()))
+            .map(|i| self.inks[i].name.as_str())
+            .collect()
+    }
+
+    /// Whether row `at` is a spot converted to process by its own setting.
+    fn converted(&self, at: usize) -> bool {
+        self.edits[at].to_process && (self.edits[at].alias.is_none() || self.now.disable_aliases)
+    }
+
+    /// Converts row `at` to process or back. An alias is followed before the conversion, so one that is in use goes.
+    fn convert(&mut self, at: usize, on: bool) {
+        let used = !self.now.disable_aliases;
+        let edit = &mut self.edits[at];
+        edit.to_process = on;
+        if used {
+            edit.alias = None;
+        }
+    }
+
+    fn slots(&self) -> Vec<TrapSlot> {
+        (0..self.inks.len()).map(|at| TrapSlot { own_plate: self.plate(at) == Plate::Own, stored: self.edits[at].trap_sequence }).collect()
+    }
+
+    /// Each row's number in the trapping sequence.
+    fn sequence(&self) -> Vec<Option<u32>> {
+        trap_sequence(&self.slots())
+    }
+
+    /// The usable number typed into row `at`'s sequence field.
+    fn typed_sequence(&self, at: usize) -> Option<u32> {
+        sequence_number(&self.edits[at].sequence, self.plates())
+    }
+
+    /// Moves row `at` to the number typed for it, when that is usable: how many other inks took another number.
+    fn settle_sequence(&mut self, at: usize) -> usize {
+        let Some(to) = self.typed_sequence(at) else { return 0 };
+        let before = self.sequence();
+        let mut slots = self.slots();
+        if !move_in_trap_sequence(&mut slots, at, to) {
+            return 0;
+        }
+        for (edit, slot) in self.edits.iter_mut().zip(slots) {
+            edit.trap_sequence = slot.stored;
+        }
+        self.edits[at].sequence.clear();
+        self.sequence().iter().zip(before).enumerate().filter(|(i, (now, before))| *i != at && **now != *before).count()
+    }
+
+    /// Writes row `at`'s angle and frequency as they will be kept, once their fields are left.
+    fn settle_screen(&mut self, at: usize) {
+        let default = self.inks[at].default_angle;
+        let edit = &mut self.edits[at];
+        if let Ok(v) = parse_number(&edit.angle, checked_angle) {
+            edit.angle = v.filter(|v| !same_density(*v, default)).map(number_text).unwrap_or_default();
+        }
+        if let Ok(v) = parse_number(&edit.frequency, checked_frequency) {
+            edit.frequency = v.map(number_text).unwrap_or_default();
+        }
+    }
+
+    /// The other inks with the same screen as row `at`, by name.
+    fn same_screen(&self, at: usize) -> Vec<&str> {
+        let screen = |i: usize| {
+            let frequency = parse_number(&self.edits[i].frequency, checked_frequency).ok()??;
+            let angle = parse_number(&self.edits[i].angle, checked_angle).ok()?.unwrap_or(self.inks[i].default_angle);
+            (self.plate(i) == Plate::Own).then_some((frequency, angle))
+        };
+        let Some(own) = screen(at) else { return Vec::new() };
+        let same = |other: (f64, f64)| other.0 == own.0 && (other.1 - own.1).abs() < 0.001;
+        (0..self.inks.len()).filter(|i| *i != at && screen(*i).is_some_and(same)).map(|i| self.inks[i].name.as_str()).collect()
+    }
+
+    /// The other spots of the same ink as row `at` that still print on plates of their own, beside its own.
+    fn duplicates(&self, at: usize) -> Vec<&str> {
+        if !self.edits[at].print || self.plate(at) != Plate::Own {
+            return Vec::new();
+        }
+        let prints = |name: &str| self.row(name).is_some_and(|i| self.edits[i].print && self.plate(i) == Plate::Own);
+        self.inks[at].duplicates.iter().map(|d| d.name.as_str()).filter(|n| prints(n)).collect()
     }
 
     /// The `ink.options` call OK makes: only what differs from how the dialog opened; `None` when nothing does.
-    /// `Err` while a density field holds an unusable entry.
+    /// `Err` while a field holds an unusable entry.
     fn params(&self) -> Result<Option<Value>, ()> {
+        if !self.valid() {
+            return Err(());
+        }
         let mut inks = Vec::new();
-        for (ink, edit) in self.inks.iter().zip(&self.edits) {
-            let mut entry = Map::new();
-            if edit.print != ink.print {
-                entry.insert("print".into(), json!(edit.print));
-            }
-            // A typed density equal to the default is the default.
-            let density = parse_density(&edit.density)?.filter(|v| ink.default_neutral_density.is_none_or(|d| !same_density(*v, d)));
-            let before = ink.typed_density();
-            let changed = match (density, before) {
-                (Some(a), Some(b)) => !same_density(a, b),
-                (a, b) => a.is_some() != b.is_some(),
-            };
-            if changed {
-                entry.insert("neutralDensity".into(), density.map_or(Value::Null, |v| json!(v)));
-            }
-            if ink.spot() && edit.to_process != ink.to_process {
-                entry.insert("toProcess".into(), json!(edit.to_process));
-            }
+        for at in 0..self.inks.len() {
+            let mut entry = self.entry(at)?;
             if !entry.is_empty() {
-                entry.insert("ink".into(), json!(ink.name));
+                entry.insert("ink".into(), json!(self.inks[at].name));
                 inks.push(Value::Object(entry));
             }
         }
+        inks.extend(self.moves().into_iter().map(|(at, to)| json!({"ink": self.inks[at].name, "sequence": to})));
         let mut params = Map::new();
         if !inks.is_empty() {
             params.insert("inks".into(), Value::Array(inks));
         }
-        if self.all != self.all_before {
-            params.insert("allToProcess".into(), json!(self.all));
+        for ((key, on), (_, before)) in self.now.named().into_iter().zip(self.before.named()) {
+            if on != before {
+                params.insert(key.into(), json!(on));
+            }
         }
         Ok((!params.is_empty()).then_some(Value::Object(params)))
     }
 
-    /// Where row `at` prints, in the draft: its type cell's text, and whether that text is a note (the spot prints as
-    /// process or on another ink's plate).
-    fn type_text(&self, lang: &str, at: usize) -> (String, bool) {
+    /// Row `at`'s changes, but for its place in the trapping sequence.
+    fn entry(&self, at: usize) -> Result<Map<String, Value>, ()> {
+        let (ink, edit) = (&self.inks[at], &self.edits[at]);
+        let mut entry = Map::new();
+        let mut set = |key: &str, v: Value| entry.insert(key.into(), v);
+        let number = |v: Option<f64>| v.map_or(Value::Null, |v| json!(v));
+        if edit.print != ink.print {
+            set("print", json!(edit.print));
+        }
+        // A typed value equal to the default is the default.
+        let density = parse_density(&edit.density)?.filter(|v| ink.default_neutral_density.is_none_or(|d| !same_density(*v, d)));
+        if !same_value(density, ink.typed_density()) {
+            set("neutralDensity", number(density));
+        }
+        if ink.spot() && edit.to_process != ink.to_process {
+            set("toProcess", json!(edit.to_process));
+        }
+        if ink.spot() && edit.alias != ink.alias {
+            set("alias", json!(edit.alias));
+        }
+        // An ink without a plate of its own takes no type.
+        if edit.ink_type != ink.ink_type && self.plate(at) == Plate::Own {
+            set("type", if edit.ink_type == ink.default_ink_type { Value::Null } else { json!(edit.ink_type.key()) });
+        }
+        let angle = parse_number(&edit.angle, checked_angle)?.filter(|v| !same_density(*v, ink.default_angle));
+        if !same_value(angle, ink.typed_angle()) {
+            set("angle", number(angle));
+        }
+        let frequency = parse_number(&edit.frequency, checked_frequency)?;
+        if !same_value(frequency, ink.frequency) {
+            set("frequency", number(frequency));
+        }
+        Ok(entry)
+    }
+
+    /// The moves, in order, that bring the trapping sequence from how the dialog opened, over the plates the other
+    /// edits leave, to the draft's.
+    fn moves(&self) -> Vec<(usize, u32)> {
+        let mut wanted = State { inks: self.inks.clone(), edits: self.edits.clone(), ..*self };
+        for at in 0..wanted.inks.len() {
+            wanted.settle_sequence(at);
+        }
+        let mut order: Vec<(u32, usize)> = wanted.sequence().into_iter().enumerate().filter_map(|(at, n)| Some((n?, at))).collect();
+        order.sort_unstable();
+        let mut slots = self.slots();
+        for (slot, ink) in slots.iter_mut().zip(&self.inks) {
+            slot.stored = ink.stored_sequence;
+        }
+        let mut moves = Vec::new();
+        for (to, at) in order {
+            if trap_sequence(&slots)[at] != Some(to) && move_in_trap_sequence(&mut slots, at, to) {
+                moves.push((at, to));
+            }
+        }
+        moves
+    }
+
+    /// Where row `at` prints, in the draft: its type cell's text, its icon, and whether that text is a note (the spot
+    /// prints as process or on another ink's plate, or has an alias that isn't used).
+    fn type_cell(&self, lang: &str, at: usize) -> (String, &'static str, bool) {
         let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
         let ink = &self.inks[at];
-        match ink.kind.as_str() {
-            "process" => (tr("Process"), false),
-            "spot" => {
-                // As the plates print: the end of the alias chain, then the draft's conversion of the spot there. An
-                // end with no spot row is a process ink, whose plate it prints on even with every spot converted.
-                let end = ink.alias_end.as_deref().unwrap_or(&ink.name);
-                let converted = |r: usize| self.all || self.edits.get(r).is_some_and(|e| e.to_process);
-                let row = self.inks.iter().position(|o| o.name == end && o.spot());
-                if row.is_some_and(converted) {
-                    (tr("Prints as process"), true)
-                } else if ink.alias_end.is_none() {
-                    (tr("Spot"), false)
-                } else {
-                    (tr("Prints on {target}").replace("{target}", &crate::rtl::isolate(end)), true)
-                }
-            }
-            _ => (tr("Placed"), false),
+        match self.plate(at) {
+            Plate::Process => (tr("Process"), "ink-process", true),
+            Plate::On(to) => (tr("Prints on {target}").replace("{target}", &crate::rtl::isolate(&to)), "ink-alias", true),
+            Plate::Own if ink.kind == "process" => (tr("Process"), "ink-process", false),
+            Plate::Own if ink.spot() && self.edits[at].alias.is_some() => (tr("Alias not used"), "ink-spot", true),
+            Plate::Own if ink.spot() => (tr("Spot"), "ink-spot", false),
+            Plate::Own => (tr("Placed"), "ink-spot", false),
         }
+    }
+
+    /// Why row `at` can't be converted, `None` when it can.
+    fn fixed_type(&self, at: usize) -> Option<&'static str> {
+        match self.inks[at].kind.as_str() {
+            "process" => Some("Process inks cannot be converted"),
+            "spot" if self.now.all_to_process => Some("All Spots to Process converts every spot"),
+            "spot" => None,
+            _ => Some("This ink has no swatch to convert"),
+        }
+    }
+}
+
+/// The same setting: none in both, or values equal to the thousandth.
+fn same_value(a: Option<f64>, b: Option<f64>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => same_density(a, b),
+        (a, b) => a.is_none() && b.is_none(),
     }
 }
 
@@ -223,14 +566,13 @@ pub(crate) fn open(app: &mut DesignApp) -> Result<Value, String> {
     let list = app.run("ink.list", json!({}))?;
     let inks: Vec<Ink> = serde_json::from_value(list.get("inks").cloned().unwrap_or(Value::Null)).map_err(|e| format!("ink.list: {e}"))?;
     let rows: Vec<Edit> = inks.iter().map(Ink::edit).collect();
-    let all = list.get("allToProcess").and_then(Value::as_bool).unwrap_or(false);
-    let mut d = Dialog::new(ID, json!({"list": list, "rows": rows, "allToProcess": all, "selected": 0}));
+    let mut d = Dialog::new(ID, json!({"list": list, "rows": rows, "selected": 0}));
     d.document = Some(document);
     crate::dialogs::replace_dialog(app, d);
     Ok(Value::Null)
 }
 
-/// OK: one `ink.options` with every change, or nothing when nothing changed. An unusable density, inks that changed
+/// OK: one `ink.options` with every change, or nothing when nothing changed. An unusable entry, inks that changed
 /// since the dialog opened, or a call the engine refuses keep the dialog open with its edits and say why. A draft of
 /// another document, or of one reverted since, or one that can't be read, closes with the reason on the status line.
 pub(crate) fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
@@ -243,9 +585,9 @@ pub(crate) fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> 
     let params = match state.params() {
         Ok(params) => params,
         Err(()) => {
-            let bad = state.inks.iter().zip(&state.edits).find(|(_, e)| parse_density(&e.density).is_err()).map(|(i, _)| i.name.as_str());
-            let field = tr("Neutral Density: {ink}").replace("{ink}", bad.unwrap_or_default());
-            return keep_open(app, d, format!("{field} {}", tr("0.001 to 10")));
+            let Some((at, field)) = state.faults().next() else { return dropped(app, tr("The Ink Manager closed: its edits could not be read.")) };
+            let name = tr(field.name()).replace("{ink}", &state.inks[at].name);
+            return keep_open(app, d, format!("{name} {}", state.range_text(&lang, field)));
         }
     };
     let Some(params) = params else { return Ok(Value::Null) };
@@ -306,7 +648,7 @@ fn dialog(app: &DesignApp, ui: &mut Ui, draft: &mut Dialog, enabled: bool) -> cr
 
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).trim().to_owned();
-    // OK waits for every density field to hold a usable entry.
+    // OK waits for every field to hold a usable entry.
     let valid = State::of(draft).is_some_and(|s| s.valid());
     let mut opened = true;
     let dialog = FrameworkDialog::new(tr("Ink Manager"))
@@ -328,45 +670,38 @@ fn dialog(app: &DesignApp, ui: &mut Ui, draft: &mut Dialog, enabled: bool) -> cr
         .output
 }
 
-/// The dialog's body over the draft: the ink table, then the selected row's Convert to Process, All Spots to Process
-/// and Reset Density, in focus order.
+/// The dialog's body over the draft, in focus order: the ink table, the selected ink's settings, then those of the
+/// document's inks as a whole.
 fn form(lang: &str, ui: &mut Ui, d: &mut Dialog) {
     use craft_theme::variant::Tone;
-    use craft_ui_widgets::buttons::Button;
-    use craft_ui_widgets::choice::Checkbox;
-    use craft_ui_widgets::contract::{Bind, Gap, Props as _, Show as _, ShowContainer as _};
+    use craft_ui_widgets::contract::{Gap, Politeness, Props as _, Show as _, ShowContainer as _, announce};
     use craft_ui_widgets::display::Text;
     use craft_ui_widgets::layout_components::Stack;
 
     let Some(mut state) = State::of(d) else { return };
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
+    // A number typed for an ink that is no longer selected has no field left to leave.
+    for at in (0..state.inks.len()).filter(|at| *at != state.selected).collect::<Vec<_>>() {
+        state.settle_sequence(at);
+    }
+    let mut renumbered = 0;
     Stack::new().id_salt("ink_manager_form").fill_width().gap(Gap::Section).show(ui, |ui, _| {
+        options::note(ui, &tr("These settings change output. Colors in the document are not changed."));
         table(lang, ui, &mut state);
         // Each unusable entry says so under the table too, not only in its field's tooltip.
-        for (ink, edit) in state.inks.iter().zip(&state.edits) {
-            if parse_density(&edit.density).is_err() {
-                Text::new(format!("{}: {}", crate::rtl::isolate(&ink.name), tr("0.001 to 10"))).tone(Tone::Bad).show(ui);
-            }
+        for (at, field) in state.faults().collect::<Vec<_>>() {
+            let name = tr(field.name()).replace("{ink}", &crate::rtl::isolate(&state.inks[at].name));
+            Text::new(format!("{name}: {}", state.range_text(lang, field))).tone(Tone::Bad).show(ui);
         }
-        let at = state.selected;
-        let spot = state.inks[at].spot();
-        let convert = Checkbox::new(Bind::given(state.edits[at].to_process))
-            .id_salt("ink_manager_to_process")
-            .label(tr("Convert to Process"))
-            .enabled(spot && !state.all)
-            .show(ui);
-        if let Some(on) = convert.events.committed() {
-            state.edits[at].to_process = *on;
-        }
-        let all = Checkbox::new(Bind::given(state.all)).id_salt("ink_manager_all_to_process").label(tr("All Spots to Process")).show(ui);
-        if let Some(on) = all.events.committed() {
-            state.all = *on;
-        }
-        let reset = Button::new(tr("Reset Density")).id_salt("ink_manager_reset").enabled(!state.edits[at].density.trim().is_empty()).show(ui);
-        if reset.clicked() {
-            state.edits[at].density.clear();
-        }
+        renumbered = renumbered.max(options::group(lang, ui, &mut state));
+        options::switches(lang, ui, &mut state);
     });
+    // The numbers that changed are in other rows, away from the focus.
+    match renumbered {
+        0 => {}
+        1 => announce(ui.ctx(), tr("Sequence changed for 1 other ink"), Politeness::Polite),
+        n => announce(ui.ctx(), tr("Sequence changed for {n} other inks").replace("{n}", &n.to_string()), Politeness::Polite),
+    }
     state.store(d);
 }
 
@@ -377,6 +712,7 @@ mod columns {
     pub(super) const PRINT: ColumnKey = ColumnKey::new("print");
     pub(super) const TYPE: ColumnKey = ColumnKey::new("type");
     pub(super) const NAME: ColumnKey = ColumnKey::new("name");
+    pub(super) const SEQUENCE: ColumnKey = ColumnKey::new("sequence");
     pub(super) const DENSITY: ColumnKey = ColumnKey::new("density");
 }
 
@@ -407,11 +743,11 @@ impl craft_behavior::ItemSource<usize> for Rows {
     }
 }
 
-/// The ink table: one row per ink, its print toggle, type, name and density field. The table is one Tab stop: Up and
-/// Down move between rows, Space flips the selected row's print toggle, Right moves from the row into its density
-/// field, and Tab leaves it.
+/// The ink table: one row per ink, its print toggle, type button, name, sequence number and density field. The table is
+/// one Tab stop: Up and Down move between rows, Space flips the selected row's print toggle, Right moves from the row
+/// into its type button (Space there converts the ink) and then its density field, and Tab leaves it.
 fn table(lang: &str, ui: &mut Ui, state: &mut State) {
-    use columns::{DENSITY, NAME, PRINT, TYPE};
+    use columns::{DENSITY, NAME, PRINT, SEQUENCE, TYPE};
     use craft_behavior::{ColumnWidth, IconId, Selection, SelectionChange};
     use craft_theme::variant::Tone;
     use craft_ui_widgets::contract::{
@@ -430,28 +766,31 @@ fn table(lang: &str, ui: &mut Ui, state: &mut State) {
         ColumnSpec::toggle(PRINT, tr("Print"), ToggleColumn::sweepable().key(craft_keymap::Chord::plain(craft_keymap::Key::Space))),
         ColumnSpec::new(TYPE, tr("Type"), ColumnWidth::Content),
         ColumnSpec::new(NAME, tr("Name"), ColumnWidth::fill(1.0)),
+        ColumnSpec::new(SEQUENCE, tr("Sequence"), ColumnWidth::Content),
         ColumnSpec::new(DENSITY, tr("Neutral Density"), ColumnWidth::Content),
     ];
     let rows = Rows { names: state.inks.iter().map(|i| i.name.clone()).collect(), prints: state.edits.iter().map(|e| e.print).collect() };
-    let types: Vec<(String, bool)> = (0..state.inks.len()).map(|at| state.type_text(lang, at)).collect();
+    let numbers = state.sequence();
     let message = tr("0.001 to 10");
     let print_name = tr("Print plate: {row}");
     let density_name = tr("Neutral Density: {ink}");
     let same_as = tr("Same ink as {names}");
     let same_as_more = tr("Same ink as {names} and {n} more");
     let typed: RefCell<Vec<(usize, String)>> = RefCell::new(Vec::new());
-    let (inks, edits) = (&state.inks, &state.edits);
+    let clicked: RefCell<Vec<usize>> = RefCell::new(Vec::new());
+    let draft: &State = state;
+    let (inks, edits) = (&draft.inks, &draft.edits);
     let out = Table::<usize>::new(tr("Inks"), columns)
         .id_salt("ink_manager_inks")
         .select(SelectMode::Single)
         .min_rows(1)
         .max_rows(ROWS_SHOWN)
         .sizing(Sizing::FillWidth)
-        .selection(Bind::given(Selection::single(state.selected)))
+        .selection(Bind::given(Selection::single(draft.selected)))
         .show_items(ui, &rows, &mut |key, icx| {
             let at = *key;
             let (ink, edit) = (&inks[at], &edits[at]);
-            let (kind, note) = types[at].clone();
+            let (type_button, note) = options::type_button(lang, draft, at);
             // The default shows as the empty field's placeholder; an ink with none shows a dash.
             let placeholder = ink.default_neutral_density.map_or_else(|| "—".to_owned(), density_text);
             let check = |message: &String, text: &String| {
@@ -464,12 +803,17 @@ fn table(lang: &str, ui: &mut Ui, state: &mut State) {
                     // Enter commits the field; outside a field it means OK.
                     .submits()
                     .id_salt(("ink_manager_density", at));
-            let typed = &typed;
+            let (typed, clicked) = (&typed, &clicked);
             let before = edit.density.clone();
             let mut row = ListRow::new(ink.name.clone())
                 .cells(icx.cells())
                 .toggle(ToggleCell::check(PRINT, ToggleState::of(edit.print), print_name.clone()))
-                .cell(TYPE, kind)
+                .cell_field(TYPE, type_button, move |out| {
+                    if out.clicked() {
+                        clicked.borrow_mut().push(at);
+                    }
+                })
+                .cell(SEQUENCE, numbers[at].map_or_else(|| "—".to_owned(), |n| n.to_string()))
                 // The draft follows the text as it is typed, not only once committed, so OK's state and OK itself
                 // read the text the field shows.
                 .cell_field(DENSITY, field, move |out| {
@@ -481,12 +825,13 @@ fn table(lang: &str, ui: &mut Ui, state: &mut State) {
                         typed.borrow_mut().push((at, text));
                     }
                 });
-            if note {
-                row = row.cell_muted(TYPE);
+            if numbers[at].is_none() {
+                row = row.cell_muted(SEQUENCE);
             }
             // A spot that prints on its own plate beside another of the same ink; the text says it, not only the tone.
-            if !note && !ink.duplicates.is_empty() {
-                let names: Vec<String> = ink.duplicates.iter().map(|d| crate::rtl::isolate(&d.name)).collect();
+            let same = draft.duplicates(at);
+            if !note && !same.is_empty() {
+                let names: Vec<String> = same.iter().map(|name| crate::rtl::isolate(name)).collect();
                 let detail = if ink.more_duplicates > 0 {
                     same_as_more.replace("{n}", &ink.more_duplicates.to_string()).replace("{names}", &names.join(", "))
                 } else {
@@ -499,6 +844,12 @@ fn table(lang: &str, ui: &mut Ui, state: &mut State) {
     for (at, text) in typed.into_inner() {
         if let Some(edit) = state.edits.get_mut(at) {
             edit.density = text;
+        }
+    }
+    for at in clicked.into_inner() {
+        state.selected = at;
+        if state.fixed_type(at).is_none() {
+            state.convert(at, !state.converted(at));
         }
     }
     for event in out.events {
@@ -541,7 +892,7 @@ mod tests {
     fn ok_sends_only_the_changes() {
         let inks = vec![ink("Cyan", "process", None, Some(0.61)), ink("Gold", "spot", Some(0.9), Some(0.3)), ink("Navy", "spot", None, Some(1.2))];
         let edits: Vec<Edit> = inks.iter().map(Ink::edit).collect();
-        let mut state = State { inks, all_before: false, edits, all: false, selected: 0 };
+        let mut state = State { inks, before: Switches::default(), edits, now: Switches::default(), selected: 0 };
         assert_eq!(state.params(), Ok(None), "an untouched dialog sends nothing");
 
         state.edits[0].density = density_text(0.61);
@@ -562,11 +913,102 @@ mod tests {
             state.edits[2].density = bad.into();
             assert!(state.params().is_err() && !state.valid(), "`{bad}` is refused");
         }
+        state.edits[2].density.clear();
+        for (field, bad) in [("sequence", ["0", "4", "2.5", "x"]), ("angle", ["x", "1e30", "NaN", "--1"]), ("frequency", ["9", "400.5", "-3", "x"])] {
+            for bad in bad {
+                let edit = &mut state.edits[2];
+                *match field {
+                    "sequence" => &mut edit.sequence,
+                    "angle" => &mut edit.angle,
+                    _ => &mut edit.frequency,
+                } = bad.into();
+                assert!(state.params().is_err(), "{field} `{bad}` is refused");
+            }
+            let edit = &mut state.edits[2];
+            (edit.sequence, edit.angle, edit.frequency) = Default::default();
+        }
+    }
+
+    /// What the dialog shows for its edits is what the document has after OK: every ink's plate, alias, conversion, type,
+    /// place in the trapping sequence and screen, over a run of random edits to a document with four spots and a placed
+    /// ink.
+    #[test]
+    fn ok_leaves_what_the_dialog_showed() {
+        struct Rng(u64);
+        impl Rng {
+            /// A number below `n`.
+            fn below(&mut self, n: usize) -> usize {
+                self.0 ^= self.0 << 13;
+                self.0 ^= self.0 >> 7;
+                self.0 ^= self.0 << 17;
+                (self.0 % n as u64) as usize
+            }
+        }
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        for name in ["Gold", "Navy", "Teal", "Silver"] {
+            app.run("swatch.create", json!({"name": name, "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}})).unwrap();
+        }
+        app.run("ink.options", json!({"ink": "Foil", "print": false})).unwrap();
+        for round in 0..200 {
+            open(&mut app).unwrap();
+            let mut d = app.ui.dialog.clone().unwrap();
+            let mut state = State::of(&d).unwrap();
+            for _ in 0..1 + rng.below(8) {
+                let at = rng.below(state.inks.len());
+                match rng.below(7) {
+                    0 | 1 if state.fixed_type(at).is_none() => state.convert(at, !state.converted(at)),
+                    2 if state.inks[at].spot() => {
+                        let targets: Vec<String> = state.alias_targets(at).into_iter().map(str::to_owned).collect();
+                        state.edits[at].alias = targets.get(rng.below(targets.len() + 1)).cloned();
+                    }
+                    3 | 4 if state.plate(at) == Plate::Own => {
+                        state.edits[at].sequence = (1 + rng.below(state.plates())).to_string();
+                        state.settle_sequence(at);
+                    }
+                    5 if state.plate(at) == Plate::Own => state.edits[at].ink_type = InkType::ALL[rng.below(4)],
+                    5 => state.edits[at].angle = (rng.below(4) * 45).to_string(),
+                    6 => match rng.below(3) {
+                        0 => state.now.all_to_process = !state.now.all_to_process,
+                        1 => state.now.disable_aliases = !state.now.disable_aliases,
+                        _ => state.now.use_lab_for_spots = !state.now.use_lab_for_spots,
+                    },
+                    _ => {}
+                }
+            }
+            state.store(&mut d);
+            let asked = state.params().unwrap();
+            confirm(&mut app, &d).unwrap_or_else(|e| panic!("round {round}: {e}: {asked:?}"));
+            app.ui.dialog = None;
+            let list = app.run("ink.list", json!({})).unwrap();
+            let after: Vec<Ink> = serde_json::from_value(list["inks"].clone()).unwrap();
+            let numbers = state.sequence();
+            for (at, ink) in after.iter().enumerate() {
+                let (row, edit) = (&list["inks"][at], &state.edits[at]);
+                let plate = match state.plate(at) {
+                    Plate::Own => json!(ink.name),
+                    Plate::On(to) => json!(to),
+                    Plate::Process => Value::Null,
+                };
+                assert_eq!((&ink.name, &row["plate"]), (&state.inks[at].name, &plate), "round {round}: {asked:?}");
+                assert_eq!(row["sequence"], json!(numbers[at]), "round {round}, {}: {asked:?}", ink.name);
+                assert_eq!((&ink.alias, ink.to_process), (&edit.alias, edit.to_process), "round {round}, {}: {asked:?}", ink.name);
+                if state.plate(at) == Plate::Own {
+                    assert_eq!(ink.ink_type, edit.ink_type, "round {round}, {}: {asked:?}", ink.name);
+                }
+                let angle = parse_number(&edit.angle, checked_angle).unwrap().unwrap_or(ink.default_angle);
+                assert!(same_density(ink.angle, angle), "round {round}, {}: {asked:?}", ink.name);
+            }
+            // Opened again with nothing changed, it has nothing to send.
+            open(&mut app).unwrap();
+            assert_eq!(State::of(app.ui.dialog.as_ref().unwrap()).unwrap().params(), Ok(None), "round {round}");
+        }
     }
 
     /// The type column follows the alias chain as the plates do: an alias to a missing swatch is ignored, a chain
     /// stops at the last spot it reached, a spot named as a process ink takes its plate, and of two aliases making a
-    /// loop the first holds.
+    /// loop the first holds. With every spot converted, or aliases off, none is followed.
     #[test]
     fn the_type_column_names_the_plate_the_alias_chain_ends_on() {
         let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
@@ -583,7 +1025,10 @@ mod tests {
             .unwrap();
         open(&mut app).unwrap();
         let mut state = State::of(app.ui.dialog.as_ref().unwrap()).unwrap();
-        let text = |state: &State, name: &str| state.type_text("en", state.inks.iter().position(|i| i.name == name).unwrap());
+        let text = |state: &State, name: &str| {
+            let (text, _, note) = state.type_cell("en", state.row(name).unwrap());
+            (text, note)
+        };
         let note_on = |state: &State, name: &str, target: &str| {
             let (text, note) = text(state, name);
             assert!(note && text.contains(target), "{name}: {text}");
@@ -593,11 +1038,13 @@ mod tests {
         note_on(&state, "Teal", "Cyan");
         note_on(&state, "Alpha", "Beta");
 
-        // All spots to process: a spot aliased to a process ink still prints on that ink's plate.
-        state.all = true;
-        note_on(&state, "Teal", "Cyan");
+        state.now.disable_aliases = true;
+        assert!(["Navy", "Teal", "Alpha"].iter().all(|name| state.plate(state.row(name).unwrap()) == Plate::Own));
+        state.now = Switches { all_to_process: true, ..Switches::default() };
         assert!(text(&state, "Gold").1, "{:?}", text(&state, "Gold"));
-        assert_eq!(text(&state, "Navy"), text(&state, "Gold"), "a chain ending on a spot prints as process");
+        for name in ["Navy", "Teal"] {
+            assert_eq!(text(&state, name), text(&state, "Gold"), "{name} prints as its own process colour");
+        }
     }
 
     /// OK applies the draft only to the inks it was made from: a spot deleted and made again under its name since
@@ -620,10 +1067,11 @@ mod tests {
         assert!(list["inks"].as_array().unwrap().iter().any(|i| i["name"] == "Gold" && i["print"] == true), "{list}");
     }
 
-    /// The keyboard reaches a row's print toggle and density field: Space on the row flips its print, Right moves from
-    /// the row into its density field, and Tab from the field leaves the table, so it traps nothing.
+    /// The keyboard reaches a row's print toggle, type button and density field: Space on the row flips its print, Right
+    /// moves from the row into its type button and density field, Space on the type button of an aliased spot converts it
+    /// and drops the alias, which output would follow first, and Tab from the field leaves the table, so it traps nothing.
     #[test]
-    fn keyboard_reaches_a_rows_toggle_and_density() {
+    fn keyboard_reaches_a_rows_toggle_type_and_density() {
         use egui::{Event, Key, Modifiers};
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
@@ -658,14 +1106,15 @@ mod tests {
         crate::theme::install_fonts(&ctx, "en");
         app.install_framework(&ctx);
         app.raw_input_hook(&ctx, &mut egui::RawInput::default());
-        let inks = [ink("Cyan", "process", None, Some(0.61)), ink("Gold", "spot", None, Some(0.3))];
+        let gold = Ink { alias: Some("Cyan".into()), ..ink("Gold", "spot", None, Some(0.3)) };
+        let inks = [ink("Cyan", "process", None, Some(0.61)), gold];
         let rows: Vec<Edit> = inks.iter().map(Ink::edit).collect();
         let list = json!({"inks": [
             {"name": "Cyan", "kind": "process", "neutralDensity": 0.61, "defaultNeutralDensity": 0.61},
-            {"name": "Gold", "kind": "spot", "neutralDensity": 0.3, "defaultNeutralDensity": 0.3},
+            {"name": "Gold", "kind": "spot", "neutralDensity": 0.3, "defaultNeutralDensity": 0.3, "alias": "Cyan"},
         ]});
         let draft = Dialog::new(ID, json!({"list": list, "rows": rows, "allToProcess": false, "selected": 0}));
-        let mut h = Harness::builder().with_context(ctx).with_size(egui::vec2(520.0, 360.0)).build_ui_state(
+        let mut h = Harness::builder().with_context(ctx).with_size(egui::vec2(560.0, 1000.0)).build_ui_state(
             |ui, fx: &mut Fixture| {
                 let lang = fx.app.ui.language.clone();
                 form(&lang, ui, &mut fx.draft);
@@ -686,9 +1135,22 @@ mod tests {
         key(&mut h, Key::Space);
         assert_ne!(print(&h), before, "Space on the row flips its print");
         assert!(focused(&h, |name| name == "Cyan"), "the row keeps focus after the flip");
-        key(&mut h, Key::ArrowRight);
-        assert!(focused(&h, |name| name == "Neutral Density: Cyan"), "Right moves from the row into its density field");
+        let right_to = |h: &mut Harness<'_, Fixture>, start: &str| {
+            for _ in 0..3 {
+                if focused(h, |name| name.starts_with(start)) {
+                    return;
+                }
+                key(h, Key::ArrowRight);
+            }
+            assert!(focused(h, |name| name.starts_with(start)), "Right moves from the row to `{start}`");
+        };
+        key(&mut h, Key::ArrowDown);
+        right_to(&mut h, "Ink type: ");
+        key(&mut h, Key::Space);
+        let gold = State::of(&h.state().draft).expect("the draft reads").edits[1].clone();
+        assert!(gold.to_process && gold.alias.is_none(), "{gold:?}");
+        right_to(&mut h, "Neutral Density: Gold");
         key(&mut h, Key::Tab);
-        assert!(focused(&h, |name| !name.contains("Cyan") && !name.contains("Gold")), "Tab leaves the table from the field for a control under it");
+        assert!(focused(&h, |name| name.starts_with("Ink Alias: ")), "Tab leaves the table from the field for the ink's settings under it");
     }
 }
