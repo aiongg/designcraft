@@ -60,6 +60,7 @@ pub(crate) use object::MAX_FRAME_COLUMNS;
 pub use object::text_frame_options_frames;
 mod overrides;
 mod package;
+pub mod paint;
 pub mod params;
 mod paste_image;
 mod paste_svg;
@@ -236,6 +237,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(endnotes::specs());
         v.extend(editorial::specs());
         v.extend(object::specs());
+        v.extend(paint::specs());
         v.extend(anchors::specs());
         v.extend(wrap_path::specs());
         v.extend(articles::specs());

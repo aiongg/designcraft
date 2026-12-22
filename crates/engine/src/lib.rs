@@ -24,6 +24,7 @@ pub mod guard;
 pub mod io;
 pub mod links;
 pub mod math;
+pub mod paint_target;
 pub mod presets;
 pub mod profile;
 pub mod recovery;
