@@ -55,6 +55,7 @@ mod check;
 mod cjk;
 mod export;
 mod import;
+mod losses;
 mod names;
 mod round_trip;
 mod ruby;
@@ -73,7 +74,8 @@ pub use import::{
     import_idml_with,
 };
 
-pub use round_trip::{Difference, round_trip_diff};
+pub use losses::unwritten_kinds;
+pub use round_trip::{COMPARED, Difference, round_trip_diff};
 
 /// What an IDML package can't keep of a document (see [`unwritten`]): a save that writes IDML
 /// loses it.
@@ -145,36 +147,6 @@ pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
         endnotes: u.endnotes.saturating_add(st.endnotes.len()),
         ..u
     })
-}
-
-/// What else of `d` the writer leaves out, by the name the interface gives it. These don't stop an
-/// export, as [`unwritten`] does: they are settings for other output, or show nothing on the page.
-pub fn unwritten_kinds(d: &designcraft_doc::Document) -> Vec<&'static str> {
-    let items = d.placed_items();
-    let item = |has: fn(&designcraft_doc::Item) -> bool| items.iter().any(|it| has(it));
-    let pages = || d.spreads.iter().flat_map(|s| &s.pages);
-    let story = |has: fn(&designcraft_doc::Story) -> bool| d.stories.values().any(|s| has(s));
-    [
-        (!d.file_info.is_empty(), "File Info"),
-        (!d.articles.is_empty(), "articles"),
-        (!d.xml.is_empty() || item(|it| !it.xml_tag.is_empty()), "XML tags"),
-        (!d.user_words.is_empty(), "words added to the document's dictionary"),
-        (!d.data_merge.is_empty(), "Data Merge settings"),
-        (!d.presets.is_empty(), "presets kept with the document"),
-        (d.index.is_some(), "Generate Index settings"),
-        (d.spreads.iter().any(|s| s.hidden), "hidden spreads (they are written as shown)"),
-        (pages().any(|p| p.transition.is_some()), "page transitions"),
-        (item(|it| it.media.is_some()), "media options"),
-        (item(|it| !it.states.is_empty()), "object states"),
-        (item(|it| it.live_caption.is_some()), "live captions (their text is kept)"),
-        (item(|it| it.flex.is_some()), "Flex Layout"),
-        (story(|s| s.frame_grid.is_some()), "frame grids"),
-        (story(|s| s.link.is_some() || s.file_link.is_some()), "links of stories to their source"),
-        (item(|it| it.button.is_some() || it.form_field.is_some()), "buttons and form fields"),
-    ]
-    .into_iter()
-    .filter_map(|(lost, name)| lost.then_some(name))
-    .collect()
 }
 
 /// The bookmarks that were made by hand, nested ones too.

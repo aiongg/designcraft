@@ -41,9 +41,14 @@ fn png(w: usize, h: usize, cut: bool) -> Vec<u8> {
 /// A session with `bytes` placed, then made a linked asset to `file` (holding `bytes`) with a
 /// proxy of them → the asset.
 fn linked_session(file: &Path, bytes: &[u8]) -> (Session, AssetId) {
+    linked_in(&json!({}), file, bytes)
+}
+
+/// [`linked_session`] in a document made with `file.new`'s params `new`.
+fn linked_in(new: &Value, file: &Path, bytes: &[u8]) -> (Session, AssetId) {
     std::fs::write(file, bytes).unwrap();
     let mut s = Session::new();
-    s.execute("file.new", &json!({})).unwrap();
+    s.execute("file.new", new).unwrap();
     s.execute("file.place", &json!({"base64": crate::cmd::base64_encode(bytes), "name": "art.png", "x": 10, "y": 10, "width": 100})).unwrap();
     let id = *s.doc().unwrap().doc.assets.keys().next().unwrap();
     let proxy = designcraft_render::proxy::make_proxy(bytes, 0).unwrap();
@@ -79,6 +84,169 @@ fn a_missing_link_is_a_preflight_error_and_exports_its_proxy() {
     assert!(pdf_text(&r).contains("/Subtype /Image") || pdf_text(&r).contains("/Subtype/Image"), "the proxy is in the PDF");
 }
 
+/// The first item of the first page.
+fn placed(s: &Session) -> designcraft_doc::Item {
+    (*s.doc().unwrap().doc.spreads[0].items[0]).clone()
+}
+
+/// `item` at the end of spread `spread`, or of the first parent.
+fn put(s: &mut Session, item: &designcraft_doc::Item, spread: Option<usize>) {
+    s.edit(|d, _| {
+        let mut item = item.clone();
+        item.id = designcraft_doc::ItemId(d.alloc());
+        let to = match spread {
+            Some(i) => &mut d.spreads[i],
+            None => &mut d.parents[0],
+        };
+        Arc::make_mut(to).items.push(Arc::new(item));
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn places(r: &Value) -> Vec<(&str, &str)> {
+    r["missingLinks"].as_array().unwrap().iter().map(|m| (m["page"].as_str().unwrap(), m["used"].as_str().unwrap())).collect()
+}
+
+/// #2992: each page a missing image is on is named, with what stands in for it; the pages left
+/// out aren't.
+#[test]
+fn a_missing_image_is_a_warning_for_every_page_it_is_on() {
+    let dir = Dir::new("pages");
+    let file = dir.0.join("art.png");
+    let (mut s, id) = linked_in(&json!({"pages": 4, "facingPages": false}), &file, &png(200, 100, false));
+    let art = placed(&s);
+    let mut half = art.clone();
+    half.xf = designcraft_geom::Affine::scale(0.5) * half.xf;
+    // Page 2 has it twice, page 3 at half the size.
+    put(&mut s, &art, Some(1));
+    put(&mut s, &half, Some(1));
+    put(&mut s, &half, Some(2));
+    put(&mut s, &art, Some(3));
+    let shown = |r: &Value| r["warnings"].as_array().unwrap().iter().filter(|w| w.as_str().unwrap().contains("art.png")).count();
+    let r = s.execute("file.exportPdf", &json!({})).unwrap();
+    assert_eq!((places(&r), shown(&r)), (vec![], 0), "the file is there");
+
+    std::fs::remove_file(&file).unwrap();
+    let r = s.execute("file.exportPdf", &json!({"pages": "1-3"})).unwrap();
+    assert_eq!(places(&r), [("1", "preview"), ("2", "preview"), ("3", "preview")]);
+    assert_eq!(shown(&r), 3, "one warning a page: {}", warnings(&r));
+    let ppi = |i: usize| r["missingLinks"][i]["ppi"].as_f64().unwrap();
+    assert!(ppi(0) == ppi(1) && (ppi(2) - 2.0 * ppi(0)).abs() <= 1.0, "the resolution is that of the largest placement: {r}");
+    let separate = s.execute("file.exportPdf", &json!({"pages": "1-3", "separateFiles": true, "dryRun": true})).unwrap();
+    assert_eq!(separate["missingLinks"], r["missingLinks"]);
+
+    // Flattening makes a picture of the area, so the PDF writer never meets the image.
+    let see_through = placed(&s).id.0;
+    s.execute("object.opacity", &json!({"ids": [see_through], "opacity": 0.5})).unwrap();
+    let r = s.execute("file.exportPdf", &json!({"pages": "1", "flatten": "low"})).unwrap();
+    assert_eq!((places(&r), shown(&r)), (vec![("1", "preview")], 1), "{}", warnings(&r));
+
+    // Without a preview nothing is drawn.
+    s.edit(|d, _| {
+        Arc::make_mut(d.assets.get_mut(&id).unwrap()).proxy = None;
+        Ok(())
+    })
+    .unwrap();
+    let r = s.execute("file.exportPdf", &json!({"pages": "2"})).unwrap();
+    assert_eq!((places(&r), shown(&r)), (vec![("2", "skipped")], 1), "{}", warnings(&r));
+    assert!(warnings(&r).contains("on page 2") && warnings(&r).contains("skipped"), "{}", warnings(&r));
+}
+
+/// An image that is hidden, set not to print or off the page isn't in the file.
+#[test]
+fn a_missing_image_the_export_leaves_out_is_no_warning() {
+    let dir = Dir::new("left-out");
+    let file = dir.0.join("art.png");
+    let (mut s, _) = linked_session(&file, &png(40, 20, false));
+    std::fs::remove_file(&file).unwrap();
+    let art = placed(&s);
+    let export = |s: &mut Session, p: Value| {
+        let r = s.execute("file.exportPdf", &p).unwrap();
+        (places(&r).len(), warnings(&r).contains("art.png"))
+    };
+    let set = |s: &mut Session, f: &dyn Fn(&mut designcraft_doc::Item)| {
+        s.edit(|d, _| {
+            let mut item = art.clone();
+            f(&mut item);
+            Arc::make_mut(&mut d.spreads[0]).items = vec![Arc::new(item)].into();
+            Ok(())
+        })
+        .unwrap();
+    };
+    set(&mut s, &|it| it.hidden = true);
+    assert_eq!(export(&mut s, json!({})), (0, false));
+    set(&mut s, &|it| it.xf = designcraft_geom::Affine::translate((-2000.0, 0.0)) * it.xf);
+    assert_eq!(export(&mut s, json!({})), (0, false));
+    set(&mut s, &|it| it.nonprinting = true);
+    assert_eq!(export(&mut s, json!({})), (0, false));
+    assert_eq!(export(&mut s, json!({"includeNonPrinting": true})), (1, true), "asked for, so drawn");
+}
+
+/// An image pages show through their parent is one entry, however many pages show it, and an image
+/// in a table cell counts as any other.
+#[test]
+fn missing_images_on_parents_and_in_table_cells_are_named() {
+    let dir = Dir::new("parent");
+    let file = dir.0.join("art.png");
+    let (mut s, _) = linked_in(&json!({"pages": 3, "facingPages": false}), &file, &png(40, 20, false));
+    std::fs::remove_file(&file).unwrap();
+    let art = placed(&s);
+    let graphic = art.graphic().unwrap().clone();
+    put(&mut s, &art, None);
+    s.edit(|d, _| {
+        Arc::make_mut(&mut d.spreads[0]).items = Default::default();
+        Ok(())
+    })
+    .unwrap();
+    let r = s.execute("file.exportPdf", &json!({})).unwrap();
+    let parent = format!("parent {}", s.doc().unwrap().doc.parents[0].parent.as_ref().unwrap().label());
+    assert_eq!(places(&r), [(parent.as_str(), "preview")], "{r}");
+
+    s.edit(|d, _| {
+        Arc::make_mut(&mut d.parents[0]).items = Default::default();
+        Ok(())
+    })
+    .unwrap();
+    let frame = s.execute("frame.create", &json!({"rect": [40, 40, 400, 400], "content": "text", "text": " "})).unwrap();
+    s.execute("text.select", &json!({"story": frame["story"], "anchor": 0, "focus": 0})).unwrap();
+    s.execute("table.insert", &json!({"rows": 1, "cols": 1})).unwrap();
+    let story = designcraft_doc::StoryId(frame["story"].as_u64().unwrap());
+    s.edit(|d, _| {
+        let table = d.story_mut(story).unwrap().tables.values_mut().next().unwrap();
+        Arc::make_mut(table).cells[0].graphic = Some(graphic.clone());
+        Ok(())
+    })
+    .unwrap();
+    let r = s.execute("file.exportPdf", &json!({})).unwrap();
+    assert_eq!(places(&r), [("1", "preview")], "{r}");
+}
+
+/// A book and a package say it too: the book with the document it is in, the package also when it
+/// makes no PDF.
+#[test]
+fn books_and_packages_name_missing_images() {
+    let dir = Dir::new("collected");
+    let file = dir.0.join("art.png");
+    let (mut s, _) = linked_session(&file, &png(40, 20, false));
+    let chapter = dir.0.join("chapter.designcraft").to_string_lossy().into_owned();
+    s.execute("file.saveAs", &json!({"path": chapter})).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    for (name, pdf, used) in [("with", json!(true), "preview"), ("without", json!(false), "none")] {
+        let r = s.execute("file.package", &json!({"dir": dir.0.join(name).to_string_lossy(), "pdf": pdf, "idml": false})).unwrap();
+        assert_eq!(places(&r), [("1", used)], "{r}");
+        assert_eq!(warnings(&r).matches("art.png` on page 1").count(), 1, "{}", warnings(&r));
+    }
+    s.execute("file.close", &json!({})).unwrap();
+    s.execute("book.new", &json!({"path": dir.0.join("book.dcbook").to_string_lossy()})).unwrap();
+    s.execute("book.add", &json!({"path": chapter})).unwrap();
+    let r = s.execute("book.exportPdf", &json!({})).unwrap();
+    assert_eq!(places(&r), [("1", "preview")]);
+    let document = r["missingLinks"][0]["document"].as_str().unwrap();
+    assert!(document.ends_with("chapter.designcraft"));
+    assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().starts_with(&format!("{document}: image `art.png`"))), "{r}");
+}
+
 #[test]
 fn a_modified_link_is_a_preflight_warning_and_exports_the_file_on_disk() {
     let dir = Dir::new("modified");
@@ -89,6 +257,7 @@ fn a_modified_link_is_a_preflight_warning_and_exports_the_file_on_disk() {
     assert!(issues.to_string().contains("modifiedLink"), "{issues}");
     let r = s.execute("file.exportPdf", &json!({})).unwrap();
     assert!(warnings(&r).contains("file on disk"), "{}", warnings(&r));
+    assert!(places(&r).is_empty(), "it isn't missing");
     let text = pdf_text(&r);
     assert!(text.contains("/Width 77") || text.contains("/Width%2077") || text.contains("/Width\n77"), "the new file's pixels are in the PDF");
 }

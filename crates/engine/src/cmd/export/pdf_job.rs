@@ -158,6 +158,7 @@ pub(crate) fn run(
     // Nothing is written before every file has met the standard, when a miss stops the export.
     let hold = opts.standard != Standard::None && job.on_failure != OnStandardFailure::Warn;
     let (mut written, mut held, mut issues) = (Vec::new(), Vec::new(), Vec::<String>::new());
+    let mut missing_links = Vec::new();
     let (mut page_count, mut size, mut last) = (0usize, 0usize, Vec::new());
     let mut flattening = Value::Null;
     let of = parts.len();
@@ -169,6 +170,7 @@ pub(crate) fn run(
         let r = pdf_report_with_progress(d, source.cache, &params, source.flatten, progress, should_cancel)?;
         add_new(&mut warnings, r.warnings);
         add_new(&mut issues, r.standard_issues);
+        add_new(&mut missing_links, r.missing_links);
         add_flattening(&mut flattening, r.flattening);
         page_count = page_count.saturating_add(r.pages);
         size = size.saturating_add(r.bytes.len());
@@ -191,7 +193,14 @@ pub(crate) fn run(
                 return Err(EngineError::Other(format!("The file doesn't meet {label}: {count}\n{}", issues.join("\n"))));
             }
             OnStandardFailure::Ask => {
-                return Ok(json!({"needsDecision": true, "standard": label, "standardIssues": issues, "pages": page_count, "warnings": warnings}));
+                return Ok(json!({
+                    "needsDecision": true,
+                    "standard": label,
+                    "standardIssues": issues,
+                    "pages": page_count,
+                    "warnings": warnings,
+                    "missingLinks": super::missing_links::values(&missing_links),
+                }));
             }
         }
     }
@@ -207,6 +216,7 @@ pub(crate) fn run(
         "bytes": size,
         "pages": page_count,
         "warnings": warnings,
+        "missingLinks": super::missing_links::values(&missing_links),
         "standard": super::pdf_rules::standard_id(opts.standard),
         "compatibility": opts.version().id(),
         "pdfVersion": pdf_version(&last),
@@ -291,7 +301,7 @@ fn add_flattening(all: &mut Value, more: Value) {
     }
 }
 
-fn add_new(all: &mut Vec<String>, more: Vec<String>) {
+fn add_new<T: PartialEq>(all: &mut Vec<T>, more: Vec<T>) {
     for w in more {
         if !all.contains(&w) {
             all.push(w);

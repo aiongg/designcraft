@@ -38,6 +38,7 @@ use crate::cmd::bad;
 use crate::cmd::export_batch::ExportJob;
 use crate::{Result, Session};
 
+pub(crate) use transfer::keepable_name;
 pub use transfer::{Converted, EntryError, Imported, Incoming, OnConflict, Renamed};
 
 /// Where user presets are kept.
@@ -571,6 +572,15 @@ pub fn checked_name(name: &str) -> std::result::Result<String, String> {
     craft_settings::presets::checked_name(name).map_err(|_| bad_name(name))
 }
 
+/// Why settings can't be read as a kind, without the value `e` is about: it may be a password.
+fn bad_settings(e: &serde_json::Error) -> String {
+    let e = e.to_string();
+    match e.rsplit_once(", expected ") {
+        Some((_, expected)) => format!("bad `settings`: expected {expected}"),
+        None => format!("bad `settings`: {e}"),
+    }
+}
+
 fn bad_name(name: &str) -> String {
     let name = name.trim();
     if name.is_empty() {
@@ -880,13 +890,13 @@ impl<T: PresetKind> KindOps for Kind<T> {
     }
 
     fn normalise(&self, cmd: &str, settings: &Value) -> Result<Value> {
-        let mut v: T = serde_json::from_value(settings.clone()).map_err(|e| bad(cmd, format!("bad `settings`: {e}")))?;
+        let mut v: T = serde_json::from_value(settings.clone()).map_err(|e| bad(cmd, bad_settings(&e)))?;
         v.check().map_err(|e| bad(cmd, e))?;
         serde_json::to_value(&v).map_err(|e| bad(cmd, e.to_string()))
     }
 
     fn save(&self, s: &mut Session, cmd: &str, name: &str, settings: &Value, replace: bool) -> Result<String> {
-        let v: T = serde_json::from_value(settings.clone()).map_err(|e| bad(cmd, format!("bad `settings`: {e}")))?;
+        let v: T = serde_json::from_value(settings.clone()).map_err(|e| bad(cmd, bad_settings(&e)))?;
         v.check_new(s).map_err(|e| bad(cmd, e))?;
         save::<T>(s, name, v, replace).map_err(|e| bad(cmd, e))
     }

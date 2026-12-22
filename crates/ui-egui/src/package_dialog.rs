@@ -320,7 +320,7 @@ pub(crate) const INSTRUCTIONS_FORM: crate::dialogs::framework::Form = crate::dia
 /// The framework forms of Package and Printing Instructions. They edit the dialog's draft fields;
 /// Package… and Continue go through the host to [`confirm`] and [`confirm_instructions`], which alone ask for a folder.
 mod framework_form {
-    use super::{INSTRUCTION_FIELDS, PAGES, page_of, page_table, summary_lines};
+    use super::{DOCUMENT_SETTINGS, INSTRUCTION_FIELDS, PAGES, page_of, page_table, summary_lines};
     use crate::DesignApp;
     use crate::dialogs::Dialog;
     use craft_behavior::{ColumnKey, ColumnWidth, DisplayOrder, ItemSource, Selection};

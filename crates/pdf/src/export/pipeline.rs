@@ -111,7 +111,7 @@ pub fn sheet_areas(doc: &Document, opts: &PdfOptions) -> Vec<(usize, Rect)> {
     sheets(doc, opts).map(|v| v.iter().map(|s| (s.spread, s.media)).collect()).unwrap_or_default()
 }
 
-fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
+pub(super) fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
     let count = doc.page_count();
     let pages: Vec<usize> = match &opts.pages {
         Some(v) => v.clone(),
@@ -550,6 +550,7 @@ fn export_with_form_fields(
         warnings,
         images: HashMap::new(),
         outputs: HashMap::new(),
+        not_found: Vec::new(),
         images_by_content: ImageContentCache::default(),
         placed_widths: HashMap::new(),
         visible: HashMap::new(),
@@ -681,7 +682,7 @@ fn export_with_form_fields(
     let mut bytes = writer.finish().map_err(|e| ex.failure(e))?;
     bytes = crate::whole_fonts::drop_subset_tags(bytes, &ex.font_use, &mut ex.warnings);
     let converted_rgb = ex.x1a_process.as_ref().is_some_and(crate::pdfx1a::ProcessConversion::used);
-    let mut warnings = ex.warnings;
+    let (mut warnings, not_found) = (ex.warnings, ex.not_found);
     let mut standard_issues = Vec::new();
     if ex.has_optional_content {
         bytes = crate::optional_content::register(&bytes)?;
@@ -740,7 +741,7 @@ fn export_with_form_fields(
             crate::mark_pdf13(&bytes).ok_or_else(|| PdfError::Write(format!("{}: the file couldn't be marked as PDF 1.3", opts.standard.label())))?;
     }
     warnings.dedup();
-    Ok(ExportReport { bytes, pages: sheets.len(), warnings, standard_issues, flattened })
+    Ok(ExportReport { bytes, pages: sheets.len(), warnings, standard_issues, not_found, flattened })
 }
 
 /// Each sheet's name and the names of the graphics placed on it, for PDF/X-1a's errors.

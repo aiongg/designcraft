@@ -179,13 +179,17 @@ impl DesignApp {
             return self.end_export(ExportDone { request, path, document, end }, None);
         }
         params["background"] = json!(true);
+        // Before the export takes the document: a preview in it is no part of it.
+        let foreground = !in_background(self);
+        if foreground && self.ui.dialog.is_some() {
+            crate::dialogs::make_way(self);
+        }
         let started = self.run(request.command, params);
         let Some(id) = started.as_ref().ok().and_then(|r| r["job"].as_u64()) else {
             return self.end_export(ExportDone { request, path, document, end: ended(started) }, None);
         };
-        if !in_background(self) {
+        if foreground {
             self.exports.foreground = Some(id);
-            self.ui.dialog = None;
         }
         self.exports.runs.push(Run { id, request, path, document });
         self.keep_foreground_export();
@@ -296,7 +300,7 @@ impl DesignApp {
                 {
                     dialog.fields.insert("status".into(), json!(e));
                     dialog.announce_status = true;
-                    self.ui.dialog = Some(dialog);
+                    self.put_up(dialog);
                 }
                 Err(e.clone())
             }
@@ -323,8 +327,7 @@ impl DesignApp {
         self.show_export_toasts(ctx);
         // Don't Quit, or another dialog took the question's place.
         if matches!(self.exports.quit, Some(QuitWait::Asking)) && self.ui.dialog.as_ref().is_none_or(|d| d.id != crate::dialogs::export::QUIT) {
-            self.exports.quit = None;
-            self.cancel_quit();
+            self.stop_quit();
         }
         if self.exports.open.is_empty() && self.exports.quit.is_none() {
             return;
@@ -343,10 +346,36 @@ impl DesignApp {
         }
         // The status bar was drawn earlier in this frame.
         ctx.request_repaint();
-        if matches!(self.exports.quit, Some(QuitWait::Waiting)) {
-            self.exports.quit = None;
-            self.request_quit();
+        match (&self.exports.quit, self.exports.failed_in_quit) {
+            // There is no file, which the user would never hear.
+            (Some(QuitWait::Waiting), Some(failed)) => {
+                self.stop_quit();
+                if self.ui.dialog.is_none()
+                    && let Some(job) = self.session.export_job(failed)
+                {
+                    self.open_export_details(&job);
+                }
+            }
+            (Some(QuitWait::Waiting | QuitWait::Cancelled), _) => {
+                self.exports.quit = None;
+                self.request_quit();
+            }
+            _ => {}
         }
+    }
+
+    fn stop_quit(&mut self) {
+        self.exports.quit = None;
+        self.exports.failed_in_quit = None;
+        self.cancel_quit();
+    }
+
+    /// Opens `dialog`, ending the one that is open as its Cancel does.
+    fn put_up(&mut self, dialog: Dialog) {
+        if self.ui.dialog.is_some() {
+            crate::dialogs::make_way(self);
+        }
+        self.ui.dialog = Some(dialog);
     }
 
     /// Shows the progress dialog of the foreground export whenever no other dialog is up: one that took its place says
@@ -391,6 +420,10 @@ impl DesignApp {
         let asks = job.needs_decision && run.is_some();
         if !asks {
             self.say_export_ended(ctx, &job);
+        }
+        // Its question, too, needs somebody to answer it.
+        if job.state == JobState::Failed && self.exports.quit.is_some() {
+            self.exports.failed_in_quit.get_or_insert(id);
         }
         if job.state == JobState::Failed && !asks {
             if let Some(run) = run.as_ref().filter(|_| listed) {
@@ -453,7 +486,9 @@ impl DesignApp {
 
     /// Quit goes no further while exports run: the first time it asks. Whether it was held.
     pub(crate) fn hold_quit_for_exports(&mut self, ctx: &egui::Context) -> bool {
-        if !self.session.exporting(None) {
+        // One that has ended while Quit waits is reported first: it may have failed.
+        let unreported = matches!(self.exports.quit, Some(QuitWait::Waiting)) && !self.exports.open.is_empty();
+        if !self.session.exporting(None) && !unreported {
             self.exports.quit = None;
             return false;
         }
@@ -464,17 +499,19 @@ impl DesignApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             let count = self.session.export_jobs().iter().filter(|j| !j.state.finished()).count();
             self.exports.quit = Some(QuitWait::Asking);
-            self.ui.dialog = Some(Dialog::new(crate::dialogs::export::QUIT, json!({"count": count, "cancelExports": false})));
+            self.exports.failed_in_quit = None;
+            self.put_up(Dialog::new(crate::dialogs::export::QUIT, json!({"count": count, "cancelExports": false})));
         }
         true
     }
 
-    /// The answer to that question: wait, or cancel the exports first. Both quit once none runs.
+    /// The answer to that question: wait, or cancel the exports first. Both quit once none runs; Wait
+    /// stays when one failed, and shows why.
     pub(crate) fn quit_after_exports(&mut self, cancel: bool) {
         if cancel {
             self.session.cancel_exports(None);
         }
-        self.exports.quit = Some(QuitWait::Waiting);
+        self.exports.quit = Some(if cancel { QuitWait::Cancelled } else { QuitWait::Waiting });
     }
 
     /// Opens what an ended export has to say: its warnings, or why it failed and what may help.
@@ -483,7 +520,7 @@ impl DesignApp {
         let mut fields = serde_json::to_value(job).unwrap_or_default();
         fields["again"] = json!(again);
         fields["options"] = json!(self.exports.failed.iter().any(|f| f.id == job.id && f.request.dialog.is_some()));
-        self.ui.dialog = Some(Dialog::new(crate::dialogs::export::DETAILS, fields));
+        self.put_up(Dialog::new(crate::dialogs::export::DETAILS, fields));
     }
 
     /// The file name an export of the active document proposes: the document's name, or with Use
@@ -522,6 +559,8 @@ pub(crate) struct Exports {
     /// The export whose progress dialog is up.
     pub(crate) foreground: Option<u64>,
     quit: Option<QuitWait>,
+    /// The first export that failed, or had a question, since Quit asked.
+    failed_in_quit: Option<u64>,
     toasts: Vec<(toast::ToastId, u64)>,
     /// The folder each document (its uid) was exported to last.
     folders: std::collections::HashMap<u64, String>,
@@ -551,7 +590,10 @@ impl Exports {
 
 enum QuitWait {
     Asking,
+    /// For the files.
     Waiting,
+    /// For the exports that could no longer be cancelled, whatever becomes of them.
+    Cancelled,
 }
 
 struct Run {
@@ -659,7 +701,7 @@ pub(crate) fn ask_before_closing(app: &mut DesignApp, index: usize) -> bool {
         return false;
     }
     let fields = json!({"uid": st.uid, "title": st.title(), "cancelExport": false});
-    app.ui.dialog = Some(Dialog::new(crate::dialogs::export::CLOSE, fields));
+    app.put_up(Dialog::new(crate::dialogs::export::CLOSE, fields));
     true
 }
 
@@ -705,7 +747,7 @@ pub(crate) fn command(app: &mut DesignApp, id: &str, p: &Value) -> Result<Value,
                 app.run("file.activate", json!({"index": index}))?;
                 dialog.fields.insert(EXPORT_PATH.into(), json!(path));
                 dialog.fields.remove("status");
-                app.ui.dialog = Some(dialog);
+                app.put_up(dialog);
                 return Ok(Value::Null);
             }
             if id == "app.exportElsewhere" {
