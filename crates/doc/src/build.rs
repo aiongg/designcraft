@@ -1674,7 +1674,7 @@ mod tests {
             let (id, _) = d.add_text_frame(crate::SpreadRef::Doc(si), rect, layer, "t", Default::default()).unwrap();
             ids.push(id);
         }
-        d.move_page(3, 2).unwrap();
+        d.pages_to_spread(&[3], 1, Some(1)).unwrap();
         assert_eq!(d.spreads[1].items.iter().map(|it| it.id).collect::<Vec<_>>(), ids);
     }
 
@@ -1698,7 +1698,8 @@ mod tests {
 
     /// Spreads that don't shuffle hold several pages, so page and spread indices differ. Every
     /// move keeps the pages in the asked order, each spread laid out for the binding and each
-    /// object on its page.
+    /// object on its page. A gap inside a spread that doesn't shuffle is refused as a move and
+    /// taken as a join.
     #[test]
     fn moving_pages_among_multi_page_spreads_moves_that_page_and_its_items() {
         // (pages joined to a spread, spreads that stop shuffling)
@@ -1742,7 +1743,15 @@ mod tests {
                     for to in 0..7 {
                         let at = format!("facing {facing} rtl {rtl} layout {case}: {from} -> {to}");
                         let mut m = d.clone();
-                        m.move_page(from, to).unwrap();
+                        let gap = to + usize::from(from < to);
+                        let inside = d.page_loc(gap).filter(|&(si, pi)| from != to && pi > 0 && !d.spreads[si].allow_shuffle);
+                        if let Some((si, pi)) = inside {
+                            assert!(m.move_page(from, to).is_err(), "{at}: not refused");
+                            assert!(m == d, "{at}: a refused move changed the document");
+                            m.pages_to_spread(&[from], si, Some(pi)).unwrap();
+                        } else {
+                            m.move_page(from, to).unwrap();
+                        }
                         let mut want = ids(&d);
                         let page = want.remove(from);
                         want.insert(to, page);
@@ -1781,7 +1790,7 @@ mod tests {
         p.local_margins = true;
         p.columns = Columns { count: 2, gutter: 12.0, positions: Some(vec![0.0, 100.0, 112.0, 540.0]) };
         let id = d.page(1).map(|p| p.id);
-        d.move_page(1, 2).unwrap();
+        d.pages_to_spread(&[1], 1, Some(2)).unwrap();
         let p = d.page(2).unwrap();
         assert_eq!((Some(p.id), p.side), (id, PageSide::Right));
         assert_eq!(p.columns.positions.as_deref(), Some(&[0.0, 428.0, 440.0, 540.0][..]));
