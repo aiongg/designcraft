@@ -202,7 +202,8 @@ fn plan<T: PresetKind>(
             _ => {
                 let taken = |n: &str| reserved(n) || index.contains_key(&n.to_lowercase()) || current(n).is_some();
                 let key = name.to_lowercase();
-                match free_name_from(&name, "", next_free.get(&key).copied().unwrap_or(0), taken) {
+                let word = if reserved(&name) { T::IMPORTED_WORD } else { "" };
+                match free_name_from(&name, word, next_free.get(&key).copied().unwrap_or(0), taken) {
                     Some((to, n)) => {
                         next_free.insert(key, n + 1);
                         report.renamed.push(Renamed { from: name, to: to.clone() });

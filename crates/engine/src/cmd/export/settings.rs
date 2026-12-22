@@ -180,8 +180,8 @@ pub(crate) enum Stored<'a> {
     /// The document being output, with its stored settings and sections, and the session whose
     /// saved presets those settings may name.
     Document(&'a Session, &'a Document),
-    /// A book, which has no single document's settings.
-    Book,
+    /// A book, which has no single document's settings, and the session whose print presets a print of it may name.
+    Book(Option<&'a Session>),
 }
 
 /// The parameters command `id` runs with for `p`: the active document's sections with
@@ -193,7 +193,8 @@ pub(crate) fn effective_params(s: &Session, id: &str, kind: OutputKind, p: &Valu
 
 /// The parameters command `id` runs with for `p`, in order:
 /// 1. `pageNumbering`, see [`page_numbering`];
-/// 2. `preset`: the built-in PDF preset of that name, matched without case;
+/// 2. `preset`: the built-in PDF preset of that name, matched without case, else for a print the print preset. No
+///    print preset has a built-in PDF preset's name, so the order hides none;
 /// 3. `useDocumentSettings: true`: the settings of `kind` in `stored` (none stored: nothing);
 /// 4. the explicit keys of `p` over that base: an object merges into the base's object of the
 ///    same key member by member, at any depth; another value replaces; `null` removes the key,
@@ -205,7 +206,7 @@ pub(crate) fn effective_params(s: &Session, id: &str, kind: OutputKind, p: &Valu
 pub(crate) fn effective_params_with(stored: Stored<'_>, id: &str, kind: OutputKind, p: &Value) -> Result<Value> {
     let numbered = match stored {
         Stored::Document(_, doc) => page_numbering_in(doc, id, p)?,
-        Stored::Book => {
+        Stored::Book(_) => {
             book_page_numbering(id, p)?;
             p.clone()
         }
@@ -266,7 +267,7 @@ fn page_numbering_in(doc: &Document, id: &str, p: &Value) -> Result<Value> {
 /// the merge refusal.
 pub(crate) fn book_params(p: &Value, merges: bool) -> Result<Value> {
     const ID: &str = "book.exportPdf";
-    resolve(Stored::Book, ID, OutputKind::PdfExport, p, |name, base| {
+    resolve(Stored::Book(None), ID, OutputKind::PdfExport, p, |name, base| {
         if !merges {
             return Ok(());
         }
@@ -286,13 +287,28 @@ pub(crate) fn book_params(p: &Value, merges: bool) -> Result<Value> {
 /// `book.print`'s parameters for `p`, see [`effective_params_with`]. A preset's `tagged` is left out: pages merged from
 /// several documents keep no tags.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn book_print_params(p: &Value) -> Result<Value> {
+pub(crate) fn book_print_params(s: &Session, p: &Value) -> Result<Value> {
     const ID: &str = "book.print";
     book_page_numbering(ID, p)?;
-    resolve(Stored::Book, ID, OutputKind::Print, p, |_, base| {
+    resolve(Stored::Book(Some(s)), ID, OutputKind::Print, p, |_, base| {
         base.remove("tagged");
         Ok(())
     })
+}
+
+/// The settings of the preset `name` for command `id`: a built-in PDF preset's, else for a print those of the print preset
+/// that this build knows, checked as the document's stored ones are.
+fn named_preset(stored: Stored<'_>, id: &str, kind: OutputKind, name: &str, given: &Map<String, Value>) -> Result<Map<String, Value>> {
+    if let Some(preset) = pdf_preset(name) {
+        return Ok(preset.0);
+    }
+    match stored {
+        Stored::Document(s, _) | Stored::Book(Some(s)) if kind == OutputKind::Print => {
+            let preset = crate::cmd::print::presets::Named::get(s, id, name)?;
+            stored_base(s, kind, id, &format!("the print preset `{}`", preset.name), &preset.settings, given)
+        }
+        _ => Err(bad(id, format!("unknown PDF preset `{name}` (one of {})", preset_names()))),
+    }
 }
 
 /// [`effective_params_with`], with `adjust` applied to a preset's settings (named as given) before `p`'s keys merge
@@ -310,10 +326,7 @@ fn resolve(
     }
     let preset = match given.get("preset") {
         None | Some(Value::Null) => None,
-        Some(Value::String(name)) => {
-            let settings = pdf_preset(name).ok_or_else(|| bad(id, format!("unknown PDF preset `{name}` (one of {})", preset_names())))?;
-            Some((name.as_str(), settings))
-        }
+        Some(Value::String(name)) => Some((name.as_str(), named_preset(stored, id, kind, name, given)?)),
         Some(_) => return Err(bad(id, "`preset` must be a preset name")),
     };
     let use_document = match given.get("useDocumentSettings") {
@@ -323,15 +336,17 @@ fn resolve(
     };
     let mut merged = match (preset, use_document) {
         (Some(_), true) => return Err(bad(id, "choose `preset` or `useDocumentSettings`, not both")),
-        (Some((name, preset)), false) => {
-            let mut base = preset.0;
+        (Some((name, mut base)), false) => {
             adjust(name, &mut base)?;
             base
         }
         (None, true) => match stored {
-            Stored::Book => return Err(bad(id, "useDocumentSettings needs one document; a book has several")),
+            Stored::Book(_) => return Err(bad(id, "useDocumentSettings needs one document; a book has several")),
             Stored::Document(s, doc) => match doc.settings.output.get(kind) {
-                Some(settings) => stored_base(s, kind, id, &settings.0, given)?,
+                Some(settings) => {
+                    let from = format!("the document's stored {} settings", kind.id());
+                    stored_base(s, kind, id, &from, &settings.0, given)?
+                }
                 None => Map::new(),
             },
         },
@@ -347,13 +362,20 @@ fn resolve(
     Ok(Value::Object(merged))
 }
 
-/// The document's stored settings of `kind`, as the base `given`'s keys merge over. They are checked
+/// The settings of `kind` stored in `from` (the document or a preset), as the base `given`'s keys merge over. They are checked
 /// as the command they are stored for reads them, whichever command `id` uses them: one that takes
 /// fewer of them, as a booklet does, leaves the others out itself. A stored value
 /// this build refuses (a profile that isn't installed, say) is refused only while it stays in
 /// effect: when `given`'s keys of `kind` replace or remove it, the stored settings are the base as
 /// they are, and the later merge of `given` leaves the result valid.
-fn stored_base(s: &Session, kind: OutputKind, id: &str, stored: &Map<String, Value>, given: &Map<String, Value>) -> Result<Map<String, Value>> {
+fn stored_base(
+    s: &Session,
+    kind: OutputKind,
+    id: &str,
+    from: &str,
+    stored: &Map<String, Value>,
+    given: &Map<String, Value>,
+) -> Result<Map<String, Value>> {
     let command = match kind {
         OutputKind::PdfExport => "file.exportPdf",
         OutputKind::Print => "file.print",
@@ -374,7 +396,7 @@ fn stored_base(s: &Session, kind: OutputKind, id: &str, stored: &Map<String, Val
     }
     match from_params(s, kind, command, &Value::Object(trial), Unknown::Refuse) {
         Ok(_) => Ok(stored.clone()),
-        Err(_) => Err(from_document(err, id, kind)),
+        Err(_) => Err(naming_source(err, id, from)),
     }
 }
 
@@ -418,9 +440,9 @@ fn merge(base: &mut Map<String, Value>, key: &str, v: &Value) {
     base.insert(key.to_string(), v.clone());
 }
 
-/// Refusal `e` of a document's stored settings by command `id`, saying where the value came from.
-fn from_document(e: EngineError, id: &str, kind: OutputKind) -> EngineError {
-    let note = format!(" (from the document's stored {} settings)", kind.id());
+/// Refusal `e` of stored settings by command `id`, saying where the value came from.
+fn naming_source(e: EngineError, id: &str, from: &str) -> EngineError {
+    let note = format!(" (from {from})");
     match e {
         EngineError::BadParams { msg, .. } => EngineError::BadParams { cmd: id.into(), msg: msg + &note },
         e => EngineError::Other(format!("{e}{note}")),

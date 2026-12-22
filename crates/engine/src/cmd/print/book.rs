@@ -17,6 +17,7 @@ use super::graphics::{Fonts, SendData};
 use super::layout::{LayoutCx, Placed};
 use super::paper::{Ask, SheetKeys, SheetPages, Sheets};
 use super::pdf_file::PdfFile;
+use super::presets::Named;
 use super::run::{self, Checked, Found, PageMaker, Pictures};
 use super::selection::{self, Jobs};
 use super::separation::{Pages, plates::PlateMaker};
@@ -102,13 +103,15 @@ struct Settings {
     /// Its title is the book's name.
     job: craft_print::Job,
     checked: Checked,
+    /// The print preset the settings start from.
+    preset: Option<Named>,
 }
 
 impl Settings {
     /// The settings `given` asks for a print of `documents` documents.
     fn read(s: &Session, given: &Value, documents: usize, backend: Option<craft_print::Backend>) -> Result<Self> {
         refuse_page_choices(given)?;
-        let params = Some(export::book_print_params(given)?).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        let params = Some(export::book_print_params(s, given)?).filter(Value::is_object).unwrap_or_else(|| json!({}));
         if documents > 1 {
             book::refuse_unmergeable(ID, &params, true)?;
         }
@@ -130,7 +133,7 @@ impl Settings {
         let order = PageOrder::parse(ID, &params, opts.spreads)?;
         let job = build_job(ID, &params, name, backend)?;
         let checked = run::check(&params, &job)?;
-        Ok(Self { params, file, title, colors, keys, opts, order, job, checked })
+        Ok(Self { params, file, title, colors, keys, opts, order, job, checked, preset: Named::of(s, given) })
     }
 
     fn plan(&self, pages: &[Arc<MemberPages>]) -> Result<Plan> {
@@ -561,7 +564,7 @@ impl<'a> Press<'a> {
         if to_printer {
             warnings.extend(groups::size_warning(ready.iter().map(|(pdf, _)| pdf.len()).max().unwrap_or(0), ready.len()));
         }
-        let result = json!({
+        let mut result = json!({
             "destination": if to_printer { "printer" } else { "file" },
             "passThrough": pass_through,
             "printer": settings.job.printer,
@@ -583,6 +586,9 @@ impl<'a> Press<'a> {
             "members": self.members,
             "jobs": ready.iter().map(|(_, job)| job.title.as_str()).collect::<Vec<_>>(),
         });
+        if let Some(preset) = &settings.preset {
+            preset.tell(&mut result);
+        }
         Ok((ready, result))
     }
 }
@@ -681,6 +687,9 @@ fn summarize(s: &mut Session, given: &Value) -> Result<Value> {
     let mut out = summary::describe(&cx)?;
     let described = out["warnings"].as_array().cloned().unwrap_or_default();
     out["warnings"] = notes.into_iter().map(Value::from).chain(described).collect();
+    if let Some(preset) = &settings.preset {
+        preset.tell(&mut out);
+    }
     Ok(out)
 }
 

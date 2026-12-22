@@ -34,13 +34,17 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(json!({"name": found.name, "source": found.source, "settings": found.settings}))
         }),
         cmd!(noundo "preset.save", "Save Preset", [], None,
-        "{kind, name, settings, replace?: bool = true} → {name}: saves a user preset; `replace: false` refuses a name a user preset has. Built-in names are refused",
+        "{kind, name, settings, replace?: bool = true, unchecked?: [keys]} → {name}: saves a user preset; `replace: false` refuses a name a user preset has. Built-in names are refused, except print's [Default], which the user's then stands for. The settings of a print preset are the keys document.outputSettings stores for print, each a value file.print accepts; those `unchecked` names are saved as they are, for options taken from a preset or document of a later version",
         always, |s, p| {
             const CMD: &str = "preset.save";
             let k = kind_param(p, CMD)?;
             let settings = p.get("settings").ok_or_else(|| bad(CMD, "missing `settings`"))?;
             let replace = p.get("replace").and_then(Value::as_bool).unwrap_or(true);
-            let name = k.save(s, CMD, name_param(p, CMD, "name")?, settings, replace)?;
+            let unchecked: Vec<String> = match p.get("unchecked") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(v) => serde_json::from_value(v.clone()).map_err(|_| bad(CMD, "`unchecked` is a list of setting names"))?,
+            };
+            let name = k.save(s, CMD, name_param(p, CMD, "name")?, settings, replace, &unchecked)?;
             Ok(json!({"name": name}))
         }),
         cmd!(noundo "preset.duplicate", "Duplicate Preset", [], None,
