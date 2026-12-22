@@ -4,9 +4,11 @@
 use std::sync::Arc;
 
 use designcraft_doc::{Content, Document, Fill, Item, ItemId, Selection, Shape, SpreadRef, Stroke};
-use designcraft_geom::{Affine, BezPath, PathData, Shape as _, SubPath};
+use designcraft_geom::{Affine, BezPath, PathData, Rect, Shape as _, SubPath};
 use serde_json::{Value, json};
 
+use super::gradient_drag::{Drag, Skipped};
+use super::paint::{Painted, names_objects};
 use super::{CommandSpec, bad, cmd, has_selection, point_param, targets};
 use crate::{Result, Session};
 
@@ -53,7 +55,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Gradient Feather",
             ["Object", "Effects"],
             None,
-            "{on?: true, radial?, angle?, start?: opacity 0–100 (100), end?: (0), from?: [x,y], to?: [x,y] (spread coords: the Gradient Feather tool's drag), ids?}",
+            "{on?: true, radial?, angle?, start?: opacity 0–100 (100), end?: (0), from?: [x,y], to?: [x,y] (spread coords: the Gradient Feather tool's drag), spread?: the spread they are on (as object.gradient's), ids?} → {changed, locked?, otherSpread?} — a drag leaves out locked objects, and with `spread` those on another spread, and says how many",
             has_selection,
             gradient_feather
         ),
@@ -187,7 +189,22 @@ fn pathfinder(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn gradient_feather(s: &mut Session, p: &Value) -> Result<Value> {
-    let ids = targets(s, p)?;
+    const ID: &str = "object.gradientFeather";
+    let mut ids = targets(s, p)?;
+    let drag = Drag::param(p, ID)?;
+    let mut skipped = Skipped::default();
+    if let Some(drag) = &drag {
+        let st = s.doc()?;
+        let mut objects: Vec<Painted> = ids.iter().copied().map(Painted::Item).collect();
+        if let Some(sel) = st.selection.anchored.filter(|_| !names_objects(p)) {
+            objects.extend(sel.object(&st.doc).map(|o| Painted::Anchored { sel, id: o.item.id }));
+        }
+        let (on, left_out) = drag.objects(&st.doc, &s.cache, &objects, false)?;
+        (ids, skipped) = (on.iter().map(|o| o.id()).collect(), left_out);
+        if ids.is_empty() {
+            return Ok(skipped.told(json!({"changed": 0})));
+        }
+    }
     let p = p.clone();
     s.edit(|d, _| {
         for id in &ids {
@@ -208,16 +225,12 @@ fn gradient_feather(s: &mut Session, p: &Value) -> Result<Value> {
             if let Some(v) = p.get("end").and_then(Value::as_f64) {
                 gf.end = (v / 100.0).clamp(0.0, 1.0) as f32;
             }
-            if let (Some(a), Some(b)) = (point_param(&p, "from"), point_param(&p, "to")) {
-                let inv = xf.inverse();
-                let (a, b) = (inv * a, inv * b);
-                if (b - a).hypot() > 1e-6 {
-                    gf.vector = Some([a.x, a.y, b.x, b.y]);
-                }
+            if let Some(vector) = drag.and_then(|drag| drag.within(xf, !gf.radial)) {
+                gf.vector = Some(vector);
             }
-            it.effects = it.effects.clone().sanitized().map_err(|m| bad("object.gradientFeather", m))?;
+            it.effects = it.effects.clone().sanitized().map_err(|m| bad(ID, m))?;
         }
-        Ok(json!({"changed": ids.len()}))
+        Ok(skipped.told(json!({"changed": ids.len()})))
     })
 }
 
@@ -226,11 +239,16 @@ fn release_compound(s: &mut Session, p: &Value) -> Result<Value> {
     s.edit(|d, sel| {
         let mut out = Vec::new();
         for id in &ids {
-            let Some(it) = d.item(*id).cloned() else { continue };
+            let Some(mut it) = d.item(*id).cloned() else { continue };
             if it.path.subpaths.len() < 2 || matches!(it.content, Content::Group { .. }) {
                 out.push(*id);
                 continue;
             }
+            // The gradient lies across all the subpaths: each keeps its own part of it.
+            let bounds = it.inner_bounds();
+            let (fill, stroke) = (it.fill.clone(), it.stroke.as_fill());
+            it.fill.gradient_vector = laid_out(d, &fill, bounds);
+            it.stroke.gradient_vector = laid_out(d, &stroke, bounds);
             let (sr, _) = spread_xf(d, *id).ok_or(designcraft_doc::DocError::NoItem(*id))?;
             let at = d.spread(sr).and_then(|sp| sp.items.iter().position(|i| i.id == *id));
             for (k, sp) in it.path.subpaths.iter().enumerate() {
@@ -239,6 +257,7 @@ fn release_compound(s: &mut Session, p: &Value) -> Result<Value> {
                 if k == 0 {
                     if let Some(x) = d.item_mut(*id) {
                         x.path = part.path;
+                        (x.fill.gradient_vector, x.stroke.gradient_vector) = (part.fill.gradient_vector, part.stroke.gradient_vector);
                     }
                     out.push(*id);
                     continue;
@@ -252,6 +271,20 @@ fn release_compound(s: &mut Session, p: &Value) -> Result<Value> {
         *sel = Selection::items(out.clone());
         Ok(json!({"ids": out.iter().map(|i| i.0).collect::<Vec<_>>()}))
     })
+}
+
+/// Where the gradient of `fill` starts and ends on an object with inner bounds `bounds`, as a vector of its own, which it
+/// keeps on another path. A radial gradient's ellipse still takes its proportions from that path.
+fn laid_out(d: &Document, fill: &Fill, bounds: Rect) -> Option<[f64; 4]> {
+    let gradient = designcraft_color::swatch::resolve_gradient(&d.swatches, &fill.swatch).filter(|_| fill.gradient_vector.is_none());
+    let Some(gradient) = gradient else { return fill.gradient_vector };
+    let (a, b) = if gradient.kind == designcraft_color::GradientKind::Radial {
+        let (centre, across, _) = fill.radial_ellipse(bounds);
+        (centre, centre + designcraft_geom::Vec2::new(across, 0.0))
+    } else {
+        fill.linear_axis(bounds)
+    };
+    Some([a.x, a.y, b.x, b.y])
 }
 
 fn create_outlines(s: &mut Session, p: &Value) -> Result<Value> {

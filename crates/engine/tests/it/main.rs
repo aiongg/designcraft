@@ -26,6 +26,7 @@ mod find_codes;
 mod find_footnotes;
 mod find_objects;
 mod find_scope;
+mod gradient_drags;
 mod gradient_swatches;
 mod hyperlink_cell_text;
 mod image_color_settings;

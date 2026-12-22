@@ -1,6 +1,7 @@
 use super::swatch_list::flag;
 use super::swatches::{read_color, value_name};
 use super::{CharAttrs, Result, Session, Styles, Swatch, SwatchValue, Value, bad, json, str_param, typed_param};
+use crate::cmd::gradient_drag::{Drag, Skipped};
 
 fn gradient_json(name: &str, g: &designcraft_color::Gradient) -> Value {
     let stops: Vec<Value> = g
@@ -196,10 +197,9 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
         Some("stroke") => true,
         Some(t) => return Err(bad(ID, format!("unknown target {t}"))),
     };
-    let point = |key: &str| typed_param(p, key, ID, "[x, y]", |_| crate::cmd::point_param(p, key));
-    let (from, to) = (point("from")?, point("to")?);
+    let drag = Drag::param(p, ID)?;
     let cells = flag(ID, p, "cells")?;
-    if cells && (from.is_some() || to.is_some()) {
+    if cells && drag.is_some() {
         return Err(bad(ID, "a gradient vector applies to frames; use angle for cells"));
     }
     if cells && stroke {
@@ -214,9 +214,10 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
         let edit = given.edit(&next, ID, had.as_slice(), reverse)?;
         return gradient_cells(s, next, &edit, angle);
     }
-    let targets = crate::cmd::paint::paint_targets(s, p, ID)?.gradient_objects(d)?;
-    if (from.is_some() || to.is_some()) && targets.objects.iter().any(|o| o.is_anchored(d)) {
-        return Err(bad(ID, "a gradient vector applies to objects on a page; use angle for an anchored object"));
+    let mut targets = crate::cmd::paint::paint_targets(s, p, ID)?.gradient_objects(d)?;
+    let mut skipped = Skipped::default();
+    if let Some(drag) = &drag {
+        (targets.objects, skipped) = drag.objects(d, &s.cache, &targets.objects, true)?;
     }
     let had: Vec<&designcraft_color::Gradient> = targets
         .objects
@@ -225,14 +226,16 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
         .filter_map(|it| designcraft_color::swatch::resolve_gradient(&d.swatches, if stroke { &it.stroke.swatch } else { &it.fill.swatch }))
         .collect();
     let edit = given.edit(&next, ID, &had, reverse)?;
-    let mut out = Value::Null;
+    let (mut out, mut weightless) = (Value::Null, 0);
     for target in &targets.objects {
         let Some(it) = target.item(&next) else { continue };
+        weightless += usize::from(stroke && it.stroke.weight <= 0.0);
         let (xf, cur_name) = (it.xf, if stroke { it.stroke.swatch.clone() } else { it.fill.swatch.clone() });
         let cur = designcraft_color::swatch::resolve_gradient(&next.swatches, &cur_name).cloned();
         let g = edit.apply(&next, cur.as_ref());
         let name = gradient_swatch(&mut next, cur_name, cur.as_ref(), &g);
-        let inv = next.find(target.id()).map(|l| (next.parent_xf(&l) * xf).inverse());
+        let to_spread = next.find(target.id()).map(|l| next.parent_xf(&l) * xf);
+        let vector = drag.zip(to_spread).and_then(|(drag, xf)| drag.within(xf, g.kind != designcraft_color::GradientKind::Radial));
         let Some(it) = target.item_mut(&mut next) else { continue };
         // The fill's or the stroke's paint: swatch, tint, angle, vector.
         let (swatch, tint, g_angle, g_vector) = if stroke {
@@ -246,11 +249,8 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
             *g_angle = Some(a);
             *g_vector = None;
         }
-        if let (Some(a), Some(b), Some(inv)) = (from, to, inv) {
-            let (a, b) = (inv * a, inv * b);
-            if (b - a).hypot() > 1e-6 {
-                *g_vector = Some([a.x, a.y, b.x, b.y]);
-            }
+        if vector.is_some() {
+            *g_vector = vector;
         }
         if out.is_null() {
             out = gradient_json(&name, &g);
@@ -262,7 +262,10 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
             Ok(())
         })?;
     }
-    Ok(targets.told(out))
+    if weightless > 0 {
+        out["weightless"] = json!(weightless);
+    }
+    Ok(skipped.told(targets.told(out)))
 }
 
 /// The Gradient panel's edits, applied to a fill's current gradient (or the document's default one).

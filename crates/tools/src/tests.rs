@@ -445,7 +445,11 @@ fn gradient_tool_drag_sets_the_vector() {
     let cx = ctx(&d, &s, &c, &l);
     let off = l.xf(SpreadRef::Doc(0)).translation();
     let mut t = create("gradientSwatch");
-    assert_eq!(t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 150.0 + off.y)), vec![Action::Begin("Gradient".into())]);
+    assert_eq!(
+        t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 150.0 + off.y)),
+        vec![Action::Exec("selection.set".into(), serde_json::json!({"ids": [fid.0]})), Action::Begin("Gradient".into())],
+        "the object under the pointer is selected"
+    );
     // Shift snaps a slightly tilted drag to horizontal.
     let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Drag, 220.0 + off.x, 153.0 + off.y).with_mods(Mods { shift: true, ..Default::default() }));
     match &a[0] {
@@ -506,6 +510,44 @@ fn gradient_tool_with_formatting_affects_text_sets_the_texts_gradient() {
             Action::Preview(cmd, _) => assert_eq!(cmd, want),
             other => panic!("{other:?}"),
         }
+    }
+}
+
+/// The box in front decides which paint a drag is for, on objects and on text; a feather has none. Escape puts the drag
+/// back, and text that takes no gradient position is refused before anything changes.
+#[test]
+fn gradient_tool_takes_the_box_in_front_and_refuses_text_it_cannot_place() {
+    let mut d = Document::new(&NewDocument::default());
+    let lid = d.default_layer();
+    let (fid, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(100.0, 100.0, 300.0, 200.0), lid, "Hello", ParaFormat::default()).unwrap();
+    let (c, l) = (Cache::new(), CanvasLayout::new(&d, false));
+    let at = |x: f64| l.to_canvas(SpreadRef::Doc(0), Point::new(x, 150.0));
+    let event = |kind, x: f64| PointerEvent::new(kind, at(x).x, at(x).y);
+    let text = |focus, cell| designcraft_doc::TextSel { story: sid, anchor: 0, focus, frame: Some(fid), cell };
+    let selection = |text| Selection { items: vec![fid], text, ..Default::default() };
+    for (tool, selection, target) in [
+        ("gradientSwatch", selection(None), Some("stroke")),
+        ("gradientSwatch", selection(Some(text(5, None))), Some("stroke")),
+        ("gradientFeather", selection(None), None),
+    ] {
+        let cx = ToolContext { stroke_in_front: true, ..ctx(&d, &selection, &c, &l) };
+        let mut t = create(tool);
+        t.pointer(&cx, &event(PointerKind::Down, 120.0));
+        match &t.pointer(&cx, &event(PointerKind::Drag, 220.0))[..] {
+            [Action::Preview(_, p)] => assert_eq!(p["target"].as_str(), target, "{tool}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(t.key(&cx, ToolKey::Escape, Mods::default()), vec![Action::Cancel]);
+        assert!(!t.busy());
+        assert_eq!(t.pointer(&cx, &event(PointerKind::Up, 220.0)), vec![], "the release after Escape commits nothing");
+    }
+    let cell = designcraft_doc::CellAddr { table: 1, row: 0, col: 0 };
+    for refused in [text(0, None), text(5, Some(cell)), text(5, Some(designcraft_doc::CellAddr::footnote(1)))] {
+        let selection = selection(Some(refused));
+        let cx = ctx(&d, &selection, &c, &l);
+        let mut t = create("gradientSwatch");
+        assert!(matches!(t.pointer(&cx, &event(PointerKind::Down, 120.0))[..], [Action::Refuse(_)]), "{refused:?}");
+        assert!(!t.busy());
     }
 }
 

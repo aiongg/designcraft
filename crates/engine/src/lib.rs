@@ -894,6 +894,9 @@ pub struct Session {
     /// What the table gesture committed last changed (rows or columns added or removed, the table resized), for the
     /// canvas to announce: set when an interaction commits, from its final preview.
     pub committed_table_gesture: Option<cmd::table::TableGesture>,
+    /// The command the gesture committed last ran, and what it returned from its final preview, for the canvas to say
+    /// what it left undone.
+    pub committed_result: Option<(String, Value)>,
     pub(crate) refused_gesture: bool,
     /// The selection tool (`selection` or `directSelection`) chosen last: the one Cmd borrows.
     pub(crate) last_selection_tool: &'static str,
@@ -1021,6 +1024,7 @@ impl Session {
             temp_tool: None,
             refused_gesture: false,
             committed_table_gesture: None,
+            committed_result: None,
             last_selection_tool: "selection",
             journal: vec![],
             #[cfg(not(target_arch = "wasm32"))]

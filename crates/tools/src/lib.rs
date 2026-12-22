@@ -126,6 +126,8 @@ pub enum Action {
     SwitchTool(String),
     /// Ask the UI to pan/zoom: `{"pan":[dx,dy]}` (screen px) or `{"zoomAt":[x,y], "factor":f}` (canvas).
     View(Value),
+    /// The tool can't do what was asked: why, in words for the user (English; the UI translates it).
+    Refuse(&'static str),
     /// The tool used the event for its own state; the engine has nothing to do.
     Handled,
 }

@@ -400,6 +400,7 @@ impl Session {
                 Action::Dialog(id, params) => self.ui_requests.push(UiRequest::Dialog { id, params }),
                 Action::SwitchTool(id) => self.set_tool(&id),
                 Action::View(params) => self.ui_requests.push(UiRequest::View { params }),
+                Action::Refuse(why) => return Err(EngineError::Other(why.into())),
                 Action::Handled => {}
             }
         }
@@ -438,6 +439,7 @@ impl Session {
             selection: st.selection.clone(),
             pasteboard_bounds: st.pasteboard_bounds.clone(),
             preview: None,
+            result: Value::Null,
             revision: st.revision,
             id: crate::next_interaction(),
             tool,
@@ -461,7 +463,10 @@ impl Session {
             && let Some(i) = st.interaction.as_mut()
         {
             // A failed preview shows the snapshot, so it leaves nothing for Commit to journal.
-            i.preview = r.is_ok().then(|| (cmd.to_string(), params));
+            (i.preview, i.result) = match &r {
+                Ok(result) => (Some((cmd.to_string(), params)), result.clone()),
+                Err(_) => (None, Value::Null),
+            };
             // A Free Transform side-handle drag begins as a resize and is a shear while Cmd is
             // held: the undo step is named for what it commits.
             match (cmd, i.label.as_str()) {
@@ -506,6 +511,7 @@ impl Session {
             self.record_undo_entry(entry);
         }
         if let Some((c, p)) = it.preview {
+            self.committed_result = Some((c.clone(), it.result));
             self.journal.push((c, p));
         }
         // The interaction's last preview is the transform to repeat; the next one starts afresh.
