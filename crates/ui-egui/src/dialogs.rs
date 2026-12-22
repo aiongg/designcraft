@@ -3392,6 +3392,9 @@ pub fn open_document_setup(app: &mut DesignApp) {
     // The size as shown: OK sends it only when edited, so resized pages and parents keep theirs.
     f["widthShown"] = f["width"].clone();
     f["heightShown"] = f["height"].clone();
+    if has_earlier_composition_rules(app) {
+        f[document_forms::USE_CURRENT_RULES] = json!(false);
+    }
     let mut d = Dialog::new("documentSetup", f);
     d.unit = units;
     app.ui.dialog = Some(d);
@@ -3485,6 +3488,12 @@ fn setup_measure(d: &Dialog, key: &str) -> Option<f64> {
     d.m(key).filter(|v| v.is_finite())
 }
 
+/// Whether the active document composes with earlier rules than a new one, so Document Setup
+/// offers the current ones.
+fn has_earlier_composition_rules(app: &DesignApp) -> bool {
+    app.session.active().is_some_and(|s| s.doc.composition_revision() < designcraft_doc::CURRENT_COMPOSITION_REVISION)
+}
+
 /// Document Setup's OK: `layout.documentSetup` with what was typed; a value that can't be read is
 /// refused before anything changes. The margins (the first page's, shown) go to every page only
 /// when they were edited, and so does the size, so pages keep their own margins and sizes otherwise.
@@ -3510,7 +3519,16 @@ fn confirm_document_setup(app: &mut DesignApp, d: &Dialog) -> Result<Value, Stri
     if edited {
         p["margins"] = json!({"top": margins[0], "bottom": margins[1], "inside": margins[2], "outside": margins[3]});
     }
-    app.run("layout.documentSetup", p)
+    let update_rules = d.b(document_forms::USE_CURRENT_RULES) && has_earlier_composition_rules(app);
+    if update_rules {
+        p["compositionRevision"] = json!(designcraft_doc::CURRENT_COMPOSITION_REVISION);
+    }
+    let setup = app.run("layout.documentSetup", p)?;
+    if update_rules {
+        let said = crate::i18n::tr(&app.ui.language, "Composition rules updated").to_owned();
+        app.status_announced(said);
+    }
+    Ok(setup)
 }
 
 /// Seed and open the Adjust Layout dialog from the active document's setup.

@@ -10,6 +10,7 @@ pub(crate) mod captions;
 pub(crate) mod changes;
 mod color_theme;
 mod colorsettings;
+mod composition;
 pub(crate) mod imagecolor;
 pub use imagecolor::selection_has_raster;
 mod conditions;
@@ -225,6 +226,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         let mut v = Vec::new();
         v.extend(file::specs());
         v.extend(file_info::specs());
+        v.extend(composition::specs());
         v.extend(interchange::specs());
         v.extend(export::specs());
         v.extend(export_batch::specs());
