@@ -21,6 +21,9 @@ use crate::{Result, Session};
 pub(crate) mod plates;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
+mod gradient_tests;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests;
 
 /// `plateResolution`'s range, in dpi.

@@ -1,6 +1,6 @@
 //! Gradients on the plates: generated gradients and Ink Manager settings, separated as Separations
-//! Preview separates them, against a model of its own that says which plates have ink and how much
-//! at each point.
+//! Preview separates them and as `file.print` prints them, against a model of its own that says which
+//! plates have ink and how much at each point.
 
 use std::collections::BTreeMap;
 
@@ -9,14 +9,19 @@ use designcraft_color::{Color, ColorType, Gradient, GradientKind, GradientStop, 
 use designcraft_compose::Cache;
 use designcraft_doc::build::NewDocument;
 use designcraft_doc::{Document, Fill, InkSettings, Item, ItemId, Shape, SpreadRef, Stroke};
-use designcraft_engine::colormgmt;
-use designcraft_engine::separations::{Print, Sheet, separate};
 use designcraft_geom::{Point, Rect, shapes};
+use serde_json::json;
+
+use crate::cmd::print::run::print_with;
+use crate::separations::{Print, separate};
+use crate::{Session, colormgmt};
 
 const PROCESS: [&str; 4] = ["Cyan", "Magenta", "Yellow", "Black"];
 /// In the order the model lets one be aliased to a later one, so that no alias closes a loop.
 const SPOTS: [&str; 4] = ["Sky", "Gold", "Silver", "Neon"];
 const GRADIENTS: usize = 8;
+/// The page in points: whole pixels at 72 and at 150 dpi, the least `file.print` makes plates at.
+const PAGE: (f64, f64) = (264.0, 216.0);
 /// Of a tint: rounding to 8 bits in the PDF and in the plate, and the gradient's own steps.
 const NEAR: f64 = 0.025;
 /// An RGB stop beside inks is converted when the PDF is written, a solid RGB fill when it is separated.
@@ -214,7 +219,7 @@ fn patch(name: &str) -> Point {
 }
 
 fn document(fades: &[Fade], inks: &Inks) -> Document {
-    let mut d = Document::new(&NewDocument { width: 260.0, height: 220.0, facing_pages: false, bleed: [0.0; 4], ..Default::default() });
+    let mut d = Document::new(&NewDocument { width: PAGE.0, height: PAGE.1, facing_pages: false, bleed: [0.0; 4], ..Default::default() });
     let made = |name: &str, value: SwatchValue| Swatch { value, ..Swatch::color(name, Color::BLACK) };
     d.swatches.extend(SPOTS.map(|n| made(n, SwatchValue::Color { color: color(n), color_type: ColorType::Spot })));
     d.swatches.extend(["Ocean", "Wine", "Ash", "Screen", "Leaf"].map(|n| Swatch::color(n, color(n))));
@@ -268,14 +273,60 @@ fn document(fades: &[Fade], inks: &Inks) -> Document {
     d
 }
 
-/// The tint of `plate` at pixel (`x`, `y`); none for a plate the page doesn't have.
-fn tint(sheet: &Sheet, plate: &str, (x, y): (u32, u32)) -> f64 {
-    sheet.named(plate).map_or(0.0, |ink| f64::from(sheet.plates.tint(ink, x, y).unwrap()) / 255.0)
+/// The plates of the page: a byte per pixel, 255 for a solid.
+struct Plates {
+    /// Pixels per point.
+    scale: f64,
+    width: usize,
+    planes: BTreeMap<String, Vec<u8>>,
+    /// The plates the Ink Manager turned off, which only a preview shows.
+    left_out: Vec<&'static str>,
+    warnings: Vec<String>,
 }
 
-fn pixel(sheet: &Sheet, p: Point) -> (u32, u32) {
-    let k = f64::from(sheet.plates.dpi) / 72.0;
-    (((p.x - sheet.area.x0) * k) as u32, ((p.y - sheet.area.y0) * k) as u32)
+impl Plates {
+    fn previewed(doc: &Document) -> Self {
+        let sheet = separate(doc, &Cache::new(), 0, 72.0, &Print::default()).unwrap();
+        let named = sheet.plates.inks.iter().map(|(id, ink)| (ink.name().to_owned(), sheet.plates.plane(id).unwrap().to_vec()));
+        let planes = named.collect();
+        let scale = f64::from(sheet.plates.dpi) / 72.0;
+        Plates { scale, width: sheet.plates.width as usize, planes, left_out: Vec::new(), warnings: sheet.warnings }
+    }
+
+    /// Read back from the pages `file.print` sends.
+    fn printed(doc: &Document, inks: &Inks) -> Self {
+        const DPI: f64 = 150.0;
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        s.edit(|d, _| {
+            *d = doc.clone();
+            Ok(())
+        })
+        .unwrap();
+        let mut sent = Vec::new();
+        let result = print_with(&mut s, &json!({"colorMode": "separations", "plateResolution": DPI}), |pdf, _| {
+            sent.push(pdf.to_vec());
+            Ok(String::new())
+        })
+        .unwrap();
+        let scale = DPI / 72.0;
+        let size = ((PAGE.0 * scale) as u32, (PAGE.1 * scale) as u32);
+        let pages = designcraft_render::PrintPages::open(&sent[0]).unwrap();
+        let plane = |page: usize| pages.render_rgb(page, size).unwrap().chunks_exact(3).map(|px| 255 - px[0]).collect();
+        let plates = result["separations"]["pages"][0]["plates"].as_array().unwrap();
+        let planes = plates.iter().enumerate().map(|(page, plate)| (plate["ink"].as_str().unwrap().to_owned(), plane(page))).collect();
+        let warnings = result["warnings"].as_array().unwrap().iter().map(ToString::to_string).collect();
+        Plates { scale, width: size.0 as usize, planes, left_out: inks.off.clone(), warnings }
+    }
+
+    /// The tint of `plate` at pixel (`x`, `y`); none for a plate the page doesn't have.
+    fn tint(&self, plate: &str, (x, y): (usize, usize)) -> f64 {
+        self.planes.get(plate).map_or(0.0, |plane| f64::from(plane[y * self.width + x]) / 255.0)
+    }
+
+    fn pixel(&self, p: Point) -> (usize, usize) {
+        ((p.x * self.scale) as usize, (p.y * self.scale) as usize)
+    }
 }
 
 /// The tint of `plate` at `t` along `stops`: straight lines between them, through half way at each midpoint.
@@ -298,7 +349,7 @@ fn between(stops: &[(f64, f64, f64)], t: f64) -> f64 {
     }
 }
 
-fn check(sheet: &Sheet, row: usize, fade: &Fade, inks: &Inks) {
+fn check(sheet: &Plates, row: usize, fade: &Fade, inks: &Inks) {
     let context = || format!("{fade:?} with {inks:?}: {:?}", sheet.warnings);
     let paints: Vec<Paint> = fade.stops.iter().map(|s| s.1).collect();
     let printed: Vec<Ink> = paints.iter().map(|p| inks.ink(*p)).collect();
@@ -317,9 +368,12 @@ fn check(sheet: &Sheet, row: usize, fade: &Fade, inks: &Inks) {
     // Alone or with [Paper], RGB stops keep their own values where they are, but not in between.
     let only_rgb = printed.iter().all(|ink| rgb(ink) || *ink == Ink::Tints(BTreeMap::new()));
     let r = stripe(row);
-    let y = pixel(sheet, r.center()).1;
-    let k = 72.0 / f64::from(sheet.plates.dpi);
+    let y = sheet.pixel(r.center()).1;
     for plate in PROCESS.into_iter().chain(SPOTS) {
+        if sheet.left_out.contains(&plate) {
+            assert!(!sheet.planes.contains_key(plate), "{plate} is turned off\n{}", context());
+            continue;
+        }
         let stops: Vec<(f64, f64, f64)> = fade
             .stops
             .iter()
@@ -327,21 +381,21 @@ fn check(sheet: &Sheet, row: usize, fade: &Fade, inks: &Inks) {
             .map(|(&(at, _, midpoint), ink)| {
                 let value = match ink {
                     Ink::Tints(tints) => tints.get(plate).copied().unwrap_or(0.0),
-                    Ink::AsSolid(name) if PROCESS.contains(&plate) => tint(sheet, plate, pixel(sheet, patch(name))),
+                    Ink::AsSolid(name) if PROCESS.contains(&plate) => sheet.tint(plate, sheet.pixel(patch(name))),
                     Ink::AsSolid(_) => 0.0,
                 };
                 (at, value, midpoint)
             })
             .collect();
         let near = if printed.iter().any(rgb) { CONVERTED } else { NEAR };
-        for x in pixel(sheet, r.origin()).0 + 2..pixel(sheet, Point::new(r.x1, r.y0)).0 - 2 {
-            let at = sheet.to_spread(x, y);
-            let (dx, dy) = (at.x + k / 2.0 - r.center().x, at.y + k / 2.0 - r.center().y);
+        for x in sheet.pixel(r.origin()).0 + 3..sheet.pixel(Point::new(r.x1, r.y0)).0 - 3 {
+            let at = Point::new((x as f64 + 0.5) / sheet.scale, (y as f64 + 0.5) / sheet.scale);
+            let (dx, dy) = (at.x - r.center().x, at.y - r.center().y);
             let t = match fade.kind {
                 GradientKind::Radial => (2.0 * dx / r.width()).hypot(2.0 * dy / r.height()),
                 _ => dx / r.width() + 0.5,
             };
-            let got = tint(sheet, plate, (x, y));
+            let got = sheet.tint(plate, (x, y));
             let at_a_stop = stops.iter().any(|(at, ..)| (at - t).abs() < 0.003);
             if in_rgb && PROCESS.contains(&plate) && !(only_rgb && at_a_stop) {
                 continue;
@@ -357,12 +411,19 @@ fn gradients_put_each_stops_ink_on_its_own_plates() {
     let _settings = colormgmt::lock_settings();
     cms::set_active(&cms::ColorSettings::default()).unwrap();
     let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
-    for _ in 0..60 {
+    for page in 0..60 {
         let inks = inks(&mut dice);
         let fades: Vec<Fade> = (0..GRADIENTS).map(|_| fade(&mut dice)).collect();
-        let sheet = separate(&document(&fades, &inks), &Cache::new(), 0, 72.0, &Print::default()).unwrap();
-        for (row, fade) in fades.iter().enumerate() {
-            check(&sheet, row, fade, &inks);
+        let doc = document(&fades, &inks);
+        let mut sheets = vec![Plates::previewed(&doc)];
+        // Printing draws the page at twice the size, once more for each plate.
+        if page % 4 == 0 {
+            sheets.push(Plates::printed(&doc, &inks));
+        }
+        for sheet in &sheets {
+            for (row, fade) in fades.iter().enumerate() {
+                check(sheet, row, fade, &inks);
+            }
         }
     }
 }
