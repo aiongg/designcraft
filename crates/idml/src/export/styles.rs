@@ -164,6 +164,7 @@ impl<'a> Ex<'a> {
             let el = self.toc_style_el(i);
             root.push(el);
         }
+        let root = self.styles.settle(root);
         document(&root)
     }
 

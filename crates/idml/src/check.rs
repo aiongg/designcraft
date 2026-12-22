@@ -205,7 +205,7 @@ const OVERRIDE_COPY: &str = "OverrideList (copy)";
 /// The attribute with a list of condition ids.
 const CONDITIONS: &str = "AppliedConditions";
 
-fn is_reference(element: &str, attr: &str) -> bool {
+pub(crate) fn is_reference(element: &str, attr: &str) -> bool {
     REFERENCES.contains(&attr) || REFERENCE_ENDINGS.iter().any(|end| attr.ends_with(end)) || REFERENCES_ON.contains(&(element, attr))
 }
 
