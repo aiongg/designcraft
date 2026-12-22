@@ -299,6 +299,15 @@ gives the selected stop a swatch, as Alt-click does. `app.gradientPanelOptions {
 `swatch.gradient {name}` reads a gradient swatch's type and stops, and `swatch.options {name, gradient: {kind?, stops?}}`
 edits them for every use; `object.gradient` edits the selected objects' gradient only.
 
+A mixed ink is a swatch that prints as percentages of a spot ink with process inks or other spots.
+`swatch.create {mixedInk: {parts: [{ink: "Gold", percent: 50}, {process: "cyan", percent: 20}]}}` makes one, and
+`swatch.createMixedInkGroup {name, inks: [{ink | process, initial, repeat, increment}]}` a group with a swatch for every
+combination of its inks' percentages (`plan: true` lists them and changes nothing). `swatch.mixedInkGroup` replaces the
+group's inks or turns them off and on, `swatch.options {name, mixedInk}` edits one swatch, `swatch.convertMixedInk` makes
+process colours of mixed inks, and `swatch.delete {groups}` deletes groups with their swatches. `swatch.inkMix {name}` reads
+the ink percentages a swatch prints with under the Ink Manager's settings, and `swatch.mixedInkGroups` lists the groups.
+`app.mixedInkDialog {group?}`, `app.mixedInkGroupDialog` and `app.mixedInkGroupOptions {name}` open the dialogs.
+
 `app.colorEntryMode {mode?}` sets the Color panel's colour model (`cmyk`, `rgb`, `hsb`, `lab`, or
 `next` for the next of CMYK, RGB and Lab, also the default) and returns `{mode}`.
 `app.colorSlidersTandem {on?}` makes its CMYK, RGB and Lab sliders move together without Shift
