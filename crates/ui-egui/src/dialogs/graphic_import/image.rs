@@ -3,6 +3,7 @@
 
 use super::super::Dialog;
 use super::super::frame_forms::{field, unless};
+use super::preview::Clip;
 use super::{Job, OPENED, Problem, line};
 use crate::DesignApp;
 use crate::i18n::tr;
@@ -13,6 +14,7 @@ use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::text::NumberField;
 use designcraft_doc::{ClippingKind, ClippingPath, ImportOptions, PngBackground};
+use designcraft_engine::cmd::clip_source::ClipChoice;
 use egui::Ui;
 use serde_json::{Map, Value, json};
 
@@ -154,15 +156,28 @@ pub(super) fn note(d: &Dialog) -> Option<&'static str> {
     channel(d).map(|_| PATH_WINS)
 }
 
+/// What the choices clip the picture to, a `clip` parameter; `None` for a PNG, which has no such choice.
+fn clip_param(d: &Dialog) -> Option<Value> {
+    if bitmap(d)?["format"] == "png" {
+        return None;
+    }
+    Some(match (path(d), channel(d)) {
+        (Some(index), _) => json!({"savedPath": index}),
+        (None, Some(channel)) => json!({"alphaChannel": channel}),
+        (None, None) => json!("none"),
+    })
+}
+
+/// The clipping path that OK asks for; `None` when it asks for none.
+pub(super) fn clip(d: &Dialog) -> Option<Clip> {
+    let choice = ClipChoice::parse(&clip_param(d)?, "file.place").ok().filter(|choice| *choice != ClipChoice::None)?;
+    let size = &bitmap(d)?["pageSizes"][0];
+    Some(Clip { choice, size: (size[0].as_f64()?, size[1].as_f64()?) })
+}
+
 /// Adds the tab's keys to the `import` parameter.
 pub(super) fn add_params(d: &Dialog, import: &mut Map<String, Value>) {
-    let Some(info) = bitmap(d) else { return };
-    if info["format"] != "png" {
-        let clip = match (path(d), channel(d)) {
-            (Some(index), _) => json!({"savedPath": index}),
-            (None, Some(channel)) => json!({"alphaChannel": channel}),
-            (None, None) => json!("none"),
-        };
+    if let Some(clip) = clip_param(d) {
         // A clip the graphic has and the dialog doesn't show stays, unless one is chosen or turned off.
         let opened = d.fields.get(OPENED);
         let had = opened.is_some_and(|opened| opened["clip"] == true || (!opened["alpha"].is_null() && opened["alpha"] != "none"));

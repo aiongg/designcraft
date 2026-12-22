@@ -541,8 +541,9 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         if !status.is_empty() && problem.is_none_or(|problem| problem.text("en") != status) {
             line(ui, tr(&lang, &status));
         }
-        if let Some(note) = image::note(d) {
-            line(ui, tr(&lang, note));
+        let note = note(d, &preview, &lang);
+        if !note.is_empty() {
+            line(ui, &note);
         }
     });
     if answers(d) != before {
@@ -553,6 +554,15 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     announce_changes(ui, d, &facts, &lang, &mut preview, &left);
     app.import_preview = Some(preview);
     None
+}
+
+/// What to know of the choices before OK: why the clipping path chosen can't be made, else what they mean together. Empty
+/// when they speak for themselves.
+fn note(d: &Dialog, preview: &Preview, lang: &str) -> String {
+    match image::clip(d).and_then(|clip| preview.clip_problem(clip)) {
+        Some(reason) => tr(lang, "No clipping path: {reason}").replace("{reason}", tr(lang, reason)),
+        None => image::note(d).map_or_else(String::new, |note| tr(lang, note).to_string()),
+    }
 }
 
 /// Reads out the page turned to, a new reason why OK is off, a new note on the choices and what the Layers tab, while it is
@@ -568,10 +578,10 @@ fn announce_changes(ui: &Ui, d: &Dialog, facts: &Facts, lang: &str, preview: &mu
         }
         preview.said_reason = reason;
     }
-    let note = image::note(d);
+    let note = note(d, preview, lang);
     if preview.said_note != note {
-        if let Some(note) = note {
-            announce(ui.ctx(), tr(lang, note).to_string(), Politeness::Polite);
+        if !note.is_empty() {
+            announce(ui.ctx(), note.clone(), Politeness::Polite);
         }
         preview.said_note = note;
     }
