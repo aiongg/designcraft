@@ -544,6 +544,29 @@ fn export_writes_the_booklet() {
     assert_eq!(app.session.doc().unwrap().history.undo.len(), steps);
 }
 
+/// A job the printer refuses leaves the dialog open with the reason, and Export… still works; one that went out is said with its
+/// warnings and leaves no dialog. The printer that failed is not the one to start from next time.
+#[test]
+fn a_failed_job_keeps_the_dialog_open() {
+    let mut app = app(8);
+    opened(&mut app, json!({"printer": "Office", "copies": 2}));
+    let before = app.session.doc().unwrap().doc.clone();
+    let printer = app.ui.print_printer.clone();
+    let d = app.ui.dialog.take().unwrap();
+    assert!(finish(&mut app, d, Err("the printer is on fire".into())).is_err());
+    assert!(draft_of(&app).s("status").contains("on fire") && draft_of(&app).announce_status);
+    assert_eq!((draft_of(&app).s("copies").as_str(), &app.ui.print_printer), ("2", &printer));
+    assert_eq!(planned(&mut app).objection(&app, draft_of(&app), false), None);
+
+    let d = app.ui.dialog.take().unwrap();
+    finish(&mut app, d, Ok(json!({"printer": "Office", "sheets": 4, "warnings": ["the paper is the printer's own"]}))).unwrap();
+    let said = app.ui.status_announce.clone().unwrap();
+    assert!(said.contains("Sent to Office: 4 printer spreads") && said.contains("the printer's own"), "{said}");
+    assert!(app.ui.dialog.as_ref().is_none_or(|d| d.id != ID));
+    assert_eq!(app.ui.print_printer, "Office");
+    assert_eq!(app.session.doc().unwrap().doc, before);
+}
+
 /// Print sends the draft's printer, copies and two-sided setting; another document in front refuses both ways out, and the
 /// dialog stays for its own.
 #[test]

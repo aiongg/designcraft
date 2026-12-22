@@ -555,8 +555,14 @@ fn warnings(result: &Value) -> Vec<&str> {
 
 /// Sends the print job `params`.
 fn send(app: &mut DesignApp, d: Dialog, params: Value) -> Result<Value, String> {
+    let result = app.run("file.printBooklet", params);
+    finish(app, d, result)
+}
+
+/// What follows a job, by its `result`: a refusal keeps the dialog open; a job that went out is said, with its warnings.
+fn finish(app: &mut DesignApp, d: Dialog, result: Result<Value, String>) -> Result<Value, String> {
     let title = document(app, &d).map(|st| st.doc.title.clone()).unwrap_or_default();
-    let result = match app.run("file.printBooklet", params) {
+    let result = match result {
         Ok(result) => result,
         Err(why) => return refuse(app, d, why),
     };
