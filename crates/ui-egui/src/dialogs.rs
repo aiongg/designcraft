@@ -4993,6 +4993,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         link_forms::WARNING => link_forms::confirm_warning(app, d),
         link_forms::OUTPUT => link_forms::confirm_output(app, d),
         crate::preflight_output::ALERT => crate::preflight_output::confirm_alert(app, &d),
+        crate::preflight_output::RETRY => crate::export_jobs::retry(app, d),
         crate::preflight_output::ROW_LIMIT => crate::preflight_output::confirm_row_limit(app, &d),
         relink_forms::EXTENSION => relink_forms::confirm_extension(app, d),
         relink_forms::UNLINK_MISSING => relink_forms::confirm_unlink(app, d),

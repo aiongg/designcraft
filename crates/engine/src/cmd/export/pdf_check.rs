@@ -274,14 +274,14 @@ fn check_with(s: &mut Session, p: &Value, stop: &dyn Fn() -> bool) -> Result<Val
             items.extend(changed_links(s, &images)?);
             items.extend(checked.bleed());
             items.extend(without_effect(&params));
-            // An item `preflight`, its counts of errors and warnings on the exported pages, belongs here
-            // once output can run a preflight profile.
         }
         Workflow::Screen => items.extend(checked.screen()?),
         Workflow::Review => items.extend(checked.review()),
     }
 
     let refused = items.iter().any(|i| i.severity == Severity::Error && i.id != "links.missing");
+    // After `refused`, which decides whether the file can be made: preflight stops only an export that asks it to.
+    items.extend(preflight(s, &params)?);
     let mut made = None;
     if estimate && refused {
         items.push(Item::new("size.estimate", Severity::Info, "The size can't be estimated until the errors are fixed."));
@@ -302,6 +302,16 @@ fn check_with(s: &mut Session, p: &Value, stop: &dyn Fn() -> bool) -> Result<Val
         items.push(Item::new("standard.issues", Severity::Info, text));
     }
     Ok(answer(workflow, asked.is_none(), made, items))
+}
+
+/// What `preflight` would have the export say or refuse.
+fn preflight(s: &mut Session, p: &Value) -> Result<Option<Item>> {
+    // A value that isn't off, warn or block is the check's own refusal, as the export's.
+    crate::cmd::preflight::Gate::read(ID, p)?;
+    Ok(match crate::cmd::preflight::gate(s, ID, p) {
+        Ok(warning) => warning.map(|w| Item::new("preflight", Severity::Warning, w)),
+        Err(e) => Some(Item::new("preflight", Severity::Error, message_of(&e))),
+    })
 }
 
 /// The result of a check.

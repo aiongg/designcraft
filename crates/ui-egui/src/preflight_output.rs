@@ -2,14 +2,16 @@
 //! (`preflightCheckOutput`), the row limit's dialog (`preflightRowLimit`) and Save Report.
 //!
 //! The alert is asked by the confirm of the Export PDF, Print, Print Booklet and Package dialogs, which are held
-//! as `linkCheckOutput` holds them ([`crate::app::link_open::LinkOpen::held_output`]).
+//! as `linkCheckOutput` holds them ([`crate::app::link_open::LinkOpen::held_output`]); by a PDF preset chosen
+//! from File, which holds the Export PDF dialog with the preset applied; and by Try Again of a failed PDF export,
+//! which holds a [`RETRY`].
 
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::Text;
 use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::text::NumberField;
-use designcraft_engine::cmd::preflight::{DEFAULT_ROW_LIMIT, ROW_LIMITS, counts, resolved};
+use designcraft_engine::cmd::preflight::{DEFAULT_ROW_LIMIT, Issue, ROW_LIMITS, counts, resolved};
 use designcraft_engine::preflight_profile::{RULES, Severity};
 use egui::Ui;
 use serde_json::{Value, json};
@@ -27,13 +29,32 @@ pub(crate) const ALERT_FORM: Form = Form::new(alert).width(440.0).fixed_size();
 pub(crate) const ROW_LIMIT: &str = "preflightRowLimit";
 pub(crate) const ROW_LIMIT_FORM: Form = Form::new(row_limit).width(340.0).fixed_size();
 
+/// What is held while Try Again of a failed export waits for the alert's answer: the command to run again (`command`,
+/// `id`), with the dialog it came from under it. It is never shown.
+pub(crate) const RETRY: &str = "preflightRetry";
+
 /// Set on an output dialog confirmed from the alert, so its confirm goes on to the output.
 const CHECKED: &str = "preflightChecked";
 
+/// Set on the alert, or on the dialog it is asked for, when the question about links has just been answered.
+const LINKS_ANSWERED: &str = "linksAnswered";
+
+/// The errors the alert tells of: all of them, or none when the only ones are about links the user has just been asked
+/// about.
+fn errors_to_ask(issues: &[Issue], links_answered: bool) -> usize {
+    let errors = counts(issues).0;
+    let of_links = |i: &&Issue| i.severity == "error" && matches!(i.kind, "missingLink" | "modifiedLink");
+    if links_answered && errors == issues.iter().filter(of_links).count() { 0 } else { errors }
+}
+
 /// The checks before output, from the confirm of the output dialog `d`: its links, then its
-/// preflight. `Err` is the confirm's answer while one of them asks; `Ok` gives `d` back.
+/// preflight. A link is asked about once. `Err` is the confirm's answer while one of them asks; `Ok` gives `d` back.
 pub(crate) fn hold_links_and_preflight(app: &mut DesignApp, d: Dialog) -> Result<Dialog, Result<Value, String>> {
-    let d = link_forms::hold_output(app, d)?;
+    let answered = d.fields.get(link_forms::CHECKED).is_some_and(|checked| checked == true);
+    let mut d = link_forms::hold_output(app, d)?;
+    if answered {
+        d.fields.insert(LINKS_ANSWERED.into(), json!(true));
+    }
     hold(app, d)
 }
 
@@ -45,6 +66,7 @@ pub(crate) fn hold_links_and_preflight(app: &mut DesignApp, d: Dialog) -> Result
 ///
 /// A pass through the check holds for this attempt only: `d` comes back without its mark.
 pub(crate) fn hold(app: &mut DesignApp, mut d: Dialog) -> Result<Dialog, Result<Value, String>> {
+    let links_answered = d.fields.remove(LINKS_ANSWERED).is_some_and(|answered| answered == true);
     if d.fields.remove(CHECKED).is_some_and(|checked| checked == true) {
         return Ok(d);
     }
@@ -63,13 +85,14 @@ pub(crate) fn hold(app: &mut DesignApp, mut d: Dialog) -> Result<Dialog, Result<
             RULES.iter().filter(missed).map(|d| d.label).collect()
         }
     };
-    let errors = full.or_else(|| crate::preflight_worker::current(app)).map(|issues| counts(&issues).0);
+    let errors = full.or_else(|| crate::preflight_worker::current(app)).map(|issues| errors_to_ask(&issues, links_answered));
     if errors == Some(0) && unchecked.is_empty() {
         return Ok(d);
     }
     app.link_open.held_output = Some(d);
     // No count: the check has yet to end.
-    app.ui.dialog = Some(Dialog::new(ALERT, json!({"uid": uid, "errors": errors, "profile": used.name, "unchecked": unchecked})));
+    app.ui.dialog =
+        Some(Dialog::new(ALERT, json!({"uid": uid, "errors": errors, "profile": used.name, "unchecked": unchecked, LINKS_ANSWERED: links_answered})));
     Err(Ok(Value::Null))
 }
 
@@ -87,7 +110,7 @@ fn alert(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         // Asks the worker for the document as it is now, and takes what it has found.
         let _ = crate::preflight_worker::issues(app, ui.ctx());
         if let Some(issues) = crate::preflight_worker::current(app) {
-            let errors = counts(&issues).0;
+            let errors = errors_to_ask(&issues, d.b(LINKS_ANSWERED));
             // A click or key in this frame may be Cancel, which goes first.
             let answered =
                 ui.input(|i| i.pointer.any_down() || i.pointer.any_released() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. })));

@@ -189,3 +189,88 @@ fn pdf_export_asks_about_preflight_errors_before_the_file() {
     confirm(&mut app).unwrap();
     assert!(!asked(&app), "the preference is off");
 }
+
+/// A missing link is also a preflight error: the question about links is the only one asked about it.
+#[test]
+fn a_missing_link_is_asked_about_once_before_an_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, image) = linked_document(dir.path());
+    std::fs::remove_file(&image).unwrap();
+    let ctx = crate::test_window::context();
+    let mut app = opened(&doc, false);
+    app.services.write = Some(Box::new(|path: &str, bytes: &[u8]| std::fs::write(path, bytes).map_err(|e| e.to_string())));
+    settle(&mut app, &ctx, DesignApp::link_rows, |problems| !problems.missing.is_empty());
+    let pdf = dir.path().join("out.pdf");
+    let answer = pdf.clone();
+    app.answer_dialogs(move |request| match request {
+        craft_dialogs::Request::File(_) => craft_dialogs::Answer::Paths(vec![answer.clone()]),
+        craft_dialogs::Request::Message(_) => craft_dialogs::Answer::Cancelled,
+    });
+    open_pdf_export(&mut app);
+    confirm(&mut app).unwrap();
+    assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some(link_forms::OUTPUT));
+    app.ui.dialog.as_mut().unwrap().fields.insert("action".into(), json!("continue"));
+    confirm(&mut app).unwrap();
+    app.settle_dialogs();
+    app.session.wait_for_exports();
+    assert!(pdf.exists(), "no second question: {:?}", app.ui.dialog.as_ref().map(|d| d.id.clone()));
+}
+
+/// The passwords are typed again once, before the preflight question, which keeps them out of what automation reads.
+#[test]
+fn a_protected_pdf_with_preflight_errors_asks_for_its_passwords_once() {
+    use crate::preflight_output::ALERT;
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("out.pdf");
+    let mut app = overset_app(&pdf);
+    let id = |app: &DesignApp| app.ui.dialog.as_ref().map(|d| d.id.clone()).unwrap_or_default();
+
+    open_pdf_export(&mut app);
+    let fields = &mut app.ui.dialog.as_mut().unwrap().fields;
+    fields.insert("openPasswordOn".into(), json!(true));
+    fields.insert("openPassword".into(), json!("sesame"));
+    confirm(&mut app).unwrap();
+    app.ui.dialog.as_mut().unwrap().fields.insert("openPasswordAgain".into(), json!("sesame"));
+    confirm(&mut app).unwrap();
+    assert_eq!(id(&app), ALERT);
+    assert!(!serde_json::to_string(&app.ui.dialog).unwrap().contains("sesame"));
+
+    // Cancel: the dialog as it was, and no second question about the passwords.
+    super::cancel(&mut app);
+    app.poll_link_open(&crate::test_window::context());
+    assert_eq!((id(&app), app.ui.dialog.as_ref().unwrap().s("openPassword")), ("pdfExport".to_owned(), "sesame".to_owned()));
+    confirm(&mut app).unwrap();
+    assert_eq!(id(&app), ALERT);
+    app.ui.dialog.as_mut().unwrap().fields.insert("action".into(), json!("continue"));
+    confirm(&mut app).unwrap();
+    app.settle_dialogs();
+    app.session.wait_for_exports();
+    let written = std::fs::read(&pdf).unwrap();
+    assert!(written.windows(8).any(|w| w == b"/Encrypt"), "protected");
+}
+
+#[test]
+fn a_pdf_preset_chosen_from_the_menu_asks_about_preflight_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("out.pdf");
+    let mut app = overset_app(&pdf);
+    app.run("app.exportWithPreset", json!({"name": "Desktop Printing"})).unwrap();
+    app.settle_dialogs();
+    assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some(crate::preflight_output::ALERT));
+    assert!(!pdf.exists());
+}
+
+/// A document with an overset frame, in an app whose save dialog answers `pdf`.
+fn overset_app(pdf: &std::path::Path) -> DesignApp {
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.services.write = Some(Box::new(|path: &str, bytes: &[u8]| std::fs::write(path, bytes).map_err(|e| e.to_string())));
+    app.run("file.new", json!({"pages": 1})).unwrap();
+    let text = "Words that do not fit the frame. ".repeat(40);
+    app.run("frame.create", json!({"rect": [72, 72, 200, 100], "content": "text", "text": text})).unwrap();
+    let answer = pdf.to_path_buf();
+    app.answer_dialogs(move |request| match request {
+        craft_dialogs::Request::File(_) => craft_dialogs::Answer::Paths(vec![answer.clone()]),
+        craft_dialogs::Request::Message(_) => craft_dialogs::Answer::Cancelled,
+    });
+    app
+}

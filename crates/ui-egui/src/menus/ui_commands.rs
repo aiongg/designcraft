@@ -799,7 +799,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "app.preflightBeforeOutput",
         "Check Before Export, Print And Package",
         None,
-        "{on?: bool (default: toggle)} — whether the Export PDF, Print, Print Booklet and Package dialogs tell of preflight errors before they go on (`preflight.options` checkBeforeOutput)",
+        "{on?: bool (default: toggle)} — whether the Export PDF (also a PDF preset chosen from File, and Try Again of a failed export; not a book's export), Print, Print Booklet and Package dialogs tell of preflight errors before they go on (`preflight.options` checkBeforeOutput)",
     ),
     (
         "app.preflightPageRange",

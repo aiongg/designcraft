@@ -447,6 +447,8 @@ struct Job {
     params: Value,
     /// The files that are there it may replace; `None`: any.
     replace: Option<Vec<PathBuf>>,
+    /// What preflight found before the job was queued: the first of its warnings.
+    warning: Option<String>,
     colour: designcraft_color::cms::Context,
     /// The file access of the thread that started the job; `None`: no roots.
     roots: Option<Arc<crate::file_access::AutomationRoots>>,
@@ -574,8 +576,13 @@ fn failed(error: String) -> End {
 }
 
 fn export(job: Job) -> End {
-    let Job { shared, snapshot, run, params, replace, .. } = job;
-    let result = step(Step::Preparing).and_then(|()| run(&mut snapshot.into_session(), &params));
+    let Job { shared, snapshot, run, params, replace, warning, .. } = job;
+    let mut result = step(Step::Preparing).and_then(|()| run(&mut snapshot.into_session(), &params));
+    if let (Some(warning), Ok(result)) = (warning, result.as_mut())
+        && let Some(warnings) = result["warnings"].as_array_mut()
+    {
+        warnings.insert(0, warning.into());
+    }
     match result {
         Err(EngineError::BadParams { msg, .. }) => failed(msg),
         Err(e) => failed(e.to_string()),
@@ -691,12 +698,18 @@ pub(crate) fn start(s: &mut Session, spec: &CommandSpec, params: &Value) -> Resu
     }
     crate::file_access::check_write(&path).map_err(|e| bad(id, e))?;
     let replace = overwrite_param(id, params, params.get("separateFiles") == Some(&Value::Bool(true)))?;
+    // Of the commands that run here, Export PDF has the `preflight` key.
+    let pdf = id == "file.exportPdf";
+    let warning = if pdf { super::pdf::queued_preflight_gate(s, params)? } else { None };
     let snapshot = Snapshot::of(s)?;
     let mut params = params.clone();
     if let Some(p) = params.as_object_mut() {
         p.remove("background");
         // Export PDF looks for the files itself, before it makes them.
-        if id != "file.exportPdf" {
+        if pdf {
+            // Checked above: the job doesn't check the document again.
+            p.remove("preflight");
+        } else {
             p.remove("overwrite");
         }
     }
@@ -739,6 +752,7 @@ pub(crate) fn start(s: &mut Session, spec: &CommandSpec, params: &Value) -> Resu
         run: spec.run,
         params,
         replace,
+        warning,
         colour: designcraft_color::cms::Context::for_document(&snapshot.document().color_profiles),
         roots: crate::file_access::current(),
         snapshot,

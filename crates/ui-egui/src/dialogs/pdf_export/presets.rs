@@ -11,7 +11,7 @@ use super::ID;
 use super::model::{self, CUSTOM, apply_pdf_preset};
 use super::table::DOCUMENT_SETTINGS;
 use crate::DesignApp;
-use crate::dialogs::{Dialog, link_forms};
+use crate::dialogs::Dialog;
 use crate::export_jobs::ExportRequest;
 use crate::i18n::tr;
 
@@ -197,9 +197,9 @@ pub(crate) fn export_at_once(app: &mut DesignApp, name: &str, path: Option<Strin
     if let Some(message) = super::oversized(app, &params) {
         return refuse_in_place_of(app, d, "general", message, open);
     }
-    // Missing or modified links are asked about as for the dialog's own export, which goes on from there. A script that
-    // names the file is told of them by the export's warnings.
-    let d = match if path.is_none() { link_forms::hold_output(app, d) } else { Ok(d) } {
+    // Missing or modified links and preflight errors are asked about as for the dialog's own export, which goes on from
+    // there. A script that names the file isn't asked: the export's warnings tell it of the links.
+    let d = match if path.is_none() { crate::preflight_output::hold_links_and_preflight(app, d) } else { Ok(d) } {
         Ok(d) => d,
         Err(held) => {
             in_place_of(app, open);

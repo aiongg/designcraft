@@ -342,7 +342,8 @@ impl DesignApp {
         }
         let held = self.link_open.held_output.take();
         if self.ui.dialog.is_none() {
-            self.ui.dialog = held;
+            // A Try Again that was not gone on with is not a dialog to show.
+            self.ui.dialog = held.filter(|d| d.id != crate::preflight_output::RETRY);
         }
     }
 }
