@@ -205,6 +205,7 @@ fn slug_area_widens_the_media_box_and_prints() {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
     });
     // A job note in the slug, outside the bleed.
     add_box(&mut d, Rect::new(-19.0, 805.0, 100.0, 815.0), "Slug Ink");
@@ -3423,7 +3424,7 @@ fn text_black_changes_only_visible_text() {
         d.swatches.push(Swatch::color("White", Color::rgb(1.0, 1.0, 1.0)));
         let mut gradient = designcraft_color::Gradient::default();
         gradient.stops[1].color = blue;
-        d.swatches.push(Swatch { name: "Fade".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false });
+        d.swatches.push(Swatch { name: "Fade".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, overprint: false });
         for style in &mut d.styles_mut().paragraph {
             style.chars.fill = Some(swatch.into());
         }
