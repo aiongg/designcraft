@@ -3,7 +3,7 @@
 
 use designcraft_doc::{ItemId, PathType};
 use designcraft_geom::{Affine, Point};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::path_marks::PathMarks;
 use crate::{Action, Mods, ToolContext};
@@ -59,7 +59,7 @@ impl CentreDrag {
         let it = cx.doc.item(id)?;
         let from = it.text_frame()?.options.path.clone()?;
         let xf = cx.item_canvas_xf(id)? * it.xf;
-        let inverse = Some(xf.inverse()).filter(|_| xf.determinant().abs() > 1e-12)?;
+        let inverse = (xf.determinant().abs() > 1e-12).then(|| xf.inverse())?;
         let marks = PathMarks::of(cx.doc, it, xf, cx.zoom)?;
         let at = marks.warp().nearest(inverse * p);
         let height = marks.height(at, p)?;
