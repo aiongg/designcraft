@@ -300,7 +300,12 @@ fn tree(
                         crate::widgets::paint_chip(&cx.painter, well, color, gradient);
                     });
                     let percent = &swatch.percent;
-                    let row = if percent.is_empty() { row } else { row.trailing_named(percent.clone(), percent.clone()) };
+                    let row = match (percent.is_empty(), lines.is_empty()) {
+                        (true, _) => row,
+                        (false, true) => row.trailing_named(percent.clone(), percent.clone()),
+                        // The lines name the tint, and in a list a named text would replace them as the description.
+                        (false, false) => row.trailing(percent.clone()),
+                    };
                     with_marks(row, lang, swatch.marks)
                 }
                 RowKind::Group { open, members } => {
