@@ -85,6 +85,8 @@ impl LinkStatus {
 #[derive(Clone, Debug)]
 pub(crate) struct Row {
     pub key: LinkKey,
+    /// The graphic, for a placement too; `None` for a linked text file.
+    pub asset: Option<AssetId>,
     /// The name shown: the object name of a placement, else the file name.
     pub name: String,
     pub file: String,
@@ -94,7 +96,7 @@ pub(crate) struct Row {
     /// The status and the text of its tooltip; `None` for a placement in a group, whose group has it.
     pub status: Option<(LinkStatus, String)>,
     pub page: String,
-    page_index: Option<usize>,
+    pub page_index: Option<usize>,
     pub layer: String,
     pub kind: String,
     pub color_space: String,
@@ -279,8 +281,8 @@ fn page_of(uses: &[Use]) -> String {
 
 /// The row of a `links.list` value; `None` for a value that names neither a graphic nor a story.
 fn row_of(value: &Value, lang: &str) -> Option<Row> {
-    let asset = value["asset"].as_u64().map(|id| LinkKey::Asset(AssetId(id)));
-    let key = asset.or_else(|| value["story"].as_u64().map(|id| LinkKey::Story(StoryId(id))))?;
+    let asset = value["asset"].as_u64().map(AssetId);
+    let key = asset.map(LinkKey::Asset).or_else(|| value["story"].as_u64().map(|id| LinkKey::Story(StoryId(id))))?;
     let mut uses: Vec<Use> = value["uses"].as_array().into_iter().flatten().filter_map(|used| Use::of(used, lang)).collect();
     // Page order; what is on no page comes last.
     uses.sort_by_key(|used| used.page_index.unwrap_or(usize::MAX));
@@ -298,6 +300,7 @@ fn row_of(value: &Value, lang: &str) -> Option<Row> {
     let layer = first.filter(|first| uses.iter().all(|used| used.layer == first.layer)).map(|used| used.layer.clone()).unwrap_or_default();
     let mut row = Row {
         key,
+        asset,
         name,
         path: text(&value["path"]),
         folder: String::new(),
@@ -327,6 +330,7 @@ fn row_of(value: &Value, lang: &str) -> Option<Row> {
 fn placement(row: &Row, used: Use) -> Row {
     Row {
         key: LinkKey::Item(used.id),
+        asset: row.asset,
         name: if used.name.is_empty() { row.file.clone() } else { used.name },
         file: row.file.clone(),
         path: row.path.clone(),
@@ -468,15 +472,6 @@ impl Model {
             left.extend(&row.children);
         }
         None
-    }
-
-    /// The graphic of the row `key`, a placement's too; `None` for a linked text file.
-    pub fn asset_of(&self, key: LinkKey) -> Option<AssetId> {
-        match key {
-            LinkKey::Asset(asset) => Some(asset),
-            LinkKey::Item(_) => self.group_of(key),
-            LinkKey::Story(_) => None,
-        }
     }
 
     fn count(&self, status: LinkStatus) -> usize {
@@ -651,6 +646,7 @@ mod tests {
 
         assert!(row(asset(2)).caption("").contains("studio-a") && row(asset(3)).caption("").contains("studio-b"));
         assert!(row(asset(3)).accessible.contains("Missing"));
+        assert_eq!(row(asset(3)).tip(), row(asset(3)).path, "the file name shows already");
         assert_eq!(row(asset(4)).name, "Cover");
         assert_eq!((row(asset(2)).cell(Column::Size, ""), row(asset(4)).cell(Column::Size, "")), ("12 KB".into(), "980 B".into()));
         assert_eq!(model.summary(""), "5 links, 1 modified, 1 missing");

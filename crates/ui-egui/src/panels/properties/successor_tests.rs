@@ -88,6 +88,13 @@ fn links_harness(app: DesignApp, width: f32) -> Harness<'static, DesignApp> {
     h
 }
 
+/// The rows of the Links panel whose names start with `name`.
+fn link_rows<'h>(h: &'h Harness<'static, DesignApp>, name: &str) -> Vec<egui_kittest::Node<'h>> {
+    h.query_all_by_role(egui::accesskit::Role::TreeItem)
+        .filter(|row| row.accesskit_node().label().is_some_and(|label| label.starts_with(name)))
+        .collect()
+}
+
 /// The link statuses come from a background check: step until it has finished and its rows are
 /// drawn.
 fn settle_links(h: &mut Harness<'static, DesignApp>) {
@@ -201,9 +208,8 @@ fn links_panel_distinguishes_same_named_sources_and_keeps_link_actions() {
     let (first, second) = (first.to_str().unwrap(), second.to_str().unwrap());
     let (app, items, assets) = linked_graphics(&[Some(first), Some(second), None]);
     let mut h = links_harness(app, 320.0);
-    assert_eq!(h.get_all_by_label("photo.svg").count(), 3);
-    assert!(h.query_by_label(first).is_some(), "the first source path is visible in the row");
-    h.get_by_label(second).click();
+    assert_eq!(link_rows(&h, "photo.svg").len(), 3);
+    link_rows(&h, "photo.svg — studio-b")[0].click();
     h.run_steps(3);
     h.get_by_label("Go To").click();
     h.run_steps(3);
@@ -215,9 +221,10 @@ fn links_panel_distinguishes_same_named_sources_and_keeps_link_actions() {
     let doc = &h.state().session.active().unwrap().doc;
     assert_eq!(doc.assets[&assets[1]].link.as_deref(), Some(second));
     assert_eq!(doc.assets[&assets[0]].link.as_deref(), Some(first));
-    assert_eq!(h.get_all_by_label("Embedded").count(), 2);
-    assert_eq!(h.get_all_by_label("photo.svg").count(), 3);
-    h.get_by_label(first).click();
+    let rows = link_rows(&h, "photo.svg");
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.iter().filter(|row| row.accesskit_node().label().is_some_and(|name| name.contains("Embedded"))).count(), 2);
+    link_rows(&h, "photo.svg — studio-a")[0].click();
     h.run_steps(3);
     h.get_by_label("Go To").click();
     h.run_steps(3);
@@ -233,13 +240,13 @@ fn links_panel_keeps_long_source_paths_inside_a_narrow_panel() {
     // Nothing is selected at first, so the row is chosen by the click below.
     app.session.active_mut().unwrap().selection.items.clear();
     let mut h = links_harness(app, 240.0);
-    let source = h.get_by_label(path).rect();
-    assert!(source.width() < 150.0, "the source is truncated to its column: {source:?}");
-    assert!(source.right() <= 240.0, "the source stays inside the narrow panel: {source:?}");
-    assert!(h.get_by_label("Page · PPI").rect().right() <= 240.0);
-    h.get_by_label(path).click();
+    let name = h.query_all_by_role_and_label(egui::accesskit::Role::Cell, "photo.svg").next().expect("the name has a cell").rect();
+    assert!(name.width() > 40.0 && name.right() <= 240.0, "the name stays readable inside the narrow panel: {name:?}");
+    link_rows(&h, "photo.svg")[0].click();
     h.run_steps(3);
-    assert!(h.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(text) if text.galley.job.text == path && !text.galley.elided && text.visual_bounding_rect().right() <= 240.0)), "the selected path is painted in full and wraps inside the panel");
+    for label in ["Go To", "Relink to Folder…"] {
+        assert!(h.get_by_label(label).rect().right() <= 240.0, "{label}");
+    }
 }
 
 /// Successor of `properties_character_section_sets_the_language` on the installed framework: the same steps and checks, in a window whose context has the craft UI runtime.

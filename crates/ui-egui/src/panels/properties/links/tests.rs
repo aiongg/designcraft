@@ -1,0 +1,648 @@
+//! The Links panel in a window of its own: the real panel, pointer and keys, with documents held in memory.
+
+use super::*;
+use designcraft_doc::{Asset, AssetData, AssetId, Content, Graphic, ItemId, Storage, StoryId, TextFileLink};
+use egui::accesskit::Role;
+use egui::{Event, Key, Modifiers, PointerButton, vec2};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT, Queryable},
+};
+use std::sync::Arc;
+
+const SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#4488cc"/></svg>"##;
+
+fn app() -> DesignApp {
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({"title": "Links actions"})).unwrap();
+    app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(None));
+    app
+}
+
+/// Relative sources in an unsaved document are refused before filesystem access. The SVG
+/// bytes and all document content are in memory; none of these fixtures writes a file.
+fn graphics() -> (DesignApp, Vec<ItemId>, Vec<AssetId>) {
+    let mut app = app();
+    let mut items = Vec::new();
+    let mut assets = Vec::new();
+    for (index, path) in [Some("studio-a/photo.svg"), Some("studio-b/photo.svg"), None].into_iter().enumerate() {
+        let x = 72 + index * 100;
+        let item = ItemId(app.run("frame.create", json!({"rect": [x, 72, x + 72, 144]})).unwrap()["id"].as_u64().unwrap());
+        let doc = Arc::make_mut(&mut app.session.doc_mut().unwrap().doc);
+        let asset = AssetId(doc.alloc());
+        doc.assets.insert(
+            asset,
+            Arc::new(Asset {
+                id: asset,
+                name: if path.is_some() { "photo.svg" } else { "embedded.svg" }.into(),
+                mime: "image/svg+xml".into(),
+                link: path.map(str::to_owned),
+                storage: if path.is_some() { Storage::Linked } else { Storage::Embedded },
+                data: AssetData::embedded(SVG.to_vec()),
+                pixels: Some((32, 32)),
+                ..Default::default()
+            }),
+        );
+        doc.item_mut(item).unwrap().content = Content::Graphic(Graphic {
+            transparency: Default::default(),
+            layer_options: None,
+            asset,
+            size: (72.0, 72.0),
+            xf: designcraft_geom::Affine::IDENTITY,
+            clip: None,
+            auto_fit: Default::default(),
+            fit_align: 4,
+            crop: [0.0; 4],
+            wrap: Default::default(),
+            fill: Default::default(),
+            color: None,
+        });
+        items.push(item);
+        assets.push(asset);
+    }
+    (app, items, assets)
+}
+
+fn linked_stories() -> (DesignApp, StoryId, StoryId, StoryId) {
+    let mut app = app();
+    let parent = StoryId(
+        app.run("frame.create", json!({"rect": [72, 72, 200, 140], "content": "text", "text": "Original"})).unwrap()["story"].as_u64().unwrap(),
+    );
+    let a = StoryId(app.run("story.placeAndLink", json!({"story": parent.0, "rect": [72, 160, 200, 230]})).unwrap()["story"].as_u64().unwrap());
+    let b = StoryId(app.run("story.placeAndLink", json!({"story": parent.0, "rect": [72, 250, 200, 320]})).unwrap()["story"].as_u64().unwrap());
+    app.run("story.setText", json!({"story": parent.0, "text": "Revised"})).unwrap();
+    (app, parent, a, b)
+}
+
+fn region() -> egui::Id {
+    egui::Id::NULL.with("ui223_links_test_region")
+}
+
+/// A real Arabic face is an explicit fixture precondition, not a synthetic glyph map. The licensed face comes first:
+/// the craft-fonts Arabic face the build pins (the face the app itself draws Arabic interface text with), so the
+/// test reads the same glyphs on every runner whatever fonts its OS has. A build without craft-fonts falls back to
+/// the OS's own Arabic face. Either way it keeps the app's current definitions and adds the face with the app's
+/// FontDb and baseline-aware fallback API.
+fn install_arabic_fixture(ctx: &egui::Context, language: &str) {
+    #[cfg(target_os = "macos")]
+    let system = "Geeza Pro";
+    #[cfg(target_os = "windows")]
+    let system = "Segoe UI";
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let system = "DejaVu Sans";
+    let db = designcraft_fonts::FontDb::global();
+    let craft = designcraft_fonts::CRAFT_FONTS.iter().find(|f| f.scripts.contains(&"Arab") && f.style == "Regular");
+    let family = match craft {
+        Some(font) => {
+            db.add_font(font.bytes.to_vec());
+            font.family
+        }
+        None => system,
+    };
+    assert!(
+        db.has_family(family),
+        "the Arabic fixture needs the craft-fonts Arabic face (CRAFT_FONTS_DIR) or the installed {system}; do not skip Arabic or substitute tofu"
+    );
+    let face = db.face(family, "Regular");
+    assert!(face.family.eq_ignore_ascii_case(family), "the named fixture must resolve to {family}, not {}", face.family);
+    assert!(!face.is_placeholder() && face.covers('\u{0627}'), "the Arabic face must contain a real alef glyph");
+    for key in [
+        "Name",
+        "Status",
+        "Page",
+        "Choose a link.",
+        "Relink…",
+        "Go To",
+        "Update",
+        "Unlink",
+        "Embed",
+        "Unembed…",
+        "Relink to Folder…",
+        "Embedded",
+        "Missing",
+        "No placed graphics.",
+        "Copy the file into the document",
+        "Keep the graphic in a file and link to it",
+    ] {
+        for c in crate::i18n::tr(language, key).chars().filter(|c| designcraft_fonts::is_rtl(*c) && c.is_alphabetic()) {
+            assert!(face.covers(c), "{family} lacks the real glyph U+{:04X} from {key}", u32::from(c));
+        }
+    }
+    let mut definitions = ctx.fonts(|fonts| fonts.definitions().clone());
+    let fallback = crate::theme::SystemFont::new("Arab", face.family.clone(), face.data().to_vec(), face.index());
+    crate::theme::add_system_fallbacks(&mut definitions, &[fallback], language);
+    ctx.set_fonts(definitions);
+    eprintln!(
+        "Arabic fixture: real existing {} {}, face {}, {} font bytes, explicit Links alphabetic-glyph coverage checked",
+        face.family,
+        face.style,
+        face.index(),
+        face.data().len()
+    );
+}
+
+/// Real production panel, runtime hooks and input hook, but no desktop window or native chooser.
+fn harness(mut app: DesignApp) -> Harness<'static, DesignApp> {
+    let ctx = egui::Context::default();
+    app.install_framework(&ctx);
+    let mut ready = false;
+    let mut locale_fonts_ready = false;
+    let mut h = Harness::builder().with_context(ctx).with_size(vec2(500.0, 700.0)).build_ui_state(
+        move |ui, app: &mut DesignApp| {
+            if !ready {
+                crate::theme::install_fonts(ui.ctx(), &app.ui.language);
+                crate::theme::apply(ui.ctx(), &crate::theme::default_tokens());
+                ready = true;
+                return;
+            }
+            if !locale_fonts_ready {
+                locale_fonts_ready = true;
+                if app.ui.language == "ar" {
+                    install_arabic_fixture(ui.ctx(), &app.ui.language);
+                    return;
+                }
+            }
+            let _ = craft_ui_widgets::runtime::inspect::record(ui, region(), |ui| links_panel(app, ui));
+            crate::dialogs::show(app, ui.ctx());
+        },
+        app,
+    );
+    h.input_mut().max_texture_side = Some(8192);
+    idle(&mut h, 3);
+    h
+}
+
+fn frame(h: &mut Harness<'_, DesignApp>, event: Option<Event>) {
+    let mut raw = std::mem::take(h.input_mut());
+    if let Some(event) = event {
+        raw.events.push(event);
+    }
+    let ctx = h.ctx.clone();
+    h.state_mut().raw_input_hook(&ctx, &mut raw);
+    *h.input_mut() = raw;
+    h.step();
+}
+
+fn idle(h: &mut Harness<'_, DesignApp>, frames: usize) {
+    for _ in 0..frames {
+        frame(h, None);
+    }
+}
+
+fn click_at(h: &mut Harness<'_, DesignApp>, rect: egui::Rect) {
+    let pos = rect.center();
+    frame(h, Some(Event::PointerMoved(pos)));
+    for pressed in [true, false] {
+        frame(h, Some(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }));
+    }
+    idle(h, 3);
+}
+
+fn click(h: &mut Harness<'_, DesignApp>, label: &str) {
+    let rect = h.get_by_label(label).rect();
+    click_at(h, rect);
+}
+
+/// The names of the list's rows, top to bottom, as a screen reader reads them.
+fn rows(h: &Harness<'_, DesignApp>) -> Vec<String> {
+    let mut rows: Vec<(f32, String)> =
+        h.query_all_by_role(Role::TreeItem).map(|n| (n.rect().top(), n.accesskit_node().label().unwrap_or_default())).collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|(_, name)| name).collect()
+}
+
+/// The row whose name starts with `name`.
+fn row(h: &Harness<'_, DesignApp>, name: &str) -> egui::Rect {
+    h.query_all_by_role(Role::TreeItem)
+        .find(|n| n.accesskit_node().label().is_some_and(|label| label.starts_with(name)))
+        .unwrap_or_else(|| panic!("no row {name} in {:?}", rows(h)))
+        .rect()
+}
+
+fn pick(h: &mut Harness<'_, DesignApp>, name: &str) {
+    let rect = row(h, name);
+    click_at(h, rect);
+}
+
+fn header(h: &Harness<'_, DesignApp>, title: &str) -> Option<egui::Rect> {
+    h.query_all_by_role_and_label(Role::ColumnHeader, title).next().map(|n| n.rect())
+}
+
+fn press_header(h: &mut Harness<'_, DesignApp>, title: &str) {
+    let rect = header(h, title).unwrap_or_else(|| panic!("no column {title}"));
+    click_at(h, rect);
+}
+
+/// The rows selected in the panel, in pick order.
+fn picked(h: &Harness<'_, DesignApp>) -> Vec<LinkKey> {
+    let app = h.state();
+    let doc = app.session.active().map(|st| (st.uid, st.identity_epoch));
+    app.ui.lists.links.keys_of(doc).to_vec()
+}
+
+fn key(h: &mut Harness<'_, DesignApp>, key: Key) {
+    for pressed in [true, false] {
+        frame(h, Some(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }));
+    }
+    idle(h, 3);
+}
+
+fn button(h: &Harness<'_, DesignApp>, label: &str) -> craft_ui_widgets::runtime::inspect::Element {
+    let record = craft_ui_widgets::runtime::inspect::recorded(&h.ctx, region()).unwrap();
+    record.elements.iter().find(|e| e.component == "Button" && e.facts.as_ref().and_then(|f| f.name.as_deref()) == Some(label)).unwrap().clone()
+}
+
+fn undo(app: &DesignApp) -> usize {
+    app.session.active().unwrap().history.undo.len()
+}
+fn text(app: &DesignApp, story: StoryId) -> String {
+    app.session.active().unwrap().doc.story(story).unwrap().text.clone()
+}
+fn command_count(app: &DesignApp, command: &str) -> usize {
+    app.session.journal.iter().filter(|(id, _)| id == command).count()
+}
+
+fn assert_last_command(app: &DesignApp, command: &str, payload: Value) {
+    assert_eq!(app.session.journal.last(), Some(&(command.to_owned(), payload)));
+}
+
+#[test]
+fn ui223_links_empty_list_drops_the_selected_link_before_undo_restores_it() {
+    let (app, items, assets) = graphics();
+    let mut h = harness(app);
+    pick(&mut h, "photo.svg — studio-b");
+    assert!(!button(&h, "Go To").facts.as_ref().unwrap().disabled);
+
+    let deleted = h.state_mut().run("edit.clear", json!({"ids": items})).unwrap();
+    assert_eq!(deleted["deleted"], 3);
+    idle(&mut h, 3);
+    assert!(h.query_by_label("No placed graphics.").is_some());
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    idle(&mut h, 3);
+    assert_eq!(rows(&h).len(), 3, "the same links have returned");
+    assert!(h.query_by_label("Choose a link.").is_some(), "the empty list retired the old selection");
+    assert!(h.query_by_label("Go To").is_none(), "restoring the links does not select one");
+
+    pick(&mut h, "photo.svg — studio-b");
+    let go = button(&h, "Go To");
+    click_at(&mut h, go.rect);
+    assert_last_command(h.state(), "links.goTo", json!({"item": items[1].0}));
+}
+
+#[test]
+fn ui223_links_pointer_go_to_preserves_same_named_asset_identity() {
+    let (app, items, assets) = graphics();
+    let mut h = harness(app);
+    pick(&mut h, "photo.svg — studio-b");
+    let steps = undo(h.state());
+    let count = command_count(h.state(), "links.goTo");
+    let go = button(&h, "Go To");
+    assert!(!go.facts.as_ref().unwrap().disabled);
+    click_at(&mut h, go.rect);
+    assert_last_command(h.state(), "links.goTo", json!({"item": items[1].0}));
+    assert_eq!(h.state().session.active().unwrap().selection.items, vec![items[1]]);
+    assert_eq!(command_count(h.state(), "links.goTo"), count + 1);
+    assert_eq!(undo(h.state()), steps, "navigation is not a document edit");
+    let journal = h.state().session.journal.clone();
+    idle(&mut h, 5);
+    assert_eq!(h.state().session.journal, journal, "idle never replays the click");
+    pick(&mut h, "photo.svg — studio-a");
+    click(&mut h, "Go To");
+    assert_eq!(h.state().session.active().unwrap().selection.items, vec![items[0]]);
+}
+
+#[test]
+fn ui223_links_chosen_row_follows_the_canvas_selection() {
+    let (app, items, assets) = graphics();
+    let mut h = harness(app);
+    pick(&mut h, "photo.svg — studio-a");
+    h.state_mut().session.active_mut().unwrap().selection.items = vec![items[1]];
+    idle(&mut h, 3);
+    click(&mut h, "Go To");
+    assert_last_command(h.state(), "links.goTo", json!({"item": items[1].0}));
+}
+
+#[test]
+fn ui223_links_missing_graphic_update_and_embed_are_inert() {
+    let (app, _, _) = graphics();
+    let mut h = harness(app);
+    pick(&mut h, "photo.svg — studio-b");
+    let before = Arc::clone(&h.state().session.active().unwrap().doc);
+    let journal = h.state().session.journal.clone();
+    let steps = undo(h.state());
+    for label in ["Update", "Embed"] {
+        let disabled = button(&h, label);
+        assert!(disabled.facts.as_ref().unwrap().disabled, "{label}");
+        click_at(&mut h, disabled.rect);
+    }
+    idle(&mut h, 5);
+    assert!(Arc::ptr_eq(&h.state().session.active().unwrap().doc, &before));
+    assert_eq!(undo(h.state()), steps);
+    assert_eq!(h.state().session.journal, journal);
+}
+
+#[test]
+fn ui223_links_pointer_story_update_targets_one_child_and_undo_restores_it() {
+    let (app, parent, a, b) = linked_stories();
+    let frames = app.session.active().unwrap().doc.story(b).unwrap().frames.clone();
+    let mut h = harness(app);
+    let label = format!("Story {} ← story {}", b.0, parent.0);
+    let y = h.get_by_label(&label).rect().center().y;
+    let rect = h.get_all_by_label("Update").find(|n| n.rect().y_range().contains(y)).unwrap().rect();
+    let steps = undo(h.state());
+    let count = command_count(h.state(), "story.updateLink");
+    click_at(&mut h, rect);
+    assert_last_command(h.state(), "story.updateLink", json!({"story": b.0}));
+    assert_eq!(text(h.state(), b), "Revised");
+    assert_eq!(text(h.state(), a), "Original");
+    assert_eq!(h.state().session.active().unwrap().doc.story(b).unwrap().frames, frames);
+    assert_eq!(undo(h.state()), steps + 1);
+    idle(&mut h, 5);
+    assert_eq!(command_count(h.state(), "story.updateLink"), count + 1);
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(text(h.state(), b), "Original");
+    assert_eq!(text(h.state(), a), "Original");
+    assert_eq!(h.state().session.active().unwrap().doc.story(b).unwrap().frames, frames);
+}
+
+#[test]
+fn ui223_links_natural_tab_and_enter_update_story_once() {
+    let (mut app, _, a, b) = linked_stories();
+    // Only one out-of-date child, so the natural Tab target is unambiguous.
+    app.run("story.updateLink", json!({"story": b.0})).unwrap();
+    let mut h = harness(app);
+    let update = button(&h, "Update");
+    for _ in 0..8 {
+        key(&mut h, Key::Tab);
+        if h.ctx.memory(|m| m.focused()) == Some(update.id) {
+            break;
+        }
+    }
+    assert_eq!(h.ctx.memory(|m| m.focused()), Some(update.id), "Tab must naturally reach the real SDK Button");
+    assert_eq!(text(h.state(), a), "Original", "Tab does not activate");
+    let count = command_count(h.state(), "story.updateLink");
+    let steps = undo(h.state());
+    key(&mut h, Key::Enter);
+    assert_eq!(text(h.state(), a), "Revised");
+    assert_last_command(h.state(), "story.updateLink", json!({"story": a.0}));
+    assert_eq!(undo(h.state()), steps + 1);
+    idle(&mut h, 5);
+    assert_eq!(command_count(h.state(), "story.updateLink"), count + 1);
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(text(h.state(), a), "Original");
+}
+
+#[test]
+fn ui223_links_file_story_unlink_uses_story_payload_and_one_undo() {
+    let mut app = app();
+    let mut stories = Vec::new();
+    for (index, path) in ["studio-a/chapter.txt", "studio-b/chapter.txt"].into_iter().enumerate() {
+        let story = StoryId(
+            app.run("frame.create", json!({"rect": [72, 72 + 100 * index, 300, 140 + 100 * index], "content": "text", "text": "Layout edits"}))
+                .unwrap()["story"]
+                .as_u64()
+                .unwrap(),
+        );
+        Arc::make_mut(&mut app.session.doc_mut().unwrap().doc).story_mut(story).unwrap().file_link =
+            Some(TextFileLink { path: path.into(), ..Default::default() });
+        stories.push(story);
+    }
+    let mut h = harness(app);
+    pick(&mut h, "chapter.txt — studio-b");
+    assert!(!button(&h, "Update").facts.as_ref().unwrap().disabled, "text can always be imported again");
+    let before_update = undo(h.state());
+    click(&mut h, "Update");
+    assert_last_command(h.state(), "links.update", json!({"story": stories[1].0}));
+    assert_eq!(undo(h.state()), before_update, "a missing source is not a document edit");
+    assert_eq!(text(h.state(), stories[1]), "Layout edits");
+    assert!(h.state().ui.dialog.is_none(), "a missing source does not replace edited text");
+    let steps = undo(h.state());
+    let count = command_count(h.state(), "links.embed");
+    click(&mut h, "Unlink");
+    assert_last_command(h.state(), "links.embed", json!({"story": stories[1].0}));
+    let doc = &h.state().session.active().unwrap().doc;
+    assert!(doc.story(stories[0]).unwrap().file_link.is_some());
+    assert!(doc.story(stories[1]).unwrap().file_link.is_none());
+    assert_eq!(text(h.state(), stories[1]), "Layout edits");
+    assert_eq!(undo(h.state()), steps + 1);
+    idle(&mut h, 5);
+    assert_eq!(command_count(h.state(), "links.embed"), count + 1);
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(h.state().session.active().unwrap().doc.story(stories[1]).unwrap().file_link.as_ref().unwrap().path, "studio-b/chapter.txt");
+}
+
+#[test]
+fn ui223_links_cancelled_relink_folder_and_unembed_leave_document_unchanged() {
+    let (app, _, assets) = graphics();
+    let mut h = harness(app);
+    pick(&mut h, "embedded.svg");
+    for label in ["Relink…", "Relink to Folder…", "Unembed…"] {
+        let before = Arc::clone(&h.state().session.active().unwrap().doc);
+        let journal = h.state().session.journal.clone();
+        let status = h.state().ui.status.clone();
+        let steps = undo(h.state());
+        click(&mut h, label);
+        assert_eq!(h.state().file_dialogs.queued(), 1, "{label} asks, not writes");
+        let asked_status = h.state().ui.status.clone();
+        if label == "Unembed…" {
+            // Existing app.run reports the failed original-file attempt before asking for
+            // a folder. Cancel must not erase that truthful message or report a success.
+            assert!(asked_status.contains("its original file is missing or has changed"), "{asked_status}");
+        } else {
+            assert_eq!(asked_status, status);
+        }
+        h.state_mut().settle_dialogs();
+        idle(&mut h, 5);
+        assert!(Arc::ptr_eq(&h.state().session.active().unwrap().doc, &before), "{label}");
+        assert_eq!(undo(h.state()), steps, "{label}");
+        assert_eq!(h.state().session.journal, journal, "cancel runs no continuation: {label}");
+        assert_eq!(h.state().ui.status, asked_status);
+        assert_eq!(h.state().session.active().unwrap().doc.assets[&assets[2]].storage, Storage::Embedded);
+    }
+}
+
+#[test]
+fn ui223_links_cancel_edited_story_question_preserves_text_and_history() {
+    let mut app = app();
+    let story = StoryId(
+        app.run("frame.create", json!({"rect": [72, 72, 300, 140], "content": "text", "text": "Layout edits"})).unwrap()["story"].as_u64().unwrap(),
+    );
+    // Seed the existing question as an in-memory fixture; positive file-change detection is
+    // not claimed here, since that requires real source files. Render and cancel the real dialog.
+    app.ui.dialog = Some(crate::dialogs::Dialog::new("updateLink", json!({"target": {"story": story.0}, "files": "chapter.txt"})));
+    let mut h = harness(app);
+    let journal = h.state().session.journal.clone();
+    let steps = undo(h.state());
+    key(&mut h, Key::Escape);
+    assert!(h.state().ui.dialog.is_none());
+    assert_eq!(text(h.state(), story), "Layout edits");
+    assert_eq!(undo(h.state()), steps);
+    idle(&mut h, 5);
+    assert_eq!(h.state().session.journal, journal);
+}
+
+#[test]
+fn ui223_links_localized_actions_keep_asset_identity() {
+    for language in ["fr", "ar"] {
+        let (mut app, items, assets) = graphics();
+        app.ui.language = language.into();
+        let label = crate::i18n::tr(language, "Go To").to_owned();
+        let mut h = harness(app);
+        pick(&mut h, "photo.svg — studio-b");
+        let go = button(&h, &label);
+        click_at(&mut h, go.rect);
+        assert_last_command(h.state(), "links.goTo", json!({"item": items[1].0}));
+        assert_eq!(h.state().session.active().unwrap().selection.items, vec![items[1]]);
+    }
+}
+
+#[test]
+fn ui_links_headers_sort_the_list_and_leave_the_document_alone() {
+    let (app, _, _) = graphics();
+    let mut h = harness(app);
+    let before = Arc::clone(&h.state().session.active().unwrap().doc);
+    let steps = undo(h.state());
+    let (a, b, e) = ("photo.svg — studio-a", "photo.svg — studio-b", "embedded.svg");
+    let listed = |h: &Harness<'_, DesignApp>, order: [&str; 3]| {
+        let shown = rows(h);
+        shown.len() == 3 && shown.iter().zip(order).all(|(row, name)| row.starts_with(name))
+    };
+    assert!(listed(&h, [a, b, e]), "the document's order to begin with: {:?}", rows(&h));
+
+    press_header(&mut h, "Name");
+    assert!(listed(&h, [e, a, b]), "by name, ascending: {:?}", rows(&h));
+    press_header(&mut h, "Name");
+    assert!(listed(&h, [b, a, e]), "by name, descending: {:?}", rows(&h));
+    press_header(&mut h, "Name");
+    assert!(listed(&h, [a, b, e]), "a third press returns to the document's order: {:?}", rows(&h));
+
+    // The selected row stays selected across a sort.
+    pick(&mut h, b);
+    let selected = picked(&h);
+    press_header(&mut h, "Name");
+    assert_eq!(picked(&h), selected);
+    assert!(!button(&h, "Go To").facts.as_ref().unwrap().disabled);
+    click(&mut h, "Go To");
+    assert_eq!(h.state().session.active().unwrap().selection.items.len(), 1);
+
+    assert!(Arc::ptr_eq(&h.state().session.active().unwrap().doc, &before), "sorting is panel state, not an edit");
+    assert_eq!(undo(h.state()), steps);
+}
+
+#[test]
+fn ui_links_sort_headers_are_reached_and_pressed_by_keyboard() {
+    let (app, _, _) = graphics();
+    let mut h = harness(app);
+    // Enter on the list itself goes to a link and leaves the order alone: the first header after it is Name.
+    for _ in 0..4 {
+        key(&mut h, Key::Tab);
+        key(&mut h, Key::Enter);
+        if rows(&h).first().is_some_and(|row| row.starts_with("embedded.svg")) {
+            return;
+        }
+    }
+    panic!("Tab never reached the Name header: {:?}", rows(&h));
+}
+
+/// The rows say their status in words, the panel follows the canvas into a closed group, and its own Go To Link leaves
+/// the rows picked in it.
+#[test]
+fn links_rows_name_their_status_and_follow_a_placement_selected_on_the_canvas() {
+    let (mut app, items, assets) = graphics();
+    {
+        let doc = Arc::make_mut(&mut app.session.doc_mut().unwrap().doc);
+        let Content::Graphic(second) = &mut doc.item_mut(items[1]).unwrap().content else { panic!("a graphic") };
+        second.asset = assets[0];
+    }
+    let mut h = harness(app);
+    let shown = rows(&h);
+    assert_eq!(shown.len(), 2, "one closed group and one graphic: {shown:?}");
+    assert!(shown[0].starts_with("photo.svg") && shown[0].contains("Missing") && shown[0].contains("2 placements"), "{shown:?}");
+    assert!(shown[1].contains("Embedded"), "{shown:?}");
+
+    h.state_mut().session.active_mut().unwrap().selection.items = vec![items[1]];
+    idle(&mut h, 3);
+    assert_eq!(rows(&h).len(), 4, "the group is open: {:?}", rows(&h));
+    assert_eq!(picked(&h), [LinkKey::Item(items[1])]);
+    let marked = h.query_all_by_role(Role::TreeItem).filter(|n| n.accesskit_node().is_selected() == Some(true)).count();
+    assert_eq!(marked, 1);
+
+    h.state_mut().session.active_mut().unwrap().selection.items.clear();
+    idle(&mut h, 3);
+    assert_eq!(picked(&h), [LinkKey::Item(items[1])], "a canvas selection without a link leaves the rows alone");
+
+    pick(&mut h, "photo.svg");
+    assert_eq!(picked(&h), [LinkKey::Asset(assets[0])]);
+    key(&mut h, Key::Enter);
+    assert_last_command(h.state(), "links.goTo", json!({"item": items[0].0}));
+    assert_eq!(h.state().session.active().unwrap().selection.items, vec![items[0]]);
+    assert_eq!(picked(&h), [LinkKey::Asset(assets[0])]);
+}
+
+#[test]
+fn links_a_hidden_column_stays_hidden_after_the_preferences_are_saved_and_loaded() {
+    let (app, _, _) = graphics();
+    let mut h = harness(app);
+    let page = header(&h, "Page").expect("Page shows by default").center();
+    assert!(header(&h, "Layer").is_none());
+    frame(&mut h, Some(Event::PointerMoved(page)));
+    for pressed in [true, false] {
+        frame(&mut h, Some(Event::PointerButton { pos: page, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }));
+    }
+    idle(&mut h, 3);
+    let check =
+        h.query_all_by_label("Page").find(|n| n.accesskit_node().role() != Role::ColumnHeader).expect("the header menu lists the columns").rect();
+    click_at(&mut h, check);
+    key(&mut h, Key::Escape);
+    assert!(header(&h, "Page").is_none());
+
+    let saved = serde_json::to_vec(&h.state().ui).unwrap();
+    let (mut app, _, _) = graphics();
+    app.ui = crate::UiState::from_preferences_json(&saved).unwrap();
+    let h = harness(app);
+    assert!(header(&h, "Page").is_none() && header(&h, "Status").is_some() && header(&h, "Layer").is_none());
+}
+
+#[test]
+fn ui_links_update_all_reloads_every_modified_link_in_one_undo_step() {
+    let dir = std::env::temp_dir().join(format!("dc-links-update-all-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut app = app();
+    let mut stories = Vec::new();
+    for (index, name) in ["one.txt", "two.txt"].into_iter().enumerate() {
+        let path = dir.join(name);
+        std::fs::write(&path, "Before").unwrap();
+        let y = 72 + 100 * index;
+        let placed = app.run("file.place", json!({"path": path.to_string_lossy(), "link": true, "rect": [72, y, 300, y + 80]})).unwrap();
+        stories.push(StoryId(placed["story"].as_u64().unwrap()));
+    }
+    let text = |app: &DesignApp, s: StoryId| app.session.active().unwrap().doc.story(s).unwrap().text.clone();
+    let mut h = harness(app);
+    let wait = |h: &mut Harness<'_, DesignApp>, enabled: bool| {
+        for _ in 0..400 {
+            idle(h, 1);
+            if button(h, "Update All").facts.as_ref().unwrap().disabled != enabled {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("Update All never became {}", if enabled { "enabled" } else { "disabled" });
+    };
+    for name in ["one.txt", "two.txt"] {
+        std::fs::write(dir.join(name), "After the render").unwrap();
+    }
+    // The file check polls; wake it as the window coming back to the front does.
+    h.state_mut().links_worker.note_focus(egui::ViewportId::ROOT, false);
+    wait(&mut h, true);
+
+    let steps = undo(h.state());
+    click(&mut h, "Update All");
+    assert_last_command(h.state(), "links.update", json!({}));
+    assert!(stories.iter().all(|s| text(h.state(), *s) == "After the render"));
+    assert_eq!(undo(h.state()), steps + 1, "every link updated in one step");
+    wait(&mut h, false);
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert!(stories.iter().all(|s| text(h.state(), *s) == "Before"), "one undo restores them all");
+    let _ = std::fs::remove_dir_all(&dir);
+}
