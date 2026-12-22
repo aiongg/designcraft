@@ -15,10 +15,8 @@ use super::place_pages::{drop_all, page_count};
 use crate::cmd::imagecolor;
 use crate::cmd::links::{FileLink, flat_raster, give_placed};
 use crate::cmd::native_links::Pending;
+use crate::cmd::place_target::{Holds, refuse_locked, target};
 use crate::place_cursor::{STEP_LOAD, STEP_PLACE, STEP_REPLACE};
-
-/// What `file.place` says when it was to replace a picture and the selection had no frame for it.
-const SELECT_ONE_FRAME: &str = "select one frame to replace its picture";
 
 pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     s.step_label = Some(STEP_PLACE);
@@ -39,7 +37,12 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
         s.ui_requests.push(crate::UiRequest::Pick { purpose: "place".into(), params: json!({}) });
         return ok();
     };
-    refuse_locked(s, crate::cmd::id_param(p, "frame"), "file.place")?;
+    refuse_locked(&s.doc()?.doc, crate::cmd::id_param(p, "frame"), "file.place")?;
+    // Replace Image and Import Image take a picture, so a text file can't turn the frame into another kind.
+    let graphic_only = switch(p, "graphic", false, "file.place")?;
+    if graphic_only {
+        designcraft_render::placeable_size(&name, &bytes).map_err(|e| bad("file.place", e))?;
+    }
     // Image Color Settings given with the place; refused for anything but a raster image.
     let color = imagecolor::place_color(&bytes, str_param(p, "colorProfile"), str_param(p, "renderingIntent")).map_err(|e| bad("file.place", e))?;
     if color.is_some() && p.get("loadCursor").and_then(Value::as_bool) == Some(true) {
@@ -47,7 +50,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // A page of another layout (IDML or DesignCraft): its objects, as one group.
     let format = craft_file_formats::detect(&name, &bytes);
-    if matches!(format, Some(craft_file_formats::Format::Idml | craft_file_formats::Format::DesignCraft)) {
+    if !graphic_only && matches!(format, Some(craft_file_formats::Format::Idml | craft_file_formats::Format::DesignCraft)) {
         let r = place_layout_page(s, p, &bytes, format)?;
         s.end_caption();
         return Ok(r);
@@ -58,18 +61,18 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     let embed = p.get("embed").and_then(Value::as_bool) == Some(true);
     let document = document_of(s);
     // Video and sound: a media frame (Window › Interactive › Media).
-    if let Some(mime) = designcraft_doc::media_mime(&name) {
+    if let Some(mime) = designcraft_doc::media_mime(&name).filter(|_| !graphic_only) {
         let file = link.as_deref().map(|l| FileLink::of(std::path::Path::new(l), before));
         let mut asset = Asset { name, mime: mime.to_string(), ..Default::default() };
         let pending = give_placed(&mut asset, bytes, file, embed, document.as_deref());
-        let r = crate::cmd::media::place_media(s, p, asset)?;
+        let r = crate::cmd::media::place_media(s, p, replace, asset)?;
         s.end_caption();
         prepare_placed(s, pending);
         return Ok(r);
     }
     // Text files (plain, Word, RTF) flow into frames.
-    if designcraft_textimport::is_text_file(&name) {
-        let r = crate::cmd::place_text::place_text(s, p, &name, &bytes, link, before)?;
+    if !graphic_only && designcraft_textimport::is_text_file(&name) {
+        let r = crate::cmd::place_text::place_text(s, p, replace, (&name, &bytes), link, before)?;
         s.end_caption();
         return Ok(r);
     }
@@ -148,23 +151,11 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
             (nw, nh)
         }
     };
-    // A file joining the place cursor's queue goes after the ones already there, whatever is selected.
     let append = p.get("append").and_then(Value::as_bool) == Some(true);
-    let positioned = ["x", "y", "spread", "width"].iter().any(|key| p.get(*key).is_some_and(|value| !value.is_null()));
-    let named = crate::cmd::id_param(p, "frame");
     let caption = Caption::param(s, p, Caption::None, "file.place")?;
-    let to_selection = named.is_none() && replace && !positioned && !(load_cursor_param && append);
-    let target_frame = if to_selection { replaceable_frame(s) } else { named };
-    // Without the cursor and with nothing selected, a new frame is what was asked for.
-    let expected = load_cursor_param || s.active().is_some_and(|st| !st.selection.items.is_empty());
-    let note = (to_selection && target_frame.is_none() && expected).then_some(SELECT_ONE_FRAME);
-    let with_outcome = |mut r: Value| {
-        r["replaced"] = json!(target_frame.is_some());
-        if let Some(note) = note {
-            r["note"] = json!(note);
-        }
-        r
-    };
+    let target = target(s, p, replace, Holds::Picture)?;
+    let target_frame = target.frame;
+    let with_outcome = |r: Value| target.outcome(r);
     // `"spread": null` counts as omitted, like the other placement parameters.
     let spread = match p.get("spread") {
         Some(Value::Null) => designcraft_doc::SpreadRef::Doc(0),
@@ -236,28 +227,6 @@ fn switch(p: &Value, key: &str, default: bool, command: &str) -> Result<bool> {
     }
 }
 
-/// Refuses to place into `frame` while it, a group around it or its layer is locked.
-fn refuse_locked(s: &Session, frame: Option<ItemId>, command: &str) -> Result<()> {
-    let d = &s.doc()?.doc;
-    let Some(mut loc) = frame.and_then(|id| d.find(id)) else { return Ok(()) };
-    while !loc.path.is_empty() {
-        if d.item_at(&loc).is_some_and(|it| it.locked || d.layer(it.layer).is_some_and(|l| l.locked)) {
-            return Err(bad(command, "the frame is locked"));
-        }
-        loc.path.pop();
-    }
-    Ok(())
-}
-
-/// The frame whose picture a place replaces with no frame named: the one object selected, when it
-/// is a frame that takes a graphic and neither it, a group around it nor its layer is locked.
-fn replaceable_frame(s: &Session) -> Option<ItemId> {
-    let st = s.active()?;
-    let [id] = st.selection.items.as_slice() else { return None };
-    let it = st.doc.item(*id)?;
-    (it.path.encloses_area() && it.takes_graphic() && !crate::cmd::anchored::frames_locked(&st.doc, &s.cache, &[*id])).then_some(*id)
-}
-
 /// The assets the place cursor holds: in the document, but shown by nothing yet.
 fn loaded_assets(s: &Session) -> Vec<AssetId> {
     s.loaded.iter().chain(&s.loaded_queue).filter_map(crate::LoadedPlace::asset).collect()
@@ -278,10 +247,8 @@ fn fill_frame(
     let mime = d.assets.get(&asset).map(|a| a.mime.clone()).unwrap_or_default();
     let old = shown_graphic(d.item(fid).ok_or(designcraft_doc::DocError::NoItem(fid))?).map(|(g, _)| (g.asset, g.layer_options.clone()));
     // Another layered file of the same kind keeps the layer choices, as a relink does.
-    let layer_options = old
-        .as_ref()
-        .filter(|(id, _)| !flat_raster(&mime) && d.assets.get(id).is_some_and(|a| a.mime == mime))
-        .and_then(|(_, options)| options.clone());
+    let same_kind = !flat_raster(&mime) && old.as_ref().is_some_and(|(id, _)| d.assets.get(id).is_some_and(|a| a.mime == mime));
+    let layer_options = old.as_ref().filter(|_| same_kind).and_then(|(_, options)| options.clone());
     let it = d.item_mut(fid).ok_or(designcraft_doc::DocError::NoItem(fid))?;
     let r = it.inner_bounds();
     let k = (r.width() / size.0).max(r.height() / size.1);
@@ -289,6 +256,11 @@ fn fill_frame(
     let xf = in_place_of(it, size).unwrap_or(fill);
     validate_placement(size, r, xf, command)?;
     it.content = Content::Graphic(Graphic { color, layer_options, ..replacing_graphic(it, asset, size, xf) });
+    // What the frame remembered of a video, or of another kind of file, is not this picture's.
+    it.media = None;
+    if !same_kind {
+        it.forget_pdf_layers();
+    }
     if let Some((old, _)) = &old
         && *old != asset
         && !loaded.contains(old)
@@ -454,14 +426,23 @@ pub(crate) fn crop_pdf_from(a: &mut Asset, bytes: &[u8]) -> Option<(f64, f64)> {
     if !crops_pdf(a) || !designcraft_render::is_pdf(bytes) {
         return None;
     }
-    let (frac, size) = designcraft_render::pdf_crop_box_recorded(bytes, a.page as usize, a.pdf_crop, a.pdf_recorded_box)?;
+    crop_pdf_in(a, &designcraft_render::PdfBoxes::open(bytes)?)
+}
+
+/// [`crop_pdf`] with the file open, for several pages of it.
+pub(super) fn crop_pdf_in(a: &mut Asset, file: &designcraft_render::PdfBoxes) -> Option<(f64, f64)> {
+    a.pdf_box = None;
+    if !crops_pdf(a) {
+        return None;
+    }
+    let (frac, size) = file.crop_box(a.page as usize, a.pdf_crop, a.pdf_recorded_box)?;
     a.pdf_box = Some(frac);
     // A Bounding Box crop records the box it is drawn with, in the page's user space, as a package
     // records it ([`Asset::pdf_recorded_box`]): a recorded box that was taken stays as it was, and
     // otherwise the box measured replaces it. IDML export writes that box without reading the file
     // again, so a link that is missing by then still gets the box it is drawn with.
     if matches!(a.pdf_crop, PdfCrop::ContentVisible | PdfCrop::ContentAll)
-        && let Some(drawn) = designcraft_render::pdf_user_box(bytes, a.page as usize, frac)
+        && let Some(drawn) = file.user_box(a.page as usize, frac)
         && !a.pdf_recorded_box.is_some_and(|r| r.iter().zip(drawn).all(|(x, y)| (x - y).abs() < 1e-6))
     {
         a.pdf_recorded_box = Some(drawn);
@@ -470,7 +451,7 @@ pub(crate) fn crop_pdf_from(a: &mut Asset, bytes: &[u8]) -> Option<(f64, f64)> {
 }
 
 /// Whether `a` is a PDF placed with a box other than its crop box, which only its bytes locate.
-fn crops_pdf(a: &Asset) -> bool {
+pub(super) fn crops_pdf(a: &Asset) -> bool {
     a.pdf_crop != PdfCrop::Crop && a.mime == "application/pdf"
 }
 
@@ -673,25 +654,25 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
     let mut images = Vec::with_capacity(sources.len());
     let mut pending = Vec::new();
     let mut refused = Vec::new();
-    for source in sources {
-        let mut source = read_source(source)?;
-        source.embed |= embed;
-        let bytes = &source.bytes;
-        // A photo in a format this build doesn't read isn't damaged: the others load without it.
-        if let Some(reason) = designcraft_render::heif_refusal(bytes) {
-            refused.push(format!("{}: {reason}", source.name));
-            continue;
-        }
-        let (pw, ph) = designcraft_render::placeable_size(&source.name, bytes).map_err(|e| bad("place.load", e))?;
-        let size = eps_size(bytes, "place.load")?.or_else(|| designcraft_render::natural_size(bytes, 0)).unwrap_or((pw as f64, ph as f64));
-        validate_placement(size, Rect::new(0.0, 0.0, size.0, size.1), Affine::IDENTITY, "place.load")?;
-        let mut asset = Asset {
-            name: source.name.clone(),
-            mime: designcraft_render::image_mime(bytes).to_string(),
-            pixels: Some((pw, ph)),
-            ..Default::default()
+    for entry in sources {
+        let mut source = match (read_source(entry), str_param(entry, "path")) {
+            (Ok(source), _) => source,
+            (Err(e), Some(path)) => {
+                refused.push(format!("{}: {}", crate::cmd::paste_image::file_name(path), reason(e)));
+                continue;
+            }
+            (Err(e), None) => return Err(e),
         };
-        let pages = page_count(&asset, bytes);
+        source.embed |= embed;
+        // A file that can't be placed is named and left out: the others load.
+        let (mut asset, size) = match loadable(&source) {
+            Ok(loadable) => loadable,
+            Err(why) => {
+                refused.push(why);
+                continue;
+            }
+        };
+        let pages = page_count(&asset, &source.bytes);
         pending.extend(source.give(&mut asset, document.as_deref()));
         images.push((asset, size, pages));
     }
@@ -721,6 +702,27 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
         r["refused"] = json!(refused);
     }
     Ok(r)
+}
+
+/// The asset and natural size of a file for the place cursor, or why it can't be loaded: a message that starts with its
+/// name.
+fn loadable(source: &Source) -> std::result::Result<(Asset, (f64, f64)), String> {
+    const ID: &str = "place.load";
+    let (name, bytes) = (&source.name, &source.bytes);
+    let px = designcraft_render::placeable_size(name, bytes)?;
+    let named = |e| format!("{name}: {}", reason(e));
+    let size = natural_size(bytes, eps_size(bytes, ID).map_err(named)?, 0, px);
+    validate_placement(size, Rect::new(0.0, 0.0, size.0, size.1), Affine::IDENTITY, ID).map_err(named)?;
+    let mime = designcraft_render::image_mime(bytes).to_string();
+    Ok((Asset { name: name.clone(), mime, pixels: Some(px), ..Default::default() }, size))
+}
+
+/// What went wrong, without the command that says it.
+fn reason(e: crate::EngineError) -> String {
+    match e {
+        crate::EngineError::BadParams { msg, .. } => msg,
+        e => e.to_string(),
+    }
 }
 
 /// Most images the place cursor holds, and so most one `place.load` takes.
@@ -809,7 +811,7 @@ pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     let sr = crate::cmd::spread_param(p, "place.drop")?;
     let lid = s.doc()?.active_layer;
     let frame = crate::cmd::id_param(p, "frame");
-    refuse_locked(s, frame, "place.drop")?;
+    refuse_locked(&s.doc()?.doc, frame, "place.drop")?;
     let rect = crate::cmd::rect_param(p, "rect");
     let (x, y) = (crate::cmd::f64_or(p, "x", 0.0), crate::cmd::f64_or(p, "y", 0.0));
     let (caption, caption_on_click) = caption.split();

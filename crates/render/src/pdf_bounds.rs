@@ -11,8 +11,7 @@ use vello_cpu::kurbo::{self, Affine, BezPath, Rect, Shape};
 
 /// The bounds of what PDF page `page` draws, as fractions of the page as rendered (its visible
 /// crop box, rotated as it displays): left, top, right, bottom. `None` when it draws nothing.
-pub(crate) fn page_content_bounds(bytes: &[u8], page: usize) -> Option<[f64; 4]> {
-    let pdf = craft_pdf::open_slice(bytes, None).ok()?;
+pub(crate) fn page_content_bounds(pdf: &craft_pdf::syntax::Pdf, page: usize) -> Option<[f64; 4]> {
     let p = pdf.pages().get(page)?;
     let (w, h) = p.render_dimensions();
     let (w, h) = (f64::from(w), f64::from(h));

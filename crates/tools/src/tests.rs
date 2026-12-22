@@ -3604,6 +3604,25 @@ fn place_gun_alt_click_places_all_pages() {
     }
 }
 
+/// A locked frame is no target: the picture goes on the page at the point, as a drop there does.
+#[test]
+fn place_gun_places_over_a_locked_frame() {
+    let mut d = Document::new(&NewDocument::default());
+    let id = add_rect(&mut d, Rect::new(0.0, 0.0, 200.0, 200.0));
+    d.item_mut(id).unwrap().fill.swatch = "[Black]".into();
+    for locked in [false, true] {
+        d.item_mut(id).unwrap().locked = locked;
+        let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
+        let mut cx = ctx(&d, &s, &c, &l);
+        cx.loaded = Some(LoadedCursor::graphic((40.0, 20.0)));
+        let mut t = create("placeGun");
+        let _ = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 50.0, 60.0));
+        let out = t.pointer(&cx, &PointerEvent::new(PointerKind::Up, 50.0, 60.0));
+        let [Action::Exec(_, params)] = out.as_slice() else { panic!("{out:?}") };
+        assert_eq!((params["frame"].is_u64(), params["x"].is_number()), (!locked, locked));
+    }
+}
+
 /// A waiting caption takes the next click, drag, Enter or Escape for itself, and the arrows neither cycle the images
 /// after it nor nudge its picture.
 #[test]

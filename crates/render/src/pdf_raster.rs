@@ -212,61 +212,97 @@ pub fn pdf_crop_box_recorded(
     crop: designcraft_doc::PdfCrop,
     recorded: Option<[f64; 4]>,
 ) -> Option<([f64; 4], (f64, f64))> {
-    use craft_pdf::syntax::object::{Rect as PRect, dict::keys};
-    use designcraft_doc::PdfCrop;
-    const WHOLE: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
-    let pdf = craft_pdf::open_slice(bytes, None).ok()?;
-    let p = pdf.pages().get(page)?;
-    let (w, h) = p.render_dimensions();
-    let (w, h) = (f64::from(w), f64::from(h));
-    if !(w > 0.0 && h > 0.0) {
-        return None;
+    PdfBoxes::open(bytes)?.crop_box(page, crop, recorded)
+}
+
+/// A PDF opened once for the boxes of any number of its pages.
+pub struct PdfBoxes {
+    pdf: craft_pdf::syntax::Pdf,
+    bytes: usize,
+    /// The file with every layer showing, made for the first page whose hidden content counts; `None` when it can't be.
+    all_on: std::cell::OnceCell<Option<craft_pdf::syntax::Pdf>>,
+}
+
+impl PdfBoxes {
+    pub fn open(bytes: &[u8]) -> Option<Self> {
+        Some(Self { pdf: craft_pdf::open_slice(bytes, None).ok()?, bytes: bytes.len(), all_on: std::cell::OnceCell::new() })
     }
-    let frac = match crop {
-        PdfCrop::Crop => WHOLE,
-        PdfCrop::ContentVisible => pdf_bounds::page_content_bounds(bytes, page).unwrap_or(WHOLE),
-        PdfCrop::ContentAll => {
-            if pdf_layers::has_optional_content(&pdf) {
-                // If all-on rewriting is unsupported, a visible-only box could cut
-                // off hidden content. Keep the entire page conservatively instead.
+
+    fn with_all_layers(&self) -> Option<&craft_pdf::syntax::Pdf> {
+        self.all_on
+            .get_or_init(|| {
                 // The rewrite honours the same input limit as `pdf_hide_layers`.
-                check_pdf_input_size(bytes.len())
-                    .ok()
-                    .and_then(|()| pdf_layers::rewrite_layer_visibility(&pdf, &[]))
-                    .and_then(|all_on| pdf_bounds::page_content_bounds(&all_on, page))
-                    .unwrap_or(WHOLE)
-            } else {
-                pdf_bounds::page_content_bounds(bytes, page).unwrap_or(WHOLE)
-            }
+                check_pdf_input_size(self.bytes).ok()?;
+                craft_pdf::open_slice(&pdf_layers::rewrite_layer_visibility(&self.pdf, &[])?, None).ok()
+            })
+            .as_ref()
+    }
+
+    /// [`pdf_crop_box_recorded`] for page `page`.
+    pub fn crop_box(&self, page: usize, crop: designcraft_doc::PdfCrop, recorded: Option<[f64; 4]>) -> Option<([f64; 4], (f64, f64))> {
+        use craft_pdf::syntax::object::{Rect as PRect, dict::keys};
+        use designcraft_doc::PdfCrop;
+        const WHOLE: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
+        let p = self.pdf.pages().get(page)?;
+        let (w, h) = p.render_dimensions();
+        let (w, h) = (f64::from(w), f64::from(h));
+        if !(w > 0.0 && h > 0.0) {
+            return None;
         }
-        PdfCrop::Art | PdfCrop::Trim | PdfCrop::Bleed | PdfCrop::Media => {
-            let media = p.media_box();
-            let b = match crop {
-                PdfCrop::Media => media,
-                _ => {
-                    let key: &[u8] = match crop {
-                        PdfCrop::Trim => keys::TRIM_BOX,
-                        PdfCrop::Bleed => keys::BLEED_BOX,
-                        _ => keys::ART_BOX,
-                    };
-                    p.raw().get::<PRect>(key).map(|b| b.intersect(media)).unwrap_or_else(|| p.intersected_crop_box())
+        let frac = match crop {
+            PdfCrop::Crop => WHOLE,
+            PdfCrop::ContentVisible => pdf_bounds::page_content_bounds(&self.pdf, page).unwrap_or(WHOLE),
+            PdfCrop::ContentAll => {
+                if pdf_layers::has_optional_content(&self.pdf) {
+                    // If all-on rewriting is unsupported, a visible-only box could cut
+                    // off hidden content. Keep the entire page conservatively instead.
+                    self.with_all_layers().and_then(|all_on| pdf_bounds::page_content_bounds(all_on, page)).unwrap_or(WHOLE)
+                } else {
+                    pdf_bounds::page_content_bounds(&self.pdf, page).unwrap_or(WHOLE)
                 }
-            };
-            // Into rendered page space (y down, rotated, origin at the crop box).
-            let r = Affine::new(p.initial_transform(true).as_coeffs()).transform_rect_bbox(Rect::new(b.x0, b.y0, b.x1, b.y1));
-            [r.x0 / w, r.y0 / h, r.x1 / w, r.y1 / h]
+            }
+            PdfCrop::Art | PdfCrop::Trim | PdfCrop::Bleed | PdfCrop::Media => {
+                let media = p.media_box();
+                let b = match crop {
+                    PdfCrop::Media => media,
+                    _ => {
+                        let key: &[u8] = match crop {
+                            PdfCrop::Trim => keys::TRIM_BOX,
+                            PdfCrop::Bleed => keys::BLEED_BOX,
+                            _ => keys::ART_BOX,
+                        };
+                        p.raw().get::<PRect>(key).map(|b| b.intersect(media)).unwrap_or_else(|| p.intersected_crop_box())
+                    }
+                };
+                // Into rendered page space (y down, rotated, origin at the crop box).
+                let r = Affine::new(p.initial_transform(true).as_coeffs()).transform_rect_bbox(Rect::new(b.x0, b.y0, b.x1, b.y1));
+                [r.x0 / w, r.y0 / h, r.x1 / w, r.y1 / h]
+            }
+        };
+        let frac = match recorded.filter(|_| matches!(crop, PdfCrop::ContentVisible | PdfCrop::ContentAll)) {
+            Some(b) => {
+                let m = p.media_box();
+                let to_page = Affine::new(p.initial_transform(true).as_coeffs());
+                recorded_crop(Rect::new(m.x0, m.y0, m.x1, m.y1), to_page, (w, h), b, frac).unwrap_or(frac)
+            }
+            None => frac,
+        };
+        let size = ((frac[2] - frac[0]) * w, (frac[3] - frac[1]) * h);
+        (frac.iter().all(|v| v.is_finite()) && size.0 > 0.0 && size.1 > 0.0).then_some((frac, size))
+    }
+
+    /// [`pdf_user_box`] for page `page`.
+    pub fn user_box(&self, page: usize, frac: [f64; 4]) -> Option<[f64; 4]> {
+        let p = self.pdf.pages().get(page)?;
+        let (w, h) = p.render_dimensions();
+        let (w, h) = (f64::from(w), f64::from(h));
+        let to_page = Affine::new(p.initial_transform(true).as_coeffs());
+        if !(w > 0.0 && h > 0.0) || to_page.determinant() == 0.0 {
+            return None;
         }
-    };
-    let frac = match recorded.filter(|_| matches!(crop, PdfCrop::ContentVisible | PdfCrop::ContentAll)) {
-        Some(b) => {
-            let m = p.media_box();
-            let to_page = Affine::new(p.initial_transform(true).as_coeffs());
-            recorded_crop(Rect::new(m.x0, m.y0, m.x1, m.y1), to_page, (w, h), b, frac).unwrap_or(frac)
-        }
-        None => frac,
-    };
-    let size = ((frac[2] - frac[0]) * w, (frac[3] - frac[1]) * h);
-    (frac.iter().all(|v| v.is_finite()) && size.0 > 0.0 && size.1 > 0.0).then_some((frac, size))
+        let r = to_page.inverse().transform_rect_bbox(Rect::new(frac[0] * w, frac[1] * h, frac[2] * w, frac[3] * h));
+        (r.is_finite() && r.width() > 0.0 && r.height() > 0.0).then_some([r.x0, r.y0, r.x1, r.y1])
+    }
 }
 
 /// The recorded box `b` (x0, y0, x1, y1 in user space) as fractions of the page as rendered
@@ -288,16 +324,7 @@ fn recorded_crop(media: Rect, to_page: Affine, (w, h): (f64, f64), b: [f64; 4], 
 /// user space: x0, y0, x1, y1 in points, y up. IDML records a Bounding Box crop's
 /// `GraphicBounds` this way ([`designcraft_doc::Asset::pdf_recorded_box`]).
 pub fn pdf_user_box(bytes: &[u8], page: usize, frac: [f64; 4]) -> Option<[f64; 4]> {
-    let pdf = craft_pdf::open_slice(bytes, None).ok()?;
-    let p = pdf.pages().get(page)?;
-    let (w, h) = p.render_dimensions();
-    let (w, h) = (f64::from(w), f64::from(h));
-    let to_page = Affine::new(p.initial_transform(true).as_coeffs());
-    if !(w > 0.0 && h > 0.0) || to_page.determinant() == 0.0 {
-        return None;
-    }
-    let r = to_page.inverse().transform_rect_bbox(Rect::new(frac[0] * w, frac[1] * h, frac[2] * w, frac[3] * h));
-    (r.is_finite() && r.width() > 0.0 && r.height() > 0.0).then_some([r.x0, r.y0, r.x1, r.y1])
+    PdfBoxes::open(bytes)?.user_box(page, frac)
 }
 
 /// The part of the page a placed PDF shows ([`designcraft_doc::Asset::shown_box`]). A Bounding

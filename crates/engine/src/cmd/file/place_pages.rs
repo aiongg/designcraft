@@ -5,7 +5,7 @@ use designcraft_geom::{Affine, Point, Rect};
 use serde_json::{Value, json};
 
 use super::bad;
-use super::place::{MAX_LOADED_IMAGES, crop_pdf_from, insert_graphic, new_graphic, validate_placement};
+use super::place::{MAX_LOADED_IMAGES, crop_pdf_in, crops_pdf, insert_graphic, new_graphic, validate_placement};
 use super::place_captions::add_beside;
 use crate::cmd::captions::Setup;
 use crate::{LoadedGraphic, Result, Session};
@@ -47,6 +47,7 @@ pub(super) fn drop_all(
     let bytes = source.data.load().map_err(|_| unreadable())?;
     // The file may have changed since it was loaded: the pages it has now are placed.
     let sizes = designcraft_render::pdf_page_sizes(&bytes).filter(|sizes| !sizes.is_empty()).ok_or_else(unreadable)?;
+    let boxes = if crops_pdf(&source) { designcraft_render::PdfBoxes::open(&bytes) } else { None };
     let mut pages = Vec::with_capacity(sizes.len());
     for (page, (w, h)) in (0u32..).zip(sizes.into_iter().take(MAX_LOADED_IMAGES)) {
         let (asset, size) = if page == source.page {
@@ -59,7 +60,7 @@ pub(super) fn drop_all(
                 proxy: None,
                 ..(*source).clone()
             };
-            let size = crop_pdf_from(&mut asset, &bytes).unwrap_or_else(|| {
+            let size = boxes.as_ref().and_then(|file| crop_pdf_in(&mut asset, file)).unwrap_or_else(|| {
                 // A page without the box chosen shows whole.
                 asset.pdf_crop = PdfCrop::Crop;
                 (w.max(1e-3), h.max(1e-3))

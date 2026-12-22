@@ -223,9 +223,7 @@ fn at_param(p: &Value) -> Result<Option<Point>> {
 fn empty_frame(s: &Session) -> Result<Option<u64>> {
     let st = s.doc()?;
     Ok(match st.selection.items.as_slice() {
-        [only] if st.doc.item(*only).is_some_and(|it| !it.locked && it.path.encloses_area() && matches!(it.content, Content::Unassigned)) => {
-            Some(only.0)
-        }
+        [only] if st.doc.takes_picture(*only) && st.doc.item(*only).is_some_and(|it| matches!(it.content, Content::Unassigned)) => Some(only.0),
         _ => None,
     })
 }
@@ -333,7 +331,7 @@ fn file_size(path: &str) -> std::result::Result<(f64, f64), String> {
     Ok(designcraft_render::natural_size(&bytes, 0).unwrap_or((f64::from(w), f64::from(h))))
 }
 
-fn file_name(path: &str) -> String {
+pub(crate) fn file_name(path: &str) -> String {
     Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
@@ -507,7 +505,7 @@ mod tests {
             (json!({"base64": ok, "at": [1]}), "`at` must be [x, y]"),
             (json!({"base64": ok, "spread": 9}), "no such spread"),
             (json!({"base64": ok, "prefer": "svg"}), "`prefer` must be"),
-            (json!({"files": []}), "between 1 and 1000 files"),
+            (json!({"files": []}), "files at a time"),
             (json!({"files": ["a.png", 3]}), "`files` must be a list of file paths"),
             (json!({"files": ["a.png"], "base64": ok}), "not both"),
         ] {
