@@ -148,6 +148,18 @@ fn show_items(app: &mut DesignApp, doc: &Document, target: &LabelTarget, show: b
     app.status_announced(text);
 }
 
+/// What Hide Parent Items acts on outside the menu of one page or parent: the pages picked in the panel, else the one
+/// selected parent, else page `current`.
+pub(super) fn items_target(app: &DesignApp, doc: &Document, current: usize) -> LabelTarget {
+    if let Some(pages) = super::explicit_selection(app, doc).filter(|pages| !pages.is_empty()) {
+        return LabelTarget::Pages(pages);
+    }
+    match selected_parents(app).as_slice() {
+        [id] => LabelTarget::Parent(*id),
+        _ => LabelTarget::Pages(vec![current]),
+    }
+}
+
 /// Whether Hide Parent Items has something to act on (a page with a parent, a parent with a base), and whether it
 /// hides: some of the spreads show their parent items.
 pub(super) fn items_state(doc: &Document, target: &LabelTarget) -> (bool, bool) {
@@ -257,10 +269,7 @@ pub(crate) fn activate(app: &mut DesignApp, id: &str) -> bool {
         "layout.parents.fromSpread" => ParentAct::FromPages(pages()),
         "layout.parents.selectUnused" => ParentAct::SelectUnused,
         "layout.pages.parentItems" => {
-            let target = match selected_parents(app).as_slice() {
-                [id] => LabelTarget::Parent(*id),
-                _ => LabelTarget::Pages(pages()),
-            };
+            let target = items_target(app, &doc, crate::canvas::current_page(app).unwrap_or(0));
             let (_, shows) = items_state(&doc, &target);
             ParentAct::Items { target, show: !shows }
         }

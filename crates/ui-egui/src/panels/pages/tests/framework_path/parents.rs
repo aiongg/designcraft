@@ -315,8 +315,13 @@ fn the_layout_menu_acts_on_the_selection_of_the_panel() {
         assert_eq!(document(&h), before, "{id} without a selected parent");
         assert!(status(&h).contains("Select a parent"), "{id}: {}", status(&h));
     }
+    let pages = |h: &Installed| document(h).pages().map(|(_, _, page)| page.show_parent_items).collect::<Vec<_>>();
     click(&mut h, "Page 2");
     choose(&mut h, "layout.pages.parentItems");
-    let pages = document(&h).pages().map(|(_, _, page)| page.show_parent_items).collect::<Vec<_>>();
-    assert_eq!(pages, [true, false, false, true], "on the spread of the selected page");
+    assert_eq!(pages(&h), [true, false, false, true], "on the spread of the selected page");
+    h.state_mut().run("layout.parents.edit", json!({"on": true, "parent": "A"})).unwrap();
+    steps(&mut h, 3);
+    click(&mut h, "Page 2");
+    choose(&mut h, "layout.pages.parentItems");
+    assert_eq!(pages(&h), [true; 4], "a page picked while a parent is edited goes before that parent");
 }

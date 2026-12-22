@@ -4,7 +4,7 @@ use designcraft_doc::SpreadId;
 use serde_json::json;
 
 use super::names::NamedList;
-use super::parent_acts::{ParentAct, items_state};
+use super::parent_acts::{ParentAct, items_state, items_target};
 use super::selection::{selected_parents, target_parent};
 use super::spread_rows::{SpreadAct, spread_rows};
 use super::{layout_index, open_create_alternate, open_layout_options, open_panel_options};
@@ -382,12 +382,13 @@ pub(super) fn page_entries(
         Some(id) if apply_parent_pages.is_some() => LabelTarget::Parent(id),
         _ => LabelTarget::Pages(target_pages.clone()),
     };
+    let items_on = if apply_parent_pages.is_some() { items_target(app, doc, abs) } else { LabelTarget::Pages(target_pages.clone()) };
     let apply_parent_pages = apply_parent_pages.unwrap_or_else(|| target_pages.clone());
     entries.push(MenuEntry::item(tr("Apply Parent to Pages…"), Act::ApplyParent(apply_parent_pages)));
     let mut parents = parent_entries(lang, doc, &selected_parents(app), true);
     parents.push(MenuEntry::item(tr("Save As Parent"), Act::Parent(ParentAct::FromPages(target_pages.clone()))));
     parents.push(MenuEntry::item(tr("Select Unused Parents"), Act::Parent(ParentAct::SelectUnused)));
-    parents.push(items_entry(lang, doc, LabelTarget::Pages(target_pages.clone())));
+    parents.push(items_entry(lang, doc, items_on));
     parents.push(MenuEntry::Sep);
     parents.extend(
         [
