@@ -42,12 +42,19 @@ const DOCUMENT: &str = "doc";
 /// system's default when the spooler doesn't list it.
 const PRINTER_CHOSEN: &str = "printerChosen";
 
-/// The draft's own notes. The control channel reads them and is refused when it sets one: see [`is_note`].
+/// The draft's own notes. The control channel reads them and is refused when it sets one: see
+/// [`note_refusal`].
 const BOOKKEEPING: [&str; 4] = [DOCUMENT, PRINTER_CHOSEN, CARRIED, settings::OPENED];
 
 /// Whether the draft field `key` is a note of the dialog itself, no setting.
-pub(crate) fn is_note(key: &str) -> bool {
+fn is_note(key: &str) -> bool {
     BOOKKEEPING.contains(&key)
+}
+
+/// Why the control channel can't set `fields` in the dialog `id`: one of them is a note of this dialog.
+pub(crate) fn note_refusal(id: &str, fields: impl IntoIterator<Item = impl AsRef<str>>) -> Option<String> {
+    let note = fields.into_iter().find(|field| id == ID && is_note(field.as_ref()))?;
+    Some(format!("`{}` is the dialog's own note and can't be set", note.as_ref()))
 }
 
 /// One section of the dialog. Its fields in the draft have the names of its rows' keys; no other

@@ -464,6 +464,19 @@ fn control_click(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest)
     ok(Value::Null)
 }
 
+/// `ui.dialog.set`: sets one field of the open dialog.
+fn set_dialog_field(app: &mut DesignApp, p: &Value) -> Outcome {
+    let Some(d) = app.ui.dialog.as_mut() else { return err("no dialog open") };
+    let Some(field) = p.get("field").and_then(Value::as_str) else { return err("missing `field`") };
+    if let Some(why) = crate::dialogs::print_dialog::note_refusal(&d.id, [field]) {
+        return err(why);
+    }
+    if d.set_field(field, p.get("value").cloned().unwrap_or(Value::Null)) {
+        app.session.reset_find_scope();
+    }
+    ok(serde_json::to_value(&*d).unwrap_or_default())
+}
+
 fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest) -> Outcome {
     let p = &req.params;
     let s = |k: &str| p.get(k).and_then(Value::as_str);
@@ -638,25 +651,11 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
             }
             wrap(r)
         }
-        "ui.dialog.set" => match app.ui.dialog.as_mut() {
-            Some(d) => {
-                let Some(f) = s("field") else { return err("missing `field`") };
-                if d.id == crate::dialogs::print_dialog::ID && crate::dialogs::print_dialog::is_note(f) {
-                    return err(format!("`{f}` is the dialog's own note and can't be set"));
-                }
-                let value = p.get("value").cloned().unwrap_or(Value::Null);
-                if d.set_field(f, value) {
-                    app.session.reset_find_scope();
-                }
-                ok(serde_json::to_value(&*d).unwrap_or_default())
-            }
-            None => err("no dialog open"),
-        },
+        "ui.dialog.set" => set_dialog_field(app, p),
         "ui.dialog.open" => {
             let Some(id) = s("id") else { return err("missing `id`") };
-            let note = p.get("fields").and_then(Value::as_object).and_then(|fields| fields.keys().find(|f| crate::dialogs::print_dialog::is_note(f)));
-            if let Some(f) = note.filter(|_| id == crate::dialogs::print_dialog::ID) {
-                return err(format!("`{f}` is the dialog's own note and can't be set"));
+            if let Some(why) = crate::dialogs::print_dialog::note_refusal(id, p.get("fields").and_then(Value::as_object).into_iter().flat_map(|f| f.keys())) {
+                return err(why);
             }
             // Replacing a modal cancels its transaction just like its Cancel button.
             // In particular, an uncommitted style preview must not leak into the new dialog.
