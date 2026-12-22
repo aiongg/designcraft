@@ -78,7 +78,7 @@ fn swatch(all: &[Made], i: usize) -> Swatch {
         },
         _ => SwatchValue::Color { color, color_type: if m.spot { ColorType::Spot } else { ColorType::Process } },
     };
-    Swatch { name: m.name.clone(), value, locked: false, named: !m.hidden, hidden: m.hidden, imported: false }
+    Swatch { name: m.name.clone(), value, locked: false, named: !m.hidden, hidden: m.hidden, imported: false, mixed: None }
 }
 
 /// The groups of a palette, the empty ones too.

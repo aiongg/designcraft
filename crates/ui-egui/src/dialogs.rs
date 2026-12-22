@@ -32,6 +32,8 @@ mod layout_forms;
 pub(crate) mod link_forms;
 #[cfg(test)]
 mod link_tests;
+pub(crate) mod mixed_ink_groups;
+mod mixed_inks;
 pub mod new_color_group;
 mod object_format;
 mod options;
@@ -142,6 +144,9 @@ pub struct Dialog {
     /// What Import Swatches read from its file, and what is checked in it.
     #[serde(skip)]
     pub(crate) import: Option<Box<import_swatches::Picker>>,
+    /// The swatches New Mixed Ink Group previews, or that dialog while its question about percentages over 100 is open.
+    #[serde(skip)]
+    pub(crate) mixed_group: Option<std::sync::Arc<mixed_ink_groups::Held>>,
     #[cfg(windows)]
     #[serde(skip)]
     print_driver: print_controls::DriverDraft,
@@ -260,6 +265,7 @@ impl Dialog {
             move_pages_source: None,
             preferences: None,
             import: None,
+            mixed_group: None,
             #[cfg(windows)]
             print_driver: Default::default(),
             #[cfg(unix)]
@@ -3817,6 +3823,9 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         swatch_forms::OPTIONS_ID | swatch_forms::NEW_ID => crate::i18n::tr(&app.ui.language, swatch_forms::title(d)),
         delete_swatch::ID => crate::i18n::tr(&app.ui.language, "Delete Swatch"),
         new_color_group::ID => crate::i18n::tr(&app.ui.language, "New Color Group"),
+        mixed_ink_groups::NEW_ID | mixed_ink_groups::OPTIONS_ID | mixed_ink_groups::LIMIT_ID => {
+            crate::i18n::tr(&app.ui.language, mixed_ink_groups::title(&d.id))
+        }
         import_swatches::ID => return import_swatches::title(app, d),
         "colorGroupOptions" => crate::i18n::tr(&app.ui.language, "Color Group Options"),
         "layerSettings" => crate::i18n::tr(&app.ui.language, "Layer Options"),
@@ -3868,7 +3877,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         "newDocument" => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Create")),
         crate::export_batch_dialog::ID => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Export…")),
         crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package…").to_string(),
-        crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Continue").to_string(),
+        crate::package_dialog::INSTRUCTIONS | mixed_ink_groups::LIMIT_ID => crate::i18n::tr(&app.ui.language, "Continue").to_string(),
         _ => crate::i18n::tr(&app.ui.language, "  OK  ").to_string(),
     };
     let cancel_label = match d.id.as_str() {
@@ -4323,6 +4332,10 @@ pub fn cancel(app: &mut DesignApp) {
     }
     // New Color Swatch comes back from under Import Swatches.
     if let Some(under) = d.as_ref().and_then(import_swatches::under) {
+        app.ui.dialog = Some(under);
+    }
+    // New Mixed Ink Group comes back from under its question.
+    if let Some(under) = d.as_ref().and_then(mixed_ink_groups::under) {
         app.ui.dialog = Some(under);
     }
     if d.as_ref().is_some_and(|d| d.id == "idmlLoss")
@@ -4816,6 +4829,7 @@ fn confirm_part2(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         delete_swatch::ID => delete_swatch::confirm(app, d),
         swatch_forms::OPTIONS_ID | swatch_forms::NEW_ID => swatch_forms::confirm(app, d),
         new_color_group::ID => new_color_group::confirm(app, d),
+        mixed_ink_groups::NEW_ID | mixed_ink_groups::OPTIONS_ID | mixed_ink_groups::LIMIT_ID => mixed_ink_groups::confirm(app, d),
         import_swatches::ID => import_swatches::confirm(app, d),
         "colorGroupOptions" | "layerSettings" => {
             let r = match d.id.as_str() {

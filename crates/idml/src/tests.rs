@@ -15,6 +15,7 @@ mod frame_grid;
 mod hostile;
 mod index_sort;
 mod liquid_guides;
+mod mixed_inks;
 mod object_styles;
 mod override_pairs;
 mod rtl_binding;
@@ -1239,6 +1240,7 @@ fn small_doc() -> Document {
         named: true,
         hidden: false,
         imported: false,
+        mixed: None,
     });
     let lid = d.default_layer();
     let (f1, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(40.0, 40.0, 300.0, 200.0), lid, "One\ttwo\nThree", ParaFormat::default()).unwrap();
@@ -1671,6 +1673,7 @@ fn a_cell_gradient_angle_round_trips() {
         named: true,
         hidden: false,
         imported: false,
+        mixed: None,
     });
     let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(40.0, 40.0, 400.0, 400.0), d.default_layer(), "", ParaFormat::default()).unwrap();
     let mut t = designcraft_doc::Table::new(d.alloc(), 1, 2, 0, 0, 200.0);
@@ -2799,6 +2802,36 @@ fn text_stroke_alignment_imports_as_stroke_behind_fill_and_round_trips() {
     assert_eq!(flags(&doc), want);
     let back = import_idml(&export_idml(&doc)).unwrap();
     assert_eq!(flags(&back), want);
+}
+
+/// A gradient positioned on text with the Gradient Swatch tool (start, length, angle on the
+/// character range) imports as the characters' gradient vector and round-trips.
+#[test]
+fn a_text_gradient_vector_imports_and_round_trips() {
+    let story = r#"<idPkg:Story xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging"><Story Self="s1">
+      <ParagraphStyleRange AppliedParagraphStyle="ParagraphStyle/$ID/[No paragraph style]">
+        <CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]" GradientFillStart="10 20" GradientFillLength="100" GradientFillAngle="0" GradientStrokeStart="5 6" GradientStrokeLength="40" GradientStrokeAngle="90"><Content>Ramp</Content></CharacterStyleRange>
+        <CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]"><Content>Plain</Content></CharacterStyleRange>
+      </ParagraphStyleRange></Story></idPkg:Story>"#;
+    let vectors = |d: &Document| -> Vec<(String, Option<Option<[f64; 4]>>)> {
+        let st = d.stories.values().find(|s| s.text.contains("Ramp")).unwrap();
+        st.runs().map(|(r, f)| (st.text[r].to_string(), f.over.fill_gradient)).filter(|(t, _)| !t.trim().is_empty()).collect()
+    };
+    let doc = import_idml(&fixture_with_story(story)).unwrap();
+    let got = vectors(&doc);
+    let v = got[0].1.flatten().unwrap();
+    assert!((v[0] - 10.0).abs() < 1e-9 && (v[1] - 20.0).abs() < 1e-9 && (v[2] - 110.0).abs() < 1e-9 && (v[3] - 20.0).abs() < 1e-9, "{v:?}");
+    assert_eq!(got[1].1, None);
+    let back = import_idml(&export_idml(&doc)).unwrap();
+    let again = vectors(&back);
+    let w = again[0].1.flatten().unwrap();
+    assert!(v.iter().zip(w).all(|(a, b)| (a - b).abs() < 1e-6), "{v:?} → {w:?}");
+    assert_eq!(again[1].1, None);
+    for d in [&doc, &back] {
+        let st = d.stories.values().find(|s| s.text.contains("Ramp")).unwrap();
+        let v = st.format_after(st.text.find("Ramp").unwrap()).over.stroke_gradient.flatten().expect("the stroke's own vector");
+        assert!(v.iter().zip([5.0, 6.0, 5.0, -34.0]).all(|(a, b)| (a - b).abs() < 1e-6), "upwards: {v:?}");
+    }
 }
 
 #[test]

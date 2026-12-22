@@ -161,6 +161,8 @@ pub fn formula(d: &Document, name: &str) -> Option<Formula> {
         w = d.swatch(base)?;
     }
     let (color, spot) = match w.value {
+        // `swatch.inkMix` tells its inks.
+        _ if w.mixed.is_some() => return None,
         SwatchValue::Color { color, color_type } => (color, color_type == ColorType::Spot),
         SwatchValue::Paper { color } => (color, false),
         _ => return None,

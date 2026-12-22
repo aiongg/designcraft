@@ -524,6 +524,10 @@ const NOT_SEARCHED: &[&str] = &[
     // `swatch.create` opens it under the same label.
     "app.newColorSwatchDialog",
     "app.swatchOptionsDialog",
+    // The Swatches panel's menu has them: they need a spot swatch, or a group's name.
+    "app.mixedInkDialog",
+    "app.mixedInkGroupDialog",
+    "app.mixedInkGroupOptions",
     "app.deleteSwatchDialog",
     "app.colorGroupOptionsDialog",
     // Without a value these clear the flattener preset, go to Normal screen mode or 100% zoom.
