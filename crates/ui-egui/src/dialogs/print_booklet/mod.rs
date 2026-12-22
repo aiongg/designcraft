@@ -20,6 +20,7 @@ use super::{Bound, Dialog, doc_unit, link_forms, page_numbering_param, with_path
 use crate::DesignApp;
 use crate::i18n::tr;
 
+mod names;
 mod plan;
 mod presets;
 mod preview;
@@ -426,7 +427,8 @@ fn taken(lang: &str, (key, ask): (&str, Value), stored: &print_settings::Stored,
     }
     let mut notes = vec![(plan::Level::Warning, tr(lang, said[0]).replace("{message}", &stored.refused.join("; ")))];
     if !stored.unused.is_empty() {
-        notes.push((unused, tr(lang, said[1]).replace("{names}", &stored.unused.join(", "))));
+        let names: Vec<String> = stored.unused.iter().map(|name| format!("`{name}`")).collect();
+        notes.push((unused, tr(lang, said[1]).replace("{names}", &names.join(", "))));
     }
     PrintSettings { params: settings.clone(), settings, notes }
 }
@@ -564,7 +566,10 @@ fn finish(app: &mut DesignApp, d: Dialog, result: Result<Value, String>) -> Resu
     let title = document(app, &d).map(|st| st.doc.title.clone()).unwrap_or_default();
     let result = match result {
         Ok(result) => result,
-        Err(why) => return refuse(app, d, why),
+        Err(why) => {
+            let why = names::in_words(app, &d, &why);
+            return refuse(app, d, why);
+        }
     };
     app.ui.print_printer = d.s("printer");
     let printer =
@@ -606,7 +611,10 @@ fn save(app: &mut DesignApp, path: String, asked: Value) -> Result<Value, String
     };
     let result = match (crate::menus::export_booklet(app, &with_path(&params, "path", path)), draft) {
         (Ok(result), _) => result,
-        (Err(why), Some(d)) => return refuse(app, d, why),
+        (Err(why), Some(d)) => {
+            let why = names::in_words(app, &d, &why);
+            return refuse(app, d, why);
+        }
         (Err(why), None) => return Err(why),
     };
     // The list of warnings stands in the status line already.

@@ -172,6 +172,34 @@ fn a_gap_below_the_creep_is_a_problem_of_its_field() {
     assert!(planned(&mut app).objection(&app, draft_of(&app), false).is_none());
 }
 
+/// The dialog says what is wrong by the names of its rows, in the interface language; the command names its parameters.
+#[test]
+fn a_problem_names_the_rows_of_the_dialog() {
+    let mut app = app(16);
+    opened(&mut app, json!({"type": "perfectBound", "creep": "-10", "spaceBetween": "5"}));
+    let said = "with negative Creep on 2-up Perfect Bound, Space Between Pages must be at least 10 pt";
+    let state = planned(&mut app);
+    assert_eq!(state.faults().0, [("spaceBetween".to_owned(), said.to_owned())]);
+    assert_eq!(state.conflicts().iter().map(|conflict| conflict.message.as_str()).collect::<Vec<_>>(), [said]);
+    assert_eq!(state.objection(&app, draft_of(&app), false).as_deref(), Some(said));
+    let params = sent(&mut app, false);
+    let plan = app.session.execute("file.bookletPlan", &params).unwrap();
+    assert!(plan["conflicts"][0]["message"].as_str().is_some_and(|why| why.contains("`spaceBetween`")), "{plan}");
+
+    for (why, said) in [
+        ("`spaceBetween` has no effect on saddleStitch", "Space Between Pages has no effect on 2-up Saddle Stitch"),
+        ("no printer spreads match `sequence`", "no printer spreads match Sequence"),
+        ("`pages`, `paper` and `scaling` don't apply", "Range, Paper Size and `scaling` don't apply"),
+        ("preset option `fromLater` isn't available", "preset option `fromLater` isn't available"),
+        ("`marks` is wrong (from the print preset `creep`)", "Marks is wrong (from the print preset `creep`)"),
+        ("one ` alone", "one ` alone"),
+    ] {
+        assert_eq!(names::in_words(&app, draft_of(&app), why), said);
+    }
+    app.ui.language = "ja".to_owned();
+    assert_eq!(names::in_words(&app, draft_of(&app), "`copies`"), "部数");
+}
+
 /// Automatic margins show what the plan used; the user's own start from those, exactly, and are kept while the margins are
 /// automatic again.
 #[test]

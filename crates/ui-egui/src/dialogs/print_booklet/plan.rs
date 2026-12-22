@@ -6,7 +6,7 @@ use designcraft_engine::cmd::booklet_range_refusal;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use super::{DOCUMENT_CHANGED, PrintSettings, Sources, document, named_preset, params, print_settings, prints, settings_of, setup};
+use super::{DOCUMENT_CHANGED, PrintSettings, Sources, document, named_preset, names, params, print_settings, prints, settings_of, setup};
 use crate::DesignApp;
 use crate::dialogs::{Dialog, print_dialog::plain, typed_page_numbering};
 use crate::i18n::tr;
@@ -317,8 +317,14 @@ impl State {
                 made
             }
         };
+        // The answer names parameters; the dialog's own names take their place.
+        let said = |why: &mut String| *why = names::in_words(app, d, why);
+        self.answer.no_job.iter_mut().for_each(said);
         match made {
-            Ok(plan) => {
+            Ok(mut plan) => {
+                plan.conflicts.iter_mut().for_each(|conflict| said(&mut conflict.message));
+                let mut settings = query.settings.clone();
+                settings.notes.iter_mut().for_each(|(_, note)| said(note));
                 // The gap or the creep is wrong for the other: the plan says by how much.
                 if let Some(conflict) = plan.conflicts.iter().find(|conflict| conflict.code == "spaceBelowCreep") {
                     let field = if d.s("type") == "perfectBound" { "spaceBetween" } else { "creep" };
@@ -329,9 +335,12 @@ impl State {
                     self.made += 1;
                 }
                 self.answer.planned = true;
-                self.planned = Some(Planned { plan, settings: query.settings.clone() });
+                self.planned = Some(Planned { plan, settings });
             }
-            Err(why) => self.answer.refusal = Some(why),
+            Err(mut why) => {
+                said(&mut why);
+                self.answer.refusal = Some(why);
+            }
         }
     }
 

@@ -235,6 +235,11 @@ fn rows(app: &DesignApp, d: &Dialog, state: &State) -> Vec<Param> {
     rows
 }
 
+/// The label of each row, by its key.
+pub(super) fn row_names(app: &DesignApp, d: &Dialog) -> Vec<(String, String)> {
+    rows(app, d, &State::default()).into_iter().map(|row| (row.key, row.label.as_str().to_owned())).filter(|(_, label)| !label.is_empty()).collect()
+}
+
 /// The printer, Copies and Two-sided; on the web, that there are none.
 fn printer_rows(lang: &str, d: &Dialog) -> Vec<Param> {
     let text = |s: &str| tr(lang, s).to_owned();
