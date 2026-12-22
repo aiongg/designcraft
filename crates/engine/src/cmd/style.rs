@@ -1,7 +1,9 @@
 //! Paragraph / character styles and swatches.
 
+use std::collections::HashMap;
+
 use designcraft_color::{Swatch, SwatchValue};
-use designcraft_doc::inks::{InkType, TrapSlot, move_in_trap_sequence};
+use designcraft_doc::inks::{InkType, TrapSlot, move_in_trap_sequence, trap_sequence};
 use designcraft_doc::{CharAttrs, CharacterStyle, Effects, Item, ObjectStyle, ParaAttrs, ParagraphStyle, Styles};
 use serde_json::{Value, json};
 
@@ -436,11 +438,12 @@ pub fn specs() -> Vec<CommandSpec> {
             |s, _| Ok(ink_list_json(&s.doc()?.doc))
         ),
         cmd!(
+            on_document_change(|_, _| None)
             "ink.options",
             "Ink Manager",
             [],
             None,
-            "{allToProcess?: bool, disableAliases?: bool, useLabForSpots?: bool, ink?: name, print?: bool, neutralDensity?: number|null, toProcess?: bool, alias?: spot swatch or process ink|null, type?: normal|transparent|opaque|opaqueIgnore|null, sequence?: number|null, angle?: number|null, frequency?: number|null, inks?: [{ink, print?, neutralDensity?, toProcess?, alias?, type?, sequence?, angle?, frequency?}]} — output settings per ink, as one undo step: `print` (the Ink Manager's print setting: whether separated output, which doesn't exist yet, makes the ink's plate; composite PDF and Separations Preview still show it), `neutralDensity` (0.001–10, three decimals), `type` (how trapping treats the ink), `sequence` (its number in the trapping sequence, 1 to the number of inks with plates of their own; the others move along), `angle` (degrees, kept within one turn) and `frequency` (10–400 lines per inch; null: the output device screens the ink) for a process ink (any case), a spot swatch or another colorant name of 1–127 bytes; null: the default; `toProcess` and `alias` (Ink Alias) for a spot swatch. Type, sequence and density matter only to separations printed with traps. `allToProcess` and `disableAliases` leave the aliases stored and unused; `useLabForSpots`: Overprint Preview and plate composites show Lab spots by their Lab values, not their CMYK equivalents. `ink` or `inks`, not both; the entries of `inks` count as one change, and nothing changes when any is refused",
+            "{allToProcess?: bool, disableAliases?: bool, useLabForSpots?: bool, ink?: name, print?: bool, neutralDensity?: number|null, toProcess?: bool, alias?: spot swatch or process ink|null, type?: normal|transparent|opaque|opaqueIgnore|null, sequence?: number|null, angle?: number|null, frequency?: number|null, inks?: [{ink, print?, neutralDensity?, toProcess?, alias?, type?, sequence?, angle?, frequency?}]} — output settings per ink, as one undo step: `print` (the Ink Manager's print setting: whether printing separations makes the ink's plate; composite PDF and Separations Preview still show it), `neutralDensity` (0.001–10, three decimals), `type` (how trapping treats the ink), `sequence` (its number in the trapping sequence, 1 to the number of inks with plates of their own; the others move along), `angle` (degrees, kept within one turn) and `frequency` (10–400 lines per inch; null: the output device screens the ink), which printed separations use unless the job sets its own, for a process ink (any case), a spot swatch or another colorant name of 1–127 bytes; null: the default; `toProcess` and `alias` (Ink Alias) for a spot swatch. Type, sequence and density matter only to separations printed with traps. `allToProcess` and `disableAliases` leave the aliases stored and unused; `useLabForSpots`: Overprint Preview and plate composites show Lab spots by their Lab values, not their CMYK equivalents. `ink` or `inks`, not both; the entries of `inks` count as one change, of a setting given twice for an ink the last counts, and nothing changes when any is refused. A call that changes nothing makes no undo step",
             has_doc,
             ink_options
         ),
@@ -673,14 +676,42 @@ fn ink_called(d: &designcraft_doc::Document, name: String) -> String {
     }
 }
 
+/// Leaves each setting of an ink in the last entry that gives it, `null` included, as if the earlier ones didn't name it.
+fn keep_last_values(changes: &mut [InkChange]) {
+    fn claim<T>(value: &mut Option<T>, given: &mut bool) {
+        if *given {
+            *value = None;
+        }
+        *given |= value.is_some();
+    }
+    let mut later: HashMap<String, [bool; INK_KEYS.len()]> = HashMap::new();
+    for c in changes.iter_mut().rev() {
+        let [print, neutral_density, to_process, alias, ink_type, sequence, angle, frequency] = later.entry(c.ink.clone()).or_default();
+        claim(&mut c.print, print);
+        claim(&mut c.neutral_density, neutral_density);
+        claim(&mut c.to_process, to_process);
+        claim(&mut c.alias, alias);
+        claim(&mut c.ink_type, ink_type);
+        claim(&mut c.sequence, sequence);
+        claim(&mut c.angle, angle);
+        claim(&mut c.frequency, frequency);
+    }
+}
+
 /// Applies the entries of one `ink.options` call to `d`. What an entry may set can depend on the
 /// others (an alias one of them removes, a plate another gives back), so they go in turn by
 /// setting, not by entry: conversions and aliases, then types and screens, then the trapping
-/// sequence over the plates that leaves. An error leaves `d` half changed; the caller's
-/// `Session::edit` discards it.
+/// sequence over the plates that leaves. An error leaves `d` half changed: the caller discards it.
 fn apply_ink_changes(d: &mut designcraft_doc::Document, mut changes: Vec<InkChange>) -> Result<()> {
     for c in &mut changes {
         c.ink = ink_called(d, std::mem::take(&mut c.ink));
+    }
+    keep_last_values(&mut changes);
+    if changes.iter().any(|c| c.alias.is_some()) {
+        designcraft_pdf::inks::drop_alias_loops(d);
+    }
+    let aliases = d.inks.aliases.clone();
+    for c in &changes {
         let name = &c.ink;
         if c.to_process.is_some() || c.alias.is_some() {
             // A spot swatch named as a process ink is that ink.
@@ -690,11 +721,10 @@ fn apply_ink_changes(d: &mut designcraft_doc::Document, mut changes: Vec<InkChan
         } else if !is_ink_name(d, name) {
             return Err(bad("ink.options", format!("`{name}` isn't an ink name")));
         }
-        if let Some(v) = c.to_process {
-            d.inks.to_process.retain(|x| x != name);
-            if v {
-                d.inks.to_process.push(name.clone());
-            }
+        match c.to_process {
+            Some(true) if !d.inks.to_process.contains(name) => d.inks.to_process.push(name.clone()),
+            Some(false) => d.inks.to_process.retain(|x| x != name),
+            _ => {}
         }
         if c.alias.is_some() {
             d.inks.aliases.retain(|(a, _)| a != name);
@@ -704,6 +734,10 @@ fn apply_ink_changes(d: &mut designcraft_doc::Document, mut changes: Vec<InkChan
         if let Some(Some(to)) = c.alias.take() {
             add_ink_alias(d, &c.ink, to)?;
         }
+    }
+    // The same aliases, given again: their order means nothing without loops.
+    if d.inks.aliases.len() == aliases.len() && aliases.iter().all(|a| d.inks.aliases.contains(a)) {
+        d.inks.aliases = aliases;
     }
     let needs_plate = changes.iter().any(|c| c.ink_type.is_some() || c.sequence.is_some());
     let slots = if needs_plate { designcraft_pdf::inks::trap_slots(d) } else { Vec::new() };
@@ -756,6 +790,10 @@ fn move_ink(d: &mut designcraft_doc::Document, name: &str, to: u32) -> Result<()
         slots.len() - 1
     });
     let mut moved: Vec<TrapSlot> = slots.iter().map(|(_, s)| *s).collect();
+    // Already there: stored values that give the same numbers stay as they are.
+    if trap_sequence(&moved)[at] == Some(to) {
+        return Ok(());
+    }
     if !move_in_trap_sequence(&mut moved, at, to) {
         let count = moved.iter().filter(|s| s.own_plate).count();
         return Err(bad("ink.options", format!("`sequence`: 1-{count}")));
@@ -787,11 +825,17 @@ fn ink_options(s: &mut Session, p: &Value) -> Result<Value> {
         (None, Some(_)) => return Err(bad("ink.options", "`inks`: a list of {ink, …} entries")),
         (None, None) => Vec::new(),
     };
+    let mut d = (*s.doc()?.doc).clone();
+    d.inks.all_to_process = all.unwrap_or(d.inks.all_to_process);
+    d.inks.disable_aliases = disable_aliases.unwrap_or(d.inks.disable_aliases);
+    d.inks.use_lab_for_spots = lab.unwrap_or(d.inks.use_lab_for_spots);
+    apply_ink_changes(&mut d, changes)?;
+    let inks = d.inks;
+    if inks == s.doc()?.doc.inks {
+        return ok();
+    }
     s.edit(|d, _| {
-        d.inks.all_to_process = all.unwrap_or(d.inks.all_to_process);
-        d.inks.disable_aliases = disable_aliases.unwrap_or(d.inks.disable_aliases);
-        d.inks.use_lab_for_spots = lab.unwrap_or(d.inks.use_lab_for_spots);
-        apply_ink_changes(d, changes)?;
+        d.inks = inks;
         ok()
     })
 }
