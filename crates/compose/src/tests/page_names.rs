@@ -267,7 +267,8 @@ fn a_next_page_number_follows_a_frame_anchored_in_text() {
     let cache = Cache::new();
     let shown = |d: &Document| line_texts(&cache.get(d, jump, None)).concat();
     assert_eq!(shown(&d), "2");
-    let frame = d.remove_item_keep_story(host_frame).unwrap();
+    let frame = d.item(host_frame).unwrap().clone();
+    d.spread_mut(SpreadRef::Doc(1)).unwrap().items.retain(|i| i.id != host_frame);
     d.insert_item(SpreadRef::Doc(2), frame, None).unwrap();
     assert_eq!(shown(&d), "3");
 }

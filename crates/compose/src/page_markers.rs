@@ -310,6 +310,11 @@ pub(crate) fn with_names(line: &[Glyph], names: &PageNames) -> Option<Vec<Glyph>
     })
 }
 
+/// [`with_names`] of a line placed in `frame`, when the paragraph's markers were given their widest widths.
+pub(crate) fn named_in(line: &[Glyph], subst: &SubstCtx, frame: &FrameSpec) -> Option<Vec<Glyph>> {
+    if subst.reserved_names.is_empty() { None } else { with_names(line, &frame.page_names()) }
+}
+
 /// `glyphs`, a marker's text, set in the width and place of `cluster`, which starts with `first`.
 fn in_place_of(cluster: &[Glyph], first: &Glyph, glyphs: &[Glyph]) -> Vec<Glyph> {
     let mut out: Vec<Glyph> = glyphs

@@ -3557,7 +3557,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
             let beside = beside_cap.filter(|dc| line_no < dc.lines && col_first_line == 0).map(|dc| dc.indent());
             let hang_left = beside.is_none() && x0 <= col.x0;
             // Page numbers set as wide as their widest name show this frame's.
-            let named = if subst.reserved_names.is_empty() { None } else { page_markers::with_names(line_glyphs, &f.page_names()) };
+            let named = page_markers::named_in(line_glyphs, subst, f);
             let (set, from, to) = named.as_deref().map_or((glyphs, s, e), |line| (line, 0, line.len()));
             let (mut placed, end_x, ratio, pinned_to_start) =
                 layout_line(set, from, to, b.hyphen, lx0, lx1, col.x0, pp, spacing, ends_para, forced_mid, f.left_page, hang_left, bidi_info);
