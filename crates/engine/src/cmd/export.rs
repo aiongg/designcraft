@@ -35,6 +35,8 @@ pub use registry::specs;
 pub(crate) use settings::{Stored, book_page_numbering, book_params, effective_params, effective_params_with, page_numbering};
 pub use settings::{Unknown, from_params, print_stored_keys};
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod blank_tests;
 #[cfg(test)]
 mod text_tests;
 

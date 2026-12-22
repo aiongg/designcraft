@@ -16,7 +16,7 @@ use super::{print_params, print_seed};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
-const COMMAND: &str = "document.outputSettings";
+pub(super) const COMMAND: &str = "document.outputSettings";
 
 /// The draft field with the parameters the draft stood for when the dialog opened.
 pub(super) const OPENED: &str = "openedSettings";
@@ -141,7 +141,11 @@ fn partners(key: &str, shown: &Value) -> Map<String, Value> {
 
 /// The members of `stored` the command accepts, each judged by itself or with its [`partners`], and the
 /// others with why each was refused. `given_back` says which parameters a draft of some of them has.
-fn usable(s: &Session, stored: &Map<String, Value>, given_back: impl Fn(&Map<String, Value>) -> Value) -> (Map<String, Value>, Vec<(String, String)>) {
+fn usable(
+    s: &Session,
+    stored: &Map<String, Value>,
+    given_back: impl Fn(&Map<String, Value>) -> Value,
+) -> (Map<String, Value>, Vec<(String, String)>) {
     let mut usable = Map::new();
     let mut refused = Vec::new();
     let (paired, alone): (Vec<_>, Vec<_>) = stored.iter().partition(|(key, _)| !judged_with(key).is_empty());
@@ -230,6 +234,8 @@ fn in_full(key: &str, value: &Value) -> Value {
         "colorManagement" => json!({"handling": "app", "preserveRgb": false, "preserveCmyk": false}),
         "output" => json!({}),
         "standard" if *value == json!(false) => return json!("none"),
+        // The command prints one copy.
+        "copies" if value.as_f64() == Some(0.0) => return json!(1),
         _ => return without_nulls(value),
     };
     match without_nulls(value) {

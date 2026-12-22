@@ -1180,6 +1180,10 @@ fn each_refusal_leads_to_the_section_of_its_row() {
         (json!({"colorMode": "gray", "flip": "diagonal"}), "output"),
         (json!({"colorMode": "separations", "plateResolution": 600, "inks": [{"ink": "Cyan", "frequency": 400}]}), "output"),
         (json!({"colorMode": "separations", "inks": [{"ink": "Cyan", "angle": "steep"}]}), "output"),
+        (json!({"scaling": "marks"}), "setup"),
+        (json!({"flatten": "marks"}), "output"),
+        (json!({"sendData": "copies"}), "graphics"),
+        (json!({"colorManagement": {"handling": "copies"}}), "colorManagement"),
     ] {
         let mut dry = job.clone();
         dry["dryRun"] = json!(true);
@@ -1351,6 +1355,9 @@ fn variants() -> Vec<Variant> {
     add("bitmapResolution", json!({"bitmapResolution": "high"}), &["bitmapResolution"]);
     add("standard", json!({"standard": ""}), &[]);
     add("standard", json!({"standard": "  "}), &[]);
+    add("copies", json!({"copies": 0}), &[]);
+    // The dialog would write its neighbor in another way, so it shows when the two become one group.
+    add("colorMode", json!({"standard": -7, "colorMode": "gray"}), &["standard"]);
     add("colorMode", json!({"colorMode": "separations", "output": to_srgb}), &["output"]);
     add("inks", json!({"colorMode": "separations", "inks": [{"ink": "Cyan", "frequency": 85}, {"ink": "Black"}]}), &[]);
     add("scaling", json!({"scaling": "shrinkToFit", "scale": {"width": 50}}), &["scaling"]);

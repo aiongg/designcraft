@@ -91,7 +91,8 @@ fn model(k: Keys) -> Option<Printed> {
 fn printed(p: &Value) -> Option<Printed> {
     let plan = ColorPlan::parse("file.print", p).ok()?;
     let destination = |d: &str| [SRGB, DOCUMENT_CMYK, GENERIC_CMYK].into_iter().find(|k| *k == d).expect("a destination of the table");
-    Some((plan.mode.id(), plan.output().map(|(conversion, d)| (conversion, destination(d)))))
+    let output = super::mode_output(plan.mode, plan.profile.as_deref(), plan.preserve);
+    Some((plan.mode.id(), output.map(|output| (output.conversion, destination(&output.destination)))))
 }
 
 #[test]

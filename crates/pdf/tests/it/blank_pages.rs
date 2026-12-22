@@ -3,106 +3,16 @@
 
 use std::sync::Arc;
 
-use craft_pdf::syntax::Pdf;
 use designcraft_color::{Color, Swatch};
 use designcraft_compose::Cache;
 use designcraft_doc::{
-    AnchorPosition, AnchorRelative, AnchoredObject, Arrowhead, BlendSpace, Cap, Content, Document, Fill, Item, ItemId, PageId, ParaFormat, PathType,
-    Shape, SpreadId, SpreadRef, Story, StoryId, Stroke, StrokeAlign, StrokeType, Table, build::NewDocument,
+    AnchorPosition, AnchorRelative, AnchoredObject, Arrowhead, Cap, Content, Document, Fill, Item, ItemId, PageId, ParaFormat, PathType, Shape,
+    SpreadId, SpreadRef, Story, StoryId, Stroke, StrokeAlign, StrokeType, Table, build::NewDocument,
 };
 use designcraft_geom::{Affine, PathData, Point, Rect, SubPath, shapes};
 use designcraft_pdf::{BlankCheck, BookletKind, BookletOptions, PdfOptions, export_pdf, plan_booklet, write_booklet};
-use kurbo::Shape as _;
 
-const WIDTH: f64 = 200.0;
-const HEIGHT: f64 = 200.0;
-const INK: &str = "Ink";
-
-/// The boxes of everything each page of `pdf` paints, inside the boxes of the clips around it, from
-/// the top left corner of the page `height` tall.
-fn painted(pdf: &[u8], height: f64) -> Vec<Vec<Rect>> {
-    use hayro_interpret::font::Glyph;
-    use hayro_interpret::{
-        BlendMode, ClipPath, Context, Device, GlyphDrawMode, Image, InterpreterCache, InterpreterSettings, Paint, PathDrawMode, SoftMask,
-        StrokeProps, interpret_page,
-    };
-    #[derive(Default)]
-    struct Marks {
-        clips: Vec<Rect>,
-        marks: Vec<Rect>,
-    }
-    impl Marks {
-        fn add(&mut self, r: Rect) {
-            let clipped = self.clips.iter().fold(r, |r, clip| r.intersect(*clip));
-            if clipped.width() > 0.0 && clipped.height() > 0.0 {
-                self.marks.push(clipped);
-            }
-        }
-        fn stroke(&mut self, path: &kurbo::BezPath, at: kurbo::Affine, p: &StrokeProps) {
-            let style =
-                kurbo::Stroke::new(f64::from(p.line_width)).with_join(p.line_join).with_caps(p.line_cap).with_miter_limit(f64::from(p.miter_limit));
-            let outline = kurbo::stroke(path.iter(), &style, &kurbo::StrokeOpts::default(), 0.05);
-            if !outline.elements().is_empty() {
-                self.add((at * outline).bounding_box());
-            }
-        }
-    }
-    impl Device<'_> for Marks {
-        fn set_soft_mask(&mut self, _: Option<SoftMask<'_>>) {}
-        fn set_blend_mode(&mut self, _: BlendMode) {}
-        fn draw_path(&mut self, path: &kurbo::BezPath, at: kurbo::Affine, _: &Paint<'_>, mode: &PathDrawMode) {
-            match mode {
-                PathDrawMode::Fill(_) => self.add((at * path.clone()).bounding_box()),
-                PathDrawMode::Stroke(props) => self.stroke(path, at, props),
-            }
-        }
-        fn push_clip_path(&mut self, clip: &ClipPath) {
-            self.clips.push(clip.path.bounding_box());
-        }
-        fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'_>>, _: BlendMode) {}
-        fn draw_glyph(&mut self, glyph: &Glyph<'_>, at: kurbo::Affine, own: kurbo::Affine, _: &Paint<'_>, mode: &GlyphDrawMode) {
-            let Glyph::Outline(glyph) = glyph else { return };
-            let outline = own * glyph.outline();
-            match mode {
-                _ if outline.elements().is_empty() => {}
-                GlyphDrawMode::Fill => self.add((at * outline).bounding_box()),
-                GlyphDrawMode::Stroke(props) => self.stroke(&outline, at, props),
-                GlyphDrawMode::Invisible => {}
-            }
-        }
-        // No case places a picture.
-        fn draw_image(&mut self, _: Image<'_, '_>, _: kurbo::Affine) {}
-        fn pop_clip_path(&mut self) {
-            self.clips.pop();
-        }
-        fn pop_transparency_group(&mut self) {}
-    }
-    let pdf = Pdf::new(pdf.to_vec()).expect("a PDF");
-    let cache = InterpreterCache::new();
-    let page = |page| {
-        let down = kurbo::Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, height]);
-        let mut ctx = Context::new(down, kurbo::Rect::new(-1e4, -1e4, 1e4, 1e4), &cache, pdf.xref(), InterpreterSettings::default());
-        let mut marks = Marks::default();
-        interpret_page(page, &mut ctx, &mut marks);
-        marks.marks
-    };
-    pdf.pages().iter().map(page).collect()
-}
-
-/// Whether one of `marks` shows in `area`, by more than rounding.
-fn shows_in(marks: &[Rect], area: Rect) -> bool {
-    marks.iter().map(|m| m.intersect(area)).any(|m| m.width() > 0.05 && m.height() > 0.05)
-}
-
-fn shape(doc: &mut Document, path: PathData) -> Item {
-    Item::new(ItemId(doc.alloc()), doc.default_layer(), Shape::Path, path)
-}
-
-fn filled(doc: &mut Document, rect: Rect) -> Item {
-    let mut item = shape(doc, shapes::rectangle(rect));
-    item.fill = Fill::swatch(INK);
-    item
-}
+use crate::blank_pages_support::{BLEED, HEIGHT, INK, PLACES, WIDTH, document, filled, outlines, pages, painted, shape, shows_in};
 
 fn add_text(doc: &mut Document, at: SpreadRef, rect: Rect, text: &str) -> (ItemId, StoryId) {
     doc.add_text_frame(at, rect, doc.default_layer(), text, ParaFormat::default()).unwrap()
@@ -135,10 +45,24 @@ fn anchor(doc: &mut Document, at: SpreadRef, rect: Rect, x_offset: f64) {
     doc.story_mut(story).unwrap().insert_object(0, AnchoredObject::new(child, position));
 }
 
+fn about(centre: Point, scale: f64) -> Affine {
+    Affine::translate(centre.to_vec2()) * Affine::scale(scale) * Affine::translate(-centre.to_vec2())
+}
+
+/// A stroked needle as large as `rect` once its own transform has made it `scale` times larger.
+fn stroked_small(doc: &mut Document, rect: Rect, scale: f64) -> Item {
+    let small = about(rect.center(), 1.0 / scale).transform_rect_bbox(rect);
+    let [_, _, (_, needle), _] = outlines(small);
+    let mut item = shape(doc, needle);
+    item.stroke = Stroke { swatch: INK.into(), weight: 4.0, miter_limit: 9.0, ..Stroke::default() };
+    item.xf = about(rect.center(), scale);
+    item
+}
+
 type Put = fn(&mut Document, SpreadRef, Rect);
 
 /// Kinds of object, each put on a spread with the given box.
-const OBJECTS: [(&str, Put); 15] = [
+const OBJECTS: [(&str, Put); 17] = [
     ("fill", |doc, at, rect| {
         let item = filled(doc, rect);
         doc.insert_item(at, item, None).unwrap();
@@ -196,11 +120,24 @@ const OBJECTS: [(&str, Put); 15] = [
         let table = Table::new(1, 1, 2, 0, 0, rect.width() + 20.0);
         doc.story_mut(story).unwrap().insert_table(0, table);
     }),
+    ("scaled object", |doc, at, rect| {
+        let item = stroked_small(doc, rect, 3.0);
+        doc.insert_item(at, item, None).unwrap();
+    }),
+    ("scaled group", |doc, at, rect| {
+        let mut group = shape(doc, shapes::rectangle(rect));
+        group.shape = Shape::Group;
+        group.xf = about(rect.center(), 2.0);
+        // Half the size in the group, and half of that in itself.
+        let half = about(rect.center(), 0.5).transform_rect_bbox(rect);
+        group.content = Content::Group { items: vec![Arc::new(stroked_small(doc, half, 2.0))] };
+        doc.insert_item(at, group, None).unwrap();
+    }),
     ("object anchored to the left", |doc, at, rect| anchor(doc, at, rect, -45.0)),
     ("object anchored to the right", |doc, at, rect| anchor(doc, at, rect, 45.0)),
 ];
 
-/// The strokes, each along four outlines: a box, wedges that point left and right, and a line.
+/// The strokes, each drawn along the four `outlines`.
 fn strokes() -> Vec<(&'static str, Stroke)> {
     let stroke = |weight: f64, align: StrokeAlign, kind: StrokeType| Stroke { swatch: INK.into(), weight, align, kind, ..Stroke::default() };
     use StrokeAlign::{Center, Inside, Outside};
@@ -216,32 +153,11 @@ fn strokes() -> Vec<(&'static str, Stroke)> {
         ("striped", stroke(12.0, Inside, StrokeType::ThickThin)),
         ("wavy", stroke(12.0, Center, StrokeType::Wavy)),
         ("hashed, gap colour", Stroke { gap_swatch: INK.into(), ..stroke(12.0, Outside, StrokeType::Hashed) }),
+        ("dashed, gap colour", Stroke { gap_swatch: INK.into(), ..stroke(8.0, Center, dashes()) }),
+        ("striped without bands", stroke(10.0, Outside, StrokeType::Stripes { bands: Vec::new() })),
         ("arrowheads", Stroke { start: Arrowhead::Triangle, end: Arrowhead::Barbed, ..stroke(5.0, Center, StrokeType::Solid) }),
     ]
 }
-
-fn outlines(r: Rect) -> [(&'static str, PathData); 4] {
-    let (middle, wedge) = (r.center().y, |points: [Point; 3]| PathData::single(SubPath::polyline(&points, true)));
-    [
-        ("box", shapes::rectangle(r)),
-        ("wedge to the left", wedge([Point::new(r.x1, r.y0), Point::new(r.x0, middle), Point::new(r.x1, r.y1)])),
-        ("wedge to the right", wedge([Point::new(r.x0, r.y0), Point::new(r.x1, middle), Point::new(r.x0, r.y1)])),
-        ("line", shapes::line(Point::new(r.x0, middle), Point::new(r.x1, middle))),
-    ]
-}
-
-/// Where an object lies on a spread of two pages, the spine at 200.
-const PLACES: [(&str, Rect); 9] = [
-    ("on the page", Rect::new(240.0, 60.0, 300.0, 100.0)),
-    ("on the facing page", Rect::new(60.0, 60.0, 120.0, 100.0)),
-    ("across the spine", Rect::new(160.0, 60.0, 240.0, 100.0)),
-    ("up to the spine", Rect::new(140.0, 60.0, 200.0, 100.0)),
-    ("just before the spine", Rect::new(182.0, 60.0, 196.0, 100.0)),
-    ("in the bleed", Rect::new(404.0, 60.0, 417.0, 100.0)),
-    ("above the page", Rect::new(240.0, -17.0, 300.0, -4.0)),
-    ("beyond the bleed, on the right", Rect::new(424.0, 40.0, 524.0, 98.0)),
-    ("beyond the bleed, on the left", Rect::new(-124.0, 40.0, -24.0, 98.0)),
-];
 
 /// A document with a spread of two pages for every case, after its first page: each kind of object
 /// at each place, on the spread itself and (`OBJECTS` only) on a parent page. Gives what lies on
@@ -249,10 +165,7 @@ const PLACES: [(&str, Rect); 9] = [
 fn corpus() -> (Document, Vec<(String, usize)>) {
     let strokes = strokes();
     let cases = PLACES.len() * (2 * OBJECTS.len() + 4 * strokes.len());
-    let new = NewDocument { width: WIDTH, height: HEIGHT, pages: 2 * cases + 1, facing_pages: true, bleed: [18.0; 4], ..Default::default() };
-    let mut doc = Document::new(&new);
-    doc.settings.blend_space = BlendSpace::Rgb;
-    doc.swatches.push(Swatch::color(INK, Color::rgb(0.8, 0.1, 0.1)));
+    let mut doc = document(cases);
     let mut names = Vec::new();
     for (at, (place, rect)) in PLACES.iter().enumerate() {
         for (kind, put) in OBJECTS {
@@ -283,18 +196,13 @@ fn corpus() -> (Document, Vec<(String, usize)>) {
     (doc, names)
 }
 
-/// The spread, the page on it and the case of every page but the first.
-fn pages(names: &[(String, usize)]) -> impl Iterator<Item = (usize, usize, usize, &(String, usize))> {
-    names.iter().enumerate().flat_map(|(i, name)| [0, 1].map(|pi| (2 * i + 1 + pi, i + 1, pi, name)))
-}
-
 #[test]
 fn a_blank_page_has_nothing_drawn_on_it() {
     let (doc, names) = corpus();
     let cache = Cache::new();
     let mut check = BlankCheck::new(&doc, &cache);
     let (mut blank, mut drawn) = (0, 0);
-    for (bleed, amount) in [(false, 0.0), (true, 18.0)] {
+    for (bleed, amount) in [(false, 0.0), (true, BLEED)] {
         let pdf = export_pdf(&doc, &cache, &PdfOptions { bleed, ..Default::default() }).unwrap();
         let marks = painted(&pdf, HEIGHT + 2.0 * amount);
         for (abs, si, pi, (name, place)) in pages(&names) {

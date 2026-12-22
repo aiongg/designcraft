@@ -398,10 +398,12 @@ fn refuse(app: &mut DesignApp, mut d: Dialog, spec: Option<&SectionSpec>, why: S
     Err(why)
 }
 
-/// The section whose parameter, or a member of it, the refusal `why` is about: commands name it in
-/// backquotes before any value, which could itself read like a parameter. `None` when it names none.
+/// The section whose parameter, or a member of it, the refusal `why` is about: after the command's own
+/// name, a refusal has it in backquotes before any value, which could itself read like a parameter.
+/// `None` when it names none.
 fn named_section(why: &str) -> Option<&'static SectionSpec> {
-    let key = why.split('`').nth(1)?.split('.').next()?;
+    let mut quoted = why.split('`').skip(1).step_by(2);
+    let key = quoted.find(|name| !["file.print", settings::COMMAND].contains(name))?.split('.').next()?;
     PRINT_SECTIONS.iter().find(|spec| spec.keys.contains(&key))
 }
 
