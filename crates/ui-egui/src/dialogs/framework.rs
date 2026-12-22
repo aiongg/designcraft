@@ -346,6 +346,8 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         crate::preflight_profile_dialog::ID => Some(crate::preflight_profile_dialog::FORM),
         crate::preflight_options_dialog::ID => Some(crate::preflight_options_dialog::FORM),
         crate::book_preflight::ID => Some(crate::book_preflight::FORM),
+        crate::preflight_output::ALERT => Some(crate::preflight_output::ALERT_FORM),
+        crate::preflight_output::ROW_LIMIT => Some(crate::preflight_output::ROW_LIMIT_FORM),
         _ => None,
     }
 }

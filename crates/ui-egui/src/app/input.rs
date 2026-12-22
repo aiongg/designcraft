@@ -71,7 +71,13 @@ impl DesignApp {
             // The board refused both catalogs: the frame has no app commands, and the UI's own controls still work.
             None => CommandInput::new(),
         };
-        let commands = with_framework_command_states(&self.ui, self.session.prefs.preflight.enable_for_all, |states| commands.states(states));
+        let options = &self.session.prefs.preflight;
+        let preflight = PreflightChecks {
+            for_all: options.enable_for_all,
+            before_output: options.check_before_output,
+            document: self.session.active().is_some(),
+        };
+        let commands = with_framework_command_states(&self.ui, preflight, |states| commands.states(states));
         FrameInput::new(self.root_env()).host(crate::framework_host::host(&self.ui.language)).commands(commands)
     }
 
@@ -393,15 +399,27 @@ const APP_DISPATCHED: &[(&str, &str)] = &[
     (crate::panels::preflight::OPTIONS_COMMAND, "Preflight"),
     (crate::panels::preflight::PROFILES_COMMAND, "Preflight"),
     (crate::panels::preflight::FOR_ALL_COMMAND, "Preflight"),
+    (crate::panels::preflight::ROW_LIMIT_COMMAND, "Preflight"),
+    (crate::panels::preflight::REPORT_COMMAND, "Preflight"),
+    (crate::panels::preflight::BEFORE_OUTPUT_COMMAND, "Preflight"),
 ];
 
+/// What the Preflight panel's menu shows of the options, and whether a document is open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PreflightChecks {
+    for_all: bool,
+    before_output: bool,
+    document: bool,
+}
+
 /// Runs `with` on the state of the board's commands for this frame: the Special Characters view that is on is checked,
-/// so is Enable Preflight for All Documents while it is on,
+/// so are Enable Preflight for All Documents and Check Before Export, Print And Package while they are on, Save Report
+/// needs a document,
 /// and the Paragraph panel menu's rows have their labels, checks and enabled states. The same `Tracked` every frame
 /// while these hold, so the framework reads the states again only when one changes.
 fn with_framework_command_states<R>(
     ui: &crate::state::UiState,
-    preflight_for_all: bool,
+    preflight: PreflightChecks,
     with: impl FnOnce(&craft_ui_widgets::contract::Tracked<craft_ui_widgets::runtime::commands::CommandStates>) -> R,
 ) -> R {
     use craft_keymap::CommandRef;
@@ -409,9 +427,9 @@ fn with_framework_command_states<R>(
     use craft_ui_widgets::runtime::commands::{CommandState, CommandStates};
     use std::sync::{Mutex, PoisonError};
     type Paragraph = Option<Vec<Vec<crate::panels::properties::paragraph_menu::MenuEntry>>>;
-    static HELD: Mutex<Option<((bool, bool), Paragraph, Tracked<CommandStates>)>> = Mutex::new(None);
+    static HELD: Mutex<Option<((bool, PreflightChecks), Paragraph, Tracked<CommandStates>)>> = Mutex::new(None);
     let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
-    let checks = (ui.special_characters_grid, preflight_for_all);
+    let checks = (ui.special_characters_grid, preflight);
     if let Some((held_checks, paragraph, states)) = held.as_ref()
         && *held_checks == checks
         && *paragraph == ui.paragraph_menu
@@ -423,7 +441,10 @@ fn with_framework_command_states<R>(
         let command = CommandRef::with_params(crate::panels::special_characters::VIEW_COMMAND, serde_json::json!({ "view": view }));
         states.set(command, CommandState::new().checked(ui.special_characters_grid == grid));
     }
-    states.set(crate::panels::preflight::menu_command(crate::panels::preflight::FOR_ALL_COMMAND), CommandState::new().checked(preflight_for_all));
+    use crate::panels::preflight::{BEFORE_OUTPUT_COMMAND, FOR_ALL_COMMAND, REPORT_COMMAND, menu_command};
+    states.set(menu_command(FOR_ALL_COMMAND), CommandState::new().checked(preflight.for_all));
+    states.set(menu_command(BEFORE_OUTPUT_COMMAND), CommandState::new().checked(preflight.before_output));
+    states.set(menu_command(REPORT_COMMAND), CommandState::new().enabled(preflight.document));
     if let Some(menu) = &ui.paragraph_menu {
         crate::panels::properties::paragraph_menu::set_menu_states(menu, &mut states);
     }
