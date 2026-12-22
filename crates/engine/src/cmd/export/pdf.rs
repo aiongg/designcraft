@@ -224,9 +224,12 @@ fn warned_pages(d: &designcraft_doc::Document, p: &Value) -> Result<Option<Vec<u
 
 pub(super) fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
     let p = &super::settings::effective_params(s, "file.exportPdf", designcraft_doc::OutputKind::PdfExport, p)?;
-    let mut r = pdf_export(s, p)?;
-    r.warnings.extend(content_warnings(&s.doc()?.doc, &s.cache, p)?);
-    r.warnings.extend(crate::cmd::buttons::export_warnings(&s.doc()?.doc, designcraft_doc::ExportTarget::Pdf));
+    if p.get("background").and_then(Value::as_bool) == Some(true) {
+        return crate::export_job::start_pdf(s, p);
+    }
+    let doc = s.doc()?.doc.clone();
+    let cache = s.cache.clone();
+    let r = pdf_export_report_with_progress(&doc, &cache, p, &mut |_| {}, &|| false)?;
     match str_param(p, "path") {
         Some(path) => {
             write_file(path, &r.bytes)?;
@@ -234,6 +237,25 @@ pub(super) fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
         }
         None => Ok(json!({"base64": crate::cmd::base64_encode(&r.bytes), "bytes": r.bytes.len(), "pages": r.pages, "warnings": r.warnings})),
     }
+}
+
+/// The PDF `file.exportPdf` writes for `p`, with its warnings: the print PDF
+/// ([`pdf_report`]) with its view options, timings and transitions, plus the overset text the
+/// exported pages have no room for. It needs no session, so a background export can run it.
+pub(crate) fn pdf_export_report_with_progress(
+    doc: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    p: &Value,
+    progress: &mut dyn FnMut(designcraft_pdf::ExportProgress),
+    should_cancel: &dyn Fn() -> bool,
+) -> Result<designcraft_pdf::ExportReport> {
+    let mut r = pdf_report_with_progress(doc, cache, p, progress, should_cancel)?;
+    if should_cancel() {
+        return Err(EngineError::Other("export cancelled".into()));
+    }
+    r.warnings.extend(content_warnings(doc, cache, p)?);
+    r.warnings.extend(crate::cmd::buttons::export_warnings(doc, designcraft_doc::ExportTarget::Pdf));
+    Ok(r)
 }
 
 /// Transparency Flattener presets (`flatten`): High / Medium / Low Resolution, or a ppi.
@@ -345,18 +367,56 @@ pub(crate) fn print_pdf(
     opts: &PdfOptions,
     ppi: Option<f64>,
 ) -> Result<designcraft_pdf::ExportReport> {
+    print_pdf_with_progress(d, cache, opts, ppi, &mut |_| {}, &|| false)
+}
+
+/// [`print_pdf`], reporting progress as it flattens transparency, rasterizes soft effects and
+/// writes the sheets.
+pub(crate) fn print_pdf_with_progress(
+    d: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    opts: &PdfOptions,
+    ppi: Option<f64>,
+    progress: &mut dyn FnMut(designcraft_pdf::ExportProgress),
+    should_cancel: &dyn Fn() -> bool,
+) -> Result<designcraft_pdf::ExportReport> {
+    use designcraft_pdf::ExportProgress;
     // PDF/X-1a: craft-prepress flattens the PDF in its inks; `ppi` sets its resolution.
     let x1a = opts.standard == Standard::PdfX1a;
     let mut opts = opts.clone();
     if x1a {
         opts.flatten_dpi = ppi.unwrap_or(300.0) as f32;
     }
-    let flattened = if x1a { None } else { ppi.map(|ppi| flatten(d, cache, ppi)) };
+    // A cancel is honoured before each expensive stage, not only inside the sheet loop: on a
+    // large document flattening and rasterizing take long enough that the interface would
+    // otherwise keep the document frozen for work the user has already stopped.
+    let cancelled = || Err(EngineError::Other(designcraft_pdf::PdfError::Cancelled.to_string()));
+    if should_cancel() {
+        return cancelled();
+    }
+    let flattened = if x1a {
+        None
+    } else {
+        ppi.map(|ppi| {
+            progress(ExportProgress::phase("flattening"));
+            flatten(d, cache, ppi)
+        })
+    };
+    if should_cancel() {
+        return cancelled();
+    }
     let covered: &[super::flatten::Covered] = flattened.as_ref().map_or(&[], |f| &f.2);
     let base: &designcraft_doc::Document = flattened.as_ref().map_or(d, |f| &f.0);
+    progress(ExportProgress::phase("rasterizing"));
     let (layered, layer_count) = if opts.standard == Standard::PdfA2b { rasterize_layered(base)? } else { (None, 0) };
+    if should_cancel() {
+        return cancelled();
+    }
     let base2: &designcraft_doc::Document = layered.as_ref().unwrap_or(base);
     let shadows = if x1a { shadow_masks(base2, cache, f64::from(opts.flatten_dpi)) } else { Default::default() };
+    if should_cancel() {
+        return cancelled();
+    }
     let (fx_doc, fx_count) = rasterize_effects(base2, cache, &shadows);
     let interactive_fx = interactive_effects_kept(base2, &shadows);
     let undecodable = if fx_count > 0 { undecodable_in_effects(base2, &shadows) } else { Vec::new() };
@@ -365,7 +425,8 @@ pub(crate) fn print_pdf(
     let doc: &designcraft_doc::Document = fx_doc.as_ref().unwrap_or(base2);
     let boxed = crate::cmd::interchange::with_pdf_boxes(doc);
     let doc: &designcraft_doc::Document = &boxed;
-    let mut r = designcraft_pdf::export_pdf_with_report(doc, cache, opts).map_err(|e| EngineError::Other(e.to_string()))?;
+    let mut r = designcraft_pdf::export_pdf_with_report_progress_cancel(doc, cache, opts, progress, should_cancel)
+        .map_err(|e| EngineError::Other(e.to_string()))?;
     // Flattening and effect rasterization replace placements (and drop their layer choice), so
     // warn when the exported document has fewer placements with one than the source. A flattened
     // image also shows what it covers at the PDF's default layers, even where the copy keeps the
@@ -426,10 +487,21 @@ pub(crate) fn pdf_export(s: &Session, p: &Value) -> Result<designcraft_pdf::Expo
 
 /// [`pdf_export`] of `doc`: `file.package` writes its PDF of the packaged copy with it.
 pub(crate) fn pdf_report(doc: &designcraft_doc::Document, cache: &designcraft_compose::Cache, p: &Value) -> Result<designcraft_pdf::ExportReport> {
+    pdf_report_with_progress(doc, cache, p, &mut |_| {}, &|| false)
+}
+
+/// [`pdf_report`], reporting progress as it writes.
+pub(crate) fn pdf_report_with_progress(
+    doc: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    p: &Value,
+    progress: &mut dyn FnMut(designcraft_pdf::ExportProgress),
+    should_cancel: &dyn Fn() -> bool,
+) -> Result<designcraft_pdf::ExportReport> {
     let opts = options(p, doc.page_count())?;
     let ppi = flatten_ppi("file.exportPdf", p)?;
     let (cat, dest) = view_options("file.exportPdf", p)?;
-    let mut r = print_pdf(doc, cache, &opts, ppi)?;
+    let mut r = print_pdf_with_progress(doc, cache, &opts, ppi, progress, should_cancel)?;
     let spreads = designcraft_pdf::sheet_spreads(doc, &opts);
     let mut cat = cat;
     if let Some(dest) = dest
