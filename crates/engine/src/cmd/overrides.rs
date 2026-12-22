@@ -10,6 +10,7 @@ use super::{CommandSpec, bad, cmd, has_doc, has_selection};
 use crate::{Result, Session};
 
 mod allow;
+mod copies;
 
 /// The parent item override commands: allow, override, remove local overrides, detach.
 pub fn specs() -> Vec<CommandSpec> {
@@ -28,7 +29,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Override All Parent Page Items",
             ["Layout", "Pages"],
             Some("Cmd+Alt+Shift+L"),
-            "{page (0-based), ids?: parent items (default: all that show on the page)} → {ids} the page's editable copies",
+            "{page (0-based) | pages: [0-based] (every page of their spreads), ids?: parent items (default: all visible ones that show there)} → {ids: the editable copies, skipped?: how many parent items don't allow overrides} — the other visible frames of a text frame's thread on the spread come along and stay threaded",
             has_doc,
             override_items
         ),
@@ -53,17 +54,37 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-fn page_param(s: &Session, p: &Value, cmd: &str) -> Result<usize> {
-    let d = &s.doc()?.doc;
-    let page = p.get("page").and_then(Value::as_u64).map(|v| v as usize).or_else(|| {
-        let st = s.active()?;
-        st.selection.items.first().and_then(|i| st.doc.page_of_item(*i))
-    });
-    let page = page.unwrap_or(0);
-    if page >= d.page_count() {
-        return Err(bad(cmd, format!("no page {page}")));
+const OVERRIDE: &str = "layout.overrideParentItems";
+
+/// The pages a command names, 0-based: `page` alone, or every page of the spreads that hold one of `pages`. Without
+/// either, the page of the selected object, else the first.
+fn pages_param(s: &Session, p: &Value, cmd: &str) -> Result<Vec<usize>> {
+    let st = s.doc()?;
+    let d = &st.doc;
+    let index = |v: &Value| v.as_u64().and_then(|n| usize::try_from(n).ok());
+    let exists = |page: usize| if page < d.page_count() { Ok(page) } else { Err(bad(cmd, format!("no page {page}"))) };
+    let page = p.get("page").filter(|v| !v.is_null());
+    let Some(pages) = p.get("pages").filter(|v| !v.is_null()) else {
+        let page = match page {
+            Some(v) => index(v).ok_or_else(|| bad(cmd, format!("`page` is a page index, not {v}")))?,
+            None => st.selection.items.first().and_then(|i| d.page_of_item(*i)).unwrap_or(0),
+        };
+        return Ok(vec![exists(page)?]);
+    };
+    if page.is_some() {
+        return Err(bad(cmd, "give `page` or `pages`, not both"));
     }
-    Ok(page)
+    let listed = pages.as_array().filter(|a| !a.is_empty()).ok_or_else(|| bad(cmd, "`pages` is a list of page indexes"))?;
+    let mut spreads = std::collections::BTreeSet::new();
+    for v in listed {
+        let page = exists(index(v).ok_or_else(|| bad(cmd, format!("`pages` lists page indexes, not {v}")))?)?;
+        spreads.extend(d.page_loc(page).map(|(si, _)| si));
+    }
+    let of = |si: &usize| {
+        let first = d.first_page_of_spread(*si);
+        first..first.saturating_add(d.spreads.get(*si).map_or(0, |sp| sp.pages.len()))
+    };
+    Ok(spreads.iter().flat_map(of).collect())
 }
 
 /// The parent items that show on a document page (its parent's and that parent's bases', back to
@@ -80,47 +101,39 @@ pub(crate) fn parent_items(d: &Document, page: usize) -> Option<Vec<(ItemId, Vec
 
 /// Put local copies of `picked` (from [`parent_items`]) on document page `page`, each hiding the
 /// parent item it overrides there. Returns the copies, in the order of `picked`. Take the items of
-/// one page together: copied form fields keep the names they share.
+/// one page together: copied form fields keep the names they share, and threads stay together.
 pub(crate) fn override_on_page(d: &mut Document, page: usize, picked: &[(ItemId, Vec2)]) -> Result<Vec<ItemId>> {
-    let (si, pi) = d.page_loc(page).ok_or_else(|| bad("layout.overrideParentItems", "no such page"))?;
-    let src = d.clone();
-    // Copies on the document spread (stories and images come along), base parents' first.
-    let mut new = Vec::new();
-    let ids: Vec<ItemId> = picked.iter().map(|(i, _)| *i).collect();
-    let mut names = super::object::CopiedFieldNames::excluding(&ids);
-    for (id, off) in picked {
-        let copy = super::object::duplicate_from_sharing_names(d, &src, &[*id], SpreadRef::Doc(si), *off, &mut names)?;
-        if let Some(nid) = copy.first() {
-            if let Some(it) = d.item_mut(*nid) {
-                it.overrides = Some(*id);
-            }
-            new.push(*nid);
-        }
-    }
-    let pg = &mut std::sync::Arc::make_mut(&mut d.spreads[si]).pages[pi];
-    pg.overridden.extend(ids);
-    Ok(new)
+    let (si, pi) = d.page_loc(page).ok_or_else(|| bad(OVERRIDE, "no such page"))?;
+    let picked: Vec<_> = picked.iter().map(|(id, off)| (pi, *id, *off)).collect();
+    copies::copy_set(d, si, &picked)
 }
 
-/// `layout.overrideParentItems`: local copies on the page of the parent items it shows (all, or
+/// `layout.overrideParentItems`: local copies of the parent items the pages show (all visible ones, or
 /// those in `ids`), each hiding the item it overrides.
 fn override_items(s: &mut Session, p: &Value) -> Result<Value> {
-    let page = page_param(s, p, "layout.overrideParentItems")?;
-    let wanted = allow::ids_of("layout.overrideParentItems", p)?;
-    let refused = allow::parent_items_that(&s.doc()?.doc, false);
+    let pages = pages_param(s, p, OVERRIDE)?;
+    let wanted = allow::ids_of(OVERRIDE, p)?;
+    let d = &s.doc()?.doc;
+    let refused = allow::parent_items_that(d, false);
     if let Some(id) = wanted.iter().flatten().find(|id| refused.contains(id)) {
-        return Err(bad("layout.overrideParentItems", format!("item {} doesn't allow overrides", id.0)));
+        return Err(bad(OVERRIDE, format!("item {} doesn't allow overrides", id.0)));
+    }
+    if pages.iter().all(|page| parent_items(d, *page).is_none()) {
+        return Err(bad(OVERRIDE, if p.get("pages").is_some() { "the pages have no parent" } else { "the page has no parent" }));
+    }
+    let plan = copies::Plan::new(d, &pages, wanted.as_deref());
+    let mut out = json!({"ids": []});
+    if plan.skipped > 0 {
+        out["skipped"] = json!(plan.skipped);
+    }
+    if plan.is_empty() {
+        return Ok(out);
     }
     s.edit(|d, sel| {
-        let all = parent_items(d, page).ok_or_else(|| bad("layout.overrideParentItems", "the page has no parent"))?;
-        let picked: Vec<(ItemId, Vec2)> =
-            all.into_iter().filter(|(i, _)| !refused.contains(i) && wanted.as_ref().is_none_or(|w| w.contains(i))).collect();
-        if picked.is_empty() {
-            return Ok(json!({"ids": []}));
-        }
-        let new = override_on_page(d, page, &picked)?;
-        *sel = designcraft_doc::Selection::items(new.clone());
-        Ok(json!({"ids": new.iter().map(|i| i.0).collect::<Vec<_>>()}))
+        let (all, asked) = plan.copy(d)?;
+        *sel = designcraft_doc::Selection::items(asked);
+        out["ids"] = json!(all.iter().map(|i| i.0).collect::<Vec<_>>());
+        Ok(out)
     })
 }
 
@@ -131,7 +144,7 @@ fn overriding(d: &Document, page: usize) -> Vec<ItemId> {
 }
 
 fn remove_overrides(s: &mut Session, p: &Value) -> Result<Value> {
-    let page = page_param(s, p, "layout.removeOverrides")?;
+    let page = pages_param(s, p, "layout.removeOverrides")?.first().copied().unwrap_or(0);
     s.edit(|d, sel| {
         let ids = overriding(d, page);
         for id in &ids {
@@ -146,7 +159,7 @@ fn remove_overrides(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn detach_all(s: &mut Session, p: &Value) -> Result<Value> {
-    let page = page_param(s, p, "layout.detachAll")?;
+    let page = pages_param(s, p, "layout.detachAll")?.first().copied().unwrap_or(0);
     s.edit(|d, _| {
         let ids = overriding(d, page);
         for id in &ids {

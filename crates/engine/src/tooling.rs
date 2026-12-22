@@ -232,6 +232,17 @@ impl Session {
         }
     }
 
+    /// The caret at canvas point `p` in the selected object, when that is one text frame.
+    fn place_caret_in_override(&mut self, p: designcraft_geom::Point) -> Result<()> {
+        let Some(st) = self.active() else { return Ok(()) };
+        let [id] = st.selection.items[..] else { return Ok(()) };
+        if !st.doc.item(id).is_some_and(|it| it.is_text_frame()) {
+            return Ok(());
+        }
+        let Some((_, at)) = st.canvas_layout().spread_at(p) else { return Ok(()) };
+        self.execute("text.placeCaret", &json!({"frame": id.0, "point": [at.x, at.y]})).map(|_| ())
+    }
+
     /// Which selection tool a Cmd-held press borrows while another tool is chosen: whichever of
     /// Selection and Direct Selection was chosen last. None for the selection tools themselves,
     /// Hand, Zoom and a loaded place cursor, where Cmd means something else or nothing.
@@ -261,7 +272,14 @@ impl Session {
             self.temp_tool = Some(designcraft_tools::create(id));
         }
         let actions = self.with_ctx(view, |s, cx| s.gesture_tool().pointer(cx, ev)).unwrap_or_default();
+        // Cmd+Shift-click with the Type tool, which borrows a selection tool for it: typing goes on in the copy.
+        let typing = self.temp_tool.is_some()
+            && self.tool.id() == "type"
+            && matches!(actions.as_slice(), [Action::Exec(cmd, _)] if cmd == "layout.overrideParentItems");
         let r = self.run_actions(actions);
+        if typing && r.is_ok() {
+            self.place_caret_in_override(ev.pos)?;
+        }
         if ev.kind == PointerKind::Up && self.temp_tool.as_ref().is_some_and(|t| !t.busy()) {
             self.temp_tool = None;
         }
