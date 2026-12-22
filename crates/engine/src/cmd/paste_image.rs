@@ -505,7 +505,7 @@ mod tests {
             (json!({"base64": ok, "at": [1]}), "`at` must be [x, y]"),
             (json!({"base64": ok, "spread": 9}), "no such spread"),
             (json!({"base64": ok, "prefer": "svg"}), "`prefer` must be"),
-            (json!({"files": []}), "between 1 and 1000 files"),
+            (json!({"files": []}), "files at a time"),
             (json!({"files": ["a.png", 3]}), "`files` must be a list of file paths"),
             (json!({"files": ["a.png"], "base64": ok}), "not both"),
         ] {
