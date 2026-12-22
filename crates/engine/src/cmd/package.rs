@@ -518,9 +518,7 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
     let links = s.execute("links.list", &json!({}))?;
     let pre = s.execute("preflight.run", &json!({})).unwrap_or(Value::Null);
     let mut d = s.doc()?.doc.clone();
-    if d.preflight_state != s.doc()?.preflight.stored {
-        s.doc()?.preflight.stamp(std::sync::Arc::make_mut(&mut d));
-    }
+    s.doc()?.preflight.stamp_shared(&mut d);
     let links_dir = root.child(LINKS_FOLDER)?;
     let (packed, mut files, mut warnings) = write_links(&d, &root, &links_dir, None, Some(LINKS_FOLDER))?;
     warnings.extend(preflight);

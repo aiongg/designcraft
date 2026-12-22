@@ -135,7 +135,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("app.menus", "Menus…", None, "{} — show or hide menu items"),
     ("window.hideMenuItem", "Hide Menu Item", None, "{item: \"Menu/Label\", hidden?: bool}"),
     ("edit.dynamicSpelling", "Dynamic Spelling", None, "{on?: bool} — underline misspelled words on the canvas"),
-    ("preflight.live", "Live Preflight", None, "{on?: bool (default: toggle)} — run live preflight checks in the background"),
+    (
+        "app.preflightForAll",
+        "Enable Preflight for All Documents",
+        None,
+        "{on?: bool (default: toggle)} — whether documents opened or created from now on are checked while they are edited (`preflight.options` enableForAll)",
+    ),
     (
         "app.language",
         "Interface Language",
@@ -515,6 +520,19 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("app.assignProfiles", "Assign Profiles…", None, "{} — tag the document with RGB and CMYK profiles and intents"),
     ("app.imageColorSettings", "Image Color Settings…", None, "{} — source profile and rendering intent of the selected placed images"),
     ("app.inkManager", "Ink Manager…", None, "{} — open the Ink Manager: each ink's plate output, neutral density and conversion to process"),
+    ("app.defineProfiles", "Define Profiles…", None, "{select?: name} — the preset manager on the preflight profiles"),
+    (
+        "app.editPreflightProfile",
+        "Edit Preflight Profile…",
+        None,
+        "{name?} — the Preflight Profile Editor on that user profile, on a copy of that built-in or the document's profile, or on a new profile",
+    ),
+    (
+        "app.preflightOptions",
+        "Preflight Options…",
+        None,
+        "{} — the working profile, the profile documents open with and which objects are checked (preflight.options)",
+    ),
     (
         "view.separations",
         "Separations Preview",

@@ -64,7 +64,8 @@ impl Registration {
             parts.push("fill");
         }
         let stroke = &it.stroke;
-        if stroke.weight > 0.0 && rules::printed_weight(it, xf) > self.strokes_up_to {
+        // Under uneven scaling, its thickest lines count.
+        if stroke.weight > 0.0 && stroke.weight * rules::scales(xf).1 > self.strokes_up_to {
             if self.is(&stroke.swatch) {
                 parts.push("stroke");
             }

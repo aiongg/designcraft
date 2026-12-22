@@ -502,6 +502,11 @@ fn hostile_preset_files_change_nothing() {
         ("deep.json", deep.into_bytes(), None),
         ("big.json", big, None),
         ("bad\u{7}name.json", good.clone(), None),
+        (
+            "deep-profile.json",
+            format!(r#"{{"format":"preflight","version":1,"links":{}{}}}"#, "[".repeat(10_000), "]".repeat(10_000)).into_bytes(),
+            None,
+        ),
     ];
     let before = every_preset(&mut s);
     for (name, bytes, kind) in cases {

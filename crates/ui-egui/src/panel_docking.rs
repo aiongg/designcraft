@@ -1484,13 +1484,14 @@ impl DockPanels<String> for PanelContent<'_> {
             .show(ui, |ui, _| crate::dock::panel_body(app, ui, panel));
     }
 
-    /// The panels' own rows in their menu, ahead of the dock's: the Special Characters panel's List and Grid, and the
-    /// Paragraph panel's menu. The Paragraph rows are those read at the start of the frame, whose states the board has;
+    /// The panels' own rows in their menu, ahead of the dock's: the Special Characters panel's List and Grid, the
+    /// Preflight panel's options and profiles, and the Paragraph panel's menu. The Paragraph rows are those read at the start of the frame, whose states the board has;
     /// when the last pass did not ask for them, they are read here, and the next frame puts their states on the board.
     fn panel_rows(&mut self, panel: &String) -> Vec<craft_ui_widgets::menu::PanelRow> {
         use crate::panels::properties::paragraph_menu;
         match panel.as_str() {
             "specialCharacters" => crate::panels::special_characters::menu_rows(),
+            "preflight" => crate::panels::preflight::menu_rows(),
             "paragraph" => {
                 self.app.ui.paragraph_menu_asked = true;
                 let menu = match &self.app.ui.paragraph_menu {

@@ -404,15 +404,15 @@ pub fn text_attrs(app: &mut DesignApp) -> Option<Value> {
     if v.is_null() { None } else { Some(serde_json::to_value(v).ok()?) }
 }
 
-/// Count the preflight errors last found for the active document: `None` when live preflight is
-/// off or until its first check ends, and 0 with no document open while live preflight is on.
+/// Count the preflight errors last found for the active document: `None` when it is not checked
+/// while it is edited or until its first check ends, and 0 with no document open.
 pub fn preflight_errors(app: &mut DesignApp, ctx: &egui::Context) -> Option<usize> {
-    if !app.ui.live_preflight {
+    if !crate::preflight_worker::live(app) {
         app.preflight.stop();
         return None;
     }
     match crate::preflight_worker::issues(app, ctx) {
-        Some(issues) => Some(issues.iter().filter(|i| i.severity == "error").count()),
+        Some(issues) => Some(issues.iter().filter(|i| i.is_error()).count()),
         None => app.session.active().is_none().then_some(0),
     }
 }
