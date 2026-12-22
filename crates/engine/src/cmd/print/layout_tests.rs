@@ -1,6 +1,7 @@
 //! `file.printLayout` against the PDFs `file.print` sends.
 
-use designcraft_geom::Rect;
+use designcraft_geom::{Affine, Point, Rect};
+use hayro_syntax::content::ops::TypedInstruction;
 use hayro_syntax::object::Rect as PdfRect;
 use serde_json::{Value, json};
 
@@ -99,6 +100,19 @@ impl OnPaper {
         Rect::new(left, top, self.size[0] - right, self.size[1] - bottom)
     }
 
+    /// The paper as a page of the size of `media` lies on it: a landscape page on portrait paper, or the other way round,
+    /// makes the printer turn it a quarter.
+    fn under(self, media: Rect) -> Self {
+        let ([w, h], [left, top, right, bottom]) = (self.size, self.edges.unwrap_or_default());
+        if (media.x1 > media.y1) == (w > h) {
+            return self;
+        }
+        // The top of a landscape page lies at the left edge of portrait paper, the top of a portrait page at the right edge of
+        // landscape paper.
+        let edges = if h > w { [bottom, left, top, right] } else { [top, right, bottom, left] };
+        Self { size: [h, w], edges: self.edges.map(|_| edges), ..self }
+    }
+
     fn all() -> Vec<Self> {
         let mut out = Vec::new();
         for size in [[612.0, 792.0], [1191.0, 842.0], [200.0, 300.0]] {
@@ -184,6 +198,7 @@ fn the_layout_is_the_sent_pdf_on_its_paper() {
                 let layout = s.execute("file.printLayout", &p).unwrap();
                 assert_eq!(layout["sheetCount"], sent.len(), "{context}");
                 let sheet = &layout["sheets"][0];
+                let on = on.under(sent[shown][0]);
                 for key in ["marks", "slug"] {
                     assert_eq!(sheet[key].is_null(), job[key] == json!(false), "{key} of {context}");
                 }
@@ -241,6 +256,12 @@ fn the_layout_counts_the_sheets_of_the_job() {
         json!({"pages": "2-3"}),
         json!({"scaling": "huge"}),
         json!({"colorMode": "cmyk", "asBitmap": true}),
+        json!({"paper": {"size": "a5"}, "scaling": "exact", "tile": {"mode": "auto", "overlap": 9}, "scale": {"width": 300}}),
+        json!({"paper": {"size": "a5"}, "scaling": "exact", "tile": {"mode": "auto", "overlap": 300}}),
+        json!({"paper": {"size": "foolscap"}}),
+        json!({"scaling": "exact", "tile": {"mode": "auto"}}),
+        json!({"thumbnails": {"perSheet": 4}}),
+        json!({"thumbnails": {"perSheet": 3}}),
     ];
     let mut refused = 0;
     for choice in &choices {
@@ -258,7 +279,7 @@ fn the_layout_counts_the_sheets_of_the_job() {
             p["dryRun"] = json!(true);
             match (layout, s.execute("file.print", &p)) {
                 (Ok(layout), Ok(job)) => {
-                    assert_eq!(layout["sheetCount"], job["pages"], "{p}");
+                    assert_eq!(layout["sheetCount"], job["sheets"], "{p}");
                     assert_eq!(layout["skippedHidden"], job["skippedHidden"], "{p}");
                 }
                 (Err(layout), Err(job)) => {
@@ -310,4 +331,137 @@ fn the_layout_survives_hostile_numbers() {
     // A long range that names each page many times prints it once.
     let every = (0..10_000).map(|n| (n % 3 + 1).to_string()).collect::<Vec<_>>().join(",");
     assert_eq!(s.execute("file.printLayout", &json!({"pages": every})).unwrap()["sheetCount"], 3);
+}
+
+/// The size of each sheet of `pdf`, and the pages drawn on it: where the whole page would be, and the part of the sheet it
+/// shows in. Y down from the sheet's top left corner.
+fn placements(pdf: &[u8]) -> Vec<([f64; 2], Vec<(Rect, Rect)>)> {
+    let parsed = hayro_syntax::Pdf::new(pdf.to_vec()).unwrap();
+    let mut out = Vec::new();
+    for page in parsed.pages().iter() {
+        let media = page.raw().get::<PdfRect>(b"MediaBox".as_slice()).unwrap();
+        let (width, height) = (media.x1 - media.x0, media.y1 - media.y0);
+        let turn_over = Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, height]);
+        let xobjects = page.resources().x_objects.clone();
+        let (mut at, mut clip) = (Affine::IDENTITY, Rect::new(0.0, 0.0, width, height));
+        let (mut kept, mut path, mut drawn) = (Vec::new(), Vec::<Point>::new(), Vec::new());
+        let mut ops = page.typed_operations();
+        while let Some(op) = ops.next() {
+            match op {
+                TypedInstruction::SaveState(_) => kept.push((at, clip)),
+                TypedInstruction::RestoreState(_) => (at, clip) = kept.pop().unwrap(),
+                TypedInstruction::Transform(m) => at *= Affine::new([m.0, m.1, m.2, m.3, m.4, m.5].map(|n| n.as_f64())),
+                TypedInstruction::MoveTo(p) => path.push(at * Point::new(p.0.as_f64(), p.1.as_f64())),
+                TypedInstruction::LineTo(p) => path.push(at * Point::new(p.0.as_f64(), p.1.as_f64())),
+                TypedInstruction::RectPath(r) => {
+                    let [x, y, w, h] = [r.0, r.1, r.2, r.3].map(|n| n.as_f64());
+                    path.extend([at * Point::new(x, y), at * Point::new(x + w, y + h)]);
+                }
+                TypedInstruction::ClipNonZero(_) => {
+                    let first = Rect::from_points(path[0], path[0]);
+                    clip = clip.intersect(path.iter().fold(first, |all, p| all.union_pt(*p)));
+                }
+                TypedInstruction::EndPath(_) | TypedInstruction::StrokePath(_) | TypedInstruction::CloseAndStrokePath(_) => path.clear(),
+                TypedInstruction::XObject(name) => {
+                    let form = xobjects.get::<hayro_syntax::object::Stream>(name.0).unwrap();
+                    let shown = form.dict().get::<PdfRect>(b"BBox".as_slice()).unwrap();
+                    let whole = (turn_over * at).transform_rect_bbox(Rect::new(shown.x0, shown.y0, shown.x1, shown.y1));
+                    drawn.push((whole, turn_over.transform_rect_bbox(clip)));
+                }
+                _ => {}
+            }
+        }
+        out.push(([width, height], drawn));
+    }
+    out
+}
+
+/// The PDFs of the jobs `p` prints, one after another.
+fn sent(s: &mut Session, p: &Value) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    print_with(s, p, |pdf, _| {
+        out.push(pdf.to_vec());
+        Ok(String::new())
+    })
+    .unwrap();
+    out
+}
+
+/// Paper, orientation, scale, position, tiles and thumbnails: each sheet the layout lists is the sheet the job sends, with
+/// the page's boxes where the PDF draws them, and the page seen through the same window.
+#[test]
+fn the_layout_is_the_sheets_the_job_sends() {
+    let papers = [
+        json!({"size": "a4"}),
+        json!({"size": "custom", "width": 300, "offset": 20, "gap": 12, "transverse": true}),
+        json!({"size": "custom"}),
+        Value::Null,
+    ];
+    let ways = [
+        json!({"scaling": "shrinkToFit"}),
+        json!({"scaling": "exact", "position": "topLeft"}),
+        json!({"scale": {"width": 150, "height": 60}, "position": "centerHorizontally"}),
+        json!({"scaling": "exact", "tile": {"mode": "auto", "overlap": 20}}),
+        json!({"scale": {"width": 200, "height": 200}, "tile": {"mode": "autoJustified", "overlap": 10}}),
+        json!({"scaling": "exact", "tile": {"mode": "manual"}, "tileZeroPoint": [40, -10]}),
+        json!({"thumbnails": {"perSheet": 4}, "pagesPerJob": 3, "copies": 1}),
+    ];
+    let looks = [
+        json!({"bleed": true}),
+        json!({"marks": {"crop": true}, "spreads": true, "orientation": "reverseLandscape"}),
+        json!({"bleed": true, "colorMode": "gray", "flip": "horizontal", "orientation": "portrait", "pages": "2-3"}),
+    ];
+    let mut s = session((420.0, 595.0), 5, true);
+    let (mut tiles, mut thumbnails) = (0, 0);
+    let mut cases = Vec::new();
+    for (at, paper) in papers.iter().enumerate() {
+        for way in &ways {
+            // Grey pages are drawn, which takes long: one paper is enough for them.
+            cases.extend(looks.iter().filter(|look| at == 0 || look["colorMode"].is_null()).map(|look| (paper, way, look)));
+        }
+    }
+    for (paper, way, look) in cases {
+        let mut p = json!({"paper": paper, "paperSize": [400, 500], "imageable": [12, 18, 15, 40]});
+        for (key, v) in way.as_object().unwrap().iter().chain(look.as_object().unwrap()) {
+            p[key] = v.clone();
+        }
+        if paper.is_object() {
+            // The printer's own paper is not the job's.
+            p["paperSize"] = Value::Null;
+        }
+        let sheets: Vec<_> = sent(&mut s, &p).iter().flat_map(|pdf| placements(pdf)).collect();
+        for (index, (size, drawn)) in sheets.iter().enumerate() {
+            p["previewSheet"] = json!(index + 1);
+            let layout = s.execute("file.printLayout", &p).unwrap();
+            let context = format!("sheet {index} of {p}: {layout}");
+            assert_eq!(layout["sheetCount"], sheets.len(), "{context}");
+            let listed = &layout["paper"];
+            assert!(
+                (listed["width"].as_f64().unwrap() - size[0]).abs() < 0.01 && (listed["height"].as_f64().unwrap() - size[1]).abs() < 0.01,
+                "{context}"
+            );
+            let entry = &layout["sheets"][0];
+            if let Some(cells) = entry["thumbnails"].as_array() {
+                assert_eq!(cells.len(), drawn.len(), "{context}");
+                for (cell, (_, clip)) in cells.iter().zip(drawn) {
+                    assert!(near(rect(cell), *clip), "{context}");
+                }
+                thumbnails += 1;
+                continue;
+            }
+            assert_eq!(drawn.len(), 1, "{context}");
+            let content = rect(&entry["content"]);
+            assert!(near(drawn[0].0, content), "drawn at {:?}: {context}", drawn[0].0);
+            assert!(within(rect(&entry["trim"]), content), "{context}");
+            if let Some(tile) = entry["tile"].as_object() {
+                let number = |key: &str| tile[key].as_u64().unwrap() as usize;
+                let windows = rects(&entry["tiles"]);
+                assert_eq!(windows.len(), number("columns") * number("rows"), "{context}");
+                let this = windows[(number("row") - 1) * number("columns") + number("column") - 1];
+                assert!(near(this, drawn[0].1), "{this:?} is not {:?}: {context}", drawn[0].1);
+                tiles += 1;
+            }
+        }
+    }
+    assert!(tiles > 50 && thumbnails > 10, "{tiles} {thumbnails}");
 }

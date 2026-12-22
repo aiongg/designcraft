@@ -19,8 +19,9 @@ const ID: &str = "file.printBooklet";
 const SHEET_KEYS: &[&str] = &["marks", "bleed", "output", "sequence", "reverseOrder", "printBlankPages", "layers", "nonPrinting", "guides"];
 /// The `file.print` keys about the print job that a booklet takes, with `print: true`.
 const JOB_KEYS: &[&str] = &["printer", "copies", "collate", "duplex", "colorMode", "grayscale", "driverOptions", "dryRun"];
-/// Keys chosen per job that aren't settings of the printed PDF.
-const OWN_KEYS: &[&str] = &["path", "pages", "pageNumbering", "preset", "useDocumentSettings"];
+/// Keys chosen per job that aren't settings of the printed PDF, and the ones a booklet reads its own way: its `paper` and
+/// `orientation` are not `file.print`'s, whose stored ones are left out.
+const OWN_KEYS: &[&str] = &["path", "pages", "pageNumbering", "preset", "useDocumentSettings", "paper", "orientation"];
 
 /// What the parameters ask for, before the document's pages are planned.
 struct Request {

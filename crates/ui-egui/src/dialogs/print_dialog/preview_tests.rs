@@ -58,7 +58,9 @@ fn the_sheet_shows_what_the_layout_lists() {
             assert!(pages.iter().all(|page| page.corners.iter().all(|corner| printed.contains(*corner))), "{layout}");
             assert_eq!(sheet.count, layout["sheetCount"], "{layout}");
             assert_eq!((sheet.borders.len(), sheet.marks.corner_crop), (usize::from(bleed), bleed), "{layout}");
-            assert_eq!(sheet.printable.unwrap(), Rect::from_min_max(pos2(12.0, 12.0), pos2(600.0, 780.0)));
+            // A spread is wider than tall, so it lies across the paper.
+            let corner = if pages.len() == 2 { pos2(780.0, 600.0) } else { pos2(600.0, 780.0) };
+            assert_eq!(sheet.printable.unwrap(), Rect::from_min_max(pos2(12.0, 12.0), corner));
             assert_eq!(model.fits(), listed["overflow"].as_array().unwrap().is_empty(), "{layout}");
             spreads_seen += usize::from(pages.len() == 2);
             overflowed += usize::from(!model.fits());
@@ -85,11 +87,12 @@ fn the_pictures_are_of_the_pages_that_print() {
 /// The rows give the page at its own size beside the scale it prints at, the paper only when it is known, and each warning.
 #[test]
 fn the_rows_say_what_the_sheet_shows() {
-    let mut s = session(612.0);
+    // Wider than Letter paper with its marks, also across it.
+    let mut s = session(792.0);
     let value = |model: &PreviewModel, label: &str| model.rows.iter().find(|(name, _)| name == label).map(|(_, value)| value.clone());
     let marked = json!({"bleed": true, "marks": {"crop": true}});
     let (_, model) = laid_out(&mut s, marked.clone(), letter(12.0));
-    assert_eq!(value(&model, "Page").unwrap(), "612 pt × 400 pt");
+    assert_eq!(value(&model, "Page").unwrap(), "792 pt × 400 pt");
     assert_ne!(value(&model, "Scale").unwrap(), "100%");
     assert_eq!(value(&model, "Bleed").unwrap(), "9 pt");
     assert_ne!(value(&model, "Marks").unwrap(), "None");

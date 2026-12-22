@@ -33,6 +33,7 @@ fn judged_with(key: &str) -> &'static [&'static str] {
         "colorManagement" | "simulateOverprint" => &["colorMode", "grayscale"],
         "flip" | "negative" => &["colorMode", "grayscale", "separationsOutput"],
         "inks" => &["colorMode", "plateResolution", "separationsOutput"],
+        "tile" => &["scaling", "scale"],
         _ => &[],
     }
 }

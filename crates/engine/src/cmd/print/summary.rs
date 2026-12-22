@@ -13,9 +13,10 @@ use serde_json::{Value, json};
 
 use super::color::{self, ColorMode, ColorPlan, Handling};
 use super::graphics::{Fonts, SendData};
+use super::paper::{Ask, SheetKeys, Sheets};
 use super::selection::{self, Jobs};
 use super::separation::Pages;
-use super::{PageOrder, bool_opt, build_job, run, scope};
+use super::{PageOrder, bool_opt, build_job, groups, run, scope};
 use crate::cmd::{export, str_param};
 use crate::{Result, Session};
 
@@ -49,9 +50,14 @@ pub(super) struct SummaryCx<'a> {
     pub(super) checked: &'a run::Checked,
     pub(super) order: &'a PageOrder,
     pub(super) job: &'a craft_print::Job,
+    /// The paper and how the pages go on it.
+    pub(super) keys: &'a SheetKeys,
     pub(super) jobs: &'a Jobs,
     /// The PDF pages of the jobs together: a spread is one when spreads print.
     pub(super) sheets: &'a [PageSheet],
+    /// How many sheets of paper they take and what the user should know of them, when the engine makes them and that needs
+    /// no answer of the printer.
+    pub(super) laid: Option<(usize, Vec<String>)>,
 }
 
 impl SummaryCx<'_> {
@@ -82,17 +88,30 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
     let p = &selection::params(s, given)?;
     let doc = &selection::printed_document(&s.doc()?.doc, p)?;
     let colors = ColorPlan::parse("file.print", p)?;
+    let keys = &SheetKeys::parse("file.print", p)?;
+    let p = &keys.page_params(p);
     let opts = export::options_for("file.print", &colors.apply(p), doc.page_count())?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, doc.title.clone(), craft_print::backend())?;
     let checked = &run::check(p, &job)?;
+    let on_paper = Sheets::find("file.print", p, keys, Ask::Nobody, craft_print::backend())?;
     let jobs = &selection::visible_jobs(doc, p, &opts, &order)?;
+    let mut laid = None;
+    if let Some(on_paper) = on_paper {
+        let (mut count, mut warnings) = (0, Vec::new());
+        for (_, pages) in jobs.list.iter().cloned().flat_map(|(title, pages)| groups::split(doc, title, pages, checked.per_job, opts.spreads)) {
+            let plan = on_paper.lay_out(doc, &PdfOptions { pages, ..opts.clone() }, checked.separation.film, None)?.plan;
+            count += plan.sheets.len();
+            warnings.extend(plan.warnings);
+        }
+        laid = Some((count, warnings));
+    }
     let mut sheets = Vec::new();
     for (_, pages) in &jobs.list {
         let sheet_opts = PdfOptions { pages: pages.clone(), ..opts.clone() };
         sheets.extend(page_sheets(doc, &sheet_opts).unwrap_or_default());
     }
-    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, jobs, sheets: &sheets };
+    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, keys, jobs, sheets: &sheets, laid };
     let mut groups = Vec::new();
     for (id, label, lines) in GROUPS {
         let lines = lines(&cx)?;
@@ -176,11 +195,22 @@ fn lines_general(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
 }
 
 fn lines_setup(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
-    let scaling = match cx.job.scaling {
-        craft_print::Scaling::Exact => "Actual Size",
-        _ => "Shrink to Fit",
-    };
-    Ok(vec![Line::new("scaling", "Scaling", scaling), Line::new("media", "Paper", str_param(cx.params, "media").unwrap_or("Printer default"))])
+    let (keys, measure) = (cx.keys, |points: f64| cx.measure(points));
+    let mut lines = vec![
+        match keys.paper_label(measure) {
+            Some(paper) => Line::new("paper", "Paper Size", paper),
+            None => Line::new("media", "Paper Size", str_param(cx.params, "media").unwrap_or("Printer default")),
+        },
+        Line::new("orientation", "Orientation", keys.orientation_label()),
+        Line::new("scale", "Scale", keys.scale_label()),
+    ];
+    lines.extend(keys.position_label().map(|position| Line::new("position", "Page Position", position)));
+    lines.extend(keys.tile_label(measure).map(|tile| Line::new("tile", "Tile", tile)));
+    lines.extend(keys.thumbnails_label().map(|thumbnails| Line::new("thumbnails", "Thumbnails", thumbnails)));
+    if let Some((count, _)) = &cx.laid {
+        lines.push(Line::new("sheets", "Sheets of paper", count.to_string()));
+    }
+    Ok(lines)
 }
 
 fn lines_marks_and_bleed(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
@@ -337,7 +367,19 @@ fn lines_advanced(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
 }
 
 /// What to know before sending the job, one text each.
-fn warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
+fn warnings(cx: &SummaryCx<'_>) -> Vec<String> {
+    let mut out: Vec<String> = cx.keys.warnings();
+    for warning in cx.laid.iter().flat_map(|(_, warnings)| warnings) {
+        if !out.contains(warning) {
+            out.push(warning.clone());
+        }
+    }
+    out.extend(job_warnings(cx).into_iter().map(str::to_owned));
+    out
+}
+
+/// The warnings that aren't about the paper.
+fn job_warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
     let mut out = cx.colors.warnings();
     // Already read without a refusal when the jobs were made.
     out.extend(selection::plate_warnings(cx.params, cx.opts).unwrap_or_default());
@@ -347,7 +389,7 @@ fn warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
     }
     out.extend(mark_warnings(cx.opts, cx.sheets));
     if cx.jobs.mixed {
-        out.push(selection::SIZES_DIFFER);
+        out.push(cx.keys.sizes_differ());
     }
     if let (Ok(Some(dpi)), Some(printer)) = (bitmap::resolution("file.print", cx.params), bitmap::printer_resolution(cx.job))
         && printer < dpi

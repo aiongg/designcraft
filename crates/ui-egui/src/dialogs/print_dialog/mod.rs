@@ -23,7 +23,9 @@ mod parts;
 mod preview;
 mod separations;
 mod settings;
-mod setup;
+pub(super) mod setup;
+#[cfg(test)]
+mod setup_tests;
 mod summary;
 #[cfg(test)]
 mod tests;
@@ -126,7 +128,22 @@ pub(super) fn defaults() -> Value {
         "layers": "visiblePrintable",
         "nonPrinting": false,
         "guidesOn": false,
+        "paperSize": "",
+        "paperWidth": "",
+        "paperHeight": "",
+        "paperOffset": "0 pt",
+        "paperGap": "0 pt",
+        "paperTransverse": false,
+        "orientation": "auto",
+        "position": "center",
         "scaling": "shrinkToFit",
+        "scaleWidth": 100,
+        "scaleHeight": 100,
+        "constrain": true,
+        "tile": "off",
+        "overlap": "0 pt",
+        "thumbnails": false,
+        "perSheet": "4",
         "duplex": "default",
         "bleed": false,
         "slug": false,
@@ -210,7 +227,7 @@ fn system_printer(d: &Dialog) -> String {
 
 /// What belongs to the printer the draft leaves: its paper, its options and its driver settings.
 pub(super) fn forget_printer(d: &mut Dialog) {
-    d.fields.remove("media");
+    setup::forget_media(d);
     d.fields.remove("driverOptions");
     #[cfg(windows)]
     d.forget_printer_driver();

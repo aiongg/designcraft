@@ -1,11 +1,12 @@
 //! What the Print dialog keeps of the chosen printer outside its fields: the answers of a CUPS queue, and the settings of
 //! a Windows driver.
 
-use designcraft_engine::cmd::PrintPaper;
+use designcraft_engine::cmd::{PrintPaper, print_paper_size};
 
 use super::Dialog;
 #[cfg(windows)]
 use super::print_dialog::print_params;
+use super::print_dialog::setup::{PaperChoice, paper_choice};
 #[cfg(windows)]
 use crate::DesignApp;
 #[cfg(windows)]
@@ -20,11 +21,18 @@ pub(super) struct PaperDraft {
     pub(super) waiting: bool,
 }
 
-/// The paper the draft `d` prints on, as far as the chosen printer has said.
+/// The paper the draft `d` prints on, as far as the chosen printer has said. A custom size has none here: it depends on the
+/// pages, and `file.printLayout` works it out.
 pub(super) fn paper(d: &Dialog) -> PaperDraft {
+    let choice = paper_choice(d);
+    match &choice {
+        PaperChoice::Custom => return PaperDraft::default(),
+        PaperChoice::Named(id) => return named_paper(d, id),
+        PaperChoice::Printer | PaperChoice::Media(_) => {}
+    }
     #[cfg(unix)]
     {
-        d.print_queue.paper(&d.s("media"))
+        d.print_queue.paper(&choice)
     }
     #[cfg(windows)]
     {
@@ -35,6 +43,20 @@ pub(super) fn paper(d: &Dialog) -> PaperDraft {
         let _ = d;
         PaperDraft::default()
     }
+}
+
+/// The named size `id`, with the margins the printer says it has on it.
+fn named_paper(d: &Dialog, id: &str) -> PaperDraft {
+    let Some((name, width, height)) = print_paper_size(id) else { return PaperDraft::default() };
+    #[cfg(unix)]
+    let known = d.print_queue.paper(&PaperChoice::Named(id.to_owned()));
+    #[cfg(not(unix))]
+    let known = {
+        let _ = d;
+        PaperDraft::default()
+    };
+    let margins = known.paper.and_then(|paper| paper.margins);
+    PaperDraft { paper: Some(PrintPaper { width, height, label: Some(name.to_owned()), margins }), waiting: known.waiting }
 }
 
 /// One lookup about a queue, made on a thread of its own: it may wait for a printer on the network.
@@ -93,10 +115,22 @@ impl Papers {
         Self { names: catalog.sizes.into_iter().map(|size| (size.key, size.label)).collect(), sizes, default: catalog.default }
     }
 
-    /// The paper with the key `media`, or the default one when that is empty, and its key. Its margins are not known here.
-    fn chosen(&self, media: &str) -> Option<(&str, PrintPaper)> {
-        let key = if media.is_empty() { self.default.as_deref()? } else { media };
-        let ((key, label), (width, height)) = self.names.iter().zip(&self.sizes).find(|((name, _), _)| name == key)?;
+    /// The paper `choice` names, or the default one, and its key; none for a size the queue doesn't have. Its margins are not
+    /// known here.
+    fn chosen(&self, choice: &PaperChoice) -> Option<(&str, PrintPaper)> {
+        let mut papers = self.names.iter().zip(&self.sizes);
+        let ((key, label), (width, height)) = match choice {
+            PaperChoice::Printer => papers.find(|((name, _), _)| Some(name) == self.default.as_ref())?,
+            PaperChoice::Media(key) => papers.find(|((name, _), _)| name == key)?,
+            PaperChoice::Named(id) => {
+                let (name, width, height) = print_paper_size(id)?;
+                let near = |size: &(f64, f64)| (size.0 - width).abs() <= 1.0 && (size.1 - height).abs() <= 1.0;
+                let mut same = papers.filter(|(_, size)| near(size)).peekable();
+                let first = same.peek().copied();
+                same.find(|((key, label), _)| key.eq_ignore_ascii_case(name) || label.eq_ignore_ascii_case(name)).or(first)?
+            }
+            PaperChoice::Custom => return None,
+        };
         Some((key.as_str(), PrintPaper { width: *width, height: *height, label: Some(label.clone()), margins: None }))
     }
 }
@@ -136,11 +170,11 @@ impl QueueDraft {
         self.options.poll();
     }
 
-    /// Asks for the margins of the paper `media` (empty: the queue's default one) once the queue has named its papers, and
-    /// takes the answer when it has come.
-    pub(super) fn poll_margins(&mut self, ctx: &egui::Context, media: &str) {
+    /// Asks for the margins of the paper `choice` names once the queue has named its papers, and takes the answer when it has
+    /// come.
+    pub(super) fn poll_margins(&mut self, ctx: &egui::Context, choice: &PaperChoice) {
         let (Some(printer), Lookup::Answered(papers)) = (&self.printer, &self.papers) else { return };
-        let Some((key, paper)) = papers.chosen(media) else { return };
+        let Some((key, paper)) = papers.chosen(choice) else { return };
         if self.margins.as_ref().is_none_or(|(asked, _)| asked != key) {
             let media = key.to_owned();
             let ask = move |printer: &str| {
@@ -154,14 +188,14 @@ impl QueueDraft {
         }
     }
 
-    /// The paper `media`, or the queue's default one when that is empty, as far as the queue has answered.
-    fn paper(&self, media: &str) -> PaperDraft {
+    /// The queue's paper that `choice` names, as far as the queue has answered.
+    fn paper(&self, choice: &PaperChoice) -> PaperDraft {
         let papers = match &self.papers {
             Lookup::Answered(papers) => papers,
             Lookup::Waiting(_) => return PaperDraft { paper: None, waiting: true },
             Lookup::NotAsked | Lookup::Failed => return PaperDraft::default(),
         };
-        let Some((key, paper)) = papers.chosen(media) else { return PaperDraft::default() };
+        let Some((key, paper)) = papers.chosen(choice) else { return PaperDraft::default() };
         let (margins, waiting) = match self.margins.as_ref().filter(|(asked, _)| asked == key) {
             Some((_, Lookup::Answered(margins))) => (*margins, false),
             Some((_, Lookup::Failed)) => (None, false),

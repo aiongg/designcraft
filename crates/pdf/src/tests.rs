@@ -789,6 +789,9 @@ fn a_form_fields_frame_text_is_not_hidden_under_its_widget() {
     let opts = PdfOptions { standard: Standard::PdfX4, created: Some(1_700_000_000), ..Default::default() };
     let x4 = export_pdf_with_report(&d, &Cache::new(), &opts).unwrap();
     assert!(extract_text(&x4.bytes).concat().contains("my private text"), "without the field, the text is drawn");
+    // Pages for another PDF have no fields either.
+    let page = export_pdf(&d, &Cache::new(), &PdfOptions { form_fields: false, ..Default::default() }).unwrap();
+    assert!(!String::from_utf8_lossy(&page).contains("/AcroForm") && extract_text(&page).concat().contains("my private text"));
 }
 
 /// A page with a text frame converted to a text field holding "my private text".

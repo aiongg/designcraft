@@ -14,7 +14,7 @@ use craft_ui_widgets::runtime::env::{Direction, WordsOverride, with_env};
 use serde_json::{Value, json};
 
 use super::preview::{self, Preview};
-use super::{ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, forget_printer, general, listed, separations, system_printer};
+use super::{ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, forget_printer, general, listed, separations, setup, system_printer};
 use crate::DesignApp;
 use crate::dialogs::{Dialog, marks_bleed};
 
@@ -212,6 +212,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
 fn settle(d: &mut Dialog, ctx: &egui::Context) {
     marks_bleed::settle(d);
     color::adopt_grayscale(d);
+    setup::settle(d);
     if d.b("spreads") && d.s("sequence") != "all" {
         d.fields.insert("sequence".into(), json!("all"));
     }
@@ -219,12 +220,8 @@ fn settle(d: &mut Dialog, ctx: &egui::Context) {
     {
         let printer = d.s("printer");
         d.print_queue.poll(ctx, &printer);
-        let papers = d.print_queue.papers();
-        let paper = d.s("media");
-        if !papers.is_empty() && !papers.iter().any(|(key, _)| *key == paper) {
-            d.fields.remove("media");
-        }
-        let paper = d.s("media");
+        setup::settle_media(d);
+        let paper = setup::paper_choice(d);
         d.print_queue.poll_margins(ctx, &paper);
     }
     #[cfg(windows)]
