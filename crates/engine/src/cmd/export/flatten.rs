@@ -180,12 +180,29 @@ pub(super) fn rasterize_effects(
     rasterize_where_with_links(d, cache, 300.0, true, true, |it| effects_image(d, skip, it))
 }
 
+/// [`rasterize_effects`] for the objects of spread `si`, at a resolution only good for telling
+/// what the pictures cover: a picture's area doesn't depend on it.
+pub(super) fn rasterize_effects_roughly(
+    d: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    si: usize,
+) -> Option<designcraft_doc::Document> {
+    let on_spread: std::collections::HashSet<_> = d.spreads.get(si).into_iter().flat_map(|sp| sp.items.iter()).map(|it| it.id).collect();
+    rasterize_where_with_links(d, cache, 18.0, true, true, |it| on_spread.contains(&it.id) && drawn_as_effects_image(d, it)).0
+}
+
+/// Whether the export draws spread object `it` as a picture of its whole appearance, soft
+/// effects included.
+pub(crate) fn drawn_as_effects_image(d: &designcraft_doc::Document, it: &designcraft_doc::Item) -> bool {
+    raster_effects_within(it) && !threaded_within(d, it, 0) && !interactive_within(it)
+}
+
 fn effects_image(
     d: &designcraft_doc::Document,
     skip: &std::collections::HashMap<designcraft_doc::ItemId, designcraft_pdf::ShadowMask>,
     it: &designcraft_doc::Item,
 ) -> bool {
-    raster_effects_within(it) && !threaded_within(d, it, 0) && !interactive_within(it) && !skip.contains_key(&it.id)
+    drawn_as_effects_image(d, it) && !skip.contains_key(&it.id)
 }
 
 /// Spread objects whose soft or level effects stay undrawn because the object holds a button or

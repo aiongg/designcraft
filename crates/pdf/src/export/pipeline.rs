@@ -93,6 +93,12 @@ pub fn sheet_spreads(doc: &Document, opts: &PdfOptions) -> Vec<usize> {
     sheets(doc, opts).map(|v| v.iter().map(|s| s.spread).collect()).unwrap_or_default()
 }
 
+/// The spread each exported PDF page shows and the area of the spread the page covers, marks and
+/// bleed included (in page order).
+pub fn sheet_areas(doc: &Document, opts: &PdfOptions) -> Vec<(usize, Rect)> {
+    sheets(doc, opts).map(|v| v.iter().map(|s| (s.spread, s.media)).collect()).unwrap_or_default()
+}
+
 fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
     let count = doc.page_count();
     let pages: Vec<usize> = match &opts.pages {

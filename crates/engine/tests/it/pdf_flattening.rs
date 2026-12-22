@@ -1,5 +1,9 @@
 //! Compatibility and transparency flattening of `file.exportPdf`, read back from the file.
 
+use std::sync::atomic::AtomicBool;
+
+use designcraft_doc::FlattenerSettings;
+use designcraft_engine::flattener::{RasterReason, RegionKind, SpreadFlattening, report_spread};
 use designcraft_engine::{Session, cmd::base64_decode};
 use serde_json::{Value, json};
 
@@ -71,4 +75,47 @@ fn an_interactive_pdf_below_1_5_leaves_button_actions_out_with_a_warning() {
     assert!(warned.contains("button actions were left out"), "{warned}");
     let (_, warned) = export(&mut s, json!({"media": true, "compatibility": "1.5"})).unwrap();
     assert!(!warned.contains("button actions were left out"), "{warned}");
+}
+
+fn filled(s: &mut Session, rect: [f64; 4], swatch: &str) -> u64 {
+    let id = frame(s, rect);
+    s.execute("object.fill", &json!({"swatch": swatch, "ids": [id]})).unwrap();
+    id
+}
+
+fn report(s: &Session, settings: &FlattenerSettings) -> SpreadFlattening {
+    report_spread(&s.doc().unwrap().doc, &s.cache, 0, settings, &AtomicBool::new(false)).unwrap().expect("not cancelled")
+}
+
+/// The report lists the transparent object and what lies under it, not what is above it or away
+/// from it, and says which text is outlined and why a region is a picture.
+#[test]
+fn the_report_names_the_objects_flattening_changes_and_why() {
+    let mut s = page();
+    let settings = FlattenerSettings::default();
+    let below = filled(&mut s, [20.0, 20.0, 100.0, 100.0], "[Black]");
+    let away = filled(&mut s, [180.0, 180.0, 220.0, 220.0], "[Black]");
+    assert!(!report(&s, &settings).flattened, "nothing is transparent yet");
+    let glass = filled(&mut s, [60.0, 60.0, 140.0, 140.0], "[Black]");
+    s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+    let above = filled(&mut s, [80.0, 80.0, 90.0, 90.0], "[Black]");
+
+    let r = report(&s, &settings);
+    let listed = |r: &SpreadFlattening| r.affected.iter().map(|a| (a.id.0, a.transparent)).collect::<Vec<_>>();
+    assert_eq!(listed(&r), [(below, false), (glass, true)], "bottom to top, without {away} and {above}");
+    assert!(r.flattened && r.rasterized().count() == 0 && r.vector_pieces() >= 2, "{r:?}");
+    let all = FlattenerSettings { raster_vector_balance: 0, ..settings };
+    assert_eq!(report(&s, &all).regions.iter().map(|r| r.reason).collect::<Vec<_>>(), [Some(RasterReason::Balance)]);
+
+    // A soft effect is a picture, and text under it is outlined.
+    let text = s.execute("frame.create", &json!({"rect": [20, 150, 100, 200], "content": "text", "text": "Hello"})).unwrap()["id"].as_u64().unwrap();
+    let soft = filled(&mut s, [40.0, 160.0, 120.0, 190.0], "[Black]");
+    s.execute("object.feather", &json!({"ids": [soft], "width": 6})).unwrap();
+    let r = report(&s, &settings);
+    assert!(r.regions.iter().any(|r| r.kind == RegionKind::Raster && r.reason == Some(RasterReason::Effect)), "{r:?}");
+    let outlined: Vec<u64> = r.affected.iter().filter(|a| a.outlined_text).map(|a| a.id.0).collect();
+    assert_eq!(outlined, [text]);
+
+    let cancelled = report_spread(&s.doc().unwrap().doc, &s.cache, 0, &settings, &AtomicBool::new(true)).unwrap();
+    assert!(cancelled.is_none());
 }
