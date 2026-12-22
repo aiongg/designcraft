@@ -408,6 +408,20 @@ impl Item {
         self.shape != Shape::Group && matches!(&self.content, Content::Group { items } if !items.is_empty())
     }
 
+    /// Drops the choice of PDF layers: the frame shows another file, which doesn't have them.
+    pub fn forget_pdf_layers(&mut self) {
+        self.pdf_hidden_layers.clear();
+        self.pdf_layer_override = false;
+    }
+
+    /// An empty frame meant for a graphic: one with an object style, as every graphic frame is drawn with, or given the
+    /// content type Graphic. A drawn shape has neither.
+    pub fn awaits_graphic(&self) -> bool {
+        matches!(self.content, Content::Unassigned)
+            && self.path.encloses_area()
+            && (self.graphic_type || self.object_style != crate::styles::NO_OBJECT_STYLE)
+    }
+
     /// An empty graphic frame: a placeholder for a graphic, drawn with an X across it and picked
     /// by its whole area.
     pub fn is_empty_graphic_frame(&self) -> bool {

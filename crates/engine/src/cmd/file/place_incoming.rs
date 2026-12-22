@@ -6,9 +6,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use designcraft_doc::{Asset, PdfCrop};
+use designcraft_render::PdfBoxes;
 use serde_json::Value;
 
-use super::place::{Source, crop_pdf_from, eps_size, natural_size};
+use super::place::{Source, crop_pdf_in, crops_pdf, eps_size, natural_size};
 use super::{bad, str_param};
 use crate::cmd::clip_source;
 use crate::cmd::file_kind::{FileKind, has_artboards};
@@ -94,6 +95,7 @@ pub(super) fn read_pages(source: Source, p: &Value, import: Option<&ImportParam>
     let pages = match pages {
         None => vec![(asset, whole)],
         Some(pages) => {
+            let boxes = if crops_pdf(&asset) { PdfBoxes::open(&bytes) } else { None };
             // A page listed twice is cropped and prepared once.
             let mut built: HashMap<u32, (Asset, (f64, f64))> = HashMap::new();
             let mut out = Vec::with_capacity(pages.len());
@@ -101,7 +103,7 @@ pub(super) fn read_pages(source: Source, p: &Value, import: Option<&ImportParam>
                 let entry = built.entry(page).or_insert_with(|| {
                     let more = pending.first().filter(|_| page != first).map(|work| work.for_page(page));
                     pending.extend(more);
-                    page_of(&asset, page, size, &bytes)
+                    page_of(&asset, page, size, boxes.as_ref())
                 });
                 out.push(entry.clone());
             }
@@ -113,10 +115,11 @@ pub(super) fn read_pages(source: Source, p: &Value, import: Option<&ImportParam>
 }
 
 /// The asset that shows `page` of the PDF `source` is an asset of, and its natural size: the box `source` shows, or the
-/// whole page (of `size` points) when that box can't be found, which the asset then says. `bytes` are the PDF's.
-pub(super) fn page_of(source: &Asset, page: u32, size: (f64, f64), bytes: &[u8]) -> (Asset, (f64, f64)) {
+/// whole page (of `size` points) when that box can't be found, which the asset then says. `boxes` is the PDF, opened when
+/// `source` shows another box than the crop box.
+pub(super) fn page_of(source: &Asset, page: u32, size: (f64, f64), boxes: Option<&PdfBoxes>) -> (Asset, (f64, f64)) {
     let mut asset = Asset { page, pixels: Some(page_pixels(size)), pdf_recorded_box: None, proxy: None, ..source.clone() };
-    let shown = crop_pdf_from(&mut asset, bytes).unwrap_or_else(|| {
+    let shown = boxes.and_then(|file| crop_pdf_in(&mut asset, file)).unwrap_or_else(|| {
         asset.pdf_crop = PdfCrop::Crop;
         whole_page(size)
     });

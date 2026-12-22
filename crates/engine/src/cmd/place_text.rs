@@ -615,8 +615,8 @@ fn sheet_options(s: &Session, p: &Value, spreadsheet: bool) -> Result<(designcra
 pub(super) fn place_text(
     s: &mut Session,
     p: &Value,
-    name: &str,
-    bytes: &[u8],
+    replace: bool,
+    (name, bytes): (&str, &[u8]),
     path: Option<String>,
     before: Option<designcraft_doc::Fingerprint>,
 ) -> Result<Value> {
@@ -646,9 +646,12 @@ pub(super) fn place_text(
     let autoflow_on = p.get("autoflow").and_then(Value::as_bool).unwrap_or(false);
     let st = s.doc()?;
     let caret = st.selection.text;
-    let frame = super::id_param(p, "frame").or_else(|| {
-        st.selection.items.iter().copied().find(|i| st.doc.item(*i).is_some_and(|it| matches!(it.content, Content::Unassigned | Content::Text(_))))
-    });
+    let frame = super::place_target::target(s, p, replace, super::place_target::Holds::Text)?.frame;
+    // Text never takes the place of a picture or of the objects in a frame.
+    let holds_other = |id| st.doc.item(id).is_some_and(|it| !matches!(it.content, Content::Unassigned | Content::Text(_)));
+    if caret.is_none() && frame.is_some_and(holds_other) {
+        return Err(bad("file.place", "the frame holds a picture or other objects; place the text into a text frame or an empty one"));
+    }
     let page = p.get("page").and_then(Value::as_u64).map(|v| (v as usize).saturating_sub(1));
     let rect = super::rect_param(p, "rect");
     let mut warnings = imp.warnings.clone();

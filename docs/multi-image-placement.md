@@ -6,7 +6,6 @@ Choose **File > Place** (Cmd+D on macOS) and select several images, or drop a se
 - Click to place the next image at its natural size.
 - Drag to draw its frame: it keeps the image's proportions, and shows the scale beside the pointer.
 - Click an existing graphic frame to replace its contents.
-- A PDF of several pages (or an .ai file of several artboards) shows "p 1/12" beside its first page, which a click places. Hold Option (macOS) or Alt and click to place every page at that point, one over the other, each in a frame of its own size with the first page at the back.
 - While drawing, Right/Left add/remove columns and Up/Down add/remove rows; hold Cmd (macOS) or Ctrl (Windows/Linux) with Right/Left or Up/Down to adjust the column or row gap (add Shift for 10× steps). Release to place a grid in row order with 6-point default gutters. Extra images remain in the cursor; unused grid cells create no empty frames. A drag too small for the grid's cells shows and places one frame instead, as an ordinary drag does.
 - Hold Shift+Cmd (macOS) or Shift+Ctrl (Windows/Linux) while drawing to give every loaded image a cell: the columns and rows are chosen to suit the area, and the drawing shows them. With one image loaded the keys do nothing.
 - Press Escape to drop the current image and load the next one; Escape on the last image ends placing. Selecting another tool cancels the remaining placement.
@@ -15,7 +14,7 @@ Choose **File > Place** (Cmd+D on macOS) and select several images, or drop a se
 
 For larger selections, choose **File > Place Contact Sheet…** after loading the images. Set columns, rows, gutter and page margin. All remaining images are fitted proportionally and centered in equal frames across as many new pages as needed. The default is 3 columns by 4 rows. New pages use the last document page's size and have no parent-page artwork. The entire contact sheet is one undo step.
 
-A single file fills the one frame you have selected, empty or with a picture. A picture it replaces is gone from the document when nothing else shows it; the frame keeps its size, fitting options, crop and swatch, and Edit shows **Undo Replace**. With nothing selected, several objects, a text frame or a locked frame selected, the picture loads the place cursor and the status line says why. Several files go to the place cursor whatever is selected, even with a PDF first. The place cursor holds up to 1000 images, counting those already in it when a batch adds to them. Rows and columns each range from 1 to 100. A batch containing an unreadable image fails without replacing the existing queue or changing the document. An invalid grid or contact-sheet area also leaves the document and queue unchanged.
+A single file fills the one frame you have selected, empty or with a picture. A picture it replaces is gone from the document when nothing else shows it; the frame keeps its size, fitting options, crop and swatch, and Edit shows **Undo Replace**. Otherwise the picture loads the place cursor; when something is selected that can't take it (several objects, a text frame, a locked frame), the status line says so. While files wait in the cursor, another File > Place adds to them and leaves the selection alone. Video, sound, text and spreadsheets follow the same rule for the frame they go into, and text never goes into a frame that holds a picture. Several files go to the place cursor whatever is selected, even with a PDF first. The place cursor holds up to 1000 images, counting those already in it when a batch adds to them. Rows and columns each range from 1 to 100. A file that can't be placed is left out and named with the reason, and the others load; when none can be, the queue and the document stay as they were. An invalid grid or contact-sheet area also leaves the document and queue unchanged.
 
 With a picture selected, **Replace Image** in the Properties panel puts another file in its frame. An empty graphic frame has **Import Image** in the Contextual Task Bar, and an empty page shows **Start with Image** below it until it holds an object or you close it.
 
@@ -25,7 +24,7 @@ With a picture selected, **Replace Image** in the Properties panel puts another 
 
 - **Show Import Options** (off by default): each file that has import options asks for them before it is placed ([below](#import-options)).
 - **Replace Selected Item** (on by default): off, the selected frame is left alone and the picture loads the place cursor. A file dropped on a frame, or placed with a frame's own Replace Image or Import Image button, goes into that frame either way.
-- **Create Static Captions** (off by default): after each picture you place, the next click or drag places its caption (Enter places it at the pointer; Escape skips it, and so does choosing another tool or another Place). A click makes a frame as wide as the picture. The caption holds the file name as ordinary text. A grid or a contact sheet gets its captions at once, below the pictures, in the same undo step; the status line says when they overlap the next pictures. A picture placed into a table cell gets none.
+- **Create Static Captions** (off by default): after each picture you place, the next click or drag places its caption (Enter places it at the pointer; Escape skips it, and so does choosing another tool or another Place). A click makes a frame as wide as the picture. The caption holds the file name as ordinary text. A grid or a contact sheet gets its captions at once, below the pictures, in the same undo step; the status line says when they overlap the next pictures. A picture placed into a table cell gets none. The choice is taken when the files are loaded: switching it off or on later doesn't change the files already waiting.
 
 `place.options {replaceSelected?, createStaticCaptions?, showImportOptions?}` sets and reads them in the running app. Engine commands don't read them: `file.place` takes `replace` and `caption`.
 
@@ -38,7 +37,7 @@ With **Show Import Options** on, a dialog opens for each PDF, .ai, PSD, TIFF, JP
 - **Transparent Background**, off, puts white behind the page of a PDF or .ai file.
 - **Show Preview** shows the page with the crop outlined.
 
-Several files ask one at a time, in their order. OK places the file and Cancel skips it; either goes on to the next file. A file you place or drop while a dialog is open waits its turn after the others. Closing the document ends them all.
+Several files ask one at a time, in their order. OK places the file and Cancel skips it; either goes on to the next file. A file that can't be placed is left out too, and named with the reason at the end. A file you place or drop while a dialog is open waits its turn after the others. Closing the document ends them all.
 
 With the option off nothing asks: a PDF or .ai file of several pages gives its first page, with the crop you last chose for that format, and the status line says how to choose another.
 
@@ -52,7 +51,7 @@ With the option off nothing asks: a PDF or .ai file of several pages gives its f
 
 Each placed image links to its file (see [linked-artwork.md](linked-artwork.md)). Images supplied as `base64` bytes are embedded, as on the web.
 
-Images here are PNG, JPEG, GIF, WebP, BMP, TIFF, SVG, PSD and EPS files.
+Images here are SVG, PSD and EPS files and every raster format DesignCraft decodes: PNG, JPEG, TIFF, WebP, GIF and BMP, and also TGA, ICO, Netpbm, PCX, XPM, DDS, QOI, OpenEXR, Radiance HDR, FITS, DPX, Cineon, DICOM, Amiga IFF, JPEG 2000 and JPEG-LS. HEIC/HEIF pictures are not opened: convert them to JPEG first. In a folder chosen for Relink to Folder they are named with the reason.
 
 ## Automation
 
@@ -72,6 +71,8 @@ All placement behavior is available through the engine, CLI, control channel and
 ```
 
 `place.cancel` clears every loaded image at once.
+
+A PDF of several pages (or an .ai file of several artboards) loaded with `place.load` waits as one item and shows "p 1/12" beside its first page, which `place.drop` or a click places. `place.drop {allPages: true}`, or a click with Option (macOS) or Alt held, places every page at that point, one over the other, each in a frame of its own size with the first page at the back. File > Place asks for one page and loads that page alone.
 
 `caption: true` (or `{text, position, offset, height, style}`, as `object.caption` takes them) in `file.place`, `place.drop`, `place.grid` and `place.contactSheet` makes the captions with the pictures and answers their `captionIds`. `caption: "click"`, or `caption: true` in `place.load`, leaves each one for `place.caption {x, y}` (or `rect`); `place.cancelCaption` skips it.
 

@@ -1288,7 +1288,7 @@ pub(super) mod framework {
         let Some((frame, locked, asset)) = app.session.active().and_then(|st| {
             let id = *st.selection.items.first()?;
             let it = st.doc.item(id)?;
-            Some((id, it.locked, st.doc.assets.get(&it.graphic()?.asset)?.clone()))
+            Some((id, st.doc.is_locked(id), st.doc.assets.get(&it.graphic()?.asset)?.clone()))
         }) else {
             return;
         };

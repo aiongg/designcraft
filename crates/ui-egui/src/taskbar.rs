@@ -389,7 +389,7 @@ mod framework {
             && let Some((frame, locked)) = app.session.active().and_then(|st| {
                 let id = *st.selection.items.first()?;
                 let it = st.doc.item(id)?;
-                it.is_empty_graphic_frame().then_some((id, it.locked))
+                it.awaits_graphic().then_some((id, st.doc.is_locked(id)))
             })
         {
             let button = Button::new(tr("Import Image")).id_salt("task_bar_import_image").size(ControlSize::Sm).enabled(!locked);

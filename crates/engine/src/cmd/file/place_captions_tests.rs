@@ -81,13 +81,16 @@ fn captions_at_once_share_the_pictures_step() {
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(s.doc().unwrap().doc.spreads[0].items.iter().count(), before);
 
-    for (gutter, overlaps) in [(6, true), (40, false)] {
+    // With no gutter the captions lie over the pictures below; with one higher than a caption they don't.
+    let mut gutter = 0.0;
+    for overlaps in [true, false] {
         load(&mut s, &["a.png", "b.png", "c.png", "d.png"], true);
         let r = s.execute("place.grid", &json!({"rect": [50, 50, 350, 350], "columns": 2, "rows": 2, "gutter": gutter})).unwrap();
-        let texts: Vec<String> = r["captionIds"].as_array().unwrap().iter().map(|id| text(&s, id.as_u64().unwrap())).collect();
-        assert_eq!(texts, ["a.png", "b.png", "c.png", "d.png"]);
+        let captions: Vec<u64> = r["captionIds"].as_array().unwrap().iter().map(|id| id.as_u64().unwrap()).collect();
+        assert_eq!(captions.iter().map(|id| text(&s, *id)).collect::<Vec<_>>(), ["a.png", "b.png", "c.png", "d.png"]);
         assert_eq!(r["note"].is_string(), overlaps, "gutter {gutter}");
         assert!(s.waiting_caption().is_none());
+        gutter = bounds(&s, captions[0]).height() + 1.0;
         assert_eq!(s.execute("edit.undo", &json!({})).unwrap()["undone"], STEP_PLACE);
         assert_eq!(s.doc().unwrap().doc.spreads[0].items.iter().count(), before);
     }
@@ -108,4 +111,46 @@ fn a_fitted_grid_takes_every_image() {
             assert!(b.x0 >= 50.0 - 1e-6 && b.y0 >= 50.0 - 1e-6 && b.x1 <= 550.0 + 1e-6 && b.y1 <= 450.0 + 1e-6, "{extra}: {b:?}");
         }
     }
+}
+
+/// Pictures placed with a caption, in place of another and in a grid are ordinary contents of the file: a saved
+/// document reopens with them, and undoing the steps gives the document they started from.
+#[test]
+fn placed_pictures_and_captions_survive_a_reopen_and_undo_to_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("placed.designcraft");
+    let mut s = session();
+    let frame = s.execute("frame.create", &json!({"rect": [300, 50, 380, 110]})).unwrap()["id"].as_u64().unwrap();
+    s.execute("file.place", &json!({"base64": png(20, 10), "name": "old.png", "frame": frame})).unwrap();
+    let contents = |s: &Session| -> Vec<(String, String)> {
+        let d = &s.doc().unwrap().doc;
+        d.spreads[0]
+            .items
+            .iter()
+            .map(|it| {
+                let holds = match it.text_frame() {
+                    Some(t) => d.stories[&t.story].text.clone(),
+                    None => shown(s, it.id.0).unwrap_or_default(),
+                };
+                (holds, format!("{:?}", it.bounds()))
+            })
+            .collect()
+    };
+    let (start, steps) = (contents(&s), s.doc().unwrap().history.undo.len());
+    load(&mut s, &["a.png"], true);
+    s.execute("place.drop", &json!({"x": 50, "y": 50})).unwrap();
+    s.execute("place.caption", &json!({"x": 50, "y": 80})).unwrap();
+    s.execute("file.place", &json!({"base64": png(10, 20), "name": "new.png", "frame": frame})).unwrap();
+    load(&mut s, &["b.png", "c.png"], false);
+    s.execute("place.grid", &json!({"rect": [50, 200, 250, 300], "columns": 2})).unwrap();
+    let placed = contents(&s);
+    s.execute("file.saveAs", &json!({"path": path})).unwrap();
+
+    let mut reopened = Session::new();
+    reopened.execute("file.open", &json!({"path": path})).unwrap();
+    assert_eq!(contents(&reopened), placed);
+    while s.doc().unwrap().history.undo.len() > steps {
+        s.execute("edit.undo", &json!({})).unwrap();
+    }
+    assert_eq!(contents(&s), start);
 }

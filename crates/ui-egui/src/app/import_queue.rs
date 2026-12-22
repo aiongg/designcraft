@@ -1,7 +1,7 @@
 //! The files a Place, a drop or a browser's delivery handed over, placed strictly in the order they came. A file whose
 //! import options are asked for pauses the queue: OK places it, Cancel skips it, and the files after it go on.
 
-use super::files::{graphic_warnings, is_cursor_image};
+use super::files::{file_name_of, graphic_warnings, is_cursor_image};
 use super::{DesignApp, ImportRequest, ImportedFile, Value, dialogs, json};
 use crate::i18n::tr;
 use designcraft_engine::file_access::{self, AutomationRoots};
@@ -72,7 +72,7 @@ pub(crate) struct Entry {
     roots: Option<Arc<AutomationRoots>>,
     /// Its import options are asked for.
     ask: bool,
-    /// A refused HEIC picture is named at the end instead of stopping the files after it.
+    /// The file came with others: one that can't be placed is named at the end, not in an alert of its own.
     hold: bool,
     /// The file goes on over an open dialog, as one chosen with File › Place alone does.
     over_dialog: bool,
@@ -86,6 +86,14 @@ pub(crate) enum Incoming {
 }
 
 impl Entry {
+    /// The file's name, without its folders.
+    fn name(&self) -> String {
+        match &self.file {
+            Incoming::Place { path, .. } | Incoming::Drop { path, .. } => file_name_of(path).to_string(),
+            Incoming::Delivered { file, .. } => file.name.clone(),
+        }
+    }
+
     fn delivers_image(&self) -> bool {
         matches!(&self.file, Incoming::Delivered { file, .. } if cursor_image(file))
     }
@@ -111,6 +119,7 @@ pub(crate) struct Asking {
     to: Placement,
     batch: Option<u64>,
     roots: Option<Arc<AutomationRoots>>,
+    hold: bool,
 }
 
 #[derive(Default)]
@@ -119,7 +128,7 @@ pub(crate) struct ImportQueue {
     asking: Option<Asking>,
     /// The number of the last dialog opened for a file.
     jobs: u64,
-    /// The pictures left out, and the warnings about files placed, shown when the queue ends.
+    /// The files left out with their reasons, and the warnings about files placed, shown when the queue ends.
     refused: Vec<String>,
     warnings: Vec<String>,
     /// How many steps placed or loaded something.
@@ -202,10 +211,9 @@ impl DesignApp {
     }
 
     /// Place an ordered batch of files, as File › Place with several chosen: every graphic goes to the place cursor,
-    /// after what it holds. Images in a row load together. A file that can't be placed gets an alert and stops the batch;
-    /// its error is returned, so automation doesn't carry on as if the batch had loaded. A HEIC/HEIF picture, which this
-    /// build doesn't open, is left out instead: an alert names it once the rest is placed. A dialog that is open already
-    /// stops the batch.
+    /// after what it holds. Images in a row load together. A file that can't be placed is left out: an alert names each
+    /// with the reason once the rest is placed. With no file placed that is the error returned, so automation doesn't
+    /// carry on as if the batch had loaded. A dialog that is open already stops the batch.
     pub(crate) fn place_paths(&mut self, paths: Vec<String>) -> Result<(), String> {
         self.place_batch(paths, self.ui.place_options.show_import_options)
     }
@@ -282,7 +290,7 @@ impl DesignApp {
     }
 
     /// Handles the waiting files until one opens its import options or none is left. The result is the last file's, or
-    /// the first error; with nothing but refused HEIC pictures, their reasons.
+    /// the first error; with nothing but files left out, their reasons.
     pub(crate) fn run_imports(&mut self) -> Result<Value, String> {
         let mut last = Value::Null;
         let mut failed: Option<String> = None;
@@ -294,17 +302,18 @@ impl DesignApp {
                 self.refuse_waiting();
                 break;
             }
-            let hold = entry.hold;
-            let delivered = match &entry.file {
-                Incoming::Delivered { file, .. } => Some(file.name.clone()),
-                _ => None,
-            };
-            let stops = matches!(entry.file, Incoming::Place { .. });
+            let name = entry.name();
+            let delivered = matches!(entry.file, Incoming::Delivered { .. });
             // Styles, swatches and documents a browser delivers are handled in their turn, but load nothing.
-            let placing = hold || delivered.is_none();
+            let placing = entry.hold || !delivered;
+            let hold = placing && (entry.hold || !self.imports.waiting.is_empty() || !self.imports.refused.is_empty());
+            let stops = matches!(entry.file, Incoming::Place { .. });
             let roots = entry.roots.clone();
             let step = file_access::confine(roots.as_ref(), || self.import_entry(entry));
-            let step = if hold { self.hold_refused(step) } else { step };
+            let step = if hold { self.hold_refused(step, Some(&name)) } else { step };
+            if let Some(asking) = &mut self.imports.asking {
+                asking.hold = hold;
+            }
             match step {
                 Ok(done) => {
                     if !done.is_null() {
@@ -314,7 +323,7 @@ impl DesignApp {
                     self.hold_warnings();
                 }
                 Err(e) => {
-                    if let Some(name) = delivered {
+                    if delivered {
                         self.status(format!("{name}: {e}"));
                     } else if stops {
                         self.imports.waiting.clear();
@@ -337,7 +346,7 @@ impl DesignApp {
         }
     }
 
-    /// The alert for the pictures `refused` of the files placed and the `warnings` about the others, or the status line
+    /// The alert for the files left out (`refused`) and the `warnings` about the others, or the status line
     /// while another dialog is open.
     fn show_import_notes(&mut self, refused: &[String], warnings: &[String]) {
         let lines: Vec<&str> = refused.iter().chain(warnings).map(String::as_str).collect();
@@ -352,24 +361,33 @@ impl DesignApp {
         }
     }
 
-    /// `placed` of one step. When a HEIC/HEIF picture was all that refused it, its alert is taken back and the reason
-    /// kept, so the files after it go on.
-    fn hold_refused(&mut self, placed: Result<Value, String>) -> Result<Value, String> {
+    /// `placed` of one step, about the file `name` when it is about one. The alert of a file refused is taken back and the
+    /// reason kept, so the files after it go on; null then. An error that showed none (the document has closed) stays one.
+    fn hold_refused(&mut self, placed: Result<Value, String>, name: Option<&str>) -> Result<Value, String> {
         match placed {
-            Ok(done) => {
-                self.imports.refused.extend(done["refused"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string));
+            Ok(mut done) => {
+                // Taken out of the result, which can come here again as part of a longer step.
+                if let Some(Value::Array(refused)) = done.as_object_mut().and_then(|done| done.remove("refused")) {
+                    self.imports.refused.extend(refused.iter().filter_map(Value::as_str).map(str::to_string));
+                }
                 Ok(done)
             }
-            Err(e) if e.contains(designcraft_render::HEIF_REASON) => {
-                if self.ui.dialog.as_ref().is_some_and(|d| d.id == "alert") {
-                    self.ui.dialog = None;
-                }
-                // Without the engine's "invalid parameters for `…`: ".
-                let reasons = e.split_once("`: ").map_or(e.as_str(), |(_, reasons)| reasons);
-                self.imports.refused.extend(reasons.lines().map(str::to_string));
+            Err(e) if self.ui.dialog.as_ref().is_some_and(|d| d.id == "alert") => {
+                self.ui.dialog = None;
+                self.leave_out(&e, name);
                 Ok(Value::Null)
             }
             Err(e) => Err(e),
+        }
+    }
+
+    /// Keeps why a file was refused for the end of the queue, with its `name` unless the reason starts with it.
+    fn leave_out(&mut self, error: &str, name: Option<&str>) {
+        // Without the engine's "invalid parameters for `…`: ".
+        let reasons = error.split_once("`: ").map_or(error, |(_, reasons)| reasons);
+        match name.filter(|name| !reasons.starts_with(*name)) {
+            Some(name) => self.imports.refused.push(format!("{name}: {reasons}")),
+            None => self.imports.refused.extend(reasons.lines().map(str::to_string)),
         }
     }
 
@@ -492,12 +510,16 @@ impl DesignApp {
     /// can't be read gets an alert, as a placed one does.
     fn load_place_cursor(&mut self, files: Vec<Value>) -> Result<Value, String> {
         let (caption, append) = (self.ui.place_options.caption(), self.session.loaded.is_some());
-        self.open_named_file("place.load", json!({"files": files, "append": append, "caption": caption}), String::new())
+        let loaded = self.open_named_file("place.load", json!({"files": files, "append": append, "caption": caption}), String::new());
+        // The reasons name the files, as they are several.
+        self.hold_refused(loaded, None)
     }
 
     /// Places `source`, or opens its import options first when they are asked for and it has some.
     pub(super) fn place_or_ask(&mut self, source: Source, to: Placement, ask: bool) -> Result<Value, String> {
-        if !ask {
+        // The frame of Replace Image takes a picture and nothing else: a text file or document is refused, not asked about.
+        let into_frame = to.way == Way::Place && to.params.get("frame").is_some_and(|frame| !frame.is_null());
+        if !ask || (into_frame && self.is_text_or_document(&source)) {
             return self.place_unasked(&source, &to);
         }
         if let Some(dialog) = self.text_import_dialog(&source) {
@@ -532,7 +554,7 @@ impl DesignApp {
                 next.document = next.document.or(document);
             }
         }
-        self.imports.asking = Some(Asking { job, source, to, batch: None, roots: file_access::current() });
+        self.imports.asking = Some(Asking { job, source, to, batch: None, roots: file_access::current(), hold: false });
         self.ui.dialog = Some(dialog);
     }
 
@@ -629,7 +651,11 @@ impl DesignApp {
                 self.open_named_file("place.load", json!({"files": [params], "append": append, "caption": caption}), source.name())
             }
             Way::Drop => {
-                merge(&mut params, json!({"caption": self.ui.place_options.caption()}));
+                let options = self.ui.place_options;
+                if params.get("replace").is_none() {
+                    merge(&mut params, json!({"replace": options.replace_selected}));
+                }
+                merge(&mut params, json!({"caption": options.caption()}));
                 self.open_file("file.place", params)
             }
         }
@@ -648,7 +674,7 @@ impl DesignApp {
 
     /// OK of the import options `d`: places its file with `choices` in the document it was asked for, `pages` of its
     /// pages. A dialog that no waiting file opened places the file its fields name. A refusal keeps the file waiting;
-    /// [`Self::go_on`] or [`Self::end_imports`] follows.
+    /// [`Self::go_on`] or [`Self::go_on_without`] follows.
     pub(crate) fn place_asked(&mut self, d: &dialogs::Dialog, choices: Value, pages: usize) -> Result<Value, String> {
         let asking = if self.imports.owns(d) { self.imports.asking.take() } else { None };
         let Some(asking) = asking else {
@@ -682,6 +708,24 @@ impl DesignApp {
         self.import_preview = None;
         self.run_imports()?;
         Ok(placed)
+    }
+
+    /// After a file asked about could not be placed (`error`): one that came with others is left out and they go on, one
+    /// alone keeps its alert. An error that showed no alert ends the queue: the document has closed. Always `error`, so
+    /// automation knows.
+    pub(crate) fn go_on_without(&mut self, error: String) -> Result<Value, String> {
+        self.import_preview = None;
+        let alert = self.ui.dialog.as_ref().is_some_and(|d| d.id == "alert");
+        let held = self.imports.asking.take().filter(|asking| alert && (asking.hold || !self.imports.waiting.is_empty()));
+        if let Some(asking) = held {
+            self.ui.dialog = None;
+            self.leave_out(&error, Some(&asking.source.name()));
+            // A file after it that can't be placed is named with it.
+            let _ = self.run_imports();
+        } else {
+            self.end_imports();
+        }
+        Err(error)
     }
 
     /// Cancel of the dialog `d`: a file's import options skip that file, and the files after it go on. Any other dialog
@@ -754,6 +798,15 @@ impl DesignApp {
             "importOptions",
             json!({"path": name, "styles": info["paragraph"], "charStyles": info["character"], "conflicts": info["conflicts"], "styleConflicts": "useExisting", "removeStyles": false, "map": {}}),
         ))
+    }
+
+    /// Whether `source` is text, a spreadsheet or a layout document, by its name or its content.
+    fn is_text_or_document(&self, source: &Source) -> bool {
+        let (name, bytes) = match source {
+            Source::Path(path) => (path.as_str(), None),
+            Source::Bytes { name, bytes } => (name.as_str(), Some(&**bytes)),
+        };
+        designcraft_textimport::is_text_file(name) || is_document(source) || self.is_spreadsheet(name, bytes)
     }
 
     /// Is the file a workbook: by its name (`.xlsx`, `.xls`, `.ods`), or, for a name that says nothing about its format, by

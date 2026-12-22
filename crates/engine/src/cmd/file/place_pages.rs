@@ -5,7 +5,7 @@ use designcraft_geom::{Affine, Point, Rect};
 use serde_json::{Value, json};
 
 use super::bad;
-use super::place::{MAX_LOADED_IMAGES, insert_graphic, new_graphic, validate_placement};
+use super::place::{MAX_LOADED_IMAGES, crops_pdf, insert_graphic, new_graphic, validate_placement};
 use super::place_captions::add_beside;
 use super::place_incoming::page_of;
 use crate::cmd::captions::Setup;
@@ -40,12 +40,13 @@ pub(super) fn drop_all(
     let bytes = source.data.load().map_err(|_| unreadable())?;
     // The file may have changed since it was loaded: the pages it has now are placed.
     let sizes = designcraft_render::pdf_page_sizes(&bytes).filter(|sizes| !sizes.is_empty()).ok_or_else(unreadable)?;
+    let boxes = if crops_pdf(&source) { designcraft_render::PdfBoxes::open(&bytes) } else { None };
     let mut pages = Vec::with_capacity(sizes.len());
     for (page, whole) in (0u32..).zip(sizes.into_iter().take(MAX_LOADED_IMAGES)) {
         let (asset, size) = if page == source.page {
             (None, loaded.size)
         } else {
-            let (asset, size) = page_of(&source, page, whole, &bytes);
+            let (asset, size) = page_of(&source, page, whole, boxes.as_ref());
             (Some(asset), size)
         };
         let frame = Rect::new(at.x, at.y, at.x + size.0, at.y + size.1);

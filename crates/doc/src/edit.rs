@@ -667,6 +667,25 @@ impl Document {
         self.hit_stack(SpreadRef::Doc(si), p, tol)
     }
 
+    /// Whether the object `id` of a spread is locked: itself, through a group around it or through its layer.
+    pub fn is_locked(&self, id: ItemId) -> bool {
+        let own = |it: &Item| it.locked || self.layer(it.layer).is_some_and(|l| l.locked);
+        let Some(mut loc) = self.find(id) else { return false };
+        while !loc.path.is_empty() {
+            if self.item_at(&loc).is_some_and(own) {
+                return true;
+            }
+            loc.path.pop();
+        }
+        false
+    }
+
+    /// Whether a picture placed or dropped on item `id` goes into it: an empty frame or one with a picture, not locked
+    /// ([`Self::is_locked`]). Anywhere else the picture gets a frame of its own.
+    pub fn takes_picture(&self, id: ItemId) -> bool {
+        self.item(id).is_some_and(|it| it.path.encloses_area() && it.takes_graphic()) && !self.is_locked(id)
+    }
+
     /// Every top-level item under `p` on spread `sr` (spread space), frontmost first as drawn: by
     /// layer, then stacking order. Hidden items and items on hidden or locked layers are skipped,
     /// and on parent spreads locked items too. The stack for putting something into an object

@@ -25,9 +25,6 @@ pub const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "t
 /// The extensions a pasted vector graphic's name may end in (a PDF page or an EPS).
 pub const VECTOR_EXTENSIONS: [&str; 2] = ["pdf", "eps"];
 
-/// The extensions of HEIC/HEIF photos: pictures, though Paste can only say that it doesn't take them.
-const HEIF_EXTENSIONS: [&str; 3] = ["heic", "heif", "hif"];
-
 /// The name a pasted bitmap gets in the Links panel when it comes with none.
 pub const PASTED_IMAGE_NAME: &str = "Pasted image.png";
 
@@ -65,8 +62,7 @@ impl PastePrefer {
 
 /// Whether a file's name says it is a picture: one Paste places, or a HEIC/HEIF photo, which it refuses with the reason.
 pub fn is_image_file(path: &Path) -> bool {
-    let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
-    HEIF_EXTENSIONS.contains(&ext.as_str()) || designcraft_render::placeable_by_name(&path.to_string_lossy()).is_some()
+    designcraft_images::is_picture_name(&path.to_string_lossy())
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -227,9 +223,7 @@ fn at_param(p: &Value) -> Result<Option<Point>> {
 fn empty_frame(s: &Session) -> Result<Option<u64>> {
     let st = s.doc()?;
     Ok(match st.selection.items.as_slice() {
-        [only] if st.doc.item(*only).is_some_and(|it| !it.locked && it.path.encloses_area() && matches!(it.content, Content::Unassigned)) => {
-            Some(only.0)
-        }
+        [only] if st.doc.takes_picture(*only) && st.doc.item(*only).is_some_and(|it| matches!(it.content, Content::Unassigned)) => Some(only.0),
         _ => None,
     })
 }
@@ -337,7 +331,7 @@ fn file_size(path: &str) -> std::result::Result<(f64, f64), String> {
     Ok(designcraft_render::natural_size(&bytes, 0).unwrap_or((f64::from(w), f64::from(h))))
 }
 
-fn file_name(path: &str) -> String {
+pub(crate) fn file_name(path: &str) -> String {
     Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
@@ -511,7 +505,7 @@ mod tests {
             (json!({"base64": ok, "at": [1]}), "`at` must be [x, y]"),
             (json!({"base64": ok, "spread": 9}), "no such spread"),
             (json!({"base64": ok, "prefer": "svg"}), "`prefer` must be"),
-            (json!({"files": []}), "between 1 and 1000 files"),
+            (json!({"files": []}), "files at a time"),
             (json!({"files": ["a.png", 3]}), "`files` must be a list of file paths"),
             (json!({"files": ["a.png"], "base64": ok}), "not both"),
         ] {

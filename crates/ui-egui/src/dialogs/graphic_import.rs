@@ -334,11 +334,7 @@ fn confirm_place(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
             }
             app.go_on(placed)
         }
-        // Its alert says why; the files after it stop with it.
-        Err(e) => {
-            app.end_imports();
-            Err(e)
-        }
+        Err(e) => app.go_on_without(e),
     }
 }
 

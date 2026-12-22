@@ -5476,11 +5476,7 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             let choices = json!({"removeStyles": d.b("removeStyles"), "styleConflicts": d.s("styleConflicts"), "styleMap": d.fields.get("map").cloned().unwrap_or(json!({}))});
             match app.place_asked(&d, choices, 1) {
                 Ok(placed) => app.go_on(placed),
-                // Its alert says why; the files after it stop with it.
-                Err(e) => {
-                    app.end_imports();
-                    Err(e)
-                }
+                Err(e) => app.go_on_without(e),
             }
         }
         "spreadsheetImportOptions" => {

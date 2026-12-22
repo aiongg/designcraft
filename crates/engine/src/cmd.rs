@@ -73,6 +73,7 @@ pub(crate) mod paste_swatches;
 mod path_type;
 pub(crate) mod paths;
 mod pdflayers;
+mod place_target;
 mod place_text;
 pub mod preflight;
 pub mod prefs;
