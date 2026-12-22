@@ -15,6 +15,7 @@ craft-browse = { workspace = true, features = ["ui"] }
 craft-docpath = { workspace = true }
 craft-i18n = { workspace = true }
 # The craft UI framework: the whole interface, on the desktop and in the browser.
+craft-ui-patterns = { workspace = true }
 craft-ui-widgets = { workspace = true }
 craft-color-ui = { workspace = true }
 craft-theme = { workspace = true }
