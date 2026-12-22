@@ -210,6 +210,7 @@ impl<'a> Ex<'a> {
         let prefix = format!("u{:x}", self.next + 1);
         self.next += 1;
         root.push(crate::xml::from_craft(craft_idml::model::root_color_group_el(&swatch_ids, &prefix)));
+        let root = self.styles.settle(root);
         craft_idml::designmap_xml(&crate::xml::to_craft(&root))
     }
 }
