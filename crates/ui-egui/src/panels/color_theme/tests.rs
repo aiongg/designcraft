@@ -50,7 +50,7 @@ fn a_theme_added_to_the_swatches_is_selected_there() {
         assert_eq!(selected(&h), rows);
     }
     assert_eq!((kit::undo_steps(&h), groups(&h).len()), (steps + 2, had + 2));
-    kit::type_and_commit(&mut h, "Name", 0, "Sunset");
+    kit::type_and_commit(&mut h, "Name:", 0, "Sunset");
     kit::pick(&mut h, "Variations", "Dark");
     kit::click(&mut h, BUTTON, "Add This Theme to Swatches", 0);
     assert_eq!(groups(&h).pop().unwrap().0, "Sunset");

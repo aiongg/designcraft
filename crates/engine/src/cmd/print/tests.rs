@@ -241,25 +241,18 @@ fn print_spools_what_export_pdf_writes() {
     let id = s.execute("frame.create", &json!({"rect": [72, 72, 200, 200]})).unwrap()["id"].clone();
     s.execute("object.fill", &json!({"ids": [id], "swatch": "C=100 M=0 Y=0 K=0"})).unwrap();
     s.execute("object.dropShadow", &json!({"ids": [id], "on": true, "distance": 8, "size": 6})).unwrap();
-    let params = json!({"standard": "x4"});
-    // The creation date is in whole seconds: an attempt can straddle a second boundary.
-    let mut matched = false;
-    for _ in 0..3 {
-        let exported = s.execute("file.exportPdf", &params).unwrap();
-        let mut printed = Vec::new();
-        let r = print_with(&mut s, &params, |pdf, _| {
-            printed = pdf.to_vec();
-            Ok("request id is Office-1".into())
-        })
-        .unwrap();
-        assert_eq!(r["warnings"], exported["warnings"]);
-        assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("soft effects")), "{r}");
-        if printed == crate::cmd::file::base64_decode(exported["base64"].as_str().unwrap()) {
-            matched = true;
-            break;
-        }
-    }
-    assert!(matched, "File › Print spools Export PDF's bytes");
+    let params = json!({"standard": "x4", "created": 1_700_000_000});
+    let exported = s.execute("file.exportPdf", &params).unwrap();
+    let mut printed = Vec::new();
+    let r = print_with(&mut s, &params, |pdf, _| {
+        printed = pdf.to_vec();
+        Ok("request id is Office-1".into())
+    })
+    .unwrap();
+    assert_eq!(r["warnings"], exported["warnings"]);
+    assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("soft effects")), "{r}");
+    let exported = crate::cmd::file::base64_decode(exported["base64"].as_str().unwrap());
+    assert!(printed == exported, "File › Print spools Export PDF's bytes");
 }
 
 #[cfg(windows)]
@@ -713,9 +706,11 @@ fn check_said(s: &mut Session, p: &Value, job: &Value, sent: &super::color::Sent
 #[test]
 fn a_job_says_what_its_file_holds() {
     use super::color::{PageColors, Pictures, print_sent_colors};
-    use designcraft_color::cms::{COATED_FOGRA39, Cms, ColorSettings, DocProfile, Intent, SRGB};
+    use designcraft_color::cms::{COATED_FOGRA39, Cms, ColorSettings, DocProfile, GENERIC_CMYK, Intent, SRGB};
     use designcraft_color::{Color, Swatch};
-    let (rgb, ink) = ([0.9, 0.2, 0.1], [0.6, 0.3, 0.1, 0.05]);
+    // A colour every profile can print: how one it can't is brought in differs between a profile's table, which the file is
+    // converted with, and the press model behind it, which `inks` asks.
+    let (rgb, ink) = ([0.6, 0.4, 0.3], [0.6, 0.3, 0.1, 0.05]);
     let mut s = Session::new();
     s.execute("file.new", &json!({"width": 100, "height": 100, "pages": 1})).unwrap();
     s.edit(|d, _| {
@@ -761,6 +756,9 @@ fn a_job_says_what_its_file_holds() {
             "cmyk" => !output.is_null() || standard == "a2b" || bitmap,
             _ => false,
         };
+        // PDF/X-1a names its CMYK in an ICC v2 profile, which the generic one isn't.
+        let cmyk = if output["destination"] == other { other } else { own_cmyk };
+        let refused = refused || (standard == "x1a" && cmyk == GENERIC_CMYK);
         assert_eq!(job.is_err(), refused, "{p}: {job:?}");
         let Ok(job) = job else { continue };
         printed += 1;
@@ -797,7 +795,9 @@ fn a_job_says_what_its_file_holds() {
                         // PDF/X-1a without a conversion of its own reads the document's RGB numbers as sRGB.
                         let from = if name == designcraft_pdf::DOCUMENT_CMYK && mode != "cmyk" { SRGB } else { own_rgb };
                         assert!(held.rgb.is_empty() && held.cmyk.len() >= 2, "{what}");
-                        assert!(nearest(&held.cmyk, inks(into, from)) < nearest(&held.cmyk, inks(not, from)), "the inks of {into}: {what}");
+                        let (expected, others) = (inks(into, from), inks(not, from));
+                        let near = nearest(&held.cmyk, expected);
+                        assert!(near < 0.03 && near < nearest(&held.cmyk, others), "{expected:?} of {into}, not {others:?}: {what}");
                         let kept = holds(&held.cmyk, &ink, 0.01);
                         assert_eq!(kept, into == own_cmyk || sent.preserved == Some("CMYK"), "{what}");
                         assert_eq!((&said["writtenAs"], &said["destination"]), (&json!("cmyk"), &json!(into)), "{what}");
@@ -808,7 +808,7 @@ fn a_job_says_what_its_file_holds() {
 
         check_said(&mut s, &p, &job, &sent, &what);
     }
-    assert!(printed > 100, "most combinations print: {printed}");
+    assert!(printed >= 80, "many combinations print: {printed}");
 }
 
 /// Without colour settings a job sends the file Export PDF writes with the same settings, byte for byte.

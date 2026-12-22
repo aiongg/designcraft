@@ -544,7 +544,8 @@ fn read_theme(s: &Session, areas: &[(SpreadRef, Rect)]) -> Result<Vec<ScreenColo
         let scale = (MAX_PIXELS / area.width().max(area.height())).min(PIXELS_PER_POINT);
         let pixels = |side: f64| (side * scale).ceil().clamp(1.0, MAX_PIXELS) as u32;
         let size = (pixels(area.width()), pixels(area.height()));
-        samples.extend(without_edges(&super::style::shown_region(d, &s.cache, *spread, *area, size), size.0 as usize + 2));
+        let shown = super::style::shown_region(d, &s.cache, *spread, *area, size);
+        samples.extend(without_edges(&shown, size.0 as usize + 2, super::style::shown_paper(d)));
     }
     let theme = quantize_theme(samples);
     if theme.is_empty() { other(NOTHING_THERE) } else { Ok(theme.into_iter().map(|(color, _)| color).collect()) }

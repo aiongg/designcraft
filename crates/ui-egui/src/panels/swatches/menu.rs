@@ -144,7 +144,7 @@ impl PanelState {
             duplicable: of(&duplicable),
             mixes: of(&|w| w.mixed.is_some()),
             in_mixed_group: found.iter().any(|w| group_of(w).is_some()),
-            adds_to: if let [Some(group)] = held.as_slice() { Some(group.clone()).filter(|_| groups.is_empty()) } else { None },
+            adds_to: if let [Some(group)] = held.as_slice() { groups.is_empty().then(|| group.clone()) } else { None },
             has_spot: swatches.iter().any(Swatch::is_spot_color),
             options: options.filter(|_| !names.is_empty() || mixed_groups.is_empty()),
             groups,

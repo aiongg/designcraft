@@ -3,7 +3,9 @@ use craft_pdf::syntax::{
     Pdf,
     object::{Array, Dict, Name, Object},
 };
-use designcraft_color::{Color, ColorType, Gradient, GradientKind, GradientStop, InkPart, InkRef, MixedInk, ProcessInk, Swatch, SwatchValue};
+use designcraft_color::{
+    Color, ColorType, Gradient, GradientKind, GradientStop, InkPart, InkRef, MixedInk, ProcessInk, Swatch, SwatchValue, cms::SRGB,
+};
 use designcraft_compose::Cache;
 use designcraft_doc::{Document, Fill, Item, ItemId, Shape, SpreadRef, build::NewDocument};
 use designcraft_geom::{Rect, shapes};
@@ -105,7 +107,7 @@ fn a_mixed_fill_names_the_inks_it_prints_with() {
     check(&d, &x4, &["Gold"], &[0.5]);
 
     // A file in sRGB has no inks.
-    let srgb = OutputSettings { conversion: ColorConversion::Destination, destination: "sRGB".into(), ..Default::default() };
+    let srgb = OutputSettings { conversion: ColorConversion::Destination, destination: SRGB.into(), ..Default::default() };
     let (names, values) = fill_of(&document("Gold Sky", 1.0, Vec::new()), &PdfOptions { output: srgb, ..Default::default() });
     assert!(!names.iter().any(|n| n == "Gold" || n == "Cyan") && values.len() == 3, "{names:?} {values:?}");
 }

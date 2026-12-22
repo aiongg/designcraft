@@ -683,6 +683,12 @@ pub(crate) fn shown_region(
     shown_pixels(d, cache, sr, view, (size.0 + 2, size.1 + 2), Vec::new())
 }
 
+/// The paper of `d` as the screen shows it.
+pub(crate) fn shown_paper(d: &designcraft_doc::Document) -> ScreenColor {
+    let [r, g, b, _] = d.resolve_color(designcraft_color::swatch::PAPER, 1.0).unwrap_or(designcraft_color::Color::WHITE).to_rgba8(1.0);
+    ScreenColor([r, g, b])
+}
+
 /// The pixels of spread `sr` drawn through `view` (spread to pixels), by rows: the picture [`shown_color_at`] describes.
 fn shown_pixels(
     d: &designcraft_doc::Document,
@@ -696,7 +702,7 @@ fn shown_pixels(
     let opts = designcraft_render::RenderOptions { paper: true, hidden, rich_black: true, blend_space_view: true, ..Default::default() };
     let img = designcraft_render::Renderer::new().render(d, cache, &placed, size, view, &opts);
     // Premultiplied, over the paper (an image on the pasteboard has no page under it).
-    let paper = d.resolve_color(designcraft_color::swatch::PAPER, 1.0).unwrap_or(designcraft_color::Color::WHITE).to_rgba8(1.0);
+    let ScreenColor(paper) = shown_paper(d);
     let shown = |px: &[u8; 4]| match *px {
         [_, _, _, 0] => None,
         [r, g, b, a] => {

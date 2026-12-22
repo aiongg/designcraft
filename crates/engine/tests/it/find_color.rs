@@ -4,7 +4,10 @@
 use std::sync::Arc;
 
 use designcraft_doc::color::{Color, Gradient, GradientKind, GradientStop, Swatch, SwatchValue};
-use designcraft_doc::{AnchoredObject, Document, Fill, Item, ItemId, ObjectStyle, StoryId, Stroke, SwatchSite};
+use designcraft_doc::{
+    AnchoredObject, CellStroke, CellStyle, CharAttrs, CharacterStyle, Document, Fill, Item, ItemId, ObjectStyle, ParaAttrs, ParagraphStyle, StoryId,
+    Stroke, StyleKind, SwatchSite, TableStyle,
+};
 use designcraft_engine::Session;
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -384,6 +387,22 @@ fn everywhere() -> Session {
         let all = 0..st.len();
         st.format_chars(all, |f| f.over.fill = Some(BRAND.into()));
     });
+    // A style of each kind that gives a color.
+    let name = || "Colored".to_string();
+    let chars = CharAttrs { fill: Some(BRAND.into()), ..CharAttrs::default() };
+    let styles = d.styles_mut();
+    styles.paragraph.push(ParagraphStyle {
+        name: name(),
+        based_on: None,
+        next_style: None,
+        para: ParaAttrs::default(),
+        chars: chars.clone(),
+        shortcut: String::new(),
+    });
+    styles.character.push(CharacterStyle { name: name(), based_on: None, chars, shortcut: String::new() });
+    styles.object.push(ObjectStyle { name: name(), fill: Some(Fill::swatch(BRAND)), stroke: Some(Stroke::default()), ..ObjectStyle::default() });
+    styles.cell.push(CellStyle { name: name(), fill: Some(BRAND.into()), ..CellStyle::default() });
+    styles.table.push(TableStyle { name: name(), border: Some(CellStroke::default()), ..TableStyle::default() });
     d.map_swatch_slots(&mut |slot, name| {
         if !matches!(slot.site, SwatchSite::Swatch | SwatchSite::ColorGroup | SwatchSite::Ink | SwatchSite::Paragraph) {
             *name = BRAND.into();
@@ -403,7 +422,8 @@ fn change_all_leaves_the_color_nowhere() {
     let mut s = everywhere();
     let p = json!({"color": {"swatch": BRAND}, "text": true, "defaults": true});
     let found = s.execute("find.objects", &with(p.clone(), json!({"select": false}))).unwrap();
-    assert!(found["anchored"].as_array().unwrap().len() == 1 && !found["styles"].as_array().unwrap().is_empty(), "{found}");
+    let count = |key: &str| found[key].as_array().unwrap().len();
+    assert_eq!((count("anchored"), count("styles")), (1, StyleKind::ALL.len()), "{found}");
     s.execute("find.changeObjects", &with(p, json!({"change": {"color": {"swatch": ACCENT}}}))).unwrap();
     let mut left = Vec::new();
     let mut accent = std::collections::HashSet::new();

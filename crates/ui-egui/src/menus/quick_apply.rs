@@ -560,6 +560,8 @@ const NOT_SEARCHED: &[&str] = &[
     // The stop to select on the Gradient panel's ramp, and the swatch it takes.
     "app.gradientStop",
     "app.gradientStopSwatch",
+    // The one swatch picked in the Swatches panel, whose menu has it.
+    "app.findColor",
     // Where to pin the Contextual Task Bar.
     "window.taskBarPin",
     // Shared docking commands DesignCraft doesn't provide, those that need a panel or a name,

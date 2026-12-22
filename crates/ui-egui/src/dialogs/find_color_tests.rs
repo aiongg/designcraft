@@ -2,7 +2,7 @@ use super::super::table_layout_kit as kit;
 use crate::DesignApp;
 use designcraft_color::{Color, Swatch};
 use designcraft_doc::{Document, ItemId};
-use egui::accesskit::Role;
+use egui::{Event, accesskit::Role};
 use egui_kittest::Harness;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -39,6 +39,16 @@ fn fill(h: &Harness<'_, DesignApp>, id: ItemId) -> String {
     h.state().session.doc().unwrap().doc.item(id).unwrap().fill.swatch.clone()
 }
 
+/// Picks `choice` in the picker named `label` by searching for it: only the rows in view have nodes, and the unnamed colors
+/// and New Color Swatch… are at the end of a list longer than its popup.
+fn pick(h: &mut Harness<'_, DesignApp>, label: &str, choice: &str) {
+    kit::click(h, &[Role::ComboBox], label, 0);
+    kit::steps(h, 3);
+    kit::event(h, Event::Text(choice.to_owned()));
+    kit::steps(h, 3);
+    kit::click(h, &[Role::ListBoxOption], choice, 0);
+}
+
 /// #2852: a color in use that the Swatches panel doesn't list can be found by its values, and replaced.
 #[test]
 fn an_unnamed_color_in_use_is_offered_and_replaced() {
@@ -50,8 +60,8 @@ fn an_unnamed_color_in_use_is_offered_and_replaced() {
     let mut h = kit::harness(app);
     assert_eq!(kit::draft(&h).s("status"), "1 object");
     assert!(kit::disabled(&h, BUTTON, "Change All", 0), "there is no Change Color yet");
-    kit::pick(&mut h, "Find Color:", &format!("Unnamed color {}", unnamed[0].1));
-    kit::pick(&mut h, "Change Color:", "Accent");
+    pick(&mut h, "Find Color:", &format!("Unnamed color {}", unnamed[0].1));
+    pick(&mut h, "Change Color:", "Accent");
     assert!(kit::disabled(&h, BUTTON, "Change", 0), "nothing selected uses it");
     kit::click(&mut h, BUTTON, "Find Next", 0);
     assert_eq!(h.state().session.active().unwrap().selection.items, [ids[1]]);
@@ -67,10 +77,10 @@ fn a_swatch_made_from_change_color_becomes_the_change_color() {
         let (mut app, _) = app();
         app.run("app.findColor", json!({"swatch": "Brand"})).unwrap();
         let mut h = kit::harness(app);
-        kit::pick(&mut h, "Change Color:", "Accent");
-        kit::pick(&mut h, "Change Color:", "New Color Swatch…");
+        pick(&mut h, "Change Color:", "Accent");
+        pick(&mut h, "Change Color:", "New Color Swatch…");
         kit::click(&mut h, &[Role::CheckBox], "Name with Color Value", 0);
-        kit::type_into(&mut h, "Swatch Name", 0, "Plum");
+        kit::type_into(&mut h, "Swatch Name:", 0, "Plum");
         if add {
             kit::click(&mut h, BUTTON, "Add", 0);
         }
