@@ -199,7 +199,10 @@ fn flip_and_negative_turn_plates_and_grey_pages_and_a_blank_page_prints_nothing(
                 let (shown, turned) = (positive.at(point), negative.at(point));
                 assert!(if corner == at { positive.dark(point) } else { positive.paper(point) }, "{mode} {flip}: {point:?} {shown:?}");
                 // K alone is a dark grey on a grey page, so its negative isn't white.
-                assert!(shown.iter().zip(turned).all(|(v, n)| (255 - v).abs_diff(n) <= 1), "{mode} {flip}: {point:?} {shown:?} turns into {turned:?}");
+                assert!(
+                    shown.iter().zip(turned).all(|(v, n)| (255 - v).abs_diff(n) <= 1),
+                    "{mode} {flip}: {point:?} {shown:?} turns into {turned:?}"
+                );
             }
         }
     }
