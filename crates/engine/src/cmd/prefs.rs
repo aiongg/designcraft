@@ -68,7 +68,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Preferences",
             [],
             None,
-            "{showHiddenCharacters?, typographersQuotes?, polygonSides?, starInset?, scaleStrokes?, dimensionsIncludeStroke?, transformationsAreTotals?, absolutePageNumbers?, highlightHj?, highlightKeeps?, highlightCustomTracking?, highlightSubstitutedFonts?, richBlackOutput?, favoriteFonts?: [family], recentFonts?: [family], showFontNamesInEnglish?, smartTextReflow?, autocorrect?, autocorrectList?: [[word, correction]], showAddedText?, showNoteAnchors?, cjkFeatures?: bool|null (CJK-only menu items and dialogs shown; null follows the interface language), rtlFeatures?: bool|null (right-to-left controls shown; null follows the interface language), linkTextFiles? (Create Links When Placing Text and Spreadsheet Files), relinkPreservesDimensions? (a relinked graphic keeps its box; off: its scale), relinkFolder?: original|recent|document (where relink pickers start), findMissingLinks?: auto|ask|off (on open), checkLinksOnOpen?, recoveryMinutes?, recentFilesMax?: 0–100, saveFormat?: designcraft|idml (Save documents as), defaultUnits?: {horizontalUnits?, verticalUnits?, rulerOrigin?, keyboardIncrement? (pt), kerningIncrement? (1/1000 em)} (Units & Increments of new documents), clipboardPaste?: formatted|textOnly (content from other applications pastes with its formatting or as plain text), documentDefaults?: {baselineGrid?, grid?, pasteboard?, marginColor?, columnColor?, bleedColor?, slugColor?, advancedType?, overprintBlack?, glyphFallback?} (what new documents start with, in document.preferences form; objects merge one level deep; null restores the factory value)} → all application preferences",
+            "{showHiddenCharacters?, typographersQuotes?, polygonSides?, starInset?, scaleStrokes?, dimensionsIncludeStroke?, transformationsAreTotals?, absolutePageNumbers?, highlightHj?, highlightKeeps?, highlightCustomTracking?, highlightSubstitutedFonts?, richBlackOutput?, favoriteFonts?: [family], recentFonts?: [family], showFontNamesInEnglish?, smartTextReflow?, autocorrect?, autocorrectList?: [[word, correction]], showAddedText?, showNoteAnchors?, cjkFeatures?: bool|null (CJK-only menu items and dialogs shown; null follows the interface language), rtlFeatures?: bool|null (right-to-left controls shown; null follows the interface language), linkTextFiles? (Create Links When Placing Text and Spreadsheet Files), relinkPreservesDimensions? (a relinked graphic keeps its box; off: its scale), placedSpotsReplace? (a placed graphic's spot color takes over a swatch of its name that is defined otherwise; off: the document's stays), relinkFolder?: original|recent|document (where relink pickers start), findMissingLinks?: auto|ask|off (on open), checkLinksOnOpen?, recoveryMinutes?, recentFilesMax?: 0–100, saveFormat?: designcraft|idml (Save documents as), defaultUnits?: {horizontalUnits?, verticalUnits?, rulerOrigin?, keyboardIncrement? (pt), kerningIncrement? (1/1000 em)} (Units & Increments of new documents), clipboardPaste?: formatted|textOnly (content from other applications pastes with its formatting or as plain text), documentDefaults?: {baselineGrid?, grid?, pasteboard?, marginColor?, columnColor?, bleedColor?, slugColor?, advancedType?, overprintBlack?, glyphFallback?} (what new documents start with, in document.preferences form; objects merge one level deep; null restores the factory value)} → all application preferences",
             super::always,
             |s, p| {
                 // The enum preferences get a message naming their values, not serde's.
@@ -407,8 +407,10 @@ mod tests {
         hidden["hidden"] = json!(true);
         let mut black = color("[Black]");
         black["locked"] = json!(false);
+        let stop = |offset: f32| json!({"offset": offset, "color": {"model": "gray", "k": 0.0}, "swatch": "House"});
+        let sky = json!({"name": "Sky", "value": {"kind": "gradient", "gradient": {"kind": "Linear", "stops": [stop(0.0), stop(1.0)]}}});
         let list = json!([color("House"), 7, {"name": "No value"}, color("House"), hidden, tint("Kept", "House"), tint("Lost", "Gone"),
-            tint("Round", "Round"), tint("Of lost", "Lost"), black]);
+            tint("Round", "Round"), tint("Of lost", "Lost"), black, sky]);
         let mut prefs: crate::Prefs = serde_json::from_value(json!({"scaleStrokes": false, "defaultSwatches": list})).unwrap();
         prefs.sanitize();
         let factory = designcraft_color::default_swatches();
@@ -416,7 +418,9 @@ mod tests {
         assert!(!own.is_empty());
         let loaded = prefs.new_document_swatches();
         assert_eq!(loaded[..special.len()], *special, "with [Black] as it always is");
-        assert_eq!(loaded[special.len()..].iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["House", "Kept"]);
+        assert_eq!(loaded[special.len()..].iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["House", "Kept", "Sky"]);
+        let Some(designcraft_color::SwatchValue::Gradient { gradient }) = loaded.last().map(|w| &w.value) else { panic!("Sky") };
+        assert_eq!(Some(gradient.stops[0].color), designcraft_color::swatch::resolve(&loaded, "House", 1.0), "a stop shows its swatch's colour");
         assert!(!prefs.scale_strokes, "the rest of the file is kept");
         let prefs: crate::Prefs = serde_json::from_value(json!({"scaleStrokes": false, "defaultSwatches": "red"})).unwrap();
         assert!(prefs.default_swatches.is_none() && !prefs.scale_strokes);

@@ -13,6 +13,7 @@ mod jpeg;
 mod paths;
 mod psd;
 mod resolution;
+mod spots;
 mod tiff_reduced;
 mod tone;
 mod wmf;
@@ -326,6 +327,7 @@ pub fn svg_tree(bytes: &[u8]) -> Option<usvg::Tree> {
 
 pub use paths::{PsdKnot, PsdSubpath, SavedPath, saved_paths};
 pub use resolution::{orientation, raster_resolution};
+pub use spots::{SpotChannels, spot_channels};
 
 /// Natural size of a placed graphic in points: rasters at their embedded resolution when sane
 /// (one pixel per point, 72 ppi, without usable metadata), PSDs likewise, SVGs from their

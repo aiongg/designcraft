@@ -66,6 +66,21 @@ pub(super) const UNCONVERTED_WARNING: &str = "not converted to the Output destin
 pub(super) const UNCONVERTED_VECTORS_WARNING: &str =
     "placed PDF and SVG content isn't converted to the Output destination, so it keeps its own colours";
 
+/// How many inks [`kept_inks_warning`] names.
+const KEPT_INKS_NAMED: usize = 8;
+
+/// The warning for the spot inks `names` of placed PDFs, which no ink setting reaches: a placed page
+/// goes in as it is. `None` without names.
+pub(super) fn kept_inks_warning(names: &[&str]) -> Option<String> {
+    let (named, more) = names.split_at(names.len().min(KEPT_INKS_NAMED));
+    if named.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = named.iter().map(|n| format!("`{n}`")).collect();
+    let more = if more.is_empty() { String::new() } else { format!(" and {} more", more.len()) };
+    Some(format!("Placed content keeps its own spot inks ({}{more}); they aren't converted.", named.join(", ")))
+}
+
 /// A conversion's identity: the bytes converted, the placed width (as `f64` bits) Compression
 /// sized it for, so an image downsampled for a small placement is never reused for a larger one,
 /// and its Image Color Settings ([`ImageColour::key`], 0 for the file as stored).
@@ -1344,6 +1359,7 @@ mod image_content_cache_tests {
             placed_widths: HashMap::new(),
             image_conversions: 0,
             pdfs: HashMap::new(),
+            drawn_pdfs: Vec::new(),
             variants: HashMap::new(),
             kept_layers: HashMap::new(),
             has_optional_content: false,

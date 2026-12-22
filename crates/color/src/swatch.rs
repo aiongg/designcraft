@@ -57,6 +57,10 @@ pub struct Swatch {
     /// listed in the Swatches panel until Add to Swatches.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Made from a placed graphic's spot ink. While a graphic with an ink of this name is placed,
+    /// the graphic defines the swatch; without one it is a swatch like any other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub imported: bool,
 }
 
 /// How a gradient swatch runs, for its icon and accessible name.
@@ -120,6 +124,13 @@ pub enum SwatchMode {
     Gray,
 }
 
+/// Finds a swatch of a list by its name.
+pub type FindSwatch<'f, 'a> = &'f dyn Fn(&str) -> Option<&'a Swatch>;
+
+fn find_in<'a>(swatches: &'a [Swatch]) -> impl Fn(&str) -> Option<&'a Swatch> {
+    move |name| swatches.iter().find(|s| s.name == name)
+}
+
 /// How many tints of tints are followed to a colour.
 pub const MAX_TINT_DEPTH: u8 = 8;
 
@@ -141,12 +152,12 @@ impl Swatch {
     }
 
     /// The swatch whose colour this one shows: itself, or for a tint the colour at the end of its
-    /// bases in `swatches`. `None` when a base is missing or the bases go round in a circle.
-    fn color_source<'a>(&'a self, swatches: &'a [Swatch]) -> Option<&'a Swatch> {
-        let mut w = self;
+    /// bases. `None` when a base is missing or the bases go round in a circle.
+    fn color_source<'s, 'a: 's>(&'s self, find: FindSwatch<'_, 'a>) -> Option<&'s Swatch> {
+        let mut w: &'s Swatch = self;
         for _ in 0..=MAX_TINT_DEPTH {
             let SwatchValue::Tint { base, .. } = &w.value else { return Some(w) };
-            w = swatches.iter().find(|s| s.name == *base)?;
+            w = find(base)?;
         }
         None
     }
@@ -154,7 +165,12 @@ impl Swatch {
     /// Whether the swatch prints as process or spot; a tint prints as its base in `swatches`.
     /// `None` for `[None]`, `[Paper]`, `[Registration]` and gradients.
     pub fn color_type(&self, swatches: &[Swatch]) -> Option<ColorType> {
-        match self.color_source(swatches)?.value {
+        self.color_type_with(&find_in(swatches))
+    }
+
+    /// [`Swatch::color_type`] in the list `find` looks in.
+    pub fn color_type_with(&self, find: FindSwatch<'_, '_>) -> Option<ColorType> {
+        match self.color_source(find)?.value {
             SwatchValue::Color { color_type, .. } => Some(color_type),
             _ => None,
         }
@@ -163,7 +179,12 @@ impl Swatch {
     /// The colour model of the swatch; a tint has its base's in `swatches`. `None` for `[None]`,
     /// `[Registration]` and gradients.
     pub fn mode(&self, swatches: &[Swatch]) -> Option<SwatchMode> {
-        match self.color_source(swatches)?.value {
+        self.mode_with(&find_in(swatches))
+    }
+
+    /// [`Swatch::mode`] in the list `find` looks in.
+    pub fn mode_with(&self, find: FindSwatch<'_, '_>) -> Option<SwatchMode> {
+        match self.color_source(find)?.value {
             SwatchValue::Color { color, .. } | SwatchValue::Paper { color } => Some(match color {
                 Color::Cmyk { .. } => SwatchMode::Cmyk,
                 Color::Rgb { .. } => SwatchMode::Rgb,
@@ -217,6 +238,7 @@ impl Swatch {
             locked: false,
             named: true,
             hidden: false,
+            imported: false,
         }
     }
     pub fn cmyk(c: f32, m: f32, y: f32, k: f32) -> Self {
@@ -227,6 +249,7 @@ impl Swatch {
             locked: false,
             named: false,
             hidden: false,
+            imported: false,
         }
     }
     pub fn is_special(&self) -> bool {
@@ -264,20 +287,25 @@ pub fn tint_name(base: &str, tint: f32) -> String {
 /// Resolve a swatch name + tint into a display colour. `None` for `[None]` or unknown names.
 /// Gradients resolve to their first stop (callers that render gradients use [`resolve_gradient`]).
 pub fn resolve(swatches: &[Swatch], name: &str, tint: f32) -> Option<Color> {
-    resolve_depth(swatches, name, tint, 0)
+    resolve_with(&find_in(swatches), name, tint)
 }
 
-fn resolve_depth(swatches: &[Swatch], name: &str, tint: f32, depth: u8) -> Option<Color> {
+/// [`resolve`] in the list `find` looks in.
+pub fn resolve_with(find: FindSwatch<'_, '_>, name: &str, tint: f32) -> Option<Color> {
+    resolve_depth(find, name, tint, 0)
+}
+
+fn resolve_depth(find: FindSwatch<'_, '_>, name: &str, tint: f32, depth: u8) -> Option<Color> {
     if depth > MAX_TINT_DEPTH {
         return None;
     }
-    let s = swatches.iter().find(|s| s.name == name)?;
+    let s = find(name)?;
     let base = match &s.value {
         SwatchValue::None => return None,
         SwatchValue::Paper { color } => return Some(*color),
         SwatchValue::Registration => Color::cmyk(1.0, 1.0, 1.0, 1.0),
         SwatchValue::Color { color, .. } => *color,
-        SwatchValue::Tint { base, tint: t } => return resolve_depth(swatches, base, t * tint, depth + 1),
+        SwatchValue::Tint { base, tint: t } => return resolve_depth(find, base, t * tint, depth + 1),
         SwatchValue::Gradient { gradient } => gradient.stops.first().map(|s| s.color)?,
     };
     Some(apply_tint(base, tint))
@@ -354,7 +382,7 @@ pub fn apply_tint(c: Color, tint: f32) -> Color {
 /// colours (cyan, magenta, yellow, red, green and blue as C=15 M=100 Y=100, C=75 M=5 Y=100 and
 /// C=100 M=90 Y=10).
 pub fn default_swatches() -> Vec<Swatch> {
-    let special = |name: &str, value: SwatchValue| Swatch { name: name.into(), value, locked: true, named: true, hidden: false };
+    let special = |name: &str, value: SwatchValue| Swatch { name: name.into(), value, locked: true, named: true, hidden: false, imported: false };
     let mut v = vec![
         special(NONE, SwatchValue::None),
         special(REGISTRATION, SwatchValue::Registration),
@@ -417,6 +445,7 @@ mod tests {
             locked: false,
             named: true,
             hidden: false,
+            imported: false,
         });
         assert_eq!(resolve(&s, NONE, 1.0), None);
         assert_eq!(resolve(&s, PAPER, 1.0), Some(Color::WHITE));
@@ -428,8 +457,8 @@ mod tests {
     #[test]
     fn tint_cycles_terminate() {
         let s = vec![
-            Swatch { name: "a".into(), value: SwatchValue::Tint { base: "b".into(), tint: 0.5 }, locked: false, named: true, hidden: false },
-            Swatch { name: "b".into(), value: SwatchValue::Tint { base: "a".into(), tint: 0.5 }, locked: false, named: true, hidden: false },
+            Swatch { name: "a".into(), value: SwatchValue::Tint { base: "b".into(), tint: 0.5 }, locked: false, named: true, hidden: false, imported: false },
+            Swatch { name: "b".into(), value: SwatchValue::Tint { base: "a".into(), tint: 0.5 }, locked: false, named: true, hidden: false, imported: false },
         ];
         assert_eq!(resolve(&s, "a", 1.0), None);
     }

@@ -609,12 +609,6 @@ impl Document {
         loose.chain(members).filter(|n| listed.contains(n) && seen.insert(*n)).map(str::to_string).collect()
     }
 
-    /// The spot swatches that placed graphics print with, which can't be deleted while the graphic
-    /// is there. None are recorded yet.
-    pub fn placed_spot_swatches(&self) -> BTreeSet<String> {
-        BTreeSet::new()
-    }
-
     /// Copy from `src` what `items` of this document (pasted from `src`) name and this document
     /// lacks: the paragraph and character styles of the text in their frames (with the styles
     /// those are based on), and the swatches named in their fills, strokes and effects, in the
@@ -846,6 +840,8 @@ impl Document {
                     let taken = |n: &str| mine.contains_key(n) || seen.contains(n);
                     let name = same.clone().unwrap_or_else(|| crate::styles::Styles::unique_name(taken, &w.name));
                     op.renamed.insert(std::mem::replace(&mut w.name, name.clone()), name);
+                    // No graphic has an ink of the numbered name.
+                    w.imported = false;
                     same
                 }
             };

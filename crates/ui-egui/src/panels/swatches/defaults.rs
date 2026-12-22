@@ -12,18 +12,24 @@ use super::rows::{RowKey, swatch_names};
 use crate::DesignApp;
 use crate::i18n::tr;
 use crate::list_select::DocKey;
-
-/// What the list's selection is kept under with no document open. Documents' uids start at 1.
-pub(super) const NO_DOCUMENT: DocKey = (0, 0);
+pub(super) use crate::list_select::NO_DOCUMENT;
 
 /// What the panel lists: the active document, or with none open a document that holds the default swatches.
 pub(crate) fn shown(app: &DesignApp) -> (Arc<Document>, DocKey) {
     if let Some(st) = app.session.active() {
         return (st.doc.clone(), (st.uid, st.identity_epoch));
     }
-    let mut doc = Document::new(&NewDocument::default());
-    doc.swatches = app.session.prefs.new_document_swatches();
-    (Arc::new(doc), NO_DOCUMENT)
+    let swatches = app.session.prefs.new_document_swatches();
+    let mut held = app.default_swatches_doc.borrow_mut();
+    let doc = match held.as_ref().filter(|doc| doc.swatches == swatches) {
+        Some(doc) => doc.clone(),
+        None => {
+            let mut doc = Document::new(&NewDocument::default());
+            doc.swatches = swatches;
+            held.insert(Arc::new(doc)).clone()
+        }
+    };
+    (doc, NO_DOCUMENT)
 }
 
 /// Changes the default swatches with `f`. A refusal goes to the status line and the live region.
