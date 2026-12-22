@@ -550,10 +550,10 @@ pub struct Prefs {
     /// set up with (paragraph direction, binding and table direction). `None` follows the
     /// interface language. It hides interface only: layout, file formats and commands work either way.
     pub rtl_features: Option<bool>,
-    /// Preferences › Type › Smart Text Reflow: pages follow the primary text frame's story
-    /// (added while it oversets, empty ones at the end removed). After a primary frame or a page
-    /// is removed, the story stays as it is until one of its layout inputs changes.
-    pub smart_text_reflow: bool,
+    /// Smart Text Reflow as builds before the document setting (`DocSettings::smart_text_reflow`)
+    /// kept it, for every document. Read only: [`Prefs::sanitize`] makes it a new-document default.
+    #[serde(rename = "smartTextReflow", skip_serializing)]
+    pub old_smart_text_reflow: Option<bool>,
     /// Preferences › Autocorrect: typing a space or punctuation after a listed word replaces it.
     pub autocorrect: bool,
     /// Misspelled word → correction (lowercase; the correction follows the typed capitalisation).
@@ -600,7 +600,7 @@ pub struct Prefs {
     #[serde(rename = "clipboardPaste")]
     pub paste_from_other_apps: PasteFrom,
     /// The rest of Preferences set with no document open (grids, guide colours, pasteboard,
-    /// Advanced Type, Appearance of Black, glyph fallback): what new documents start with, in
+    /// Advanced Type, Appearance of Black, glyph fallback, Smart Text Reflow): what new documents start with, in
     /// `document.preferences` keys (`cmd::prefs::DOCUMENT_DEFAULT_KEYS`) and value shapes. Only
     /// keys that differ from the factory settings are kept.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty", deserialize_with = "object_or_empty")]
@@ -696,9 +696,14 @@ impl Prefs {
         }
     }
 
-    /// Drops the `document_defaults` entries that aren't new-document defaults or that the
-    /// settings refuse, so one bad entry in `prefs.json` loses only itself.
+    /// Readies preferences read from `prefs.json`. Smart Text Reflow switched off for the
+    /// application by an earlier build becomes off for new documents. `document_defaults` entries
+    /// that aren't new-document defaults or that the settings refuse are dropped, so one bad entry
+    /// loses only itself.
     pub fn sanitize(&mut self) {
+        if self.old_smart_text_reflow.take() == Some(false) && !self.document_defaults.contains_key("smartTextReflow") {
+            self.document_defaults.insert("smartTextReflow".into(), serde_json::json!({"enabled": false}));
+        }
         let factory = designcraft_doc::DocSettings::default();
         self.document_defaults.retain(|k, v| {
             let entry = serde_json::Map::from_iter([(k.clone(), v.clone())]);
@@ -824,7 +829,7 @@ impl Default for Prefs {
             show_font_names_in_english: false,
             cjk_features: None,
             rtl_features: None,
-            smart_text_reflow: true,
+            old_smart_text_reflow: None,
             autocorrect: false,
             autocorrect_list: default_autocorrect(),
             show_added_text: true,
@@ -1584,9 +1589,11 @@ impl Session {
 
     /// The same post-edit layout sequence for ordinary edits and isolated Book TOC candidates.
     fn layout_after_edit(&mut self, spec: &CommandSpec, before: Option<&(u64, Arc<Document>, Selection)>) {
-        if self.prefs.smart_text_reflow && spec.undoable {
+        if spec.undoable && self.active().is_some_and(|st| st.doc.settings.smart_text_reflow.enabled) {
             let old = before.filter(|(uid, _, _)| self.active().is_some_and(|st| st.uid == *uid)).map(|(_, doc, _)| doc.as_ref());
-            self.smart_reflow(old);
+            if !self.active().is_some_and(|st| cmd::primary_frame::keeps_pages(spec.id, old, &st.doc)) {
+                self.smart_reflow(old);
+            }
         }
         // Live captions follow their sources.
         if spec.undoable

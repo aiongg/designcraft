@@ -6,6 +6,9 @@
 //! hands them to each step.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+
+use designcraft_geom::Affine;
 
 use crate::{Document, Item, ItemId, PageId, Spread, SpreadRef};
 
@@ -36,6 +39,23 @@ impl PageOwners {
             Some(d.first_page_of_spread(si).saturating_add(self.page_on(sp, it)?))
         });
         top.or_else(|| d.page_of_item(id))
+    }
+}
+
+impl Spread {
+    /// [`Self::relayout`] after pages of the spread changed size: each object moves along with its
+    /// page.
+    pub fn relayout_with_items(&mut self, owners: &PageOwners) {
+        let on: Vec<Option<usize>> = self.items.iter().map(|it| owners.page_on(self, it)).collect();
+        let old: Vec<f64> = self.pages.iter().map(|p| p.x).collect();
+        self.relayout();
+        let shifts: Vec<f64> = self.pages.iter().zip(old).map(|(p, old)| p.x - old).collect();
+        for (it, pi) in self.items.iter_mut().zip(on) {
+            if let Some(dx) = pi.and_then(|pi| shifts.get(pi)).filter(|dx| **dx != 0.0) {
+                let it = Arc::make_mut(it);
+                it.xf = Affine::translate((*dx, 0.0)) * it.xf;
+            }
+        }
     }
 }
 

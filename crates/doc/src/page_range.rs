@@ -104,7 +104,19 @@ pub fn resolve_page_reference(
 /// written `+n`, so it doesn't read back as every page.
 pub fn format_page_range(doc: &Document, pages: &[usize], numbering: PageNumbering) -> String {
     let count = doc.page_count();
-    let text = Names::new(Some(doc), count, numbering).resolver(count).format(pages);
+    write_pages(&Names::new(Some(doc), count, numbering).resolver(count), pages)
+}
+
+/// The text that names each page of `doc` alone, in page order: what [`format_page_range`] writes for that page.
+pub fn page_references(doc: &Document, numbering: PageNumbering) -> Vec<String> {
+    let count = doc.page_count();
+    let names = Names::new(Some(doc), count, numbering);
+    let resolver = names.resolver(count);
+    (0..count).map(|page| write_pages(&resolver, &[page])).collect()
+}
+
+fn write_pages(resolver: &PageResolver<'_>, pages: &[usize]) -> String {
+    let text = resolver.format(pages);
     match pages.iter().min() {
         Some(page) if text.trim().eq_ignore_ascii_case("all") => format!("+{}", page + 1),
         _ => text,

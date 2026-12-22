@@ -520,6 +520,10 @@ pub struct UiState {
     /// The part of the Pages panel whose menu's Select by Name was picked, until the panel's next pass arms it.
     #[serde(skip)]
     pub(crate) pages_select_by_name: Option<panels::pages::NamedList>,
+    /// The document (its uid) that pages came into with missing graphics, and the status line that says so: while it
+    /// stands, the status bar offers Find Missing Links.
+    #[serde(skip)]
+    pub(crate) missing_links_offer: Option<(u64, String)>,
     /// The rows selected in the list panels (styles, swatches, layers) and the parents selected in the Pages panel, per
     /// document (session-only).
     #[serde(skip)]
@@ -855,6 +859,7 @@ impl Default for UiState {
             pages_parent_focus: None,
             pages_selection: None,
             pages_select_by_name: None,
+            missing_links_offer: None,
             lists: Default::default(),
             style_groups_open: Default::default(),
             style_current_shown: Default::default(),

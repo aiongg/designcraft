@@ -94,6 +94,10 @@ pub struct TextFrameOptions {
     /// Type on a Path: the text runs along the item's path instead of filling it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<PathType>,
+    /// On a parent page: its primary text frame, the one the document's primary story runs through
+    /// on the pages the parent is applied to.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub primary: bool,
 }
 
 /// A text frame's custom baseline grid. Saved as `[start, increment]` when it starts from the
@@ -236,6 +240,7 @@ impl Default for TextFrameOptions {
             column_rule_bottom_inset: 0.0,
             baseline_grid: None,
             path: None,
+            primary: false,
         }
     }
 }

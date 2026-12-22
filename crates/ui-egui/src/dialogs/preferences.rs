@@ -60,6 +60,10 @@ pub(crate) fn reset_key(page: &str) -> String {
     format!("reset.{page}")
 }
 
+/// The members of the document setting `smartTextReflow` that the Type page shows, each in the draft as
+/// `smartTextReflow.<member>`.
+pub(crate) const SMART_TEXT_REFLOW: &[&str] = &["enabled"];
+
 /// The Type settings whose factory value is to follow the interface language.
 pub(crate) const FOLLOW_LANGUAGE: [&str; 2] = ["cjkFeatures", "rtlFeatures"];
 
@@ -158,10 +162,9 @@ pub(crate) const SECTIONS: &[Section] = &[
             "Show CJK Features",
             "Show Right-to-Left Features",
             "Smart Text Reflow",
-            "Add and remove pages as the primary text frame's story grows and shrinks",
         ],
         type_page,
-        &["typographersQuotes", "showFontNamesInEnglish", "cjkFeatures", "rtlFeatures", "smartTextReflow"],
+        &["typographersQuotes", "showFontNamesInEnglish", "cjkFeatures", "rtlFeatures", "smartTextReflow."],
     ),
     page("advancedType", "Advanced Type", &["Character Settings", "Superscript:", "Subscript:", "Size", "Position"], advanced_type_page, &["adv."]),
     page(
@@ -1131,7 +1134,9 @@ fn type_options(ui: &mut Ui, d: &mut Dialog, lang: &str) {
         check(ui, d, "rtlFeatures", &tr("Show Right-to-Left Features"));
     });
     group(ui, &tr("Smart Text Reflow"), |ui| {
-        check(ui, d, "smartTextReflow", &tr("Add and remove pages as the primary text frame's story grows and shrinks"));
+        // Only this group is the document's.
+        scope(ui, d, lang);
+        check(ui, d, "smartTextReflow.enabled", &tr("Smart Text Reflow"));
     });
 }
 

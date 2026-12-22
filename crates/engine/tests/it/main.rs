@@ -38,7 +38,9 @@ mod layer_merge_descendants;
 mod list_deletes;
 #[cfg(not(target_arch = "wasm32"))]
 mod output_settings;
+mod page_commands;
 mod page_owners;
+mod pages_in_threads;
 mod param_keys;
 mod parent_sets;
 mod parent_transfer;
@@ -49,6 +51,7 @@ mod pdf_flatten_print_regressions;
 mod preflight_resolution;
 mod presets;
 mod primary_frame_columns;
+mod primary_parent_frames;
 mod removed_words;
 mod resolve_destination;
 #[cfg(not(target_arch = "wasm32"))]
@@ -57,6 +60,7 @@ mod save_readability;
 mod save_state_atomicity;
 #[cfg(not(target_arch = "wasm32"))]
 mod scripting_guide;
+mod smart_text_reflow_settings;
 mod spread_shuffle;
 mod story_marks;
 mod stroke_tint_range;

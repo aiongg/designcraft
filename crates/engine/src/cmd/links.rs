@@ -2168,6 +2168,7 @@ mod size;
 mod unlink;
 
 pub use search::{FILES_PER_ROOT, MissingLink, MissingSearch, default_search_roots, search_missing};
+pub(in crate::cmd) use unlink::summary_of;
 #[cfg(test)]
 mod tests;
 

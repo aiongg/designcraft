@@ -6,6 +6,8 @@ use designcraft_doc::geom::Rect;
 use designcraft_doc::{Asset, AssetData, ParaFormat, SpreadRef};
 use serde_json::json;
 
+mod smart_text_reflow;
+
 fn png_asset(d: &mut Document, data: &[u8]) -> AssetId {
     let aid = AssetId(d.alloc());
     let a = Asset {

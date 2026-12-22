@@ -130,6 +130,7 @@ fn a_moved_page_keeps_its_guide_layers_overlay_and_drop_cap_style() {
         let pg = &mut Arc::make_mut(&mut d.spreads[si]).pages[pi];
         pg.guides.push(Guide { orientation: Orientation::Horizontal, position: 100.0, spread: false, locked: false, layer: notes, liquid: false });
         pg.show_parent_overlay = true;
+        pg.color_label = designcraft_doc::PageLabel::named("Red");
         let para = ParaFormat { para: ParaAttrs { drop_cap_style: Some("Initial".into()), ..Default::default() }, ..Default::default() };
         d.add_text_frame(SpreadRef::Doc(si), Rect::new(72.0, 420.0, 300.0, 500.0), d.default_layer(), "Dropped", para)?;
         Ok(())
@@ -139,6 +140,7 @@ fn a_moved_page_keeps_its_guide_layers_overlay_and_drop_cap_style() {
     let d = &s.documents()[1].doc;
     let page = d.page(1).unwrap();
     assert!(page.show_parent_overlay);
+    assert_eq!(page.color_label, designcraft_doc::PageLabel::named("Red"));
     let layer = page.guides.first().and_then(|g| g.layer).and_then(|l| d.layer(l));
     assert_eq!(layer.map(|l| l.name.as_str()), Some("Notes"), "the guide is on a layer of this document");
     assert!(d.styles.char_style("Initial").is_some(), "the drop cap style came along");

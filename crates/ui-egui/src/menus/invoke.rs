@@ -85,8 +85,12 @@ fn activate_inner(app: &mut DesignApp, id: &str, params: &Value) {
         return;
     }
     if params.is_null() && id == "layout.pages.insert" {
-        let cur = crate::canvas::current_page(app).unwrap_or(0);
-        crate::dialogs::open_insert_pages(app, cur);
+        let page = crate::panels::pages::active_page(app).unwrap_or(0);
+        crate::dialogs::open_insert_pages(app, page);
+        return;
+    }
+    if params.is_null() && id == "layout.pages.duplicatePage" {
+        crate::panels::pages::duplicate_page(app);
         return;
     }
     if params.is_null() && id == "layout.pages.applyParent" {
@@ -155,11 +159,15 @@ fn activate_inner(app: &mut DesignApp, id: &str, params: &Value) {
         app.ui.dialog = Some(crate::dialogs::Dialog::new("cmd:math.insert", json!({"id": one.0, "latex": latex, "size": size.to_string()})));
         return;
     }
-    // Move Pages to Document…: the page in view, to the first other open document. With a parent
-    // spread in view there is no page in view: the form opens with the pages left to type.
+    // Move Pages… and Move Pages to Document…: with no page selected and a parent in view the pages are left to type.
+    if params.is_null() && id == "layout.pages.move" {
+        let pages = crate::panels::pages::chosen_pages(app);
+        crate::dialogs::framework::page_forms::open_move(app, &pages);
+        return;
+    }
     if params.is_null() && id == crate::dialogs::MOVE_PAGES_TO_DOCUMENT {
-        let pages: Vec<usize> = crate::canvas::current_page(app).into_iter().collect();
-        crate::dialogs::open_move_pages_to_document(app, pages);
+        let pages = crate::panels::pages::chosen_pages(app);
+        crate::dialogs::framework::page_forms::open_move_to_document(app, &pages);
         return;
     }
     if params.is_null()
