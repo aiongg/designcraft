@@ -407,7 +407,7 @@ pub(crate) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, V
             management.remove("preserveCmyk");
         }
     }
-    if let Some(mode) = choice(&after) {
+    if let Some(mode) = after {
         super::separation::settle_stored(base, given, mode);
     }
 }
