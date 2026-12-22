@@ -4,10 +4,12 @@
 
 use craft_prepress::{Alternate, Band, Ink, InkSet, Plates, neutral_density_from_l, normalize_name};
 use designcraft_doc::Document;
+use designcraft_doc::inks::InkType;
 use designcraft_geom::Point;
 use designcraft_trap::{MAX_TRAP_INKS, TrapArea, TrapError, TrapInk, TrapInkType, TrapJob, TrapStats, Trapper, trap_width};
 use serde_json::{Value, json};
 
+use super::photos::Photos;
 use super::{EndStyle, JoinStyle, Placement, SheetArea, TrapSettings};
 
 /// The most memory one page's trapping holds, in bytes.
@@ -35,10 +37,11 @@ fn at_resolution(settings: &TrapSettings, dpi: f64) -> designcraft_trap::TrapSet
             Placement::Spread => designcraft_trap::ImagePlacement::Spread,
             Placement::NeutralDensity => designcraft_trap::ImagePlacement::NeutralDensity,
         },
-        objects_to_images: settings.objects_to_images,
-        images_to_images: settings.images_to_images,
-        images_internally: settings.images_internally,
-        one_bit_images: settings.one_bit_images,
+        // [`Photos`] says only roughly where images are, so their edges get no traps whatever the preset says.
+        objects_to_images: false,
+        images_to_images: false,
+        images_internally: false,
+        one_bit_images: false,
         step: share(settings.step),
         black_color: share(settings.black_color),
         black_density: settings.black_density as f32,
@@ -57,14 +60,13 @@ pub fn width_warnings(settings: &TrapSettings, dpi: f64) -> Vec<String> {
     widths.into_iter().filter_map(warning).collect()
 }
 
-/// How the inks of a page's plates trap: with the densities the Ink Manager shows, and for an ink
-/// it has none for, such as a placed graphic's, with that of its look. The process inks come first in
-/// the trapping sequence, then the spots in Swatches order.
+/// How the inks of a page's plates trap: with the types, densities and sequence the Ink Manager shows. An ink
+/// it has no density for, such as a placed graphic's, has that of its look, and one it doesn't list comes last.
 fn inks(doc: &Document, plates: &InkSet) -> Vec<TrapInk> {
     let listed = designcraft_pdf::inks::ink_list(doc);
     let trap_ink = |ink: &Ink| {
-        let at = listed.iter().position(|l| normalize_name(&l.name) == normalize_name(ink.name()));
-        let typed = at.and_then(|at| listed.get(at)).and_then(|l| l.neutral_density);
+        let listed = listed.iter().find(|l| normalize_name(&l.name) == normalize_name(ink.name()));
+        let typed = listed.and_then(|l| l.neutral_density);
         let density = typed.unwrap_or_else(|| match ink {
             Ink::Process(p) => p.neutral_density(),
             Ink::Spot(spot) => match spot.alternate {
@@ -78,7 +80,16 @@ fn inks(doc: &Document, plates: &InkSet) -> Vec<TrapInk> {
                     .clamp(craft_prepress::MIN_NEUTRAL_DENSITY, craft_prepress::MAX_NEUTRAL_DENSITY),
             },
         });
-        TrapInk { density, ink_type: TrapInkType::Normal, order: at.map_or(u16::MAX, |at| at.min(usize::from(u16::MAX)) as u16) }
+        TrapInk {
+            density,
+            ink_type: match listed.map(|l| l.ink_type).unwrap_or_default() {
+                InkType::Normal => TrapInkType::Normal,
+                InkType::Transparent => TrapInkType::Transparent,
+                InkType::Opaque => TrapInkType::Opaque,
+                InkType::OpaqueIgnore => TrapInkType::OpaqueIgnore,
+            },
+            order: listed.and_then(|l| l.sequence).and_then(|n| u16::try_from(n).ok()).unwrap_or(u16::MAX),
+        }
     };
     plates.iter().map(|(_, ink)| trap_ink(ink)).collect()
 }
@@ -166,12 +177,14 @@ fn too_large(e: TrapError, dpi: f64) -> String {
 pub struct BandTrapper<'a> {
     doc: &'a Document,
     sheet: &'a Sheet,
+    photos: &'a Photos,
     page: Option<(Trapper, u32)>,
 }
 
 impl<'a> BandTrapper<'a> {
-    pub fn new(doc: &'a Document, sheet: &'a Sheet) -> Self {
-        Self { doc, sheet, page: None }
+    /// `photos` are the page's own, from the PDF it is separated from.
+    pub fn new(doc: &'a Document, sheet: &'a Sheet, photos: &'a Photos) -> Self {
+        Self { doc, sheet, photos, page: None }
     }
 
     /// The bands that are finished with `band`, handed to `each` in order.
@@ -189,10 +202,11 @@ impl<'a> BandTrapper<'a> {
         let width = plates.width as usize;
         let part = (*rows as usize).saturating_mul(width).max(1);
         let len = plates.planes.first().map_or(0, Vec::len);
+        let labels = self.photos.labels(plates, band.top);
         for start in (0..len).step_by(part) {
             let end = start.saturating_add(part).min(len);
             let planes: Vec<&[u8]> = plates.planes.iter().map(|plane| plane.get(start..end).unwrap_or_default()).collect();
-            let done = trapper.push(&planes, None).map_err(|e| too_large(e, dpi))?;
+            let done = trapper.push(&planes, labels.as_ref().and_then(|labels| labels.get(start..end))).map_err(|e| too_large(e, dpi))?;
             if done.rows == 0 {
                 continue;
             }
@@ -266,7 +280,8 @@ mod tests {
         let wide = TrapSettings { width_default: 0.5, ..TrapSettings::default() };
         let sheet = Sheet { areas: vec![area(2, -3.0, 6.0, None), area(3, 6.0, 15.0, Some(wide))], origin: Point::new(-3.0, -3.0) };
         let doc = Document::new(&NewDocument::default());
-        let mut trapper = BandTrapper::new(&doc, &sheet);
+        let photos = Photos::default();
+        let mut trapper = BandTrapper::new(&doc, &sheet, &photos);
         let mut yellow = Vec::new();
         let mut next = 0;
         for band in bands(150, 100, 30) {
