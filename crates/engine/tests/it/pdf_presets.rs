@@ -297,8 +297,8 @@ fn a_print_with_the_default_preset_uses_the_built_in() {
 }
 
 /// A file no preset can be named after gives a preset with a near name, counted as renamed; the marks that turn text
-/// around are in neither the name nor the description. A file takes no built-in's place, not even that of `[Default]`,
-/// which the user may.
+/// around are in neither the name nor the description. Another program's file takes no built-in's place, not even that of
+/// `[Default]`, which the user may.
 #[test]
 fn a_file_name_no_preset_can_have_gives_a_near_one() {
     let mut s = session();
@@ -322,6 +322,30 @@ fn a_file_name_no_preset_can_have_gives_a_near_one() {
         assert_eq!(run(&mut s, "preset.import", p)["renamed"].as_array().map(Vec::len), Some(1));
         assert_eq!(settings(&mut s, "[Default]"), json!({}), "{on_conflict}");
     }
+}
+
+/// The user's own `[Default]`, exported and deleted, is back after an import of its file. A later import asks for another name
+/// or replaces it, as with any preset; no other built-in's name is taken.
+#[test]
+fn a_preset_file_brings_back_the_users_default() {
+    let mut s = session();
+    let file = |spreads: bool| json!({"format": KIND, "version": 1, "spreads": spreads}).to_string();
+    save(&mut s, "[Default]", &json!({"spreads": true}));
+    let made = run(&mut s, "preset.export", json!({"kind": KIND, "name": "[Default]"}));
+    run(&mut s, "preset.delete", json!({"kind": KIND, "names": ["[Default]"]}));
+    assert_eq!(settings(&mut s, "[Default]"), json!({}));
+    let p = json!({"kind": KIND, "name": made["fileName"], "base64": made["base64"]});
+    assert_eq!(run(&mut s, "preset.import", p.clone())["added"], json!(["[Default]"]));
+    assert_eq!(settings(&mut s, "[Default]"), json!({"spreads": true}));
+    assert_eq!(run(&mut s, "preset.import", p)["unchanged"], json!(["[Default]"]));
+
+    let r = import(&mut s, "[Default].json", &file(false)).unwrap();
+    assert_eq!((&r["renamed"][0]["from"], settings(&mut s, "[Default]")), (&json!("[Default]"), json!({"spreads": true})), "{r}");
+    let base64 = designcraft_engine::cmd::base64_encode(file(false).as_bytes());
+    let replace = json!({"kind": KIND, "name": "[Default].json", "base64": base64, "onConflict": "replace"});
+    assert_eq!(run(&mut s, "preset.import", replace)["replaced"], json!(["[Default]"]));
+    assert_eq!(settings(&mut s, "[Default]"), json!({"spreads": false}));
+    assert_eq!(import(&mut s, "Desktop Printing.json", &file(true)).unwrap()["added"], json!([]));
 }
 
 /// A flattener preset the file names is looked up by a name one can have here: "High Resolution" is kept for the

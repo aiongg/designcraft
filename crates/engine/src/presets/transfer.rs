@@ -133,10 +133,11 @@ pub(super) fn import<T: PresetKind>(s: &mut Session, cmd: &str, incoming: Incomi
         Source::User => {}
     }
     let mut report = Imported { kind: T::ID, ..Imported::default() };
+    let foreign = matches!(incoming, Incoming::Foreign { .. });
     let Read { entries, adapted, unusable_name } = read::<T>(s, cmd, incoming, &mut report)?;
     let mut report = match into {
         Source::Document => import_into_document::<T>(s, cmd, entries, on_conflict, report, false)?,
-        _ => import_into_user::<T>(s, cmd, entries, on_conflict, report)?,
+        _ => import_into_user::<T>(s, cmd, entries, on_conflict, report, foreign)?,
     };
     // Under a name made for it, the preset is a renamed one, from the name the file has.
     if let Some(from) = unusable_name {
@@ -338,18 +339,21 @@ fn plan<T: PresetKind>(
     writes
 }
 
+/// `foreign`: the entry is of another program's file.
 fn import_into_user<T: PresetKind>(
     s: &mut Session,
     cmd: &str,
     entries: Vec<(String, T)>,
     on_conflict: OnConflict,
     mut report: Imported,
+    foreign: bool,
 ) -> Result<Imported> {
     let folder = folder::<T>(s);
     // Read now, not from the cache: whether a preset may be replaced depends on the file as it is.
     let current = |n: &str| user_exists(&folder, n).then(|| load_live(&folder, n));
-    // A built-in a user preset may take the place of is reserved too: only the user puts a preset there, not a file.
-    let reserved = |n: &str| user_name::<T>(n).is_err() || builtin::<T>(n).is_some();
+    // A preset file named after a built-in that a user preset may take the place of holds such a preset of someone's, and
+    // takes that place here. In another program's file the name means nothing of the kind.
+    let reserved = |n: &str| user_name::<T>(n).is_err() || (foreign && builtin::<T>(n).is_some());
     let writes = plan::<T>(entries, on_conflict, &mut report, &current, &reserved);
     let added = report.added.len() + report.renamed.len();
     // Counted in the place now: another window may have saved presets since this session's cache was read.

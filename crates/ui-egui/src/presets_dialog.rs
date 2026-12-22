@@ -1008,11 +1008,15 @@ fn import_with(app: &mut DesignApp, mut params: Value) -> Result<Value, String> 
 }
 
 /// Whether the file `params` names is a preset under a built-in's name, which the user's own preset has taken: an import
-/// under another name would not be the default the file's name says.
+/// under another name would not be the default the file's name says. Another program's file never takes that name.
 fn replaces_default(app: &DesignApp, params: &Value) -> bool {
     let Some(kind) = params["kind"].as_str().and_then(presets::kind).filter(|kind| kind.shadows_builtins()) else { return false };
     let file = params["name"].as_str().or(params["path"].as_str()).unwrap_or_default();
-    let Some(name) = std::path::Path::new(file).file_stem().and_then(|stem| stem.to_str()) else { return false };
+    let file = std::path::Path::new(file);
+    if file.extension().zip(kind.foreign()).is_some_and(|(ending, foreign)| ending.eq_ignore_ascii_case(foreign)) {
+        return false;
+    }
+    let Some(name) = file.file_stem().and_then(|stem| stem.to_str()) else { return false };
     let listed = kind.list(&app.session, false);
     listed.iter().any(|preset| preset.overridden && same_name(&preset.name, name))
 }
@@ -1241,5 +1245,24 @@ mod tests {
         assert!(status.contains("Provider") && status.contains("AddRegMarks"), "{status}");
         app.open_dropped_batch(drop());
         assert_eq!(saved(&app), 1);
+    }
+
+    /// An import that would replace the user's own `[Default]` asks first; a job-options file of that name takes another one,
+    /// so it has nothing to ask.
+    #[test]
+    fn only_a_preset_file_asks_to_replace_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("preset.save", json!({"kind": "pdfExport", "name": "[Default]", "settings": {"spreads": true}})).unwrap();
+        app.run("app.managePresets", json!({"kind": "pdfExport"})).unwrap();
+        let preset = r#"{"format": "pdfExport", "version": 1, "spreads": false}"#;
+        for (ending, text, asks) in [("joboptions", "<< /AddCropMarks true >>", false), ("json", preset, true)] {
+            let path = dir.path().join(format!("[Default].{ending}"));
+            std::fs::write(&path, text).unwrap();
+            super::import(&mut app, "pdfExport", path.to_str()).unwrap();
+            assert_eq!(app.ui.dialog.as_ref().unwrap().fields.contains_key(super::PENDING_IMPORT), asks, "{ending}");
+        }
+        let kept = app.run("preset.get", json!({"kind": "pdfExport", "name": "[Default]"})).unwrap();
+        assert_eq!(kept["settings"], json!({"spreads": true}));
     }
 }
