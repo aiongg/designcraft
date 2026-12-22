@@ -13,8 +13,10 @@ mod asian;
 mod caret;
 mod edit;
 pub(crate) mod format;
+mod grid_align;
 mod opentype;
 mod story;
+mod substituted;
 
 use asian::{auto_tcy_cmd, grid_settings_cmd, kenten_cmd, ruby_cmd, shatai_cmd, warichu_cmd};
 use caret::{move_caret, para_bounds, place, release, select_around, select_at, sentence_bounds};
@@ -227,7 +229,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Paragraph Formatting",
             [],
             None,
-            "{mirrorAlign?: bool (with a direction in attrs that differs from a paragraph's own and no align, the paragraph's alignment mirrors too: left and right swap, and left-justified and right-justified swap), attrs: {align?, leftIndent?, rightIndent?, spaceBefore?, spaceAfter?, sameParaStyleSpacing? (pt, each 0..15552), firstLineIndent?, lastLineIndent? (pt, each -15552..15552), wordSpaceMin?/wordSpaceDesired?/wordSpaceMax? (0..10, 1 = 100%), letterSpaceMin?/…Desired?/…Max? (-1..5), glyphScaleMin?/…Desired?/…Max? (0.5..2) (each row Minimum ≤ Desired ≤ Maximum), autoLeading? (0..5 of the type size), singleWordJustify?: left|center|right|fullyJustified, dropCapLines?, dropCapChars?, dropCapStyle?, dropCapAlignLeft?, dropCapScaleDescenders?, hyphenate?: bool (default true), composer?, opticalMargin?: bool (hang at each character's own size; a story with story.options opticalMargin overrides it), ignoreOpticalMargin?: bool (no hang in the paragraph), tabs?, ruleAbove?/ruleBelow?: {on?, weight? (0..1000 pt), color?, tint?, columnWidth?, offset?, leftIndent?, rightIndent?, type?, gapColor?, gapTint?, keepInFrame?: bool (ruleAbove), overprint?: bool, gapOverprint?: bool} (only the named rule fields change), …}}",
+            "{mirrorAlign?: bool (with a direction in attrs that differs from a paragraph's own and no align, the paragraph's alignment mirrors too: left and right swap, and left-justified and right-justified swap), attrs: {align?, leftIndent?, rightIndent?, spaceBefore?, spaceAfter?, sameParaStyleSpacing? (pt, each 0..15552), firstLineIndent?, lastLineIndent? (pt, each -15552..15552), wordSpaceMin?/wordSpaceDesired?/wordSpaceMax? (0..10, 1 = 100%), letterSpaceMin?/…Desired?/…Max? (-1..5), glyphScaleMin?/…Desired?/…Max? (0.5..2) (each row Minimum ≤ Desired ≤ Maximum), autoLeading? (0..5 of the type size), singleWordJustify?: left|center|right|fullyJustified, dropCapLines?, dropCapChars?, dropCapStyle?, dropCapAlignLeft?, dropCapScaleDescenders?, hyphenate?: bool (default true), composer?, opticalMargin?: bool (hang at each character's own size; a story with story.options opticalMargin overrides it), ignoreOpticalMargin?: bool (no hang in the paragraph), tabs?, ruleAbove?/ruleBelow?: {on?, weight? (0..1000 pt), color?, tint?, columnWidth?, offset?, leftIndent?, rightIndent?, type?, gapColor?, gapTint?, keepInFrame?: bool (ruleAbove), overprint?: bool, gapOverprint?: bool} (only the named rule fields change), …}} → null, or, with gridAlign in attrs, {notApplied: [{reason: table cell|footnote|frame is rotated|vertical text, count}]} where no baseline grid reaches some of the paragraphs",
             has_text_or_frames,
             |s, p| {
                 let mirror = match p.get("mirrorAlign") {
@@ -247,8 +249,18 @@ pub fn specs() -> Vec<CommandSpec> {
                 } else {
                     p
                 };
-                format_paras_with_options(s, attrs, mirror)
+                let result = format_paras_with_options(s, attrs, mirror)?;
+                Ok(grid_align::report(s, attrs, result))
             }
+        ),
+        cmd!(
+            "type.toggleGridAlign",
+            "Align to Grid",
+            ["Type"],
+            Some("Cmd+Alt+Shift+G"),
+            "{on?: bool (default: off when every selected paragraph is aligned, first line only included, else on)} — aligns all lines of the selected paragraphs to the baseline grid, or none → {aligned, paragraphs, notApplied?: [{reason: table cell|footnote|frame is rotated|vertical text, count}] (paragraphs no baseline grid reaches)}",
+            has_text_or_frames,
+            grid_align::toggle_cmd
         ),
         cmd!("type.align", "Align", [], None, "{align: left|center|right|leftJustified|…|null} (required)", has_text_or_frames, |s, p| {
             let align = p.get("align").cloned().ok_or_else(|| bad("type.align", "`align` required"))?;
@@ -358,7 +370,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Grid Settings",
             [],
             None,
-            "{alignment?: none|romanBaseline|emTop|emCenter|emBottom|icfTop|icfBottom, firstLineOnly?: bool, gyoudori?: 0..100 (0 = auto), paragraphGyoudori?: bool} — how the selected paragraphs sit on the baseline grid",
+            "{alignment?: none|romanBaseline|emTop|emCenter|emBottom|icfTop|icfBottom, firstLineOnly?: bool, gyoudori?: 0..100 (0 = auto), paragraphGyoudori?: bool} — how the selected paragraphs sit on the baseline grid → null, or {notApplied} as type.para gives it",
             has_text_or_frames,
             grid_settings_cmd
         ),
@@ -459,6 +471,15 @@ pub fn specs() -> Vec<CommandSpec> {
             "{mixed?: bool} → resolved character/paragraph attributes at the text selection; `ownChars`: what the text has of its own over its paragraph (its character style's attributes and its overrides, what a character style made from the selection sets); with mixed, paraMixed lists the paragraph attributes that differ across the selected paragraphs; the selection's start as `selectedText` (one line, up to 60 characters); `rightToLeftText`: whether the paragraph at the selection's start (in any selected frame) holds right-to-left (Arabic, Hebrew, …) letters; `storyOptions` {opticalMargin, opticalMarginSize, direction, vertical} of the selected stories (null where they differ)",
             has_doc,
             selection_attrs
+        ),
+        cmd!(
+            query "text.substitutedGlyphs",
+            "Substituted Glyphs",
+            [],
+            None,
+            "{story?, frame?} (default: the selected text; at a caret or with a frame selected, the whole story) → {runs: [{story, start, end, font, fallbackFont, cell?: {table, row, col} (the cell or footnote start and end index)}]} — the characters drawn by a fallback font because their own font lacks them, in the text the frames show; a list label's run is empty, at its paragraph's start",
+            has_doc,
+            substituted::substituted_glyphs
         ),
         cmd!(query "type.openTypeFeatures", "OpenType Features", [], None, "{} → the OpenType features and stylistic sets the selected text's fonts offer, each with its applied and available state (none, some or all of the selection)", has_doc, open_type_features),
         cmd!(
