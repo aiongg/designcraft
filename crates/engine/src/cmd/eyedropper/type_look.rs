@@ -122,7 +122,7 @@ impl TypeLook {
                     if piece.is_empty() && !(taken && st.is_empty()) {
                         continue;
                     }
-                    let format = reformat(&styles, &old_base, &new_base, f, taken.then_some((look_chars, char_style, &char_off)));
+                    let format = reformat(&styles, &old_base, &new_base, f, taken.then_some((look_chars, char_style, char_off.as_slice())));
                     if format != **f {
                         pieces.push((piece, format));
                     }

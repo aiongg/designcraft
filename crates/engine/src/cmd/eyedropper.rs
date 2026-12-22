@@ -495,8 +495,10 @@ fn finish(s: &mut Session, doc: Document, changed: bool, selection: Option<Selec
     Ok(())
 }
 
+/// Whether object `id`, one it sits in, or its layer is locked.
 fn locked(d: &Document, id: ItemId) -> bool {
-    super::object::path_editable(d, id, "eyedropper.apply").is_err()
+    // An anchored frame isn't on a spread, and has no lock of its own.
+    d.find(id).is_some() && super::object::path_editable(d, id, "eyedropper.apply").is_err()
 }
 
 /// Give objects `ids` the look, leaving out the locked ones and the one it came from.
@@ -568,7 +570,7 @@ fn apply_to_text(s: &mut Session, l: &Loaded, look: &TypeLook, on: Attrs, target
     let st = s.doc()?;
     // A story is locked with its first frame.
     let frame = |t: &Target| st.doc.story(t.story).and_then(|story| story.frames.first().copied());
-    if targets.iter().filter_map(frame).any(|f| st.doc.find(f).is_some() && locked(&st.doc, f)) {
+    if targets.iter().filter_map(frame).any(|f| locked(&st.doc, f)) {
         return Err(EngineError::Other(TEXT_LOCKED.into()));
     }
     let mut d = (*st.doc).clone();
