@@ -245,7 +245,7 @@ struct Importer<'r> {
     swatch_names: HashMap<String, String>,
     /// Hidden (unnamed) colours by Self.
     hidden_colors: HashMap<String, Color>,
-    /// Unnamed swatches (gradients, mixed inks) added on first use.
+    /// Unnamed swatches (tints, gradients, mixed inks) added on first use.
     hidden_swatches: HashMap<String, Swatch>,
     /// See [`Imported::unlisted_swatches`].
     unlisted_swatches: Vec<String>,
