@@ -777,6 +777,11 @@ fn set_drop_shadow_attrs(ds_el: &mut El, ds: &designcraft_doc::DropShadow) {
     ds_el.set("HonorOtherEffects", ds.honors_effects);
 }
 
+/// A fraction as a percentage, without the digits its 32 bits add.
+fn percent(share: f32) -> f64 {
+    (f64::from(share) * 1e6).round() / 1e4
+}
+
 #[cfg(test)]
 mod group_depth_tests {
     use craft_idml::model::{StyleGroupWriter, StyleKind};
@@ -795,9 +800,4 @@ mod group_depth_tests {
         }
         assert_eq!(depth, 32);
     }
-}
-
-/// A fraction as a percentage, without the digits its 32 bits add.
-fn percent(share: f32) -> f64 {
-    (f64::from(share) * 1e6).round() / 1e4
 }

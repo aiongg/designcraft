@@ -26,7 +26,7 @@ impl Dice {
             let soft = edge[self.below(edge.len())];
             for y in y0..y1 {
                 for x in x0..x1 {
-                    px[y * w + x] = if value > 0 && (y == y0 && soft % 2 == 0 || x == x0 && soft % 2 == 1) { soft } else { value };
+                    px[y * w + x] = if value > 0 && (y == y0 && soft.is_multiple_of(2) || x == x0 && !soft.is_multiple_of(2)) { soft } else { value };
                 }
             }
         }
