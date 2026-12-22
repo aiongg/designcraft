@@ -118,6 +118,8 @@ fn the_delete_key_spares_a_focused_parent_that_is_not_selected() {
 
         let mut h = panel(2, false, 3, vertical);
         for (command, left) in [("layout.parents.selectUnused", "A"), ("layout.parents.duplicate", "ABC"), ("layout.parents.fromSpread", "ABC")] {
+            // Long enough after the last click not to be its double click, which opens the parent.
+            steps(&mut h, 30);
             click(&mut h, "A-Parent");
             crate::menus::activate(h.state_mut(), command, &serde_json::Value::Null);
             steps(&mut h, 4);
@@ -150,8 +152,8 @@ fn the_focused_row_follows_a_command_that_selects_parents() {
     assert_eq!(chosen(&h), "C");
 }
 
-/// Enter on the focused parent does what a click does with the same keys held: a range with Shift, a toggle with Cmd,
-/// and with Alt the selected parent is based on the focused one.
+/// Enter on the focused parent does what a click does with the same keys held: a range with Shift, in the list a toggle
+/// with Cmd, and with Alt the selected parent is based on the focused one. On a tile Cmd+Enter stays Quick Apply's.
 #[test]
 fn enter_with_modifiers_acts_as_a_click_with_them() {
     for vertical in [true, false] {
@@ -174,6 +176,10 @@ fn enter_with_modifiers_acts_as_a_click_with_them() {
         key_mods(&mut h, Key::Enter, Modifiers::SHIFT);
         assert_eq!(chosen(&h), "AB", "list: {vertical}");
         key_mods(&mut h, Key::Enter, Modifiers::COMMAND);
+        if !vertical {
+            assert_eq!(chosen(&h), "AB");
+            click_mods(&mut h, "B-Parent", Modifiers::COMMAND);
+        }
         assert_eq!(chosen(&h), "A", "list: {vertical}");
         key_mods(&mut h, Key::Enter, Modifiers::ALT);
         let doc = document(&h);

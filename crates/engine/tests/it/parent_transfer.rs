@@ -2,7 +2,12 @@
 
 use std::sync::Arc;
 
-use designcraft_doc::{Document, ItemId, NumberedList, ParentInfo, Spread, SpreadId, StrokeStyleDef, StrokeType};
+use designcraft_doc::cjk::{CompositeFont, CompositeFontEntry, MojikumiTable};
+use designcraft_doc::{
+    ActionEntry, AltStrokes, Article, Button, ButtonAction, ButtonEvent, CellStroke, CharAttrs, CharacterStyle, Condition, Document, ExportTag,
+    ItemId, LiveCaption, NumberedList, ParaAttrs, ParagraphStyle, ParentInfo, Rule, Spread, SpreadId, StoryId, StrokeStyleDef, StrokeType,
+    VisibilityTarget,
+};
 use designcraft_engine::Session;
 use serde_json::{Value, json};
 
@@ -513,4 +518,166 @@ fn generated_moves_find_the_copies_the_rule_names() {
         }
     }
     assert!(met.iter().all(|n| *n > 10), "every kind of case came up: {met:?}");
+}
+
+/// A text frame on the A-Parent of the active document whose paragraph style, Folio, names one thing of every kind.
+fn styled_folio(s: &mut Session) {
+    let frame = json!({"spread": {"kind": "parent", "index": 0}, "rect": [36, 700, 300, 740], "content": "text", "text": "Folio"});
+    let frame = ItemId(run(s, "frame.create", frame)["id"].as_u64().unwrap());
+    s.edit(|d, _| {
+        d.stroke_styles.push(StrokeStyleDef { name: "Rails".into(), kind: StrokeType::Dotted });
+        d.settings.lists.push(NumberedList { name: "Figures".into(), continue_across_stories: true });
+        d.conditions.push(Condition { name: "Draft".into(), color: [200, 0, 0], visible: false });
+        let styles = d.styles_mut();
+        let entry = CompositeFontEntry { family: "Source Serif 4".into(), ..Default::default() };
+        styles.composite_fonts.push(CompositeFont { name: "Mixed".into(), entries: vec![entry] });
+        styles.mojikumi_tables.push(MojikumiTable { name: "Tight".into(), based_on: "Loose".into(), ..Default::default() });
+        styles.mojikumi_tables.push(MojikumiTable { name: "Loose".into(), ..Default::default() });
+        styles.export_tags.insert("p:Folio".into(), ExportTag { tag: "h6".into(), ..Default::default() });
+        styles.character.push(CharacterStyle { name: "Dot".into(), based_on: None, chars: CharAttrs::default(), shortcut: String::new() });
+        let rule = Rule { on: true, kind: StrokeType::Style { name: "Rails".into() }, ..Default::default() };
+        let folio = ParaAttrs {
+            list_name: Some("Figures".into()),
+            rule_below: Some(rule),
+            mojikumi: Some("Tight".into()),
+            bullet_char_style: Some("Dot".into()),
+            ..Default::default()
+        };
+        let chars = CharAttrs { conditions: Some(vec!["Draft".into()]), font_family: Some("Mixed".into()), ..Default::default() };
+        for (name, next, para, chars) in
+            [("Folio", Some("After".to_owned()), folio, chars), ("After", None, ParaAttrs::default(), CharAttrs::default())]
+        {
+            styles.paragraph.push(ParagraphStyle { name: name.into(), based_on: None, next_style: next, para, chars, shortcut: String::new() });
+        }
+        let story = d.item(frame).unwrap().text_frame().unwrap().story;
+        d.story_mut(story).unwrap().paras[0].style = "Folio".into();
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// What a paragraph style names comes along with it, by every way that brings parents or pages.
+#[test]
+fn what_a_style_names_comes_with_it() {
+    let missing = |d: &Document| {
+        assert!(d.styles.para("Folio").is_some(), "the style itself comes");
+        let st = &d.styles;
+        let has = [
+            ("list", d.settings.lists.iter().any(|x| x.name == "Figures" && x.continue_across_stories)),
+            ("stroke style", d.stroke_styles.iter().any(|x| x.name == "Rails")),
+            ("condition", d.conditions.iter().any(|x| x.name == "Draft" && !x.visible)),
+            ("composite font", st.composite_font("Mixed").is_some()),
+            ("mojikumi table", st.mojikumi_tables.iter().any(|x| x.name == "Tight")),
+            ("base of the mojikumi table", st.mojikumi_tables.iter().any(|x| x.name == "Loose")),
+            ("next style", st.para("After").is_some()),
+            ("bullet's character style", st.char_style("Dot").is_some()),
+            ("export tag", st.export_tag("Folio", false).is_some_and(|t| t.tag == "h6")),
+        ];
+        has.into_iter().filter(|(_, there)| !there).map(|(what, _)| what).collect::<Vec<_>>()
+    };
+
+    let mut s = two();
+    styled_folio(&mut s);
+    run(&mut s, MOVE, json!({"parents": ["A"], "document": 1, "conflicts": "rename"}));
+    assert_eq!(missing(doc(&s, 1)), Vec::<&str>::new(), "Move Parent");
+
+    let mut t = Template::new();
+    styled_folio(&mut t.s);
+    let t = t.write();
+    let mut s = two();
+    run(&mut s, LOAD, json!({"path": t.path(), "conflicts": "rename"}));
+    assert_eq!(missing(doc(&s, 0)), Vec::<&str>::new(), "Load Parent Pages");
+
+    // With a moved page, whose parent that document lacks.
+    let mut s = two();
+    styled_folio(&mut s);
+    s.set_active(1);
+    let id = doc(&s, 1).parents[0].id.0;
+    run(&mut s, "layout.parents.delete", json!({"id": id}));
+    s.set_active(0);
+    run(&mut s, "layout.pages.moveToDocument", json!({"pages": [0], "document": 1}));
+    assert_eq!(missing(doc(&s, 1)), Vec::<&str>::new(), "Move Pages");
+}
+
+/// A style the document has keeps its definition, and nothing comes in for the other document's one of that name.
+#[test]
+fn a_style_that_is_there_brings_nothing() {
+    let mut s = two();
+    styled_folio(&mut s);
+    s.set_active(1);
+    run(&mut s, "style.paragraph.create", json!({"name": "Folio", "chars": {"size": 7}}));
+    s.set_active(0);
+    let had = doc(&s, 1).clone();
+    run(&mut s, MOVE, json!({"parents": ["A"], "document": 1, "conflicts": "rename"}));
+    let d = doc(&s, 1);
+    assert_eq!((&d.styles, &d.settings.lists), (&had.styles, &had.settings.lists));
+    assert_eq!((&d.stroke_styles, &d.conditions), (&had.stroke_styles, &had.conditions));
+}
+
+/// A table brings the stroke styles of its border, its alternating strokes and its cells' diagonals.
+#[test]
+fn the_strokes_of_a_table_come_with_it() {
+    let mut s = two();
+    let frame = json!({"spread": {"kind": "parent", "index": 0}, "rect": [36, 100, 300, 300], "content": "text", "text": ""});
+    let story = run(&mut s, "frame.create", frame)["story"].as_u64().unwrap();
+    run(&mut s, "text.select", json!({"story": story, "anchor": 0, "focus": 0}));
+    let table = run(&mut s, "table.insert", json!({"rows": 2, "cols": 2}))["table"].as_u64().unwrap();
+    let names = ["Border", "Rows", "Diagonal"];
+    s.edit(|d, _| {
+        d.stroke_styles.extend(names.map(|name| StrokeStyleDef { name: name.into(), kind: StrokeType::Dotted }));
+        let [border, rows, diagonal] = names.map(|name| StrokeType::Style { name: name.into() });
+        let t = Arc::make_mut(d.story_mut(StoryId(story)).unwrap().tables.get_mut(&table).unwrap());
+        t.options.border.kind = border;
+        t.options.row_strokes = Some(AltStrokes { next_stroke: CellStroke { kind: rows, ..Default::default() }, ..Default::default() });
+        t.cells[3].diagonal.stroke.kind = diagonal;
+        Ok(())
+    })
+    .unwrap();
+    run(&mut s, MOVE, json!({"parents": ["A"], "document": 1, "conflicts": "rename"}));
+    assert_eq!(doc(&s, 1).stroke_styles.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), names);
+}
+
+/// Replace gives the object that matches a new id: a button, a live caption and an article that stay name it from then on.
+#[test]
+fn what_stays_names_the_object_that_took_the_place() {
+    let t = Template::new();
+    let mut s = two();
+    let (bar, other) = (rect(&mut s, 0, [0, 0, 612, 24]), rect(&mut s, 0, [36, 300, 90, 340]));
+    run(&mut s, "layout.parents.new", json!({"prefix": "Z", "name": "Own"}));
+    let button = rect(&mut s, 1, [36, 100, 80, 120]);
+    s.edit(|d, _| {
+        let show = |id| VisibilityTarget { id, show: false };
+        let mut b = Button::default();
+        let actions = [
+            ButtonAction::ShowHide { targets: vec![show(bar), show(other), show(button)] },
+            ButtonAction::GoToState { object: bar, state: 0 },
+            ButtonAction::GoToNextState { object: bar, wrap: false },
+            ButtonAction::GoToPreviousState { object: bar, wrap: false },
+        ];
+        b.set_actions(ButtonEvent::Release, actions.map(ActionEntry::new).into());
+        let it = d.item_mut(button).unwrap();
+        (it.button, it.live_caption) = (Some(b), Some(LiveCaption { source: bar, template: "<Name>".into() }));
+        d.articles.push(Article { name: "Reading".into(), items: vec![button, bar], export: true });
+        Ok(())
+    })
+    .unwrap();
+    run(&mut s, LOAD, json!({"path": t.path(), "parents": ["A-Parent"], "conflicts": "replace"}));
+    let d = doc(&s, 0);
+    let new = d.parents[0].items[0].id;
+    assert_ne!(new, bar);
+    let it = d.item(button).unwrap();
+    let mut objects = Vec::new();
+    for entry in &it.button.as_ref().unwrap().events[0].actions {
+        match &entry.action {
+            ButtonAction::ShowHide { targets } => objects.extend(targets.iter().map(|t| t.id)),
+            ButtonAction::GoToState { object, .. } | ButtonAction::GoToNextState { object, .. } | ButtonAction::GoToPreviousState { object, .. } => {
+                objects.push(*object);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    // The object without a counterpart stays named, as after a deletion.
+    assert_eq!(objects, [new, other, button, new, new, new]);
+    assert_eq!(it.live_caption.as_ref().unwrap().source, new);
+    assert_eq!(d.articles[0].items, [button, new]);
 }

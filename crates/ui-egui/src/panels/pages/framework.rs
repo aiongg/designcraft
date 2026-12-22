@@ -237,7 +237,7 @@ impl<'a> PageCell<'a> {
         self
     }
 
-    /// Delete and Backspace on the focused cell are reported.
+    /// Delete and Backspace on the focused cell are reported. A click on the cell focuses it.
     pub(super) fn deletable(mut self) -> Self {
         self.deletable = true;
         self
@@ -288,9 +288,11 @@ impl Component for PageCell<'_> {
     }
 
     fn sense(&self) -> Sense {
+        // Delete goes to the cell with the focus, so a click on a cell that takes it moves the focus there.
+        let focus = if self.deletable { Sense::FOCUS | Sense::TAKE_FOCUS } else { Sense::FOCUS };
         match self.kind {
-            Kind::Button if self.drag.is_some() => Sense::CLICK | Sense::DRAG | Sense::FOCUS,
-            Kind::Button => Sense::CLICK | Sense::FOCUS,
+            Kind::Button if self.drag.is_some() => Sense::CLICK | Sense::DRAG | focus,
+            Kind::Button => Sense::CLICK | focus,
             Kind::Handle => Sense::DRAG | Sense::HOVER,
             Kind::Plain => Sense::HOVER,
         }

@@ -217,7 +217,7 @@ pub(crate) fn para_char_styles(p: &ParaAttrs) -> impl Iterator<Item = &String> {
 
 /// The styles a paragraph style names: its base, its next style and the character styles of its
 /// paragraph attributes.
-fn para_refs(s: &ParagraphStyle) -> Vec<(StyleKind, String)> {
+pub(crate) fn para_refs(s: &ParagraphStyle) -> Vec<(StyleKind, String)> {
     let chars = para_char_styles(&s.para).map(|n| (StyleKind::Character, n.clone()));
     s.based_on.iter().chain(&s.next_style).map(|n| (StyleKind::Paragraph, n.clone())).chain(chars).collect()
 }
@@ -500,7 +500,7 @@ fn conflicts_param(p: &Value) -> Result<Conflicts> {
 }
 
 /// Give the loaded style `ours` of `kind` the export tag the source had for `theirs`.
-fn carry_export_tag(src: &Styles, dst: &mut Styles, kind: StyleKind, theirs: &str, ours: &str) {
+pub(crate) fn carry_export_tag(src: &Styles, dst: &mut Styles, kind: StyleKind, theirs: &str, ours: &str) {
     let prefix = kind.tag_prefix();
     let tag = format!("{prefix}:{ours}");
     match src.export_tags.get(&format!("{prefix}:{theirs}")) {
@@ -996,26 +996,30 @@ impl<'a> Merge<'a> {
         }
     }
 
-    /// The composite fonts and mojikumi tables (with the tables those are based on) the loaded text styles name and
-    /// the document lacks.
+    /// The composite fonts and mojikumi tables the loaded text styles name and the document lacks.
     fn cjk(&mut self) {
-        let theirs = &self.src.styles;
-        for family in &self.fonts {
-            if self.styles.composite_font(family).is_none()
-                && let Some(f) = theirs.composite_font(family)
-            {
-                self.styles.composite_fonts.push(f.clone());
-            }
+        adopt_cjk(&mut self.styles, &self.src.styles, &self.fonts, &self.mojikumi);
+    }
+}
+
+/// Bring the composite fonts among the font families `fonts` and the mojikumi tables `mojikumi`, with the tables those
+/// are based on, from `theirs` into `styles` where it has none of the name.
+pub(crate) fn adopt_cjk(styles: &mut Styles, theirs: &Styles, fonts: &BTreeSet<String>, mojikumi: &BTreeSet<String>) {
+    for family in fonts {
+        if styles.composite_font(family).is_none()
+            && let Some(f) = theirs.composite_font(family)
+        {
+            styles.composite_fonts.push(f.clone());
         }
-        let mut todo: Vec<String> = self.mojikumi.iter().cloned().collect();
-        while let Some(name) = todo.pop() {
-            if name.is_empty() || self.styles.mojikumi_tables.iter().any(|t| t.name == name) {
-                continue;
-            }
-            let Some(t) = theirs.mojikumi_tables.iter().find(|t| t.name == name) else { continue };
-            todo.push(t.based_on.clone());
-            self.styles.mojikumi_tables.push(t.clone());
+    }
+    let mut todo: Vec<String> = mojikumi.iter().cloned().collect();
+    while let Some(name) = todo.pop() {
+        if name.is_empty() || styles.mojikumi_tables.iter().any(|t| t.name == name) {
+            continue;
         }
+        let Some(t) = theirs.mojikumi_tables.iter().find(|t| t.name == name) else { continue };
+        todo.push(t.based_on.clone());
+        styles.mojikumi_tables.push(t.clone());
     }
 }
 
