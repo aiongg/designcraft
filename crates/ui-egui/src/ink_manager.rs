@@ -284,7 +284,9 @@ impl State {
 
     /// The fields that hold an unusable entry, by row.
     fn faults(&self) -> impl Iterator<Item = (usize, Typed)> + '_ {
-        (0..self.inks.len()).flat_map(move |at| Typed::ALL.into_iter().map(move |field| (at, field))).filter(move |(at, field)| !self.usable(*at, *field))
+        (0..self.inks.len())
+            .flat_map(move |at| Typed::ALL.into_iter().map(move |field| (at, field)))
+            .filter(move |(at, field)| !self.usable(*at, *field))
     }
 
     /// Whether row `at`'s `field` holds a usable entry.

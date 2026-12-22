@@ -80,7 +80,15 @@ pub(super) fn group(lang: &str, ui: &mut Ui, state: &mut State) -> usize {
 }
 
 /// A picker over `entries` (value and caption) named `name` for the ink, beside its `label`: the value picked.
-fn menu(ui: &mut Ui, (label, name): (String, String), salt: &str, now: String, entries: &[(String, String)], help: Option<String>, on: bool) -> Option<String> {
+fn menu(
+    ui: &mut Ui,
+    (label, name): (String, String),
+    salt: &str,
+    now: String,
+    entries: &[(String, String)],
+    help: Option<String>,
+    on: bool,
+) -> Option<String> {
     let entries: Vec<Entry<String>> = entries.iter().map(|(value, caption)| Entry::new(value.clone(), caption.clone())).collect();
     let mut picked = None;
     let mut field = Field::new(label).id_salt((salt.to_owned(), "row"));
@@ -206,8 +214,7 @@ fn sequence(lang: &str, ui: &mut Ui, state: &mut State) -> usize {
     let number = state.sequence()[at].map(|n| n.to_string()).unwrap_or_default();
     let pending = &state.edits[at].sequence;
     let text = if pending.is_empty() { number.clone() } else { pending.clone() };
-    let advice =
-        tr("Opaque inks with a lower number spread under opaque inks with a higher number. Change only on your print provider's advice.");
+    let advice = tr("Opaque inks with a lower number spread under opaque inks with a higher number. Change only on your print provider's advice.");
     let look = Look {
         label: tr("Trapping Sequence:"),
         placeholder: "—".into(),

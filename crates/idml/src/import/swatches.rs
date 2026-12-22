@@ -59,7 +59,8 @@ impl<'r> Importer<'r> {
     /// default it computes through the working CMYK space, and trap orders equal to an ink's place.
     fn read_inks(&mut self, top: &[TopLevelNode], swatches: &[(String, Swatch)]) {
         let model_top: Vec<_> = top.iter().map(TopLevelNode::to_el).collect();
-        let is_spot = |name: &str| swatches.iter().any(|(_, s)| s.name == name && matches!(s.value, SwatchValue::Color { color_type: ColorType::Spot, .. }));
+        let is_spot =
+            |name: &str| swatches.iter().any(|(_, s)| s.name == name && matches!(s.value, SwatchValue::Color { color_type: ColorType::Spot, .. }));
         let inks = craft_idml::model::inks(&model_top);
         let trap_order = |e: &craft_idml::model::Ink| {
             e.values.get("TrapOrder").and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| (1..=MAX_TRAP_ORDER).contains(n))
