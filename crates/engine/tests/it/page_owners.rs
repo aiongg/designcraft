@@ -300,6 +300,35 @@ fn objects_stay_with_their_pages_through_every_page_command() {
     }
 }
 
+/// Document Setup regroups the pages, which closes the gaps between them, and then gives them their
+/// new width. A spread that doesn't shuffle still has its gaps then: what is in one goes with the
+/// next page.
+#[test]
+fn objects_keep_their_place_when_document_setup_makes_every_page_narrower() {
+    for kind in [Kind::Facing, Kind::RightToLeft] {
+        for shuffle in [true, false] {
+            for params in [json!({"width": 290}), json!({"width": 290, "pages": 10}), json!({"width": 290, "facingPages": false})] {
+                let (mut s, objects) = setup(kind);
+                if !shuffle {
+                    s.execute("layout.documentShuffle", &json!({"allow": false})).unwrap();
+                }
+                s.execute("layout.documentSetup", &params).unwrap();
+                let d = doc(&s);
+                let case = format!("{kind:?}, shuffle {shuffle}, {params}");
+                assert!(d.pages().all(|(_, _, p)| close(p.width, 290.0)), "{case}");
+                let (in_kept_gap, others): (Vec<Placed>, Vec<Placed>) = objects.into_iter().partition(|o| !shuffle && o.from_next.is_some());
+                check_objects(d, &others, &case);
+                for o in in_kept_gap {
+                    let (next, from) = o.from_next.unwrap();
+                    let next = d.pages().find(|(_, _, p)| p.id == next).unwrap().2;
+                    let now = d.item(ItemId(o.id)).unwrap().bounds().center().x - next.x;
+                    assert!(close(now, from), "{case}: {} is at {now} of the next page, was at {from}", o.what);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn objects_go_to_another_document_with_their_pages() {
     for kind in KINDS {
