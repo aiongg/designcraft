@@ -171,7 +171,7 @@ fn a_missing_font_style_is_a_problem_of_the_fonts_page() {
 }
 
 /// The package is of the document the dialog summarised: when another document became active meanwhile, every stage
-/// refuses, and nothing is written.
+/// refuses and says why in its dialog, and nothing is written.
 #[test]
 fn package_refuses_when_the_active_document_changed() {
     let dir = tempfile::tempdir().unwrap();
@@ -180,9 +180,13 @@ fn package_refuses_when_the_active_document_changed() {
     to_publication(&mut app, dir.path());
     let publication = app.ui.dialog.take().unwrap();
     app.run("file.new", json!({"title": "Other"})).unwrap();
-    assert!(confirm(&mut app, &next(ID, &publication)).is_err());
-    assert!(confirm_instructions(&mut app, &next(INSTRUCTIONS, &publication)).is_err());
-    assert!(confirm_publication(&mut app, publication).is_err());
+    for d in [next(ID, &publication), next(INSTRUCTIONS, &publication), publication] {
+        let stage = d.id.clone();
+        app.ui.dialog = Some(d);
+        let why = crate::dialogs::confirm(&mut app).unwrap_err();
+        assert_eq!(shown(&app), (stage.clone(), why), "the dialog stays open and says why");
+        assert!(app.ui.dialog.as_ref().is_some_and(|d| d.announce_status), "{stage}: and it is read out");
+    }
     assert_eq!(names(dir.path()), before, "nothing packaged");
 }
 
