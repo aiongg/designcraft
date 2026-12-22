@@ -4,18 +4,23 @@ use super::EngineError;
 use super::bytes::base64_encode;
 use super::bytes::{base64_decode, from_bytes};
 use super::{
-    Affine, Asset, AssetId, Content, Graphic, Item, ItemId, PdfCrop, Rect, Result, Selection, Session, Shape, Value, bad, json, ok, shapes, str_param,
+    Affine, Arc, Asset, AssetId, Content, Graphic, Item, ItemId, PdfCrop, Rect, Result, Selection, Session, Shape, Value, bad, json, ok, shapes,
+    str_param,
 };
 use designcraft_color::cms::{self, Policy};
 use designcraft_doc::{ImageColor, ImageProfile};
 use designcraft_images::colour::ImageKind;
+use std::collections::VecDeque;
 
 use super::place_captions::{Caption, add_beside, offer, overlap_note};
-use super::place_pages::{drop_all, page_count};
-use crate::cmd::imagecolor;
+use super::place_incoming::{Incoming, missing_box, read_pages};
+use super::place_pages::drop_all;
+use crate::cmd::file_kind::{FileKind, has_artboards};
+use crate::cmd::import_param::ImportParam;
 use crate::cmd::links::{FileLink, flat_raster, give_placed};
 use crate::cmd::native_links::Pending;
-use crate::place_cursor::{STEP_LOAD, STEP_PLACE, STEP_REPLACE};
+use crate::cmd::{graphic_layers, imagecolor, page_list};
+use crate::place_cursor::{PlacementChoices, STEP_LOAD, STEP_PLACE, STEP_REPLACE};
 
 /// What `file.place` says when it was to replace a picture and the selection had no frame for it.
 const SELECT_ONE_FRAME: &str = "select one frame to replace its picture";
@@ -23,6 +28,7 @@ const SELECT_ONE_FRAME: &str = "select one frame to replace its picture";
 pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     s.step_label = Some(STEP_PLACE);
     let replace = switch(p, "replace", true, "file.place")?;
+    let import = ImportParam::parse(p, "file.place")?;
     // The file's size and time before it is read (a linked text file remembers them).
     let mut before = None;
     let (bytes, name, link) = if let Some(b) = str_param(p, "base64") {
@@ -40,6 +46,9 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
         return ok();
     };
     refuse_locked(s, crate::cmd::id_param(p, "frame"), "file.place")?;
+    if let Some(import) = &import {
+        import.check(FileKind::of(&name, &bytes), "file.place")?;
+    }
     // Image Color Settings given with the place; refused for anything but a raster image.
     let color = imagecolor::place_color(&bytes, str_param(p, "colorProfile"), str_param(p, "renderingIntent")).map_err(|e| bad("file.place", e))?;
     if color.is_some() && p.get("loadCursor").and_then(Value::as_bool) == Some(true) {
@@ -48,12 +57,12 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     // A page of another layout (IDML or DesignCraft): its objects, as one group.
     let format = craft_file_formats::detect(&name, &bytes);
     if matches!(format, Some(craft_file_formats::Format::Idml | craft_file_formats::Format::DesignCraft)) {
-        let r = place_layout_page(s, p, &bytes, format)?;
+        let page = import.as_ref().map(ImportParam::document_page).transpose()?.flatten();
+        let page = page.or_else(|| p.get("layoutPage").and_then(Value::as_u64)).unwrap_or(1);
+        let r = place_layout_page(s, p, page, &bytes, format)?;
         s.end_caption();
         return Ok(r);
     }
-    // Keep the EPS source for link comparison; rendering uses its preview at the bounding box size.
-    let eps_size = eps_size(&bytes, "file.place")?;
     // A file placed from a path links to it unless `embed`.
     let embed = p.get("embed").and_then(Value::as_bool) == Some(true);
     let document = document_of(s);
@@ -83,71 +92,16 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
                 .ok_or_else(|| bad("file.place", "`width` must be a finite number greater than zero"))
         })
         .transpose()?;
-    // Image Import Options: which page of a PDF (1-based). A PDF compatible .ai is a PDF too.
-    let is_pdf = designcraft_render::is_pdf(&bytes);
-    if is_pdf {
-        designcraft_render::check_pdf_input_size(bytes.len()).map_err(|e| bad("file.place", e.to_string()))?;
-    }
-    // A PDF that opens only with a password says so rather than looking corrupt.
-    let unreadable = |fallback: &str| match is_pdf && designcraft_render::pdf_needs_password(&bytes) {
-        true => bad("file.place", designcraft_render::PASSWORD_PROTECTED),
-        false => bad("file.place", fallback),
-    };
-    let pdf_page = match p.get("pdfPage").and_then(Value::as_u64) {
-        Some(n) if is_pdf => {
-            // A PDF compatible .ai the reader can't open has no page count to report: say it is
-            // unreadable, as before pdfPage applied to .ai files, not "1 page(s)". Real PDFs keep their count of 1.
-            let count = match designcraft_render::pdf_page_count(&bytes) {
-                Some(count) => count,
-                None if format == Some(craft_file_formats::Format::Illustrator) || designcraft_render::pdf_needs_password(&bytes) => {
-                    return Err(unreadable("unsupported or corrupt image"));
-                }
-                None => 1,
-            };
-            let invalid_page = || bad("file.place", format!("the PDF has {count} page(s)"));
-            let one_based = usize::try_from(n).map_err(|_| invalid_page())?;
-            if one_based == 0 || one_based > count {
-                return Err(invalid_page());
-            }
-            let zero_based = one_based.checked_sub(1).ok_or_else(invalid_page)?;
-            u32::try_from(zero_based).map_err(|_| invalid_page())?
-        }
-        _ => 0,
-    };
-    let (pw, ph) = match pdf_page {
-        0 => designcraft_render::placeable_size(&name, &bytes).map_err(|e| bad("file.place", e))?,
-        n => designcraft_render::pdf_page_size(&bytes, n as usize)
-            .map(|(w, h)| (w.round().max(1.0) as u32, h.round().max(1.0) as u32))
-            .ok_or_else(|| unreadable("can't read that PDF page"))?,
-    };
-    // 72 ppi by default unless the file says otherwise; scale so it fits the page when huge. PDF pages
-    // and SVGs keep their exact size: rounding it to whole points would stretch them unevenly.
-    let (nw, nh) = natural_size(&bytes, eps_size, pdf_page, (pw, ph));
-    // Image Import Options › Crop to: the graphic spans that box of the PDF page.
-    let pdf_crop = match str_param(p, "pdfCrop") {
-        Some(k) if is_pdf => PdfCrop::from_name(k)
-            .ok_or_else(|| bad("file.place", format!("unknown pdfCrop `{k}` (crop, art, trim, bleed, media, contentVisible, contentAll)")))?,
-        _ => PdfCrop::Crop,
-    };
-    let mime = designcraft_render::image_mime(&bytes).to_string();
-    let file = link.as_deref().map(|l| FileLink::of(std::path::Path::new(l), before));
-    let mut asset = Asset { page: pdf_page, name, mime, pixels: Some((pw, ph)), pdf_crop, ..Default::default() };
-    // The graphic's natural size: the box in points (the whole page when the box can't be found,
-    // and then the document says so).
-    let cropped = crop_pdf_from(&mut asset, &bytes);
-    let load_cursor_param = p.get("loadCursor").and_then(Value::as_bool) == Some(true);
-    // With a page chosen, the other pages are not on offer.
-    let page_chosen = p.get("pdfPage").is_some_and(|v| !v.is_null());
-    let pages = if load_cursor_param && !page_chosen { page_count(&asset, &bytes) } else { 1 };
     let color = color.or_else(|| policy_color(&bytes));
-    let pending = give_placed(&mut asset, bytes, file, embed, document.as_deref());
-    let (bw, bh) = match cropped {
-        Some(size) => size,
-        None => {
-            asset.pdf_crop = PdfCrop::Crop;
-            (nw, nh)
-        }
-    };
+    let file = link.as_deref().map(|l| FileLink::of(std::path::Path::new(l), before));
+    let incoming = read_pages(Source { bytes: bytes.into(), name, file, embed }, p, import.as_ref(), document.as_deref(), "file.place")?;
+    if incoming.pages.len() > 1 {
+        return place_several(s, p, incoming);
+    }
+    let load_cursor_param = p.get("loadCursor").and_then(Value::as_bool) == Some(true);
+    // `whole` is the page (or image) `width` is measured against; the graphic has the size of what it shows.
+    let Some((_, (bw, bh))) = incoming.pages.first() else { return Err(bad("file.place", "no page to place")) };
+    let ((bw, bh), (nw, _)) = ((*bw, *bh), incoming.whole);
     // A file joining the place cursor's queue goes after the ones already there, whatever is selected.
     let append = p.get("append").and_then(Value::as_bool) == Some(true);
     let positioned = ["x", "y", "spread", "width"].iter().any(|key| p.get(*key).is_some_and(|value| !value.is_null()));
@@ -158,7 +112,9 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     // Without the cursor and with nothing selected, a new frame is what was asked for.
     let expected = load_cursor_param || s.active().is_some_and(|st| !st.selection.items.is_empty());
     let note = (to_selection && target_frame.is_none() && expected).then_some(SELECT_ONE_FRAME);
-    let with_outcome = |mut r: Value| {
+    let warnings = incoming.warnings.clone();
+    let with_outcome = |r: Value| {
+        let mut r = with_warnings(r, &warnings);
         r["replaced"] = json!(target_frame.is_some());
         if let Some(note) = note {
             r["note"] = json!(note);
@@ -174,13 +130,15 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     let px = p.get("x").and_then(Value::as_f64);
     let py = p.get("y").and_then(Value::as_f64);
     if target_frame.is_none() && px.is_none() && py.is_none() && load_cursor_param {
-        let r = load_cursor(s, asset, (bw, bh), (pages, caption.for_cursor(p, "file.place")?), append)?;
-        prepare_placed(s, pending);
+        let r = load_file(s, incoming, caption.for_cursor(p, "file.place")?, append, "file.place")?;
         return Ok(with_outcome(r));
     }
     let loaded = loaded_assets(s);
     let (caption, caption_on_click) = caption.split();
+    let Incoming { pages, choices, pending, .. } = incoming;
+    let choices = choices.as_deref();
     let (r, showed) = s.edit(|d, sel| {
+        let (asset, _) = pages.into_iter().next().ok_or_else(|| bad("file.place", "no page to place"))?;
         let fresh = AssetId(d.alloc());
         let aid = d.add_asset(Asset { id: fresh, ..asset });
         // The width the whole page (or image) gets; the height follows the proportions.
@@ -193,7 +151,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
         };
         let mut showed = false;
         let id = if let Some(fid) = target_frame {
-            showed = fill_frame(d, fid, (aid, (bw, bh)), color, &loaded, "file.place")?;
+            showed = fill_frame(d, fid, (aid, (bw, bh)), color, choices, &loaded, "file.place")?;
             fid
         } else {
             let sp = d.spread(spread).ok_or_else(|| bad("file.place", "no such spread"))?;
@@ -203,7 +161,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
             let r = crate::cmd::finite_rect("file.place", Rect::new(x, y, x + bw * k, y + bh * k))?;
             let xf = Affine::translate((x, y)) * Affine::scale(k);
             validate_placement((bw, bh), r, xf, "file.place")?;
-            insert_graphic(d, spread, lid, r, new_graphic(aid, (bw, bh), xf, color))?
+            insert_graphic(d, spread, lid, r, new_graphic(aid, (bw, bh), xf, color), choices)?
         };
         let mut r = json!({"id": id.0, "asset": aid.0});
         if let Some(setup) = &caption {
@@ -222,6 +180,70 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
         offer(s, id);
     }
     Ok(with_outcome(r))
+}
+
+/// Several pages of one file (`import.pages`): they wait in the place cursor in the order given, save the first when a
+/// `frame` is named, which goes into it. One undo step.
+fn place_several(s: &mut Session, p: &Value, incoming: Incoming) -> Result<Value> {
+    const ID: &str = "file.place";
+    if let Some(key) = ["x", "y", "spread", "width"].into_iter().find(|key| p.get(*key).is_some_and(|v| !v.is_null())) {
+        return Err(bad(ID, format!("several pages wait in the place cursor, so `{key}` doesn't apply; place.drop says where each goes")));
+    }
+    let append = p.get("append").and_then(Value::as_bool) == Some(true);
+    let caption = Caption::param(s, p, Caption::None, ID)?;
+    let caption_waits = caption.for_cursor(p, ID)?;
+    let Some(frame) = crate::cmd::id_param(p, "frame") else {
+        let warnings = incoming.warnings.clone();
+        let r = load_file(s, incoming, caption_waits, append, ID)?;
+        return Ok(with_warnings(r, &warnings));
+    };
+    check_cursor_room(s, incoming.pages.len().saturating_sub(1), append, ID)?;
+    check_pages(&incoming, ID)?;
+    let (caption, caption_on_click) = caption.split();
+    let Incoming { pages, on_offer, choices, warnings, pending, .. } = incoming;
+    let total = pages.len();
+    let (loaded, layer) = (loaded_assets(s), s.doc()?.active_layer);
+    let (showed, assets, queue, captions) = s.edit(|d, sel| {
+        let mut pages = pages.into_iter();
+        let (first, size) = pages.next().ok_or_else(|| bad(ID, "no page to place"))?;
+        let fresh = AssetId(d.alloc());
+        let first = d.add_asset(Asset { id: fresh, ..first });
+        let showed = fill_frame(d, frame, (first, size), None, choices.as_deref(), &loaded, ID)?;
+        let queue = queue_pages(d, pages, (on_offer, caption_waits), &choices);
+        let assets: Vec<AssetId> = std::iter::once(first).chain(queue.iter().filter_map(crate::LoadedPlace::asset)).collect();
+        let captions = caption.as_ref().map(|setup| add_beside(d, &[frame], setup, layer, ID)).transpose()?;
+        *sel = Selection::items(vec![frame]);
+        Ok((showed, assets, queue, captions))
+    })?;
+    if showed {
+        s.step_label = Some(STEP_REPLACE);
+    }
+    prepare_placed(s, pending);
+    fill_cursor(s, queue, append);
+    if caption_on_click {
+        offer(s, frame);
+    }
+    let mut r = loaded_pages(s, &assets, total);
+    r["id"] = json!(frame.0);
+    r["replaced"] = json!(true);
+    if let Some(captions) = captions {
+        r["captionIds"] = json!(raw(&captions));
+    }
+    Ok(with_warnings(r, &warnings))
+}
+
+/// What a file of several pages in the place cursor answers.
+fn loaded_pages(s: &Session, assets: &[AssetId], pages: usize) -> Value {
+    let assets: Vec<u64> = assets.iter().map(|id| id.0).collect();
+    json!({"assets": assets, "pages": pages, "loaded": true, "remaining": loaded_count(s)})
+}
+
+/// `r` with the `warnings`, when there are any.
+fn with_warnings(mut r: Value, warnings: &[String]) -> Value {
+    if !warnings.is_empty() {
+        r["warnings"] = json!(warnings);
+    }
+    r
 }
 
 fn raw(ids: &[ItemId]) -> Vec<u64> {
@@ -266,22 +288,32 @@ fn loaded_assets(s: &Session) -> Vec<AssetId> {
 /// Puts `asset`, of natural `size`, into frame `fid`: over the graphic it replaces, so the frame's
 /// crop and zoom carry over, else filling the frame proportionally once (Auto-Fit stays off, so
 /// resizing the frame crops). The replaced graphic's asset goes when nothing else shows it and it
-/// isn't in the place cursor (`loaded`). Whether the frame showed a graphic.
+/// isn't in the place cursor (`loaded`). The frame gets the graphic's `choices`; the layers chosen for the old graphic
+/// stay only while no others are chosen and the new file has them too. Whether the frame showed a graphic.
 fn fill_frame(
     d: &mut designcraft_doc::Document,
     fid: ItemId,
     (asset, size): (AssetId, (f64, f64)),
     color: Option<ImageColor>,
+    choices: Option<&PlacementChoices>,
     loaded: &[AssetId],
     command: &str,
 ) -> Result<bool> {
-    let mime = d.assets.get(&asset).map(|a| a.mime.clone()).unwrap_or_default();
-    let old = shown_graphic(d.item(fid).ok_or(designcraft_doc::DocError::NoItem(fid))?).map(|(g, _)| (g.asset, g.layer_options.clone()));
+    let new = d.assets.get(&asset).cloned();
+    let mime = new.as_ref().map(|a| a.mime.clone()).unwrap_or_default();
+    let holder = showing(d.item(fid).ok_or(designcraft_doc::DocError::NoItem(fid))?).map(|(it, _)| it);
+    let old = holder.and_then(|it| Some((it, it.graphic()?)));
     // Another layered file of the same kind keeps the layer choices, as a relink does.
-    let layer_options = old
-        .as_ref()
-        .filter(|(id, _)| !flat_raster(&mime) && d.assets.get(id).is_some_and(|a| a.mime == mime))
-        .and_then(|(_, options)| options.clone());
+    let same_kind = |g: &Graphic| !flat_raster(&mime) && d.assets.get(&g.asset).is_some_and(|a| a.mime == mime);
+    let layer_options = old.filter(|(_, g)| same_kind(g)).and_then(|(_, g)| g.layer_options.clone());
+    let hidden = old
+        .filter(|(it, g)| it.has_pdf_layer_override() && same_kind(g))
+        .filter(|(it, _)| {
+            let bytes = new.as_ref().and_then(|a| a.data.load().ok());
+            bytes.is_some_and(|bytes| graphic_layers::still_applies(&bytes, &it.pdf_hidden_layers))
+        })
+        .map(|(it, _)| it.pdf_hidden_layers.clone());
+    let old = old.map(|(_, g)| g.asset);
     let it = d.item_mut(fid).ok_or(designcraft_doc::DocError::NoItem(fid))?;
     let r = it.inner_bounds();
     let k = (r.width() / size.0).max(r.height() / size.1);
@@ -289,7 +321,12 @@ fn fill_frame(
     let xf = in_place_of(it, size).unwrap_or(fill);
     validate_placement(size, r, xf, command)?;
     it.content = Content::Graphic(Graphic { color, layer_options, ..replacing_graphic(it, asset, size, xf) });
-    if let Some((old, _)) = &old
+    it.pdf_layer_override = hidden.is_some();
+    it.pdf_hidden_layers = hidden.unwrap_or_default();
+    if let Some(choices) = choices {
+        choices.give(it);
+    }
+    if let Some(old) = &old
         && *old != asset
         && !loaded.contains(old)
         && !d.used_assets().contains(old)
@@ -344,8 +381,7 @@ pub(crate) fn pdf_page_info(s: &Session, p: &Value) -> Result<Value> {
         .ok_or_else(|| bad(C, "no selection"))?;
     let (a, bytes) = shown_pdf(d, id).ok_or_else(|| bad(C, "not a placed PDF"))?;
     let pages = bytes.as_deref().and_then(|b| designcraft_render::pdf_page_count(b)).ok_or_else(|| bad(C, "the placed PDF's file can't be read"))?;
-    let artboards = a.name.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("ai"));
-    Ok(json!({"id": id.0, "page": a.page + 1, "pages": pages, "crop": a.pdf_crop.name(), "artboards": artboards}))
+    Ok(json!({"id": id.0, "page": a.page + 1, "pages": pages, "crop": a.pdf_crop.name(), "artboards": has_artboards(&a.name)}))
 }
 
 /// `object.pdfPage`: show another page (or artboard) of the selected placed PDFs, each in place of
@@ -359,12 +395,7 @@ pub(crate) fn pdf_page(s: &mut Session, p: &Value) -> Result<Value> {
     if ids.is_empty() {
         return Err(bad(C, "select a placed PDF"));
     }
-    let page = p
-        .get("page")
-        .and_then(Value::as_u64)
-        .and_then(|n| usize::try_from(n).ok())
-        .filter(|n| *n >= 1)
-        .ok_or_else(|| bad(C, "`page` must be a whole number from 1"))?;
+    let wanted = p.get("page").unwrap_or(&Value::Null);
     let crop = match str_param(p, "crop") {
         Some(k) => Some(
             PdfCrop::from_name(k)
@@ -374,15 +405,15 @@ pub(crate) fn pdf_page(s: &mut Session, p: &Value) -> Result<Value> {
     };
     // Each target's new asset and natural size, built before the edit.
     let mut next = Vec::new();
+    let (mut shown_page, mut warnings) = (None, Vec::new());
     {
         let d = &s.doc()?.doc;
         for id in ids {
             let Some((old, bytes)) = shown_pdf(d, id) else { continue };
             let bytes = bytes.ok_or_else(|| bad(C, "the placed PDF's file can't be read"))?;
             let count = designcraft_render::pdf_page_count(&bytes).ok_or_else(|| bad(C, "the placed PDF's file can't be read"))?;
-            if page > count {
-                return Err(bad(C, format!("the PDF has {count} page(s)")));
-            }
+            let page = one_page(wanted, count, has_artboards(&old.name), C)?;
+            shown_page = shown_page.or(Some(page));
             let (pw, ph) = designcraft_render::pdf_page_size(&bytes, page - 1).ok_or_else(|| bad(C, "can't read that PDF page"))?;
             let mut asset = Asset {
                 page: (page - 1) as u32,
@@ -399,6 +430,12 @@ pub(crate) fn pdf_page(s: &mut Session, p: &Value) -> Result<Value> {
                     designcraft_render::natural_size(&bytes, page - 1).unwrap_or((pw, ph))
                 }
             };
+            if crop.is_some()
+                && let Some(missing) = missing_box(&bytes, &[asset.page], asset.pdf_crop).map(str::to_string)
+                && !warnings.contains(&missing)
+            {
+                warnings.push(missing);
+            }
             next.push((id, asset, size));
         }
     }
@@ -424,7 +461,18 @@ pub(crate) fn pdf_page(s: &mut Session, p: &Value) -> Result<Value> {
         }
         Ok(())
     })?;
-    Ok(json!({"ids": ids, "page": page, "crop": shown_crop}))
+    Ok(with_warnings(json!({"ids": ids, "page": shown_page, "crop": shown_crop}), &warnings))
+}
+
+/// The page `wanted` names of a PDF of `count` pages, from 1: a number, or text that lists one page.
+fn one_page(wanted: &Value, count: usize, artboards: bool, command: &str) -> Result<usize> {
+    if let Some(text) = wanted.as_str() {
+        let pages = page_list::parse_page_list(text, count).map_err(|e| bad(command, e.message(artboards)))?;
+        let [page] = pages.as_slice() else { return Err(bad(command, "A placement shows one page.")) };
+        return Ok((*page as usize).saturating_add(1));
+    }
+    let page = wanted.as_u64().filter(|n| *n >= 1).ok_or_else(|| bad(command, "`page` must be a whole number from 1, or that number as text"))?;
+    usize::try_from(page).ok().filter(|n| *n <= count).ok_or_else(|| bad(command, format!("the PDF has {count} page(s)")))
 }
 
 /// Have the hash and proxy of graphics just placed into the active document made in the
@@ -476,7 +524,7 @@ fn crops_pdf(a: &Asset) -> bool {
 
 /// A file to place: its bytes and name, and its link record when it was read from a path.
 pub(crate) struct Source {
-    pub bytes: Vec<u8>,
+    pub bytes: Arc<Vec<u8>>,
     pub name: String,
     file: Option<FileLink>,
     /// `embed: true`: the bytes are kept in the document instead of linking the file.
@@ -502,7 +550,7 @@ pub(crate) fn document_of(s: &Session) -> Option<std::path::PathBuf> {
 pub(crate) fn read_source(p: &Value) -> Result<Source> {
     let embed = p.get("embed").and_then(Value::as_bool) == Some(true);
     if let Some(b) = str_param(p, "base64") {
-        return Ok(Source { bytes: base64_decode(b), name: str_param(p, "name").unwrap_or("image").to_string(), file: None, embed });
+        return Ok(Source { bytes: base64_decode(b).into(), name: str_param(p, "name").unwrap_or("image").to_string(), file: None, embed });
     }
     let path = str_param(p, "path").ok_or_else(|| bad("place", "missing `path` or `base64`"))?;
     let before = crate::cmd::datamerge::fingerprint_from_path(path);
@@ -512,10 +560,11 @@ pub(crate) fn read_source(p: &Value) -> Result<Source> {
     let b: Vec<u8> = vec![];
     let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.into());
     let file = Some(FileLink::of(std::path::Path::new(path), before));
-    Ok(Source { bytes: b, name, file, embed })
+    Ok(Source { bytes: b.into(), name, file, embed })
 }
 
-fn eps_size(bytes: &[u8], command: &str) -> Result<Option<(f64, f64)>> {
+/// The size of an EPS by its bounding box, which it must have; `None` for another file.
+pub(super) fn eps_size(bytes: &[u8], command: &str) -> Result<Option<(f64, f64)>> {
     if !designcraft_images::is_eps(bytes) {
         return Ok(None);
     }
@@ -531,20 +580,23 @@ pub(crate) fn natural_size(bytes: &[u8], eps: Option<(f64, f64)>, page: u32, px:
     eps.or_else(|| designcraft_render::natural_size(bytes, page as usize)).unwrap_or((px.0 as f64, px.1 as f64))
 }
 
-/// The graphic `frame` shows (in it, or as the one graphic pasted into it) and the transform from
-/// that graphic's frame space into `frame`'s.
-fn shown_graphic(frame: &Item) -> Option<(&Graphic, Affine)> {
+/// The item whose graphic `frame` shows (itself, or the one graphic pasted into it) and the transform from that item's
+/// space into `frame`'s.
+fn showing(frame: &Item) -> Option<(&Item, Affine)> {
     match &frame.content {
-        Content::Graphic(g) => Some((g, Affine::IDENTITY)),
+        Content::Graphic(_) => Some((frame, Affine::IDENTITY)),
         Content::Group { items } if frame.has_nested_items() => match items.as_slice() {
-            [c] => match &c.content {
-                Content::Graphic(g) => Some((g, c.xf)),
-                _ => None,
-            },
+            [c] if c.graphic().is_some() => Some((c.as_ref(), c.xf)),
             _ => None,
         },
         _ => None,
     }
+}
+
+/// The graphic [`showing`] finds, with that transform.
+fn shown_graphic(frame: &Item) -> Option<(&Graphic, Affine)> {
+    let (it, xf) = showing(frame)?;
+    Some((it.graphic()?, xf))
 }
 
 /// A new graphic for `asset` placed with `xf` into a frame. Replacing the one `frame` shows, it
@@ -584,13 +636,15 @@ pub(super) fn new_graphic(asset: AssetId, size: (f64, f64), xf: Affine, color: O
     }
 }
 
-/// Adds a frame of `rect` showing `graphic`, in the document's default graphic frame style.
+/// Adds a frame of `rect` showing `graphic`, in the document's default graphic frame style and with the graphic's
+/// `choices`.
 pub(super) fn insert_graphic(
     d: &mut designcraft_doc::Document,
     spread: designcraft_doc::SpreadRef,
     layer: designcraft_doc::LayerId,
     rect: Rect,
     graphic: Graphic,
+    choices: Option<&PlacementChoices>,
 ) -> Result<ItemId> {
     let id = ItemId(d.alloc());
     let mut it = Item::new(id, layer, Shape::Rectangle, shapes::rectangle(rect));
@@ -599,6 +653,9 @@ pub(super) fn insert_graphic(
         os.apply_to(&mut it);
     }
     it.content = Content::Graphic(graphic);
+    if let Some(choices) = choices {
+        choices.give(&mut it);
+    }
     d.insert_item(spread, it, None)?;
     Ok(id)
 }
@@ -643,88 +700,57 @@ pub(crate) fn validate_placement(size: (f64, f64), frame: Rect, xf: Affine, comm
 
 /// Decode and validate the complete batch before replacing the placement cursor.
 pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
+    const ID: &str = "place.load";
     let append = p.get("append").and_then(Value::as_bool) == Some(true);
     let embed = p.get("embed").and_then(Value::as_bool) == Some(true);
     let document = document_of(s);
-    let caption = Caption::param(s, p, Caption::None, "place.load")?.for_cursor(p, "place.load")?;
+    let caption = Caption::param(s, p, Caption::None, ID)?.for_cursor(p, ID)?;
     s.step_label = Some(STEP_LOAD);
+    let import = ImportParam::parse(p, ID)?;
     if p.get("files").is_none() {
-        let source = read_source(p)?;
-        let bytes = &source.bytes;
-        let (pw, ph) = designcraft_render::placeable_size(&source.name, bytes).map_err(|e| bad("place.load", e))?;
-        let natural = eps_size(bytes, "place.load")?.or_else(|| designcraft_render::natural_size(bytes, 0)).unwrap_or((pw as f64, ph as f64));
-        let mut asset = Asset {
-            name: source.name.clone(),
-            mime: designcraft_render::image_mime(bytes).to_string(),
-            pixels: Some((pw, ph)),
-            ..Default::default()
-        };
-        let pages = page_count(&asset, bytes);
-        let pending = source.give(&mut asset, document.as_deref());
-        let r = load_cursor(s, asset, natural, (pages, caption), append)?;
-        prepare_placed(s, pending);
-        return Ok(r);
+        let incoming = read_pages(read_source(p)?, &Value::Null, import.as_ref(), document.as_deref(), ID)?;
+        let warnings = incoming.warnings.clone();
+        let r = load_file(s, incoming, caption, append, ID)?;
+        return Ok(with_warnings(r, &warnings));
     }
-    let sources = p.get("files").and_then(Value::as_array).ok_or_else(|| bad("place.load", "files must be an array"))?;
+    let sources = p.get("files").and_then(Value::as_array).ok_or_else(|| bad(ID, "files must be an array"))?;
     if sources.is_empty() || sources.len() > MAX_LOADED_IMAGES {
-        return Err(bad("place.load", format!("select between 1 and {MAX_LOADED_IMAGES} images")));
+        return Err(bad(ID, format!("select between 1 and {MAX_LOADED_IMAGES} images")));
     }
-    check_cursor_room(s, sources.len(), append, "place.load")?;
-    let mut images = Vec::with_capacity(sources.len());
-    let mut pending = Vec::new();
-    let mut refused = Vec::new();
-    for source in sources {
-        let mut source = read_source(source)?;
+    check_cursor_room(s, sources.len(), append, ID)?;
+    let mut files = Vec::with_capacity(sources.len());
+    let (mut refused, mut warnings) = (Vec::new(), Vec::new());
+    let mut entries = 0usize;
+    for entry in sources {
+        // A file's own options stand in for the ones given for all of them.
+        let own = ImportParam::parse(entry, ID)?;
+        let mut source = read_source(entry)?;
         source.embed |= embed;
-        let bytes = &source.bytes;
         // A photo in a format this build doesn't read isn't damaged: the others load without it.
-        if let Some(reason) = designcraft_render::heif_refusal(bytes) {
+        if let Some(reason) = designcraft_render::heif_refusal(&source.bytes) {
             refused.push(format!("{}: {reason}", source.name));
             continue;
         }
-        let (pw, ph) = designcraft_render::placeable_size(&source.name, bytes).map_err(|e| bad("place.load", e))?;
-        let size = eps_size(bytes, "place.load")?.or_else(|| designcraft_render::natural_size(bytes, 0)).unwrap_or((pw as f64, ph as f64));
-        validate_placement(size, Rect::new(0.0, 0.0, size.0, size.1), Affine::IDENTITY, "place.load")?;
-        let mut asset = Asset {
-            name: source.name.clone(),
-            mime: designcraft_render::image_mime(bytes).to_string(),
-            pixels: Some((pw, ph)),
-            ..Default::default()
-        };
-        let pages = page_count(&asset, bytes);
-        pending.extend(source.give(&mut asset, document.as_deref()));
-        images.push((asset, size, pages));
+        let name = source.name.clone();
+        let file = read_pages(source, &Value::Null, own.as_ref().or(import.as_ref()), document.as_deref(), ID)?;
+        entries = entries.saturating_add(file.pages.len());
+        check_cursor_room(s, entries, append, ID)?;
+        warnings.extend(file.warnings.iter().map(|warning| format!("{name}: {warning}")));
+        files.push(file);
     }
-    if images.is_empty() {
-        return Err(bad("place.load", refused.join("\n")));
+    if files.is_empty() {
+        return Err(bad(ID, refused.join("\n")));
     }
-    let queue = s.edit(|d, _| {
-        let mut queue = std::collections::VecDeque::with_capacity(images.len());
-        for (mut asset, size, pages) in images {
-            asset.id = AssetId(d.alloc());
-            let page = asset.page;
-            queue.push_back(crate::LoadedPlace::Graphic(crate::LoadedGraphic { asset: d.add_asset(asset), size, page, pages, caption }));
-        }
-        Ok(queue)
-    })?;
-    prepare_placed(s, pending);
-    s.end_caption();
-    if append && s.loaded.is_some() {
-        s.loaded_queue.extend(queue);
-    } else {
-        s.loaded_queue = queue;
-        s.loaded = s.loaded_queue.pop_front();
-    }
-    s.set_tool("placeGun");
+    load_files(s, files, caption, append, ID)?;
     let mut r = json!({"remaining": loaded_count(s), "loaded": true});
     if !refused.is_empty() {
         r["refused"] = json!(refused);
     }
-    Ok(r)
+    Ok(with_warnings(r, &warnings))
 }
 
 /// Most images the place cursor holds, and so most one `place.load` takes.
-pub(super) const MAX_LOADED_IMAGES: usize = 1000;
+pub(super) const MAX_LOADED_IMAGES: usize = page_list::MAX_PAGES;
 
 /// Whether `incoming` images fit in the place cursor: appended, they go after the ones it holds.
 fn check_cursor_room(s: &Session, incoming: usize, append: bool, command: &str) -> Result<()> {
@@ -740,28 +766,74 @@ fn loaded_count(s: &Session) -> usize {
     s.loaded_queue.len().saturating_add(usize::from(s.loaded.is_some()))
 }
 
-/// Add a decoded asset with a fresh id, replacing the previous placement queue (or, with
-/// `append` and an image already loaded, queued after it).
-fn load_cursor(s: &mut Session, mut asset: Asset, size: (f64, f64), (pages, caption): (u32, bool), append: bool) -> Result<Value> {
-    check_cursor_room(s, 1, append, "place.load")?;
-    let name = asset.name.clone();
-    let (pw, ph) = asset.pixels.unwrap_or_default();
-    let page = asset.page;
-    let aid = s.edit(|d, _| {
-        asset.id = AssetId(d.alloc());
-        Ok(d.add_asset(asset))
+/// Puts one file into the place cursor ([`load_files`]), and what that answers.
+fn load_file(s: &mut Session, file: Incoming, caption: bool, append: bool, command: &str) -> Result<Value> {
+    check_cursor_room(s, file.pages.len(), append, command)?;
+    let total = file.pages.len();
+    let one = match file.pages.as_slice() {
+        [(asset, _)] => Some((asset.name.clone(), asset.pixels.unwrap_or_default(), file.on_offer)),
+        _ => None,
+    };
+    let assets = load_files(s, vec![file], caption, append, command)?;
+    s.step_label = Some(STEP_LOAD);
+    Ok(match (one, assets.as_slice()) {
+        (Some((name, (width, height), pages)), [asset]) => {
+            json!({"asset": asset.0, "name": name, "width": width, "height": height, "pages": pages, "loaded": true})
+        }
+        _ => loaded_pages(s, &assets, total),
+    })
+}
+
+/// Puts `files` into the place cursor in one edit: in place of what it holds, or after it with `append`. The assets of
+/// their pages, in order.
+fn load_files(s: &mut Session, files: Vec<Incoming>, caption: bool, append: bool, command: &str) -> Result<Vec<AssetId>> {
+    files.iter().try_for_each(|file| check_pages(file, command))?;
+    let mut pending = Vec::new();
+    let queue = s.edit(|d, _| {
+        let mut queue = VecDeque::new();
+        for file in files {
+            pending.extend(file.pending);
+            queue.extend(queue_pages(d, file.pages, (file.on_offer, caption), &file.choices));
+        }
+        Ok(queue)
     })?;
-    let image = crate::LoadedPlace::Graphic(crate::LoadedGraphic { asset: aid, size, page, pages, caption });
+    let assets = queue.iter().filter_map(crate::LoadedPlace::asset).collect();
+    prepare_placed(s, pending);
+    fill_cursor(s, queue, append);
+    Ok(assets)
+}
+
+/// Refuses a file with a page of no usable size.
+fn check_pages(file: &Incoming, command: &str) -> Result<()> {
+    file.pages.iter().try_for_each(|(_, size)| validate_placement(*size, Rect::new(0.0, 0.0, size.0, size.1), Affine::IDENTITY, command))
+}
+
+/// Adds the `pages` of one file to the document and makes the place cursor's entries for them.
+fn queue_pages(
+    d: &mut designcraft_doc::Document,
+    pages: impl IntoIterator<Item = (Asset, (f64, f64))>,
+    (on_offer, caption): (u32, bool),
+    choices: &Option<Arc<PlacementChoices>>,
+) -> VecDeque<crate::LoadedPlace> {
+    let entry = |(asset, size): (Asset, (f64, f64))| {
+        let page = asset.page;
+        let fresh = AssetId(d.alloc());
+        let asset = d.add_asset(Asset { id: fresh, ..asset });
+        crate::LoadedPlace::Graphic(crate::LoadedGraphic { asset, size, page, pages: on_offer, caption, choices: choices.clone() })
+    };
+    pages.into_iter().map(entry).collect()
+}
+
+/// Has the place cursor hold `queue`: after what it holds with `append`, else instead of it.
+fn fill_cursor(s: &mut Session, mut queue: VecDeque<crate::LoadedPlace>, append: bool) {
     s.end_caption();
     if append && s.loaded.is_some() {
-        s.loaded_queue.push_back(image);
+        s.loaded_queue.extend(queue);
     } else {
-        s.loaded_queue.clear();
-        s.loaded = Some(image);
+        s.loaded = queue.pop_front();
+        s.loaded_queue = queue;
     }
-    s.step_label = Some(STEP_LOAD);
     s.set_tool("placeGun");
-    Ok(json!({"asset": aid.0, "name": name, "width": pw, "height": ph, "pages": pages, "loaded": true}))
 }
 
 /// Cancel every pending image if Undo removed an asset used by the cursor.
@@ -784,6 +856,8 @@ pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     s.step_label = Some(STEP_PLACE);
     let loaded = s.loaded.as_ref().and_then(crate::LoadedPlace::as_graphic).ok_or_else(|| bad("place.drop", "nothing loaded in the place cursor"))?;
     let crate::LoadedGraphic { asset: aid, size: (nw, nh), .. } = loaded;
+    let choices = loaded.choices.clone();
+    let choices = choices.as_deref();
     let caption = Caption::param(s, p, if loaded.caption { Caption::OnClick } else { Caption::None }, "place.drop")?;
     if switch(p, "allPages", false, "place.drop")? {
         if ["rect", "story", "table", "row", "col"].iter().any(|key| p.get(*key).is_some_and(|v| !v.is_null())) {
@@ -796,11 +870,18 @@ pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(finish_drop(s, first, on_click, r));
     }
     if let Some(cell) = cell_target(p)? {
-        let mut r = drop_into_cell(s, p, cell, aid, (nw, nh))?;
-        if caption.wanted() {
-            const NO_CAPTION: &str = "A picture in a table cell gets no caption.";
-            s.place_note = Some(NO_CAPTION);
-            r["note"] = json!(NO_CAPTION);
+        let mut r = drop_into_cell(s, p, cell, aid, (nw, nh), choices)?;
+        // Text in a cell gets an item for the picture, which holds its layers; a graphic cell has none.
+        let no_layers = r.get("id").is_none() && choices.is_some_and(|choices| choices.hidden_layers.is_some());
+        let note = match (no_layers, caption.wanted()) {
+            (true, true) => Some("A table cell doesn't keep which layers show, and a picture in one gets no caption."),
+            (true, false) => Some("A table cell doesn't keep which layers show: the picture shows them as its file does."),
+            (false, true) => Some("A picture in a table cell gets no caption."),
+            (false, false) => None,
+        };
+        if let Some(note) = note {
+            s.place_note = Some(note);
+            r["note"] = json!(note);
         }
         s.pending_caption = None;
         advance_place_cursor(s);
@@ -818,7 +899,7 @@ pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
         let color = asset_policy_color(d, aid);
         let loaded = loaded_assets(s);
         let (showed, r) = s.edit(|d, sel| {
-            let showed = fill_frame(d, fid, (aid, (nw, nh)), color, &loaded, "place.drop")?;
+            let showed = fill_frame(d, fid, (aid, (nw, nh)), color, choices, &loaded, "place.drop")?;
             *sel = Selection::items(vec![fid]);
             Ok((showed, dropped(d, fid, caption.as_ref(), lid)?))
         })?;
@@ -842,7 +923,7 @@ pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     validate_placement((nw, nh), frame_rect, xf, "place.drop")?;
     let color = asset_policy_color(d, aid);
     let (id, r) = s.edit(|d, sel| {
-        let id = insert_graphic(d, sr, lid, frame_rect, new_graphic(aid, (nw, nh), xf, color))?;
+        let id = insert_graphic(d, sr, lid, frame_rect, new_graphic(aid, (nw, nh), xf, color), choices)?;
         *sel = Selection::items(vec![id]);
         Ok((id, dropped(d, id, caption.as_ref(), lid)?))
     })?;
@@ -897,6 +978,7 @@ fn drop_into_cell(
     (sid, at): (designcraft_doc::StoryId, designcraft_doc::CellAddr),
     aid: AssetId,
     (nw, nh): (f64, f64),
+    choices: Option<&PlacementChoices>,
 ) -> Result<Value> {
     const ID: &str = "place.drop";
     // Refused before any change, as on the page, so the cursor keeps the image.
@@ -933,7 +1015,9 @@ fn drop_into_cell(
             let color = asset_policy_color(d, aid);
             let t = d.story_mut(sid).and_then(|x| x.find_table_mut(addr.table)).ok_or_else(|| bad(ID, "no table"))?;
             let cell = t.cell_mut(r, c).ok_or_else(|| bad(ID, format!("no cell {r},{c}")))?;
-            cell.graphic = Some(Graphic { color, ..crate::cmd::table::cell_graphic(aid, size, xf, designcraft_doc::Fitting::FitProportionally) });
+            let clip = choices.and_then(|choices| choices.clip.clone());
+            cell.graphic =
+                Some(Graphic { color, clip, ..crate::cmd::table::cell_graphic(aid, size, xf, designcraft_doc::Fitting::FitProportionally) });
             *sel = Selection {
                 cells: Some(designcraft_doc::TableSel { story: sid, table: addr.table, range: designcraft_doc::CellRange::cell(r, c) }),
                 ..Default::default()
@@ -960,6 +1044,9 @@ fn drop_into_cell(
             transparency: Default::default(),
             color: asset_policy_color(d, aid),
         });
+        if let Some(choices) = choices {
+            choices.give(&mut it);
+        }
         let end = crate::cmd::anchored::anchor_items(d, sid, Some(addr), pos, vec![it], &Default::default())?;
         *sel = Selection::text(designcraft_doc::TextSel { story: sid, anchor: end, focus: end, frame: None, cell: Some(addr) });
         Ok(json!({"id": id.0, "story": sid.0, "table": addr.table, "row": r, "col": c, "pos": end}))
@@ -1064,11 +1151,11 @@ fn insert_grid_image(
     d: &mut designcraft_doc::Document,
     spread: designcraft_doc::SpreadRef,
     layer: designcraft_doc::LayerId,
-    image: crate::LoadedGraphic,
+    image: &crate::LoadedGraphic,
     rect: Rect,
     command: &str,
 ) -> Result<ItemId> {
-    let crate::LoadedGraphic { asset, size: (nw, nh), .. } = image;
+    let crate::LoadedGraphic { asset, size: (nw, nh), .. } = *image;
     if !d.assets.contains_key(&asset) {
         return Err(bad(command, "a loaded image is no longer in the document"));
     }
@@ -1076,13 +1163,8 @@ fn insert_grid_image(
     let xf = Affine::translate((rect.x0 + (rect.width() - nw * k) / 2.0, rect.y0 + (rect.height() - nh * k) / 2.0)) * Affine::scale(k);
     validate_placement((nw, nh), rect, xf, command)?;
     let color = asset_policy_color(d, asset);
-    insert_graphic(
-        d,
-        spread,
-        layer,
-        rect,
-        Graphic { auto_fit: designcraft_doc::Fitting::FitProportionally, ..new_graphic(asset, (nw, nh), xf, color) },
-    )
+    let graphic = Graphic { auto_fit: designcraft_doc::Fitting::FitProportionally, ..new_graphic(asset, (nw, nh), xf, color) };
+    insert_graphic(d, spread, layer, rect, graphic, image.choices.as_deref())
 }
 
 /// The first `most` items in the place cursor, refused when one of them is no picture to fit in a cell.
@@ -1140,7 +1222,7 @@ pub(super) fn place_grid(s: &mut Session, p: &Value) -> Result<Value> {
     let (ids, captions) = s.edit(|d, sel| {
         let mut ids = Vec::with_capacity(images.len());
         for (image, rect) in images.iter().zip(cells) {
-            ids.push(insert_grid_image(d, spread, layer, *image, rect, ID)?);
+            ids.push(insert_grid_image(d, spread, layer, image, rect, ID)?);
         }
         let captions = caption.as_ref().map(|setup| add_beside(d, &ids, setup, layer, ID)).transpose()?;
         *sel = Selection::items(ids.clone());
@@ -1180,7 +1262,7 @@ pub(super) fn place_contact_sheet(s: &mut Session, p: &Value) -> Result<Value> {
             let cells =
                 grid_cells(Rect::new(b.x0 + margin, b.y0 + margin, b.x1 - margin, b.y1 - margin), columns, rows, column_gutter, row_gutter, ID)?;
             for (image, rect) in chunk.iter().zip(cells) {
-                ids.push(insert_grid_image(d, designcraft_doc::SpreadRef::Doc(si), layer, *image, rect, ID)?);
+                ids.push(insert_grid_image(d, designcraft_doc::SpreadRef::Doc(si), layer, image, rect, ID)?);
             }
         }
         let captions = caption.as_ref().map(|setup| add_beside(d, &ids, setup, layer, ID)).transpose()?;
@@ -1192,9 +1274,9 @@ pub(super) fn place_contact_sheet(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(r)
 }
 
-/// File › Place of an IDML or DesignCraft document: the objects of one page (`layoutPage`,
-/// 1-based) grouped, top-left at x/y (default: the source position on the first page).
-fn place_layout_page(s: &mut Session, p: &Value, bytes: &[u8], format: Option<craft_file_formats::Format>) -> Result<Value> {
+/// File › Place of an IDML or DesignCraft document: the objects of one `page` (1-based) grouped,
+/// top-left at x/y (default: the source position on the first page).
+fn place_layout_page(s: &mut Session, p: &Value, page: u64, bytes: &[u8], format: Option<craft_file_formats::Format>) -> Result<Value> {
     const ID: &str = "file.place";
     // The page's graphics link to the files the package names unless `embed`.
     let embed = p.get("embed").and_then(Value::as_bool) == Some(true);
@@ -1222,7 +1304,7 @@ fn place_layout_page(s: &mut Session, p: &Value, bytes: &[u8], format: Option<cr
         (from_bytes(bytes)?, Default::default())
     };
     let n = src.page_count();
-    let page = p.get("layoutPage").and_then(Value::as_u64).unwrap_or(1) as usize;
+    let page = usize::try_from(page).unwrap_or(usize::MAX);
     if page == 0 || page > n {
         return Err(bad(ID, format!("the document has {n} page(s)")));
     }

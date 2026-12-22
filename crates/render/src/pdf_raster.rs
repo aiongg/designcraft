@@ -193,6 +193,22 @@ pub fn pdf_page_box(bytes: &[u8], page: usize, kind: &str) -> Option<(f64, f64, 
     b.is_finite().then_some((b.x0, b.y0, b.width(), b.height()))
 }
 
+/// Whether each of `pages` (0-based) of a PDF defines the box `crop` names. One that doesn't shows its crop box
+/// instead ([`pdf_page_box`]). Only the trim, bleed and art boxes can be missing; a page that can't be read isn't
+/// missing one.
+pub fn pdf_pages_define_box(bytes: &[u8], pages: &[u32], crop: designcraft_doc::PdfCrop) -> Vec<bool> {
+    use craft_pdf::syntax::object::{Rect as PRect, dict::keys};
+    use designcraft_doc::PdfCrop;
+    let key: &[u8] = match crop {
+        PdfCrop::Trim => keys::TRIM_BOX,
+        PdfCrop::Bleed => keys::BLEED_BOX,
+        PdfCrop::Art => keys::ART_BOX,
+        PdfCrop::Crop | PdfCrop::Media | PdfCrop::ContentVisible | PdfCrop::ContentAll => return vec![true; pages.len()],
+    };
+    let Ok(pdf) = craft_pdf::open_slice(bytes, None) else { return vec![true; pages.len()] };
+    pages.iter().map(|page| pdf.pages().get(*page as usize).is_none_or(|p| p.raw().get::<PRect>(key).is_some())).collect()
+}
+
 /// The part of PDF page `page` that `crop` shows: its left, top, right and bottom edges as
 /// fractions of the page as rendered (its visible crop box, rotated as it displays), and its size
 /// in points. A box the page doesn't define is its crop box, as PDF readers do. The content boxes
