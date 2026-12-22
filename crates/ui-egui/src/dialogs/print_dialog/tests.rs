@@ -1007,3 +1007,30 @@ fn the_summary_leaves_names_alone() {
     let printer = rows.iter().find(|row| row.key == "summary.printer").expect("the printer's line");
     assert!(format!("{:?}", printer.kind).contains("\"None\""), "{:?}", printer.kind);
 }
+
+/// PDF output settings stored with the document convert the colours although the dialog has no control for them: Output and
+/// Color Management say so, and the printer can't be left to determine the colours until a mode replaces them.
+#[test]
+fn a_stored_conversion_is_said_and_rules_the_printer_out() {
+    let mut app = kit::app(1, false);
+    let press = designcraft_color::cms::GENERIC_CMYK;
+    let settings = json!({"output": {"conversion": "destination", "destination": press}});
+    app.run("document.outputSettings", json!({"kind": "print", "settings": settings})).unwrap();
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    go(&mut h, "Output");
+    assert!(says(&h, press), "Output names the destination");
+    go(&mut h, "Color Management");
+    assert!(says(&h, "converted twice"));
+    let refused = |h: &mut egui_kittest::Harness<'_, DesignApp>, mode: &str| {
+        let fields = &mut h.state_mut().ui.dialog.as_mut().unwrap().fields;
+        fields.insert("colorHandling".into(), json!("printer"));
+        fields.insert("colorMode".into(), json!(mode));
+        kit::steps(h, 3);
+        super::refusal(kit::draft(h)).map(|(section, _)| section.id)
+    };
+    assert_eq!(refused(&mut h, "unchanged"), Some("colorManagement"));
+    assert!(!says(&h, "sends them unchanged"));
+    assert_eq!(refused(&mut h, "rgb"), None, "the mode replaces the stored conversion");
+    assert!(says(&h, "writes the pages in sRGB"));
+}

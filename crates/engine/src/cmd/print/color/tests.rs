@@ -3,7 +3,7 @@ use designcraft_doc::OutputKind;
 use designcraft_pdf::{ColorConversion, DOCUMENT_CMYK};
 use serde_json::{Value, json};
 
-use super::ColorPlan;
+use super::{ColorPlan, DOUBLE_CONVERSION, IDLE_DESTINATION};
 use crate::Session;
 use crate::cmd::export::effective_params;
 
@@ -114,6 +114,7 @@ struct Choice {
     grayscale: Option<Value>,
     conversion: Option<Value>,
     destination: Option<Value>,
+    handling: Option<Value>,
 }
 
 impl Choice {
@@ -128,6 +129,9 @@ impl Choice {
             if let Some(v) = value {
                 p["output"][key] = v.clone();
             }
+        }
+        if let Some(v) = &self.handling {
+            p["colorManagement"]["handling"] = v.clone();
         }
         p
     }
@@ -147,6 +151,8 @@ fn member(stored: &Option<Value>, given: &Option<Value>) -> String {
 /// The rule, worked out by itself: the mode, conversion and destination of a job that gives `given` over `stored`;
 /// `None` when it is refused.
 fn rule(stored: &Choice, given: &Choice) -> Option<(String, String, String)> {
+    // Blank is the same as not given.
+    let given = &Choice { destination: given.destination.clone().filter(|v| v != ""), ..given.clone() };
     let gray = given.grayscale == Some(json!(true));
     let stored_mode = match (&stored.mode, &stored.grayscale) {
         (Some(mode), _) => mode.as_str().unwrap(),
@@ -166,7 +172,10 @@ fn rule(stored: &Choice, given: &Choice) -> Option<(String, String, String)> {
         None => stored_mode,
     };
     if !converts(mode) {
-        return Some((mode.to_owned(), member(&stored.conversion, &given.conversion), member(&stored.destination, &given.destination)));
+        let conversion = member(&stored.conversion, &given.conversion);
+        // The printer can't determine what is converted already.
+        let refused = conversion == "destination" && member(&stored.handling, &given.handling) == "printer";
+        return (!refused).then(|| (mode.to_owned(), conversion, member(&stored.destination, &given.destination)));
     }
     // A mode the job names replaces the stored conversion; what is left says it twice.
     let nothing = Choice::default();
@@ -217,6 +226,7 @@ fn a_jobs_own_choice_wins_over_the_stored_one() {
                     (Err(e), None) => {
                         let e = e.to_string();
                         assert!(e.contains("`output.destination`") && e.contains("`colorMode`"), "both keys are named: {e}");
+                        assert!(!e.contains("colorManagement"), "a booklet takes no printer profile: {e}");
                     }
                     (booklet, _) => panic!("a booklet with {given:?} over {stored:?}: {booklet:?}"),
                 }
@@ -238,6 +248,81 @@ fn a_jobs_own_choice_wins_over_the_stored_one() {
     assert_eq!(exported["output"]["destination"], SRGB, "colorMode is no Export PDF key");
     let printed = effective_params(&s, "file.print", OutputKind::Print, &p).unwrap();
     assert_eq!(job(&printed), rule(&Choice::default(), &Choice { mode: Some(json!("cmyk")), ..Default::default() }));
+}
+
+/// Whether a summary has `line` in its Color Management group, or the group at all without a line.
+fn color_management(summary: &Value, line: Option<&str>) -> bool {
+    let group = summary["groups"].as_array().unwrap().iter().find(|g| g["id"] == "colorManagement");
+    group.is_some_and(|g| line.is_none_or(|key| g["lines"].as_array().unwrap().iter().any(|l| l["key"] == key)))
+}
+
+/// Every label, warning and refusal about conversion says what the file holds, whether the mode or `output` converts it:
+/// the Summary, whose warnings are the job's, and the plan of a printed booklet, for every handling, mode and `output`,
+/// stored and given.
+#[test]
+fn labels_and_warnings_say_what_the_file_holds() {
+    let some = |values: &[Value]| -> Vec<Option<Value>> { std::iter::once(None).chain(values.iter().cloned().map(Some)).collect() };
+    let sets = |modes: &[Option<Value>], handlings: &[Option<Value>], conversions: &[Option<Value>], destinations: &[Option<Value>]| -> Vec<Choice> {
+        let beside =
+            modes.iter().flat_map(|mode| handlings.iter().map(move |h| Choice { mode: mode.clone(), handling: h.clone(), ..Default::default() }));
+        beside.flat_map(|c| c.with_outputs(conversions, destinations)).collect()
+    };
+    let press = json!(GENERIC_CMYK);
+    let into = some(&[json!("destination")]);
+    let stored = sets(&some(&[json!("gray"), json!("rgb"), json!("cmyk")]), &some(&[json!("printer")]), &into, &some(&[press.clone()]));
+    let given = sets(
+        &some(&[Value::Null, json!("unchanged"), json!("gray"), json!("cmyk")]),
+        &some(&[json!("app"), json!("printer")]),
+        &some(&[json!("none"), json!("destination")]),
+        &some(&[json!(""), press]),
+    );
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    for stored in &stored {
+        let set = s.execute("document.outputSettings", &json!({"kind": "print", "settings": stored.json()}));
+        assert_eq!(set.is_ok(), rule(&Choice::default(), stored).is_some(), "stored exactly when it prints: {stored:?}");
+        if set.is_err() {
+            continue;
+        }
+        for given in &given {
+            let mut p = given.json();
+            p["useDocumentSettings"] = json!(true);
+            let what = format!("{given:?} over {stored:?}");
+            let summary = s.execute("file.printSummary", &p);
+            let expected = rule(stored, given);
+            assert_eq!(summary.is_ok(), expected.is_some(), "{what}: {summary:?}");
+            if let (Ok(summary), Some((mode, conversion, destination))) = (summary, expected) {
+                let converted = conversion == "destination";
+                let by_printer = member(&stored.handling, &given.handling) == "printer";
+                let warned = |w: &str| summary["warnings"].as_array().unwrap().iter().any(|said| said == w);
+                assert_eq!(warned(DOUBLE_CONVERSION), !by_printer && (converted || mode == "gray"), "{what}: {summary}");
+                assert_eq!(warned(IDLE_DESTINATION), !converted && !destination.is_empty(), "{what}: {summary}");
+                assert_eq!(color_management(&summary, None), by_printer || converted || mode == "gray", "{what}: {summary}");
+                assert_eq!(color_management(&summary, Some("printerProfile")), converted, "{what}: {summary}");
+                let output = summary["groups"].as_array().unwrap().iter().find(|g| g["id"] == "output").unwrap();
+                let unchanged = output["lines"][0]["value"] == "Composite Leave Unchanged";
+                assert_eq!(unchanged, mode == "unchanged" && !converted, "{what}: {summary}");
+            }
+            // A booklet takes no mode that converts and no handling: it leaves the stored ones out.
+            if given.mode.is_none() && given.handling.is_none() {
+                p["print"] = json!(true);
+                let own = |c: &Choice| Choice { handling: None, ..c.clone() };
+                let converts = |mode: &str, conversion: &str| mode == "gray" || (mode == "unchanged" && conversion == "destination");
+                let expected = rule(&own(stored), &own(given)).map(|(mode, conversion, _)| converts(&mode, &conversion));
+                let plan = s.execute("file.bookletPlan", &p).ok();
+                let warned = plan.map(|plan| plan["conflicts"].as_array().unwrap().iter().any(|c| c["message"] == DOUBLE_CONVERSION));
+                assert_eq!(warned, expected, "a printed booklet with {what}");
+            }
+        }
+    }
+    // A conversion the PDF standard leaves out is none: nothing to warn of, and the printer may determine the colours.
+    let left_out = json!({"standard": "a2b", "output": {"conversion": "destination"}, "colorManagement": {"handling": "printer"}});
+    let summary = s.execute("file.printSummary", &left_out).unwrap();
+    assert!(!color_management(&summary, Some("printerProfile")), "{summary}");
+    // The job itself says it too.
+    let output = json!({"conversion": "destination", "destination": GENERIC_CMYK});
+    let job = s.execute("file.print", &json!({"output": output, "dryRun": true})).unwrap();
+    assert!(job["warnings"].as_array().unwrap().iter().any(|w| w == DOUBLE_CONVERSION), "{job}");
 }
 
 /// A stored profile goes with the mode and the handling it was stored for, and `output.destination` doesn't stand in for it.

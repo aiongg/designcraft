@@ -6,7 +6,7 @@
 
 use designcraft_doc::{Document, FlattenerSettings, OutputKind};
 use designcraft_geom::format_measure;
-use designcraft_pdf::PdfOptions;
+use designcraft_pdf::{ColorConversion, PdfOptions};
 use serde_json::{Value, json};
 
 use super::color::{self, ColorMode, ColorPlan, Handling};
@@ -213,6 +213,7 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         Some((name, _)) => Line::named("flatten", "Transparency flattener", name.as_str()),
     };
     let color = match cx.colors.mode {
+        ColorMode::Unchanged if color::conversion(cx.opts) != ColorConversion::None => "Converted by the PDF output settings",
         ColorMode::Unchanged => "Composite Leave Unchanged",
         ColorMode::Gray => "Composite Gray",
         ColorMode::Rgb => "Composite RGB",
@@ -242,20 +243,20 @@ fn lines_graphics(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     Ok(lines)
 }
 
-/// Who converts the colours, and into which profile. Nothing converts unchanged colours, so they
-/// have no lines unless the printer is chosen to.
+/// Who converts the colours, and into which profile: read from the conversion the file holds, whether
+/// the colour mode or the PDF output settings ask for it. Colours nothing converts have no lines unless
+/// the printer is chosen to convert them.
 fn lines_color_management(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     let colors = cx.colors;
-    if colors.mode == ColorMode::Unchanged && colors.handling == Handling::App {
+    let profile = color::destination(cx.doc, cx.opts);
+    if profile.is_none() && colors.mode != ColorMode::Gray && colors.handling == Handling::App {
         return Ok(Vec::new());
     }
     let mut lines = vec![Line::new("colorHandling", "Color handling", if colors.handling == Handling::App { "DesignCraft" } else { "Printer" })];
-    if matches!(colors.mode, ColorMode::Rgb | ColorMode::Cmyk) {
-        lines.extend(color::destination(cx.doc, cx.opts).map(|name| Line::named("printerProfile", "Printer profile", name)));
-        if colors.preserve {
-            let kept = if colors.mode == ColorMode::Rgb { "RGB" } else { "CMYK" };
-            lines.push(Line::new("preserveNumbers", "Preserved numbers", kept));
-        }
+    lines.extend(profile.map(|name| Line::named("printerProfile", "Printer profile", name)));
+    if color::conversion(cx.opts) == ColorConversion::PreserveNumbers {
+        let kept = if designcraft_pdf::srgb_destination(&cx.opts.output) { "RGB" } else { "CMYK" };
+        lines.push(Line::new("preserveNumbers", "Preserved numbers", kept));
     }
     Ok(lines)
 }

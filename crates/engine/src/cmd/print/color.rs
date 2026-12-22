@@ -6,7 +6,7 @@
 
 use designcraft_color::cms::{self, ProfileKind};
 use designcraft_doc::Document;
-use designcraft_pdf::{ColorConversion, DOCUMENT_CMYK, PdfOptions, Standard};
+use designcraft_pdf::{ColorConversion, DOCUMENT_CMYK, OutputSettings, PdfOptions, Standard};
 use serde_json::{Map, Value, json};
 
 use super::bool_opt;
@@ -21,6 +21,8 @@ mod tests;
 /// Said in the job's warnings and in the Print dialog when DesignCraft converts the colours.
 pub const DOUBLE_CONVERSION: &str =
     "DesignCraft converts the colors. Turn off color management in the printer's own settings, or colors are converted twice.";
+/// The job warning for an `output.destination` nothing converts into.
+const IDLE_DESTINATION: &str = "`output.destination` has no effect without `output.conversion`: the colors aren't converted.";
 /// The job warning for grey pages.
 const GRAY_PAGES: &str = "Composite Gray prints each page as an image, placed graphics included.";
 
@@ -118,7 +120,11 @@ pub(crate) struct ColorPlan {
     /// The printer profile by name; `None` is Same as Source.
     profile: Option<String>,
     /// The mode's own colours keep their numbers.
-    pub(crate) preserve: bool,
+    preserve: bool,
+    /// The file holds converted colours, through the mode or through the job's own `output`.
+    converted: bool,
+    /// `output` names a destination that nothing converts into.
+    idle_destination: bool,
 }
 
 impl ColorPlan {
@@ -175,10 +181,17 @@ impl ColorPlan {
         if let Some(name) = profile {
             check_profile(id, name, mode, handling)?;
         }
-        export::output_param(id, p)?;
+        let settings = export::output_param(id, p)?;
         let output = Conversion::of(p);
         if mode.converts() && (output.converts || output.destination) {
             return Err(two_conversions(id, mode));
+        }
+        let by_output = held(str_param(p, "standard").and_then(Standard::parse).unwrap_or_default(), &settings) != ColorConversion::None;
+        if by_output && handling == Handling::Printer {
+            return Err(bad(
+                id,
+                "`colorManagement.handling` `printer` can't be used with `output.conversion`, which converts the colours before the printer gets them",
+            ));
         }
         let [preserve_rgb, preserve_cmyk] = preserve;
         let preserve = match mode {
@@ -186,7 +199,15 @@ impl ColorPlan {
             ColorMode::Cmyk => preserve_cmyk,
             ColorMode::Unchanged | ColorMode::Gray => false,
         };
-        Ok(Self { mode, handling, text_as_black, profile: profile.map(str::to_string), preserve })
+        Ok(Self {
+            mode,
+            handling,
+            text_as_black,
+            profile: profile.map(str::to_string),
+            preserve,
+            converted: mode.converts() || by_output,
+            idle_destination: output.destination && !output.converts,
+        })
     }
 
     /// The Output conversion the mode stands for, with its destination; `None` when the job's own
@@ -225,13 +246,19 @@ impl ColorPlan {
         if self.mode == ColorMode::Gray {
             out.push(GRAY_PAGES);
         }
+        out.extend(self.idle_destination());
         out
+    }
+
+    /// The warning for an `output.destination` that nothing converts into, printed or not.
+    pub(crate) fn idle_destination(&self) -> Option<&'static str> {
+        self.idle_destination.then_some(IDLE_DESTINATION)
     }
 
     /// Whether DesignCraft converts the colours, so a printer that manages colour would convert
     /// them again.
     fn converts_twice(&self) -> bool {
-        self.handling == Handling::App && self.mode != ColorMode::Unchanged
+        self.handling == Handling::App && (self.converted || self.mode == ColorMode::Gray)
     }
 }
 
@@ -259,7 +286,9 @@ impl Conversion {
 
 /// The refusal of a job that says twice what its colours convert into.
 fn two_conversions(id: &str, mode: ColorMode) -> EngineError {
-    let instead = if mode == ColorMode::Cmyk {
+    let instead = if id == "file.printBooklet" {
+        "give `output.conversion`, which replaces the stored mode"
+    } else if mode == ColorMode::Cmyk {
         "choose the profile with `colorManagement.profile`, or give `output.conversion` without the mode"
     } else {
         "give `output.conversion` without the mode to convert into another profile"
@@ -267,12 +296,17 @@ fn two_conversions(id: &str, mode: ColorMode) -> EngineError {
     bad(id, format!("`output.conversion` and `output.destination` can't be used with `colorMode` `{}`: {instead}", mode.id()))
 }
 
-/// The conversion a file with the PDF options `opts` holds: PDF/A leaves out one into CMYK, PDF/X one
+/// The conversion a file of `standard` holds with `output`: PDF/A leaves out one into CMYK, PDF/X one
 /// into sRGB.
+fn held(standard: Standard, output: &OutputSettings) -> ColorConversion {
+    let srgb = designcraft_pdf::srgb_destination(output);
+    let left_out = if srgb { standard.is_pdfx() } else { standard == Standard::PdfA2b };
+    if left_out { ColorConversion::None } else { output.conversion }
+}
+
+/// The conversion a file with the PDF options `opts` holds.
 pub(super) fn conversion(opts: &PdfOptions) -> ColorConversion {
-    let srgb = designcraft_pdf::srgb_destination(&opts.output);
-    let left_out = if srgb { opts.standard.is_pdfx() } else { opts.standard == Standard::PdfA2b };
-    if left_out { ColorConversion::None } else { opts.output.conversion }
+    held(opts.standard, &opts.output)
 }
 
 /// The profile the colours of `doc`'s file with the PDF options `opts` are converted into; `None`
@@ -311,10 +345,33 @@ pub fn check_print_colors(p: &Value) -> Result<()> {
     ColorPlan::parse("file.print", p).map(drop)
 }
 
+/// What the `output` of the print parameters `p` converts the file's colours into, as the Print dialog
+/// says it: a profile name, or [`DOCUMENT_CMYK`]. `None` when it converts nothing.
+pub fn print_output_conversion(p: &Value) -> Option<String> {
+    let output = export::output_param("file.print", p).ok()?;
+    let standard = str_param(p, "standard").and_then(Standard::parse).unwrap_or_default();
+    (held(standard, &output) != ColorConversion::None).then(|| match output.destination.trim() {
+        "" => DOCUMENT_CMYK.to_string(),
+        name => name.to_string(),
+    })
+}
+
 /// `file.printProfiles`: the printer profiles each composite mode takes.
 pub(super) fn profiles() -> Value {
     let cmyk: Vec<String> = cms::profiles().into_iter().filter(|p| p.kind == ProfileKind::Cmyk).map(|p| p.name).collect();
     json!({"rgb": [cms::SRGB], "cmyk": cmyk})
+}
+
+/// The job's own keys `given` without an `output.destination` that is blank, which is the same as not
+/// given: it leaves a stored destination alone.
+pub(crate) fn without_blank_destination(given: &Map<String, Value>) -> Map<String, Value> {
+    let mut given = given.clone();
+    if let Some(Value::Object(output)) = given.get_mut("output")
+        && output.get("destination").and_then(Value::as_str).is_some_and(|name| name.trim().is_empty())
+    {
+        output.remove("destination");
+    }
+    given
 }
 
 /// Makes stored `file.print` settings `base` ready for the job's own keys `given` to merge over them as

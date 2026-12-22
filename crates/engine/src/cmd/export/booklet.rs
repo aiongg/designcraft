@@ -11,6 +11,7 @@ use designcraft_pdf::{
 use super::pdf::{options_for, pages_param};
 use super::settings::{PER_JOB_KEYS, effective_params, keys, numbering};
 use super::{EngineError, Result, Session, Value, bad, json, str_param};
+use crate::cmd::print::color::ColorPlan;
 use crate::cmd::print::{PageOrder, bool_opt, build_job};
 
 const ID: &str = "file.printBooklet";
@@ -88,6 +89,13 @@ fn request(s: &Session, p: &Value) -> Result<Request> {
         }
     }
     let p = &params;
+    // A booklet takes no colour handling: DesignCraft converts what `output` or grey asks for.
+    let colors = ColorPlan::parse(ID, p)?;
+    if print {
+        let said = colors.warnings().into_iter().filter(|w| Some(*w) != colors.idle_destination());
+        notes.extend(said.map(|w| BookletConflict::warning(ConflictCode::Colors, w)));
+    }
+    notes.extend(colors.idle_destination().map(|w| BookletConflict::warning(ConflictCode::OptionIgnored, w)));
 
     let kind = match p.get("type") {
         None | Some(Value::Null) => BookletKind::default(),

@@ -272,6 +272,14 @@ fn resolve(
     if !given.contains_key("preset") && !given.contains_key("useDocumentSettings") {
         return Ok(p.clone());
     }
+    let own;
+    let given = match kind {
+        OutputKind::Print => {
+            own = crate::cmd::print::color::without_blank_destination(given);
+            &own
+        }
+        OutputKind::PdfExport => given,
+    };
     let preset = match given.get("preset") {
         None | Some(Value::Null) => None,
         Some(Value::String(name)) => {
