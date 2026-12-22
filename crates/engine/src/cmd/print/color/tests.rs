@@ -99,44 +99,75 @@ fn every_combination_prints_or_is_refused_as_the_table_says() {
     }
 }
 
-/// The keys a job runs with when it gives `given` over `stored`: what it gives wins, the stored
-/// `colorMode` and `grayscale` are one choice, and a profile goes with the mode it was stored for.
-fn over(stored: Keys, given: Keys) -> Keys {
-    let stored_mode = model(stored).expect("only accepted settings are stored").0;
-    let (mode, grayscale) = match (given.mode, given.grayscale) {
-        (Some(_), _) | (None, Some(true)) => (given.mode, given.grayscale),
-        (None, Some(false)) if stored_mode == "gray" => (Some("unchanged"), None),
-        (None, _) => (Some(stored_mode), None),
-    };
-    let same_mode =
-        model(Keys { mode, grayscale, standard: None, handling: None, profile: None, preserve_cmyk: None }).map(|m| m.0) == Some(stored_mode);
-    let app = given.handling != Some("printer");
-    Keys {
-        mode,
-        grayscale,
-        standard: given.standard.or(stored.standard),
-        handling: given.handling.or(stored.handling),
-        profile: given.profile.or(stored.profile.filter(|_| app && same_mode)),
-        preserve_cmyk: given.preserve_cmyk.or(stored.preserve_cmyk.filter(|_| app)),
-    }
+/// What the job `p` writes: its mode, and the conversion and destination in its `output`.
+fn job(p: &Value) -> Option<(String, String, String)> {
+    let plan = ColorPlan::parse("file.print", p).ok()?;
+    let applied = plan.apply(p);
+    let member = |key: &str| applied["output"][key].as_str().unwrap_or_default().to_owned();
+    Some((plan.mode.id().to_owned(), member("conversion"), member("destination")))
 }
 
+/// What a job gives wins over what is stored for the same choice, however either says it: `colorMode`, `grayscale` or a
+/// conversion in `output`. A booklet reads the same stored settings.
 #[test]
 fn a_jobs_own_keys_win_over_the_stored_ones() {
+    let press = json!({"colorMode": "cmyk", "colorManagement": {"profile": GENERIC_CMYK, "preserveCmyk": true}});
+    let old_gray = json!({"grayscale": true});
+    let converted = json!({"output": {"conversion": "destination", "destination": GENERIC_CMYK}});
+    let rgb = json!({"colorMode": "rgb"});
+    let table = [
+        (&press, json!({}), Some(("cmyk", "preserveNumbers", GENERIC_CMYK))),
+        (&press, json!({"output": null}), Some(("cmyk", "preserveNumbers", GENERIC_CMYK))),
+        (&press, json!({"grayscale": false}), Some(("cmyk", "preserveNumbers", GENERIC_CMYK))),
+        (&press, json!({"colorMode": "rgb"}), Some(("rgb", "destination", SRGB))),
+        (&press, json!({"colorMode": null}), Some(("unchanged", "", ""))),
+        (&press, json!({"grayscale": true}), Some(("gray", "", ""))),
+        (&press, json!({"colorManagement": {"handling": "printer"}}), Some(("cmyk", "destination", DOCUMENT_CMYK))),
+        (&press, json!({"output": {"conversion": "destination", "destination": SRGB}}), Some(("unchanged", "destination", SRGB))),
+        (&press, json!({"output": {"conversion": "none"}}), Some(("unchanged", "none", ""))),
+        (&press, json!({"colorMode": "cmyk", "output": {"destination": SRGB}}), None),
+        (&press, json!({"colorMode": "rgb", "grayscale": true}), None),
+        (&press, json!({"colorManagement": {"profile": SRGB}}), None),
+        (&old_gray, json!({}), Some(("gray", "", ""))),
+        (&old_gray, json!({"grayscale": false}), Some(("unchanged", "", ""))),
+        (&old_gray, json!({"colorMode": "cmyk"}), Some(("cmyk", "destination", DOCUMENT_CMYK))),
+        (&converted, json!({}), Some(("unchanged", "destination", GENERIC_CMYK))),
+        (&converted, json!({"colorMode": "rgb"}), Some(("rgb", "destination", SRGB))),
+        (&converted, json!({"grayscale": true}), Some(("gray", "destination", GENERIC_CMYK))),
+        (&rgb, json!({"output": {"conversion": "destination"}}), Some(("unchanged", "destination", ""))),
+    ];
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 4})).unwrap();
+    for (stored, mut given, expected) in table {
+        s.execute("document.outputSettings", &json!({"kind": "print", "settings": stored})).unwrap();
+        given["useDocumentSettings"] = json!(true);
+        let p = effective_params(&s, "file.print", OutputKind::Print, &given).unwrap();
+        let expected = expected.map(|(mode, conversion, destination)| (mode.to_owned(), conversion.to_owned(), destination.to_owned()));
+        assert_eq!(job(&p), expected, "{given} over {stored}");
+        let booklet = s.execute("file.bookletPlan", &json!({"useDocumentSettings": true, "print": true, "printer": "Office"}));
+        assert!(booklet.is_ok(), "a booklet of {stored}: {booklet:?}");
+    }
+    let refusal = s.execute("file.bookletPlan", &json!({"print": true, "colorMode": "rgb"})).unwrap_err().to_string();
+    assert!(refusal.contains("booklets"), "a mode given to the booklet itself: {refusal}");
+}
+
+/// `output` is checked as given, not as the mode rewrites it: what can't print can't be stored either.
+#[test]
+fn a_converting_mode_hides_no_bad_output() {
     let mut s = Session::new();
     s.execute("file.new", &json!({})).unwrap();
-    let all = combinations(&[None], &[None, Some(SRGB), Some(GENERIC_CMYK)]);
-    for &stored in &all {
-        let set = s.execute("document.outputSettings", &json!({"kind": "print", "settings": stored.json()}));
-        assert_eq!(set.is_ok(), model(stored).is_some(), "stored exactly when it prints: {stored:?}");
-        if set.is_err() {
-            continue;
-        }
-        for &given in &all {
-            let mut p = given.json();
-            p["useDocumentSettings"] = json!(true);
-            let p = effective_params(&s, "file.print", OutputKind::Print, &p).unwrap();
-            assert_eq!(printed(&p), model(over(stored, given)), "{given:?} over {stored:?}");
-        }
+    for (output, says) in [
+        (json!("sRGB"), "bad `output`"),
+        (json!({"destination": "No Such Profile"}), "No Such Profile"),
+        (json!({"conversion": "sideways"}), "output.conversion"),
+        (json!({"trapped": true}), "trapped"),
+        (json!({"conversion": "destination"}), "`colorMode` `rgb`"),
+    ] {
+        let settings = json!({"colorMode": "rgb", "output": output});
+        let stored = s.execute("document.outputSettings", &json!({"kind": "print", "settings": settings})).unwrap_err().to_string();
+        let mut dry = settings.clone();
+        dry["dryRun"] = json!(true);
+        let printed = s.execute("file.print", &dry).unwrap_err().to_string();
+        assert!(stored.contains(says) && printed.contains(says), "{settings}: {stored} / {printed}");
     }
 }

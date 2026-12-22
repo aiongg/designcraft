@@ -108,7 +108,7 @@ fn printer_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
         rows.push(Param::content_line("printerOptions.loading", tr("Loading printer options...")));
     }
     if d.print_queue.options_failed() {
-        rows.push(Param::content_line("printerOptions.failed", tr("The printer's options could not be read.")).action(RETRY, tr("Retry")));
+        rows.push(Param::content_line("printerOptions.failed", tr(crate::dialogs::print_controls::OPTIONS_FAILED)).action(RETRY, tr("Retry")));
     }
     let options = d.print_queue.options();
     let mut groups: Vec<&str> = Vec::new();

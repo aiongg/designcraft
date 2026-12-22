@@ -117,7 +117,7 @@ fn compression_param(id: &str, p: &Value, legacy_jpeg: bool) -> Result<Compressi
 /// `color.loadProfile`), or sRGB, which writes every colour as RGB and no CMYK profile (placed
 /// PDF and SVG content keeps its own colours, and any CMYK profile they need): reading the
 /// options loads nothing.
-fn output_param(id: &str, p: &Value) -> Result<OutputSettings> {
+pub(crate) fn output_param(id: &str, p: &Value) -> Result<OutputSettings> {
     let v = match p.get("output") {
         None | Some(Value::Null) => return Ok(OutputSettings::default()),
         Some(v @ Value::Object(_)) => without_nulls(v),
@@ -368,7 +368,9 @@ pub(crate) fn print_pdf(
     let (layered, layer_count) = if opts.standard == Standard::PdfA2b { rasterize_layered(base)? } else { (None, 0) };
     let base2: &designcraft_doc::Document = layered.as_ref().unwrap_or(base);
     let shadows = if x1a || opts.ink_shadows { shadow_masks(base2, cache, f64::from(opts.flatten_dpi)) } else { Default::default() };
-    let (fx_doc, fx_count) = rasterize_effects(base2, cache, &shadows);
+    // The higher of both classes: an effects image has one resolution for all it shows.
+    let placed_ppi = opts.placed_compression.as_ref().map(|c| c.color.ppi.max(c.gray.ppi));
+    let (fx_doc, fx_count) = rasterize_effects(base2, cache, &shadows, placed_ppi);
     let interactive_fx = interactive_effects_kept(base2, &shadows);
     let undecodable = if fx_count > 0 { undecodable_in_effects(base2, &shadows) } else { Vec::new() };
     opts.shadows = std::sync::Arc::new(shadows);

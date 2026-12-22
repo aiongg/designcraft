@@ -180,7 +180,7 @@ fn a_sheet_that_does_not_fit_is_announced() {
     let size = app.session.active().unwrap().doc.page(0).map(|page| (page.width, page.height)).unwrap();
     let d = app.ui.dialog.as_mut().unwrap();
     d.fields.insert("printers".into(), json!(["Office"]));
-    d.fields.insert("printer".into(), json!("Office"));
+    d.set_field("printer", json!("Office"));
     d.fields.insert("scaling".into(), json!("exact"));
     d.print_queue = crate::dialogs::print_controls::QueueDraft::answered("Office", Vec::new()).offering("Own", size, [0.0; 4]);
     let mut h = kit::harness(app);

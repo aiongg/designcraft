@@ -51,10 +51,20 @@ pub(super) const SECTION: SectionSpec = SectionSpec {
     seed,
     params,
     check,
-    verify: |app, d| if d.s("range") == "range" && !prints_parents(d) { chosen(app, d).and_then(Result::err) } else { None },
+    verify,
     action,
     ..SectionSpec::new(ID, "General", rows)
 };
+
+/// The choices of the Pages group: all, the current page, a typed range, the layouts ticked.
+const RANGES: [&str; 4] = ["all", "current", "range", "layouts"];
+
+/// A choice of pages the group doesn't have prints every page, so it shows as that.
+pub(super) fn settle(d: &mut Dialog) {
+    if !RANGES.contains(&d.s("range").as_str()) {
+        d.fields.insert("range".into(), json!("all"));
+    }
+}
 
 /// Notes the page Current Page prints: the one shown now, whatever is shown later.
 pub(super) fn note_current_page(app: &DesignApp, d: &mut Dialog) {
@@ -84,22 +94,57 @@ fn separates(d: &Dialog) -> bool {
     d.s("colorMode") == "separations"
 }
 
-/// The names of the active document's alternate layouts, none when it has only one.
-fn layouts(app: &DesignApp) -> Vec<String> {
-    let names: Vec<String> = app.session.active().map(|st| st.doc.layouts().into_iter().map(|l| l.name).collect()).unwrap_or_default();
-    if names.len() > 1 { names } else { Vec::new() }
+/// The names of the layouts of the draft's document.
+fn document_layouts(app: &DesignApp, d: &Dialog) -> Vec<String> {
+    super::document(app, d).map(|st| st.doc.layouts().into_iter().map(|l| l.name).collect()).unwrap_or_default()
+}
+
+/// The layouts the draft names.
+fn drafted_layouts(d: &Dialog) -> Vec<String> {
+    d.fields.get("layouts").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
+}
+
+/// The layouts to choose from: the document's, when it has more than one or the draft prints layouts, and those only the
+/// draft names, so each one that would print or be refused has a tick to take away.
+fn layouts(app: &DesignApp, d: &Dialog) -> Vec<String> {
+    let mut names = document_layouts(app, d);
+    if names.len() < 2 && d.s("range") != "layouts" {
+        return Vec::new();
+    }
+    for name in drafted_layouts(d) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// Why the layouts can't print, when the document has one of them no longer.
+fn missing_layout(app: &DesignApp, d: &Dialog) -> Option<String> {
+    let names = document_layouts(app, d);
+    let gone = drafted_layouts(d).into_iter().find(|name| !names.contains(name))?;
+    Some(tr(&app.ui.language, "The document has no layout named {name}.").replace("{name}", &gone))
+}
+
+/// Why the document can't print the pages chosen. The choice doesn't apply to parent pages.
+fn verify(app: &DesignApp, d: &Dialog) -> Option<String> {
+    match d.s("range").as_str() {
+        _ if prints_parents(d) => None,
+        "range" => chosen(app, d).and_then(Result::err),
+        "layouts" => missing_layout(app, d),
+        _ => None,
+    }
 }
 
 /// The 0-based pages the Pages group chooses, or why its range is refused; `None` without a document or a current page.
 fn chosen(app: &DesignApp, d: &Dialog) -> Option<Result<Vec<usize>, String>> {
-    let doc = &app.session.active()?.doc;
+    let doc = &super::document(app, d)?.doc;
     Some(match d.s("range").as_str() {
         "range" => print_range(doc, &d.s("pages"), typed_page_numbering(app)),
         "current" => Ok(vec![current_page(d)?]),
         "layouts" => {
-            let names = d.fields.get("layouts").and_then(Value::as_array);
-            let ticked = |name: &str| names.is_some_and(|names| names.iter().any(|n| n.as_str() == Some(name)));
-            Ok(doc.layouts().iter().filter(|layout| ticked(&layout.name)).flat_map(|layout| layout.start..layout.end).collect())
+            let names = drafted_layouts(d);
+            Ok(doc.layouts().iter().filter(|layout| names.contains(&layout.name)).flat_map(|layout| layout.start..layout.end).collect())
         }
         _ => Ok((0..doc.page_count()).collect()),
     })
@@ -118,7 +163,7 @@ fn range_note(app: &DesignApp, d: &Dialog) -> Option<String> {
         Ok(pages) => pages,
         Err(why) => return Some(format!("{} {why}", text("Error:"))),
     };
-    let doc = &app.session.active()?.doc;
+    let doc = &super::document(app, d)?.doc;
     let (count, one, many) = if d.b("spreads") {
         let spreads: std::collections::BTreeSet<usize> = pages.iter().filter_map(|&page| doc.page_loc(page)).map(|(si, _)| si).collect();
         (spreads.len(), "1 spread", "{count} spreads")
@@ -166,7 +211,7 @@ fn action(app: &mut DesignApp, d: &mut Dialog, id: &str) {
     if id != SAME_SIZE {
         return;
     }
-    let Some(st) = app.session.active() else { return };
+    let Some(st) = super::document(app, d) else { return };
     if let Some((.., pages)) = same_size(app, d, &st.doc) {
         d.fields.insert("pages".into(), json!(format_page_range(&st.doc, &pages, typed_page_numbering(app))));
     }
@@ -189,11 +234,11 @@ fn page_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
     let text = |s: &str| tr(lang, s).to_owned();
     // The notes are worked out from the document, so only while they show.
     let shown = d.s("section") == ID;
-    let doc = app.session.active().map(|st| &st.doc);
-    let layouts = layouts(app);
+    let doc = super::document(app, d).map(|st| &st.doc);
+    let layouts = layouts(app, d);
     let current = current_page(d).zip(doc).filter(|(page, doc)| *page < doc.page_count()).map(|(page, doc)| {
         let name = doc.page_name(page);
-        let named = if layouts.is_empty() { name } else { format!("{}:{name}", doc.layouts()[doc.layout_of(page)].name) };
+        let named = if doc.layouts().len() < 2 { name } else { format!("{}:{name}", doc.layouts()[doc.layout_of(page)].name) };
         text("Current Page: {page}").replace("{page}", &named)
     });
     let mut ranges: Vec<(String, Label)> = vec![
@@ -215,9 +260,10 @@ fn page_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
     let forms = text("Pages to print, such as 3, 1-8, 1, 3-8, 11-, -11, +11, Sec2:7 or PartB:7-");
     let mut rows = vec![
         range,
+        // Under the option, not beside it: craft-libs can lose the radio of an option with a row beside it, and the click on
+        // it. `beside_previous` comes back once the pinned craft-libs builds that radio in every run of its body.
         of_pages(Param::new("pages", text("Pages:"), ParamKind::text("1")))
             .under_option("range")
-            .beside_previous()
             .hide_caption()
             .tooltip(forms)
             .enabled_when("range", "range"),

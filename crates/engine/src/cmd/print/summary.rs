@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use designcraft_doc::Document;
+use designcraft_doc::{Document, FlattenerSettings};
 use designcraft_geom::{Unit, format_measure};
 use designcraft_pdf::{MarkStyle, PageSheet, PdfOptions, Slug, mark_warnings, page_sheets};
 use serde_json::{Value, json};
@@ -21,16 +21,37 @@ use crate::cmd::{export, str_param};
 use crate::{Result, Session};
 
 /// One line: a stable key, its label and its value. Both texts are English, with lengths in the
-/// document's ruler unit; the interface translates them.
+/// document's ruler unit; the interface translates them, except a value that is a name.
 pub(super) struct Line {
     key: &'static str,
     label: &'static str,
     value: String,
+    /// The value is a name from outside the app's own texts (a printer, a layout, a profile), which
+    /// may read like one of them.
+    name: bool,
 }
 
 impl Line {
     pub(super) fn new(key: &'static str, label: &'static str, value: impl Into<String>) -> Self {
-        Self { key, label, value: value.into() }
+        Self { key, label, value: value.into(), name: false }
+    }
+
+    /// A line whose value is a name: see [`Line::name`].
+    pub(super) fn named(key: &'static str, label: &'static str, value: impl Into<String>) -> Self {
+        Self { name: true, ..Self::new(key, label, value) }
+    }
+
+    /// [`Line::named`] for a `name` that is there, else [`Line::new`] with our own words for none.
+    pub(super) fn named_or(key: &'static str, label: &'static str, name: Option<&str>, none: &str) -> Self {
+        name.filter(|name| !name.is_empty()).map_or_else(|| Self::new(key, label, none), |name| Self::named(key, label, name))
+    }
+
+    fn to_json(&self) -> Value {
+        let mut line = json!({"key": self.key, "label": self.label, "value": self.value});
+        if self.name {
+            line["name"] = json!(true);
+        }
+        line
     }
 
     pub(super) fn on_off(key: &'static str, label: &'static str, on: bool) -> Self {
@@ -48,6 +69,8 @@ pub(super) struct SummaryCx<'a> {
     pub(super) opts: &'a PdfOptions,
     pub(super) colors: &'a ColorPlan,
     pub(super) checked: &'a run::Checked,
+    /// What `flatten` resolves to: the name to report and the settings.
+    pub(super) flatten: Option<&'a (String, FlattenerSettings)>,
     pub(super) order: &'a PageOrder,
     pub(super) job: &'a craft_print::Job,
     /// The paper and how the pages go on it.
@@ -90,12 +113,16 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
     let colors = ColorPlan::parse("file.print", p)?;
     let keys = &SheetKeys::parse("file.print", p)?;
     let p = &keys.page_params(p);
-    let opts = export::options_for("file.print", &colors.apply(p), doc.page_count())?;
+    let applied = colors.apply(p);
+    let opts = export::options_for("file.print", &applied, doc.page_count())?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, doc.title.clone(), craft_print::backend())?;
     let checked = &run::check(p, &job)?;
     let on_paper = Sheets::find("file.print", p, keys, Ask::Nobody, craft_print::backend())?;
     let jobs = &selection::visible_jobs(doc, p, &opts, &order)?;
+    // The checks each job's PDF makes, under the id it makes them.
+    export::check_pdf_options(s, "file.exportPdf", &applied, doc.page_count())?;
+    let flatten = crate::flattener::resolve(s, "file.exportPdf", applied.get("flatten"))?;
     let mut laid = None;
     if let Some(on_paper) = on_paper {
         let (mut count, mut warnings) = (0, Vec::new());
@@ -111,12 +138,13 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
         let sheet_opts = PdfOptions { pages: pages.clone(), ..opts.clone() };
         sheets.extend(page_sheets(doc, &sheet_opts).unwrap_or_default());
     }
-    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, keys, jobs, sheets: &sheets, laid };
+    let flatten = flatten.as_ref();
+    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, flatten, order: &order, job: &job, keys, jobs, sheets: &sheets, laid };
     let mut groups = Vec::new();
     for (id, label, lines) in GROUPS {
         let lines = lines(&cx)?;
         if !lines.is_empty() {
-            let lines: Vec<Value> = lines.into_iter().map(|l| json!({"key": l.key, "label": l.label, "value": l.value})).collect();
+            let lines: Vec<Value> = lines.iter().map(Line::to_json).collect();
             groups.push(json!({"id": id, "label": label, "lines": lines}));
         }
     }
@@ -132,7 +160,7 @@ fn lines_printer(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         Some(craft_print::Duplex::ShortEdge) => "Short edge",
     };
     Ok(vec![
-        Line::new("printer", "Printer", job.printer.as_deref().filter(|name| !name.is_empty()).unwrap_or("System default")),
+        Line::named_or("printer", "Printer", job.printer.as_deref(), "System default"),
         Line::new("copies", "Copies", job.copies.to_string()),
         Line::on_off("collate", "Collate", job.collate),
         Line::new("duplex", "Two-sided", sides),
@@ -144,26 +172,26 @@ fn lines_general(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     // The range as typed: page names are positions by the time the job reads them.
     let typed = str_param(cx.given, "pages").map(str::trim).filter(|text| !text.is_empty() && layouts.is_none());
     let sheets = cx.sheets.len();
-    let count = if sheets == 1 { "1 page".to_owned() } else { format!("{} pages", sheets) };
+    let count = if sheets == 1 { "1 page".to_owned() } else { format!("{sheets} pages") };
     let blank = match cx.jobs.skipped_blank.len() {
         0 => None,
         1 => Some("1 blank page skipped".to_owned()),
         n => Some(format!("{n} blank pages skipped")),
     };
     let pages = match (typed, blank) {
-        (None, None) => sheets.to_string(),
-        (Some(text), None) => format!("{} ({text})", sheets),
-        (None, Some(blank)) => format!("{count} ({blank})"),
-        (Some(text), Some(blank)) => format!("{count} ({text}; {blank})"),
+        (None, None) => Line::new("pages", "Pages", sheets.to_string()),
+        (Some(text), None) => Line::named("pages", "Pages", format!("{sheets} ({text})")),
+        (None, Some(blank)) => Line::new("pages", "Pages", format!("{count} ({blank})")),
+        (Some(text), Some(blank)) => Line::named("pages", "Pages", format!("{count} ({text}; {blank})")),
     };
     let mut lines = vec![
-        Line::new("pages", "Pages", pages),
+        pages,
         Line::new("sequence", "Sequence", cx.order.sequence_label()),
         Line::on_off("reverseOrder", "Reverse order", cx.order.reversed()),
         Line::on_off("spreads", "Spreads", cx.opts.spreads),
     ];
     if let Some(names) = layouts {
-        lines.push(Line::new("layouts", "Layouts", if names.is_empty() { "All".to_owned() } else { names.join(", ") }));
+        lines.push(Line::named_or("layouts", "Layouts", Some(&names.join(", ")), "All"));
         if cx.params.get("separateJobs").and_then(Value::as_bool).unwrap_or(false) {
             lines.push(Line::on_off("separateJobs", "Print each layout separately", true));
         }
@@ -175,7 +203,7 @@ fn lines_general(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     match p.get("parentPages") {
         Some(Value::Bool(true)) => lines.push(Line::new("parentPages", "Parent pages", "All")),
         Some(Value::Array(names)) => {
-            lines.push(Line::new("parentPages", "Parent pages", names.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+            lines.push(Line::named("parentPages", "Parent pages", names.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
         }
         _ => {}
     }
@@ -199,7 +227,7 @@ fn lines_setup(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     let mut lines = vec![
         match keys.paper_label(measure) {
             Some(paper) => Line::new("paper", "Paper Size", paper),
-            None => Line::new("media", "Paper Size", str_param(cx.params, "media").unwrap_or("Printer default")),
+            None => Line::named_or("media", "Paper Size", str_param(cx.params, "media"), "Printer default"),
         },
         Line::new("orientation", "Orientation", keys.orientation_label()),
         Line::new("scale", "Scale", keys.scale_label()),
@@ -262,15 +290,13 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         Some("a2b") => "PDF/A-2b",
         _ => "None",
     };
-    let flatten = match cx.params.get("flatten") {
-        Some(Value::String(preset)) => match preset.as_str() {
-            "high" => "High Resolution".to_owned(),
-            "medium" => "Medium Resolution".to_owned(),
-            "low" => "Low Resolution".to_owned(),
-            other => other.to_owned(),
-        },
-        Some(Value::Number(ppi)) => format!("{ppi} ppi"),
-        _ => "None".to_owned(),
+    let flatten = |value: &str| Line::new("flatten", "Transparency flattener", value);
+    let flatten = match cx.flatten {
+        None => flatten("None"),
+        // The built-in presets are named in brackets; the dialog names them without.
+        Some((name, _)) if name.starts_with('[') => flatten(name.trim_matches(['[', ']'])),
+        Some((name, _)) if name == "inline" && cx.params["flatten"].is_object() => flatten("Custom"),
+        Some((name, _)) => Line::named("flatten", "Transparency flattener", name.as_str()),
     };
     let color = match cx.colors.mode {
         ColorMode::Unchanged => "Composite Leave Unchanged",
@@ -284,11 +310,11 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         lines.push(Line::on_off("textAsBlack", "Text As Black", true));
     }
     lines.extend(lines_separation(cx)?);
-    lines.extend([Line::new("standard", "Standard", standard), Line::new("flatten", "Transparency flattener", flatten)]);
+    lines.extend([Line::new("standard", "Standard", standard), flatten]);
     // Settings stored with the document that have no control in the dialog still print.
     let others: Vec<&str> = ["compression", "output", "tagged"].into_iter().filter(|key| cx.params.get(key).is_some_and(|v| !v.is_null())).collect();
     if !others.is_empty() {
-        lines.push(Line::new("otherSettings", "Other PDF settings", others.join(", ")));
+        lines.push(Line::named("otherSettings", "Other PDF settings", others.join(", ")));
     }
     Ok(lines)
 }
@@ -342,7 +368,7 @@ fn lines_color_management(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     let mut lines = vec![Line::new("colorHandling", "Color handling", if colors.handling == Handling::App { "DesignCraft" } else { "Printer" })];
     if matches!(colors.mode, ColorMode::Rgb | ColorMode::Cmyk) {
         let (conversion, name) = colors.written(cx.opts);
-        lines.extend(color::destination(cx.doc, conversion, name).map(|name| Line::new("printerProfile", "Printer profile", name)));
+        lines.extend(color::destination(cx.doc, conversion, name).map(|name| Line::named("printerProfile", "Printer profile", name)));
         if colors.preserve {
             let kept = if colors.mode == ColorMode::Rgb { "RGB" } else { "CMYK" };
             lines.push(Line::new("preserveNumbers", "Preserved numbers", kept));
@@ -391,6 +417,7 @@ fn job_warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
     if cx.jobs.mixed {
         out.push(cx.keys.sizes_differ());
     }
+    out.extend(SendData::parse("file.print", cx.params).ok().and_then(SendData::warning));
     if let (Ok(Some(dpi)), Some(printer)) = (bitmap::resolution("file.print", cx.params), bitmap::printer_resolution(cx.job))
         && printer < dpi
     {
