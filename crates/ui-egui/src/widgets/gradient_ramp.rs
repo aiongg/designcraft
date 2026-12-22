@@ -9,7 +9,7 @@ use craft_theme::Srgba;
 use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _, clicked};
 use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::runtime::env::{Env, UnitKind};
-use craft_ui_widgets::runtime::{focus, measure};
+use craft_ui_widgets::runtime::{focus, keys, measure};
 use craft_ui_widgets::text::NumberField;
 use designcraft_color::Gradient;
 use egui::Ui;
@@ -74,6 +74,15 @@ impl Gesture {
     }
 }
 
+/// Whether Delete or Backspace went down on its own in this pass. The framework takes the keys of the focused component out
+/// of egui's input, so only the pass's own events still show them.
+fn erase_pressed(ctx: &egui::Context) -> bool {
+    use egui::{Event, Key};
+    keys::pass_events(ctx).iter().any(|(_, event)| {
+        matches!(event, Event::Key { key: Key::Delete | Key::Backspace, pressed: true, modifiers, .. } if modifiers.is_none())
+    })
+}
+
 /// The ramp with its stops and midpoints: `GradientRamp { .. }.show(ui)`.
 pub(crate) struct GradientRamp<'a> {
     pub(crate) label: String,
@@ -120,7 +129,6 @@ impl GradientRamp<'_> {
             gesture = Gesture::ended();
         }
         let (given, sampler) = (tracked.to_editor(), canvas_sampler(tracked.clone(), inks));
-        let erase = ui.input(|i| i.modifiers.is_none() && (i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)));
         let body = Stack::new().id_salt((id, gesture.round)).fill_width().show(ui, |ui, _| {
             let mut marker = Some(marker_ref(selected));
             GradientEditor::new(label.clone(), Bind::given(given.clone()))
@@ -168,8 +176,11 @@ impl GradientRamp<'_> {
 
         let edited = edited.filter(|(from, to)| from.gradient() != to.gradient());
         let response = &out.edit.response;
-        let refused =
-            erase && edited.is_none() && tracked.len() <= LEAST_STOPS && matches!(selected, RampSel::Stop(_)) && focus::has(ui.ctx(), response.id);
+        let refused = edited.is_none()
+            && tracked.len() <= LEAST_STOPS
+            && matches!(selected, RampSel::Stop(_))
+            && focus::has(ui.ctx(), response.id)
+            && erase_pressed(ui.ctx());
         let dropped = out.dropped.and_then(|(at, drag)| {
             let at = match at {
                 StopDrop::OnStop(i) => Dropped::On(tracked.mark(RampSel::Stop(i))?),

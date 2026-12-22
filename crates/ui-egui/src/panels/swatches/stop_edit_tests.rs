@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::framework_panel_tests::{Panel, State, app_with_frame, click_at, event, harness, key, press, rect_of, steps};
 use super::gradient_panel;
 use crate::gradient_stop::{self, RampSel};
+use crate::widgets::gradient_edit::NEEDS_TWO_STOPS;
 
 /// What is under way on the first stop of three.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -243,6 +244,26 @@ fn a_drag_whose_press_moves_the_stops_moves_no_other_stop() {
     want.stops.iter_mut().find(|s| s.color == pressed).unwrap().offset = at;
     want.sort();
     assert_same(&got, &want, "typed location, then a drag");
+}
+
+/// Delete and Backspace on a focused stop remove it down to two stops; then the panel says why it stays. On a midpoint they
+/// say nothing.
+#[test]
+fn delete_on_one_of_the_last_two_stops_says_why_it_stays() {
+    let _settings = designcraft_engine::colormgmt::lock_settings();
+    for erase in [Key::Delete, Key::Backspace] {
+        let (mut h, frame, _) = panel();
+        let mut erased = |label: &str| {
+            let at = marker(&h, label);
+            click_at(&mut h, at);
+            h.state_mut().app.ui.status.clear();
+            key(&mut h, erase, Modifiers::NONE);
+            (fill_of(&h, frame).stops.len(), h.state().app.ui.status.contains(NEEDS_TWO_STOPS))
+        };
+        assert_eq!(erased("Color stop 2 of 3"), (2, false), "{erase:?} on one of three");
+        assert_eq!(erased("Midpoint 1"), (2, false), "{erase:?} on a midpoint");
+        assert_eq!(erased("Color stop 2 of 2"), (2, true), "{erase:?} on one of two");
+    }
 }
 
 /// In a print document the ramp blends a Lab stop as inks, and a stop added beside it takes the inks it shows there.
