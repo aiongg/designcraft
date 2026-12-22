@@ -52,13 +52,17 @@ impl<'r> Importer<'r> {
     /// The item's child element `name` laid over the same element of each style in its object style
     /// chain: attributes and nested elements merge one by one, nearer levels winning. IDML writes on an
     /// item only the values that differ from its style. Effects whose category the applied style turns
-    /// off (`ObjectStyle*EffectsCategorySettings`) come from the item alone.
+    /// off (`ObjectStyle*EffectsCategorySettings`) come from the item alone. The stops of a gradient feather are one
+    /// value: the nearest level that has any gives them all.
     pub(super) fn with_style(&self, e: &El, name: &str) -> Option<El> {
         let model = crate::xml::to_craft(e);
         let styles: Vec<_> = self.object_els.values().map(crate::xml::to_craft).collect();
         let values = craft_idml::model::Values::of(&model);
         let reference = values.get("AppliedObjectStyle");
-        craft_idml::model::ObjectStyleStack::from_styles(&styles, reference, true).merged_child(&model, name).map(crate::xml::from_craft)
+        let stack = craft_idml::model::ObjectStyleStack::from_styles(&styles, reference, true);
+        let mut merged = stack.merged_child(&model, name)?;
+        take_nearest_stops(&mut merged, std::iter::once(&model).chain(stack.styles()).filter_map(|level| level.child(craft_xml::Local(name))));
+        Some(crate::xml::from_craft(merged))
     }
 
     /// Reads the drop shadow, feather, gradient feather and directional feather of a
@@ -403,6 +407,26 @@ impl<'r> Importer<'r> {
             .map_or_else(|| def.color.clone(), |c| self.swatch_names.get(c).cloned().unwrap_or_default());
         let ds = drop_shadow_from_parts(ds_val, Some(ds_el), color, def.mode);
         ds != def
+    }
+}
+
+/// Gives the gradient feather of `merged` the stops of the first of `levels` that has any. Merging pairs repeated
+/// elements by position, so it leaves a short list with the rest of a longer one it lies over. A gradient feather that
+/// merged to no stops, as when the style's category turns it off, keeps none.
+fn take_nearest_stops<'a>(merged: &mut craft_xml::El, mut levels: impl Iterator<Item = &'a craft_xml::El>) {
+    const SETTING: craft_xml::Local = craft_xml::Local("GradientFeatherSetting");
+    let is_stop = |n: &craft_xml::Node| matches!(n, craft_xml::Node::El(e) if e.local() == "OpacityGradientStop");
+    let Some(feather) = merged.child_mut(SETTING) else { return };
+    if !feather.children.iter().any(is_stop) {
+        return;
+    }
+    let nearest = levels.find_map(|level| {
+        let stops: Vec<_> = level.child(SETTING)?.children.iter().filter(|n| is_stop(n)).cloned().collect();
+        (!stops.is_empty()).then_some(stops)
+    });
+    if let Some(stops) = nearest {
+        feather.children.retain(|n| !is_stop(n));
+        feather.children.extend(stops);
     }
 }
 
