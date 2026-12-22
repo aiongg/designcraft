@@ -225,13 +225,13 @@ impl Document {
     /// is not on a spread.
     pub fn ancestry_chain(&self, id: ItemId) -> Vec<ItemId> {
         let Some(loc) = self.find(id) else { return vec![] };
-        let Some(sp) = self.spread(loc.spread) else { return vec![] };
-        let mut items: &[Arc<Item>] = &sp.items;
-        let mut chain = Vec::with_capacity(loc.path.len());
-        for &i in &loc.path {
-            let Some(it) = items.get(i) else { break };
-            chain.push(it.id);
-            items = it.children();
+        let Some((&first, rest)) = loc.path.split_first() else { return vec![] };
+        let Some(mut it) = self.spread(loc.spread).and_then(|sp| sp.items.get(first)) else { return vec![] };
+        let mut chain = vec![it.id];
+        for &i in rest {
+            let Some(child) = it.children().get(i) else { break };
+            chain.push(child.id);
+            it = child;
         }
         chain
     }
