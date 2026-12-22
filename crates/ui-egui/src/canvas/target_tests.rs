@@ -526,6 +526,12 @@ fn walk_every_pair(h: &mut Harness<'_, DesignApp>, ways: &[Way]) {
         assert!(!stays || reached == cur, "a picked parent stays, {after}");
         h.step();
         assert_eq!(agreed(h.state_mut(), &format!("a pass {after}")), reached, "the pass keeps it, {after}");
+        // The row that stays when the parents are left, which drawing the other pane doesn't change either.
+        let app = h.state();
+        if app.ui.pages_selection.as_ref().is_none_or(|picked| picked.pages.is_empty()) {
+            let id = app.session.active().unwrap().doc.parents[reached].id;
+            assert_eq!(crate::panels::pages::selected_parent(app), Some(id), "the row kept, {after}");
+        }
         last = Some(way);
     }
 }

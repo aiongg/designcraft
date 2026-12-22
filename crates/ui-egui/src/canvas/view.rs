@@ -177,9 +177,7 @@ pub(super) fn settle_target(app: &mut DesignApp) {
         }
         _ => clear_target(app),
     }
-    if app.pane == app.focus_pane {
-        crate::panels::pages::follow_parent(app);
-    }
+    crate::panels::pages::follow_parent(app);
 }
 
 /// The view went to spread `sr` by a command or a press. A parent it went to is the current one, so
