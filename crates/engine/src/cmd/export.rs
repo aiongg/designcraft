@@ -23,6 +23,7 @@ pub(crate) use names::files_in;
 pub use names::{NameParts, file_names};
 mod pdf;
 mod pdf_check;
+pub use pdf_check::{ExportCheck, ExportCheckEnd};
 mod pdf_job;
 mod pdf_options;
 mod pdf_rules;
