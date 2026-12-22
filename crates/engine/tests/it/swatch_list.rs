@@ -186,6 +186,23 @@ fn add_unnamed_lists_only_the_colours_in_use() {
     assert!(hidden(&stale) && !hidden(&used));
 }
 
+/// An unnamed colour that a script moves into a group is listed there, as in a new group.
+#[test]
+fn an_unnamed_colour_moved_into_a_group_becomes_listed() {
+    let (mut s, _) = palette();
+    for (m, command, key) in [(80, "swatch.moveToGroup", "swatches"), (60, "swatch.move", "names")] {
+        let id = filled(&mut s, "[Paper]");
+        run(&mut s, "object.color", json!({"color": {"c": 20, "m": m, "y": 0, "k": 0}, "ids": [id]}));
+        let unnamed = fill(&s, id);
+        let hidden = |s: &Session| s.doc().unwrap().doc.swatch(&unnamed).unwrap().hidden;
+        assert!(hidden(&s));
+        run(&mut s, command, json!({key: [unnamed], "group": "G"}));
+        assert!(!hidden(&s), "{command}");
+        run(&mut s, "edit.undo", json!({}));
+        assert!(hidden(&s), "{command}: Undo");
+    }
+}
+
 /// A colour group made from objects holds what they and their text are painted with, styles, tint
 /// bases and unnamed colours included, in the panel's order, and nothing of the other objects.
 #[test]

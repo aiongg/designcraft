@@ -315,21 +315,28 @@ proptest! {
     }
 }
 
-/// The Swatches panel as a plain model: the names of the top level, and each group with its own.
+/// The swatch list as a plain model: the names in no group, unnamed colours among them, and each group with its own.
 #[derive(Clone, Debug, PartialEq)]
 struct Panel {
     top: Vec<String>,
     groups: Vec<(String, Vec<String>)>,
+    unnamed: BTreeSet<String>,
 }
 
 impl Panel {
     fn of(d: &Document) -> Panel {
         let grouped: Vec<&String> = d.color_groups.iter().flat_map(|g| &g.swatches).collect();
-        let listed = d.swatches.iter().filter(|w| !w.locked && !w.hidden).map(|w| w.name.clone());
+        let ordinary = || d.swatches.iter().filter(|w| !w.locked);
         Panel {
-            top: listed.filter(|n| !grouped.contains(&n)).collect(),
+            top: ordinary().map(|w| w.name.clone()).filter(|n| !grouped.contains(&n)).collect(),
             groups: d.color_groups.iter().map(|g| (g.name.clone(), g.swatches.clone())).collect(),
+            unnamed: ordinary().filter(|w| w.hidden).map(|w| w.name.clone()).collect(),
         }
+    }
+
+    /// What joins a group is listed.
+    fn list(&mut self, names: &[String]) {
+        self.unnamed.retain(|n| !names.contains(n));
     }
 
     fn names(&self) -> Vec<String> {
@@ -346,7 +353,7 @@ impl Panel {
         }
     }
 
-    fn list(&mut self, group: Option<usize>) -> &mut Vec<String> {
+    fn members(&mut self, group: Option<usize>) -> &mut Vec<String> {
         match group {
             Some(g) => &mut self.groups[g].1,
             None => &mut self.top,
@@ -399,14 +406,14 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 300, ..ProptestConfig::default() })]
 
     /// Making, filling, copying, renaming, dissolving and deleting groups, one after another, leave
-    /// the panel as the model has it. No step changes how a swatch that stays looks, and a copied
-    /// group is made of its own swatches.
+    /// the panel as the model has it, unnamed colours too: they are listed once in a group. No step
+    /// changes how a swatch that stays looks, and a copied group is made of its own swatches.
     #[test]
     fn color_groups_follow_the_model(
         all in prop::collection::vec(made(), 1..9),
         steps in prop::collection::vec(step(), 1..10),
     ) {
-        let all: Vec<Made> = all.into_iter().map(|m| Made { hidden: false, ..m }).collect();
+        let all: Vec<Made> = all.into_iter().map(|m| Made { hidden: m.hidden && m.group.is_none(), ..m }).collect();
         let mut d = with_swatches(&all);
         let mut model = Panel::of(&d);
         for step in steps {
@@ -433,6 +440,7 @@ proptest! {
                         let name = name.unwrap_or_else(|| (1..).map(|i| format!("Color Group {i}")).find(|n| !before.has_group(n)).unwrap());
                         prop_assert_eq!(&made, &Ok((name.clone(), members.len())));
                         model.take_out(&members);
+                        model.list(&members);
                         model.groups.push((name, names.iter().filter(|n| members.contains(n)).cloned().collect()));
                     }
                     prop_assert_eq!(made.is_err(), clash);
@@ -440,7 +448,8 @@ proptest! {
                 }
                 Step::Move { names, group: to, before: at } => {
                     let (moving, to) = (picked(names), to.and_then(group));
-                    let place = model.list(to).clone();
+                    let mut place = model.members(to).clone();
+                    place.retain(|n| to.is_some() || !before.unnamed.contains(n));
                     let at = at.filter(|_| !place.is_empty()).map(|i| i % place.len());
                     let target = to.map(|g| before.groups[g].0.clone());
                     let moved = d.swatch_list().move_to(&moving, target.as_deref(), at.map(|i| place[i].as_str()));
@@ -448,7 +457,10 @@ proptest! {
                         // Ahead of the first swatch from there on that stays.
                         let anchor = at.and_then(|i| place[i..].iter().find(|n| !moving.contains(n)));
                         model.take_out(&moving);
-                        let list = model.list(to);
+                        if to.is_some() {
+                            model.list(&moving);
+                        }
+                        let list = model.members(to);
                         let i = anchor.and_then(|a| list.iter().position(|n| n == a)).unwrap_or(list.len());
                         list.splice(i..i, moving.iter().cloned());
                         if model != before {
@@ -492,8 +504,13 @@ proptest! {
                     let done = d.delete_color_groups(&gone, Some(&SwatchReplacement::Unnamed)).unwrap();
                     let members: Vec<String> = at.iter().flat_map(|&g| before.groups[g].1.clone()).collect();
                     prop_assert_eq!((done.groups, done.swatches.deleted.len()), (at.len(), members.len()));
-                    prop_assert!(members.iter().all(|n| d.swatch(n).is_none()));
+                    // An unnamed colour in its place may have the name of the one it stands for.
+                    prop_assert!(members.iter().all(|n| d.swatch(n).is_none_or(|w| w.hidden)));
                     model.groups.retain(|(n, _)| !gone.contains(n));
+                    // The unnamed colours that took the place of swatches in use.
+                    let new: Vec<String> = Panel::of(&d).top.into_iter().filter(|n| !model.top.contains(n)).collect();
+                    model.unnamed.extend(new.iter().cloned());
+                    model.top.extend(new);
                     false
                 }
                 Step::Rename { group: g, to } => {
@@ -514,6 +531,7 @@ proptest! {
                     let joining: Vec<String> = members.into_iter().filter(|n| before.top.contains(n)).collect();
                     prop_assert!(!before.has_group(&here), "never into a group of that name");
                     model.take_out(&joining);
+                    model.list(&joining);
                     model.groups.push((numbered(&name, |n| before.has_group(n)), joining));
                     false
                 }

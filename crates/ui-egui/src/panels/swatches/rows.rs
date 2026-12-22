@@ -216,11 +216,14 @@ impl Rows {
         keys.iter().any(|key| key.swatch().is_some()) && !self.0.iter().any(|row| keys.contains(&row.key) && row.locked())
     }
 
-    /// Whether the rows `keys` may be dropped ahead of row `insert`: nothing goes ahead of a special swatch, nor above
-    /// the first group where only groups show.
+    /// Whether the rows `keys` may move ahead of row `insert`: nothing goes ahead of a special swatch, nor above the first
+    /// group where only groups show. A folder doesn't move, and rows with one among them would land by the wrong place.
     pub(super) fn takes(&self, keys: &[RowKey], insert: usize) -> bool {
         let next = self.0.iter().skip(insert).find(|row| !keys.contains(&row.key));
-        self.movable(keys) && !next.is_some_and(RowData::locked) && !(self.groups_only() && insert == 0)
+        self.movable(keys)
+            && keys.iter().all(|key| key.swatch().is_some())
+            && !next.is_some_and(RowData::locked)
+            && !(self.groups_only() && insert == 0)
     }
 
     pub(super) fn groups_only(&self) -> bool {
@@ -239,8 +242,9 @@ impl Rows {
         matches!(at, DropAt::Onto(RowKey::Group(_))) && self.movable(keys)
     }
 
-    /// Where the drop `mv` puts its swatches. A tree says which group they land in; a grid (`tree` false) leaves that to
-    /// the row they land beside.
+    /// Where the move `mv` puts its swatches. A tree says which group they land in; a grid (`tree` false) leaves that to
+    /// the row they land beside. A folder that shows no swatch, folded or empty, is stepped over: what lands under it is
+    /// at the top level.
     ///
     /// Adapted from Skylar Taylor's drag reorder (storytold/designcraft#3957).
     pub(super) fn landing(&self, groups: &[ColorGroup], mv: &ReorderMove<RowKey>, tree: bool) -> Landing {
@@ -253,13 +257,13 @@ impl Rows {
             (true, _) => None,
             (false, _) => match (next, prev) {
                 (Some(RowKey::Swatch { group, .. }), _) | (_, Some(RowKey::Swatch { group, .. })) => group.clone(),
-                (_, Some(RowKey::Group(group))) => Some(group.clone()),
-                (_, None) => None,
+                (_, Some(RowKey::Group(group))) if self.first_in(group).is_some() => Some(group.clone()),
+                _ => None,
             },
         };
         let before = match (next, prev, &group) {
             (Some(RowKey::Swatch { group: held, name }), _, _) if *held == group => Some(name.clone()),
-            // Onto a folder that shows no swatch, such as a folded one: first in its group, as on an open one.
+            // All the swatches the folder shows move: ahead of those of its group that the filter hides.
             (_, Some(RowKey::Group(folder)), Some(group)) if folder == group => {
                 let moving = |name: &str| mv.keys.iter().any(|key| key.swatch() == Some(name));
                 groups.iter().find(|g| g.name == *group).and_then(|g| g.swatches.iter().find(|name| !moving(name))).cloned()

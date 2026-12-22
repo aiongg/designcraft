@@ -4,7 +4,7 @@
 use craft_behavior::EditEvent;
 use craft_ui_widgets::contract::{
     ActivateOn, Bind, CollectionEvent, CollectionResponse, DropAt, DropKind, DropPlace, ListDrag, Props as _, Rename, ReorderKeys, ReorderMove,
-    ReorderRule, RowHeight, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, rename_pending,
+    ReorderRule, RowHeight, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
 };
 use craft_ui_widgets::display::{Divider, Shade, Text};
 use craft_ui_widgets::layout_components::{Row, Stack};
@@ -147,6 +147,11 @@ fn list(app: &mut DesignApp, ui: &mut Ui, doc: &Document, identity: DocKey, list
     let area = ui.data(|d| d.get_temp::<Rect>(area_id(list_id))).unwrap_or(Rect::NOTHING);
     let held = names.before(ui, area, list_id);
     let picked = app.ui.lists.swatches.of(identity);
+    // A drag of selected swatches carries them alone: folders selected beside them leave the selection as it starts, so the
+    // list counts only what moves.
+    if groups::drag_held(&ctx, list_id) && picked.keys().iter().any(|key| key.swatch().is_some()) {
+        picked.settle(|key| key.swatch().is_some());
+    }
     let before = picked.bound().clone();
     let reveal = if ui.is_sizing_pass() { None } else { groups::take_reveal(&ctx, identity) };
     let frame = Frame { doc, identity, list_id, lang: &lang, current: front.and_then(|name| rows.of_swatch(name)), reveal, natural };
@@ -326,6 +331,7 @@ fn grid(
     for event in &out.events {
         match event {
             GridEvent::GroupOpen { group: at, open } => {
+                groups::forget_click(ui.ctx(), frame.list_id);
                 // An Alt-click on a triangle opens or folds every group, as in the tree.
                 let all = craft_ui_widgets::runtime::pointer::mods(ui.ctx()).alt;
                 for name in (0..folders.len()).filter(|i| all || i == at).filter_map(folder) {
@@ -333,7 +339,8 @@ fn grid(
                 }
             }
             // As a click on a folder row; Shift and Cmd clicks only select.
-            GridEvent::GroupPicked { group: at, mods, .. } if !mods.shift && !mods.cmd => {
+            GridEvent::GroupPicked { mods, .. } if mods.shift || mods.cmd => groups::forget_click(ui.ctx(), frame.list_id),
+            GridEvent::GroupPicked { group: at, .. } => {
                 if let Some(name) = folder(*at) {
                     groups::click_folder(ui.ctx(), frame.list_id, name);
                 }
@@ -345,8 +352,11 @@ fn grid(
             _ => {}
         }
     }
-    if rename_pending::<RowKey>(ui.ctx(), frame.list_id) {
-        groups::unclick_folder(ui.ctx(), frame.list_id);
+    // The grid renames on a folder's double click and reports no event for it.
+    for (at, rect) in &out.headers {
+        if let Some(name) = folder(*at).filter(|_| groups::second_press_on(ui.ctx(), *rect)) {
+            groups::unclick_folder(ui.ctx(), frame.list_id, name);
+        }
     }
     (out.response, renames)
 }
@@ -404,7 +414,10 @@ fn after<E>(
             CollectionEvent::Rename(EditEvent::Commit { after, .. }) => renames.push(after),
             CollectionEvent::Reorder(EditEvent::Set { after, .. } | EditEvent::Commit { after, .. }) => {
                 let to = rows.landing(&frame.doc.color_groups, &after, tree);
-                acts.push(Act::Move { keys: after.keys, to });
+                // Where only groups show there is no top level to land at.
+                if to.group.is_some() || !rows.groups_only() {
+                    acts.push(Act::Move { keys: after.keys, to });
+                }
             }
             CollectionEvent::Dropped { at, payload, .. } => {
                 if let (Some(drag), DropAt::Onto(RowKey::Group(name))) = (payload.get::<ListDrag<RowKey>>(), at) {
@@ -443,7 +456,7 @@ fn activated(app: &mut DesignApp, ui: &Ui, frame: &Frame<'_>, key: &RowKey, clic
                 0 if alone => groups::start_rename(ui.ctx(), frame.list_id, key),
                 0 | 1 => groups::click_folder(ui.ctx(), frame.list_id, name),
                 2 => {
-                    groups::unclick_folder(ui.ctx(), frame.list_id);
+                    groups::unclick_folder(ui.ctx(), frame.list_id, name);
                     groups::start_rename(ui.ctx(), frame.list_id, key);
                 }
                 _ => {}
