@@ -80,8 +80,9 @@ impl DesignApp {
         match chosen.map(str::to_owned) {
             Some(path) => self.replace_then_export(request, path, false),
             None => {
-                // A title given to the export names its file.
-                let title = request.params["title"].as_str().filter(|title| !title.is_empty()).map(|title| format!("{title}.{}", request.extension));
+                // A title given to a PDF export names its file.
+                let title = request.params["title"].as_str().filter(|title| !title.is_empty() && request.extension == "pdf");
+                let title = title.map(|title| format!("{title}.pdf"));
                 let name = title.or_else(|| self.export_file_name(request.extension)).ok_or("no document")?;
                 self.ask_save(&name, Bound::Document, move |app, path| app.replace_then_export(request, path, true))
             }
@@ -396,9 +397,14 @@ impl DesignApp {
     pub(crate) fn export_file_name(&self, extension: &str) -> Option<String> {
         let title = &self.session.active()?.doc.title;
         let given = (!self.ui.export_use_doc_name).then(|| self.pdf_export_name()).flatten();
-        // The name of a PDF comes back as it was given, also without the extension.
+        // The name of a PDF comes back as it was given, also without the extension. The name is one for all formats, so
+        // one that ends as another format's files do gets the PDF's.
+        let of_another = |name: &str| {
+            let ends = std::path::Path::new(name).extension().map(|e| e.to_string_lossy().into_owned());
+            ends.is_some_and(|e| !e.eq_ignore_ascii_case("pdf") && export_formats().any(|f| f.extensions.iter().any(|x| x.eq_ignore_ascii_case(&e))))
+        };
         if extension == "pdf"
-            && let Some(name) = given
+            && let Some(name) = given.filter(|name| !of_another(name))
         {
             return Some(name.to_owned());
         }
