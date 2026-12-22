@@ -79,6 +79,7 @@ pub fn panel_label(id: &str) -> &'static str {
 pub fn panel_title(app: &DesignApp, id: &str) -> Option<String> {
     match id {
         crate::story_editor::PANEL => crate::story_editor::title(app),
+        "library" => panels::library::title(app),
         _ => None,
     }
 }
@@ -96,6 +97,7 @@ pub fn scrolls_itself(id: &str) -> bool {
         "pages"
             | "links"
             | "history"
+            | "library"
             | "specialCharacters"
             | "paragraphStyles"
             | "characterStyles"

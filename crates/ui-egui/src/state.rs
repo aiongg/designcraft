@@ -575,6 +575,14 @@ pub struct UiState {
     /// The Links panel's open groups and sort, per document (session-only).
     #[serde(skip)]
     pub links_views: panels::properties::LinksViews,
+    /// The view and the order of each object library, by the path of its file.
+    pub library_views: panels::library::FileViews,
+    /// The tabs of the Library panel (session-only).
+    #[serde(skip)]
+    pub library_tabs: panels::library::Tabs,
+    /// The element selected in the Structure list, with its document (session-only).
+    #[serde(skip)]
+    pub structure_element: Option<(crate::list_select::DocKey, u64)>,
     /// View › Proof Colors and View › Proof Setup.
     pub proof_colors: bool,
     pub proof_setup: designcraft_color::cms::ProofSetup,
@@ -896,6 +904,9 @@ impl Default for UiState {
             links_thumb_info: true,
             links_info_shown: true,
             links_views: Default::default(),
+            library_views: Default::default(),
+            library_tabs: Default::default(),
+            structure_element: None,
             proof_colors: false,
             proof_setup: Default::default(),
             dynamic_spelling: false,

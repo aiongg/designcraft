@@ -62,6 +62,9 @@ impl DesignApp {
         let live: Vec<crate::list_select::DocKey> = self.session.documents().iter().map(|st| (st.uid, st.identity_epoch)).collect();
         self.ui.lists.retain_docs(&live);
         self.ui.links_views.retain_docs(&live);
+        let libraries: Vec<u32> = self.session.libraries.iter().map(|library| library.handle).collect();
+        self.ui.lists.retain_libraries(&libraries);
+        self.ui.library_tabs.retain(&libraries);
         self.collect_screenshots(ctx);
         // Ending a stale preview is state cleanup after a control/menu action, not a frame effect:
         // it stays here so a hidden tick still closes a preview whose dialog has gone.

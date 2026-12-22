@@ -1,19 +1,88 @@
-//! Object Library panel: the open library's items; add the selection, place or delete an item;
-//! New / Open library.
+//! The Library panel (`panel`): a tab for each open object library, the items of the one in front, and what is done with
+//! them. The Book and Scripts panels are here too.
 
 use serde_json::json;
 
 use crate::DesignApp;
 use crate::app::file_dialogs::Bound;
 
-/// What the Object Library panel's buttons ask for.
-enum LibraryAction {
-    ClearConveyor,
-    New,
-    Open,
-    Add,
-    Place(serde_json::Value),
-    Remove(serde_json::Value),
+mod items;
+pub(crate) mod menu;
+mod panel;
+mod pictures;
+pub(crate) mod run;
+mod state;
+pub(crate) mod structure_drop;
+pub(crate) mod targets;
+pub(crate) mod ui_commands;
+#[cfg(test)]
+mod library_ui_tests;
+
+pub(crate) use items::{date, kind_label};
+pub use state::{FileViews, Tabs};
+
+/// Who asks for a file: Open Library… and Add Snippet File….
+pub(crate) const LIBRARY_PURPOSE: &str = "library";
+pub(crate) const SNIPPET_PURPOSE: &str = "librarySnippet";
+
+/// Items of a library being dragged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LibraryDrag {
+    /// The library's number in the session.
+    pub library: u32,
+    /// Their ids.
+    pub items: Vec<String>,
+}
+
+/// The key under which the list selections keep the items of `library`. No document has identity 0, so it can't be one's.
+pub(crate) fn key(library: u32) -> crate::list_select::DocKey {
+    (u64::from(library), 0)
+}
+
+/// Whether files come and go through a browser, which hands over their content and no paths.
+fn in_browser(app: &DesignApp) -> bool {
+    app.services.open_async.is_some() || cfg!(target_arch = "wasm32")
+}
+
+/// Why the library called `name` takes no change.
+pub(crate) fn read_only(name: &str, lang: &str) -> String {
+    crate::i18n::tr(lang, "{name} is read-only").replace("{name}", name)
+}
+
+/// The panel's title: which library is in front. `None` without one.
+pub(crate) fn title(app: &DesignApp) -> Option<String> {
+    let library = app.session.libraries.front()?;
+    let lang = app.ui.language.as_str();
+    let title = if library.read_only { "Library: {name} (Read only)" } else { "Library: {name}" };
+    Some(crate::i18n::tr(lang, title).replace("{name}", &library.name()))
+}
+
+/// Takes a file the browser delivered when it is a library, or a snippet for one.
+pub(crate) fn take_delivered(app: &mut DesignApp, file: &crate::ImportedFile) -> bool {
+    match file.request.purpose.as_str() {
+        SNIPPET_PURPOSE => {
+            let params = json!({"base64": designcraft_engine::cmd::base64_encode(&file.bytes), "name": file.name});
+            if let Err(e) = run::add_snippet(app, params) {
+                run::fail(app, e);
+            }
+            true
+        }
+        LIBRARY_PURPOSE | "open" | "drop" if file.request.purpose == LIBRARY_PURPOSE || is_library_file(&file.name) => {
+            // What isn't text is no library: the command says so.
+            let text = String::from_utf8_lossy(&file.bytes);
+            // An alert says what is wrong with it.
+            let _ = app.open_library_file(json!({"json": text, "name": file.name}), &file.name);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Whether the file at `path` is an object library by its extension, or the one another application writes, which gets a
+/// message of its own.
+pub(crate) fn is_library_file(path: &str) -> bool {
+    let extension = std::path::Path::new(path).extension().and_then(std::ffi::OsStr::to_str);
+    extension.is_some_and(|extension| ["dclib", "indl", "inlx"].iter().any(|known| extension.eq_ignore_ascii_case(known)))
 }
 
 /// A framework button of a panel, a Tab stop identified by `salt`.
@@ -27,110 +96,29 @@ fn framework_action(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::De
         .clicked()
 }
 
-/// The Object Library panel: the conveyor, New and Open, Add Selection and a row for each item.
+/// The Library panel.
 pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
-    library_body(app, ui);
-    super::interactive::bottom_inset(ui);
+    panel::show(app, ui);
 }
 
-fn library_body(app: &mut DesignApp, ui: &mut egui::Ui) {
-    use craft_ui_widgets::contract::{Props as _, Show as _, ShowContainer as _, Sizing};
-    use craft_ui_widgets::display::{Divider, Shade, Text};
-    use craft_ui_widgets::layout_components::{Row, Stack};
+/// The Content Collector's conveyor above the libraries, `names` the objects on it. Whether Clear was pressed.
+fn conveyor_section(ui: &mut egui::Ui, names: &[String], lang: &str) -> bool {
+    use craft_ui_widgets::contract::{Props as _, Show as _, Sizing};
+    use craft_ui_widgets::display::{Shade, Text};
     use craft_ui_widgets::style::TypeRole;
 
-    let lang = app.ui.language.clone();
-    let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
-    let conveyor = app.session.conveyor.iter().map(|c| c.0.clone()).collect::<Vec<_>>();
-    let items = app.session.execute("library.list", &json!({})).ok().map(|items| items.as_array().cloned().unwrap_or_default());
-    let has_sel = app.session.active().is_some_and(|d| !d.selection.items.is_empty());
-    let mut acts: Vec<LibraryAction> = Vec::new();
-    Stack::new().id_salt("object_library").fill_width().show(ui, |ui, _| {
-        // Content Collector conveyor.
-        Text::new(format!("{} ({})", tr("Conveyor"), conveyor.len())).role(TypeRole::BodyStrong).sizing(Sizing::FillWidth).show(ui);
-        if conveyor.is_empty() {
-            Text::new(tr("Collect objects with the Content Collector (B); place them with the Content Placer."))
-                .role(TypeRole::Caption)
-                .shade(Shade::Muted)
-                .sizing(Sizing::FillWidth)
-                .show(ui);
-        } else {
-            Text::new(conveyor.join(", ")).role(TypeRole::Caption).sizing(Sizing::FillWidth).show(ui);
-            if framework_action(ui, "library_conveyor_clear", &tr("Clear"), true, true) {
-                acts.push(LibraryAction::ClearConveyor);
-            }
-        }
-        Divider::horizontal().show(ui);
-        Row::new().id_salt("object_library_files").show(ui, |ui, _| {
-            if framework_action(ui, "object_library_new", &tr("New Library…"), true, false) {
-                acts.push(LibraryAction::New);
-            }
-            if framework_action(ui, "object_library_open", &tr("Open…"), true, false) {
-                acts.push(LibraryAction::Open);
-            }
-        });
-        let Some(items) = &items else {
-            Text::new(tr("No library open.")).role(TypeRole::Caption).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
-            return;
-        };
-        if framework_action(ui, "object_library_add", &tr("Add Selection"), has_sel, false) {
-            acts.push(LibraryAction::Add);
-        }
-        Divider::horizontal().show(ui);
-        if items.is_empty() {
-            Text::new(tr("The library is empty. Select objects and Add Selection."))
-                .role(TypeRole::Caption)
-                .shade(Shade::Muted)
-                .sizing(Sizing::FillWidth)
-                .show(ui);
-        }
-        for it in items {
-            let i = it["index"].clone();
-            // The list's actual command identity, not the display name or an invented item key.
-            let key = i.to_string();
-            Row::new().id_salt(("object_library_item", key.clone())).fill_width().show(ui, |ui, _| {
-                Text::new(it["name"].as_str().unwrap_or("").to_owned()).sizing(Sizing::FillWidth).show(ui);
-                if framework_action(ui, ("object_library_item_place", key.clone()), &tr("Place"), true, true) {
-                    acts.push(LibraryAction::Place(i.clone()));
-                }
-                if framework_action(ui, ("object_library_item_delete", key.clone()), &tr("Delete"), true, true) {
-                    acts.push(LibraryAction::Remove(i.clone()));
-                }
-            });
-        }
-    });
-    // Room under the last row, so the panel does not end at the window's edge.
-    ui.add_space(8.0);
-    for act in acts {
-        match act {
-            LibraryAction::ClearConveyor => {
-                let _ = app.run("conveyor.clear", json!({}));
-            }
-            LibraryAction::New => {
-                let asked = app.ask_save("Library.dclib", Bound::App, |app, path| app.run("library.new", json!({"path": path})));
-                report(app, "Library", asked);
-            }
-            LibraryAction::Open => {
-                let asked = app.ask_open("library", Bound::App, |app, path| {
-                    app.run("library.open", json!({"path": path})).or_else(|e| report_err(app, "Library", e))
-                });
-                report(app, "Library", asked);
-            }
-            LibraryAction::Add => {
-                if let Err(e) = app.run("library.add", json!({})) {
-                    app.status_error("Library", e);
-                }
-            }
-            LibraryAction::Place(i) => {
-                if let Err(e) = app.run("library.place", json!({"index": i})) {
-                    app.status_error("Library", e);
-                }
-            }
-            LibraryAction::Remove(i) => {
-                let _ = app.run("library.remove", json!({"index": i}));
-            }
-        }
+    let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
+    Text::new(format!("{} ({})", tr("Conveyor"), names.len())).role(TypeRole::BodyStrong).sizing(Sizing::FillWidth).show(ui);
+    if names.is_empty() {
+        Text::new(tr("Collect objects with the Content Collector (B); place them with the Content Placer."))
+            .role(TypeRole::Caption)
+            .shade(Shade::Muted)
+            .sizing(Sizing::FillWidth)
+            .show(ui);
+        return false;
     }
+    Text::new(names.join(", ")).role(TypeRole::Caption).sizing(Sizing::FillWidth).show(ui);
+    framework_action(ui, "library_conveyor_clear", &tr("Clear"), true, true)
 }
 
 /// A dialog that couldn't be asked for, in the status line as `feature`'s error.
@@ -1159,261 +1147,6 @@ fn scripts_body(app: &mut DesignApp, ui: &mut egui::Ui) {
     }
     ui.data_mut(|d| d.insert_temp(sel_id, sel));
 }
-#[cfg(not(target_arch = "wasm32"))]
-#[cfg(test)]
-mod framework_action_tests {
-    use super::*;
-    use craft_ui_widgets::runtime::inspect::{Element, Recorded, record};
-    use designcraft_doc::ItemId;
-    use egui::{Event, Key, Modifiers, PointerButton, UiBuilder, vec2};
-    use egui_kittest::Harness;
-    use std::collections::HashSet;
-    use std::sync::Arc;
-
-    struct Window {
-        app: DesignApp,
-        controls: Option<Arc<Recorded>>,
-        enabled: bool,
-        sizing: bool,
-    }
-
-    fn step(h: &mut Harness<'_, Window>) {
-        let mut raw = std::mem::take(h.input_mut());
-        let ctx = h.ctx.clone();
-        h.state_mut().app.raw_input_hook(&ctx, &mut raw);
-        *h.input_mut() = raw;
-        h.step();
-    }
-
-    fn idle(h: &mut Harness<'_, Window>, frames: usize) {
-        for _ in 0..frames {
-            step(h);
-        }
-    }
-
-    fn event(h: &mut Harness<'_, Window>, event: Event) {
-        h.input_mut().events.push(event);
-        step(h);
-    }
-
-    fn key(h: &mut Harness<'_, Window>, key: Key) {
-        for pressed in [true, false] {
-            event(h, Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE });
-        }
-    }
-
-    fn click(h: &mut Harness<'_, Window>, element: &Element) {
-        let pos = element.rect.center();
-        event(h, Event::PointerMoved(pos));
-        for pressed in [true, false] {
-            event(h, Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
-        }
-        idle(h, 2);
-    }
-
-    fn buttons(h: &Harness<'_, Window>, name: &str) -> Vec<Element> {
-        let name = crate::i18n::tr(&h.state().app.ui.language, name);
-        let mut found: Vec<_> = h
-            .state()
-            .controls
-            .as_ref()
-            .unwrap()
-            .elements
-            .iter()
-            .filter(|element| element.facts.as_ref().is_some_and(|facts| facts.role == "Button" && facts.name.as_deref() == Some(name)))
-            .cloned()
-            .collect();
-        found.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
-        found
-    }
-
-    fn only(h: &Harness<'_, Window>, name: &str) -> Element {
-        let found = buttons(h, name);
-        assert_eq!(found.len(), 1, "one genuinely unique Button named {name}");
-        found[0].clone()
-    }
-
-    fn tab_to(h: &mut Harness<'_, Window>, target: &Element) {
-        let mut visited = HashSet::new();
-        loop {
-            let focused = h.ctx.memory(|memory| memory.focused());
-            if focused == Some(target.id) {
-                return;
-            }
-            assert!(visited.insert(focused), "a real Tab cycle did not reach the observed Library button {:?}", target.facts);
-            key(h, Key::Tab);
-        }
-    }
-
-    fn harness(mut app: DesignApp) -> Harness<'static, Window> {
-        let ctx = egui::Context::default();
-        app.install_framework(&ctx);
-        app.raw_input_hook(&ctx, &mut egui::RawInput::default());
-        let mut ready = false;
-        let mut h = Harness::builder().with_context(ctx).with_size(vec2(420.0, 520.0)).build_ui_state(
-            move |ui, state: &mut Window| {
-                if !ready {
-                    crate::theme::install_fonts(ui.ctx(), &state.app.ui.language);
-                    ready = true;
-                    return;
-                }
-                let builder = if state.sizing { UiBuilder::new().sizing_pass() } else { UiBuilder::new() };
-                ui.scope_builder(builder, |ui| {
-                    ui.add_enabled_ui(state.enabled, |ui| {
-                        state.controls = record(ui, egui::Id::unique("object-library-actions-test"), |ui| show(&mut state.app, ui)).1;
-                    });
-                });
-            },
-            Window { app, controls: None, enabled: true, sizing: false },
-        );
-        h.input_mut().max_texture_side = Some(8192);
-        idle(&mut h, 4);
-        h
-    }
-
-    fn fixture() -> (Harness<'static, Window>, ItemId) {
-        let mut app = DesignApp::new_for_panel_tests(designcraft_engine::Session::new(), crate::Services::default());
-        app.run("file.new", json!({})).unwrap();
-        app.run("library.new", json!({})).unwrap();
-        let mut first = None;
-        for (rect, description) in [([0, 0, 10, 10], "first"), ([20, 0, 50, 10], "second")] {
-            let id = ItemId(app.run("frame.create", json!({"rect": rect})).unwrap()["id"].as_u64().unwrap());
-            first.get_or_insert(id);
-            app.run("library.add", json!({"name": "Duplicate", "description": description})).unwrap();
-        }
-        let first = first.unwrap();
-        app.run("conveyor.collect", json!({"ids": [first.0]})).unwrap();
-        app.run("selection.set", json!({"ids": []})).unwrap();
-        assert!(app.session.libraries.front().unwrap().path.is_none(), "this fixture can never write a library file");
-        (harness(app), first)
-    }
-
-    #[test]
-    fn installed_duplicate_library_rows_dispatch_exact_indices_once() {
-        let (mut h, _) = fixture();
-        // library.list returns actual indices 0 then 1; duplicate names never become control identities.
-        let places = buttons(&h, "Place");
-        let deletes = buttons(&h, "Delete");
-        assert_eq!((places.len(), deletes.len()), (2, 2));
-        assert_ne!(places[0].id, places[1].id);
-        assert_ne!(deletes[0].id, deletes[1].id);
-        let before = h.state().app.session.active().unwrap().doc.clone();
-        let undo = h.state().app.session.active().unwrap().history.undo.len();
-        let journal = h.state().app.session.journal.len();
-        click(&mut h, &places[1]);
-        assert_eq!(&h.state().app.session.journal[journal..], &[("library.place".to_string(), json!({"index": 1}))]);
-        let active = h.state().app.session.active().unwrap();
-        assert_eq!(active.history.undo.len(), undo + 1);
-        assert_eq!(active.doc.spreads[0].items.len(), before.spreads[0].items.len() + 1);
-        let placed = active.doc.item(active.selection.items[0]).unwrap().bounds();
-        assert_eq!(placed.x1 - placed.x0, 30.0, "the second same-named item's real snippet was placed");
-        idle(&mut h, 5);
-        assert_eq!(h.state().app.session.journal.len(), journal + 1, "idle frames never place a second copy");
-        h.state_mut().app.run("edit.undo", json!({})).unwrap();
-        assert_eq!(h.state().app.session.active().unwrap().doc.as_ref(), before.as_ref());
-        idle(&mut h, 2);
-        let journal = h.state().app.session.journal.len();
-        click(&mut h, &deletes[1]);
-        assert_eq!(&h.state().app.session.journal[journal..], &[("library.remove".to_string(), json!({"index": 1}))]);
-        let items = &h.state().app.session.libraries.front().unwrap().items;
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].description, "first", "the other same-named row remains");
-        assert_eq!(h.state().app.session.active().unwrap().history.undo.len(), undo, "library removal keeps its existing non-document undo policy");
-        idle(&mut h, 5);
-        assert_eq!(h.state().app.session.journal.len(), journal + 1, "idle frames never delete the remaining row");
-        assert_eq!(h.state().app.session.libraries.front().unwrap().items.len(), 1);
-        assert!(h.state().app.session.libraries.front().unwrap().path.is_none());
-    }
-
-    #[test]
-    fn installed_add_selection_disabled_rules_and_natural_keyboard_actions_are_preserved() {
-        for document in [false, true] {
-            let mut app = DesignApp::new_for_panel_tests(designcraft_engine::Session::new(), crate::Services::default());
-            app.run("library.new", json!({})).unwrap();
-            if document {
-                app.run("file.new", json!({})).unwrap();
-            }
-            let mut h = harness(app);
-            let add = only(&h, "Add Selection");
-            assert!(add.facts.as_ref().unwrap().disabled, "no active document OR no selection disables Add Selection");
-            let journal = h.state().app.session.journal.len();
-            click(&mut h, &add);
-            idle(&mut h, 3);
-            assert_eq!(h.state().app.session.journal.len(), journal);
-            assert!(h.state().app.session.libraries.front().unwrap().items.is_empty());
-        }
-        let (mut h, first) = fixture();
-        let clear = only(&h, "Clear");
-        let journal = h.state().app.session.journal.len();
-        tab_to(&mut h, &clear);
-        assert_eq!(h.state().app.session.journal.len(), journal, "natural Tab only navigates");
-        key(&mut h, Key::Space);
-        assert_eq!(&h.state().app.session.journal[journal..], &[("conveyor.clear".to_string(), json!({}))]);
-        assert!(h.state().app.session.conveyor.is_empty());
-        idle(&mut h, 4);
-        assert_eq!(h.state().app.session.journal.len(), journal + 1);
-        h.state_mut().app.run("selection.set", json!({"ids": [first.0]})).unwrap();
-        idle(&mut h, 2);
-        let add = only(&h, "Add Selection");
-        assert!(!add.facts.as_ref().unwrap().disabled);
-        let before = h.state().app.session.libraries.front().unwrap().items.len();
-        let journal = h.state().app.session.journal.len();
-        tab_to(&mut h, &add);
-        key(&mut h, Key::Enter);
-        assert_eq!(&h.state().app.session.journal[journal..], &[("library.add".to_string(), json!({}))]);
-        assert_eq!(h.state().app.session.libraries.front().unwrap().items.len(), before + 1);
-        idle(&mut h, 5);
-        assert_eq!(h.state().app.session.journal.len(), journal + 1);
-        assert_eq!(h.state().app.session.libraries.front().unwrap().items.len(), before + 1);
-    }
-
-    #[test]
-    fn installed_library_choosers_cancel_or_report_error_without_speculative_or_disabled_effects() {
-        use crate::app::file_dialogs::testing::answer_with;
-        let (mut h, _) = fixture();
-        h.state_mut().app.answer_dialogs(answer_with(None));
-        let original_library = h.state_mut().app.session.execute("library.json", &json!({})).unwrap();
-        let before = h.state().app.session.active().unwrap().doc.clone();
-        let journal = h.state().app.session.journal.len();
-        let open = only(&h, "Open…");
-        h.state_mut().enabled = false;
-        idle(&mut h, 2);
-        assert!(only(&h, "Open…").facts.as_ref().unwrap().disabled, "the SDK inherits disabled scope state");
-        click(&mut h, &open);
-        assert!(!h.state().app.file_dialogs_pending(), "disabled native buttons never queue a chooser");
-        assert_eq!(h.state().app.file_dialogs.queued(), 0, "disabled probe leaves no queued chooser");
-        h.state_mut().enabled = true;
-        idle(&mut h, 2);
-        let new = only(&h, "New Library…");
-        tab_to(&mut h, &new);
-        h.state_mut().sizing = true;
-        key(&mut h, Key::Enter);
-        assert!(!h.state().app.file_dialogs_pending(), "a sizing pass never queues an IO continuation");
-        assert_eq!(h.state().app.file_dialogs.queued(), 0, "sizing probe leaves no queued chooser");
-        h.state_mut().sizing = false;
-        idle(&mut h, 2);
-        for name in ["New Library…", "Open…"] {
-            let button = only(&h, name);
-            click(&mut h, &button);
-            assert_eq!(h.state().app.file_dialogs.queued(), 1, "one activation asks once");
-            h.state_mut().app.settle_dialogs();
-            assert!(!h.state().app.file_dialogs_pending());
-            idle(&mut h, 2);
-        }
-        assert_eq!(h.state().app.session.journal.len(), journal, "canceled choosers never execute their library command");
-        assert_eq!(h.state_mut().app.session.execute("library.json", &json!({})).unwrap(), original_library);
-        assert_eq!(h.state().app.session.active().unwrap().doc.as_ref(), before.as_ref());
-        h.state_mut().app.answer_dialogs(|_| craft_dialogs::Answer::Unavailable("fixture unavailable".to_owned()));
-        let open = only(&h, "Open…");
-        click(&mut h, &open);
-        h.state_mut().app.settle_dialogs();
-        assert!(h.state().app.ui.status.contains("fixture unavailable"));
-        assert!(!h.state().app.file_dialogs_pending());
-        assert_eq!(h.state().app.session.journal.len(), journal);
-        assert_eq!(h.state_mut().app.session.execute("library.json", &json!({})).unwrap(), original_library);
-    }
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod book_workflow_tests {

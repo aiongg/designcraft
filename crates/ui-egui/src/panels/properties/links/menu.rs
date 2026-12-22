@@ -1,9 +1,6 @@
 //! What the Links panel does with its selected rows. One model of the actions says for each whether it can run, on what,
 //! under which name and why not; the footer, the panel menu and the row menu all show it.
 
-use craft_ui_widgets::contract::{Props as _, Show as _};
-use craft_ui_widgets::display::Divider;
-use craft_ui_widgets::menu::{Menu, MenuItem};
 use designcraft_doc::AssetId;
 use serde_json::{Value, json};
 
@@ -12,6 +9,8 @@ use super::{LinkKey, navigate};
 use crate::DesignApp;
 use crate::dialogs::relink_forms;
 use crate::i18n::tr;
+use crate::panels::action_menu;
+pub(crate) use crate::panels::action_menu::show;
 
 const CHOOSE: &str = "Choose a link.";
 const PART_OF_DOCUMENT: &str = "This graphic is part of the document: it has no file to update";
@@ -49,88 +48,10 @@ pub(crate) enum Run {
     },
 }
 
-/// An action as a button or a menu row shows it.
-#[derive(Clone, Debug)]
-pub(crate) struct Entry {
-    pub id: &'static str,
-    pub label: String,
-    /// What it does beyond its label: what it applies to and which rows it skips.
-    notes: Vec<String>,
-    /// The state of a check row.
-    check: Option<bool>,
-    /// What it runs, or why it can't.
-    pub run: Result<Run, String>,
-}
-
-impl Entry {
-    fn new(id: &'static str, label: String, run: Result<Run, String>) -> Self {
-        Entry { id, label, notes: Vec::new(), check: None, run }
-    }
-
-    fn notes(mut self, notes: impl IntoIterator<Item = String>) -> Self {
-        self.notes.extend(notes);
-        self
-    }
-
-    fn check(mut self, on: bool) -> Self {
-        self.check = Some(on);
-        self
-    }
-
-    /// The text of its tooltip and description: why it can't run, else its notes.
-    pub fn explanation(&self) -> Option<String> {
-        match &self.run {
-            Err(reason) => Some(reason.clone()),
-            Ok(_) => (!self.notes.is_empty()).then(|| self.notes.join("\n")),
-        }
-    }
-
-    /// The entry as a menu row; whether it was chosen.
-    fn show(&self, ui: &mut egui::Ui) -> bool {
-        let mut item = MenuItem::new(self.label.clone()).id_salt(self.id);
-        if let Some(on) = self.check {
-            item = item.check(on);
-        }
-        if let Some(text) = self.explanation() {
-            item = if self.run.is_ok() { item.tooltip(text.clone()).description(text) } else { item.disabled_reason(text) };
-        }
-        item.show(ui).ran
-    }
-}
-
+/// An action as a button or a menu row shows it, with what it runs.
+pub(crate) type Entry = action_menu::Entry<Run>;
 /// A part of a menu.
-#[derive(Clone, Debug)]
-pub(crate) enum Part {
-    Row(Entry),
-    Rule,
-    Submenu(String, Vec<Entry>),
-}
-
-/// Shows `parts` as the rows of the open menu. Returns what the chosen row runs.
-pub(crate) fn show(ui: &mut egui::Ui, parts: &[Part]) -> Option<Run> {
-    let mut chosen = None;
-    let mut row = |ui: &mut egui::Ui, entry: &Entry| {
-        if entry.show(ui) {
-            chosen = entry.run.clone().ok();
-        }
-    };
-    for part in parts {
-        match part {
-            Part::Row(entry) => row(ui, entry),
-            Part::Rule => {
-                Divider::horizontal().show(ui);
-            }
-            Part::Submenu(label, entries) => {
-                let _ = Menu::submenu_row(ui, label.clone(), |ui, _| {
-                    for entry in entries {
-                        row(ui, entry);
-                    }
-                });
-            }
-        }
-    }
-    chosen
-}
+pub(crate) type Part = action_menu::Part<Run>;
 
 /// The rows of the Links Panel Menu. The dock draws the menu apart from the panel, so they stand for the links the
 /// panel last listed; no file is asked again for them.
