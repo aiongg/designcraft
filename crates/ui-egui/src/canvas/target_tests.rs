@@ -724,7 +724,8 @@ fn a_caret_in_a_parents_text_makes_that_parent_current() {
     assert_eq!(agreed(app, "once the view followed"), 2);
     let xf = Xf::new(app.canvas_rect.unwrap(), app.view().unwrap());
     let centre = app.session.active().unwrap().canvas_layout().slot(SpreadRef::Parent(0)).unwrap().bounds.center();
-    app.view_mut().unwrap().origin += centre - xf.to_canvas(app.canvas_rect.unwrap().center());
+    let by = centre - xf.to_canvas(app.canvas_rect.unwrap().center());
+    app.view_mut().unwrap().origin += by;
     h.run_steps(2);
     assert_eq!(agreed(h.state_mut(), "after scrolling away"), 0);
 }
