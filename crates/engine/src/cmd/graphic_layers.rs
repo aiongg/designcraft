@@ -187,6 +187,15 @@ impl FileLayers {
         Ok(hidden)
     }
 
+    /// Whether to hide `entries`, and show the other layers, says something about this file. To a PDF it always does: it
+    /// keeps the names as given. A PSD among other files is meant when an entry is one of its layers, or when there are
+    /// none, which shows all of its layers.
+    pub(crate) fn is_meant(&self, entries: &[String]) -> bool {
+        let entries: HashSet<&str> = entries.iter().map(String::as_str).collect();
+        let named = |layer: &FileLayer| entries.is_empty() || entries.contains(layer.key.as_str()) || entries.contains(layer.name.as_str());
+        self.is_pdf() || self.layers.iter().any(named)
+    }
+
     /// Refuses to hide the layers `hidden`, and show the others, when the file can't be drawn that way: its layers can be
     /// listed and still not be changed.
     pub(crate) fn check(&self, hidden: &[String], command: &str) -> Result<()> {

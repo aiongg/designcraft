@@ -253,3 +253,34 @@ fn a_mixed_selection_changes_together_or_not_at_all() {
     run(&mut s, json!([pdf, psd]), json!({"hidden": ["Blue", "Shadow"]})).unwrap();
     assert_eq!(hidden(&s), [keys(&["Blue", "Shadow"]), keys(&["Shadow"]), keys(&[]), keys(&[])]);
 }
+
+/// The older form gives one list to every graphic. A PSD that has none of the entries, or no layers at all, is left as it
+/// is, and `useDefaults` resets it. A list that no graphic has a layer of is refused.
+#[test]
+fn one_list_of_hidden_layers_changes_only_the_psds_it_names() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    let mut flat = PsdBuilder::new(8, 8);
+    flat.composite(PixelData::Rgba8([30, 90, 180, 255].repeat(64)));
+    let pdf = place(&mut s, &two_layer_pdf(), "a.pdf");
+    let (flat, psd) = (place(&mut s, &flat.to_bytes().unwrap(), "flat.psd"), place(&mut s, &poster(), "a.psd"));
+    let choice = |it: &Item| it.has_pdf_layer_override().then(|| it.pdf_hidden_layers.clone());
+    let chosen = |s: &Session| [pdf, flat, psd].map(|id| choice(item(s, id)));
+    let run = |s: &mut Session, mut params: Value| {
+        params["ids"] = json!([pdf, flat, psd]);
+        s.execute("object.layerOptions", &params)
+    };
+    let red = Some(vec!["Red".to_string()]);
+    assert_eq!(run(&mut s, json!({"hidden": ["Red"]})).unwrap()["ids"], json!([pdf]));
+    assert_eq!(chosen(&s), [red.clone(), None, None]);
+    s.execute("object.layerOptions", &json!({"ids": [psd], "hidden": ["Logo"]})).unwrap();
+    let logo = Some(vec!["Logo".to_string()]);
+    run(&mut s, json!({"hidden": ["Red"]})).unwrap();
+    assert_eq!(chosen(&s), [red, None, logo], "a choice of its own stays");
+    let e = s.execute("object.layerOptions", &json!({"ids": [flat, psd], "hidden": ["Red"]})).unwrap_err().to_string();
+    assert!(e.contains("no selected graphic has a layer named \"Red\""), "{e}");
+    run(&mut s, json!({"hidden": [], "useDefaults": false})).unwrap();
+    assert_eq!(chosen(&s), [Some(vec![]), None, Some(vec![])], "every layer shown, where there are any");
+    run(&mut s, json!({"useDefaults": true})).unwrap();
+    assert_eq!(chosen(&s), [None, None, None]);
+}
