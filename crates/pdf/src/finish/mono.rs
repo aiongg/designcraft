@@ -24,21 +24,31 @@ pub(super) type Coder = fn(&[u8], u32, u32) -> Option<Coded>;
 pub(super) fn coder(codec: MonoCodec) -> Result<Option<Coder>> {
     match codec {
         MonoCodec::Zip => Ok(None),
+        MonoCodec::CcittG3 => Ok(Some(group3)),
         MonoCodec::CcittG4 => Ok(Some(group4)),
         MonoCodec::RunLength => Ok(Some(run_length)),
-        MonoCodec::None | MonoCodec::CcittG3 => {
-            Err(PdfError::Unsupported(format!("compression.mono.compression `{}` can't be written: use zip, ccittG4 or runLength", codec.id())))
-        }
+        MonoCodec::None => Err(PdfError::Unsupported(format!(
+            "compression.mono.compression `{}` can't be written: use zip, ccittG3, ccittG4 or runLength",
+            codec.id()
+        ))),
     }
 }
 
+fn group3(samples: &[u8], width: u32, height: u32) -> Option<Coded> {
+    Some(fax(filters::encode_g3(samples, width, height).ok()?, 0, width, height))
+}
+
 fn group4(samples: &[u8], width: u32, height: u32) -> Option<Coded> {
-    let data = filters::encode_g4(samples, width, height).ok()?;
+    Some(fax(filters::encode_g4(samples, width, height).ok()?, -1, width, height))
+}
+
+/// Fax data with the `/K` that names its scheme.
+fn fax(data: Vec<u8>, k: i64, width: u32, height: u32) -> Coded {
     let mut parms = Dict::new();
-    parms.set(b"K".to_vec(), -1);
+    parms.set(b"K".to_vec(), k);
     parms.set(b"Columns".to_vec(), i64::from(width));
     parms.set(b"Rows".to_vec(), i64::from(height));
-    Some(Coded { filter: "CCITTFaxDecode", parms: Some(parms), data })
+    Coded { filter: "CCITTFaxDecode", parms: Some(parms), data }
 }
 
 fn run_length(samples: &[u8], _width: u32, _height: u32) -> Option<Coded> {

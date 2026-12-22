@@ -1306,7 +1306,6 @@ mod compression_option_tests {
         for (bad, key, supported) in [
             (json!({"color": {"compression": "jpeg2000"}}), "compression.color.compression", "jpeg"),
             (json!({"gray": {"compression": "none"}}), "compression.gray.compression", "zip"),
-            (json!({"mono": {"compression": "ccittG3"}}), "compression.mono.compression", "zip"),
             (json!({"mono": {"compression": "none"}}), "compression.mono.compression", "zip"),
         ] {
             let e = options(&json!({"compression": bad}), 1).unwrap_err().to_string();
@@ -1314,7 +1313,7 @@ mod compression_option_tests {
         }
         // The export refuses them too when the options come from elsewhere.
         let mut compression = CompressionSettings::default();
-        compression.mono.compression = MonoCodec::CcittG3;
+        compression.mono.compression = MonoCodec::None;
         let doc = designcraft_doc::Document::new(&designcraft_doc::build::NewDocument::default());
         let opts = designcraft_pdf::PdfOptions { compression, ..Default::default() };
         assert!(designcraft_pdf::export_pdf(&doc, &designcraft_compose::Cache::new(), &opts).is_err());
