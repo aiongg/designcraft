@@ -130,7 +130,8 @@ pub fn chosen_cell_stroke_edges(app: &mut DesignApp) -> Result<Value, String> {
 
 /// Fill and stroke swatches and tints of what colour edits apply to: the text (see
 /// [`colors_affect_text`]), the selected cells (see [`colors_affect_cells`]) or the first
-/// selected object, also one anchored in text; of an image selected inside its frame, the image's own fill. A value that differs between the cells or edges reads `[None]` with a NaN tint.
+/// selected object, also one anchored in text; of an image selected inside its frame, the image's
+/// own fill. A value that differs between the cells or edges reads `[None]` with a NaN tint.
 pub fn color_target(app: &mut DesignApp) -> Option<(String, f32, String, f32)> {
     if colors_affect_cells(app) {
         let edges = cell_stroke_edges(app);

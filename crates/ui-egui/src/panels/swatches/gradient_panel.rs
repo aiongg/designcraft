@@ -629,14 +629,15 @@ pub fn gradient_panel(app: &mut DesignApp, ui: &mut Ui) {
     }
     // A swatch or colour dropped on a stop colours that stop, elsewhere on the ramp it's a new stop there.
     if let Some((drag, at, o)) = &ramp.dropped {
-        let has_color = |name: &str| {
-            app.session.active().is_some_and(|st| name != NONE && resolve_gradient(&st.doc.swatches, name).is_none() && st.doc.swatch(name).is_some())
-        };
-        let color = match &drag.paint {
-            DragPaint::Swatch(name) if has_color(name) => Some(("swatch", json!(name))),
-            DragPaint::Colour(color) => Some(("color", json!(color))),
+        let color = app.session.active().and_then(|st| match &drag.paint {
+            DragPaint::Swatch(name) if name != NONE && resolve_gradient(&st.doc.swatches, name).is_none() => {
+                let color = st.doc.resolve_color(name, drag.tint)?;
+                // A stop has no tint: a tinted swatch becomes the colour it shows.
+                Some(if drag.tint < 1.0 { ("color", json!(color)) } else { ("swatch", json!(name)) })
+            }
+            DragPaint::Colour(color) => Some(("color", json!(designcraft_color::swatch::apply_tint(*color, drag.tint)))),
             _ => None,
-        };
+        });
         if let Some((key, color)) = color {
             let mut stops = stops_json(&g);
             match at {

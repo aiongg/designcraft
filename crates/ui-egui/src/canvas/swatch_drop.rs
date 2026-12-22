@@ -51,7 +51,7 @@ pub(crate) fn landing(app: &DesignApp, rect: Rect, area: Rect, at: Pos2) -> Opti
     let st = app.session.active()?;
     let it = match target.anchored {
         Some(a) => a.object(&st.doc)?.item.descendant(target.id)?,
-        None => st.doc.item(target.id)?,
+        None => st.doc.item(target.id).or_else(|| st.doc.anchored_item(target.id))?,
     };
     // The box of the object's path as the screen shows it, kept to the canvas: the mark is painted above every panel.
     let path = it.path.transformed(st.canvas_layout().xf(spread) * target.to_spread);
