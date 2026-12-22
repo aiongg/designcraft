@@ -6,7 +6,9 @@
 //! [`PRINT_SECTIONS`] and one file here; a new one needs both and nothing else.
 
 use craft_ui::patterns::form_dialogs::Param;
-use designcraft_engine::cmd::{DEFAULT_PRINT_BITMAP_RESOLUTION, DEFAULT_PRINT_OUTPUT_RESOLUTION, DEFAULT_PRINT_PLATE_RESOLUTION};
+use designcraft_engine::cmd::{
+    DEFAULT_PRINT_BITMAP_RESOLUTION, DEFAULT_PRINT_OUTPUT_RESOLUTION, DEFAULT_PRINT_PLATE_RESOLUTION, is_print_sequence_refusal,
+};
 use serde_json::{Map, Value, json};
 
 use super::{Dialog, link_forms, page_numbering_param};
@@ -14,13 +16,27 @@ use crate::DesignApp;
 
 mod advanced;
 mod color;
+mod destination;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod destination_tests;
+#[cfg(any(windows, test))]
+mod driver_choices;
+mod failed;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod failed_tests;
 mod general;
 mod graphics;
 pub(crate) mod host;
+mod image_quality;
 mod marks_bleed;
 mod output;
 mod parts;
+mod pass_through;
+mod pdf_preset;
 mod preview;
+mod printer_info;
 mod scope;
 mod separations;
 mod settings;
@@ -29,6 +45,10 @@ mod summary;
 #[cfg(test)]
 mod tests;
 mod textures;
+mod unused;
+
+#[cfg(windows)]
+pub(super) use driver_choices::copy_back;
 
 /// The dialog's id.
 pub(crate) const ID: &str = "print";
@@ -149,6 +169,10 @@ pub(super) fn defaults() -> Value {
         "negative": false,
         "simulateOverprint": false,
         "compressImages": false,
+        "imageQuality": "",
+        "downsample": "none",
+        "downsamplePpi": 300.0,
+        "downsampleAbove": 450.0,
         "sendData": "all",
         "outputResolution": DEFAULT_PRINT_OUTPUT_RESOLUTION,
         "fonts": "subset",
@@ -179,6 +203,7 @@ fn open(app: &mut DesignApp, scope: Option<Value>) {
     let last = app.ui.print_printer.as_str();
     let printer = if !last.is_empty() && listed(&d, last) { last.to_owned() } else { system_printer(&d) };
     d.fields.insert("printer".into(), json!(printer));
+    destination::recall(app, &mut d);
     match scope {
         // Opens on General, where the pages are.
         Some(scope) => scope::seed(&mut d, scope),
@@ -225,10 +250,13 @@ fn system_printer(d: &Dialog) -> String {
     default.or_else(|| d.fields.get("printers")?.as_array()?.first()?.as_str()).unwrap_or_default().to_owned()
 }
 
-/// What belongs to the printer the draft leaves: its paper, its options and its driver settings.
+/// What belongs to the printer the draft leaves: its paper, its options, its driver settings and whether it gets the PDF as
+/// it is.
 pub(super) fn forget_printer(d: &mut Dialog) {
     d.fields.remove("media");
     d.fields.remove("driverOptions");
+    d.fields.remove(pass_through::FIELD);
+    d.fields.remove(host::NOTICE);
     #[cfg(windows)]
     d.forget_printer_driver();
 }
@@ -250,8 +278,20 @@ fn seed_field(d: &mut Dialog, p: &Value, key: &str) {
     }
 }
 
-/// The `file.print` parameters the draft stands for: the printer, then each section's own.
+/// The `file.print` parameters the draft stands for: those of [`settings_params`] its destination has a use for. A file's
+/// `path` is chosen when the job is saved.
 pub(crate) fn print_params(d: &Dialog) -> Value {
+    let mut params = settings_params(d);
+    if destination::to_file(d) {
+        destination::trim(&mut params);
+    } else if pass_through::on(d) {
+        pass_through::trim(&mut params);
+    }
+    params
+}
+
+/// The printer, then each section's own settings, whether or not this job uses them: what a document keeps.
+fn settings_params(d: &Dialog) -> Value {
     let mut params = d.fields.get(CARRIED).filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
     let printer = d.s("printer");
     params["printer"] = if printer.is_empty() { Value::Null } else { json!(printer) };
@@ -288,16 +328,33 @@ pub(crate) fn print_seed(d: &mut Dialog, params: &Value) {
 fn job_params(app: &DesignApp, d: &Dialog) -> Value {
     let mut params = print_params(d);
     match scope::documents(d) {
-        Some(documents) => params["documents"] = documents,
+        Some(documents) => {
+            params["documents"] = documents;
+            // A PDF preset's tagging, which pages merged from several documents can't keep.
+            params["tagged"] = Value::Null;
+        }
         None => params["pageNumbering"] = page_numbering_param(app),
     }
     general::add_view_guides(app, d, &mut params);
     params
 }
 
+/// What the document keeps of the draft.
+fn kept_params(app: &DesignApp, d: &Dialog) -> Value {
+    let mut params = settings_params(d);
+    general::add_view_guides(app, d, &mut params);
+    params
+}
+
 /// The first section, in table order, whose fields can't print, and why.
 fn refusal(d: &Dialog) -> Option<(&'static SectionSpec, String)> {
+    let d = &if destination::to_file(d) { destination::without_printer(d) } else { pass_through::as_sent(d) };
     PRINT_SECTIONS.iter().find_map(|spec| (spec.check)(d).map(|why| (spec, why)))
+}
+
+/// [`refusal`], or the first section that can't print in the active document, and why.
+fn objection(app: &DesignApp, d: &Dialog) -> Option<(&'static SectionSpec, String)> {
+    refusal(d).or_else(|| PRINT_SECTIONS.iter().find_map(|spec| (spec.verify)(app, d).map(|why| (spec, why))))
 }
 
 /// Keeps the dialog open, saying `why` on the section `spec`, or on the shown one.
@@ -311,15 +368,24 @@ fn refuse(app: &mut DesignApp, mut d: Dialog, spec: Option<&SectionSpec>, why: S
             d.fields.remove("statusSection");
         }
     }
+    let why = plain(&why).to_owned();
     d.fields.insert("status".into(), json!(why));
     d.announce_status = true;
     app.ui.dialog = Some(d);
     Err(why)
 }
 
+/// The refusal `why` of a command without the words that name the command.
+fn plain(why: &str) -> &str {
+    why.strip_prefix("invalid parameters for `").and_then(|rest| rest.split_once("`: ")).map_or(why, |(_, message)| message)
+}
+
 /// The section whose parameter, or a member of it, the refusal `why` names in backquotes, as commands
-/// do; `None` when it names none, or keys of several sections.
+/// do; `None` when it names none, or keys of several sections. The one about Odd or Even Pages has no key in it.
 fn named_section(why: &str) -> Option<&'static SectionSpec> {
+    if is_print_sequence_refusal(plain(why)) {
+        return section("general");
+    }
     let quoted: Vec<&str> = why.split('`').skip(1).step_by(2).filter_map(|word| word.split('.').next()).collect();
     let mut named = PRINT_SECTIONS.iter().filter(|spec| quoted.iter().any(|word| spec.keys.contains(word)));
     named.next().filter(|_| named.next().is_none())
@@ -330,10 +396,7 @@ fn named_section(why: &str) -> Option<&'static SectionSpec> {
 pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
     // Taken off the draft, so a refused Save doesn't turn the next Print into one.
     let save = d.fields.remove(SAVE).is_some_and(|v| v == true);
-    if let Some((spec, why)) = refusal(&d) {
-        return refuse(app, d, Some(spec), why);
-    }
-    if let Some((spec, why)) = PRINT_SECTIONS.iter().find_map(|spec| (spec.verify)(app, &d).map(|why| (spec, why))) {
+    if let Some((spec, why)) = objection(app, &d) {
         return refuse(app, d, Some(spec), why);
     }
     let params = job_params(app, &d);
@@ -341,7 +404,7 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
         return refuse(app, d, None, "A book has no document to keep print settings with.".to_owned());
     }
     if save {
-        return match settings::store(app, &params) {
+        return match settings::store(app, &kept_params(app, &d)) {
             Ok(stored) => {
                 app.status(crate::i18n::tr(&app.ui.language, "Print settings saved with the document").to_owned());
                 Ok(stored)
@@ -349,38 +412,45 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
             Err(why) => refuse(app, d, named_section(&why), why),
         };
     }
-    if scope::is_book(&d) {
-        return submit(app, d, params);
-    }
-    // Missing or modified links are said before printing, not after.
-    let d = match link_forms::hold_output(app, d) {
-        Ok(d) => d,
-        Err(held) => return held,
+    // Missing or modified links are said before printing, not after; those of a book's documents by the print.
+    let d = if scope::is_book(&d) {
+        d
+    } else {
+        match link_forms::hold_output(app, d) {
+            Ok(d) => d,
+            Err(held) => return held,
+        }
     };
+    if destination::to_file(&d) {
+        return destination::ask(app, d);
+    }
     submit(app, d, params)
 }
 
 /// Sends the job `params`, then keeps its settings with the document; a book keeps none. A refusal
 /// keeps the dialog open and stores nothing.
-fn submit(app: &mut DesignApp, d: Dialog, params: Value) -> Result<Value, String> {
+fn submit(app: &mut DesignApp, mut d: Dialog, params: Value) -> Result<Value, String> {
+    let kept = kept_params(app, &d);
     #[cfg(windows)]
     if let Some(error) = d.print_driver.error.clone() {
         return refuse(app, d, None, error);
     }
     #[cfg(windows)]
     app.session.stage_print_driver_settings(d.print_driver.settings.clone());
-    let of_book = scope::is_book(&d);
-    let result = app.run(if of_book { "book.print" } else { "file.print" }, params.clone());
+    let result = app.run(scope::command(&d), params.clone());
     #[cfg(windows)]
     app.session.stage_print_driver_settings(None);
     let r = match result {
         Ok(r) => r,
-        Err(why) => return refuse(app, d, named_section(&why), why),
+        Err(why) => {
+            failed::note(&mut d, app.session.take_print_failure());
+            return refuse(app, d, named_section(&why), why);
+        }
     };
     if let Some(printer) = params["printer"].as_str() {
         app.ui.print_printer = printer.to_owned();
     }
-    let stored = if of_book { Ok(Value::Null) } else { settings::store(app, &params) };
+    let stored = settings::keep(app, &d, &kept);
     let printer = r["printer"].as_str().unwrap_or_else(|| crate::i18n::tr(&app.ui.language, "the default printer"));
     let mut said = crate::i18n::tr(&app.ui.language, "Submitted {count} page(s) to {printer}")
         .replace("{count}", &r["pages"].to_string())

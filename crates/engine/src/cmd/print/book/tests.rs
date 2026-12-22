@@ -380,6 +380,33 @@ fn settings_apply_to_every_document() {
     assert_eq!(plates["members"].as_array().unwrap().iter().map(|member| member["pages"].as_u64().unwrap()).sum::<u64>(), 8);
 }
 
+/// With `path` the merged pages go to one file and nothing to the spooler.
+#[test]
+fn a_book_is_saved_as_one_pdf() {
+    let (dir, mut s) = book();
+    let path = dir.path().join("Travels.pdf");
+    let save = |s: &mut Session, more: Value| {
+        let mut p = json!({"path": path, "copies": 2});
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        print_with(s, &p, None, |_, _| panic!("{p}: a file is not submitted"))
+    };
+    let dry = save(&mut s, json!({"dryRun": true})).unwrap();
+    assert!(!path.exists() && warned(&dry, "do not apply to a PDF file"), "{dry}");
+    let r = save(&mut s, json!({})).unwrap();
+    assert_eq!((&r["destination"], &r["path"], &r["command"]), (&json!("file"), &json!(path), &Value::Null));
+    assert_eq!(pdf_text(&std::fs::read(&path).unwrap()).len(), 9);
+    // One file holds one job.
+    s.execute("file.open", &json!({"path": dir.path().join("c.designcraft")})).unwrap();
+    s.edit(|d, _| {
+        Arc::make_mut(&mut d.spreads[0]).pages[0].height += 50.0;
+        Ok(())
+    })
+    .unwrap();
+    s.execute("file.save", &json!({})).unwrap();
+    let why = save(&mut s, json!({"separateSizes": true})).unwrap_err().to_string();
+    assert!(why.contains("`path` writes one file; use `separateSizes: false`"), "{why}");
+}
+
 /// Parent pages print from the documents that have them.
 #[test]
 fn parent_pages_print_from_the_documents_that_have_them() {

@@ -13,9 +13,10 @@ use serde_json::{Value, json};
 
 use super::color::{self, ColorMode, ColorPlan, Handling};
 use super::graphics::{Fonts, SendData};
+use super::pdf_file::{PRINTER_KEYS, PdfFile};
 use super::selection::{self, Jobs};
 use super::separation::Pages;
-use super::{PageOrder, bool_opt, build_job, run, scope};
+use super::{PageOrder, bool_opt, build_job, driver, image_quality, run, scope};
 use crate::cmd::{export, str_param};
 use crate::{Result, Session};
 
@@ -49,6 +50,8 @@ pub(super) struct SummaryCx<'a> {
     pub(super) checked: &'a run::Checked,
     pub(super) order: &'a PageOrder,
     pub(super) job: &'a craft_print::Job,
+    /// The file the job is saved to instead of printed, if it is.
+    pub(super) file: Option<&'a PdfFile>,
     pub(super) jobs: &'a Jobs,
     /// The documents of a book, of which `doc` is the first to print.
     pub(super) book: Option<BookFacts>,
@@ -96,7 +99,8 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
     if given.get("documents").is_some() {
         return super::book::print_summary(s, given);
     }
-    let p = &selection::params(s, given)?;
+    let (file, p) = PdfFile::split("file.print", &selection::params(s, given)?)?;
+    let p = &p;
     let doc = &selection::printed_document(&s.doc()?.doc, p)?;
     let colors = ColorPlan::parse("file.print", p)?;
     let opts = export::options_for("file.print", &colors.apply(p), doc.page_count())?;
@@ -104,12 +108,28 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
     let job = build_job("file.print", p, doc.title.clone(), craft_print::backend())?;
     let checked = &run::check(p, &job)?;
     let jobs = &selection::visible_jobs(doc, p, &opts, &order)?;
+    if file.is_some() {
+        PdfFile::check_jobs("file.print", p, jobs.list.len())?;
+    }
     let mut sheets = Vec::new();
     for (_, pages) in &jobs.list {
         let sheet_opts = PdfOptions { pages: pages.clone(), ..opts.clone() };
         sheets.extend(page_sheets(doc, &sheet_opts).unwrap_or_default());
     }
-    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, jobs, book: None, sheets: &sheets };
+    let cx = SummaryCx {
+        doc,
+        given,
+        params: p,
+        opts: &opts,
+        colors: &colors,
+        checked,
+        order: &order,
+        job: &job,
+        file: file.as_ref(),
+        jobs,
+        book: None,
+        sheets: &sheets,
+    };
     describe(&cx)
 }
 
@@ -117,13 +137,19 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
 pub(super) fn describe(cx: &SummaryCx<'_>) -> Result<Value> {
     let mut groups = Vec::new();
     for (id, label, lines) in GROUPS {
-        let lines = lines(cx)?;
+        let mut lines = lines(cx)?;
+        if cx.file.is_some() {
+            // `printer` says where the job goes; a file has no use for the printer's other settings.
+            lines.retain(|line| line.key == "printer" || !PRINTER_KEYS.contains(&line.key));
+        }
         if !lines.is_empty() {
             let lines: Vec<Value> = lines.into_iter().map(|l| json!({"key": l.key, "label": l.label, "value": l.value})).collect();
             groups.push(json!({"id": id, "label": label, "lines": lines}));
         }
     }
-    Ok(json!({"groups": groups, "warnings": warnings(cx)}))
+    let mut warnings: Vec<String> = warnings(cx).into_iter().map(str::to_owned).collect();
+    warnings.extend(driver::layout_warnings(&cx.job.options, cx.colors.mode == ColorMode::Separations));
+    Ok(json!({"groups": groups, "warnings": warnings}))
 }
 
 fn lines_printer(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
@@ -134,8 +160,9 @@ fn lines_printer(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         Some(craft_print::Duplex::LongEdge) => "Long edge",
         Some(craft_print::Duplex::ShortEdge) => "Short edge",
     };
+    let printer = if cx.file.is_some() { "Save as PDF" } else { job.printer.as_deref().filter(|name| !name.is_empty()).unwrap_or("System default") };
     Ok(vec![
-        Line::new("printer", "Printer", job.printer.as_deref().filter(|name| !name.is_empty()).unwrap_or("System default")),
+        Line::new("printer", "Printer", printer),
         Line::new("copies", "Copies", job.copies.to_string()),
         Line::on_off("collate", "Collate", job.collate),
         Line::new("duplex", "Two-sided", sides),
@@ -271,6 +298,7 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         _ => "None".to_owned(),
     };
     let color = match cx.colors.mode {
+        _ if cx.checked.pass_through => "Printer decides",
         ColorMode::Unchanged => "Composite Leave Unchanged",
         ColorMode::Gray => "Composite Gray",
         ColorMode::Rgb => "Composite RGB",
@@ -278,13 +306,17 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         ColorMode::Separations => "Separations",
     };
     let mut lines = vec![Line::new("colorMode", "Color", color)];
+    if cx.checked.pass_through {
+        lines.push(Line::new("passThrough", "Send PDF as is", "On (the printer decides colors)"));
+    }
     if cx.colors.text_as_black {
         lines.push(Line::on_off("textAsBlack", "Text As Black", true));
     }
     lines.extend(lines_separation(cx)?);
+    lines.extend(image_quality::lines(cx));
     lines.extend([Line::new("standard", "Standard", standard), Line::new("flatten", "Transparency flattener", flatten)]);
     // Settings stored with the document that have no control in the dialog still print.
-    let others: Vec<&str> = ["compression", "output", "tagged"].into_iter().filter(|key| cx.params.get(key).is_some_and(|v| !v.is_null())).collect();
+    let others: Vec<&str> = ["output", "tagged"].into_iter().filter(|key| cx.params.get(key).is_some_and(|v| !v.is_null())).collect();
     if !others.is_empty() {
         lines.push(Line::new("otherSettings", "Other PDF settings", others.join(", ")));
     }
@@ -369,6 +401,10 @@ fn lines_advanced(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
 /// What to know before sending the job, one text each.
 fn warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
     let mut out = cx.colors.warnings();
+    if let Some(file) = cx.file {
+        out.retain(|text| PdfFile::keeps(text));
+        out.extend(file.notes());
+    }
     // Already read without a refusal when the jobs were made.
     out.extend(selection::plate_warnings(cx.params, cx.opts).unwrap_or_default());
     let without = |bleed: &[f64; 4]| bleed.iter().all(|side| *side <= 0.0);
@@ -381,7 +417,7 @@ fn warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
         }
     }
     out.extend(mark_warnings(cx.opts, cx.sheets));
-    if cx.jobs.mixed {
+    if cx.jobs.mixed && cx.file.is_none() {
         out.push(selection::SIZES_DIFFER);
     }
     if let (Ok(Some(dpi)), Some(printer)) = (bitmap::resolution("file.print", cx.params), bitmap::printer_resolution(cx.job))

@@ -1,10 +1,11 @@
-//! Print › Output: the colours the pages print in, separations and film, the PDF standard and the flattener.
+//! Print › Output: the colours the pages print in, separations and film, how images are compressed, the PDF standard and the
+//! flattener; for a file the PDF preset, and for a printer that takes PDF whether it gets it as it is.
 
 use craft_ui::patterns::form_dialogs::{Param, ParamKind};
 use serde_json::{Value, json};
 
 use super::host::choice;
-use super::{SectionSpec, color, print_choice, seed_field, separations};
+use super::{SectionSpec, color, image_quality, pass_through, pdf_preset, print_choice, seed_field, separations};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
@@ -22,21 +23,30 @@ pub(super) const SECTION: SectionSpec = SectionSpec {
         separations::KEYS[4],
         separations::KEYS[5],
         separations::KEYS[6],
+        image_quality::KEY,
+        pass_through::FIELD,
     ],
     seed,
     params,
-    check: |d| color::output_check(d).or_else(|| separations::check(d)),
+    check: |d| color::output_check(d).or_else(|| separations::check(d)).or_else(|| image_quality::check(d)),
     action: separations::action,
-    announcement: separations::announcement,
+    announcement: |lang, before, after| {
+        pass_through::announcement(lang, before, after)
+            .or_else(|| separations::announcement(lang, before, after))
+            .or_else(|| image_quality::announcement(lang, before, after))
+    },
     ..SectionSpec::new("output", "Output", rows)
 };
 
 fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
-    let mut rows = color::output_rows(app, d);
+    let mut rows = pdf_preset::rows(app, d);
+    rows.extend(color::output_rows(app, d));
     let lang = app.ui.language.as_str();
     rows.extend(separations::rows(lang, d));
+    rows.extend(pass_through::rows(lang, d));
+    rows.extend(image_quality::rows(lang, d));
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
-    let standards = [("none", "None"), ("x1a", "PDF/X-1a:2003"), ("x4", "PDF/X-4")];
+    let standards = [("none", "None"), ("x1a", "PDF/X-1a:2003"), ("x4", "PDF/X-4"), ("a2b", "PDF/A-2b")];
     let flatteners = [("", "None"), ("high", "High Resolution"), ("medium", "Medium Resolution"), ("low", "Low Resolution")];
     rows.extend([
         Param::new("standard", tr("Standard:"), choice(lang, &standards, ParamKind::choice)),
@@ -48,6 +58,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
 fn seed(d: &mut Dialog, p: &Value) {
     color::output_seed(d, p);
     separations::seed(d, p);
+    image_quality::seed(d, p);
     seed_field(d, p, "standard");
     match p.get("flatten") {
         Some(Value::Bool(false)) => {
@@ -60,6 +71,7 @@ fn seed(d: &mut Dialog, p: &Value) {
 fn params(d: &Dialog, p: &mut Value) {
     color::output_params(d, p);
     separations::params(d, p);
+    image_quality::params(d, p);
     p["standard"] = print_choice(d, "standard", json!("none"));
     p["flatten"] = print_choice(d, "flatten", json!(false));
 }

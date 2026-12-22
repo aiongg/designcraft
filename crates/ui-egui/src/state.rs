@@ -537,6 +537,8 @@ pub struct UiState {
     pub skip_delete_pages_warning: bool,
     /// The printer chosen last in the Print dialog; empty for none yet.
     pub print_printer: String,
+    /// Where the Print dialog sent the last job: `pdf` for a file, empty for a printer.
+    pub print_destination: String,
     /// The section of the Print dialog shown last, by its id; empty for the first.
     pub print_section: String,
     /// The Pages panel's parents part as its divider was last dragged, and the height the two
@@ -881,6 +883,7 @@ impl Default for UiState {
             hidden_panels: 0,
             skip_delete_pages_warning: false,
             print_printer: String::new(),
+            print_destination: String::new(),
             print_section: String::new(),
             pages_parents_height: None,
             pages_selected_parent: None,

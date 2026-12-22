@@ -11,6 +11,7 @@ use designcraft_pdf::{PageSheet, PdfOptions, page_sheets};
 use serde_json::{Value, json};
 
 use super::color::{ColorMode, ColorPlan};
+use super::pdf_file::PdfFile;
 use super::selection::{self, Jobs};
 use super::separation::Film;
 use super::{PageOrder, build_job, run, scope};
@@ -85,7 +86,8 @@ fn layout(s: &mut Session, given: &Value) -> Result<Value> {
     if given.get("documents").is_some() {
         return super::book::print_layout(s, given);
     }
-    let p = &selection::params(s, given)?;
+    let (file, p) = PdfFile::split("file.print", &selection::params(s, given)?)?;
+    let p = &p;
     let doc = &selection::printed_document(&s.doc()?.doc, p)?;
     let colors = ColorPlan::parse("file.print", p)?;
     let opts = export::options_for("file.print", &colors.apply(p), doc.page_count())?;
@@ -93,13 +95,15 @@ fn layout(s: &mut Session, given: &Value) -> Result<Value> {
     let job = build_job("file.print", p, String::new(), craft_print::backend())?;
     let film = run::check(p, &job)?.separation.film;
     let (sheets, jobs) = job_sheets(doc, p, &opts, &order)?;
-    describe(doc, p, &Laid { colors: &colors, job: &job, film, sheets: &sheets, jobs: &jobs })
+    describe(doc, p, &Laid { colors: &colors, job: &job, to_file: file.is_some(), film, sheets: &sheets, jobs: &jobs })
 }
 
 /// The sheets of a print, and the settings that place them on the paper.
 pub(super) struct Laid<'a> {
     pub(super) colors: &'a ColorPlan,
     pub(super) job: &'a craft_print::Job,
+    /// The print is saved as a PDF.
+    pub(super) to_file: bool,
     pub(super) film: Film,
     pub(super) sheets: &'a [PageSheet],
     pub(super) jobs: &'a Jobs,
@@ -107,12 +111,13 @@ pub(super) struct Laid<'a> {
 
 /// The layout of the sheet that `p` shows of those of `doc`.
 pub(super) fn describe(doc: &Document, p: &Value, laid: &Laid<'_>) -> Result<Value> {
-    let Laid { colors, job, film, sheets, jobs } = *laid;
+    let Laid { colors, job, to_file, film, sheets, jobs } = *laid;
     let shown = shown_sheet(p, sheets.len())?;
     let sheet = sheets.get(shown).ok_or_else(|| bad(ID, "nothing to print"))?;
     let given_paper = paper(p)?;
     let mut warnings = Vec::new();
-    if given_paper.is_none() {
+    // A PDF file has no paper: its pages are the sheets.
+    if given_paper.is_none() && !to_file {
         warnings.push(PAPER_UNKNOWN);
     }
     let paper = given_paper.as_ref();

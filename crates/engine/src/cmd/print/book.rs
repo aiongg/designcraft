@@ -12,13 +12,14 @@ use designcraft_doc::Document;
 use designcraft_pdf::{PageSheet, PdfOptions, RasterBudget, Standard, page_sheets};
 use serde_json::{Value, json};
 
-use super::color::ColorPlan;
+use super::color::{ColorMode, ColorPlan};
 use super::graphics::{Fonts, SendData};
+use super::pdf_file::PdfFile;
 use super::run::{self, Checked, Found, PageMaker, Pictures};
 use super::selection::{self, Jobs};
 use super::separation::{Pages, plates::PlateMaker};
 use super::summary::{self, SummaryCx};
-use super::{PageOrder, bool_opt, build_job, groups, layout};
+use super::{PageOrder, bool_opt, build_job, driver, groups, layout};
 use crate::cmd::{bad, book, export, str_param};
 use crate::{EngineError, FontScope, Result, Session};
 
@@ -87,8 +88,10 @@ struct Member {
 
 /// The settings of a print of a book, all read and checked before a document is.
 struct Settings {
-    /// The parameters every document is printed with: no pages, and `title` always set.
+    /// The parameters every document is printed with: no pages, `title` always set, and none about a printer with `file`.
     params: Value,
+    /// The file the print is saved to instead, if it is.
+    file: Option<PdfFile>,
     title: String,
     colors: ColorPlan,
     opts: PdfOptions,
@@ -102,10 +105,11 @@ impl Settings {
     /// The settings `given` asks for a print of `documents` documents.
     fn read(s: &Session, given: &Value, documents: usize, backend: Option<craft_print::Backend>) -> Result<Self> {
         refuse_page_choices(given)?;
-        let mut params = Some(export::book_print_params(given)?).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        let params = Some(export::book_print_params(given)?).filter(Value::is_object).unwrap_or_else(|| json!({}));
         if documents > 1 {
             book::refuse_unmergeable(ID, &params, true)?;
         }
+        let (file, mut params) = PdfFile::split(ID, &params)?;
         let name = s.book.as_ref().map(|b| book_name(&b.path)).unwrap_or_default();
         let title = str_param(&params, "title").map_or_else(|| name.clone(), str::to_owned);
         if let Some(params) = params.as_object_mut() {
@@ -121,12 +125,23 @@ impl Settings {
         let order = PageOrder::parse(ID, &params, opts.spreads)?;
         let job = build_job(ID, &params, name, backend)?;
         let checked = run::check(&params, &job)?;
-        Ok(Self { params, title, colors, opts, order, job, checked })
+        Ok(Self { params, file, title, colors, opts, order, job, checked })
     }
 
     fn plan(&self, pages: &[Arc<MemberPages>]) -> Result<Plan> {
         let by_size = bool_opt(ID, &self.params, "separateSizes", false)?;
-        make_plan(pages, &Grouping { order: &self.order, spreads: self.opts.spreads, by_size, per_job: self.checked.per_job })
+        let plan = make_plan(pages, &Grouping { order: &self.order, spreads: self.opts.spreads, by_size, per_job: self.checked.per_job })?;
+        if self.file.is_some() {
+            PdfFile::check_jobs(ID, &self.params, plan.jobs.len())?;
+        }
+        Ok(plan)
+    }
+
+    /// What to know about the colours of the print before its pages are made, and which settings a file has no use for.
+    fn notes(&self) -> Result<Vec<String>> {
+        let told = self.colors.warnings().into_iter().filter(|text| self.file.is_none() || PdfFile::keeps(text));
+        let told = told.chain(self.file.iter().flat_map(PdfFile::notes));
+        Ok(told.chain(selection::plate_warnings(&self.params, &self.opts)?).map(str::to_owned).collect())
     }
 }
 
@@ -251,8 +266,21 @@ fn print_with(
     let finish = |job: craft_print::Job| run::with_driver_settings(job, driver_settings);
     #[cfg(not(windows))]
     let finish = |job: craft_print::Job| job;
-    let Made { ready, mut result, dry } = named(ID, make(s, p, backend, finish))?;
-    result["submissions"] = json!(if dry { Vec::new() } else { run::submit_all(ID, &ready, submit)? });
+    s.print_failure = None;
+    let Made { ready, mut result, file, dry } = named(ID, make(s, p, backend, finish))?;
+    let mut submissions = Vec::new();
+    match &file {
+        // One job, as the plan was checked for.
+        Some(file) => {
+            if let Some((pdf, _)) = ready.first().filter(|_| !dry) {
+                file.write(pdf)?;
+            }
+            result["path"] = json!(file.path());
+        }
+        None if dry => {}
+        None => submissions = run::submit_all(s, &ready, submit)?,
+    }
+    result["submissions"] = json!(submissions);
     Ok(result)
 }
 
@@ -260,6 +288,7 @@ fn print_with(
 struct Made {
     ready: Vec<(Vec<u8>, craft_print::Job)>,
     result: Value,
+    file: Option<PdfFile>,
     dry: bool,
 }
 
@@ -282,10 +311,9 @@ fn make(
     if pages.iter().any(|member| member.book_toc) {
         warnings.extend(old_toc(s)?);
     }
-    warnings.extend(settings.colors.warnings().into_iter().map(str::to_owned));
-    warnings.extend(selection::plate_warnings(&settings.params, &settings.opts)?.into_iter().map(str::to_owned));
+    warnings.extend(settings.notes()?);
     let plan = settings.plan(&pages)?;
-    if plan.mixed {
+    if plan.mixed && settings.file.is_none() {
         warnings.push(selection::SIZES_DIFFER.to_owned());
     }
     let dry = bool_opt(ID, &settings.params, "dryRun", false)?;
@@ -295,7 +323,8 @@ fn make(
     for (at, (member, pages)) in members.iter().zip(&pages).enumerate() {
         press.print(at, member, pages)?;
     }
-    press.finish()
+    let (ready, result) = press.finish()?;
+    Ok(Made { ready, result, file: settings.file, dry })
 }
 
 /// Says that the book's Entire Book table of contents is not up to date, or that nobody can tell.
@@ -440,8 +469,9 @@ impl<'a> Press<'a> {
     }
 
     /// Merges the runs of each job, and says what the print is.
-    fn finish(self) -> Result<Made> {
-        let (settings, Checked { bitmap, separation, .. }) = (self.settings, &self.settings.checked);
+    fn finish(self) -> Result<(Vec<(Vec<u8>, craft_print::Job)>, Value)> {
+        let (settings, Checked { bitmap, separation, pass_through, .. }) = (self.settings, &self.settings.checked);
+        let to_printer = settings.file.is_none();
         let (mut ready, mut command) = (Vec::new(), Value::Null);
         let (mut pages, mut merged) = (0, false);
         for (job, pdfs) in self.jobs {
@@ -460,7 +490,10 @@ impl<'a> Press<'a> {
                     pdf
                 }
             };
-            command = json!(craft_print::command_preview(&job).map_err(|e| bad(ID, e.to_string()))?);
+            // A file needs no spooler, so none is asked how it would send the job.
+            if to_printer {
+                command = json!(craft_print::command_preview(&job).map_err(|e| bad(ID, e.to_string()))?);
+            }
             pages += count;
             ready.push((pdf, job));
         }
@@ -471,14 +504,19 @@ impl<'a> Press<'a> {
         if self.colours_differ {
             warnings.push(PROFILES_DIFFER.to_owned());
         }
+        warnings.extend(driver::layout_warnings(&settings.job.options, separation.mode == ColorMode::Separations));
         warnings.extend(run::content_notes(replaced, self.dry, self.send, bitmap.is_some(), settings.job.grayscale));
         warnings.extend(run::picture_warnings(separation, bitmap.is_some(), settings.opts.standard));
         let own_pages = separation.pages == Pages::Composite && bitmap.is_none();
         if merged && own_pages && settings.opts.standard != Standard::None {
             warnings.push(LOST_STANDARD.to_owned());
         }
-        warnings.extend(groups::size_warning(ready.iter().map(|(pdf, _)| pdf.len()).max().unwrap_or(0), ready.len()));
+        if to_printer {
+            warnings.extend(groups::size_warning(ready.iter().map(|(pdf, _)| pdf.len()).max().unwrap_or(0), ready.len()));
+        }
         let result = json!({
+            "destination": if to_printer { "printer" } else { "file" },
+            "passThrough": pass_through,
             "printer": settings.job.printer,
             "copies": settings.job.copies,
             "pages": pages,
@@ -496,7 +534,7 @@ impl<'a> Press<'a> {
             "members": self.members,
             "jobs": ready.iter().map(|(_, job)| job.title.as_str()).collect::<Vec<_>>(),
         });
-        Ok(Made { ready, result, dry: self.dry })
+        Ok((ready, result))
     }
 }
 
@@ -577,6 +615,7 @@ fn summarize(s: &mut Session, given: &Value) -> Result<Value> {
         checked: &settings.checked,
         order: &settings.order,
         job: &settings.job,
+        file: settings.file.as_ref(),
         jobs: &jobs,
         sheets: &sheets,
         book: Some(summary::BookFacts {
@@ -609,7 +648,15 @@ pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
         mixed: plan.mixed,
     };
     let film = settings.checked.separation.film;
-    let mut out = layout::describe(doc, &own, &layout::Laid { colors: &settings.colors, job: &settings.job, film, sheets: &sheets, jobs: &jobs })?;
+    let laid = layout::Laid {
+        colors: &settings.colors,
+        job: &settings.job,
+        to_file: settings.file.is_some(),
+        film,
+        sheets: &sheets,
+        jobs: &jobs,
+    };
+    let mut out = layout::describe(doc, &own, &laid)?;
     out["document"] = json!({"index": first.index, "name": first.name});
     Ok(out)
 }

@@ -213,7 +213,7 @@ config works across the suite) keep the agent to the folders you give it:
   `file.exportPng`, `file.exportJpeg`, `file.exportEpub`, `file.exportFixedEpub`, `file.exportHtml`, `file.exportText`, `file.exportXml`,
   `file.exportIdml`, `file.printBooklet`, `snippet.export`, `swatch.save`, `library.new` and the
   library's saves, `book.new`, `book.add` and `book.replace` with `convertTo`, `book.save`,
-  `book.saveAs`, `book.paginate`, `book.syncStyles`, `book.exportPdf`,
+  `book.saveAs`, `book.paginate`, `book.syncStyles`, `book.exportPdf`, `book.print` with a `path`,
   `file.package`, `links.copyTo` and `file.recovery.save` / `file.recovery.open` with a `dir`
   (reopening removes the entries it read). `file.package` and `links.copyTo` check their folder
   before they create anything.

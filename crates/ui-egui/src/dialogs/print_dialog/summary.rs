@@ -4,7 +4,7 @@ use craft_ui::patterns::form_dialogs::Param;
 use serde_json::Value;
 
 use super::setup::papers;
-use super::{SectionSpec, job_params};
+use super::{SectionSpec, destination};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
@@ -17,7 +17,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     if d.s("section") != ID {
         return Vec::new();
     }
-    let params = job_params(app, d);
+    let params = destination::query_params(app, d);
     let summary = match app.session.execute("file.printSummary", &params) {
         Ok(summary) => summary,
         // The job would be refused for the same reason.

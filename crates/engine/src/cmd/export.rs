@@ -34,6 +34,8 @@ pub use presets::{pdf_preset, pdf_presets};
 pub use registry::specs;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use settings::book_print_params;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use settings::{PER_JOB_KEYS, PRINT_KEYS};
 pub(crate) use settings::{Stored, book_page_numbering, book_params, effective_params, effective_params_with, page_numbering};
 pub use settings::{Unknown, from_params, print_stored_keys};
 

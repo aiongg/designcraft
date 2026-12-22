@@ -108,6 +108,11 @@ pub(super) fn is_book(d: &Dialog) -> bool {
     of(d)["kind"] == "book"
 }
 
+/// The command that prints what the draft stands for.
+pub(super) fn command(d: &Dialog) -> &'static str {
+    if is_book(d) { "book.print" } else { "file.print" }
+}
+
 /// The documents of the book to print, as `book.print` takes them.
 pub(super) fn documents(d: &Dialog) -> Option<Value> {
     is_book(d).then(|| of(d)["documents"].clone())

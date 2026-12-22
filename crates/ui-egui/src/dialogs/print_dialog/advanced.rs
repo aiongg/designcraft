@@ -1,11 +1,11 @@
-//! Print › Advanced: the options the chosen printer's own driver has, on CUPS, above Print as Bitmap and Split into jobs
-//! ([`parts`]). An option's choice other than the queue's default is kept in the draft's `driverOptions` (keyword to
+//! Print › Advanced: what is known of the chosen printer ([`printer_info`]) and the options its own driver has, on CUPS, above
+//! Print as Bitmap and Split into jobs ([`parts`]). An option's choice other than the queue's default is kept in the draft's `driverOptions` (keyword to
 //! value) and goes with this job only.
 
 use craft_ui::patterns::form_dialogs::Param;
 use serde_json::Value;
 
-use super::{SectionSpec, parts};
+use super::{SectionSpec, parts, printer_info};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
@@ -89,9 +89,11 @@ pub(super) fn option_row(lang: &str, option: &craft_print::PrinterOption) -> Par
     Param::new(row_key(&option.key), option.label.clone(), ParamKind::choice(choices, Some(default)))
 }
 
-/// The printer's own options, then the bitmap and page-group rows every printer has.
+/// The printer, its own options and whose settings count, then the bitmap and page-group rows every printer has.
 fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
-    let mut rows = printer_rows(app, d);
+    let mut rows = printer_info::rows(&app.ui.language, d);
+    rows.extend(printer_rows(app, d));
+    rows.extend(printer_info::note(&app.ui.language, d));
     rows.extend(parts::rows(&app.ui.language, d));
     rows
 }
@@ -108,7 +110,11 @@ fn printer_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
         rows.push(Param::content_line("printerOptions.loading", tr("Loading printer options...")));
     }
     if d.print_queue.options_failed() {
-        rows.push(Param::content_line("printerOptions.failed", tr("The printer's options could not be read.")).action(RETRY, tr("Retry")));
+        let why = match d.print_queue.options_error() {
+            Some(message) => tr("Printer options could not be read: {message}").replace("{message}", message),
+            None => tr("The printer's options could not be read."),
+        };
+        rows.push(Param::content_line("printerOptions.failed", why).action(RETRY, tr("Retry")));
     }
     let options = d.print_queue.options();
     let mut groups: Vec<&str> = Vec::new();

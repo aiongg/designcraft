@@ -230,17 +230,19 @@ fn every_writing_command_is_refused_outside_the_write_root() {
         ("file.exportText", "path"),
         ("file.exportXml", "path"),
         ("file.exportIdml", "path"),
+        ("file.print", "path"),
         ("file.printBooklet", "path"),
         ("snippet.export", "path"),
         ("swatch.save", "path"),
         ("library.new", "path"),
         ("book.exportPdf", "path"),
+        ("book.print", "path"),
         ("book.new", "path"),
         ("file.package", "dir"),
         ("links.copyTo", "dir"),
         ("file.recovery.save", "dir"),
     ];
-    // A book with a chapter to export, so `book.exportPdf` gets as far as its path.
+    // A book with a chapter to export, so `book.exportPdf` and `book.print` get as far as their path.
     run_ok(&mut server, "book.new", json!({"path": inside("first.dcbook")}));
     run_ok(&mut server, "book.add", json!({"path": s(&base.join("in/doc.designcraft"))}));
     // Saved, so `book.new` below is refused for its path rather than for the open book's unsaved change.
@@ -280,9 +282,16 @@ fn every_writing_command_is_refused_outside_the_write_root() {
         ok(&mut server, tool, json!({"path": inside(&format!("{tool}.png"))}));
         assert!(base.join("out").join(format!("{tool}.png")).exists(), "{tool}");
     }
-    for file in
-        ["out-file.save.designcraft", "out-file.exportPdf", "out-file.exportIdml", "out-book.exportPdf", "out-swatch.save", "out-snippet.export"]
-    {
+    for file in [
+        "out-file.save.designcraft",
+        "out-file.exportPdf",
+        "out-file.print",
+        "out-file.exportIdml",
+        "out-book.exportPdf",
+        "out-book.print",
+        "out-swatch.save",
+        "out-snippet.export",
+    ] {
         assert!(base.join("out").join(file).exists(), "{file}");
     }
     assert!(base.join("out/dir-file.package/Instructions.txt").exists() && base.join("out/dir-links.copyTo/pic.png").exists());

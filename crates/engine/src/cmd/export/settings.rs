@@ -78,7 +78,7 @@ pub const PRINT_KEYS: &[&str] = &[
 
 /// Keys chosen for one job or one machine, never stored. `media` is `file.print`'s paper key;
 /// `file.exportPdf`'s interactive-media flag of the same name is in [`PDF_KEYS`].
-pub(super) const PER_JOB_KEYS: &[&str] = &[
+pub(crate) const PER_JOB_KEYS: &[&str] = &[
     "path",
     "parentPages",
     "separateSizes",
