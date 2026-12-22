@@ -472,6 +472,8 @@ const NOT_SEARCHED: &[&str] = &[
     "app.agentSettings",
     // The interface keys Preferences sets; without a value it only reads them.
     "window.preferences",
+    // File › Place Options' switches, which its rows toggle; without a value it only reads them.
+    "place.options",
     // The Special Characters panel's view and the Paragraph panel's menu rows, which their panel menus run.
     "window.specialCharactersView",
     "window.paragraphMenu",

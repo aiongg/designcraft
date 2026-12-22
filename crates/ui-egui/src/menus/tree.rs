@@ -1,5 +1,5 @@
 use super::bar::{Pick, row_label};
-use super::state::{checked, menu_item_enabled, shortcut_label};
+use super::state::{checked, history_row_label, menu_item_enabled, shortcut_label};
 use super::tables::{MENUS, WORKSPACES};
 use super::ui_commands::shown;
 use super::{DesignApp, Item, Value, cmd_item, json};
@@ -284,7 +284,7 @@ fn command_row(app: &DesignApp, ui: &mut egui::Ui, label: &str, id: &str, params
     let label = match id {
         "window.workspace" => format!("[{}]", crate::i18n::workspace_name(lang, label)),
         "window.resetWorkspace" => format!("{} {}", crate::i18n::tr(lang, "Reset"), crate::i18n::workspace_name(lang, &app.ui.workspace)),
-        _ => crate::i18n::tr(lang, label).to_owned(),
+        _ => history_row_label(app, id).unwrap_or_else(|| crate::i18n::tr(lang, label).to_owned()),
     };
     let mut row = MenuItem::new(row_label(&label)).enabled(menu_item_enabled(app, id, params));
     if let Some(on) = checked(app, id, params) {

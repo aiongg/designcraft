@@ -11,10 +11,16 @@ use designcraft_doc::{ImageColor, ImageProfile};
 use designcraft_images::colour::ImageKind;
 
 use crate::cmd::imagecolor;
-use crate::cmd::links::{FileLink, give_placed};
+use crate::cmd::links::{FileLink, flat_raster, give_placed};
 use crate::cmd::native_links::Pending;
+use crate::place_cursor::{STEP_LOAD, STEP_PLACE, STEP_REPLACE};
+
+/// What `file.place` says when it was to replace a picture and the selection had no frame for it.
+const SELECT_ONE_FRAME: &str = "select one frame to replace its picture";
 
 pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
+    s.step_label = Some(STEP_PLACE);
+    let replace = switch(p, "replace", true, "file.place")?;
     // The file's size and time before it is read (a linked text file remembers them).
     let mut before = None;
     let (bytes, name, link) = if let Some(b) = str_param(p, "base64") {
@@ -140,13 +146,18 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     // A file joining the place cursor's queue goes after the ones already there, whatever is selected.
     let load_cursor_param = p.get("loadCursor").and_then(Value::as_bool) == Some(true);
     let append = p.get("append").and_then(Value::as_bool) == Some(true);
-    let target_frame = crate::cmd::id_param(p, "frame").or_else(|| {
-        if (load_cursor_param && append) || ["x", "y", "spread", "width"].iter().any(|key| p.get(*key).is_some_and(|value| !value.is_null())) {
-            return None;
+    let positioned = ["x", "y", "spread", "width"].iter().any(|key| p.get(*key).is_some_and(|value| !value.is_null()));
+    let named = crate::cmd::id_param(p, "frame");
+    let to_selection = named.is_none() && replace && !positioned && !(load_cursor_param && append);
+    let target_frame = if to_selection { replaceable_frame(s) } else { named };
+    let note = (to_selection && target_frame.is_none()).then_some(SELECT_ONE_FRAME);
+    let with_outcome = |mut r: Value| {
+        r["replaced"] = json!(target_frame.is_some());
+        if let Some(note) = note {
+            r["note"] = json!(note);
         }
-        let st = s.active()?;
-        st.selection.items.iter().copied().find(|i| st.doc.item(*i).is_some_and(|it| it.path.encloses_area() && it.takes_graphic()))
-    });
+        r
+    };
     // `"spread": null` counts as omitted, like the other placement parameters.
     let spread = match p.get("spread") {
         Some(Value::Null) => designcraft_doc::SpreadRef::Doc(0),
@@ -158,9 +169,10 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     if target_frame.is_none() && px.is_none() && py.is_none() && load_cursor_param {
         let r = load_cursor(s, asset, (bw, bh), append)?;
         prepare_placed(s, pending);
-        return Ok(r);
+        return Ok(with_outcome(r));
     }
-    let r = s.edit(|d, sel| {
+    let loaded = loaded_assets(s);
+    let (r, showed) = s.edit(|d, sel| {
         let fresh = AssetId(d.alloc());
         let aid = d.add_asset(Asset { id: fresh, ..asset });
         // The width the whole page (or image) gets; the height follows the proportions.
@@ -171,54 +183,86 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
                 nw.min(page_w)
             }
         };
+        let mut showed = false;
         let id = if let Some(fid) = target_frame {
-            let it = d.item_mut(fid).ok_or(designcraft_doc::DocError::NoItem(fid))?;
-            let r = it.inner_bounds();
-            // Over the graphic it replaces, so the frame's crop and zoom carry over; else fill the
-            // frame proportionally once. Auto-Fit stays off, so resizing the frame crops.
-            let k = (r.width() / bw).max(r.height() / bh);
-            let (gw, gh) = (bw * k, bh * k);
-            let fill = Affine::translate((r.x0 + (r.width() - gw) / 2.0, r.y0 + (r.height() - gh) / 2.0)) * Affine::scale(k);
-            let xf = in_place_of(it, (bw, bh)).unwrap_or(fill);
-            validate_placement((bw, bh), r, xf, "file.place")?;
-            it.content = Content::Graphic(Graphic { color: color.clone(), ..replacing_graphic(it, aid, (bw, bh), xf) });
+            showed = fill_frame(d, fid, (aid, (bw, bh)), color, &loaded, "file.place")?;
             fid
         } else {
             let sp = d.spread(spread).ok_or_else(|| bad("file.place", "no such spread"))?;
             let pr = sp.pages.first().map(|pg| pg.margin_rect()).unwrap_or(Rect::new(36.0, 36.0, 300.0, 300.0));
             let (x, y) = (px.unwrap_or(pr.x0), py.unwrap_or(pr.y0));
-            let id = ItemId(d.alloc());
             let k = w / nw;
             let r = crate::cmd::finite_rect("file.place", Rect::new(x, y, x + bw * k, y + bh * k))?;
             let xf = Affine::translate((x, y)) * Affine::scale(k);
             validate_placement((bw, bh), r, xf, "file.place")?;
-            let mut it = Item::new(id, lid, Shape::Rectangle, shapes::rectangle(r));
-            it.object_style = d.styles.default_graphic_frame.clone();
-            if let Some(os) = d.styles.object_style(&it.object_style) {
-                os.apply_to(&mut it);
-            }
-            it.content = Content::Graphic(Graphic {
-                transparency: Default::default(),
-                layer_options: None,
-                asset: aid,
-                size: (bw, bh),
-                xf,
-                clip: None,
-                auto_fit: Default::default(),
-                fit_align: 4,
-                crop: [0.0; 4],
-                wrap: Default::default(),
-                fill: Default::default(),
-                color: color.clone(),
-            });
-            d.insert_item(spread, it, None)?;
-            id
+            insert_graphic(d, spread, lid, r, new_graphic(aid, (bw, bh), xf, color))?
         };
         *sel = Selection::items(vec![id]);
-        Ok(json!({"id": id.0, "asset": aid.0}))
+        Ok((json!({"id": id.0, "asset": aid.0}), showed))
     })?;
+    if showed {
+        s.step_label = Some(STEP_REPLACE);
+    }
     prepare_placed(s, pending);
-    Ok(r)
+    Ok(with_outcome(r))
+}
+
+/// The switch `key` of `p`, `default` when absent; anything but true or false is refused.
+fn switch(p: &Value, key: &str, default: bool, command: &str) -> Result<bool> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(v) => v.as_bool().ok_or_else(|| bad(command, format!("`{key}` must be true or false"))),
+    }
+}
+
+/// The frame whose picture a place replaces with no frame named: the one object selected, when it
+/// is a frame that takes a graphic and neither it, a group around it nor its layer is locked.
+fn replaceable_frame(s: &Session) -> Option<ItemId> {
+    let st = s.active()?;
+    let [id] = st.selection.items.as_slice() else { return None };
+    let it = st.doc.item(*id)?;
+    (it.path.encloses_area() && it.takes_graphic() && !crate::cmd::anchored::frames_locked(&st.doc, &s.cache, &[*id])).then_some(*id)
+}
+
+/// The assets the place cursor holds: in the document, but shown by nothing yet.
+fn loaded_assets(s: &Session) -> Vec<AssetId> {
+    s.loaded.iter().chain(&s.loaded_queue).map(|g| g.asset).collect()
+}
+
+/// Puts `asset`, of natural `size`, into frame `fid`: over the graphic it replaces, so the frame's
+/// crop and zoom carry over, else filling the frame proportionally once (Auto-Fit stays off, so
+/// resizing the frame crops). The replaced graphic's asset goes when nothing else shows it and it
+/// isn't in the place cursor (`loaded`). Whether the frame showed a graphic.
+fn fill_frame(
+    d: &mut designcraft_doc::Document,
+    fid: ItemId,
+    (asset, size): (AssetId, (f64, f64)),
+    color: Option<ImageColor>,
+    loaded: &[AssetId],
+    command: &str,
+) -> Result<bool> {
+    let mime = d.assets.get(&asset).map(|a| a.mime.clone()).unwrap_or_default();
+    let old = shown_graphic(d.item(fid).ok_or(designcraft_doc::DocError::NoItem(fid))?).map(|(g, _)| (g.asset, g.layer_options.clone()));
+    // Another layered file of the same kind keeps the layer choices, as a relink does.
+    let layer_options = old
+        .as_ref()
+        .filter(|(id, _)| !flat_raster(&mime) && d.assets.get(id).is_some_and(|a| a.mime == mime))
+        .and_then(|(_, options)| options.clone());
+    let it = d.item_mut(fid).ok_or(designcraft_doc::DocError::NoItem(fid))?;
+    let r = it.inner_bounds();
+    let k = (r.width() / size.0).max(r.height() / size.1);
+    let fill = Affine::translate((r.x0 + (r.width() - size.0 * k) / 2.0, r.y0 + (r.height() - size.1 * k) / 2.0)) * Affine::scale(k);
+    let xf = in_place_of(it, size).unwrap_or(fill);
+    validate_placement(size, r, xf, command)?;
+    it.content = Content::Graphic(Graphic { color, layer_options, ..replacing_graphic(it, asset, size, xf) });
+    if let Some((old, _)) = &old
+        && *old != asset
+        && !loaded.contains(old)
+        && !d.used_assets().contains(old)
+    {
+        d.assets.remove(old);
+    }
+    Ok(old.is_some())
 }
 
 /// The Image Color Settings the colour policy gives a raster image placed from `bytes`: Use
@@ -474,20 +518,7 @@ fn shown_graphic(frame: &Item) -> Option<(&Graphic, Affine)> {
 /// graphic-level transparency. Its clipping path and its own text wrap are not kept: both can be
 /// traced from the old image.
 fn replacing_graphic(frame: &Item, asset: AssetId, size: (f64, f64), xf: Affine) -> Graphic {
-    let base = Graphic {
-        transparency: Default::default(),
-        layer_options: None,
-        asset,
-        size,
-        xf,
-        clip: None,
-        auto_fit: Default::default(),
-        fit_align: 4,
-        crop: [0.0; 4],
-        wrap: Default::default(),
-        fill: Default::default(),
-        color: None,
-    };
+    let base = new_graphic(asset, size, xf, None);
     match shown_graphic(frame) {
         Some((old, _)) => Graphic {
             transparency: old.transparency.clone(),
@@ -499,6 +530,43 @@ fn replacing_graphic(frame: &Item, asset: AssetId, size: (f64, f64), xf: Affine)
         },
         None => base,
     }
+}
+
+/// A graphic as a new frame first shows it: no fitting options, crop, clipping path or wrap.
+fn new_graphic(asset: AssetId, size: (f64, f64), xf: Affine, color: Option<ImageColor>) -> Graphic {
+    Graphic {
+        transparency: Default::default(),
+        layer_options: None,
+        asset,
+        size,
+        xf,
+        clip: None,
+        auto_fit: Default::default(),
+        fit_align: 4,
+        crop: [0.0; 4],
+        wrap: Default::default(),
+        fill: Default::default(),
+        color,
+    }
+}
+
+/// Adds a frame of `rect` showing `graphic`, in the document's default graphic frame style.
+fn insert_graphic(
+    d: &mut designcraft_doc::Document,
+    spread: designcraft_doc::SpreadRef,
+    layer: designcraft_doc::LayerId,
+    rect: Rect,
+    graphic: Graphic,
+) -> Result<ItemId> {
+    let id = ItemId(d.alloc());
+    let mut it = Item::new(id, layer, Shape::Rectangle, shapes::rectangle(rect));
+    it.object_style = d.styles.default_graphic_frame.clone();
+    if let Some(os) = d.styles.object_style(&it.object_style) {
+        os.apply_to(&mut it);
+    }
+    it.content = Content::Graphic(graphic);
+    d.insert_item(spread, it, None)?;
+    Ok(id)
 }
 
 /// Where a graphic of natural `size` goes when it replaces the one `frame` shows (in the frame, or
@@ -544,6 +612,7 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
     let append = p.get("append").and_then(Value::as_bool) == Some(true);
     let embed = p.get("embed").and_then(Value::as_bool) == Some(true);
     let document = document_of(s);
+    s.step_label = Some(STEP_LOAD);
     if p.get("files").is_none() {
         let source = read_source(p)?;
         let bytes = &source.bytes;
@@ -637,6 +706,7 @@ fn load_cursor(s: &mut Session, mut asset: Asset, size: (f64, f64), append: bool
         s.loaded_queue.clear();
         s.loaded = Some(image);
     }
+    s.step_label = Some(STEP_LOAD);
     s.set_tool("placeGun");
     Ok(json!({"asset": aid.0, "name": name, "width": pw, "height": ph, "loaded": true}))
 }
@@ -658,6 +728,7 @@ fn validate_place_cursor(s: &mut Session, command: &str) -> Result<()> {
 /// Place the current image and advance the cursor only after success.
 pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     validate_place_cursor(s, "place.drop")?;
+    s.step_label = Some(STEP_PLACE);
     let crate::LoadedGraphic { asset: aid, size: (nw, nh) } = s.loaded.ok_or_else(|| bad("place.drop", "nothing loaded in the place cursor"))?;
     if let Some(cell) = cell_target(p)? {
         let r = drop_into_cell(s, p, cell, aid, (nw, nh))?;
@@ -670,60 +741,36 @@ pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     let rect = crate::cmd::rect_param(p, "rect");
     let (x, y) = (crate::cmd::f64_or(p, "x", 0.0), crate::cmd::f64_or(p, "y", 0.0));
     let d = &s.doc()?.doc;
-    let (frame_rect, xf, auto_fit) = if let Some(fid) = frame {
-        let it = d.item(fid).ok_or(designcraft_doc::DocError::NoItem(fid))?;
-        let r = it.inner_bounds();
-        let k = (r.width() / nw).max(r.height() / nh);
-        let fill = Affine::translate((r.x0 + (r.width() - nw * k) / 2.0, r.y0 + (r.height() - nh * k) / 2.0)) * Affine::scale(k);
-        // Over the graphic it replaces (the frame's crop and zoom carry over), else fill the frame
-        // proportionally once. Auto-Fit stays off, so resizing the frame crops.
-        (r, in_place_of(it, (nw, nh)).unwrap_or(fill), Default::default())
-    } else {
-        if d.spread(sr).is_none() {
-            return Err(bad("place.drop", "no such spread"));
+    if let Some(fid) = frame {
+        let color = asset_policy_color(d, aid);
+        let loaded = loaded_assets(s);
+        let showed = s.edit(|d, sel| {
+            let showed = fill_frame(d, fid, (aid, (nw, nh)), color, &loaded, "place.drop")?;
+            *sel = Selection::items(vec![fid]);
+            Ok(showed)
+        })?;
+        if showed {
+            s.step_label = Some(STEP_REPLACE);
         }
-        // Drag: fit proportionally; click: actual size at the point.
-        let (r, k) = match rect {
-            Some(r) if r.width() > designcraft_tools::PLACE_DRAG_MIN && r.height() > designcraft_tools::PLACE_DRAG_MIN => {
-                let k = (r.width() / nw).min(r.height() / nh);
-                (Rect::new(r.x0, r.y0, r.x0 + nw * k, r.y0 + nh * k), k)
-            }
-            _ => (Rect::new(x, y, x + nw, y + nh), 1.0),
-        };
-        (r, Affine::translate((r.x0, r.y0)) * Affine::scale(k), Default::default())
+        advance_place_cursor(s);
+        return Ok(json!({"id": fid.0}));
+    }
+    if d.spread(sr).is_none() {
+        return Err(bad("place.drop", "no such spread"));
+    }
+    // Drag: fit proportionally; click: actual size at the point.
+    let (frame_rect, k) = match rect {
+        Some(r) if r.width() > designcraft_tools::PLACE_DRAG_MIN && r.height() > designcraft_tools::PLACE_DRAG_MIN => {
+            let k = (r.width() / nw).min(r.height() / nh);
+            (Rect::new(r.x0, r.y0, r.x0 + nw * k, r.y0 + nh * k), k)
+        }
+        _ => (Rect::new(x, y, x + nw, y + nh), 1.0),
     };
+    let xf = Affine::translate((frame_rect.x0, frame_rect.y0)) * Affine::scale(k);
     validate_placement((nw, nh), frame_rect, xf, "place.drop")?;
     let color = asset_policy_color(d, aid);
     let r = s.edit(|d, sel| {
-        let graphic = Content::Graphic(Graphic {
-            transparency: Default::default(),
-            layer_options: None,
-            asset: aid,
-            size: (nw, nh),
-            xf,
-            clip: None,
-            auto_fit,
-            fit_align: 4,
-            crop: [0.0; 4],
-            wrap: Default::default(),
-            fill: Default::default(),
-            color: color.clone(),
-        });
-        let id = if let Some(fid) = frame {
-            let it = d.item_mut(fid).ok_or(designcraft_doc::DocError::NoItem(fid))?;
-            it.content = Content::Graphic(Graphic { color, ..replacing_graphic(it, aid, (nw, nh), xf) });
-            fid
-        } else {
-            let id = ItemId(d.alloc());
-            let mut it = Item::new(id, lid, Shape::Rectangle, shapes::rectangle(frame_rect));
-            it.object_style = d.styles.default_graphic_frame.clone();
-            if let Some(os) = d.styles.object_style(&it.object_style) {
-                os.apply_to(&mut it);
-            }
-            it.content = graphic;
-            d.insert_item(sr, it, None)?;
-            id
-        };
+        let id = insert_graphic(d, sr, lid, frame_rect, new_graphic(aid, (nw, nh), xf, color))?;
         *sel = Selection::items(vec![id]);
         Ok(json!({"id": id.0}))
     })?;
@@ -933,34 +980,21 @@ fn insert_grid_image(
     let k = (rect.width() / nw).min(rect.height() / nh);
     let xf = Affine::translate((rect.x0 + (rect.width() - nw * k) / 2.0, rect.y0 + (rect.height() - nh * k) / 2.0)) * Affine::scale(k);
     validate_placement((nw, nh), rect, xf, command)?;
-    let id = ItemId(d.alloc());
-    let mut item = Item::new(id, layer, Shape::Rectangle, shapes::rectangle(rect));
-    item.object_style = d.styles.default_graphic_frame.clone();
-    if let Some(os) = d.styles.object_style(&item.object_style) {
-        os.apply_to(&mut item);
-    }
-    item.content = Content::Graphic(Graphic {
-        transparency: Default::default(),
-        layer_options: None,
-        asset,
-        size: (nw, nh),
-        xf,
-        auto_fit: designcraft_doc::Fitting::FitProportionally,
-        fit_align: 4,
-        crop: [0.0; 4],
-        clip: None,
-        wrap: Default::default(),
-        fill: Default::default(),
-        color: asset_policy_color(d, asset),
-    });
-    d.insert_item(spread, item, None)?;
-    Ok(id)
+    let color = asset_policy_color(d, asset);
+    insert_graphic(
+        d,
+        spread,
+        layer,
+        rect,
+        Graphic { auto_fit: designcraft_doc::Fitting::FitProportionally, ..new_graphic(asset, (nw, nh), xf, color) },
+    )
 }
 
 /// Place a row-major grid as one undoable edit.
 pub(super) fn place_grid(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "place.grid";
     validate_place_cursor(s, ID)?;
+    s.step_label = Some(STEP_PLACE);
     let (columns, rows, column_gutter, row_gutter) = grid_dimensions(p, ID, 1, 1)?;
     let rect = crate::cmd::rect_param(p, "rect").ok_or_else(|| bad(ID, "missing rect"))?;
     let cells = grid_cells(rect, columns, rows, column_gutter, row_gutter, ID)?;

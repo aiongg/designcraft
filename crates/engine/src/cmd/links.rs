@@ -1648,7 +1648,7 @@ fn too_deep(cmd: &str) -> EngineError {
 /// Layer Options kept for the old file name layers the new one doesn't have, so a relink drops them.
 /// A TIFF may hold layers, and nothing read from it tells a layered one from a flat one, so it
 /// keeps them (drawing ignores them for rasters).
-fn flat_raster(mime: &str) -> bool {
+pub(crate) fn flat_raster(mime: &str) -> bool {
     matches!(mime, "image/jpeg" | "image/png" | "image/gif" | "image/webp" | "image/bmp")
 }
 

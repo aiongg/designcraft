@@ -32,6 +32,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         Some("Cmd+D"),
         "{path?, paths?: [path] (several, loaded into the place cursor in order)} — without either, choose the files in a dialog",
     ),
+    (
+        "place.options",
+        "Place Options",
+        None,
+        "{showImportOptions?: bool, replaceSelected?: bool, createStaticCaptions?: bool, toggle?: the name of one of them} → {showImportOptions, replaceSelected, createStaticCaptions}; {} reads. What File › Place, a dropped file and the Place buttons do; engine commands don't read them",
+    ),
     ("app.contactSheetDialog", "Place Contact Sheet…", None, "{} — place the images loaded in the place cursor on new pages"),
     ("app.saveDialog", "Save As…", Some("Cmd+Shift+S"), "{path?} — without a path, choose where in a dialog"),
     ("app.save", "Save", Some("Cmd+S"), "{}"),

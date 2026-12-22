@@ -24,6 +24,7 @@ pub mod guard;
 pub mod io;
 pub mod links;
 pub mod math;
+mod place_cursor;
 pub mod presets;
 pub mod profile;
 pub mod recovery;
@@ -69,6 +70,8 @@ impl From<designcraft_doc::DocError> for EngineError {
 }
 
 pub type Result<T> = std::result::Result<T, EngineError>;
+
+pub use place_cursor::{LoadedGraphic, NAMED_STEPS, STEP_PLACE, STEP_REPLACE};
 
 #[derive(Clone, Debug)]
 pub struct HistoryEntry {
@@ -198,15 +201,6 @@ fn snapshot_pasteboards(doc: &Document) -> std::collections::HashMap<designcraft
 /// session ended.
 #[derive(Debug)]
 pub struct FontScope(pub u32);
-
-/// A graphic loaded in the place cursor (`place.load`, File › Place with no frame to fill).
-#[derive(Clone, Copy, Debug)]
-pub struct LoadedGraphic {
-    pub asset: designcraft_doc::AssetId,
-    /// Natural size in points: the Image Import Options › Crop to box for a PDF page (the asset's
-    /// `pdf_box`).
-    pub size: (f64, f64),
-}
 
 impl Drop for FontScope {
     fn drop(&mut self) {

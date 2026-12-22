@@ -12,7 +12,16 @@ Choose **File > Place** (Cmd+D on macOS) and select several images, or drop a se
 
 For larger selections, choose **File > Place Contact Sheet…** after loading the images. Set columns, rows, gutter and page margin. All remaining images are fitted proportionally and centered in equal frames across as many new pages as needed. The default is 3 columns by 4 rows. New pages use the last document page's size and have no parent-page artwork. The entire contact sheet is one undo step.
 
-A single selected file retains the normal Place behavior, including filling a selected frame and PDF import options. Several files go to the place cursor whatever is selected, even with a PDF first. A multi-page PDF in a batch pauses the batch at its import options; once confirmed, it queues after the images loaded before it and the rest of the batch follows. Cancelling them ends the batch, and the images already loaded stay. The place cursor holds up to 1000 images, counting those already in it when a batch adds to them. Rows and columns each range from 1 to 100. A batch containing an unreadable image fails without replacing the existing queue or changing the document. An invalid grid or contact-sheet area also leaves the document and queue unchanged.
+A single file fills the one frame you have selected, empty or with a picture. A picture it replaces is gone from the document when nothing else shows it; the frame keeps its size, fitting options, crop and swatch, and Edit shows **Undo Replace**. With nothing selected, several objects, a text frame or a locked frame selected, the picture loads the place cursor and the status line says why. A single PDF of several pages asks for its page first. Several files go to the place cursor whatever is selected, even with a PDF first. A multi-page PDF in a batch pauses the batch at its import options; once confirmed, it queues after the images loaded before it and the rest of the batch follows. Cancelling them ends the batch, and the images already loaded stay. The place cursor holds up to 1000 images, counting those already in it when a batch adds to them. Rows and columns each range from 1 to 100. A batch containing an unreadable image fails without replacing the existing queue or changing the document. An invalid grid or contact-sheet area also leaves the document and queue unchanged.
+
+## Place Options
+
+**File > Place Options** keeps the choices for the next Place, between sessions. They belong to the application, not to the document.
+
+- **Replace Selected Item** (on by default): off, the selected frame is left alone and the picture loads the place cursor. A file dropped on a frame, or placed with a frame's own Replace Image or Import Image button, goes into that frame either way.
+- **Create Static Captions** (off by default).
+
+`place.options {replaceSelected?, createStaticCaptions?, showImportOptions?}` sets and reads them in the running app. Engine commands don't read them: `file.place` takes `replace`.
 
 ## Dropping files
 

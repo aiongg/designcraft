@@ -4866,9 +4866,13 @@ fn confirm_pdf_import_options(app: &mut DesignApp, d: Dialog) -> Result<Value, S
     if let Some(target) = d.fields.get("target").and_then(Value::as_u64) {
         app.activate_import_target(&crate::ImportRequest { purpose: "place".into(), target: Some(target), ..Default::default() })?;
     }
-    let placed = app.place_file(
-        json!({"path": d.s("path"), "pdfPage": page, "pdfCrop": if crop.is_empty() { "crop".to_string() } else { crop }, "append": d.b("append")}),
-    )?;
+    let placed = app.place_file(json!({
+        "path": d.s("path"),
+        "pdfPage": page,
+        "pdfCrop": if crop.is_empty() { "crop".to_string() } else { crop },
+        "append": d.b("append"),
+        "frame": d.fields.get("frame"),
+    }))?;
     // The files chosen after this PDF, which waited for its options.
     let rest: Vec<String> = d
         .fields

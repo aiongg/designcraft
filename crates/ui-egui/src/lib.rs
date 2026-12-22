@@ -45,6 +45,7 @@ pub mod package_dialog;
 mod page_history;
 mod panel_docking;
 pub mod panels;
+pub mod place_options;
 mod preflight_worker;
 mod prefs;
 mod presets_dialog;

@@ -461,6 +461,7 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             },
             (None, None) => app.pick_and_open("place"),
         },
+        "place.options" => crate::place_options::run(app, p),
         "app.contactSheetDialog" => {
             crate::dialogs::open_contact_sheet(app);
             Ok(Value::Null)

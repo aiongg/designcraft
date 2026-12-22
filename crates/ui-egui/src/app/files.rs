@@ -6,6 +6,9 @@ use crate::Inbox;
 #[cfg(test)]
 use crate::test_window;
 
+/// The status line when the frame a file was chosen for was locked by the time it arrived.
+const FRAME_LOCKED: &str = "The frame is locked, so the file is not placed into it";
+
 impl DesignApp {
     /// Ask the host for a file to open (`open`) or place (`place`). A native dialog answers on a
     /// later frame ([`Self::open_picked`]); in a browser the file arrives through the inbox.
@@ -29,6 +32,20 @@ impl DesignApp {
         }
         let purpose_owned = purpose.to_string();
         self.ask_open_at(purpose, file_dialogs::Bound::App, directory, move |app, path| app.open_picked(&purpose_owned, path))
+    }
+
+    /// Replace Image and Import Image: ask for one file and place it into `frame`, whatever File › Place Options say.
+    #[track_caller]
+    pub(crate) fn pick_into_frame(&mut self, frame: designcraft_doc::ItemId) -> Result<Value, String> {
+        if self.services.open_async.is_some() {
+            let request = ImportRequest { frame: Some(frame.0), ..self.import_request("place") };
+            if let Some(open) = self.services.open_async.as_mut() {
+                open(request);
+            }
+            return Ok(Value::Null);
+        }
+        let directory = self.open_dialog_document_folder();
+        self.ask_open_at("place", file_dialogs::Bound::Document, directory, move |app, path| app.place_path_in(&path, false, Some(frame.0)))
     }
 
     /// Open (`open`) or place (`place`) the file at `path`, chosen in a dialog or passed by a script.
@@ -92,6 +109,11 @@ impl DesignApp {
     /// With `append`, an image that loads the cursor queues after the ones already loaded rather
     /// than replacing them.
     pub(crate) fn place_path(&mut self, path: &str, append: bool) -> Result<Value, String> {
+        self.place_path_in(path, append, None)
+    }
+
+    /// [`Self::place_path`] into the frame named, when one is.
+    fn place_path_in(&mut self, path: &str, append: bool, frame: Option<u64>) -> Result<Value, String> {
         // Image Import Options: a multi-page PDF asks which page, a multi-artboard .ai which artboard.
         let lower = path.to_ascii_lowercase();
         let artboards = lower.ends_with(".ai");
@@ -108,12 +130,12 @@ impl DesignApp {
             if pages > 1 {
                 self.ui.dialog = Some(dialogs::Dialog::new(
                     "pdfImport",
-                    json!({"path": path, "page": "1", "pages": pages, "target": target, "append": append, "artboards": artboards}),
+                    json!({"path": path, "page": "1", "pages": pages, "target": target, "append": append, "artboards": artboards, "frame": frame}),
                 ));
                 return Ok(Value::Null);
             }
         }
-        self.place_file(if append { json!({"path": path, "append": true}) } else { json!({"path": path}) })
+        self.place_file(json!({"path": path, "append": append, "frame": frame}))
     }
 
     /// Place an ordered batch of files, as File › Place with several chosen. A multi-page PDF's
@@ -386,7 +408,7 @@ impl DesignApp {
                 self.run("selection.set", json!({ "ids": usable }))?;
             }
             if locked {
-                self.status(crate::i18n::tr(&self.ui.language, "The frame is locked, so the file is not placed into it"));
+                self.status(crate::i18n::tr(&self.ui.language, FRAME_LOCKED));
             }
         }
         Ok(())
@@ -418,7 +440,14 @@ impl DesignApp {
         let file = self.pending_pdf.take().ok_or("PDF import cancelled: no pending file")?;
         let rest = std::mem::take(&mut self.pending_pdf_rest);
         self.activate_import_target(&file.request)?;
-        let params = json!({"name": file.name, "base64": designcraft_engine::cmd::base64_encode(&file.bytes), "pdfPage": page, "pdfCrop": crop, "append": append});
+        let params = json!({
+            "name": file.name,
+            "base64": designcraft_engine::cmd::base64_encode(&file.bytes),
+            "pdfPage": page,
+            "pdfCrop": crop,
+            "append": append,
+            "frame": file.request.frame,
+        });
         if file.request.purpose != "place" {
             return self.open_file("file.place", params);
         }
@@ -604,7 +633,7 @@ impl DesignApp {
         if format == Some(craft_file_formats::Format::Ase) || file.request.purpose == "swatches" {
             self.run("swatch.load", json!({"base64": b64}))
         } else if file.request.purpose == "place" {
-            self.place_file(json!({"name": file.name, "base64": b64, "append": append}))
+            self.place_file(json!({"name": file.name, "base64": b64, "append": append, "frame": file.request.frame}))
         } else if place {
             self.open_file("file.place", json!({"name": file.name, "base64": b64}))
         } else {
@@ -733,13 +762,22 @@ impl DesignApp {
         }
     }
 
-    /// File › Place: the file fills the selected empty or graphic frame; with none, an image loads
-    /// into the place cursor (click to place at its natural size, drag to draw the frame).
+    /// File › Place as File › Place Options say: the file goes into the `frame` named or, with Replace Selected Item on,
+    /// the one frame selected; otherwise an image loads into the place cursor (click to place at its natural size, drag
+    /// to draw the frame), and the status line says why the selection didn't take it.
     pub(crate) fn place_file(&mut self, mut params: Value) -> Result<Value, String> {
         if let Some(o) = params.as_object_mut() {
             o.insert("loadCursor".into(), json!(true));
+            o.insert("replace".into(), json!(self.ui.place_options.replace_selected));
         }
-        self.open_file("file.place", params)
+        let locked = crate::i18n::tr(&self.ui.language, FRAME_LOCKED).to_owned();
+        let placed = self.open_file("file.place", params)?;
+        if let Some(note) = placed.get("note").and_then(Value::as_str)
+            && self.ui.status != locked
+        {
+            self.status_announced(crate::i18n::tr(&self.ui.language, note).to_owned());
+        }
+        Ok(placed)
     }
 
     /// Open (`file.open`, `file.openBytes`) or place (`file.place`) a file the user chose. A file
