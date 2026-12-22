@@ -16,7 +16,7 @@ use super::graphics::{Fonts, SendData};
 use super::paper::{Ask, SheetKeys, Sheets};
 use super::selection::{self, Jobs};
 use super::separation::Pages;
-use super::{PageOrder, bool_opt, build_job, groups, run, scope};
+use super::{PageOrder, bitmap, bool_opt, build_job, groups, run, scope};
 use crate::cmd::{export, str_param};
 use crate::{Result, Session};
 

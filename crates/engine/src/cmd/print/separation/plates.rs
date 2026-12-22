@@ -8,7 +8,7 @@
 use std::ops::ControlFlow;
 
 use craft_cms::Intent;
-use craft_prepress::{Band, CmsConversion, Fallback, Ink, InkId, InkSet, MAX_BANDED_PIXELS, Options, Output, Plates, Spot};
+use craft_prepress::{Band, CmsConversion, Ink, InkId, InkSet, MAX_BANDED_PIXELS, Options, Output, Plates, Spot};
 use designcraft_color::cms;
 use designcraft_doc::Document;
 use designcraft_pdf::inks::InkKind;

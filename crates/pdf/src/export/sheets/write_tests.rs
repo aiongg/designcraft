@@ -2,7 +2,7 @@
 
 use super::super::plan::{CustomPaper, Orient, Paper, Position, ScaleMode, SheetSetup, Tile, plan_sheets};
 use super::*;
-use crate::{GrayPage, Mirror, RasterPdf, RasterRows, RasterSpace, gray_pdf};
+use crate::{GrayPage, Mirror, RasterBudget, RasterPdf, RasterRows, RasterSpace, gray_pdf};
 use designcraft_geom::Rect;
 
 /// The page every test prints, 40 × 60 points: the greys of its four quarters, along the rows.
@@ -21,7 +21,7 @@ fn picture() -> Vec<u8> {
 
 /// The page as a plate.
 fn plate() -> Vec<u8> {
-    let mut rows = RasterRows::new(2, RasterSpace::Gray).unwrap();
+    let mut rows = RasterRows::new(2, RasterSpace::Gray, &RasterBudget::new(1 << 20)).unwrap();
     rows.push(&QUARTERS).unwrap();
     let mut pdf = RasterPdf::default();
     pdf.page((SIZE[0], SIZE[1]), rows, Mirror::default()).unwrap();
