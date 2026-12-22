@@ -406,11 +406,22 @@ fn merge_json(base: &mut Value, patch: &Value) {
 /// setting whose value can't be read.
 pub(crate) fn patched_effects(effects: &Effects, patch: &Value) -> std::result::Result<Effects, String> {
     let mut base = serde_json::to_value(effects).map_err(|e| e.to_string())?;
-    // An effect left out of the serialized form is at its defaults. These two, read with a key but without `mode`,
-    // would have the Normal of a document from before effects had modes.
-    for (key, now) in [("innerShadow", serde_json::to_value(&effects.inner_shadow)), ("outerGlow", serde_json::to_value(&effects.outer_glow))] {
-        if let (Some(o), Ok(now)) = (base.as_object_mut(), now) {
-            o.entry(key).or_insert(now);
+    // An effect at its defaults is left out of the serialized form. Put back whole, a patch that names some of its
+    // settings leaves it the others: read alone, a missing key can stand for what an earlier build meant by leaving it
+    // out (a shadow's mode, a bevel's Use Global Light), not for the default.
+    let whole = [
+        ("innerShadow", serde_json::to_value(&effects.inner_shadow)),
+        ("outerGlow", serde_json::to_value(&effects.outer_glow)),
+        ("innerGlow", serde_json::to_value(&effects.inner_glow)),
+        ("bevel", serde_json::to_value(&effects.bevel)),
+        ("satin", serde_json::to_value(&effects.satin)),
+        ("featherOptions", serde_json::to_value(&effects.feather_options)),
+        ("directionalFeather", serde_json::to_value(&effects.directional_feather)),
+        ("gradientFeather", serde_json::to_value(&effects.gradient_feather)),
+    ];
+    if let Some(all) = base.as_object_mut() {
+        for (key, now) in whole {
+            all.entry(key).or_insert(now.map_err(|e| e.to_string())?);
         }
     }
     let mut merged = base.clone();
@@ -422,11 +433,12 @@ pub(crate) fn patched_effects(effects: &Effects, patch: &Value) -> std::result::
 
 /// Which setting of `patch` can't be read over the effects `base`, and why: "bevel.altitude must be a finite number".
 fn unread_setting(base: &Value, patch: &Value) -> Option<String> {
-    fn settings<'a>(v: &'a Value, path: &mut Vec<&'a str>, out: &mut Vec<(Vec<&'a str>, &'a Value)>) {
-        let Some(fields) = v.as_object() else { return out.push((path.clone(), v)) };
+    // An object in the patch is a group of settings only where `base` has one; anywhere else it is a setting's value.
+    fn settings<'a>(base: Option<&Value>, v: &'a Value, path: &mut Vec<&'a str>, out: &mut Vec<(Vec<&'a str>, &'a Value)>) {
+        let (Some(group), Some(fields)) = (base.and_then(Value::as_object), v.as_object()) else { return out.push((path.clone(), v)) };
         for (key, v) in fields {
             path.push(key);
-            settings(v, path, out);
+            settings(group.get(key), v, path, out);
             path.pop();
         }
     }
@@ -437,7 +449,7 @@ fn unread_setting(base: &Value, patch: &Value) -> Option<String> {
         serde_json::from_value::<Effects>(merged).err()
     };
     let mut all = Vec::new();
-    settings(patch, &mut Vec::new(), &mut all);
+    settings(Some(base), patch, &mut Vec::new(), &mut all);
     all.into_iter().find_map(|(path, v)| {
         let why = error(&path, v.clone())?;
         let name = path.join(".");
@@ -1004,8 +1016,7 @@ mod light_tests {
         assert_eq!(light(&mut s), start);
     }
 
-    /// A patch changes the settings it names and no other: a bevel keeps the light of its own through an unrelated
-    /// edit, and an effect first patched starts from what it starts with, through `object.effects` and a style alike.
+    /// A patch changes the settings it names and no other: a bevel keeps the light of its own through an unrelated edit.
     #[test]
     fn a_patch_leaves_every_other_setting_alone() {
         let mut s = Session::new();
@@ -1014,14 +1025,67 @@ mod light_tests {
         let effects = |s: &Session| s.doc().unwrap().doc.item(ItemId(id)).unwrap().effects.clone();
         s.execute("object.bevel", &json!({"on": true, "altitude": 10, "globalLight": false, "ids": [id]})).unwrap();
         let mut want = effects(&s);
-        s.execute("object.effects", &json!({"ids": [id], "effects": {"bevel": {"technique": "chiselHard"}, "innerShadow": {"on": true}}})).unwrap();
+        s.execute("object.effects", &json!({"ids": [id], "effects": {"bevel": {"technique": "chiselHard"}}})).unwrap();
         want.bevel.technique = BevelTechnique::ChiselHard;
-        want.inner_shadow.on = true;
         assert_eq!(effects(&s), want);
-        assert!(!want.bevel.global_light && want.inner_shadow.mode == BlendMode::Multiply);
-        s.execute("style.object.create", &json!({"name": "Inset", "effects": {"innerShadow": {"on": true}}})).unwrap();
-        let styled = s.doc().unwrap().doc.styles.object_effects("Inset").unwrap().clone();
-        assert_eq!(styled.inner_shadow, want.inner_shadow);
+        assert!(!want.bevel.global_light);
+    }
+
+    /// Each effect that a patch turns on has the settings that effect starts with, on an object and in a style.
+    #[test]
+    fn a_patch_turns_an_effect_on_at_its_defaults() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let effects: [(&str, fn(&mut Effects)); 8] = [
+            ("dropShadow", |e| e.drop_shadow.on = true),
+            ("innerShadow", |e| e.inner_shadow.on = true),
+            ("outerGlow", |e| e.outer_glow.on = true),
+            ("innerGlow", |e| e.inner_glow.on = true),
+            ("bevel", |e| e.bevel.on = true),
+            ("satin", |e| e.satin.on = true),
+            ("directionalFeather", |e| e.directional_feather.on = true),
+            ("gradientFeather", |e| e.gradient_feather.on = true),
+        ];
+        for (name, turn_on) in effects {
+            let id = s.execute("frame.create", &json!({"rect": [10, 10, 50, 50]})).unwrap()["id"].as_u64().unwrap();
+            let mut want = Effects::default();
+            turn_on(&mut want);
+            let patch = json!({name: {"on": true}});
+            s.execute("object.effects", &json!({"ids": [id], "effects": patch})).unwrap();
+            s.execute("style.object.create", &json!({"name": name, "fromSelection": false, "effects": patch})).unwrap();
+            let d = &s.doc().unwrap().doc;
+            assert_eq!(d.item(ItemId(id)).unwrap().effects, want, "{name}");
+            assert_eq!(d.styles.object_effects(name).unwrap(), &want, "a style's {name}");
+        }
+    }
+
+    /// A frame with its object style's effects still follows the style after an edit and back, whatever angle the file
+    /// had: reading the file and running a command spell an angle alike.
+    #[test]
+    fn a_frame_follows_its_style_after_an_edit_and_back() {
+        for angle in [120.0, 33.3, -180.0, 225.0] {
+            let mut s = Session::new();
+            s.execute("file.new", &json!({})).unwrap();
+            let id = s.execute("frame.create", &json!({"rect": [10, 10, 50, 50]})).unwrap()["id"].as_u64().unwrap();
+            let shadow = json!({"dropShadow": {"on": true, "distance": 5}});
+            s.execute("style.object.create", &json!({"name": "Lit", "fromSelection": false, "effects": shadow})).unwrap();
+            s.execute("style.object.apply", &json!({"name": "Lit", "ids": [id]})).unwrap();
+            s.edit(|d, _| {
+                let mut e = d.styles.object_effects("Lit").unwrap().clone();
+                e.drop_shadow.angle = angle;
+                d.styles_mut().object.iter_mut().find(|o| o.name == "Lit").unwrap().effects = Some(e.clone());
+                d.item_mut(ItemId(id)).unwrap().effects = e;
+                // As from a file with that angle in it.
+                *d = serde_json::from_value(serde_json::to_value(&*d).unwrap()).unwrap();
+                Ok(())
+            })
+            .unwrap();
+            for distance in [9, 5] {
+                s.execute("object.dropShadow", &json!({"on": true, "distance": distance, "ids": [id]})).unwrap();
+            }
+            s.execute("style.object.edit", &json!({"name": "Lit", "effects": {"dropShadow": {"size": 1}}})).unwrap();
+            assert_eq!(s.doc().unwrap().doc.item(ItemId(id)).unwrap().effects.drop_shadow.size, 1.0, "angle {angle}");
+        }
     }
 
     /// A value that can't be read is refused by the name of its setting, and the document is left as it was.
@@ -1039,6 +1103,11 @@ mod light_tests {
             (json!({"dropShadow": {"size": 3, "mode": "loud"}}), "dropShadow.mode:"),
             (json!({"directionalFeather": {"widths": [1, 2]}}), "directionalFeather.widths:"),
             (json!({"outerGlow": 5}), "outerGlow:"),
+            (json!({"bevel": null}), "bevel:"),
+            (json!({"feather": {}}), "feather must be a finite number"),
+            (json!({"bevel": {"altitude": {}}}), "bevel.altitude must be a finite number"),
+            (json!({"bevel": {"altitude": {"x": 1}}}), "bevel.altitude must be a finite number"),
+            (json!({"satin": {"nonsense": {"a": 1}, "size": null}}), "satin.size must be a finite number"),
         ] {
             for call in [json!({"ids": [id], "effects": patch}), json!({"ids": [id], "levels": {"fill": {"effects": patch}}})] {
                 let e = s.execute("object.effects", &call).unwrap_err().to_string();
