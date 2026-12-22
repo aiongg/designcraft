@@ -5,7 +5,7 @@ use std::sync::Arc;
 use designcraft_doc::PageLabel;
 
 use super::super::parents::parent_ref;
-use super::super::{CommandSpec, LAYER_COLORS, Result, Value, bad, cmd, has_doc, json, ok};
+use super::super::{CommandSpec, LAYER_COLORS, Result, Value, bad, cmd, has_doc, json};
 use super::{distinct_pages, page_indices};
 
 const ID: &str = "layout.pages.colorLabel";

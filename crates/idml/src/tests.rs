@@ -4608,6 +4608,8 @@ fn ruler_units_in_q_and_ha_round_trip_and_unknown_units_are_reported() {
 
 #[test]
 fn round_trips_shuffle_and_hidden_spreads() {
+    use std::sync::Arc;
+
     let mut d = Document::new(&NewDocument { pages: 5, ..Default::default() });
     d.settings.shuffle_pages = false;
     Arc::make_mut(&mut d.spreads[1]).allow_shuffle = false;

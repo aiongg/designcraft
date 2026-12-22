@@ -90,7 +90,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::{NewDocument, SpreadId};
+    use crate::SpreadId;
+    use crate::build::NewDocument;
 
     fn set_parent_label(d: &mut Document, id: SpreadId, label: Option<PageLabel>) {
         let i = d.parent_index(id).unwrap();
