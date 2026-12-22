@@ -454,6 +454,8 @@ impl<'a> Ex<'a> {
             el.set(&format!("{k}GapColor"), self.sw(&r.gap_color));
         }
         el.set(&format!("{k}GapTint"), tint_value(r.gap_tint));
+        el.set(&format!("{k}Overprint"), bool_s(r.overprint));
+        el.set(&format!("{k}GapOverprint"), bool_s(r.gap_overprint));
         if k == "RuleAbove" {
             el.set("KeepRuleAboveInFrame", bool_s(r.keep_in_frame));
         }

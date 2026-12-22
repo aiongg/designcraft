@@ -28,7 +28,23 @@ pub struct Rule {
     /// Keep In Frame: a rule above the first line of a frame stays inside the frame.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub keep_in_frame: bool,
+    /// Overprint Stroke: the rule leaves the inks beneath it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub overprint: bool,
+    /// Overprint Gap: the gap colour leaves the inks beneath it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gap_overprint: bool,
 }
+
+/// Whether a rule in `color` has no tint of its own: Text Color takes the text's, and [None],
+/// [Paper] and [Registration] have none.
+pub fn rule_color_ignores_tint(color: &str) -> bool {
+    use designcraft_color::swatch::{NONE, PAPER, REGISTRATION};
+    [TEXT_COLOR, NONE, PAPER, REGISTRATION].contains(&color)
+}
+
+/// The heaviest paragraph rule (points).
+pub const MAX_RULE_WEIGHT: f64 = 1000.0;
 
 // A rule's settings at their defaults are left out of the document (and of the attributes).
 fn rule_solid(k: &crate::item::StrokeType) -> bool {
@@ -56,6 +72,8 @@ impl Default for Rule {
             gap_color: designcraft_color::swatch::NONE.into(),
             gap_tint: 1.0,
             keep_in_frame: false,
+            overprint: false,
+            gap_overprint: false,
         }
     }
 }

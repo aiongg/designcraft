@@ -300,7 +300,7 @@ pub(super) const USE_CURRENT_RULES: &str = "useCurrentCompositionRules";
 /// What the current composition rules change in a document of revision 1, a clause each for the
 /// hint under "Use current composition rules". A change gated on
 /// [`designcraft_doc::Document::composition_revision`] adds its clause here.
-const COMPOSITION_CHANGES: &[&str] = &[];
+const COMPOSITION_CHANGES: &[&str] = &["paragraph rules, borders and shading follow the text and its font, and Keep In Frame moves the text down"];
 
 /// The hint under "Use current composition rules", naming `changes`.
 fn composition_hint(lang: &str, changes: &[&str]) -> String {

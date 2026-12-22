@@ -125,7 +125,8 @@ pub use enums::{
 pub use language::{capitalizes, language_subtag, language_tag};
 use rules_lists::list_level_index;
 pub use rules_lists::{
-    BoxBottom, BoxTop, BoxWidth, LIST_LEVELS, ListAlign, ListCounter, ListType, NumberStyle, Rule, TEXT_COLOR, expand_list_levels, expand_list_text,
+    BoxBottom, BoxTop, BoxWidth, LIST_LEVELS, ListAlign, ListCounter, ListType, MAX_RULE_WEIGHT, NumberStyle, Rule, TEXT_COLOR, expand_list_levels,
+    expand_list_text, rule_color_ignores_tint,
 };
 use tabs::sanitized_tabs;
 pub use tabs::{

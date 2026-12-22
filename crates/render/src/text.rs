@@ -435,12 +435,14 @@ impl Renderer {
                 continue;
             }
             if let Some(c) = doc.resolve_color(&d.color, d.tint) {
-                ctx.set_transform(m);
-                ctx.set_paint(color_of(&c, 1.0));
-                match &d.path {
-                    Some(p) => ctx.fill_path(p),
-                    None => ctx.fill_rect(&d.rect),
-                }
+                overprinting(ctx, overprints(f, &d.color, d.tint, d.overprint), |ctx| {
+                    ctx.set_transform(m);
+                    ctx.set_paint(color_of(&c, 1.0));
+                    match &d.path {
+                        Some(p) => ctx.fill_path(p),
+                        None => ctx.fill_rect(&d.rect),
+                    }
+                });
             }
         }
         if !ft.tables.is_empty() {

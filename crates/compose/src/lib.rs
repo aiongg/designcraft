@@ -298,7 +298,7 @@ pub struct Deco {
     pub path: Option<designcraft_geom::BezPath>,
     /// Shown on screen only (not printed or exported).
     pub nonprinting: bool,
-    /// Set to overprint (paragraph shading or border).
+    /// Set to overprint (a paragraph rule, shading or border, or the gaps of a rule or border).
     pub overprint: bool,
     /// The paragraphs (story indices, as [`Line::para`]) a rule, shading or border belongs to;
     /// `None` for the frame's own (column rules, the footnote separator).
@@ -2014,8 +2014,45 @@ impl PageRelays {
     }
 }
 
-fn rule_color(r: &designcraft_doc::Rule, text: &(String, f32)) -> (String, f32) {
-    if r.color == designcraft_doc::TEXT_COLOR { text.clone() } else { (r.color.clone(), r.tint) }
+/// The colour and tint of rule `r` in document `doc`; `text`, those of the text it goes with.
+fn rule_color(doc: &Document, r: &designcraft_doc::Rule, text: &(String, f32)) -> (String, f32) {
+    if r.color == designcraft_doc::TEXT_COLOR {
+        text.clone()
+    } else if doc.composition_revision() >= 2 && designcraft_doc::rule_color_ignores_tint(&r.color) {
+        (r.color.clone(), 1.0)
+    } else {
+        (r.color.clone(), r.tint)
+    }
+}
+
+/// Where a paragraph rule on line `l` starts and ends before its indents: at the column's edges, or
+/// (Width: Text) from the first visible glyph to the end of the text. At composition revision 1 a
+/// Text width rule starts at the column's edge.
+fn rule_ends(doc: &Document, r: &designcraft_doc::Rule, l: &Line) -> (f64, f64) {
+    if r.column_width {
+        (l.x0, l.x1)
+    } else if doc.composition_revision() >= 2 {
+        (text_start(l).unwrap_or(l.end_x), l.end_x)
+    } else {
+        (l.x0, l.end_x)
+    }
+}
+
+/// The frame's top edge in its inner space, which Keep In Frame keeps a rule above under: not the
+/// text area's, which the top inset puts lower.
+fn frame_top(f: &FrameSpec) -> f64 {
+    f.area.y0 - if f.vertical { 0.0 } else { f.opts.inset[0] }
+}
+
+/// The highest baseline that leaves room in frame `f` for the Rule Above of a paragraph whose first
+/// line opens a column, when Keep In Frame is on. `None` when nothing has to make room: at
+/// composition revision 1, and where the First Baseline Offset is Fixed, the rule moves instead.
+fn keep_rule_baseline(doc: &Document, f: &FrameSpec, pp: &ParaProps, line_no: usize, cur: &Cursor) -> Option<f64> {
+    let r = &pp.rule_above;
+    let opens = line_no == 0 && cur.last_baseline.is_none();
+    (opens && r.on && r.keep_in_frame && doc.composition_revision() >= 2 && f.opts.first_baseline != FirstBaseline::Fixed)
+        .then(|| frame_top(f) + r.offset + r.weight)
+        .filter(|b| b.is_finite())
 }
 
 fn forced_break_start(forced: bool, has_more_lines: bool, break_char: Option<char>) -> Option<StartParagraph> {
@@ -2624,6 +2661,8 @@ enum LinePlacement {
 }
 
 struct PositionLineInput<'a, 'font> {
+    /// See [`keep_rule_baseline`].
+    keep_baseline: Option<f64>,
     text: &'a str,
     frame: &'a FrameSpec,
     column: Rect,
@@ -2676,6 +2715,7 @@ struct LinePosition {
 
 fn position_line(input: PositionLineInput<'_, '_>) -> LinePosition {
     let PositionLineInput {
+        keep_baseline,
         text,
         frame: f,
         column: col,
@@ -2733,7 +2773,7 @@ fn position_line(input: PositionLineInput<'_, '_>) -> LinePosition {
         carry.drain(..=i);
     } else {
         carry.clear();
-        baseline = cur.next_baseline(f, col, advance, asc, tops, pp);
+        baseline = cur.next_baseline(f, col, advance, asc, tops, keep_baseline);
         if cur.last_baseline.is_some() {
             baseline += cur.last_reference - reference;
         }
@@ -2776,7 +2816,8 @@ fn position_line(input: PositionLineInput<'_, '_>) -> LinePosition {
             && matches!(f.opts.first_baseline, FirstBaseline::Ascent | FirstBaseline::EmboxHeight))
         .then(|| {
             let above = -reference_offset(designcraft_doc::cjk::CharacterAlignment::EmTop);
-            col.y0 + above.max(f.opts.first_baseline_min)
+            let start = col.y0 + above.max(f.opts.first_baseline_min);
+            keep_baseline.map_or(start, |keep| start.max(keep))
         })
         .filter(|b| b.is_finite());
         // A step so small that the column holds more steps than an f64 can count is no grid: the
@@ -3385,7 +3426,9 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
         // Estimate slots for the breaker with the paragraph's base leading.
         let (est_asc, est_band) = estimate_line_extent(f, &glyphs[g0..], base_chars, mark_leading, mark_chars, db, styles_tab);
         let est_tops = Tops { typo_ascent: est_asc, cap: est_asc * 0.72, xh: est_asc * 0.5, em: base_chars.size * 0.88 };
-        let est_first = estimate_first_baseline(&carry, carry_baseline, base_leading, cur.next_baseline(f, col, base_leading, est_asc, est_tops, pp));
+        let est_keep = keep_rule_baseline(doc, f, pp, line_no, cur);
+        let est_first =
+            estimate_first_baseline(&carry, carry_baseline, base_leading, cur.next_baseline(f, col, base_leading, est_asc, est_tops, est_keep));
         let est_jump = cur.jump(f, base_leading, est_asc, est_tops);
         let floor = base_chars.size * 1.5;
         // The pass's lines keep the minimum from its first beside the drop cap (see `position_line`).
@@ -3442,6 +3485,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
             // above ruby's room is already in `lead`).
             let line_lead = if cur.last_baseline.is_some() { lead + below } else { lead };
             let position = position_line(PositionLineInput {
+                keep_baseline: keep_rule_baseline(doc, f, pp, line_no, cur),
                 text: &story.text,
                 frame: f,
                 column: col,
@@ -4052,7 +4096,6 @@ fn shape_paragraph(input: ParagraphShapeInput<'_, '_>) -> ShapedParagraph {
         designcraft_doc::ListType::Bullets => pp.bullet_align,
         _ => pp.number_align,
     };
-    let para_box = ParaBox::of(doc, pp);
     let mut glyphs = sp.glyphs;
     if !pp.composer.japanese() {
         // Every IDML's root style carries a leading model and character alignment, which only
@@ -4093,6 +4136,12 @@ fn shape_paragraph(input: ParagraphShapeInput<'_, '_>) -> ShapedParagraph {
         designcraft_doc::Leading::Auto => mark_chars.size * pp.auto_leading,
         designcraft_doc::Leading::Points(v) => v,
     };
+    let box_typo = (doc.composition_revision() >= 2 && (pp.shading_on || pp.border_on)).then(|| {
+        let face = db.face(&mark_chars.font_family, &mark_chars.font_style);
+        let k = mark_chars.size * mark_chars.v_scale / face.upem;
+        (face.typo_ascent * k, face.typo_descent * k)
+    });
+    let para_box = ParaBox::of(doc, pp, box_typo);
     // The paragraph mark is a character of the last line: its leading counts there like any
     // other character's. It doesn't set the line's ascent or descent. A hidden or deleted
     // mark takes no room.
@@ -4233,16 +4282,11 @@ fn finish_paragraph(input: ParagraphFinishInput<'_>) -> ParagraphFinish {
             let r = &pp.rule_above;
             // The offset runs from the first line's baseline up to the rule's bottom edge.
             let y = bl - r.offset;
-            let col = ft
-                .lines
-                .iter()
-                .find(|l| l.para == pi && l.first_in_para)
-                .map(|l| if r.column_width { (l.x0, l.x1) } else { (l.x0, l.end_x) })
-                .unwrap_or((0.0, 0.0));
-            let (color, tint) = rule_color(r, above);
-            // Keep In Frame: not above the frame, as InDesign's (its top, not the text area's
-            // below the top inset).
-            let top = frames.get(fi).map_or(f64::NEG_INFINITY, |f| f.area.y0 - if f.vertical { 0.0 } else { f.opts.inset[0] });
+            let col = ft.lines.iter().find(|l| l.para == pi && l.first_in_para).map(|l| rule_ends(doc, r, l)).unwrap_or((0.0, 0.0));
+            let (color, tint) = rule_color(doc, r, above);
+            // Keep In Frame: not above the frame. The line has left room where it could
+            // ([`keep_rule_baseline`]); elsewhere the rule comes down over it.
+            let top = frames.get(fi).map_or(f64::NEG_INFINITY, frame_top);
             let y = if r.keep_in_frame && y - r.weight < top { top + r.weight } else { y };
             let rect = Rect::new(col.0 + r.left_indent, y - r.weight, col.1 - r.right_indent, y);
             ft.decos.extend(rule_decos(doc, r, rect, (color, tint), above).into_iter().map(|d| Deco {
@@ -4258,8 +4302,8 @@ fn finish_paragraph(input: ParagraphFinishInput<'_>) -> ParagraphFinish {
     {
         let r = &pp.rule_below;
         let y = l.baseline + r.offset;
-        let (x0, x1) = if r.column_width { (l.x0, l.x1) } else { (l.x0, l.end_x) };
-        let (color, tint) = rule_color(r, below);
+        let (x0, x1) = rule_ends(doc, r, l);
+        let (color, tint) = rule_color(doc, r, below);
         let rect = Rect::new(x0 + r.left_indent, y, x1 - r.right_indent, y + r.weight);
         ft.decos.extend(rule_decos(doc, r, rect, (color, tint), below).into_iter().map(|d| Deco {
             paras: Some(pi..pi + 1),
@@ -4310,6 +4354,19 @@ fn finish_paragraph(input: ParagraphFinishInput<'_>) -> ParagraphFinish {
         }
     }
     ParagraphFinish::Done(ends_split)
+}
+
+/// Where a line's text starts: its first visible glyph, past the indent. `None` for a line without
+/// one.
+fn text_start(l: &Line) -> Option<f64> {
+    l.glyphs.iter().filter(|g| g.visible).map(advance_start).reduce(f64::min).filter(|x| x.is_finite())
+}
+
+/// Where a glyph's advance starts: `x` is where it is drawn, `dx` after its pen position (CJK aki,
+/// ruby spacing), so the advance runs from `x - dx`.
+fn advance_start(g: &PlacedGlyph) -> f64 {
+    let pen = g.x - g.dx;
+    pen.min(pen + g.adv)
 }
 
 /// [`compose`] with an explicit font database, so tests can compose with their own fonts.
@@ -6055,11 +6112,14 @@ impl Cursor {
         Rect::new(col.x0, y0, col.x1, y1)
     }
     /// Baseline for the next line with leading `lead`, ascent `asc` and first baseline heights
-    /// `tops`.
-    fn next_baseline(&self, f: &FrameSpec, col: Rect, lead: f64, asc: f64, tops: Tops, _pp: &ParaProps) -> f64 {
+    /// `tops`; first in its column, not above `keep` ([`keep_rule_baseline`]).
+    fn next_baseline(&self, f: &FrameSpec, col: Rect, lead: f64, asc: f64, tops: Tops, keep: Option<f64>) -> f64 {
         match self.last_baseline {
             Some(b) => b + lead + self.pending,
-            None => col.y0 + first_baseline_offset(f, lead, asc, tops),
+            None => {
+                let first = col.y0 + first_baseline_offset(f, lead, asc, tops);
+                keep.map_or(first, |keep| first.max(keep))
+            }
         }
     }
     /// How the next line clears a Jump Object wrap: by whole leadings below the line above, or, first
@@ -8147,7 +8207,7 @@ fn rule_decos(doc: &Document, r: &designcraft_doc::Rule, rect: Rect, (color, tin
     let mut out = Vec::new();
     if !matches!(kind, StrokeType::Solid) && r.gap_color != designcraft_color::swatch::NONE && w > 0.0 && len > 0.0 {
         let gap = if r.gap_color == designcraft_doc::TEXT_COLOR { text.0.clone() } else { r.gap_color.clone() };
-        out.push(Deco { rect, color: gap, tint: r.gap_tint, ..Deco::default() });
+        out.push(Deco { rect, color: gap, tint: r.gap_tint, overprint: r.gap_overprint, ..Deco::default() });
     }
     let y = rect.center().y;
     let mut line = designcraft_geom::BezPath::new();
@@ -8181,7 +8241,7 @@ fn rule_decos(doc: &Document, r: &designcraft_doc::Rule, rect: Rect, (color, tin
         }
         (k, _) => k.outline(&line, w, 0.05),
     };
-    out.push(Deco { rect, color, tint, path, ..Deco::default() });
+    out.push(Deco { rect, color, tint, path, overprint: r.overprint, ..Deco::default() });
     out
 }
 

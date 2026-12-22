@@ -2,6 +2,8 @@ use super::*;
 use designcraft_doc::build::NewDocument;
 use designcraft_doc::{Fill, ParaFormat};
 
+mod para_overprint;
+
 #[test]
 fn eps_source_decodes_like_its_preview() {
     let source = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 20 10\n%%EOF\n";

@@ -39,7 +39,7 @@ use serde_json::{Value, json};
 /// Document › Footnote Options.
 pub(crate) const FOOTNOTE_OPTIONS: Form = Form::new(footnote_options).opens_at_width();
 /// Type › Paragraph Rules.
-pub(crate) const PARAGRAPH_RULES: Form = Form::new(paragraph_rules);
+pub(crate) const PARAGRAPH_RULES: Form = Form::new(paragraph_rules).footer(paragraph_rules_preview);
 /// Type › Justification.
 pub(crate) const JUSTIFICATION: Form = Form::new(justification);
 /// Type › Hyphenation Settings, with its live preview.
@@ -760,8 +760,17 @@ fn custom_marks(ui: &mut Ui, d: &mut Dialog, a: &Attrs, lang: &str, char_styles:
 
 fn paragraph_rules(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let current = d.fields.get("current").cloned().unwrap_or_default();
-    rules_form(app, ui, d, "", &current);
+    Stack::new().id_salt("paragraph_rules_dialog").fill_width().show(ui, |ui, _| {
+        rules_form(app, ui, d, "", &current);
+        if let Some(status) = d.fields.get("status").and_then(Value::as_str).map(str::to_owned) {
+            message(ui, crate::i18n::tr(&app.ui.language, &status), true);
+        }
+    });
     None
+}
+
+fn paragraph_rules_preview(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
+    super::paragraph_forms::preview_footer(app, ui, d, "Paragraph Rules");
 }
 
 /// Paragraph Rules (the dialog, and the Paragraph Style Options section): Rule Above or Rule Below, chosen at the top.
@@ -812,23 +821,66 @@ pub(crate) fn rules_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, prefix: &
             }
             check(ui, d, &a, "on", &tr("Rule On"), true);
         });
-        // Two columns of paired fields, as the native dialog's: Weight beside Type, Color beside Tint, Gap Color beside
-        // Gap Tint, Width beside Offset and Left beside Right Indent. Each column lines up its own labels.
-        Row::new().id_salt(("paragraph_rules_columns", which)).fill_width().gap(Gap::Section).show(ui, |ui, _| {
-            FieldGroup::new(tr("Paragraph Rules")).id_salt(("paragraph_rules_fields", which)).show(ui, |ui, _| {
-                field(ui, &tr("Weight:"), "weight", |ui| number(ui, d, &a, "weight", &tr("Weight:"), &Spec::real(0.0, 1000.0).unit("pt"), on));
+        // Rows of two columns of paired fields, as the native dialog's: Weight beside Type and Color beside Tint, Gap Color
+        // beside Gap Tint, Width beside Offset and Left beside Right Indent. Each overprint check box follows the colour
+        // and tint it is for.
+        Row::new().id_salt(("paragraph_rules_stroke", which)).fill_width().gap(Gap::Section).show(ui, |ui, _| {
+            FieldGroup::new(tr("Paragraph Rules")).id_salt(("paragraph_rules_stroke_color", which)).show(ui, |ui, _| {
+                field(ui, &tr("Weight:"), "weight", |ui| {
+                    number(ui, d, &a, "weight", &tr("Weight:"), &Spec::real(0.0, designcraft_doc::MAX_RULE_WEIGHT).unit("pt"), on);
+                });
                 field(ui, &tr("Color:"), "color", |ui| {
                     if let Some(picked) = swatch_choice(ui, d, &a, "color", &tr("Color:"), &colors, on) {
                         a.set(d, "color", picked);
                     }
                 });
-                // A solid rule has no gaps.
+            });
+            FieldGroup::new(tr("Paragraph Rules")).id_salt(("paragraph_rules_stroke_type", which)).show(ui, |ui, _| {
+                field(ui, &tr("Type:"), "type", |ui| {
+                    if let Some(picked) = select_at(ui, &a.field("type"), &tr("Type:"), &type_captions, type_at, None, on)
+                        && let Some(kind) = types.get(picked)
+                    {
+                        a.set(d, "type", serde_json::to_value(kind).unwrap_or_default());
+                    }
+                });
+                field(ui, &tr("Tint:"), "tint", |ui| {
+                    // These colours have no tint: the field reads 100% and the saved tint stays.
+                    let tinted = !a.get(d, "color").as_str().is_some_and(designcraft_doc::rule_color_ignores_tint);
+                    let shown = if tinted { tint(a.get(d, "tint")) } else { Some(1.0) };
+                    if let Some(Some(v)) =
+                        number_edit(ui, &a.field("tint"), &tr("Tint:"), shown, &Spec::whole(0.0, 100.0).scaled(100.0).unit("%"), on && tinted)
+                    {
+                        a.set(d, "tint", json!(v.clamp(0.0, 1.0)));
+                    }
+                });
+            });
+        });
+        check(ui, d, &a, "overprint", &tr("Overprint Stroke"), on);
+        // A solid rule has no gaps, and a rule with no gap colour has [None] there, as the rule is drawn.
+        let gap_painted = on && gaps && gap_color != designcraft_color::swatch::NONE;
+        Row::new().id_salt(("paragraph_rules_gap", which)).fill_width().gap(Gap::Section).show(ui, |ui, _| {
+            FieldGroup::new(tr("Paragraph Rules")).id_salt(("paragraph_rules_gap_color", which)).show(ui, |ui, _| {
                 field(ui, &tr("Gap Color:"), "gapColor", |ui| {
-                    // A rule with no gap colour has [None] there, as the rule is drawn.
                     if let Some(picked) = swatch_value(ui, &a.field("gapColor"), &tr("Gap Color:"), &swatches, &json!(gap_color), on && gaps) {
                         a.set(d, "gapColor", picked);
                     }
                 });
+            });
+            FieldGroup::new(tr("Paragraph Rules")).id_salt(("paragraph_rules_gap_tint", which)).show(ui, |ui, _| {
+                field(ui, &tr("Gap Tint:"), "gapTint", |ui| {
+                    // A full gap tint is left out of the rule's JSON: it reads 100%.
+                    let shown = Some(a.get(d, "gapTint").as_f64().unwrap_or(1.0));
+                    if let Some(Some(v)) =
+                        number_edit(ui, &a.field("gapTint"), &tr("Gap Tint:"), shown, &Spec::whole(0.0, 100.0).scaled(100.0).unit("%"), gap_painted)
+                    {
+                        a.set(d, "gapTint", json!(v.clamp(0.0, 1.0)));
+                    }
+                });
+            });
+        });
+        check(ui, d, &a, "gapOverprint", &tr("Overprint Gap"), gap_painted);
+        Row::new().id_salt(("paragraph_rules_place", which)).fill_width().gap(Gap::Section).show(ui, |ui, _| {
+            FieldGroup::new(tr("Paragraph Rules")).id_salt(("paragraph_rules_width", which)).show(ui, |ui, _| {
                 field(ui, &tr("Width:"), "columnWidth", |ui| {
                     let column = a.get(d, "columnWidth").as_bool().unwrap_or(true);
                     let at = Some(usize::from(!column));
@@ -839,32 +891,7 @@ pub(crate) fn rules_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, prefix: &
                 });
                 field(ui, &tr("Left Indent:"), "leftIndent", |ui| measure(ui, d, &a, "leftIndent", &tr("Left Indent:"), h_units, on));
             });
-            FieldGroup::new(tr("Paragraph Rules")).id_salt(("paragraph_rules_fields_paired", which)).show(ui, |ui, _| {
-                field(ui, &tr("Type:"), "type", |ui| {
-                    if let Some(picked) = select_at(ui, &a.field("type"), &tr("Type:"), &type_captions, type_at, None, on)
-                        && let Some(kind) = types.get(picked)
-                    {
-                        a.set(d, "type", serde_json::to_value(kind).unwrap_or_default());
-                    }
-                });
-                field(ui, &tr("Tint:"), "tint", |ui| {
-                    let shown = tint(a.get(d, "tint"));
-                    if let Some(Some(v)) =
-                        number_edit(ui, &a.field("tint"), &tr("Tint:"), shown, &Spec::whole(0.0, 100.0).scaled(100.0).unit("%"), on)
-                    {
-                        a.set(d, "tint", json!(v.clamp(0.0, 1.0)));
-                    }
-                });
-                field(ui, &tr("Gap Tint:"), "gapTint", |ui| {
-                    // A full gap tint is left out of the rule's JSON: it reads 100%.
-                    let shown = Some(a.get(d, "gapTint").as_f64().unwrap_or(1.0));
-                    let enabled = on && gaps && gap_color != designcraft_color::swatch::NONE;
-                    if let Some(Some(v)) =
-                        number_edit(ui, &a.field("gapTint"), &tr("Gap Tint:"), shown, &Spec::whole(0.0, 100.0).scaled(100.0).unit("%"), enabled)
-                    {
-                        a.set(d, "gapTint", json!(v.clamp(0.0, 1.0)));
-                    }
-                });
+            FieldGroup::new(tr("Paragraph Rules")).id_salt(("paragraph_rules_offset", which)).show(ui, |ui, _| {
                 field(ui, &tr("Offset:"), "offset", |ui| measure(ui, d, &a, "offset", &tr("Offset:"), v_units, on));
                 field(ui, &tr("Right Indent:"), "rightIndent", |ui| measure(ui, d, &a, "rightIndent", &tr("Right Indent:"), h_units, on));
             });
