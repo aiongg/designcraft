@@ -371,7 +371,7 @@ pub fn ink_list(doc: &Document) -> Vec<DocInk> {
     let mut colors: Vec<(usize, Color)> = Vec::new();
     let mut out: Vec<DocInk> = Vec::with_capacity(rows.len());
     for (row, (slot, sequence)) in rows.into_iter().zip(slots.iter().zip(trap_sequence(&slots))) {
-        let settings = doc.inks.settings(row.name).cloned().unwrap_or_else(|| InkSettings::named(row.name));
+        let settings = doc.ink_settings(row.name);
         let default = match (row.kind, row.spot) {
             (InkKind::Process(p), _) => Some(p.neutral_density()),
             (_, Some((id, color))) => Some(spot_density(&set, id, color, cms.get_or_insert_with(printing_cms))),
@@ -389,7 +389,7 @@ pub fn ink_list(doc: &Document) -> Vec<DocInk> {
             plate: row.plate,
             alias: row.spot.and_then(|(id, _)| alias_name(doc, &aliases, id)),
             to_process: row.spot.is_some() && doc.inks.to_process.iter().any(|n| n == row.name),
-            varnish: row.spot.is_some() && doc.is_varnish(row.name),
+            varnish: row.spot.is_some() && settings.varnish,
             duplicates: Vec::new(),
             more_duplicates: 0,
             ink_type: settings.resolved_ink_type(),

@@ -4,7 +4,6 @@ use craft_idml::model::{
     ColorDefinition, ColorGroupDefinition, ColorGroupMember, GradientDefinition, GradientStopDefinition, GraphicPart, InkDefinition,
     StrokeDefinition, TintDefinition,
 };
-use designcraft_doc::InkSettings;
 use designcraft_doc::inks::{TrapSlot, trap_sequence};
 
 /// A stored setting to its three decimals, without the noise of widening the `f32`.
@@ -65,14 +64,14 @@ impl<'a> Ex<'a> {
     /// and trap order. `density` is the default neutral density.
     fn ink_definition(&self, name: &str, process: bool, density: f32) -> InkDefinition {
         let inks = &self.d.inks;
-        let settings = inks.settings(name).cloned().unwrap_or_else(|| InkSettings::named(name));
+        let settings = self.d.ink_settings(name);
         let frequency = settings.resolved_frequency();
         // Beside a frequency of its own, an ink's default angle is one it prints with, so it is written too.
         let screened = settings.angle.is_some() || frequency.is_some();
         let angle = if screened { settings.resolved_angle() } else { crate::unset_angle(process.then_some(name)) };
         let ink_type = settings.resolved_ink_type();
         // Neither a process ink nor a varnish, which prints on its own plate whatever its other settings say.
-        let converts = !process && !self.d.is_varnish(name);
+        let converts = !process && !settings.varnish;
         let alias = inks
             .aliases
             .iter()

@@ -486,7 +486,7 @@ pub(crate) fn pdf_report(
 
 /// [`pdf_report`] of `doc` with its inks as they are, whatever `allSpotsToProcess` says, and with
 /// `adjust` applied to the options read from `p`: what File › Print sets that Export PDF has no key
-/// for. A print job settles its inks itself: composite CMYK converts every spot.
+/// for. A print job settles its inks itself: composite CMYK converts every spot but a varnish.
 pub(crate) fn pdf_report_with(
     s: &Session,
     doc: &designcraft_doc::Document,
