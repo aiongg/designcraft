@@ -31,7 +31,7 @@ const WORKING_PROFILE: &str = "workingProfile";
 const EMBED_WORKING: &str = "embedWorking";
 const ON_OPEN: &str = "onOpen";
 const LAYERS: &str = "layers";
-const NON_PRINTING: &str = "nonPrinting";
+const NON_PRINTING: &str = "includeNonPrinting";
 const PASTEBOARD: &str = "pasteboard";
 /// The options the dialog sets.
 const OPTIONS: [&str; 6] = [WORKING_PROFILE, EMBED_WORKING, ON_OPEN, LAYERS, NON_PRINTING, PASTEBOARD];
@@ -78,7 +78,7 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let listed = presets::names::<PreflightProfile>(&app.session);
     let profiles: Vec<Entry<String>> =
         listed.into_iter().filter(|l| l.source != Source::Document).map(|l| Entry::new(l.name.clone(), l.name)).collect();
-    let layers = [("all", "All Layers"), ("visible", "Visible Layers"), ("visiblePrintable", "Visible & Printable Layers")]
+    let layers = [("all", "All Layers"), ("visible", "Visible Layers"), ("visibleAndPrintable", "Visible & Printable Layers")]
         .map(|(id, label)| Entry::new(id.to_owned(), tr(label)));
     Stack::new().id_salt("preflight_options").fill_width().show(ui, |ui, _| {
         select(ui, d, WORKING_PROFILE, tr("Working Profile:"), &profiles);

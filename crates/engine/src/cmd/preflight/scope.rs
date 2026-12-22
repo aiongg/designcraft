@@ -19,7 +19,7 @@ pub enum Layers {
     All,
     Visible,
     #[default]
-    VisiblePrintable,
+    VisibleAndPrintable,
 }
 
 /// The default is what prints: visible and printable layers, no nonprinting objects, no
@@ -44,7 +44,7 @@ impl Scope {
         match self.layers {
             Layers::All => false,
             Layers::Visible => !layer.visible,
-            Layers::VisiblePrintable => !(layer.visible && layer.printable),
+            Layers::VisibleAndPrintable => !(layer.visible && layer.printable),
         }
     }
 }

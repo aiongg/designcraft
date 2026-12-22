@@ -40,7 +40,7 @@ const PROFILES: &str = "profiles";
 const PROFILE: &str = "profile";
 /// The options of `book.preflight` the Include group sets.
 const LAYERS: &str = "layers";
-const NON_PRINTING: &str = "nonPrinting";
+const NON_PRINTING: &str = "includeNonPrinting";
 const PASTEBOARD: &str = "pasteboard";
 const INCLUDE: [&str; 3] = [LAYERS, NON_PRINTING, PASTEBOARD];
 const REPORT: &str = "report";
@@ -151,7 +151,7 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let listed = presets::names::<PreflightProfile>(&app.session);
     let profiles: Vec<Entry<String>> =
         listed.into_iter().filter(|l| l.source != Source::Document).map(|l| Entry::new(l.name.clone(), l.name)).collect();
-    let layers = [("all", "All Layers"), ("visible", "Visible Layers"), ("visiblePrintable", "Visible & Printable Layers")]
+    let layers = [("all", "All Layers"), ("visible", "Visible Layers"), ("visibleAndPrintable", "Visible & Printable Layers")]
         .map(|(id, label)| Entry::new(id.to_owned(), tr(label)));
     let formats = [("txt".to_owned(), tr("Text")), ("pdf".to_owned(), "PDF".to_owned())];
     let any_selected = d.fields.get(DOCUMENTS).and_then(Value::as_array).is_some_and(|list| !list.is_empty());
