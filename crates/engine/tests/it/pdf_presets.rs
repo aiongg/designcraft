@@ -111,6 +111,57 @@ fn books_and_packages_take_a_saved_preset() {
     assert!(bytes.windows(b"PDF/X-4".len()).any(|w| w == b"PDF/X-4"), "the package's PDF has the preset's standard");
 }
 
+/// Every built-in preset without a standard exports a book whose chapters merge. What a merged file can't keep of a
+/// preset is left out and named, and hidden layers with it, which would show without PDF layers. The same option in the
+/// call is refused.
+#[test]
+fn a_merged_book_takes_presets_without_what_it_cannot_keep() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new();
+    run(&mut s, "book.new", json!({"path": dir.path().join("book.dcbook")}));
+    for name in ["a.designcraft", "b.designcraft"] {
+        let path = dir.path().join(name);
+        run(&mut s, "file.new", json!({}));
+        run(&mut s, "file.saveAs", json!({"path": path}));
+        run(&mut s, "file.close", json!({}));
+        run(&mut s, "book.add", json!({"path": path}));
+    }
+    let list = run(&mut s, "preset.list", json!({"kind": KIND, "settings": true}));
+    let plain = |p: &&Value| p["settings"]["standard"].as_str().is_none_or(|x| x == "none");
+    for p in list.as_array().unwrap().iter().filter(plain) {
+        run(&mut s, "book.exportPdf", json!({"preset": p["name"]}));
+    }
+
+    save(&mut s, "Proof", &json!({"fastWebView": true, "compatibility": "1.5", "createLayers": true, "exportLayers": "all", "bleed": true}));
+    let named = |s: &mut Session, p: Value| -> Vec<bool> {
+        let warnings = run(s, "book.exportPdf", p)["warnings"].to_string();
+        ["fastWebView", "compatibility", "createLayers", "exportLayers", "bleed"].map(|key| warnings.contains(key)).to_vec()
+    };
+    assert_eq!(named(&mut s, json!({"preset": "Proof"})), [true, true, true, true, false]);
+    assert_eq!(named(&mut s, json!({"preset": "Proof", "fastWebView": false})), [false, true, true, true, false], "the call turned it off");
+    assert!(refusal(&mut s, "book.exportPdf", json!({"preset": "Proof", "thumbnails": true})).contains("thumbnails"));
+}
+
+/// A password in the settings `preset.save` is given is refused by its key, whatever it is in: before the settings
+/// are read, whose refusals could repeat it.
+#[test]
+fn a_refused_save_repeats_no_password() {
+    let mut s = session();
+    for settings in [
+        json!({"output": [{"openPassword": "tiger"}]}),
+        json!({"compression": {"color": {"openPassword": "tiger"}}}),
+        json!({"compatibility": {"openPassword": "tiger"}}),
+        json!({"later": {"openPassword": ["tiger"]}}),
+        json!({"userPassword": "tiger", "standard": "x9"}),
+        json!({"encryptionKey": "tiger"}),
+    ] {
+        let e = refusal(&mut s, "preset.save", json!({"kind": KIND, "name": "Bad", "settings": settings}));
+        assert!(!e.contains("tiger") && ["assword`", "encryptionKey`"].iter().any(|key| e.contains(key)), "{settings}: {e}");
+    }
+    let e = refusal(&mut s, "preset.save", json!({"kind": KIND, "name": "Bad", "settings": "tiger"}));
+    assert!(!e.contains("tiger") && e.contains("settings"), "{e}");
+}
+
 /// `preset.save` refuses what is chosen for one job, what the export refuses and an option it
 /// doesn't know, by name. A preset file from elsewhere loses its passwords and job options, and
 /// the import says so; what is written holds no password.
@@ -132,10 +183,11 @@ fn a_preset_keeps_no_password_and_no_job_option() {
     let file = json!({
         "format": KIND, "version": 1, "bleed": true, "pages": "2", "security": {"openPassword": "tiger"},
         "output": {"registry": "http://www.color.org", "Password": "tiger"}, "userPassword": "tiger", "later": [{"PASSWORDS": ["tiger"], "b": 1}],
+        "marks": {"crop": true, "encryptionKey": "tiger"}, "permissionBits": "tiger",
     });
     let r = import(&mut s, "Client.json", &file.to_string()).unwrap();
     let notes = r["converted"][0]["notes"].to_string();
-    for key in ["pages", "security", "output", "userPassword", "later"] {
+    for key in ["pages", "security", "output", "userPassword", "later", "marks", "permissionBits"] {
         assert!(notes.contains(key), "{key} is named: {notes}");
     }
     let kept = settings(&mut s, "Client");
@@ -194,7 +246,7 @@ fn a_preset_from_a_newer_version_is_used_without_what_is_new() {
     run(&mut s, "preset.duplicate", json!({"kind": KIND, "name": "Newer"}));
 
     let e = refusal(&mut s, "file.exportPdf", json!({"preset": "Refused"}));
-    assert!(e.contains("x9") && e.contains("Refused"), "{e}");
+    assert!(e.contains("standard") && e.contains("Refused"), "{e}");
     export(&mut s, json!({"preset": "Refused", "standard": "none"}));
 }
 
@@ -233,6 +285,59 @@ fn names_that_mean_something_else_are_refused() {
         let copy = run(&mut s, "preset.duplicate", json!({"kind": KIND, "name": name}))["name"].as_str().unwrap().to_owned();
         assert_eq!(settings(&mut s, &copy), settings(&mut s, &name), "{name} as {copy}");
     }
+}
+
+/// `file.print` takes `[Default]` as the built-in, whatever the user saved under that name: an export's settings.
+#[test]
+fn a_print_with_the_default_preset_uses_the_built_in() {
+    let mut s = session();
+    save(&mut s, "[Default]", &json!({"fastWebView": true, "bleed": true}));
+    run(&mut s, "file.print", json!({"printer": "Office", "preset": "[Default]", "dryRun": true}));
+    assert!(refusal(&mut s, "file.print", json!({"printer": "Office", "preset": "Nowhere", "dryRun": true})).contains("[Default]"));
+}
+
+/// A file no preset can be named after gives a preset with a near name, counted as renamed; the marks that turn text
+/// around are in neither the name nor the description. A file takes no built-in's place, not even that of `[Default]`,
+/// which the user may.
+#[test]
+fn a_file_name_no_preset_can_have_gives_a_near_one() {
+    let mut s = session();
+    let long = "x".repeat(255);
+    for stem in [&long[..101], long.as_str(), "Client <A>", "Client \"A\"", "CON", "Shop."] {
+        let r = import(&mut s, &format!("{stem}.joboptions"), PROVIDER).unwrap();
+        assert_eq!((&r["renamed"][0]["from"], &r["added"]), (&json!(stem), &json!([])), "{r}");
+        let to = r["renamed"][0]["to"].as_str().unwrap();
+        assert!(to.chars().take(2).eq(stem.chars().take(2)), "{stem} as {to}");
+        assert_eq!(r["converted"][0]["name"], to);
+        settings(&mut s, to);
+    }
+
+    let r = import(&mut s, "Press\u{202e}FDP\u{200f}.joboptions", PROVIDER).unwrap();
+    assert_eq!(r["added"], json!(["PressFDP"]), "{r}");
+    assert!(settings(&mut s, "PressFDP")["description"].as_str().unwrap().contains("PressFDP.joboptions"));
+
+    for on_conflict in ["rename", "replace"] {
+        let base64 = designcraft_engine::cmd::base64_encode(PROVIDER.as_bytes());
+        let p = json!({"kind": KIND, "name": "[Default].joboptions", "base64": base64, "onConflict": on_conflict});
+        assert_eq!(run(&mut s, "preset.import", p)["renamed"].as_array().map(Vec::len), Some(1));
+        assert_eq!(settings(&mut s, "[Default]"), json!({}), "{on_conflict}");
+    }
+}
+
+/// A flattener preset the file names is looked up by a name one can have here: "High Resolution" is kept for the
+/// built-in, so the file's own of that name is another.
+#[test]
+fn a_flattener_preset_of_a_reserved_name_is_another_one() {
+    let mut s = session();
+    let file = |name: &str| format!("<< /PDFX1aCheck true /FlattenerPreset << /PresetSelector /UseName /PresetName ({name}) >> >>");
+    import(&mut s, "Reserved.joboptions", &file("High Resolution")).unwrap();
+    let name = settings(&mut s, "Reserved")["flatten"].as_str().unwrap().to_owned();
+    assert!(refusal(&mut s, "file.exportPdf", json!({"preset": "Reserved"})).contains(&name));
+    run(&mut s, "preset.save", json!({"kind": "flattener", "name": name, "settings": {}}));
+    export(&mut s, json!({"preset": "Reserved"}));
+
+    import(&mut s, "Built in.joboptions", &file("[High Resolution]")).unwrap();
+    export(&mut s, json!({"preset": "Built in"}));
 }
 
 /// A print provider's file, made for this test.

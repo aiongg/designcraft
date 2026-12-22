@@ -12,8 +12,9 @@ use designcraft_doc::{Document, OutputKind, OutputParams};
 use serde_json::{Map, Value};
 
 use super::pdf::{check_pdf_options, without_nulls};
-use super::presets::{DESCRIPTION, find, not_available, pdf_preset, preset_names, unknown_preset};
+use super::presets::{DESCRIPTION, built_in_settings, find, not_available, preset_names, unknown_preset};
 use super::{EngineError, Result, Session, bad};
+use crate::cmd::book::unmergeable;
 use crate::presets::Source;
 
 /// The `file.exportPdf` keys a document or preset keeps.
@@ -192,6 +193,8 @@ pub(crate) struct PresetUse {
     pub source: Source,
     /// The preset's options that this build doesn't have.
     pub ignored: Vec<String>,
+    /// The preset's options that merged pages of several chapters can't keep.
+    pub unmerged: Vec<&'static str>,
 }
 
 impl PresetUse {
@@ -200,7 +203,7 @@ impl PresetUse {
     pub(crate) fn report(&self, result: &mut Value) {
         let Some(result) = result.as_object_mut() else { return };
         result.insert("preset".into(), self.value());
-        if self.ignored.is_empty() {
+        if self.warnings().next().is_none() {
             return;
         }
         if let Value::Array(warnings) = result.entry("warnings").or_insert_with(|| Value::Array(Vec::new())) {
@@ -214,7 +217,9 @@ impl PresetUse {
     }
 
     pub(crate) fn warnings(&self) -> impl Iterator<Item = String> + '_ {
-        self.ignored.iter().map(|k| format!("preset option `{k}` isn't available in this version"))
+        let ignored = self.ignored.iter().map(|k| format!("preset option `{k}` isn't available in this version"));
+        let unmerged = self.unmerged.iter().map(|k| format!("preset option `{k}` was left out: pages merged from several chapters can't keep it"));
+        ignored.chain(unmerged)
     }
 }
 
@@ -303,36 +308,48 @@ fn page_numbering_in(doc: &Document, id: &str, p: &Value) -> Result<Value> {
 }
 
 /// `book.exportPdf`'s parameters for `p`, see [`effective_params_with`]. When its pages merge several chapters
-/// (`merges`), a preset's `tagged` is left out and a preset that sets a standard is refused unless `p` gives
-/// `standard`, as the Export PDF dialog does for a book: a merged file keeps neither. Keys `p` gives itself are left to
-/// the merge refusal.
+/// (`merges`), a preset's options that a merged file can't keep ([`unmergeable`]) are left out, with a warning unless `p`
+/// gives the key itself, and a preset that sets a standard is refused unless `p` gives `standard`. Keys `p` gives are left
+/// to the merge refusal.
 pub(crate) fn book_params(s: &Session, p: &Value, merges: bool) -> Result<Resolved> {
     const ID: &str = "book.exportPdf";
-    resolve(Stored::Book(s), ID, OutputKind::PdfExport, p, |name, base| {
+    resolve(Stored::Book(s), ID, OutputKind::PdfExport, p, |preset, base| {
         if !merges {
             return Ok(());
         }
-        base.remove("tagged");
-        match base.get("standard").and_then(Value::as_str) {
-            Some(standard) if standard != "none" && p.get("standard").is_none() => Err(bad(
+        let mut lost = unmergeable(&Value::Object(base.clone()));
+        if lost.contains(&"standard") && p.get("standard").is_none() {
+            let standard = base.get("standard").and_then(Value::as_str).unwrap_or_default();
+            return Err(bad(
                 ID,
                 format!(
-                    "preset `{name}` sets standard `{standard}`, which pages merged from several chapters can't keep: export pages of one chapter, or give `standard: \"none\"`"
+                    "preset `{}` sets standard `{standard}`, which pages merged from several chapters can't keep: export pages of one chapter, or give `standard: \"none\"`",
+                    preset.name
                 ),
-            )),
-            _ => Ok(()),
+            ));
         }
+        // Without PDF layers to hide them in, hidden layers would show on the pages.
+        if lost.contains(&"createLayers") && base.get("exportLayers").and_then(Value::as_str) == Some("all") {
+            lost.push("exportLayers");
+        }
+        // `p` gives a standard of its own, which the merge refusal judges.
+        lost.retain(|key| *key != "standard");
+        for key in &lost {
+            base.remove(*key);
+        }
+        lost.retain(|key| p.get(key).is_none());
+        preset.unmerged = lost;
+        Ok(())
     })
 }
 
-/// [`effective_params_with`], with `adjust` applied to a preset's settings (named as given) before `p`'s keys merge
-/// over them.
+/// [`effective_params_with`], with `adjust` applied to a preset's settings before `p`'s keys merge over them.
 fn resolve(
     stored: Stored<'_>,
     id: &str,
     kind: OutputKind,
     p: &Value,
-    adjust: impl FnOnce(&str, &mut Map<String, Value>) -> Result<()>,
+    adjust: impl FnOnce(&mut PresetUse, &mut Map<String, Value>) -> Result<()>,
 ) -> Result<Resolved> {
     let as_given = || Ok(Resolved { params: p.clone(), preset: None });
     let Value::Object(given) = p else { return as_given() };
@@ -352,12 +369,12 @@ fn resolve(
     let mut used = None;
     let mut merged = match (preset, use_document) {
         (Some(_), true) => return Err(bad(id, "choose `preset` or `useDocumentSettings`, not both")),
-        (Some((preset, settings)), false) => {
+        (Some((mut preset, settings)), false) => {
             let mut base = match preset.source {
                 Source::BuiltIn => settings,
                 _ => stored_base(stored.session(), kind, id, &settings, given, &format!("the PDF preset `{}`", preset.name))?,
             };
-            adjust(&preset.name, &mut base)?;
+            adjust(&mut preset, &mut base)?;
             used = Some(preset);
             base
         }
@@ -382,14 +399,14 @@ fn resolve(
 /// presets are for exports: they hold options a print doesn't take.
 fn preset_settings(s: &Session, id: &str, kind: OutputKind, name: &str) -> Result<(PresetUse, Map<String, Value>)> {
     if kind == OutputKind::Print {
-        let settings = pdf_preset(name).ok_or_else(|| bad(id, format!("unknown PDF preset `{name}` (one of {})", preset_names())))?;
-        return Ok((PresetUse { name: name.to_owned(), source: Source::BuiltIn, ignored: Vec::new() }, settings.0));
+        let settings = built_in_settings(name).ok_or_else(|| bad(id, format!("unknown PDF preset `{name}` (one of {})", preset_names())))?;
+        return Ok((PresetUse { name: name.to_owned(), source: Source::BuiltIn, ignored: Vec::new(), unmerged: Vec::new() }, settings.0));
     }
     let (name, source, mut settings) = find(s, name).ok_or_else(|| bad(id, unknown_preset(s, name)))?;
     settings.0.remove(DESCRIPTION);
     let ignored = not_available(&settings.0);
     settings.0.retain(|k, _| !ignored.contains(k));
-    Ok((PresetUse { name, source, ignored }, settings.0))
+    Ok((PresetUse { name, source, ignored, unmerged: Vec::new() }, settings.0))
 }
 
 /// The settings `stored` in `origin`, as the base `given`'s keys merge over. A stored value

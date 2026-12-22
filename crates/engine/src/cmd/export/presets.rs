@@ -7,7 +7,7 @@
 
 use designcraft_color::cms::{SRGB, profiles};
 use designcraft_doc::presets::same_name;
-use designcraft_doc::{OutputKind, OutputParams, PdfExportOutput};
+use designcraft_doc::{FlattenerSettings, OutputKind, OutputParams, PdfExportOutput};
 use designcraft_pdf::joboptions;
 use serde_json::{Map, Value, json};
 
@@ -168,9 +168,14 @@ pub fn pdf_preset(name: &str) -> Option<OutputParams> {
     built_in(name).map(Preset::params)
 }
 
+/// The parameters of the built-in preset `name`, [`DEFAULT_PRESET`] included, whatever the user saved under that name.
+pub(super) fn built_in_settings(name: &str) -> Option<OutputParams> {
+    pdf_preset(name).or_else(|| same_name(name.trim(), DEFAULT_PRESET).then(OutputParams::default))
+}
+
 /// The names of the built-in presets, for a refusal.
 pub(super) fn preset_names() -> String {
-    PRESETS.iter().map(|p| p.name).collect::<Vec<_>>().join(", ")
+    std::iter::once(DEFAULT_PRESET).chain(PRESETS.iter().map(|p| p.name)).collect::<Vec<_>>().join(", ")
 }
 
 /// `file.pdfPresets`: `{presets: [{name, settings}]}`.
@@ -200,7 +205,7 @@ pub fn find(s: &Session, name: &str) -> Option<(String, Source, OutputParams)> {
 pub(super) fn unknown_preset(s: &Session, name: &str) -> String {
     let saved: Vec<String> = presets::saved::<PdfExportOutput>(s).into_iter().map(|(name, _)| name).collect();
     let saved = if saved.is_empty() { String::new() } else { format!("; saved: {}", saved.join(", ")) };
-    format!("unknown PDF preset `{name}` (built-in: {DEFAULT_PRESET}, {}{saved})", preset_names())
+    format!("unknown PDF preset `{name}` (built-in: {}{saved})", preset_names())
 }
 
 /// How many settings `m` has that this build knows: the values at the ends of its objects.
@@ -211,17 +216,27 @@ pub(super) fn count(m: &Map<String, Value>) -> usize {
     m.iter().filter(|(k, _)| PDF_KEYS.contains(&k.as_str())).map(|(_, v)| ends(v)).sum()
 }
 
-/// Whether a key names a password, whatever it is in.
-fn secret(key: &str) -> bool {
-    key.to_lowercase().contains("password")
+/// Where `m` first has a member about passwords or permissions ([`joboptions::is_security`]), at any depth, as
+/// `output.openPassword` names it.
+fn secret_in(m: &Map<String, Value>) -> Option<String> {
+    fn inside(v: &Value) -> Option<String> {
+        match v {
+            Value::Object(m) => secret_in(m),
+            Value::Array(a) => a.iter().find_map(inside),
+            _ => None,
+        }
+    }
+    m.iter()
+        .filter(|(_, v)| !v.is_null())
+        .find_map(|(k, v)| if joboptions::is_security(k) { Some(k.clone()) } else { inside(v).map(|inner| format!("{k}.{inner}")) })
 }
 
-/// Takes out of `v`, at any depth, every member that names a password. Whether there was one.
+/// Takes out of `v`, at any depth, every member about passwords or permissions. Whether there was one.
 fn without_secrets(v: &mut Value) -> bool {
     match v {
         Value::Object(m) => {
             let before = m.len();
-            m.retain(|k, _| !secret(k));
+            m.retain(|k, _| !joboptions::is_security(k));
             let mut found = m.len() < before;
             for v in m.values_mut() {
                 found |= without_secrets(v);
@@ -233,13 +248,13 @@ fn without_secrets(v: &mut Value) -> bool {
     }
 }
 
-/// Takes out of `m` what no preset keeps: what is chosen per job, passwords, and empty members.
+/// Takes out of `m` what no preset keeps: what is chosen per job, passwords and permissions, and empty members.
 /// Returns the keys it took something out of.
 fn leave_out(m: &mut Map<String, Value>) -> Vec<String> {
     let mut out = Vec::new();
     let mut kept = Map::new();
     for (k, mut v) in std::mem::take(m) {
-        let taken = per_job(OutputKind::PdfExport, &k) || secret(&k);
+        let taken = per_job(OutputKind::PdfExport, &k) || joboptions::is_security(&k);
         if taken || without_secrets(&mut v) {
             out.push(k.clone());
         }
@@ -349,6 +364,10 @@ impl PresetKind for PdfExportOutput {
     }
 
     fn check_new(&self, s: &Session) -> std::result::Result<(), String> {
+        // Before anything reads the settings: no message may repeat a password.
+        if let Some(key) = secret_in(&self.0.0) {
+            return Err(format!("`{key}`: a preset keeps no passwords and no permissions"));
+        }
         check_settings(s, &self.0.0, Unknown::Refuse)
     }
 
@@ -374,6 +393,14 @@ impl PresetKind for PdfExportOutput {
         let applied = count(&settings);
         if applied == 0 {
             return Err(format!("`{file_name}` has no PDF export settings"));
+        }
+        // A flattener preset is looked up by the name it would have here.
+        if let Some(Value::String(name)) = settings.get_mut("flatten")
+            && crate::flattener::builtin(name).is_none()
+            && let Some(kept) = presets::keepable_name::<FlattenerSettings>(name).filter(|kept| kept != name)
+        {
+            notes.push(format!("FlattenerPreset: no preset here can have the name it gives, {kept} is used"));
+            *name = kept;
         }
         notes.extend(missing_notes(s, &settings));
         settings.insert(DESCRIPTION.to_owned(), json!(origin(file_name, &notes)));

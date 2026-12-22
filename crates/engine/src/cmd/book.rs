@@ -799,12 +799,12 @@ mod manifest_tests;
 #[path = "book/member_tests.rs"]
 mod member_tests;
 
-/// `book.exportPdf` options a merge of several chapters would silently lose.
-fn refuse_unmergeable(p: &Value) -> Result<()> {
+/// The options `p` asks for that a merge of several chapters can't keep, by name.
+pub(crate) fn unmergeable(p: &Value) -> Vec<&'static str> {
     let on = |k: &str| p.get(k).and_then(Value::as_bool) == Some(true);
     let given = |k: &str| p.get(k).is_some_and(|v| !v.is_null());
     let standard = str_param(p, "standard").and_then(designcraft_pdf::Standard::parse).unwrap_or_default();
-    let lost = [
+    [
         ("standard", standard != designcraft_pdf::Standard::None),
         // Merging writes PDF 1.7.
         ("compatibility", given("compatibility") && str_param(p, "compatibility") != Some("1.7")),
@@ -822,9 +822,16 @@ fn refuse_unmergeable(p: &Value) -> Result<()> {
         ("fullScreen", on("fullScreen")),
         ("bookmarksPanel", on("bookmarksPanel")),
         ("advanceSeconds", p.get("advanceSeconds").and_then(Value::as_f64).is_some_and(|s| s > 0.0)),
-    ];
-    match lost.iter().find(|l| l.1) {
-        Some((name, _)) => Err(bad("book.exportPdf", format!("`{name}` isn't supported when pages of several chapters are merged"))),
+    ]
+    .into_iter()
+    .filter_map(|(name, asked)| asked.then_some(name))
+    .collect()
+}
+
+/// Refuses `book.exportPdf` options a merge of several chapters would silently lose.
+fn refuse_unmergeable(p: &Value) -> Result<()> {
+    match unmergeable(p).first() {
+        Some(name) => Err(bad("book.exportPdf", format!("`{name}` isn't supported when pages of several chapters are merged"))),
         None => Ok(()),
     }
 }
@@ -1846,7 +1853,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 Err(EngineError::Other("books need a file system".into()))
             }
         }),
-        cmd!(noundo "book.exportPdf", "Export Book to PDF…", [], None, "{path?, pages?: \"1-3,5\" or [n] (counted through the book, in book order), pageNumbering?: absolute (section is refused: a book has no single set of sections), preset?: name (a PDF export preset, built in or saved, as file.exportPdf; when pages of several chapters are merged, its tagging is left out and a preset with a standard is refused unless standard is given; useDocumentSettings is refused: a book has no single document's settings), …the options of file.exportPdf (bleed, marks, spreads, flatten, ignoreSpreadOverrides (for the spreads of every document), compressImages, title; standard, compatibility, tagged, createLayers, thumbnails, fastWebView, security, media, author, created, view, pageLayout, fullScreen, bookmarksPanel and advanceSeconds only when the pages come from one chapter; separateFiles, dryRun and onStandardFailure are refused)} — every document in order as one PDF; refused while numberingNeedsUpdate is set (reordered, or an Entire Book table of contents not yet saved: Update Numbering or save it first) and while the Book has an Entire Book table of contents that is out of date, see book.tocFreshness → {path, bytes, pages, skippedHidden? (pages on hidden spreads, left out unless includeHiddenSpreads), warnings, missingLinks: as file.exportPdf, each with its document, flattening: {chapters: [{document, …the flattening of file.exportPdf, its pages and spreads counted in the chapter}]}, preset: as file.exportPdf (with `preset`)} (no path: {base64, …})", has_book, |s, p| {
+        cmd!(noundo "book.exportPdf", "Export Book to PDF…", [], None, "{path?, pages?: \"1-3,5\" or [n] (counted through the book, in book order), pageNumbering?: absolute (section is refused: a book has no single set of sections), preset?: name (a PDF export preset, built in or saved, as file.exportPdf; when pages of several chapters are merged, what they can't keep of it, listed below, is left out with a warning, and a preset with a standard is refused unless standard is given; useDocumentSettings is refused: a book has no single document's settings), …the options of file.exportPdf (bleed, marks, spreads, flatten, ignoreSpreadOverrides (for the spreads of every document), compressImages, title; standard, compatibility, tagged, createLayers, thumbnails, fastWebView, security, media, author, created, view, pageLayout, fullScreen, bookmarksPanel and advanceSeconds only when the pages come from one chapter; separateFiles, dryRun and onStandardFailure are refused)} — every document in order as one PDF; refused while numberingNeedsUpdate is set (reordered, or an Entire Book table of contents not yet saved: Update Numbering or save it first) and while the Book has an Entire Book table of contents that is out of date, see book.tocFreshness → {path, bytes, pages, skippedHidden? (pages on hidden spreads, left out unless includeHiddenSpreads), warnings, missingLinks: as file.exportPdf, each with its document, flattening: {chapters: [{document, …the flattening of file.exportPdf, its pages and spreads counted in the chapter}]}, preset: as file.exportPdf (with `preset`)} (no path: {base64, …})", has_book, |s, p| {
             let b = s.book.as_ref().ok_or_else(no_book)?;
             // Chapters numbered in an old order print wrong page numbers, with or without a table of contents.
             if b.numbering_needs_update {
