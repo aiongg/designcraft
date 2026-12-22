@@ -31,6 +31,7 @@ pub mod sample;
 pub mod script;
 pub mod separations;
 mod tooling;
+pub mod trapping;
 
 use std::sync::Arc;
 

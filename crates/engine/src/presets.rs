@@ -27,6 +27,7 @@ use craft_host::{MemorySections, SectionStore};
 use craft_settings::presets::PRESETS_DIR;
 use craft_settings::presets::{MAX_FILE_BYTES, MAX_NAME_CHARS, PresetFolder, PresetFolderError};
 use designcraft_color::cms::ColorSettings;
+use designcraft_doc::Document;
 use designcraft_doc::build::NewDocument;
 use designcraft_doc::presets::{PresetEntry, same_name};
 use serde::de::DeserializeOwned;
@@ -35,6 +36,7 @@ use serde_json::Value;
 
 use crate::cmd::bad;
 use crate::cmd::export_batch::ExportJob;
+use crate::trapping::TrapSettings;
 use crate::{Result, Session};
 
 pub use transfer::{EntryError, Imported, Incoming, OnConflict, Renamed};
@@ -87,6 +89,17 @@ pub trait PresetKind: Clone + PartialEq + Default + Serialize + DeserializeOwned
     fn from_legacy(_v: &Value) -> Option<(String, Self)> {
         None
     }
+    /// A document's entry may take the name of built-in `name` and stands for it in that document,
+    /// for a kind that travels. Unlike [`PresetKind::BUILTIN_OVERRIDE`], a user preset may not.
+    fn document_override(_name: &str) -> bool {
+        false
+    }
+    /// Why `doc`'s entry `name` can't be deleted, when something in the document uses it.
+    fn document_delete_refusal(_doc: &Document, _name: &str) -> Option<String> {
+        None
+    }
+    /// `doc`'s entry `from` is now named `to`: what names it in the document follows.
+    fn renamed_in_document(_doc: &mut Document, _from: &str, _to: &str) {}
     /// The lines a manager shows for the preset: English label, value.
     fn summary(&self) -> Vec<(&'static str, String)>;
 }
@@ -106,7 +119,8 @@ pub enum Source {
 pub struct Listed {
     pub name: String,
     pub source: Source,
-    /// A built-in shadowed by a user preset of the same name.
+    /// A built-in shadowed by a user preset of the same name, or by the document's entry
+    /// ([`PresetKind::document_override`]).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub overridden: bool,
     pub is_default: bool,
@@ -172,9 +186,10 @@ impl<T> Kind<T> {
 }
 
 #[cfg(not(any(test, feature = "testing")))]
-static KINDS: &[&dyn KindOps] = &[&Kind::<NewDocument>::NEW, &Kind::<ExportJob>::NEW, &Kind::<ColorSettings>::NEW];
+static KINDS: &[&dyn KindOps] = &[&Kind::<NewDocument>::NEW, &Kind::<ExportJob>::NEW, &Kind::<ColorSettings>::NEW, &Kind::<TrapSettings>::NEW];
 #[cfg(any(test, feature = "testing"))]
-static KINDS: &[&dyn KindOps] = &[&Kind::<NewDocument>::NEW, &Kind::<ExportJob>::NEW, &Kind::<ColorSettings>::NEW, &Kind::<testing::Travelling>::NEW];
+static KINDS: &[&dyn KindOps] =
+    &[&Kind::<NewDocument>::NEW, &Kind::<ExportJob>::NEW, &Kind::<ColorSettings>::NEW, &Kind::<TrapSettings>::NEW, &Kind::<testing::Travelling>::NEW];
 
 /// Every registered kind.
 pub fn kinds() -> &'static [&'static dyn KindOps] {
@@ -491,6 +506,16 @@ fn user_name<T: PresetKind>(name: &str) -> std::result::Result<String, String> {
     Ok(name)
 }
 
+/// `name` checked as the name of a document's entry: the rules for user presets ([`user_name`]),
+/// and a built-in's name when the document may hold its own settings for it. Such a name comes
+/// back as the built-in spells it.
+pub(crate) fn document_name<T: PresetKind>(name: &str) -> std::result::Result<String, String> {
+    match builtin::<T>(name) {
+        Some((name, _)) if T::document_override(&name) => Ok(name),
+        _ => user_name::<T>(name),
+    }
+}
+
 /// "document" for "Document Presets": the kind in messages.
 fn noun<T: PresetKind>() -> String {
     T::LABEL.trim_end_matches(" Presets").to_lowercase()
@@ -559,7 +584,8 @@ fn load_live<T: PresetKind>(folder: &PresetFolder<T>, name: &str) -> Option<T> {
     Some(v)
 }
 
-fn decode<T: PresetKind>(settings: &Value) -> Option<T> {
+/// `settings` as the kind, checked; `None` when they can't be read or fail the check.
+pub(crate) fn decode<T: PresetKind>(settings: &Value) -> Option<T> {
     let mut v: T = serde_json::from_value(settings.clone()).ok()?;
     v.check().ok()?;
     Some(v)
@@ -660,7 +686,7 @@ fn same_settings<T: PresetKind>(a: &T, b: &T, name: &str) -> bool {
 /// The first name `taken` doesn't hold of `<name> <word>`, `<name> <word> 2`, `<name> <word> 3`…
 /// (without a word: `<name> 2`, `<name> 3`…), the base cut at a character boundary so the whole
 /// stays within the name limit.
-fn free_name(name: &str, word: &str, taken: impl Fn(&str) -> bool) -> Option<String> {
+pub(crate) fn free_name(name: &str, word: &str, taken: impl Fn(&str) -> bool) -> Option<String> {
     free_name_from(name, word, 0, taken).map(|(free, _)| free)
 }
 
@@ -710,8 +736,15 @@ impl<T: PresetKind> KindOps for Kind<T> {
         let encode = |v: &T| if with_settings { serde_json::to_value(v).ok() } else { None };
         let mut out = Vec::new();
         for (name, v) in T::builtins() {
-            let overridden = user.iter().any(|u| same_name(&u.name, &name));
-            out.push(Listed { is_default: !overridden && is_default(&name), overridden, settings: encode(&v), source: Source::BuiltIn, name });
+            let by_user = user.iter().any(|u| same_name(&u.name, &name));
+            let by_document = T::TRAVELS && T::document_override(&name) && doc_entries(s, T::ID).iter().any(|e| same_name(&e.name, &name));
+            out.push(Listed {
+                is_default: !by_user && is_default(&name),
+                overridden: by_user || by_document,
+                settings: encode(&v),
+                source: Source::BuiltIn,
+                name,
+            });
         }
         if T::TRAVELS {
             out.extend(doc_entries(s, T::ID).iter().map(|e| Listed {
