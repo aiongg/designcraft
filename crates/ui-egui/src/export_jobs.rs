@@ -9,12 +9,12 @@
 //! With Preferences › General › Export in the Background off, the job runs the same way under a
 //! dialog that shows its progress and lets nothing else be done; it is not listed.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use craft_behavior::Selection;
 use craft_ui::runtime::access::{Politeness, announce};
 use craft_ui_widgets::runtime::toast;
-use designcraft_engine::cmd::{JobInfo, JobState, export_formats};
+use designcraft_engine::cmd::{JobInfo, JobState, JobWatch, export_formats};
 use serde_json::{Value, json};
 
 use crate::DesignApp;
@@ -156,6 +156,9 @@ impl DesignApp {
             self.ui.dialog = Some(Dialog::new(crate::dialogs::export::PROGRESS, json!({"job": id, "file": file_name(&path)})));
         }
         self.exports.runs.push(Run { id, request, path, document });
+        if let Some(watch) = self.session.watch_export(id) {
+            self.exports.open.insert(id, watch);
+        }
         Ok(json!({"job": id}))
     }
 
@@ -231,7 +234,11 @@ impl DesignApp {
         let last = self.session.last_export_job();
         while self.exports.last < last {
             self.exports.last += 1;
-            self.exports.open.insert(self.exports.last);
+            let id = self.exports.last;
+            // One a script started and dismissed since the last frame has nothing left to say.
+            if let Some(watch) = self.session.watch_export(id) {
+                self.exports.open.entry(id).or_insert(watch);
+            }
         }
         self.show_export_toasts(ctx);
         // Don't Quit, or another dialog took the question's place.
@@ -243,13 +250,12 @@ impl DesignApp {
             return;
         }
         self.keep_foreground_export();
-        for id in self.exports.open.clone() {
-            let job = self.session.export_job(id);
-            if job.as_ref().is_some_and(|j| !j.state.finished()) {
-                continue;
+        for (id, watch) in self.exports.open.clone() {
+            let job = watch.info();
+            if job.state.finished() {
+                self.exports.open.remove(&id);
+                self.export_ended(ctx, job);
             }
-            self.exports.open.remove(&id);
-            self.export_ended(ctx, id, job);
         }
         if !self.exports.open.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -272,8 +278,8 @@ impl DesignApp {
         }
     }
 
-    /// `job`: `None` when a script dismissed it before it was seen to end.
-    fn export_ended(&mut self, ctx: &egui::Context, id: u64, job: Option<JobInfo>) {
+    fn export_ended(&mut self, ctx: &egui::Context, job: JobInfo) {
+        let id = job.id;
         let run = self.exports.runs.iter().position(|r| r.id == id).map(|at| self.exports.runs.remove(at));
         let foreground = self.exports.foreground == Some(id);
         if foreground {
@@ -282,7 +288,8 @@ impl DesignApp {
                 self.ui.dialog = None;
             }
         }
-        let Some(job) = job else { return };
+        // A script may have dismissed it since: its row is gone, and what it did is still told.
+        let listed = self.session.export_job(id).is_some();
         let result = job.result.clone().unwrap_or_default();
         let end = match job.state {
             JobState::Done => ExportEnd::Written(result),
@@ -296,14 +303,14 @@ impl DesignApp {
             self.say_export_ended(ctx, &job);
         }
         if job.state == JobState::Failed && !asks {
-            if let Some(run) = &run {
+            if let Some(run) = run.as_ref().filter(|_| listed) {
                 self.exports.failed.push(FailedRun::of(run));
             }
             if foreground {
                 self.open_export_details(&job);
             }
         }
-        if asks || (foreground && job.state != JobState::Failed) {
+        if listed && (asks || (foreground && job.state != JobState::Failed)) {
             let _ = self.session.execute("file.export.dismiss", &json!({"id": id}));
         }
         if let Some(run) = run {
@@ -410,7 +417,7 @@ pub(crate) struct Exports {
     /// The number of the last job seen.
     last: u64,
     /// The jobs not reported yet, also those scripts started.
-    open: BTreeSet<u64>,
+    open: BTreeMap<u64, JobWatch>,
     /// The export whose progress dialog is up.
     pub(crate) foreground: Option<u64>,
     quit: Option<QuitWait>,

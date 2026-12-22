@@ -527,7 +527,7 @@ fn script(a: &ScriptArgs, io: &mut Io) -> Result<(), CliError> {
     for (c, p) in &setup {
         exec(b, c, p.clone()).map_err(CliError::Engine)?;
     }
-    let report = if a.keep_going {
+    let mut report = if a.keep_going {
         // Run every step; failures become {"error": …} results.
         let mut results: Vec<Value> = Vec::new();
         let mut failed = None;
@@ -542,14 +542,14 @@ fn script(a: &ScriptArgs, io: &mut Io) -> Result<(), CliError> {
     } else {
         designcraft_engine::script::run(&steps, |id, p| exec(b, id, p))
     };
-    // Background exports end with a headless session: wait for those the script started. In the open window they go on.
-    if a.connect.is_none() && steps.iter().any(|st| st.params["background"] == true) {
-        while exec(b, "file.export.jobs", json!({})).map_err(CliError::Engine)?["jobs"]
-            .as_array()
-            .is_some_and(|jobs| jobs.iter().any(|j| j["finishedAt"].is_null()))
-        {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
+    // They would end with a headless session. In the open window they go on, and the script has their numbers.
+    if a.connect.is_none()
+        && let Some((id, error)) = failed_export(|| exec(b, "file.export.jobs", json!({})))?
+    {
+        // As if the step that started it had failed.
+        let index = report.results.iter().position(|r| started_job(r, id)).unwrap_or(steps.len().saturating_sub(1));
+        let command = steps.get(index).map_or_else(String::new, |s| s.command.clone());
+        report.failed.get_or_insert((index, command, format!("export {id}: {error}")));
     }
     if report.failed.is_none() {
         if let Some(out) = &a.save {
@@ -579,6 +579,25 @@ fn script(a: &ScriptArgs, io: &mut Io) -> Result<(), CliError> {
         Some((index, command, message)) => Err(CliError::Step { index, command, message }),
         None => Ok(()),
     }
+}
+
+/// Waits for the background exports `jobs` lists; the first that failed, with its reason. One the script dismissed is not
+/// listed any more: the script has dealt with it.
+fn failed_export(mut jobs: impl FnMut() -> Result<Value, String>) -> Result<Option<(u64, String)>, CliError> {
+    loop {
+        let list = jobs().map_err(CliError::Engine)?;
+        let jobs: Vec<&Value> = list["jobs"].as_array().into_iter().flatten().collect();
+        if jobs.iter().all(|j| !j["finishedAt"].is_null()) {
+            let failed = jobs.iter().find(|j| j["state"] == "failed");
+            return Ok(failed.map(|j| (j["id"].as_u64().unwrap_or_default(), j["error"].as_str().unwrap_or_default().to_owned())));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Whether a step's result, or a step's in the script it ran, says that it started export `id`.
+fn started_job(result: &Value, id: u64) -> bool {
+    result["job"] == id || result["results"].as_array().is_some_and(|inner| inner.iter().any(|r| started_job(r, id)))
 }
 
 fn read_stdin() -> Result<String, CliError> {
