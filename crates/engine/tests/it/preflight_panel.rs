@@ -539,7 +539,7 @@ fn generated_parents(s: &mut Session, rnd: &mut Random, known: &mut [Known]) {
     // By parent: the pages that show it and those that hide it.
     let mut based = vec![(vec![], vec![]); parents.len()];
     for (at, sp) in d.spreads.iter_mut().enumerate() {
-        let page = &mut sp.pages[0];
+        let page = &mut std::sync::Arc::make_mut(sp).pages[0];
         let parent = rnd.below(3);
         page.parent = parents.get(parent).copied();
         page.show_parent_items = !rnd.one_in(3);

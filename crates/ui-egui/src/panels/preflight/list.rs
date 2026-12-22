@@ -397,7 +397,7 @@ fn say_fixed(app: &mut DesignApp, seen: &mut Option<Seen>, doc: DocKey, found: O
         && before.doc == doc
         && before.rules == now.rules
     {
-        let gone: Vec<&str> = before.kinds.difference(&now.kinds).map(|kind| tr(&app.ui.language, label_of(*kind))).collect();
+        let gone: Vec<&str> = before.kinds.difference(&now.kinds).map(|kind| tr(&app.ui.language, label_of(kind))).collect();
         if !gone.is_empty() {
             let message = tr(&app.ui.language, "{kind} fixed").replace("{kind}", &gone.join(", "));
             app.status_announced(message);
