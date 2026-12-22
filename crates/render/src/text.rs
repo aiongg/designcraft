@@ -250,6 +250,70 @@ fn build(cs: &ComposedStory, ft: &FrameText) -> FrameGlyphs {
     FrameGlyphs { lines, elements }
 }
 
+/// Spread-space ink bounds of a composed text frame: glyph outlines, underlines, strikethroughs,
+/// paragraph decorations, tables, footnotes, and anchored objects (including their strokes and
+/// effects) at every recursive text level.
+pub(crate) fn frame_ink_bounds(
+    doc: &designcraft_doc::Document,
+    cache: &crate::Cache,
+    cs: &ComposedStory,
+    ft: &FrameText,
+    xf: Affine,
+    opts: &crate::RenderOptions,
+    depth: usize,
+) -> Option<Rect> {
+    if depth >= 64 {
+        return None;
+    }
+    let db = FontDb::global();
+    let mut acc: Option<Rect> = None;
+    for l in &ft.lines {
+        if let Some(b) = build_line(db, cs, l, ft.vertical).bounds {
+            acc = union(acc, xf.transform_rect_bbox(b));
+        }
+    }
+    for d in &ft.decos {
+        if d.nonprinting && opts.printing_only {
+            continue;
+        }
+        let b = match &d.path {
+            Some(p) if !p.elements().is_empty() => {
+                let mut tp = p.clone();
+                tp.apply_affine(xf);
+                tp.bounding_box()
+            }
+            _ => xf.transform_rect_bbox(d.rect),
+        };
+        acc = union(acc, b);
+    }
+    for o in &ft.objects {
+        if let Some(ob) =
+            crate::draw::item_visual_bounds(doc, cache, &o.object.item, xf * Affine::translate(o.origin.to_vec2()), ShownOn::Own, opts, depth + 1)
+        {
+            acc = union(acc, ob);
+        }
+    }
+    for t in &ft.tables {
+        let sw = t.strokes.iter().map(|s| s.stroke.weight * 0.5).fold(0.0_f64, f64::max);
+        acc = union(acc, xf.transform_rect_bbox(t.rect.inflate(sw, sw)));
+        for c in &t.cells {
+            if let Some(cft) = c.text.frames.first()
+                && let Some(cb) = frame_ink_bounds(doc, cache, &c.text, cft, xf * Affine::translate(c.origin.to_vec2()), opts, depth + 1)
+            {
+                acc = union(acc, cb);
+            }
+        }
+    }
+    for n in &ft.notes {
+        if let Some(nft) = n.text.frames.first()
+            && let Some(nb) = frame_ink_bounds(doc, cache, &n.text, nft, xf * Affine::translate(n.origin.to_vec2()), opts, depth + 1)
+        {
+            acc = union(acc, nb);
+        }
+    }
+    acc
+}
+
 /// Conservative frame-space box of a line from its metrics (no outlines needed).
 fn line_box(l: &Line) -> Option<Rect> {
     let first = l.glyphs.first()?;

@@ -438,6 +438,14 @@ impl FlattenerHighlight {
     }
 }
 
+/// Export Images dialog fields preserved while the user drags a custom area on the canvas,
+/// tagged with the originating document `(uid, identity_epoch)`.
+#[derive(Clone, Debug)]
+pub struct ImageExportDraft {
+    pub doc: Option<(u64, u64)>,
+    pub fields: serde_json::Map<String, serde_json::Value>,
+}
+
 /// Persisted UI state.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -770,6 +778,9 @@ pub struct UiState {
     /// Table › Create Table's armed table cursor: the next drag on the canvas draws the table's frame.
     #[serde(skip)]
     pub table_cursor: Option<crate::canvas::table_cursor::TableCursor>,
+    /// Export Images dialog fields preserved while the user drags a custom area on the canvas.
+    #[serde(skip)]
+    pub image_export_draft: Option<ImageExportDraft>,
     #[serde(skip)]
     pub palette: Option<String>,
     #[serde(skip)]
@@ -940,6 +951,7 @@ impl Default for UiState {
             status: String::new(),
             dialog: None,
             table_cursor: None,
+            image_export_draft: None,
             palette: None,
             flyout: None,
             tabs_panel: Default::default(),

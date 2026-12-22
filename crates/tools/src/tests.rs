@@ -4183,3 +4183,55 @@ fn marquee_selects_stroke_visible_inside_pasteboard() {
         "off-pasteboard stroke strip must not be selected: {up2:?}"
     );
 }
+
+#[test]
+fn export_area_tool_drags_a_marquee_and_opens_export_images_dialog() {
+    let d = Document::new(&NewDocument::default());
+    let s = Selection::default();
+    let (c, l) = (Cache::new(), CanvasLayout::new(&d, false));
+    let cx = ctx(&d, &s, &c, &l);
+    let at = |x, y| spread_pt(&l, x, y);
+
+    let mut t = create("exportArea");
+    assert_eq!(t.id(), "exportArea");
+    assert_eq!(t.cursor(&cx, at(20.0, 20.0), Mods::default()), Cursor::Crosshair);
+
+    // Dragging draws a marquee + dimension readout and releasing opens exportImages with spread-space area.
+    let p0 = at(20.0, 30.0);
+    let p1 = at(140.0, 110.0);
+    assert!(t.pointer(&cx, &PointerEvent::new(PointerKind::Down, p0.x, p0.y)).is_empty());
+    assert!(t.pointer(&cx, &PointerEvent::new(PointerKind::Drag, p1.x, p1.y)).is_empty());
+    let ov = t.overlays(&cx);
+    assert!(ov.iter().any(|o| matches!(o, Overlay::Marquee(_))), "drag shows a marquee: {ov:?}");
+    assert!(ov.iter().any(|o| matches!(o, Overlay::Measure { .. })), "drag shows dimensions: {ov:?}");
+
+    let out = t.pointer(&cx, &PointerEvent::new(PointerKind::Up, p1.x, p1.y));
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert_eq!(out[0], Action::SwitchTool("selection".into()));
+    let Action::Dialog(id, params) = &out[1] else { panic!("expected dialog action: {out:?}") };
+    assert_eq!(id, "exportImages");
+    assert_eq!(params["scope"], "area");
+    assert_eq!(params["area"], serde_json::json!([20.0, 30.0, 140.0, 110.0]));
+
+    // Holding Shift constrains the marquee preview and exported area to a square.
+    assert!(t.pointer(&cx, &PointerEvent::new(PointerKind::Down, p0.x, p0.y)).is_empty());
+    assert!(t.pointer(&cx, &PointerEvent::new(PointerKind::Drag, p1.x, p1.y).with_mods(Mods { shift: true, ..Mods::default() })).is_empty());
+    let sq = t.overlays(&cx).into_iter().find_map(|o| match o {
+        Overlay::Marquee(r) => Some(r),
+        _ => None,
+    });
+    let sq = sq.expect("Shift drag shows a square marquee");
+    assert!((sq.width() - sq.height()).abs() < 1e-6, "Shift marquee is square: {sq:?}");
+    let out = t.pointer(&cx, &PointerEvent::new(PointerKind::Up, p1.x, p1.y).with_mods(Mods { shift: true, ..Mods::default() }));
+    let Action::Dialog(_, params) = &out[1] else { panic!("expected dialog action: {out:?}") };
+    let area = params["area"].as_array().unwrap();
+    assert!(((area[2].as_f64().unwrap() - area[0].as_f64().unwrap()) - (area[3].as_f64().unwrap() - area[1].as_f64().unwrap())).abs() < 1e-6);
+
+    // A tiny click does not open the dialog; Escape cancels back to Selection and notifies the dialog.
+    assert!(t.pointer(&cx, &PointerEvent::new(PointerKind::Down, p0.x, p0.y)).is_empty());
+    assert!(t.pointer(&cx, &PointerEvent::new(PointerKind::Up, p0.x + 1.0, p0.y + 1.0)).is_empty());
+    assert_eq!(
+        t.key(&cx, ToolKey::Escape, Mods::default()),
+        vec![Action::SwitchTool("selection".into()), Action::Dialog("exportImages".into(), serde_json::json!({"cancelled": true}))]
+    );
+}

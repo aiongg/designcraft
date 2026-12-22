@@ -2,7 +2,7 @@ use super::color::{HIDDEN_LAYERS, blend_mode, color_of, overprints, rect_overlap
 use super::stroke::image_want;
 use super::types::{DisplayQuality, Frame, RenderOptions};
 use super::{
-    Affine, Arc, BezPath, BlendMode, Compose, ComposedStory, Content, DcBlend, Document, Item, Mix, RenderContext, Renderer, Shape, ShownOn,
+    Affine, Arc, BezPath, BlendMode, Compose, ComposedStory, Content, DcBlend, Document, Item, Mix, Rect, RenderContext, Renderer, Shape, ShownOn,
     SpreadRef, StoryId, Vec2, blendspace, fx, grid, images, kurbo, peniko,
 };
 use designcraft_doc::Level;
@@ -33,10 +33,62 @@ fn skipped(f: &Frame, it: &Item) -> bool {
     it.hidden || f.opts.hidden.contains(&it.id) || f.opts.printing_only && it.nonprinting
 }
 
+/// Visits `it` if it is in `only`, otherwise recurses into its children with accumulated spread
+/// transforms and ancestor Paste Into clip paths. Hidden and (when `printing_only`) non-printing
+/// subtrees are skipped.
+fn visit_selected<'a>(
+    it: &'a Item,
+    parent: Affine,
+    opts: &RenderOptions,
+    only: &[designcraft_doc::ItemId],
+    depth: usize,
+    clips: &mut Vec<(BezPath, Affine)>,
+    visit: &mut impl FnMut(&'a Item, Affine, ShownOn, &[(BezPath, Affine)]),
+) {
+    if depth >= 64 || it.hidden || opts.hidden.contains(&it.id) || (opts.printing_only && it.nonprinting) {
+        return;
+    }
+    if only.contains(&it.id) {
+        visit(it, parent, ShownOn::Own, clips);
+        return;
+    }
+    let xf = parent * it.xf;
+    let clipped = it.has_nested_items();
+    if clipped {
+        clips.push((crate::stroke::stroked_path(it), xf));
+    }
+    for c in it.shown_children() {
+        visit_selected(c, xf, opts, only, depth + 1, clips, visit);
+    }
+    if clipped {
+        clips.pop();
+    }
+}
+
 /// Each item spread `sr` draws at the top level, in drawing order (layers back to front; within
-/// each layer parent items first), with its transform to the spread and where it shows.
-fn each_top_item(doc: &Document, sr: SpreadRef, opts: &RenderOptions, mut visit: impl FnMut(&Item, Affine, ShownOn)) {
+/// each layer parent items first), with its transform to the spread, where it shows, and any
+/// ancestor Paste Into clips that enclose a direct-selected descendant.
+pub(crate) fn each_top_item<'a>(
+    doc: &'a Document,
+    sr: SpreadRef,
+    opts: &RenderOptions,
+    mut visit: impl FnMut(&'a Item, Affine, ShownOn, &[(BezPath, Affine)]),
+) {
     let Some(sp) = doc.spread(sr) else { return };
+    if let Some(only) = &opts.only {
+        let mut clips = Vec::new();
+        for layer in doc.layers.iter().rev() {
+            if !layer.visible || opts.printing_only && !layer.printable {
+                continue;
+            }
+            for it in &sp.items {
+                if it.layer == layer.id {
+                    visit_selected(it, Affine::IDENTITY, opts, only, 0, &mut clips, &mut visit);
+                }
+            }
+        }
+        return;
+    }
     // Document pages show their parent and its bases; a parent spread shows its bases.
     let shown: Vec<_> = (0..sp.pages.len()).map(|pi| doc.shown_parent_items(sr, pi)).collect();
     let first = match sr {
@@ -55,15 +107,253 @@ fn each_top_item(doc: &Document, sr: SpreadRef, opts: &RenderOptions, mut visit:
         }
         for (pi, items) in shown.iter().enumerate() {
             for s in items.iter().filter(|s| s.item.layer == layer.id) {
-                visit(s.item, Affine::translate((s.dx, 0.0)), shown_on(pi));
+                visit(s.item, Affine::translate((s.dx, 0.0)), shown_on(pi), &[]);
             }
         }
         for it in &sp.items {
             if it.layer == layer.id {
-                visit(it, Affine::IDENTITY, ShownOn::Own);
+                visit(it, Affine::IDENTITY, ShownOn::Own, &[]);
             }
         }
     }
+}
+
+/// Exact transformed bounding box of `bp`, or `None` when empty or non-finite.
+fn path_bounds(bp: &BezPath, xf: Affine) -> Option<Rect> {
+    if bp.elements().is_empty() {
+        return None;
+    }
+    let mut tp = bp.clone();
+    tp.apply_affine(xf);
+    let r = tp.bounding_box();
+    (r.x0.is_finite() && r.y0.is_finite() && r.x1.is_finite() && r.y1.is_finite()).then_some(r)
+}
+
+/// Intersects `b` with each ancestor Paste Into clip path, returning `None` if clipped away.
+fn clip_bounds(mut b: Rect, clips: &[(BezPath, Affine)]) -> Option<Rect> {
+    for (bp, clip_xf) in clips {
+        let cb = path_bounds(bp, *clip_xf)?;
+        b = b.intersect(cb);
+        if b.width() <= 0.0 || b.height() <= 0.0 {
+            return None;
+        }
+    }
+    Some(b)
+}
+
+/// Finds `sel` if it composes inside a visible, printable text frame on spread `sr`, returning the
+/// anchored object, its parent transform in spread space, and any ancestor Paste Into clips.
+fn find_anchored_on_spread(
+    doc: &Document,
+    cache: &crate::Cache,
+    sr: SpreadRef,
+    sel: designcraft_doc::AnchoredSel,
+    opts: &RenderOptions,
+) -> Option<(Arc<designcraft_doc::AnchoredObject>, Affine, Vec<(BezPath, Affine)>)> {
+    type Found = (Arc<designcraft_doc::AnchoredObject>, Affine, Vec<(BezPath, Affine)>);
+    struct Query<'a> {
+        doc: &'a Document,
+        cache: &'a crate::Cache,
+        sel: designcraft_doc::AnchoredSel,
+        opts: &'a RenderOptions,
+    }
+    fn walk_frame_text(
+        q: &Query<'_>,
+        story: StoryId,
+        ft: &designcraft_compose::FrameText,
+        text_xf: Affine,
+        depth: usize,
+        clips: &mut Vec<(BezPath, Affine)>,
+    ) -> Option<Found> {
+        if depth >= 64 {
+            return None;
+        }
+        for o in &ft.objects {
+            let obj_xf = text_xf * Affine::translate(o.origin.to_vec2());
+            if story == q.sel.story && o.index == q.sel.index {
+                let item = &o.object.item;
+                if item.hidden || q.opts.hidden.contains(&item.id) || (q.opts.printing_only && item.nonprinting) {
+                    return None;
+                }
+                return Some((o.object.clone(), obj_xf, clips.clone()));
+            }
+            if let Some(found) = walk_item(q, &o.object.item, obj_xf, depth + 1, clips) {
+                return Some(found);
+            }
+        }
+        for t in &ft.tables {
+            for c in &t.cells {
+                if let Some(cft) = c.text.frames.first()
+                    && let Some(found) = walk_frame_text(q, c.text.story, cft, text_xf * Affine::translate(c.origin.to_vec2()), depth + 1, clips)
+                {
+                    return Some(found);
+                }
+            }
+        }
+        for n in &ft.notes {
+            if let Some(nft) = n.text.frames.first()
+                && let Some(found) = walk_frame_text(q, n.text.story, nft, text_xf * Affine::translate(n.origin.to_vec2()), depth + 1, clips)
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
+    fn walk_item(q: &Query<'_>, it: &Item, parent: Affine, depth: usize, clips: &mut Vec<(BezPath, Affine)>) -> Option<Found> {
+        if depth >= 64 || it.hidden || q.opts.hidden.contains(&it.id) || (q.opts.printing_only && it.nonprinting) {
+            return None;
+        }
+        let xf = parent * it.xf;
+        if let Content::Text(tf) = &it.content
+            && tf.options.path.is_none()
+        {
+            let cs = q.cache.get_on(q.doc, tf.story, ShownOn::Own);
+            if let Some(ft) = cs.frame(it.id)
+                && let Some(found) = walk_frame_text(q, tf.story, ft, xf * q.doc.text_local(it), depth + 1, clips)
+            {
+                return Some(found);
+            }
+        }
+        let clipped = it.has_nested_items();
+        if clipped {
+            clips.push((crate::stroke::stroked_path(it), xf));
+        }
+        for c in it.shown_children() {
+            if let Some(found) = walk_item(q, c, xf, depth + 1, clips) {
+                return Some(found);
+            }
+        }
+        if clipped {
+            clips.pop();
+        }
+        None
+    }
+
+    let sp = doc.spread(sr)?;
+    let q = Query { doc, cache, sel, opts };
+    let mut clips = Vec::new();
+    for layer in doc.layers.iter().rev() {
+        if !layer.visible || opts.printing_only && !layer.printable {
+            continue;
+        }
+        for it in &sp.items {
+            if it.layer == layer.id
+                && let Some(found) = walk_item(&q, it, Affine::IDENTITY, 0, &mut clips)
+            {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// Visual bounding box of `it` under `parent`, including visible strokes (with miter joins,
+/// effective open-path alignment and arrowheads), composed text ink (ordinary text frames and type
+/// on a path) and soft effects.
+pub(crate) fn item_visual_bounds(
+    doc: &Document,
+    cache: &crate::Cache,
+    it: &Item,
+    parent: Affine,
+    page: ShownOn,
+    opts: &RenderOptions,
+    depth: usize,
+) -> Option<Rect> {
+    if depth >= 64 || it.hidden || opts.hidden.contains(&it.id) || (opts.printing_only && it.nonprinting) {
+        return None;
+    }
+    let xf = parent * it.xf;
+    let scale = fx::max_scale(xf).unwrap_or(1.0);
+    let fx_outset = if it.effects.any() && opts.quality != DisplayQuality::Fast { fx::outset_scaled(it, scale) } else { 0.0 };
+    if !it.children().is_empty() && !it.has_nested_items() {
+        let mut acc: Option<Rect> = None;
+        for c in it.shown_children() {
+            if let Some(b) = item_visual_bounds(doc, cache, c, xf, page, opts, depth + 1) {
+                acc = Some(acc.map_or(b, |have| have.union(b)));
+            }
+        }
+        return acc.map(|b| b.inflate(fx_outset, fx_outset));
+    }
+    let bp = crate::stroke::stroked_path(it);
+    let mut acc = path_bounds(&bp, xf);
+    for band in crate::stroke::stroke_bands(doc, it) {
+        // Inside-aligned strokes on closed paths are clipped to the path itself.
+        if band.side == Some(true) {
+            continue;
+        }
+        if let Some(sb) = path_bounds(&band.region, xf) {
+            acc = Some(acc.map_or(sb, |have| have.union(sb)));
+        }
+    }
+    if let Content::Text(tf) = &it.content {
+        let cs = cache.get_on(doc, tf.story, page);
+        if let Some(ft) = cs.frame(it.id) {
+            match &tf.options.path {
+                Some(pt) => {
+                    for (si, glyph_bp) in designcraft_compose::path_glyphs(&cs, ft, &bp, pt) {
+                        if let Some(mut gb) = path_bounds(&glyph_bp, xf) {
+                            let sw = cs
+                                .styles
+                                .get(si as usize)
+                                .filter(|st| st.stroke != designcraft_color::swatch::NONE)
+                                .map_or(0.0, |st| st.stroke_weight);
+                            if sw > 0.0 {
+                                gb = gb.inflate(sw * scale, sw * scale);
+                            }
+                            acc = Some(acc.map_or(gb, |have| have.union(gb)));
+                        }
+                    }
+                }
+                None => {
+                    let text_xf = xf * doc.text_local(it);
+                    if let Some(tb) = crate::text::frame_ink_bounds(doc, cache, &cs, ft, text_xf, opts, depth + 1) {
+                        acc = Some(acc.map_or(tb, |have| have.union(tb)));
+                    }
+                }
+            }
+        }
+    }
+    acc.map(|b| b.inflate(fx_outset, fx_outset))
+}
+
+/// Visual bounding box (spread coordinates, in points) of the items in `only` that are visible and
+/// printable on spread `sr` under `opts`, including transforms, strokes, composed text, soft
+/// effects, and ancestor Paste Into clips.
+pub fn items_visual_bounds(
+    doc: &Document,
+    cache: &crate::Cache,
+    sr: SpreadRef,
+    only: &[designcraft_doc::ItemId],
+    opts: &RenderOptions,
+) -> Option<Rect> {
+    let filtered = RenderOptions { only: Some(only.to_vec()), ..opts.clone() };
+    let mut acc: Option<Rect> = None;
+    each_top_item(doc, sr, &filtered, |it, parent, page, clips| {
+        if let Some(b) = item_visual_bounds(doc, cache, it, parent, page, &filtered, 0).and_then(|b| clip_bounds(b, clips)) {
+            acc = Some(acc.map_or(b, |have| have.union(b)));
+        }
+    });
+    acc.filter(|r| r.x0.is_finite() && r.y0.is_finite() && r.x1.is_finite() && r.y1.is_finite() && r.width() > 0.0 && r.height() > 0.0)
+}
+
+/// Spread and visual bounding box (spread coordinates, in points) of the selected anchored object
+/// `sel` if it composes inside a visible, printable text frame under `opts`.
+pub fn anchored_visual_bounds(
+    doc: &Document,
+    cache: &crate::Cache,
+    sel: designcraft_doc::AnchoredSel,
+    opts: &RenderOptions,
+) -> Option<(SpreadRef, Rect)> {
+    let cs = cache.get_on(doc, sel.story, ShownOn::Own);
+    let ft = cs.frames.iter().find(|ft| ft.objects.iter().any(|o| o.index == sel.index))?;
+    let sr = doc.find(ft.frame).map(|loc| loc.spread).or_else(|| {
+        designcraft_compose::frame_placement_with(doc, sel.story, ft.frame, &mut |host| cache.get_on(doc, host, ShownOn::Own)).map(|p| p.spread)
+    })?;
+    let (obj, parent_xf, clips) = find_anchored_on_spread(doc, cache, sr, sel, opts)?;
+    let b = item_visual_bounds(doc, cache, &obj.item, parent_xf, ShownOn::Own, opts, 0)
+        .and_then(|b| clip_bounds(b, &clips))
+        .filter(|r| r.x0.is_finite() && r.y0.is_finite() && r.x1.is_finite() && r.y1.is_finite() && r.width() > 0.0 && r.height() > 0.0)?;
+    Some((sr, b))
 }
 
 /// The placed images drawing spread `sr` in frame `f` takes from the image cache (see
@@ -74,7 +364,13 @@ pub(crate) fn wanted_images(f: &Frame, sr: SpreadRef, out: &mut Vec<images::Want
     if f.opts.quality == DisplayQuality::Fast {
         return;
     }
-    each_top_item(f.doc, sr, f.opts, |it, parent, _| wanted_in(f, it, parent, 0, 0.0, out));
+    if let Some(sel) = f.opts.only_anchored {
+        if let Some((obj, parent_xf, _)) = find_anchored_on_spread(f.doc, f.cache, sr, sel, f.opts) {
+            wanted_in(f, &obj.item, parent_xf, 0, 0.0, out);
+        }
+        return;
+    }
+    each_top_item(f.doc, sr, f.opts, |it, parent, _, _| wanted_in(f, it, parent, 0, 0.0, out));
 }
 
 /// `reach`: how far (spread space) the shadows and glows of the groups around `it` extend what
@@ -168,7 +464,29 @@ impl Renderer {
         if isolate {
             ctx.push_layer(None, None, None, None, None);
         }
-        each_top_item(doc, sr, f.opts, |it, parent, page| self.draw_item(ctx, f, it, parent, page));
+        if let Some(sel) = f.opts.only_anchored {
+            if let Some((obj, parent_xf, clips)) = find_anchored_on_spread(doc, f.cache, sr, sel, f.opts) {
+                for (bp, clip_xf) in &clips {
+                    ctx.set_transform(f.view * *clip_xf);
+                    ctx.push_clip_layer(bp);
+                }
+                self.draw_item(ctx, f, &obj.item, parent_xf, ShownOn::Own);
+                for _ in &clips {
+                    ctx.pop_layer();
+                }
+            }
+        } else {
+            each_top_item(doc, sr, f.opts, |it, parent, page, clips| {
+                for (bp, clip_xf) in clips {
+                    ctx.set_transform(f.view * *clip_xf);
+                    ctx.push_clip_layer(bp);
+                }
+                self.draw_item(ctx, f, it, parent, page);
+                for _ in clips {
+                    ctx.pop_layer();
+                }
+            });
+        }
         if isolate {
             ctx.pop_layer();
         }

@@ -127,7 +127,22 @@ pub(crate) fn image_labels(app: &DesignApp, p: &Value) -> Result<Vec<String>, St
 fn export_images_chosen(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     let files = image_files(app, p);
     let p = p.clone();
-    app.ask_replace_files(Bound::Document, &files, move |app, _| write_image_files(app, &p))
+    #[cfg(not(target_arch = "wasm32"))]
+    let (is_selection, initial_files, approved_existing) =
+        (p.get("selection").and_then(Value::as_bool) == Some(true), files.clone(), crate::app::file_dialogs::existing_files(&files));
+    app.ask_replace_files(Bound::Document, &files, move |app, _| {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let current = image_files(app, &p);
+            let unapproved = crate::app::file_dialogs::existing_files(&current).into_iter().any(|f| !approved_existing.contains(&f));
+            if unapproved || (is_selection && current != initial_files) {
+                return Err(
+                    crate::i18n::tr(&app.ui.language, "Export cancelled: the files to write changed while waiting for confirmation.").to_string()
+                );
+            }
+        }
+        write_image_files(app, &p)
+    })
 }
 
 /// The files an Export Images of `p` (with its path) would write besides the path itself, which is the name the Save
@@ -172,18 +187,20 @@ fn write_images(app: &mut DesignApp, cmd: &str, params: Value, path: &str) -> Re
     let images = r["images"].as_array().cloned().unwrap_or_default();
     let numbered = images.len() > 1;
     let mut files = Vec::new();
-    for image in &images {
-        let pages: Vec<u64> = image["pages"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
-        let label = match (pages.first(), pages.last()) {
-            (Some(a), Some(b)) if a != b => format!("{a}-{b}"),
-            (Some(a), _) => a.to_string(),
-            _ => String::new(),
-        };
+    for (i, image) in images.iter().enumerate() {
+        let label = image["label"].as_str().map(str::to_owned).unwrap_or_else(|| {
+            let pages: Vec<u64> = image["pages"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+            match (pages.first(), pages.last()) {
+                (Some(a), Some(b)) if a != b => format!("{a}-{b}"),
+                (Some(a), _) => a.to_string(),
+                _ => (i + 1).to_string(),
+            }
+        });
         let name = designcraft_engine::cmd::image_file_name(path, &label, numbered);
         let bytes = designcraft_engine::cmd::base64_decode(image["base64"].as_str().unwrap_or_default());
         let w = app.services.write.as_mut().ok_or("no writer")?;
         w(&name, &bytes)?;
-        files.push(json!({"path": name, "page": image["page"], "pages": image["pages"], "bytes": bytes.len()}));
+        files.push(json!({"path": name, "page": image["page"], "pages": image["pages"], "label": label, "bytes": bytes.len()}));
     }
     Ok(json!({"files": files, "pages": r["pages"], "warnings": r["warnings"]}))
 }
