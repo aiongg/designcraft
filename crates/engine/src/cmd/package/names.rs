@@ -13,8 +13,8 @@ pub(super) fn portable_names_equal(a: &str, b: &str) -> bool {
 /// [`safe_component`] of a file name: one that is too long keeps its extension.
 pub(super) fn safe_file_name(name: &str, fallback: &str) -> String {
     let safe = safe_component(name, fallback);
-    let ext = std::path::Path::new(name.trim()).extension().and_then(|e| e.to_str()).filter(|e| e.len() <= 16);
-    let Some(ext) = ext.map(|e| safe_component(e, "")).filter(|e| !e.is_empty()) else { return safe };
+    let ext = std::path::Path::new(name.trim()).extension().and_then(|e| e.to_str());
+    let Some(ext) = ext.filter(|e| (1..=16).contains(&e.len()) && e.chars().all(char::is_alphanumeric)) else { return safe };
     let ext = format!(".{ext}");
     if safe.ends_with(&ext) {
         return safe;
