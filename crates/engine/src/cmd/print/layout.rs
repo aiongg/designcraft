@@ -48,8 +48,8 @@ impl PrintPaper {
     }
 
     /// The part the printer can print on, when its margins are known and leave any.
-    fn printable(&self) -> Option<Rect> {
-        let [left, top, right, bottom] = self.margins?;
+    pub fn printable(&self) -> Option<Rect> {
+        let [left, top, right, bottom] = self.margins.filter(|margins| margins.iter().all(|edge| *edge >= 0.0))?;
         let (x1, y1) = (self.width - right, self.height - bottom);
         (left < x1 && top < y1).then(|| Rect::new(left, top, x1, y1))
     }

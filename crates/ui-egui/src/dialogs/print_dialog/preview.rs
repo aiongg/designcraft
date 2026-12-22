@@ -115,7 +115,8 @@ impl Preview {
         params["media"] = Value::Null;
         if let Some(known) = &paper.paper {
             params["paperSize"] = json!([known.width, known.height]);
-            params["imageable"] = json!(known.margins);
+            // Margins that make no sense count as not known.
+            params["imageable"] = json!(known.margins.filter(|_| known.printable().is_some()));
         }
         let source = Source { doc, params, paper, language: app.ui.language.clone() };
         if self.shown.as_ref().is_some_and(|(made_from, _)| *made_from == source) {
