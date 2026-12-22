@@ -34,6 +34,8 @@ pub use pdf::check_export_pdf;
 pub(crate) use pdf::content_warnings;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use pdf::pdf_export;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use pdf::{all_hidden, document_options, page_counts};
 pub(crate) use pdf::{check_pdf_options, pages_param, pdf_report, with_their_spreads};
 pub(crate) use pdf::{flatten_settings, options, print_pdf};
 pub(crate) use pdf_job::page_limit;

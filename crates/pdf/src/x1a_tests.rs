@@ -14,7 +14,7 @@ use designcraft_doc::{Content, Document, Fill, Item, ItemId, ParaFormat, SpreadR
 use designcraft_geom::Rect;
 
 use crate::tests::extract_text;
-use crate::{PdfOptions, ShadowMask, Standard, check_pdfx1a, export_pdf_with_report};
+use crate::{Compatibility, PdfOptions, ShadowMask, Standard, check_pdfx1a, check_pdfx3, export_pdf_with_report};
 
 fn add(d: &mut Document, r: Rect, swatch: &str, edit: impl FnOnce(&mut Item)) -> ItemId {
     let lid = d.default_layer();
@@ -471,5 +471,22 @@ fn x1a_with_a_destination_converts_rgb_once() {
     let Color::Cmyk { c, m, y, k } = conv.color(&rgb) else { panic!("converted to CMYK") };
     for (got, want) in fill.iter().zip([c, m, y, k]) {
         assert!((got - want).abs() < 0.01, "fill {fill:?}, converter {:?}", [c, m, y, k]);
+    }
+}
+
+/// PDF/X-3 passes its own check at both versions and isn't taken for PDF/X-1a, nor the other way round;
+/// the file still reads.
+#[test]
+fn x3_export_is_identified_and_checked_as_x3() {
+    let (d, opts) = transparent_doc();
+    let x1a = export_pdf_with_report(&d, &Cache::new(), &opts).unwrap().bytes;
+    assert!(!check_pdfx3(&x1a).is_empty());
+    for version in [Compatibility::Pdf13, Compatibility::Pdf14] {
+        let opts = PdfOptions { standard: Standard::PdfX3, compatibility: Some(version), ..opts.clone() };
+        let r = export_pdf_with_report(&d, &Cache::new(), &opts).unwrap();
+        assert_eq!(check_pdfx3(&r.bytes), Vec::<String>::new());
+        assert!(r.standard_issues.is_empty() && !check_pdfx1a(&r.bytes).is_empty());
+        assert!(r.warnings.iter().all(|w| !w.contains("X-1a")), "{:?}", r.warnings);
+        assert!(extract_text(&r.bytes).concat().contains("Live text"));
     }
 }

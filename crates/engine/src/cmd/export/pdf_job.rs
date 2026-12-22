@@ -217,10 +217,15 @@ pub(crate) fn run(
     Ok(out)
 }
 
-/// Writes one file of an export; a failure says which files before it stay.
+/// Writes one file of an export; a failure says that the files before it stay, which a job's don't.
 fn write(file: &str, bytes: &[u8], written: &[String]) -> Result<()> {
-    super::formats::write_file(file, bytes)
-        .map_err(|e| if written.is_empty() { e } else { EngineError::Other(format!("{e}; the {} file(s) before it were written", written.len())) })
+    super::formats::write_file(file, bytes).map_err(|e| {
+        if written.is_empty() || jobs::staged() {
+            e
+        } else {
+            EngineError::Other(format!("{e}; the {} file(s) before it were written", written.len()))
+        }
+    })
 }
 
 /// The start of a file, where its version is.

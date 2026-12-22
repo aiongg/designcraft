@@ -77,14 +77,14 @@ pub(crate) fn named_intent(opts: &crate::PdfOptions, document: &designcraft_colo
     if let Ok(cms) = Cms::new(&ColorSettings { cmyk: name.to_string(), ..document.settings().clone() }) {
         // A PDF 1.4 file, and only the FOGRA39 profile can be left out of it for its registered name.
         let version = cms.output_intent().ok().filter(|i| i.identifier == "Custom").and_then(|i| i.icc.get(8).copied()).unwrap_or(2);
-        if opts.standard == crate::Standard::PdfX1a && version != 2 {
-            return Err(refuse(format!("PDF/X-1a files take only ICC v2 profiles, and `{name}` is ICC v{version}")));
+        if opts.standard.flattens() && version != 2 {
+            return Err(refuse(format!("{} files take only ICC v2 profiles, and `{name}` is ICC v{version}", opts.standard.label())));
         }
         return Ok(Some(cms));
     }
     let label = opts.standard.label();
     let why = match profiles().into_iter().find(|p| p.name == name).map(|p| p.kind) {
-        Some(ProfileKind::Rgb) if opts.standard == crate::Standard::PdfX1a => format!("{label} files print in CMYK, and `{name}` is an RGB profile"),
+        Some(ProfileKind::Rgb) if opts.standard.flattens() => format!("{label} files print in CMYK, and `{name}` is an RGB profile"),
         Some(ProfileKind::Rgb) => format!("this export writes {label} files for CMYK printing, and `{name}` is an RGB profile"),
         Some(ProfileKind::Gray) => format!("`{name}` is a grey profile, which can't be the output intent of a {label} file"),
         _ => format!("no CMYK profile is called `{name}`, and a {label} file needs its output intent's profile"),

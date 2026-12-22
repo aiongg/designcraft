@@ -75,11 +75,15 @@ fn settings_object<T: Default + serde::Serialize + serde::de::DeserializeOwned>(
 /// colour or grey class whose codec is `auto` and which names a quality is JPEG at it (one that
 /// names none is JPEG quality 90; see `PdfOptions::compress_images`).
 fn compression_param(id: &str, p: &Value, legacy_jpeg: bool) -> Result<CompressionSettings> {
-    let v = match p.get("compression") {
+    let mut v = match p.get("compression") {
         None | Some(Value::Null) => return Ok(CompressionSettings::default()),
         Some(v @ Value::Object(_)) => without_nulls(v),
         Some(v) => return Err(bad(id, format!("bad `compression`: {v} (an object with color, gray and mono classes)"))),
     };
+    // Not of craft-pdf's model: see `crop_to_frames`.
+    if let Some(o) = v.as_object_mut() {
+        o.remove("cropToFrames");
+    }
     for (class, c) in v.as_object().into_iter().flatten() {
         let path = format!("compression.{class}");
         match class.as_str() {
@@ -107,8 +111,18 @@ fn compression_param(id: &str, p: &Value, legacy_jpeg: bool) -> Result<Compressi
     Ok(settings)
 }
 
+/// Crop Image Data to Frames: `compression.cropToFrames`.
+fn crop_to_frames(id: &str, p: &Value) -> Result<bool> {
+    match p.get("compression").and_then(|c| c.get("cropToFrames")) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(on)) => Ok(*on),
+        Some(_) => Err(bad(id, "`compression.cropToFrames` must be true or false")),
+    }
+}
+
 /// The `output` parameter (Output), craft-pdf's settings model, as `designcraft_pdf::check_output`
 /// takes it.
+///
 /// The destination is a CMYK profile the colour settings already know (built in, or loaded with
 /// `color.loadProfile`), or sRGB, which writes every colour as RGB and no CMYK profile (placed
 /// PDF and SVG content keeps its own colours, and any CMYK profile they need): reading the
@@ -178,7 +192,7 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         _ => Marks::NONE,
     };
     let standard = match str_param(p, "standard") {
-        Some(s) => Standard::parse(s).ok_or_else(|| bad(id, format!("unknown standard `{s}` (none, x4, x1a, a2b)")))?,
+        Some(s) => Standard::parse(s).ok_or_else(|| bad(id, format!("unknown standard `{s}` (none, x4, x1a, x3, a2b)")))?,
         None => Standard::None,
     };
     let compatibility = compatibility_param(id, p, standard)?;
@@ -198,6 +212,7 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         compress_images,
         compress: compression.compress_text,
         compression,
+        crop_to_frames: crop_to_frames(id, p)?,
         output: output_param(id, p)?,
         title: str_param(p, "title").map(str::to_string),
         author: str_param(p, "author").map(str::to_string),
@@ -210,10 +225,26 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
     Ok(opts)
 }
 
+/// The refusal of an export whose pages are all on hidden spreads.
+pub(crate) fn all_hidden() -> EngineError {
+    EngineError::Other("export: every page of the range is on a hidden spread".into())
+}
+
+/// How many pages an export of `d` with `p` writes, and how many it leaves out on hidden spreads.
+pub(crate) fn page_counts(d: &designcraft_doc::Document, p: &Value) -> Result<(usize, usize)> {
+    let opts = options(p, d.page_count())?;
+    let asked = opts.pages.as_ref().map_or(d.page_count(), Vec::len);
+    if p.get("includeHiddenSpreads").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok((asked, 0));
+    }
+    let (_, skipped) = d.visible_pages(opts.pages.as_deref());
+    Ok((asked.saturating_sub(skipped), skipped))
+}
+
 /// The options `p` asks for in an export of `d`, without the pages on hidden spreads unless
 /// `includeHiddenSpreads` asks for them, and how many pages that left out. The range is resolved
 /// first, so it always counts every page of the document.
-pub(super) fn document_options(d: &designcraft_doc::Document, p: &Value) -> Result<(PdfOptions, usize)> {
+pub(crate) fn document_options(d: &designcraft_doc::Document, p: &Value) -> Result<(PdfOptions, usize)> {
     let mut opts = options(p, d.page_count())?;
     if p.get("includeHiddenSpreads").and_then(Value::as_bool).unwrap_or(false) {
         return Ok((opts, 0));
@@ -221,7 +252,7 @@ pub(super) fn document_options(d: &designcraft_doc::Document, p: &Value) -> Resu
     let (pages, skipped) = d.visible_pages(opts.pages.as_deref());
     if skipped > 0 {
         if pages.is_empty() {
-            return Err(EngineError::Other("export: every page of the range is on a hidden spread".into()));
+            return Err(all_hidden());
         }
         opts.pages = Some(pages);
     }
@@ -407,7 +438,7 @@ pub(crate) fn print_pdf_with_progress(
 ) -> Result<designcraft_pdf::ExportReport> {
     use designcraft_pdf::ExportProgress;
     // PDF/X-1a: craft-prepress flattens the PDF in its inks, at the settings' resolution.
-    let x1a = opts.standard == Standard::PdfX1a;
+    let x1a = opts.standard.flattens();
     if opts.version() == Compatibility::Pdf13 && !x1a {
         return Err(EngineError::Other("PDF 1.3 has no transparency, and this build can't flatten a file for it yet: use PDF 1.4 or later".into()));
     }
