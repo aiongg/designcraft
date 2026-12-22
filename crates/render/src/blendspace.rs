@@ -20,6 +20,8 @@ use vello_cpu::{RenderContext, peniko};
 pub(crate) struct ViewInputs {
     pub threads: u16,
     pub font_cataloged: bool,
+    /// Whether spreads far outside the view were left out.
+    pub cull_spreads: bool,
 }
 
 /// At most one viewport, capped at 64 MiB. The snapshot shares the document's large Arcs;
@@ -742,6 +744,24 @@ mod tests {
         let text_after = draw(&doc, &mut renderer);
         assert_ne!(text_before.pixels, text_after.pixels, "story edits invalidate the viewport");
         assert_eq!(renderer.cmyk_passes, 10);
+    }
+
+    /// A page rendered again is the kept one, and a view of the same size that leaves far-away
+    /// spreads out is not taken for it.
+    #[test]
+    fn an_unchanged_page_render_performs_no_ink_passes() {
+        let mut doc = document();
+        dodge(&mut doc, SpreadRef::Doc(0));
+        let (cache, mut renderer) = (Cache::new(), Renderer::new());
+        renderer.threads = 0;
+        let opts = RenderOptions { blend_space_view: true, ..Default::default() };
+        let first = renderer.render_page(&doc, &cache, 0, 1.0, false, &opts).unwrap();
+        let passes = renderer.cmyk_passes;
+        assert!(passes > 0);
+        let again = renderer.render_page(&doc, &cache, 0, 1.0, false, &opts).unwrap();
+        assert_eq!((renderer.cmyk_passes, again.pixels == first.pixels), (passes, true));
+        draw(&doc, &mut renderer);
+        assert!(renderer.cmyk_passes > passes);
     }
 
     #[test]

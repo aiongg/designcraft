@@ -64,7 +64,8 @@ impl Renderer {
         let view = target.view;
         // Capture before drawing: publication during a render must not tag earlier fallback
         // pixels as catalog-complete when the viewport is inserted below.
-        let inputs = blendspace::ViewInputs { threads: self.threads, font_cataloged: designcraft_fonts::FontDb::global().system_fonts_cataloged() };
+        let font_cataloged = designcraft_fonts::FontDb::global().system_fonts_cataloged();
+        let inputs = blendspace::ViewInputs { threads: self.threads, font_cataloged, cull_spreads: target.cull_spreads };
         RICH_BLACK.with(|r| r.set(opts.rich_black));
         PLATE.with(|p| p.set(opts.plate));
         self.kept.begin(doc);
@@ -72,9 +73,7 @@ impl Renderer {
         self.bare = false;
         // A kept view had every image drawn.
         self.images_pending = false;
-        if target.cull_spreads
-            && let Some(hit) = self.cmyk_view.as_ref().filter(|entry| entry.matches(doc, spreads, width, height, view, opts, inputs))
-        {
+        if let Some(hit) = self.cmyk_view.as_ref().filter(|entry| entry.matches(doc, spreads, width, height, view, opts, inputs)) {
             let image = hit.image();
             self.stats = hit.stats();
             self.stats.micros = now().saturating_sub(start);
@@ -89,7 +88,7 @@ impl Renderer {
         // with images still decoding: the next render must show them.
         let deferred = images::take_deferred();
         self.images_pending = deferred;
-        if target.cull_spreads && self.cmyk_ran && !deferred && image.pixels.len() <= blendspace::CachedView::MAX_BYTES {
+        if self.cmyk_ran && !deferred && image.pixels.len() <= blendspace::CachedView::MAX_BYTES {
             self.cmyk_view = Some(blendspace::CachedView::new(doc, spreads, view, opts, &image, self.stats, inputs));
         }
         self.stats.micros = now().saturating_sub(start);
