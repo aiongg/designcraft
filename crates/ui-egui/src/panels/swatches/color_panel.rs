@@ -158,7 +158,7 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
     }
     // A mixed ink is no colour of one model: its tint is all there is to set here, and its inks are in its options.
     if !mixed_ink {
-        let options = EntryOptions { modes: &MODES, hex: true, bar: false, gamut: true, id_salt: "color" };
+        let options = EntryOptions { modes: &MODES, hex: true, bar: false, gamut: true, default_stop: false, id_salt: "color" };
         let entry = ColorEntry { color: c, mode: panel_mode(app), options, target: edited, tandem: app.ui.color_sliders_tandem, lang: &lang };
         let out = entry.show(ui);
         take(app, ui, out, stroke, |app, c| apply_color(app, json!(c), target));
@@ -349,7 +349,7 @@ fn gradient_stop(app: &mut DesignApp, ui: &mut Ui, g: &designcraft_color::Gradie
         _ => designcraft_color::swatch::value_name(c),
     };
     Text::new(values).shade(Shade::Muted).show(ui);
-    let options = EntryOptions { modes: &MODES, hex: true, bar: true, gamut: true, id_salt: "stop" };
+    let options = EntryOptions { modes: &MODES, hex: true, bar: true, gamut: true, default_stop: false, id_salt: "stop" };
     let edited = edit_target(app, stroke, tracked.as_ref().and_then(|t| t.mark(RampSel::Stop(i))));
     let out = ColorEntry { color: c, mode: panel_mode(app), options, target: edited, tandem: app.ui.color_sliders_tandem, lang: &lang }.show(ui);
     take(app, ui, out, stroke, |app, color| match &target {
