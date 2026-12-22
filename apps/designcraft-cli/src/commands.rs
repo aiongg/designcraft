@@ -429,7 +429,9 @@ fn refused_export(cmd: &str, out: &str, error: String) -> String {
     if !error.contains("allowLoss") {
         return error;
     }
-    format!("{error}. To export anyway, use --cmd '{cmd}={}' instead of --export", json!({"path": out, "allowLoss": true}))
+    // Quoted for a POSIX shell, where a quote inside single quotes ends them.
+    let command = format!("{cmd}={}", json!({"path": out, "allowLoss": true})).replace('\'', r"'\''");
+    format!("{error}. To export anyway, use --cmd '{command}' instead of --export")
 }
 
 /// The warnings of an export result, as an array whether it reported any or none: a command that
@@ -618,4 +620,16 @@ fn app(a: &AppArgs, io: &mut Io) -> Result<(), CliError> {
     .map_err(CliError::Engine)?;
     outln!(io, "{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The command a refusal suggests can be pasted whatever the file is called.
+    #[test]
+    fn the_command_after_a_refusal_quotes_the_file_name() {
+        let said = refused_export("file.exportIdml", "it's.idml", "pass allowLoss".into());
+        assert!(said.contains(r"it'\''s.idml"), "{said}");
+    }
 }

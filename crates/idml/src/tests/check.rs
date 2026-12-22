@@ -89,6 +89,14 @@ fn damage_is_reported_by_kind_and_place() {
             "<Content>bold",
             r#"<Content>bold</Content><Br AppliedConditions="Condition/One two Condition/One two"/><Content>"#,
         ),
+        (
+            K::DanglingReference,
+            styles,
+            "</idPkg:Styles>",
+            r#"<ParagraphStyle Self="ParagraphStyle/New"><Properties><AllGREPStyles type="list"><ListItem type="record"><AppliedCharacterStyle type="object">CharacterStyle/Gone</AppliedCharacterStyle></ListItem></AllGREPStyles></Properties></ParagraphStyle></idPkg:Styles>"#,
+        ),
+        // A built-in there is none of.
+        (K::DanglingReference, styles, "ParagraphStyle/$ID/NormalParagraphStyle</BasedOn>", "ParagraphStyle/$ID/Gone</BasedOn>"),
         (K::DuplicateId, spread, r#"Self="t2""#, r#"Self="p2""#),
         (K::Cycle, spread, r#"PreviousTextFrame="t1" NextTextFrame="n""#, r#"PreviousTextFrame="t1" NextTextFrame="t1""#),
         (K::IllegalCharacter, story, "bold", "bo\u{1}ld"),
@@ -188,8 +196,77 @@ fn hostile_packages_get_an_answer() {
         assert!(checked.problems.iter().all(|p| p.id.chars().count() < 100 && p.message.len() < 1_000), "{what}");
         assert_eq!(checked.more > 0, what == "many problems", "{what}: {} more", checked.more);
     }
+    // What is stored with a reference counts, not only its id: here a long element name.
+    let long = "\u{20000}".repeat(80);
+    let named: String = (0..1_000).map(|i| format!(r#"<{long} ItemLayer="gone{i}"/>"#)).collect();
+    let checked = check_within(&story(&named), craft_idml::Limits::DEFAULT, 300_000);
+    assert!(checked.problems.iter().any(|p| p.message.contains("more ids and references than can be checked")), "{:?}", checked.problems.first());
     // Out of room for ids, the check says so and doesn't call the references it can't judge wrong.
     let checked = check_within(&whole, craft_idml::Limits::DEFAULT, 1_000);
     let found: Vec<_> = checked.problems.iter().map(|p| p.kind).collect();
     assert_eq!(found, [ProblemKind::UnreadablePart]);
+}
+
+/// A part that fails costs what was read of it, so many of them can't be read in full one after
+/// the other, and parts can't share one stream.
+#[test]
+fn parts_that_fail_use_up_the_budget() {
+    use std::io::Write as _;
+    use zip::write::SimpleFileOptions;
+    let archive = |parts: usize, shared: usize| {
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for i in 0..parts {
+            w.start_file(format!("Stories/Story_{i}.xml"), SimpleFileOptions::default()).unwrap();
+            w.write_all(&vec![b' '; 1 << 20]).unwrap();
+        }
+        for i in 0..shared {
+            w.shallow_copy_file("Stories/Story_0.xml", format!("Stories/Shared_{i}.xml").as_str()).unwrap();
+        }
+        w.finish().unwrap().into_inner()
+    };
+    let mut bytes = archive(40, 0);
+    // A wrong checksum in each record of the central directory.
+    let records: Vec<usize> = bytes.windows(4).enumerate().filter(|(_, w)| *w == b"PK\x01\x02").map(|(i, _)| i).collect();
+    for at in records {
+        bytes[at + 16] ^= 0xff;
+    }
+    let limits = craft_idml::Limits { max_total_bytes: 4 << 20, ..craft_idml::Limits::DEFAULT };
+    let failed: Vec<String> =
+        check_within(&bytes, limits, 1 << 20).problems.into_iter().filter(|p| p.kind == ProblemKind::UnreadablePart).map(|p| p.message).collect();
+    let first = &failed[0];
+    let why = |message: &str| message.split_once(": ").map(|(_, why)| why.to_string());
+    let read = failed.iter().filter(|m| why(m) == why(first)).count();
+    assert!(failed.len() == 40 && read < 8, "{read} parts were read in full: {failed:?}");
+
+    assert_eq!(kinds(&archive(1, 3)), [ProblemKind::Package]);
+}
+
+/// What we write names no style that isn't in the package: TOC styles whose table was never made,
+/// and settings with a style the document lost. A TOC style comes back meaning the same styles.
+#[test]
+fn settings_that_name_missing_styles_have_no_dangling_reference() {
+    let mut d = small_doc();
+    let toc: designcraft_doc::TocStyle = serde_json::from_value(serde_json::json!({
+        "name": "Contents", "title": "Contents", "pageNumbers": true,
+        "entries": [{"style": "[Basic Paragraph]", "level": 1}],
+    }))
+    .unwrap();
+    d.toc_styles.push(toc.clone());
+    d.footnote_options.para_style = "Lost".into();
+    d.footnote_options.ref_char_style = "Lost too".into();
+    d.settings.epub_split = designcraft_doc::EpubSplit::Style("Lost 3".into());
+    // Its kind has no element in IDML.
+    d.stroke_styles.push(designcraft_doc::StrokeStyleDef { name: "Heavy".into(), kind: designcraft_doc::StrokeType::ThickThin });
+    let id = d.spreads[0].items.iter().next().unwrap().id;
+    let item = d.item_mut(id).unwrap();
+    item.stroke.swatch = "[Black]".into();
+    item.stroke.kind = designcraft_doc::StrokeType::Style { name: "Heavy".into() };
+
+    let (bytes, warnings) = crate::export_idml_report(&d, &ExportOptions::default());
+    assert!(kinds(&bytes).is_empty(), "{:?}", check(&bytes).problems);
+    assert!(warnings.iter().any(|w| w.contains("3 style(s)") && w.contains("Lost too") && w.contains("Lost 3")), "{warnings:?}");
+    let back = import_idml(&bytes).unwrap();
+    let read = &back.toc_styles[0];
+    assert_eq!((&read.title_style, &read.entries), (&toc.title_style, &toc.entries));
+    assert_eq!(back.spreads[0].items.iter().next().unwrap().stroke.kind, designcraft_doc::StrokeType::ThickThin);
 }

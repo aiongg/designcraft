@@ -29,6 +29,7 @@ mod text_attrs;
 use common::pkg_root;
 pub(crate) use common::{tint_value, uid};
 use designmap::{CONTAINER, metadata_xmp};
+pub(crate) use graphics::STROKE_STYLES;
 pub(crate) use item::corner_names;
 #[cfg(test)]
 pub(crate) use item::path_to_uri;
