@@ -40,6 +40,9 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if id == "type.onPath" {
         return Some(app.session.active().is_some_and(|st| matches!(st.selection.items[..], [id] if st.doc.refuses_path_type(id).is_none())));
     }
+    if crate::keys::is_text_only(id) {
+        return Some(enabled(app, "text.insertBreak"));
+    }
     if id == "app.storyEditorTable" {
         return Some(crate::story_editor::visible(app));
     }
@@ -361,9 +364,6 @@ pub fn menu_enabled(app: &DesignApp, id: &str) -> bool {
                         .filter_map(|id| st.doc.item(*id))
                         .any(|it| it.graphic().is_some() && !it.locked && st.doc.layer(it.layer).is_none_or(|layer| !layer.locked))
                 }));
-    }
-    if crate::keys::is_text_only(id) {
-        return enabled(app, "text.insertBreak");
     }
     // Em Space and En Space go in at an insertion point only; they do not replace selected text.
     if matches!(id, "app.insertEmSpace" | "app.insertEnSpace") {

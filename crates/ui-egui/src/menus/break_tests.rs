@@ -45,12 +45,14 @@ fn break_keys_work_in_text_only_and_leave_quick_apply_its_key() {
     ] {
         app.select_tool("selection");
         app.run("selection.set", json!({"ids": [frame["id"]]})).unwrap();
+        assert!(crate::keys::TEXT_ONLY_COMMANDS.iter().all(|id| !super::enabled(&app, id)), "automation reads them as disabled too");
         native_frame(&mut app, &ctx, key(true, modifiers), None);
         native_frame(&mut app, &ctx, key(false, modifiers), None);
         assert_eq!(story_text(&app, story), "ab", "{ch:?} with the frame selected");
 
         app.select_tool("type");
         app.run("text.select", json!({"story": story, "anchor": 1})).unwrap();
+        assert!(crate::keys::TEXT_ONLY_COMMANDS.iter().all(|id| super::enabled(&app, id)));
         native_frame(&mut app, &ctx, vec![], None);
         native_frame(&mut app, &ctx, key(true, modifiers), None);
         native_frame(&mut app, &ctx, key(true, modifiers), None);
