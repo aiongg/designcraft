@@ -6,20 +6,35 @@
 //! comparison: the original's text is compared as the writer writes it, with editorial notes gone
 //! and endnote references as the numbers they show.
 //!
-//! Not compared: blend modes and effects, text wrap, stroke details past swatch, tint, weight and
-//! kind, tabs, rules and paragraph spacing, and the position of anchored objects.
+//! [`COMPARED`] lists what it looks at. Everything else can change without a word, such as blend
+//! modes and effects, text wrap, tabs, rules, colour values, what a style is made of, and the place
+//! of anchored objects.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use designcraft_color::SwatchValue;
 use designcraft_doc::{
-    CharFormat, ColumnsKind, Content, Document, Item, Leading, Level, NumberStyle, ParaFormat, Shape, Spread, Story, StoryId, Styles, Table,
-    TextFrameOptions, story as st,
+    CharFormat, ColumnsKind, Content, Document, HyperlinkDest, Item, Leading, Level, ListType, NumberStyle, ParaFormat, ParaProps, Shape, Spread,
+    Story, StoryId, StrokeType, Styles, Table, TextFrameOptions, story as st,
 };
 use designcraft_geom::{Affine, Point, Rect};
 use serde_json::Value;
 
 use crate::export::{range_attrs, range_overlays};
+
+/// What [`round_trip_diff`] compares, in words for the interface.
+pub const COMPARED: &[&str] = &[
+    "pages, margins, columns, bleed and slug",
+    "sections and chapter numbering",
+    "the names of layers, swatches, styles and conditions",
+    "the place, size, outline, corners, colours, stroke and opacity of items",
+    "whether items are hidden, locked or nonprinting",
+    "text frame options and threads",
+    "text, footnotes and tables",
+    "applied styles, fonts, size, leading, text colour, conditions and ruby",
+    "alignment, indents, paragraph spacing and lists",
+    "the targets of hyperlinks and image links",
+];
 
 /// How far lengths (pt), sizes and angles (degrees) may move.
 const NEAR: f64 = 0.01;
@@ -146,7 +161,7 @@ impl<'d> Diff<'d> {
         self.same(AT, "spreads", a.spreads.len(), b.spreads.len());
         self.same(AT, "parent pages", a.parents.len(), b.parents.len());
         self.same(AT, "stories", a.stories.values().len(), b.stories.values().len());
-        self.same(AT, "hyperlinks", a.hyperlinks.len(), b.hyperlinks.len());
+        self.hyperlinks();
         self.same(AT, "facing pages", a.settings.facing_pages, b.settings.facing_pages);
         self.same(AT, "chapter number", a.chapter_label(), b.chapter_label());
         self.same(AT, "chapter numbering", format!("{:?}", a.settings.chapter_source), format!("{:?}", b.settings.chapter_source));
@@ -180,6 +195,47 @@ impl<'d> Diff<'d> {
             }
         }
         self.sections();
+    }
+
+    /// Hyperlinks by name; those of one name by where they lead, in any order.
+    fn hyperlinks(&mut self) {
+        fn led_by_name(d: &Document) -> BTreeMap<&str, Vec<String>> {
+            let mut out: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+            for link in &d.hyperlinks {
+                let to = match &link.dest {
+                    HyperlinkDest::Url(url) => url.clone(),
+                    HyperlinkDest::Email(address) => format!("mailto:{address}"),
+                    HyperlinkDest::Page(page) => format!("page {}", page + 1),
+                    HyperlinkDest::Anchor(_) => "a text anchor".to_string(),
+                };
+                out.entry(link.name.trim()).or_default().push(to);
+            }
+            out
+        }
+        let (a, mut b) = (led_by_name(self.a), led_by_name(self.b));
+        for (name, before) in a {
+            let mut after = b.remove(name).unwrap_or_default();
+            let gone = before.into_iter().filter(|to| match after.iter().position(|other| other == to) {
+                Some(at) => {
+                    after.remove(at);
+                    false
+                }
+                None => true,
+            });
+            let gone: Vec<String> = gone.collect();
+            self.targets(name, gone, after);
+        }
+        for (name, added) in b {
+            self.targets(name, Vec::new(), added);
+        }
+    }
+
+    /// The targets of the hyperlinks `name` that found no equal, in pairs; an empty one has no partner.
+    fn targets(&mut self, name: &str, before: Vec<String>, after: Vec<String>) {
+        for i in 0..before.len().max(after.len()) {
+            let to = |list: &[String]| list.get(i).cloned().unwrap_or_default();
+            self.push(&format!("hyperlink {name}"), "target", to(&before), to(&after));
+        }
     }
 
     /// Names one document has and the other lacks. Built-ins, in brackets, are left out: readers
@@ -287,6 +343,9 @@ impl<'d> Diff<'d> {
             }
         }
         self.same(at, "object style", object_style(a), object_style(b));
+        self.same(at, "hidden", a.hidden, b.hidden);
+        self.same(at, "locked", a.locked, b.locked);
+        self.same(at, "nonprinting", a.nonprinting, b.nonprinting);
         let layer = |d: &Document, it: &Item| d.layers.iter().find(|l| l.id == it.layer).map_or(String::new(), |l| l.name.clone());
         self.same(at, "layer", layer(self.a, a), layer(self.b, b));
         if let (Content::Text(ta), Content::Text(tb)) = (&a.content, &b.content) {
@@ -350,7 +409,9 @@ impl<'d> Diff<'d> {
         if !is_none(&a.stroke.swatch) && a.stroke.swatch == b.stroke.swatch {
             self.near(at, "stroke tint", a.stroke.tint.into(), b.stroke.tint.into(), NEAR_SHARE);
             self.near(at, "stroke weight", a.stroke.weight, b.stroke.weight, NEAR);
-            self.same(at, "stroke type", a.stroke.kind.label(), b.stroke.kind.label());
+            if a.stroke.kind != b.stroke.kind {
+                self.push(at, "stroke type", stroke_type(&a.stroke.kind), stroke_type(&b.stroke.kind));
+            }
         }
         for (level, name) in
             [(Level::Object, "opacity"), (Level::Fill, "fill opacity"), (Level::Stroke, "stroke opacity"), (Level::Text, "text opacity")]
@@ -426,6 +487,7 @@ impl<'d> Diff<'d> {
         for (i, (a, b)) in pa.iter().zip(&pb).enumerate() {
             let at = format!("{at}, paragraph {}", i + 1);
             self.same(&at, "paragraph style", a.style, b.style);
+            self.paragraph_format(&at, &a.props, &b.props);
             if a.text == b.text {
                 self.characters(&at, a, b);
             } else {
@@ -437,6 +499,21 @@ impl<'d> Diff<'d> {
                 (a, b) => self.same(&at, "table", a.is_some(), b.is_some()),
             }
         }
+    }
+
+    fn paragraph_format(&mut self, at: &str, a: &ParaProps, b: &ParaProps) {
+        self.same(at, "alignment", format!("{:?}", a.align), format!("{:?}", b.align));
+        for (property, a, b) in [
+            ("left indent", a.left_indent, b.left_indent),
+            ("right indent", a.right_indent, b.right_indent),
+            ("first line indent", a.first_line_indent, b.first_line_indent),
+            ("last line indent", a.last_line_indent, b.last_line_indent),
+            ("space before", a.space_before, b.space_before),
+            ("space after", a.space_after, b.space_after),
+        ] {
+            self.near(at, property, a, b, NEAR);
+        }
+        self.same(at, "list", list(a), list(b));
     }
 
     /// Compares the formatting of two paragraphs of the same text, each property where it first
@@ -501,6 +578,7 @@ impl<'d> Diff<'d> {
 struct Paragraph<'d> {
     text: String,
     style: &'d str,
+    props: ParaProps,
     runs: Vec<Run>,
     table: Option<&'d Table>,
 }
@@ -520,6 +598,8 @@ struct Look {
     tint: f32,
     /// In the order of their names: text shows when any of them does.
     conditions: Vec<String>,
+    /// The reading, and whether it is set character by character.
+    ruby: (String, bool),
 }
 
 impl Look {
@@ -528,6 +608,7 @@ impl Look {
         let style = if f.style.is_empty() { st::NO_CHAR_STYLE.to_string() } else { f.style.clone() };
         let mut p = styles.resolve_char(base, &CharFormat { style: f.style.clone(), over: range_attrs(styles, f, overlays) });
         p.conditions.sort_unstable();
+        let mono = !p.ruby.is_empty() && p.ruby_type == designcraft_doc::ruby::RubyType::PerCharacter;
         Look {
             style,
             font: format!("{} {}", p.font_family, p.font_style),
@@ -536,6 +617,7 @@ impl Look {
             color: p.fill,
             tint: p.fill_tint,
             conditions: p.conditions,
+            ruby: (p.ruby, mono),
         }
     }
 
@@ -569,6 +651,10 @@ impl Look {
         if self.conditions != after.conditions {
             out.push(("conditions", self.conditions.join(", "), after.conditions.join(", ")));
         }
+        if self.ruby != after.ruby {
+            let ruby = |(text, mono): &(String, bool)| if *mono { format!("{text} (per character)") } else { text.clone() };
+            out.push(("ruby", ruby(&self.ruby), ruby(&after.ruby)));
+        }
         out
     }
 }
@@ -588,6 +674,7 @@ fn paragraphs<'d>(d: &'d Document, s: &'d Story) -> Vec<Paragraph<'d>> {
         let mut p = Paragraph {
             text: String::new(),
             style: s.paras.get(i).map_or("", |p| p.style.as_str()),
+            props,
             runs: Vec::new(),
             table: s.para_table(i).map(|t| &**t),
         };
@@ -624,6 +711,29 @@ fn paragraphs<'d>(d: &'d Document, s: &'d Story) -> Vec<Paragraph<'d>> {
         out.push(p);
     }
     out
+}
+
+/// The list a paragraph is in, by what its label is made of; nothing for a paragraph in none.
+fn list(p: &ParaProps) -> String {
+    let text = |s: &str| crate::names::list_text_out(s);
+    match p.list_type {
+        ListType::None => String::new(),
+        ListType::Bullets => format!("bullet {}{}", p.bullet_char, text(&p.list_separator)),
+        ListType::Numbers => {
+            let start = p.start_at.map_or(String::new(), |n| format!(" from {n}"));
+            let of = if p.list_name.is_empty() { String::new() } else { format!(" in {}", p.list_name) };
+            format!("{:?} numbers {}{start}{of}", p.number_style, text(&p.number_expression))
+        }
+    }
+}
+
+fn stroke_type(kind: &StrokeType) -> String {
+    match kind {
+        StrokeType::Dashed { pattern } => format!("Dashed {}", pattern.iter().map(|v| shown(*v)).collect::<Vec<_>>().join(" ")),
+        StrokeType::Stripes { bands } => format!("{} stripes", bands.len()),
+        StrokeType::Style { name } => name.clone(),
+        kind => kind.label().to_string(),
+    }
 }
 
 /// A section as readers see it.

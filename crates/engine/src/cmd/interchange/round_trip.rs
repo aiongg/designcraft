@@ -33,6 +33,7 @@ pub(super) fn idml_round_trip(s: &mut Session, p: &Value) -> Result<Value> {
     let differences = if flag("compare", true) { designcraft_idml::round_trip_diff(&original, &copy) } else { Vec::new() };
     let mut out = check_json(&checked);
     out["differences"] = differences.iter().map(|d| json!({"path": d.path, "property": d.property, "before": d.before, "after": d.after})).collect();
+    out["compared"] = json!(if flag("compare", true) { designcraft_idml::COMPARED } else { &[] });
     out["losses"] = idml_losses_json(&lost);
     out["warnings"] = json!(warnings);
     if flag("openCopy", true) {
@@ -84,6 +85,20 @@ mod tests {
             let e = s.execute("file.exportIdml", &json!({"compatibility": wrong})).unwrap_err().to_string();
             assert!(e.contains("6.0") && e.contains("current"), "{e}");
         }
+    }
+
+    /// Packaging doesn't ask, as the package has the document too: its report names what the IDML copy lacks.
+    #[test]
+    fn a_package_names_what_its_idml_copy_lacks() {
+        let mut s = document();
+        let dir = tempfile::tempdir().unwrap();
+        let mut report = |s: &mut Session, to: &str| {
+            let r = s.execute("file.package", &json!({"dir": dir.path().join(to)})).unwrap();
+            r["report"].as_str().unwrap().to_string()
+        };
+        assert!(!report(&mut s, "whole").contains("IDML copy lacks"));
+        s.execute("bookmark.add", &json!({"name": "One", "page": 0})).unwrap();
+        assert!(report(&mut s, "less").contains("1 bookmark"));
     }
 
     /// A document IDML can't hold is refused and nothing opens; allowed, the loss is listed. A

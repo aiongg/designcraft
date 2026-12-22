@@ -514,6 +514,92 @@ fn an_item_that_is_gone_is_the_one_reported() {
     }
 }
 
+/// What changes how a document looks or behaves is found where it was changed, and nothing else.
+#[test]
+fn each_kind_of_change_is_found() {
+    let mut d = small_doc();
+    let link = |id, name: &str, page| designcraft_doc::Hyperlink {
+        id,
+        name: name.into(),
+        source: designcraft_doc::HyperlinkSource::Item { id: ItemId(1) },
+        dest: designcraft_doc::HyperlinkDest::Page(page),
+        visible: true,
+    };
+    d.hyperlinks = vec![link(901, "Home", 0), link(902, "Home", 1), link(903, "Next", 2)];
+    let format = |d: &mut Document, change: fn(&mut designcraft_doc::ParaAttrs)| {
+        let story = *d.stories.keys().next().unwrap();
+        change(&mut d.story_mut(story).unwrap().paras[0].para);
+    };
+    let pick = |n: usize| -> Box<dyn Fn(&mut Document)> {
+        match n {
+            0 => Box::new(move |d| format(d, |p| p.align = Some(designcraft_doc::Align::Center))),
+            1 => Box::new(move |d| format(d, |p| p.left_indent = Some(12.0))),
+            2 => Box::new(move |d| format(d, |p| p.space_after = Some(6.0))),
+            3 => Box::new(move |d| format(d, |p| p.list_type = Some(designcraft_doc::ListType::Numbers))),
+            4 => Box::new(|d| first_item(d).hidden = true),
+            5 => Box::new(|d| first_item(d).locked = true),
+            6 => Box::new(|d| first_item(d).nonprinting = true),
+            // The other order of two links of one name is no change.
+            7 => Box::new(|d| {
+                d.hyperlinks.swap(0, 1);
+                d.hyperlinks[2].dest = designcraft_doc::HyperlinkDest::Url("https://example.com".into());
+            }),
+            _ => Box::new(|d| {
+                let story = *d.stories.keys().next().unwrap();
+                d.story_mut(story).unwrap().format_chars(0..2, |f| f.over.ruby = Some("reading".into()));
+            }),
+        }
+    };
+    for (n, property) in ["alignment", "left indent", "space after", "list", "hidden", "locked", "nonprinting", "target", "ruby"].iter().enumerate() {
+        let mut changed = d.clone();
+        pick(n)(&mut changed);
+        let found: Vec<String> = round_trip_diff(&d, &changed).into_iter().map(|f| f.property).collect();
+        assert_eq!(found, [*property]);
+    }
+}
+
+/// What the writer leaves out is named, wherever in the document it is, and only then.
+#[test]
+fn what_is_left_out_is_named() {
+    use designcraft_doc::StrokeType;
+    let named = |change: &dyn Fn(&mut Document)| {
+        let mut d = small_doc();
+        change(&mut d);
+        unwritten_kinds(&d)
+    };
+    let in_cell = |d: &mut Document, change: fn(&mut Story)| {
+        let mut table = Table::new(900, 1, 1, 0, 0, 100.0);
+        change(&mut table.cell_mut(0, 0).unwrap().text);
+        let story = *d.stories.keys().next().unwrap();
+        d.story_mut(story).unwrap().insert_table(0, table);
+    };
+    assert!(named(&|_| ()).is_empty());
+    assert!(named(&|d| in_cell(d, |_| ())).is_empty());
+    let cases: [(&dyn Fn(&mut Document), &str); 9] = [
+        (&|d| in_cell(d, |s| s.paras[0].para.korean_char_breaks = Some(true)), "Korean"),
+        (&|d| std::sync::Arc::make_mut(&mut d.styles).paragraph[0].chars.ruby_adjust_leading = Some(true), "Ruby Adjusts Leading"),
+        (&|d| std::sync::Arc::make_mut(&mut d.styles).paragraph[0].shortcut = "Ctrl+1".into(), "shortcuts"),
+        (&|d| d.settings.track_changes = true, "Track Changes"),
+        (&|d| d.settings.margin_color = [1, 2, 3], "colours of guides"),
+        (&|d| first_item(d).stroke = designcraft_doc::Stroke { kind: StrokeType::Dashed { pattern: vec![7.0, 1.0] }, ..black() }, "dashes"),
+        (&|d| first_item(d).export_options.align = "left".into(), "Object Export Options"),
+        (&|d| first_item(d).hidden_until_triggered = true, "Hidden Until Triggered"),
+        (&|d| d.endnote_options.prefix = "(".into(), "Endnote Options"),
+    ];
+    for (change, what) in cases {
+        let names = named(change);
+        assert!(names.len() == 1 && names[0].contains(what), "{what}: {names:?}");
+    }
+    let plain = |d: &mut Document| {
+        first_item(d).stroke = designcraft_doc::Stroke { kind: StrokeType::ThickThin, ..black() };
+    };
+    assert!(named(&plain).is_empty(), "a built-in stroke type comes back");
+}
+
+fn black() -> designcraft_doc::Stroke {
+    designcraft_doc::Stroke { swatch: "[Black]".into(), ..Default::default() }
+}
+
 /// The chapter number a document starts at, its style and where it comes from come back, and a
 /// document that lost them differs.
 #[test]
