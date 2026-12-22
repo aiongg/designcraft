@@ -849,8 +849,9 @@ impl Document {
 
     /// Split spread `si` into one spread per page. Each page keeps its side (so its inside and
     /// outside margins still mirror), its objects and its ruler guides, and each new spread stops
-    /// shuffling, so adding or moving other pages leaves them alone. Returns the index of the
-    /// first new spread. Objects that are off every page go with the nearest one.
+    /// shuffling, so adding or moving other pages leaves them alone. The pages of a hidden spread
+    /// stay hidden. Returns the index of the first new spread. Objects that are off every page go
+    /// with the nearest one.
     pub fn split_spread(&mut self, si: usize) -> Result<usize> {
         let sp = self.spreads.get(si).ok_or_else(|| DocError::Invalid(format!("no spread {si}")))?;
         if sp.pages.len() < 2 {
@@ -862,6 +863,7 @@ impl Document {
             return Err(DocError::Invalid(format!("spread {si} has single-sided pages: only facing pages can be split")));
         }
         let mut sp = Arc::unwrap_or_clone(self.spreads.remove(si));
+        let hidden = sp.hidden;
         // A spread's transition and view rotation are stored on its first page only: every page
         // keeps them, as the one of a spread of its own.
         let (transition, view_rotation) = (sp.pages[0].transition, sp.pages[0].view_rotation);
@@ -907,7 +909,7 @@ impl Document {
                 })
                 .collect();
             let id = SpreadId(self.alloc());
-            singles.push(Arc::new(Spread { id, pages: vec![page], items: items.into(), parent: None, allow_shuffle: false, hidden: false }));
+            singles.push(Arc::new(Spread { id, pages: vec![page], items: items.into(), parent: None, allow_shuffle: false, hidden }));
         }
         self.spreads.splice(si..si, singles);
         Ok(si)

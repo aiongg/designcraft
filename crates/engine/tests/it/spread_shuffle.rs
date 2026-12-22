@@ -215,3 +215,12 @@ fn pages_before_the_first_page_join_its_spread_and_pages_at_the_start_do_not() {
     s.execute("layout.pages.insert", &json!({"before": 0, "join": false})).unwrap();
     assert_eq!(spreads(&mut s).iter().map(|sp| sp.0).collect::<Vec<_>>(), [1, 2, 1]);
 }
+
+/// Splitting a hidden spread is no request to show it.
+#[test]
+fn splitting_a_hidden_spread_keeps_its_pages_hidden() {
+    let mut s = session(5);
+    s.execute("layout.spreadVisibility", &json!({"pages": [2], "hidden": true})).unwrap();
+    s.execute("layout.pages.splitSpread", &json!({"page": 2})).unwrap();
+    assert_eq!(s.doc().unwrap().doc.hidden_pages(), [1, 2]);
+}

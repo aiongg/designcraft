@@ -71,6 +71,31 @@ fn hiding_and_showing_keep_the_view_on_the_same_spread() {
     assert!(!is_hidden(app, 2), "the toggle was no undo step");
 }
 
+/// Unhiding can regroup pages, which gives their spreads new ids: the view still follows its page.
+/// A page that only joins a hidden spread is no hidden spread.
+#[test]
+fn unhiding_a_spread_whose_pages_regroup_keeps_the_view_and_says_so() {
+    let mut h = with_hidden_spread(6);
+    let page = h.state().session.active().unwrap().doc.page(5).unwrap().id;
+    let app = h.state_mut();
+    // Pages 1 | 2-3 | 4 | (5) | (6) | 7 | 8-9.
+    app.run("layout.pages.insert", json!({"after": 0})).unwrap();
+    let home = |app: &DesignApp| app.session.active().unwrap().doc.spreads.iter().position(|sp| sp.pages.iter().any(|p| p.id == page)).unwrap();
+    go_to_page(app, 6);
+    let before = below_middle(app, home(app));
+    let spreads = app.session.active().unwrap().doc.spreads.len();
+    app.run("layout.spreadVisibility", json!({"pages": [5, 6], "hidden": false})).unwrap();
+    assert!(app.session.active().unwrap().doc.spreads.len() < spreads, "the pages regrouped");
+    assert!((below_middle(app, home(app)) - before).abs() < 0.01);
+    assert_eq!(app.ui.status, "Spread shown");
+
+    app.run("layout.spreadVisibility", json!({"spreads": [1], "hidden": true})).unwrap();
+    app.run("layout.spreadShuffle", json!({"spreads": [1], "allow": false})).unwrap();
+    app.status("");
+    app.run("layout.pages.toSpread", json!({"pages": [1], "spread": 1})).unwrap();
+    assert!(!app.ui.status.contains("Spread hidden"), "{}", app.ui.status);
+}
+
 #[test]
 fn hiding_the_spread_in_view_goes_to_the_next_one_and_deselects_what_was_on_it() {
     let mut h = zoomed_out(8);

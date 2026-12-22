@@ -60,9 +60,17 @@ fn told(app: &DesignApp, was: &Document, now: &Document, ids: &[PageId]) -> Opti
     }
     let freed = |id: &&PageId| home(was, **id).is_some_and(is_island) && home(now, **id).is_some_and(|sp| !sp.allow_shuffle && sp.pages.len() == 1);
     let alone: Vec<PageId> = ids.iter().filter(freed).copied().collect();
+    // A page that leaves a hidden spread is shown.
+    let shown = |id: &PageId| home(was, *id).is_some_and(|sp| sp.hidden) && home(now, *id).is_some_and(|sp| !sp.hidden);
     match alone.as_slice() {
         [] => None,
-        [id] => Some(tr("Page {name} is now on its own").replace("{name}", &app.session.page_label(place(now, *id)?.0))),
-        _ => Some(tr("{n} pages are now on their own").replace("{n}", &alone.len().to_string())),
+        [id] => Some(
+            tr(if shown(id) { "Page {name} is now on its own and visible" } else { "Page {name} is now on its own" })
+                .replace("{name}", &app.session.page_label(place(now, *id)?.0)),
+        ),
+        _ => Some(
+            tr(if alone.iter().any(shown) { "{n} pages are now on their own and visible" } else { "{n} pages are now on their own" })
+                .replace("{n}", &alone.len().to_string()),
+        ),
     }
 }

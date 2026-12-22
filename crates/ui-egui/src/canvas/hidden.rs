@@ -74,11 +74,20 @@ impl Source {
     }
 }
 
+/// A document spread as it was laid out. Its pages tell which spread it is later: regrouping pages
+/// gives their spreads new ids.
+#[derive(Clone, PartialEq)]
+struct LaidSpread {
+    id: SpreadId,
+    hidden: bool,
+    pages: Vec<PageId>,
+}
+
 /// A document's spreads as its views laid them out.
 struct Laid {
     from: Source,
-    /// The document spreads in order, and whether each is hidden.
-    spreads: Vec<(SpreadId, bool)>,
+    /// The document spreads in order.
+    spreads: Vec<LaidSpread>,
     /// With the hidden spreads.
     all: CanvasLayout,
     /// Without them.
@@ -87,9 +96,10 @@ struct Laid {
 
 impl Laid {
     fn of(st: &DocState, from: Source) -> Self {
-        let spreads: Vec<(SpreadId, bool)> = st.doc.spreads.iter().map(|sp| (sp.id, sp.hidden)).collect();
+        let laid = |sp: &designcraft_doc::Spread| LaidSpread { id: sp.id, hidden: sp.hidden, pages: sp.pages.iter().map(|p| p.id).collect() };
+        let spreads: Vec<LaidSpread> = st.doc.spreads.iter().map(|sp| laid(sp)).collect();
         let all = st.canvas_layout_with(false, true);
-        let visible = if spreads.iter().any(|(_, hidden)| *hidden) { st.canvas_layout_visible() } else { all.clone() };
+        let visible = if spreads.iter().any(|sp| sp.hidden) { st.canvas_layout_visible() } else { all.clone() };
         Laid { from, spreads, all, visible }
     }
 
@@ -97,13 +107,26 @@ impl Laid {
         if hidden { &self.all } else { &self.visible }
     }
 
-    /// The spreads that were in `old` too and turned hidden (or, with `hidden` false, visible).
+    /// The spreads with a page that was in `old` too and turned hidden (or, with `hidden` false,
+    /// visible).
     fn turned(&self, old: &Laid, hidden: bool) -> Vec<SpreadId> {
         if self.spreads == old.spreads {
             return Vec::new();
         }
-        let was: HashMap<SpreadId, bool> = old.spreads.iter().copied().collect();
-        self.spreads.iter().filter(|(id, now)| *now == hidden && was.get(id).is_some_and(|w| *w != hidden)).map(|(id, _)| *id).collect()
+        let was: HashMap<PageId, bool> = old.spreads.iter().flat_map(|sp| sp.pages.iter().map(|page| (*page, sp.hidden))).collect();
+        let turned = |sp: &&LaidSpread| sp.hidden == hidden && sp.pages.iter().any(|page| was.get(page).is_some_and(|was| *was != hidden));
+        self.spreads.iter().filter(turned).map(|sp| sp.id).collect()
+    }
+
+    /// Whether a whole spread of `old` turned hidden (or visible), not only pages that joined a
+    /// hidden spread or left one.
+    fn whole_turned(&self, old: &Laid, hidden: bool) -> bool {
+        let now: HashMap<PageId, &LaidSpread> = self.spreads.iter().flat_map(|sp| sp.pages.iter().map(move |page| (*page, sp))).collect();
+        let joined = |sp: &LaidSpread| old.spreads.iter().any(|was| was.hidden == hidden && was.pages.iter().any(|page| sp.pages.contains(page)));
+        old.spreads.iter().filter(|sp| sp.hidden != hidden).any(|sp| {
+            let left: Vec<&LaidSpread> = sp.pages.iter().filter_map(|page| now.get(page).copied()).collect();
+            !left.is_empty() && left.iter().all(|sp| sp.hidden == hidden && !(hidden && joined(sp)))
+        })
     }
 }
 
@@ -167,14 +190,14 @@ fn follow(app: &mut DesignApp, uid: u64, old: &Laid, new: &Laid) {
     let shows = new.from.shows(second);
     if !shows {
         let gone: Vec<SpreadId> =
-            if old.from.shows(second) { new.spreads.iter().filter(|(_, h)| *h).map(|(id, _)| *id).collect() } else { hidden.clone() };
+            if old.from.shows(second) { new.spreads.iter().filter(|sp| sp.hidden).map(|sp| sp.id).collect() } else { hidden.clone() };
         deselect(app, &gone);
     }
-    let said = match (hidden.is_empty(), unhidden.is_empty()) {
-        (false, _) if shows => "Spread hidden",
-        (false, _) => "Spread hidden. View > Show Hidden Spreads shows it.",
-        (true, false) => "Spread shown",
-        (true, true) => return,
+    let said = match (new.whole_turned(old, true), new.whole_turned(old, false)) {
+        (true, _) if shows => "Spread hidden",
+        (true, _) => "Spread hidden. View > Show Hidden Spreads shows it.",
+        (false, true) => "Spread shown",
+        (false, false) => return,
     };
     let said = tr(&app.ui.language, said).to_string();
     app.status_announced(said);
@@ -211,8 +234,8 @@ fn followed(view: &View, rect: Rect, old: (&Laid, bool), new: (&Laid, bool)) -> 
     let (before, after) = (old.0.layout(old.1), new.0.layout(new.1));
     let slot = before.slots.get(slot_near_centre(view, rect, before)?)?;
     let SpreadRef::Doc(si) = slot.spread else { return None };
-    let id = old.0.spreads.get(si)?.0;
-    let at = new.0.spreads.iter().position(|(s, _)| *s == id)?;
+    let pages = &old.0.spreads.get(si)?.pages;
+    let at = pages.iter().find_map(|page| new.0.spreads.iter().position(|sp| sp.pages.contains(page)))?;
     if let Some(now) = after.slot(SpreadRef::Doc(at)) {
         let delta = now.bounds.origin() - slot.bounds.origin();
         return (delta.x.is_finite() && delta.y.is_finite()).then(|| view.origin + delta);
