@@ -78,7 +78,7 @@ enum ParagraphAction {
     Direction(&'static str),
     /// The menu command with this id.
     Command(&'static str),
-    /// Nothing: the row stands for what the paragraph already has (the current direction).
+    /// Nothing: the row stands for what the paragraph already has (the current composer or direction).
     Nothing,
     /// A row the app does not do yet.
     Unsupported,
@@ -96,10 +96,16 @@ struct ParagraphRow {
 /// The Paragraph panel menu, in the order of InDesign's, in groups set off by separators.
 fn paragraph_menu_rows(app: &DesignApp, p: &Value) -> Vec<Vec<ParagraphRow>> {
     let row = |label, checked, enabled, action| ParagraphRow { label, checked, enabled, shortcut: None, action };
-    let composers: Vec<ParagraphRow> = composer_entries(&p["composer"], &p["worldReady"])
+    let mut composers: Vec<ParagraphRow> = composer_entries(&p["composer"], &p["worldReady"], offers_japanese_composers(app))
         .into_iter()
-        .map(|(label, selected, set)| row(label, Some(selected), true, ParagraphAction::Attrs(set)))
+        .map(|(label, selected, set)| {
+            // The checked composer is what every selected paragraph has: picking it changes nothing.
+            let action = if selected { ParagraphAction::Nothing } else { ParagraphAction::Attrs(set) };
+            row(label, Some(selected), true, action)
+        })
         .collect();
+    // The Japanese composers are a group of their own.
+    let japanese_composers = composers.split_off(4);
     let grid = p["gridAlign"].as_str().unwrap_or("none");
     let balance = p["balanceRagged"].as_bool().unwrap_or(false);
     // Story-wide Optical Margin Alignment is in the Story panel.
@@ -156,7 +162,7 @@ fn paragraph_menu_rows(app: &DesignApp, p: &Value) -> Vec<Vec<ParagraphRow>> {
             row(label, Some(on), true, action)
         })
         .collect();
-    vec![composers, options, dialogs, lists, direction]
+    vec![composers, japanese_composers, options, dialogs, lists, direction]
 }
 
 /// Runs what a Paragraph panel menu row does; as a menu choice, a command opens its dialog. A UI command's dialog opens
@@ -202,7 +208,15 @@ impl MenuEntry {
 /// text, a row that sets paragraph attributes has nothing to act on: it shows no check and is disabled.
 fn menu_rows_for_selection(app: &mut DesignApp) -> Vec<Vec<ParagraphRow>> {
     let attrs = text_attrs(app);
-    let p = attrs.as_ref().map_or(Value::Null, |a| a["para"].clone());
+    let mut p = attrs.as_ref().map_or(Value::Null, |a| a["para"].clone());
+    // The attributes are the first paragraph's; no composer is checked where the others have another.
+    if let [first, others @ ..] = &app.session.selection_composers()[..] {
+        for (key, mixed) in [("composer", others.iter().any(|c| c.0 != first.0)), ("worldReady", others.iter().any(|c| c.1 != first.1))] {
+            if mixed {
+                p[key] = Value::Null;
+            }
+        }
+    }
     let mut groups = paragraph_menu_rows(app, &p);
     for row in groups.iter_mut().flatten() {
         match row.action {
@@ -334,38 +348,47 @@ fn caption_width(app: &DesignApp, ui: &Ui, labels: &[&str]) -> f32 {
         + 4.0
 }
 
-/// The composer choices for a paragraph's `composer` and `worldReady` attributes (null: mixed,
-/// which selects none), as InDesign offers them: the Paragraph and Single-line Composers and their
-/// World-Ready forms, each setting both attributes. Under a Japanese composer, which is always
-/// World-Ready (`ParaProps::is_world_ready`), its kind's two. Each: (label, selected, attributes).
-pub(crate) fn composer_entries(composer: &Value, world_ready: &Value) -> Vec<(&'static str, bool, Value)> {
-    let (single, [paragraph, single_line]) = composer_choice(composer.as_str());
-    let known = !composer.is_null();
-    if composer.as_str().is_some_and(|c| c.starts_with("japanese")) {
-        return vec![
-            ("Paragraph Composer", known && !single, json!({"composer": paragraph})),
-            ("Single-line Composer", known && single, json!({"composer": single_line})),
-        ];
-    }
-    let ready = world_ready.as_bool();
-    let entry = |label, is_single: bool, is_ready: bool| {
-        let selected = known && single == is_single && ready == Some(is_ready);
-        (label, selected, json!({"composer": if is_single { single_line } else { paragraph }, "worldReady": is_ready}))
-    };
-    vec![
-        entry("Paragraph Composer", false, false),
-        entry("Single-line Composer", true, false),
-        entry("World-Ready Paragraph Composer", false, true),
-        entry("World-Ready Single-line Composer", true, true),
-    ]
+/// Whether `composer` (a paragraph's `composer` attribute) is one of the two Japanese composers.
+pub(crate) fn is_japanese_composer(composer: &Value) -> bool {
+    composer.as_str().is_some_and(|c| c.starts_with("japanese"))
 }
 
-/// Whether `composer` (a paragraph's `composer` attribute) is a single-line composer, and the
-/// paragraph and single-line composers of its kind (Japanese or not), for the composer choice.
-fn composer_choice(composer: Option<&str>) -> (bool, [&'static str; 2]) {
-    let single = matches!(composer, Some("singleLine" | "japaneseSingleLine"));
-    let kind = if composer.is_some_and(|c| c.starts_with("japanese")) { ["japanese", "japaneseSingleLine"] } else { ["paragraph", "singleLine"] };
-    (single, kind)
+/// Whether the composer choices for the selected paragraphs have the two Japanese ones: with Show CJK Features on, or
+/// where a paragraph uses one, so it can be seen and changed.
+pub(crate) fn offers_japanese_composers(app: &DesignApp) -> bool {
+    crate::cjk_features(app) || app.session.selection_composers().iter().any(|(composer, _)| composer.japanese())
+}
+
+/// The composer choices for a paragraph's `composer` and `worldReady` attributes (null: mixed, which selects none): the
+/// Paragraph and Single-line Composers and their World-Ready forms, each setting both attributes, then with `japanese`
+/// (or under one of them) the two Japanese ones. Those are always World-Ready (`ParaProps::is_world_ready`), so they
+/// leave `worldReady` as it is. Each: (label, selected, attributes).
+pub(crate) fn composer_entries(composer: &Value, world_ready: &Value, japanese: bool) -> Vec<(&'static str, bool, Value)> {
+    let entry = |label, name: &str, ready: bool| {
+        let selected = composer == name && *world_ready == ready;
+        (label, selected, json!({"composer": name, "worldReady": ready}))
+    };
+    let mut entries = vec![
+        entry("Paragraph Composer", "paragraph", false),
+        entry("Single-line Composer", "singleLine", false),
+        entry("World-Ready Paragraph Composer", "paragraph", true),
+        entry("World-Ready Single-line Composer", "singleLine", true),
+    ];
+    if japanese || is_japanese_composer(composer) {
+        entries.extend(
+            [("Japanese Paragraph Composer", "japanese"), ("Japanese Single-line Composer", "japaneseSingleLine")]
+                .map(|(label, name)| (label, composer == name, json!({ "composer": name }))),
+        );
+    }
+    entries
+}
+
+/// "Not applied here: …", why selected paragraphs that align to the baseline grid are not aligned where they are; `None`
+/// when a grid reaches them all.
+pub(crate) fn grid_note(app: &DesignApp) -> Option<String> {
+    let lang = &app.ui.language;
+    let reasons: Vec<&str> = app.session.grid_not_applied().into_iter().map(|(reason, _)| crate::i18n::tr(lang, reason)).collect();
+    (!reasons.is_empty()).then(|| crate::i18n::tr(lang, "Not applied here: {reason}").replace("{reason}", &reasons.join(", ")))
 }
 
 /// The Digits choices: (value, caption, sample of 0–3). The values are the file format's:
@@ -415,11 +438,11 @@ pub(crate) fn no_drop_cap_chars(app: &DesignApp) -> bool {
 mod framework {
     use super::{
         Align, DIGIT_OPTIONS, DesignApp, FIELD_H, GRID_BUTTONS, PANEL_FIELD_W, PARA_ALIGNS, PARA_DECORATIONS, PARA_ROWS, SAME_STYLE_SPACING, Ui,
-        Value, axis_step, block, caption_width, digit_label, direction_icon, full_width, json, para_field_min, set_drop_cap, show_typography_panel,
+        Value, axis_step, block, caption_width, digit_label, direction_icon, full_width, grid_note, json, para_field_min, set_drop_cap, show_typography_panel,
         sub, text_attrs, units, usable_axes, variable_font_style,
     };
     use crate::framework_transform::{
-        Letters, Number, Quantity, caption, check, choice, font_style_select, icon_button, icon_number, icon_toggle, letters_button, number_field,
+        Letters, Number, Quantity, caption, check, choice, font_style_select, icon_button, icon_number, icon_toggle, icon_toggle_described, letters_button, number_field,
         swatch_select,
     };
     use crate::framework_transform::{icon_tip, text_edit_target};
@@ -885,12 +908,16 @@ mod framework {
             let _ = app.run("type.para", json!({"attrs": {"hyphenate": on}}));
         }
         let grid = matches!(p["gridAlign"].as_str(), Some("allLines" | "firstLineOnly"));
-        for (i, (artwork, tip, on, v)) in GRID_BUTTONS.into_iter().enumerate() {
-            let on = on == grid;
+        let note = grid_note(app);
+        for (i, (artwork, tip, aligned, v)) in GRID_BUTTONS.into_iter().enumerate() {
+            let on = aligned == grid;
             let (at, id) = (sub(b, fw - 48.0 + i as f32 * 25.0, 0.0, 23.0, FIELD_H), cid(ui, ("grid", i)));
-            if icon_toggle(ui, at, id, artwork, &tr(tip), on) && !on {
+            if icon_toggle_described(ui, at, id, artwork, &tr(tip), note.as_deref().filter(|_| aligned), on) && !on {
                 let _ = app.run("type.para", json!({"attrs": {"gridAlign": v}}));
             }
+        }
+        if let Some(note) = &note {
+            caption(ui, None, note);
         }
         ui.add_space(4.0);
     }

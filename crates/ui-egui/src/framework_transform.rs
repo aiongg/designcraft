@@ -110,14 +110,29 @@ impl craft_window_sdk::system::WindowSystem for SyntheticInput {
 /// An icon button at `at` showing the app's artwork `icon` at the small icon side (`crate::icons::small_button_at`),
 /// named and tipped `label`, in its on look while `selected`: whether it was clicked this pass.
 pub(crate) fn icon_button(ui: &mut egui::Ui, at: Rect, id: egui::Id, icon: &'static str, label: &str, selected: bool) -> bool {
-    IconButton::new(IconSpec::svg(crate::icons::id(icon)))
+    icon_button_described(ui, at, id, icon, label, None, selected)
+}
+
+/// [`icon_button`] with an accessible description.
+pub(crate) fn icon_button_described(
+    ui: &mut egui::Ui,
+    at: Rect,
+    id: egui::Id,
+    icon: &'static str,
+    label: &str,
+    description: Option<&str>,
+    selected: bool,
+) -> bool {
+    let mut button = IconButton::new(IconSpec::svg(crate::icons::id(icon)))
         .id(id)
         .label(label.to_owned())
         .tooltip(label.to_owned())
         .selected(selected)
-        .glyphs(GlyphRole::Tool)
-        .show_at(ui, crate::icons::small_button_at(ui, at))
-        .clicked()
+        .glyphs(GlyphRole::Tool);
+    if let Some(description) = description {
+        button = button.description(description);
+    }
+    button.show_at(ui, crate::icons::small_button_at(ui, at)).clicked()
 }
 
 /// The app's artwork `icon` in the small icon square inside `at` (`crate::icons::small_square`), named `label` (its
@@ -173,29 +188,51 @@ impl Glyph for Letters {
 /// A toggle button at `at` lettered `letters`, named and tipped `label`, pressed while `on`: whether it was clicked
 /// this pass. Assistive technology reads its pressed state.
 pub(crate) fn letters_button(ui: &mut egui::Ui, at: Rect, id: egui::Id, letters: Letters, label: &str, on: bool) -> bool {
-    toggle_icon(ui, at, id, IconSpec::glyph(&letters), GlyphRole::Control, label, on)
+    toggle_icon(ui, at, id, IconSpec::glyph(&letters), GlyphRole::Control, (label, None), on)
 }
 
 /// A toggle button at `at` showing the app's artwork `icon` at the small icon side (`crate::icons::small_button_at`),
 /// named and tipped `label`, pressed while `on`: whether it was clicked this pass. For a button with a state (Align to Baseline Grid, an alignment, a list); a button that only
 /// acts is an [`icon_button`]. Assistive technology reads its pressed state.
 pub(crate) fn icon_toggle(ui: &mut egui::Ui, at: Rect, id: egui::Id, icon: &'static str, label: &str, on: bool) -> bool {
-    let at = crate::icons::small_button_at(ui, at);
-    toggle_icon(ui, at, id, IconSpec::svg(crate::icons::id(icon)), GlyphRole::Tool, label, on)
+    icon_toggle_described(ui, at, id, icon, label, None, on)
 }
 
-/// A toggle button showing `icon` at the side `glyphs` gives it: whether it was clicked (either way) this pass.
-fn toggle_icon(ui: &mut egui::Ui, at: Rect, id: egui::Id, icon: IconSpec<'_>, glyphs: GlyphRole, label: &str, on: bool) -> bool {
-    ToggleButton::new(label.to_owned(), Bind::given(on))
+/// [`icon_toggle`] with an accessible description.
+pub(crate) fn icon_toggle_described(
+    ui: &mut egui::Ui,
+    at: Rect,
+    id: egui::Id,
+    icon: &'static str,
+    label: &str,
+    description: Option<&str>,
+    on: bool,
+) -> bool {
+    let at = crate::icons::small_button_at(ui, at);
+    toggle_icon(ui, at, id, IconSpec::svg(crate::icons::id(icon)), GlyphRole::Tool, (label, description), on)
+}
+
+/// A toggle button showing `icon` at the side `glyphs` gives it, with its label and accessible description: whether it
+/// was clicked (either way) this pass.
+fn toggle_icon(
+    ui: &mut egui::Ui,
+    at: Rect,
+    id: egui::Id,
+    icon: IconSpec<'_>,
+    glyphs: GlyphRole,
+    (label, description): (&str, Option<&str>),
+    on: bool,
+) -> bool {
+    let mut button = ToggleButton::new(label.to_owned(), Bind::given(on))
         .id(id)
         .icon(icon)
         .icon_only()
         .glyphs(glyphs)
-        .tooltip(label.to_owned())
-        .show_at(ui, at)
-        .events
-        .committed()
-        .is_some()
+        .tooltip(label.to_owned());
+    if let Some(description) = description {
+        button = button.description(description);
+    }
+    button.show_at(ui, at).events.committed().is_some()
 }
 
 /// What a number field counts and how it reads typed text.

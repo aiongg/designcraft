@@ -178,7 +178,7 @@ fn paragraph_style_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> 
                     "tabs" => tabs_page(app, ui, d, &pv, &doc),
                     "rules" => text_forms::rules_form(app, ui, d, "p.", &pv),
                     "hyph" => text_forms::hyphenation_form(lang, ui, d, "p.", &pv, units),
-                    "justify" => text_forms::justification_form(lang, ui, d, "p.", &pv),
+                    "justify" => text_forms::justification_form(lang, ui, d, "p.", &pv, cjk),
                     "color" => crate::dialogs::char_sections::color(app, ui, d, &cf, &doc),
                     "advanced" => crate::dialogs::char_sections::advanced(app, ui, d, &cf),
                     "openType" => crate::dialogs::char_sections::open_type(app, ui, d, &cf),
