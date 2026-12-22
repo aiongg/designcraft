@@ -44,9 +44,9 @@ use super::spread_drop::{PageDrop, SpreadDropTarget, TrailingDropTarget, apply_d
 use super::state_icons::{self, Slots, StateIcon, paint_slots};
 use super::{
     Act, BADGE, ByName, DIVIDER_H, FOOTER_H, LAYOUT_HEADER_H, MenuEntry, NEW_PARENT_H, NamedList, Naming, PageDrag, ParentRow, Plan, SCROLL_BAR_W,
-    SELECTED_TINT, ThumbOf, clear_page_selection, empty_entries, explicit_selection, layout_entries, layout_index, layout_size, open_create_alternate,
-    open_layout_options, page_entries, parent_menu_entries, select_by_name_entries, select_page_range, select_parent, select_single_page,
-    select_spread_pages, selected_pages, spread_range, thumb, tile_width, toggle_page_selection, truncate,
+    SELECTED_TINT, ThumbOf, clear_page_selection, empty_entries, explicit_selection, layout_entries, layout_index, layout_size,
+    open_create_alternate, open_layout_options, page_entries, parent_menu_entries, select_by_name_entries, select_page_range, select_parent,
+    select_single_page, select_spread_pages, selected_pages, spread_range, thumb, tile_width, toggle_page_selection, truncate,
 };
 use crate::DesignApp;
 use crate::theme::Tokens;

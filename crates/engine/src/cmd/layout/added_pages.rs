@@ -5,10 +5,7 @@ use serde_json::{Value, json};
 
 /// Whether command `id` adds pages and reports the index of the first one as `page`.
 pub(crate) fn reports_added_pages(id: &str) -> bool {
-    matches!(
-        id,
-        "layout.pages.insert" | "layout.pages.add" | "layout.pages.addAtEnd" | "layout.pages.duplicatePage" | "layout.pages.duplicateSpread"
-    )
+    matches!(id, "layout.pages.insert" | "layout.pages.add" | "layout.pages.addAtEnd" | "layout.pages.duplicatePage" | "layout.pages.duplicateSpread")
 }
 
 /// Bring `report`, which is about the document `made`, up to date with the document `now`: the index of the first new page
