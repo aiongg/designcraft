@@ -888,7 +888,8 @@ fn queue_pages(
         let page = asset.page;
         let fresh = AssetId(d.alloc());
         let asset = d.add_asset(Asset { id: fresh, ..asset });
-        crate::LoadedPlace::Graphic(crate::LoadedGraphic { asset, size, page, pages: on_offer, caption, choices: choices.clone() })
+        let choices = choices.clone();
+        crate::LoadedPlace::Graphic(crate::LoadedGraphic { asset, load_id: fresh.0, size, page, pages: on_offer, caption, choices })
     };
     pages.into_iter().map(entry).collect()
 }

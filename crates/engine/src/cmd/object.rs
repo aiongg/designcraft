@@ -9275,7 +9275,8 @@ mod fit_text_frame_tests {
             for lock_layer in [false, true] {
                 let mut s = Session::new();
                 s.execute("file.new", &json!({})).unwrap();
-                let id = frame(&mut s, [100.0, 100.0, 500.0, 300.0], "Fit me");
+                // A picture goes into an empty frame: one with words refuses it.
+                let id = frame(&mut s, [100.0, 100.0, 500.0, 300.0], if graphic { "" } else { "Fit me" });
                 if graphic {
                     let png = designcraft_render::Rendered { width: 40, height: 20, pixels: vec![200; 40 * 20 * 4] }.to_png();
                     s.execute("file.place", &json!({"base64": super::super::file::base64_encode(&png), "name": "test.png", "frame": id.0})).unwrap();
