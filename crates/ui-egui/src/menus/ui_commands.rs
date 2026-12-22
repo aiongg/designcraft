@@ -99,8 +99,9 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "app.exportImages",
         "Export Images…",
         None,
-        "{path?, format?: png|jpeg, …file.exportPng / file.exportJpeg options} — the Export Images dialog (pages or spreads as image files); with a path, writes the files at once",
+        "{path?, format?: png|jpeg|tiff, …file.exportPng / file.exportJpeg / file.exportTiff options} — the Export Images dialog (pages, spreads, selection or custom area as image files); with a path, writes the files at once",
     ),
+    ("app.exportArea", "Export Area as Image…", None, "{} — drag a rectangle on a page to export that area as JPEG or PNG"),
     ("app.exportIdml", "Export IDML…", None, "{path?} — InDesign Markup (IDML) package"),
     (
         "app.exportEpub",
@@ -156,6 +157,17 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "{path?} — Word/RTF style mapping before placing; a multi-page PDF opens the page dialog and returns null rather than placing anything",
     ),
     ("app.exportText", "Export Text…", None, "{path?} — the story being edited, as Text Only (.txt) or Rich Text Format (.rtf)"),
+    ("app.panel.backgroundTasks", "Background Tasks", None, "{} — show the panel that lists the background exports"),
+    (
+        "app.exportRetry",
+        "Try Export Again",
+        None,
+        "{id} — run a failed export again with the same options, of the document as it is now; one that had passwords opens its options",
+    ),
+    ("app.exportOptions", "Export Options…", None, "{id} — open the options dialog of a failed export with the values it had"),
+    ("app.exportElsewhere", "Export to Another Folder…", None, "{id} — run a failed export again, to a file the user picks"),
+    ("app.exportDetails", "Export Details…", None, "{id} — show a finished export's warnings, or why it failed and what may help"),
+    ("app.exportReveal", "Reveal Export in Folder", None, "{id, open?: bool} — show an exported file in its folder, or open it"),
     ("app.exportPdf", "Export PDF…", None, "{path?, …file.exportPdf options} — asks for a path when none is given"),
     (
         "app.exportBatch",

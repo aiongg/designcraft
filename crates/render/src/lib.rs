@@ -50,7 +50,8 @@ pub use color::{blend_mode, color_of, proof_view};
 pub(crate) use color::{overprints, screen_color};
 use decode::halve;
 pub use decode::{decode_pixmap, decode_pixmap_page, image_mime, image_size, natural_size};
-pub use export_image::ImageColor;
+pub use draw::{anchored_visual_bounds, items_visual_bounds};
+pub use export_image::{ImageColor, ImageFileOptions, TiffCompression};
 pub use fx::level_proxy;
 #[cfg(test)]
 use pdf_raster::PDF_RENDERS;
@@ -156,6 +157,9 @@ impl Default for RenderOptions {
             paper: true,
             printing_only: false,
             hidden: vec![],
+            only: None,
+            only_anchored: None,
+            anti_alias: true,
             greek_below_px: 0.0,
             page_shadow: false,
             highlight_missing_fonts: false,

@@ -2361,6 +2361,204 @@ fn export_images_range_starts_as_the_selected_pages() {
     assert_eq!(app.ui.dialog.as_ref().unwrap().s("pages"), "2");
 }
 
+/// Export Images › Selection exports only the selected object cropped to its bounds, and Custom
+/// Area via `app.exportArea` drags a rectangle on the canvas, reopens Export Images with that
+/// area (preserving stashed format/transparent settings), and writes the cropped image.
+#[test]
+fn export_images_dialog_supports_selection_custom_area_and_custom_dimensions() {
+    let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.session.execute("file.new", &json!({"pages": 1, "facingPages": false, "width": 200, "height": 100})).unwrap();
+    let box_id = app.session.execute("frame.create", &json!({"rect": [20, 10, 80, 50]})).unwrap()["id"].clone();
+    app.session.execute("object.fill", &json!({"ids": [box_id], "swatch": "[Black]"})).unwrap();
+    app.session.execute("selection.set", &json!({"ids": [box_id]})).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let sel_out = dir.path().join("sel.png").to_string_lossy().into_owned();
+    app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some(sel_out.clone())));
+
+    // Selection export as transparent PNG at 72 ppi -> 60 x 40 px.
+    app.run("app.exportImages", json!({})).unwrap();
+    let d = app.ui.dialog.as_mut().unwrap();
+    d.fields.insert("format".into(), json!("png"));
+    d.fields.insert("scope".into(), json!("selection"));
+    d.fields.insert("ppi".into(), json!("72"));
+    d.fields.insert("transparent".into(), json!(true));
+    confirm(&mut app).unwrap();
+    app.settle_dialogs();
+    assert_eq!(designcraft_render::image_size(&std::fs::read(&sel_out).unwrap()), Some((60, 40)));
+
+    // Clicking Draw Area from inside the dialog stashes PNG + transparent, activates exportArea,
+    // and completing the drag reopens Export Images with those settings and the dragged area.
+    let area_out = dir.path().join("area.png").to_string_lossy().into_owned();
+    app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some(area_out.clone())));
+    app.run("app.exportImages", json!({})).unwrap();
+    let d = app.ui.dialog.as_mut().unwrap();
+    d.fields.insert("format".into(), json!("png"));
+    d.fields.insert("transparent".into(), json!(true));
+    d.fields.insert("width".into(), json!("120"));
+    let snapshot = d.clone();
+    begin_export_area_from_dialog(&mut app, &snapshot);
+    app.ui.dialog = None;
+    assert_eq!(app.session.tool_id(), "exportArea");
+
+    let layout = app.session.layout();
+    let p0 = layout.xf(designcraft_doc::SpreadRef::Doc(0)) * designcraft_geom::Point::new(20.0, 10.0);
+    let p1 = layout.xf(designcraft_doc::SpreadRef::Doc(0)) * designcraft_geom::Point::new(80.0, 50.0);
+    let view = app.view_info();
+    app.session.pointer(&designcraft_tools::PointerEvent::new(designcraft_tools::PointerKind::Down, p0.x, p0.y), view).unwrap();
+    app.session.pointer(&designcraft_tools::PointerEvent::new(designcraft_tools::PointerKind::Drag, p1.x, p1.y), view).unwrap();
+    app.session.pointer(&designcraft_tools::PointerEvent::new(designcraft_tools::PointerKind::Up, p1.x, p1.y), view).unwrap();
+    app.after_engine();
+
+    assert_eq!(app.session.tool_id(), "selection");
+    let d = app.ui.dialog.as_ref().expect("exportImages reopened after area drag");
+    assert_eq!((d.id.as_str(), d.s("scope").as_str(), d.s("format").as_str()), ("exportImages", "area", "png"));
+    assert!(d.b("transparent"), "stashed transparent option survived Draw Area");
+    assert_eq!(d.s("width"), "120", "stashed custom width survived Draw Area");
+    confirm(&mut app).unwrap();
+    app.settle_dialogs();
+    // 60 x 40 pt area scaled proportionally to width 120 px -> 120 x 80 px.
+    assert_eq!(designcraft_render::image_size(&std::fs::read(&area_out).unwrap()), Some((120, 80)));
+
+    // File › Export Area as Image… switches directly to exportArea; Esc cancels without reopening
+    // the dialog and clears the status hint.
+    app.run("app.exportArea", json!({})).unwrap();
+    assert_eq!(app.session.tool_id(), "exportArea");
+    assert_eq!(app.ui.status, EXPORT_AREA_HINT);
+    app.session.tool_key(designcraft_tools::ToolKey::Escape, designcraft_tools::Mods::default(), view).unwrap();
+    app.after_engine();
+    assert_eq!(app.session.tool_id(), "selection");
+    assert!(app.ui.dialog.is_none(), "Esc after app.exportArea does not open Export Images");
+    assert!(app.ui.status.is_empty(), "status hint cleared after Esc: {:?}", app.ui.status);
+
+    // Draw Area from inside Export Images followed by Esc restores the stashed dialog settings and
+    // clears the status hint.
+    app.run("app.exportImages", json!({})).unwrap();
+    let d = app.ui.dialog.as_mut().unwrap();
+    d.fields.insert("format".into(), json!("png"));
+    d.fields.insert("width".into(), json!("240"));
+    let snapshot = d.clone();
+    begin_export_area_from_dialog(&mut app, &snapshot);
+    app.ui.dialog = None;
+    assert_eq!(app.ui.status, EXPORT_AREA_HINT);
+    app.session.tool_key(designcraft_tools::ToolKey::Escape, designcraft_tools::Mods::default(), view).unwrap();
+    app.after_engine();
+    assert_eq!(app.session.tool_id(), "selection");
+    assert!(app.ui.status.is_empty(), "status hint cleared after Esc");
+    assert!(app.ui.image_export_draft.is_none(), "draft consumed on Esc restore");
+    let restored = app.ui.dialog.as_ref().expect("Esc restores stashed Export Images dialog");
+    assert_eq!((restored.s("format").as_str(), restored.s("width").as_str()), ("png", "240"));
+
+    // Manually typed Custom Area on page 2 targets spread 1 rather than spread 0.
+    let mut app2 = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app2.session.execute("file.new", &json!({"pages": 2, "facingPages": false, "width": 200, "height": 100})).unwrap();
+    let p2_box = app2.session.execute("frame.create", &json!({"spread": 1, "rect": [10, 10, 50, 50]})).unwrap()["id"].clone();
+    app2.session.execute("object.fill", &json!({"ids": [p2_box], "swatch": "[Black]"})).unwrap();
+    app2.session.execute("selection.set", &json!({"ids": [p2_box]})).unwrap();
+    app2.run("app.exportImages", json!({})).unwrap();
+    {
+        let d = app2.ui.dialog.as_mut().unwrap();
+        d.fields.insert("scope".into(), json!("area"));
+        d.fields.insert("areaX".into(), json!("10 pt"));
+        d.fields.insert("areaY".into(), json!("10 pt"));
+        d.fields.insert("areaW".into(), json!("40 pt"));
+        d.fields.insert("areaH".into(), json!("40 pt"));
+    }
+    let d = app2.ui.dialog.as_ref().unwrap();
+    let params = image_export_params(&app2, d).unwrap();
+    assert_eq!(params["spread"], json!(1), "typed custom area targets the active spread: {params}");
+    assert!(image_export_spread_caption(&app2, d).is_some_and(|c| c.contains('2')));
+
+    // Anchored object selection enables Selection export.
+    let tf = app2.session.execute("frame.create", &json!({"spread": 0, "rect": [10, 10, 90, 60], "content": "text", "text": "a"})).unwrap();
+    let story = tf["story"].clone();
+    let badge = app2.session.execute("frame.create", &json!({"spread": 0, "rect": [0, 0, 16, 16]})).unwrap()["id"].clone();
+    app2.session.execute("anchored.insert", &json!({"ids": [badge], "story": story, "pos": 0})).unwrap();
+    app2.session.execute("anchored.select", &json!({"story": story, "index": 0})).unwrap();
+    assert!(has_image_export_selection(&app2), "anchored selection enables Export Images › Selection");
+}
+
+/// Switching documents during Draw Area and pressing Esc keeps only format/image settings; the
+/// previous document's spread, scope, and area coordinates are not restored into the new document.
+#[test]
+fn draw_area_esc_after_document_switch_drops_doc_local_fields() {
+    let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.session.execute("file.new", &json!({"pages": 2, "facingPages": false, "width": 200, "height": 100})).unwrap();
+    app.run("app.exportImages", json!({})).unwrap();
+    let d = app.ui.dialog.as_mut().unwrap();
+    d.fields.insert("format".into(), json!("png"));
+    d.fields.insert("width".into(), json!("240"));
+    d.fields.insert("scope".into(), json!("area"));
+    d.fields.insert("spread".into(), json!(1));
+    d.fields.insert("areaX".into(), json!("12 pt"));
+    d.fields.insert("areaY".into(), json!("14 pt"));
+    d.fields.insert("areaW".into(), json!("80 pt"));
+    d.fields.insert("areaH".into(), json!("60 pt"));
+    let snapshot = d.clone();
+    begin_export_area_from_dialog(&mut app, &snapshot);
+    app.ui.dialog = None;
+
+    app.session.execute("file.new", &json!({"pages": 2, "facingPages": false, "width": 200, "height": 100})).unwrap();
+    let view = app.view_info();
+    app.session.tool_key(designcraft_tools::ToolKey::Escape, designcraft_tools::Mods::default(), view).unwrap();
+    app.after_engine();
+
+    let restored = app.ui.dialog.as_ref().expect("Esc reopens Export Images");
+    assert_eq!((restored.s("format").as_str(), restored.s("width").as_str()), ("png", "240"));
+    assert_eq!(restored.s("scope"), "pages", "doc-local area scope must not transfer to new document");
+    assert_eq!(restored.fields.get("spread"), Some(&json!(0)), "spread resets to active document's default spread");
+    for key in ["areaX", "areaY", "areaW", "areaH"] {
+        assert_eq!(restored.s(key), "", "{key} must not transfer to new document");
+    }
+}
+
+/// Export Images › Selection writes the objects selected at OK: a selection changed before the Replace Files question is
+/// answered touches no file the user wasn't asked about.
+#[test]
+fn selection_export_writes_what_was_selected_at_ok() {
+    let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.session.execute("file.new", &json!({"pages": 3, "facingPages": false, "width": 100, "height": 60})).unwrap();
+    let f0 = app.session.execute("frame.create", &json!({"spread": 0, "rect": [10, 10, 50, 40]})).unwrap()["id"].clone();
+    let f1 = app.session.execute("frame.create", &json!({"spread": 1, "rect": [10, 10, 50, 40]})).unwrap()["id"].clone();
+    let f2 = app.session.execute("frame.create", &json!({"spread": 2, "rect": [10, 10, 50, 40]})).unwrap()["id"].clone();
+    for id in [&f0, &f1, &f2] {
+        app.session.execute("object.fill", &json!({"ids": [id], "swatch": "[Black]"})).unwrap();
+    }
+    app.session.execute("selection.set", &json!({"ids": [f0, f1]})).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("sel.png");
+    let out_1 = dir.path().join("sel-1.png");
+    let (out_2, out_3) = (dir.path().join("sel-2.png"), dir.path().join("sel-3.png"));
+    std::fs::write(&out_1, b"sentinel-1").unwrap();
+    std::fs::write(&out_3, b"sentinel-3").unwrap();
+
+    app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some(out.to_string_lossy().into_owned())));
+    app.run("app.exportImages", json!({})).unwrap();
+    let d = app.ui.dialog.as_mut().unwrap();
+    d.fields.insert("format".into(), json!("png"));
+    d.fields.insert("scope".into(), json!("selection"));
+    d.fields.insert("ppi".into(), json!("72"));
+    confirm(&mut app).unwrap();
+
+    // First tick answers the Save panel and queues the Replace prompt for sel-1.png.
+    app.show_file_dialogs(None::<&crate::app::file_dialogs::testing::NoWindow>);
+    app.handle_file_dialog_answers();
+    assert!(app.file_dialogs_pending(), "Replace confirmation should be queued");
+
+    // Change selection to spreads 0 and 2 before approving the Replace prompt.
+    app.session.execute("selection.set", &json!({"ids": [f0, f2]})).unwrap();
+    app.show_file_dialogs(None::<&crate::app::file_dialogs::testing::NoWindow>);
+    app.handle_file_dialog_answers();
+
+    app.settle_dialogs();
+
+    assert_eq!(std::fs::read(&out_3).unwrap(), b"sentinel-3", "a file nobody was asked about stays");
+    for file in [&out_1, &out_2] {
+        assert!(std::fs::read(file).unwrap().starts_with(b"\x89PNG"), "{file:?}");
+    }
+}
+
 fn make_checker_png_b64(side: u32) -> String {
     let mut pixels = Vec::with_capacity((side * side * 4) as usize);
     for y in 0..side {

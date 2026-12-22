@@ -540,6 +540,7 @@ pub(super) fn export_epub(s: &mut Session, p: &Value) -> Result<Value> {
         let d = &st.doc;
         let mut pages = Vec::new();
         for i in 0..d.page_count() {
+            super::jobs::step(super::jobs::Step::Page { number: i + 1, of: d.page_count() })?;
             let Some((si, pi)) = d.page_loc(i) else {
                 continue;
             };

@@ -55,8 +55,13 @@ impl Renderer {
 
     /// Render the given spreads into a `width`×`height` image with `view` (canvas → pixels).
     pub fn render(&mut self, doc: &Document, cache: &Cache, spreads: &[Placed], size: (u32, u32), view: Affine, opts: &RenderOptions) -> Rendered {
+        self.render_with(doc, cache, spreads, RenderView { size, view, cull_spreads: true }, opts)
+    }
+
+    fn render_with(&mut self, doc: &Document, cache: &Cache, spreads: &[Placed], target: RenderView, opts: &RenderOptions) -> Rendered {
         let start = now();
-        let (width, height) = size;
+        let (width, height) = target.size;
+        let view = target.view;
         // Capture before drawing: publication during a render must not tag earlier fallback
         // pixels as catalog-complete when the viewport is inserted below.
         let inputs = blendspace::ViewInputs { threads: self.threads, font_cataloged: designcraft_fonts::FontDb::global().system_fonts_cataloged() };
@@ -67,7 +72,9 @@ impl Renderer {
         self.bare = false;
         // A kept view had every image drawn.
         self.images_pending = false;
-        if let Some(hit) = self.cmyk_view.as_ref().filter(|entry| entry.matches(doc, spreads, width, height, view, opts, inputs)) {
+        if target.cull_spreads
+            && let Some(hit) = self.cmyk_view.as_ref().filter(|entry| entry.matches(doc, spreads, width, height, view, opts, inputs))
+        {
             let image = hit.image();
             self.stats = hit.stats();
             self.stats.micros = now().saturating_sub(start);
@@ -77,29 +84,21 @@ impl Renderer {
         self.cmyk_view = None;
         self.cmyk_ran = false;
         images::take_deferred();
-        let image = self.render_uncached(doc, cache, spreads, size, view, opts);
+        let image = self.render_uncached(doc, cache, spreads, target, opts);
         // Kept only when the ink passes ran: other views render at their usual cost anyway. Not
         // with images still decoding: the next render must show them.
         let deferred = images::take_deferred();
         self.images_pending = deferred;
-        if self.cmyk_ran && !deferred && image.pixels.len() <= blendspace::CachedView::MAX_BYTES {
+        if target.cull_spreads && self.cmyk_ran && !deferred && image.pixels.len() <= blendspace::CachedView::MAX_BYTES {
             self.cmyk_view = Some(blendspace::CachedView::new(doc, spreads, view, opts, &image, self.stats, inputs));
         }
         self.stats.micros = now().saturating_sub(start);
         image
     }
 
-    fn render_uncached(
-        &mut self,
-        doc: &Document,
-        cache: &Cache,
-        spreads: &[Placed],
-        size: (u32, u32),
-        view: Affine,
-        opts: &RenderOptions,
-    ) -> Rendered {
+    fn render_uncached(&mut self, doc: &Document, cache: &Cache, spreads: &[Placed], target: RenderView, opts: &RenderOptions) -> Rendered {
         let start = now();
-        let (width, height) = size;
+        let RenderView { size: (width, height), view, cull_spreads } = target;
         let w = width.clamp(1, MAX_SIDE) as u16;
         let h = height.clamp(1, MAX_SIDE) as u16;
         let mut ctx = match self.ctx.take() {
@@ -109,6 +108,7 @@ impl Renderer {
             }
             _ => RenderContext::new_with(w, h, vello_cpu::RenderSettings { num_threads: self.threads, ..Default::default() }),
         };
+        opts.set_smoothing(&mut ctx);
         let mt = ctx.render_settings().num_threads > 0;
         RICH_BLACK.with(|r| r.set(opts.rich_black));
         PLATE.with(|p| p.set(opts.plate));
@@ -140,7 +140,9 @@ impl Renderer {
                     (rect_overlaps(c, canvas_visible), Some(band), visible.intersect(spread_clip))
                 } else {
                     // Cull spreads far outside the viewport (pasteboard items may extend; allow a margin).
-                    (rect_overlaps(sp.bounds().inflate(2000.0, 2000.0), visible), spread_band(&placed_bounds, i, canvas_visible), visible)
+                    // Explicit export rectangles disable this cull so distant pasteboard items still render.
+                    let in_view = !cull_spreads || rect_overlaps(sp.bounds().inflate(2000.0, 2000.0), visible);
+                    (in_view, spread_band(&placed_bounds, i, canvas_visible), visible)
                 };
                 in_view.then_some((Frame { doc, cache, view: view * pl.xf, visible, px, opts, mt }, pl.spread, band))
             })
@@ -195,11 +197,9 @@ impl Renderer {
         self.render_page_on(doc, cache, abs, scale, bleed, &RenderOptions { background: Some([255, 255, 255, 255]), ..opts.clone() })
     }
 
-    /// [`Self::render_page`] on the canvas `opts.background` says. `None` leaves the page
-    /// transparent wherever nothing is drawn, which is what a PNG export with a transparent
-    /// background needs (#1581); the paper fill is the caller's to turn off through
-    /// [`RenderOptions::paper`], since paper is artwork and the canvas is not.
-    pub fn render_page_on(&mut self, doc: &Document, cache: &Cache, abs: usize, scale: f64, bleed: bool, opts: &RenderOptions) -> Option<Rendered> {
+    /// Bounds (spread ref and spread-space rect, in points) of document page `abs`, optionally
+    /// including document bleed.
+    pub fn page_export_rect(doc: &Document, abs: usize, bleed: bool) -> Option<(SpreadRef, Rect)> {
         let (si, pi) = doc.page_loc(abs)?;
         let page = &doc.spreads[si].pages[pi];
         let mut r = page.bounds();
@@ -208,7 +208,32 @@ impl Renderer {
             let (l, rr) = if page.side == PageSide::Left { (b[3], b[2]) } else { (b[2], b[3]) };
             r = Rect::new(r.x0 - l, r.y0 - b[0], r.x1 + rr, r.y1 + b[1]);
         }
-        self.render_area(doc, cache, si, r, scale, opts)
+        Some((SpreadRef::Doc(si), r))
+    }
+
+    /// Bounds (spread ref and spread-space rect, in points) of document spread `si`, optionally
+    /// including document bleed around the whole spread.
+    pub fn spread_export_rect(doc: &Document, si: usize, bleed: bool) -> Option<(SpreadRef, Rect)> {
+        let sp = doc.spreads.get(si)?;
+        let (left, right) = sp.outer_page_indices()?;
+        let mut r = sp.bounds();
+        if bleed {
+            let b = doc.settings.bleed;
+            // The outside edge of each end page gets its outside bleed, as a single page does.
+            let left_bleed = if sp.pages[left].side == PageSide::Left { b[3] } else { b[2] };
+            let right_bleed = if sp.pages[right].side == PageSide::Left { b[2] } else { b[3] };
+            r = Rect::new(r.x0 - left_bleed, r.y0 - b[0], r.x1 + right_bleed, r.y1 + b[1]);
+        }
+        Some((SpreadRef::Doc(si), r))
+    }
+
+    /// [`Self::render_page`] on the canvas `opts.background` says. `None` leaves the page
+    /// transparent wherever nothing is drawn, which is what a PNG export with a transparent
+    /// background needs (#1581); the paper fill is the caller's to turn off through
+    /// [`RenderOptions::paper`], since paper is artwork and the canvas is not.
+    pub fn render_page_on(&mut self, doc: &Document, cache: &Cache, abs: usize, scale: f64, bleed: bool, opts: &RenderOptions) -> Option<Rendered> {
+        let (sr, r) = Self::page_export_rect(doc, abs, bleed)?;
+        self.render_spread_rect_on(doc, cache, sr, r, scale, opts)
     }
 
     /// Render one document spread (0-based spread index) at `scale` px/pt on a white canvas: both
@@ -220,25 +245,59 @@ impl Renderer {
 
     /// [`Self::render_spread`] on the canvas `opts.background` says, as [`Self::render_page_on`].
     pub fn render_spread_on(&mut self, doc: &Document, cache: &Cache, si: usize, scale: f64, bleed: bool, opts: &RenderOptions) -> Option<Rendered> {
-        let sp = doc.spreads.get(si)?;
-        let (left, right) = sp.outer_page_indices()?;
-        let mut r = sp.bounds();
-        if bleed {
-            let b = doc.settings.bleed;
-            // The outside edge of each end page gets its outside bleed, as a single page does.
-            let left_bleed = if sp.pages[left].side == PageSide::Left { b[3] } else { b[2] };
-            let right_bleed = if sp.pages[right].side == PageSide::Left { b[2] } else { b[3] };
-            r = Rect::new(r.x0 - left_bleed, r.y0 - b[0], r.x1 + right_bleed, r.y1 + b[1]);
-        }
-        self.render_area(doc, cache, si, r, scale, opts)
+        let (sr, r) = Self::spread_export_rect(doc, si, bleed)?;
+        self.render_spread_rect_on(doc, cache, sr, r, scale, opts)
     }
 
-    /// Spread `si` as seen through `r` (document points), at `scale` px/pt rounded to whole pixels.
-    fn render_area(&mut self, doc: &Document, cache: &Cache, si: usize, r: Rect, scale: f64, opts: &RenderOptions) -> Option<Rendered> {
-        let w = (r.width() * scale).round().max(1.0) as u32;
-        let h = (r.height() * scale).round().max(1.0) as u32;
-        if w > MAX_SIDE || h > MAX_SIDE || w as u64 * h as u64 > MAX_PAGE_PIXELS {
-            log::warn!("spread {si} at {scale} px/pt would be {w}×{h} pixels: too large to render");
+    /// Spread `sr` as seen through `r` (spread coordinates, in points), at `scale` px/pt rounded to
+    /// whole pixels. `None` when `r` is empty/non-finite, `sr` does not exist, or the raster is too
+    /// large to render.
+    pub fn render_spread_rect_on(
+        &mut self,
+        doc: &Document,
+        cache: &Cache,
+        sr: SpreadRef,
+        r: Rect,
+        scale: f64,
+        opts: &RenderOptions,
+    ) -> Option<Rendered> {
+        if !scale.is_finite() || scale <= 0.0 || !r.x0.is_finite() || !r.y0.is_finite() || !r.x1.is_finite() || !r.y1.is_finite() {
+            return None;
+        }
+        let wf = (r.width() * scale).round().max(1.0);
+        let hf = (r.height() * scale).round().max(1.0);
+        if !wf.is_finite() || !hf.is_finite() || wf > MAX_SIDE as f64 || hf > MAX_SIDE as f64 {
+            log::warn!("spread {sr:?} at {scale} px/pt would be {wf}×{hf} pixels: too large to render");
+            return None;
+        }
+        self.render_spread_rect_size(doc, cache, sr, r, (wf as u32, hf as u32), opts)
+    }
+
+    /// Spread `sr` as seen through `r` (spread coordinates, in points), scaled to exact pixel
+    /// dimensions `size = (w, h)`. `None` when `r` is empty/non-finite, `sr` does not exist, or
+    /// `size` is zero or exceeds the renderer's pixel limits.
+    pub fn render_spread_rect_size(
+        &mut self,
+        doc: &Document,
+        cache: &Cache,
+        sr: SpreadRef,
+        r: Rect,
+        size: (u32, u32),
+        opts: &RenderOptions,
+    ) -> Option<Rendered> {
+        let (w, h) = size;
+        if doc.spread(sr).is_none()
+            || !r.x0.is_finite()
+            || !r.y0.is_finite()
+            || !r.x1.is_finite()
+            || !r.y1.is_finite()
+            || r.width() <= 0.0
+            || r.height() <= 0.0
+        {
+            return None;
+        }
+        if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE || u64::from(w) * u64::from(h) > MAX_PAGE_PIXELS {
+            log::warn!("spread {sr:?} at {w}×{h} pixels: invalid or too large to render");
             return None;
         }
         // Snap X/Y scale independently so the rectangle lands on integer pixel edges.
@@ -247,8 +306,22 @@ impl Renderer {
         let sx = w as f64 / r.width().max(1e-12);
         let sy = h as f64 / r.height().max(1e-12);
         let view = Affine::scale_non_uniform(sx, sy) * Affine::translate(-r.origin().to_vec2());
-        Some(self.render(doc, cache, &[Placed { spread: SpreadRef::Doc(si), xf: Affine::translate(Vec2::ZERO) }], (w, h), view, opts))
+        Some(self.render_with(
+            doc,
+            cache,
+            &[Placed { spread: sr, xf: Affine::translate(Vec2::ZERO) }],
+            RenderView { size: (w, h), view, cull_spreads: false },
+            opts,
+        ))
     }
+}
+
+/// Target size, transform, and spread-culling policy for one render pass.
+#[derive(Clone, Copy)]
+struct RenderView {
+    size: (u32, u32),
+    view: Affine,
+    cull_spreads: bool,
 }
 
 /// The canvas band spread `i` may paint in: up to halfway to the spreads stacked above and below

@@ -64,15 +64,6 @@ impl DesignApp {
         Self::ask_paste_profiles(id, &mut params, !self.in_control);
         let r = self.session.execute(id, &params).map_err(|e| e.to_string());
         self.after_engine();
-        // Every queued background export is listed, whichever surface asked for it: a menu, a
-        // panel's dialog, or the control channel. The Exports panel then shows its progress and
-        // Cancel, and the status bar counts it.
-        if let Ok(v) = &r
-            && id == "file.exportPdf"
-            && let Some(job) = v.get("job").and_then(Value::as_u64)
-        {
-            self.adopt_export_job(job, &params);
-        }
         if self.ask_paste_question(id, &params, &r, dropped) {
             return r;
         }
@@ -188,6 +179,14 @@ impl DesignApp {
                     let d = dialogs::frame_size_dialog(self, params);
                     dialogs::replace_dialog(self, d);
                 }
+                UiRequest::Dialog { id, params } if id == "exportImages" => {
+                    dialogs::clear_export_area_hint(self);
+                    if params.get("cancelled").and_then(Value::as_bool) == Some(true) {
+                        dialogs::reopen_image_export_from_draft(self);
+                    } else {
+                        dialogs::open_image_export_with(self, params);
+                    }
+                }
                 UiRequest::Dialog { id, params } => dialogs::replace_dialog(self, dialogs::Dialog::new(&id, params)),
                 UiRequest::View { params } => canvas::apply_view_request(self, &params),
                 UiRequest::Pick { purpose, params } => {
@@ -199,6 +198,10 @@ impl DesignApp {
             if was_find && self.ui.dialog.as_ref().is_none_or(|d| d.id != "findChange") {
                 self.session.reset_find_scope();
             }
+        }
+        if self.session.tool_id() != "exportArea" {
+            self.ui.image_export_draft = None;
+            dialogs::clear_export_area_hint(self);
         }
         canvas::apply_view_shifts(self);
         // New documents get a fitted view.

@@ -130,6 +130,11 @@ pub fn named_profile(name: &str) -> Option<Arc<Profile>> {
     designcraft_color::cms::profile_icc(name)
 }
 
+/// The sRGB profile, as an image file embeds it.
+pub fn srgb_profile() -> Vec<u8> {
+    Builtin::Srgb.profile().to_bytes().to_vec()
+}
+
 /// Straight RGBA8 in display sRGB, read with the embedded profile when it is usable, else the
 /// document default ([`to_display_rgba_as`] with [`SourceChoice::Embedded`]). `None` only when a
 /// CMYK raster's buffers don't match its size or the output can't be allocated.

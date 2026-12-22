@@ -1430,3 +1430,105 @@ fn a_note_in_type_on_a_path_shows_its_marker_along_the_path() {
     let plain = r.render_page(&d, &cache, 0, 1.0, false, &RenderOptions::default()).unwrap();
     assert!(!pts.iter().any(|&(px, py)| orange(plain.pixel(px, py))), "no marker with the preference off");
 }
+
+/// The bounds an export of objects is cut to hold all the ink those objects leave, for an object
+/// anchored in a turned cell, a cell that clips it and a footnote: the frame holding them, and the
+/// anchored object exported on its own.
+#[test]
+fn bounds_of_exported_objects_hold_their_ink() {
+    use designcraft_doc::{AnchorPosition, AnchoredObject, AnchoredSel, CellAddr, OBJECT_MARK, Shape, Story, Table};
+    let badge = |d: &mut Document, position: AnchorPosition| {
+        let layer = d.default_layer();
+        let shape = designcraft_geom::shapes::rectangle(Rect::new(0.0, 0.0, 60.0, 12.0));
+        let mut item = Item::new(designcraft_doc::ItemId(d.alloc()), layer, Shape::Rectangle, shape);
+        item.fill = Fill::swatch("C=0 M=100 Y=0 K=0");
+        AnchoredObject { item, position, caption_id: None }
+    };
+    let anchor = |text: &mut Story, object: AnchoredObject| {
+        text.insert(0, &OBJECT_MARK.to_string());
+        text.insert_object(0, object);
+    };
+    // Reaches 40 pt past the right edge of the text it is in.
+    let overhanging = AnchorPosition::Custom {
+        x_relative: Default::default(),
+        y_relative: Default::default(),
+        x_offset: 40.0,
+        y_offset: 0.0,
+        object_point: 0,
+        ref_point: 0,
+        keep_within_column: false,
+        spine_relative: false,
+    };
+    for case in ["turned cell", "clipping cell", "footnote"] {
+        let mut d = Document::new(&NewDocument { facing_pages: false, ..Default::default() });
+        let layer = d.default_layer();
+        let area = Rect::new(100.0, 100.0, 300.0, 400.0);
+        let (frame, sid) = d.add_text_frame(SpreadRef::Doc(0), area, layer, "a", ParaFormat::default()).unwrap();
+        let position = if case == "clipping cell" { overhanging.clone() } else { AnchorPosition::Inline { y_offset: 0.0 } };
+        let object = badge(&mut d, position);
+        let table = d.alloc();
+        let story = d.story_mut(sid).unwrap();
+        let cell = if case == "footnote" {
+            let id = story.insert_note(1, "note", ParaFormat::default()).unwrap();
+            anchor(&mut story.note_mut(id).unwrap().text, object);
+            CellAddr::footnote(id)
+        } else {
+            let mut t = Table::new(table, 1, 1, 0, 0, 80.0);
+            t.cells[0].rotation = if case == "turned cell" { 90.0 } else { 0.0 };
+            t.cells[0].clip_text = case == "clipping cell";
+            anchor(&mut t.cells[0].text, object);
+            story.insert_table(0, t);
+            CellAddr { table, row: 0, col: 0 }
+        };
+
+        let (cache, mut r) = (Cache::new(), Renderer::new());
+        r.threads = 0;
+        let canvas = Rect::new(-200.0, -200.0, 800.0, 800.0);
+        let mut ink = |opts: &RenderOptions| {
+            let img = r.render_spread_rect_on(&d, &cache, SpreadRef::Doc(0), canvas, 1.0, opts).unwrap();
+            let painted = (0..img.height).flat_map(|y| (0..img.width).map(move |x| (x, y))).filter(|(x, y)| img.pixel(*x, *y)[3] > 0);
+            painted.fold(None, |acc: Option<Rect>, (x, y)| {
+                let px = Rect::new(f64::from(x), f64::from(y), f64::from(x) + 1.0, f64::from(y) + 1.0) + canvas.origin().to_vec2();
+                Some(acc.map_or(px, |a| a.union(px)))
+            })
+        };
+        // A pixel of slack: ink covers whole pixels.
+        let holds = |bounds: Rect, ink: Rect| bounds.inflate(1.0, 1.0).contains_rect(ink);
+        let bare = RenderOptions { paper: false, printing_only: true, ..Default::default() };
+
+        let whole = items_visual_bounds(&d, &cache, SpreadRef::Doc(0), &[frame], &bare).expect(case);
+        let drawn = ink(&RenderOptions { only: Some(vec![frame]), ..bare.clone() }).expect(case);
+        assert!(holds(whole, drawn), "{case}, the frame: {whole:?} / {drawn:?}");
+
+        let sel = AnchoredSel { story: sid, index: 0, cell: Some(cell) };
+        let (spread, own) = anchored_visual_bounds(&d, &cache, sel, &bare).expect(case);
+        let drawn = ink(&RenderOptions { only_anchored: Some(sel), ..bare.clone() }).expect(case);
+        assert_eq!(spread, SpreadRef::Doc(0));
+        // On its own it is as tight as its ink, and no larger than the object.
+        assert!(holds(own, drawn) && holds(drawn, own), "{case}, the object: {own:?} / {drawn:?}");
+        match case {
+            "turned cell" => assert!(own.height() > own.width(), "turned with the text: {own:?}"),
+            "clipping cell" => assert!(own.width() < 59.0, "cut at the cell: {own:?}"),
+            _ => assert!(own.width() > own.height(), "{own:?}"),
+        }
+    }
+}
+
+/// With anti-aliasing off every pixel is painted or not.
+#[test]
+fn edges_are_hard_with_anti_aliasing_off() {
+    let mut d = Document::new(&NewDocument { width: 100.0, height: 100.0, facing_pages: false, ..Default::default() });
+    let layer = d.default_layer();
+    let id = designcraft_doc::ItemId(d.alloc());
+    let slanted = designcraft_geom::shapes::line(designcraft_geom::Point::new(10.0, 15.0), designcraft_geom::Point::new(90.0, 60.0));
+    let mut line = Item::new(id, layer, designcraft_doc::Shape::GraphicLine, slanted);
+    line.stroke = designcraft_doc::Stroke { weight: 5.0, swatch: "Black".into(), ..Default::default() };
+    d.insert_item(SpreadRef::Doc(0), line, None).unwrap();
+    let alphas = |d: &Document, anti_alias: bool| -> std::collections::BTreeSet<u8> {
+        let opts = RenderOptions { paper: false, anti_alias, ..Default::default() };
+        let img = Renderer::new().render_page_on(d, &Cache::new(), 0, 1.0, false, &opts).unwrap();
+        img.pixels.chunks_exact(4).map(|p| p[3]).collect()
+    };
+    assert_eq!(alphas(&d, false), [0, 255].into());
+    assert!(alphas(&d, true).len() > 2);
+}

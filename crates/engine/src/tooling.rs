@@ -227,7 +227,7 @@ impl Session {
     /// Hand, Zoom and a loaded place cursor, where Cmd means something else or nothing.
     fn borrowed_selection_tool(&self) -> Option<&'static str> {
         match self.tool.id() {
-            "selection" | "directSelection" | "hand" | "zoom" | "freeTransform" | "placeGun" => None,
+            "selection" | "directSelection" | "hand" | "zoom" | "freeTransform" | "placeGun" | "exportArea" => None,
             _ => Some(self.last_selection_tool),
         }
     }
@@ -443,11 +443,6 @@ impl Session {
 
     /// Apply `cmd` on top of the interaction's snapshot (replacing the previous preview).
     pub fn preview(&mut self, cmd: &str, params: Value) -> Result<()> {
-        // Checked before the snapshot is restored: a preview refused because the document is being
-        // exported must leave the one on screen alone, not reset the page and then fail.
-        if let Err(reason) = self.check_not_exporting() {
-            return Err(EngineError::Disabled(cmd.into(), reason));
-        }
         let st = self.doc_mut()?;
         let Some(it) = st.interaction.clone() else { return Err(EngineError::Other("no interaction".into())) };
         st.doc = it.doc.clone();
