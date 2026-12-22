@@ -16,7 +16,7 @@ use super::graphics::{Fonts, SendData};
 use super::pdf_file::{PRINTER_KEYS, PdfFile};
 use super::selection::{self, Jobs};
 use super::separation::Pages;
-use super::{PageOrder, bool_opt, build_job, image_quality, run, scope};
+use super::{PageOrder, bool_opt, build_job, driver, image_quality, run, scope};
 use crate::cmd::{export, str_param};
 use crate::{Result, Session};
 
@@ -115,7 +115,9 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
             groups.push(json!({"id": id, "label": label, "lines": lines}));
         }
     }
-    Ok(json!({"groups": groups, "warnings": warnings(&cx)}))
+    let mut warnings: Vec<String> = warnings(&cx).into_iter().map(str::to_owned).collect();
+    warnings.extend(driver::layout_warnings(&job.options, colors.mode == ColorMode::Separations));
+    Ok(json!({"groups": groups, "warnings": warnings}))
 }
 
 fn lines_printer(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
