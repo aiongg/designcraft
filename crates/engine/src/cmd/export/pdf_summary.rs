@@ -234,6 +234,36 @@ pub(super) fn summary(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"categories": categories, "warnings": count, "text": text}))
 }
 
+/// The lines a preset list shows for the settings `m`: what tells one preset from another.
+pub(super) fn brief(m: &serde_json::Map<String, Value>) -> Vec<(&'static str, String)> {
+    let p = Value::Object(m.clone());
+    let said = |key: &str| {
+        let default = ROWS.iter().find(|r| r.2 == key).map_or("", |r| r.3);
+        at(&p, key).map(|v| words(key, v)).filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_owned())
+    };
+    let standard = str_param(&p, "standard").and_then(Standard::parse).unwrap_or_default();
+    let version = str_param(&p, "compatibility").map_or_else(|| standard.default_version().id().to_owned(), str::to_owned);
+    let images: Vec<String> = [("color", "Color"), ("gray", "Grayscale"), ("mono", "Monochrome")]
+        .into_iter()
+        .filter(|(class, _)| at(&p, &format!("compression.{class}.downsample")).and_then(Value::as_str).is_some_and(|d| d != "none"))
+        .map(|(class, label)| format!("{label} {} ppi", said(&format!("compression.{class}.ppi"))))
+        .collect();
+    let marks: Vec<&str> = [("crop", "Crop Marks"), ("bleed", "Bleed Marks"), ("pageInfo", "Page Information")]
+        .into_iter()
+        .filter(|(mark, _)| at(&p, &format!("marks.{mark}")) == Some(&Value::Bool(true)))
+        .map(|(_, label)| label)
+        .collect();
+    let or_none = |list: String| if list.is_empty() { "None".to_owned() } else { list };
+    vec![
+        ("Standard", if standard == Standard::None { "None" } else { standard.label() }.to_owned()),
+        ("Compatibility", format!("PDF {version}")),
+        ("Downsampling", or_none(images.join(", "))),
+        ("Marks", or_none(marks.join(", "))),
+        ("Color Conversion", said("output.conversion")),
+        ("Transparency Flattener", said("flatten")),
+    ]
+}
+
 /// The summary as plain text: a heading per category, a line per setting.
 fn text(categories: &[Lines]) -> String {
     let mut out = String::new();

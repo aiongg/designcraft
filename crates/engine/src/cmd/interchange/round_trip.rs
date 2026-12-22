@@ -72,6 +72,20 @@ mod tests {
         assert!(s.documents().iter().any(|d| std::sync::Arc::ptr_eq(&d.doc, &before)), "the original is as it was");
     }
 
+    /// An export says which version it wrote, and a version there is none of is refused by naming those there are.
+    #[test]
+    fn an_export_for_an_older_version_says_which_it_wrote() {
+        let mut s = document();
+        let r = s.execute("file.exportIdml", &json!({"compatibility": "8.0", "validate": true})).unwrap();
+        assert_eq!((&r["targetVersion"], &r["problems"]), (&json!("8.0"), &json!([])));
+        let current = s.execute("file.exportIdml", &json!({"compatibility": "current"})).unwrap();
+        assert_eq!(current["base64"], s.execute("file.exportIdml", &json!({})).unwrap()["base64"]);
+        for wrong in [json!("7"), json!(8.0)] {
+            let e = s.execute("file.exportIdml", &json!({"compatibility": wrong})).unwrap_err().to_string();
+            assert!(e.contains("6.0") && e.contains("current"), "{e}");
+        }
+    }
+
     /// A document IDML can't hold is refused and nothing opens; allowed, the loss is listed. A
     /// comparison without a copy opens nothing either.
     #[test]

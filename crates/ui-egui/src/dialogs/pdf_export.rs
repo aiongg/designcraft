@@ -277,7 +277,7 @@ fn confirm_book(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
         return refuse(app, d, message);
     }
     // The engine's rule decides; the dialog says it in its own words, not as the key it names.
-    if designcraft_engine::cmd::book::check_export_merge(&book_chapter_counts(&d), &params).is_err() {
+    if designcraft_engine::cmd::book::check_export_merge(&app.session, &book_chapter_counts(&d), &params).is_err() {
         let message = tr(&app.ui.language, MERGE_NOTE).to_owned();
         return refuse(app, d, message);
     }

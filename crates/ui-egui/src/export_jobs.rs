@@ -465,15 +465,15 @@ struct FailedRun {
 
 impl FailedRun {
     fn of(run: &Run) -> FailedRun {
-        let clean = designcraft_engine::without_passwords;
         let mut request = run.request.clone();
-        request.params = clean(&run.request.params);
+        request.params = designcraft_engine::without_passwords(&run.request.params);
         let locked = request.params != run.request.params;
         if let Some(dialog) = request.dialog.as_mut() {
-            dialog.fields = match clean(&Value::Object(std::mem::take(&mut dialog.fields))) {
-                Value::Object(fields) => fields,
-                _ => Default::default(),
-            };
+            // Left out, not marked: a field shows what it holds, and these have to come back empty.
+            dialog.fields.retain(|key, value| {
+                let field = Value::Object([(key.clone(), value.clone())].into_iter().collect());
+                designcraft_engine::without_passwords(&field) == field
+            });
         }
         FailedRun { id: run.id, request, path: run.path.clone(), document: run.document, locked }
     }
@@ -589,7 +589,9 @@ pub(crate) fn command(app: &mut DesignApp, id: &str, p: &Value) -> Result<Value,
             let failed = &app.exports.failed[at];
             let (request, path, document) = (failed.request.clone(), failed.path.clone(), failed.document);
             if id == "app.exportOptions" || failed.locked {
-                let mut dialog = request.dialog.ok_or_else(|| format!("{id}: this export has no options dialog"))?;
+                let missing =
+                    if failed.locked { "the export had a password, which is not kept: start it again" } else { "this export has no options dialog" };
+                let mut dialog = request.dialog.ok_or_else(|| format!("{id}: {missing}"))?;
                 let index = app.session.documents().iter().position(|st| st.uid == document);
                 let index = index.ok_or_else(|| crate::i18n::tr(&app.ui.language, "The document is no longer open").to_string())?;
                 app.run("file.activate", json!({"index": index}))?;

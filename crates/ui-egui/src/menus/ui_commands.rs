@@ -30,6 +30,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ),
     ("app.openFile", "Open Exported PDF", None, "{path} — open a PDF file with the system's viewer"),
     ("app.exportBookPdf", "Export Book to PDF…", None, "{path?} — choose a destination, export the open Book, and show any failure in an alert"),
+    (
+        "app.exportBookIdml",
+        "Export Book to IDML…",
+        None,
+        "{documents?: [index]} — IDML Export Options for the open book's documents (all of them without `documents`), then the folder; book.exportIdml writes without asking",
+    ),
     ("app.newDocumentDialog", "New Document…", Some("Cmd+N"), "{}"),
     ("app.openDialog", "Open…", Some("Cmd+O"), "{path?} — without a path, choose the file in a dialog"),
     (
@@ -116,7 +122,18 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "{path?, format?: png|jpeg|tiff, …file.exportPng / file.exportJpeg / file.exportTiff options} — the Export Images dialog (pages, spreads, selection or custom area as image files); with a path, writes the files at once",
     ),
     ("app.exportArea", "Export Area as Image…", None, "{} — drag a rectangle on a page to export that area as JPEG or PNG"),
-    ("app.exportIdml", "Export IDML…", None, "{path?} — InDesign Markup (IDML) package"),
+    (
+        "app.exportIdml",
+        "Export IDML…",
+        None,
+        "{path?, …file.exportIdml options} — IDML Export Options, then the save dialog; with a path, writes the file at once",
+    ),
+    (
+        "app.exportIdmlRepair",
+        "Repair via IDML…",
+        None,
+        "{} — writes the document to IDML and opens the result as a new unsaved document, with a list of what differs; asks first when IDML can't keep all of it",
+    ),
     (
         "app.exportEpub",
         "Export EPUB…",

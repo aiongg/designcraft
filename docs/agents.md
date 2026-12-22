@@ -66,6 +66,11 @@ same references, and MCP's `batch` tool takes `commands` or `script` text with t
 `.epub`, `.html`, and `.rtf` or `.txt` (the story being edited or of the selected frame). A name with no extension
 is a PNG of the page; another extension is an error, and nothing runs.
 
+An `.idml` export stops when IDML can't keep all of the document (`file.idmlLosses` lists what: endnotes, bookmarks,
+Script Labels and others). To export anyway, use `--cmd 'file.exportIdml={"path":"out.idml","allowLoss":true}'`; the
+result's `losses` says what is missing. `file.idmlCheck={"path":"out.idml"}` checks a package's references, and
+`file.idmlRoundTrip={"openCopy":false}` lists what a trip through IDML changes.
+
 ## Table of contents bookmarks
 
 `toc.generate` accepts `createBookmarks: true` to generate page-level PDF bookmarks from the

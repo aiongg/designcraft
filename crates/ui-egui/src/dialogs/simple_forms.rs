@@ -38,6 +38,8 @@ pub(crate) const BOOK_OUTSIDE_FOLDER: Form = Form::new(book_outside_folder).widt
 /// Save as IDML: what IDML would lose, with Save Anyway (accepting), Save as DesignCraft (the extra
 /// button sets `asDesigncraft`) and Don't ask again for this document.
 pub(crate) const IDML_LOSS: Form = Form::new(idml_loss).width(380.0).extra(&[("Save as DesignCraft…", "asDesigncraft")]).fixed_size();
+/// The same question before an export or a repair, which leave the document as it is.
+pub(crate) const IDML_EXPORT_LOSS: Form = Form::new(idml_loss).width(380.0).fixed_size();
 /// Update Link: the warning for a link edited in the layout.
 pub(crate) const UPDATE_LINK: Form = Form::new(update_link).width(380.0).fixed_size();
 /// New Workspace: a name and what the workspace captures.
@@ -200,55 +202,58 @@ fn delete_pages(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
     None
 }
 
+/// What IDML can't keep, from the fields of `file.idmlLosses` in `d`: a line each.
+pub(crate) fn idml_loss_lines(app: &DesignApp, d: &Dialog) -> Vec<String> {
+    let counts = [
+        ("editorialNotes", "{} editorial note(s)"),
+        ("endnotes", "{} endnote(s): their text stays as plain text in the endnote frame"),
+        ("hyphenationExceptions", "{} hyphenation exception(s)"),
+        ("inkSettings", "{} ink setting(s) of inks without a swatch"),
+        ("removedWords", "{} removed dictionary word(s)"),
+        ("bookmarks", "{} bookmark(s)"),
+        ("scriptLabels", "{} Script Label(s)"),
+    ];
+    let count = |key: &str| d.fields.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let mut lines: Vec<String> =
+        counts.iter().filter(|(key, _)| count(key) > 0).map(|(key, text)| tr(app, text).replace("{}", &count(key).to_string())).collect();
+    for (lost, text) in [
+        (d.b("colorProfiles"), "the document's colour profiles and intents (Edit › Assign Profiles)"),
+        (count("outputSettings") > 0, "Output settings stored with the document (PDF export, print)"),
+        (d.b("composeUsing"), "The Compose Using setting: the file composes with both word lists"),
+    ] {
+        if lost {
+            lines.push(tr(app, text));
+        }
+    }
+    lines
+}
+
+/// The question before a save (`idmlLoss`), or before an export, a book's export or a repair (`purpose`). A book's
+/// documents are read as they are exported, so its losses come as a sentence (`message`).
 fn idml_loss(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
-    let count = |k: &str| d.fields.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let lead = match d.s("purpose").as_str() {
+        "" => "IDML can't keep all of this document. Saving it as IDML loses:",
+        "repair" => "IDML can't keep all of this document. The repaired copy lacks:",
+        "book" => "IDML can't keep all of a document of this book:",
+        _ => "IDML can't keep all of this document. The exported file lacks:",
+    };
+    let saves = d.s("purpose").is_empty();
     let (lead, keeps, again) = (
-        tr(app, "IDML can't keep all of this document. Saving it as IDML loses:"),
-        tr(app, "Saved as DesignCraft, the document keeps everything."),
+        tr(app, lead),
+        tr(app, if saves { "Saved as DesignCraft, the document keeps everything." } else { "The document itself doesn't change." }),
         tr(app, "Don't ask again for this document"),
     );
-    let (notes, endnotes, exceptions) = (count("editorialNotes"), count("endnotes"), count("hyphenationExceptions"));
-    let note_line = tr(app, "{} editorial note(s)").replace("{}", &notes.to_string());
-    let endnote_line = tr(app, "{} endnote(s): their text stays as plain text in the endnote frame").replace("{}", &endnotes.to_string());
-    let exception_line = tr(app, "{} hyphenation exception(s)").replace("{}", &exceptions.to_string());
-    let profiles = d.fields.get("colorProfiles").and_then(Value::as_bool).unwrap_or(false);
-    let profile_line = tr(app, "the document's colour profiles and intents (Edit › Assign Profiles)");
-    let output_settings = count("outputSettings");
-    let output_line = tr(app, "Output settings stored with the document (PDF export, print)");
-    let inks = count("inkSettings");
-    let ink_line = tr(app, "{} ink setting(s) of inks without a swatch").replace("{}", &inks.to_string());
-    let removed = count("removedWords");
-    let removed_line = tr(app, "{} removed dictionary word(s)").replace("{}", &removed.to_string());
-    let compose_using = d.fields.get("composeUsing").and_then(Value::as_bool).unwrap_or(false);
-    let compose_line = tr(app, "The Compose Using setting: the file composes with both word lists");
+    let mut lines = idml_loss_lines(app, d);
+    lines.extend(Some(d.s("message")).filter(|m| !m.is_empty()));
     Stack::new().id_salt("simple_idml_loss").fill_width().show(ui, |ui, _| {
         Text::new(lead.clone()).show(ui);
-        if notes > 0 {
-            Text::new(format!("•  {note_line}")).shade(Shade::Muted).show(ui);
-        }
-        if endnotes > 0 {
-            Text::new(format!("•  {endnote_line}")).shade(Shade::Muted).show(ui);
-        }
-        if exceptions > 0 {
-            Text::new(format!("•  {exception_line}")).shade(Shade::Muted).show(ui);
-        }
-        if profiles {
-            Text::new(format!("•  {profile_line}")).shade(Shade::Muted).show(ui);
-        }
-        if output_settings > 0 {
-            Text::new(format!("•  {output_line}")).shade(Shade::Muted).show(ui);
-        }
-        if inks > 0 {
-            Text::new(format!("•  {ink_line}")).shade(Shade::Muted).show(ui);
-        }
-        if removed > 0 {
-            Text::new(format!("•  {removed_line}")).shade(Shade::Muted).show(ui);
-        }
-        if compose_using {
-            Text::new(format!("•  {compose_line}")).shade(Shade::Muted).show(ui);
+        for line in &lines {
+            Text::new(format!("•  {line}")).shade(Shade::Muted).show(ui);
         }
         Text::new(keeps.clone()).show(ui);
-        check(ui, d, "dontAskAgain", again.clone(), true);
+        if d.fields.contains_key("dontAskAgain") {
+            check(ui, d, "dontAskAgain", again.clone(), true);
+        }
     });
     None
 }

@@ -217,6 +217,7 @@ fn options_of(format: &str) -> Option<fn(&mut DesignApp)> {
     Some(match format {
         "pdf" => super::open_pdf_export,
         "epub" => super::open_epub_export,
+        "idml" => super::open_idml_export,
         "jpeg" => |app| open_images(app, "jpeg"),
         "png" => |app| open_images(app, "png"),
         "tiff" => |app| open_images(app, "tiff"),

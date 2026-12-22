@@ -81,3 +81,29 @@ fn exporting_native_text_color_reset_writes_the_sentinel() {
     attrs.strikethrough_color = Some(String::new());
     assert_style_resets(&import_idml(&export_idml(&d)).unwrap());
 }
+
+/// A weight or offset of -9999 is "automatic" said outright: it takes the place of the value the
+/// style is based on, where a style that says nothing keeps that value. It reads the same in both
+/// spellings of the strikethrough options, and comes back from an export.
+#[test]
+fn automatic_weights_replace_inherited_ones() {
+    let styles = r#"<idPkg:Styles xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging"><RootParagraphStyleGroup Self="rp">
+      <ParagraphStyle Self="ParagraphStyle/Set" Name="Set" UnderlineWeight="4" StrikeThroughWeight="3" StrikeThroughOffset="2"/>
+      <ParagraphStyle Self="ParagraphStyle/Silent" Name="Silent"><Properties><BasedOn type="object">ParagraphStyle/Set</BasedOn></Properties></ParagraphStyle>
+      <ParagraphStyle Self="ParagraphStyle/Auto" Name="Auto" UnderlineWeight="-9999" StrikeThroughWeight="-9999" StrikeThroughOffset=" -9999 "><Properties><BasedOn type="object">ParagraphStyle/Set</BasedOn></Properties></ParagraphStyle>
+      <ParagraphStyle Self="ParagraphStyle/Old" Name="Old" UnderlineWeight="-9999" StrikeThruWeight="-9999" StrikeThruOffset="-9999"><Properties><BasedOn type="object">ParagraphStyle/Set</BasedOn></Properties></ParagraphStyle>
+    </RootParagraphStyleGroup></idPkg:Styles>"#;
+    let d = import_idml(&fixture_with_styles(styles)).unwrap();
+    for d in [&d, &import_idml(&export_idml(&d)).unwrap()] {
+        let decoration = |style: &str| {
+            let p = d.styles.resolve_para_style(style).1;
+            (p.underline_weight, p.strikethrough_weight, p.strikethrough_offset)
+        };
+        for style in ["Set", "Silent"] {
+            assert_eq!(decoration(style), (Some(4.0), Some(3.0), Some(2.0)), "{style}");
+        }
+        for style in ["Auto", "Old"] {
+            assert_eq!(decoration(style), (None, None, None), "{style}");
+        }
+    }
+}

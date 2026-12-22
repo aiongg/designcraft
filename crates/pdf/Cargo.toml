@@ -23,6 +23,7 @@ craft-xml = { workspace = true }
 designcraft-images = { workspace = true }
 image = { workspace = true }
 thiserror = { workspace = true }
+serde_json = { workspace = true }
 log = { workspace = true }
 chrono = { workspace = true }
 flate2 = "1"
