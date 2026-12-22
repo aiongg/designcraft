@@ -241,7 +241,7 @@ fn the_sheets_are_counted_with_the_queues_margins() {
         (queue().offering("Wide", (842.0, 595.0), [10.0, 20.0, 30.0, 40.0]), Some([20.0, 30.0, 40.0, 10.0]), Some("9")),
     ] {
         d.print_queue = queue;
-        assert_eq!(paper(&d).paper.unwrap().margins, margins);
+        assert_eq!(paper(&d, &super::setup::paper_choice(&d)).paper.unwrap().margins, margins);
         let rows = (super::section("summary").unwrap().rows)(&mut app, &d);
         let count = rows.iter().find(|row| row.key == "summary.sheets").map(|row| format!("{:?}", row.kind));
         assert_eq!(count.is_some(), sheets.is_some(), "{count:?}");
