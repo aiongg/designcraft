@@ -80,7 +80,7 @@ impl PageOrder {
     pub(super) fn job_pages(&self, d: &Document, base: Option<&[usize]>) -> Result<JobPages> {
         let (shown, skipped) = d.visible_pages(base);
         if skipped == 0 {
-            return Ok(JobPages { pages: self.apply(base, d.page_count(), |page| page)?, skipped });
+            return Ok(JobPages { pages: self.take(base, d.page_count(), |page| page)?, skipped });
         }
         if shown.is_empty() {
             return Ok(JobPages { pages: Some(shown), skipped });
@@ -88,12 +88,18 @@ impl PageOrder {
         let visible = d.visible_pages(None).0;
         // The visible pages are in document order.
         let position = |page| visible.partition_point(|&before| before < page);
-        Ok(JobPages { pages: self.apply(Some(&shown), d.page_count(), position)?, skipped })
+        Ok(JobPages { pages: self.take(Some(&shown), d.page_count(), position)?, skipped })
+    }
+
+    /// The sheets or pages `base` (0-based; all `count` without a list) in print order, odd and even
+    /// by their own positions. `None` is all of them, unchanged.
+    pub(crate) fn apply(&self, base: Option<&[usize]>, count: usize) -> Result<Option<Vec<usize>>> {
+        self.take(base, count, |at| at)
     }
 
     /// The pages of `base` that `sequence` takes by `position` (0-based), in print order. `None`
     /// is every page, unchanged.
-    fn apply(&self, base: Option<&[usize]>, page_count: usize, position: impl Fn(usize) -> usize) -> Result<Option<Vec<usize>>> {
+    fn take(&self, base: Option<&[usize]>, page_count: usize, position: impl Fn(usize) -> usize) -> Result<Option<Vec<usize>>> {
         if base.is_none() && self.sequence == PageSequence::All && !self.reverse_order {
             return Ok(None);
         }

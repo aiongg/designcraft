@@ -1356,6 +1356,7 @@ mod image_content_cache_tests {
             svgs: HashMap::new(),
             fonts: HashMap::new(),
             reverse_cmaps: HashMap::new(),
+            used_fonts: HashMap::new(),
             rgb_only: false,
             srgb: false,
             to_cmyk: None,

@@ -1,0 +1,258 @@
+//! `file.printBooklet` and its plan `file.bookletPlan`, checked in the plan and in the pages drawn.
+
+use designcraft_engine::Session;
+use designcraft_engine::cmd::base64_decode;
+use serde_json::{Value, json};
+
+/// A document of `pages` pages of 200 x 300 pt.
+fn document(pages: usize, more: Value) -> Session {
+    let mut params = json!({"width": 200, "height": 300, "pages": pages, "margins": 0});
+    params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    let mut s = Session::new();
+    s.execute("file.new", &params).unwrap();
+    s
+}
+
+/// A black box on 1-based page `page`, `x0..x1` from the page's left edge.
+fn ink(s: &mut Session, page: usize, x0: f64, x1: f64) {
+    let (spread, at) = {
+        let doc = &s.doc().unwrap().doc;
+        let (si, pi) = doc.page_loc(page - 1).unwrap();
+        (si, doc.spreads[si].pages[pi].x)
+    };
+    let id = s.execute("frame.create", &json!({"spread": spread, "rect": [at + x0, 100, at + x1, 200]})).unwrap()["id"].clone();
+    s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [id]})).unwrap();
+}
+
+fn plan(s: &mut Session, params: Value) -> Value {
+    s.execute("file.bookletPlan", &params).unwrap()
+}
+
+fn cells(plan: &Value) -> Value {
+    plan["spreads"].as_array().unwrap().iter().map(|sp| sp["cells"].clone()).collect()
+}
+
+fn codes(plan: &Value) -> Vec<&str> {
+    plan["conflicts"].as_array().unwrap().iter().map(|c| c["code"].as_str().unwrap()).collect()
+}
+
+fn refusal(s: &mut Session, params: Value) -> String {
+    s.execute("file.printBooklet", &params).expect_err("refused").to_string()
+}
+
+/// The booklet's sheets: size in points, and the runs of dark columns at the height of the boxes
+/// ([`ink`]), as `(from, to)` in points from the sheet's left edge.
+fn sheets(s: &mut Session, params: Value) -> Vec<((f64, f64), Vec<(f64, f64)>)> {
+    let r = s.execute("file.printBooklet", &params).unwrap();
+    let bytes = base64_decode(r["base64"].as_str().unwrap());
+    let sizes = designcraft_render::pdf_page_sizes(&bytes).unwrap();
+    assert_eq!(r["sheets"], sizes.len());
+    let columns = |(i, (w, h)): (usize, (f64, f64))| {
+        let px = designcraft_render::decode_pixmap_page(&bytes, i as u32).unwrap();
+        let (pw, ph) = (px.width(), px.height());
+        let scale = w / f64::from(pw);
+        let dark = |x: u16| {
+            let c = px.sample(x, ph / 2);
+            c.a > 128 && c.r < 100
+        };
+        let mut runs: Vec<(f64, f64)> = Vec::new();
+        for x in (0..pw).filter(|x| dark(*x)) {
+            let at = f64::from(x) * scale;
+            match runs.last_mut() {
+                Some(run) if at - run.1 < 0.5 => run.1 = at + scale,
+                _ => runs.push((at, at + scale)),
+            }
+        }
+        ((w, h), runs)
+    };
+    sizes.into_iter().enumerate().map(columns).collect()
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1.0
+}
+
+#[test]
+fn the_plan_is_what_the_booklet_writes() {
+    let mut s = document(8, json!({}));
+    for page in 1..=8 {
+        ink(&mut s, page, 10.0 * page as f64, 10.0 * page as f64 + 5.0);
+    }
+    let before = s.doc().unwrap().doc.clone();
+    for params in [
+        json!({}),
+        json!({"type": "perfectBound", "signatureSize": 8, "spaceBetween": 30, "creep": -12}),
+        json!({"type": "twoUp", "spaceBetween": 7}),
+        json!({"type": "threeUpConsecutive", "binding": "right"}),
+        json!({"type": "fourUpConsecutive", "paper": "A4"}),
+        json!({"creep": 20, "sequence": "even", "reverseOrder": true}),
+        json!({"pages": "8; 1-3", "paper": [300, 300], "scaleToFit": false}),
+    ] {
+        let p = plan(&mut s, params.clone());
+        let drawn = sheets(&mut s, params.clone());
+        assert_eq!(p["spreads"].as_array().unwrap().len(), drawn.len(), "{params}");
+        for (sp, ((w, _), runs)) in p["spreads"].as_array().unwrap().iter().zip(drawn) {
+            let part = &p["parts"][sp["part"].as_u64().unwrap() as usize];
+            assert!(near(part["sheetSize"][0].as_f64().unwrap(), w), "{params}");
+            let scale = part["scale"].as_f64().unwrap();
+            // Each page's box lies where the plan puts its page.
+            let expected: Vec<f64> = sp["cells"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(sp["rects"].as_array().unwrap())
+                .filter_map(|(cell, rect)| Some(rect[0].as_f64()? + 10.0 * cell.as_f64()? * scale))
+                .filter(|x| (0.0..w).contains(x))
+                .collect();
+            assert_eq!(runs.len(), expected.len(), "{params}: {runs:?} {expected:?}");
+            assert!(runs.iter().zip(&expected).all(|(run, x)| near(run.0, *x)), "{params}: {runs:?} {expected:?}");
+        }
+    }
+    assert_eq!(serde_json::to_value(&before).unwrap(), serde_json::to_value(&s.doc().unwrap().doc).unwrap(), "the document is untouched");
+}
+
+#[test]
+fn ranges_make_one_or_several_impositions() {
+    let mut s = document(28, json!({}));
+    s.execute("layout.section", &json!({"page": 11, "startNumber": 1, "prefix": "Sec2"})).unwrap();
+    let cover = plan(&mut s, json!({"pages": "1-2, 27-28; 3-26"}));
+    assert_eq!(cells(&cover).as_array().unwrap()[..3], [json!([28, 1]), json!([2, 27]), json!([26, 3])]);
+    assert_eq!(cover["spreads"].as_array().unwrap().len(), 14);
+    assert_eq!(cells(&cover), cells(&plan(&mut s, json!({"pages": ["1-2, 27-28", "", "3-26"]}))));
+    assert_eq!(plan(&mut s, json!({"pages": "1-2;;3-4"}))["parts"].as_array().unwrap().len(), 2, "an empty part is skipped");
+    assert_eq!(plan(&mut s, json!({"pages": "Sec2:1-Sec2:4", "pageNumbering": "section"}))["parts"][0]["pages"], json!([11, 12, 13, 14]));
+    assert_eq!(plan(&mut s, json!({"pages": [16, 3]}))["parts"][0]["pages"], json!([16, 3]));
+    for pages in ["30", "7-3"] {
+        let whole = refusal(&mut s, json!({"pages": pages}));
+        assert!(!whole.contains("part"), "{whole}");
+        let second = refusal(&mut s, json!({"pages": format!("1-4; {pages}")}));
+        assert!(second.contains("part 2"), "{second}");
+    }
+    assert_eq!(codes(&plan(&mut s, json!({"pages": ";"}))), ["noPages"]);
+    assert!(refusal(&mut s, json!({"pages": ";"})).contains("no pages to impose"));
+    assert!(refusal(&mut s, json!({"pages": vec!["1"; 101].join(";")})).contains("too many impositions"));
+}
+
+#[test]
+fn pages_of_several_sizes_are_refused_only_when_imposed_together() {
+    let mut s = document(8, json!({}));
+    s.execute("layout.pageSize", &json!({"pages": [5], "width": 250})).unwrap();
+    let e = refusal(&mut s, json!({}));
+    assert!(e.contains("page 5") && e.contains("250") && e.contains("200"), "{e}");
+    let p = plan(&mut s, json!({}));
+    assert_eq!(p["conflicts"][0]["level"], "error");
+    assert_eq!(codes(&p), ["mixedPageSizes"]);
+    let parts = sheets(&mut s, json!({"pages": "1-4; 5"}));
+    assert!(near(parts[0].0.0, 400.0) && near(parts[2].0.0, 500.0), "each imposition's sheet follows its pages: {parts:?}");
+}
+
+/// Perfect bound pages reach into the gap by the bleed between pages, and never show the page they
+/// face in the document there.
+#[test]
+fn bleed_between_pages_crosses_into_the_gap() {
+    let mut s = document(8, json!({"facingPages": false}));
+    // Page 3 is a right-hand page: its spine is at its left edge.
+    ink(&mut s, 3, -6.0, 20.0);
+    let gap = |s: &mut Session, bleed: f64, creep: f64| {
+        let params = json!({"type": "perfectBound", "signatureSize": 8, "spaceBetween": 12, "bleedBetween": bleed, "creep": creep});
+        let runs = &sheets(s, params)[2].1;
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        runs[0].0
+    };
+    let (none, some, all) = (gap(&mut s, 0.0, 0.0), gap(&mut s, 4.0, 0.0), gap(&mut s, 6.0, 0.0));
+    assert!(near(none, 212.0) && near(some, 208.0) && near(all, 206.0), "{none} {some} {all}");
+    // Creep closes the inner sheet's gap: the pages meet in the middle without crossing it.
+    assert!(near(gap(&mut s, 6.0, -12.0), 206.0));
+    let mut facing = document(8, json!({}));
+    ink(&mut facing, 2, 0.0, 200.0);
+    let params = json!({"type": "perfectBound", "signatureSize": 8, "spaceBetween": 12, "bleedBetween": 6});
+    assert!(sheets(&mut facing, params)[2].1.is_empty(), "page 3 doesn't repeat page 2 in its strip");
+}
+
+#[test]
+fn margins_hold_marks_and_bleed() {
+    let mut s = document(8, json!({"bleed": 9}));
+    let look = json!({"bleed": true, "marks": {"crop": true, "offset": 12}});
+    let with = |more: Value| {
+        let mut p = look.clone();
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        p
+    };
+    let auto = plan(&mut s, look.clone());
+    let margins: Vec<f64> = auto["parts"][0]["margins"].as_array().unwrap().iter().map(|m| m.as_f64().unwrap()).collect();
+    assert!(margins.iter().all(|m| *m > 12.0), "{margins:?}");
+    assert!(near(auto["parts"][0]["sheetSize"][0].as_f64().unwrap(), 400.0 + margins[2] + margins[3]));
+    assert!(codes(&auto).is_empty());
+    let tight = plan(&mut s, with(json!({"autoMargins": false, "margins": {"top": 4, "bottom": 100, "left": 4}})));
+    assert_eq!(codes(&tight), ["marksClipped"; 3], "the bottom has room");
+    let bleed_only = plan(&mut s, json!({"bleed": true}));
+    assert_eq!(bleed_only["parts"][0]["margins"], json!([9.0, 9.0, 9.0, 9.0]));
+    assert_eq!(plan(&mut s, json!({}))["parts"][0]["margins"], json!([0.0, 0.0, 0.0, 0.0]));
+}
+
+#[test]
+fn a_spread_larger_than_its_paper_is_scaled_or_said_to_overflow() {
+    let mut s = document(8, json!({}));
+    let fitted = plan(&mut s, json!({"paper": [300, 300], "orientation": "landscape"}));
+    assert!(fitted["parts"][0]["scale"].as_f64().unwrap() < 1.0);
+    assert_eq!(codes(&fitted), ["spreadScaled"]);
+    let cut = plan(&mut s, json!({"paper": [300, 300], "scaleToFit": false}));
+    assert_eq!(cut["parts"][0]["scale"], 1.0);
+    assert_eq!(codes(&cut), ["spreadOverflow"]);
+    assert_eq!(cut["spreads"][0]["overflow"].as_array().unwrap().len(), 2, "left and right of the sheet");
+    assert!(codes(&plan(&mut s, json!({"paper": [500, 300]}))).is_empty());
+}
+
+#[test]
+fn blank_pages_and_blank_sheets_can_be_left_out() {
+    let mut s = document(8, json!({}));
+    for page in [1, 2, 3, 5, 6, 7, 8] {
+        ink(&mut s, page, 20.0, 60.0);
+    }
+    assert_eq!(cells(&plan(&mut s, json!({})))[3], json!([4, 5]));
+    let without = plan(&mut s, json!({"printBlankPages": false}));
+    assert_eq!(cells(&without), json!([[null, 1], [2, 8], [7, 3], [5, 6]]));
+    assert_eq!(codes(&without), ["blankPagesDropped"]);
+    let two = |blank: bool| json!({"type": "perfectBound", "signatureSize": 8, "pages": "1-2", "printBlankSpreads": blank});
+    assert_eq!(plan(&mut s, two(true))["spreads"].as_array().unwrap().len(), 4);
+    assert_eq!(cells(&plan(&mut s, two(false))), json!([[null, 1], [2, null]]));
+    let mut empty = document(3, json!({}));
+    assert!(refusal(&mut empty, json!({"printBlankPages": false})).contains("no pages to impose"));
+}
+
+#[test]
+fn options_that_dont_apply_are_refused_or_said_to_be_ignored() {
+    let mut s = document(16, json!({}));
+    for (params, says) in [
+        (json!({"type": "zigzag"}), "saddleStitch, perfectBound, twoUpConsecutive, threeUpConsecutive, fourUpConsecutive"),
+        (json!({"signatureSize": 8}), "doesn't apply to saddleStitch"),
+        (json!({"type": "perfectBound", "signatureSize": 6}), "multiple of 4 from 4 to 1024"),
+        (json!({"type": "perfectBound", "signatureSize": -4}), "multiple of 4 from 4 to 1024"),
+        (json!({"type": "threeUpConsecutive", "creep": 5}), "doesn't apply to threeUpConsecutive"),
+        (json!({"bleedBetween": 2}), "doesn't apply to saddleStitch"),
+        (json!({"type": "perfectBound", "spaceBetween": 12, "bleedBetween": 7}), "at most half"),
+        (json!({"type": "perfectBound", "spaceBetween": 12, "creep": -24}), "at least 24 pt"),
+        (json!({"creep": 2000}), "between -1440 and 1440"),
+        (json!({"creep": "5"}), "number of points"),
+        (json!({"spaceBetween": -1}), "0 or more"),
+        (json!({"binding": "up"}), "left, right"),
+        (json!({"scaling": "exact"}), "doesn't apply to a booklet"),
+        (json!({"copies": 2}), "print: true"),
+        (json!({"margins": {"inside": 3}}), "margins"),
+    ] {
+        let e = refusal(&mut s, params.clone());
+        assert!(e.contains(says), "{params}: {e}");
+    }
+    assert!(s.execute("file.printBooklet", &json!({"creep": -24})).is_ok(), "saddle stitch needs no gap for creep");
+    // Saddle-stitched pages meet at the fold, whatever the gap.
+    let gapped = plan(&mut s, json!({"spaceBetween": 18}));
+    assert_eq!(codes(&gapped), ["optionIgnored"]);
+    assert_eq!(gapped["parts"][0]["sheetSize"], plan(&mut s, json!({}))["parts"][0]["sheetSize"]);
+    // A stored setting a booklet can't use is left out; the rest applies.
+    let settings = json!({"scaling": "exact", "sequence": "odd"});
+    s.execute("document.outputSettings", &json!({"kind": "print", "settings": settings})).unwrap();
+    let stored = plan(&mut s, json!({"useDocumentSettings": true}));
+    assert_eq!(codes(&stored), ["optionIgnored"]);
+    assert!(stored["conflicts"][0]["message"].as_str().unwrap().contains("scaling"));
+    assert_eq!(cells(&stored), json!([[16, 1], [14, 3], [12, 5], [10, 7]]), "the front of each sheet");
+}

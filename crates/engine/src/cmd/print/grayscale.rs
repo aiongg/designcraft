@@ -7,7 +7,7 @@ pub(super) fn luma([r, g, b]: [u8; 3]) -> u8 {
 
 /// Render and paint the selected print pages like the network path in #1097, independently of
 /// whether the target queue honors the driver's color hint.
-pub(super) fn convert(pdf: &[u8], title: &str) -> designcraft_pdf::Result<Vec<u8>> {
+pub(crate) fn convert(pdf: &[u8], title: &str) -> designcraft_pdf::Result<Vec<u8>> {
     let sizes = designcraft_render::pdf_page_sizes(pdf).ok_or_else(|| PdfError::Write("cannot read print pages for grayscale".into()))?;
     let pages = sizes.into_iter().enumerate().map(|(index, (w, h))| {
         const DPI: f64 = 300.0;

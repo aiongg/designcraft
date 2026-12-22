@@ -17,6 +17,8 @@ mod send_data_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use grayscale::convert as gray_pages;
 pub(super) use job::bool_opt;
 pub(crate) use job::build_job;
 #[cfg(not(target_arch = "wasm32"))]
