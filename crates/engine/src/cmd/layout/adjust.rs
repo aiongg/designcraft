@@ -269,8 +269,9 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
             let from = it.bounds() - carried;
             let neighbours = spreads.get(&page.old.spread).map(Vec::as_slice).unwrap_or_default();
             let edges = [(from.x0, Side::Low), (from.x1, Side::High)].map(|(x, side)| page_under(x, side, page, neighbours, &pages));
-            // A change of any page an edge lies over moves that edge, whichever page has the centre.
-            let changed = page.changed || edges.iter().any(|p| p.changed);
+            // A change of any page an edge lies over moves that edge, whichever page has the centre,
+            // and so does a page between them that pushes the pages apart.
+            let changed = page.changed || edges.iter().any(|p| p.changed || p.shift() != page.shift());
             if !changed || held.holds(it) {
                 if changed {
                     report.kept_hidden += usize::from(held.hides(it));

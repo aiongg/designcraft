@@ -1127,3 +1127,18 @@ fn a_hair_over_the_page_before_doesnt_count() {
     s.execute("layout.marginsAndColumns", &json!({"pages": [1], "margins": 36, "adjustLayout": true})).unwrap();
     near_rect(bounds(&s, id), was);
 }
+
+/// The third of four pages has the centre and doesn't change, and neither do the outer ones.
+#[test]
+fn a_picture_over_four_pages_grows_with_one_between_its_edges() {
+    let mut s = open(json!({"pages": 5, "facingPages": true, "width": 600, "height": 800, "margins": 36}));
+    s.execute("layout.pages.toSpread", &json!({"page": 4, "spread": 1})).unwrap();
+    s.execute("layout.pages.toSpread", &json!({"page": 5, "spread": 1})).unwrap();
+    assert_eq!(edges_of(&s).last(), Some(&(1800.0, 2400.0)));
+    let id = frame_on(&mut s, 1, [0.0, 0.0, 2400.0, 800.0]);
+    // Page 3 is the second of the four.
+    s.execute("layout.pageSize", &json!({"pages": [3], "width": 700, "adjustLayout": true})).unwrap();
+    let pages = edges_of(&s);
+    near(pages[3].1 - pages[0].0, 2500.0);
+    near_rect(bounds(&s, id), Rect::new(pages[0].0, 0.0, pages[3].1, 800.0));
+}
