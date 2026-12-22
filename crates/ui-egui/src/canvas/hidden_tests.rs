@@ -183,3 +183,18 @@ fn automation_names_how_to_reach_a_hidden_page() {
     app.run("view.goToPage", json!({"page": 4, "reveal": "unhide"})).unwrap();
     assert!(!is_hidden(app, 2) && current_page(app) == Some(3));
 }
+
+#[test]
+fn undoing_an_unhide_keeps_the_page_in_view() {
+    let mut h = with_hidden_spread(6);
+    let app = h.state_mut();
+    // Pages 1 | 2-3 | 4 | (5) | (6) | 7 | 8-9.
+    app.run("layout.pages.insert", json!({"after": 0})).unwrap();
+    app.run("view.showHiddenSpreads", json!({"show": true})).unwrap();
+    app.run("layout.spreadVisibility", json!({"pages": [5, 6], "hidden": false})).unwrap();
+    // Page 5 is now the right page of 4-5.
+    go_to_page(app, 4);
+    assert_eq!(current_page(app), Some(4));
+    app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(current_page(app), Some(4), "page 5 is laid out, on a spread of its own");
+}

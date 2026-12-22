@@ -234,7 +234,7 @@ fn pane_rect(app: &DesignApp, second: bool) -> Option<Rect> {
     own.or(app.canvas_rect)
 }
 
-/// The origin that keeps `view` on the spread nearest its centre when the layout goes from `old` to
+/// The origin that keeps `view` on the page nearest its centre when the layout goes from `old` to
 /// `new` (each with its hidden spreads laid out or not). A spread that lost its place gives way to
 /// the next one laid out, else to the last before it. `None` when the spread was deleted.
 fn followed(view: &View, rect: Rect, old: (&Laid, bool), new: (&Laid, bool)) -> Option<Point> {
@@ -242,12 +242,22 @@ fn followed(view: &View, rect: Rect, old: (&Laid, bool), new: (&Laid, bool)) -> 
     let slot = before.slots.get(slot_near_centre(view, rect, before)?)?;
     let SpreadRef::Doc(si) = slot.spread else { return None };
     let was = old.0.spreads.get(si)?;
-    // The first of its pages that is still there, and where.
-    let (k, at, pi) = was
-        .pages
-        .iter()
-        .enumerate()
-        .find_map(|(k, page)| new.0.spreads.iter().enumerate().find_map(|(at, sp)| Some((k, at, sp.pages.iter().position(|p| p == page)?))))?;
+    // Of its pages that are still there, the one nearest the view's centre, and where it is.
+    let half = (rect.width() as f64 / 2.0 / view.zoom, rect.height() as f64 / 2.0 / view.zoom);
+    let centre = slot.to_spread(Point::new(view.origin.x + half.0, view.origin.y + half.1));
+    let away = |k: usize| {
+        let gap = |r: &DRect| {
+            let (dx, dy) = ((r.x0 - centre.x).max(centre.x - r.x1).max(0.0), (r.y0 - centre.y).max(centre.y - r.y1).max(0.0));
+            dx.hypot(dy)
+        };
+        was.bounds.get(k).map_or(f64::INFINITY, gap)
+    };
+    let mut nearest: Vec<usize> = (0..was.pages.len()).collect();
+    nearest.sort_by(|a, b| away(*a).total_cmp(&away(*b)));
+    let (k, at, pi) = nearest.into_iter().find_map(|k| {
+        let page = was.pages.get(k)?;
+        new.0.spreads.iter().enumerate().find_map(|(at, sp)| Some((k, at, sp.pages.iter().position(|p| p == page)?)))
+    })?;
     if let Some(now) = after.slot(SpreadRef::Doc(at)) {
         let place = |slot: &SpreadSlot, bounds: &DRect| slot.xf.transform_rect_bbox(*bounds).origin();
         let delta = place(now, new.0.spreads.get(at)?.bounds.get(pi)?) - place(slot, was.bounds.get(k)?);
