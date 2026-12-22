@@ -148,7 +148,9 @@ impl World {
         s.execute("file.new", &json!({})).unwrap();
         for (i, name) in PICTURES.iter().enumerate() {
             let path = self.originals.join(name);
-            s.execute("file.place", &json!({"path": path, "embed": name.starts_with("embedded"), "x": 50 * i, "y": 40})).unwrap();
+            // Left of the page, also after a paste: every save draws the page's preview, and would decode the pictures on it.
+            let x = 50 * i as i32 - 400;
+            s.execute("file.place", &json!({"path": path, "embed": name.starts_with("embedded"), "x": x, "y": 40})).unwrap();
         }
         wait(&mut s);
         s
