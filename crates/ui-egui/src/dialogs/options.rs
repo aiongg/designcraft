@@ -6,7 +6,6 @@ use serde_json::{Map, Value, json};
 use super::Dialog;
 use super::gradient_form;
 use super::swatch_forms::{self, check_name, draft_color, draft_tint, is_spot, name_follows_color, set_color};
-use super::swatch_forms::{self, check_name, draft_color, draft_tint, is_spot, name_follows_color, set_color};
 use crate::DesignApp;
 use crate::color_entry::EntryMode;
 
