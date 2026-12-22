@@ -587,12 +587,20 @@ fn add_due(ui: &Ui, d: &mut Dialog) -> bool {
     }
 }
 
+/// The name of the swatch Add made last.
+const LAST_ADDED: &str = "lastAdded";
+
+pub(super) fn last_added(d: &Dialog) -> Option<&str> {
+    d.fields.get(LAST_ADDED).and_then(Value::as_str)
+}
+
 /// Add: the swatch joins the list and the dialog stays for the next one, which needs a name of its own.
 fn add_and_stay(app: &mut DesignApp, ui: &Ui, d: &mut Dialog) {
     derive_name(d, Mode::New);
     match add(app, d) {
         Ok(made) => {
             let name = made.get("name").and_then(Value::as_str).unwrap_or_default();
+            d.fields.insert(LAST_ADDED.into(), json!(name));
             say(d, tr(app, "Added {name}").replace("{name}", &crate::rtl::isolate(name)));
             if d.s("kind") == "gradient" {
                 // The stops stay for a variation, whose name is the next number.
@@ -647,6 +655,12 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     } else {
         check_document(app, &d).and_then(|()| confirm_swatch_options(app, &d))
     };
+    // Find/Change comes back from under New Color Swatch.
+    if let Ok(made) = &done
+        && let Some(under) = super::find_color::under(&d, made.get("name").and_then(Value::as_str).or_else(|| last_added(&d)))
+    {
+        app.ui.dialog = Some(under);
+    }
     done.map_err(|refusal| {
         let text = refusal.text.clone();
         refuse(&mut d, refusal);

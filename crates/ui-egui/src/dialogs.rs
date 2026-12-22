@@ -20,6 +20,7 @@ pub mod delete_swatch;
 pub(crate) mod document_forms;
 pub(crate) mod export_forms;
 pub(crate) mod eyedropper_form;
+pub(crate) mod find_color;
 pub(crate) mod find_forms;
 mod find_glyph;
 pub(crate) mod find_missing;
@@ -4325,6 +4326,10 @@ pub fn cancel(app: &mut DesignApp) {
     if let Some(under) = d.as_ref().and_then(import_swatches::under) {
         app.ui.dialog = Some(under);
     }
+    // Find/Change comes back from under New Color Swatch.
+    if let Some(under) = d.as_ref().and_then(|d| find_color::under(d, swatch_forms::last_added(d))) {
+        app.ui.dialog = Some(under);
+    }
     if d.as_ref().is_some_and(|d| d.id == "idmlLoss")
         && let Err(e) = crate::menus::answer_idml_loss(app, crate::menus::LossyAnswer::Cancel)
     {
@@ -5755,6 +5760,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             }
             r
         }
+        "findChange" if find_color::wants_new_swatch(&d) => find_color::open_new_swatch(app, d),
         "findChange" => {
             // OK changes all; Object has no change of its own here, nor Glyph until its Change Glyph is complete.
             let result = match find_mode(&d) {

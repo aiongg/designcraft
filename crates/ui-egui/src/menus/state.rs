@@ -306,6 +306,9 @@ pub fn menu_enabled(app: &DesignApp, id: &str) -> bool {
     if id == "app.loadGlyphInFind" {
         return super::run::selected_glyph_char(app).is_some();
     }
+    if id == "app.findColor" {
+        return app.session.active().is_some() && crate::panels::swatches::picked(app).is_some();
+    }
     if let Some(available) = ui_command_available(app, id) {
         return available;
     }

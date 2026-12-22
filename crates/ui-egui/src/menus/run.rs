@@ -756,6 +756,7 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.ui.dialog = Some(crate::dialogs::Dialog::new("findChange", json!({})));
             Ok(Value::Null)
         }
+        "app.findColor" => crate::dialogs::find_color::open(app, p),
         "app.loadGlyphInFind" => match load_glyph(app, p) {
             Ok(glyph) => {
                 // An open Find/Change keeps what it holds and turns to its Glyph page; else it opens there.
