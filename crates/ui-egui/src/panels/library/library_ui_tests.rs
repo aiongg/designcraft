@@ -1,7 +1,7 @@
 //! The Library panel in a window of its own: the real panel and its dialogs, pointer and keys.
 
 use egui::accesskit::Role;
-use egui::{Key, Modifiers, pos2, vec2};
+use egui::{Event, Id, Key, Modifiers, PointerButton, Ui, UiBuilder, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
@@ -43,6 +43,59 @@ fn window(app: DesignApp) -> Window {
         show(app, ui);
         crate::dialogs::show(app, ui.ctx());
     })
+}
+
+/// How a window draws the panel: as usual, in a disabled scope, or only in a sizing pass of egui.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Scope {
+    #[default]
+    Live,
+    Disabled,
+    Sizing,
+}
+
+/// Draws `panel` in the scope [`set_scope`] chose.
+fn scoped(ui: &mut Ui, panel: impl FnOnce(&mut Ui)) {
+    let scope = ui.data(|d| d.get_temp::<Scope>(Id::unique("library-test-scope"))).unwrap_or_default();
+    let builder = if scope == Scope::Sizing { UiBuilder::new().sizing_pass() } else { UiBuilder::new() };
+    ui.scope_builder(builder, |ui| ui.add_enabled_ui(scope != Scope::Disabled, panel));
+}
+
+fn set_scope(h: &mut Window, scope: Scope) {
+    h.ctx.data_mut(|d| d.insert_temp(Id::unique("library-test-scope"), scope));
+    steps(h, 2);
+}
+
+/// [`window`] with the panel in a scope of its own.
+fn scoped_window(app: DesignApp) -> Window {
+    panel_harness(app, vec2(460.0, 700.0), |app, ui| {
+        scoped(ui, |ui| show(app, ui));
+        crate::dialogs::show(app, ui.ctx());
+    })
+}
+
+/// The dock with the Library panel in front, whose header has the Library Panel Menu.
+fn dock_window(mut app: DesignApp) -> Window {
+    app.run("window.panel.activate", json!({"panel": "library"})).unwrap();
+    let mut h = panel_harness(app, vec2(1280.0, 800.0), |app, ui| scoped(ui, |ui| crate::panel_docking::show(app, ui)));
+    steps(&mut h, 6);
+    h
+}
+
+/// The middle of the button called `name`.
+fn button(h: &Window, name: &str) -> egui::Pos2 {
+    h.get_by_role_and_label(Role::Button, name).rect().center()
+}
+
+/// Presses Tab until the button called `name` has the focus.
+fn tab_to(h: &mut Window, name: &str) {
+    for _ in 0..60 {
+        if h.get_by_role_and_label(Role::Button, name).accesskit_node().is_focused() {
+            return;
+        }
+        key(h, Key::Tab, Modifiers::NONE);
+    }
+    panic!("Tab doesn't reach {name}");
 }
 
 fn names(app: &DesignApp, library: u32) -> Vec<String> {
@@ -89,6 +142,9 @@ fn enter_places_the_selected_item_once_and_a_double_click_opens_its_information(
     let lib = library(&mut app, &objects, &["Same", "Same"]);
     let mut h = window(app);
     let second = h.query_all_by_label_contains("Same, Geometry").next().unwrap().rect().center();
+    let id = h.state().session.libraries.get(lib).unwrap().items[1].id.clone();
+    let document = std::sync::Arc::clone(&h.state().session.active().unwrap().doc);
+    let undo = h.state().session.active().unwrap().history.undo.len();
     let before = h.state().session.journal.len();
     kit::click_at(&mut h, second);
     steps(&mut h, 2);
@@ -96,9 +152,14 @@ fn enter_places_the_selected_item_once_and_a_double_click_opens_its_information(
     assert!(ran(&h, before).is_empty(), "a click only selects");
     key(&mut h, Key::Enter, Modifiers::NONE);
     steps(&mut h, 4);
-    assert_eq!(ran(&h, before), ["library.place"]);
+    assert_eq!(ran(&h, before), ["library.place"], "and idle frames place no second copy");
+    assert_eq!(h.state().session.journal[before].1["items"], json!([id]));
     let st = h.state().session.active().unwrap();
+    assert_eq!(st.history.undo.len(), undo + 1);
+    assert_eq!(st.doc.spreads[0].items.len(), document.spreads[0].items.len() + 1);
     assert_eq!(st.doc.item(st.selection.items[0]).unwrap().bounds().x0, 200.0, "where the rectangle was");
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert_eq!(h.state().session.active().unwrap().doc.as_ref(), document.as_ref());
 
     kit::click_at(&mut h, second);
     kit::click_at(&mut h, second);
@@ -107,27 +168,189 @@ fn enter_places_the_selected_item_once_and_a_double_click_opens_its_information(
     assert_eq!((d.id.as_str(), d.s("type").as_str()), (crate::dialogs::library_forms::INFORMATION, "geometry"));
 }
 
-/// New Library Item needs objects, adds them once and selects the new item; the conveyor's Clear still works beside it.
+/// New Library Item needs a document and objects. The keyboard reaches it and the conveyor's Clear, and each runs once.
 #[test]
-fn the_footer_adds_the_selection_once_and_says_why_when_it_cant() {
+fn the_footer_adds_the_selection_once_and_only_when_there_is_one() {
+    for document in [false, true] {
+        let mut app = DesignApp::new_for_panel_tests(designcraft_engine::Session::new(), crate::Services::default());
+        app.ui.language = "en".to_owned();
+        if document {
+            app.run("file.new", json!({})).unwrap();
+        }
+        app.run("library.new", json!({})).unwrap();
+        let mut h = window(app);
+        assert!(disabled(&h, "New Library Item"), "document: {document}");
+        let before = h.state().session.journal.len();
+        press(&mut h, "New Library Item");
+        assert!(ran(&h, before).is_empty(), "document: {document}");
+        assert!(h.state().session.libraries.front().unwrap().items.is_empty());
+    }
     let (mut app, objects) = app();
-    let lib = library(&mut app, &objects, &[]);
+    let lib = library(&mut app, &objects, &["First"]);
     app.run("conveyor.collect", json!({"ids": [objects[0]]})).unwrap();
     app.run("selection.set", json!({"ids": []})).unwrap();
     let mut h = window(app);
-    assert!(disabled(&h, "New Library Item"));
-    press(&mut h, "New Library Item");
-    assert!(names(h.state(), lib).is_empty());
+    let before = h.state().session.journal.len();
+    tab_to(&mut h, "Clear");
+    assert!(ran(&h, before).is_empty(), "Tab only moves the focus");
+    key(&mut h, Key::Space, Modifiers::NONE);
+    steps(&mut h, 4);
+    assert_eq!(ran(&h, before), ["conveyor.clear"]);
+    assert!(h.state().session.conveyor.is_empty());
+
     h.state_mut().run("selection.set", json!({"ids": [objects[1]]})).unwrap();
     steps(&mut h, 2);
     assert!(!disabled(&h, "New Library Item"));
     let before = h.state().session.journal.len();
+    tab_to(&mut h, "New Library Item");
+    key(&mut h, Key::Enter, Modifiers::NONE);
+    steps(&mut h, 5);
+    assert_eq!(ran(&h, before), ["library.add"]);
+    assert_eq!(names(h.state(), lib).len(), 2);
+    assert_eq!(selected(h.state(), lib), names(h.state(), lib)[1..]);
+}
+
+/// What was removed is the item selected, not another of its name; it is no edit of the document and happens once.
+#[test]
+fn deleting_takes_the_selected_one_of_two_items_of_a_name() {
+    let (mut app, objects) = app();
+    let lib = library(&mut app, &objects, &["Same", "Same"]);
+    let mut h = window(app);
+    let first = h.state().session.libraries.get(lib).unwrap().items[0].id.clone();
+    let undo = h.state().session.active().unwrap().history.undo.len();
+    let before = h.state().session.journal.len();
+    click(&mut h, "Same, Geometry");
+    press(&mut h, "Delete Library Item");
+    steps(&mut h, 2);
+    assert!(ran(&h, before).is_empty(), "it asks first");
+    kit::click(&mut h, BUTTON, "Delete", 0);
+    steps(&mut h, 5);
+    assert_eq!(ran(&h, before), ["library.remove"]);
+    let library = h.state().session.libraries.get(lib).unwrap();
+    assert_eq!(library.items.iter().map(|item| &item.id).collect::<Vec<_>>(), [&first]);
+    assert!(library.path.is_none(), "nothing gave it a file");
+    assert_eq!(h.state().session.active().unwrap().history.undo.len(), undo);
+}
+
+/// In a disabled panel and in a sizing pass of egui no button and no key of the items runs anything. Drawn as usual again,
+/// the panel hasn't kept a press for later, and one press adds one item.
+#[test]
+fn a_disabled_panel_and_a_sizing_pass_run_nothing() {
+    let (mut app, objects) = app();
+    let lib = library(&mut app, &objects, &["Logo", "Box"]);
+    app.run("conveyor.collect", json!({"ids": [objects[0]]})).unwrap();
+    app.run("selection.set", json!({"ids": [objects[1]]})).unwrap();
+    let mut h = scoped_window(app);
+    click(&mut h, "Box, ");
+    let before = h.state().session.journal.len();
+    let buttons = ["Clear", "Library Item Information", "Show Library Subset", "New Library Item", "Delete Library Item"];
+    for scope in [Scope::Disabled, Scope::Sizing] {
+        for name in buttons {
+            assert!(!disabled(&h, name), "{name} can run");
+            let at = button(&h, name);
+            tab_to(&mut h, name);
+            set_scope(&mut h, scope);
+            if scope == Scope::Disabled {
+                assert!(disabled(&h, name), "{name} is disabled with its panel");
+            }
+            key(&mut h, Key::Enter, Modifiers::NONE);
+            kit::click_at(&mut h, at);
+            set_scope(&mut h, Scope::Live);
+            steps(&mut h, 2);
+            assert!(ran(&h, before).is_empty() && h.state().ui.dialog.is_none(), "{name}, {scope:?}: {:?}", ran(&h, before));
+        }
+        for pressed in [Key::Enter, Key::Delete] {
+            click(&mut h, "Box, ");
+            set_scope(&mut h, scope);
+            key(&mut h, pressed, Modifiers::NONE);
+            set_scope(&mut h, Scope::Live);
+            steps(&mut h, 2);
+            assert!(ran(&h, before).is_empty() && h.state().ui.dialog.is_none(), "{pressed:?}, {scope:?}: {:?}", ran(&h, before));
+        }
+    }
+    assert_eq!((names(h.state(), lib).len(), h.state().session.conveyor.len()), (2, 1));
     press(&mut h, "New Library Item");
     steps(&mut h, 4);
     assert_eq!(ran(&h, before), ["library.add"]);
-    assert_eq!(selected(h.state(), lib), names(h.state(), lib));
-    press(&mut h, "Clear");
-    assert!(h.state().session.conveyor.is_empty());
+}
+
+/// Items let go over a tab once the panel is disabled stay where they are.
+#[test]
+fn a_disabled_panel_takes_no_drop() {
+    let (mut app, objects) = app();
+    let dir = tempfile::tempdir().unwrap();
+    let other = dir.path().join("extra.dclib").to_string_lossy().into_owned();
+    let other = app.run("library.new", json!({"path": other})).unwrap()["library"].as_u64().unwrap() as u32;
+    library(&mut app, &objects, &["One", "Two"]);
+    let mut h = scoped_window(app);
+    let (from, to) = (at(&h, "Two, "), at(&h, "extra"));
+    let press = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    kit::event(&mut h, Event::PointerMoved(from));
+    kit::event(&mut h, press(from, true));
+    for step in 1..=8 {
+        kit::event(&mut h, Event::PointerMoved(from.lerp(to, step as f32 / 8.0)));
+    }
+    set_scope(&mut h, Scope::Disabled);
+    kit::event(&mut h, press(to, false));
+    steps(&mut h, 2);
+    set_scope(&mut h, Scope::Live);
+    assert!(names(h.state(), other).is_empty());
+}
+
+/// The rows of the Library Panel Menu that ask for a file ask once and change nothing when no file is chosen or the dialog
+/// can't be shown. The menu's button opens nothing in a disabled dock or a sizing pass, and neither runs a row.
+#[test]
+fn the_panel_menu_asks_for_files_once_and_runs_nothing_when_it_is_disabled() {
+    const MENU: &str = "Library Panel Menu";
+    let (mut app, objects) = app();
+    library(&mut app, &objects, &["Logo"]);
+    let library = app.session.execute("library.json", &json!({})).unwrap();
+    let document = std::sync::Arc::clone(&app.session.active().unwrap().doc);
+    let mut h = dock_window(app);
+    let before = h.state().session.journal.len();
+    let opener = button(&h, MENU);
+    let row = |h: &Window, name: &str| h.query_by_role_and_label(Role::MenuItem, name).map(|row| row.rect().center());
+    for scope in [Scope::Disabled, Scope::Sizing] {
+        set_scope(&mut h, scope);
+        kit::click_at(&mut h, opener);
+        set_scope(&mut h, Scope::Live);
+        steps(&mut h, 4);
+        assert!(row(&h, "New Library…").is_none(), "{scope:?}: the menu stays closed");
+
+        kit::click_at(&mut h, opener);
+        steps(&mut h, 6);
+        let at = row(&h, "New Library…").expect("the menu is open");
+        set_scope(&mut h, scope);
+        kit::click_at(&mut h, at);
+        assert_eq!(h.state().file_dialogs.queued(), 0, "{scope:?}: no file is asked for");
+        set_scope(&mut h, Scope::Live);
+        steps(&mut h, 4);
+        assert_eq!(h.state().file_dialogs.queued(), 0, "{scope:?}: nor afterwards");
+        if row(&h, "New Library…").is_some() {
+            key(&mut h, Key::Escape, Modifiers::NONE);
+            steps(&mut h, 10);
+        }
+    }
+    for shown in [true, false] {
+        if !shown {
+            h.state_mut().answer_dialogs(|_| craft_dialogs::Answer::Unavailable("fixture unavailable".to_owned()));
+        }
+        for name in ["New Library…", "Open Library…"] {
+            kit::click_at(&mut h, opener);
+            steps(&mut h, 6);
+            let at = row(&h, name).unwrap_or_else(|| panic!("no row {name}"));
+            kit::click_at(&mut h, at);
+            assert_eq!(h.state().file_dialogs.queued(), 1, "{name} asks once");
+            h.state_mut().settle_dialogs();
+            assert!(!h.state().file_dialogs_pending());
+            assert_eq!(h.state().ui.status.contains("fixture unavailable"), !shown, "{name}: {}", h.state().ui.status);
+            h.state_mut().ui.status.clear();
+            steps(&mut h, 10);
+        }
+    }
+    assert!(ran(&h, before).is_empty());
+    assert_eq!(h.state_mut().session.execute("library.json", &json!({})).unwrap(), library);
+    assert_eq!(h.state().session.active().unwrap().doc.as_ref(), document.as_ref());
 }
 
 /// Deleting can't be undone: the question has the focus on Cancel, and Enter, the key most likely pressed, keeps the items.
@@ -345,19 +568,38 @@ fn a_foreign_library_is_refused_with_its_reason() {
     assert!(app.session.libraries.front().is_none());
 }
 
-/// Choosing no file changes nothing; without a library the panel offers both ways to one.
+/// Without a library the panel offers both ways to one. Each asks once, not while the panel is disabled or only measured,
+/// and changes nothing when no file is chosen; a dialog that can't be shown is said in the status line.
 #[test]
-fn cancelled_choosers_run_nothing() {
+fn choosers_ask_once_and_change_nothing_without_a_file() {
     let (app, _) = app();
-    let mut h = window(app);
+    let mut h = scoped_window(app);
     let before = h.state().session.journal.len();
     for name in ["New Library…", "Open Library…"] {
+        for scope in [Scope::Disabled, Scope::Sizing] {
+            let at = button(&h, name);
+            tab_to(&mut h, name);
+            set_scope(&mut h, scope);
+            assert!(scope != Scope::Disabled || disabled(&h, name));
+            key(&mut h, Key::Enter, Modifiers::NONE);
+            kit::click_at(&mut h, at);
+            assert_eq!(h.state().file_dialogs.queued(), 0, "{name}, {scope:?}");
+            assert!(!h.state().file_dialogs_pending());
+            set_scope(&mut h, Scope::Live);
+            assert_eq!(h.state().file_dialogs.queued(), 0, "{name} after {scope:?}");
+        }
         press(&mut h, name);
         assert_eq!(h.state().file_dialogs.queued(), 1, "{name} asks once");
         h.state_mut().settle_dialogs();
+        assert!(!h.state().file_dialogs_pending());
         steps(&mut h, 2);
     }
-    assert_eq!(h.state().session.journal.len(), before);
+    h.state_mut().answer_dialogs(|_| craft_dialogs::Answer::Unavailable("fixture unavailable".to_owned()));
+    press(&mut h, "Open Library…");
+    h.state_mut().settle_dialogs();
+    assert!(h.state().ui.status.contains("fixture unavailable"));
+    assert!(!h.state().file_dialogs_pending());
+    assert!(ran(&h, before).is_empty());
     assert!(h.state().session.libraries.front().is_none());
 }
 
