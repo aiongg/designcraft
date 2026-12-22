@@ -8,6 +8,7 @@ mod framegrid;
 mod hyphen_ranks;
 mod para_grid;
 mod para_rules;
+mod para_tabs;
 mod zero_width_breaks;
 
 #[test]
@@ -9164,7 +9165,9 @@ fn rtl_fully_justified_with_non_left_tab_keeps_tab_stop_fixed() {
         tabs: Some(vec![designcraft_doc::TabStop { position: 100.0, align: TabAlign::Right, leader: String::new(), align_on: String::new() }]),
         ..Default::default()
     };
-    let (d, sid, _) = doc_with("Name\t42", Rect::new(0.0, 0.0, 200.0, 100.0), pa);
+    let (mut d, sid, _) = doc_with("Name\t42", Rect::new(0.0, 0.0, 200.0, 100.0), pa);
+    // From revision 2 on the stops count from the right edge (`tests::para_tabs`).
+    d.settings.composition_revision = 1;
     let cs = compose_story(&d, sid, &ComposeOptions::default());
     let l = &cs.frames[0].lines[0];
     let last_g = l.glyphs.iter().filter(|g| g.visible && g.adv > 0.0).max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
@@ -9180,7 +9183,9 @@ fn rtl_fully_justified_with_left_tab_keeps_tab_stop_fixed() {
         tabs: Some(vec![designcraft_doc::TabStop { position: 100.0, align: TabAlign::Left, leader: String::new(), align_on: String::new() }]),
         ..Default::default()
     };
-    let (d, sid, _) = doc_with("Name\t42", Rect::new(0.0, 0.0, 200.0, 100.0), pa);
+    let (mut d, sid, _) = doc_with("Name\t42", Rect::new(0.0, 0.0, 200.0, 100.0), pa);
+    // From revision 2 on the stops count from the right edge (`tests::para_tabs`).
+    d.settings.composition_revision = 1;
     let cs = compose_story(&d, sid, &ComposeOptions::default());
     let l = &cs.frames[0].lines[0];
     let after_tab: Vec<_> = l.glyphs.iter().filter(|g| g.visible && g.adv > 0.0 && g.x >= 95.0).collect();

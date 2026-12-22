@@ -305,6 +305,8 @@ const COMPOSITION_CHANGES: &[&str] = &[
     "frames turned by 180 degrees or flipped top to bottom follow the page's baseline grid",
     "justified Korean text under a Japanese composer fills one line after another, and its word spaces don't shrink",
     "where lines may break at a zero-width space",
+    "default tab stops follow the unit of the horizontal ruler",
+    "tab stops of right-to-left paragraphs count from the right edge of the column",
 ];
 
 /// The hint under "Use current composition rules", naming `changes`.

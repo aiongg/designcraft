@@ -1,6 +1,7 @@
 //! Tab stops of the selected paragraphs or of a paragraph style (Type › Tabs).
 //!
-//! Positions are points from the left edge of the text column, as composition measures them.
+//! Positions are points from the edge of the text column where the paragraph's lines start (the
+//! left one, or the right one in a right-to-left paragraph), as composition measures them.
 //! The list operations are public so the style dialog can edit a list before it applies it.
 
 use designcraft_doc::{ItemId, TabAlign, TabStop};
@@ -17,6 +18,8 @@ pub const MAX_TABS: usize = designcraft_doc::MAX_TAB_STOPS;
 pub const MAX_POSITION: f64 = designcraft_doc::MAX_TAB_POSITION;
 /// Longest leader, in characters.
 pub const MAX_LEADER: usize = designcraft_doc::MAX_TAB_LEADER;
+/// The column width where none is known: the default page's.
+const DEFAULT_WIDTH: f64 = 468.0;
 /// Stops closer than this share a position.
 const SAME: f64 = designcraft_doc::SAME_TAB_POSITION;
 
@@ -27,7 +30,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Get Tabs",
             [],
             None,
-            "{style?} → {tabs, leftIndent, firstLineIndent, rightIndent, width, frame?, column?: [x0,y0,x1,y1] (frame inner space)} — the first selected paragraph's (or the style's) stops and indents, and the width of its text column",
+            "{style?} → {tabs, leftIndent, firstLineIndent, rightIndent, width, defaultInterval (pt between the default stops, which follow the last tab stop), direction: ltr|rtl, vertical: bool, frame?, column?: [x0,y0,x1,y1] (the space of the frame's text, turned in a vertical frame)} — the first selected paragraph's (or the style's) stops and indents, and the width of its text column; positions count from the edge the lines start at (the right one for rtl)",
             has_doc,
             get
         ),
@@ -36,7 +39,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add Tab",
             [],
             None,
-            "{position (pt from the column's left edge), align?: left|center|right|char, leader? (≤ 8 characters), alignOn? (one character), style?} → {index, tabs} — a stop at the same position is replaced",
+            "{position (pt from the column edge the lines start at), align?: left|center|right|char, leader? (≤ 8 characters), alignOn? (one character), style?} → {index, tabs} — a stop at the same position is replaced",
             has_doc,
             |s, p| {
                 let c = "type.tabs.add";
@@ -65,6 +68,28 @@ pub fn specs() -> Vec<CommandSpec> {
                 edit(s, p, c, |tabs, _| change(tabs, i, align, leader, align_on))
             }
         ),
+        cmd!(
+            "type.tabs.cycle",
+            "Cycle Tab Alignment",
+            [],
+            None,
+            "{index, style?} → {index, tabs} — the stop's next alignment: left, center, right, char, then left again",
+            has_doc,
+            |s, p| {
+                let c = "type.tabs.cycle";
+                let i = index_param(p, c)?;
+                edit(s, p, c, |tabs, _| cycle(tabs, i))
+            }
+        ),
+        cmd!(
+            "type.tabs.indent",
+            "Move Indent",
+            [],
+            None,
+            "{marker: first|left|right, position (pt from the column edge the lines start at, where the marker goes), style?} → {leftIndent, firstLineIndent, rightIndent} — the first-line marker stays in the column before the indent at the lines' end, the marker at their start carries it along, and the marker at their end stays between the start's and the column's edge",
+            has_doc,
+            indent
+        ),
         cmd!("type.tabs.remove", "Delete Tab", [], None, "{index, style?} → {tabs}", has_doc, |s, p| {
             let i = index_param(p, "type.tabs.remove")?;
             edit(s, p, "type.tabs.remove", |tabs, _| remove(tabs, i))
@@ -80,13 +105,13 @@ pub fn specs() -> Vec<CommandSpec> {
             "Repeat Tab",
             [],
             None,
-            "{index, width?, style?} → {index, tabs} — repeats the distance from the previous stop (or the left indent) to this one up to the column width less the right indent",
+            "{index, width?, style?} → {index, tabs} — repeats the distance from the previous stop (or the indent the lines start at) to this one up to the column width less the indent at their end",
             has_doc,
             |s, p| {
                 let c = "type.tabs.repeat";
                 let i = index_param(p, c)?;
                 let width = p.get("width").and_then(Value::as_f64).filter(|w| w.is_finite());
-                edit(s, p, c, |tabs, m| repeat(tabs, i, m.left_indent, width.unwrap_or(m.width) - m.right_indent))
+                edit(s, p, c, |tabs, m| repeat(tabs, i, m.start(), width.unwrap_or(m.width) - m.end()))
             }
         ),
     ]
@@ -160,6 +185,18 @@ pub fn change(
     Ok(Some(index))
 }
 
+/// The next alignment of stop `index`: left, centre, right, character and left again. It keeps the
+/// character it aligns on through the others.
+pub fn cycle(tabs: &mut [TabStop], index: usize) -> std::result::Result<Option<usize>, String> {
+    let next = match tabs.get(index).ok_or("tab stop index out of range")?.align {
+        TabAlign::Left => TabAlign::Center,
+        TabAlign::Center => TabAlign::Right,
+        TabAlign::Right => TabAlign::Char,
+        TabAlign::Char => TabAlign::Left,
+    };
+    change(tabs, index, Some(next), None, None)
+}
+
 /// Remove stop `index`.
 pub fn remove(tabs: &mut Vec<TabStop>, index: usize) -> std::result::Result<Option<usize>, String> {
     if index >= tabs.len() {
@@ -170,12 +207,12 @@ pub fn remove(tabs: &mut Vec<TabStop>, index: usize) -> std::result::Result<Opti
 }
 
 /// Repeat Tab: copies of stop `index` at the distance between it and the previous stop (or the
-/// left indent), up to `limit`. Returns the index of the stop repeated.
-pub fn repeat(tabs: &mut Vec<TabStop>, index: usize, left_indent: f64, limit: f64) -> std::result::Result<Option<usize>, String> {
+/// indent `start` the lines start at), up to `limit`. Returns the index of the stop repeated.
+pub fn repeat(tabs: &mut Vec<TabStop>, index: usize, start: f64, limit: f64) -> std::result::Result<Option<usize>, String> {
     let stop = tabs.get(index).cloned().ok_or_else(|| format!("no tab stop {index}"))?;
     let from = match index.checked_sub(1).and_then(|i| tabs.get(i)) {
         Some(prev) => prev.position,
-        None if left_indent.is_finite() && left_indent < stop.position => left_indent.max(0.0),
+        None if start.is_finite() && start < stop.position => start.max(0.0),
         None => 0.0,
     };
     let step = stop.position - from;
@@ -191,6 +228,124 @@ pub fn repeat(tabs: &mut Vec<TabStop>, index: usize, left_indent: f64, limit: f6
     }
     sort(tabs);
     Ok(tabs.iter().position(|t| t.position == stop.position))
+}
+
+// ---------- indents ----------
+
+/// An indent marker of the tab ruler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Marker {
+    First,
+    Left,
+    Right,
+}
+
+impl Marker {
+    pub const ALL: [Marker; 3] = [Marker::First, Marker::Left, Marker::Right];
+
+    /// The paragraph attribute it shows.
+    pub fn attr(self) -> &'static str {
+        match self {
+            Marker::First => "firstLineIndent",
+            Marker::Left => "leftIndent",
+            Marker::Right => "rightIndent",
+        }
+    }
+
+    /// Its name as the `marker` parameter of `type.tabs.indent`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Marker::First => "first",
+            Marker::Left => "left",
+            Marker::Right => "right",
+        }
+    }
+}
+
+/// A paragraph's indents in its text column. Their markers have positions as tab stops do: from the
+/// edge the lines start at, which is the right one in a right-to-left paragraph. The first-line
+/// indent adds to the indent at that edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Indents {
+    pub left: f64,
+    pub first_line: f64,
+    pub right: f64,
+    /// The width of the column.
+    pub width: f64,
+    /// The lines run right to left ([`designcraft_doc::ParaProps::lines_rtl`]).
+    pub rtl: bool,
+}
+
+impl Indents {
+    /// The indents, 0 for one that is no number, in a column `width` wide (the default page's when
+    /// that is no usable width).
+    pub fn new(left: f64, first_line: f64, right: f64, width: f64, rtl: bool) -> Self {
+        let number = |v: f64| if v.is_finite() { v } else { 0.0 };
+        let width = if width.is_finite() && width > 1.0 { width.min(MAX_POSITION) } else { DEFAULT_WIDTH };
+        Indents { left: number(left), first_line: number(first_line), right: number(right), width, rtl }
+    }
+
+    /// The indent at the edge the lines start at.
+    pub fn start(&self) -> f64 {
+        if self.rtl { self.right } else { self.left }
+    }
+
+    /// The indent at the other edge.
+    pub fn end(&self) -> f64 {
+        if self.rtl { self.left } else { self.right }
+    }
+
+    /// Whether `marker` is the one at the edge the lines start at.
+    fn at_start(&self, marker: Marker) -> bool {
+        marker == if self.rtl { Marker::Right } else { Marker::Left }
+    }
+
+    /// Where `marker` is.
+    pub fn position(&self, marker: Marker) -> f64 {
+        match marker {
+            Marker::First => self.start() + self.first_line,
+            m if self.at_start(m) => self.start(),
+            _ => self.width - self.end(),
+        }
+    }
+
+    /// `position` moved to where `marker` can go: the first line starts in the column before the
+    /// end indent, whichever of the two markers at the start moves it, and the end marker stays
+    /// between the start's and the column's edge.
+    pub fn clamp(&self, marker: Marker, position: f64) -> f64 {
+        let before_end = (self.width - self.end()).max(0.0);
+        let (lo, hi) = match marker {
+            Marker::First => (0.0, before_end),
+            m if self.at_start(m) => ((-self.first_line).clamp(0.0, before_end), before_end),
+            _ => (self.start().clamp(0.0, self.width), self.width),
+        };
+        position.clamp(lo, hi)
+    }
+
+    /// The indent `marker` shows.
+    pub fn value(&self, marker: Marker) -> f64 {
+        match marker {
+            Marker::First => self.first_line,
+            Marker::Left => self.left,
+            Marker::Right => self.right,
+        }
+    }
+
+    /// The indents with `marker` at `position`, or as near as it can go ([`Indents::clamp`]).
+    pub fn moved(mut self, marker: Marker, position: f64) -> Self {
+        let position = self.clamp(marker, position);
+        let value = match marker {
+            Marker::First => position - self.start(),
+            m if self.at_start(m) => position,
+            _ => self.width - position,
+        };
+        match marker {
+            Marker::First => self.first_line = value,
+            Marker::Left => self.left = value,
+            Marker::Right => self.right = value,
+        }
+        self
+    }
 }
 
 // ---------- parameters ----------
@@ -236,18 +391,9 @@ fn stop_param(p: &Value, c: &str) -> Result<TabStop> {
 
 // ---------- reading and writing ----------
 
-/// The indents and measure that tab editing works against.
-#[derive(Clone, Copy, Debug)]
-struct Measure {
-    left_indent: f64,
-    first_line_indent: f64,
-    right_indent: f64,
-    width: f64,
-}
-
 /// The stops ([`TabStop::sanitized_list`]) and indents of the first selected paragraph, or of
 /// style `style`.
-fn current(s: &Session, style: Option<&str>, c: &str) -> Result<(Vec<TabStop>, Measure)> {
+fn current(s: &Session, style: Option<&str>, c: &str) -> Result<(Vec<TabStop>, Indents)> {
     let st = s.doc()?;
     let props = match style {
         Some(name) => {
@@ -263,34 +409,54 @@ fn current(s: &Session, style: Option<&str>, c: &str) -> Result<(Vec<TabStop>, M
             st.doc.styles.resolve_para(pf).0
         }
     };
-    let width = if style.is_none() { column_of(s).map(|(_, r)| r.width()) } else { None }.unwrap_or_else(|| page_column_width(s));
+    let width = if style.is_none() { column_of(s).map(|c| c.width) } else { None }.unwrap_or_else(|| page_column_width(s));
     // A list that never went through the checks (one set by code) reads as a file's would.
     let tabs = TabStop::sanitized_list(props.tabs);
-    Ok((tabs, Measure { left_indent: props.left_indent, first_line_indent: props.first_line_indent, right_indent: props.right_indent, width }))
+    Ok((tabs, Indents::new(props.left_indent, props.first_line_indent, props.right_indent, width, props.lines_rtl())))
 }
 
-/// The text column of the first selected paragraph: (frame, column rect in the frame's inner space).
-pub(crate) fn column_of(s: &Session) -> Option<(ItemId, Rect)> {
+/// The text column of the first selected paragraph.
+struct Column {
+    frame: ItemId,
+    /// The frame sets its text vertically.
+    vertical: bool,
+    width: f64,
+    /// Where it is in the space of the frame's text; not known in a table cell whose text is turned.
+    rect: Option<Rect>,
+}
+
+fn column_of(s: &Session) -> Option<Column> {
     let st = s.active()?;
     let t = format_targets(s).into_iter().next()?;
     let cs = s.cache.get(&st.doc, t.story, None);
+    let column = |ft: &designcraft_compose::FrameText, r: Rect| Column { frame: ft.frame, vertical: ft.vertical, width: r.width(), rect: Some(r) };
+    if let Some(cell) = t.cell
+        && let Some(found) = designcraft_compose::table::find_cell_placed(&cs, cell.table, cell.row, cell.col)
+        && let Some(r) = found.cell.text.frames.first().and_then(|ft| ft.columns.first())
+    {
+        let ft = cs.frames.get(found.frame)?;
+        let xf = found.text_xf();
+        let [xx, yx, ..] = xf.as_coeffs();
+        let upright = xx > 0.0 && yx.abs() < 1e-9;
+        return Some(Column { rect: upright.then(|| xf.transform_rect_bbox(*r)), ..column(ft, *r) });
+    }
     if t.cell.is_none() {
         let pi = st.doc.story(t.story)?.para_at(t.range.start);
         let hit = cs
             .frames
             .iter()
-            .find_map(|ft| ft.lines.iter().find(|l| l.para == pi).and_then(|l| ft.columns.get(l.column as usize)).map(|r| (ft.frame, *r)));
+            .find_map(|ft| ft.lines.iter().find(|l| l.para == pi).and_then(|l| ft.columns.get(l.column as usize)).map(|r| column(ft, *r)));
         if hit.is_some() {
             return hit;
         }
     }
     let ft = cs.frames.first()?;
-    Some((ft.frame, *ft.columns.first()?))
+    Some(column(ft, *ft.columns.first()?))
 }
 
 /// The first page's column width (a style's tabs have no frame to measure).
 fn page_column_width(s: &Session) -> f64 {
-    s.active().and_then(|st| st.doc.page(0).and_then(|p| p.column_rects().first().map(|r| r.width()))).filter(|w| *w > 1.0).unwrap_or(468.0)
+    s.active().and_then(|st| st.doc.page(0).and_then(|p| p.column_rects().first().map(|r| r.width()))).filter(|w| *w > 1.0).unwrap_or(DEFAULT_WIDTH)
 }
 
 fn get(s: &mut Session, p: &Value) -> Result<Value> {
@@ -298,18 +464,37 @@ fn get(s: &mut Session, p: &Value) -> Result<Value> {
     let (tabs, m) = current(s, style, "type.tabs.get")?;
     let mut out = json!({
         "tabs": tabs,
-        "leftIndent": m.left_indent,
-        "firstLineIndent": m.first_line_indent,
-        "rightIndent": m.right_indent,
+        "leftIndent": m.left,
+        "firstLineIndent": m.first_line,
+        "rightIndent": m.right,
         "width": m.width,
+        "defaultInterval": s.doc()?.doc.default_tab_interval(),
+        "direction": if m.rtl { "rtl" } else { "ltr" },
+        "vertical": false,
     });
     if style.is_none()
-        && let Some((frame, r)) = column_of(s)
+        && let Some(c) = column_of(s)
     {
-        out["frame"] = json!(frame.0);
-        out["column"] = json!([r.x0, r.y0, r.x1, r.y1]);
+        out["vertical"] = json!(c.vertical);
+        out["frame"] = json!(c.frame.0);
+        if let Some(r) = c.rect {
+            out["column"] = json!([r.x0, r.y0, r.x1, r.y1]);
+        }
     }
     Ok(out)
+}
+
+fn indent(s: &mut Session, p: &Value) -> Result<Value> {
+    let c = "type.tabs.indent";
+    let marker = str_param(p, "marker")
+        .and_then(|name| Marker::ALL.into_iter().find(|m| m.name() == name))
+        .ok_or_else(|| bad(c, "`marker`: first, left or right"))?;
+    let position = position_param(p, c)?;
+    let style = str_param(p, "style").map(str::to_string);
+    let (_, m) = current(s, style.as_deref(), c)?;
+    write(s, style.as_deref(), c, marker.attr(), json!(m.moved(marker, position).value(marker)))?;
+    let (_, m) = current(s, style.as_deref(), c)?;
+    Ok(json!({"leftIndent": m.left, "firstLineIndent": m.first_line, "rightIndent": m.right}))
 }
 
 /// Apply `op` to the current stops and write the list to the selected paragraphs or the style.
@@ -318,7 +503,7 @@ fn edit(
     s: &mut Session,
     p: &Value,
     c: &str,
-    op: impl FnOnce(&mut Vec<TabStop>, Measure) -> std::result::Result<Option<usize>, String>,
+    op: impl FnOnce(&mut Vec<TabStop>, Indents) -> std::result::Result<Option<usize>, String>,
 ) -> Result<Value> {
     let style = str_param(p, "style").map(str::to_string);
     let (mut tabs, m) = current(s, style.as_deref(), c)?;
@@ -328,16 +513,19 @@ fn edit(
     // Checking can drop stops that share a position, which moves the indices after them.
     let index = at.and_then(|x| tabs.iter().position(|t| (t.position - x).abs() < SAME));
     let list = serde_json::to_value(&tabs).map_err(|e| bad(c, e.to_string()))?;
+    write(s, style.as_deref(), c, "tabs", list.clone())?;
+    Ok(json!({"index": index, "tabs": list}))
+}
+
+/// Set the paragraph attribute `key` of the style, or of the selected paragraphs without one.
+fn write(s: &mut Session, style: Option<&str>, c: &str, key: &str, value: Value) -> Result<()> {
     match style {
         Some(name) => s.edit(|d, _| {
-            let st = d.styles_mut().para_mut(&name).ok_or_else(|| bad(c, format!("no paragraph style `{name}`")))?;
-            st.para.set_json_over("tabs", &list, &designcraft_doc::ParaProps::default()).map_err(|e| bad(c, e))
-        })?,
-        None => {
-            format_paras(s, &json!({ "tabs": list }))?;
-        }
+            let st = d.styles_mut().para_mut(name).ok_or_else(|| bad(c, format!("no paragraph style `{name}`")))?;
+            st.para.set_json_over(key, &value, &designcraft_doc::ParaProps::default()).map_err(|e| bad(c, e))
+        }),
+        None => format_paras(s, &json!({ key: value })).map(|_| ()),
     }
-    Ok(json!({"index": index, "tabs": list}))
 }
 
 #[cfg(test)]

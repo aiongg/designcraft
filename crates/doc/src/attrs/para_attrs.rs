@@ -283,6 +283,14 @@ impl ParaProps {
         self.world_ready || self.composer.japanese()
     }
 
+    /// Whether the paragraph's lines run right to left: a World-Ready right-to-left paragraph. A
+    /// paragraph that isn't World-Ready sets its lines left to right whatever its direction, as
+    /// InDesign's Paragraph Composer does, so its start edge (first-line indent, tab stops, drop
+    /// cap, list label) is the left one and beside an object the left segment fills first.
+    pub fn lines_rtl(&self) -> bool {
+        self.is_world_ready() && self.direction == super::TextDirection::RightToLeft
+    }
+
     /// The label of a numbered paragraph with number `n`.
     pub fn number_label(&self, n: u32) -> String {
         expand_list_text(&self.number_expression, &self.number_style.format(n))

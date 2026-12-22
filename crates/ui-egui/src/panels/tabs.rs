@@ -1,17 +1,18 @@
 //! Tabs panel (Type › Tabs), and the stop, alignment and glyph pieces its ruler page in Paragraph Style Options › Tabs
-//! shares (`dialogs::tab_forms` draws that page's ruler, from the left edge of the text column as composition does).
+//! shares (`dialogs::tab_forms` has the ruler and the X field of both).
 
 use designcraft_doc::{TabAlign, TabStop};
+use designcraft_engine::cmd::tabs::{Indents, Marker};
 use designcraft_geom::{Point, Unit};
 #[cfg(test)]
 use egui::vec2;
-use egui::{Pos2, Ui, pos2};
+use egui::{Pos2, Rect, Ui, pos2};
 use serde_json::{Value, json};
 
 use crate::DesignApp;
+use crate::dialogs::framework::style_forms::tab_forms;
+pub(crate) use tab_forms::PAD;
 
-/// The inset of position 0 from the ruler's left edge.
-pub(crate) const PAD: f32 = 10.0;
 /// The ruler band's height and its tab-mark strip, which the tests aim at.
 #[cfg(test)]
 const H: f32 = 40.0;
@@ -19,30 +20,84 @@ const H: f32 = 40.0;
 const STRIP: f32 = 15.0;
 /// The narrowest the panel gets when it moves over a frame (its controls fit on one row).
 const MIN_WIDTH: f32 = 560.0;
+/// The margin between the panel window's edge and its contents.
+const MARGIN: f32 = 10.0;
+/// The gap between the text column and the panel beside it.
+const GAP: f32 = 8.0;
+/// The shortest the ruler gets beside vertical text.
+const MIN_LENGTH: f32 = 120.0;
+/// Steps of one value this close together, in seconds, are one undo step: an arrow key held down.
+const HELD: f64 = 0.5;
+
+/// What is selected on the tab ruler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Picked {
+    Stop(usize),
+    Marker(Marker),
+}
 
 /// The Tabs panel's own state (the stops themselves live in the document).
 #[derive(Clone, Debug, Default)]
 pub struct PanelState {
     pub selected: Option<usize>,
+    /// The indent marker selected instead of a stop.
+    pub selected_marker: Option<Marker>,
     /// Alignment for stops added with a click.
     pub align: TabAlign,
-    /// The panel sits above the text frame: ruler pixels per point (the view zoom then).
+    /// The panel sits over the text frame: ruler pixels per point (the view zoom then).
     pub snap: Option<f32>,
-    /// Place the panel above the text frame over the next frames (the first one learns its height).
+    /// Place the panel over the text frame over the next frames (the first one learns its size).
     pub snap_request: u8,
     /// Where the floating window has to go (top-left) and how wide it has to be, once.
     pub place: Option<(Pos2, f32)>,
+    /// How tall it has to be with `place`; the height it has without one.
+    pub place_height: Option<f32>,
+    /// The window was made as long as a vertical column.
+    tall: bool,
+    /// How far under the window's top the vertical ruler starts, as last shown.
+    ruler_top: Option<f32>,
+    /// The last step an arrow key made.
+    stepped: Option<Stepped>,
+}
+
+/// A step an arrow key made: when, of what, and the document's revision after it.
+#[derive(Clone, Debug)]
+struct Stepped {
+    at: f64,
+    owner: String,
+    revision: u64,
+}
+
+impl PanelState {
+    fn picked(&self) -> Option<Picked> {
+        self.selected.map(Picked::Stop).or(self.selected_marker.map(Picked::Marker))
+    }
+
+    /// Select `item` alone; the next arrow key begins an undo step of its own.
+    fn pick(&mut self, item: Option<Picked>) {
+        if item != self.picked() {
+            self.stepped = None;
+        }
+        (self.selected, self.selected_marker) = match item {
+            Some(Picked::Stop(i)) => (Some(i), None),
+            Some(Picked::Marker(m)) => (None, Some(m)),
+            None => (None, None),
+        };
+    }
 }
 
 /// An edit made on the ruler.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum RulerEdit {
-    Select(usize),
+    /// Select a stop or an indent marker, or nothing.
+    Select(Option<Picked>),
     Add(f64),
     Move(usize, f64),
     Remove(usize),
-    /// `leftIndent`, `firstLineIndent` or `rightIndent` and its new value.
-    Indent(&'static str, f64),
+    /// Give a stop its next alignment.
+    Cycle(usize),
+    /// Move an indent marker to a position.
+    Indent(Marker, f64),
 }
 
 pub(crate) fn tab_icon(a: TabAlign) -> &'static str {
@@ -62,9 +117,18 @@ pub(crate) const ALIGNS: [(TabAlign, &str); 4] = [
     (TabAlign::Char, "Tab aligned on a character"),
 ];
 
-/// The text column of the selection on screen: (top-left, top-right, top), when the
-/// frame's text runs left to right unrotated in the view.
-fn column_on_screen(app: &DesignApp, frame: u64, col: [f64; 4]) -> Option<(Pos2, Pos2, f32)> {
+/// Where the selection's text column is on screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum OnScreen {
+    /// Its lines start on this edge and run along the screen: across, or down in a vertical frame.
+    Straight(Rect),
+    /// It is turned or mirrored in the view, so no ruler lies along it.
+    Turned,
+}
+
+/// The text column `col` of `frame` on screen; `None` when the frame is not in the view's document. The column of a
+/// vertical frame runs down.
+fn column_on_screen(app: &DesignApp, frame: u64, col: [f64; 4], vertical: bool) -> Option<OnScreen> {
     let st = app.session.active()?;
     let v = app.view()?;
     let rect = app.canvas_rect?;
@@ -72,20 +136,18 @@ fn column_on_screen(app: &DesignApp, frame: u64, col: [f64; 4]) -> Option<(Pos2,
     let id = designcraft_doc::ItemId(frame);
     let loc = st.doc.find(id)?;
     let it = st.doc.item_at(&loc)?;
-    let story = it.text_frame().and_then(|tf| st.doc.story(tf.story))?;
-    if story.vertical {
-        return None;
-    }
     let layout = st.canvas_layout();
     let m = layout.xf(loc.spread) * st.doc.parent_xf(&loc) * st.doc.text_xf(it);
     let a = xf.to_screen(m * Point::new(col[0], col[1]));
     let b = xf.to_screen(m * Point::new(col[2], col[1]));
     let c = xf.to_screen(m * Point::new(col[0], col[3]));
-    // Only when the column runs straight across the screen.
-    if (a.y - b.y).abs() > 0.5 || b.x <= a.x || (c.x - a.x).abs() > 0.5 {
-        return None;
-    }
-    Some((a, b, a.y))
+    let same = |x: f32, y: f32| (x - y).abs() <= 0.5;
+    let straight = if vertical {
+        same(a.x, b.x) && b.y > a.y && same(a.y, c.y) && c.x < a.x
+    } else {
+        same(a.y, b.y) && b.x > a.x && same(a.x, c.x) && c.y > a.y
+    };
+    Some(if straight { OnScreen::Straight(Rect::from_two_pos(b, c)) } else { OnScreen::Turned })
 }
 
 fn panel_alignments(ui: &mut Ui, lang: &str, target: &Option<String>, current: TabAlign) -> Option<TabAlign> {
@@ -110,18 +172,23 @@ fn panel_alignments(ui: &mut Ui, lang: &str, target: &Option<String>, current: T
     picked
 }
 
-fn panel_snap(ui: &mut Ui, target: &Option<String>, label: &str, enabled: bool) -> bool {
+fn panel_snap(ui: &mut Ui, lang: &str, target: &Option<String>, column: Option<OnScreen>) -> bool {
     use craft_ui_widgets::buttons::IconButton;
     use craft_ui_widgets::contract::{Props as _, Show as _};
     use craft_ui_widgets::primitives::IconSpec;
 
-    IconButton::new(IconSpec::svg(crate::icons::id("tab-snap")))
+    let label = crate::i18n::tr(lang, "Position panel above text frame");
+    let button = IconButton::new(IconSpec::svg(crate::icons::id("tab-snap")))
         .id_salt(("tabs-snap", target))
         .label(label.to_owned())
-        .tooltip(label.to_owned())
-        .enabled(enabled)
-        .show(ui)
-        .clicked()
+        .enabled(matches!(column, Some(OnScreen::Straight(_))));
+    let button = if column == Some(OnScreen::Turned) {
+        let why = crate::i18n::tr(lang, "Not available: the frame is rotated");
+        button.tooltip(format!("{label}\n{why}")).description(why.to_owned())
+    } else {
+        button.tooltip(label.to_owned())
+    };
+    button.show(ui).clicked()
 }
 
 fn panel_menu(ui: &mut Ui, lang: &str, target: &Option<String>, selected: Option<usize>, cmds: &mut Vec<(&'static str, Value)>) {
@@ -151,20 +218,79 @@ fn panel_menu(ui: &mut Ui, lang: &str, target: &Option<String>, selected: Option
     });
 }
 
-/// The X field: a measure in the document's unit, committed with Enter or when the field is left. Points in, points out.
-fn measure_points(ui: &mut Ui, label: &str, points: Option<f64>, unit: Unit) -> Option<f64> {
-    use crate::dialogs::text_forms::committed_text;
-    let shown = points.filter(|v| v.is_finite()).map(|v| designcraft_geom::format_measure(v, unit)).unwrap_or_default();
-    let text = committed_text(ui, "tabs_x", label, &shown, true)?;
-    designcraft_geom::units::parse_measure(&text, unit).ok().filter(|v| v.is_finite())
-}
-
-/// The Tabs panel. Numeric fields, draft text and the shared ruler remain future migration work.
+/// The Tabs panel. The Leader and Align On fields' draft text remains future migration work.
 pub fn show(app: &mut DesignApp, ui: &mut Ui) {
     use craft_ui_widgets::runtime::env::{Direction, with_env};
 
     let direction = if crate::i18n::is_rtl(&app.ui.language) { Direction::Rtl } else { Direction::Ltr };
     with_env(ui, |scope| scope.direction = Some(direction), |ui| show_contents(app, ui));
+}
+
+/// What the panel's controls show.
+struct Controls<'a> {
+    lang: &'a str,
+    /// What the buttons act on: a button held while it changes does nothing.
+    target: &'a Option<String>,
+    unit: Unit,
+    indents: &'a Indents,
+    /// What is selected on the ruler and its position.
+    picked: Option<(Picked, f64)>,
+    stop: Option<&'a TabStop>,
+    align: TabAlign,
+    column: Option<OnScreen>,
+}
+
+/// What the controls asked for.
+#[derive(Default)]
+struct Asked {
+    align: Option<TabAlign>,
+    /// The edit made in the X field, and whether an arrow key made it.
+    position: Option<(RulerEdit, bool)>,
+    snap: bool,
+    commands: Vec<(&'static str, Value)>,
+}
+
+impl Controls<'_> {
+    /// Shows the controls. What a pass asked for is added to `asked`: a container may run its body more than once.
+    fn show(&self, ui: &mut Ui, asked: &mut Asked) {
+        use crate::dialogs::text_forms::committed_text;
+        use craft_ui_widgets::contract::{Props as _, ShowContainer as _, Sizing};
+        use craft_ui_widgets::form::Field;
+        use craft_ui_widgets::layout_components::Row;
+
+        let tr = |s: &'static str| crate::i18n::tr(self.lang, s);
+        let selected = match self.picked {
+            Some((Picked::Stop(i), _)) => Some(i),
+            _ => None,
+        };
+        Row::new().id_salt("tabs_controls").wrap(true).show(ui, |ui, _| {
+            if let Some(align) = panel_alignments(ui, self.lang, self.target, self.align) {
+                asked.align = Some(align);
+            }
+            Field::new(tr("X:")).id_salt("tabs_x").sizing(Sizing::Content).show(ui, |ui, _| {
+                if let Some(x) = tab_forms::position_field(ui, tr("X:"), self.picked.map(|(_, at)| at), self.unit, false)
+                    && let Some(edit) = x.on(self.picked, self.indents)
+                {
+                    asked.position = Some((edit, matches!(x, tab_forms::PositionEdit::By(_))));
+                }
+            });
+            Field::new(tr("Leader:")).id_salt("tabs_leader").sizing(Sizing::Content).show(ui, |ui, _| {
+                let leader = committed_text(ui, "tabs_leader", tr("Leader:"), self.stop.map_or("", |s| s.leader.as_str()), self.stop.is_some());
+                if let (Some(l), Some(i)) = (leader, selected) {
+                    asked.commands.push(("type.tabs.change", json!({"index": i, "leader": l})));
+                }
+            });
+            Field::new(tr("Align On:")).id_salt("tabs_align_on").sizing(Sizing::Content).show(ui, |ui, _| {
+                let char_tab = self.stop.is_some_and(|s| s.align == TabAlign::Char);
+                let align_on = committed_text(ui, "tabs_align_on", tr("Align On:"), self.stop.map_or("", |s| s.align_on.as_str()), char_tab);
+                if let (Some(c), Some(i)) = (align_on, selected) {
+                    asked.commands.push(("type.tabs.change", json!({"index": i, "alignOn": c})));
+                }
+            });
+            asked.snap |= panel_snap(ui, self.lang, self.target, self.column);
+            panel_menu(ui, self.lang, self.target, selected, &mut asked.commands);
+        });
+    }
 }
 
 fn show_contents(app: &mut DesignApp, ui: &mut Ui) {
@@ -175,31 +301,46 @@ fn show_contents(app: &mut DesignApp, ui: &mut Ui) {
         return;
     };
     let tabs: Vec<TabStop> = serde_json::from_value(v["tabs"].clone()).unwrap_or_default();
-    let num = |k: &str| v[k].as_f64().filter(|x| x.is_finite()).unwrap_or(0.0);
-    let (left, first, right, width) = (num("leftIndent"), num("firstLineIndent"), num("rightIndent"), num("width"));
+    let num = |k: &str| v[k].as_f64().unwrap_or(f64::NAN);
+    let rtl = v["direction"] == "rtl";
+    let indents = Indents::new(num("leftIndent"), num("firstLineIndent"), num("rightIndent"), num("width"), rtl);
+    let vertical = v["vertical"] == true;
     let unit = app.session.active().map(|d| d.doc.settings.horizontal_units).unwrap_or(Unit::Picas);
     let column = v["frame"].as_u64().zip(v["column"].as_array().and_then(|a| {
         let f = |i: usize| a.get(i).and_then(Value::as_f64);
         Some([f(0)?, f(1)?, f(2)?, f(3)?])
     }));
-    let screen = column.and_then(|(f, c)| column_on_screen(app, f, c));
+    let screen = column.and_then(|(f, c)| column_on_screen(app, f, c, vertical));
     let zoom = app.view().map(|v| v.zoom as f32);
 
-    // Panel position above the frame: on request (the magnet, or opening the panel).
+    // Panel position over the frame: on request (the magnet, or opening the panel).
     // The panel's floating window in the docking layout.
     let win = crate::panel_docking::floating_rect(app, "tabs");
     let state = &mut app.ui.tabs_panel;
     if state.selected.is_some_and(|i| i >= tabs.len()) {
         state.selected = None;
     }
+    // The strip and the margin over the contents, until the ruler was shown once.
+    let top = state.ruler_top.unwrap_or(40.0);
     if state.snap_request > 0 {
         state.snap_request -= 1;
-        if let (Some((a, b, top)), Some(z)) = (screen, zoom) {
-            let h = win.map_or(90.0, |r| r.height());
-            // The window's inner margin (10) plus the ruler's inset put position 0 over the column
-            // edge; the panel spans at least the column.
-            let width = (b.x - a.x + 2.0 * PAD + 20.0).max(MIN_WIDTH);
-            state.place = Some((pos2(a.x - 10.0 - PAD, (top - h - 8.0).max(30.0)), width));
+        if let (Some(OnScreen::Straight(column)), Some(z)) = (screen, zoom) {
+            // The window's inner margin plus the ruler's inset put position 0 over the column's edge; the panel spans
+            // at least the column.
+            let edge = MARGIN + PAD;
+            if vertical {
+                let y = column.min.y - PAD - top;
+                state.place = Some((pos2(column.max.x + GAP, y), MIN_WIDTH));
+                state.place_height = Some(top + column.height() + 2.0 * PAD + MARGIN);
+            } else {
+                let size = crate::panel_docking::floating_size("tabs");
+                state.place_height = state.tall.then_some(size.y);
+                let h = state.place_height.or(win.map(|r| r.height())).unwrap_or(90.0);
+                let width = (column.width() + 2.0 * edge).max(MIN_WIDTH);
+                let x = if rtl { column.max.x + edge - width } else { column.min.x - edge };
+                state.place = Some((pos2(x, (column.min.y - h - GAP).max(30.0)), width));
+            }
+            state.tall = vertical;
             state.snap = Some(z);
             ui.ctx().request_repaint();
         }
@@ -207,6 +348,7 @@ fn show_contents(app: &mut DesignApp, ui: &mut Ui) {
     if state.snap.is_some() && state.snap != zoom {
         state.snap = None;
     }
+    let picked = state.picked();
     let selected = state.selected;
     let sel = selected.and_then(|i| tabs.get(i));
     let current_align = sel.map_or(state.align, |s| s.align);
@@ -215,78 +357,110 @@ fn show_contents(app: &mut DesignApp, ui: &mut Ui) {
     // Alignment/leader values are not identity: ordinary edits must keep the same focus stop.
     let owner = app.session.active().map(|st| format!("{:?}", (st.uid, st.identity_epoch, &st.selection)));
     let target = owner.as_ref().map(|owner| format!("{:?}", (owner, selected, sel.map(|stop| stop.position.to_bits()))));
-    // A ruler drag captures a stop index. Retire its pointer owner if that list or the selection changes,
-    // but not when the gesture itself selects the stop it has just grabbed.
-    let ruler_target = (owner.as_deref(), tabs.iter().map(|stop| stop.position.to_bits()).collect::<Vec<_>>());
-    let mut cmds: Vec<(&'static str, Value)> = Vec::new();
-    let mut snap_now = false;
 
-    use crate::dialogs::framework::style_forms::tab_forms::TabRuler;
-    use crate::dialogs::text_forms::committed_text;
     use craft_ui_widgets::contract::{Props as _, Show as _, ShowContainer as _, Sizing};
-    use craft_ui_widgets::form::Field;
-    use craft_ui_widgets::layout_components::{Row, Stack};
+    use craft_ui_widgets::layout_components::Stack;
 
-    let mut edit = None;
     let snap_scale = app.ui.tabs_panel.snap;
-    Stack::new().id_salt("tabs_panel").fill_width().show(ui, |ui, _| {
-        Row::new().id_salt("tabs_controls").wrap(true).show(ui, |ui, _| {
-            if let Some(a) = panel_alignments(ui, &lang, &target, current_align) {
-                app.ui.tabs_panel.align = a;
-                if let Some(i) = selected {
-                    cmds.push(("type.tabs.change", json!({"index": i, "align": a})));
-                }
-            }
-            Field::new(tr("X:")).id_salt("tabs_x").sizing(Sizing::Content).show(ui, |ui, _| {
-                if let Some(x) = measure_points(ui, tr("X:"), sel.map(|s| s.position), unit) {
-                    match selected {
-                        Some(i) => cmds.push(("type.tabs.move", json!({"index": i, "position": x}))),
-                        None => cmds.push(("type.tabs.add", json!({"position": x, "align": current_align}))),
-                    }
-                }
-            });
-            Field::new(tr("Leader:")).id_salt("tabs_leader").sizing(Sizing::Content).show(ui, |ui, _| {
-                let leader = committed_text(ui, "tabs_leader", tr("Leader:"), sel.map_or("", |s| s.leader.as_str()), sel.is_some());
-                if let (Some(l), Some(i)) = (leader, selected) {
-                    cmds.push(("type.tabs.change", json!({"index": i, "leader": l})));
-                }
-            });
-            Field::new(tr("Align On:")).id_salt("tabs_align_on").sizing(Sizing::Content).show(ui, |ui, _| {
-                let char_tab = sel.is_some_and(|s| s.align == TabAlign::Char);
-                let align_on = committed_text(ui, "tabs_align_on", tr("Align On:"), sel.map_or("", |s| s.align_on.as_str()), char_tab);
-                if let (Some(c), Some(i)) = (align_on, selected) {
-                    cmds.push(("type.tabs.change", json!({"index": i, "alignOn": c})));
-                }
-            });
-            if panel_snap(ui, &target, tr("Position panel above text frame"), screen.is_some()) {
-                snap_now = true;
-            }
-            panel_menu(ui, &lang, &target, selected, &mut cmds);
-        });
-        let out = TabRuler::new(tr("Tabs"), tabs.clone(), (left, first, right), width, unit, selected)
+    let controls = Controls {
+        lang: &lang,
+        target: &target,
+        unit,
+        indents: &indents,
+        picked: picked.map(|item| match item {
+            Picked::Stop(_) => (item, sel.map_or(0.0, |s| s.position)),
+            Picked::Marker(m) => (item, indents.position(m)),
+        }),
+        stop: sel,
+        align: current_align,
+        column: screen,
+    };
+    let interval = v["defaultInterval"].as_f64().unwrap_or(0.0);
+    // Its id names the paragraphs, so a press or the focus on it doesn't go on to others; a changed list of stops ends
+    // only the press.
+    let ruler = || {
+        tab_forms::TabRuler::new(&lang, tabs.clone(), indents, unit, interval, picked)
             .scale(snap_scale)
-            .id_salt(("tabs_ruler", &ruler_target))
-            .sizing(Sizing::FillWidth)
-            .show(ui);
-        edit = out.edit;
-    });
-    match edit {
-        Some(RulerEdit::Select(i)) => app.ui.tabs_panel.selected = Some(i),
-        Some(RulerEdit::Add(x)) => cmds.push(("type.tabs.add", json!({"position": x, "align": app.ui.tabs_panel.align}))),
-        Some(RulerEdit::Move(i, x)) => cmds.push(("type.tabs.move", json!({"index": i, "position": x}))),
-        Some(RulerEdit::Remove(i)) => cmds.push(("type.tabs.remove", json!({"index": i}))),
-        Some(RulerEdit::Indent(k, x)) => cmds.push(("type.para", json!({"attrs": {k: x}}))),
-        None => {}
+            .vertical(vertical)
+            .id_salt(("tabs_ruler", &owner))
+    };
+    let mut asked = Asked::default();
+    let mut ruled = None;
+    if vertical {
+        // The ruler stands at the left edge, beside the column the panel is to the right of, and the controls beside it.
+        let length = match snap_scale {
+            Some(scale) => indents.width as f32 * scale + 2.0 * PAD,
+            None => win.map_or(crate::panel_docking::floating_size("tabs").y, |r| r.height()) - top - MARGIN,
+        };
+        let (area, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), length.max(MIN_LENGTH)), egui::Sense::hover());
+        let at = Rect::from_min_max(area.min, pos2(area.min.x + tab_forms::HEIGHT, area.max.y));
+        app.ui.tabs_panel.ruler_top = win.map(|r| (at.min.y - r.min.y).clamp(20.0, 80.0));
+        let beside = Rect::from_min_max(pos2(at.max.x + GAP, area.min.y), area.max);
+        controls.show(&mut ui.new_child(egui::UiBuilder::new().id_salt("tabs_beside").max_rect(beside)), &mut asked);
+        ruled = Some(ruler().show_at(ui, at));
+    } else {
+        Stack::new().id_salt("tabs_panel").fill_width().show(ui, |ui, _| {
+            controls.show(ui, &mut asked);
+            ruled = Some(ruler().sizing(Sizing::FillWidth).show(ui));
+        });
     }
-    if snap_now {
+    if let Some(a) = asked.align {
+        app.ui.tabs_panel.align = a;
+        if let Some(i) = selected {
+            asked.commands.push(("type.tabs.change", json!({"index": i, "align": a})));
+        }
+    }
+    if asked.snap {
         app.ui.tabs_panel.snap_request = 2;
         ui.ctx().request_repaint();
     }
-    for (id, p) in cmds {
+    for (id, p) in asked.commands {
         match app.run(id, p) {
-            Ok(r) if id.starts_with("type.tabs.") => app.ui.tabs_panel.selected = r["index"].as_u64().map(|i| i as usize),
+            Ok(r) if id.starts_with("type.tabs.") => app.ui.tabs_panel.pick(r["index"].as_u64().map(|i| Picked::Stop(i as usize))),
             _ => {}
         }
+    }
+    let ruled = ruled.and_then(|ruled| Some((ruled.edit?, ruled.by_key)));
+    for (edit, by_key) in asked.position.into_iter().chain(ruled) {
+        apply(app, ui.ctx(), edit, by_key, &owner, unit);
+    }
+}
+
+/// Runs an edit made on the ruler or in the X field. One the keyboard made (`by_key`) is said, and the steps of a held
+/// arrow key are one undo step.
+fn apply(app: &mut DesignApp, ctx: &egui::Context, edit: RulerEdit, by_key: bool, owner: &Option<String>, unit: Unit) {
+    let (id, params) = match &edit {
+        RulerEdit::Select(item) => return app.ui.tabs_panel.pick(*item),
+        RulerEdit::Add(x) => ("type.tabs.add", json!({"position": x, "align": app.ui.tabs_panel.align})),
+        RulerEdit::Move(i, x) => ("type.tabs.move", json!({"index": i, "position": x})),
+        RulerEdit::Remove(i) => ("type.tabs.remove", json!({"index": i})),
+        RulerEdit::Cycle(i) => ("type.tabs.cycle", json!({"index": i})),
+        RulerEdit::Indent(m, x) => ("type.tabs.indent", json!({"marker": m.name(), "position": x})),
+    };
+    let now = ctx.input(|input| input.time);
+    let step = by_key && matches!(edit, RulerEdit::Move(..) | RulerEdit::Indent(..));
+    let revision = |app: &DesignApp| app.session.active().map(|st| st.revision);
+    let goes_on = step
+        && app
+            .ui
+            .tabs_panel
+            .stepped
+            .as_ref()
+            .is_some_and(|last| now - last.at <= HELD && Some(&last.owner) == owner.as_ref() && Some(last.revision) == revision(app));
+    let before = app.session.active().map(|st| st.doc.clone());
+    let Ok(r) = app.run(id, params) else { return };
+    if goes_on && let Some(before) = &before {
+        app.session.join_undo_step(before);
+    }
+    let picked = match &edit {
+        RulerEdit::Indent(m, _) => Some(Picked::Marker(*m)),
+        _ => r["index"].as_u64().map(|i| Picked::Stop(i as usize)),
+    };
+    app.ui.tabs_panel.pick(picked);
+    app.ui.tabs_panel.stepped = step.then(|| Some(Stepped { at: now, owner: owner.clone()?, revision: revision(app)? })).flatten();
+    if by_key {
+        let align = r["index"].as_u64().and_then(|i| serde_json::from_value::<TabAlign>(r["tabs"][i as usize]["align"].clone()).ok());
+        tab_forms::say(ctx, &app.ui.language, unit, &edit, align.unwrap_or_default());
     }
 }
 
@@ -331,6 +505,10 @@ mod tests {
 }
 
 #[cfg(test)]
+#[path = "tabs_ruler_tests.rs"]
+mod ruler_tests;
+
+#[cfg(test)]
 mod framework_actions_tests {
     use super::*;
     use craft_ui_widgets::runtime::inspect::{Element, Recorded};
@@ -341,13 +519,13 @@ mod framework_actions_tests {
     };
     use std::sync::Arc;
 
-    struct State {
-        app: DesignApp,
+    pub(super) struct State {
+        pub(super) app: DesignApp,
         recorded: Option<Arc<Recorded>>,
-        parent: Rect,
+        pub(super) parent: Rect,
     }
 
-    fn text_app() -> (DesignApp, Value) {
+    pub(super) fn text_app() -> (DesignApp, Value) {
         let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
         app.run("file.new", json!({"pages": 1, "facingPages": false})).unwrap();
         let frame = app.run("frame.create", json!({"rect": [72, 72, 372, 300], "content": "text", "text": "first\trow\nsecond\trow"})).unwrap();
@@ -356,7 +534,7 @@ mod framework_actions_tests {
         (app, frame["story"].clone())
     }
 
-    fn add_stops(app: &mut DesignApp, positions: &[f64]) {
+    pub(super) fn add_stops(app: &mut DesignApp, positions: &[f64]) {
         for position in positions {
             app.run("type.tabs.add", json!({"position": position})).unwrap();
         }
@@ -407,7 +585,7 @@ mod framework_actions_tests {
         );
     }
 
-    fn harness(mut app: DesignApp) -> Harness<'static, State> {
+    pub(super) fn harness(mut app: DesignApp) -> Harness<'static, State> {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx, "");
         app.install_framework(&ctx);
@@ -436,7 +614,7 @@ mod framework_actions_tests {
         h
     }
 
-    fn steps(h: &mut Harness<'_, State>, count: usize) {
+    pub(super) fn steps(h: &mut Harness<'_, State>, count: usize) {
         for _ in 0..count {
             let mut raw = std::mem::take(h.input_mut());
             let ctx = h.ctx.clone();
@@ -446,7 +624,7 @@ mod framework_actions_tests {
         }
     }
 
-    fn event(h: &mut Harness<'_, State>, event: Event) {
+    pub(super) fn event(h: &mut Harness<'_, State>, event: Event) {
         h.input_mut().events.push(event);
         steps(h, 1);
     }
@@ -463,7 +641,7 @@ mod framework_actions_tests {
         event(h, Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
     }
 
-    fn click_at(h: &mut Harness<'_, State>, pos: egui::Pos2) {
+    pub(super) fn click_at(h: &mut Harness<'_, State>, pos: egui::Pos2) {
         pointer(h, pos, true);
         pointer(h, pos, false);
         steps(h, 2);
@@ -531,11 +709,11 @@ mod framework_actions_tests {
         assert_eq!(h.query_all_by(|n| n.role() == egui::accesskit::Role::MenuItem).count(), 0, "the real menu must close");
     }
 
-    fn tab_state(h: &mut Harness<'_, State>) -> Value {
+    pub(super) fn tab_state(h: &mut Harness<'_, State>) -> Value {
         h.state_mut().app.session.execute("type.tabs.get", &json!({})).unwrap()
     }
 
-    fn positions(h: &mut Harness<'_, State>) -> Vec<f64> {
+    pub(super) fn positions(h: &mut Harness<'_, State>) -> Vec<f64> {
         tab_state(h)["tabs"].as_array().unwrap().iter().map(|tab| tab["position"].as_f64().unwrap()).collect()
     }
 
@@ -544,7 +722,7 @@ mod framework_actions_tests {
         steps(h, 2);
     }
 
-    fn ruler_at(h: &mut Harness<'_, State>, position: f64) -> egui::Pos2 {
+    pub(super) fn ruler_at(h: &mut Harness<'_, State>, position: f64) -> egui::Pos2 {
         let state = tab_state(h);
         let parent = h.state().parent;
         // The unmodified ruler is the full-width final H-point allocation of the actual parent.
@@ -561,7 +739,7 @@ mod framework_actions_tests {
         assert!(calls(h, start).is_empty(), "selecting a stop is not an edit");
     }
 
-    fn calls(h: &Harness<'_, State>, from: usize) -> Vec<(String, Value)> {
+    pub(super) fn calls(h: &Harness<'_, State>, from: usize) -> Vec<(String, Value)> {
         h.state().app.session.journal[from..]
             .iter()
             .filter(|(id, _)| {
@@ -573,6 +751,8 @@ mod framework_actions_tests {
                         | "type.tabs.clear"
                         | "type.tabs.remove"
                         | "type.tabs.repeat"
+                        | "type.tabs.cycle"
+                        | "type.tabs.indent"
                         | "type.para"
                 )
             })
@@ -584,11 +764,11 @@ mod framework_actions_tests {
         (id.to_owned(), params)
     }
 
-    fn undo_len(h: &Harness<'_, State>) -> usize {
+    pub(super) fn undo_len(h: &Harness<'_, State>) -> usize {
         h.state().app.session.active().unwrap().history.undo.len()
     }
 
-    fn undo(h: &mut Harness<'_, State>) {
+    pub(super) fn undo(h: &mut Harness<'_, State>) {
         h.state_mut().app.run("edit.undo", json!({})).unwrap();
         steps(h, 2);
     }

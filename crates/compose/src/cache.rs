@@ -208,6 +208,7 @@ fn doc_signature(doc: &Document) -> u64 {
     // The compositions the indexes are built from also depend on these (see `signature`).
     let g = &doc.settings.baseline_grid;
     doc.composition_revision().hash(&mut h);
+    doc.default_tab_interval().to_bits().hash(&mut h);
     (doc.font_scope, g.relative_to == designcraft_doc::GridRelative::TopMargin, g.start.to_bits(), g.increment.to_bits()).hash(&mut h);
     outlines_hash(doc).hash(&mut h);
     // Hyphenation moves text between lines and pages: the document's exceptions and the lists
@@ -692,7 +693,8 @@ fn signature(doc: &Document, story: &Arc<Story>) -> (Vec<usize>, Vec<Arc<Item>>)
         usize::from(g.relative_to == designcraft_doc::GridRelative::TopMargin),
         outlines_hash(doc) as usize,
     ];
-    sig.extend([g.start, g.increment].into_iter().flat_map(bits));
+    // The unit of the horizontal ruler counts only through the default tab stops it spaces.
+    sig.extend([g.start, g.increment, doc.default_tab_interval()].into_iter().flat_map(bits));
     let mut keep = Vec::new();
     let mut spreads = Vec::new();
     for f in &story.frames {

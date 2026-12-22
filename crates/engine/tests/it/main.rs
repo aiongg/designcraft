@@ -39,6 +39,7 @@ mod list_deletes;
 mod output_settings;
 mod para_grid;
 mod para_rules;
+mod para_tabs;
 mod param_keys;
 mod paste_levels;
 mod pdf_backend;

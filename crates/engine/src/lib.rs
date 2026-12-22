@@ -1617,6 +1617,18 @@ impl Session {
         self.guard_record_push(uid, pushed);
     }
 
+    /// Make the newest undo step part of the one before it, if it is the step that changed the
+    /// document `before`: an arrow key held in a field changes its value many times and is undone
+    /// at once.
+    pub fn join_undo_step(&mut self, before: &Arc<Document>) {
+        if let Some(st) = self.active_mut()
+            && st.history.undo.len() > 1
+            && st.history.undo.last().is_some_and(|step| Arc::ptr_eq(&step.doc, before))
+        {
+            st.history.undo.pop();
+        }
+    }
+
     /// Smart Text Reflow for the primary story: add threaded pages while it oversets; remove
     /// trailing pages whose only object is an empty frame of it. After a command removes a
     /// primary frame or a page, do neither until one of the story's layout inputs changes.

@@ -155,8 +155,8 @@ Kind: **F** feature · **U** UI/UX · **T** typography · **FF** file format · 
 
 ### 11. Paragraph and character style editing reliability (F)
 - **Missing:** saving edits and deleting a paragraph style reported failing (#169).
-- **Have:** the Tabs panel (Type › Tabs: a ruler over the text column, alignment, leader and
-  Align On) and a Tabs section in Paragraph Style Options (#343).
+- **Have:** the Tabs panel (Type › Tabs: a ruler over the text column with stops and indents,
+  alignment, leader and Align On) and a Tabs section in Paragraph Style Options (#343).
 - **Estimate:** 10–20 h. **Doc:** [ui-parity.md](ui-parity.md)
 
 ### 12. Tables in depth (F)

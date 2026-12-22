@@ -76,6 +76,8 @@ pub(crate) use windows::{
 
 /// How far an expanded footnote's text is indented from its header, in screen points.
 const NOTE_INDENT: f32 = 24.0;
+/// How wide each tab at a paragraph's start shows, in ems of the editor's font, whatever the paragraph's tab stops are.
+const LEADING_TAB_EM: f32 = 2.0;
 
 /// The order a table block lists its cells in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -881,7 +883,7 @@ impl Snapshot {
             decor: &self.decor.found,
             variables: &self.variables,
             notes: &self.notes,
-            options: DisplayOptions::default(),
+            options: DisplayOptions { leading_tab_em: Some(LEADING_TAB_EM) },
             views: &self.views,
             orders: &self.orders,
             memo: &self.memo,
