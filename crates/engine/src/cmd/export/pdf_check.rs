@@ -404,6 +404,11 @@ impl Checked<'_> {
             }
         });
         items.push(match (contents.hyperlinks, contents.button_links, self.opts.hyperlinks) {
+            // The writer leaves out every link, those of buttons too.
+            (n, buttons, _) if self.opts.standard.is_pdfx() && n.saturating_add(buttons) > 0 => {
+                let text = "The document has links but PDF/X files can't have them.";
+                Item::new("hyperlinks", Severity::Warning, text).count(n.saturating_add(buttons))
+            }
             (n, _, false) if n > 0 => Item::new("hyperlinks", Severity::Warning, "The document has hyperlinks but they are off.").count(n),
             (n, buttons, _) => {
                 let n = n.saturating_add(buttons);
