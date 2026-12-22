@@ -1,10 +1,20 @@
-//! How an export leaves its options dialog: the dialog hands over the engine command and its
-//! params, and this module asks for the file, asks before replacing one, runs the export and
-//! reports what it wrote.
+//! Exports from the interface. An options dialog hands over the engine command and its params
+//! ([`DesignApp::hand_over_export`]); this module asks for the file, asks before replacing one,
+//! starts the export as a background job of the engine and reports how it ended. A format's dialog
+//! never writes a file or starts a thread itself.
 //!
-//! A format's dialog never writes a file or starts a thread itself. Its OK calls
-//! [`DesignApp::hand_over_export`].
+//! The jobs are the engine's (`Session::export_jobs`). Kept here is what only the interface knows:
+//! the dialog an export came from, for Try Again, and a quit that waits for exports.
+//!
+//! With Preferences › General › Export in the Background off, the job runs the same way under a
+//! dialog that shows its progress and lets nothing else be done; it is not listed.
 
+use std::collections::BTreeSet;
+
+use craft_behavior::Selection;
+use craft_ui::runtime::access::{Politeness, announce};
+use craft_ui_widgets::runtime::toast;
+use designcraft_engine::cmd::{JobInfo, JobState, export_formats};
 use serde_json::{Value, json};
 
 use crate::DesignApp;
@@ -87,33 +97,95 @@ impl DesignApp {
         self.ask_replace_files(Bound::Document, &files, move |app, _| app.start_export(request, path, document))
     }
 
-    /// Exports document `document` (its uid) as it is now to `path`. Nothing is asked.
+    /// Exports document `document` (its uid) as it is now to `path`. Nothing is asked. Returns
+    /// `{job}` for a background export, else what the command returned.
     pub(crate) fn start_export(&mut self, request: ExportRequest, path: String, document: u64) -> Result<Value, String> {
-        let end = if self.session.active().is_some_and(|st| st.uid == document) {
-            match self.run(request.command, with_path(&request.params, "path", path.clone())) {
-                Ok(result) if result["needsDecision"] == true => ExportEnd::NeedsDecision(result),
-                Ok(result) => ExportEnd::Written(result),
-                Err(e) => ExportEnd::Failed(e),
-            }
-        } else {
-            ExportEnd::Failed(crate::i18n::tr(&self.ui.language, "The document is no longer open").to_string())
+        let Some(at) = self.session.documents().iter().position(|st| st.uid == document) else {
+            let gone = crate::i18n::tr(&self.ui.language, "The document is no longer open").to_string();
+            return self.end_export(ExportDone { request, path, document, end: ExportEnd::Failed(gone) }, None);
         };
-        self.end_export(ExportDone { request, path, document, end })
+        if self.session.active_index() != Some(at) {
+            self.run("file.activate", json!({"index": at}))?;
+        }
+        if self.services.download.is_some() {
+            let end = self.download_export(&request, &path);
+            return self.end_export(ExportDone { request, path, document, end }, None);
+        }
+        let mut params = with_path(&request.params, "path", path.clone());
+        // An export onto the document's own file updates what the session knows of that file.
+        let own = self.session.active().is_some_and(|st| st.path.as_deref() == Some(path.as_str()));
+        if own || !export_formats().any(|f| f.command == request.command && !f.quick) {
+            let end = ended(self.run(request.command, params));
+            return self.end_export(ExportDone { request, path, document, end }, None);
+        }
+        params["background"] = json!(true);
+        let started = self.run(request.command, params);
+        let Some(id) = started.as_ref().ok().and_then(|r| r["job"].as_u64()) else {
+            return self.end_export(ExportDone { request, path, document, end: ended(started) }, None);
+        };
+        if !in_background(self) {
+            self.exports.foreground = Some(id);
+            self.ui.dialog = Some(Dialog::new(crate::dialogs::export::PROGRESS, json!({"job": id, "file": file_name(&path)})));
+        }
+        self.exports.runs.push(Run { id, request, path, document });
+        Ok(json!({"job": id}))
     }
 
-    /// Reports how an export ended, then runs its `done`.
-    fn end_export(&mut self, ended: ExportDone) -> Result<Value, String> {
+    /// An export where files are downloads (the web): the command returns the bytes.
+    fn download_export(&mut self, request: &ExportRequest, path: &str) -> ExportEnd {
+        let mut result = match self.run(request.command, request.params.clone()) {
+            Ok(result) if result["needsDecision"] == true => return ExportEnd::NeedsDecision(result),
+            Ok(result) => result,
+            Err(e) => return ExportEnd::Failed(e),
+        };
+        let bytes = |v: &Value| match v["text"].as_str() {
+            Some(text) => text.as_bytes().to_vec(),
+            None => designcraft_engine::cmd::base64_decode(v["base64"].as_str().unwrap_or_default()),
+        };
+        let params = with_path(&request.params, "path", path.to_owned());
+        let parts: Vec<Vec<u8>> =
+            result["images"].as_array().or(result["files"].as_array()).map_or_else(|| vec![bytes(&result)], |all| all.iter().map(bytes).collect());
+        let names = request.files.map_or_else(|| vec![path.to_owned()], |files| files(self, &params));
+        if names.len() != parts.len() {
+            return ExportEnd::Failed("the export returned another number of files than it has names for".into());
+        }
+        let Some(download) = self.services.download.as_mut() else { return ExportEnd::Failed("no download service".into()) };
+        for (name, bytes) in names.iter().zip(&parts) {
+            if let Err(e) = download(name, bytes) {
+                return ExportEnd::Failed(e);
+            }
+        }
+        if let Some(o) = result.as_object_mut() {
+            for key in ["base64", "text", "images"] {
+                o.remove(key);
+            }
+        }
+        result["path"] = json!(path);
+        ExportEnd::Written(result)
+    }
+
+    /// Reports how an export ended, then runs its `done`. `job`: the background job it was.
+    fn end_export(&mut self, ended: ExportDone, job: Option<&JobInfo>) -> Result<Value, String> {
+        let shown = self.session.active().is_some_and(|st| st.uid == ended.document);
         let answer = match &ended.end {
             ExportEnd::Written(result) => {
-                let file = std::path::Path::new(&ended.path).file_name().map_or_else(|| ended.path.clone(), |n| n.to_string_lossy().into_owned());
-                self.show_warnings("Export Warnings", &file, result);
+                if shown {
+                    self.remember_pdf_export_name(&ended.path);
+                }
+                // A background export's warnings wait in Background Tasks: a dialog would interrupt.
+                if job.is_none() {
+                    let message = crate::i18n::tr(&self.ui.language, "Exported {file}").replace("{file}", &file_name(&ended.path));
+                    self.status_announced(message);
+                    self.show_warnings("Export Warnings", &file_name(&ended.path), result);
+                }
                 Ok(result.clone())
             }
             ExportEnd::NeedsDecision(result) => Ok(result.clone()),
             ExportEnd::Failed(e) => {
                 // Only over the document it was opened for.
-                let shown = self.session.active().is_some_and(|st| st.uid == ended.document);
-                if let Some(mut dialog) = ended.request.dialog.clone().filter(|_| shown) {
+                if job.is_none()
+                    && let Some(mut dialog) = ended.request.dialog.clone().filter(|_| shown)
+                {
                     dialog.fields.insert("status".into(), json!(e));
                     dialog.announce_status = true;
                     self.ui.dialog = Some(dialog);
@@ -128,6 +200,170 @@ impl DesignApp {
         answer
     }
 
+    /// Each frame: reports the exports that have ended, keeps frames coming while one runs, and
+    /// lets a quit that waited for them go on.
+    pub(crate) fn poll_exports(&mut self, ctx: &egui::Context) {
+        let last = self.session.last_export_job();
+        while self.exports.last < last {
+            self.exports.last += 1;
+            self.exports.open.insert(self.exports.last);
+        }
+        self.show_export_toasts(ctx);
+        // Don't Quit, or another dialog took the question's place.
+        if matches!(self.exports.quit, Some(QuitWait::Asking)) && self.ui.dialog.as_ref().is_none_or(|d| d.id != crate::dialogs::export::QUIT) {
+            self.exports.quit = None;
+            self.cancel_quit();
+        }
+        if self.exports.open.is_empty() && self.exports.quit.is_none() {
+            return;
+        }
+        self.keep_foreground_export();
+        for id in self.exports.open.clone() {
+            let job = self.session.export_job(id);
+            if job.as_ref().is_some_and(|j| !j.state.finished()) {
+                continue;
+            }
+            self.exports.open.remove(&id);
+            self.export_ended(ctx, id, job);
+        }
+        if !self.exports.open.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        }
+        // The status bar was drawn earlier in this frame.
+        ctx.request_repaint();
+        if matches!(self.exports.quit, Some(QuitWait::Waiting)) {
+            self.exports.quit = None;
+            self.request_quit();
+        }
+    }
+
+    /// The progress dialog of a foreground export: closed (its button, Escape), it cancels.
+    fn keep_foreground_export(&mut self) {
+        let Some(id) = self.exports.foreground else { return };
+        if self.ui.dialog.as_ref().is_none_or(|d| d.id != crate::dialogs::export::PROGRESS) {
+            // Refused once it is saving: it ends in a moment.
+            let _ = self.session.execute("file.export.cancel", &json!({"id": id}));
+        }
+    }
+
+    /// `job`: `None` when a script dismissed it before it was seen to end.
+    fn export_ended(&mut self, ctx: &egui::Context, id: u64, job: Option<JobInfo>) {
+        let run = self.exports.runs.iter().position(|r| r.id == id).map(|at| self.exports.runs.remove(at));
+        let foreground = self.exports.foreground == Some(id);
+        if foreground {
+            self.exports.foreground = None;
+            if self.ui.dialog.as_ref().is_some_and(|d| d.id == crate::dialogs::export::PROGRESS) {
+                self.ui.dialog = None;
+            }
+        }
+        let Some(job) = job else { return };
+        let result = job.result.clone().unwrap_or_default();
+        let end = match job.state {
+            JobState::Done => ExportEnd::Written(result),
+            _ if job.needs_decision => ExportEnd::NeedsDecision(result),
+            JobState::Cancelled => ExportEnd::Cancelled,
+            _ => ExportEnd::Failed(job.error.clone().unwrap_or_default()),
+        };
+        // A question for the dialog that started it, not a result to list.
+        let asks = job.needs_decision && run.is_some();
+        if !asks {
+            self.say_export_ended(ctx, &job);
+        }
+        if job.state == JobState::Failed && !asks {
+            if let Some(run) = &run {
+                self.exports.failed.push(FailedRun::of(run));
+            }
+            if foreground {
+                self.open_export_details(&job);
+            }
+        }
+        if asks || (foreground && job.state != JobState::Failed) {
+            let _ = self.session.execute("file.export.dismiss", &json!({"id": id}));
+        }
+        if let Some(run) = run {
+            // Said already.
+            let done = ExportDone { request: run.request, path: run.path, document: run.document, end };
+            let _ = self.end_export(done, Some(&job));
+        }
+        if foreground && job.state == JobState::Done && !job.warnings.is_empty() && self.ui.dialog.is_none() {
+            self.show_warnings("Export Warnings", &job.title, &json!({"warnings": job.warnings}));
+        }
+    }
+
+    fn say_export_ended(&mut self, ctx: &egui::Context, job: &JobInfo) {
+        let lang = self.ui.language.clone();
+        let tr = |s: &str| crate::i18n::tr(&lang, s).replace("{file}", &job.title);
+        let (text, politeness) = match job.state {
+            JobState::Done if job.warnings.is_empty() => (tr("Exported {file}"), Politeness::Polite),
+            JobState::Done => (tr("Exported {file} with {n} warnings").replace("{n}", &job.warnings.len().to_string()), Politeness::Polite),
+            JobState::Cancelled => (tr("Export of {file} cancelled"), Politeness::Polite),
+            _ => (tr("Export failed: {file}"), Politeness::Assertive),
+        };
+        self.status(text.clone());
+        if job.state == JobState::Done && self.services.open_path.is_some() && crate::panel_docking::runtime_on(ctx) {
+            // The toast announces itself.
+            let card = toast::Toast::new(text).timeout(Some(6.0)).action(toast::ToastAction::new(tr("Show in Folder")));
+            let card = toast::post(ctx, &toast_window(), card);
+            self.exports.toasts.push((card, job.id));
+        } else {
+            announce(ctx, text, politeness);
+        }
+    }
+
+    /// Runs Show in Folder of the toasts.
+    fn show_export_toasts(&mut self, ctx: &egui::Context) {
+        let mut shown = Vec::new();
+        self.exports.toasts.retain(|(card, job)| match toast::end(ctx, *card) {
+            None => true,
+            Some(toast::ToastEnd::Action(_)) => {
+                shown.push(*job);
+                false
+            }
+            Some(_) => false,
+        });
+        for id in shown {
+            if let Err(e) = command(self, "app.exportReveal", &json!({"id": id})) {
+                self.status(e);
+            }
+        }
+    }
+
+    /// Quit goes no further while exports run: the first time it asks. Whether it was held.
+    pub(crate) fn hold_quit_for_exports(&mut self, ctx: &egui::Context) -> bool {
+        if !self.session.exporting(None) {
+            self.exports.quit = None;
+            return false;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        if self.exports.quit.is_none() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            let count = self.session.export_jobs().iter().filter(|j| !j.state.finished()).count();
+            self.exports.quit = Some(QuitWait::Asking);
+            self.ui.dialog = Some(Dialog::new(crate::dialogs::export::QUIT, json!({"count": count, "cancelExports": false})));
+        }
+        true
+    }
+
+    /// The answer to that question: wait, or cancel the exports first. Both quit once none runs.
+    pub(crate) fn quit_after_exports(&mut self, cancel: bool) {
+        if cancel {
+            self.session.cancel_exports(None);
+        }
+        self.exports.quit = Some(QuitWait::Waiting);
+    }
+
+    /// Opens what an ended export has to say: its warnings, or why it failed and what may help.
+    fn open_export_details(&mut self, job: &JobInfo) {
+        let again = self.exports.failed.iter().any(|f| f.id == job.id);
+        let mut fields = serde_json::to_value(job).unwrap_or_default();
+        fields["again"] = json!(again);
+        fields["options"] = json!(self.exports.failed.iter().any(|f| f.id == job.id && f.request.dialog.is_some()));
+        self.ui.dialog = Some(Dialog::new(crate::dialogs::export::DETAILS, fields));
+    }
+
     /// The file name an export of the active document proposes: the document's name, or with Use
     /// Document Name as Output Filename off the name its last export was given.
     pub(crate) fn export_file_name(&self, extension: &str) -> Option<String> {
@@ -138,3 +374,212 @@ impl DesignApp {
         Some(format!("{stem}.{extension}"))
     }
 }
+
+/// What the interface keeps about its exports.
+#[derive(Default)]
+pub(crate) struct Exports {
+    /// The unfinished exports it started. Their requests may hold passwords.
+    runs: Vec<Run>,
+    /// The failed ones still listed, without passwords.
+    failed: Vec<FailedRun>,
+    /// The number of the last job seen.
+    last: u64,
+    /// The jobs not reported yet, also those scripts started.
+    open: BTreeSet<u64>,
+    /// The export whose progress dialog is up.
+    pub(crate) foreground: Option<u64>,
+    quit: Option<QuitWait>,
+    toasts: Vec<(toast::ToastId, u64)>,
+    /// The rows picked in Background Tasks.
+    pub(crate) selection: Selection<u64>,
+}
+
+impl Exports {
+    /// Quit waits for an answer about the exports, or for them to end.
+    pub(crate) fn holds_quit(&self) -> bool {
+        self.quit.is_some()
+    }
+}
+
+enum QuitWait {
+    Asking,
+    Waiting,
+}
+
+struct Run {
+    id: u64,
+    request: ExportRequest,
+    path: String,
+    document: u64,
+}
+
+/// A failed export, to run or change again.
+struct FailedRun {
+    id: u64,
+    request: ExportRequest,
+    path: String,
+    document: u64,
+    /// It had passwords, which have to be typed again.
+    locked: bool,
+}
+
+impl FailedRun {
+    fn of(run: &Run) -> FailedRun {
+        let clean = designcraft_engine::without_passwords;
+        let mut request = run.request.clone();
+        request.params = clean(&run.request.params);
+        let locked = request.params != run.request.params;
+        if let Some(dialog) = request.dialog.as_mut() {
+            dialog.fields = match clean(&Value::Object(std::mem::take(&mut dialog.fields))) {
+                Value::Object(fields) => fields,
+                _ => Default::default(),
+            };
+        }
+        FailedRun { id: run.id, request, path: run.path.clone(), document: run.document, locked }
+    }
+}
+
+fn ended(result: Result<Value, String>) -> ExportEnd {
+    match result {
+        Ok(result) if result["needsDecision"] == true => ExportEnd::NeedsDecision(result),
+        Ok(result) => ExportEnd::Written(result),
+        Err(e) => ExportEnd::Failed(e),
+    }
+}
+
+fn in_background(app: &DesignApp) -> bool {
+    app.session.prefs.export_in_background && std::env::var_os("DESIGNCRAFT_EXPORT_FOREGROUND").is_none_or(|v| v != "1")
+}
+
+pub(crate) fn file_name(path: &str) -> String {
+    std::path::Path::new(path).file_name().map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
+}
+
+/// The window whose toast queue the exports post to.
+pub(crate) fn toast_window() -> craft_ui_widgets::runtime::env::WindowKey {
+    craft_ui_widgets::runtime::env::WindowKey::main()
+}
+
+/// The jobs Background Tasks lists, newest first: all but one shown in its own dialog.
+pub(crate) fn listed(app: &DesignApp) -> Vec<JobInfo> {
+    let mut jobs = app.session.export_jobs();
+    jobs.retain(|j| app.exports.foreground != Some(j.id));
+    jobs.reverse();
+    jobs
+}
+
+/// The status bar's progress bar: how far the export that runs is, and its text.
+pub(crate) fn indicator(app: &DesignApp) -> Option<(f32, String)> {
+    if app.exports.open.is_empty() {
+        return None;
+    }
+    let jobs = listed(app);
+    let busy: Vec<&JobInfo> = jobs.iter().filter(|j| !j.state.finished()).collect();
+    let job = busy.iter().find(|j| j.state != JobState::Queued).or(busy.first())?;
+    let text = match busy.len() {
+        1 => progress_text(&app.ui.language, job),
+        n => crate::i18n::tr(&app.ui.language, "{count} exports").replace("{count}", &n.to_string()),
+    };
+    Some((fraction(job), text))
+}
+
+pub(crate) fn fraction(job: &JobInfo) -> f32 {
+    if job.progress.total == 0 { 0.0 } else { job.progress.done as f32 / job.progress.total as f32 }
+}
+
+/// What a job is doing, or how it ended.
+pub(crate) fn progress_text(lang: &str, job: &JobInfo) -> String {
+    let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
+    match job.state {
+        JobState::Queued => tr("Waiting"),
+        _ if job.cancelling => tr("Cancelling…"),
+        JobState::Running if job.progress.total > 1 || job.progress.label.starts_with("Page") => tr("Page {n} of {total}")
+            .replace("{n}", &(job.progress.done + 1).min(job.progress.total).to_string())
+            .replace("{total}", &job.progress.total.to_string()),
+        JobState::Running => tr(&job.progress.label),
+        JobState::Saving => tr("Saving"),
+        JobState::Done => tr("Exported"),
+        JobState::Failed => tr("Failed"),
+        JobState::Cancelled => tr("Cancelled"),
+    }
+}
+
+/// Closing document `index` while it exports asks first. Whether it asked.
+pub(crate) fn ask_before_closing(app: &mut DesignApp, index: usize) -> bool {
+    let Some(st) = app.session.documents().get(index) else { return false };
+    if !app.session.exporting(Some(st.uid)) {
+        return false;
+    }
+    let fields = json!({"uid": st.uid, "title": st.title(), "cancelExport": false});
+    app.ui.dialog = Some(Dialog::new(crate::dialogs::export::CLOSE, fields));
+    true
+}
+
+/// The `app.export…` commands about one export, and the panel's.
+pub(crate) fn command(app: &mut DesignApp, id: &str, p: &Value) -> Result<Value, String> {
+    if id == "app.panel.backgroundTasks" {
+        return app.run("window.panel", json!({"panel": "backgroundTasks"}));
+    }
+    let number = p.get("id").and_then(Value::as_u64).ok_or_else(|| format!("{id}: `id`: the number of an export"))?;
+    let job = app.session.export_job(number).ok_or_else(|| format!("{id}: no such export job {number}"))?;
+    match id {
+        "app.exportDetails" => {
+            app.open_export_details(&job);
+            Ok(Value::Null)
+        }
+        "app.exportReveal" => {
+            if job.state != JobState::Done {
+                return Err(format!("{id}: export {number} wrote no file"));
+            }
+            // The first file of several.
+            let first = job.result.as_ref().and_then(|r| r["files"][0]["path"].as_str().map(str::to_owned));
+            let file = std::path::PathBuf::from(first.unwrap_or(job.path));
+            designcraft_engine::file_access::check_read(&file)?;
+            let open = app.services.open_path.as_mut().ok_or_else(|| format!("{id}: files can't be opened with the system's opener here"))?;
+            open(&file, p.get("open") != Some(&json!(true)))?;
+            Ok(json!({"path": file.to_string_lossy()}))
+        }
+        _ => {
+            let at = app
+                .exports
+                .failed
+                .iter()
+                .position(|f| f.id == number)
+                .ok_or_else(|| format!("{id}: export {number} was not started from a dialog or did not fail"))?;
+            let failed = &app.exports.failed[at];
+            let (request, path, document) = (failed.request.clone(), failed.path.clone(), failed.document);
+            if id == "app.exportOptions" || failed.locked {
+                let mut dialog = request.dialog.ok_or_else(|| format!("{id}: this export has no options dialog"))?;
+                let index = app.session.documents().iter().position(|st| st.uid == document);
+                let index = index.ok_or_else(|| crate::i18n::tr(&app.ui.language, "The document is no longer open").to_string())?;
+                app.run("file.activate", json!({"index": index}))?;
+                dialog.fields.insert(EXPORT_PATH.into(), json!(path));
+                dialog.fields.remove("status");
+                app.ui.dialog = Some(dialog);
+                return Ok(Value::Null);
+            }
+            if id == "app.exportElsewhere" {
+                return app.ask_save(&file_name(&path), Bound::App, move |app, path| {
+                    let started = app.start_export(request, path, document)?;
+                    forget(app, &[number]);
+                    Ok(started)
+                });
+            }
+            let started = app.start_export(request, path, document)?;
+            forget(app, &[number]);
+            Ok(started)
+        }
+    }
+}
+
+/// Dismisses finished exports.
+pub(crate) fn forget(app: &mut DesignApp, ids: &[u64]) {
+    if let Err(e) = app.session.execute("file.export.dismiss", &json!({"ids": ids})) {
+        app.status(e.to_string());
+    }
+    let jobs = app.session.export_jobs();
+    app.exports.failed.retain(|f| jobs.iter().any(|j| j.id == f.id));
+}
+
+#[cfg(test)]
+mod tests;

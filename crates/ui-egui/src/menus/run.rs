@@ -513,11 +513,21 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             }
         },
         "app.exportBookPdf" => export_book_pdf(app, p),
+        "app.exportRetry" | "app.exportElsewhere" | "app.exportDetails" | "app.exportOptions" | "app.exportReveal" | "app.panel.backgroundTasks" => {
+            crate::export_jobs::command(app, id, p)
+        }
         "app.exportPng" => export_png(app, p),
         // From the menu, the Export Images dialog first; with a path, straight to the files.
         "app.exportImages" if p.get("path").is_some() => export_images(app, p),
         "app.exportImages" => {
-            crate::dialogs::open_image_export(app);
+            // A format given opens the dialog with it.
+            match p.get("format") {
+                None => crate::dialogs::open_image_export(app),
+                Some(format) => {
+                    app.ui.image_export_draft = None;
+                    crate::dialogs::open_image_export_with(app, json!({"format": format}));
+                }
+            }
             Ok(Value::Null)
         }
         "app.exportArea" => match app.session.doc() {
@@ -1405,10 +1415,6 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         // `panel_docking::command` takes the dock panels (and the Window › Styles group) first.
         "window.panel" => {
             let panel = p.get("panel").and_then(Value::as_str).unwrap_or("properties");
-            if panel == "exports" {
-                // A float-only panel (like Type › Tabs): it has no place in the docking layout.
-                return crate::panel_docking::command(app, "window.floatPanel", &json!({"panel": panel}));
-            }
             if panel != "tabs" {
                 return crate::panel_docking::command(app, "window.panel.activate", &json!({"panel": panel}));
             }

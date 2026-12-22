@@ -1,0 +1,418 @@
+//! `round_trip_diff` against generated documents. What it finds is checked by [`dump`], a second
+//! and simpler account of the same properties: a flat list of lines, no matching, no tolerance.
+
+use designcraft_doc::{AutoSize, CharFormat, ColumnsKind, Content, Item, ItemId, Leading, Story, StoryId, Table};
+use designcraft_geom::corners::{CornerOptions, CornerShape};
+use designcraft_geom::{Affine, Point};
+
+use super::*;
+
+/// Numbers that look random and are the same on every run.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % n
+    }
+    fn one_in(&mut self, n: usize) -> bool {
+        self.below(n) == 0
+    }
+    fn pick<'a>(&mut self, from: &[&'a str]) -> &'a str {
+        from[self.below(from.len())]
+    }
+}
+
+/// Names that need escaping in ids, in style names or in XML.
+const SWATCHES: &[&str] = &["Sea", "Moss 40%", "Dusk: late", "A/B & <C>", "[Black]", "[None]", "[Paper]"];
+const PARA_STYLES: &[&str] = &["Body", "Heads/First", "Heads/50% off", "Note: small"];
+const CHAR_STYLES: &[&str] = &["Loud", "Marks/Quiet 10%", "[None]"];
+const WORDS: &[&str] = &["plain", "two  spaces", "tab\there", "é漢字", "a & b < c", "\"quoted\"", "x"];
+
+fn generated(seed: u64) -> Document {
+    let r = &mut Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut d = Document::new(&NewDocument {
+        pages: 1 + r.below(4),
+        width: 300.0 + r.below(5) as f64 * 50.5,
+        height: 400.0 + r.below(5) as f64 * 50.0,
+        facing_pages: r.one_in(2),
+        columns: 1 + r.below(3) as u32,
+        bleed: [r.below(3) as f64 * 3.0; 4],
+        start_page: 1 + r.below(3) as u32,
+        ..Default::default()
+    });
+    d.swatches.push(Swatch::color("Sea", Color::cmyk(0.8, 0.4, 0.0, 0.1)));
+    d.swatches.push(Swatch { value: SwatchValue::Tint { base: "Sea".into(), tint: 0.4 }, ..Swatch::color("Moss 40%", Color::BLACK) });
+    d.swatches.push(Swatch::color("Dusk: late", Color::rgb(0.2, 0.0, 0.6)));
+    d.swatches.push(Swatch::color("A/B & <C>", Color::cmyk(0.0, 1.0, 0.5, 0.0)));
+    let styles = std::sync::Arc::make_mut(&mut d.styles);
+    for name in PARA_STYLES {
+        let chars = CharAttrs {
+            size: Some(8.0 + r.below(20) as f64 / 2.0),
+            leading: (!r.one_in(3)).then(|| Leading::Points(12.0 + r.below(9) as f64)),
+            fill: r.one_in(2).then(|| r.pick(&SWATCHES[..4]).to_string()),
+            ..Default::default()
+        };
+        styles.paragraph.push(designcraft_doc::ParagraphStyle {
+            name: (*name).into(),
+            based_on: None,
+            next_style: None,
+            para: Default::default(),
+            chars,
+            shortcut: String::new(),
+        });
+    }
+    for name in &CHAR_STYLES[..2] {
+        let chars = CharAttrs { font_style: Some("Bold".into()), size: r.one_in(2).then_some(17.5), ..Default::default() };
+        styles.character.push(designcraft_doc::CharacterStyle { name: (*name).into(), based_on: None, chars, shortcut: String::new() });
+    }
+    for spread in 0..d.spreads.len() {
+        for _ in 0..1 + r.below(4) {
+            add_item(&mut d, spread, r);
+        }
+    }
+    d
+}
+
+fn add_item(d: &mut Document, spread: usize, r: &mut Rng) {
+    let page = r.below(d.spreads[spread].pages.len());
+    let (left, width) = (d.spreads[spread].pages[page].x, d.spreads[spread].pages[page].width);
+    let x = left + 10.0 + r.below(8) as f64 * 5.5;
+    let rect = Rect::new(x, 20.0 + r.below(20) as f64 * 10.0, x + 60.0 + r.below(10) as f64 * (width - 160.0) / 10.0, 330.0);
+    let layer = d.default_layer();
+    let id = match r.below(5) {
+        0 | 1 => {
+            let (id, story) = d.add_text_frame(SpreadRef::Doc(spread), rect, layer, "", ParaFormat::default()).unwrap();
+            let table = d.alloc();
+            write_text(d.story_mut(story).unwrap(), r, table);
+            if let Content::Text(t) = &mut d.item_mut(id).unwrap().content {
+                t.options.columns = 1 + r.below(3) as u32;
+                t.options.gutter = 9.0 + r.below(4) as f64;
+                t.options.columns_kind = if r.one_in(3) { ColumnsKind::FixedWidth } else { ColumnsKind::FixedNumber };
+                t.options.column_width = 40.0;
+                t.options.inset = [1.0, 2.5, 0.0, r.below(4) as f64];
+                t.options.auto_size = if r.one_in(4) { AutoSize::HeightOnly } else { AutoSize::Off };
+            }
+            id
+        }
+        2 => {
+            // Two items in a group that is itself turned.
+            let members = (0..2).map(|i| {
+                let id = ItemId(d.alloc());
+                let mut it =
+                    Item::new(id, layer, Shape::Oval, shapes::ellipse(Rect::new(rect.x0 + f64::from(i) * 20.0, rect.y0, rect.x0 + 50.0, rect.y1)));
+                it.fill = Fill::swatch("Sea");
+                std::sync::Arc::new(it)
+            });
+            let mut group = Item::new(ItemId(0), layer, Shape::Group, Default::default());
+            group.content = Content::Group { items: members.collect() };
+            group.id = ItemId(d.alloc());
+            d.insert_item(SpreadRef::Doc(spread), group, None).unwrap()
+        }
+        shape => {
+            let id = ItemId(d.alloc());
+            let it = if shape == 3 {
+                Item::new(id, layer, Shape::Rectangle, shapes::rectangle(rect))
+            } else {
+                Item::new(id, layer, Shape::Polygon, shapes::polygon(rect.center(), 40.0, 5, 0.0))
+            };
+            d.insert_item(SpreadRef::Doc(spread), it, None).unwrap()
+        }
+    };
+    let it = d.item_mut(id).unwrap();
+    if r.one_in(2) {
+        it.name = r.pick(&["Logo", "Box: 1", "50%"]).into();
+    }
+    if r.one_in(3) {
+        it.xf = Affine::rotate_about(f64::from(r.below(8) as u32) * 0.3, rect.center()) * it.xf;
+    }
+    if !r.one_in(3) {
+        it.opacity = 0.25 * (1 + r.below(4)) as f32;
+    }
+    if it.shape != Shape::Group {
+        it.fill = Fill { tint: 0.1 * (1 + r.below(10)) as f32, ..Fill::swatch(r.pick(SWATCHES)) };
+        it.stroke = designcraft_doc::Stroke { swatch: r.pick(SWATCHES).into(), weight: 0.5 * (1 + r.below(6)) as f64, ..Default::default() };
+        it.levels.fill.opacity = 0.2 * (1 + r.below(5)) as f32;
+        it.levels.stroke.opacity = 0.5 * (1 + r.below(2)) as f32;
+    }
+    if it.shape == Shape::Rectangle && r.one_in(2) {
+        it.corners = CornerOptions::uniform(CornerShape::Rounded, 4.0);
+    }
+}
+
+/// Paragraphs of a few words, some formatted, with now and then a footnote or a table.
+fn write_text(s: &mut Story, r: &mut Rng, table: u64) {
+    for i in 0..1 + r.below(4) {
+        if i > 0 {
+            let end = s.len();
+            s.insert(end, "\n");
+        }
+        for _ in 0..r.below(4) {
+            let start = s.len();
+            s.insert(start, r.pick(WORDS));
+            let (style, size, fill) =
+                (r.pick(CHAR_STYLES), r.one_in(3).then(|| 20.0 + r.below(5) as f64), r.one_in(3).then(|| r.pick(&SWATCHES[..4]).to_string()));
+            let end = s.len();
+            s.format_chars(start..end, |f| {
+                *f = CharFormat { style: style.into(), over: CharAttrs { size, fill: fill.clone(), ..Default::default() } }
+            });
+        }
+        let end = s.len();
+        let style = r.pick(PARA_STYLES);
+        s.format_paras(end..end, |p| p.style = style.into());
+    }
+    if r.one_in(3) {
+        s.insert_note(0, "a note", ParaFormat::default());
+    }
+    if r.one_in(3) {
+        let mut t = Table::new(table, 2, 2, 0, 0, 100.0);
+        t.cell_mut(0, 0).unwrap().text.insert(0, r.pick(WORDS));
+        t.cell_mut(1, 1).unwrap().fill = "Moss 40%".into();
+        t.cell_mut(1, 1).unwrap().fill_tint = 0.5;
+        let end = s.len();
+        s.insert_table(end, t);
+    }
+}
+
+/// A length to a tenth of a point. The generator's lengths are multiples of 0.025: the offset keeps
+/// them off the places where rounding turns, so noise in the last digits doesn't show.
+fn tenth(v: f64) -> String {
+    format!("{:.1}", v + 0.013)
+}
+
+/// Every property the generator varies, as lines in document order.
+fn dump(d: &Document) -> Vec<String> {
+    fn items(out: &mut Vec<String>, d: &Document, list: &[&Item], outer: Affine) {
+        for it in list {
+            let xf = outer * it.xf;
+            let points: Vec<String> =
+                it.path.subpaths.iter().flat_map(|s| &s.anchors).map(|a| xf * a.p).map(|p: Point| format!("{},{}", tenth(p.x), tenth(p.y))).collect();
+            let corner = it.corners.corners[0];
+            let corner = if corner.is_none() { "square".into() } else { format!("{:?}{}", corner.shape, corner.size) };
+            out.push(format!("item {:?} {:.2} {corner} {}", it.name, it.opacity, points.join(" ")));
+            if it.shape != Shape::Group {
+                let tint = |swatch: &str, tint: f32| if swatch == "[None]" { 1.0 } else { tint };
+                let weight = if it.stroke.swatch == "[None]" { 0.0 } else { it.stroke.weight };
+                out.push(format!("  fill {} {:.2} {:.2}", it.fill.swatch, tint(&it.fill.swatch, it.fill.tint), it.levels.fill.opacity));
+                out.push(format!("  stroke {} {weight:.2} {:.2}", it.stroke.swatch, it.levels.stroke.opacity));
+            }
+            if let Content::Text(t) = &it.content {
+                let o = &t.options;
+                let width = if o.columns_kind == ColumnsKind::FixedNumber { 0.0 } else { o.column_width };
+                out.push(format!("  columns {} {} {:?} {width} {:?} {:?}", o.columns, o.gutter, o.columns_kind, o.inset, o.auto_size));
+                text(out, d, d.story(t.story).unwrap());
+            }
+            let children: Vec<&Item> = it.children().iter().map(|c| &**c).collect();
+            items(out, d, &children, xf);
+        }
+    }
+    fn text(out: &mut Vec<String>, d: &Document, s: &Story) {
+        let ranges = s.para_ranges();
+        for (i, range) in ranges.into_iter().enumerate() {
+            out.push(format!("  paragraph {}", s.paras[i].style));
+            let base = d.styles.resolve_para(&s.paras[i]).1;
+            for (at, c) in s.text[range.clone()].char_indices() {
+                let at = range.start + at;
+                let f = s.runs().find(|(r, _)| r.contains(&at)).map(|(_, f)| f.clone()).unwrap_or_default();
+                let p = d.styles.resolve_char(&base, &f);
+                out.push(format!("    {c:?} {} {} {} {} {:?} {}", f.style, p.font_family, p.font_style, p.size, p.leading, p.fill));
+            }
+        }
+        for t in s.tables.values() {
+            for c in &t.cells {
+                out.push(format!("  cell {} {:.2}", c.fill, if c.fill == "[None]" { 1.0 } else { c.fill_tint }));
+                text(out, d, &c.text);
+            }
+        }
+        for n in &s.notes {
+            out.push("  footnote".into());
+            text(out, d, &n.text);
+        }
+    }
+    let mut out =
+        vec![format!("{} pages, bleed {:?}, first number {:?}", d.page_count(), d.settings.bleed, d.sections.first().and_then(|s| s.start_number))];
+    for s in &d.spreads {
+        for p in &s.pages {
+            out.push(format!("page {} {} {} {:?} {}", tenth(p.x), tenth(p.width), tenth(p.height), p.margins, p.columns.count));
+        }
+        items(&mut out, d, &s.items.iter().map(|i| &**i).collect::<Vec<_>>(), Affine::IDENTITY);
+    }
+    out
+}
+
+/// A generated document is written without a problem and comes back equal, by both accounts.
+#[test]
+fn generated_documents_come_back_equal() {
+    for seed in 0..80 {
+        let d = generated(seed);
+        let bytes = export_idml(&d);
+        assert!(check(&bytes).problems.is_empty(), "seed {seed}: {:?}", check(&bytes).problems);
+        let back = import_idml(&bytes).unwrap();
+        let (before, after) = (dump(&d), dump(&back));
+        if let Some((a, b)) = before.iter().zip(&after).find(|(a, b)| a != b) {
+            panic!("seed {seed}: {a} came back as {b}");
+        }
+        assert_eq!(before.len(), after.len(), "seed {seed}");
+        let found = round_trip_diff(&d, &back);
+        assert!(found.is_empty(), "seed {seed}: {found:?}");
+    }
+}
+
+fn first_item(d: &mut Document) -> &mut Item {
+    let id = d.spreads[0].items.iter().next().unwrap().id;
+    d.item_mut(id).unwrap()
+}
+
+/// The first story that has text, for a change to it.
+fn first_text(d: &Document) -> Option<StoryId> {
+    d.stories.values().find(|s| s.text.starts_with(|c: char| c.is_ascii_alphabetic()) && !s.frames.is_empty()).map(|s| s.id)
+}
+
+/// One change to a document is found and named, whatever else the document holds, and nothing
+/// unrelated is reported with it.
+#[test]
+fn one_change_is_found_and_named() {
+    type Change = fn(&mut Document) -> bool;
+    // What to change (false: not possible in this document) and what may be reported for it.
+    let changes: &[(&str, Change, &[&str])] = &[
+        (
+            "moved",
+            |d| {
+                let it = first_item(d);
+                it.xf = Affine::translate((0.0, 0.5)) * it.xf;
+                true
+            },
+            &["y"],
+        ),
+        (
+            "turned",
+            |d| {
+                let it = first_item(d);
+                it.xf = Affine::rotate_about(0.01, it.bounds().center()) * it.xf;
+                true
+            },
+            &["rotation", "x", "y", "width", "height"],
+        ),
+        (
+            "faded",
+            |d| {
+                first_item(d).opacity = 0.03;
+                true
+            },
+            &["opacity"],
+        ),
+        (
+            "fill faded",
+            |d| {
+                let it = first_item(d);
+                it.levels.fill.opacity = 0.03;
+                it.shape != Shape::Group
+            },
+            &["fill opacity"],
+        ),
+        (
+            "refilled",
+            |d| {
+                let it = first_item(d);
+                it.fill = Fill::swatch("New");
+                it.shape != Shape::Group
+            },
+            &["fill"],
+        ),
+        (
+            "page",
+            |d| {
+                std::sync::Arc::make_mut(&mut d.spreads[0]).pages[0].height += 1.0;
+                true
+            },
+            &["height"],
+        ),
+        (
+            "bookmark",
+            |d| {
+                d.bookmarks.push(designcraft_doc::Bookmark { name: "One".into(), page: 0, children: vec![], generated_by_toc: false });
+                true
+            },
+            &["bookmarks"],
+        ),
+        (
+            "swatch",
+            |d| {
+                d.swatches.push(Swatch::color("New", Color::BLACK));
+                true
+            },
+            &["swatch"],
+        ),
+        (
+            "word",
+            |d| {
+                let Some(s) = first_text(d) else { return false };
+                d.story_mut(s).unwrap().insert(1, "z");
+                true
+            },
+            &["text"],
+        ),
+        (
+            "size",
+            |d| {
+                let Some(s) = first_text(d) else { return false };
+                d.story_mut(s).unwrap().format_chars(0..1, |f| f.over.size = Some(99.0));
+                true
+            },
+            &["size"],
+        ),
+        (
+            "style",
+            |d| {
+                let Some(s) = first_text(d) else { return false };
+                d.story_mut(s).unwrap().paras[0].style = "[Basic Paragraph]".into();
+                true
+            },
+            &["paragraph style", "size", "leading", "text colour"],
+        ),
+        (
+            "columns",
+            |d| match &mut first_item(d).content {
+                Content::Text(t) => {
+                    t.options.columns += 1;
+                    true
+                }
+                _ => false,
+            },
+            &["text frame columns"],
+        ),
+    ];
+    let mut tried = vec![0; changes.len()];
+    for seed in 0..40 {
+        let d = generated(seed);
+        for (i, (what, change, allowed)) in changes.iter().enumerate() {
+            let mut changed = d.clone();
+            if !change(&mut changed) {
+                continue;
+            }
+            tried[i] += 1;
+            let found: Vec<String> = round_trip_diff(&d, &changed).into_iter().map(|f| f.property).collect();
+            assert!(found.iter().any(|p| p == allowed[0]), "seed {seed}, {what}: {found:?}");
+            assert!(found.iter().all(|p| allowed.contains(&p.as_str())), "seed {seed}, {what}: {found:?}");
+        }
+    }
+    assert!(tried.iter().all(|n| *n > 3), "every change was tried: {tried:?}");
+}
+
+/// Endnotes become plain text, which `unwritten` reports; the comparison doesn't repeat it. A
+/// mark IDML export writes as another one is a difference.
+#[test]
+fn known_losses_are_not_differences() {
+    let mut d = small_doc();
+    let story = *d.stories.keys().next().unwrap();
+    d.story_mut(story).unwrap().insert_endnote(3, "An endnote.", ParaFormat::default());
+    let back = import_idml(&export_idml(&d)).unwrap();
+    assert!(unwritten(&d).endnotes == 1 && unwritten(&back).is_empty());
+    let found = round_trip_diff(&d, &back);
+    assert!(found.is_empty(), "{found:?}");
+
+    d.story_mut(story).unwrap().insert(0, &st::NEXT_PAGE_NUMBER.to_string());
+    let back = import_idml(&export_idml(&d)).unwrap();
+    let found = round_trip_diff(&d, &back);
+    assert!(found.len() == 1 && found[0].property == "text", "{found:?}");
+}

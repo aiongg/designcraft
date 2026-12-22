@@ -18,7 +18,6 @@ pub mod colormgmt;
 #[cfg(not(target_arch = "wasm32"))]
 mod disk_version;
 pub mod dtd;
-mod export_job;
 pub mod file_access;
 pub mod flattener;
 pub mod guard;
@@ -31,6 +30,7 @@ pub mod recovery;
 pub mod sample;
 pub mod script;
 pub mod separations;
+mod snapshot;
 mod tooling;
 
 use std::sync::Arc;
@@ -558,6 +558,9 @@ pub struct Prefs {
     /// Preferences › File Handling › Check Links When Opening Documents: missing and modified
     /// links are reported when a document opens.
     pub check_links_on_open: bool,
+    /// Exports from the dialogs run in the background, beside the work on the document
+    /// (Preferences › General). Off: a dialog shows their progress and nothing else can be done.
+    pub export_in_background: bool,
     /// File › Open Recent: documents opened or saved, most recent first.
     pub recent_files: Vec<String>,
     /// Preferences › File Handling › Number of Recent Items to Display (0 keeps no list).
@@ -810,6 +813,7 @@ impl Default for Prefs {
             relink_folder: RelinkFolder::Original,
             find_missing_links: FindMissingLinks::Auto,
             check_links_on_open: true,
+            export_in_background: true,
             recent_files: Vec::new(),
             recent_files_max: 20,
             save_format: SaveFormat::Designcraft,
@@ -962,8 +966,8 @@ pub struct Session {
     /// The user dictionaries and ignored words every open document uses
     /// ([`Document::dictionaries`]); see [`Session::set_user_dictionaries`].
     user_dictionaries: Arc<designcraft_doc::UserDictionaries>,
-    /// Background exports (`file.exportPdf {background: true}`), polled by `file.export.progress`.
-    pub(crate) export_jobs: export_job::Jobs,
+    /// The background exports ([`Session::export_jobs`]).
+    pub(crate) export_jobs: cmd::export_jobs::Jobs,
 }
 
 impl Default for Session {
@@ -1149,15 +1153,6 @@ impl Session {
     }
     pub fn doc_mut(&mut self) -> Result<&mut DocState> {
         self.active_mut().ok_or(EngineError::NoDocument)
-    }
-    /// Is a background export running for the active document? While it is, the document is
-    /// frozen: mutating commands are refused so the file being written matches what the user saw.
-    pub fn exporting_active(&self) -> bool {
-        self.active().is_some_and(|st| self.export_jobs.is_running(st.uid))
-    }
-    /// The same check as [`Self::exporting_active`], as the reason a command is disabled.
-    pub fn check_not_exporting(&self) -> std::result::Result<(), String> {
-        if self.exporting_active() { Err(crate::cmd::EXPORTING.into()) } else { Ok(()) }
     }
     /// Release the transient Find/Change domain when its caller starts or closes a search.
     pub fn reset_find_scope(&mut self) {
@@ -1397,11 +1392,13 @@ impl Session {
         let nested = self.in_undo_step;
         self.in_undo_step = nested || spec.undoable;
         let outer_label = self.step_label.take();
-        let ran = (spec.run)(self, params);
+        cmd::export_jobs::claim(self, id, params)?;
+        let ran = if cmd::export_jobs::wanted(id, params) { cmd::export_jobs::start(self, spec, params) } else { (spec.run)(self, params) };
         self.in_undo_step = nested;
         if nested {
             self.step_label = outer_label;
         }
+        cmd::export_jobs::note_open(self, id);
         let r = match ran {
             Ok(r) => r,
             Err(e) => {
@@ -1483,11 +1480,6 @@ impl Session {
 
     /// Fails with `Disabled` unless the command is enabled or names objects or a table it can act on.
     fn check_enabled(&self, spec: &CommandSpec, id: &str, params: &Value) -> Result<()> {
-        // A document being exported is frozen: an edit would not reach the file, so refuse it
-        // before the command runs (menus get the same answer from `CommandSpec::info`).
-        if spec.mutates && self.exporting_active() {
-            return Err(EngineError::Disabled(id.into(), crate::cmd::EXPORTING.into()));
-        }
         if let Err(e) = (spec.enabled)(self) {
             // Explicit story/frame targets do not need a selection. Keep menu enablement
             // selection-based; these handlers validate even malformed non-null targets.

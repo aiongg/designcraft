@@ -41,7 +41,7 @@ pub(super) fn download_document(app: &mut DesignApp, after: super::run::After) -
 fn download_as(app: &mut DesignApp, format: designcraft_engine::SaveFormat) -> Result<Value, String> {
     let name = app.session.active().map(|d| format!("{}.{}", d.doc.title, format.extension())).ok_or("no document")?;
     let ser = match format {
-        designcraft_engine::SaveFormat::Idml => app.run("file.exportIdml", json!({}))?,
+        designcraft_engine::SaveFormat::Idml => app.run("file.exportIdml", json!({"allowLoss": true}))?,
         designcraft_engine::SaveFormat::Designcraft => app.run("file.serialize", json!({}))?,
     };
     let bytes = designcraft_engine::cmd::base64_decode(ser["base64"].as_str().unwrap_or_default());
@@ -92,17 +92,18 @@ pub(super) fn export_png(app: &mut DesignApp, p: &Value) -> Result<Value, String
     }
 }
 
-/// File › Export Images…: pages or spreads as image files through `file.exportPng` or
-/// `file.exportJpeg` (`format`: "png" or "jpeg"; the other options are theirs). Without a path it
-/// asks where to save; several images become numbered files beside that name, and the files of
-/// those that already exist are replaced only once the user has agreed. With a path it writes at
-/// once.
+/// `app.exportImages` with a `path`: the images of `p` (`format`: png, jpeg or tiff; the other options are the format's
+/// command's) written at once. On the web, where the dialog's export comes here too, it asks for the name without one.
 pub(crate) fn export_images(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
-    let st = app.session.active().ok_or("no document")?;
-    let png = p.get("format").and_then(Value::as_str) == Some("png");
+    #[cfg(target_arch = "wasm32")]
     if p.get("path").and_then(Value::as_str).is_none() {
-        let name = format!("{}.{}", st.doc.title, if png { "png" } else { "jpg" });
-        return ask_then_export(app, &name, p.clone(), export_images_chosen);
+        let extension = match p.get("format").and_then(Value::as_str) {
+            Some("png") => "png",
+            Some("tiff") => "tif",
+            _ => "jpg",
+        };
+        let name = format!("{}.{extension}", app.session.active().ok_or("no document")?.doc.title);
+        return ask_then_export(app, &name, p.clone(), write_image_files);
     }
     write_image_files(app, p)
 }
@@ -129,36 +130,6 @@ pub(crate) fn image_files(app: &DesignApp, p: &Value) -> Result<Vec<String>, Str
         EngineError::BadParams { msg, .. } => msg,
         e => e.to_string(),
     })
-}
-
-/// The name is chosen: the numbered files that exist already are replaced only when the user says
-/// so, as the Save panel's own question covers just the name it was given.
-fn export_images_chosen(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
-    let files = numbered_files(app, p);
-    let p = p.clone();
-    #[cfg(not(target_arch = "wasm32"))]
-    let (is_selection, initial_files, approved_existing) =
-        (p.get("selection").and_then(Value::as_bool) == Some(true), files.clone(), crate::app::file_dialogs::existing_files(&files));
-    app.ask_replace_files(Bound::Document, &files, move |app, _| {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let current = numbered_files(app, &p);
-            let unapproved = crate::app::file_dialogs::existing_files(&current).into_iter().any(|f| !approved_existing.contains(&f));
-            if unapproved || (is_selection && current != initial_files) {
-                return Err(
-                    crate::i18n::tr(&app.ui.language, "Export cancelled: the files to write changed while waiting for confirmation.").to_string()
-                );
-            }
-        }
-        write_image_files(app, &p)
-    })
-}
-
-/// The files of [`image_files`] besides the path itself, which is the name the Save panel already asked about. Options the
-/// engine refuses give none: they are refused again, with their message, when it writes.
-fn numbered_files(app: &DesignApp, p: &Value) -> Vec<String> {
-    let path = p.get("path").and_then(Value::as_str).unwrap_or_default();
-    image_files(app, p).unwrap_or_default().into_iter().filter(|file| file != path).collect()
 }
 
 /// Writes the images of `p` at its `path`.

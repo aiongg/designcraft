@@ -3,11 +3,9 @@ use super::crop::{Crop, Visible};
 use super::metadata::civil;
 #[cfg(test)]
 use super::pipeline::export_pdf_with_report;
-use super::{Affine, Image, krilla};
+use super::{Affine, Image, PdfVersion, krilla};
 #[cfg(test)]
-use super::{
-    AssetId, Cache, Content, Document, Exporter, Item, PageSettings, PdfOptions, PdfVersion, Rect, Size, Standard, Writer, registration_tests,
-};
+use super::{AssetId, Cache, Content, Document, Exporter, Item, PageSettings, PdfOptions, Rect, Size, Standard, Writer, registration_tests};
 use std::collections::HashMap;
 use std::sync::Arc;
 
