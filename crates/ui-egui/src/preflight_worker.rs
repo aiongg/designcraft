@@ -45,7 +45,7 @@ const RETRY_AFTER: Duration = Duration::from_secs(30);
 const FORGET_AFTER: Duration = Duration::from_secs(60);
 
 /// What a check looks for: the document's profile and the objects in scope.
-#[derive(PartialEq)]
+#[derive(Default, PartialEq)]
 struct Rules {
     profile: PreflightProfile,
     scope: Scope,
@@ -63,12 +63,6 @@ struct Checked {
     cache: Weak<Cache>,
     path: Option<String>,
     rules: Arc<Rules>,
-}
-
-impl Default for Rules {
-    fn default() -> Self {
-        Rules { profile: PreflightProfile::default(), scope: Scope::default() }
-    }
 }
 
 impl Checked {

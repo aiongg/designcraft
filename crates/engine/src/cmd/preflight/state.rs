@@ -167,7 +167,7 @@ pub(crate) fn embed_working(s: &Session, d: &mut Document) {
     if !s.prefs.preflight.embed_working {
         return;
     }
-    let Some(found) = Kind::<PreflightProfile>::NEW.get(s, "file.new", &working_name(s), Some(Source::User)).ok() else { return };
+    let Ok(found) = Kind::<PreflightProfile>::NEW.get(s, "file.new", &working_name(s), Some(Source::User)) else { return };
     if let Some(settings) = found.settings {
         d.presets.put(PreflightProfile::ID, PresetEntry { name: found.name, settings });
     }
