@@ -78,6 +78,40 @@ fn the_file_menu_adjust_layout_row_opens_the_dialog() {
     assert_eq!(h.state().app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("adjustLayout"));
 }
 
+/// The Edit menu of the menu bar names the step Place made that Undo and Redo act on, and is plain for other steps.
+#[test]
+fn the_edit_menu_of_the_menu_bar_names_the_steps_place_made() {
+    let svg = |side: u32| {
+        let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{side}\" height=\"{side}\"><rect width=\"9\" height=\"9\"/></svg>");
+        designcraft_engine::cmd::base64_encode(svg.as_bytes())
+    };
+    let mut h = open(vec2(1440.0, 900.0));
+    let reads = |h: &mut egui_kittest::Harness<'static, test_window::Window>, want: &str, start: &str| {
+        open_menu(h, "Edit");
+        let rows: Vec<_> = h
+            .query_all_by_label_contains(start)
+            .filter(|node| node.accesskit_node().role() == Role::MenuItem)
+            .filter_map(|node| node.accesskit_node().label())
+            .collect();
+        assert!(rows.iter().any(|row| row == want), "{want:?} in {rows:?}; {}", menus_seen(h, start));
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+    };
+    let run = |h: &mut egui_kittest::Harness<'static, test_window::Window>, id: &str, params: Value| {
+        let answer = h.state_mut().app.run(id, params).unwrap();
+        h.run_steps(4);
+        answer
+    };
+    let frame = run(&mut h, "frame.create", json!({"rect": [10, 10, 100, 100], "content": "graphic"}))["id"].clone();
+    reads(&mut h, "Undo", "Undo");
+    run(&mut h, "file.place", json!({"base64": svg(10), "name": "old.svg", "frame": frame}));
+    reads(&mut h, "Undo Place", "Undo");
+    run(&mut h, "file.place", json!({"base64": svg(20), "name": "new.svg", "frame": frame, "replace": true}));
+    reads(&mut h, "Undo Replace", "Undo");
+    run(&mut h, "edit.undo", json!({}));
+    reads(&mut h, "Redo Replace", "Redo");
+}
+
 /// Successor of `oversized_edit_menu_scrolls_to_preferences`: in a window shorter than the Edit menu the menu stays inside the
 /// window, clicking in it does not dismiss it, its last row (Preferences…) is brought into view by scrolling, and a click on it opens
 /// Preferences.

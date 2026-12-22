@@ -49,6 +49,7 @@ pub use state::{
     shortcut_label, shortcut_of, shortcut_text, tool_shortcut_label,
 };
 pub use tables::{CLASSIC_GROUPS, MENUS, TYPOGRAPHY_GROUPS, WORKSPACES, workspace_groups};
+pub(crate) use tree::command_label;
 pub use tree::{
     APPEARANCE, AppMenuItem, MAC_APP_MENU, OPEN_RECENT, all_menu_items, appearance_items, has_shown_item, library_items, menu_key, menu_tree,
     native_label, native_menu_tree, recent_items, recent_label,

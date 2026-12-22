@@ -818,6 +818,12 @@ fn tool_key(app: &mut DesignApp, key: egui::Key, modifiers: egui::Modifiers, vi:
     app.after_engine();
 }
 
+/// An Escape the canvas did not get in its input, for the active tool.
+pub(crate) fn escape_to_tool(app: &mut DesignApp) {
+    let vi = app.view_info();
+    tool_key(app, egui::Key::Escape, egui::Modifiers::NONE, vi);
+}
+
 /// The keys a floating panel's own OS window left over once the shortcuts took theirs: the
 /// clipboard and the active tool's keys, as the canvas handles them while no text is edited.
 /// `modifiers` are those held in that window; egui-winit sends ⌘C, ⌘X and ⌘V as `Copy`, `Cut`

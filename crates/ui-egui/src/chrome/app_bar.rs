@@ -210,14 +210,7 @@ mod framework {
                 Item::Cmd { id, .. } if !menus::shown(app, id) => {}
                 Item::Cmd { label, .. } if !app.ui.show_full_menus && app.ui.hidden_menu_items.contains(&menus::menu_key(path, label)) => hidden += 1,
                 Item::Cmd { label, id, params, .. } => {
-                    let text = match id.as_str() {
-                        "window.workspace" => format!("[{}]", crate::i18n::workspace_name(lang, label)),
-                        "window.resetWorkspace" => {
-                            format!("{} {}", crate::i18n::tr(lang, "Reset"), crate::i18n::workspace_name(lang, &app.ui.workspace))
-                        }
-                        "library.show" => label.clone(),
-                        _ => crate::i18n::tr(lang, label).to_owned(),
-                    };
+                    let text = menus::command_label(app, ui.ctx(), label, id);
                     let mut row = MenuItem::new(text).id_salt(("cmd", path.to_owned(), i)).enabled(menus::menu_item_enabled(app, id, params));
                     // A command that is not a toggle has no mark.
                     if let Some(on) = menus::checked(app, id, params) {

@@ -4475,6 +4475,67 @@ fn searched_ui_commands_are_available_and_named_once() {
     assert_eq!(labels.len(), before, "a label twice: {searched:?}");
 }
 
+/// Escape drops what the place cursor holds one at a time, whatever it is, and ends placing after the last: with the canvas
+/// focused, with nothing focused (the craft UI runtime routes the key), and pressed in a floating panel's own window.
+#[test]
+fn escape_drops_one_waiting_file_at_a_time() {
+    let svg = |side: u32| {
+        let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{side}\" height=\"{side}\"><rect width=\"9\" height=\"9\"/></svg>");
+        json!({"base64": designcraft_engine::cmd::base64_encode(svg.as_bytes()), "name": format!("{side}.svg"), "append": true})
+    };
+    for route in ["canvas", "window", "floating panel"] {
+        for current in ["picture", "snippet", "page", "caption"] {
+            let case = format!("{current}, {route}");
+            let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+            app.run("file.new", json!({})).unwrap();
+            let frame = app.run("frame.create", json!({"rect": [36, 36, 100, 100]})).unwrap()["id"].clone();
+            app.run("selection.set", json!({"ids": [frame]})).unwrap();
+            let snippet = app.run("snippet.export", json!({})).unwrap()["base64"].clone();
+            let page = designcraft_engine::cmd::base64_encode(&designcraft_engine::cmd::to_bytes(&app.session.doc().unwrap().doc).unwrap());
+            match current {
+                "snippet" => app.run("place.load", json!({"base64": snippet, "name": "part.idms"})).map(drop).unwrap(),
+                "page" => app.run("place.load", json!({"base64": page, "name": "layout.designcraft"})).map(drop).unwrap(),
+                _ => {
+                    let mut file = svg(10);
+                    file["caption"] = json!(current == "caption");
+                    app.run("place.load", file).map(drop).unwrap();
+                }
+            }
+            app.run("place.load", svg(20)).unwrap();
+            if current == "caption" {
+                app.run("place.drop", json!({"x": 200, "y": 200})).unwrap();
+                assert!(app.session.waiting_caption().is_some(), "{case}: a caption waits");
+            }
+            let ctx = crate::test_window::context();
+            for _ in 0..3 {
+                key_frame(&ctx, &mut app, vec![]);
+            }
+            let waits = |app: &crate::DesignApp| {
+                app.session.loaded_queue.len() + usize::from(app.session.loaded.is_some()) + usize::from(app.session.waiting_caption().is_some())
+            };
+            assert_eq!(waits(&app), 2, "{case}");
+            for left in [1, 0] {
+                let press = key_press(egui::Key::Escape, egui::Modifiers::NONE);
+                match route {
+                    "floating panel" => forwarded_shortcuts(&mut app, &ctx, press, egui::Modifiers::NONE),
+                    _ => {
+                        if route == "window" {
+                            ctx.memory_mut(|memory| {
+                                if let Some(focused) = memory.focused() {
+                                    memory.surrender_focus(focused);
+                                }
+                            });
+                        }
+                        key_frame(&ctx, &mut app, press);
+                    }
+                }
+                assert_eq!(waits(&app), left, "{case}: waiting after Escape");
+                assert_eq!(app.session.tool_id() == "placeGun", left > 0, "{case}: the tool with {left} left");
+            }
+        }
+    }
+}
+
 /// Keys a floating panel's own OS window left over run the main window's tool shortcuts,
 /// Escape and the active tool's keys.
 #[test]

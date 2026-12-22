@@ -1273,7 +1273,7 @@ pub(super) mod framework {
         let id = control_id(ui, ("action", key));
         let button = Button::new(label.to_owned()).id(id).enabled(blocked.is_none());
         let button = match blocked {
-            Some(why) => button.tooltip(why),
+            Some(why) => button.tooltip(TooltipSpec::new(why.clone()).disabled_text(why)),
             None => button,
         };
         button.show_at(ui, at).clicked()
