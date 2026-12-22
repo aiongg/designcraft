@@ -85,7 +85,9 @@ impl Stories {
         for k in 0..count {
             use Holds::{Deleted, Hidden, Note, Nothing, Object, Table, Text};
             let holds = match self.pick(&[Text, Text, Text, Text, Text, Text, Nothing, Object, Hidden, Deleted, Table, Note]) {
-                Table | Note if depth > 1 => Text,
+                Table if depth > 1 => Text,
+                // Neither a cell nor a note can have one.
+                Note if depth > 0 => Text,
                 // Nothing joins the last paragraph to another.
                 Deleted if k + 1 == count => Text,
                 holds => holds,
@@ -107,6 +109,9 @@ impl Stories {
             paras.push((holds, para, name));
         }
         let mut st = Story::with_text(StoryId(depth as u64), &text, ParaFormat::default());
+        // Each mark came with an empty one.
+        st.objects.clear();
+        st.notes.clear();
         let mut unnamed = ListCounter::default();
         for (k, (r, (holds, para, name))) in st.para_ranges().into_iter().zip(paras).enumerate() {
             st.paras[k].para = para;
