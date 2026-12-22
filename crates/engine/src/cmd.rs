@@ -27,7 +27,7 @@ pub use export::{
     DEFAULT_PRESET as DEFAULT_PDF_PRESET, Unknown as UnknownOutputSetting, check_export_pdf, find_pdf_preset,
     from_params as output_settings_from_params, image_export_size, image_files, pdf_preset, pdf_preset_description, pdf_presets,
 };
-pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, export_formats, export_hints};
+pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, JobWatch, export_formats, export_hints};
 pub use export::{PdfState, Unavailable, export_pdf_files, oversized_pages, pdf_unavailable};
 pub mod export_batch;
 mod file;

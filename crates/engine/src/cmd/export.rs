@@ -15,7 +15,7 @@ mod images;
 pub(crate) mod jobs;
 pub use images::{image_export_size, image_files};
 mod include;
-pub use jobs::{ExportErrorKind, JobInfo, JobProgress, JobState, hints as export_hints};
+pub use jobs::{ExportErrorKind, JobInfo, JobProgress, JobState, JobWatch, hints as export_hints};
 mod names;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use names::files_in;

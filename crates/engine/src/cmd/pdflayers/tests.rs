@@ -669,3 +669,22 @@ fn pdf_layer_options_ignore_non_pdf_targets_in_mixed_selection() {
     assert!(s.execute("object.layerOptions", &json!({"ids":[placed["id"]],"hidden":["Red"],"useDefaults":true})).is_err());
     assert!(s.execute("object.layerOptions", &json!({"ids":[placed["id"]],"useDefaults":"false"})).is_err());
 }
+
+/// A placed PDF whose file lost the layer a placement hides stops a PDF export at the page that shows it, so the failure
+/// names that page and not the last one.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_failed_layer_choice_names_its_page() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 100, "height": 100, "pages": 3, "facingPages": false})).unwrap();
+    let id = place(&mut s, &two_layer_pdf(), 0.0);
+    let id = serde_json::from_value(id).unwrap();
+    std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().doc).item_mut(id).unwrap().pdf_hidden_layers = vec!["Gone".into()];
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf").to_string_lossy().into_owned();
+    let job = s.execute("file.exportPdf", &json!({"path": path, "background": true})).unwrap()["job"].as_u64().unwrap();
+    s.wait_for_exports();
+    let job = s.export_job(job).unwrap();
+    assert!(job.error.as_deref().is_some_and(|e| e.contains("layers.pdf")), "{job:?}");
+    assert_eq!((job.failed_page, job.failed_page_name.as_deref()), (Some(1), Some("1")));
+}

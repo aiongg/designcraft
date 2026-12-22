@@ -615,6 +615,10 @@ fn export_with_form_fields(
             }
         }
         page.finish();
+        // While this sheet is the one last reported to `progress`, so the failure is told as its.
+        if let Some(error) = ex.layer_error.take() {
+            return Err(error);
+        }
     }
     if opts.tagged {
         pdf.set_tag_tree(ex.tag_tree(link_tags));
