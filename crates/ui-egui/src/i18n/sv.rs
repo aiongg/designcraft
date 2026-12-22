@@ -2999,6 +2999,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Added swatch", "Tillagd färgruta"),
     ("Eyedropper: drag it onto the page", "Pipett: dra den till sidan"),
     ("PDF Preset:", "PDF-förinställning:"),
+    ("PDF Presets", "PDF-förinställningar"),
     ("Continue", "Fortsätt"),
     ("Printing Instructions", "Utskriftsinstruktioner"),
     ("Show Problems Only", "Visa endast problem"),

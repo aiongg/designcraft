@@ -947,6 +947,7 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             toggle_tabs_panel(app);
             Ok(Value::Null)
         }
+        super::EXPORT_WITH_PRESET => crate::pdf_presets::export(app, p),
         "app.exportPdf" => {
             if p.is_null() || p.as_object().is_none_or(|m| m.is_empty()) {
                 crate::dialogs::open_pdf_export(app);

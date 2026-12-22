@@ -2785,7 +2785,7 @@ pub(crate) fn fill_legacy_pdf_compression(pdf: &mut Map<String, Value>) -> bool 
 /// (`""`, live transparency, unless the preset names one), the Compression fields and an sRGB destination. `"Custom"`
 /// (and any unknown value) changes nothing. Screen and Email converts every colour to sRGB, so the file carries no CMYK
 /// profile; the other presets turn that conversion off and leave a CMYK conversion as it is.
-fn apply_pdf_preset(d: &mut Dialog, preset: &str) {
+pub(crate) fn apply_pdf_preset(d: &mut Dialog, preset: &str) {
     let Some(params) = designcraft_engine::cmd::pdf_preset(preset) else { return };
     let p = &params.0;
     let mark = |k: &str| p.get("marks").and_then(|m| m.get(k)).and_then(Value::as_bool).unwrap_or(false);

@@ -194,6 +194,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("app.exportReveal", "Reveal Export in Folder", None, "{id, open?: bool} — show an exported file in its folder, or open it"),
     ("app.exportPdf", "Export PDF…", None, "{path?, …file.exportPdf options} — asks for a path when none is given"),
     (
+        "app.exportWithPreset",
+        "Export PDF With Preset…",
+        None,
+        "{name, path?, review?: bool} — exports every page with the PDF export preset `name` (preset.list of kind pdfExport), asking only where to; with `review`, or when the export would be refused, Export PDF opens with the preset applied",
+    ),
+    (
         "app.exportBatch",
         "Export Layouts and Versions…",
         None,
@@ -209,7 +215,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "app.importPresets",
         "Import Presets…",
         None,
-        "{kind, path?} — choose a preset file (.json) or a document and import its presets of that kind (preset.import)",
+        "{kind, path?} — choose a preset file (.json), for pdfExport also a job-options file (.joboptions), or a document and import its presets of that kind (preset.import)",
     ),
     (
         "app.exportPresets",
