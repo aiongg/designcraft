@@ -43,7 +43,7 @@ pub(crate) const SIZE: Vec2 = vec2(560.0, 520.0);
 const CASCADE: f32 = 24.0;
 /// Why no window opens: every panel holds one that shows, or no story is selected.
 const FULL: &str = "Close a Story Editor window before opening another.";
-const NO_TEXT: &str = "select a text frame or place the cursor in text";
+const NO_TEXT: &str = "Select a text frame or place the cursor in text.";
 /// The most characters of a story's text its window's title shows.
 const TITLE_CHARS: usize = 24;
 

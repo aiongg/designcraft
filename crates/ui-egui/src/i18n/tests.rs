@@ -617,6 +617,8 @@ fn interface_strings() -> HashSet<&'static str> {
         "Length",
         "Maximum cannot be less than Width.",
         "Select a text frame.",
+        "Select a text frame or place the cursor in text.",
+        "Close a Story Editor window before opening another.",
         "type on a path is one line of whole words, and on a closed path it can run over the first point",
         "Delete Type from Path: objects changed: {count}.",
         designcraft_engine::cmd::path_type::NOTHING_SELECTED,
