@@ -76,7 +76,7 @@ pub fn forwarded_shortcuts(app: &mut DesignApp, ctx: &egui::Context, events: Vec
 /// The Escape the craft UI runtime kept from egui for itself and no component took this pass (read last in the UI, as the
 /// runtime asks): with nothing focused and no egui widget or popup of the app's holding focus, the key stage strips Escape
 /// and routes it to the window. It does what Escape does in the app: cancels the open dialog, closes Quick Apply, leaves
-/// Presentation, and goes back to the Selection tool.
+/// Presentation, deselects the Page tool's page, and goes back to the Selection tool.
 pub fn window_escape(app: &mut DesignApp, ctx: &egui::Context) {
     use craft_ui::runtime::keys::{Intent, with_window_intents};
     if !with_window_intents(ctx, false, |window| window.take(Intent::Cancel)) {
@@ -90,8 +90,13 @@ pub fn window_escape(app: &mut DesignApp, ctx: &egui::Context) {
         app.ui.palette = None;
     } else if app.ui.screen_mode == ScreenMode::Presentation {
         let _ = app.run("view.togglePresentation", json!({}));
-    } else if !app.session.wants_text() && app.session.tool_id() != "selection" && !app.session.tool_busy() && app.ui.flyout.is_none() {
-        app.select_tool("selection");
+    } else if !app.session.wants_text() && leaves_tool(app) {
+        // The canvas doesn't see this press.
+        if holds_page(app) {
+            let _ = app.run("edit.deselectAll", json!({}));
+        } else {
+            app.select_tool("selection");
+        }
     }
 }
 
@@ -302,10 +307,21 @@ fn run_keys(app: &mut DesignApp, ctx: &egui::Context, keys: Keys, typing: bool) 
             }
         }
     }
-    // Esc with no shortcut of its own goes back to the Selection tool.
-    if keys.escape && !typing && app.session.tool_id() != "selection" && !app.session.tool_busy() && app.ui.flyout.is_none() {
+    // Esc with no shortcut of its own goes back to the Selection tool, unless it closes an egui popup or the canvas, which reads
+    // the press too, deselects the Page tool's page.
+    if keys.escape && !typing && !egui::Popup::is_any_open(ctx) && leaves_tool(app) && !holds_page(app) {
         app.select_tool("selection");
     }
+}
+
+/// Whether there is a tool for Esc to leave: one other than the Selection tool, with no gesture going on.
+fn leaves_tool(app: &DesignApp) -> bool {
+    app.session.tool_id() != "selection" && !app.session.tool_busy() && app.ui.flyout.is_none()
+}
+
+/// Whether the Page tool has a page selected on the canvas, which Esc deselects before it leaves the tool.
+fn holds_page(app: &DesignApp) -> bool {
+    app.session.tool_id() == "page" && crate::canvas::selected_page(app).is_some()
 }
 
 /// A key press Presentation takes.

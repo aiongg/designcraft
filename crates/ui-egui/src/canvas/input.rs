@@ -56,11 +56,27 @@ fn field_focused_id(ctx: &egui::Context) -> egui::Id {
     egui::Id::unique("canvas_field_focused").with(ctx.viewport_id())
 }
 
+fn popup_open_id(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique("canvas_popup_open").with(ctx.viewport_id())
+}
+
+/// Whether an egui popup (a ruler's units, a field's presets, a swatch list) was open when this frame began, or is now:
+/// this frame's Escape closes it and does nothing else.
+fn popup_takes_escape(ctx: &egui::Context) -> bool {
+    let id = popup_open_id(ctx);
+    ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) || egui::Popup::is_any_open(ctx)
+}
+
 /// Called before the panels draw. A panel field gives up focus on Enter or Tab while it draws,
 /// before the canvas: without this the canvas would take that same key for the text.
+/// An egui popup closes on Escape in the same way.
 pub fn begin_frame(ctx: &egui::Context) {
     let (id, focused) = (field_focused_id(ctx), ctx.text_edit_focused());
-    ctx.data_mut(|d| d.insert_temp(id, focused));
+    let (popup_id, popup) = (popup_open_id(ctx), egui::Popup::is_any_open(ctx));
+    ctx.data_mut(|d| {
+        d.insert_temp(id, focused);
+        d.insert_temp(popup_id, popup);
+    });
     let now = ctx.input(|i| i.modifiers);
     // The modifiers last frame ended with are the ones this frame's events began with.
     ctx.data_mut(|d| {
@@ -636,6 +652,7 @@ fn canvas_events(app: &mut DesignApp, ui: &egui::Ui, wants_text: bool, vi: desig
     // text must not delete the character before it).
     let composing_at_start = app.session.tool_composing();
     let evs = ui.input(|i| i.events.clone());
+    let popup = popup_takes_escape(ui.ctx());
     // The modifiers held at each event: they may be released later in the same frame. Shift+Space
     // needs them, and so does Paste in Place natively, where egui-winit sends a ⌘+V chord as a
     // paste without its key press (the web also gets the key press, and the shortcut table has
@@ -703,6 +720,7 @@ fn canvas_events(app: &mut DesignApp, ui: &egui::Ui, wants_text: bool, vi: desig
                     crate::menus::activate(app, id, &params);
                 }
             }
+            egui::Event::Key { key: egui::Key::Escape, .. } if popup => {}
             egui::Event::Key { key, pressed: true, modifiers, .. } => {
                 let before = table_selection(app);
                 tool_key(app, key, modifiers, vi, Some(ui.ctx()));

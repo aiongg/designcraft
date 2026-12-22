@@ -952,6 +952,68 @@ fn the_page_tool_has_its_own_control_panel() {
     assert!(h.state().app.session.doc().unwrap().doc.spreads[0].pages[0].show_parent_overlay);
 }
 
+/// In the whole window Escape takes back one thing at a time: what is open, then the page the Page tool selected, then the
+/// tool. `open` opens something with the page selected and says whether it is open.
+fn escapes_with_the_page_tool(open: Option<(fn(&mut PageWindow), fn(&PageWindow) -> bool)>) {
+    let mut app = app();
+    app.run("file.new", json!({"pages": 2, "facingPages": false})).unwrap();
+    app.session.set_tool("page");
+    let mut h = test_window::open(app, vec2(1800.0, 600.0));
+    h.state_mut().app.run("layout.selectPage", json!({"page": 1})).unwrap();
+    h.run_steps(4);
+    let escape = |h: &mut PageWindow| {
+        h.key_press(egui::Key::Escape);
+        h.run_steps(20);
+        let session = &h.state().app.session;
+        (session.tool_id().to_owned(), session.doc().unwrap().selection.page)
+    };
+    if let Some((open, is_open)) = open {
+        open(&mut h);
+        assert!(is_open(&h));
+        assert_eq!(escape(&mut h), ("page".to_owned(), Some(0)), "Escape closes what is open");
+        assert!(!is_open(&h));
+    }
+    assert_eq!(escape(&mut h), ("page".to_owned(), None), "Escape deselects the page");
+    let _ = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Liquid Page Rule:");
+    assert_eq!(escape(&mut h), ("selection".to_owned(), None), "Escape leaves the tool");
+}
+
+type PageWindow = egui_kittest::Harness<'static, test_window::Window>;
+
+#[test]
+fn escape_deselects_the_page_before_it_leaves_the_page_tool() {
+    escapes_with_the_page_tool(None);
+}
+
+#[test]
+fn escape_that_closes_a_list_of_the_page_tools_control_panel_keeps_the_page() {
+    use egui::accesskit::Role;
+    escapes_with_the_page_tool(Some((
+        |h| {
+            let at = h.get_by_role_and_label(Role::ComboBox, "Liquid Page Rule:").rect().center();
+            click_in(h, at);
+        },
+        |h| h.query_all_by_role_and_label(Role::ListBoxOption, "Re-center").any(|option| !option.accesskit_node().is_hidden()),
+    )));
+}
+
+#[test]
+fn escape_that_closes_the_ruler_menu_keeps_the_page() {
+    escapes_with_the_page_tool(Some((
+        |h| {
+            let canvas = h.state().app.canvas_rect.unwrap();
+            let pos = pos2(canvas.center().x, canvas.min.y - crate::canvas::RULER / 2.0);
+            h.hover_at(pos);
+            for pressed in [true, false] {
+                h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE });
+                h.step();
+            }
+            h.run_steps(4);
+        },
+        |h| egui::Popup::is_any_open(&h.ctx),
+    )));
+}
+
 #[test]
 fn a_narrow_window_scrolls_the_control_bar() {
     let w = 700.0;
