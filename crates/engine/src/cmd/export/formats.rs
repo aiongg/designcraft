@@ -1,6 +1,7 @@
 use super::flatten::{rasterize_where, threaded_within};
 use super::pdf::pages_param;
-use super::picture_layers::{add_warnings, with_picture_layers};
+use super::drawn_choices::{Choices, choices_on, every_choice};
+use super::picture_layers::{add_warnings, with_picture_layers, with_pictures_of, with_saved_pictures};
 use super::{Arc, Cow, EngineError, Result, Session, Value, bad, json, str_param};
 
 pub(super) fn print_booklet(s: &mut Session, p: &Value) -> Result<Value> {
@@ -111,7 +112,10 @@ fn print_booklet_impl(s: &mut Session, p: &Value, #[cfg(not(target_arch = "wasm3
         (None, false)
     };
     let opts = designcraft_pdf::BookletOptions { kind, space_between, title: None, paper };
-    let (doc, picture_warnings) = with_picture_layers(&st.doc);
+    #[cfg(target_arch = "wasm32")]
+    let dry_run = false;
+    let (doc, picture_warnings) =
+        if dry_run { (with_saved_pictures(&st.doc), Vec::new()) } else { with_picture_layers(&st.doc, None, &|| false) };
     let r = designcraft_pdf::export_booklet(&crate::cmd::interchange::with_pdf_boxes(&doc), &s.cache, &opts)
         .map_err(|e| EngineError::Other(e.to_string()))?;
     let mut warnings = r.warnings.clone();
@@ -303,6 +307,18 @@ fn eps_previews(d: &designcraft_doc::Document) -> (Cow<'_, designcraft_doc::Docu
     (out, warnings)
 }
 
+/// The layer choices of the graphics that HTML and reflowable EPUB write. They follow the content and
+/// not the pages: a graphic on the pasteboard or a nonprinting one is written, and one on a parent page only as part
+/// of an article.
+fn written_choices(d: &designcraft_doc::Document) -> Choices {
+    let mut choices = every_choice(d);
+    if !choices.is_empty() {
+        let used = designcraft_epub::used_assets(d);
+        choices.retain(|(asset, _)| used.contains(asset));
+    }
+    choices
+}
+
 pub(super) fn export_html(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
     let opts = designcraft_epub::HtmlOptions {
@@ -310,7 +326,7 @@ pub(super) fn export_html(s: &mut Session, p: &Value) -> Result<Value> {
         language: str_param(p, "language").map(str::to_string),
         generic_families: generic_families(&st.doc),
     };
-    let (pictured, picture_warnings) = with_picture_layers(&st.doc);
+    let (pictured, picture_warnings) = with_pictures_of(&st.doc, &written_choices(&st.doc), &|| false);
     let paged = with_xref_pages(&pictured, &st.doc, &s.cache);
     let (doc, mut warnings) = eps_previews(&paged);
     add_warnings(&mut warnings, picture_warnings);
@@ -346,7 +362,7 @@ pub(super) fn export_pptx(s: &mut Session, p: &Value) -> Result<Value> {
     // Object Export Options › Rasterize, and what PowerPoint has no objects for (a threaded frame,
     // or an object holding one, stays as it is: a picture of it would drop the rest of its story).
     let auto = p.get("rasterize").and_then(Value::as_bool).unwrap_or(true);
-    let (pictured, picture_warnings) = with_picture_layers(&st.doc);
+    let (pictured, picture_warnings) = with_picture_layers(&st.doc, opts.pages.as_deref(), &|| false);
     let (raster, rasterized) = rasterize_where(&pictured, &s.cache, 300.0, true, |it| {
         !threaded_within(&pictured, it, 0) && (it.export_options.rasterize || (auto && designcraft_pptx::needs_raster(&pictured, it)))
     });
@@ -500,12 +516,21 @@ pub(crate) fn epub_split_param(id: &str, doc: &designcraft_doc::Document, v: &Va
 pub(super) fn export_epub(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
     let split = p.get("split").map(|v| epub_split_param("file.exportEpub", &st.doc, v)).transpose()?;
-    let (pictured, picture_warnings) = with_picture_layers(&st.doc);
+    let fixed = p.get("fixedLayout").and_then(Value::as_bool).unwrap_or(false);
+    let want_cover = p.get("cover").and_then(Value::as_bool).unwrap_or(false);
+    let choices = if fixed {
+        choices_on(&st.doc, None)
+    } else {
+        let mut choices = written_choices(&st.doc);
+        if want_cover {
+            choices.extend(choices_on(&st.doc, Some(&[0])));
+        }
+        choices
+    };
+    let (pictured, picture_warnings) = with_pictures_of(&st.doc, &choices, &|| false);
     // Object Export Options › Rasterize: those objects go in as images.
     let (raster, _) = rasterize_where(&pictured, &s.cache, 144.0, false, |it| it.export_options.rasterize && !threaded_within(&pictured, it, 0));
     let epub_doc: &designcraft_doc::Document = raster.as_ref().unwrap_or(&pictured);
-    let fixed = p.get("fixedLayout").and_then(Value::as_bool).unwrap_or(false);
-    let want_cover = p.get("cover").and_then(Value::as_bool).unwrap_or(false);
     let mut rr = designcraft_render::Renderer::new();
     rr.threads = designcraft_render::default_threads();
     let ropts = designcraft_render::RenderOptions { printing_only: true, ..Default::default() };

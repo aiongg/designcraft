@@ -76,7 +76,7 @@ A PDF of several pages (or an .ai file of several artboards) loaded with `place.
 
 `caption: true` (or `{text, position, offset, height, style}`, as `object.caption` takes them) in `file.place`, `place.drop`, `place.grid` and `place.contactSheet` makes the captions with the pictures and answers their `captionIds`. `caption: "click"`, or `caption: true` in `place.load`, leaves each one for `place.caption {x, y}` (or `rect`); `place.cancelCaption` skips it.
 
-Each source can instead supply `base64` and `name`, including on the web. `append` queues the images after those already loaded instead of replacing them. `place.grid` consumes only the images that fit; `place.contactSheet` consumes the entire queue. Undo removes placed frames/pages together, while the cursor remains at its current position in the queue: Undo does not put a placed image back on the cursor. The UI command `app.placeDialog` takes `paths` for a File > Place of several files without the dialog.
+Each source can instead supply `base64` and `name`, including on the web. `append` queues the images after those already loaded instead of replacing them. `place.grid` consumes only the images that fit; `place.contactSheet` consumes the entire queue. Undo removes placed frames/pages together, while the cursor remains at its current position in the queue: Undo does not put a placed image back on the cursor. The UI command `app.placeDialog` takes `paths` for a File > Place of several files without the dialog. An agent's files wait behind files the person using the window has chosen and that aren't placed yet: the result then names them in `waitingFiles`, with the reason in `waitingNote`.
 
 ### Import options
 

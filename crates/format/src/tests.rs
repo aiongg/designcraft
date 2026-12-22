@@ -95,6 +95,26 @@ fn explicit_all_on_pdf_layers_require_a_capable_reader_only_when_needed() {
     assert_eq!(version(&d), 2, "legacy nonempty overrides remain readable");
 }
 
+/// That a placed PSD was chosen to show none of the layers its file hides is another thing than not knowing which.
+#[test]
+fn the_layers_chosen_to_show_survive_and_are_left_out_when_unknown() {
+    let mut d = Document::new(&NewDocument::default());
+    let psd = AssetId(d.alloc());
+    let data = AssetData::embedded(b"8BPS".to_vec());
+    d.assets.insert(
+        psd,
+        Arc::new(Asset { id: psd, name: "art.psd".into(), mime: "image/vnd.adobe.photoshop".into(), data, ..Default::default() }),
+    );
+    let id = place(&mut d, psd, 0.0);
+    for shown in [None, Some(Vec::new()), Some(vec!["Draft".to_string()])] {
+        let own = Some(designcraft_doc::OwnLayers { hidden: vec!["Logo".into()], shown });
+        d.item_mut(id).unwrap().set_own_layers(own.clone());
+        assert_eq!(load(&save(&d).unwrap()).unwrap().item(id).unwrap().own_layers(), own);
+        let stored = serde_json::to_value(d.item(id).unwrap()).unwrap();
+        assert_eq!(stored.get("psdShownLayers").is_some(), own.unwrap().shown.is_some());
+    }
+}
+
 #[test]
 fn one_version_4_reader_keeps_both_explicit_all_on_and_graphic_layer_options() {
     use designcraft_doc::{Content, GraphicLayerOptions};

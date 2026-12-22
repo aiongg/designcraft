@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use craft_psd::{LayerSpec, PixelData, PsdBuilder, PsdFile};
 use designcraft_doc::{Document, ImportOptions, Proxy};
@@ -57,46 +58,84 @@ fn drawn(d: &Document, opts: &RenderOptions) -> [u8; 3] {
     [r, g, b]
 }
 
+/// Once the canvas has drawn `d`, it shows `want`, and so does a render that waits for its images.
+fn shows(d: &Document, proxies: bool, want: [u8; 3], what: &str) {
+    let canvas = RenderOptions { defer_images: true, proxies, ..Default::default() };
+    assert_eq!(settled_colour(d, 1.0, &canvas, want), want, "{what}");
+    assert_eq!(drawn(d, &RenderOptions { defer_images: false, ..canvas }), want, "{what}, waiting for images");
+}
+
 /// A choice shows its layers and never the preview or the merged picture on the way. The merged
 /// picture shows for the choice the file was saved with, and for a file that can't be drawn from its
-/// layers, which is noted once.
+/// layers, which is noted once. So does the preview of a missing file, until that is back.
 #[test]
-fn the_canvas_draws_the_chosen_layers_or_the_saved_picture() {
+fn a_render_shows_the_chosen_layers_or_says_what_stands_in() {
     let bytes = two_layers(BLUE);
     let odd = lab(bytes.clone());
-    let at_once = RenderOptions::default();
-    for defer in [false, true] {
+    let placed = |what: &str, bytes: Option<&Vec<u8>>, hidden: Option<Vec<String>>| {
+        let path = format!("mem:/{what}.psd");
+        page(&path, linked::file(&path, bytes.cloned(), bytes.map_or(100, |b| b.len() as u64)), hidden)
+    };
+    let chosen = placed("chosen", Some(&bytes), Some(top()));
+    for defer_images in [false, true] {
         // Proxies: a preview large enough doesn't stand in for a choice.
-        let opts = RenderOptions { defer_images: defer, proxies: true, ..Default::default() };
-        let placed = |what: &str, bytes: &[u8], hidden: Option<Vec<String>>| {
-            let path = format!("mem:/{what}-{defer}.psd");
-            let data = linked::file(&path, Some(bytes.to_vec()), bytes.len() as u64);
-            page(&path, data, hidden)
-        };
-        let chosen = placed("chosen", &bytes, Some(top()));
-        let first = drawn(&chosen, &opts);
-        assert!(first != MERGED && first != PROXY, "defer {defer}: {first:?}");
-        assert_eq!(settled_colour(&chosen, 1.0, &opts, BLUE), BLUE, "defer {defer}");
-
-        let opts = RenderOptions { proxies: false, ..opts };
-        assert_eq!(settled_colour(&placed("as-saved", &bytes, Some(Vec::new())), 1.0, &opts, MERGED), MERGED, "defer {defer}: as saved");
-
-        let plain = drawn(&placed("odd-plain", &odd, None), &at_once);
-        let odd = placed("odd", &odd, Some(top()));
-        assert_eq!(settled_colour(&odd, 1.0, &opts, plain), plain, "defer {defer}: not drawn from layers");
-        let notes = take_layer_notes();
-        assert_eq!(notes, [(format!("mem:/odd-{defer}.psd"), LayerProblem::Unsupported)]);
-        assert_eq!(drawn(&odd, &opts), plain);
-        assert!(take_layer_notes().is_empty(), "told once");
-
-        let missing = page("mem:/no-such.psd", linked::file("mem:/no-such.psd", None, 100), Some(top()));
-        assert_eq!(settled_colour(&missing, 1.0, &opts, PROXY), PROXY, "defer {defer}: the preview of a missing file");
+        let first = drawn(&chosen, &RenderOptions { defer_images, proxies: true, ..Default::default() });
+        assert!(first != MERGED && first != PROXY, "defer {defer_images}: {first:?}");
     }
+    shows(&chosen, true, BLUE, "chosen");
+    shows(&placed("as-saved", Some(&bytes), Some(Vec::new())), false, MERGED, "as saved");
+
+    let plain = drawn(&placed("odd-plain", Some(&odd), None), &RenderOptions::default());
+    let odd = placed("odd", Some(&odd), Some(top()));
+    shows(&odd, false, plain, "not drawn from layers");
+    assert_eq!(take_layer_notes(), [("mem:/odd.psd".to_string(), LayerProblem::Unsupported)]);
+    assert_eq!(drawn(&odd, &RenderOptions::default()), plain);
+    assert!(take_layer_notes().is_empty(), "told once");
+
+    let missing = placed("no-such", None, Some(top()));
+    assert_eq!(drawn(&missing, &RenderOptions::default()), PROXY, "the preview of a missing file, at once");
+    shows(&missing, false, PROXY, "the preview of a missing file");
+    assert_eq!(take_layer_notes(), [("mem:/no-such.psd".to_string(), LayerProblem::Missing)]);
+    linked::put("mem:/no-such.psd", bytes);
+    designcraft_doc::asset_data::links_changed();
+    shows(&missing, false, BLUE, "the file is back");
+    assert!(take_layer_notes().is_empty());
+}
+
+/// A render that waits for its images neither waits for the turn nor draws layers: it says that they
+/// don't show, and shows them once someone else has drawn them.
+#[test]
+fn a_waiting_render_leaves_the_layers_to_others() {
+    let data = AssetData::embedded(two_layers(BLUE));
+    let d = page("waiting.psd", data.clone(), Some(top()));
+    // On a thread of its own, so that a render that does wait fails the test and doesn't hang it.
+    let rendered = || {
+        let ((done, result), d) = (std::sync::mpsc::channel(), d.clone());
+        std::thread::spawn(move || {
+            let mut r = crate::Renderer::new();
+            r.threads = 0;
+            let [red, green, blue, _] =
+                r.render_page(&d, &crate::Cache::new(), 0, 1.0, false, &RenderOptions::default()).unwrap().pixel(150, 150);
+            let _ = done.send(([red, green, blue], r.layers_not_shown().to_vec()));
+        });
+        result.recv_timeout(Duration::from_secs(60)).expect("the render waits for the turn")
+    };
+    {
+        let _another = Turn::take(&|| false).unwrap();
+        let (colour, not_shown) = rendered();
+        assert!(![BLUE, MERGED, PROXY].contains(&colour), "{colour:?}");
+        assert_eq!(not_shown, [LayersNotShown { name: "waiting.psd".into(), problem: None }]);
+    }
+    assert_ne!(rendered().0, BLUE);
+    assert!(matches!(find(&(data.key(), top())), Found::Unknown), "nothing was drawn");
+    let made = picture_layers(&data, &top(), &|| false);
+    assert!(matches!(made, PictureLayers::Drawn { .. }));
+    assert_eq!(rendered(), (BLUE, Vec::new()));
 }
 
 /// The colour an export gets.
 fn exported(data: &AssetData, hidden: &[String]) -> Option<[u8; 3]> {
-    let PictureLayers::Drawn { data, approximated: 0, unreadable: 0 } = picture_layers(data, hidden) else { return None };
+    let PictureLayers::Drawn { data, approximated: 0, unreadable: 0 } = picture_layers(data, hidden, &|| false) else { return None };
     let picture = PsdFile::from_bytes(&data.load().unwrap()).unwrap().composite_rgba8().unwrap();
     picture.data.first_chunk::<3>().copied()
 }
@@ -108,17 +147,16 @@ fn an_updated_file_is_drawn_from_its_own_layers() {
     let (old, new) = (two_layers(BLUE), two_layers(MAGENTA));
     let len = old.len() as u64;
     assert_eq!(new.len() as u64, len);
-    for defer in [false, true] {
-        let opts = RenderOptions { defer_images: defer, ..Default::default() };
-        let path = format!("mem:/updated-{defer}.psd");
-        let mut d = page(&path, linked::file(&path, Some(old.clone()), len), Some(top()));
-        assert_eq!(settled_colour(&d, 1.0, &opts, BLUE), BLUE, "defer {defer}");
-        // As a link is updated: the same asset with a new version of its bytes.
-        for asset in d.assets.values_mut() {
-            Arc::make_mut(asset).data = linked::file(&path, Some(new.clone()), len);
-        }
-        assert_eq!(settled_colour(&d, 1.0, &opts, MAGENTA), MAGENTA, "defer {defer}: after the update");
+    let path = "mem:/updated.psd";
+    let mut d = page(path, linked::file(path, Some(old.clone()), len), Some(top()));
+    shows(&d, false, BLUE, "as placed");
+    // As a link is updated: the same asset with a new version of its bytes.
+    for asset in d.assets.values_mut() {
+        Arc::make_mut(asset).data = linked::file(path, Some(new.clone()), len);
     }
+    let first = drawn(&d, &RenderOptions::default());
+    assert!(![BLUE, MERGED].contains(&first), "before the new file is drawn: {first:?}");
+    shows(&d, false, MAGENTA, "after the update");
 
     let data = linked::file("mem:/rewritten.psd", Some(old), len);
     assert_eq!(exported(&data, &top()), Some(BLUE));
@@ -127,23 +165,56 @@ fn an_updated_file_is_drawn_from_its_own_layers() {
     assert_eq!(exported(&data, &top()), Some(MAGENTA));
 }
 
-/// An export uses what the canvas has, and tries again where the canvas ran out of time.
+/// An export uses what the canvas has, and tries again where the canvas ran out of time, but not where
+/// an export did.
 #[test]
 fn an_export_shares_the_copies_of_the_canvas() {
+    let export = |data: &AssetData, hidden: &[String]| picture_layers(data, hidden, &|| false);
     let bytes = Arc::new(two_layers(BLUE));
     let data = AssetData::embedded(Arc::clone(&bytes));
     let key = || (data.key(), top());
-    remember(key(), job_key(bytes.as_slice()), Err(NoVariant::Stored(LayerProblem::TooLong)));
+    let gave_up = |after| remember(key(), job_key(bytes.as_slice()), Err(NoVariant::TooLong(after)));
+    gave_up(EXPORT_LIMIT);
+    assert!(matches!(export(&data, &top()), PictureLayers::Stored(LayerProblem::TooLong)));
+    gave_up(SCREEN_LIMIT);
     assert_eq!(exported(&data, &top()), Some(BLUE));
     let Found::Ready(copy, _) = find(&key()) else { panic!("the copy is remembered") };
-    let PictureLayers::Drawn { data: again, .. } = picture_layers(&data, &top()) else { panic!("drawn") };
+    let PictureLayers::Drawn { data: again, .. } = export(&data, &top()) else { panic!("drawn") };
     assert_eq!(again.key(), copy.key());
 
     let odd = AssetData::embedded(lab(two_layers(BLUE)));
-    assert!(matches!(picture_layers(&odd, &top()), PictureLayers::Stored(LayerProblem::Unsupported)));
+    assert!(matches!(export(&odd, &top()), PictureLayers::Stored(LayerProblem::Unsupported)));
     for (data, hidden) in [(&data, Vec::new()), (&AssetData::embedded(png_bytes(4, 4, [0; 4])), top())] {
-        assert!(matches!(picture_layers(data, &hidden), PictureLayers::AsSaved));
+        assert!(matches!(export(data, &hidden), PictureLayers::AsSaved));
     }
+    let missing = linked::file("mem:/not-exported.psd", None, 100);
+    assert!(matches!(export(&missing, &top()), PictureLayers::Stored(LayerProblem::Missing)));
+}
+
+/// An export that waits for its turn can be stopped, which says nothing of the picture, and takes what
+/// the drawing before it found for the same choice.
+#[test]
+fn an_export_looks_again_once_it_has_the_turn() {
+    let bytes = Arc::new(two_layers(BLUE));
+    let data = AssetData::embedded(Arc::clone(&bytes));
+    let key = || (data.key(), top());
+    let turn = Turn::take(&|| false).unwrap();
+    assert!(matches!(picture_layers(&data, &top(), &|| true), PictureLayers::Cancelled));
+    assert!(matches!(find(&key()), Found::Unknown));
+    let waits = AtomicBool::new(false);
+    let ask = || {
+        waits.store(true, Ordering::Release);
+        false
+    };
+    std::thread::scope(|s| {
+        let second = s.spawn(|| picture_layers(&data, &top(), &ask));
+        while !waits.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        remember(key(), job_key(bytes.as_slice()), Err(NoVariant::Stored(LayerProblem::Damaged)));
+        drop(turn);
+        assert!(matches!(second.join().unwrap(), PictureLayers::Stored(LayerProblem::Damaged)), "not drawn again");
+    });
 }
 
 /// A preview that isn't wanted any more ends, also while it waits for its turn, and is told from one
@@ -169,9 +240,9 @@ fn a_drawing_that_ends_early_shows_the_saved_picture_and_gives_its_turn_back() {
     let (_, problem, cancelled) = preview(&lab(bytes.clone()), &|| false);
     assert_eq!((problem, cancelled), (Some(LayerProblem::Unsupported), false));
 
-    let limited = |limit: Duration, stop: &dyn Fn() -> bool| draw(|| LayeredPicture::read(&bytes), &top(), limit, stop).map(|_| ()).err();
+    let limited = |limit: Duration, stop: &dyn Fn() -> bool| draw(|| LayeredPicture::read(&bytes), &top(), limit, stop, || true).0.err();
     let stored = |problem| Some(Undrawn::No(NoVariant::Stored(problem)));
-    assert_eq!(limited(Duration::ZERO, &|| false), stored(LayerProblem::TooLong));
+    assert_eq!(limited(Duration::ZERO, &|| false), Some(Undrawn::No(NoVariant::TooLong(Duration::ZERO))));
     asked.set(0);
     let fault = || {
         assert!(ask() < 3, "a fault while drawing");

@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use designcraft_doc::{AssetData, SourceKey, WeakAssetData};
 
@@ -271,6 +272,20 @@ pub(crate) enum NoVariant {
     AsSaved,
     /// The PSD can't be drawn from its layers: the picture saved in it stands in.
     Stored(LayerProblem),
+    /// Drawing the PSD's layers was stopped after this long, and the picture saved in it stands in.
+    /// Whoever can wait longer tries again.
+    TooLong(Duration),
+}
+
+impl NoVariant {
+    /// Why the picture saved in the file is shown for the layers chosen.
+    pub(crate) fn problem(self) -> Option<LayerProblem> {
+        match self {
+            NoVariant::Failed | NoVariant::AsSaved => None,
+            NoVariant::Stored(problem) => Some(problem),
+            NoVariant::TooLong(_) => Some(LayerProblem::TooLong),
+        }
+    }
 }
 
 /// How many layers of a PSD a variant doesn't draw exactly, and how many it leaves out as damaged.
@@ -292,6 +307,8 @@ struct Known {
     /// apart.
     source: u64,
     variant: Variant,
+    /// When it was found, by [`Variants::clock`].
+    stamp: u64,
 }
 
 /// Shared copies of layer variants (by source and hidden set). They are only ever here: no document,
@@ -303,6 +320,8 @@ struct Known {
 #[derive(Default)]
 struct Variants {
     known: HashMap<Key, Known>,
+    /// Advances with each key found.
+    clock: u64,
     /// Variants kept alive, oldest first.
     keep: VecDeque<AssetData>,
     /// Their bytes.
@@ -331,7 +350,14 @@ impl Variants {
         }
     }
 
-    /// Forget variants nothing holds and nothing decoded is cached of.
+    fn insert(&mut self, key: Key, source: u64, variant: Variant) {
+        self.clock = self.clock.saturating_add(1);
+        self.known.insert(key, Known { source, variant, stamp: self.clock });
+        self.forget();
+    }
+
+    /// Forget variants nothing holds and nothing decoded is cached of. The keys found last are never
+    /// forgotten for want of a variant: a frame that draws them would look for them again each time.
     fn forget(&mut self) {
         if self.known.len() <= 4 * KEEP {
             return;
@@ -342,10 +368,18 @@ impl Variants {
         });
         // What has no variant can be found again; a hostile run of hidden sets doesn't grow this.
         if self.known.len() > 4 * KEEP {
-            self.known.retain(|_, known| matches!(known.variant, Variant::Made(..)));
+            let without = self.known.values().filter(|known| matches!(known.variant, Variant::No(_)));
+            let mut without: Vec<u64> = without.map(|known| known.stamp).collect();
+            without.sort_unstable();
+            if let Some(newest_forgotten) = without.len().checked_sub(KEEP + 1).and_then(|at| without.get(at).copied()) {
+                self.known.retain(|_, known| matches!(known.variant, Variant::Made(..)) || known.stamp > newest_forgotten);
+            }
         }
         if self.known.len() > 4 * KEEP {
-            self.known.retain(|_, known| matches!(&known.variant, Variant::Made(weak, _) if weak.upgrade().is_some()));
+            self.known.retain(|_, known| match &known.variant {
+                Variant::No(_) => true,
+                Variant::Made(weak, _) => weak.upgrade().is_some(),
+            });
         }
     }
 }
@@ -397,8 +431,7 @@ pub(crate) fn remember(key: Key, source: u64, made: Result<(Vec<u8>, Inexact), N
             }
             Err(why) => (Variant::No(why), Found::No(why)),
         };
-        v.known.insert(key, Known { source, variant });
-        v.forget();
+        v.insert(key, source, variant);
         found
     })
 }
@@ -535,6 +568,24 @@ pub(crate) mod tests {
         let huge = AssetData::embedded(vec![0u8; (KEEP_BYTES + 1) as usize]);
         v.keep(huge.clone());
         assert_eq!(v.keep.iter().map(AssetData::key).collect::<Vec<_>>(), [huge.key()], "kept whatever its size while newest");
+    }
+
+    /// However many variants are in use, what was just found to have none stays known, with those found
+    /// a little before it: forgotten, a frame that draws them would look for them again and again.
+    #[test]
+    fn a_key_without_a_variant_stays_known_beside_many_in_use() {
+        let mut v = Variants::default();
+        let source = SourceKey::fresh();
+        let key = |name: String| (source, vec![name]);
+        let held: Vec<AssetData> = (0..=4 * KEEP).map(|_| AssetData::embedded(vec![0])).collect();
+        for (i, made) in held.iter().enumerate() {
+            v.insert(key(format!("made {i}")), 0, Variant::Made(made.downgrade(), Inexact::default()));
+        }
+        for i in 0..1000 {
+            v.insert(key(format!("none {i}")), 0, Variant::No(NoVariant::Failed));
+            assert!(v.known.contains_key(&key(format!("none {i}"))) && v.known.contains_key(&key(format!("none {}", i.max(1) - 1))), "{i}");
+        }
+        assert!(v.known.len() <= held.len() + KEEP, "the others are forgotten");
     }
 
     /// A frame that doesn't wait reads no linked file: the variant is made in the background. A

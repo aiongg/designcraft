@@ -389,7 +389,7 @@ Use `execute` with `object.fit` to fit a selected graphic frame (or pass `ids`):
 | `new_document` | `file.new` (preset, intent, units [ruler units only], width, height, pages, startPage, facingPages, binding, columns, gutter, margins, bleed, slug, title, primaryTextFrame — all sizes in pt) or `sample: true` |
 | `open_document` / `save_document` | Native `.designcraft` files |
 | `place_image` | Image from `path` or `base64` into `frame`, the one selected frame (not with `replace: false`), or a new frame at x, y, width |
-| `render_page` | Render a page → MCP image content (PNG, base64); optional `path` to also save it |
+| `render_page` | Render a page → MCP image content (PNG, base64); optional `path` to also save it. `warnings` beside the size name what is not drawn as chosen, such as the layers of a placed PSD |
 | `export_png` | Write a page as PNG (or JPEG by extension) |
 | `screenshot` | Whole app window → image content (connected only; with `path` the PNG is also kept there; without it the image comes back in the reply, or, where the app can't send it inline, goes through a private temporary file that is read back and then removed, ignoring a failed removal) |
 | `agent_folders` | Where this session opens and saves files: `read_folder` and `write_folder`, or `unrestricted` for a session without folders |

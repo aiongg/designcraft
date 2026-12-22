@@ -424,6 +424,75 @@ fn a_psd_keeps_the_layers_chosen_as_a_pdf_does() {
     }
 }
 
+/// Logo, with Sketch hidden, and the version of it with two more hidden layers, one of which the first showed.
+fn working_files() -> (Vec<u8>, Vec<u8>) {
+    let hidden = |name| Made { visible: false, ..Made::new(name) };
+    let first = psd(&[Made::new("Logo"), hidden("Sketch"), Made::new("Art"), Made::new("Paper")]);
+    (first, psd(&[hidden("Draft"), Made::new("Logo"), hidden("Sketch"), hidden("Art"), Made::new("Paper")]))
+}
+
+/// A choice that hides Logo and shows Sketch.
+fn sketch_for_logo() -> Value {
+    json!({"layers": [{"name": "Logo", "visible": false}, {"name": "Sketch", "visible": true}]})
+}
+
+/// A new version of a PSD hides layers that nobody chose to show: they stay hidden and are named, once. The layer chosen to
+/// show shows. A document that doesn't say which layers were chosen to show shows them all.
+#[test]
+fn layers_a_new_version_hides_stay_hidden() {
+    let (first, second) = working_files();
+    for known in [true, false] {
+        let dir = TempDir::new(&format!("psd-draft-{known}"));
+        let mut s = session();
+        let (id, _) = place(&mut s, &write(&dir, "a.psd", &first), 0, sketch_for_logo());
+        assert_eq!(item(&s, id).psd_shown_layers.as_deref(), Some(["Sketch".to_string()].as_slice()));
+        if !known {
+            s.edit(|d, _| {
+                d.item_mut(id).unwrap().psd_shown_layers = None;
+                Ok(())
+            })
+            .unwrap();
+        }
+        let copy = copy(&mut s, id);
+        write(&dir, "a.psd", &second);
+        let r = s.execute("links.update", &json!({})).unwrap();
+        let hidden: &[&str] = if known { &["Logo", "Draft", "Art"] } else { &["Logo"] };
+        assert_eq!(item(&s, id).pdf_hidden_layers, hidden);
+        assert_eq!(item(&s, copy).pdf_hidden_layers, hidden);
+        let warnings = r["warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), usize::from(known), "{r}");
+        assert!(warnings.iter().all(|w| w.as_str().unwrap().contains("a.psd") && w.as_str().unwrap().contains("Draft")), "{r}");
+    }
+}
+
+/// The same for Relink, of a graphic and of one placement; a relink that chooses the layers itself has nothing to warn of.
+#[test]
+fn layers_the_file_of_a_relink_hides_stay_hidden() {
+    let (first, second) = working_files();
+    let dir = TempDir::new("psd-relink-draft");
+    let mut s = session();
+    let (id, asset) = place(&mut s, &write(&dir, "a.psd", &first), 0, sketch_for_logo());
+    let path = write(&dir, "b.psd", &second).to_string_lossy().into_owned();
+    let base64 = super::super::file::base64_encode(&second);
+    for (command, mut params) in [
+        ("links.relink", json!({"asset": asset.0, "path": path})),
+        ("links.relink", json!({"item": id.0, "path": path})),
+        ("links.relinkFiles", json!({"asset": asset.0, "files": [{"name": "b.psd", "base64": base64}]})),
+    ] {
+        for chooses in [false, true] {
+            if chooses {
+                params["import"] = json!({"layers": [{"name": "Draft", "visible": true}]});
+            }
+            let r = s.execute(command, &params).unwrap();
+            let hidden: &[&str] = if chooses { &["Logo", "Art"] } else { &["Logo", "Draft", "Art"] };
+            assert_eq!(item(&s, id).pdf_hidden_layers, hidden, "{command}");
+            let warned = r["warnings"].as_array().map_or(0, Vec::len);
+            assert_eq!(warned, usize::from(!chooses), "{command}: {r}");
+            s.execute("edit.undo", &json!({})).unwrap();
+        }
+    }
+}
+
 /// A page that is gone from one file doesn't stop the others from updating.
 #[test]
 fn a_vanished_page_is_told_and_the_others_update() {

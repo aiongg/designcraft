@@ -194,7 +194,7 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
     let mut warnings = crate::cmd::preflight::overset_warnings(s, Some(&shown));
     warnings.extend(crate::cmd::preflight::missing_glyph_warnings(s, Some(&shown)));
 
-    let (doc, picture_warnings) = super::picture_layers::with_picture_layers(&st.doc);
+    let (doc, picture_warnings) = super::picture_layers::with_picture_layers(&st.doc, Some(&shown), &|| false);
     warnings.extend(picture_warnings);
 
     let mut renderer = designcraft_render::Renderer::new();

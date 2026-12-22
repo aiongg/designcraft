@@ -397,7 +397,7 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
                 None => Err("app.placeDialog: every entry of paths must be a string".into()),
                 Some(paths) => match <[String; 1]>::try_from(paths) {
                     Ok([path]) => app.open_picked("place", path),
-                    Err(paths) => app.place_paths(paths).map(|()| Value::Null),
+                    Err(paths) => app.place_paths(paths),
                 },
             },
             (None, None) => app.pick_and_open("place"),

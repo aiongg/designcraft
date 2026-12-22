@@ -17,6 +17,10 @@ pub(super) const CANT_OPEN: &str = "Can't Open the File";
 const CANT_OPEN_OR_PLACE: &str = "Can't Open or Place Some Files";
 /// The alert of what a placed file could not keep.
 const IMPORT_WARNINGS: &str = "Import Warnings";
+/// The key of a result with the names of an agent's files that are still to be placed ([`DesignApp::run_imports`]).
+const WAITING_FILES: &str = "waitingFiles";
+/// What such a result says of them.
+const WAITING_NOTE: &str = "The person using the window chose other files first: these are placed after them, once no dialog is open.";
 /// The dialog field that names the job a dialog belongs to ([`ImportQueue::owns`]).
 pub(crate) const JOB: &str = "job";
 
@@ -234,12 +238,12 @@ impl DesignApp {
     /// after what it holds; one file alone goes where [`Self::place_path`] puts it. Images in a row load together. A file
     /// that can't be placed is left out: an alert names each with the reason once the rest is placed. With no file placed
     /// that is the error returned, so automation doesn't carry on as if the batch had loaded. A dialog that is open
-    /// already stops the batch.
-    pub(crate) fn place_paths(&mut self, paths: Vec<String>) -> Result<(), String> {
+    /// already stops the batch. The result is null, or names the files still to be placed.
+    pub(crate) fn place_paths(&mut self, paths: Vec<String>) -> Result<Value, String> {
         self.place_batch(paths, self.ui.place_options.show_import_options)
     }
 
-    fn place_batch(&mut self, paths: Vec<String>, ask: bool) -> Result<(), String> {
+    fn place_batch(&mut self, paths: Vec<String>, ask: bool) -> Result<Value, String> {
         self.settle_imports();
         let several = paths.len() > 1;
         let append = several || self.session.loaded.is_some() || self.imports.asking.is_some();
@@ -249,14 +253,14 @@ impl DesignApp {
             let file = Incoming::Place { path, append, frame: None, cursor };
             Entry { file, document, roots: roots.clone(), ask, hold: several, over_dialog: false }
         }));
-        self.run_imports().map(|_| ())
+        self.run_imports().map(|done| if done.get(WAITING_FILES).is_some() { done } else { Value::Null })
     }
 
     /// File › Place with Import Options… of the files at `paths`: File › Place with Show Import Options on this once.
     pub(crate) fn place_with_options(&mut self, paths: Vec<String>) -> Result<Value, String> {
         match paths.as_slice() {
             [path] => self.place_one(path, false, None, true),
-            _ => self.place_batch(paths, true).map(|()| Value::Null),
+            _ => self.place_batch(paths, true),
         }
     }
 
@@ -332,9 +336,11 @@ impl DesignApp {
         let _ = self.run_imports();
     }
 
-    /// Goes on with the files of the person at the keyboard that an agent's request got to ([`Self::run_imports`]).
+    /// Goes on with the files of the person at the keyboard that an agent's request got to ([`Self::run_imports`]). An open
+    /// dialog would refuse them, so they wait until it closes.
     pub(super) fn resume_imports(&mut self) {
-        if self.imports.asking.is_none() && !self.imports.waiting.is_empty() && file_access::current().is_none() {
+        let idle = self.imports.asking.is_none() && self.ui.dialog.is_none();
+        if idle && !self.imports.waiting.is_empty() && file_access::current().is_none() {
             // What failed is in the status line or an alert.
             let _ = self.run_imports();
         }
@@ -342,25 +348,24 @@ impl DesignApp {
 
     /// Handles the waiting files until one opens its import options or none is left. An agent's request, such as the OK of
     /// the dialog before them, stops at a file the person at the keyboard named: its folders would refuse that file, and
-    /// lifting them would read it for the agent. It goes on once the request has ended. The result is the last file's, or
-    /// the first error; with nothing but files left out, their reasons.
+    /// lifting them would read it for the agent. It goes on once the request has ended ([`Self::resume_imports`]). The
+    /// result names the agent's own files that wait behind one of the person's. Else the result is the last file's, or the
+    /// first error; with nothing but files left out, their reasons.
     pub(crate) fn run_imports(&mut self) -> Result<Value, String> {
         let mut last = Value::Null;
         let mut failed: Option<String> = None;
         while self.imports.asking.is_none()
             && let Some(entry) = self.imports.waiting.pop_front()
         {
+            if entry.roots.is_none() && file_access::current().is_some() {
+                self.imports.waiting.push_front(entry);
+                self.look_again();
+                return failed.map_or_else(|| Ok(self.agents_waiting().unwrap_or(last)), Err);
+            }
             if self.ui.dialog.is_some() && !entry.over_dialog {
                 self.imports.waiting.push_front(entry);
                 self.refuse_waiting();
                 break;
-            }
-            if entry.roots.is_none() && file_access::current().is_some() {
-                self.imports.waiting.push_front(entry);
-                if let Some(ctx) = &self.egui_ctx {
-                    ctx.request_repaint();
-                }
-                return failed.map_or(Ok(last), Err);
             }
             let name = entry.name();
             let delivered = matches!(entry.file, Incoming::Delivered { .. });
@@ -392,8 +397,10 @@ impl DesignApp {
                 }
             }
         }
-        if self.imports.asking.is_some() {
-            return Ok(last);
+        if let Some(asking) = &self.imports.asking {
+            // The person's own dialog; that of an agent's file says itself what the files after it wait for.
+            let persons = asking.roots.is_none();
+            return Ok(self.agents_waiting().filter(|_| persons).unwrap_or(last));
         }
         let nothing_placed = std::mem::take(&mut self.imports.placed) == 0;
         let refused = std::mem::take(&mut self.imports.refused);
@@ -404,6 +411,21 @@ impl DesignApp {
             None if nothing_placed && !refused.is_empty() => Err(refused.into_iter().map(|(_, reason)| reason).collect::<Vec<_>>().join("\n")),
             None => Ok(last),
         }
+    }
+
+    /// Has the window go on with the files waiting in its next frame.
+    fn look_again(&self) {
+        if let Some(ctx) = self.egui_ctx.as_ref().filter(|_| !self.imports.waiting.is_empty()) {
+            ctx.request_repaint();
+        }
+    }
+
+    /// The result that names the files the agent of this request has waiting; `None` without any.
+    fn agents_waiting(&self) -> Option<Value> {
+        let own = file_access::current()?;
+        let names: Vec<String> =
+            self.imports.waiting.iter().filter(|entry| entry.roots.as_ref().is_some_and(|roots| Arc::ptr_eq(roots, &own))).map(Entry::name).collect();
+        (!names.is_empty()).then(|| json!({WAITING_FILES: names, "waitingNote": WAITING_NOTE}))
     }
 
     /// The alert for the files left out (`refused`) and the `warnings` about the others, or the status line
@@ -467,9 +489,13 @@ impl DesignApp {
         }
     }
 
-    /// Lets the waiting files go, with why in the status line: a dialog is open.
+    /// Lets the waiting files go, with why in the status line: a dialog is open. An agent's request leaves those of the
+    /// person at the keyboard waiting.
     fn refuse_waiting(&mut self) {
-        let waiting = std::mem::take(&mut self.imports.waiting);
+        let agent = file_access::current().is_some();
+        let (waiting, kept): (VecDeque<Entry>, VecDeque<Entry>) =
+            std::mem::take(&mut self.imports.waiting).into_iter().partition(|entry| !agent || entry.roots.is_some());
+        self.imports.waiting = kept;
         let images = waiting.iter().filter(|entry| entry.delivers_image()).count();
         for entry in waiting {
             let lang = &self.ui.language;
@@ -757,10 +783,17 @@ impl DesignApp {
     }
 
     /// After a file asked about is `placed`: the files that waited for it. The error of one that can't be placed is
-    /// returned, so automation doesn't carry on as if all had loaded.
-    pub(crate) fn go_on(&mut self, placed: Value) -> Result<Value, String> {
+    /// returned, so automation doesn't carry on as if all had loaded; the result names an agent's files still to be placed.
+    pub(crate) fn go_on(&mut self, mut placed: Value) -> Result<Value, String> {
         self.import_preview = None;
-        self.run_imports()?;
+        let rest = self.run_imports()?;
+        if rest.get(WAITING_FILES).is_some() {
+            if placed.is_object() {
+                merge(&mut placed, rest);
+            } else {
+                placed = rest;
+            }
+        }
         Ok(placed)
     }
 
@@ -770,8 +803,9 @@ impl DesignApp {
     pub(crate) fn go_on_without(&mut self, error: String) -> Result<Value, String> {
         self.import_preview = None;
         let alert = self.ui.dialog.as_ref().is_some_and(|d| d.id == "alert");
-        let held = self.imports.asking.take().filter(|asking| alert && (asking.hold || !self.imports.waiting.is_empty()));
-        if let Some(asking) = held {
+        // A dialog no file of the queue opened: the files waiting have nothing to do with it.
+        let Some(asking) = self.imports.asking.take() else { return Err(error) };
+        if alert && (asking.hold || !self.imports.waiting.is_empty()) {
             self.ui.dialog = None;
             self.leave_out(CANT_PLACE, &error, Some(&asking.source.name()));
             // A file after it that can't be placed is named with it.
@@ -783,7 +817,7 @@ impl DesignApp {
     }
 
     /// Cancel of the dialog `d`: a file's import options skip that file, and the files after it go on. Any other dialog
-    /// has nothing waiting on it.
+    /// is [`Self::other_dialog_closed`].
     pub(crate) fn import_dialog_cancelled(&mut self, d: Option<&dialogs::Dialog>) {
         if d.is_some_and(|d| self.imports.owns(d)) {
             self.imports.asking = None;
@@ -791,8 +825,18 @@ impl DesignApp {
             // A file after it that can't be placed has shown its alert.
             let _ = self.run_imports();
         } else {
+            self.other_dialog_closed();
+        }
+    }
+
+    /// A dialog that no file of the queue opened closes, or takes the place of the one that is open. A queue that waits
+    /// for import options has lost their dialog to it, and ends. Files that wait for the window go on once no dialog is
+    /// open.
+    pub(crate) fn other_dialog_closed(&mut self) {
+        if self.imports.asking.is_some() {
             self.end_imports();
         }
+        self.look_again();
     }
 
     /// Whether `d` is the dialog a waiting file opened.

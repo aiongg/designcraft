@@ -64,7 +64,7 @@ are not checked; the package it writes is), as is input it queues that would, an
 | `ui.resize`, `ui.focus` | | Window control |
 | `ui.screenshot` | `{path?, inline?}` | PNG of the whole window, written to `path`; with `inline: true` and no `path`, in the reply as `pngBase64` |
 | `agent.folders` | — | The folders this channel's requests may open and save files in: `read_folder`, `write_folder` (on `--control`: `unrestricted: true`) |
-| `ui.render` | `{path?, page?, scale?, bleed?}` | Render a document page headlessly (PNG; base64 if no path); without a canvas, document mode defaults to page 0; parent editing mode requires an explicit 0-based `page` |
+| `ui.render` | `{path?, page?, scale?, bleed?}` | Render a document page headlessly (PNG; base64 if no path); without a canvas, document mode defaults to page 0; parent editing mode requires an explicit 0-based `page`. It doesn't wait for the layers chosen for a placed PSD to be drawn: `warnings`, when there are any, name each PSD that doesn't show them, with the reason ([placed-psd-layers.md](placed-psd-layers.md)) |
 | `app.open` / `app.save` / `app.export` | | Files |
 | `app.quit` | | Quit without asking about unsaved changes (the `app.quit` command, like ⌘Q, asks) |
 

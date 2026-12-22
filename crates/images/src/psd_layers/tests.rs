@@ -199,6 +199,16 @@ fn hostile_files_are_refused() {
     assert_eq!(one(many(), vec![0; MAX_COMP_BLOCK + 1]), Err(LayerProblem::TooLarge), "one layer's settings");
     assert_eq!(one(Some(ImageResource::new(COMP_LIST, vec![0; MAX_COMP_BLOCK + 1])), Vec::new()), Err(LayerProblem::TooLarge), "the list");
 
+    let listed = |layers: usize, comps: i32| {
+        let mut b = PsdBuilder::new(2, 1).resource(comp_list((0..comps).map(|id| comp(id, 1)).collect()));
+        for _ in 0..layers {
+            b.push_layer(LayerSpec::new("a", 0, 0, 0, 0, PixelData::Rgba8(Vec::new())));
+        }
+        read(&b.to_bytes().unwrap()).comps().map(|comps| comps.len())
+    };
+    assert_eq!(listed(1_000, 20), Ok(20));
+    assert_eq!(listed(1_100, 1_000), Err(LayerProblem::TooLarge), "layers times comps");
+
     let nested = |groups: usize, layers: usize| {
         let mut b = PsdBuilder::new(2, 1);
         for _ in 0..groups {

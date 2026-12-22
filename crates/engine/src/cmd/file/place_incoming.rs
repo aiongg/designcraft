@@ -79,7 +79,7 @@ pub(super) fn read_pages(source: Source, p: &Value, import: Option<&ImportParam>
     if let Some(import) = import {
         import.apply(&mut asset);
         choices.layers_chosen = import.chooses_layers();
-        choices.hidden_layers = import.hidden_layers(&bytes)?;
+        choices.layers = import.own_layers(&bytes)?;
         if let Some(clip) = import.clip() {
             match clip_source::build(&bytes, whole, clip) {
                 Ok(clip) => choices.clip = clip.map(Arc::new),

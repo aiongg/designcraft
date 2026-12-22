@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use designcraft_doc::{AssetId, ClippingPath, Content, Document, Item, ItemId};
+use designcraft_doc::{AssetId, ClippingPath, Content, Document, Item, ItemId, OwnLayers};
 use designcraft_tools::{LoadedCursor, LoadedKind};
 
 use crate::cmd::LayoutSource;
@@ -21,8 +21,8 @@ pub const NAMED_STEPS: [&str; 4] = [STEP_PLACE, STEP_REPLACE, "Place Caption", "
 /// What Import Options chose for a placement rather than for its file: every item made from the loaded graphic gets it.
 #[derive(Clone, Debug, Default)]
 pub struct PlacementChoices {
-    /// The layers not shown ([`Item::pdf_hidden_layers`]); `None` shows them as the file does.
-    pub hidden_layers: Option<Vec<String>>,
+    /// The layers shown and hidden; `None` shows them as the file does.
+    pub layers: Option<OwnLayers>,
     /// The layers were chosen, though it be to show them as the file does: a frame the graphic goes into gives up the
     /// choice made for its old picture.
     pub layers_chosen: bool,
@@ -32,9 +32,8 @@ pub struct PlacementChoices {
 impl PlacementChoices {
     /// Gives `item`, which shows the graphic, these choices.
     pub(crate) fn give(&self, item: &mut Item) {
-        if self.layers_chosen || self.hidden_layers.is_some() {
-            item.pdf_layer_override = self.hidden_layers.is_some();
-            item.pdf_hidden_layers = self.hidden_layers.clone().unwrap_or_default();
+        if self.layers_chosen || self.layers.is_some() {
+            item.set_own_layers(self.layers.clone());
         }
         if let Content::Graphic(graphic) = &mut item.content {
             if self.layers_chosen {

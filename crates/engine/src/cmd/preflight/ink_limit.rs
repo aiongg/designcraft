@@ -23,7 +23,7 @@ pub(super) const DPI: f32 = 72.0;
 pub(super) fn check(d: &Document, cache: &Cache, limit: f32) -> Result<Vec<Issue>> {
     let mut out = Vec::new();
     // Once, for every spread.
-    let (pictured, _) = crate::cmd::with_picture_layers(d);
+    let (pictured, _) = crate::cmd::with_picture_layers(d, None, &|| false);
     let d: &Document = &pictured;
     for si in 0..d.spreads.len() {
         let Some(sp) = d.spreads.get(si) else { continue };

@@ -1,6 +1,7 @@
 //! Another layout document read for its pages: File › Place puts them on the page, Import Options shows them and
 //! `import.inspect` lists them.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -10,6 +11,7 @@ use designcraft_doc::{Document, ItemId, ListType, SpreadRef, Storage, Story};
 use designcraft_geom::Point;
 use designcraft_render::{RenderOptions, Rendered, Renderer};
 
+use super::export::{choices_shown, with_pictures_of};
 use super::file_kind::FileKind;
 use super::interchange::{LinkedFiles, ReadLayout, StoryWarnings, read_layout};
 use super::native_links;
@@ -91,8 +93,10 @@ impl LayoutSource {
     }
 
     /// Page `page` (from 0) as it is placed, on white, at most `max_side` pixels on its longer side. Linked pictures show
-    /// their proxies where those are large enough. The error says in English why there is no preview.
-    pub fn preview(&self, page: u32, max_side: u32) -> std::result::Result<Rendered, String> {
+    /// their proxies where those are large enough. The layers chosen for a PSD are drawn for it, which can take long: call
+    /// it on a thread of its own, and have `stop` say when the picture isn't wanted any more. A browser has no such
+    /// thread and doesn't draw them. The error says in English why there is no preview.
+    pub fn preview(&self, page: u32, max_side: u32, stop: &dyn Fn() -> bool) -> std::result::Result<Rendered, String> {
         let gone = || "the document has no such page".to_string();
         let index = page as usize;
         let (si, pi) = self.document.page_loc(index).ok_or_else(gone)?;
@@ -110,7 +114,16 @@ impl LayoutSource {
         }
         let scale = f64::from(max_side.clamp(1, MAX_PREVIEW_SIDE)) / side;
         let options = RenderOptions { hidden, proxies: true, ..Default::default() };
-        Renderer::new().render_page(&d, &self.cache, index, scale, false, &options).ok_or_else(|| "the page can't be drawn".into())
+        // What doesn't print is placed too, so the preview shows it.
+        let pictured = if cfg!(target_arch = "wasm32") {
+            Cow::Borrowed(&d)
+        } else {
+            with_pictures_of(&d, &choices_shown(&d, Some(&[index]), false), stop).0
+        };
+        if stop() {
+            return Err("the preview isn't wanted any more".into());
+        }
+        Renderer::new().render_page(&pictured, &self.cache, index, scale, false, &options).ok_or_else(|| "the page can't be drawn".into())
     }
 
     /// Where the top left of page `page` (from 0) is on its spread.

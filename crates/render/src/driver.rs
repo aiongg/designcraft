@@ -3,8 +3,8 @@ use super::decode::now;
 use super::draw::wanted_images;
 use super::types::{Frame, FrameStats, MAX_PAGE_PIXELS, MAX_SIDE, Placed, RenderOptions, Rendered, default_threads};
 use super::{
-    Affine, Cache, Document, HashMap, PageSide, Rect, RenderContext, Renderer, Resources, SpreadRef, Vec2, blendspace, images, kurbo, peniko, text,
-    vello_cpu,
+    Affine, Cache, Document, HashMap, LayersNotShown, PageSide, Rect, RenderContext, Renderer, Resources, SpreadRef, Vec2, blendspace, images, kurbo,
+    peniko, picture_layers, text, vello_cpu,
 };
 
 impl Renderer {
@@ -18,6 +18,7 @@ impl Renderer {
             cmyk_view: None,
             cmyk_ran: false,
             images_pending: false,
+            layers_not_shown: Vec::new(),
             kept: Default::default(),
             bare: false,
             proxy: None,
@@ -48,6 +49,11 @@ impl Renderer {
         self.images_pending
     }
 
+    /// The placed PSDs the last render drew without the layers chosen for them.
+    pub fn layers_not_shown(&self) -> &[LayersNotShown] {
+        &self.layers_not_shown
+    }
+
     /// Number of text frames whose glyph paths are cached.
     pub fn cached_frames(&self) -> usize {
         self.glyphs.len()
@@ -65,8 +71,9 @@ impl Renderer {
         self.kept.begin(doc);
         // A render that panicked inside a group's silhouette pass left this set.
         self.bare = false;
-        // A kept view had every image drawn.
+        // A kept view had every image drawn, as it was asked for.
         self.images_pending = false;
+        self.layers_not_shown.clear();
         if let Some(hit) = self.cmyk_view.as_ref().filter(|entry| entry.matches(doc, spreads, width, height, view, opts, inputs)) {
             let image = hit.image();
             self.stats = hit.stats();
@@ -77,12 +84,15 @@ impl Renderer {
         self.cmyk_view = None;
         self.cmyk_ran = false;
         images::take_deferred();
+        picture_layers::take_not_shown();
         let image = self.render_uncached(doc, cache, spreads, size, view, opts);
         // Kept only when the ink passes ran: other views render at their usual cost anyway. Not
-        // with images still decoding: the next render must show them.
+        // with images still decoding, nor without layers that were chosen: the next render must show
+        // them once it can.
         let deferred = images::take_deferred();
         self.images_pending = deferred;
-        if self.cmyk_ran && !deferred && image.pixels.len() <= blendspace::CachedView::MAX_BYTES {
+        self.layers_not_shown = picture_layers::take_not_shown();
+        if self.cmyk_ran && !deferred && self.layers_not_shown.is_empty() && image.pixels.len() <= blendspace::CachedView::MAX_BYTES {
             self.cmyk_view = Some(blendspace::CachedView::new(doc, spreads, view, opts, &image, self.stats, inputs));
         }
         self.stats.micros = now().saturating_sub(start);
