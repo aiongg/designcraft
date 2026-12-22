@@ -222,10 +222,10 @@ fn job_document<'a>(doc: &'a designcraft_doc::Document, id: &str, p: &Value) -> 
 }
 
 /// Keys that `file.print` and `file.printBooklet` give a meaning of their own, not the one of
-/// `file.exportPdf`: how many pages on a sheet, how a composite shows overprint, and whole fonts for the job. And those that
+/// `file.exportPdf`: how many pages on a sheet, how a composite shows overprint, whole fonts for the job, and the paper. And those that
 /// mean the same but that a print draws by itself ([`PdfOptions::scope`], [`PdfOptions::guides`]): read as an export's too, they
 /// would apply twice.
-pub(super) const PRINTS_OTHERWISE: [&str; 6] = ["thumbnails", "simulateOverprint", "fonts", "layers", "includeNonPrinting", "guides"];
+pub(super) const PRINTS_OTHERWISE: [&str; 7] = ["thumbnails", "simulateOverprint", "fonts", "media", "layers", "includeNonPrinting", "guides"];
 
 /// Whether command `id` prints the PDF rather than writes it to a file.
 fn prints(id: &str) -> bool {
