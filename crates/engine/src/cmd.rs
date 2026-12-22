@@ -45,6 +45,7 @@ mod inspect;
 mod interactive;
 pub mod interchange;
 mod layout;
+mod layout_source;
 pub mod library;
 mod linked;
 mod links;
@@ -459,6 +460,7 @@ pub use file::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use file::{ReadDocument, read_document};
 pub use layout::chapter_numbering;
+pub use layout_source::LayoutSource;
 pub use page_list::{PageListError, parse_page_list};
 pub use paste_image::{
     IMAGE_EXTENSIONS, MAX_PASTED_BYTES, MAX_PASTED_FILES, MAX_PASTED_PIXELS, NAMED_REFUSALS, NOT_AN_IMAGE, PASTED_IMAGE_NAME, PastePrefer,

@@ -17,6 +17,7 @@ mod package;
 mod place;
 mod place_captions;
 mod place_incoming;
+mod place_layout;
 mod place_pages;
 mod registry;
 mod save;
@@ -48,6 +49,8 @@ pub(crate) mod eps_place_tests;
 mod place_captions_tests;
 #[cfg(test)]
 mod place_import_tests;
+#[cfg(test)]
+mod place_layout_tests;
 #[cfg(test)]
 mod place_pages_tests;
 #[cfg(test)]

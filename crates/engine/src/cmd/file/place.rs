@@ -2,7 +2,7 @@
 use super::EngineError;
 #[cfg(test)]
 use super::bytes::base64_encode;
-use super::bytes::{base64_decode, from_bytes};
+use super::bytes::base64_decode;
 use super::{
     Affine, Arc, Asset, AssetId, Content, Graphic, Item, ItemId, PdfCrop, Rect, Result, Selection, Session, Shape, Value, bad, json, ok, shapes,
     str_param,
@@ -14,6 +14,7 @@ use std::collections::VecDeque;
 
 use super::place_captions::{Caption, add_beside, offer, overlap_note};
 use super::place_incoming::{Incoming, missing_box, read_pages};
+use super::place_layout;
 use super::place_pages::drop_all;
 use crate::cmd::file_kind::{FileKind, has_artboards};
 use crate::cmd::import_param::ImportParam;
@@ -49,22 +50,18 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     if graphic_only {
         designcraft_render::placeable_size(&name, &bytes).map_err(|e| bad("file.place", e))?;
     }
+    let kind = FileKind::of(&name, &bytes);
     if let Some(import) = &import {
-        import.check(FileKind::of(&name, &bytes), "file.place")?;
+        import.check(kind, "file.place")?;
     }
     // Image Color Settings given with the place; refused for anything but a raster image.
     let color = imagecolor::place_color(&bytes, str_param(p, "colorProfile"), str_param(p, "renderingIntent")).map_err(|e| bad("file.place", e))?;
     if color.is_some() && p.get("loadCursor").and_then(Value::as_bool) == Some(true) {
         return Err(bad("file.place", "colorProfile and renderingIntent apply to an image placed at once, not one loaded into the place cursor"));
     }
-    // A page of another layout (IDML or DesignCraft): its objects, as one group.
-    let format = craft_file_formats::detect(&name, &bytes);
-    if !graphic_only && matches!(format, Some(craft_file_formats::Format::Idml | craft_file_formats::Format::DesignCraft)) {
-        let page = import.as_ref().map(ImportParam::document_page).transpose()?.flatten();
-        let page = page.or_else(|| p.get("layoutPage").and_then(Value::as_u64)).unwrap_or(1);
-        let r = place_layout_page(s, p, page, &bytes, format)?;
-        s.end_caption();
-        return Ok(r);
+    // Pages of another layout document: the objects of each, as one group.
+    if !graphic_only && kind.is_document() {
+        return place_layout::place_document(s, p, import.as_ref(), &name, &bytes);
     }
     // A file placed from a path links to it unless `embed`.
     let embed = p.get("embed").and_then(Value::as_bool) == Some(true);
@@ -229,7 +226,7 @@ fn loaded_pages(s: &Session, assets: &[AssetId], pages: usize) -> Value {
 }
 
 /// `r` with the `warnings`, when there are any.
-fn with_warnings(mut r: Value, warnings: &[String]) -> Value {
+pub(super) fn with_warnings(mut r: Value, warnings: &[String]) -> Value {
     if !warnings.is_empty() {
         r["warnings"] = json!(warnings);
     }
@@ -241,7 +238,7 @@ fn raw(ids: &[ItemId]) -> Vec<u64> {
 }
 
 /// The switch `key` of `p`, `default` when absent; anything but true or false is refused.
-fn switch(p: &Value, key: &str, default: bool, command: &str) -> Result<bool> {
+pub(super) fn switch(p: &Value, key: &str, default: bool, command: &str) -> Result<bool> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(v) => v.as_bool().ok_or_else(|| bad(command, format!("`{key}` must be true or false"))),
@@ -507,7 +504,7 @@ pub(crate) struct Source {
     pub name: String,
     file: Option<FileLink>,
     /// `embed: true`: the bytes are kept in the document instead of linking the file.
-    embed: bool,
+    pub embed: bool,
 }
 
 impl Source {
@@ -687,7 +684,11 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
     s.step_label = Some(STEP_LOAD);
     let import = ImportParam::parse(p, ID)?;
     if p.get("files").is_none() {
-        let incoming = read_pages(read_source(p)?, &Value::Null, import.as_ref(), document.as_deref(), ID)?;
+        let source = read_source(p)?;
+        if FileKind::of(&source.name, &source.bytes).is_document() {
+            return place_layout::load_document(s, p, import.as_ref(), &source);
+        }
+        let incoming = read_pages(source, &Value::Null, import.as_ref(), document.as_deref(), ID)?;
         let warnings = incoming.warnings.clone();
         let r = load_file(s, incoming, caption, append, ID)?;
         return Ok(with_warnings(r, &warnings));
@@ -719,11 +720,17 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
             refused.push(format!("{name}: {reason}"));
             continue;
         }
-        let file = read_pages(source, &Value::Null, import, document.as_deref(), ID).and_then(|file| check_pages(&file, ID).map(|()| file));
+        // Options that don't fit the file are the caller's mistake, not a damaged file.
+        let file = if FileKind::of(&name, &source.bytes).is_document() {
+            place_layout::entry(s, str_param(entry, "path"), import, &source, ID)?.map(Loading::Layout)
+        } else {
+            match read_pages(source, &Value::Null, import, document.as_deref(), ID).and_then(|file| check_pages(&file, ID).map(|()| file)) {
+                Err(e) if import.is_some() => return Err(e),
+                file => file.map(Loading::Graphic),
+            }
+        };
         let file = match file {
             Ok(file) => file,
-            // Options that don't fit the file are the caller's mistake, not a damaged file.
-            Err(e) if import.is_some() => return Err(e),
             // A file that can't be placed is named and left out: the others load.
             Err(e) => {
                 let why = reason(e);
@@ -731,9 +738,9 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
                 continue;
             }
         };
-        entries = entries.saturating_add(file.pages.len());
+        entries = entries.saturating_add(file.len());
         check_cursor_room(s, entries, append, ID)?;
-        warnings.extend(file.warnings.iter().map(|warning| format!("{name}: {warning}")));
+        warnings.extend(file.warnings().iter().map(|warning| format!("{name}: {warning}")));
         files.push(file);
     }
     if files.is_empty() {
@@ -759,7 +766,7 @@ fn reason(e: crate::EngineError) -> String {
 pub(super) const MAX_LOADED_IMAGES: usize = page_list::MAX_PAGES;
 
 /// Whether `incoming` images fit in the place cursor: appended, they go after the ones it holds.
-fn check_cursor_room(s: &Session, incoming: usize, append: bool, command: &str) -> Result<()> {
+pub(super) fn check_cursor_room(s: &Session, incoming: usize, append: bool, command: &str) -> Result<()> {
     let held = if append { loaded_count(s) } else { 0 };
     if held.saturating_add(incoming) > MAX_LOADED_IMAGES {
         return Err(bad(command, format!("the place cursor holds at most {MAX_LOADED_IMAGES} images, and it has {held}")));
@@ -768,7 +775,7 @@ fn check_cursor_room(s: &Session, incoming: usize, append: bool, command: &str) 
 }
 
 /// How many images the place cursor holds: the current one and those queued after it.
-fn loaded_count(s: &Session) -> usize {
+pub(super) fn loaded_count(s: &Session) -> usize {
     s.loaded_queue.len().saturating_add(usize::from(s.loaded.is_some()))
 }
 
@@ -780,7 +787,7 @@ fn load_file(s: &mut Session, file: Incoming, caption: bool, append: bool, comma
         [(asset, _)] => Some((asset.name.clone(), asset.pixels.unwrap_or_default(), file.on_offer)),
         _ => None,
     };
-    let assets = load_files(s, vec![file], caption, append, command)?;
+    let assets = load_files(s, vec![Loading::Graphic(file)], caption, append, command)?;
     s.step_label = Some(STEP_LOAD);
     Ok(match (one, assets.as_slice()) {
         (Some((name, (width, height), pages)), [asset]) => {
@@ -790,19 +797,57 @@ fn load_file(s: &mut Session, file: Incoming, caption: bool, append: bool, comma
     })
 }
 
-/// Puts `files` into the place cursor in one edit: in place of what it holds, or after it with `append`. The assets of
-/// their pages, in order.
-fn load_files(s: &mut Session, files: Vec<Incoming>, caption: bool, append: bool, command: &str) -> Result<Vec<AssetId>> {
-    files.iter().try_for_each(|file| check_pages(file, command))?;
-    let mut pending = Vec::new();
-    let queue = s.edit(|d, _| {
-        let mut queue = VecDeque::new();
-        for file in files {
-            pending.extend(file.pending);
-            queue.extend(queue_pages(d, file.pages, (file.on_offer, caption), &file.choices));
+/// A file on its way into the place cursor.
+enum Loading {
+    Graphic(Incoming),
+    Layout(place_layout::Pages),
+}
+
+impl Loading {
+    /// How many entries of the cursor it makes.
+    fn len(&self) -> usize {
+        match self {
+            Loading::Graphic(file) => file.pages.len(),
+            Loading::Layout(file) => file.pages.len(),
         }
-        Ok(queue)
-    })?;
+    }
+
+    fn warnings(&self) -> &[String] {
+        match self {
+            Loading::Graphic(file) => &file.warnings,
+            Loading::Layout(file) => &file.warnings,
+        }
+    }
+}
+
+/// Puts `files` into the place cursor: in place of what it holds, or after it with `append`. The assets of the graphics'
+/// pages, in order, which join the document in one edit; pages of documents change nothing in it.
+fn load_files(s: &mut Session, files: Vec<Loading>, caption: bool, append: bool, command: &str) -> Result<Vec<AssetId>> {
+    let mut graphics = false;
+    for file in &files {
+        if let Loading::Graphic(file) = file {
+            graphics = true;
+            check_pages(file, command)?;
+        }
+    }
+    let mut pending = Vec::new();
+    let mut queue = VecDeque::new();
+    if graphics {
+        s.edit(|d, _| {
+            for file in files {
+                match file {
+                    Loading::Graphic(file) => {
+                        pending.extend(file.pending);
+                        queue.extend(queue_pages(d, file.pages, (file.on_offer, caption), &file.choices));
+                    }
+                    Loading::Layout(file) => queue.extend(file.entries()),
+                }
+            }
+            Ok(())
+        })?;
+    } else {
+        queue.extend(files.into_iter().filter_map(|file| if let Loading::Layout(file) = file { Some(file.entries()) } else { None }).flatten());
+    }
     let assets = queue.iter().filter_map(crate::LoadedPlace::asset).collect();
     prepare_placed(s, pending);
     fill_cursor(s, queue, append);
@@ -831,7 +876,7 @@ fn queue_pages(
 }
 
 /// Has the place cursor hold `queue`: after what it holds with `append`, else instead of it.
-fn fill_cursor(s: &mut Session, mut queue: VecDeque<crate::LoadedPlace>, append: bool) {
+pub(super) fn fill_cursor(s: &mut Session, mut queue: VecDeque<crate::LoadedPlace>, append: bool) {
     s.end_caption();
     if append && s.loaded.is_some() {
         s.loaded_queue.extend(queue);
@@ -860,6 +905,10 @@ fn validate_place_cursor(s: &mut Session, command: &str) -> Result<()> {
 pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     validate_place_cursor(s, "place.drop")?;
     s.step_label = Some(STEP_PLACE);
+    if let Some(crate::LoadedPlace::Page(page)) = &s.loaded {
+        let page = page.clone();
+        return place_layout::drop_page(s, p, &page);
+    }
     let loaded = s.loaded.as_ref().and_then(crate::LoadedPlace::as_graphic).ok_or_else(|| bad("place.drop", "nothing loaded in the place cursor"))?;
     let crate::LoadedGraphic { asset: aid, size: (nw, nh), .. } = loaded;
     let choices = loaded.choices.clone();
@@ -961,7 +1010,7 @@ fn finish_drop(s: &mut Session, id: ItemId, caption_on_click: bool, r: Value) ->
 }
 
 /// `{story, table, row, col}` of `place.drop`: all four name a cell, none a page point.
-fn cell_target(p: &Value) -> Result<Option<(designcraft_doc::StoryId, designcraft_doc::CellAddr)>> {
+pub(super) fn cell_target(p: &Value) -> Result<Option<(designcraft_doc::StoryId, designcraft_doc::CellAddr)>> {
     let given = |k: &str| p.get(k).filter(|v| !v.is_null());
     let keys = ["story", "table", "row", "col"];
     if keys.iter().all(|&k| given(k).is_none()) {
@@ -1073,7 +1122,7 @@ fn cell_frame_locked(s: &Session, sid: designcraft_doc::StoryId, at: designcraft
 }
 
 /// Advance in file order, returning to selection when the queue is exhausted.
-fn advance_place_cursor(s: &mut Session) {
+pub(super) fn advance_place_cursor(s: &mut Session) {
     s.loaded = s.loaded_queue.pop_front();
     if s.loaded.is_none() && s.waiting_caption().is_none() {
         s.set_tool("selection");
@@ -1278,100 +1327,6 @@ pub(super) fn place_contact_sheet(s: &mut Session, p: &Value) -> Result<Value> {
     let mut r = json!({"pages": count, "images": ids.len()});
     finish_grid(s, &ids, captions, &mut r)?;
     Ok(r)
-}
-
-/// File › Place of an IDML or DesignCraft document: the objects of one `page` (1-based) grouped,
-/// top-left at x/y (default: the source position on the first page).
-fn place_layout_page(s: &mut Session, p: &Value, page: u64, bytes: &[u8], format: Option<craft_file_formats::Format>) -> Result<Value> {
-    const ID: &str = "file.place";
-    // The page's graphics link to the files the package names unless `embed`.
-    let embed = p.get("embed").and_then(Value::as_bool) == Some(true);
-    let (src, story_warnings) = if format == Some(craft_file_formats::Format::Idml) && embed {
-        crate::cmd::interchange::import_idml_confined_report(bytes, str_param(p, "path").map(std::path::Path::new), 0)
-            .map_err(|e| bad(ID, e.to_string()))?
-    } else if format == Some(craft_file_formats::Format::Idml) {
-        let (mut src, story_warnings) = crate::cmd::interchange::import_idml_linking(bytes, str_param(p, "path").map(std::path::Path::new))
-            .map_err(|e| bad(ID, e.to_string()))?;
-        let dst_doc = document_of(s);
-        for asset in src.assets.values_mut() {
-            if asset.storage == designcraft_doc::Storage::Linked {
-                let a = std::sync::Arc::make_mut(asset);
-                a.link_relative = a
-                    .link
-                    .as_deref()
-                    .and_then(|link| dst_doc.as_deref().and_then(|d| crate::cmd::native_links::relative_to(d, std::path::Path::new(link))));
-                if let Some(source) = designcraft_doc::LinkedSource::of(a, dst_doc.as_deref()) {
-                    a.data = designcraft_doc::AssetData::linked_under(a.data.key(), source);
-                }
-            }
-        }
-        (src, story_warnings)
-    } else {
-        (from_bytes(bytes)?, Default::default())
-    };
-    let n = src.page_count();
-    let page = usize::try_from(page).unwrap_or(usize::MAX);
-    if page == 0 || page > n {
-        return Err(bad(ID, format!("the document has {n} page(s)")));
-    }
-    let (si, pi) = src.page_loc(page - 1).ok_or_else(|| bad(ID, "no such page"))?;
-    let sp = &src.spreads[si];
-    let pr = sp.pages[pi].bounds();
-    let ids: Vec<ItemId> = sp.items.iter().filter(|it| !it.hidden && sp.page_at_x(it.bounds().center().x) == Some(pi)).map(|it| it.id).collect();
-    if ids.is_empty() {
-        return Err(bad(ID, format!("page {page} has no objects")));
-    }
-    let to = crate::cmd::spread_param(p, ID)?;
-    let off = match (p.get("x").and_then(Value::as_f64), p.get("y").and_then(Value::as_f64)) {
-        (Some(x), Some(y)) => designcraft_geom::Vec2::new(x - pr.x0, y - pr.y0),
-        _ => designcraft_geom::Vec2::new(-pr.x0, -pr.y0),
-    };
-    // Button actions of the placed objects keep only targets placed with them.
-    let source = crate::cmd::object::CopySource::other(&src, str_param(p, "path"), s.doc()?.path.as_deref());
-    let mut op = crate::cmd::object::CopiedFieldNames::from_source(source);
-    let (placed, warnings) = s.edit(|d, sel| {
-        for sw in &src.swatches {
-            if d.swatch(&sw.name).is_none() {
-                d.swatches.push(sw.clone());
-            }
-        }
-        let missing_p: Vec<_> = src.styles.paragraph.iter().filter(|ps| d.styles.para(&ps.name).is_none()).cloned().collect();
-        let missing_c: Vec<_> = src.styles.character.iter().filter(|cs| d.styles.char_style(&cs.name).is_none()).cloned().collect();
-        if !missing_p.is_empty() || !missing_c.is_empty() {
-            let st = d.styles_mut();
-            st.paragraph.extend(missing_p);
-            st.character.extend(missing_c);
-        }
-        let entries: Vec<_> = ids.iter().map(|&id| (id, to, off)).collect();
-        let (new, story_map) = crate::cmd::object::duplicate_from_other_with_story_map(d, &src, &entries, &mut op)?;
-        if format == Some(craft_file_formats::Format::DesignCraft) {
-            // Reconnect stories imported together without changing their copied revisions.
-            for new_story in story_map.values() {
-                if let Some(story) = d.story_mut(*new_story)
-                    && let Some((parent, copied_rev)) = story.link
-                    && let Some(new_parent) = story_map.get(&parent)
-                {
-                    story.link = Some((*new_parent, copied_rev));
-                }
-            }
-        }
-        *sel = Selection::items(new.clone());
-        // What the import said about the stories placed (tables set as text on a path), not the rest.
-        let mut placed_stories: Vec<_> = story_map.keys().copied().collect();
-        placed_stories.sort_by_key(|sid| sid.0);
-        let warnings: Vec<String> = placed_stories.iter().filter_map(|sid| story_warnings.get(sid)).flatten().cloned().collect();
-        Ok((new, warnings))
-    })?;
-    let mut out = if placed.len() > 1 {
-        let g = s.execute("object.group", &json!({"ids": placed.iter().map(|i| i.0).collect::<Vec<_>>()}))?;
-        crate::cmd::object::with_dropped_actions(json!({"id": g["id"], "items": placed.len()}), &op)
-    } else {
-        crate::cmd::object::with_dropped_actions(json!({"id": placed[0].0, "items": 1}), &op)
-    };
-    if !warnings.is_empty() {
-        out["warnings"] = json!(warnings);
-    }
-    Ok(out)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -2005,113 +1960,6 @@ mod pdf_crop_tests {
         assert!((b.width() - 100.4).abs() < 1e-3 && (b.height() - 50.4).abs() < 1e-3, "{b:?}");
         let designcraft_doc::Content::Graphic(g) = &it.content else { panic!("not a graphic") };
         assert!((g.size.0 - 100.4).abs() < 1e-3 && (g.size.1 - 50.4).abs() < 1e-3, "{:?}", g.size);
-    }
-}
-
-#[cfg(test)]
-mod layout_place_tests {
-    use serde_json::json;
-
-    use crate::Session;
-
-    #[test]
-    fn place_a_page_of_an_idml_file_as_a_group() {
-        let mut a = Session::new();
-        a.execute("file.new", &json!({"pages": 2})).unwrap();
-        a.execute("frame.create", &json!({"rect": [100, 100, 200, 150], "content": "text", "text": "From page one", "caret": false})).unwrap();
-        a.execute("frame.create", &json!({"rect": [300, 400, 350, 450]})).unwrap();
-        let idml = designcraft_idml::export_idml(&a.doc().unwrap().doc);
-        let b64 = super::base64_encode(&idml);
-        let mut b = Session::new();
-        b.execute("file.new", &json!({})).unwrap();
-        let r = b.execute("file.place", &json!({"base64": b64, "name": "src.idml", "layoutPage": 1, "x": 0, "y": 0})).unwrap();
-        assert_eq!(r["items"], 2);
-        let d = &b.doc().unwrap().doc;
-        let g = d.item(designcraft_doc::ItemId(r["id"].as_u64().unwrap())).unwrap();
-        assert_eq!(g.children().len(), 2, "one group");
-        let bb = g.bounds();
-        assert!((bb.x0 - 100.0).abs() < 1e-6 && (bb.y0 - 100.0).abs() < 1e-6, "page top-left at 0,0: {bb:?}");
-        assert!(d.stories.values().any(|st| st.text == "From page one"), "stories come along");
-        assert!(b.execute("file.place", &json!({"base64": b64, "name": "src.idml", "layoutPage": 2})).is_err(), "page 2 is empty");
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn place_an_idml_page_with_a_linked_graphic_adopts_the_link() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let (pkg_dir, dst_dir) = (dir.path().join("pkg"), dir.path().join("dst"));
-        std::fs::create_dir_all(pkg_dir.join("Links")).unwrap();
-        std::fs::create_dir_all(dst_dir.join("Links")).unwrap();
-        let red_png = designcraft_render::Rendered { width: 20, height: 20, pixels: [210, 20, 20, 255].repeat(400) }.to_png();
-        let blue_png = designcraft_render::Rendered { width: 20, height: 20, pixels: [20, 20, 210, 255].repeat(400) }.to_png();
-        let photo = pkg_dir.join("Links").join("photo.png");
-        std::fs::write(&photo, &red_png).unwrap();
-        std::fs::write(dst_dir.join("Links").join("photo.png"), &blue_png).unwrap();
-
-        let mut src = Session::new();
-        src.execute("file.new", &json!({})).unwrap();
-        src.execute("file.place", &json!({"path": photo, "width": 40, "x": 10, "y": 10})).unwrap();
-        let idml = designcraft_idml::export_idml_with(
-            &src.doc().unwrap().doc,
-            &designcraft_idml::ExportOptions { embed_images: false, ..Default::default() },
-        );
-        let idml_path = pkg_dir.join("src.idml");
-        std::fs::write(&idml_path, idml).unwrap();
-
-        let mut dst = Session::new();
-        dst.execute("file.new", &json!({})).unwrap();
-        let dst_path = dst_dir.join("out.designcraft");
-        dst.execute("file.saveAs", &json!({"path": dst_path})).unwrap();
-        let placed = dst.execute("file.place", &json!({"path": idml_path, "layoutPage": 1, "x": 50, "y": 50})).unwrap();
-        assert_eq!(placed["items"], 1);
-
-        let d = dst.doc().unwrap().doc.clone();
-        assert_eq!(d.assets.len(), 1);
-        let asset = d.assets.values().next().unwrap();
-        assert_eq!(asset.storage, designcraft_doc::Storage::Linked);
-        assert!(asset.data.embedded_bytes().is_none());
-        let expected_photo = std::path::absolute(&photo).unwrap();
-        assert_eq!(asset.link.as_deref(), expected_photo.to_str());
-        assert_eq!(asset.link_relative.as_deref(), Some("../pkg/Links/photo.png"), "relative link must be rebased to dst");
-        let list = dst.execute("links.list", &json!({})).unwrap();
-        assert_eq!(list[0]["storage"], "linked");
-        assert_eq!(list[0]["status"], "ok");
-
-        let mut renderer = designcraft_render::Renderer::new();
-        renderer.threads = 0;
-        let img = renderer.render_page(&d, &dst.cache, 0, 1.0, false, &Default::default()).unwrap();
-        let px = img.pixel(65, 65);
-        assert!(px[0] > 150 && px[2] < 80, "expected red linked graphic, got {px:?}");
-    }
-
-    #[test]
-    fn place_an_idml_page_with_embed_keeps_its_graphics_embedded() {
-        let dir = tempfile::TempDir::new().unwrap();
-        std::fs::create_dir_all(dir.path().join("Links")).unwrap();
-        let png = designcraft_render::Rendered { width: 20, height: 20, pixels: [210, 20, 20, 255].repeat(400) }.to_png();
-        let photo = dir.path().join("Links").join("photo.png");
-        std::fs::write(&photo, &png).unwrap();
-
-        let mut src = Session::new();
-        src.execute("file.new", &json!({})).unwrap();
-        src.execute("file.place", &json!({"path": photo, "width": 40, "x": 10, "y": 10})).unwrap();
-        let idml = designcraft_idml::export_idml_with(
-            &src.doc().unwrap().doc,
-            &designcraft_idml::ExportOptions { embed_images: false, ..Default::default() },
-        );
-        let idml_path = dir.path().join("src.idml");
-        std::fs::write(&idml_path, idml).unwrap();
-
-        let mut dst = Session::new();
-        dst.execute("file.new", &json!({})).unwrap();
-        let placed = dst.execute("file.place", &json!({"path": idml_path, "layoutPage": 1, "x": 50, "y": 50, "embed": true})).unwrap();
-        assert_eq!(placed["items"], 1);
-
-        let d = &dst.doc().unwrap().doc;
-        assert_eq!(d.assets.len(), 1);
-        let asset = d.assets.values().next().unwrap();
-        assert_eq!(asset.storage, designcraft_doc::Storage::Embedded, "embed: true keeps the page's graphic in the document");
-        assert_eq!(asset.data.embedded_bytes().map(|b| b.as_slice()), Some(png.as_slice()), "the file's bytes are embedded");
     }
 }
 

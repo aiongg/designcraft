@@ -234,6 +234,8 @@ pub struct LoadedCursor {
 pub enum LoadedKind {
     /// A graphic of a file with this many pages to place.
     Graphic { pages: u32 },
+    /// A page of another document: placed on the page, never into a frame or a table cell.
+    Page,
     /// The caption of the picture placed last; `size` is the frame a click makes.
     Caption,
 }

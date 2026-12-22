@@ -1008,12 +1008,17 @@ pub(crate) fn embed_linked(d: &mut Document, command: &str) -> Result<()> {
         }
         let bytes =
             asset.data.load().map_err(|e| bad(command, format!("{}: {e}; relink or update it to save a copy with its linked files", asset.name)))?;
-        let a = Arc::make_mut(asset);
-        a.data = AssetData::embedded(bytes);
-        a.storage = Storage::Embedded;
-        a.proxy = None;
+        embed(asset, bytes);
     }
     Ok(())
+}
+
+/// Has `asset` keep `bytes`, those of the file it links to, in the document.
+pub(super) fn embed(asset: &mut Arc<Asset>, bytes: Arc<Vec<u8>>) {
+    let a = Arc::make_mut(asset);
+    a.data = AssetData::embedded(bytes);
+    a.storage = Storage::Embedded;
+    a.proxy = None;
 }
 
 /// On the web, a save keeps linked files as links only: it can't read them to embed them.
