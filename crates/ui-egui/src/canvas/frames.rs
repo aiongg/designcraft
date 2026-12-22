@@ -18,8 +18,12 @@ pub(crate) fn item_canvas_xf(doc: &Document, layout: &CanvasLayout, id: designcr
 }
 
 pub(super) fn path_screen(it: &Item, xf: &Xf, a: Affine) -> Vec<Vec<Pos2>> {
-    let bp = it.path.to_bezpath();
-    let full = a * it.xf;
+    outline_screen(&it.path, xf, a * it.xf)
+}
+
+/// The lines of `path` on the screen, drawn on the canvas through `full`.
+pub(super) fn outline_screen(path: &designcraft_geom::PathData, xf: &Xf, full: Affine) -> Vec<Vec<Pos2>> {
+    let bp = path.to_bezpath();
     let mut out = Vec::new();
     let mut cur: Vec<Pos2> = Vec::new();
     designcraft_geom::kurbo::flatten(&bp, 0.25 / xf.zoom.max(0.01), |el| {
@@ -548,6 +552,9 @@ pub(super) fn draw_selection(app: &DesignApp, painter: &egui::Painter, xf: &Xf, 
         for poly in path_screen(it, xf, a) {
             painter.add(egui::Shape::line(poly, Stroke::new(1.0, color)));
         }
+        if sel.content {
+            super::clip_outline::draw_outline(painter, xf, it, a * it.xf, color);
+        }
         let outline = sel.text.is_none() && !direct;
         turned = (sel.items.len() == 1 && !sel.content).then(|| turned_handles(painter, xf, it, a, outline.then_some(color))).flatten();
         if turned.is_none() && sel.items.len() == 1 && outline {
@@ -613,6 +620,7 @@ pub(super) fn draw_selection(app: &DesignApp, painter: &egui::Painter, xf: &Xf, 
         let wrap_chosen: std::collections::HashSet<(designcraft_doc::ItemId, usize, usize)> = sel.wrap_anchors.iter().copied().collect();
         // The Convert Direction Point tool works on paths only, not on text wrap outlines.
         let wrap_points = app.session.tool_id() != "convertDirection";
+        let clip_chosen: std::collections::HashSet<(designcraft_doc::ItemId, usize, usize)> = sel.clip_anchors.iter().copied().collect();
         for id in &sel.items {
             let (Some(it), Some((a, _))) = (doc.item(*id), item_canvas_xf(doc, layout, *id)) else { continue };
             let m = a * it.xf;
@@ -624,6 +632,11 @@ pub(super) fn draw_selection(app: &DesignApp, painter: &egui::Painter, xf: &Xf, 
             {
                 let g = if target { it.graphic().map(|g| g.xf).unwrap_or_default() } else { Affine::IDENTITY };
                 draw_path_points(painter, xf, &path, m * g, col, some_handles, |si, ai| wrap_chosen.contains(&(*id, si, ai)));
+            }
+            // A selected graphic's clipping path.
+            if let Some((path, clip_xf)) = super::clip_outline::clip_of(it, m).filter(|_| sel.content) {
+                let col = super::clip_outline::inverse(col);
+                draw_path_points(painter, xf, path, clip_xf, col, some_handles, |si, ai| clip_chosen.contains(&(*id, si, ai)));
             }
         }
     }

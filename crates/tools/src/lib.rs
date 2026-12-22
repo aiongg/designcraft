@@ -12,6 +12,7 @@
 pub mod anchored;
 mod anchors;
 pub mod catalog;
+pub mod clip_anchors;
 mod corners;
 mod frame;
 mod gradient;

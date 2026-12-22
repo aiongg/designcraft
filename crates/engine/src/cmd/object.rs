@@ -13,6 +13,7 @@ use designcraft_doc::{
 use designcraft_geom::{Affine, Point, Rect, Vec2, shapes};
 use serde_json::{Value, json};
 
+use super::outline_points::OutlineOf;
 use super::{
     CommandSpec, bad, bool_or, cmd, f64_or, has_doc, has_selection, has_selection_or_guides, has_text_or_selection, ok, point_param, rect_param,
     spread_param, str_param, targets,
@@ -873,7 +874,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Move Anchors",
             [],
             None,
-            "{id, anchors: [[subpath, index]], dx, dy, handle?: in|out, wrap?: bool, content?: bool} | {points: [[id, subpath, index, dx?, dy?]], dx?, dy?, wrap?: bool, content?: bool} (anchors of several paths, as Direct Selection drags them: one step; a point's own dx, dy win over the shared ones) — spread space; with wrap, the anchors of the objects' text wrap outlines (as object.textWrapPath lists them), which the first edit makes a user-modified path; content prefers a placed graphic's wrap",
+            "{id, anchors: [[subpath, index]], dx, dy, handle?: in|out, wrap?: bool, content?: bool, clip?: bool} | {points: [[id, subpath, index, dx?, dy?]], dx?, dy?, wrap?: bool, content?: bool, clip?: bool} (anchors of several paths, as Direct Selection drags them: one step; a point's own dx, dy win over the shared ones) — spread space; with wrap, the anchors of the objects' text wrap outlines (as object.textWrapPath lists them), which the first edit makes a user-modified path; content prefers a placed graphic's wrap; with clip, those of the placed graphics' clipping paths (as object.clippingPathOptions lists them with `points`)",
             has_doc,
             path_move_anchors
         ),
@@ -5437,17 +5438,17 @@ fn path_move_anchors(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let d0 = Vec2::new(f64_or(p, "dx", 0.0), f64_or(p, "dy", 0.0));
     let handle = str_param(p, "handle").map(str::to_string);
-    let wrap = super::wrap_path::wrap_param(p, "path.moveAnchors")?;
+    let outline = OutlineOf::param(p, "path.moveAnchors")?;
     s.edit(|d, _| {
         for (id, _) in &targets {
             path_editable(d, *id, "path.moveAnchors")?;
         }
         for (id, which) in &targets {
             let id = *id;
-            if let Some(content) = wrap {
-                // No anchor to move leaves the wrap as it was (not stored, not user-modified).
+            if let Some(outline) = outline {
+                // No anchor to move leaves the outline as it was (not stored, not user-modified).
                 let before = d.item(id).ok_or(designcraft_doc::DocError::NoItem(id))?.clone();
-                let (path, inv) = super::wrap_path::wrap_path_mut(d, id, content, "path.moveAnchors")?;
+                let (path, inv) = outline.path_mut(d, id, "path.moveAnchors")?;
                 let moved = move_path_anchors(path, which, inv, d0, handle.as_deref());
                 super::wrap_path::ensure_finite(path, "path.moveAnchors")?;
                 if !moved && let Some(it) = d.item_mut(id) {

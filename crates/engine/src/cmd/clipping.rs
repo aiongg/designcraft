@@ -13,6 +13,8 @@ use super::clip_planes::{Levels, plane};
 use super::clip_source::{TRANSPARENCY, channel_name, saved_path, saved_paths};
 use super::clip_trace::{Placing, inset, outline};
 use super::file_kind::FileKind;
+use super::outline_points::clip_xf;
+use super::wrap_path::subpaths_json;
 use super::{CommandSpec, bad, cmd, has_doc, has_selection, str_param, targets};
 use crate::{Result, Session};
 
@@ -38,7 +40,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Clipping Path Options…",
             ["Object", "Clipping Path"],
             None,
-            "{type?: none, invert?: bool, includeInsideEdges?: bool, ids?} — without type, invert or includeInsideEdges, reports each selected graphic's clipping path ({items: [{id, type: none|detectEdges|alphaChannel|photoshopPath|userModifiedPath, anchors, invert, includeInsideEdges, restrictToFrame, useHighResolution, threshold, tolerance, inset, sourceName, sourceIndex, madeFrom: edges|alpha|savedPath|null (what object.clippingPath makes it from anew), sources: {paths: [name], alphas: [{index, name}] (-1: the transparency), markedPath: index|null, problem?}}]}); type none removes it, invert shows the graphic outside it instead of inside, includeInsideEdges makes a path traced from an alpha channel or edges anew → {changed, anchors, skipped?, warning?}",
+            "{type?: none, invert?: bool, includeInsideEdges?: bool, points?: bool (report the points too), ids?} — without type, invert or includeInsideEdges, reports each selected graphic's clipping path ({items: [{id, type: none|detectEdges|alphaChannel|photoshopPath|userModifiedPath, anchors, invert, includeInsideEdges, restrictToFrame, useHighResolution, threshold, tolerance, inset, sourceName, sourceIndex, madeFrom: edges|alpha|savedPath|null (what object.clippingPath makes it from anew), sources: {paths: [name], alphas: [{index, name}] (-1: the transparency), markedPath: index|null, problem?}, subpaths?: with points, [{closed, anchors: [{p, in, out}]}] (spread coords; indices as the anchor commands take them with `clip: true`)}]}); type none removes it, invert shows the graphic outside it instead of inside, includeInsideEdges makes a path traced from an alpha channel or edges anew → {changed, anchors, skipped?, warning?}",
             has_selection,
             clipping_path_options
         ),
@@ -417,8 +419,13 @@ fn apply(s: &mut Session, ids: Vec<ItemId>, changes: &Changes, dry: bool, comman
     skipped.check(done, command)?;
     let n = edits.len();
     if n > 0 && !dry {
-        s.edit(|d, _| {
+        s.edit(|d, sel| {
             for (id, clip) in edits {
+                // Points selected on the path it had may name others now; Invert leaves them.
+                let old = d.item(id).and_then(Item::graphic).and_then(|g| g.clip.as_ref());
+                if !matches!((old, &clip), (Some(old), Some(new)) if old.path == new.path) {
+                    sel.clip_anchors.retain(|a| a.0 != id);
+                }
                 if let Some(Content::Graphic(g)) = d.item_mut(id).map(|it| &mut it.content) {
                     g.clip = clip;
                 }
@@ -451,10 +458,11 @@ fn clipping_path_options(s: &mut Session, p: &Value) -> Result<Value> {
         Some(t) => return Err(bad(ID, format!("type `{t}` can't be set here (only `none`); object.clippingPath makes a clipping path"))),
     };
     let (invert, inside_edges) = (flag(p, "invert", ID)?, flag(p, "includeInsideEdges", ID)?);
+    let points = flag(p, "points", ID)?.unwrap_or(false);
     let mut ids = targets(s, p)?;
     let d = &s.doc()?.doc;
     if !remove && invert.is_none() && inside_edges.is_none() {
-        let items: Vec<Value> = ids.iter().filter_map(|id| report(d, d.item(*id)?)).collect();
+        let items: Vec<Value> = ids.iter().filter_map(|id| report(d, d.item(*id)?, points)).collect();
         return if items.is_empty() { Err(bad(ID, NO_GRAPHIC)) } else { Ok(json!({"items": items})) };
     }
     // A graphic without a clipping path gets none here.
@@ -469,7 +477,7 @@ fn clipping_path_options(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// What `object.clippingPathOptions` says of the graphic of `it`; `None` without one.
-fn report(d: &Document, it: &Item) -> Option<Value> {
+fn report(d: &Document, it: &Item, points: bool) -> Option<Value> {
     let g = it.graphic()?;
     let picture = d.assets.get(&g.asset).and_then(|asset| Some((asset, asset.data.load().ok()?)));
     let picture = picture.filter(|(asset, bytes)| FileKind::of(&asset.name, bytes).is_picture());
@@ -491,7 +499,7 @@ fn report(d: &Document, it: &Item) -> Option<Value> {
         Source::Alpha(_) => "alpha",
         Source::Edges => "edges",
     });
-    Some(json!({
+    let mut r = json!({
         "id": it.id.0,
         "type": serde_json::to_value(c.kind).ok(),
         "anchors": c.path.anchor_count(),
@@ -506,7 +514,11 @@ fn report(d: &Document, it: &Item) -> Option<Value> {
         "sourceIndex": c.source_index,
         "madeFrom": made_from,
         "sources": sources,
-    }))
+    });
+    if points && let Some(m) = clip_xf(d, it.id) {
+        r["subpaths"] = json!(subpaths_json(&c.path, m));
+    }
+    Some(r)
 }
 
 fn clipping_path_to_frame(s: &mut Session, p: &Value) -> Result<Value> {
@@ -529,8 +541,10 @@ fn clipping_path_to_frame(s: &mut Session, p: &Value) -> Result<Value> {
     if outlines.is_empty() {
         return Ok(r);
     }
-    s.edit(|d, _| {
+    s.edit(|d, sel| {
         for (id, outline) in outlines {
+            sel.anchors.retain(|a| a.0 != id);
+            sel.clip_anchors.retain(|a| a.0 != id);
             let Some(it) = d.item_mut(id) else { continue };
             it.path = outline;
             it.shape = Shape::Path;

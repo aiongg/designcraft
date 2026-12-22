@@ -106,6 +106,9 @@ pub struct Selection {
     /// wrap [`crate::Item::wrap_edit_target`] names for [`Selection::content`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wrap_anchors: Vec<(ItemId, usize, usize)>,
+    /// Direct selection: selected anchors of placed graphics' clipping paths as (item, subpath, anchor).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clip_anchors: Vec<(ItemId, usize, usize)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<TextSel>,
     /// Selected table cells.
@@ -132,6 +135,10 @@ pub struct Selection {
 impl Selection {
     pub fn is_empty(&self) -> bool {
         self.items.is_empty() && self.text.is_none() && self.cells.is_none() && self.anchored.is_none()
+    }
+    /// Whether points are selected, of a path, a text wrap outline or a clipping path.
+    pub fn has_anchors(&self) -> bool {
+        !(self.anchors.is_empty() && self.wrap_anchors.is_empty() && self.clip_anchors.is_empty())
     }
     pub fn len(&self) -> usize {
         self.items.len()
