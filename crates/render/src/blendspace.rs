@@ -131,6 +131,9 @@ fn same_document(old: &Document, new: &Document) -> bool {
         next_id,
         // Which ids new objects get: nothing drawn depends on it.
         id_floor: _,
+        // What links name and map; the copies in the document are what is drawn.
+        link_id: _,
+        style_mappings: _,
         font_scope,
         alpha_outlines,
     } = new;
