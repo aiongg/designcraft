@@ -881,15 +881,17 @@ impl DesignApp {
 
     /// The `warnings` of an import or export `result` about `file`: in the status line, and in an
     /// alert titled `title` that offers Show on each warning naming a frame (`warningItems`).
-    /// Nothing happens when there are none.
+    /// Nothing happens when there are none. Those about replaced spot colours have an alert of their own
+    /// ([`Self::tell_replaced_spots`]).
     pub(crate) fn show_warnings(&mut self, title: &str, file: &str, result: &Value) {
         // Each warning with the frame it is about (`warningItems`), if any.
         let items = result.get("warningItems").and_then(Value::as_array);
-        let (warnings, lines): (Vec<&str>, Vec<Value>) = result
-            .get("warnings")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
+        let all = result.get("warnings").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        // The engine puts them last, one for each swatch.
+        let told = dialogs::spots_replaced::replaced(result).len();
+        let (warnings, lines): (Vec<&str>, Vec<Value>) = all
+            .iter()
+            .take(all.len().saturating_sub(told))
             .enumerate()
             .filter_map(|(i, w)| Some((i, w.as_str()?)))
             .filter(|(_, warning)| !warning.is_empty())
@@ -904,6 +906,25 @@ impl DesignApp {
         if self.ui.dialog.as_ref().is_none_or(|d| d.id != "findFont") {
             self.ui.dialog =
                 Some(dialogs::Dialog::new("alert", json!({"title": title, "file": file, "message": warnings.join("\n"), "lines": lines})));
+        }
+    }
+
+    /// The alert naming the swatches that took a placed graphic's spot colour, when a command's `result` lists any. It
+    /// waits until no other dialog is open, so an import's warnings show first; what several commands replaced in one
+    /// document until then shares it.
+    pub(super) fn tell_replaced_spots(&mut self, result: &Value) {
+        let names = dialogs::spots_replaced::replaced(result);
+        if names.is_empty() {
+            return;
+        }
+        let lang = &self.ui.language;
+        let doc = self.session.active().map(|st| (st.uid, st.identity_epoch));
+        match self.queued_open_dialogs.iter_mut().find(|(of, d)| *of == doc && d.id == dialogs::spots_replaced::ID) {
+            Some((_, waiting)) => dialogs::spots_replaced::add(lang, waiting, &names),
+            None => self.queued_open_dialogs.push_back((doc, dialogs::spots_replaced::dialog(lang, &names))),
+        }
+        if let Some(ctx) = &self.egui_ctx {
+            ctx.request_repaint();
         }
     }
 
