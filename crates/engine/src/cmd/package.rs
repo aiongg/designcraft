@@ -246,7 +246,8 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-fn is_reserved_windows_name(name: &str) -> bool {
+/// Whether Windows takes the file `name` for a device (`CON`, `com1.txt`).
+pub(crate) fn is_reserved_windows_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name).trim_end_matches([' ', '.']);
     ["con", "prn", "aux", "nul"].into_iter().any(|reserved| caseless::compatibility_caseless_match_str(stem, reserved))
         || (1..=9).any(|n| {

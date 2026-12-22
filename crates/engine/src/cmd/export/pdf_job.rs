@@ -149,6 +149,7 @@ pub(crate) fn run(
         }
         (None, _) => (path.map(|path| vec![path.to_owned()]), vec![None]),
     };
+    super::names::check_lengths(files.as_deref().unwrap_or_default()).map_err(|e| bad(ID, e))?;
     if job.separate.is_some() && !job.overwrite && !job.dry_run {
         refuse_existing(files.as_deref().unwrap_or_default())?;
     }
@@ -259,7 +260,8 @@ fn pdf_version(pdf: &[u8]) -> Option<String> {
 }
 
 /// Adds the flattener's report on another file to `all`, the one on the files before it: their spreads
-/// in one list, their counts added up. A spread whose pages are in several files is listed for each.
+/// in one list, their counts added up, and each sentence of their notes once. A spread whose pages are in several files
+/// is listed for each.
 fn add_flattening(all: &mut Value, more: Value) {
     if all.is_null() {
         *all = more;
@@ -268,6 +270,13 @@ fn add_flattening(all: &mut Value, more: Value) {
     if let (Some(spreads), Some(Value::Array(new))) = (all["spreads"].as_array_mut(), more.get("spreads")) {
         spreads.extend(new.iter().cloned());
     }
+    let mut note = all["note"].as_str().unwrap_or_default().to_owned();
+    for said in more["note"].as_str().unwrap_or_default().split_inclusive(". ").map(str::trim_end) {
+        if !note.contains(said) {
+            note = format!("{note} {said}").trim_start().to_owned();
+        }
+    }
+    all["note"] = if note.is_empty() { Value::Null } else { json!(note) };
     let sum = |a: &Value, b: &Value| json!(a.as_u64().unwrap_or(0).saturating_add(b.as_u64().unwrap_or(0)));
     all["ignoredOverrides"] = sum(&all["ignoredOverrides"], &more["ignoredOverrides"]);
     if let (Some(totals), Some(new)) = (all["totals"].as_object_mut(), more["totals"].as_object()) {

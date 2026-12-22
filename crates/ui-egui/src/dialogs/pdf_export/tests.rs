@@ -514,6 +514,24 @@ fn spread_overrides_are_ignored_only_where_there_are_any() {
     assert!(h.state().ui.pdf_export.ignore_spread_overrides);
 }
 
+/// Flattener settings made for this export leave the PDF preset held, as modified, and the remembered flattener as it was.
+#[test]
+fn flattener_settings_of_one_export_modify_the_preset_it_holds() {
+    let (_dir, mut app, _) = app_with_folder();
+    app.ui.pdf_export.flatten = "low".into();
+    app.ui.pdf_export.flatten_chosen = true;
+    open_pdf_export(&mut app);
+    let held = draft(&app).s("preset");
+    app.run("app.flattenerPresetOptions", json!({"custom": {"gradientPpi": 100}})).unwrap();
+    confirm(&mut app).unwrap();
+    assert_eq!(draft(&app).s("preset"), held);
+    assert!(model::modified(draft(&app)));
+    assert_eq!(pdf_export_params(draft(&app))["flatten"]["gradientPpi"], 100);
+    confirm(&mut app).unwrap();
+    finish(&mut app);
+    assert_eq!((app.ui.pdf_export.flatten.as_str(), app.ui.pdf_export.flatten_chosen), ("low", true));
+}
+
 /// The Ink Manager opens over the dialog and gives it back.
 #[test]
 fn the_ink_manager_gives_the_dialog_back() {

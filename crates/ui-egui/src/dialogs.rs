@@ -66,6 +66,7 @@ pub use options::{open_color_group_options, open_layer_options, open_swatch_opti
 #[cfg(test)]
 use pdf_export::model::pdf_presets;
 pub(crate) use pdf_export::model::{fill_legacy_pdf_compression, pdf_preset_params};
+pub(crate) use pdf_export::{FLATTEN_NOTE, rename_flattener_held};
 pub use pdf_export::{open_book_pdf_export, open_pdf_export};
 pub(crate) use table_forms::{
     default_style_dialog, open_alternating_fills, open_alternating_strokes, open_insert_tracks, open_table_options, open_with_default_style,
@@ -182,6 +183,7 @@ impl Dialog {
                 "colorSpace": "rgb",
                 "bleed": false,
                 "transparent": false,
+                "selectionTransparent": true,
                 "suffixChoice": "page",
                 "suffix": "-^P",
                 "jpegFormat": "baseline",
@@ -2097,6 +2099,7 @@ const IMAGE_EXPORT_DRAFT_SETTINGS: &[&str] = &[
     "colorSpace",
     "bleed",
     "transparent",
+    "selectionTransparent",
     "suffixChoice",
     "suffix",
     "jpegFormat",
@@ -2204,21 +2207,34 @@ pub(crate) fn begin_export_area_from_dialog(app: &mut DesignApp, d: &Dialog) {
     app.status(crate::i18n::tr(&app.ui.language, EXPORT_AREA_HINT).to_string());
 }
 
+/// Why Export Images can't be exported as it is.
+#[derive(Debug)]
+struct ImageExportRefusal {
+    /// The dialog's field to correct, by its key in the draft; `None` when no field is wrong.
+    field: Option<&'static str>,
+    message: String,
+}
+
 /// The options of an Export Images dialog as parameters of the format's export command (plus `format`).
-fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
+fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, ImageExportRefusal> {
+    let refuse = |field: &'static str, message: String| ImageExportRefusal { field: Some(field), message };
     let format = match d.s("format").as_str() {
         "png" => "png",
         "tiff" => "tiff",
         _ => "jpeg",
     };
-    let parse_px = |key: &str, label: &str| -> Result<Option<u64>, String> {
+    let parse_px = |key: &'static str, label: &str| -> Result<Option<u64>, ImageExportRefusal> {
         let raw = d.s(key);
         let t = raw.trim();
         if t.is_empty() {
             return Ok(None);
         }
         let max = u64::from(designcraft_render::MAX_SIDE);
-        t.parse::<u64>().ok().filter(|&n| (1..=max).contains(&n)).map(Some).ok_or_else(|| format!("{label} must be a whole number from 1 to {max}"))
+        t.parse::<u64>()
+            .ok()
+            .filter(|&n| (1..=max).contains(&n))
+            .map(Some)
+            .ok_or_else(|| refuse(key, format!("{label} must be a whole number from 1 to {max}")))
     };
     let width = parse_px("width", "Width")?;
     let height = parse_px("height", "Height")?;
@@ -2228,10 +2244,10 @@ fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
     } else if d.s("ppi") == "images" {
         Some(json!("images"))
     } else {
-        Some(json!(d.n("ppi").filter(|v| v.is_finite()).ok_or_else(|| "Resolution must be a number from 72 to 1200 ppi".to_string())?))
+        Some(json!(d.n("ppi").filter(|v| v.is_finite()).ok_or_else(|| refuse("ppi", "Resolution must be a number from 72 to 1200 ppi".into()))?))
     };
     let mut params = json!({
-        "format": format, "colorSpace": d.s("colorSpace"), "antiAlias": d.b("antiAlias"), "includeHiddenSpreads": d.b("includeHiddenSpreads")
+        "format": format, "pageNumbering": page_numbering_param(app), "colorSpace": d.s("colorSpace"), "antiAlias": d.b("antiAlias"), "includeHiddenSpreads": d.b("includeHiddenSpreads")
     });
     params["suffix"] = match d.s("suffixChoice").as_str() {
         "number" => json!("-^#"),
@@ -2249,7 +2265,7 @@ fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
         params["height"] = json!(h);
     }
     if format != "jpeg" {
-        params["transparent"] = json!(d.b("transparent") && d.s("colorSpace") != "cmyk");
+        params["transparent"] = json!(d.b(image_export::transparent_key(d)) && d.s("colorSpace") != "cmyk");
     }
     if format != "png" {
         params["embedProfile"] = json!(d.b("embedProfile"));
@@ -2259,7 +2275,7 @@ fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
     }
     if format == "jpeg" {
         params["jpegFormat"] = json!(d.s("jpegFormat"));
-        let quality = d.s("quality").trim().parse::<u64>().map_err(|_| "Quality must be a whole number from 1 to 100".to_string())?;
+        let quality = d.s("quality").trim().parse::<u64>().map_err(|_| refuse("quality", "Quality must be a whole number from 1 to 100".into()))?;
         params["quality"] = json!(quality);
     }
     match d.s("scope").as_str() {
@@ -2276,13 +2292,12 @@ fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
             let (hu, vu) = app.session.active().map_or((designcraft_geom::Unit::Points, designcraft_geom::Unit::Points), |st| {
                 (st.doc.settings.horizontal_units, st.doc.settings.vertical_units)
             });
-            let x = d.m_in("areaX", hu).filter(|v| v.is_finite());
-            let y = d.m_in("areaY", vu).filter(|v| v.is_finite());
-            let w = d.m_in("areaW", hu).filter(|v| v.is_finite() && *v > 0.0);
-            let h = d.m_in("areaH", vu).filter(|v| v.is_finite() && *v > 0.0);
-            let (Some(x), Some(y), Some(w), Some(h)) = (x, y, w, h) else {
-                return Err("Enter the area's position and a positive width and height, or click Draw Area…".to_string());
+            let measure = |key: &'static str, unit, least: f64| {
+                let wrong = || refuse(key, "Enter the area's position and a positive width and height, or click Draw Area…".into());
+                d.m_in(key, unit).filter(|v| v.is_finite() && *v > least).ok_or_else(wrong)
             };
+            let (x, y) = (measure("areaX", hu, f64::NEG_INFINITY)?, measure("areaY", vu, f64::NEG_INFINITY)?);
+            let (w, h) = (measure("areaW", hu, 0.0)?, measure("areaH", vu, 0.0)?);
             params["area"] = json!([x, y, x + w, y + h]);
             if let Some(spread) = d.fields.get("spread").filter(|v| !v.is_null()) {
                 params["spread"] = spread.clone();
@@ -2304,11 +2319,12 @@ fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
 
 /// The options of an Export Images dialog as parameters, once the export would take them: the
 /// resolution, quality and pages are in their ranges for this document. The message says what to fix.
-fn checked_image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
-    let mut params = image_export_params(app, d)?;
-    params["pageNumbering"] = page_numbering_param(app);
-    crate::menus::image_files(app, &params)?;
-    Ok(params)
+fn checked_image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, ImageExportRefusal> {
+    let params = image_export_params(app, d)?;
+    match crate::menus::image_files(app, &params) {
+        Ok(_) => Ok(params),
+        Err(message) => Err(ImageExportRefusal { field: image_export::field_of(d, &message), message }),
+    }
 }
 
 /// The paper sizes Print Booklet offers besides the printer spread's own size and Custom: page-size

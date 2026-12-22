@@ -98,7 +98,8 @@ fn planned(s: &Session, p: &Value, dir: &Path) -> Result<(Vec<usize>, Vec<PathBu
         .filter_map(|&i| b.documents.get(i))
         .map(|stored| Path::new(member_name(stored)).file_stem().unwrap_or_default().to_string_lossy().into_owned())
         .collect();
-    Ok((documents, crate::cmd::export::files_in(dir, &names, "idml")))
+    let files = crate::cmd::export::files_in(dir, &names, "idml").map_err(|e| bad(ID, e))?;
+    Ok((documents, files))
 }
 
 /// The files `book.exportIdml` with `p` writes, for a caller that asks before replacing them.

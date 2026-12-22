@@ -929,7 +929,8 @@ mod framework_path {
         app.run("layout.parents.new", json!({"prefix": "B"})).unwrap();
         let a = app.session.doc().unwrap().doc.parents[0].id;
         let b = app.session.doc().unwrap().doc.parents[1].id;
-        let mut h = open(app, vec2(320.0, 700.0));
+        // Room for the whole menu beside the pointer: a menu moved under it opens the submenu of the row it rests on.
+        let mut h = open(app, vec2(320.0, 900.0));
 
         right_click(&mut h, "Page 3");
         click(&mut h, "Apply Parent to Pages…");

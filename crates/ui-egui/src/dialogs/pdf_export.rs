@@ -47,7 +47,7 @@ pub(super) use view::show;
 pub(crate) const ID: &str = "pdfExport";
 
 /// The Export PDF draft's note that its remembered flattener preset is gone, until a flattener is chosen.
-const FLATTEN_NOTE: &str = "flattenNote";
+pub(crate) const FLATTEN_NOTE: &str = "flattenNote";
 
 /// Why a merge of documents is exported without a standard or tagging.
 pub(super) const MERGE_NOTE: &str = "Pages of several documents are merged, which can't be exported with a PDF standard or tagging.";
@@ -289,6 +289,13 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
         done: Some(exported),
     };
     app.hand_over_export(request)
+}
+
+/// The export that waits for the answer to dialog `d` follows the flattener preset `old` to its name `new`.
+pub(crate) fn rename_flattener_held(d: &mut Dialog, old: &str, new: &str) {
+    if let Some(held) = d.held_export.as_mut() {
+        held.request.rename_flattener(old, new);
+    }
 }
 
 /// Whether a password was typed that hasn't been typed again since.

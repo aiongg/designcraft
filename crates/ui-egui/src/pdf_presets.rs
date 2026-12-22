@@ -93,7 +93,7 @@ mod tests {
     fn a_row_exports_at_once_or_says_why_not() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = app();
-        save(&mut app, "Shop", json!({"standard": "x4"}));
+        save(&mut app, "Shop", json!({"standard": "x4", "description": "For the print shop"}));
         let file = json!({"format": "pdfExport", "version": 1, "output": {"conversion": "destination", "destination": "Press Hall 7"}});
         let base64 = designcraft_engine::cmd::base64_encode(file.to_string().as_bytes());
         app.run("preset.import", json!({"kind": "pdfExport", "name": "Hall.json", "base64": base64})).unwrap();

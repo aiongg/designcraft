@@ -203,7 +203,8 @@ pub fn choice(s: &Session, value: &str) -> Option<String> {
     named(s, value).map(|r| value_of(&r.name))
 }
 
-/// The [`choices`] value of the kind's default preset; empty without one.
+/// The [`choices`] value of the kind's default preset, which is kept as it was spelled when it was
+/// set; empty without one.
 pub fn default_choice(s: &Session) -> String {
-    presets::default::<FlattenerSettings>(s).map_or_else(String::new, |(name, _)| value_of(&name))
+    presets::default::<FlattenerSettings>(s).and_then(|(name, _)| choice(s, &name)).unwrap_or_default()
 }
