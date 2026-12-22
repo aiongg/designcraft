@@ -178,24 +178,25 @@ pub fn refuses_text(doc: &Document, id: ItemId) -> Option<&'static str> {
 pub fn parent_text_frame_at(doc: &Document, sr: SpreadRef, p: Point) -> Option<(usize, ItemId, f64)> {
     let SpreadRef::Doc(si) = sr else { return None };
     let pi = doc.spread(sr)?.page_at_x(p.x)?;
-    let mut shown = doc.shown_parent_items(sr, pi);
-    shown.sort_by_key(|s| doc.layer_rank(s.item.layer));
-    let found = shown.into_iter().rev().find(|s| {
-        let layer = doc.layer(s.item.layer);
-        fills_on_pages(doc, s.item)
-            && !s.item.locked
-            && !s.item.hidden
-            && !layer.is_some_and(|l| !l.visible || l.locked)
-            && s.item.bounds().contains(p - designcraft_geom::Vec2::new(s.dx, 0.0))
-    })?;
+    let found = parent_text_frames(doc, sr, pi)
+        .into_iter()
+        .find(|s| s.item.bounds().contains(p - designcraft_geom::Vec2::new(s.dx, 0.0)))?;
     Some((doc.first_page_of_spread(si).saturating_add(pi), found.item.id, found.dx))
 }
 
-/// Whether `it`, an object of a parent page, is a text frame to be filled on the pages that use
-/// the parent.
-pub fn fills_on_pages(doc: &Document, it: &Item) -> bool {
-    it.is_primary_text_frame()
-        || it.text_frame().is_some_and(|t| t.options.path.is_none() && doc.story(t.story).is_some_and(|s| s.text.is_empty()))
+/// The parent page's text frames that show on page `page` of spread `sr` and are meant to be
+/// filled there ([`parent_text_frame_at`]), frontmost first.
+pub fn parent_text_frames(doc: &Document, sr: SpreadRef, page: usize) -> Vec<designcraft_doc::ShownParentItem<'_>> {
+    let mut shown = doc.shown_parent_items(sr, page);
+    shown.sort_by_key(|s| doc.layer_rank(s.item.layer));
+    shown.reverse();
+    shown.retain(|s| {
+        let it = s.item;
+        let empty = |t: &designcraft_doc::TextFrame| t.options.path.is_none() && doc.story(t.story).is_some_and(|s| s.text.is_empty());
+        let fills = it.is_primary_text_frame() || it.text_frame().is_some_and(empty);
+        fills && !it.locked && !it.hidden && !doc.layer(it.layer).is_some_and(|l| !l.visible || l.locked)
+    });
+    shown
 }
 
 /// Is a press at `start` released at `p` (canvas) a drag rather than a click?

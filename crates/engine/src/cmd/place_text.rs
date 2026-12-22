@@ -402,7 +402,9 @@ fn same_rect(a: Rect, b: Rect) -> bool {
 /// Thread new frames until the story fits: first into the columns after the last frame's column
 /// on its page (when it sits in one), then one frame per column on each page that follows it,
 /// whatever else the page holds, and on each page it adds. `opts` says which of those pages it
-/// uses, where it adds pages and which frames it sets on them.
+/// uses, where it adds pages and which frames it sets on them. From a frame that overrides a
+/// parent's text frame, a command's autoflow goes on in overrides of the parent's frames, and in
+/// columns only on pages that show none.
 /// Empty frames it made at the end of the thread are removed again; a page it added that holds
 /// only such a frame goes with it. Returns pages added.
 /// Text no page can hold (a table row or inline graphic taller than the column, or any text when
@@ -418,9 +420,9 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, opts: FlowOptions, cmd: &
     let (dir, story_vertical) = d.story(sid).map(|s| (s.direction, s.vertical)).ok_or_else(|| bad(cmd, "no such story"))?;
     // One frame per page: on the live area, its columns those of the page.
     let vertical = story_vertical || frames == FlowFrames::LiveArea;
-    let flow = Flow { dir, vertical, page_columns: frames == FlowFrames::LiveArea };
+    let flow = Flow { dir, vertical, page_columns: frames == FlowFrames::LiveArea, parent_frames: use_following.then_some(last) };
     let mut added = 0;
-    let mut made = Vec::new();
+    let mut made: Vec<Made> = Vec::new();
     let mut new_pages = Vec::new();
     let mut first = true;
     // The next page of the document autoflow may set frames on; it only moves forward.
@@ -444,14 +446,19 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, opts: FlowOptions, cmd: &
         let layer = d.default_layer();
         let mut prev = last;
         if std::mem::take(&mut first) {
-            let rects = flow_rects(d, dir, vertical, page);
+            // In a parent's text frame the text goes on in the parent's frames, not in the columns.
+            let parents = flow.parent_frames.and_then(|start| super::primary_frame::parent_frames_on_page(d, page, start));
+            let rects = if parents.is_some() { Vec::new() } else { flow_rects(d, dir, vertical, page) };
+            if set_parent_frames(d, page, parents.unwrap_or_default(), &mut prev, &mut made)? {
+                continue;
+            }
             let next = d.item(last).and_then(|it| rects.iter().position(|r| same_rect(*r, it.bounds()))).map_or(rects.len(), |k| k + 1);
             if let (Some(rest), Some((si, _))) = (rects.get(next..).filter(|r| !r.is_empty()), d.page_loc(page)) {
                 // Whole pages: an estimate that stops inside one would leave its later columns out
                 // of the thread for good. The cleanup below takes the frames the text doesn't reach.
                 for r in rest {
                     prev = add_flow_frame(d, si, *r, layer, prev)?;
-                    made.push(prev);
+                    made.push(Made { frame: prev, left_out: None });
                 }
                 continue;
             }
@@ -460,12 +467,9 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, opts: FlowOptions, cmd: &
         if use_following && following < d.page_count() {
             let mut left = want;
             while left > 0 && following < d.page_count() {
-                let Some((si, _)) = d.page_loc(following) else { break };
-                for r in flow_rects(d, dir, vertical, following) {
-                    prev = add_flow_frame(d, si, r, layer, prev)?;
-                    made.push(prev);
-                    left = left.saturating_sub(1);
-                }
+                let frames = made.len();
+                flow_onto_page(d, following, flow, &mut prev, &mut made, cmd)?;
+                left = left.saturating_sub(made.len().saturating_sub(frames));
                 following += 1;
             }
             continue;
@@ -492,11 +496,12 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, opts: FlowOptions, cmd: &
         let pages = if stalled > 0 { 1 } else { want.div_ceil(per_page).clamp(1, batch.min(max_pages - added)) };
         let first_frame = made.len();
         let batch_pages = add_flow_pages(d, after, pages, flow, prev, &mut made, cmd)?;
-        if !usable_frames(d, sid, at, &made[first_frame..]) {
+        let new_frames: Vec<_> = made[first_frame..].iter().map(|m| m.frame).collect();
+        if !usable_frames(d, sid, at, &new_frames) {
             // The default text frame style leaves the new frames no room: take them and their
             // pages out again and leave the rest overset.
-            for f in made.drain(first_frame..).rev() {
-                d.remove_item(f)?;
+            for m in made.drain(first_frame..).rev() {
+                d.remove_item(m.frame)?;
             }
             d.delete_pages(&(after + 1..=after + pages).collect::<Vec<_>>())?;
             break;
@@ -505,7 +510,8 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, opts: FlowOptions, cmd: &
         added += pages;
     }
     let cs = designcraft_compose::compose_story(d, sid, &Default::default());
-    while let Some(&f) = made.last() {
+    while let Some(m) = made.last() {
+        let f = m.frame;
         let frames = d.story(sid).map_or(&[][..], |s| s.frames.as_slice());
         let [.., before, tail] = frames else { break };
         if *tail != f || cs.frame(f).is_some_and(|ft| !ft.range.is_empty()) {
@@ -526,12 +532,10 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, opts: FlowOptions, cmd: &
                     d.delete_pages(&[pg])?;
                     added = added.saturating_sub(1);
                 }
-                None => {
-                    d.remove_item(f)?;
-                }
+                None => m.take_out(d)?,
             }
         } else {
-            d.remove_item(f)?;
+            m.take_out(d)?;
         }
         made.pop();
     }
@@ -585,42 +589,106 @@ struct Flow {
     vertical: bool,
     /// The frames take the page's columns.
     page_columns: bool,
+    /// The frame the flow starts after, when the frames after one that overrides a parent's text
+    /// frame are to override the parent's too.
+    parent_frames: Option<designcraft_doc::ItemId>,
 }
 
-/// Insert `pages` pages after `page`, each with the frames autoflow sets on a page, threaded
-/// after `prev` and listed in `made`: an override of its parent's primary text frame when the
-/// frame before it is one too, else as `flow` says. Returns the new pages.
+/// A frame autoflow set on a page.
+struct Made {
+    frame: designcraft_doc::ItemId,
+    /// It overrides a parent item: the parent items the page left out before it did.
+    left_out: Option<Vec<designcraft_doc::ItemId>>,
+}
+
+impl Made {
+    /// Remove the frame again. The parent item it overrode shows on the page as before.
+    fn take_out(&self, d: &mut Document) -> Result<()> {
+        let page = d.page_of_item(self.frame).and_then(|p| d.page_loc(p));
+        d.remove_item(self.frame)?;
+        if let (Some(left_out), Some((si, pi))) = (&self.left_out, page)
+            && let Some(pg) = d.spreads.get_mut(si).and_then(|sp| std::sync::Arc::make_mut(sp).pages.get_mut(pi))
+        {
+            pg.overridden.clone_from(left_out);
+        }
+        Ok(())
+    }
+}
+
+/// Override the parent's text frames `parents` on document page `page` and thread them after
+/// `prev`, which moves on to the last. Whether it set any.
+fn set_parent_frames(
+    d: &mut Document,
+    page: usize,
+    parents: Vec<(designcraft_doc::ItemId, f64)>,
+    prev: &mut designcraft_doc::ItemId,
+    made: &mut Vec<Made>,
+) -> Result<bool> {
+    let before = made.len();
+    for parent in parents {
+        let left_out = d.page(page).map(|p| p.overridden.clone());
+        let Some(frame) = super::primary_frame::fill_on_page(d, page, parent)? else { continue };
+        d.thread(*prev, frame)?;
+        *prev = frame;
+        made.push(Made { frame, left_out });
+    }
+    Ok(made.len() > before)
+}
+
+/// Set frames on document page `page`, threaded after `prev`, which moves on to the last, and
+/// list them in `made`: after a frame that overrides a parent's text frame an override of the
+/// parent's frame here, so that it does not show under one of another kind, else as `flow` says.
+fn flow_onto_page(
+    d: &mut Document,
+    page: usize,
+    flow: Flow,
+    prev: &mut designcraft_doc::ItemId,
+    made: &mut Vec<Made>,
+    cmd: &str,
+) -> Result<()> {
+    let (si, pi) = d.page_loc(page).ok_or_else(|| bad(cmd, "no such page"))?;
+    let left_out = d.page(page).map(|p| p.overridden.clone());
+    if let Some(frame) = super::primary_frame::continue_on_page(d, page, *prev)? {
+        *prev = frame;
+        made.push(Made { frame, left_out });
+        return Ok(());
+    }
+    if let Some(start) = flow.parent_frames {
+        // The last one in a parent's frame: a page between may show none of the parent's.
+        let before = made.iter().rev().find(|m| m.left_out.is_some()).map_or(start, |m| m.frame);
+        let parents = super::primary_frame::parent_frames_on_page(d, page, before).unwrap_or_default();
+        if set_parent_frames(d, page, parents, prev, made)? {
+            return Ok(());
+        }
+    }
+    let layer = d.default_layer();
+    let columns = d.spreads[si].pages[pi].columns.clone();
+    for r in flow_rects(d, flow.dir, flow.vertical, page) {
+        *prev = add_flow_frame(d, si, r, layer, *prev)?;
+        made.push(Made { frame: *prev, left_out: None });
+        if flow.page_columns && let Some(tf) = d.item_mut(*prev).and_then(|it| it.text_frame_mut()) {
+            tf.options.columns = columns.count.max(1);
+            tf.options.gutter = columns.gutter;
+        }
+    }
+    Ok(())
+}
+
+/// Insert `pages` pages after `page`, each with the frames autoflow sets on a page
+/// ([`flow_onto_page`]), threaded after `prev` and listed in `made`. Returns the new pages.
 fn add_flow_pages(
     d: &mut Document,
     page: usize,
     pages: usize,
     flow: Flow,
     mut prev: designcraft_doc::ItemId,
-    made: &mut Vec<designcraft_doc::ItemId>,
+    made: &mut Vec<Made>,
     cmd: &str,
 ) -> Result<Vec<designcraft_doc::PageId>> {
-    let Flow { dir, vertical, page_columns } = flow;
-    let layer = d.default_layer();
     let parent = d.page_loc(page).and_then(|(si, pi)| d.spreads[si].pages[pi].parent);
     let new = d.insert_pages(Some(page), pages, parent)?;
     for pg in page + 1..=page + pages {
-        let (si, pi) = d.page_loc(pg).ok_or_else(|| bad(cmd, "page insert failed"))?;
-        // A thread in the parent's primary text frame goes on in it, so the parent's frame does
-        // not show under one of another kind.
-        if let Some(f) = super::primary_frame::continue_on_page(d, pg, prev)? {
-            prev = f;
-            made.push(f);
-            continue;
-        }
-        let columns = d.spreads[si].pages[pi].columns.clone();
-        for r in flow_rects(d, dir, vertical, pg) {
-            prev = add_flow_frame(d, si, r, layer, prev)?;
-            made.push(prev);
-            if page_columns && let Some(tf) = d.item_mut(prev).and_then(|it| it.text_frame_mut()) {
-                tf.options.columns = columns.count.max(1);
-                tf.options.gutter = columns.gutter;
-            }
-        }
+        flow_onto_page(d, pg, flow, &mut prev, made, cmd)?;
     }
     Ok(new)
 }

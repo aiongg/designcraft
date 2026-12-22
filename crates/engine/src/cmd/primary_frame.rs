@@ -17,13 +17,15 @@ pub(super) const APPLY_PARENT: &str = "layout.pages.applyParent";
 
 /// Carry the thread `before` is in on to document page `page` through its parent's primary text
 /// frame: an override of that frame, threaded after `before`. `None`, with nothing changed, when
-/// `before` overrides no primary text frame or the page's parent has none.
+/// `before` overrides no primary text frame, or the page shows none of its parent's.
 pub(super) fn continue_on_page(d: &mut Document, page: usize, before: ItemId) -> Result<Option<ItemId>> {
     let primary = d.primary_parent_frames();
     if !d.item(before).and_then(|it| it.overrides).is_some_and(|o| primary.contains_key(&o)) {
         return Ok(None);
     }
-    let Some(parent) = d.primary_frame_for_page(page) else { return Ok(None) };
+    let Some(parent) = d.primary_frame_for_page(page).filter(|(id, _)| d.page(page).is_some_and(|p| !p.overridden.contains(id))) else {
+        return Ok(None);
+    };
     let Some(frame) = fill_on_page(d, page, parent)? else { return Ok(None) };
     d.thread(before, frame)?;
     Ok(Some(frame))
@@ -37,14 +39,47 @@ pub(super) fn fill_on_page(d: &mut Document, page: usize, parent: (ItemId, f64))
     let primary = d.item(parent.0).is_some_and(Item::is_primary_text_frame);
     let frame = if primary { override_primary_frame(d, page, parent)? } else { override_on_page(d, page, &[parent])?.first().copied() };
     if let Some(frame) = frame
-        && let Some(sid) = d.item(frame).and_then(|it| it.text_frame()).map(|t| t.story)
+        && let Some(copied) = d.item(frame).and_then(|it| it.text_frame()).and_then(|t| d.story(t.story))
+        && !copied.text.is_empty()
     {
-        let mut empty = Story::new(sid);
-        empty.direction = d.new_story_direction();
+        let mut empty = Story::new(copied.id);
+        empty.direction = copied.direction;
+        empty.vertical = copied.vertical;
+        empty.optical_margin = copied.optical_margin;
+        empty.frame_grid = copied.frame_grid;
         empty.frames.push(frame);
-        d.stories.insert(sid, Arc::new(empty));
+        d.stories.insert(empty.id, Arc::new(empty));
     }
     Ok(frame)
+}
+
+/// The parent's text frames a thread goes on in on document page `page` after its frame
+/// `before`, which overrides one: the frames threaded with that one on the parent that show on the
+/// page, in thread order (on the page of `before` only those after it), else a frame that stands
+/// at the same height in the same size, as on the facing page. `None` when `before` overrides no
+/// text frame of a parent page.
+pub(super) fn parent_frames_on_page(d: &Document, page: usize, before: ItemId) -> Option<Vec<(ItemId, f64)>> {
+    let from = d.item(before)?.overrides?;
+    if !matches!(d.find(from)?.spread, SpreadRef::Parent(_)) {
+        return None;
+    }
+    let from = d.item(from)?;
+    let thread = d.story(from.text_frame()?.story)?.frames.as_slice();
+    let (si, pi) = d.page_loc(page)?;
+    let shown = designcraft_tools::thread::parent_text_frames(d, SpreadRef::Doc(si), pi);
+    let same_page = d.page_of_item(before) == Some(page);
+    let after = if same_page { thread.iter().position(|f| *f == from.id).map_or(thread.len(), |i| i + 1) } else { 0 };
+    let threaded: Vec<_> =
+        thread.iter().skip(after).filter_map(|f| shown.iter().find(|s| s.item.id == *f)).map(|s| (s.item.id, s.dx)).collect();
+    if same_page || !threaded.is_empty() {
+        return Some(threaded);
+    }
+    let r = from.bounds();
+    let alike = |s: &&designcraft_doc::ShownParentItem| {
+        let b = s.item.bounds();
+        [b.y0 - r.y0, b.width() - r.width(), b.height() - r.height()].iter().all(|v| v.abs() < 0.5)
+    };
+    Some(shown.iter().find(alike).map(|s| (s.item.id, s.dx)).into_iter().collect())
 }
 
 /// Override the primary text frame `parent` (with its offset, as `override_on_page` takes it) on
