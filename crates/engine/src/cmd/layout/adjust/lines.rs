@@ -4,6 +4,15 @@
 /// Lengths and distances below this, in points, count as none.
 pub(crate) const SAME: f64 = 1e-6;
 
+/// An edge or a guide this near a page edge, in points, is on it. Page sizes are rounded: A4 is
+/// 595.276 pt wide in the list of sizes, 210 mm are 595.2756 pt.
+const ON_PAGE_EDGE: f64 = 0.01;
+
+/// Whether an edge or a guide at `x` is on the page edge at `edge`.
+pub(crate) fn on_page_edge(x: f64, edge: f64) -> bool {
+    (x - edge).abs() <= ON_PAGE_EDGE
+}
+
 /// No object is made smaller than this along an axis, in points.
 pub(crate) const MIN_SIZE: f64 = 0.01;
 
@@ -164,9 +173,9 @@ impl AxisMap {
     }
 
     /// Where a ruler guide at `x` goes: as [`at`](Self::at), but one on a page edge stays on it,
-    /// also where a margin or the bleed was.
+    /// also where a margin or the bleed was, as far off it as before.
     pub fn guide_at(&self, x: f64) -> f64 {
-        let on_edge = self.edges.iter().flatten().find(|l| (x - l.old).abs() <= SAME);
+        let on_edge = self.edges.iter().flatten().find(|l| on_page_edge(x, l.old));
         on_edge.map_or_else(|| self.at(x), |l| l.new + (x - l.old))
     }
 
@@ -290,8 +299,8 @@ impl AxisRule<'_> {
         }
         // What fills the page goes on filling it, whatever other lines were at its edges.
         if let (Some([first, _]), Some([_, last])) = (&self.low.map.edges, &self.high.map.edges)
-            && (lo - first.old).abs() <= SAME
-            && (hi - last.old).abs() <= SAME
+            && on_page_edge(lo, first.old)
+            && on_page_edge(hi, last.old)
         {
             to_lo = Some(first.new + (lo - first.old));
             to_hi = Some(last.new + (hi - last.old));

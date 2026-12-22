@@ -1,4 +1,6 @@
-use super::{DesignApp, LivePreview, Value, View, ViewInfo, json, page_history};
+use designcraft_tools::CanvasLayout;
+
+use super::{DesignApp, LivePreview, ScreenMode, Value, View, ViewInfo, json, page_history};
 
 impl DesignApp {
     /// The view key of the active document in the current pane.
@@ -14,6 +16,38 @@ impl DesignApp {
     pub fn view_mut(&mut self) -> Option<&mut View> {
         let k = self.view_key()?;
         Some(self.views.entry(k).or_default())
+    }
+
+    /// The rect the canvas of `pane` was last drawn in.
+    pub(crate) fn pane_canvas_rect(&self, pane: u8) -> Option<egui::Rect> {
+        if pane == self.pane { self.canvas_rect } else { self.other_pane.as_ref().and_then(|(_, rect)| *rect) }
+    }
+
+    /// The pane that what the main window shows over or beside the canvas is placed by: with a second window its own,
+    /// whichever window has the focus, else the current one.
+    fn main_window_pane(&self) -> u8 {
+        if self.second_window && self.ui.screen_mode != ScreenMode::Presentation { 0 } else { self.pane }
+    }
+
+    fn main_view_key(&self) -> Option<u64> {
+        let uid = self.session.active()?.uid;
+        Some(if self.main_window_pane() == 1 { uid ^ (1 << 63) } else { uid })
+    }
+
+    /// The rect of the canvas in the main window.
+    pub(crate) fn main_canvas_rect(&self) -> Option<egui::Rect> {
+        self.pane_canvas_rect(self.main_window_pane())
+    }
+
+    /// The view of the canvas in the main window.
+    pub(crate) fn main_view(&self) -> Option<&View> {
+        self.views.get(&self.main_view_key()?)
+    }
+
+    /// The spreads as the canvas in the main window lays them out.
+    pub(crate) fn main_layout(&self) -> Option<CanvasLayout> {
+        let st = self.session.active()?;
+        Some(st.canvas_layout_with(st.editing_parents, crate::canvas::hidden::lays_out(self, self.main_view_key()?)))
     }
 
     pub(crate) fn page_history(&self) -> Option<&page_history::PageHistory> {

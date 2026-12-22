@@ -213,6 +213,7 @@ fn resolved_parent_page_size(
 /// A base that would make a cycle is refused.
 pub(super) fn parent_options(s: &mut crate::Session, p: &Value) -> Result<Value> {
     const CMD: &str = "layout.parents.options";
+    let asked = adjust_mode(CMD, p, &s.doc()?.doc)?;
     let prefix = parent_prefix_param(CMD, p)?;
     let name = parent_name_param(CMD, p)?;
     let pages = parent_pages_param(CMD, p)?;
@@ -262,7 +263,7 @@ pub(super) fn parent_options(s: &mut crate::Session, p: &Value) -> Result<Value>
     if new == info && !pages_changed && !size_changed {
         return Ok(out);
     }
-    let mode = if size_changed { adjust_mode(CMD, p, d)? } else { AdjustMode::Off };
+    let mode = if size_changed { asked } else { AdjustMode::Off };
     if new != info && parent_label_taken(d, &new.label(), Some(pi)) {
         return Err(bad(CMD, format!("a parent named {} exists", new.label())));
     }

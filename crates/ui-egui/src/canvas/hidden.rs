@@ -7,7 +7,9 @@ use std::collections::{HashMap, HashSet};
 use designcraft_doc::{PageId, SpreadId};
 use designcraft_engine::{Destination, DocState};
 
-use super::view::{centred_origin, fit, go_through_history, go_to_destination, go_to_spread_rect, page_ids, show_page, slot_near_centre};
+use super::view::{
+    centred_origin, fit, go_through_history, go_to_destination, go_to_spread_rect, page_ids, show_page, slot_near_centre, went_to_selection,
+};
 use super::{
     CanvasLayout, Color32, DRect, DesignApp, Document, Point, Rect, ScreenMode, SpreadRef, SpreadSlot, Stroke, Tokens, Value, View, Xf, json, pos2,
     vec2,
@@ -151,7 +153,7 @@ pub(crate) fn shows_hidden_spreads(app: &DesignApp) -> bool {
 }
 
 /// Whether the view `key` lays hidden spreads out.
-pub(super) fn lays_out(app: &DesignApp, key: u64) -> bool {
+pub(crate) fn lays_out(app: &DesignApp, key: u64) -> bool {
     app.hidden_spreads.shown.contains(&key) && app.ui.screen_mode != ScreenMode::Presentation
 }
 
@@ -239,8 +241,7 @@ fn move_views(app: &mut DesignApp, uid: u64, second: bool, old: &Laid, new: &Lai
 
 /// The canvas rect of a pane; the current pane's for one that hasn't been drawn.
 fn pane_rect(app: &DesignApp, second: bool) -> Option<Rect> {
-    let own = if (app.pane == 1) == second { app.canvas_rect } else { app.other_pane.as_ref().and_then(|o| o.1) };
-    own.or(app.canvas_rect)
+    app.pane_canvas_rect(u8::from(second)).or(app.canvas_rect)
 }
 
 /// The origin that keeps `view` on its current page when the layout goes from `old` to `new` (each
@@ -457,12 +458,18 @@ pub(super) fn stops_at_selection(app: &mut DesignApp, goal: Goal) -> bool {
 /// The engine commands that go to something by selecting it.
 const SELECTING_JUMPS: &[&str] = &["find.next", "find.nextObject", "footnote.goToReference", "hyperlink.goToSource", "links.goTo"];
 
-/// After command `id` from the window: what it went to and selected may be on a hidden spread.
+/// After command `id`: the parent it went to something on is the current one. From the window, what it went to and
+/// selected may be on a hidden spread.
 pub(crate) fn after_jump(app: &mut DesignApp, id: &str, result: &Value) {
     let found = result.get("found").is_none_or(|f| *f != Value::Bool(false)) && !(result.is_null() && id.starts_with("find."));
-    if !app.in_control && found && SELECTING_JUMPS.contains(&id) {
+    if !found || !SELECTING_JUMPS.contains(&id) {
+        return;
+    }
+    if !app.in_control {
         stops_at_selection(app, Goal::Selection);
     }
+    let caret = caret_place(app).map(|(spread, _)| spread);
+    went_to_selection(app, caret);
 }
 
 fn alert_body(app: &DesignApp, abs: usize) -> String {

@@ -346,8 +346,12 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     if presenting {
         // One spread at a time, as large as the screen allows; a click shows the next one,
         // Shift-click or right-click the previous one. Tools and selection don't see the input.
-        present_fit(app, rect);
-        present_click(app, ui, &resp, rect);
+        // The view kept for the end of Presentation is that of the pane with the focus, so no other is fitted: one is
+        // drawn once more when Presentation starts in the middle of a pass.
+        if input::keyboard_pane(app) {
+            present_fit(app, rect);
+            present_click(app, ui, &resp, rect);
+        }
     } else {
         if !app.view().is_some_and(|v| v.fitted) {
             fit(app, rect, "spread");

@@ -1437,10 +1437,15 @@ pub(super) fn footer(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Do
     with_env(ui, |scope| scope.direction = Some(direction), |ui| footer_contents(app, ui, doc, cur));
 }
 
+/// The pages the footer's trash deletes: those selected, or page `cur` with no selection.
+pub(super) fn trash_targets(app: &DesignApp, doc: &designcraft_doc::Document, cur: usize) -> Vec<usize> {
+    explicit_selection(app, doc).unwrap_or_else(|| vec![cur])
+}
+
 fn footer_contents(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, cur: usize) {
-    let explicit = explicit_selection(app, doc);
-    let delete_targets: Vec<usize> = explicit.clone().unwrap_or_else(|| vec![cur]);
+    let delete_targets = trash_targets(app, doc, cur);
     let can_delete = !delete_targets.is_empty();
+    let explicit = explicit_selection(app, doc);
     // With parents selected and no page, the trash is theirs.
     let parents = if explicit.as_ref().is_none_or(Vec::is_empty) { selected_parents(app) } else { Vec::new() };
     let fallback_targets: Vec<usize> = explicit.filter(|v| !v.is_empty()).unwrap_or_else(|| vec![cur]);

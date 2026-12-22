@@ -433,6 +433,16 @@ pub(super) fn page_entries(
     entries
 }
 
+/// The pages Delete Page, the first of `entries` that deletes any, acts on.
+#[cfg(test)]
+pub(super) fn deleted_by(entries: &[MenuEntry]) -> Vec<usize> {
+    let deleted = entries.iter().find_map(|entry| match entry {
+        MenuEntry::Item { act: Act::DeletePages(pages), .. } => Some(pages.clone()),
+        _ => None,
+    });
+    deleted.unwrap()
+}
+
 /// The parents `entries`, submenus included, act on.
 #[cfg(test)]
 pub(super) fn parents_of(entries: &[MenuEntry]) -> Vec<SpreadId> {
