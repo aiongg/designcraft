@@ -297,6 +297,11 @@ pub struct ListCounter {
 }
 
 impl ListCounter {
+    /// The number level `level` (from 1) is at: 0 before its first paragraph.
+    pub fn number(&self, level: u32) -> u32 {
+        self.numbers[list_level_index(level)]
+    }
+
     /// Number the next paragraph of `pp` (a numbered paragraph with text) and return its number.
     pub fn advance(&mut self, pp: &ParaProps) -> u32 {
         let l = list_level_index(pp.list_level);
