@@ -24,7 +24,7 @@ pub(crate) mod swatch_list;
 mod swatch_tint;
 mod swatches;
 
-pub(crate) use color::{ScreenColor, apply_color, color_swatch, gradient_param, gradient_swatch_of, sampled_color, shown_color_at, shown_region};
+pub(crate) use color::{ScreenColor, apply_color, color_swatch, gradient_param, gradient_swatch_of, sampled_color, shown_color_at, shown_paper, shown_region};
 use color::{apply_gradient, sample_color};
 pub(crate) use mixed_inks::missing_ink_warning;
 pub(crate) use object::follow_style as follow_object_style;
