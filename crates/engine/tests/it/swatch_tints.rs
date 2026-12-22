@@ -174,6 +174,25 @@ fn a_created_tint_is_of_a_listed_colour() {
     assert_eq!(*s.doc().unwrap().doc, *before);
 }
 
+/// The panel doesn't list an unnamed colour, so its name is free for a swatch; what the colour paints keeps its look.
+#[test]
+fn an_unnamed_colour_gives_up_its_name_to_a_new_or_renamed_swatch() {
+    let mut s = palette();
+    let id = painted(&mut s, "Mixed", 1.0);
+    let looked = look(&s, id, "fill");
+    for (command, p) in [
+        ("swatch.create", json!({"name": "Mixed", "color": "#ff0000"})),
+        ("swatch.create", json!({"name": "Mixed", "base": "Brand", "tint": 0.3})),
+        ("swatch.options", json!({"name": "Half", "to": "Mixed"})),
+    ] {
+        assert_eq!(run(&mut s, command, p.clone())["name"], "Mixed", "{command} {p}");
+        assert!(!s.doc().unwrap().doc.swatch("Mixed").unwrap().hidden);
+        assert_ne!(paint_of(&s, id, "fill").0, "Mixed");
+        assert_eq!(look(&s, id, "fill"), looked, "{command} {p}");
+        run(&mut s, "edit.undo", json!({}));
+    }
+}
+
 /// The fill the character at `pos` of story `sid` resolves to.
 fn text_fill(s: &Session, sid: u64, pos: usize) -> (String, f32) {
     let d = &s.doc().unwrap().doc;

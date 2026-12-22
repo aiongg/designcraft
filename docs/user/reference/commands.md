@@ -4358,7 +4358,7 @@ How to read an entry:
 **New Color Swatch…**
 
 ```text
-{name?, color: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1)|{model: lab|hsb, …} (as object.color), spot?: bool} | {name? ("New Gradient Swatch"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: a colour swatch's name | color?, opacity?: 0–100, midpoint?: 13–87}]}} | {name? ("<base> <n>%"), base: a listed colour swatch or [Black] or a tint swatch (its own base is taken and the tints are multiplied), tint: 0–1} → {name, base?, tint?} — the name is numbered when taken; `base` and `tint` are those of the tint swatch made
+{name?, color: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1)|{model: lab|hsb, …} (as object.color), spot?: bool, nameWithValue?: bool (the name is the colour's values and follows them; `name` is ignored)} | {name? ("New Gradient Swatch"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: a colour swatch's name | color?, opacity?: 0–100, midpoint?: 13–87}]}} | {name? ("<base> <n>%"), base: a listed colour swatch or [Black] or a tint swatch (its own base is taken and the tints are multiplied), tint: 0–1} → {name, base?, tint?} — the name is numbered when taken by a listed swatch; `base` and `tint` are those of the tint swatch made
 ```
 
 ### `swatch.delete`

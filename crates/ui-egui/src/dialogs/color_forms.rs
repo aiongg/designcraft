@@ -540,14 +540,14 @@ mod tests {
     }
 
     #[test]
-    fn a_system_swatchs_name_cant_be_edited_and_cancel_changes_nothing() {
+    fn a_system_swatchs_name_cant_be_edited_and_close_changes_nothing() {
         let mut app = app();
         crate::dialogs::open_swatch_options(&mut app, "[Black]").unwrap();
         let mut w = Window::new(app);
         let before = doc(&w).clone();
         let (disabled, _) = w.node(Role::TextInput, "[Black]", |n| n.value() == Some("[Black]"));
         assert!(disabled, "the name field is disabled");
-        w.click(Role::Button, "Cancel");
+        w.click(Role::Button, "Close");
         assert!(w.app.ui.dialog.is_none());
         assert_eq!(doc(&w), &before);
     }
