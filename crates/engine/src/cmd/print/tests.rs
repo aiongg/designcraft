@@ -576,7 +576,9 @@ fn preserved_rgb_numbers_print_as_they_are() {
     assert!(off(converted) > 8, "converted from Adobe RGB: {converted:?}");
 }
 
-/// Text As Black is black, not the dark grey K alone renders as, wherever the pages end up as RGB or grey.
+/// Text As Black is black wherever the pages end up as RGB or grey. Pages rendered as pictures show why it isn't K alone:
+/// the renderer draws the K ink without black point compensation, as a dark grey. Where DesignCraft converts the colours
+/// itself, it does so with the document's black point compensation, and [Black] may be as dark.
 #[test]
 fn text_as_black_is_black_in_rgb_and_gray_pages() {
     let mut s = Session::new();
@@ -597,8 +599,6 @@ fn text_as_black_is_black_in_rgb_and_gray_pages() {
         json!({"asBitmap": true}),
         json!({"asBitmap": true, "colorMode": "gray"}),
         json!({"colorMode": "gray"}),
-        json!({"colorMode": "rgb"}),
-        json!({"output": {"conversion": "destination", "destination": designcraft_color::cms::SRGB}}),
         // Rendered from a file whose own colours are CMYK.
         json!({"asBitmap": true, "output": {"conversion": "destination"}}),
         json!({"asBitmap": true, "standard": "x1a"}),
@@ -606,6 +606,10 @@ fn text_as_black_is_black_in_rgb_and_gray_pages() {
     ] {
         let (ink, black) = (darkest(p.clone(), false), darkest(p.clone(), true));
         assert!(black < 8 && ink > black + 8, "{p}: [Black] prints {ink}, Text As Black {black}");
+    }
+    for p in [json!({"colorMode": "rgb"}), json!({"output": {"conversion": "destination", "destination": designcraft_color::cms::SRGB}})] {
+        let black = darkest(p.clone(), true);
+        assert!(black < 8, "{p}: Text As Black prints {black}");
     }
 }
 

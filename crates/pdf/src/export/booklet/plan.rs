@@ -214,6 +214,8 @@ pub enum ConflictCode {
     SpreadOverflow,
     OptionIgnored,
     PrinterPaper,
+    /// What converting the colours means for the printer.
+    Colors,
     PrintingUnavailable,
     MixedSheets,
     SheetTooLarge,
@@ -234,6 +236,7 @@ impl ConflictCode {
             Self::SpreadOverflow => "spreadOverflow",
             Self::OptionIgnored => "optionIgnored",
             Self::PrinterPaper => "printerPaper",
+            Self::Colors => "colors",
             Self::PrintingUnavailable => "printingUnavailable",
             Self::MixedSheets => "mixedSheets",
             Self::SheetTooLarge => "sheetTooLarge",
