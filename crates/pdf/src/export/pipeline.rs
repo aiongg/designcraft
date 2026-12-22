@@ -343,6 +343,18 @@ fn left_out_warning(doc: &Document, sheets: &[Sheet], opts: &PdfOptions, failed:
     })
 }
 
+/// The PDF version the pages are first written as.
+fn written_version(opts: &PdfOptions) -> PdfVersion {
+    match opts.version() {
+        // PDF/X-1a starts as the PDF/X-4 print file, then is flattened.
+        _ if opts.standard == Standard::PdfX1a => PdfVersion::Pdf16,
+        Compatibility::Pdf13 | Compatibility::Pdf14 => PdfVersion::Pdf14,
+        Compatibility::Pdf15 => PdfVersion::Pdf15,
+        Compatibility::Pdf16 => PdfVersion::Pdf16,
+        Compatibility::Pdf17 | Compatibility::Pdf20 => PdfVersion::Pdf17,
+    }
+}
+
 /// `hide_field_text`: leave a form-field frame's text out of the page for its widget, and draw it
 /// instead when the fields can't be added (the export is redone once without this). The redo
 /// also writes buttons as links, without push-button fields or show/hide groups.
@@ -356,14 +368,7 @@ fn export_with_form_fields(
     crate::check_compression(&opts.compression)?;
     crate::check_output(&opts.output)?;
     let sheets = sheets(doc, opts)?;
-    let version = match opts.version() {
-        // PDF/X-1a starts as the PDF/X-4 print file, then is flattened.
-        _ if opts.standard == Standard::PdfX1a => PdfVersion::Pdf16,
-        Compatibility::Pdf13 | Compatibility::Pdf14 => PdfVersion::Pdf14,
-        Compatibility::Pdf15 => PdfVersion::Pdf15,
-        Compatibility::Pdf16 => PdfVersion::Pdf16,
-        Compatibility::Pdf17 | Compatibility::Pdf20 => PdfVersion::Pdf17,
-    };
+    let version = written_version(opts);
     let archival = (opts.standard == Standard::PdfA2b).then_some(Archival::A2_B);
     let configuration = write::configuration(version, archival)?;
     let mut warnings = Vec::new();
