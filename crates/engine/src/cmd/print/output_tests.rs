@@ -127,12 +127,20 @@ fn table() -> Vec<Key> {
         row("plateResolution", json!(300), Applied, Applied),
         row("separationsOutput", json!("proof"), Applied, Applied),
         beside("simulateOverprint", json!(true), Refused, Applied, json!({"colorMode": "rgb", "plateResolution": 150})),
+        row("paper", json!({"size": "a5"}), Applied, Applied),
+        row("orientation", json!("landscape"), Applied, Applied),
+        beside("position", json!("topLeft"), Applied, Applied, json!({"paper": {"size": "a5"}, "scaling": "exact"})),
+        row("scale", json!({"width": 50, "height": 80}), Applied, Applied),
+        beside("tile", json!({"mode": "auto"}), Applied, Applied, json!({"paper": {"size": "custom", "width": 100, "height": 90}, "scaling": "exact"})),
+        row("thumbnails", json!({"perSheet": 4}), Applied, Applied),
         // Chosen for one job.
         row("path", json!("out.pdf"), Noted, Applied),
         row("parentPages", json!(true), Applied, Applied),
         row("separateSizes", json!(true), Applied, Applied),
         row("passThrough", json!(true), Applied, Noted),
         row("tileZeroPoint", json!([0, 0]), Applied, Applied),
+        beside("paperSize", json!([300, 200]), Applied, Applied, json!({"scale": {"width": 50}})),
+        beside("imageable", json!([9, 9, 9, 9]), Applied, Applied, json!({"paper": {"size": "a5"}})),
         row("pages", json!("2"), Applied, Applied),
         beside("pageNumbering", json!("section"), Applied, Applied, json!({"pages": "2"})),
         row("layouts", json!([]), Applied, Applied),
@@ -243,9 +251,12 @@ fn pass_through_refuses_what_changes_the_pages() {
 }
 
 /// Any two keys together: refused with `passThrough` exactly when one of them is, and noted with `path` when one of them is.
+/// Only `scaling` depends on the other: a file whose pages go on sheets has a use for it.
 #[test]
 fn two_keys_together_do_what_each_does_alone() {
+    const ON_SHEETS: [&str; 6] = ["paper", "orientation", "position", "scale", "tile", "thumbnails"];
     let rows = table();
+    let with_file = |row: &Key, other: &Key| if row.key == "scaling" && ON_SHEETS.contains(&other.key) { Applied } else { row.file };
     for (at, a) in rows.iter().enumerate() {
         for b in rows.iter().skip(at + 1) {
             let both = json!({a.key: a.value, b.key: b.value});
@@ -258,9 +269,9 @@ fn two_keys_together_do_what_each_does_alone() {
             with_path["path"] = json!("out.pdf");
             let (file, left) = PdfFile::split("file.print", &with_path).unwrap();
             let noted = file.unwrap().notes().next().is_some();
-            assert_eq!(noted, a.file == Noted || b.file == Noted, "{both}");
-            for row in [a, b].into_iter().filter(|row| row.key != "path") {
-                assert_eq!(left.get(row.key).is_some(), row.file != Noted, "{both}: {left}");
+            assert_eq!(noted, with_file(a, b) == Noted || with_file(b, a) == Noted, "{both}");
+            for (row, other) in [(a, b), (b, a)].into_iter().filter(|(row, _)| row.key != "path") {
+                assert_eq!(left.get(row.key).is_some(), with_file(row, other) != Noted, "{both}: {left}");
             }
         }
     }

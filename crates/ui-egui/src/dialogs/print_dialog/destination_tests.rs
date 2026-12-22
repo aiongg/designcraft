@@ -98,6 +98,31 @@ fn save_as_pdf_sets_the_printers_settings_aside() {
     assert!(h.state().ui.print_destination.is_empty());
 }
 
+/// A file has the pages at their own size, or on sheets once a paper or a scale is chosen; then Scaling counts for it too.
+#[test]
+fn a_file_keeps_the_paper_and_the_scale() {
+    let mut app = open(2);
+    let d = app.ui.dialog.as_mut().unwrap();
+    d.fields.insert("destination".into(), json!("pdf"));
+    for (key, value) in [("copies", json!(3)), ("scaling", json!("exact"))] {
+        d.set_field(key, value);
+    }
+    let job = print_params(d);
+    assert_eq!((job.get("scaling"), job.get("copies")), (None, None), "{job}");
+    d.set_field("paperSize", json!("paper:a5"));
+    d.set_field("tile", json!("auto"));
+    let mut job = print_params(d);
+    assert_eq!((&job["scaling"], &job["paper"], job.get("copies")), (&json!("exact"), &json!({"size": "a5"}), None), "{job}");
+    job["path"] = json!("unwritten.pdf");
+    job["dryRun"] = json!(true);
+    let result = app.session.execute("file.print", &job).unwrap();
+    assert!(result["sheets"].as_u64() > result["pages"].as_u64(), "{result}");
+    assert_eq!(result["warnings"], json!([]));
+    let mut h = kit::harness(app);
+    go(&mut h, "Setup");
+    assert!(off(&h, kit::FIELD, "Two-sided") && !off(&h, kit::FIELD, "Paper Size") && !off(&h, kit::FIELD, "Tile"));
+}
+
 /// Settings of the printer can't keep a file from being saved; settings of the pages can.
 #[test]
 fn only_what_shapes_the_pages_holds_a_file_back() {

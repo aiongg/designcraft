@@ -14,8 +14,9 @@ fn on(v: &Value) -> bool {
 }
 
 /// The settings that convert the pages' colours or draw the pages, by key (a member of an object after a dot), each with
-/// the values that do. `passThrough` refuses them, in this order. A setting that shapes the PDF itself (marks, the
-/// standard, compression, fonts) doesn't belong here.
+/// the values that do. `passThrough` refuses them, in this order. A setting that shapes the PDF itself (marks, slug, the
+/// standard, compression, fonts), chooses its pages or puts them on sheets (paper, scale, tiles, thumbnails) doesn't belong
+/// here: the colours and vectors of the pages stay as they are.
 const NEEDS_APP_PAGES: &[(&str, Changes)] = &[
     // Colour.
     ("colorMode", |v| v != "unchanged"),
@@ -33,8 +34,6 @@ const NEEDS_APP_PAGES: &[(&str, Changes)] = &[
     ("allSpotsToProcess", on),
     // Bitmaps.
     ("asBitmap", on),
-    // PRT-P05 (scale, position, tiles, thumbnails), PRT-P03 and PRT-P07 add the keys for which DesignCraft changes the
-    // finished pages here.
 ];
 
 /// The value at `key` of `p`, unless it is null.
