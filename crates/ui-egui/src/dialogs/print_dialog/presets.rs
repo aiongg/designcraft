@@ -108,7 +108,7 @@ fn held(d: &Dialog) -> Option<String> {
 // ---------- choosing ----------
 
 /// The settings of the preset `name` and its name as it is stored; none that isn't there.
-fn preset(app: &DesignApp, name: &str) -> Option<(String, Map<String, Value>)> {
+pub(in crate::dialogs) fn preset(app: &DesignApp, name: &str) -> Option<(String, Map<String, Value>)> {
     let found = KIND.get(&app.session, "file.print", name, None).ok()?;
     let Some(Value::Object(settings)) = found.settings else { return None };
     Some((found.name, settings))

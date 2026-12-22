@@ -187,8 +187,17 @@ impl State {
         (&self.answer.fields, self.answer.refusal.as_deref())
     }
 
-    /// The conflicts of the plan, errors first, with what the dialog itself has to say.
+    /// The errors and then the warnings of the plan and of the dialog itself.
     pub(super) fn conflicts(&self) -> Vec<Conflict> {
+        self.said().into_iter().filter(|conflict| conflict.level != Level::Info).collect()
+    }
+
+    /// What is worth knowing about the booklet and no conflict.
+    pub(super) fn notes(&self) -> Vec<Conflict> {
+        self.said().into_iter().filter(|conflict| conflict.level == Level::Info).collect()
+    }
+
+    fn said(&self) -> Vec<Conflict> {
         let Some(planned) = &self.planned else { return Vec::new() };
         let own = planned.settings.notes.iter().map(|(level, message)| Conflict { level: *level, code: String::new(), message: message.clone() });
         let job = self.answer.no_job.iter().map(|why| Conflict { level: Level::Warning, code: String::new(), message: why.clone() });

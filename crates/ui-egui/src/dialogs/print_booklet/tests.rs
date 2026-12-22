@@ -408,7 +408,8 @@ fn stored_print_settings_apply_and_the_others_are_named() {
     let state = planned(&mut app);
     assert_eq!(state.planned().unwrap().settings.settings["marks"]["crop"], true);
     assert!(state.planned().unwrap().plan.margins().iter().all(|margin| *margin > 0.0), "the marks have room");
-    assert!(state.conflicts().iter().any(|conflict| conflict.message.contains("scaling")), "{:?}", state.conflicts());
+    // Nobody chose them for this booklet: a note, no conflict.
+    assert!(state.notes().iter().any(|note| note.message.contains("scaling")) && state.conflicts().is_empty(), "{:?}", state.conflicts());
 
     let refused = print_settings::Stored {
         settings: Map::from_iter([("marks".to_owned(), json!({"crop": true}))]),
@@ -419,6 +420,7 @@ fn stored_print_settings_apply_and_the_others_are_named() {
     assert_eq!(settings.params, refused.settings, "asked for one by one, as the document's own set would be refused");
     let said: Vec<&str> = settings.notes.iter().map(|(_, text)| text.as_str()).collect();
     assert!(said.iter().any(|text| text.contains("inks")) && said.iter().any(|text| text.contains("scaling")), "{said:?}");
+    assert_eq!(settings.notes.iter().map(|(level, _)| *level).collect::<Vec<_>>(), [plan::Level::Warning, plan::Level::Info]);
 
     let stored = app.run("document.outputSettings", json!({"kind": "print"})).unwrap();
     assert_eq!(stored["settings"]["scaling"], "exact");
@@ -439,6 +441,56 @@ fn only_the_settings_a_booklet_uses_are_refused() {
     let settings = settings_of(&app, draft_of(&app), &Sources { document: sorted, preset: None });
     let params = params(&app, draft_of(&app), &settings, false);
     app.session.execute("file.bookletPlan", &params).unwrap();
+}
+
+/// The menu lists the print presets. One sets the marks and the margins and is named in the Summary, with a warning for an option
+/// that doesn't apply; Current Document Settings brings the document's back. Define… comes back to the dialog as it was, and a
+/// preset deleted there stops the booklet.
+#[test]
+fn the_menu_chooses_a_print_preset() {
+    let mut app = app(8);
+    app.run("document.outputSettings", json!({"kind": "print", "settings": {"marks": {"crop": false}, "scaling": "exact"}})).unwrap();
+    for (name, settings) in [("Crop marks", json!({"marks": {"crop": true}, "bleed": 9})), ("Exact", json!({"scaling": "exact"}))] {
+        app.run("preset.save", json!({"kind": "print", "name": name, "settings": settings})).unwrap();
+    }
+    opened(&mut app, json!({"pages": "1-4", "pane": "summary"}));
+    let mut h = window(app);
+    let choose = |h: &mut egui_kittest::Harness<'_, DesignApp>, name: &str| {
+        kit::pick(h, "Print Preset:", name);
+        wait(h);
+    };
+    let summary = |h: &mut egui_kittest::Harness<'_, DesignApp>, label: &str| {
+        let state = planned(h.state_mut());
+        let rows = summary::groups(h.state(), draft_of(h.state()), state.planned().unwrap());
+        rows.into_iter().flat_map(|(_, rows)| rows).find(|(name, _)| name == label).map(|(_, value)| value).unwrap()
+    };
+    let margins = |h: &mut egui_kittest::Harness<'_, DesignApp>| planned(h.state_mut()).planned().unwrap().plan.margins();
+    assert!(kit::picker_shows(&h, "Print Preset", "Current Document Settings"));
+    assert_eq!((margins(&mut h), summary(&mut h, "Marks:").as_str()), ([0.0; 4], "None"));
+    // What the document's settings leave out is no conflict.
+    assert!(says(&h, "No conflicts") && says(&h, "Note: Left out of the booklet: `scaling`"));
+
+    choose(&mut h, "Crop marks");
+    assert!(kit::picker_shows(&h, "Print Preset", "Crop marks"));
+    assert_eq!((summary(&mut h, "Print Preset:").as_str(), summary(&mut h, "Marks:").as_str()), ("Crop marks", "Crop Marks"));
+    assert_ne!(summary(&mut h, "Bleed:"), "None");
+    assert!(margins(&mut h).iter().all(|margin| *margin > 0.0));
+    choose(&mut h, "Current Document Settings");
+    assert_eq!((margins(&mut h), summary(&mut h, "Marks:").as_str()), ([0.0; 4], "None"));
+    choose(&mut h, "[Default]");
+    assert!(says(&h, "No conflicts") && !says(&h, "Left out of the booklet"));
+    choose(&mut h, "Exact");
+    assert!(says(&h, "Conflicts and warnings (1)") && says(&h, "Warning: 1 preset option doesn't apply to a booklet: `scaling`"));
+
+    kit::pick(&mut h, "Print Preset:", "Define…");
+    kit::steps(&mut h, 2);
+    assert_eq!(kit::draft(&h).id, crate::presets_dialog::ID);
+    h.state_mut().run("preset.delete", json!({"kind": "print", "names": ["Exact"]})).unwrap();
+    crate::dialogs::confirm(h.state_mut()).unwrap();
+    wait(&mut h);
+    let d = kit::draft(&h);
+    assert_eq!((d.id.as_str(), d.s("pages").as_str(), d.s("preset").as_str()), (ID, "1-4", "Exact"));
+    assert!(says(&h, "There is no print preset named Exact") && kit::disabled(&h, BUTTON, "Export…", 0));
 }
 
 /// The settings of a preset are asked for by its name; a preset that is gone stops the booklet instead of printing with

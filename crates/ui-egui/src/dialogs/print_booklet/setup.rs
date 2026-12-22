@@ -179,9 +179,7 @@ fn rows(app: &DesignApp, d: &Dialog, state: &State) -> Vec<Param> {
         let name = current.strip_prefix(NAMED).map_or_else(|| text("[Custom]"), str::to_owned);
         presets.push((current, name.into()));
     }
-    if presets::DEFINES {
-        presets.push((DEFINE.to_owned(), text("Define…").into()));
-    }
+    presets.push((DEFINE.to_owned(), text("Define…").into()));
     rows.push(Param::new(PRESET, text("Print Preset:"), ParamKind::choice(presets, None)));
     rows.push(button(PRINT_SETTINGS, text("Print Settings…")));
 

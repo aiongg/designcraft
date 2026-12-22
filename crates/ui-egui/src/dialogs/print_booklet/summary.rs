@@ -1,4 +1,5 @@
-//! Print Booklet's Summary: what the plan and the print settings come to, as rows of a name and a value, and the conflicts.
+//! Print Booklet's Summary: what the plan and the print settings come to, as rows of a name and a value, the conflicts, and
+//! the notes apart from them.
 
 use craft_theme::variant::Tone;
 use craft_ui::patterns::form_dialogs::{DialogFields, Param, ParamRows, open_fields};
@@ -208,7 +209,11 @@ pub(super) fn show(app: &DesignApp, ui: &mut Ui, d: &Dialog, state: &State) {
         }
         let conflicts = state.conflicts();
         Text::new(heading(lang, conflicts.len())).sizing(Sizing::FillWidth).show(ui);
-        for (at, conflict) in conflicts.iter().enumerate() {
+        let notes = state.notes();
+        for (at, conflict) in conflicts.iter().chain(&notes).enumerate() {
+            if at == conflicts.len() {
+                Text::new(tr(lang, "Notes").to_owned()).sizing(Sizing::FillWidth).show(ui);
+            }
             let tone = match conflict.level {
                 Level::Error => Tone::Bad,
                 Level::Warning => Tone::Warn,

@@ -119,8 +119,8 @@ pub(crate) fn title(d: &Dialog) -> &'static str {
     kind_of(d).map_or("Presets", |kind| kind.label())
 }
 
-/// Opens the manager on `kind`. `select` names the preset the opener had chosen; `return_to` is the Export Layouts or
-/// Print dialog that Done goes back to.
+/// Opens the manager on `kind`. `select` names the preset the opener had chosen; `return_to` is the Export Layouts, Print
+/// or Print Booklet dialog that Done goes back to.
 pub(crate) fn open(app: &mut DesignApp, kind: &str, select: Option<&str>, return_to: Option<Dialog>) -> Result<Value, String> {
     let Some(kind) = presets::kind(kind) else { return Err(unknown_kind(kind)) };
     let mut fields = Map::new();

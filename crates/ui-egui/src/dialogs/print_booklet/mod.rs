@@ -404,29 +404,29 @@ fn settings_of(app: &DesignApp, d: &Dialog, sources: &Sources) -> PrintSettings 
                 return PrintSettings { notes: vec![(plan::Level::Error, why)], ..PrintSettings::default() };
             };
             let said = ["Some settings of the preset could not be used here: {message}", "Settings of the preset a booklet has no use for: {names}"];
-            taken(lang, ("preset", json!(name)), preset, said)
+            taken(lang, ("preset", json!(name)), preset, said, plan::Level::Warning)
         }
         _ => {
             let said = [
                 "Some saved print settings could not be used here. They stay saved with the document: {message}",
                 "Saved print settings a booklet has no use for: {names}",
             ];
-            taken(lang, ("useDocumentSettings", json!(true)), &sources.document, said)
+            taken(lang, ("useDocumentSettings", json!(true)), &sources.document, said, plan::Level::Info)
         }
     }
 }
 
 /// The settings `stored`, asked for with the parameter `ask`, whose answer names those a booklet has no use for. With one that
 /// this build can't use, that would refuse them all: then each usable one is a parameter, and `said` names the refused and the
-/// unused ones.
-fn taken(lang: &str, (key, ask): (&str, Value), stored: &print_settings::Stored, said: [&str; 2]) -> PrintSettings {
+/// unused ones, these at the level `unused` as the engine does.
+fn taken(lang: &str, (key, ask): (&str, Value), stored: &print_settings::Stored, said: [&str; 2], unused: plan::Level) -> PrintSettings {
     let settings = stored.settings.clone();
     if stored.refused.is_empty() {
         return PrintSettings { params: Map::from_iter([(key.to_owned(), ask)]), settings, notes: Vec::new() };
     }
     let mut notes = vec![(plan::Level::Warning, tr(lang, said[0]).replace("{message}", &stored.refused.join("; ")))];
     if !stored.unused.is_empty() {
-        notes.push((plan::Level::Warning, tr(lang, said[1]).replace("{names}", &stored.unused.join(", "))));
+        notes.push((unused, tr(lang, said[1]).replace("{names}", &stored.unused.join(", "))));
     }
     PrintSettings { params: settings.clone(), settings, notes }
 }
