@@ -70,9 +70,9 @@ fn brought_stops(s: &Session, stops: &[Value], cmd: &str) -> Result<(Vec<designc
         return Ok((gradient_stops(doc, stops, cmd)?, None));
     }
     let mut next = (**doc).clone();
-    let mut named = stops.to_vec();
+    let (mut named, mut brought) = (stops.to_vec(), super::Brought::new());
     for st in &mut named {
-        if let Some(name) = super::bring_swatch(s, &mut next, st, cmd)? {
+        if let Some(name) = super::bring_swatch(s, &mut next, st, cmd, &mut brought)? {
             st["swatch"] = json!(name);
         }
     }
