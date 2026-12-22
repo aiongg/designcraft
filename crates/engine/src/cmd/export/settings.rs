@@ -96,10 +96,11 @@ pub enum Unknown {
 }
 
 /// `v` as the stored settings of `kind`, refused as command `id`: an object of `kind`'s keys
-/// (null members dropped at any depth), each value one the command accepts. Values are kept as
-/// given, so the stored form runs exactly as the parameters did. A per-job key is refused; any
-/// other key `kind` doesn't keep is refused or left out, as `unknown` says.
-pub fn from_params(kind: OutputKind, id: &str, v: &Value, unknown: Unknown) -> Result<OutputParams> {
+/// (null members dropped at any depth), each value one the command accepts; the flattener presets
+/// it names are `s`'s. Values are kept as given, so the stored form runs exactly as the parameters
+/// did. A per-job key is refused; any other key `kind` doesn't keep is refused or left out, as
+/// `unknown` says.
+pub fn from_params(s: &Session, kind: OutputKind, id: &str, v: &Value, unknown: Unknown) -> Result<OutputParams> {
     let Value::Object(mut m) = without_nulls(v) else { return Err(bad(id, "settings must be an object")) };
     let allowed = keys(kind);
     let mut dropped = Vec::new();
@@ -120,7 +121,7 @@ pub fn from_params(kind: OutputKind, id: &str, v: &Value, unknown: Unknown) -> R
         m.remove(&k);
     }
     let obj = Value::Object(m.clone());
-    check_pdf_options(id, &obj, 1)?;
+    check_pdf_options(s, id, &obj, 1)?;
     if kind == OutputKind::Print {
         let spreads = obj.get("spreads").and_then(Value::as_bool).unwrap_or(false);
         crate::cmd::print::PageOrder::parse(id, &obj, spreads)?;
@@ -132,8 +133,9 @@ pub fn from_params(kind: OutputKind, id: &str, v: &Value, unknown: Unknown) -> R
 /// Where `useDocumentSettings` takes its settings from, and section page names from.
 #[derive(Clone, Copy)]
 pub(crate) enum Stored<'a> {
-    /// The document being output, with its stored settings and sections.
-    Document(&'a Document),
+    /// The document being output, with its stored settings and sections, and the session whose
+    /// saved presets those settings may name.
+    Document(&'a Session, &'a Document),
     /// A book, which has no single document's settings.
     Book,
 }
@@ -142,7 +144,7 @@ pub(crate) enum Stored<'a> {
 /// `pageNumbering` and its stored settings with `useDocumentSettings`, see
 /// [`effective_params_with`].
 pub(crate) fn effective_params(s: &Session, id: &str, kind: OutputKind, p: &Value) -> Result<Value> {
-    effective_params_with(Stored::Document(&s.doc()?.doc), id, kind, p)
+    effective_params_with(Stored::Document(s, &s.doc()?.doc), id, kind, p)
 }
 
 /// The parameters command `id` runs with for `p`, in order:
@@ -158,7 +160,7 @@ pub(crate) fn effective_params(s: &Session, id: &str, kind: OutputKind, p: &Valu
 /// behaves as it did before the stored form existed.
 pub(crate) fn effective_params_with(stored: Stored<'_>, id: &str, kind: OutputKind, p: &Value) -> Result<Value> {
     let numbered = match stored {
-        Stored::Document(doc) => page_numbering_in(doc, id, p)?,
+        Stored::Document(_, doc) => page_numbering_in(doc, id, p)?,
         Stored::Book => {
             book_page_numbering(id, p)?;
             p.clone()
@@ -272,8 +274,8 @@ fn resolve(
         }
         (None, true) => match stored {
             Stored::Book => return Err(bad(id, "useDocumentSettings needs one document; a book has several")),
-            Stored::Document(doc) => match doc.settings.output.get(kind) {
-                Some(settings) => stored_base(kind, id, &settings.0, given)?,
+            Stored::Document(s, doc) => match doc.settings.output.get(kind) {
+                Some(settings) => stored_base(s, kind, id, &settings.0, given)?,
                 None => Map::new(),
             },
         },
@@ -291,8 +293,8 @@ fn resolve(
 /// this build refuses (a profile that isn't installed, say) is refused only while it stays in
 /// effect: when `given`'s keys of `kind` replace or remove it, the stored settings are the base as
 /// they are, and the later merge of `given` leaves the result valid.
-fn stored_base(kind: OutputKind, id: &str, stored: &Map<String, Value>, given: &Map<String, Value>) -> Result<Map<String, Value>> {
-    let err = match from_params(kind, id, &Value::Object(stored.clone()), Unknown::Refuse) {
+fn stored_base(s: &Session, kind: OutputKind, id: &str, stored: &Map<String, Value>, given: &Map<String, Value>) -> Result<Map<String, Value>> {
+    let err = match from_params(s, kind, id, &Value::Object(stored.clone()), Unknown::Refuse) {
         Ok(settings) => return Ok(settings.0),
         Err(e) => e,
     };
@@ -304,7 +306,7 @@ fn stored_base(kind: OutputKind, id: &str, stored: &Map<String, Value>, given: &
             merge_setting(&mut trial, k, v);
         }
     }
-    match from_params(kind, id, &Value::Object(trial), Unknown::Refuse) {
+    match from_params(s, kind, id, &Value::Object(trial), Unknown::Refuse) {
         Ok(_) => Ok(stored.clone()),
         Err(_) => Err(from_document(err, kind)),
     }

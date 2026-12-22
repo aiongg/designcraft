@@ -95,7 +95,7 @@ fn output_settings_plan(s: &Session, p: &Value) -> Result<OutputSettingsPlan> {
     let current = s.doc()?.doc.settings.output.get(kind).cloned();
     let new = match (settings, clear) {
         (Some(_), true) => return Err(bad(ID, "choose `settings` or `clear`")),
-        (Some(v), false) => Some(Some(from_params(kind, ID, v, Unknown::Refuse)?).filter(|o| !o.is_empty())),
+        (Some(v), false) => Some(Some(from_params(s, kind, ID, v, Unknown::Refuse)?).filter(|o| !o.is_empty())),
         (None, true) => Some(None),
         (None, false) => None,
     };

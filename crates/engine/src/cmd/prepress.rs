@@ -34,10 +34,12 @@ const PREVIEW: &str = "file.flattenerPreview";
 
 fn flattener_preview(s: &mut Session, p: &Value) -> Result<Value> {
     let d = &s.doc()?.doc;
-    let ppi = match p.get("flatten") {
-        None | Some(Value::Null) => crate::flattener::preset_ppi("medium").unwrap_or(150.0),
-        _ => super::export::flatten_ppi(PREVIEW, p)?.ok_or_else(|| bad(PREVIEW, "`flatten`: high|medium|low or 36–1200 ppi"))?,
+    let settings = match p.get("flatten") {
+        None | Some(Value::Null) => crate::flattener::builtin("medium").map(|(_, settings)| settings).unwrap_or_default(),
+        _ => super::export::flatten_settings(s, PREVIEW, p)?
+            .ok_or_else(|| bad(PREVIEW, "`flatten`: preset name, ppi 36 to 1200 or settings object"))?,
     };
+    let ppi = crate::flattener::renderer_ppi(&settings);
     let spreads: Vec<usize> = match p.get("page") {
         None | Some(Value::Null) => (0..d.spreads.len()).collect(),
         Some(v) => {
@@ -95,7 +97,7 @@ fn separations(s: &mut Session, p: &Value) -> Result<Value> {
     let print = crate::separations::Print {
         standard,
         compress_images: p.get("compressImages").and_then(Value::as_bool).unwrap_or(false),
-        flatten: super::export::flatten_ppi(ID, p)?,
+        flatten: super::export::flatten_settings(s, ID, p)?,
     };
     let show: Option<Vec<&str>> = match p.get("show") {
         None | Some(Value::Null) => None,

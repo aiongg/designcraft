@@ -7,7 +7,7 @@ mod presets;
 
 use std::collections::HashSet;
 
-use designcraft_doc::{Document, Item, ItemId, SpreadRef};
+use designcraft_doc::{Document, FlattenerSettings, Item, ItemId, SpreadRef};
 use designcraft_geom::Rect;
 
 pub use presets::{
@@ -17,6 +17,12 @@ pub use presets::{
 /// The largest image, in pixels, the flattener renders for one object; a larger area keeps its
 /// transparency.
 pub(crate) const MAX_REGION_PIXELS: u64 = 80_000_000;
+
+/// The one resolution the renderer's flattener takes from `settings`: the gradient resolution,
+/// since its pictures hold gradients and flat artwork alike.
+pub(crate) fn renderer_ppi(settings: &FlattenerSettings) -> f64 {
+    f64::from(settings.gradient_ppi)
+}
 
 /// What the flattener does to one document spread.
 #[derive(Clone, Debug, Default)]
