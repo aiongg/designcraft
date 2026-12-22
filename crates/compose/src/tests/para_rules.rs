@@ -102,6 +102,38 @@ fn keep_in_frame_moves_the_text_down_to_make_room_for_the_rule() {
     }
 }
 
+/// A frame too short for the rule and the first line keeps its text: the same lines, in the same
+/// places, as with Keep In Frame off, in both frames of a thread and in a frame grid.
+#[test]
+fn a_rule_that_leaves_no_room_does_not_send_the_text_on() {
+    let compose = |keep: bool, grid: bool| {
+        let rule = Rule { on: true, weight: 3.0, offset: 40.0, keep_in_frame: keep, ..Default::default() };
+        let (mut d, sid, first) =
+            doc_with("One\nTwo\nThree", Rect::new(0.0, 50.0, 300.0, 80.0), ParaAttrs { rule_above: Some(rule), ..Default::default() });
+        d.settings.composition_revision = 2;
+        let lid = d.default_layer();
+        let (second, _) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(0.0, 100.0, 300.0, 130.0), lid, "", ParaFormat::default()).unwrap();
+        d.thread(first, second).unwrap();
+        if grid {
+            let story = d.story_mut(sid).unwrap();
+            story.frame_grid = Some(Default::default());
+            for p in &mut story.paras {
+                p.para.grid_align = Some(GridAlign::AllLines);
+            }
+        }
+        let cs = compose_story(&d, sid, &ComposeOptions::default());
+        let lines: Vec<(usize, f64)> = cs.frames.iter().enumerate().flat_map(|(i, f)| f.lines.iter().map(move |l| (i, l.baseline))).collect();
+        let top = |i: usize| rects(&cs.frames[i], DecoRole::RuleAbove)[0].y0;
+        (lines, cs.overset_at, [top(0), top(1)])
+    };
+    for grid in [false, true] {
+        let (off, on) = (compose(false, grid), compose(true, grid));
+        assert!(off.0.iter().any(|l| l.0 == 0) && off.0.iter().any(|l| l.0 == 1), "lines in both frames: {:?}", off.0);
+        assert_eq!((&on.0, on.1), (&off.0, off.1), "grid {grid}");
+        assert!(on.2.iter().zip(&off.2).all(|(on, off)| on > off), "the rules come down instead: {:?}, off {:?}", on.2, off.2);
+    }
+}
+
 /// Overprint Stroke and Overprint Gap each reach their own part of a dashed rule.
 #[test]
 fn a_rules_stroke_and_gap_overprint_on_their_own() {

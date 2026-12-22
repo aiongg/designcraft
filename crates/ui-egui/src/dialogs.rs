@@ -2733,8 +2733,8 @@ fn text_frame_preview(app: &mut DesignApp, d: &mut Dialog) {
 
 /// A dialog's preview goes from the document it was shown in, also when another document is
 /// active now. An interaction begun there since the preview, which replaced the preview's own,
-/// stays open.
-pub(crate) fn end_dialog_preview(app: &mut DesignApp, d: &mut Dialog) {
+/// stays open. Returns whether a preview was taken off.
+pub(crate) fn end_dialog_preview(app: &mut DesignApp, d: &mut Dialog) -> bool {
     let uid = d.fields.get(PREVIEW_DOC).and_then(Value::as_u64).or_else(|| app.session.active().map(|st| st.uid));
     // After Undo or Redo ended the preview, the document is still named but its interaction (if
     // any) is not the preview's.
@@ -2746,6 +2746,7 @@ pub(crate) fn end_dialog_preview(app: &mut DesignApp, d: &mut Dialog) {
     if ours && let Some(uid) = uid {
         app.session.cancel_interaction_of(uid);
     }
+    ours
 }
 
 /// Takes a dialog's preview off the page while Preview stays on (a field OK would refuse, or every
@@ -4311,7 +4312,11 @@ pub fn cancel(app: &mut DesignApp) {
         && d.fields.contains_key(PREVIEWED)
     {
         // A previewing dialog names the document its preview is in.
-        end_dialog_preview(app, d);
+        let restored = end_dialog_preview(app, d);
+        if restored && let Some(ctx) = &app.egui_ctx {
+            let said = crate::i18n::tr(&app.ui.language, "Preview removed");
+            craft_ui::runtime::access::announce(ctx, said, craft_ui::runtime::access::Politeness::Polite);
+        }
     }
     app.cancel_pdf_import();
     // The open's profile alert keeps its defaults; what the open queued behind it shows now.

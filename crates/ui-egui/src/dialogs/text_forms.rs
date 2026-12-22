@@ -806,6 +806,7 @@ pub(crate) fn rules_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, prefix: &
         .or_else(|| types.iter().position(|k| *k == kind));
     let colors = Swatches::new(doc.map(|d| &**d), Some(tr("Text Color")));
     let swatches = Swatches::new(doc.map(|d| &**d), None);
+    let revision = doc.map_or(designcraft_doc::CURRENT_COMPOSITION_REVISION, |doc| doc.composition_revision());
     let gaps = !matches!(kind, StrokeType::Solid);
     let gap_color = a.get(d, "gapColor").as_str().unwrap_or(designcraft_color::swatch::NONE).to_owned();
     let widths = [(json!(true), tr("Column")), (json!(false), tr("Text"))];
@@ -844,8 +845,8 @@ pub(crate) fn rules_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, prefix: &
                     }
                 });
                 field(ui, &tr("Tint:"), "tint", |ui| {
-                    // These colours have no tint: the field reads 100% and the saved tint stays.
-                    let tinted = !a.get(d, "color").as_str().is_some_and(designcraft_doc::rule_color_ignores_tint);
+                    // A colour drawn without a tint reads 100%, and the saved tint stays.
+                    let tinted = !a.get(d, "color").as_str().is_some_and(|color| designcraft_doc::rule_color_ignores_tint(color, revision));
                     let shown = if tinted { tint(a.get(d, "tint")) } else { Some(1.0) };
                     if let Some(Some(v)) =
                         number_edit(ui, &a.field("tint"), &tr("Tint:"), shown, &Spec::whole(0.0, 100.0).scaled(100.0).unit("%"), on && tinted)

@@ -113,4 +113,10 @@ fn a_rules_type_and_colours_enable_overprint_gap_and_tint() {
         assert!(tint_off(&h), "{color}");
     }
     assert_eq!(kit::draft(&h).fields["ruleBelow.tint"], json!(0.5));
+    // A document of an earlier release draws the tint of [Paper] and [Registration] rules as it did.
+    h.state_mut().run("doc.setCompositionRevision", json!({"revision": 1, "allowDowngrade": true})).unwrap();
+    for (color, off) in [(designcraft_doc::TEXT_COLOR, true), ("[None]", true), ("[Paper]", false), ("[Registration]", false)] {
+        set(&mut h, json!({"ruleBelow.color": color}));
+        assert_eq!(tint_off(&h), off, "{color} at revision 1");
+    }
 }
