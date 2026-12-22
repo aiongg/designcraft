@@ -969,6 +969,7 @@ impl<'r> Importer<'r> {
             id_floor: Default::default(),
             font_scope: 0,
             alpha_outlines: Vec::new(),
+            laid_parents: 0,
         };
         self.settle_mixed_inks(&mut d);
         // A link from a frame anchored in text is kept -- it is in the document and goes back out

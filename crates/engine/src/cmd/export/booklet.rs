@@ -11,9 +11,10 @@ use designcraft_pdf::{
 use super::pdf::{options_for, pages_param};
 use super::settings::{PER_JOB_KEYS, effective_params, keys, numbering};
 use super::{EngineError, Result, Session, Value, bad, json, str_param};
+use crate::cmd::print::color::ColorPlan;
 use crate::cmd::print::{PageOrder, bool_opt, build_job};
 
-const ID: &str = "file.printBooklet";
+pub(super) const ID: &str = "file.printBooklet";
 
 /// The `file.print` keys about the pages or the sheets that a booklet takes.
 const SHEET_KEYS: &[&str] = &["marks", "bleed", "output", "sequence", "reverseOrder", "printBlankPages", "layers", "nonPrinting", "guides"];
@@ -22,6 +23,11 @@ const JOB_KEYS: &[&str] = &["printer", "copies", "collate", "duplex", "colorMode
 /// The other `file.print` keys a booklet takes, printed or not. It reads `paper` and `orientation` its own way, so `file.print`'s
 /// stored ones are left out.
 const OWN_KEYS: &[&str] = &["path", "pages", "pageNumbering", "title", "created", "preset", "useDocumentSettings", "paper", "orientation"];
+
+/// Whether a booklet uses the stored `file.print` setting `key`. The others can't stop it.
+pub(super) fn uses(key: &str, print: bool) -> bool {
+    SHEET_KEYS.contains(&key) || (print && JOB_KEYS.contains(&key))
+}
 
 /// What the parameters ask for, before the document's pages are planned.
 struct Request {
@@ -34,6 +40,9 @@ struct Request {
     /// What the plan's conflicts don't say, about the parameters themselves.
     notes: Vec<BookletConflict>,
 }
+
+/// Of these, the one that has values only a booklet takes (`duplex: "auto"`).
+const WIDER_KEYS: &[&str] = &["duplex"];
 
 /// Whether `p` asks for the booklet to be printed; `print` with a `path` is refused.
 fn print_requested(p: &Value) -> Result<bool> {
@@ -67,17 +76,26 @@ fn request(s: &Session, p: &Value) -> Result<Request> {
     let doc = &s.doc()?.doc;
     let parts = parts_param(doc, p)?;
 
+    // The keys this command reads as `file.print` does, to be judged and merged with the stored ones as that command's. The
+    // others are this command's alone: a stored setting of the same name gives way to one, and `file.print` never sees it.
+    let as_print = |k: &str| (SHEET_KEYS.contains(&k) || JOB_KEYS.contains(&k)) && !WIDER_KEYS.contains(&k);
+    let source = |k: &str| matches!(k, "preset" | "useDocumentSettings");
+    let mut shared = p.as_object().cloned().unwrap_or_default();
     // Page ranges are read above, part by part.
-    let mut own = p.as_object().cloned().unwrap_or_default();
-    own.remove("pages");
-    own.remove("pageNumbering");
-    let mut params = effective_params(s, ID, OutputKind::Print, &Value::Object(own))?;
+    shared.remove("pages");
+    shared.remove("pageNumbering");
+    let mut own = serde_json::Map::new();
+    for (k, v) in shared.iter_mut().filter(|(k, _)| !as_print(k) && !source(k)) {
+        own.insert(k.clone(), v.take());
+    }
+    let mut params = effective_params(s, ID, OutputKind::Print, &Value::Object(shared))?;
     let mut notes = Vec::new();
     if let Some(m) = params.as_object_mut() {
+        m.extend(own);
         let mut dropped = Vec::new();
         m.retain(|k, v| {
             let converts = k == "colorMode" && !matches!(v.as_str(), Some("unchanged" | "gray"));
-            let used = given(p, k) || SHEET_KEYS.contains(&k.as_str()) || (print && JOB_KEYS.contains(&k.as_str()) && !converts);
+            let used = given(p, k) || (uses(k, print) && !converts);
             if !used && !v.is_null() {
                 dropped.push(format!("`{k}`"));
             }
@@ -89,6 +107,13 @@ fn request(s: &Session, p: &Value) -> Result<Request> {
         }
     }
     let p = &params;
+    // A booklet takes no colour handling: DesignCraft converts what `output` or grey asks for.
+    let colors = ColorPlan::parse(ID, p)?;
+    if print {
+        let said = colors.warnings().into_iter().filter(|w| Some(*w) != colors.idle_destination());
+        notes.extend(said.map(|w| BookletConflict::warning(ConflictCode::Colors, w)));
+    }
+    notes.extend(colors.idle_destination().map(|w| BookletConflict::warning(ConflictCode::OptionIgnored, w)));
 
     let kind = match p.get("type") {
         None | Some(Value::Null) => BookletKind::default(),
@@ -237,10 +262,10 @@ fn paper_param(p: &Value) -> Result<Option<(f64, f64)>> {
     }
 }
 
-/// The plan of `rq` on `doc`: the printer spreads that will be written, in order, with every
+/// The plan of `rq` on `doc`, whose text `cache` composes: the printer spreads that will be written, in order, with every
 /// conflict.
-fn plan(doc: &Document, rq: &Request) -> Result<BookletPlan> {
-    let mut plan = plan_booklet(doc, &rq.opts).map_err(|e| match e {
+fn plan(doc: &Document, cache: &designcraft_compose::Cache, rq: &Request) -> Result<BookletPlan> {
+    let mut plan = plan_booklet(doc, cache, &rq.opts).map_err(|e| match e {
         PdfError::Unsupported(message) => bad(ID, message),
         e => bad(ID, e.to_string()),
     })?;
@@ -303,7 +328,7 @@ pub(super) fn booklet_plan(s: &mut Session, p: &Value) -> Result<Value> {
     let planned = || {
         let rq = request(s, p)?;
         let st = s.doc()?;
-        let mut plan = plan(&st.doc, &rq)?;
+        let mut plan = plan(&st.doc, &s.cache, &rq)?;
         if rq.print {
             job(&rq, &plan, st.doc.title.clone())?;
             if cfg!(target_arch = "wasm32") {
@@ -388,7 +413,7 @@ fn print_booklet_with(
 ) -> Result<Value> {
     let rq = request(s, p)?;
     let st = s.doc()?;
-    let plan = plan(&st.doc, &rq)?;
+    let plan = plan(&st.doc, &s.cache, &rq)?;
     if let Some(refusal) = plan.refusal() {
         return Err(bad(ID, refusal.message.clone()));
     }

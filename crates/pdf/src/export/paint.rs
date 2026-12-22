@@ -93,25 +93,28 @@ impl Exporter<'_> {
             Color::cmyk(0.0, 0.0, 0.0, 0.0)
         };
         let own = |s: &GradientStop| if on_paper(s) { blank } else { out.resolve(&s.color) };
-        let display = |c: &Color| {
+        let in_rgb = |c: &Color| {
+            if is_rgb(c) {
+                return *c;
+            }
             let [r, g, b] = out.cms.display_rgb(c);
             Color::rgb(r, g, b)
         };
         let written = |s: &GradientStop| {
             let c = own(s);
-            if out.rgb_only && !is_rgb(&c) { display(&c) } else { c }
+            if out.rgb_only { in_rgb(&c) } else { c }
         };
         // A midpoint is halfway in the stops' own numbers, converted as a stop is. RGB and ink share
         // no numbers, the file holds no Lab, and [Paper] prints no ink: beside one of these it is
-        // halfway between the two as the file holds them, and in display RGB where the file keeps
-        // both spaces.
+        // halfway between the two as the file holds them, inks as display RGB where the gradient is
+        // written in RGB.
         let halfway = |a: &GradientStop, b: &GradientStop, t: f32| {
             let shares_numbers = is_rgb(&a.color) == is_rgb(&b.color) && ![a, b].into_iter().any(|s| is_lab(&s.color) || on_paper(s));
             if shares_numbers {
                 return out.resolve(&a.color.lerp(&b.color, t));
             }
             let (a, b) = (written(a), written(b));
-            if is_rgb(&a) == is_rgb(&b) { a.lerp(&b, t) } else { display(&a).lerp(&display(&b), t) }
+            if is_rgb(&a) == is_rgb(&b) { a.lerp(&b, t) } else { in_rgb(&a).lerp(&in_rgb(&b), t) }
         };
         let mut expanded = g.expanded_with(&own, &halfway);
         // Gray and CMYK stops blend as inks, so a gray stop beside a CMYK one is the K ink.

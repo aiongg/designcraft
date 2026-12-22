@@ -771,8 +771,9 @@ impl Exporter<'_> {
                     record_width(&drawn_graphic(it, g, doc), xf, &mut out);
                 }
             }
-            // A table cell's own graphic is not an item (#4331).
-            Drawn::Cell(g, xf) => record_width(g, xf, &mut out),
+            // A table cell's own graphic is not an item (#4331). One that doesn't show is measured too: the file holds
+            // whatever is drawn, and an image without a width goes in whole.
+            Drawn::Cell(g, xf, _) => record_width(g, xf, &mut out),
         });
         out
     }
@@ -791,8 +792,9 @@ impl Exporter<'_> {
 pub(super) enum Drawn<'a> {
     /// An item, its transform (item → spread) and the ids of the items it is drawn inside, outermost first.
     Item(&'a Item, Affine, &'a [ItemId]),
-    /// The graphic of a table cell and the transform of the box it is placed in (box → spread).
-    Cell(&'a designcraft_doc::Graphic, Affine),
+    /// The graphic of a table cell, the transform of the box it is placed in (box → spread) and the box (spread space) of
+    /// what the sheet shows of it, without area when that is nothing: it is written all the same.
+    Cell(&'a designcraft_doc::Graphic, Affine, Rect),
 }
 
 /// A story composed for the page it is shown on.
@@ -839,8 +841,8 @@ fn visit_item(
                     visit_item(doc, composed, object, transform, page, clip, stack, f);
                 }
             }
-            for (g, transform) in cell_graphics(ft, text_xf) {
-                f(Drawn::Cell(g, transform));
+            for (g, transform, shown) in cell_graphics(ft, text_xf) {
+                f(Drawn::Cell(g, transform, shown.intersect(clip)));
             }
         }
     }
@@ -856,7 +858,7 @@ pub fn drawn_graphics(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Resul
     visit_drawn(doc, &mut |sid, page| cache.get(doc, sid, page), &views, &mut |drawn| {
         n += usize::from(match drawn {
             Drawn::Item(it, ..) => matches!(it.content, Content::Graphic(_)),
-            Drawn::Cell(..) => true,
+            Drawn::Cell(_, _, shown) => shown.area() > 0.0,
         });
     });
     Ok(n)
@@ -865,14 +867,19 @@ pub fn drawn_graphics(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Resul
 /// Whether the cells that clip an anchored object (`clips`, from [`anchored_objects`]) hide it
 /// entirely, as they hide a nested table's object outside its container cell: the export leaves
 /// it out.
-fn hidden_by_cells(clips: &[BezPath]) -> bool {
-    clips.iter().map(|p| p.bounding_box()).reduce(|a, b| a.intersect(b)).is_some_and(|r| r.area() <= 0.0)
+pub(super) fn hidden_by_cells(clips: &[BezPath]) -> bool {
+    common_box(clips).is_some_and(|r| r.area() <= 0.0)
+}
+
+/// The box all of `clips` have in common.
+pub(super) fn common_box(clips: &[BezPath]) -> Option<Rect> {
+    clips.iter().map(|p| p.bounding_box()).reduce(|a, b| a.intersect(b))
 }
 
 /// The top-level items the export draws on spread `si`, back to front, each with its parent's
 /// transform and, for a parent page's item, the page it shows on: for each exported layer, the
 /// parent pages' items of each page, then the spread's own items.
-fn spread_items(doc: &Document, si: usize) -> Vec<(Affine, &Item, Option<usize>)> {
+pub(super) fn spread_items(doc: &Document, si: usize) -> Vec<(Affine, &Item, Option<usize>)> {
     let Some(sp) = doc.spreads.get(si) else { return Vec::new() };
     let first = doc.first_page_of_spread(si);
     let parents: Vec<_> = (0..sp.pages.len()).map(|pi| shown_parent_items(doc, si, pi)).collect();
@@ -892,7 +899,7 @@ fn spread_items(doc: &Document, si: usize) -> Vec<(Affine, &Item, Option<usize>)
 
 /// Whether `it` under `parent`, with its stroke and drop shadow, reaches into `clip`: the export
 /// leaves out an item that doesn't.
-fn reaches(it: &Item, parent: Affine, clip: Rect) -> bool {
+pub(super) fn reaches(it: &Item, parent: Affine, clip: Rect) -> bool {
     let ds = &it.effects.drop_shadow;
     let grow = it.stroke.extent() + 2.0 + if ds.on { ds.distance.abs() + ds.size.abs() } else { 0.0 };
     rects_overlap(parent.transform_rect_bbox(it.bounds()).inflate(grow, grow), clip)
@@ -914,10 +921,10 @@ fn record_width(g: &designcraft_doc::Graphic, xf: Affine, out: &mut HashMap<Asse
 }
 
 /// The graphic cells of `ft` and of its footnotes' and cells' text, each with its transform (`xf`:
-/// `ft`'s text space → spread; translated to the cell's inset box as `table_cell` draws it). A
-/// graphic cell doesn't draw its text, so nothing in that counts, and neither does a graphic
-/// outside the cells that hold its table, which clip it.
-fn cell_graphics(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&designcraft_doc::Graphic, Affine)> {
+/// `ft`'s text space → spread; translated to the cell's inset box as `table_cell` draws it)
+/// and the box (spread space) of the part the cells around it let show, without area when they hide
+/// it. A graphic cell doesn't draw its text, so nothing in that is listed.
+fn cell_graphics(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&designcraft_doc::Graphic, Affine, Rect)> {
     let mut out = Vec::new();
     let mut pending: Vec<(&designcraft_compose::FrameText, Affine, Vec<BezPath>)> = vec![(ft, xf, Vec::new())];
     while let Some((frame, transform, clips)) = pending.pop() {
@@ -930,9 +937,7 @@ fn cell_graphics(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&desig
                     clips.push(outline);
                 }
                 clips.push(placed * g.xf * Rect::new(0.0, 0.0, g.size.0, g.size.1).to_path(0.1));
-                if !hidden_by_cells(&clips) {
-                    out.push((g, placed));
-                }
+                out.push((g, placed, common_box(&clips).unwrap_or_default()));
             } else if let Some(frame) = cell.text.frames.first() {
                 // The tables nested in the cell show only inside it.
                 clips.push(outline);
@@ -953,7 +958,7 @@ fn cell_graphics(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&desig
 /// index among the story's objects, and the outlines (spread space, outermost first) of the
 /// cells that clip it: the cells around it with Clip Contents to Cell, and the container cells of
 /// the nested tables it sits in, which clip those tables' text.
-fn anchored_objects(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&Item, Affine, Option<usize>, Vec<BezPath>)> {
+pub(super) fn anchored_objects(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&Item, Affine, Option<usize>, Vec<BezPath>)> {
     let mut out = Vec::new();
     // Each frame carries the outline of the cell it is the text of (`container`): the tables
     // nested in it, with what is anchored in their cells, show only inside that cell, as the

@@ -301,6 +301,14 @@ fn resolve(
     if !given.contains_key("preset") && !given.contains_key("useDocumentSettings") {
         return Ok(p.clone());
     }
+    let own;
+    let given = match kind {
+        OutputKind::Print => {
+            own = crate::cmd::print::color::without_blank_destination(given);
+            &own
+        }
+        OutputKind::PdfExport => given,
+    };
     let preset = match given.get("preset") {
         None | Some(Value::Null) => None,
         Some(Value::String(name)) => {
@@ -330,7 +338,7 @@ fn resolve(
         },
         (None, false) => Map::new(),
     };
-    settle_stored(kind, &mut merged, given);
+    settle(kind, id, &mut merged, given)?;
     for (k, v) in given {
         if k != "preset" && k != "useDocumentSettings" {
             merge_setting(&mut merged, k, v);
@@ -340,8 +348,8 @@ fn resolve(
 }
 
 /// The document's stored settings of `kind`, as the base `given`'s keys merge over. They are checked
-/// as the command they are stored for reads them, whichever command `id` uses them: one that takes
-/// fewer of them, as a booklet does, leaves the others out itself. A stored value
+/// as the command they are stored for reads them, whichever command `id` uses them. A booklet takes
+/// fewer of them and leaves the others out itself, so they can't stop it. A stored value
 /// this build refuses (a profile that isn't installed, say) is refused only while it stays in
 /// effect: when `given`'s keys of `kind` replace or remove it, the stored settings are the base as
 /// they are, and the later merge of `given` leaves the result valid.
@@ -357,11 +365,15 @@ fn stored_base(s: &Session, kind: OutputKind, id: &str, stored: &Map<String, Val
     // Only `given`'s keys of `kind` merge here: its per-job keys aren't settings, and a stored key
     // this build doesn't know stays in the trial so it is still refused.
     let mut trial = stored.clone();
-    settle_stored(kind, &mut trial, given);
+    settle(kind, id, &mut trial, given)?;
     for (k, v) in given {
         if k != "preset" && k != "useDocumentSettings" && keys(kind).contains(&k.as_str()) {
             merge_setting(&mut trial, k, v);
         }
+    }
+    if id == super::booklet::ID {
+        let print = given.get("print") == Some(&Value::Bool(true));
+        trial.retain(|k, _| super::booklet::uses(k, print));
     }
     match from_params(s, kind, command, &Value::Object(trial), Unknown::Refuse) {
         Ok(_) => Ok(stored.clone()),
@@ -369,12 +381,16 @@ fn stored_base(s: &Session, kind: OutputKind, id: &str, stored: &Map<String, Val
     }
 }
 
-/// Makes stored settings `base` of `kind` ready for the explicit keys `given` to merge over them: the keys of a print job
-/// that rule each other out. An export's keys don't.
-fn settle_stored(kind: OutputKind, base: &mut Map<String, Value>, given: &Map<String, Value>) {
-    if kind == OutputKind::Print {
-        crate::cmd::print::color::settle_stored(base, given);
-        crate::cmd::print::paper::settle_stored(base, given);
+/// Takes out of the stored settings `base` of `kind` what `given` chooses another way. Only printing
+/// has settings that say one thing in two keys; to another command its keys mean nothing.
+fn settle(kind: OutputKind, id: &str, base: &mut Map<String, Value>, given: &Map<String, Value>) -> Result<()> {
+    match kind {
+        OutputKind::Print => {
+            crate::cmd::print::color::settle_stored(id, base, given)?;
+            crate::cmd::print::paper::settle_stored(base, given);
+            Ok(())
+        }
+        OutputKind::PdfExport => Ok(()),
     }
 }
 

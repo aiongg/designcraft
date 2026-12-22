@@ -4,14 +4,14 @@
 use std::ops::RangeInclusive;
 
 use designcraft_color::cms::{self, ProofSetup, ProofTarget};
-use designcraft_pdf::{ColorConversion, DOCUMENT_CMYK, Standard};
+use designcraft_pdf::{ColorConversion, DOCUMENT_CMYK, OutputSettings, Standard};
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
 use serde_json::{Map, Value};
 
 use super::super::bool_opt;
 use super::super::graphics::number;
-use super::{CONVERSION, ColorMode, choice, names_conversion};
+use super::{ColorMode, Conversion, choice};
 use crate::Result;
 use crate::cmd::{PROOF_KEYS, PROOF_NEEDS_COLOR_MANAGEMENT, bad, proof_condition, str_param};
 
@@ -68,6 +68,7 @@ impl PrintProof {
         if !asked(id, management)? {
             return Ok(None);
         }
+        let output = Conversion::of(p);
         let refusals = [
             (mode == ColorMode::Separations, "a proof of separations is a separations hard proof; use `separationsOutput`"),
             (!takes_proof(Some(mode)), "`source` proof prints RGB pictures: use Composite RGB or Leave Unchanged"),
@@ -75,7 +76,7 @@ impl PrintProof {
             (bool_opt(id, p, "asBitmap", false)?, "`asBitmap` can't be used with `source` proof: pages are already pictures"),
             (names_standard(p.get("standard")), "`standard` can't be used with `source` proof: pages are pictures"),
             (
-                names_conversion(p.get("output")),
+                output.converts || output.destination,
                 "`output.conversion` and `output.destination` can't be used with `source` proof: the proof converts the colours",
             ),
             (!cms::working().enabled, PROOF_NEEDS_COLOR_MANAGEMENT),
@@ -102,15 +103,13 @@ impl PrintProof {
     }
 
     /// The Output conversion of the PDF the pages are drawn from.
-    pub(super) fn conversion(&self) -> (ColorConversion, &str) {
-        if !self.keeps_inks() {
-            return (ColorConversion::Destination, cms::SRGB);
-        }
-        let device = match &self.setup.target {
-            ProofTarget::Cmyk(name) => name,
-            _ => DOCUMENT_CMYK,
+    pub(super) fn output(&self) -> OutputSettings {
+        let (conversion, destination) = match &self.setup.target {
+            _ if !self.keeps_inks() => (ColorConversion::Destination, cms::SRGB),
+            ProofTarget::Cmyk(name) => (ColorConversion::PreserveNumbers, name.as_str()),
+            _ => (ColorConversion::PreserveNumbers, DOCUMENT_CMYK),
         };
-        (ColorConversion::PreserveNumbers, device)
+        OutputSettings { conversion, destination: destination.to_owned(), ..Default::default() }
     }
 
     pub(super) fn warnings(&self) -> impl Iterator<Item = &'static str> {
@@ -132,7 +131,8 @@ impl PrintProof {
 
 /// Makes stored settings `base` ready for the job's own keys `given`, as
 /// [`super::settle_stored`] says: a condition is replaced whole, and of a stored proof and a stored
-/// setting it can't be printed with, the one the job doesn't ask for goes.
+/// setting it can't be printed with, the one the job doesn't ask for goes. As `output.destination`
+/// chooses no conversion, a stored proof stays beside a given one, for the command to refuse.
 pub(super) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, Value>) {
     let management = given.get("colorManagement").and_then(Value::as_object);
     if management.is_some_and(|m| m.get("proof").is_some_and(Value::is_object))
@@ -154,9 +154,8 @@ pub(super) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, V
             base.remove(key);
         }
         if let Some(Value::Object(output)) = base.get_mut("output") {
-            for key in CONVERSION {
-                output.remove(key);
-            }
+            output.remove("conversion");
+            output.remove("destination");
         }
         return;
     }
@@ -165,7 +164,7 @@ pub(super) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, V
         || names_standard(given.get("standard"))
         || on("simulateOverprint")
         || on("asBitmap")
-        || names_conversion(given.get("output"));
+        || Conversion::of(&Value::Object(given.clone())).given;
     if stored && (source.is_some() || another) {
         // The document's unchanged colours take no printer profile, as a proof does.
         let unchanged = choice(base) == Some(ColorMode::Unchanged);

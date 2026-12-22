@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
-use designcraft_doc::{Document, Fill, Item, ItemId, Shape, SpreadRef};
+use designcraft_doc::{Columns, Document, Fill, Item, ItemId, Margins, Shape, Spread, SpreadRef};
 use designcraft_geom::{Rect, shapes};
 use serde_json::{Value, json};
 
 use super::run::print_with;
-use super::selection::{params, visible_jobs};
+use super::selection::{params, printed_document, visible_jobs};
 use super::{PageOrder, groups};
 use crate::Session;
 use crate::cmd::export;
@@ -27,6 +27,14 @@ fn printed(s: &mut Session, p: &Value) -> (Vec<Vec<u8>>, Vec<String>, Value) {
 
 fn refusal(s: &mut Session, p: &Value) -> String {
     print_with(s, p, |_, _| panic!("{p} must not spool")).unwrap_err().to_string()
+}
+
+/// How much red the first page of `pdf` shows on white paper, as a square of `side` pixels a side, top row first. The
+/// renderer leaves bare paper transparent.
+fn red_on_paper(pdf: &[u8], side: u32) -> Vec<u8> {
+    let page = designcraft_render::render_pdf_page_checked(pdf, 0, side).unwrap();
+    assert_eq!((u32::from(page.width()), u32::from(page.height())), (side, side));
+    page.data().iter().map(|p| p.r.saturating_add(255 - p.a)).collect()
 }
 
 fn text_frame(s: &mut Session, spread: Value, text: &str) -> Value {
@@ -103,15 +111,9 @@ fn model(pages: &[ModelPage], case: &Case) -> Option<Outcome> {
                 left.push(at);
             }
         }
-        if left.is_empty() {
-            continue;
-        }
         // The number a reader would count to, going through the pages that show.
         let number = |at: usize| pages[..=at].iter().filter(|p| !p.hidden).count();
         left.retain(|&at| case.sequence == 0 || number(at) % 2 == case.sequence % 2);
-        if left.is_empty() {
-            return None;
-        }
         if case.reverse {
             left.reverse();
         }
@@ -149,7 +151,27 @@ fn model(pages: &[ModelPage], case: &Case) -> Option<Outcome> {
     (!out.jobs.is_empty()).then_some(out)
 }
 
-/// A document of up to 12 pages (and an alternate layout now and then) with hidden spreads, blank pages and three sizes.
+/// Makes some pages of the spread `sr` taller and puts something that prints on some.
+fn vary(d: &mut Document, sr: SpreadRef, dice: &mut Dice) {
+    let layer = d.default_layer();
+    let spread = Arc::make_mut(match sr {
+        SpreadRef::Doc(at) => &mut d.spreads[at],
+        SpreadRef::Parent(at) => &mut d.parents[at],
+    });
+    for page in &mut spread.pages {
+        page.height += [0.0, 0.0, 50.0][dice.roll(3)];
+    }
+    let ink: Vec<f64> = spread.pages.iter().map(|page| page.x).filter(|_| !dice.one_in(3)).collect();
+    for x in ink {
+        let path = shapes::rectangle(Rect::new(x + 10.0, 10.0, x + 40.0, 40.0));
+        let mut item = Item::new(ItemId(d.alloc()), layer, Shape::Rectangle, path);
+        item.fill = Fill::swatch("[Black]");
+        d.insert_item(sr, item, None).unwrap();
+    }
+}
+
+/// A document of up to 12 pages (and an alternate layout now and then) with hidden spreads, blank pages and three sizes, and
+/// up to three parents no page uses, some based on another.
 fn random_document(dice: &mut Dice) -> Session {
     let mut s = Session::new();
     s.execute("file.new", &json!({"width": 200, "height": 300, "pages": 1 + dice.roll(8), "facingPages": dice.one_in(2)})).unwrap();
@@ -158,19 +180,17 @@ fn random_document(dice: &mut Dice) -> Session {
     }
     s.edit(|d, _| {
         for si in 0..d.spreads.len() {
-            let layer = d.default_layer();
-            let spread = Arc::make_mut(&mut d.spreads[si]);
-            spread.hidden = dice.one_in(5);
-            for page in &mut spread.pages {
-                page.height += [0.0, 0.0, 50.0][dice.roll(3)];
-            }
-            let ink: Vec<f64> = spread.pages.iter().map(|page| page.x).filter(|_| !dice.one_in(3)).collect();
-            for x in ink {
-                let path = shapes::rectangle(Rect::new(x + 10.0, 10.0, x + 40.0, 40.0));
-                let mut item = Item::new(ItemId(d.alloc()), layer, Shape::Rectangle, path);
-                item.fill = Fill::swatch("[Black]");
-                d.insert_item(SpreadRef::Doc(si), item, None).unwrap();
-            }
+            Arc::make_mut(&mut d.spreads[si]).hidden = dice.one_in(5);
+            vary(d, SpreadRef::Doc(si), dice);
+        }
+        let mut base = None;
+        for n in 0..dice.roll(4) {
+            let count = d.parents[0].pages.len();
+            let id = d.add_parent_with_pages(&format!("P{n}"), "Extra", count, (200.0, 300.0), Columns::default(), Margins::uniform(20.0));
+            let at = d.parent_index(id).unwrap();
+            Arc::make_mut(&mut d.parents[at]).parent.as_mut().unwrap().based_on = base.filter(|_| dice.one_in(2));
+            vary(d, SpreadRef::Parent(at), dice);
+            base = Some(id);
         }
         Ok(Value::Null)
     })
@@ -178,11 +198,21 @@ fn random_document(dice: &mut Dice) -> Session {
     s
 }
 
-fn model_pages(d: &Document) -> Vec<ModelPage> {
+/// The pages of `spreads`: the document's own, whose parents show nothing, or some of its parents, which also show what
+/// they are based on.
+fn model_pages(d: &Document, spreads: &[Arc<Spread>]) -> Vec<ModelPage> {
+    let inks = |spread: &Spread, at: usize| {
+        let page = &spread.pages[at];
+        spread.items.iter().any(|it| it.bounds().x0 >= page.x && it.bounds().x1 <= page.x + page.width)
+    };
     let mut out = Vec::new();
-    for (si, spread) in d.spreads.iter().enumerate() {
-        for page in &spread.pages {
-            let inked = spread.items.iter().any(|it| it.bounds().x0 >= page.x && it.bounds().x1 <= page.x + page.width);
+    for (si, spread) in spreads.iter().enumerate() {
+        for (at, page) in spread.pages.iter().enumerate() {
+            let (mut inked, mut shown) = (inks(spread, at), spread);
+            while let Some(base) = shown.parent.as_ref().and_then(|info| info.based_on) {
+                shown = d.parents.iter().find(|parent| parent.id == base).unwrap();
+                inked |= inks(shown, at);
+            }
             out.push(ModelPage { spread: si, hidden: spread.hidden, inked, size: (page.width.round() as i64, page.height.round() as i64) });
         }
     }
@@ -209,16 +239,15 @@ fn random_range(dice: &mut Dice, count: usize) -> (String, Vec<usize>) {
     (parts.join(", "), pages)
 }
 
-/// Every combination of range, layouts, hidden and blank pages, spreads, odd and even, order, page sizes and page groups
-/// gives the jobs a page-by-page reading of the rules gives.
+/// Every combination of range, layouts, parent pages, hidden and blank pages, spreads, odd and even, order, page sizes and
+/// page groups gives the jobs a page-by-page reading of the rules gives.
 #[test]
 fn jobs_hold_the_pages_a_model_picks() {
     let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
-    let (mut jobs, mut refused, mut skipped) = (0, 0, 0);
+    let (mut jobs, mut refused, mut skipped, mut parents) = (0, 0, 0, 0);
     for _ in 0..60 {
         let s = random_document(&mut dice);
         let d = &s.doc().unwrap().doc;
-        let pages = model_pages(d);
         for _ in 0..60 {
             let spreads = dice.one_in(3);
             let mut case = Case {
@@ -238,9 +267,10 @@ fn jobs_hold_the_pages_a_model_picks() {
             if let Some(n) = case.per_job {
                 p["pagesPerJob"] = json!(n);
             }
-            match dice.roll(3) {
+            let mut spreads_printed = d.spreads.clone();
+            match dice.roll(4) {
                 0 => {
-                    let (text, asked) = random_range(&mut dice, pages.len());
+                    let (text, asked) = random_range(&mut dice, d.page_count());
                     p["pages"] = json!(text);
                     case.asked = vec![Some(asked)];
                 }
@@ -251,16 +281,32 @@ fn jobs_hold_the_pages_a_model_picks() {
                     p["separateJobs"] = json!(separate);
                     case.asked = if separate { layouts.into_iter().map(Some).collect() } else { vec![Some(layouts.concat())] };
                 }
+                2 => {
+                    let label = |spread: &Spread| spread.parent.as_ref().unwrap().label();
+                    let mut names: Vec<String> = d.parents.iter().map(|spread| label(spread)).filter(|_| dice.one_in(2)).collect();
+                    // In the document's order, whatever order the names come in.
+                    names.reverse();
+                    p["parentPages"] = if names.is_empty() { json!(true) } else { json!(names) };
+                    spreads_printed = d.parents.iter().filter(|spread| names.is_empty() || names.contains(&label(spread))).cloned().collect();
+                    parents += 1;
+                }
                 _ => {}
             }
+            let pages = model_pages(d, &spreads_printed);
             let p = params(&s, &p).unwrap();
+            let d = &printed_document(d, &p).unwrap();
+            // Parent pages stand after the document's own.
+            let first = d.page_count() - pages.len();
             let opts = export::options(&p, d.page_count()).unwrap();
             let order = PageOrder::parse("file.print", &p, spreads).unwrap();
-            let got = visible_jobs(d, &p, &opts, &order).ok().map(|made| {
+            let got = visible_jobs(d, &s.cache, &p, &opts, &order).ok().map(|made| {
                 let parts = made.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, case.per_job, spreads));
                 let jobs = parts
                     .map(|(_, printed)| {
-                        let printed = printed.unwrap_or_else(|| (0..pages.len()).collect());
+                        let printed: Vec<usize> = match printed {
+                            Some(printed) => printed.into_iter().map(|at| at - first).collect(),
+                            None => (0..pages.len()).collect(),
+                        };
                         if !spreads {
                             return printed;
                         }
@@ -273,7 +319,7 @@ fn jobs_hold_the_pages_a_model_picks() {
                         sheets
                     })
                     .collect();
-                Outcome { jobs, hidden: made.skipped_hidden, blank: made.skipped_blank }
+                Outcome { jobs, hidden: made.skipped_hidden, blank: made.skipped_blank.into_iter().map(|at| at - first).collect() }
             });
             let want = model(&pages, &case);
             assert_eq!(got, want, "{p}\n{case:?}");
@@ -286,7 +332,8 @@ fn jobs_hold_the_pages_a_model_picks() {
             }
         }
     }
-    assert!(jobs > 1000 && refused > 10 && skipped > 100, "{jobs} jobs, {refused} refusals, {skipped} blank pages");
+    let ran = format!("{jobs} jobs, {refused} refusals, {skipped} blank pages, {parents} of parent pages");
+    assert!(jobs > 1000 && refused > 10 && skipped > 100 && parents > 100, "{ran}");
 }
 
 /// Printing blank pages is off: pages with nothing that prints leave, odd and even stay as the document has them, and a
@@ -418,9 +465,7 @@ fn layers_and_non_printing_objects_print_as_asked() {
     }
     let mut glass = |p: Value| {
         let pdf = printed(&mut s, &p).0.remove(0);
-        let page = designcraft_render::render_pdf_page_checked(&pdf, 0, 400).unwrap();
-        let at = 275 * usize::from(page.width()) + 200;
-        page.data()[at].r
+        red_on_paper(&pdf, 400)[275 * 400 + 200]
     };
     assert!(glass(json!({"flatten": "low"})) > 250);
     let flattened = glass(json!({"flatten": "low", "layers": "all"}));
@@ -435,9 +480,8 @@ fn guides_print_when_asked() {
     s.execute("guide.add", &json!({"orientation": "vertical", "position": 100})).unwrap();
     let mut dark = |p: Value| {
         let pdf = printed(&mut s, &p).0.remove(0);
-        let page = designcraft_render::render_pdf_page_checked(&pdf, 0, 1600).unwrap();
-        let row = 200 * 4 * usize::from(page.width());
-        page.data()[row..row + 1600].iter().enumerate().filter(|(_, p)| p.r < 250).map(|(x, _)| x / 4).collect::<Vec<_>>()
+        let row = 200 * 4 * 1600;
+        red_on_paper(&pdf, 1600)[row..row + 1600].iter().enumerate().filter(|(_, red)| **red < 250).map(|(x, _)| x / 4).collect::<Vec<_>>()
     };
     assert!(dark(json!({})).is_empty());
     assert!(dark(json!({"guides": {"rulers": true}})).iter().any(|x| (99..=101).contains(x)));
@@ -466,11 +510,36 @@ fn wrong_values_are_refused_and_the_options_are_stored() {
     for p in [json!({"pages": "1;2"}), json!({"pages": "1;2", "pageNumbering": "section"})] {
         assert!(refusal(&mut s, &p).contains("only file.printBooklet takes it"));
     }
+    for p in [json!({"pages": ","}), json!({"pages": []}), json!({"pages": " , ,", "pageNumbering": "section"})] {
+        assert!(refusal(&mut s, &p).contains("`pages` names no page"), "{p}");
+        for command in ["file.printSummary", "file.pageSizes"] {
+            let why = s.execute(command, &p).unwrap_err().to_string();
+            assert!(why.contains("`pages` names no page"), "{command} {p}: {why}");
+        }
+    }
     let kept = json!({"layers": "all", "nonPrinting": true, "printBlankPages": false, "guides": {"rulers": true, "baselineGrid": false}});
     s.execute("document.outputSettings", &json!({"kind": "print", "settings": kept})).unwrap();
     assert_eq!(s.execute("document.outputSettings", &json!({"kind": "print"})).unwrap()["settings"], kept);
     for key in ["parentPages", "separateSizes"] {
         assert!(s.execute("document.outputSettings", &json!({"kind": "print", "settings": {key: true}})).is_err(), "{key}");
+    }
+}
+
+/// The Summary counts what prints: spreads when they print whole, else pages.
+#[test]
+fn the_summary_counts_spreads_as_spreads() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 4, "facingPages": true})).unwrap();
+    for (p, says) in [
+        (json!({}), "4"),
+        (json!({"pages": "2-3"}), "2 (2-3)"),
+        (json!({"spreads": true}), "3 spreads"),
+        (json!({"spreads": true, "pages": "2-3"}), "1 spread (2-3)"),
+    ] {
+        let summary = s.execute("file.printSummary", &p).unwrap();
+        let general = summary["groups"].as_array().unwrap().iter().find(|group| group["id"] == "general").unwrap();
+        let pages = general["lines"].as_array().unwrap().iter().find(|line| line["key"] == "pages").unwrap();
+        assert_eq!(pages["value"], says, "{p}");
     }
 }
 

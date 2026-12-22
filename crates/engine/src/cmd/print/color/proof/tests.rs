@@ -80,6 +80,7 @@ fn a_printed_proof_shows_the_pages_as_the_device_does() {
         let (pdf, result) = printed(&mut s, job(false));
         assert_eq!((&result["colour"]["source"], &result["colour"]["resolution"]), (&json!("proof"), &json!(150.0)), "{result}");
         assert_eq!(result["colour"]["effectiveIntent"] == "absolute", simulate_paper, "{result}");
+        assert_eq!((&result["colour"]["writtenAs"], &result["colour"]["destination"]), (&json!("rgbPictures"), &json!(cms::SRGB)), "{result}");
         let converted = colours(&pdf);
         let screen = shown.map(|c| own.proof_srgb(c, &setup));
         assert!(converted.iter().zip(screen).all(|(a, b)| close(*a, b)), "{setup:?}: {converted:?}, on screen {screen:?}");
@@ -158,6 +159,8 @@ fn a_stored_proof_gives_way_to_what_the_job_asks_for() {
         (&stored_proof, json!({"grayscale": true}), None),
         (&stored_proof, json!({"asBitmap": true}), None),
         (&stored_proof, json!({"standard": "x4"}), None),
+        (&stored_proof, json!({"output": {"conversion": "none"}}), None),
+        (&stored_proof, json!({"output": {"destination": " "}}), Some("workingCmyk")),
         (&stored_press, ask(json!({"target": "srgb"})), Some("srgb")),
         (&stored_press, json!({}), None),
     ] {
@@ -168,4 +171,7 @@ fn a_stored_proof_gives_way_to_what_the_job_asks_for() {
         let plan = ColorPlan::parse("file.print", &p).unwrap_or_else(|e| panic!("{given} over {stored}: {e}"));
         assert_eq!(plan.proof.map(|proof| proof.setup.target.id()).as_deref(), expected, "{given} over {stored}");
     }
+    s.execute("document.outputSettings", &json!({"kind": "print", "settings": stored_proof})).unwrap();
+    let destination = json!({"useDocumentSettings": true, "output": {"destination": cms::GENERIC_CMYK}});
+    assert!(refusal(&mut s, &destination).contains("`output.destination`"), "a destination alone chooses no conversion");
 }

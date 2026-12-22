@@ -24,10 +24,17 @@ struct StopInks {
     process: [f32; 4],
     /// Spot swatches with their colors and tints.
     spots: Vec<(String, Color, f32)>,
+    /// The plain colour they come from; `None` for `[Paper]`, spot inks and mixed inks.
+    source: Option<Color>,
     /// The stop's color is RGB or Lab, and `process` the CMYK nearest to it.
     converted: bool,
     /// It would be written as RGB in this export, but for the inks beside it.
     rgb: bool,
+}
+
+/// Whether a stop's midpoint needs a stop of its own: halfway along, the shading is there already.
+fn off_centre(midpoint: f32) -> bool {
+    (midpoint.clamp(0.01, 0.99) - 0.5).abs() > 1e-3
 }
 
 /// The shading's color space.
@@ -43,6 +50,7 @@ impl Exporter<'_> {
         let plain = |c: Color| StopInks {
             process: self.process_inks_of(&c),
             spots: Vec::new(),
+            source: Some(c),
             converted: matches!(c, Color::Rgb { .. } | Color::Lab { .. }),
             rgb: matches!(self.color_out().resolve(&c), Color::Rgb { .. }),
         };
@@ -102,13 +110,35 @@ impl Exporter<'_> {
         if !has_spot && inks.iter().any(|i| i.rgb) {
             return None;
         }
-        // Spots in the order the stops name them; process inks a stop sets.
+        // The midpoint after each stop, where it isn't halfway anyway: between two process colours that
+        // are both RGB or both ink it is halfway in their own numbers, written as a stop of that colour
+        // is, as `device_gradient_stops` has it. Elsewhere (beside a spot or mixed ink, Lab or `[Paper]`)
+        // `None`: halfway between the inks as written.
+        let is_rgb = |c: &Color| matches!(c, Color::Rgb { .. });
+        let is_lab = |c: &Color| matches!(c, Color::Lab { .. });
+        let shares_numbers = |a: &Color, b: &Color| is_rgb(a) == is_rgb(b) && !is_lab(a) && !is_lab(b);
+        let middles: Vec<Option<[f32; 4]>> = g
+            .stops
+            .iter()
+            .zip(inks.windows(2))
+            .map(|(s, pair)| match pair {
+                [StopInks { source: Some(a), .. }, StopInks { source: Some(b), .. }] if off_centre(s.midpoint) && shares_numbers(a, b) => {
+                    Some(self.process_inks_of(&a.lerp(b, 0.5)))
+                }
+                _ => None,
+            })
+            .collect();
+        // Spots in the order the stops name them; process inks a stop or a midpoint sets.
         let mut spots: Vec<(String, Color)> = Vec::new();
         let mut process = [false; 4];
-        for i in &inks {
-            for (used, v) in process.iter_mut().zip(i.process) {
-                *used |= v > 1e-6;
+        let mut uses = |v: &[f32; 4]| {
+            for (used, v) in process.iter_mut().zip(v) {
+                *used |= *v > 1e-6;
             }
+        };
+        middles.iter().flatten().for_each(&mut uses);
+        for i in &inks {
+            uses(&i.process);
             for (name, color, _) in &i.spots {
                 if !spots.iter().any(|(n, _)| n == name) {
                     spots.push((name.clone(), *color));
@@ -141,13 +171,17 @@ impl Exporter<'_> {
             self.warn(format!("Gradient `{swatch}`: {converted} stop(s) in RGB or Lab were converted to CMYK; colours may shift"));
         }
         // Tints per colorant at each authored stop.
+        let process_tints = |p: &[f32; 4]| -> Vec<f32> {
+            let mut v = vec![0.0f32; process.len() + spots.len()];
+            for (slot, j) in v.iter_mut().zip(&process) {
+                *slot = p.get(*j).copied().unwrap_or(0.0);
+            }
+            v
+        };
         let tints: Vec<Vec<f32>> = inks
             .iter()
             .map(|i| {
-                let mut v = vec![0.0f32; process.len() + spots.len()];
-                for (slot, j) in v.iter_mut().zip(&process) {
-                    *slot = i.process.get(*j).copied().unwrap_or(0.0);
-                }
+                let mut v = process_tints(&i.process);
                 for (name, _, tint) in &i.spots {
                     if let Some(slot) = spots.iter().position(|(n, _)| n == name).and_then(|k| v.get_mut(process.len() + k)) {
                         *slot = *tint;
@@ -156,15 +190,18 @@ impl Exporter<'_> {
                 v
             })
             .collect();
-        // A midpoint becomes a stop halfway between its neighbours' tints, as the display does.
+        // A midpoint becomes a stop of its own.
         let mut expanded: Vec<(f32, Vec<f32>, f32)> = Vec::with_capacity(tints.len() * 2);
         for (k, (s, v)) in g.stops.iter().zip(&tints).enumerate() {
             expanded.push((s.offset, v.clone(), s.opacity));
             let midpoint = s.midpoint.clamp(0.01, 0.99);
             if let (Some(n), Some(nv)) = (g.stops.get(k + 1), tints.get(k + 1))
-                && (midpoint - 0.5).abs() > 1e-3
+                && off_centre(s.midpoint)
             {
-                let mid: Vec<f32> = v.iter().zip(nv).map(|(a, b)| (a + b) / 2.0).collect();
+                let mid = match middles.get(k).copied().flatten() {
+                    Some(inks) => process_tints(&inks),
+                    None => v.iter().zip(nv).map(|(a, b)| (a + b) / 2.0).collect(),
+                };
                 expanded.push((s.offset + (n.offset - s.offset) * midpoint, mid, (s.opacity + n.opacity) / 2.0));
             }
         }

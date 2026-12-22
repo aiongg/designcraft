@@ -803,6 +803,13 @@ pub(super) fn raster(data: &Arc<Vec<u8>>, fmt: Option<craft_image_codecs::Format
     }
 }
 
+/// Whether the image file `data` is of the monochrome class of Compression: a 1-bit raster, or one whose every pixel is
+/// opaque black or white.
+pub fn is_monochrome(data: &[u8]) -> bool {
+    designcraft_images::is_bitmap(data)
+        || designcraft_images::decode_rgba(data).is_some_and(|img| matches!(classify(&image::DynamicImage::ImageRgba8(img)), Class::Mono))
+}
+
 /// The Compression class an image's pixels put it in, whatever its file's colour type:
 /// monochrome when every pixel is opaque black or white, grey when every pixel is neutral, colour
 /// otherwise.

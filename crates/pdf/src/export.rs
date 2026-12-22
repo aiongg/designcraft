@@ -28,6 +28,7 @@ use krilla::tagging::{Artifact, ArtifactType, ContentTag, Identifier, Tag, TagGr
 use crate::color_out::ColorOut;
 use crate::{ExportReport, PdfError, PdfOptions, Result, Standard};
 
+mod blank;
 mod booklet;
 mod common;
 mod graphics;
@@ -42,8 +43,10 @@ mod paint;
 mod pipeline;
 mod raster_pdf;
 pub mod sheets;
+mod text_marks;
 mod walk;
 
+pub use blank::BlankCheck;
 pub use booklet::{
     BookletConflict, BookletKind, BookletOptions, BookletPart, BookletPlan, BookletSpread, ConflictCode, ConflictLevel, MAX_BOOKLET_PARTS,
     export_booklet, merge_pdfs, plan_booklet, write_booklet,
@@ -57,6 +60,7 @@ pub use guides::{GuideLine, page_guide_lines};
 #[cfg(test)]
 use images::ConstantImageHasher;
 pub(crate) use images::SRGB_ICC;
+pub use images::is_monochrome;
 use images::{CmykImage, GreyImage, ImageContentCache, OrientedImage, RasterMode, SrgbImage, embedded_icc, is_grey, is_grey_icc};
 pub use impose::Face;
 pub(crate) use metadata::civil;
@@ -64,7 +68,7 @@ pub(crate) use metadata::civil;
 pub(crate) use pipeline::export_pdf_with_cms;
 pub(crate) use pipeline::{MARK_LEN, exported_items, mark_start};
 pub use pipeline::{
-    Sheet, drawn_children, export_pdf, export_pdf_with_report, item_exported, layer_exported, page_is_blank, page_sheets, print_color, sheet_spreads,
+    Sheet, drawn_children, export_pdf, export_pdf_with_report, item_exported, layer_exported, page_sheets, print_color, sheet_spreads,
     shown_parent_items,
 };
 pub use raster_pdf::{Mirror, RasterBudget, RasterPdf, RasterRows, RasterSpace};
