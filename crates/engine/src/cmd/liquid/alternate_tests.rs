@@ -141,10 +141,10 @@ fn objects_keep_their_place_on_pages_of_different_widths() {
         }
         for (k, page) in (0..5).enumerate() {
             let d = doc(&s);
-            let (si, x) = (d.page_loc(page).unwrap().0, d.page(page).unwrap().x);
+            let ((si, on_spread), x) = (d.page_loc(page).unwrap(), d.page(page).unwrap().x);
             let left = x + 20.0 + k as f64;
             run(&mut s, "frame.create", json!({"spread": si, "rect": [left, 50, left + 80.0, 100 + 10 * k]}));
-            run(&mut s, "guide.add", json!({"spread": si, "page": doc(&s).page_loc(page).unwrap().1, "orientation": "vertical", "position": left}));
+            run(&mut s, "guide.add", json!({"spread": si, "page": on_spread, "orientation": "vertical", "position": left}));
         }
         let was = places(doc(&s), 0..5);
         assert_eq!(was.len(), 5);
