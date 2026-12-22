@@ -178,7 +178,7 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         _ => Marks::NONE,
     };
     let standard = match str_param(p, "standard") {
-        Some(s) => Standard::parse(s).ok_or_else(|| bad(id, format!("unknown standard `{s}` (none, x4, x1a, a2b)")))?,
+        Some(s) => Standard::parse(s).ok_or_else(|| bad(id, format!("unknown standard `{s}` (none, x4, x1a, x3, a2b)")))?,
         None => Standard::None,
     };
     let compatibility = compatibility_param(id, p, standard)?;
@@ -411,7 +411,7 @@ pub(crate) fn print_pdf_with_progress(
 ) -> Result<designcraft_pdf::ExportReport> {
     use designcraft_pdf::ExportProgress;
     // PDF/X-1a: craft-prepress flattens the PDF in its inks, at the settings' resolution.
-    let x1a = opts.standard == Standard::PdfX1a;
+    let x1a = opts.standard.flattens();
     if opts.version() == Compatibility::Pdf13 && !x1a {
         return Err(EngineError::Other("PDF 1.3 has no transparency, and this build can't flatten a file for it yet: use PDF 1.4 or later".into()));
     }

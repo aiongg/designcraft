@@ -94,7 +94,7 @@ pub(crate) fn check(o: &OutputSettings) -> Result<()> {
 pub(crate) fn overridden(opts: &PdfOptions) -> Option<String> {
     let asked = opts.output.profiles?;
     let why = match opts.standard {
-        Standard::PdfX1a => "its colours are device colours",
+        Standard::PdfX1a | Standard::PdfX3 => "its colours are device colours",
         Standard::PdfA2b => "its profiles follow the standard",
         _ => return None,
     };

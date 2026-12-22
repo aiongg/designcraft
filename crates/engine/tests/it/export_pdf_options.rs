@@ -47,7 +47,7 @@ fn the_catalogue_and_the_export_refuse_the_same() {
         key => panic!("no example for the refused option {key}"),
     };
     let mut refused = 0;
-    for (standard, version) in [("none", "1.4"), ("none", "1.5"), ("none", "1.7"), ("x1a", "1.4"), ("x4", "1.6"), ("a2b", "1.7")] {
+    for (standard, version) in [("none", "1.4"), ("none", "1.5"), ("none", "1.7"), ("x1a", "1.4"), ("x3", "1.4"), ("x4", "1.6"), ("a2b", "1.7")] {
         for tagged in [false, true] {
             let state = json!({"standard": standard, "compatibility": version, "tagged": tagged});
             let options = s.execute("file.pdfOptions", &state).unwrap();

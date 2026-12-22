@@ -30,7 +30,7 @@ pub struct Unavailable {
 
 /// PDF layers need PDF 1.5, and a standard that has them.
 fn layers_allowed(standard: Standard, version: Compatibility) -> bool {
-    version.has_layers() && standard != Standard::PdfX1a
+    version.has_layers() && !standard.flattens()
 }
 
 /// The PDF versions that encrypt with AES; the RC4 of earlier ones isn't offered.
@@ -78,8 +78,8 @@ pub fn unavailable(s: &PdfState) -> Vec<Unavailable> {
     if matches!(s.version, Compatibility::Pdf13 | Compatibility::Pdf14) {
         rule("pageLayout", None, "Layout needs PDF 1.5 or later.".into(), None);
     }
-    if s.standard == Standard::PdfX1a {
-        rule("tagged", None, "PDF/X-1a files aren't tagged.".into(), None);
+    if s.standard.flattens() {
+        rule("tagged", None, format!("{label} files aren't tagged."), None);
     }
     let converts = s.conversion != ColorConversion::None;
     if !converts {
@@ -133,7 +133,8 @@ pub(crate) fn check(id: &str, p: &Value, s: &PdfState) -> Result<()> {
     Ok(())
 }
 
-const STANDARDS: [(&str, Standard); 4] = [("none", Standard::None), ("x1a", Standard::PdfX1a), ("x4", Standard::PdfX4), ("a2b", Standard::PdfA2b)];
+const STANDARDS: [(&str, Standard); 5] =
+    [("none", Standard::None), ("x1a", Standard::PdfX1a), ("x3", Standard::PdfX3), ("x4", Standard::PdfX4), ("a2b", Standard::PdfA2b)];
 
 /// The id `standard` takes for `standard`.
 pub(super) fn standard_id(standard: Standard) -> &'static str {
