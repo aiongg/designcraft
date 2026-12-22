@@ -449,7 +449,7 @@ pub(crate) fn frames_locked(d: &Document, cache: &designcraft_compose::Cache, fr
         if chain.into_iter().any(locked) {
             return true;
         }
-        // Where composition laid it out; overset or in a note or cell, any frame of its story.
+        // Where composition laid it out; overset, any frame of its story.
         match super::links::anchored_host(d, cache, id) {
             Some(host) => todo.push(host),
             None => todo.extend(d.story(owner).map(|st| st.frames.clone()).unwrap_or_default()),

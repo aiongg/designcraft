@@ -175,6 +175,15 @@ pub fn write_file(path: impl AsRef<Path>, bytes: &[u8]) -> Result<(), String> {
     written.map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Remove the file at `path`, inside the automation write root when there is one.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn remove_file(path: impl AsRef<Path>) -> Result<(), String> {
+    let path = path.as_ref();
+    touch(path);
+    crate::file_access::check_write(path)?;
+    std::fs::remove_file(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Atomically replace the file at `path` with the contents of `staged`, a private temporary file
 /// the engine made itself (so it is not checked), inside the automation write root when there is
 /// one.

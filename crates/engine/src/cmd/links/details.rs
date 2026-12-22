@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use designcraft_doc::{Asset, AssetId, Content, Document, Item, SourceKey, StoryId, is_story_marker};
+use designcraft_doc::{Asset, AssetId, Document, LayerId, SourceKey, StoryId, is_story_marker};
 use designcraft_geom::Affine;
 use serde_json::{Value, json};
 
@@ -139,35 +139,38 @@ fn axes(xf: Affine) -> Option<[f64; 2]> {
 /// The effective resolution of `u` along the image's own axes: its pixels over the size they are
 /// shown at. `None` for vector content.
 fn effective_ppi(a: &Asset, u: &Shown) -> Option<[f64; 2]> {
-    let g = u.item.graphic().filter(|_| !vector(a))?;
+    if vector(a) {
+        return None;
+    }
+    let g = u.graphic;
     let (pw, ph) = a.pixels?;
-    let [sx, sy] = axes(u.parent_xf * u.item.xf * g.xf)?;
+    let [sx, sy] = axes(u.xf * g.xf)?;
     let ppi = [f64::from(pw) / (g.size.0 * sx / 72.0), f64::from(ph) / (g.size.1 * sy / 72.0)].map(f64::round);
     ppi.iter().all(|v| v.is_finite() && *v >= 0.0).then_some(ppi)
 }
 
 /// One entry of a graphic row's `uses`.
 pub(super) fn use_row(d: &Document, a: &Asset, u: &Shown) -> Value {
-    let it = u.item;
     let ppi = effective_ppi(a, u);
-    let mut out = json!({"id": it.id.0, "page": u.page.map(|p| d.page_name(p)), "pageIndex": u.page, "ppi": ppi.map(|[x, _]| x)});
+    let mut out = json!({"id": u.item.map(|it| it.id.0), "page": u.page.map(|p| d.page_name(p)), "pageIndex": u.page, "ppi": ppi.map(|[x, _]| x)});
     if let Some([x, y]) = ppi
         && (x - y).abs() > 1.0
     {
         out["ppiY"] = json!(y);
     }
-    out["scale"] = json!(it.graphic().and_then(|g| axes(u.parent_xf * it.xf * g.xf)));
+    out["scale"] = json!(axes(u.xf * u.graphic.xf));
     match &u.off_page {
         Some(OffPage::Pasteboard) => out["pasteboard"] = Value::Bool(true),
         Some(OffPage::Parent(name)) => out["parent"] = json!(name),
         None => {}
     }
-    add_item(&mut out, d, it, u.story);
+    describe(&mut out, d, u.item.map_or("", |it| it.name.as_str()), u.layer, u.story);
+    if let (Some(story), Some((table, row, col))) = (u.story, u.cell) {
+        out["cell"] = json!({"story": story.0, "table": table, "row": row, "col": col});
+    }
     // Object Layer Options, when this placement overrides the file's layer visibility: each layer,
     // as listed, and whether the placement shows it.
-    if let Content::Graphic(g) = &it.content
-        && let Some(o) = g.layer_options.as_ref().filter(|o| o.has_visibility_overrides())
-    {
+    if let Some(o) = u.graphic.layer_options.as_ref().filter(|o| o.has_visibility_overrides()) {
         let layers: Vec<Value> = o
             .layers
             .iter()
@@ -181,11 +184,11 @@ pub(super) fn use_row(d: &Document, a: &Asset, u: &Shown) -> Value {
     out
 }
 
-/// What a use says about its item: the object's own name, its layer, and the story it is
-/// anchored in, if any.
-pub(super) fn add_item(out: &mut Value, d: &Document, it: &Item, anchored_in: Option<StoryId>) {
-    out["name"] = json!(it.name);
-    out["layer"] = json!(d.layer(it.layer).map_or("", |l| l.name.as_str()));
+/// What a use says about its object: the name it was given, its layer, and the story whose text
+/// it is in, if any.
+pub(super) fn describe(out: &mut Value, d: &Document, name: &str, layer: Option<LayerId>, anchored_in: Option<StoryId>) {
+    out["name"] = json!(name);
+    out["layer"] = json!(layer.and_then(|id| d.layer(id)).map_or("", |l| l.name.as_str()));
     out["anchored"] = Value::Bool(anchored_in.is_some());
     if let Some(st) = anchored_in.and_then(|sid| d.story(sid)) {
         out["anchoredIn"] = Value::String(first_words(&st.text));

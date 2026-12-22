@@ -2,18 +2,16 @@
 
 use std::sync::Arc;
 
-use designcraft_compose::{Cache, FrameText};
+use designcraft_compose::Cache;
 use designcraft_doc::{AnchoredObject, AnchoredSel, AssetId, CellAddr, Document, ItemId, Selection, Story, StoryId, TABLE_LOOKUP_DEPTH};
 use serde_json::{Value, json};
 
-use super::{LinkSelector, anchored_host, laid_out_in, link_selector, shown, uses};
+use super::in_text::{host_of, on_spread, owners, story_frame};
+use super::{LinkSelector, link_selector, shown, uses};
 use crate::cmd::{anchored::check_unlocked, bad};
 use crate::{Result, Session};
 
 const ID: &str = "links.goTo";
-
-/// Anchoring can't loop; the limit only bounds a damaged document.
-const MAX_HOSTS: usize = 64;
 
 /// What Go To selects.
 struct Target {
@@ -45,7 +43,7 @@ pub(super) fn go_to(s: &mut Session, p: &Value) -> Result<Value> {
         }
         LinkSelector::Asset(aid) => match uses(d, aid) {
             ids if !ids.is_empty() => Target::items(ids),
-            _ => in_text(s, first_in_text(d, &s.cache, aid).ok_or_else(|| bad(ID, "the graphic isn't placed"))?)?,
+            _ => first_in_text(s, aid)?,
         },
     };
     if target.ids.is_empty() {
@@ -64,13 +62,17 @@ pub(super) fn go_to(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(out)
 }
 
-/// The placement in text to go to for a graphic that is on no spread: the first one laid out,
-/// else the first.
-fn first_in_text(d: &Document, cache: &Cache, aid: AssetId) -> Option<ItemId> {
-    let shown = shown(d, cache, aid);
-    let laid_out = shown.iter().find(|u| u.page.is_some()).or(shown.first()).map(|u| u.item.id);
-    // Those in table cells and notes.
-    laid_out.or_else(|| d.anchored_items().into_iter().find_map(|(_, it)| it.graphic().is_some_and(|g| g.asset == aid).then_some(it.id)))
+/// Where to go for a graphic that is on no spread: its first placement in text that is laid out,
+/// else the first. The picture of a graphic cell can't be selected: the frame showing it is.
+fn first_in_text(s: &Session, aid: AssetId) -> Result<Target> {
+    let d = &s.doc()?.doc;
+    let shown = shown(d, &s.cache, aid);
+    let Some(u) = shown.iter().find(|u| u.on_spread.is_some()).or(shown.first()) else { return Err(bad(ID, "the graphic isn't placed")) };
+    match (u.item, u.on_spread) {
+        (Some(it), _) => in_text(s, it.id),
+        (None, Some(frame)) => Ok(Target::items(vec![frame])),
+        (None, None) => overset(d, &s.cache, u.story),
+    }
 }
 
 /// What to select for the graphic `id` anchored in text: the anchored object itself, or where the
@@ -78,25 +80,23 @@ fn first_in_text(d: &Document, cache: &Cache, aid: AssetId) -> Option<ItemId> {
 /// text, a frame of its story.
 fn in_text(s: &Session, id: ItemId) -> Result<Target> {
     let d = &s.doc()?.doc;
-    let sel = anchored_sel(d, id);
-    if let Some(sel) = sel
-        && let Some(host) = host_of(d, &s.cache, sel)
-        && let Some(frame) = spread_frame(d, &s.cache, host)
+    let Some((host, _)) = host_of(d, &s.cache, id) else { return overset(d, &s.cache, owners(d, id)) };
+    let Some((frame, _)) = on_spread(d, &s.cache, host) else { return overset(d, &s.cache, owners(d, id)) };
+    let selectable = |sel: &AnchoredSel| frame == host && sel.cell.is_none_or(|c| c.footnote_id().is_none());
+    if let Some(sel) = anchored_sel(d, id).filter(selectable)
+        && check_unlocked(s, sel, ID).is_ok()
     {
-        let footnote = sel.cell.is_some_and(|c| c.footnote_id().is_some());
-        if frame == host && !footnote && check_unlocked(s, sel, ID).is_ok() {
-            let selection = Selection { anchored: Some(sel), ..Default::default() };
-            return Ok(Target { selection, ids: vec![id], frame: Some(frame), overset: false });
-        }
-        return Ok(Target::items(vec![frame]));
+        let selection = Selection { anchored: Some(sel), ..Default::default() };
+        return Ok(Target { selection, ids: vec![id], frame: Some(frame), overset: false });
     }
-    let story = match sel {
-        Some(sel) => Some(sel.story),
-        None => d.anchored_items().into_iter().find_map(|(owner, it)| (it.id == id).then_some(owner)),
-    };
-    let frame = story.and_then(|sid| story_frame(d, &s.cache, sid)).ok_or_else(|| bad(ID, "the graphic's text is in no frame"))?;
-    // Without a place in the text there is nothing to say whether that is laid out.
-    Ok(Target { overset: sel.is_some(), ..Target::items(vec![frame]) })
+    Ok(Target::items(vec![frame]))
+}
+
+/// A frame of one of `stories`, for a graphic their text holds without laying it out.
+fn overset(d: &Document, cache: &Cache, stories: impl IntoIterator<Item = StoryId>) -> Result<Target> {
+    let frame = stories.into_iter().find_map(|sid| story_frame(d, cache, sid));
+    let frame = frame.ok_or_else(|| bad(ID, "the graphic's text is in no frame"))?;
+    Ok(Target { overset: true, ..Target::items(vec![frame]) })
 }
 
 /// The anchored object that is item `id` or a group holding it.
@@ -131,57 +131,4 @@ fn object_in(st: &Story, id: ItemId, depth: usize) -> Option<(Option<CellAddr>, 
     // A footnote is addressed in its story, not in a cell of it.
     let notes = if depth == 0 { st.notes.as_slice() } else { &[] };
     in_cells.or_else(|| notes.iter().find_map(|n| Some((Some(CellAddr::footnote(n.id)), index_in(&n.text.objects)?))))
-}
-
-/// The frame laying out the anchored object `sel`; `None` when it is overset.
-fn host_of(d: &Document, cache: &Cache, sel: AnchoredSel) -> Option<ItemId> {
-    let cs = cache.get(d, sel.story, None);
-    let Some(cell) = sel.cell else { return laid_out_in(&cs, sel.index).map(|(frame, _)| frame) };
-    let shows = |ft: &&FrameText| match cell.footnote_id() {
-        Some(note) => ft.notes.iter().any(|n| n.id == note && laid_out_in(&n.text, sel.index).is_some()),
-        None => cell_shows(ft, cell, sel.index, 0),
-    };
-    cs.frames.iter().find(shows).map(|ft| ft.frame)
-}
-
-/// Whether a table in `ft`, or one nested in its cells, shows object `index` of `cell`.
-fn cell_shows(ft: &FrameText, cell: CellAddr, index: usize, depth: usize) -> bool {
-    depth < TABLE_LOOKUP_DEPTH
-        && ft.tables.iter().any(|t| {
-            t.cells.iter().filter(|c| c.graphic.is_none()).any(|c| {
-                let here = (t.table, c.row, c.col) == (cell.table, cell.row, cell.col);
-                c.text
-                    .frames
-                    .first()
-                    .is_some_and(|inner| (here && inner.objects.iter().any(|o| o.index == index)) || cell_shows(inner, cell, index, depth + 1))
-            })
-        })
-}
-
-/// The frame on a spread that shows `frame`: itself, or through any number of anchored hosts;
-/// `None` when one of those is overset.
-fn spread_frame(d: &Document, cache: &Cache, frame: ItemId) -> Option<ItemId> {
-    let mut id = frame;
-    for _ in 0..MAX_HOSTS {
-        if d.item(id).is_some() {
-            return Some(id);
-        }
-        id = anchored_host(d, cache, id)?;
-    }
-    None
-}
-
-/// The last frame of `story` that shows on a spread, which its overset text would follow; for a
-/// story whose frames are themselves in overset text, one of the story that holds them.
-fn story_frame(d: &Document, cache: &Cache, story: StoryId) -> Option<ItemId> {
-    let mut sid = story;
-    for _ in 0..MAX_HOSTS {
-        let frames = &d.story(sid)?.frames;
-        if let Some(frame) = frames.iter().rev().find_map(|f| spread_frame(d, cache, *f)) {
-            return Some(frame);
-        }
-        let last = *frames.last()?;
-        sid = d.anchored_items().into_iter().find_map(|(owner, it)| (it.id == last).then_some(owner))?;
-    }
-    None
 }
