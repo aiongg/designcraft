@@ -16,7 +16,7 @@ Shortcuts on this page use Ctrl. On macOS, use Cmd instead of Ctrl.
 3. Choose a section in the list on the left, and set what you need:
    - **General**: the pages (**All**, or **Range** with page names such as `1-3, 5`), **Pages** or **Spreads**, separate files, how a viewer opens the file, layers, and what to include.
    - **Compression**: for color, grayscale and monochrome images, the resolution they are downsampled to and how they are compressed. **Crop Image Data to Frames** leaves out what a frame hides.
-   - **Marks and Bleeds**: **Include document bleed**, **Crop Marks**, **Bleed Marks** and **Page Information**, as your printer asks.
+   - **Marks and Bleeds**: the marks your printer asks for, or **All Printer's Marks** for all five, with their type, weight and offset. **Use Document Bleed Settings** exports the document's bleed; untick it to type a bleed for this export. **Include Slug Area** also exports what lies in the slug.
    - **Output**: color conversion, the destination profile, which profiles the file carries, and the output intent of a PDF/X file. **Simulate Overprint** writes each page as a picture that shows overprinting inks mixed, for a proof on screen; it needs the sRGB destination and no standard.
    - **Advanced**: when a font is embedded with every glyph, and the transparency flattener.
    - **Security**: passwords, and what a reader may do.

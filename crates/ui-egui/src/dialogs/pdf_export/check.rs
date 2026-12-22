@@ -267,7 +267,7 @@ pub(crate) fn act(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     let action = items.iter().find(|item| item.id == id).and_then(|item| item.action.clone());
     let action = action.ok_or_else(|| format!("app.exportCheckAction: no item `{id}` has a button now"))?;
     if let (Some(options), Some(d)) = (action["options"].as_object(), app.ui.dialog.as_mut()) {
-        d.fields.extend(model::fields_of(options));
+        model::fill(d, options);
         return Ok(Value::Null);
     }
     match action["command"].as_str().unwrap_or_default() {

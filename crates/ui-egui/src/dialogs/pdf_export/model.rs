@@ -16,7 +16,7 @@ use designcraft_engine::separations::Standard as EngineStandard;
 use serde_json::{Map, Value, json};
 
 use super::ID;
-use crate::dialogs::{Dialog, marks_params};
+use crate::dialogs::{Dialog, marks_bleed};
 
 /// The fields the two passwords are typed in.
 pub(super) const PASSWORDS: [&str; 2] = ["openPassword", "permissionsPassword"];
@@ -35,7 +35,7 @@ pub(in crate::dialogs) const PDF_IMAGE_CLASSES: [(&str, &str); 3] =
     [("color", "Color Images"), ("gray", "Grayscale Images"), ("mono", "Monochrome Images")];
 
 /// The settings with a row of this app's own that a preset fills: the field, the section of its row and its label.
-pub(super) const HOST_KEYS: [(&str, &str, &str); 38] = [
+pub(super) const HOST_KEYS: [(&str, &str, &str); 42] = [
     ("standard", "general", "Standard"),
     ("compatibility", "general", "Compatibility"),
     ("spreads", "general", "Spreads"),
@@ -63,10 +63,14 @@ pub(super) const HOST_KEYS: [(&str, &str, &str); 38] = [
     ("monoAbove", "compression", "Monochrome Images: For images above (ppi)"),
     ("monoCompression", "compression", "Monochrome Images: Compression"),
     ("cropToFrames", "compression", "Crop Image Data to Frames"),
-    ("bleed", "marks", "Include document bleed"),
+    ("bleed", "marks", "Bleed"),
+    ("slug", "marks", "Slug Area"),
     ("marksCrop", "marks", "Crop Marks"),
     ("marksBleed", "marks", "Bleed Marks"),
+    ("marksRegistration", "marks", "Registration Marks"),
+    ("marksColorBars", "marks", "Color Bars"),
     ("marksPageInfo", "marks", "Page Information"),
+    ("marksType", "marks", "Type:"),
     ("marksWeight", "marks", "Weight:"),
     ("marksOffset", "marks", "Offset:"),
     ("destination", "output", "Destination"),
@@ -140,11 +144,15 @@ pub(in crate::dialogs) fn defaults() -> Value {
         ("includeNonPrinting", json!(false)),
         ("includeHiddenSpreads", json!(false)),
         ("bleed", json!(true)),
+        ("slug", json!(false)),
         ("marksCrop", json!(false)),
         ("marksBleed", json!(false)),
+        ("marksRegistration", json!(false)),
+        ("marksColorBars", json!(false)),
         ("marksPageInfo", json!(false)),
-        ("marksWeight", json!("0.25")),
-        ("marksOffset", json!("6")),
+        ("marksType", json!("default")),
+        ("marksWeight", json!("0.25 pt")),
+        ("marksOffset", json!("6 pt")),
         ("tagged", json!(true)),
         ("askStandard", json!(true)),
         ("useDocName", json!(true)),
@@ -506,10 +514,9 @@ pub(super) fn asked_params(d: &Dialog) -> Value {
         "standard": d.s("standard"),
         "compression": pdf_images_param(d),
         "spreads": d.b("spreads"),
-        "bleed": d.b("bleed"),
         "tagged": d.b("tagged"),
-        "marks": marks_params(d),
     });
+    marks_bleed::params(d, &mut params);
     params["flatten"] = match d.fields.get("flatten") {
         Some(settings @ Value::Object(_)) => settings.clone(),
         _ if d.s("flatten").is_empty() => json!(false),
@@ -642,9 +649,9 @@ fn pdf_compression_fields(compression: Option<&Value>) -> Map<String, Value> {
 }
 
 /// The fields for the `file.exportPdf` options `p`, those they name.
-pub(super) fn fields_of(p: &Map<String, Value>) -> Map<String, Value> {
+fn fields_of(p: &Map<String, Value>) -> Map<String, Value> {
     let mut fields = pdf_compression_fields(p.get("compression"));
-    let same = ["standard", "compatibility", "spreads", "bleed", "tagged", "view", "pageLayout", "exportLayers", "separateFiles", "fileSuffix"];
+    let same = ["standard", "compatibility", "spreads", "tagged", "view", "pageLayout", "exportLayers", "separateFiles", "fileSuffix"];
     for key in same.into_iter().chain(FLAGS.map(|f| f.0)) {
         if let Some(value) = p.get(key).filter(|v| !v.is_null()) {
             fields.insert(key.into(), value.clone());
@@ -658,13 +665,6 @@ pub(super) fn fields_of(p: &Map<String, Value>) -> Map<String, Value> {
         fields.insert("fontSubsetPercent".into(), text(percent));
     }
     let inner = |object: &str, key: &str| p.get(object).and_then(|o| o.get(key)).filter(|v| !v.is_null());
-    for (key, field) in
-        [("crop", "marksCrop"), ("bleed", "marksBleed"), ("pageInfo", "marksPageInfo"), ("weight", "marksWeight"), ("offset", "marksOffset")]
-    {
-        if let Some(value) = inner("marks", key) {
-            fields.insert(field.into(), text(value));
-        }
-    }
     let output = ["profiles", "outputIntent", "outputCondition", "outputConditionId", "registry", "destination"].map(|key| (key, key));
     for (key, field) in output.into_iter().chain([("conversion", "colorConversion")]) {
         if let Some(value) = inner("output", key) {
@@ -681,6 +681,12 @@ pub(super) fn fields_of(p: &Map<String, Value>) -> Map<String, Value> {
         fields.insert("cropOversized".into(), json!(true));
     }
     fields
+}
+
+/// Sets the fields of `d` that stand for the options `p`; the others keep their values.
+pub(super) fn fill(d: &mut Dialog, p: &Map<String, Value>) {
+    d.fields.extend(fields_of(p));
+    marks_bleed::seed(d, &Value::Object(p.clone()));
 }
 
 /// Compression fields for Export PDF settings or a draft without any, from before the section existed: the named
@@ -726,9 +732,6 @@ fn command_defaults() -> Map<String, Value> {
 /// The options `p` of a preset in the forms the fields take: the command reads several alike.
 fn in_field_forms(p: &Map<String, Value>) -> Map<String, Value> {
     let mut p = p.clone();
-    if let Some(on) = p.get("marks").and_then(Value::as_bool) {
-        p.insert("marks".into(), json!({"crop": on, "bleed": on, "pageInfo": on}));
-    }
     // A resolution without a threshold downsamples above one and a half times itself.
     for class in p.get_mut("compression").and_then(Value::as_object_mut).into_iter().flat_map(|c| c.values_mut()).filter_map(Value::as_object_mut) {
         if let Some(ppi) = class.get("ppi").and_then(Value::as_f64).filter(|_| !class.contains_key("abovePpi")) {
@@ -747,21 +750,22 @@ fn in_field_forms(p: &Map<String, Value>) -> Map<String, Value> {
     p
 }
 
-/// The dialog as the options `p` of a preset fill it, over the command's defaults.
-pub(super) fn filled_with(p: &OutputParams) -> Dialog {
-    let mut fields = command_defaults();
-    fields.extend(fields_of(&in_field_forms(&p.0)));
+/// The dialog as the options `p` of a preset fill it, over the command's defaults, with the unit and the document of `like`.
+pub(super) fn filled_with(p: &OutputParams, like: &Dialog) -> Dialog {
+    let mut d = Dialog::new(ID, Value::Object(command_defaults()));
+    marks_bleed::share_document(&mut d, like);
+    fill(&mut d, &in_field_forms(&p.0));
     let extras: Map<String, Value> = p.0.iter().filter(|(key, _)| NO_ROW.contains(&key.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
     if !extras.is_empty() {
-        fields.insert(EXTRAS.into(), Value::Object(extras));
+        d.fields.insert(EXTRAS.into(), Value::Object(extras));
     }
-    Dialog::new(ID, Value::Object(fields))
+    d
 }
 
 /// The dialog as preset `name` of `d`'s presets fills it; `None` for a name none has.
 pub(super) fn preset_draft(d: &Dialog, name: &str) -> Option<Dialog> {
     let row = d.pdf_presets.get(name)?;
-    let mut filled = filled_with(&row.settings);
+    let mut filled = filled_with(&row.settings, d);
     filled.fields.insert("preset".into(), json!(row.name));
     Some(filled)
 }
@@ -773,6 +777,7 @@ pub(in crate::dialogs) fn apply_pdf_preset(d: &mut Dialog, preset: &str) {
     let Some(filled) = preset_draft(d, preset) else { return };
     let name = filled.fields.get("preset").cloned();
     d.fields.remove(EXTRAS);
+    marks_bleed::forget_sides(d);
     d.fields.extend(filled.fields.into_iter().filter(|(key, _)| !JOB_KEYS.contains(&key.as_str())));
     clear_passwords(d);
     d.fields.extend(name.map(|name| ("preset".to_owned(), name)));
@@ -805,6 +810,9 @@ pub(super) fn host_differences(d: &Dialog, name: &str) -> Vec<(&'static str, &'s
 
 /// Whether both drafts hold the same value for `key`: numbers compare as numbers, so `6` typed as `6.0` is no change.
 fn same(a: &Dialog, b: &Dialog, key: &str) -> bool {
+    if matches!(key, "bleed" | "slug") {
+        return marks_bleed::same_area(a, b, key);
+    }
     let numbers = if key.starts_with("marks") {
         (a.pt(key), b.pt(key))
     } else if key.ends_with("Ppi") || key.ends_with("Above") {

@@ -1,4 +1,4 @@
-use super::model::{self, CONFIRMED, PASSWORDS, apply_pdf_preset, fields_of, pdf_export_params, pdf_preset_params, pdf_presets, settings, write};
+use super::model::{self, CONFIRMED, PASSWORDS, apply_pdf_preset, fill, pdf_export_params, pdf_preset_params, pdf_presets, settings, write};
 use super::{ID, MERGE_LIFTED, MERGE_NOTE, PASSWORDS_ID, STANDARD_ID};
 use crate::DesignApp;
 use crate::dialogs::table_layout_kit as kit;
@@ -82,6 +82,13 @@ fn every_preset_survives_the_way_through_the_dialog() {
     }
 }
 
+/// A new draft with the options `params`.
+fn filled(params: &Value) -> Dialog {
+    let mut d = Dialog::new(ID, json!({}));
+    fill(&mut d, params.as_object().unwrap());
+    d
+}
+
 /// A draft with every option away from its default that the options allow together.
 fn every_option() -> Dialog {
     let params = json!({
@@ -92,8 +99,9 @@ fn every_option() -> Dialog {
             "mono": {"downsample": "average", "ppi": 600.0, "abovePpi": 900.0, "compression": "ccittG4"},
             "compressText": false,
         },
-        "spreads": true, "bleed": false, "tagged": false,
-        "marks": {"crop": true, "bleed": false, "pageInfo": true, "weight": 0.5, "offset": 9.0},
+        "spreads": true, "bleed": [9.0, 9.0, 4.5, 18.0], "slug": [0.0, 36.0, 0.0, 0.0], "tagged": false,
+        "marks": {"crop": true, "bleed": false, "registration": true, "colorBars": true, "pageInfo": true, "type": "japanese",
+            "weight": 0.5, "offset": 9.0},
         "flatten": "medium", "ignoreSpreadOverrides": true,
         "view": "fitWidth", "pageLayout": "twoUp", "exportLayers": "visible", "fullScreen": true, "thumbnails": true, "fastWebView": true,
         "createLayers": true, "bookmarks": false, "hyperlinks": false, "guides": true, "includeNonPrinting": true, "includeHiddenSpreads": true,
@@ -103,7 +111,7 @@ fn every_option() -> Dialog {
             "screenReader": false, "plaintextMetadata": false},
         "separateFiles": true, "overwrite": true, "fileSuffix": "-p",
     });
-    Dialog::new(ID, Value::Object(fields_of(params.as_object().unwrap())))
+    filled(&params)
 }
 
 /// Every option the command takes is sent as the fields hold it, and the command takes what is sent.
@@ -111,7 +119,7 @@ fn every_option() -> Dialog {
 fn every_option_reaches_the_command_and_comes_back() {
     let d = every_option();
     let params = pdf_export_params(&d);
-    let again = Dialog::new(ID, Value::Object(fields_of(params.as_object().unwrap())));
+    let again = filled(&params);
     assert_eq!(pdf_export_params(&again), params);
     let shown = settings(&d);
     assert_eq!((shown.compatibility, shown.compression.color.compression), (Compatibility::Pdf16, ImageCodec::Jpeg));
@@ -1199,4 +1207,33 @@ fn the_summary_says_how_much_is_to_be_fixed() {
     kit::click(&mut h, BUTTON, "Document Setup\u{2026}", 0);
     kit::steps(&mut h, 2);
     assert_eq!(kit::draft(&h).id, "documentSetup");
+}
+
+/// Export PDF sends the marks, a bleed and a slug of its own and keeps them for the next export; a side that is no measure is
+/// refused in Marks and Bleeds; a preset takes them all back.
+#[test]
+fn a_bleed_and_marks_of_its_own_are_sent_and_remembered() {
+    let (_dir, mut app, _) = app_with_folder();
+    open_pdf_export(&mut app);
+    for (key, value) in [("bleed", json!(false)), ("bleedTop", json!("9 pt")), ("slug", json!(true)), ("marksColorBars", json!(true))] {
+        set(&mut app, key, value);
+    }
+    let sent = pdf_export_params(draft(&app));
+    assert_eq!(sent["bleed"], json!([9.0, 0.0, 0.0, 0.0]));
+    assert_eq!((&sent["slug"], &sent["marks"]["colorBars"]), (&json!(true), &json!(true)));
+    assert!(model::modified(draft(&app)));
+
+    set(&mut app, "bleedInside", json!("wide"));
+    assert!(confirm(&mut app).is_err());
+    assert_eq!(draft(&app).s("section"), "marks");
+    set(&mut app, "bleedInside", json!("0 pt"));
+    confirm(&mut app).unwrap();
+    finish(&mut app);
+    open_pdf_export(&mut app);
+    assert_eq!(pdf_export_params(draft(&app))["bleed"], sent["bleed"]);
+    assert_eq!(pdf_export_params(draft(&app))["marks"], sent["marks"]);
+
+    let d = app.ui.dialog.as_mut().unwrap();
+    apply_pdf_preset(d, "PDF/X-4");
+    assert!(!model::modified(d) && pdf_export_params(d)["bleed"].is_boolean() && pdf_export_params(d)["slug"].is_null());
 }

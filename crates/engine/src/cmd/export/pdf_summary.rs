@@ -54,10 +54,14 @@ const ROWS: &[Row] = &[
     Row(2, "Crop Image Data to Frames", "compression.cropToFrames", "Off"),
     Row(3, "Crop Marks", "marks.crop", "Off"),
     Row(3, "Bleed Marks", "marks.bleed", "Off"),
+    Row(3, "Registration Marks", "marks.registration", "Off"),
+    Row(3, "Color Bars", "marks.colorBars", "Off"),
     Row(3, "Page Information", "marks.pageInfo", "Off"),
+    Row(3, "Type", "marks.type", "Default"),
     Row(3, "Weight", "marks.weight", "0.25"),
     Row(3, "Offset", "marks.offset", "6"),
-    Row(3, "Include document bleed", "bleed", "Off"),
+    Row(3, "Bleed", "bleed", "Off"),
+    Row(3, "Slug Area", "slug", "Off"),
     Row(4, "Color Conversion", "output.conversion", "No Color Conversion"),
     Row(4, "Destination", "output.destination", "Document CMYK"),
     Row(4, "Simulate Overprint", "simulateOverprint", "Off"),
@@ -79,6 +83,8 @@ const ROWS: &[Row] = &[
 /// The words for the ids a key takes; an id that isn't here is said as it is.
 const WORDS: &[(&str, &str, &str)] = &[
     ("fileSuffix", "pageNumber", "Page Number"),
+    ("type", "default", "Default"),
+    ("type", "japanese", "Japanese"),
     ("view", "fitPage", "Fit Page"),
     ("view", "fitWidth", "Fit Width"),
     ("view", "actual", "Actual Size"),
@@ -243,11 +249,17 @@ pub(super) fn brief(m: &serde_json::Map<String, Value>) -> Vec<(&'static str, St
         .filter(|(class, _)| at(&p, &format!("compression.{class}.downsample")).and_then(Value::as_str).is_some_and(|d| d != "none"))
         .map(|(class, label)| format!("{label} {} ppi", said(&format!("compression.{class}.ppi"))))
         .collect();
-    let marks: Vec<&str> = [("crop", "Crop Marks"), ("bleed", "Bleed Marks"), ("pageInfo", "Page Information")]
-        .into_iter()
-        .filter(|(mark, _)| at(&p, &format!("marks.{mark}")) == Some(&Value::Bool(true)))
-        .map(|(_, label)| label)
-        .collect();
+    let marks: Vec<&str> = [
+        ("crop", "Crop Marks"),
+        ("bleed", "Bleed Marks"),
+        ("registration", "Registration Marks"),
+        ("colorBars", "Color Bars"),
+        ("pageInfo", "Page Information"),
+    ]
+    .into_iter()
+    .filter(|(mark, _)| at(&p, &format!("marks.{mark}")) == Some(&Value::Bool(true)))
+    .map(|(_, label)| label)
+    .collect();
     let or_none = |list: String| if list.is_empty() { "None".to_owned() } else { list };
     vec![
         ("Standard", if standard == Standard::None { "None" } else { standard.label() }.to_owned()),

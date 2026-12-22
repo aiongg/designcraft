@@ -27,7 +27,9 @@ pub(in crate::dialogs) fn is_editor(d: &Dialog) -> bool {
 /// Opens the editor over the open preset manager on `settings`, named `name`. `original`: the saved
 /// preset they are.
 fn open(app: &mut DesignApp, name: &str, settings: &OutputParams, original: Option<&str>) {
-    let mut d = model::filled_with(settings);
+    let mut like = Dialog::new(ID, json!({}));
+    like.unit = crate::dialogs::doc_unit(app);
+    let mut d = model::filled_with(settings, &like);
     let description = settings.0.get("description").and_then(Value::as_str).unwrap_or_default();
     d.fields.insert(NAME.into(), json!(name));
     d.fields.insert(DESCRIPTION.into(), json!(description));

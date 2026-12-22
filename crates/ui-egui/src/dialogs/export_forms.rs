@@ -24,7 +24,7 @@ pub(crate) const EPUB_EXPORT: Form = Form::new(epub_export);
 /// Print Booklet.
 pub(crate) const PRINT_BOOKLET: Form = Form::new(print_booklet);
 
-/// How many characters wide a printer's mark measure (weight, offset) asks to be.
+/// How many characters wide a measure asks to be.
 const MARK_CHARS: u16 = 8;
 
 fn note(ui: &mut Ui, text: &str) {
@@ -34,30 +34,6 @@ fn note(ui: &mut Ui, text: &str) {
 /// Whether a spread of the active document has a flattening of its own.
 pub(super) fn has_spread_overrides(app: &DesignApp) -> bool {
     app.session.active().is_some_and(|st| st.doc.spreads.iter().any(|sp| sp.flatten.is_some()))
-}
-
-/// The Marks and Bleeds group of Export PDF.
-pub(super) fn marks_and_bleeds_group(ui: &mut Ui, d: &mut Dialog, lang: &str, id_prefix: &str) {
-    let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
-    GroupBox::new(tr("Marks and Bleeds"), None).id_salt(format!("{id_prefix}_marks")).show(ui, |ui, _| {
-        check(ui, d, "bleed", &tr("Include document bleed"), true);
-        check(ui, d, "marksCrop", &tr("Crop Marks"), true);
-        check(ui, d, "marksBleed", &tr("Bleed Marks"), true);
-        check(ui, d, "marksPageInfo", &tr("Page Information"), true);
-        // Weight and Offset side by side, each a short measure.
-        Row::new().id_salt(format!("{id_prefix}_marks_fields")).show(ui, |ui, _| {
-            FieldGroup::new(tr("Marks and Bleeds")).id_salt(format!("{id_prefix}_marks_weight")).show(ui, |ui, _| {
-                field(ui, &tr("Weight:"), "marks_weight", |ui| {
-                    text_chars(ui, d, "marksWeight", &tr("Weight:"), true, MARK_CHARS);
-                });
-            });
-            FieldGroup::new(tr("Marks and Bleeds")).id_salt(format!("{id_prefix}_marks_offset")).show(ui, |ui, _| {
-                field(ui, &tr("Offset:"), "marks_offset", |ui| {
-                    text_chars(ui, d, "marksOffset", &tr("Offset:"), true, MARK_CHARS);
-                });
-            });
-        });
-    });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

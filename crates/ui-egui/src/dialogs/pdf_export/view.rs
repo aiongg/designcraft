@@ -39,9 +39,9 @@ use super::model::{self, MERGE_OFF, PASSWORD_SWITCHES, PDF_IMAGE_CLASSES};
 use super::presets as dialog_presets;
 use super::{FLATTEN_NOTE, ID, KEEP, MERGE_LIFTED, MERGE_NOTE};
 use crate::DesignApp;
-use crate::dialogs::export_forms::{has_spread_overrides, marks_and_bleeds_group};
+use crate::dialogs::export_forms::has_spread_overrides;
 use crate::dialogs::find_forms::picker;
-use crate::dialogs::{Dialog, ink_notes};
+use crate::dialogs::{Dialog, ink_notes, marks_bleed};
 use crate::flattener_choice;
 use crate::i18n::tr;
 
@@ -119,6 +119,7 @@ const LAYOUTS: [(&str, &str); 6] = [
 ];
 const LAYERS: [(&str, &str); 3] = [("all", "All Layers"), ("visible", "Visible Layers"), ("visibleAndPrintable", "Visible and Printable Layers")];
 
+const MARK_TYPES: [(&str, &str); 2] = [("default", "Default"), ("japanese", "Japanese")];
 const DOWNSAMPLING: [(&str, &str); 4] = [("none", "No downsampling"), ("average", "Average"), ("subsample", "Subsample"), ("bicubic", "Bicubic")];
 const QUALITIES: [(&str, &str); 5] = [("maximum", "Maximum"), ("high", "High"), ("medium", "Medium"), ("low", "Low"), ("minimum", "Minimum")];
 const IMAGE_CODECS: [(&str, &str); 3] = [("auto", "Automatic"), ("jpeg", "JPEG"), ("zip", "ZIP")];
@@ -440,6 +441,7 @@ impl Host<'_> {
         let value = self.d.s(key);
         let report = &self.facts.report;
         match key {
+            "bleed" | "slug" => marks_bleed::area_text(self.lang, self.d, key),
             _ if self.d.fields.get(key).is_some_and(Value::is_boolean) => self.tr(if self.d.b(key) { "On" } else { "Off" }),
             "standard" => report.standards.iter().find(|(id, ..)| *id == value).map_or(value, |(_, name, _)| name.clone()),
             "compatibility" => format!("PDF {}", model::settings(self.d).compatibility.id()),
@@ -449,6 +451,7 @@ impl Host<'_> {
             "view" => caption_of(self.lang, &VIEWS, value),
             "pageLayout" => caption_of(self.lang, &LAYOUTS, value),
             "exportLayers" => caption_of(self.lang, &LAYERS, value),
+            "marksType" => caption_of(self.lang, &MARK_TYPES, value),
             "colorCompression" | "grayCompression" => caption_of(self.lang, &IMAGE_CODECS, value),
             "monoCompression" => caption_of(self.lang, &MONO_CODECS, value),
             _ if key.ends_with("Downsample") => caption_of(self.lang, &DOWNSAMPLING, value),
@@ -926,7 +929,10 @@ impl PdfExportHost for Host<'_> {
 
     fn replacement(&mut self, ui: &mut Ui, path: &str, settings: &mut PdfSettings) {
         match path {
-            "marks" => marks_and_bleeds_group(ui, self.d, self.lang, "pdf_export"),
+            "marks" => {
+                let title = self.tr("Marks and Bleeds");
+                group(ui, "marks", &title, |ui| marks_bleed::show(ui, self.d, self.lang));
+            }
             // The app's page rows name pages of a document in sections.
             "artboards" => self.general(ui, settings),
             "standard" => self.standard(ui),
@@ -1043,7 +1049,7 @@ fn presets(d: &Dialog, facts: &Facts) -> [Vec<PdfPreset>; 2] {
         if facts.editor && row.source == Source::Document {
             continue;
         }
-        let draft = model::filled_with(&row.settings);
+        let draft = model::filled_with(&row.settings, d);
         if facts.locked.is_some() && draft.s("standard") != "none" {
             continue;
         }

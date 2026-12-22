@@ -418,6 +418,10 @@ impl Checked<'_> {
     }
 
     fn bleed(&self) -> Option<Item> {
+        // A bleed of the export's own doesn't need the document's.
+        if self.opts.bleed_override.is_some() {
+            return None;
+        }
         if self.doc.settings.bleed.iter().any(|b| *b > 0.0) || !(self.opts.bleed || self.opts.marks.bleed) {
             return None;
         }

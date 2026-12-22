@@ -2346,16 +2346,6 @@ fn set_epub_cover(app: &mut DesignApp, path: String) -> Result<Value, String> {
     Ok(Value::Null)
 }
 
-fn marks_params(d: &Dialog) -> Value {
-    json!({
-        "crop": d.b("marksCrop"),
-        "bleed": d.b("marksBleed"),
-        "pageInfo": d.b("marksPageInfo"),
-        "weight": d.pt("marksWeight").unwrap_or(0.25),
-        "offset": d.pt("marksOffset").unwrap_or(6.0),
-    })
-}
-
 /// The first frame Text Frame Options changes: the first selected item, the frame that shows the
 /// caret, or the first frame holding selected text.
 fn options_frame(app: &DesignApp) -> Option<designcraft_doc::ItemId> {

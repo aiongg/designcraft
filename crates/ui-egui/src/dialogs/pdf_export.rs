@@ -18,7 +18,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Bound, Dialog, link_forms, load_color_profile, page_numbering_param};
+use super::{Bound, Dialog, doc_unit, link_forms, load_color_profile, marks_bleed, page_numbering_param};
 use crate::DesignApp;
 use crate::app::file_dialogs::with_path;
 use crate::export_jobs::{ExportDone, ExportEnd, ExportRequest};
@@ -134,6 +134,8 @@ fn open_as_last_used(app: &mut DesignApp) {
     }
     app.export_check = None;
     let mut d = Dialog::new(ID, fields);
+    d.unit = doc_unit(app);
+    marks_bleed::open(&mut d, app.session.active().map(|st| &*st.doc));
     d.announce_status = announce;
     presets::start(app, &mut d);
     app.ui.dialog = Some(d);
@@ -171,6 +173,7 @@ pub fn open_book_pdf_export(app: &mut DesignApp) {
     let counts = book_chapter_pages(app).unwrap_or_default();
     if let Some(d) = app.ui.dialog.as_mut() {
         d.fields.insert("book".into(), json!(true));
+        marks_bleed::open(d, None);
         d.fields.insert("chapterPages".into(), json!(counts));
         // What File › Export PDF remembers is not the book's: no preset's standard, no standard, no tagging, whether or
         // not the range merges. They are chosen again, for a range that takes them.
@@ -259,6 +262,11 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     // Resolutions that don't read are said in the dialog's words, rather than the command's.
     if let Some(e) = model::pdf_images_error(&d, &app.ui.language) {
         return refuse(app, d, e);
+    }
+    if let Some(e) = marks_bleed::check(&d) {
+        d.fields.insert("section".into(), json!("marks"));
+        let message = tr(&app.ui.language, &e).to_owned();
+        return refuse(app, d, message);
     }
     if model::password_missing(&d) {
         let message = tr(&app.ui.language, "Type the password, or turn off the option that asks for it.").to_owned();
@@ -382,7 +390,10 @@ fn remember(app: &mut DesignApp, d: &Dialog) {
         saved.insert("flattenChosen".into(), json!(true));
     }
     match serde_json::from_value(Value::Object(saved)) {
-        Ok(settings) => app.ui.pdf_export = settings,
+        Ok(settings) => {
+            app.ui.pdf_export = settings;
+            marks_bleed::remember(d, &mut app.ui.pdf_export);
+        }
         Err(e) => log::warn!("Export PDF: the settings could not be kept: {e}"),
     }
 }

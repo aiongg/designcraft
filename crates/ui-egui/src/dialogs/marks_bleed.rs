@@ -95,6 +95,48 @@ pub(crate) fn open(d: &mut Dialog, doc: Option<&Document>) {
     unlink_unequal(d);
 }
 
+/// Gives the draft `d` the unit and the document's edges of `from`, so that both stand for the same measures.
+pub(super) fn share_document(d: &mut Dialog, from: &Dialog) {
+    d.unit = from.unit;
+    if let Some(document) = from.fields.get(DOCUMENT) {
+        d.fields.insert(DOCUMENT.into(), document.clone());
+    }
+}
+
+/// Takes the job's own sides out of `d`, before other settings fill it.
+pub(super) fn forget_sides(d: &mut Dialog) {
+    for group in ["bleed", "slug"] {
+        d.fields.remove(&format!("{group}Linked"));
+        for side in SIDES {
+            d.fields.remove(&format!("{group}{side}"));
+        }
+    }
+}
+
+/// Whether the `bleed` or `slug` (`group`) of both drafts is the same, to a hundredth of a point.
+pub(super) fn same_area(a: &Dialog, b: &Dialog, group: &str) -> bool {
+    let area = |d: &Dialog| if group == "slug" { slug_param(d).unwrap_or(Value::Bool(false)) } else { bleed_param(d) };
+    let (a, b) = (area(a), area(b));
+    match (four(&a), four(&b)) {
+        (Some(a), Some(b)) => a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01),
+        _ => a == b,
+    }
+}
+
+/// The `bleed` or `slug` (`group`) of the draft in words.
+pub(super) fn area_text(lang: &str, d: &Dialog, group: &str) -> String {
+    let area = if group == "slug" { slug_param(d) } else { Some(bleed_param(d)) };
+    match area {
+        Some(Value::Bool(true)) => tr(lang, "Document").to_owned(),
+        Some(Value::Array(sides)) => {
+            let shown =
+                |side: &Value| side.as_f64().map_or_else(|| side.as_str().unwrap_or_default().to_owned(), |points| format_measure(points, d.unit));
+            sides.iter().map(shown).collect::<Vec<_>>().join(", ")
+        }
+        _ => tr(lang, "Off").to_owned(),
+    }
+}
+
 /// Whether one of the marks is ticked.
 fn any_mark(d: &Dialog) -> bool {
     MARKS.iter().any(|(field, _)| d.b(field))
