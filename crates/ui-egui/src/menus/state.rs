@@ -36,6 +36,11 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if id == "app.inkManager" {
         return Some(app.session.active().is_some());
     }
+    if matches!(id, "app.packageDialog" | "app.packageBook" | "package.repairAll") {
+        let book = || app.session.book.as_ref().is_some_and(|b| !b.documents.is_empty());
+        let has = if id == "app.packageBook" { book() } else { app.session.active().is_some() };
+        return Some(has && needs_desktop(id).is_none());
+    }
     if matches!(id, "links.editOriginal" | "links.reveal") {
         return Some(app.services.open_path.is_some() && app.session.active().is_some());
     }
@@ -63,6 +68,12 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     };
     let runs = designcraft_engine::find_command(engine_id).is_some_and(|c| (c.enabled)(&app.session).is_ok());
     Some(runs && (id != "app.imageColorSettings" || designcraft_engine::cmd::selection_has_raster(&app.session)))
+}
+
+/// Why command `id` can't run in this build, for its greyed menu item: an i18n key.
+pub(super) fn needs_desktop(id: &str) -> Option<&'static str> {
+    let packages = matches!(id, "app.packageDialog" | "app.packageBook" | "package.repairAll");
+    (cfg!(target_arch = "wasm32") && packages).then_some(crate::package_dialog::NEEDS_DESKTOP)
 }
 
 /// Is a command enabled (for menu greying)?

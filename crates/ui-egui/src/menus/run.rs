@@ -627,20 +627,14 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         }
         "app.exportText" => export_bytes(app, p, "rtf", "file.exportText"),
         "app.packageDialog" => {
-            // Without a folder, the Package dialog: what the package carries, then the folder.
-            let Some(dir) = p.get("dir").and_then(Value::as_str) else {
-                return Some(crate::package_dialog::open(app).map(|()| Value::Null));
-            };
-            let r = app.run("file.package", json!({"dir": dir}));
-            if let Ok(v) = &r {
-                app.status(
-                    crate::i18n::tr(&app.ui.language, "Packaged {count} files into {dir}")
-                        .replace("{count}", &v["files"].as_array().map_or(0, |f| f.len()).to_string())
-                        .replace("{dir}", v["dir"].as_str().unwrap_or("")),
-                );
+            // Without a folder, the Package dialog: what the package carries, then where it goes.
+            match p.get("dir").and_then(Value::as_str) {
+                Some(dir) => crate::package_dialog::package_into(app, dir),
+                None => crate::package_dialog::open(app).map(|()| Value::Null),
             }
-            r
         }
+        "app.packageBook" => crate::package_dialog::open_book(app, p),
+        "package.repairAll" => crate::package_dialog::repair_all(app),
         "app.language" => {
             let Some(v) = p.get("lang").and_then(Value::as_str) else { return Some(app.run("app.preferences", json!({}))) };
             if let Err(err) = crate::i18n::validate_language(v) {

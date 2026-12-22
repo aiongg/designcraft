@@ -768,7 +768,7 @@ fn may_read_link(a: &Asset, document: Option<&Path>) -> bool {
 /// Whether `a`'s bytes are the document's own copy, with no file to compare them with: embedded
 /// with no link, or with the link record Embed keeps (it has a hash; a copy saved before linked
 /// storage has none, and is compared with its file). An auto-embedded copy follows its file.
-fn embedded_copy(a: &Asset) -> bool {
+pub(crate) fn embedded_copy(a: &Asset) -> bool {
     a.storage == Storage::Embedded && !a.auto_embedded && (a.link.is_none() || a.link_hash.is_some())
 }
 
@@ -1121,6 +1121,9 @@ fn shown<'a>(d: &'a Document, cache: &Cache, aid: AssetId) -> Vec<Shown<'a>> {
 pub struct LinkListChecks {
     text: TextChecks,
     images: ImageChecks,
+    /// What the files themselves say ([`LinkListChecks::facts`]), by the identity of their bytes.
+    #[cfg(not(target_arch = "wasm32"))]
+    facts: std::collections::HashMap<designcraft_doc::SourceKey, Arc<facts::FileFacts>>,
     /// Linked images the latest list read and found to hold the document's bytes, with the file's
     /// size and time then ([`LinkListChecks::take_verified`]).
     verified: Vec<(AssetId, Fingerprint)>,
@@ -1138,6 +1141,8 @@ impl LinkListChecks {
     pub fn absorb(&mut self, other: LinkListChecks) {
         self.text.extend(other.text);
         self.images.extend(other.images);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.facts.extend(other.facts);
     }
 
     /// How many files are remembered.
@@ -2162,6 +2167,8 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     r
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod facts;
 mod others;
 mod search;
 mod size;

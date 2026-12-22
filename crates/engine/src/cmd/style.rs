@@ -513,7 +513,7 @@ fn is_spot_swatch(w: &Swatch) -> bool {
     matches!(w.value, SwatchValue::Color { color_type: designcraft_color::swatch::ColorType::Spot, .. })
 }
 
-fn ink_list_json(d: &designcraft_doc::Document) -> Value {
+pub(super) fn ink_list_json(d: &designcraft_doc::Document) -> Value {
     use designcraft_pdf::inks::{DuplicateReason, InkKind};
     let set = designcraft_pdf::inks::ink_set(d);
     let inks: Vec<Value> = designcraft_pdf::inks::ink_list(d)

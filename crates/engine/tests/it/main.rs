@@ -1,6 +1,7 @@
 mod apply_paint;
 #[cfg(not(target_arch = "wasm32"))]
 mod book_export;
+mod book_package;
 #[cfg(not(target_arch = "wasm32"))]
 mod book_preflight;
 #[cfg(not(target_arch = "wasm32"))]

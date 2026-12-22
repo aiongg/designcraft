@@ -478,6 +478,10 @@ pub use file::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use file::{ReadDocument, read_document};
 pub use layout::chapter_numbering;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use package::Deferred as DeferredPackage;
+#[cfg(not(target_arch = "wasm32"))]
+pub use package::{CANCELLED as PACKAGE_CANCELLED, PackageJob, Progress as PackageProgress, Step as PackageStep};
 pub use paste_image::{
     IMAGE_EXTENSIONS, MAX_PASTED_BYTES, MAX_PASTED_PIXELS, PASTED_IMAGE_NAME, VECTOR_EXTENSIONS, check_pasted_base64, check_pasted_size,
     is_readable_vector, pasted_pixels, pasted_png,

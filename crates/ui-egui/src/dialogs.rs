@@ -2407,14 +2407,6 @@ pub(crate) fn pdf_presets() -> impl Iterator<Item = &'static str> {
     designcraft_engine::cmd::pdf_presets().into_iter().map(|(name, _)| name)
 }
 
-/// The `file.exportPdf` options of PDF preset `preset`: the engine's, which the Export PDF dialog sets too.
-pub(crate) fn pdf_preset_params(preset: &str) -> Value {
-    match designcraft_engine::cmd::pdf_preset(preset) {
-        Some(params) => Value::Object(params.0),
-        None => pdf_export_params(&Dialog::new("pdfExport", json!({}))),
-    }
-}
-
 /// The Compression fields of a preset, from the engine's preset table. Custom, which has no values of its own, and an
 /// unknown name take the print presets' values (Desktop Printing's).
 pub(crate) fn pdf_preset_compression(preset: &str) -> Map<String, Value> {
@@ -2508,7 +2500,8 @@ mod pdf_preset_tests {
         for name in names {
             let mut d = Dialog::new("pdfExport", json!({}));
             apply_pdf_preset(&mut d, name);
-            assert_eq!(pdf_preset_params(name), pdf_export_params(&d), "{name}");
+            let preset = designcraft_engine::cmd::pdf_preset(name).unwrap();
+            assert_eq!(Value::Object(preset.0), pdf_export_params(&d), "{name}");
         }
     }
 }
@@ -3844,6 +3837,8 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         crate::preflight_output::ALERT => crate::i18n::tr(&app.ui.language, "Preflight Errors"),
         crate::preflight_output::ROW_LIMIT => crate::i18n::tr(&app.ui.language, "Limit Number Of Rows Per Error"),
         crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Printing Instructions"),
+        crate::package_dialog::PUBLICATION => crate::i18n::tr(&app.ui.language, "Package Publication"),
+        crate::package_dialog::PROGRESS => return crate::package_dialog::progress_title(app, d),
         crate::object_style_dialog::ID => crate::i18n::tr(&app.ui.language, crate::object_style_dialog::title(d)),
         id => match id.strip_prefix("cmd:").and_then(designcraft_engine::find_command) {
             Some(c) => crate::i18n::tr(&app.ui.language, c.label.trim_end_matches('…')),
@@ -3887,6 +3882,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         crate::export_batch_dialog::ID => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Export…")),
         crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package…").to_string(),
         crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Continue").to_string(),
+        crate::package_dialog::PUBLICATION => crate::i18n::tr(&app.ui.language, "Package").to_string(),
         _ => crate::i18n::tr(&app.ui.language, "  OK  ").to_string(),
     };
     let cancel_label = match d.id.as_str() {
@@ -3933,6 +3929,10 @@ pub fn show_in(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
     }
     if app.ui.dialog.as_ref().is_some_and(|d| d.id == crate::ink_manager::ID) {
         crate::ink_manager::show(app, ctx, enabled);
+        return;
+    }
+    if app.ui.dialog.as_ref().is_some_and(|d| d.id == crate::package_dialog::PROGRESS) {
+        crate::package_dialog::show_progress(app, ctx, enabled);
         return;
     }
     if let Some(form) = app.ui.dialog.as_ref().and_then(|d| framework::form(&d.id)) {
@@ -4311,8 +4311,12 @@ pub fn delete_pages(app: &mut DesignApp, pages: Vec<usize>) -> Result<Value, Str
 
 /// Close the open dialog without applying it (Cancel, Esc, the control channel): a previewing
 /// dialog puts the document back as it was, and Preferences puts back the interface language it
-/// opened with, since choosing one previews it at once.
+/// opened with, since choosing one previews it at once. Printing Instructions goes back to the
+/// Package dialog, and the progress of a package stays until the package has ended.
 pub fn cancel(app: &mut DesignApp) {
+    if crate::package_dialog::cancelled(app) {
+        return;
+    }
     if app.ui.dialog.as_ref().is_some_and(|d| d.id == "findChange") {
         app.session.reset_find_scope();
     }
@@ -5752,8 +5756,8 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             } else {
                 crate::package_dialog::confirm_instructions(app, &d)
             };
-            // Packaging failed: the dialog stays open with its options and instructions, and the
-            // status line says why.
+            // Refused: the dialog stays open with its options and instructions, and the status line
+            // says why.
             if let Err(e) = &r
                 && app.ui.dialog.is_none()
             {
@@ -5762,6 +5766,9 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             }
             r
         }
+        crate::package_dialog::PUBLICATION => crate::package_dialog::confirm_publication(app, d),
+        // Its only button is Cancel.
+        crate::package_dialog::PROGRESS => crate::package_dialog::confirm_progress(app, d),
         crate::object_style_dialog::ID => {
             let r = crate::object_style_dialog::confirm(app, &d);
             if let Err(e) = &r {

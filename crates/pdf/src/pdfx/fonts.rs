@@ -18,9 +18,29 @@ const MAX_LONG_SCAN_BYTES: usize = 64 << 20;
 const LIMIT_WARNING: &str = "font scan operation limit reached: PDF/X-4 font embedding checks are incomplete";
 const DEPTH_WARNING: &str = "font scan nesting depth limit reached: PDF/X-4 font embedding checks are incomplete";
 
-pub(super) fn unembedded_fonts(pdf: &[u8]) -> Vec<String> {
-    let Ok(file) = craft_pdf::syntax::Pdf::new(pdf.to_vec()) else { return Vec::new() };
+/// The names of the fonts visible text of `pdf` is set in and `pdf` does not embed, without the
+/// tag of a subset, and whether the whole file was looked at.
+pub fn unembedded_font_names(pdf: &[u8]) -> (Vec<String>, bool) {
+    let (found, scan) = scan_pages(pdf);
+    let untagged = |name: &str| match name.split_once('+') {
+        Some((tag, rest)) if tag.len() == 6 && tag.bytes().all(|b| b.is_ascii_uppercase()) => rest.to_owned(),
+        _ => name.to_owned(),
+    };
+    let names: BTreeSet<String> = found.keys().map(|name| untagged(name)).collect();
+    (names.into_iter().collect(), !scan.limited && !scan.depth_limited)
+}
+
+/// The limits a scan reached.
+#[derive(Clone, Copy, Default)]
+struct Limits {
+    limited: bool,
+    depth_limited: bool,
+}
+
+/// The fonts that are not embedded, each with the pages (from 1) that use it.
+fn scan_pages(pdf: &[u8]) -> (BTreeMap<String, Vec<usize>>, Limits) {
     let mut found: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let Ok(file) = craft_pdf::syntax::Pdf::new(pdf.to_vec()) else { return (found, Limits::default()) };
     let mut scan = FontScan::default();
     for (i, page) in file.pages().iter().enumerate() {
         scan.font = None;
@@ -35,6 +55,11 @@ pub(super) fn unembedded_fonts(pdf: &[u8]) -> Vec<String> {
             break;
         }
     }
+    (found, Limits { limited: scan.limited, depth_limited: scan.depth_limited })
+}
+
+pub(super) fn unembedded_fonts(pdf: &[u8]) -> Vec<String> {
+    let (found, scan) = scan_pages(pdf);
     let mut warnings: Vec<String> = found
         .into_iter()
         .map(|(name, pages)| {

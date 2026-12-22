@@ -191,7 +191,7 @@ Open P0 items: Vector/page formats (PDF/AI/SVG/EPS place), Export to PDF (print)
 | Placing & links | Links panel | P0 | D | partial (window) |
 | Placing & links | Effective/actual PPI | P0 | D |
 | Placing & links | Relink to folder / extension | P1 | D |
-| Placing & links | Copy Links To / Package | P1 | D |
+| Placing & links | Copy Links To / Package | P1 | D | partial (window) |
 | Placing & links | Captions | P2 | D |
 | Placing & links | Image import options | P1 | D |
 | Placing & links | Linked text/stories | P2 | D |
@@ -298,7 +298,7 @@ Open P0 items: Vector/page formats (PDF/AI/SVG/EPS place), Export to PDF (print)
 | Output & production | Interactive PDF | P2 | D |
 | Output & production | Print dialog | P1 | D |
 | Output & production | Print booklet | P2 | D |
-| Output & production | Package | P1 | D |
+| Output & production | Package | P1 | D | partial (window) |
 | Output & production | Preflight | P1 | D |
 | Output & production | Export JPEG/PNG | P1 | D |
 | Output & production | Export IDML | P0 | D |
