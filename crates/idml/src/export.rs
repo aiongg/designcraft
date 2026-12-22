@@ -24,8 +24,8 @@ mod styles;
 mod table;
 mod text_attrs;
 
-use common::{Tints, color_percent, not_full, pkg_root, tint_bases};
 pub(crate) use common::uid;
+use common::{Tints, color_percent, not_full, pkg_root, tint_bases};
 use designmap::{CONTAINER, metadata_xmp};
 pub(crate) use item::corner_names;
 #[cfg(test)]
@@ -222,10 +222,18 @@ impl<'a> Ex<'a> {
             // A tint swatch above at less than 100 % is written as a percentage of its base
             // colour, which isn't the tint this level's colour inherits.
             let inherited = Some(above.1).filter(|t| not_full(*t) && self.tints.contains_key(above.0));
-            return (color.map(|c| self.sw(c)), tint.or(inherited).map(color_percent));
+            let percent = tint.or(inherited).map(|t| if self.full_as_none(t, above.1) { -1.0 } else { color_percent(t) });
+            return (color.map(|c| self.sw(c)), percent);
         }
         let (reference, percent) = self.paint(resolved, tint.unwrap_or(above.1), || not_full(above.1));
-        if percent < 0.0 { (color.map(|_| reference), tint.map(|_| percent)) } else { (Some(reference), Some(percent)) }
+        // -1 is written even where the level sets no tint: a style above may write 100.
+        (color.map(|_| reference.clone()).or_else(|| (percent >= 0.0).then_some(reference)), Some(percent))
+    }
+
+    /// Whether a level's full tint is written as none (-1), which means the same with nothing but full tints
+    /// `above`. A 100 would take the place of the tint of a tint swatch used below the level.
+    fn full_as_none(&self, tint: f32, above: f32) -> bool {
+        !self.tints.is_empty() && !not_full(tint) && !not_full(above)
     }
 
     /// [`Self::paint_own`] for kenten and ruby: an empty colour is the text's, and an automatic tint
@@ -239,6 +247,9 @@ impl<'a> Ex<'a> {
     ) -> (Option<String>, Option<f64>) {
         let inherited = if tint == Some(None) { automatic } else { above.1.unwrap_or(automatic) };
         let (reference, percent) = self.paint_own(color, tint.flatten(), (above.0, inherited));
+        // Here -1 is automatic, not full.
+        let own = tint.flatten().filter(|_| !self.tints.contains_key(color.unwrap_or(above.0)));
+        let percent = own.map(color_percent).or(percent);
         let reference = if color == Some("") { Some(designcraft_doc::TEXT_COLOR.into()) } else { reference };
         (reference, percent.or(tint.map(|_| -1.0)))
     }

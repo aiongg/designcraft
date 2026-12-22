@@ -31,7 +31,7 @@ fn elements(bytes: &[u8]) -> Vec<El> {
     out
 }
 
-/// A reader that knows only this: a level gives a colour, a tint, both or neither, -1 is no tint,
+/// A reader that knows only this: a level gives a colour, a tint, both or neither, -1 is the tint above it,
 /// and a percentage has no place beside a `Tint`.
 struct Reader(Vec<El>);
 
@@ -47,7 +47,8 @@ impl Reader {
     /// The name of the colour printed and how much of it, with `levels` nearest first.
     fn paint(&self, levels: &[&El], what: &str) -> (String, f64) {
         let color = levels.iter().find_map(|e| e.get(&format!("{what}Color"))).unwrap();
-        let tint = levels.iter().find_map(|e| e.num(&format!("{what}Tint"))).filter(|t| *t != -1.0);
+        // -1 takes the tint of the level above.
+        let tint = levels.iter().filter_map(|e| e.num(&format!("{what}Tint"))).find(|t| *t != -1.0);
         let swatch = self.by_self(color);
         if swatch.name != "Tint" {
             return (swatch.get("Name").unwrap().to_string(), tint.unwrap_or(100.0) / 100.0);
@@ -240,11 +241,7 @@ fn a_range_over_a_style_prints_the_resolved_strength() {
         let levels = [el, reader.named("CharacterStyle", &format!("chars {s}")), root];
         let swatch = range.0.or(style.0).unwrap_or("[Black]");
         let strength = share(swatch) * f64::from(range.1.or(style.1).unwrap_or(1.0));
-        // A range that sets a `Tint` and no tint leaves the root style's 100 in force, which the
-        // reader refuses: its colour is checked on import only.
-        if range.1.is_some() || strength < share(swatch) {
-            assert_paint(&reader.paint(&levels, "Fill"), "[Black]", strength, &at);
-        }
+        assert_paint(&reader.paint(&levels, "Fill"), "[Black]", strength, &at);
         assert_same_color(text_color(&d, d.story(sid).unwrap(), i, i * 3), text_color(&back, after, i, i * 3), &at);
     }
 }

@@ -138,6 +138,14 @@ impl<'a> Ex<'a> {
             if let Some(s) = &os.stroke {
                 self.stroke_attrs(&mut el, s, base);
             }
+            // A full tint as none, as `paint_own` writes it for the other styles.
+            let (fill_tint, stroke_tint) = (os.fill.as_ref().map(|f| f.tint), os.stroke.as_ref().map(|s| s.tint));
+            if fill_tint.is_some_and(|t| self.full_as_none(t, 1.0)) && !self.style_gives_tint(base, |s| s.fill.as_ref().map(|f| f.tint)) {
+                el.set("FillTint", -1);
+            }
+            if stroke_tint.is_some_and(|t| self.full_as_none(t, 1.0)) && !self.style_gives_tint(base, |s| s.stroke.as_ref().map(|s| s.tint)) {
+                el.set("StrokeTint", -1);
+            }
             if let Some(ps) = &os.paragraph_style {
                 el.set("AppliedParagraphStyle", names::style_self("ParagraphStyle", PARA_BUILTINS, ps));
                 el.set("ApplyNextParagraphStyle", bool_s(os.apply_next_style));
