@@ -830,6 +830,9 @@ fn table(lang: &str, ui: &mut Ui, state: &mut State) {
             let mut row = ListRow::new(ink.name.clone())
                 .cells(icx.cells())
                 .toggle(ToggleCell::check(PRINT, ToggleState::of(edit.print), print_name.clone()))
+                // The label and its note stand in the first column with no text cell, and a field doesn't count as one:
+                // the empty text keeps them out of the type button's column, in the name's.
+                .cell(TYPE, "")
                 .cell_field(TYPE, type_button, move |out| {
                     if out.clicked() {
                         clicked.borrow_mut().push(at);
@@ -1098,6 +1101,46 @@ mod tests {
         assert!(confirm(&mut app, &d).is_err() && app.ui.dialog.as_ref().is_some_and(|d| d.id == ID));
         let list = app.run("ink.list", json!({})).unwrap();
         assert!(list["inks"].as_array().unwrap().iter().any(|i| i["name"] == "Gold" && i["print"] == true), "{list}");
+    }
+
+    /// Each ink's name is painted in the Name column, clear of its type button, and so is the note on a spot of the same
+    /// ink as another.
+    #[test]
+    fn each_name_and_its_note_are_painted_in_the_name_column() {
+        use crate::dialogs::table_layout_kit as kit;
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{NodeT as _, Queryable as _};
+
+        fn texts(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::Shape::Text(t) if t.visual_bounding_rect().intersects(clip) => {
+                    out.push((t.galley.job.text.clone(), t.visual_bounding_rect()));
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, clip, out)),
+                _ => {}
+            }
+        }
+
+        let mut app = kit::app(1, false);
+        for name in ["Gold", "Gold Copy"] {
+            app.run("swatch.create", json!({"name": name, "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}})).unwrap();
+        }
+        kit::open(&mut app, "app.inkManager");
+        let mut h = kit::harness(app);
+        kit::steps(&mut h, 3);
+        let column = h.get_by(|node| node.role() == Role::ColumnHeader && node.label().as_deref() == Some("Name")).rect().expand(0.5);
+        let mut painted = Vec::new();
+        h.output().shapes.iter().for_each(|s| texts(&s.shape, s.clip_rect, &mut painted));
+        let in_column: Vec<_> =
+            painted.iter().filter(|(_, at)| column.x_range().contains(at.left()) && column.x_range().contains(at.right())).collect();
+        for name in ["Cyan", "Black", "Gold", "Gold Copy"] {
+            let (_, at) = in_column.iter().find(|(text, _)| text == name).unwrap_or_else(|| panic!("{name} is painted in {column:?}: {painted:?}"));
+            let lead = format!("Ink type: {}, ", crate::rtl::isolate(name));
+            let button = h.query_all_by_label_contains(&lead).find(|node| node.accesskit_node().role() == Role::Button).expect("the type button");
+            assert!(button.rect().right() <= at.left(), "{name} is clear of its type button: {:?} {at:?}", button.rect());
+        }
+        let notes = in_column.iter().filter(|(text, _)| text.starts_with("Same ink as ")).count();
+        assert_eq!(notes, 2, "both spots of the same ink have their note under the name: {painted:?}");
     }
 
     /// The keyboard reaches a row's print toggle, type button and density field: Space on the row flips its print, Right
