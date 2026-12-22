@@ -10,7 +10,7 @@ use designcraft_geom::{Affine, Rect, Unit};
 use designcraft_render::{ImageColor, ImageFileOptions, MAX_PAGE_PIXELS, MAX_SIDE, Renderer, TiffCompression};
 
 use super::formats::write_file;
-use super::jobs::{ExportErrorKind, Step, blame, step};
+use super::jobs::{ExportErrorKind, Step, blame, staged, step};
 use super::names::{NameParts, file_names};
 use super::pdf::pages_param;
 use super::{Result, Session, Value, bad, json};
@@ -915,8 +915,10 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
         })();
         match made {
             Ok(entry) => out.push(entry),
-            // The files before it stay on disk.
-            Err(e) if files.is_some() && !out.is_empty() => return Err(bad(id, format!("{e}; the {} file(s) before it were written", out.len()))),
+            // The files before it stay on disk, unless a job has kept them aside.
+            Err(e) if files.is_some() && !out.is_empty() && !staged() => {
+                return Err(bad(id, format!("{e}; the {} file(s) before it were written", out.len())));
+            }
             Err(e) => return Err(e),
         }
     }
