@@ -20,7 +20,7 @@ const H: f32 = 40.0;
 const STRIP: f32 = 15.0;
 /// The narrowest the panel gets when it moves over a frame (its controls fit on one row).
 const MIN_WIDTH: f32 = 560.0;
-/// The margin between the panel window's edge and its contents.
+/// The margin between the panel window's edge and its contents, until the ruler was shown once.
 const MARGIN: f32 = 10.0;
 /// The gap between the text column and the panel beside it.
 const GAP: f32 = 8.0;
@@ -56,6 +56,8 @@ pub struct PanelState {
     tall: bool,
     /// How far under the window's top the vertical ruler starts, as last shown.
     ruler_top: Option<f32>,
+    /// The room between the window's left and right edges and a ruler that lies across, as last shown.
+    ruler_sides: Option<[f32; 2]>,
     /// The last step an arrow key made.
     stepped: Option<Stepped>,
 }
@@ -83,6 +85,16 @@ impl PanelState {
             Some(Picked::Marker(m)) => (None, Some(m)),
             None => (None, None),
         };
+    }
+
+    /// Keeps the room beside the ruler `shown` in the window `win`; one too wide to be a margin is of a window that has
+    /// moved since.
+    fn note_sides(&mut self, win: Option<Rect>, shown: Option<Rect>) {
+        let (Some(win), Some(shown)) = (win, shown) else { return };
+        let sides = [shown.min.x - win.min.x, win.max.x - shown.max.x];
+        if sides.iter().all(|side| (0.0..=40.0).contains(side)) {
+            self.ruler_sides = Some(sides);
+        }
     }
 }
 
@@ -326,9 +338,6 @@ fn show_contents(app: &mut DesignApp, ui: &mut Ui) {
     if state.snap_request > 0 {
         state.snap_request -= 1;
         if let (Some(OnScreen::Straight(column)), Some(z)) = (screen, zoom) {
-            // The window's inner margin plus the ruler's inset put position 0 over the column's edge; the panel spans
-            // at least the column.
-            let edge = MARGIN + PAD;
             if vertical {
                 let y = column.min.y - PAD - top;
                 state.place = Some((pos2(column.max.x + GAP, y), MIN_WIDTH));
@@ -337,8 +346,11 @@ fn show_contents(app: &mut DesignApp, ui: &mut Ui) {
                 let size = crate::panel_docking::floating_size("tabs");
                 state.place_height = state.tall.then_some(size.y);
                 let h = state.place_height.or(win.map(|r| r.height())).unwrap_or(90.0);
-                let width = (column.width() + 2.0 * edge).max(MIN_WIDTH);
-                let x = if rtl { column.max.x + edge - width } else { column.min.x - edge };
+                // The room beside the ruler plus its inset put position 0 over the column's edge; the panel spans at least
+                // the column.
+                let [left, right] = state.ruler_sides.unwrap_or([MARGIN; 2]).map(|side| side + PAD);
+                let width = (column.width() + left + right).max(MIN_WIDTH);
+                let x = if rtl { column.max.x + right - width } else { column.min.x - left };
                 state.place = Some((pos2(x, (column.min.y - h - GAP).max(30.0)), width));
             }
             state.tall = vertical;
@@ -405,6 +417,7 @@ fn show_contents(app: &mut DesignApp, ui: &mut Ui) {
             controls.show(ui, &mut asked);
             ruled = Some(ruler().sizing(Sizing::FillWidth).show(ui));
         });
+        app.ui.tabs_panel.note_sides(win, ruled.as_ref().map(|ruled| ruled.response.rect));
     }
     if let Some(a) = asked.align {
         app.ui.tabs_panel.align = a;
