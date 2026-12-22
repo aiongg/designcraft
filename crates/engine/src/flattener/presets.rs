@@ -154,7 +154,9 @@ pub fn resolve_preset(s: &Session, cmd: &str, value: Option<&Value>) -> Result<O
             let ppi = n.as_f64().filter(|v| (36.0..=1200.0).contains(v)).ok_or_else(|| bad(cmd, "`flatten`: 36 to 1200 ppi"))?;
             from_ppi(ppi)
         }
-        Some(v @ Value::Object(_)) => Some(Resolved { name: "inline".into(), source: FlattenSource::Inline, settings: inline(cmd, v)? }),
+        Some(v @ Value::Object(_)) => {
+            Some(Resolved { name: "inline".into(), source: FlattenSource::Inline, settings: settings_object(cmd, "flatten", v)? })
+        }
         Some(Value::Array(_)) => return Err(bad(cmd, "`flatten`: preset name, ppi 36 to 1200 or settings object")),
     })
 }
@@ -173,15 +175,18 @@ fn named(s: &Session, name: &str) -> Option<Resolved> {
     Some(Resolved { name, source: FlattenSource::User, settings })
 }
 
-/// A settings object: any of the settings, the others at their defaults. A key that is no setting
+/// A settings object, parameter `param` of command `cmd`: any of the settings, the others at their defaults. A key that is no setting
 /// is refused, so a misspelt one doesn't flatten with a default unnoticed.
-fn inline(cmd: &str, v: &Value) -> Result<FlattenerSettings> {
+pub(crate) fn settings_object(cmd: &str, param: &str, v: &Value) -> Result<FlattenerSettings> {
+    if !v.is_object() {
+        return Err(bad(cmd, format!("`{param}`: an object of flattener settings")));
+    }
     let known = json!(FlattenerSettings::default());
     if let Some(key) = v.as_object().into_iter().flatten().map(|(k, _)| k).find(|k| known.get(k.as_str()).is_none()) {
         let keys: Vec<&str> = known.as_object().into_iter().flatten().map(|(k, _)| k.as_str()).collect();
-        return Err(bad(cmd, format!("`flatten`: unknown setting `{key}` ({})", keys.join(", "))));
+        return Err(bad(cmd, format!("`{param}`: unknown setting `{key}` ({})", keys.join(", "))));
     }
-    let settings: FlattenerSettings = serde_json::from_value(v.clone()).map_err(|e| bad(cmd, format!("`flatten`: {e}")))?;
+    let settings: FlattenerSettings = serde_json::from_value(v.clone()).map_err(|e| bad(cmd, format!("`{param}`: {e}")))?;
     settings.check().map_err(|e| bad(cmd, e))?;
     Ok(settings)
 }

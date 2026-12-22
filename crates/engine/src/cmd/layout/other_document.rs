@@ -204,6 +204,7 @@ pub(super) fn copy_pages(d: &mut Document, src: &Document, pages: &[usize], at: 
     }
     // A page that follows its parent's margins and columns takes the ones of the parent it has here.
     d.sync_parent_margins();
+    d.copy_spread_flattening(src, copies.iter().copied());
     // Guides and objects once every copy has its final place on its spread.
     let mut placed = Vec::new();
     for &(abs, id) in &copies {

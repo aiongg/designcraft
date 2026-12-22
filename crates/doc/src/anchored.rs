@@ -140,6 +140,12 @@ impl Story {
         self.insert_point::<crate::marks::ObjectKind>(pos, obj);
     }
 
+    /// Runs `f` on the items anchored in this story, its notes and its table cells, a group before
+    /// its members.
+    pub fn for_each_anchored_item_mut(&mut self, f: &mut dyn FnMut(&mut Item)) {
+        items_mut(self, 0, f);
+    }
+
     /// The anchored object whose mark is at byte `pos`.
     pub fn object_at(&self, pos: usize) -> Option<&AnchoredObject> {
         self.point_at::<crate::marks::ObjectKind>(pos)

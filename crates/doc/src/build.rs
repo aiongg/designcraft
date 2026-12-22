@@ -242,7 +242,14 @@ impl Document {
         let parent_id = d.add_parent("A", "Parent", nd.columns, nd.gutter, nd.margins);
         // Document pages.
         let pages: Vec<Page> = (0..nd.pages.max(1)).map(|_| d.make_page(Some(parent_id), nd.columns, nd.gutter, nd.margins)).collect();
-        d.spreads = vec![Arc::new(Spread { id: SpreadId(d.alloc()), pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true })];
+        d.spreads = vec![Arc::new(Spread {
+            id: SpreadId(d.alloc()),
+            pages,
+            items: crate::ItemList::new(),
+            parent: None,
+            allow_shuffle: true,
+            flatten: None,
+        })];
         d.repaginate();
         if nd.primary_text_frame {
             d.add_primary_frames(nd.columns, nd.gutter);
@@ -335,6 +342,7 @@ impl Document {
             items: crate::ItemList::new(),
             parent: Some(ParentInfo { prefix: prefix.into(), name: name.into(), based_on: None }),
             allow_shuffle: true,
+            flatten: None,
         };
         sp.relayout();
         self.parents.push(Arc::new(sp));
@@ -549,6 +557,14 @@ impl Document {
     /// number is a right page (a left page bound right to left), so a section that starts at 1 on
     /// a left page moves it to the right and the pages after it follow.
     pub fn repaginate(&mut self) {
+        self.repaginate_with(&HashSet::new());
+    }
+
+    /// [`repaginate`](Self::repaginate) after the pages `new` went into the spreads: they have no
+    /// flattening override to bring along, whatever spread they were put into. A rebuilt spread
+    /// has the override its other pages had if they agree on it, else none, so no page gets one
+    /// that it wasn't given.
+    fn repaginate_with(&mut self, new: &HashSet<PageId>) {
         let odd: Vec<bool> = self.page_numbers(self.page_count()).into_iter().map(|n| n % 2 == 1).collect();
         // A layout starts a spread of its own.
         let layout_starts: HashSet<usize> = self.sections.iter().filter(|s| s.layout.is_some() && s.start > 0).map(|s| s.start).collect();
@@ -562,6 +578,7 @@ impl Document {
         // Whether each shuffled page was a left page, to mirror its dragged columns if it moves.
         let mut was_left: BTreeMap<PageId, bool> = BTreeMap::new();
         let mut guide_owners: Vec<GuideOwner> = Vec::new();
+        let mut flatten: HashMap<PageId, Option<crate::SpreadFlatten>> = HashMap::new();
         let mut abs = 0;
         let facing = self.settings.facing_pages;
         for sp in self.spreads.drain(..) {
@@ -579,6 +596,9 @@ impl Document {
                 parity.push(odd.get(abs).copied().unwrap_or(abs % 2 == 0));
                 breaks.push(layout_starts.contains(&abs));
                 was_left.insert(p.id, p.side == PageSide::Left);
+                if !new.contains(&p.id) {
+                    flatten.insert(p.id, sp.flatten);
+                }
                 abs += 1;
             }
             // A spread guide goes with the page it lies over in this spread, which may not be
@@ -614,7 +634,7 @@ impl Document {
             if cur.is_empty() {
                 return;
             }
-            let mut sp = Spread { id, pages: vec![], items: crate::ItemList::new(), parent: None, allow_shuffle: true };
+            let mut sp = Spread { id, pages: vec![], items: crate::ItemList::new(), parent: None, allow_shuffle: true, flatten: None };
             let n = cur.len();
             let mut all_items = Vec::new();
             for (i, (mut p, items)) in cur.drain(..).enumerate() {
@@ -703,6 +723,9 @@ impl Document {
         for (to, _, g) in taken {
             spreads[to.0].pages[to.1].guides.push(g);
         }
+        for sp in &mut spreads {
+            sp.flatten = agreed(sp.pages.iter().filter_map(|p| flatten.get(&p.id).copied()));
+        }
         let mut out: Vec<Arc<Spread>> = spreads.into_iter().map(Arc::new).collect();
         // Re-insert kept (non-shuffling) spreads at roughly their old page positions.
         for (page_pos, sp) in kept.into_iter().rev() {
@@ -733,6 +756,26 @@ impl Document {
         }
         // Pages can change sides, and so parent pages.
         self.sync_parent_margins();
+    }
+
+    /// After pages were copied here from `src` (`copies`: the index of each in `src` and the id of
+    /// its copy): gives each spread made of copies only the flattening override of the spreads they
+    /// come from, if those agree on it.
+    pub fn copy_spread_flattening(&mut self, src: &Document, copies: impl IntoIterator<Item = (usize, PageId)>) {
+        if src.spreads.iter().all(|sp| sp.flatten.is_none()) {
+            return;
+        }
+        let of_page: Vec<_> = src.spreads.iter().flat_map(|sp| sp.pages.iter().map(|_| sp.flatten)).collect();
+        let of_copy: HashMap<PageId, _> = copies.into_iter().filter_map(|(from, id)| Some((id, *of_page.get(from)?))).collect();
+        for sp in &mut self.spreads {
+            if !sp.pages.iter().all(|p| of_copy.contains_key(&p.id)) {
+                continue;
+            }
+            let flatten = agreed(sp.pages.iter().filter_map(|p| of_copy.get(&p.id).copied()));
+            if flatten != sp.flatten {
+                Arc::make_mut(sp).flatten = flatten;
+            }
+        }
     }
 
     /// [`repaginate`](Self::repaginate), unless the pages are already where it would put them:
@@ -789,10 +832,10 @@ impl Document {
         let loc = match self.page_loc(at) {
             Some((si, 0)) if !self.spreads[si].allow_shuffle => {
                 let id = SpreadId(self.alloc());
-                let mut sp = Spread { id, pages: new_pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true };
+                let mut sp = Spread { id, pages: new_pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true, flatten: None };
                 sp.relayout();
                 self.spreads.insert(si, Arc::new(sp));
-                self.repaginate();
+                self.repaginate_with(&ids.iter().copied().collect());
                 return Ok(ids);
             }
             l => l,
@@ -816,12 +859,12 @@ impl Document {
             }
             None => {
                 let id = SpreadId(self.alloc());
-                let mut sp = Spread { id, pages: new_pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true };
+                let mut sp = Spread { id, pages: new_pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true, flatten: None };
                 sp.relayout();
                 self.spreads.push(Arc::new(sp));
             }
         }
-        self.repaginate();
+        self.repaginate_with(&ids.iter().copied().collect());
         Ok(ids)
     }
 
@@ -1067,7 +1110,8 @@ impl Document {
 
     /// Split spread `si` into one spread per page. Each page keeps its side (so its inside and
     /// outside margins still mirror), its objects and its ruler guides, and each new spread stops
-    /// shuffling, so adding or moving other pages leaves them alone. Returns the index of the
+    /// shuffling, so adding or moving other pages leaves them alone. Each has the spread's
+    /// flattening override. Returns the index of the
     /// first new spread. Objects that are off every page go with the nearest one.
     pub fn split_spread(&mut self, si: usize) -> Result<usize> {
         let sp = self.spreads.get(si).ok_or_else(|| DocError::Invalid(format!("no spread {si}")))?;
@@ -1082,7 +1126,7 @@ impl Document {
         let mut sp = Arc::unwrap_or_clone(self.spreads.remove(si));
         // A spread's transition and view rotation are stored on its first page only: every page
         // keeps them, as the one of a spread of its own.
-        let (transition, view_rotation) = (sp.pages[0].transition, sp.pages[0].view_rotation);
+        let (transition, view_rotation, flatten) = (sp.pages[0].transition, sp.pages[0].view_rotation, sp.flatten);
         for page in &mut sp.pages {
             page.transition = transition;
             page.view_rotation = view_rotation;
@@ -1128,7 +1172,7 @@ impl Document {
                 })
                 .collect();
             let id = SpreadId(self.alloc());
-            singles.push(Arc::new(Spread { id, pages: vec![page], items: items.into(), parent: None, allow_shuffle: false }));
+            singles.push(Arc::new(Spread { id, pages: vec![page], items: items.into(), parent: None, allow_shuffle: false, flatten }));
         }
         self.spreads.splice(si..si, singles);
         Ok(si)
@@ -1459,6 +1503,12 @@ struct GuideOwner {
     position: f64,
 }
 
+/// The flattening override all of `overrides` have; none when they differ.
+fn agreed(mut overrides: impl Iterator<Item = Option<crate::SpreadFlatten>>) -> Option<crate::SpreadFlatten> {
+    let first = overrides.next().flatten()?;
+    overrides.all(|other| other == Some(first)).then_some(first)
+}
+
 /// Are `a` and `b` the same spreads laid out the same way, spread ids aside? Pages are compared
 /// exactly (side, place, margins, guides). Items are compared by order and, within a rounding
 /// error, place: repaginating moves each one out of its page and back, which can leave its last
@@ -1470,6 +1520,7 @@ fn same_layout(a: &[Arc<Spread>], b: &[Arc<Spread>]) -> bool {
             x.pages == y.pages
                 && x.parent == y.parent
                 && x.allow_shuffle == y.allow_shuffle
+                && x.flatten == y.flatten
                 && x.items.len() == y.items.len()
                 && x.items.iter().zip(y.items.iter()).all(|(p, q)| same_item(p, q))
         })

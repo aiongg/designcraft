@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::{CommandSpec, bad, cmd, has_doc, ok, str_param};
 use crate::{Result, Session};
 
+mod flattening;
 mod layers;
 mod margins;
 mod other_document;
@@ -19,6 +20,7 @@ pub use sections::chapter_numbering;
 
 pub fn specs() -> Vec<CommandSpec> {
     let mut v = registry::specs();
+    v.extend(flattening::specs());
     v.extend(other_document::specs());
     v
 }

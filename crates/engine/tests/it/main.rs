@@ -26,6 +26,7 @@ mod find_footnotes;
 mod find_objects;
 mod find_scope;
 mod flattener_presets;
+mod flattener_spreads;
 mod hyperlink_cell_text;
 mod image_color_settings;
 mod insert_pages_bounds;
