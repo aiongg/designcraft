@@ -2078,7 +2078,8 @@ pub(crate) fn sync_booklet_orientation(app: &DesignApp, d: &mut Dialog) {
         return;
     }
     let Some(st) = app.session.active() else { return };
-    let gap = d.m("spaceBetween").filter(|g| g.is_finite()).unwrap_or(0.0);
+    // Saddle-stitched pages meet at the fold.
+    let gap = if d.s("type") == "saddleStitch" { 0.0 } else { d.m("spaceBetween").filter(|g| g.is_finite()).unwrap_or(0.0) };
     let landscape = designcraft_engine::cmd::booklet_spread_is_landscape(&st.doc, gap);
     let shown = if landscape { "landscape" } else { "portrait" };
     d.fields.insert("orientation".into(), json!(shown));

@@ -1,0 +1,214 @@
+//! Print Booklet's plan against a model of the finished job: the printed sheets are folded, nested
+//! and read through, and the pages must come out in order.
+
+use designcraft_doc::{Document, Fill, Item, ItemId, Shape, SpreadRef, build::NewDocument};
+use designcraft_geom::{Rect, shapes};
+use designcraft_pdf::{
+    Binding, BookletKind, BookletOptions, BookletPlan, BookletSpread, ConflictCode, Face, Marks, PdfError, PdfOptions, page_is_blank, plan_booklet,
+};
+
+const WIDTH: f64 = 100.0;
+
+/// A document whose pages with an index in `inked` hold a black box.
+fn document(pages: usize, facing_pages: bool, right_to_left: bool, inked: impl Fn(usize) -> bool) -> Document {
+    let new = NewDocument { width: WIDTH, height: 150.0, pages, facing_pages, right_to_left_binding: right_to_left, ..Default::default() };
+    let mut doc = Document::new(&new);
+    for abs in (0..pages).filter(|p| inked(*p)) {
+        let (si, pi) = doc.page_loc(abs).unwrap();
+        let x = doc.spreads[si].pages[pi].x;
+        let box_ = shapes::rectangle(Rect::new(x + 10.0, 10.0, x + 30.0, 40.0));
+        let mut item = Item::new(ItemId(doc.alloc()), doc.default_layer(), Shape::Rectangle, box_);
+        item.fill = Fill::swatch("[Black]");
+        doc.insert_item(SpreadRef::Doc(si), item, None).unwrap();
+    }
+    doc
+}
+
+/// The pages a reader meets turning through part `part`: each signature's sheets nested as printed
+/// and folded, one signature after another; one-sided spreads in turn.
+fn read_through(plan: &BookletPlan, part: usize, binding: Binding) -> Vec<Option<usize>> {
+    let spreads: Vec<&BookletSpread> = plan.spreads.iter().filter(|sp| sp.part == part).collect();
+    // The leaf the reader has turned to lies on the far side of the fold from the spine's cover.
+    let (first, second) = if binding == Binding::Left { (0, 1) } else { (1, 0) };
+    let mut read = Vec::new();
+    for signature in spreads.chunk_by(|a, b| a.face.is_some() && a.signature == b.signature) {
+        if signature[0].face.is_none() {
+            let mut row = signature[0].cells.clone();
+            if binding == Binding::Right {
+                row.reverse();
+            }
+            read.extend(row);
+            continue;
+        }
+        let mut inner_half = Vec::new();
+        for sheet in signature.chunks(2) {
+            let [front, back] = sheet else { panic!("a sheet without its back") };
+            assert_eq!((front.face, back.face, front.sheet), (Some(Face::Front), Some(Face::Back), back.sheet));
+            read.extend([front.cells[second], back.cells[first]]);
+            inner_half.splice(0..0, [back.cells[second], front.cells[first]]);
+        }
+        read.extend(inner_half);
+    }
+    read
+}
+
+#[test]
+fn every_booklet_reads_in_order_once_folded() {
+    const FULL: usize = 37;
+    let kinds = [
+        (BookletKind::SaddleStitch, None, 4),
+        (BookletKind::PerfectBound, Some(4), 4),
+        (BookletKind::PerfectBound, Some(8), 8),
+        (BookletKind::PerfectBound, None, 16),
+        (BookletKind::TwoUpConsecutive, None, 2),
+        (BookletKind::ThreeUpConsecutive, None, 3),
+        (BookletKind::FourUpConsecutive, None, 4),
+    ];
+    type Inked = fn(usize) -> bool;
+    let inks: [Inked; 4] = [|_| true, |_| false, |p| p % 3 != 1, |p| p >= 5];
+    for (ink, right_to_left) in inks.into_iter().flat_map(|ink| [(ink, false), (ink, true)]) {
+        let doc = document(FULL, true, right_to_left, ink);
+        let binding = if right_to_left { Binding::Right } else { Binding::Left };
+        for (kind, signature_size, fill) in kinds {
+            for count in [1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 20, 33, FULL] {
+                // Out of order, so positions aren't page numbers.
+                let pages: Vec<usize> = (0..count).map(|i| (i * 5) % FULL).collect();
+                for (print_blank_pages, print_blank_spreads) in [(true, true), (true, false), (false, true), (false, false)] {
+                    let case = format!("{kind:?} {signature_size:?} {binding:?} {count} pages, blanks {print_blank_pages} {print_blank_spreads}");
+                    let opts = BookletOptions {
+                        kind,
+                        signature_size,
+                        // The second imposition starts over: its order must not depend on the first.
+                        parts: Some(vec![pages.clone(), vec![], (0..count).collect()]),
+                        print_blank_pages,
+                        print_blank_spreads,
+                        ..Default::default()
+                    };
+                    let plan = plan_booklet(&doc, &opts).unwrap();
+                    let kept = |pages: Vec<usize>| pages.into_iter().filter(|p| print_blank_pages || ink(*p)).collect::<Vec<_>>();
+                    let selected: Vec<_> = [pages.clone(), (0..count).collect()].map(kept).into_iter().filter(|p| !p.is_empty()).collect();
+                    assert_eq!(plan.refusal().is_some(), selected.len() < 2, "{case}");
+                    assert_eq!(plan.parts.iter().map(|p| p.pages.clone()).collect::<Vec<_>>(), selected, "{case}");
+                    for (i, pages) in selected.iter().enumerate() {
+                        let read = read_through(&plan, i, binding);
+                        if print_blank_spreads {
+                            let padded: Vec<_> = (0..pages.len().next_multiple_of(fill)).map(|p| pages.get(p).copied()).collect();
+                            assert_eq!(read, padded, "{case}");
+                        } else {
+                            assert_eq!(&read.into_iter().flatten().collect::<Vec<_>>(), pages, "{case}");
+                            let of_part = plan.spreads.iter().filter(|sp| sp.part == i).collect::<Vec<_>>();
+                            let sides = if of_part[0].face.is_some() { 2 } else { 1 };
+                            assert!(of_part.chunks(sides).all(|sheet| sheet.iter().any(|sp| sp.cells.iter().any(Option::is_some))), "{case}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Folding `sheets` nested sheets pushes the inner ones out by the creep in equal steps: the space
+/// between the two pages of a side shrinks by that much from the outermost sheet to the innermost.
+#[test]
+fn creep_closes_the_gap_in_equal_steps_toward_the_innermost_sheet() {
+    let doc = document(40, true, false, |_| false);
+    let kinds = [(BookletKind::SaddleStitch, None, 0.0), (BookletKind::PerfectBound, Some(16), 30.0), (BookletKind::PerfectBound, Some(8), 30.0)];
+    for (kind, signature_size, space_between) in kinds {
+        for (creep, binding) in [-24.0, 0.0, 24.0].into_iter().flat_map(|c| [(c, Binding::Left), (c, Binding::Right)]) {
+            let opts = BookletOptions { kind, signature_size, space_between, creep, binding: Some(binding), ..Default::default() };
+            let plan = plan_booklet(&doc, &opts).unwrap();
+            assert!(plan.refusal().is_none());
+            let part = &plan.parts[0];
+            let sheets = signature_size.unwrap_or(40) / 4;
+            for sp in &plan.spreads {
+                let (left, right) = (sp.rects[0], sp.rects[1]);
+                // The sheet that stays put is the outermost for negative creep, the innermost for positive.
+                let from_fixed = if creep < 0.0 { sp.sheet as f64 } else { sp.sheet as f64 - (sheets - 1) as f64 };
+                let expected = space_between - from_fixed * creep.abs() / (sheets - 1) as f64;
+                assert!((right.x0 - left.x1 - expected).abs() < 1e-6, "{kind:?} {creep} sheet {}: {left:?} {right:?}", sp.sheet);
+                assert!((left.x0 - (part.sheet_size.0 - right.x1)).abs() < 1e-6, "both pages move alike");
+                assert!(left.x0 > -1e-6 && right.x1 < part.sheet_size.0 + 1e-6, "automatic margins hold the pages moved outward");
+            }
+        }
+    }
+}
+
+/// Without room for the outward pages the plan says what is lost; one sheet has no creep.
+#[test]
+fn creep_that_is_cut_off_or_has_no_effect_is_said() {
+    let doc = document(16, true, false, |_| false);
+    let codes = |creep: f64, margins: Option<[f64; 4]>, pages: usize| -> Vec<ConflictCode> {
+        let opts = BookletOptions { creep, margins, parts: Some(vec![(0..pages).collect()]), ..Default::default() };
+        plan_booklet(&doc, &opts).unwrap().conflicts.iter().map(|c| c.code).collect()
+    };
+    assert_eq!(codes(24.0, None, 16), []);
+    assert_eq!(codes(24.0, Some([0.0, 0.0, 12.0, 12.0]), 16), []);
+    assert_eq!(codes(24.0, Some([0.0, 0.0, 12.0, 5.0]), 16), [ConflictCode::CreepClipped]);
+    assert_eq!(codes(-24.0, Some([0.0; 4]), 16), []);
+    assert_eq!(codes(24.0, Some([0.0; 4]), 4), [ConflictCode::CreepNeedsSheets]);
+}
+
+#[test]
+fn values_no_booklet_can_have_are_refused() {
+    let doc = document(8, true, false, |_| true);
+    let bound = || BookletOptions { kind: BookletKind::PerfectBound, space_between: 20.0, ..Default::default() };
+    let wide = Marks { offset: 1e300, ..Marks::ALL };
+    let mut hostile = vec![
+        BookletOptions { creep: 5.0, kind: BookletKind::TwoUpConsecutive, ..Default::default() },
+        BookletOptions { signature_size: Some(8), ..Default::default() },
+        BookletOptions { bleed_between: 2.0, ..Default::default() },
+        BookletOptions { bleed_between: 10.5, ..bound() },
+        BookletOptions { pdf: PdfOptions { marks: wide, ..Default::default() }, ..Default::default() },
+        // One page too many to impose, and one imposition too many.
+        BookletOptions { parts: Some(vec![vec![0; 100_001]]), ..Default::default() },
+        BookletOptions { parts: Some(vec![vec![0]; 101]), ..Default::default() },
+    ];
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1e300, 1e300] {
+        hostile.extend([
+            BookletOptions { space_between: bad, ..Default::default() },
+            BookletOptions { creep: bad, ..bound() },
+            BookletOptions { bleed_between: bad, ..bound() },
+            BookletOptions { margins: Some([0.0, 0.0, 0.0, bad]), ..Default::default() },
+        ]);
+    }
+    hostile.extend([f64::NAN, f64::INFINITY, 0.0, -5.0].map(|bad| BookletOptions { paper: Some((500.0, bad)), ..Default::default() }));
+    hostile.extend([0, 2, 6, 1028, usize::MAX - 3].map(|bad| BookletOptions { signature_size: Some(bad), ..bound() }));
+    for opts in hostile {
+        assert!(matches!(plan_booklet(&doc, &opts), Err(PdfError::Unsupported(_))), "{opts:?}");
+    }
+    for page in [8, usize::MAX] {
+        let opts = BookletOptions { parts: Some(vec![vec![0, page]]), ..Default::default() };
+        assert!(matches!(plan_booklet(&doc, &opts), Err(PdfError::BadPage(_))));
+    }
+    let mut empty = document(1, false, false, |_| true);
+    empty.spreads.clear();
+    assert_eq!(plan_booklet(&empty, &BookletOptions::default()).unwrap().refusal().unwrap().code, ConflictCode::NoPages);
+}
+
+/// Blank means nothing paints on the page: an object of the page beside it counts only where it
+/// crosses the edge, and neither a hidden object nor white space counts.
+#[test]
+fn a_page_is_blank_when_nothing_paints_on_it() {
+    let new = NewDocument { width: WIDTH, height: 150.0, pages: 3, ..Default::default() };
+    let rectangle = |doc: &mut Document, x0: f64, x1: f64| {
+        let path = shapes::rectangle(Rect::new(x0, 10.0, x1, 40.0));
+        Item::new(ItemId(doc.alloc()), doc.default_layer(), Shape::Rectangle, path)
+    };
+    // Page 2 is left of page 3 on the second spread; the box ends at `x1` from their shared edge.
+    let blank = |x1: f64, change: &dyn Fn(&mut Item)| {
+        let mut doc = Document::new(&new);
+        let edge = doc.spreads[1].pages[1].x;
+        let mut item = rectangle(&mut doc, edge - 50.0, edge + x1);
+        item.fill = Fill::swatch("[Black]");
+        change(&mut item);
+        doc.insert_item(SpreadRef::Doc(1), item, None).unwrap();
+        (page_is_blank(&doc, 1, 0), page_is_blank(&doc, 1, 1))
+    };
+    assert_eq!(blank(0.0, &|_| {}), (false, true), "touching the edge isn't on the page");
+    assert_eq!(blank(5.0, &|_| {}), (false, false), "crossing it is");
+    assert_eq!(blank(5.0, &|it| it.hidden = true), (true, true));
+    assert_eq!(blank(5.0, &|it| it.nonprinting = true), (true, true));
+    assert_eq!(blank(5.0, &|it| it.fill = Fill::none()), (true, true), "an empty frame prints nothing");
+    let doc = Document::new(&new);
+    assert!(page_is_blank(&doc, 0, 0) && page_is_blank(&doc, 9, 0));
+}

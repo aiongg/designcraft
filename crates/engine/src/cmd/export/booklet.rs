@@ -1,27 +1,42 @@
-use super::{EngineError, Result, Session, Value, bad, json, str_param};
+//! File › Print Booklet: `file.printBooklet`'s options, its plan (`file.bookletPlan`) and the PDF or
+//! print job it makes of the plan. The planning itself is `designcraft_pdf::plan_booklet`.
 
-pub(super) fn print_booklet(s: &mut Session, p: &Value) -> Result<Value> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        if booklet_print_requested(p)? {
-            let title = s.doc()?.doc.title.clone();
-            crate::cmd::print::build_job("file.printBooklet", &booklet_job_params(p, false), title, craft_print::backend())?;
-            return Err(bad("file.printBooklet", "printing isn't available on the web: export a PDF and print it"));
-        }
-        print_booklet_with(s, p)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    print_booklet_with(s, p, craft_print::submit)
+use designcraft_doc::page_range::resolve_page_range;
+use designcraft_doc::{Document, OutputKind};
+use designcraft_pdf::{
+    Binding, BookletConflict, BookletKind, BookletOptions, BookletPart, BookletPlan, ConflictCode, ConflictLevel, Face, MAX_BOOKLET_PARTS, PdfError,
+    PdfOptions, plan_booklet, write_booklet,
+};
+
+use super::pdf::{options_for, pages_param};
+use super::settings::{PER_JOB_KEYS, effective_params, keys, numbering};
+use super::{EngineError, Result, Session, Value, bad, json, str_param};
+use crate::cmd::print::{PageOrder, bool_opt, build_job};
+
+const ID: &str = "file.printBooklet";
+
+/// The `file.print` keys about the pages or the sheets that a booklet takes.
+const SHEET_KEYS: &[&str] = &["marks", "bleed", "output", "sequence", "reverseOrder", "printBlankPages"];
+/// The `file.print` keys about the print job that a booklet takes, with `print: true`.
+const JOB_KEYS: &[&str] = &["printer", "copies", "collate", "duplex", "colorMode", "grayscale", "driverOptions", "dryRun"];
+/// Keys chosen per job that aren't settings of the printed PDF.
+const OWN_KEYS: &[&str] = &["path", "pages", "pageNumbering", "preset", "useDocumentSettings"];
+
+/// What the parameters ask for, before the document's pages are planned.
+struct Request {
+    /// The parameters with the preset's or the document's settings under them, without the keys a
+    /// booklet doesn't take.
+    params: Value,
+    opts: BookletOptions,
+    order: PageOrder,
+    print: bool,
+    /// What the plan's conflicts don't say, about the parameters themselves.
+    notes: Vec<BookletConflict>,
 }
 
 /// Whether `p` asks for the booklet to be printed; `print` with a `path` is refused.
-fn booklet_print_requested(p: &Value) -> Result<bool> {
-    const ID: &str = "file.printBooklet";
-    let print = match p.get("print") {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(_) => return Err(bad(ID, "`print` must be a boolean")),
-    };
+fn print_requested(p: &Value) -> Result<bool> {
+    let print = bool_opt(ID, p, "print", false)?;
     let path = match p.get("path") {
         None | Some(Value::Null) => false,
         Some(Value::String(_)) => true,
@@ -30,147 +45,392 @@ fn booklet_print_requested(p: &Value) -> Result<bool> {
     if print && path {
         return Err(bad(ID, "`path` and `print` can't be combined"));
     }
-    if !print
-        && let Some(k) = ["printer", "copies", "collate", "duplex", "scaling", "grayscale", "driverOptions", "dryRun"]
-            .into_iter()
-            .find(|k| !matches!(p.get(*k), None | Some(Value::Null)))
-    {
+    if !print && let Some(k) = JOB_KEYS.iter().find(|k| given(p, k)) {
         return Err(bad(ID, format!("`{k}` is for printing: add `print: true`")));
     }
     Ok(print)
 }
 
-/// `p` with `duplex` set to a concrete value: "auto" (or none) is two-sided, flipping on the short
-/// edge of a landscape sheet and the long edge of a portrait one.
-fn booklet_job_params(p: &Value, landscape_sheet: bool) -> Value {
-    match p.get("duplex") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(d)) if d == "auto" => {}
-        Some(_) => return p.clone(),
+/// Whether `p` has `key` with a value: null is a key left out.
+fn given(p: &Value, key: &str) -> bool {
+    p.get(key).is_some_and(|v| !v.is_null())
+}
+
+fn request(s: &Session, p: &Value) -> Result<Request> {
+    let takes = |k: &str| SHEET_KEYS.contains(&k) || JOB_KEYS.contains(&k) || OWN_KEYS.contains(&k);
+    let of_print = |k: &str| keys(OutputKind::Print).contains(&k) || PER_JOB_KEYS.contains(&k);
+    if let Some(k) = p.as_object().into_iter().flat_map(|m| m.keys()).find(|k| given(p, k) && of_print(k) && !takes(k)) {
+        return Err(bad(ID, format!("`{k}` doesn't apply to a booklet")));
     }
-    crate::cmd::with_param(p, "duplex", json!(if landscape_sheet { "shortEdge" } else { "longEdge" }))
-}
+    let print = print_requested(p)?;
+    let doc = &s.doc()?.doc;
+    let parts = parts_param(doc, p)?;
 
-#[cfg(not(target_arch = "wasm32"))]
-fn print_booklet_with(
-    s: &mut Session,
-    p: &Value,
-    mut submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>,
-) -> Result<Value> {
-    print_booklet_impl(s, p, Some(&mut submit))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn print_booklet_with(s: &mut Session, p: &Value) -> Result<Value> {
-    print_booklet_impl(s, p)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-type Submit<'a> = Option<&'a mut dyn FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>>;
-
-fn print_booklet_impl(s: &mut Session, p: &Value, #[cfg(not(target_arch = "wasm32"))] submit: Submit<'_>) -> Result<Value> {
-    const ID: &str = "file.printBooklet";
-    // On the web `print_booklet` has already refused a print.
-    #[cfg(not(target_arch = "wasm32"))]
-    let print = booklet_print_requested(p)?;
-    let kind = match str_param(p, "type").unwrap_or("saddleStitch") {
-        "saddleStitch" => designcraft_pdf::BookletKind::SaddleStitch,
-        "twoUpConsecutive" | "twoUp" => designcraft_pdf::BookletKind::TwoUpConsecutive,
-        t => {
-            return Err(bad(ID, format!("unknown type `{t}` (saddleStitch, twoUpConsecutive)")));
-        }
-    };
-    let st = s.doc()?;
-    let space_between = p.get("spaceBetween").and_then(Value::as_f64).unwrap_or(0.0);
-    // Past the largest sheet a gap can only collapse the pages to nothing when fitted to a paper.
-    if space_between > 14_400.0 {
-        return Err(bad(ID, "`spaceBetween` is at most 14400 pt"));
-    }
-    let paper = booklet_paper(p, &st.doc)?;
+    // Page ranges are read above, part by part.
+    let mut own = p.as_object().cloned().unwrap_or_default();
+    own.remove("pages");
+    own.remove("pageNumbering");
+    let mut params = effective_params(s, ID, OutputKind::Print, &Value::Object(own))?;
     let mut notes = Vec::new();
-    let has = |key: &str| !matches!(p.get(key), None | Some(Value::Null));
-    if paper.is_none() && has("orientation") {
-        notes.push("`orientation` has no effect without `paper`: the sheet is the printer spread's own size".to_string());
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    let (job, dry_run) = if print {
-        let dry_run = crate::cmd::print::bool_opt(ID, p, "dryRun", false)?;
-        let landscape = paper.map_or_else(|| booklet_spread_is_landscape(&st.doc, space_between), |(w, h)| w > h);
-        let job = crate::cmd::print::build_job(ID, &booklet_job_params(p, landscape), st.doc.title.clone(), craft_print::backend())?;
-        // The job has no paper field: the printer feeds its own paper, whatever size the sheets are.
-        if paper.is_some() {
-            notes.push(
-                "the print job can't choose the paper: the printer uses its own paper setting, so set the same paper size on the printer".to_string(),
-            );
+    if let Some(m) = params.as_object_mut() {
+        let mut dropped = Vec::new();
+        m.retain(|k, v| {
+            let converts = k == "colorMode" && !matches!(v.as_str(), Some("unchanged" | "gray"));
+            let used = given(p, k) || SHEET_KEYS.contains(&k.as_str()) || (print && JOB_KEYS.contains(&k.as_str()) && !converts);
+            if !used && !v.is_null() {
+                dropped.push(format!("`{k}`"));
+            }
+            used
+        });
+        if !dropped.is_empty() {
+            let from = if given(p, "preset") { "the preset" } else { "the document's print settings" };
+            notes.push(BookletConflict::warning(ConflictCode::OptionIgnored, format!("left out of the booklet: {} from {from}", dropped.join(", "))));
         }
-        (Some(job), dry_run)
-    } else {
-        (None, false)
-    };
-    let opts = designcraft_pdf::BookletOptions { kind, space_between, title: None, paper };
-    let r = designcraft_pdf::export_booklet(&crate::cmd::interchange::with_pdf_boxes(&st.doc), &s.cache, &opts)
-        .map_err(|e| EngineError::Other(e.to_string()))?;
-    let mut warnings = r.warnings.clone();
-    warnings.extend(notes);
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Some(job) = job {
-        let command = craft_print::command_preview(&job).map_err(|e| bad(ID, e.to_string()))?;
-        if !dry_run && let Some(submit) = submit {
-            submit(&r.bytes, &job).map_err(|e| bad(ID, e.to_string()))?;
-        }
-        return Ok(
-            json!({"printer": job.printer, "copies": job.copies, "sheets": r.pages, "bytes": r.bytes.len(), "command": command, "warnings": warnings}),
-        );
     }
-    match str_param(p, "path") {
-        Some(path) => {
-            #[cfg(not(target_arch = "wasm32"))]
-            crate::io::write_file(path, &r.bytes).map_err(EngineError::Other)?;
-            Ok(json!({"path": path, "bytes": r.bytes.len(), "sheets": r.pages, "warnings": warnings}))
-        }
-        None => Ok(json!({"base64": crate::cmd::file::base64_encode(&r.bytes), "bytes": r.bytes.len(), "sheets": r.pages, "warnings": warnings})),
-    }
-}
+    let p = &params;
 
-/// Print Booklet's sheet: `paper` (a page-size preset name, or `[width, height]` in points) turned
-/// to `orientation`; without one, the orientation of the printer spread (two pages and the
-/// `spaceBetween` gap, as the writer lays it out; wider than tall: landscape). No `paper`: `None`,
-/// the sheet is the spread's own size.
-fn booklet_paper(p: &Value, doc: &designcraft_doc::Document) -> Result<Option<(f64, f64)>> {
-    const ID: &str = "file.printBooklet";
-    let orientation = match p.get("orientation") {
+    let kind = match p.get("type") {
+        None | Some(Value::Null) => BookletKind::default(),
+        Some(v) => {
+            let name = v.as_str().ok_or_else(|| bad(ID, "`type` must be a string"))?;
+            BookletKind::parse(name)
+                .ok_or_else(|| bad(ID, format!("unknown type `{name}` ({})", BookletKind::ALL.map(BookletKind::id).join(", "))))?
+        }
+    };
+    let binding = match p.get("binding") {
         None | Some(Value::Null) => None,
-        Some(Value::String(o)) if matches!(o.as_str(), "landscape" | "portrait") => Some(o.as_str()),
+        Some(Value::String(v)) if v == "left" => Some(Binding::Left),
+        Some(Value::String(v)) if v == "right" => Some(Binding::Right),
+        Some(Value::String(v)) => return Err(bad(ID, format!("unknown binding `{v}` (left, right)"))),
+        Some(_) => return Err(bad(ID, "`binding` must be a string (left, right)")),
+    };
+    // A size that isn't a whole number is out of range like any other wrong size.
+    let whole = |v: &Value| v.as_f64().filter(|n| n.fract() == 0.0 && (0.0..=1e6).contains(n)).map_or(0, |n| n as usize);
+    let signature_size = p.get("signatureSize").filter(|v| !v.is_null()).map(whole);
+    let auto_margins = bool_opt(ID, p, "autoMargins", true)?;
+    let margins = margins_param(p)?;
+    if auto_margins && margins.is_some() {
+        notes.push(BookletConflict::warning(ConflictCode::OptionIgnored, "`margins` has no effect with automatic margins: add `autoMargins: false`"));
+    }
+    let landscape = match p.get("orientation") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(o)) if o == "landscape" => Some(true),
+        Some(Value::String(o)) if o == "portrait" => Some(false),
         Some(Value::String(o)) => return Err(bad(ID, format!("unknown orientation `{o}` (portrait, landscape)"))),
         Some(o) => return Err(bad(ID, format!("`orientation`: \"portrait\" or \"landscape\", not {o}"))),
     };
-    let (w, h) = match p.get("paper") {
+    let paper = paper_param(p)?;
+    if paper.is_none() && landscape.is_some() {
+        notes.push(BookletConflict::warning(
+            ConflictCode::OptionIgnored,
+            "`orientation` has no effect without `paper`: the sheet is the printer spread's own size",
+        ));
+    }
+    if print && paper.is_some() {
+        // The job has no paper field: the printer feeds its own paper, whatever size the sheets are.
+        notes.push(BookletConflict::warning(
+            ConflictCode::PrinterPaper,
+            "the print job can't choose the paper: the printer uses its own paper setting, so set the same paper size on the printer",
+        ));
+    }
+    let look: serde_json::Map<String, Value> =
+        ["marks", "bleed", "output"].into_iter().filter_map(|k| Some((k.to_string(), p.get(k)?.clone()))).collect();
+    let pdf = PdfOptions { pages: None, ..options_for(ID, &Value::Object(look), doc.page_count())? };
+    let opts = BookletOptions {
+        kind,
+        parts,
+        binding,
+        signature_size,
+        space_between: measure(p, "spaceBetween")?,
+        bleed_between: measure(p, "bleedBetween")?,
+        creep: measure(p, "creep")?,
+        print_blank_spreads: bool_opt(ID, p, "printBlankSpreads", true)?,
+        print_blank_pages: bool_opt(ID, p, "printBlankPages", true)?,
+        margins: if auto_margins { None } else { Some(margins.unwrap_or_default()) },
+        paper,
+        landscape,
+        scale_to_fit: bool_opt(ID, p, "scaleToFit", true)?,
+        pdf,
+    };
+    let order = PageOrder::parse(ID, p, false)?;
+    Ok(Request { opts, order, print, notes, params })
+}
+
+/// A length in points; 0 when left out.
+fn measure(p: &Value, key: &str) -> Result<f64> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(0.0),
+        Some(v) => v.as_f64().ok_or_else(|| bad(ID, format!("`{key}` must be a number of points, not {v}"))),
+    }
+}
+
+/// The impositions `pages` asks for: a range string whose parts `;` separates, a list of such
+/// strings, or a list or number of 1-based positions, which is one imposition. Empty parts are left
+/// out. `None`, also for text with nothing in it: the whole document.
+fn parts_param(doc: &Document, p: &Value) -> Result<Option<Vec<Vec<usize>>>> {
+    let count = doc.page_count();
+    let numbering = numbering(ID, p)?;
+    let texts: Vec<&str> = match p.get("pages") {
         None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(t)) if t.trim().is_empty() => return Ok(None),
+        Some(Value::String(t)) => vec![t.as_str()],
+        Some(Value::Array(a)) if a.iter().any(Value::is_string) => a
+            .iter()
+            .map(|v| v.as_str().ok_or_else(|| bad(ID, format!("bad `pages` {v}: a list holds ranges or page numbers, not both"))))
+            .collect::<Result<_>>()?,
+        Some(_) => return Ok(Some(vec![pages_param(ID, p, count)?.unwrap_or_default()])),
+    };
+    let texts: Vec<&str> =
+        texts.into_iter().flat_map(|t| t.split(';')).filter(|t| !t.trim().is_empty()).take(MAX_BOOKLET_PARTS + 1).collect();
+    if texts.len() > MAX_BOOKLET_PARTS {
+        return Err(bad(ID, format!("too many impositions (at most {MAX_BOOKLET_PARTS})")));
+    }
+    let part = |(i, text): (usize, &&str)| {
+        resolve_page_range(Some(doc), text, count, numbering).map_err(|e| {
+            let e = e.to_string();
+            bad(ID, if texts.len() > 1 { format!("part {}: {e}", i + 1) } else { e })
+        })
+    };
+    texts.iter().enumerate().map(part).collect::<Result<_>>().map(Some)
+}
+
+/// `margins`: `{top, bottom, left, right}`, a side left out being 0, or the four in that order.
+fn margins_param(p: &Value) -> Result<Option<[f64; 4]>> {
+    const SIDES: [&str; 4] = ["top", "bottom", "left", "right"];
+    let wrong = || bad(ID, "`margins`: {top, bottom, left, right} or [top, bottom, left, right] in points");
+    let mut out = [0.0; 4];
+    match p.get("margins") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Object(m)) => {
+            for (key, v) in m.iter().filter(|(_, v)| !v.is_null()) {
+                let side = SIDES.iter().position(|s| s == key).ok_or_else(wrong)?;
+                out[side] = v.as_f64().ok_or_else(wrong)?;
+            }
+        }
+        Some(Value::Array(a)) if a.len() == 4 => {
+            for (side, v) in out.iter_mut().zip(a) {
+                *side = v.as_f64().ok_or_else(wrong)?;
+            }
+        }
+        Some(_) => return Err(wrong()),
+    }
+    Ok(Some(out))
+}
+
+/// `paper`: a page-size preset name, or `[width, height]` in points.
+fn paper_param(p: &Value) -> Result<Option<(f64, f64)>> {
+    match p.get("paper") {
+        None | Some(Value::Null) => Ok(None),
         Some(Value::String(name)) => {
-            let pr = designcraft_doc::build::PRESETS
+            let preset = designcraft_doc::build::PRESETS
                 .iter()
                 .find(|x| x.name.eq_ignore_ascii_case(name))
                 .ok_or_else(|| bad(ID, format!("no paper size `{name}`")))?;
-            (pr.width, pr.height)
+            Ok(Some((preset.width, preset.height)))
         }
         Some(v) => match v.as_array().map(|a| a.iter().map(Value::as_f64).collect::<Option<Vec<_>>>()) {
-            Some(Some(wh)) if wh.len() == 2 && wh.iter().all(|x| x.is_finite() && *x >= 1.0 && *x <= 14_400.0) => (wh[0], wh[1]),
-            _ => return Err(bad(ID, "`paper`: a page-size preset name or [width, height] in points (1–14400)")),
+            Some(Some(wh)) if wh.len() == 2 && wh.iter().all(|x| x.is_finite() && *x >= 1.0 && *x <= 14_400.0) => Ok(Some((wh[0], wh[1]))),
+            _ => Err(bad(ID, "`paper`: a page-size preset name or [width, height] in points (1–14400)")),
         },
-    };
-    let landscape = match orientation {
-        Some(o) => o == "landscape",
-        None => booklet_spread_is_landscape(doc, p.get("spaceBetween").and_then(Value::as_f64).unwrap_or(0.0)),
-    };
-    let (short, long) = (w.min(h), w.max(h));
-    Ok(Some(if landscape { (long, short) } else { (short, long) }))
+    }
 }
 
-/// Whether Print Booklet's printer spread, as the writer lays it out (two pages side by side, each
-/// as wide as the widest page, with `space_between` (a negative gap is none) between them, and as
-/// tall as the tallest page), is wider than tall: the paper orientation it takes by default. With
-/// pages of different shapes, that size is no single page's.
-pub fn booklet_spread_is_landscape(doc: &designcraft_doc::Document, space_between: f64) -> bool {
+/// The plan of `rq` on `doc`: the printer spreads that will be written, in order, with every
+/// conflict.
+fn plan(doc: &Document, rq: &Request) -> Result<BookletPlan> {
+    let mut plan = plan_booklet(doc, &rq.opts).map_err(|e| match e {
+        PdfError::Unsupported(message) => bad(ID, message),
+        e => bad(ID, e.to_string()),
+    })?;
+    if plan.refusal().is_none() {
+        match rq.order.apply(None, plan.spreads.len()) {
+            Ok(None) => {}
+            Ok(Some(order)) => {
+                let mut spreads: Vec<_> = std::mem::take(&mut plan.spreads).into_iter().map(Some).collect();
+                plan.spreads = order.into_iter().filter_map(|i| spreads.get_mut(i)?.take()).collect();
+            }
+            Err(_) => {
+                plan.spreads.clear();
+                plan.conflicts.push(BookletConflict::error(ConflictCode::NoPages, "no printer spreads match `sequence`"));
+            }
+        }
+    }
+    plan.conflicts.extend(rq.notes.iter().cloned());
+    let turns_by_sheet = matches!(rq.params.get("duplex").and_then(Value::as_str), None | Some("auto"));
+    let landscapes: Vec<bool> = plan.spreads.iter().filter_map(|sp| plan.parts.get(sp.part)).map(is_landscape).collect();
+    if rq.print && turns_by_sheet && landscapes.contains(&true) && landscapes.contains(&false) {
+        let edge = if landscapes.first() == Some(&true) { "short" } else { "long" };
+        plan.conflicts.push(BookletConflict::warning(
+            ConflictCode::MixedSheets,
+            format!("the parts have landscape and portrait sheets: two-sided printing turns them all on the {edge} edge; print them one by one"),
+        ));
+    }
+    Ok(plan)
+}
+
+fn is_landscape(part: &BookletPart) -> bool {
+    part.sheet_size.0 > part.sheet_size.1
+}
+
+/// The print job `rq` asks for. Without a `duplex`, or with "auto", it is two-sided, turning on the
+/// short edge of a landscape sheet and the long edge of a portrait one.
+fn job(rq: &Request, plan: &BookletPlan, title: String) -> Result<craft_print::Job> {
+    let landscape = plan.spreads.first().and_then(|sp| plan.parts.get(sp.part)).is_some_and(is_landscape);
+    let auto = matches!(rq.params.get("duplex"), None | Some(Value::Null)) || str_param(&rq.params, "duplex") == Some("auto");
+    let turned;
+    let params = if auto {
+        turned = crate::cmd::with_param(&rq.params, "duplex", json!(if landscape { "shortEdge" } else { "longEdge" }));
+        &turned
+    } else {
+        &rq.params
+    };
+    build_job(ID, params, title, craft_print::backend())
+}
+
+/// `file.bookletPlan`: what `file.printBooklet` would write for the same parameters, without
+/// writing or printing. Refusals name this command.
+pub(super) fn booklet_plan(s: &mut Session, p: &Value) -> Result<Value> {
+    let planned = || {
+        let rq = request(s, p)?;
+        let st = s.doc()?;
+        let mut plan = plan(&st.doc, &rq)?;
+        if rq.print {
+            job(&rq, &plan, st.doc.title.clone())?;
+            if cfg!(target_arch = "wasm32") {
+                plan.conflicts.push(BookletConflict::error(ConflictCode::PrintingUnavailable, NO_PRINTING));
+            }
+        }
+        Ok(plan_json(&plan, rq.opts.kind))
+    };
+    planned().map_err(|e| match e {
+        EngineError::BadParams { cmd, msg } if cmd == ID => bad("file.bookletPlan", msg),
+        e => e,
+    })
+}
+
+const NO_PRINTING: &str = "printing isn't available on the web: export a PDF and print it";
+
+/// How many spreads of part `i` the plan writes, after `sequence`.
+fn written(plan: &BookletPlan, i: usize) -> usize {
+    plan.spreads.iter().filter(|sp| sp.part == i).count()
+}
+
+fn parts_json(plan: &BookletPlan, kind: BookletKind) -> Value {
+    let part = |(i, part): (usize, &BookletPart)| {
+        let k = part.scale;
+        json!({
+            "pages": part.pages.iter().map(|p| p + 1).collect::<Vec<_>>(),
+            "type": kind.id(),
+            "signatures": part.signatures,
+            "sheets": part.sheets,
+            "spreads": written(plan, i),
+            "pageSize": [part.page_size.0, part.page_size.1],
+            "trim": [part.trim.0 * k, part.trim.1 * k],
+            "margins": part.margins.map(|m| m * k),
+            "sheetSize": [part.sheet_size.0, part.sheet_size.1],
+            "scale": k,
+        })
+    };
+    plan.parts.iter().enumerate().map(part).collect()
+}
+
+fn plan_json(plan: &BookletPlan, kind: BookletKind) -> Value {
+    let rects = |rects: &[designcraft_geom::Rect]| rects.iter().map(|r| json!([r.x0, r.y0, r.width(), r.height()])).collect::<Vec<_>>();
+    let spreads: Vec<Value> = plan
+        .spreads
+        .iter()
+        .enumerate()
+        .map(|(index, sp)| {
+            let part = plan.parts.get(sp.part);
+            let scale = part.map_or(1.0, |part| part.scale);
+            json!({
+                "index": index,
+                "part": sp.part,
+                "signature": sp.signature,
+                "sheet": sp.face.map(|_| sp.sheet),
+                "face": sp.face.map(|face| if face == Face::Front { "front" } else { "back" }),
+                "cells": sp.cells.iter().map(|cell| cell.map(|p| p + 1)).collect::<Vec<_>>(),
+                "blank": sp.cells.iter().map(Option::is_none).collect::<Vec<_>>(),
+                "shift": sp.shifts.iter().map(|x| x * scale).collect::<Vec<_>>(),
+                "rects": rects(&sp.rects),
+                "overflow": part.map(|part| rects(&part.overflow)).unwrap_or_default(),
+            })
+        })
+        .collect();
+    let conflicts: Vec<Value> =
+        plan.conflicts.iter().map(|c| json!({"level": c.level.id(), "code": c.code.id(), "message": c.message})).collect();
+    json!({"parts": parts_json(plan, kind), "spreads": spreads, "conflicts": conflicts})
+}
+
+pub(super) fn print_booklet(s: &mut Session, p: &Value) -> Result<Value> {
+    #[cfg(target_arch = "wasm32")]
+    return print_booklet_with(s, p);
+    #[cfg(not(target_arch = "wasm32"))]
+    print_booklet_with(s, p, craft_print::submit)
+}
+
+fn print_booklet_with(
+    s: &mut Session,
+    p: &Value,
+    #[cfg(not(target_arch = "wasm32"))] mut submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>,
+) -> Result<Value> {
+    let rq = request(s, p)?;
+    let st = s.doc()?;
+    let plan = plan(&st.doc, &rq)?;
+    if let Some(refusal) = plan.refusal() {
+        return Err(bad(ID, refusal.message.clone()));
+    }
+    let job = if rq.print { Some(job(&rq, &plan, st.doc.title.clone())?) } else { None };
+    #[cfg(target_arch = "wasm32")]
+    if job.is_some() {
+        return Err(bad(ID, NO_PRINTING));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let dry_run = rq.print && bool_opt(ID, &rq.params, "dryRun", false)?;
+    let written = write_booklet(&crate::cmd::interchange::with_pdf_boxes(&st.doc), &s.cache, &rq.opts, &plan)
+        .map_err(|e| EngineError::Other(e.to_string()))?;
+    let mut warnings = written.warnings;
+    warnings.extend(plan.conflicts.iter().filter(|c| c.level != ConflictLevel::Error).map(|c| c.message.clone()));
+    let mut out = json!({
+        "sheets": written.pages,
+        "parts": parts_json(&plan, rq.opts.kind),
+        "signatures": plan.parts.iter().map(|part| part.signatures).sum::<usize>(),
+        "warnings": warnings,
+    });
+    let mut bytes = written.bytes;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(mut job) = job {
+        if job.grayscale && !dry_run {
+            bytes = crate::cmd::print::gray_pages(&bytes, &job.title).map_err(|e| bad(ID, e.to_string()))?;
+            // The pages are neutral now: the driver's grayscale request must not make the job refuse.
+            job.grey_pages = true;
+        }
+        let command = craft_print::command_preview(&job).map_err(|e| bad(ID, e.to_string()))?;
+        if !dry_run {
+            submit(&bytes, &job).map_err(|e| bad(ID, e.to_string()))?;
+        }
+        out["printer"] = json!(job.printer);
+        out["copies"] = json!(job.copies);
+        out["bytes"] = json!(bytes.len());
+        out["command"] = json!(command);
+        return Ok(out);
+    }
+    out["bytes"] = json!(bytes.len());
+    match str_param(p, "path") {
+        Some(path) => {
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::io::write_file(path, &bytes).map_err(EngineError::Other)?;
+            out["path"] = json!(path);
+        }
+        None => out["base64"] = json!(crate::cmd::file::base64_encode(&bytes)),
+    }
+    Ok(out)
+}
+
+/// Whether a printer spread of two of `doc`'s pages with `space_between` (a negative gap is none)
+/// between them is wider than tall: the paper orientation a two-page booklet takes by default. Saddle
+/// stitch has no gap. In a document of several page sizes, the largest width and height count.
+pub fn booklet_spread_is_landscape(doc: &Document, space_between: f64) -> bool {
     let (mut pw, mut ph) = (0.0f64, 0.0f64);
     for page in doc.spreads.iter().flat_map(|s| &s.pages) {
         pw = pw.max(page.width);
