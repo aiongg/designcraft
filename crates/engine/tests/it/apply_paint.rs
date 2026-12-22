@@ -184,6 +184,12 @@ fn only_a_greyscale_image_inside_its_frame_takes_a_colour() {
     assert_eq!(undo_len(&s), undo + 1);
     s.execute("object.fill", &json!({"ids": [grey.0], "content": true, "swatch": "[None]"})).unwrap();
     assert!(image_fill(&s, grey).is_none(), "[None] takes the colour off");
+    // The special swatches and a spot colour are colours like any other.
+    s.execute("swatch.create", &json!({"name": "Spot", "color": "#c02010", "spot": true})).unwrap();
+    for name in ["[Paper]", "[Registration]", "[Black]", "Spot"] {
+        s.execute("object.fill", &json!({"ids": [grey.0], "content": true, "swatch": name})).unwrap();
+        assert_eq!(image_fill(&s, grey).swatch, name);
+    }
 }
 
 /// A swatch named `from` another document means that document's swatch wherever the paint lands (an
@@ -264,4 +270,137 @@ fn a_swatch_two_stops_bring_from_another_document_comes_in_once() {
     assert_eq!((names[0], names[1]), (names[2], Some("Brand")));
     assert_ne!(names[0], names[1]);
     assert_eq!(listed(&s), before + 1, "one swatch came in");
+}
+
+/// The same clashing swatch dropped again comes in no second time, and a drop that changes nothing
+/// leaves no undo step.
+#[test]
+fn a_clashing_swatch_dropped_again_from_another_document_is_reused() {
+    let mut s = session();
+    s.execute("swatch.create", &json!({"name": "Brand", "color": "#1020c0"})).unwrap();
+    let from = s.doc().unwrap();
+    let key = json!([from.uid, from.identity_epoch]);
+    s.execute("file.new", &json!({})).unwrap();
+    s.execute("swatch.create", &json!({"name": "Brand", "color": "#c02010"})).unwrap();
+    let a = frame(&mut s, json!({"rect": [10, 10, 60, 60], "content": "unassigned"}));
+    let b = frame(&mut s, json!({"rect": [80, 10, 130, 60], "content": "unassigned"}));
+    let drop = |s: &mut Session, id: u64| {
+        s.execute("object.applyPaint", &json!({"to": id, "slot": "fill", "paint": {"swatch": "Brand", "from": key}})).unwrap()
+    };
+    let first = drop(&mut s, a)["swatch"].clone();
+    let count = s.doc().unwrap().doc.swatches.len();
+    assert_eq!(drop(&mut s, b)["swatch"], first);
+    assert_eq!(s.doc().unwrap().doc.swatches.len(), count);
+    let undo = undo_len(&s);
+    assert_eq!(drop(&mut s, a)["changed"], 0);
+    assert_eq!(undo_len(&s), undo);
+}
+
+/// A gradient of another document whose swatch is gone there is applied by the stops given with it.
+/// Those name that document's swatches too, never this one's of the same name.
+#[test]
+fn a_gradient_whose_swatch_is_gone_from_its_document_is_applied_by_its_stops() {
+    let mut s = session();
+    s.execute("swatch.create", &json!({"name": "Brand", "color": "#1020c0"})).unwrap();
+    let from = s.doc().unwrap();
+    let (key, source) = (json!([from.uid, from.identity_epoch]), from.doc.clone());
+    s.execute("file.new", &json!({})).unwrap();
+    s.execute("swatch.create", &json!({"name": "Brand", "color": "#c02010"})).unwrap();
+    s.execute("swatch.create", &json!({"name": "Deleted", "color": "#c0c0c0"})).unwrap();
+    let id = frame(&mut s, json!({"rect": [10, 10, 60, 60], "content": "unassigned"}));
+    let stop = |at: u32, name: &str| json!({"location": at, "swatch": name, "color": "#1020c0", "from": key});
+    let gradient = json!({"kind": "linear", "stops": [stop(0, "Brand"), stop(100, "Deleted")]});
+    let paint = json!({"swatch": "Deleted", "from": key, "gradient": gradient});
+    s.execute("object.applyPaint", &json!({"to": id, "slot": "fill", "paint": paint})).unwrap();
+    let d = &s.doc().unwrap().doc;
+    let applied = designcraft_color::swatch::resolve_gradient(&d.swatches, &d.item(ItemId(id)).unwrap().fill.swatch).unwrap();
+    let brought = d.swatch(applied.stops[0].swatch.as_deref().unwrap()).unwrap();
+    assert!(brought.same_definition(source.swatch("Brand").unwrap()));
+    assert_eq!(applied.stops[1].swatch, None, "a plain colour, not this document's swatch");
+}
+
+/// Default takes the colour off an image selected inside its frame, and Swap isn't for it; the frame
+/// stays as it is. Beside another object, that object changes and the result says why the image didn't.
+#[test]
+fn default_and_swap_leave_the_frame_of_a_selected_image_alone() {
+    let mut s = session();
+    let grey = place(&mut s, "grey.png", &png(image::ExtendedColorType::L8, &[0, 80, 160, 255]));
+    let other = ItemId(frame(&mut s, json!({"rect": [200, 10, 260, 60], "content": "unassigned"})));
+    s.execute("object.fill", &json!({"ids": [grey.0, other.0], "swatch": CYAN})).unwrap();
+    s.execute("object.fill", &json!({"ids": [grey.0], "content": true, "swatch": "[Black]"})).unwrap();
+    let look = |s: &Session, id| s.doc().unwrap().doc.item(id).map(|i| (i.fill.clone(), i.stroke.clone())).unwrap();
+    let image_fill = |s: &Session| s.doc().unwrap().doc.item(grey).unwrap().graphic().unwrap().fill.clone();
+    let framed = look(&s, grey);
+
+    s.execute("selection.set", &json!({"ids": [grey.0], "content": true})).unwrap();
+    let before = s.doc().unwrap().doc.clone();
+    s.execute("object.swapFillStroke", &json!({})).unwrap_err();
+    assert_eq!(s.doc().unwrap().doc, before);
+    s.execute("object.defaultFillStroke", &json!({})).unwrap();
+    assert!(image_fill(&s).is_none());
+    let undo = undo_len(&s);
+    assert_eq!(s.execute("object.defaultFillStroke", &json!({})).unwrap()["changed"], 0);
+    assert_eq!(undo_len(&s), undo, "nothing left to clear");
+
+    s.execute("selection.set", &json!({"ids": [grey.0, other.0], "content": true})).unwrap();
+    let plain = look(&s, other);
+    let r = s.execute("object.swapFillStroke", &json!({})).unwrap();
+    assert_eq!(r["changed"], 1);
+    assert!(r["refusal"].is_string(), "{r}");
+    assert_ne!(look(&s, other), plain);
+    assert_eq!(look(&s, grey), framed, "the frame stays through all of it");
+}
+
+/// Every colour command reads its targets alike: `ids` with `anchored` is refused, null is left out,
+/// and an anchored object in a locked frame is refused however it is named.
+#[test]
+fn colour_commands_agree_on_what_they_are_given() {
+    let (mut s, host, found) = hosts();
+    let (id, sel) = found[0];
+    let anchored = json!({"story": sel.story.0, "index": sel.index});
+    let commands = [
+        ("object.fill", json!({"swatch": CYAN})),
+        ("object.stroke", json!({"swatch": CYAN})),
+        ("object.color", json!({"color": "#336699"})),
+        ("object.gradient", json!({"angle": 30})),
+        ("object.swapFillStroke", json!({})),
+        ("object.defaultFillStroke", json!({})),
+    ];
+    let with = |params: &Value, more: Value| {
+        let mut params = params.clone();
+        params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        params
+    };
+    s.execute("selection.set", &json!({"ids": [host.0]})).unwrap();
+    for (cmd, params) in &commands {
+        let before = s.doc().unwrap().doc.clone();
+        s.execute(cmd, &with(params, json!({"ids": [host.0], "anchored": anchored}))).unwrap_err();
+        assert_eq!(s.doc().unwrap().doc, before, "{cmd}: ids and anchored");
+        s.execute(cmd, &with(params, json!({"ids": null, "anchored": null}))).unwrap();
+        assert_ne!(s.doc().unwrap().doc.item(host), before.item(host), "{cmd}: null is the selection");
+    }
+    s.execute("text.select", &json!({"story": sel.story.0, "anchor": 0, "focus": 3})).unwrap();
+    let frame = s.doc().unwrap().doc.item(host).cloned();
+    s.execute("object.color", &json!({"color": "#123456", "anchored": null})).unwrap();
+    assert_eq!(s.doc().unwrap().doc.item(host).cloned(), frame, "the selected text, not its frame");
+    assert!(s.doc().unwrap().doc.story(sel.story).unwrap().runs().any(|(_, f)| f.over.fill.is_some()));
+
+    s.execute("anchored.select", &json!({"story": sel.story.0, "index": sel.index})).unwrap();
+    s.edit(|d, _| {
+        d.item_mut(host).unwrap().locked = true;
+        Ok(())
+    })
+    .unwrap();
+    for (cmd, params) in &commands {
+        for named in [json!({}), json!({"anchored": anchored}), json!({"ids": [id.0]})] {
+            // Swap and Default name objects by `ids` only.
+            if named.get("anchored").is_some() && params == &json!({}) {
+                continue;
+            }
+            let before = s.doc().unwrap().doc.clone();
+            let e = s.execute(cmd, &with(params, named.clone())).unwrap_err();
+            assert_eq!(e.to_string(), "That object is locked", "{cmd} {named}");
+            assert_eq!(s.doc().unwrap().doc, before, "{cmd} {named}");
+        }
+    }
 }

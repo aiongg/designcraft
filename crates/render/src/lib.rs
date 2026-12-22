@@ -24,6 +24,7 @@ pub use vello_cpu;
 
 mod blendspace;
 mod colorize;
+pub use colorize::takes_swatch;
 pub mod damage;
 mod fx;
 pub mod glyphs;

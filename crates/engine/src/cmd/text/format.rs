@@ -14,7 +14,7 @@ pub(super) fn pick_up_format(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
     let sel = st.selection.text.ok_or_else(|| bad(ID, "select the text to format"))?;
     let src = st.doc.text_story(sid, cell).ok_or(designcraft_doc::DocError::NoStory(sid))?;
-    let chars = src.char_format_at(at).clone();
+    let chars = src.char_format_of(at).clone();
     let para = src.paras.get(src.para_at(at)).cloned().ok_or(designcraft_doc::DocError::NoStory(sid))?;
     let (a, e) = (sel.anchor.min(sel.focus), sel.anchor.max(sel.focus));
     s.typing_format = None;

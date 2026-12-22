@@ -1,4 +1,4 @@
-use super::color::{check_text_nesting, edited_gradient, gradient_param};
+use super::color::{check_text_nesting, edited_gradient, gradient_here};
 use super::swatch_tint::{self, Source};
 use super::{Result, Session, Styles, Swatch, SwatchValue, Value, bad, json, str_param};
 
@@ -36,7 +36,7 @@ pub(super) fn create_swatch(s: &mut Session, p: &Value) -> Result<Value> {
 /// swatch dragged onto the Gradient panel's stop) or a colour.
 fn create_gradient_swatch(s: &mut Session, p: &Value, g: &Value) -> Result<Value> {
     const ID: &str = "swatch.create";
-    let gradient = gradient_param(&s.doc()?.doc, g, ID)?;
+    let gradient = gradient_here(&s.doc()?.doc, g, ID)?;
     let name = str_param(p, "name").unwrap_or("New Gradient Swatch").to_string();
     s.edit(|d, _| {
         let name = Styles::unique_name(|n| d.swatch(n).is_some(), &name);

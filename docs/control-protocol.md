@@ -48,7 +48,7 @@ are not checked; the package it writes is), as is input it queues that would, an
 | `engine.commands` | — | Every command: id, label, menu path, shortcut, params doc, enabled |
 | `document.inspect` | — | Pages, spreads, items, stories (overset), styles, swatches, selection |
 | `document.hit` (through `engine.execute`) | `{at: [x, y], spread?, tolerance?, printing?}` | The object and slot a colour dropped at a spread point lands on: `{target, id, slot: "fill"\|"stroke", anchored}`, `{target: null}` over no object, or `{target: null, refused: "locked", id}`. An object anchored in text comes before the frame around it; its `target` is `{story, index, id}`, with `table, row, col` in a table cell or `note` in a footnote |
-| `object.applyPaint` (through `engine.execute`) | `{to, slot, paint: {swatch?, from?\|color?\|gradient?, angle?, tint?}}` | What that drop does: `to` is an object id or the `target` of `document.hit`. A `swatch` of another open document is named with `from` (its index or `[uid, epoch]`) and is brought in with the paint, as a gradient stop's is in `object.gradient`. One undo step (none when nothing changes); the selection stays; a locked object is refused. `object.fill`, `object.stroke` and `object.color` name one anchored object as `anchored`, and colour the image inside a frame with `content: true` (greyscale and bitmap images, fill only) |
+| `object.applyPaint` (through `engine.execute`) | `{to, slot, paint: {swatch?, from?\|color?\|gradient?, angle?, tint?}}` | What that drop does: `to` is an object id or the `target` of `document.hit`. A `swatch` of another open document is named with `from` (its index or `[uid, epoch]`) and is brought in with the paint, as a gradient stop's is in `object.gradient`. One undo step (none when nothing changes); the selection stays; a locked object is refused. `object.fill`, `object.stroke` and `object.color` name one anchored object as `anchored`, and colour the image inside a frame with `content: true` (greyscale and bitmap images, fill only); give `ids` or `anchored`, not both. When images beside other objects take nothing, the result's `refusal` says why |
 | `object.levels` (through `engine.execute`) | `{ids?, content?}` | Transparency per level of the named or selected objects (with the Type tool and no `ids`: the frames showing the text): `{count, available, levels}`. `available` lists the levels every target has, in Effects panel order (`object`, `stroke`, `fill`, `text`; `graphic` alone for a Direct Selection of a placed graphic). `levels` has one entry per level any target has: `{level, opacity, blend, effects, mixed: {opacity, blend, effects}}`, where `effects` names the effects turned on (`dropShadow`, `innerGlow`, …) and a value the targets differ in is `null` with its `mixed` flag true. `content` stands for the Direct Selection of the graphic (default: the selection's). `object.opacity`, `object.effects`, the single-effect commands and `object.clearEffects` take `level` to edit one |
 | `ui.inspect` | — | Tool, UI state, view (zoom/origin), canvas rect, panel layout (`docking`), perf, Separations Preview (`separations`: plate, hidden and shown plates, ink limit, each separated spread's plates), interface theme (`appearance`: the `window.appearance` report), list panel selections (`listSelections`: `paragraphStyles`, `characterStyles`, `objectStyles`, `swatches` as names and `layers` as layer ids, each the active document's selected rows in the order they were picked; empty arrays when none), the Swatches panel's view (`swatchesView`: `size` `name`, `smallName`, `smallSwatch` or `largeSwatch` and `filter` `all`, `color` or `gradient`; `swatches.view` changes them) and the rows it lists under that filter for the active document, whether or not the panel is open (`swatchRows`: `key` the swatch's or colour group's name, `group` the group a swatch stands in, `kind` `none`, `registration`, `paper`, `black`, `process`, `spot`, `tint`, `linearGradient`, `radialGradient` or `group`, `mode` `cmyk`, `lab`, `rgb`, `gray` or null, `selected`; a folded group lists its own row only), the Control panel's mode (`controlBar.mode`: `page`, `text`, `table` or `object`) |
 | `ui.docking` | — | The panel layout in use, the focused panel and the docking hit rects (see Shared panel docking) |
@@ -156,6 +156,23 @@ point, `object` otherwise. `window.controlBarMode {mode}` picks among them:
 | `character`, `paragraph` | The text controls with A or ¶ (`"character"` or `"paragraph"`). Inside a table the text controls stay chosen while the selection stays in that table |
 | `table` | The Table Formatting Controls while the insertion point or a cell selection is in a table: `{mode: "table"}`, held while the selection stays in that table. Outside a table it is an error and nothing changes |
 | none | Toggles A and ¶ |
+
+## Eyedropper
+
+The Eyedropper's clicks are engine commands (`engine.execute`), so it works without the window. What it holds belongs to
+the session: it stays from command to command and when `file.activate` changes the document, and is never saved.
+
+| Command | Does |
+|---|---|
+| `tool.eyedropperSettings {set?, reset?}` | Which attributes are copied; returns them all as `{<attribute>: bool}` |
+| `eyedropper.pickUp {from?, …}` | Loads the attributes of an object, a text or a placed graphic, in any open document (`doc`), and applies them to the selection when it was empty (`apply` says otherwise) |
+| `eyedropper.apply {to?, …}` | Gives them to objects, a paragraph, the text between two points, or the selection; `applied` counts what changed |
+| `eyedropper.state` | `{loaded, source: {doc, kind}, object, text, colour}`: what it holds, by attribute name |
+| `eyedropper.clear` | Empties it |
+
+`shift` limits a call to the colour of `target` (`fill` or `stroke`), or for type to paragraph attributes, as the Shift
+key does on the canvas. The options dialog, the cursors and the drag over text need the window; `to: {frame, point, end}`
+formats what a drag would.
 
 ## Shared panel docking
 
