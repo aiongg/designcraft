@@ -1320,6 +1320,9 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         }
         "app.assignProfiles" => crate::dialogs::colormgmt_forms::open_assign_profiles(app),
         "app.imageColorSettings" => crate::dialogs::colormgmt_forms::open_image_color_settings(app),
+        "app.overrideParentItem" => crate::panels::pages::override_one(app, p),
+        "app.removeSelectedOverrides" => crate::panels::pages::on_selected_overrides(app, false),
+        "app.detachSelectedOverrides" => crate::panels::pages::on_selected_overrides(app, true),
         "app.inkManager" => crate::ink_manager::open(app),
         "view.separations" => separations_view(app, p),
         "view.firstPage" | "view.previousPage" | "view.nextPage" | "view.lastPage" => {

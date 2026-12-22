@@ -518,6 +518,14 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ),
     ("app.colorSettings", "Color Settings…", None, "{} — the working spaces, intent and black-point compensation"),
     ("app.assignProfiles", "Assign Profiles…", None, "{} — tag the document with RGB and CMYK profiles and intents"),
+    (
+        "app.overrideParentItem",
+        "Override Parent Item",
+        None,
+        "{page? (0-based), id?: parent item} → {ids} — an editable copy of the parent item on the page; without both, of the one the canvas menu was opened on",
+    ),
+    ("app.removeSelectedOverrides", "Remove Selected Override from Parent", None, "{} → {removed} — deletes the selected local overrides; the parent items show again"),
+    ("app.detachSelectedOverrides", "Detach Selection from Parent", None, "{} → {detached} — the selected local overrides become ordinary objects"),
     ("app.imageColorSettings", "Image Color Settings…", None, "{} — source profile and rendering intent of the selected placed images"),
     ("app.inkManager", "Ink Manager…", None, "{} — open the Ink Manager: each ink's plate output, neutral density and conversion to process"),
     (

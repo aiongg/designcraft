@@ -52,13 +52,13 @@ impl ParentAct {
 }
 
 /// `one` for a count of 1, else `many` with the count for its `{n}`.
-fn counted(app: &DesignApp, n: usize, one: &str, many: &str) -> String {
+pub(super) fn counted(app: &DesignApp, n: usize, one: &str, many: &str) -> String {
     let text = if n == 1 { one } else { many };
     crate::i18n::tr(&app.ui.language, text).replace("{n}", &n.to_string())
 }
 
 /// The number `key` of a command's result.
-fn number(result: &Value, key: &str) -> usize {
+pub(super) fn number(result: &Value, key: &str) -> usize {
     result.get(key).and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()).unwrap_or(0)
 }
 

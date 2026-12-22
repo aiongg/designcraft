@@ -131,6 +131,25 @@ pub enum Action {
     Handled,
 }
 
+/// The frontmost parent item showing (not yet overridden) on the document page under canvas point
+/// `p`, picked as a selection click does (see [`designcraft_doc::edit_pick`]): (absolute page, parent
+/// item). Locked items and those on locked layers count when `locked` is set.
+pub fn parent_item_at(doc: &Document, layout: &CanvasLayout, p: Point, tol: f64, locked: bool) -> Option<(usize, ItemId)> {
+    let (SpreadRef::Doc(si), sp) = layout.spread_at(p)? else { return None };
+    let pi = doc.spreads.get(si)?.page_at_x(sp.x)?;
+    // What the renderer draws on this page, in its order: by layer, then the parent's bases
+    // before the parent. The last hit is the topmost.
+    let mut shown = doc.shown_parent_items(SpreadRef::Doc(si), pi);
+    shown.sort_by_key(|s| doc.layer_rank(s.item.layer));
+    let hit = shown.into_iter().rev().find(|s| {
+        let layer = doc.layer(s.item.layer);
+        let reachable = locked || (!s.item.locked && !layer.is_some_and(|l| l.locked));
+        let at = sp - Vec2::new(s.dx, 0.0);
+        reachable && !s.item.hidden && !layer.is_some_and(|l| !l.visible) && designcraft_doc::edit_pick(s.item, at, tol)
+    })?;
+    Some((doc.first_page_of_spread(si) + pi, hit.item.id))
+}
+
 /// Which snap categories are on, and the snap zone in screen pixels.
 ///
 /// Each flag is its own view switch, not one combined mode.
@@ -293,27 +312,10 @@ impl ToolContext<'_> {
     }
 
     /// The parent item showing (not yet overridden) on the document page under `p` that a
-    /// selection click picks (see [`designcraft_doc::edit_pick`]): (absolute page, parent item).
-    /// The item may refuse overrides ([`Item::allow_override`]).
+    /// selection click picks ([`parent_item_at`]): (absolute page, parent item). The item may refuse
+    /// overrides ([`Item::allow_override`]).
     pub fn hit_parent_on_page(&self, p: Point) -> Option<(usize, ItemId)> {
-        let (SpreadRef::Doc(si), sp) = self.layout.spread_at(p)? else { return None };
-        let spread = self.doc.spreads.get(si)?;
-        let pi = spread.page_at_x(sp.x)?;
-        let page = self.doc.first_page_of_spread(si) + pi;
-        // What the renderer draws on this page, in its order: by layer, then the parent's bases
-        // before the parent. The last hit is the topmost.
-        let mut shown = self.doc.shown_parent_items(SpreadRef::Doc(si), pi);
-        shown.sort_by_key(|s| self.doc.layer_rank(s.item.layer));
-        shown
-            .into_iter()
-            .rev()
-            .find(|s| {
-                let it = s.item;
-                let layer = self.doc.layer(it.layer);
-                let at = sp - designcraft_geom::Vec2::new(s.dx, 0.0);
-                !it.locked && !it.hidden && !layer.is_some_and(|l| !l.visible || l.locked) && designcraft_doc::edit_pick(it, at, self.tol(4.0))
-            })
-            .map(|s| (page, s.item.id))
+        parent_item_at(self.doc, self.layout, p, self.tol(4.0), false)
     }
 
     /// Spread-space → canvas transform of the spread holding item `id`; `None` when the canvas

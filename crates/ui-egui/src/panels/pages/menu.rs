@@ -43,14 +43,9 @@ pub(super) enum Act {
     DeletePages(Vec<usize>),
     /// The parents' own commands, and those that make parents or hide their items.
     Parent(ParentAct),
-    /// Allow Parent Item Overrides on Selection.
+    /// Which parent items pages may override, and what becomes of the overrides.
     Override(OverrideAct),
     ApplyParent(Vec<usize>),
-    /// A command on a page's parent items: Override All, Remove All Local Overrides, Detach All.
-    PageCommand {
-        id: &'static str,
-        page: usize,
-    },
     CreateAlternate(usize),
     DuplicateAlternate(usize),
     AlternateOptions(usize),
@@ -103,9 +98,6 @@ impl Act {
             Act::Override(act) => act.run(app),
             Act::ApplyParent(pages) => {
                 crate::dialogs::open_apply_parent(app, &pages);
-            }
-            Act::PageCommand { id, page } => {
-                let _ = app.run(id, json!({"page": page}));
             }
             Act::CreateAlternate(k) => open_create_alternate(app, doc, layouts, k),
             Act::DuplicateAlternate(k) => {
@@ -414,15 +406,7 @@ pub(super) fn page_entries(
     parents.push(MenuEntry::item(tr("Select Unused Parents"), Act::Parent(ParentAct::SelectUnused)));
     parents.push(items_entry(lang, doc, target.clone()));
     parents.push(MenuEntry::Sep);
-    parents.extend(override_acts::entries(app, doc));
-    parents.extend(
-        [
-            ("layout.overrideParentItems", "Override All Parent Page Items"),
-            ("layout.removeOverrides", "Remove All Local Overrides"),
-            ("layout.detachAll", "Detach All Objects from Parent"),
-        ]
-        .map(|(id, label)| MenuEntry::item(tr(label), Act::PageCommand { id, page: abs })),
-    );
+    parents.extend(override_acts::entries(app, doc, &target_pages));
     entries.push(MenuEntry::Sub { label: tr("Parent Pages"), enabled: true, items: parents });
     entries.push(MenuEntry::Sep);
     let layout = layout_index(layouts, abs);

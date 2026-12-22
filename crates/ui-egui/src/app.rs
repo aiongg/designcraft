@@ -159,6 +159,7 @@ impl DesignApp {
             story_editor: None,
             story_editor_view: Default::default(),
             spelling_context: None,
+            parent_item_context: None,
             control_rx: None,
             #[cfg(not(target_arch = "wasm32"))]
             agents: None,

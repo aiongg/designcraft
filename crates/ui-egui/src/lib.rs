@@ -308,6 +308,8 @@ pub struct DesignApp {
     pub story_editor_view: story_editor::EditorView,
     /// The spelling section of the text context menu, worked out at the right-click.
     pub spelling_context: Option<menus::SpellingContext>,
+    /// The parent item the canvas menu was opened on: the page (from 0) it shows on, and its id.
+    pub(crate) parent_item_context: Option<(usize, designcraft_doc::ItemId)>,
     control_rx: Option<Receiver<ControlRequest>>,
     /// Agents in the open window through the ArtCraft Launcher's switch ([`agents::Agents`]).
     #[cfg(not(target_arch = "wasm32"))]

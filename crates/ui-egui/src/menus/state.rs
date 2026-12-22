@@ -46,6 +46,12 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if id == "links.relinkExtensionDialog" {
         return Some(!cfg!(target_arch = "wasm32") && app.services.open_async.is_none() && app.session.active().is_some());
     }
+    if id == "app.overrideParentItem" {
+        return Some(app.parent_item_context.is_some());
+    }
+    if matches!(id, "app.removeSelectedOverrides" | "app.detachSelectedOverrides") {
+        return Some(!crate::panels::pages::selected_overrides(app).is_empty());
+    }
     // The Control panel is drawn only over a document, and not in Presentation mode.
     if id == "window.controlBarFocus" {
         return Some(app.session.active().is_some() && app.ui.screen_mode != crate::ScreenMode::Presentation);
