@@ -536,6 +536,9 @@ const NOT_SEARCHED: &[&str] = &[
     "view.zoom",
     // Without a size or a filter it changes nothing.
     "swatches.view",
+    // The stop to select on the Gradient panel's ramp, and the swatch it takes.
+    "app.gradientStop",
+    "app.gradientStopSwatch",
     // Where to pin the Contextual Task Bar.
     "window.taskBarPin",
     // Shared docking commands DesignCraft doesn't provide, those that need a panel or a name,
