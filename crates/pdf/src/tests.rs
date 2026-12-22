@@ -3303,7 +3303,7 @@ fn exports_name_the_placed_inks_the_ink_settings_do_not_reach() {
         place(&mut d, placed.clone(), (10, 10));
         for asset in d.assets.values_mut() {
             std::sync::Arc::make_mut(asset).spots =
-                inks.iter().map(|name| designcraft_doc::PlacedSpot { name: name.clone(), color: gold }).collect();
+                inks.iter().map(|name| designcraft_doc::PlacedSpot { name: name.clone(), color: designcraft_doc::SpotColor::Cmyk([0.0, 0.2, 0.6, 0.1]) }).collect();
         }
         d
     };
