@@ -712,6 +712,7 @@ mod tests {
             include_prefix: false,
             marker: String::new(),
             layout: Some("Back".into()),
+            layout_text: None,
         });
         let (si, b) = {
             let d = &facing.active().unwrap().doc;

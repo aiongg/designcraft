@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use designcraft_doc::{AnchorPosition, AnchoredObject, CharAttrs, Document, ItemId, Kerning, Page, PageLabel, ParaFormat, Spread, Story, StoryId, Table};
+use designcraft_doc::{
+    AnchorPosition, AnchoredObject, CharAttrs, Document, ItemId, Kerning, LayoutText, Page, PageLabel, ParaFormat, Spread, Story, StoryId, StyleKind,
+    Table,
+};
 use serde_json::{Value, json};
 
 use crate::Session;
@@ -299,6 +302,7 @@ fn bad_parameters_are_refused_before_anything_changes() {
         (json!({"from": "Nope"}), "no layout"),
         (json!({"from": 7}), "no layout"),
         (json!({"linkStories": "yes"}), "`linkStories`: true or false"),
+        (json!({"copyTextStyles": "no"}), "`copyTextStyles`: true or false"),
         (json!({"smartTextReflow": 1}), "`smartTextReflow`: true or false"),
     ] {
         let mut p = json!({"name": "New", "width": 300, "height": 200, "fromName": "Renamed"});
@@ -371,4 +375,175 @@ fn smart_text_reflow_takes_line_fitting_out_of_the_copy_only() {
     let d = doc(&s);
     d.check().unwrap();
     assert_eq!(d.story(sid), Some(&source), "the source keeps its line breaks, hyphens and kerning");
+}
+
+/// Styles "Body", "Head" (based on Body, next style Body) and "Heads/Sub" (based on Head, with "Emph" as a nested and a drop
+/// cap style), the character style "Emph", and a text in all of them and in a built-in style, with a footnote, a table
+/// cell and an anchored frame in Body.
+fn styled(s: &mut Session) -> StoryId {
+    run(s, "style.character.create", json!({"name": "Emph", "chars": {"fontStyle": "Italic"}}));
+    run(s, "style.paragraph.create", json!({"name": "Body", "chars": {"size": 10}, "shortcut": "Cmd+Alt+1"}));
+    run(s, "style.paragraph.create", json!({"name": "Head", "basedOn": "Body", "nextStyle": "Body", "chars": {"size": 20}}));
+    run(s, "style.paragraph.create", json!({"name": "Heads/Sub", "basedOn": "Head", "para": {"dropCapStyle": "Emph"}}));
+    let sid = fitted(s);
+    s.edit(|d, _| {
+        let anchored = d.story(sid).unwrap().objects[0].item.text_frame().unwrap().story;
+        d.story_mut(anchored).unwrap().paras[0].style = "Body".into();
+        let st = d.story_mut(sid).unwrap();
+        st.insert(0, "Head\nSub\nBuilt in\n");
+        for (para, style) in ["Head", "Heads/Sub", "[Basic Paragraph]", "Body"].into_iter().enumerate() {
+            st.paras[para].style = style.into();
+        }
+        st.paras[3].para.number_char_style = Some("Emph".into());
+        let at = st.text.find("bold").unwrap();
+        st.format_chars(at..at + 4, |f| f.style = "Emph".into());
+        Arc::make_mut(&mut st.notes[0]).text.paras[0].style = "Body".into();
+        for table in st.tables.values_mut() {
+            Arc::make_mut(table).cells[0].text.paras[0].style = "Body".into();
+        }
+        Ok(())
+    })
+    .unwrap();
+    sid
+}
+
+/// The paragraph and character styles of story `sid`, with its notes, cells and anchored frames, each once.
+fn styles_of(d: &Document, sid: StoryId) -> Vec<String> {
+    let st = d.story(sid).unwrap();
+    let mut out = Vec::new();
+    st.for_each_text(&mut |t| {
+        out.extend(t.paras.iter().map(|p| p.style.clone()));
+        out.extend(t.paras.iter().filter_map(|p| p.para.number_char_style.clone()));
+        out.extend(t.chars.iter().map(|r| r.format.style.clone()));
+    });
+    for o in &st.objects {
+        out.extend(styles_of(d, o.item.text_frame().unwrap().story));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[test]
+fn copied_text_styles_make_a_group_that_only_the_new_layout_uses() {
+    let mut s = session(1);
+    let sid = styled(&mut s);
+    let source = doc(&s).story(sid).unwrap().clone();
+    let undo = s.doc().unwrap().history.undo.len();
+    let r = created(&mut s, json!({"name": "Phone V", "width": 390, "height": 844, "copyTextStyles": true}));
+    assert_eq!(r["copiedStyles"], 4, "{r}");
+    assert_eq!(s.doc().unwrap().history.undo.len(), undo + 1);
+    let copy = copy_of(&s, sid).id;
+    let d = doc(&s);
+    d.check().unwrap();
+    assert_eq!(styles_of(d, copy), ["Phone V/Body", "Phone V/Emph", "Phone V/Head", "Phone V/Heads/Sub", "[Basic Paragraph]", "[None]"]);
+    assert_eq!(d.story(sid), Some(&source));
+    let head = d.styles.para("Phone V/Head").unwrap();
+    assert_eq!((head.based_on.as_deref(), head.next_style.as_deref()), (Some("Phone V/Body"), Some("Phone V/Body")));
+    let sub = d.styles.para("Phone V/Heads/Sub").unwrap();
+    assert_eq!((sub.based_on.as_deref(), sub.para.drop_cap_style.as_deref()), (Some("Phone V/Head"), Some("Phone V/Emph")));
+    assert!(d.styles.para("Phone V/Body").unwrap().shortcut.is_empty(), "a chord belongs to one style");
+    assert_eq!(d.styles.para("Head").unwrap().based_on.as_deref(), Some("Body"));
+
+    // Neither side's styles change the other's text.
+    let size = |s: &Session, name: &str| doc(s).styles.resolve_para_style(name).1.size;
+    run(&mut s, "style.paragraph.edit", json!({"name": "Phone V/Head", "chars": {"size": 30}}));
+    run(&mut s, "style.paragraph.edit", json!({"name": "Body", "chars": {"size": 11}}));
+    assert_eq!([size(&s, "Head"), size(&s, "Phone V/Head"), size(&s, "Body"), size(&s, "Phone V/Body")], [20.0, 30.0, 11.0, 10.0]);
+
+    // Another layout doesn't copy the styles that belong to the first one.
+    let r = created(&mut s, json!({"name": "Phone V", "width": 844, "height": 390, "copyTextStyles": true, "linkStories": false}));
+    assert_eq!((&r["layout"], &r["copiedStyles"]), (&json!("Phone V 2"), &json!(4)));
+    assert!(doc(&s).styles.has(StyleKind::Paragraph, "Phone V 2/Heads/Sub"));
+    assert!(doc(&s).sections.last().unwrap().layout_text.is_none(), "nothing to update without links");
+    run(&mut s, "edit.undo", json!({}));
+    assert!(!doc(&s).styles.groups_of(StyleKind::Paragraph).contains(&"Phone V 2".to_string()));
+}
+
+/// Update Link, also after saving, keeps the layout's styles and reflow, for the text of an anchored frame too.
+#[test]
+fn update_link_keeps_the_styles_and_the_reflow_of_the_layout() {
+    let mut s = session(1);
+    let sid = styled(&mut s);
+    created(&mut s, json!({"name": "Phone V", "width": 390, "height": 844, "copyTextStyles": true, "smartTextReflow": true}));
+    let settings = LayoutText { style_group: Some("Phone V".into()), smart_reflow: true };
+    assert_eq!(doc(&s).sections.last().unwrap().layout_text, Some(settings));
+    run(&mut s, "style.paragraph.edit", json!({"name": "Phone V/Head", "chars": {"size": 30}}));
+
+    let bytes = run(&mut s, "file.serialize", json!({}));
+    let mut s = Session::new();
+    run(&mut s, "file.openBytes", json!({"name": "phone.designcraft", "base64": bytes["base64"]}));
+    // A style made since, based on another one made since; the group's Head was changed by hand.
+    run(&mut s, "style.paragraph.create", json!({"name": "Quote", "basedOn": "Body"}));
+    run(&mut s, "style.paragraph.create", json!({"name": "Long Quote", "basedOn": "Quote"}));
+    s.edit(|d, _| {
+        let st = d.story_mut(sid).unwrap();
+        st.insert(0, "Quo\u{AD}te\n");
+        st.paras[0].style = "Long Quote".into();
+        Ok(())
+    })
+    .unwrap();
+    let copy = copy_of(&s, sid);
+    let source = doc(&s).story(sid).unwrap().clone();
+    let anchored = source.objects[0].item.text_frame().unwrap().story;
+    let stories = doc(&s).stories.len();
+    assert_eq!(run(&mut s, "story.updateLink", json!({}))["updated"], 1);
+    let d = doc(&s);
+    d.check().unwrap();
+    let new = d.story(copy.id).unwrap();
+    assert_eq!(new.frames, copy.frames);
+    assert!(new.text.starts_with("Quote\nHead\n") && !new.text.contains(['\u{AD}', '\u{2028}']), "{:?}", new.text);
+    assert_eq!(all_text(d, copy.id)[..3], ["A note", "Ce ll", "In side"]);
+    let used = styles_of(d, copy.id);
+    assert!(used.iter().all(|name| name.starts_with("Phone V/") || name.starts_with('[')), "{used:?}");
+    let quote = d.styles.para("Phone V/Long Quote").expect("a style without a copy got one");
+    assert_eq!(quote.based_on.as_deref(), Some("Phone V/Quote"));
+    assert_eq!(d.styles.para("Phone V/Quote").unwrap().based_on.as_deref(), Some("Phone V/Body"));
+    assert_eq!(d.styles.para("Phone V/Head").unwrap().chars.size, Some(30.0), "a copy that is there stays as it is");
+    // The source keeps its text, and the anchored frame of the copy shows a linked story of its own.
+    assert_eq!(d.story(sid), Some(&source));
+    assert_eq!(all_text(d, anchored), ["In\u{2028}side"]);
+    assert_eq!(copy_of(&s, anchored).frames.len(), 1);
+    assert_eq!(doc(&s).stories.len(), stories, "the text the anchored frame showed before is gone");
+}
+
+#[test]
+fn the_style_group_follows_a_rename_and_is_not_made_again_once_deleted() {
+    let mut s = session(1);
+    let sid = styled(&mut s);
+    created(&mut s, json!({"name": "Phone/[V", "width": 390, "height": 844, "copyTextStyles": true}));
+    let group = |s: &Session| doc(s).sections.last().unwrap().layout_text.clone().unwrap().style_group.unwrap();
+    assert_eq!(group(&s), "Phone-[V", "a group name has no `/`");
+    run(&mut s, "style.group.rename", json!({"kind": "paragraph", "group": "Phone-[V", "to": "Small"}));
+    assert_eq!(group(&s), "Small");
+    let copy = copy_of(&s, sid).id;
+    run(&mut s, "story.updateLink", json!({"story": copy.0}));
+    assert!(styles_of(doc(&s), copy).contains(&"Small/Head".to_string()));
+
+    s.edit(|d, _| {
+        let st = d.styles_mut();
+        st.paragraph.retain(|p| !p.name.starts_with("Small/"));
+        st.character.retain(|c| !c.name.starts_with("Small/"));
+        st.groups.remove_tree(StyleKind::Paragraph, "Small");
+        st.groups.remove_tree(StyleKind::Character, "Small");
+        Ok(())
+    })
+    .unwrap();
+    run(&mut s, "story.updateLink", json!({"story": copy.0}));
+    assert!(styles_of(doc(&s), copy).contains(&"Head".to_string()));
+    assert!(doc(&s).styles.para("Small/Head").is_none());
+}
+
+#[test]
+fn a_layout_from_before_the_text_options_updates_its_text_as_it_is() {
+    let mut s = session(1);
+    let sid = styled(&mut s);
+    created(&mut s, json!({"width": 390, "height": 844}));
+    let section = serde_json::to_value(doc(&s).sections.last().unwrap()).unwrap();
+    assert_eq!(section.get("layoutText"), None, "not written when nothing is set");
+    let copy = copy_of(&s, sid).id;
+    run(&mut s, "story.updateLink", json!({"story": copy.0}));
+    assert_eq!(all_text(doc(&s), copy), all_text(doc(&s), sid));
+    assert_eq!(styles_of(doc(&s), copy), styles_of(doc(&s), sid));
+    doc(&s).check().unwrap();
 }

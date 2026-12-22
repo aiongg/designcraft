@@ -611,6 +611,20 @@ pub struct Section {
     /// A layout runs from its section to the next section that starts a layout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<String>,
+    /// What sets that layout's linked text apart from the text it copies, which Update Link does again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_text: Option<LayoutText>,
+}
+
+/// What Create Alternate Layout did to the text of a layout.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LayoutText {
+    /// The style group whose styles the text uses: a style "Body" is "{group}/Body" there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style_group: Option<String>,
+    /// Forced line breaks, discretionary hyphens and manual kerning are taken out.
+    pub smart_reflow: bool,
 }
 
 #[cfg(test)]

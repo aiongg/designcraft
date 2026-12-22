@@ -731,6 +731,7 @@ impl<'r> Importer<'r> {
                 marker: e.get("Marker").unwrap_or("").to_string(),
                 include_prefix: e.get("IncludeSectionPrefix") == Some("true"),
                 layout: starts_layout,
+                layout_text: None,
             });
         }
         if self.off_quarter_rotations > 0 {
@@ -749,6 +750,7 @@ impl<'r> Importer<'r> {
                     prefix: String::new(),
                     marker: String::new(),
                     layout: None,
+                    layout_text: None,
                     include_prefix: false,
                 },
             );

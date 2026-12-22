@@ -81,6 +81,7 @@ impl SectionEdit {
             prefix: String::new(),
             marker: String::new(),
             layout: None,
+            layout_text: None,
             include_prefix: false,
         });
         if let Some(n) = self.start_number {

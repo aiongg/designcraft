@@ -12,12 +12,13 @@ mod adapt;
 mod alternate;
 #[cfg(test)]
 mod alternate_tests;
+pub(in crate::cmd) mod layout_text;
 #[cfg(test)]
 mod model_tests;
 mod page_rule;
 #[cfg(test)]
 mod rule_tests;
-mod story_places;
+pub(in crate::cmd) mod story_places;
 
 pub(crate) use adapt::{Adaptation, Adapted};
 
@@ -72,7 +73,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Create Alternate Layout…",
             ["Layout"],
             None,
-            "{name, width?, height? (pt, 1 to 15552; needed without preset), preset?: a page size by name, as for layout.pageSize (wins over width and height), orientation?: portrait|landscape (turns the size when it has the other one), from?: source layout name|index (default: the first), fromName?: names the source layout, rule?: preserve (default: each copy keeps its page's rule)|off|scale|reCenter|guideBased|objectBased|controlledByParent (set on every copy before it is resized), linkStories?: bool (default true: each copied story is linked to the one it copies, see story.links), smartTextReflow?: bool (default false: takes forced line breaks, discretionary hyphens and manual kerning out of the copied text; a line break between two words becomes a space)} → {layout, firstPage, pages, size: [width, height] of the first page, linked: how many stories, reflowed: {lineBreaks, hyphens, kerning}: how many were taken out, adapted? (as for layout.pageSize)} — the source layout's pages copied after the last page at the new size (a layout of their own, its own column in the Pages panel), objects following the liquid rules; a story that runs over several pages is one story over the copies",
+            "{name, width?, height? (pt, 1 to 15552; needed without preset), preset?: a page size by name, as for layout.pageSize (wins over width and height), orientation?: portrait|landscape (turns the size when it has the other one), from?: source layout name|index (default: the first), fromName?: names the source layout, rule?: preserve (default: each copy keeps its page's rule)|off|scale|reCenter|guideBased|objectBased|controlledByParent (set on every copy before it is resized), linkStories?: bool (default true: each copied story is linked to the one it copies, see story.links), copyTextStyles?: bool (default false: the copied text uses copies of the paragraph and character styles, in a style group named after the layout), smartTextReflow?: bool (default false: takes forced line breaks, discretionary hyphens and manual kerning out of the copied text; a line break between two words becomes a space)} (Update Link of a story in the layout does both text options again) → {layout, firstPage, pages, size: [width, height] of the first page, linked: how many stories, copiedStyles: how many, reflowed: {lineBreaks, hyphens, kerning}: how many were taken out, adapted? (as for layout.pageSize)} — the source layout's pages copied after the last page at the new size (a layout of their own, its own column in the Pages panel), objects following the liquid rules; a story that runs over several pages is one story over the copies",
             has_doc,
             alternate::create
         ),
@@ -90,7 +91,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Duplicate Alternate Layout",
             ["Layout"],
             None,
-            "{layout: name|index, name?: (default \"<layout> copy\")} → {layout, firstPage, pages, size, linked, reflowed (as for layout.createAlternate)} — the layout's pages and objects copied at the same size, their stories linked to the ones they copy",
+            "{layout: name|index, name?: (default \"<layout> copy\")} → {layout, firstPage, pages, size, linked, copiedStyles, reflowed (as for layout.createAlternate)} — the layout's pages and objects copied at the same size, their stories linked to the ones they copy",
             has_doc,
             duplicate_alternate
         ),
@@ -157,6 +158,7 @@ fn section_at(d: &mut Document, start: usize) -> Option<&mut designcraft_doc::Se
             marker: String::new(),
             include_prefix: false,
             layout: None,
+            layout_text: None,
         });
         d.sections.sort_by_key(|x| x.start);
     }
@@ -172,7 +174,7 @@ fn duplicate_alternate(s: &mut crate::Session, p: &Value) -> Result<Value> {
         None => format!("{} copy", from.name.chars().take(95).collect::<String>()),
     };
     let rules = Adaptation::new(s.prefs.scale_strokes);
-    let new = NewLayout { name, size: None, rule: None, link: true, smart_reflow: false };
+    let new = NewLayout { name, size: None, rule: None, link: true, copy_styles: false, smart_reflow: false };
     s.edit(|d, _| copy_layout(ID, d, &from, &new, rules))
 }
 

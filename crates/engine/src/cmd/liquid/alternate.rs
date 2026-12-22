@@ -4,10 +4,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use designcraft_doc::build::PRESETS;
-use designcraft_doc::{Document, LayoutRange, LineFitting, LiquidRule, Orientation, Page, PageId, PageOwners, Section, SpreadRef, StoryId};
+use designcraft_doc::{Document, LayoutRange, LayoutText, LineFitting, LiquidRule, Orientation, Page, PageId, PageOwners, Section, SpreadRef, StoryId};
 use designcraft_geom::Vec2;
 use serde_json::{Value, json};
 
+use super::layout_text;
 use super::page_rule::rule_param;
 use super::story_places::StoryPlaces;
 use super::{Adaptation, layout_name, layout_param, section_at, unique_layout_name};
@@ -24,6 +25,8 @@ pub(super) struct NewLayout {
     pub rule: Option<LiquidRule>,
     /// Whether the copied stories are linked to the ones they copy.
     pub link: bool,
+    /// Whether the copied text uses copies of the text styles, in a style group named after the layout.
+    pub copy_styles: bool,
     /// Whether forced line breaks, discretionary hyphens and manual kerning are taken out of the copied text.
     pub smart_reflow: bool,
 }
@@ -43,6 +46,7 @@ pub(super) fn create(s: &mut Session, p: &Value) -> Result<Value> {
         size: Some(oriented(size_param(p)?, orientation_param(p)?)),
         rule: rule_choice(p)?,
         link: flag(p, "linkStories", true)?,
+        copy_styles: flag(p, "copyTextStyles", false)?,
         smart_reflow: flag(p, "smartTextReflow", false)?,
     };
     let from_name = str_param(p, "fromName").map(|v| layout_name(ID, v)).transpose()?;
@@ -146,7 +150,8 @@ fn flag(p: &Value, key: &str, default: bool) -> Result<bool> {
 }
 
 /// Copy the pages of layout `from` after the last page as the layout `new`, in one operation: a story that runs over
-/// several of them is one story that runs over the copies. → {layout, firstPage, pages, size, linked, reflowed}
+/// several of them is one story that runs over the copies. → {layout, firstPage, pages, size, linked,
+/// copiedStyles, reflowed}
 pub(super) fn copy_layout(id: &str, d: &mut Document, from: &LayoutRange, new: &NewLayout, mut rules: Adaptation) -> Result<Value> {
     if from.start >= from.end || from.end > d.page_count() {
         return Err(bad(id, format!("layout {} has no pages", from.name)));
@@ -159,10 +164,7 @@ pub(super) fn copy_layout(id: &str, d: &mut Document, from: &LayoutRange, new: &
     set_up_pages(d, &src, &copies, new.rule);
     let stories = copy_objects(d, &src, &copies, &mut owners)?;
     let linked = link_copies(d, &src, &stories, new.link);
-    let mut reflowed = LineFitting::default();
-    if new.smart_reflow {
-        stories.values().for_each(|sid| reflowed += d.clear_line_fitting(*sid));
-    }
+    let (copied, reflowed) = set_up_text(id, d, from, &name, new, &stories)?;
     let first = copies.first().map_or(0, |copy| copy.at);
     if let Some((w, h)) = new.size {
         let pages: Vec<usize> = copies.iter().map(|copy| copy.at.saturating_add(1)).collect();
@@ -176,6 +178,7 @@ pub(super) fn copy_layout(id: &str, d: &mut Document, from: &LayoutRange, new: &
         "pages": copies.len(),
         "size": size,
         "linked": linked,
+        "copiedStyles": copied,
         "reflowed": reflowed,
     });
     Ok(crate::cmd::layout::with_adapted(out, adapted))
@@ -210,6 +213,7 @@ fn insert_copies(d: &mut Document, src: &Document, owners: &PageOwners, from: &L
         marker: name.to_string(),
         include_prefix: false,
         layout: Some(name.to_string()),
+        layout_text: None,
     });
     d.sections.sort_by_key(|x| x.start);
     d.repaginate_owned(owners);
@@ -299,4 +303,31 @@ fn link_copies(d: &mut Document, src: &Document, stories: &HashMap<StoryId, Stor
         }
     }
     linked
+}
+
+/// Give the copied text the styles and the reflow that `new` asks for, and note them for Update Link on the section that
+/// starts the new layout, `name`. → how many styles were copied, and what the reflow took out.
+fn set_up_text(
+    id: &str,
+    d: &mut Document,
+    from: &LayoutRange,
+    name: &str,
+    new: &NewLayout,
+    stories: &HashMap<StoryId, StoryId>,
+) -> Result<(usize, LineFitting)> {
+    let mut settings = LayoutText { style_group: None, smart_reflow: new.smart_reflow };
+    let mut copied = 0;
+    if new.copy_styles {
+        let (group, styles) = layout_text::new_group(id, d, name, from.start)?;
+        (settings.style_group, copied) = (Some(group), styles);
+    }
+    let stories: Vec<StoryId> = stories.values().copied().collect();
+    let (more, reflowed) = layout_text::apply(id, d, &stories, &settings)?;
+    if new.link
+        && settings != LayoutText::default()
+        && let Some(sec) = d.sections.iter_mut().find(|sec| sec.layout.as_deref() == Some(name))
+    {
+        sec.layout_text = Some(settings);
+    }
+    Ok((copied.saturating_add(more), reflowed))
 }

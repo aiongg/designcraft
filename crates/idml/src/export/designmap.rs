@@ -103,6 +103,7 @@ impl<'a> Ex<'a> {
                     marker: String::new(),
                     include_prefix: false,
                     layout: None,
+                    layout_text: None,
                 },
             );
         }

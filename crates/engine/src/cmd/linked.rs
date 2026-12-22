@@ -1,20 +1,57 @@
 //! Edit › Place and Link: a story that copies another (the parent) and can be updated when the
 //! parent changes (Links panel: out of date).
 
-use designcraft_doc::{Document, ParaFormat, Selection, Story, StoryId};
+use designcraft_doc::{Document, ParaFormat, Selection, StoryId};
 use serde_json::{Value, json};
 
+use super::liquid::layout_text;
+use super::liquid::story_places::StoryPlaces;
+use super::object::copy_story_into;
 use super::{CommandSpec, bad, cmd, has_doc, rect_param, spread_param};
 use crate::Result;
 
-/// `child` re-made from `parent`'s content (keeping the child's id and frames).
-fn copy_into(d: &mut Document, parent: StoryId, child: StoryId) -> Result<()> {
-    let src = d.story(parent).ok_or_else(|| bad("story.link", format!("no story {}", parent.0)))?.clone();
-    let st = d.story_mut(child).ok_or_else(|| bad("story.link", format!("no story {}", child.0)))?;
-    let (frames, rev, file_link) = (std::mem::take(&mut st.frames), st.rev, st.file_link.take());
-    *st = Story { id: child, frames, rev: rev.wrapping_add(1), link: Some((parent, src.rev)), file_link, ..src };
+/// `child` re-made from `parent`'s content (keeping the child's id and frames), and linked to it. The text of the objects
+/// anchored in it is copied too, each story linked to the one it copies. → the stories made or re-made.
+fn copy_into(d: &mut Document, parent: StoryId, child: StoryId) -> Result<Vec<StoryId>> {
+    let src = d.clone();
+    let of = |sid: StoryId| src.story(sid).ok_or_else(|| bad("story.link", format!("no story {}", sid.0)));
+    let (_, old) = (of(parent)?, of(child)?);
+    let stories = copy_story_into(d, &src, parent, child)?;
+    for (from, to) in &stories {
+        let (Some(from), Some(st)) = (src.story(*from), d.story_mut(*to)) else { continue };
+        st.link = Some((from.id, from.rev));
+        if *to == child {
+            st.rev = old.rev.wrapping_add(1);
+            st.file_link.clone_from(&old.file_link);
+        }
+    }
     d.prune_story_text_ranges(child);
-    Ok(())
+    // The objects that were anchored in it take the stories only they showed with them.
+    let mut anchored = false;
+    old.for_each_text(&mut |t| anchored |= !t.objects.is_empty());
+    if anchored {
+        d.fix_anchored_text_frames();
+    }
+    Ok(stories.into_values().collect())
+}
+
+/// Update Link for each `(child, parent)`. → how many were updated.
+fn update(d: &mut Document, todo: &[(StoryId, StoryId)]) -> Result<usize> {
+    let places = d.sections.iter().any(|sec| sec.layout_text.is_some()).then(|| StoryPlaces::new(d));
+    let mut updated = 0;
+    for (child, parent) in todo {
+        // The text of an object anchored in a story that was updated before it is new already.
+        if d.story(*child).is_none() {
+            continue;
+        }
+        let stories = copy_into(d, *parent, *child)?;
+        let page = places.as_ref().and_then(|places| places.page_of(d, *child));
+        if let Some(settings) = page.and_then(|abs| layout_text::of_page(d, abs)) {
+            layout_text::apply("story.updateLink", d, &stories, &settings)?;
+        }
+        updated += 1;
+    }
+    Ok(updated)
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -56,7 +93,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Update Link",
             [],
             None,
-            "{story? (default: every out-of-date linked story)} — the child takes the parent's current content (its own edits are replaced)",
+            "{story? (default: every out-of-date linked story)} — the child takes the parent's current content (its own edits are replaced); in an alternate layout made with copyTextStyles or smartTextReflow the text gets that layout's styles, and its reflow, again → {updated: how many}",
             has_doc,
             |s, p| {
                 let only = p.get("story").and_then(Value::as_u64).map(StoryId);
@@ -71,10 +108,7 @@ pub fn specs() -> Vec<CommandSpec> {
                             })
                         })
                         .collect();
-                    for (child, parent) in &todo {
-                        copy_into(d, *parent, *child)?;
-                    }
-                    Ok(json!({"updated": todo.len()}))
+                    Ok(json!({"updated": update(d, &todo)?}))
                 })
             }
         ),

@@ -1022,6 +1022,7 @@ fn start_at(d: &mut designcraft_doc::Document, n: u32) {
                 marker: String::new(),
                 include_prefix: false,
                 layout: None,
+                layout_text: None,
             },
         );
     }
