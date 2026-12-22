@@ -10,7 +10,9 @@ use std::collections::HashSet;
 use designcraft_doc::{Document, Item, ItemId, SpreadRef};
 use designcraft_geom::Rect;
 
-pub use presets::{PRESETS, builtin, preset_ppi, resolve};
+pub use presets::{
+    FlattenSource, PRESETS, Resolved, STROKES_NOTE, STROKES_OPTION, builtin, choice, choices, default_choice, preset_ppi, resolve, resolve_preset,
+};
 
 /// The largest image, in pixels, the flattener renders for one object; a larger area keeps its
 /// transparency.

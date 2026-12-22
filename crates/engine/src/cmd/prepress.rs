@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use super::{CommandSpec, bad, cmd, has_doc};
+use super::{CommandSpec, always, bad, cmd, has_doc};
 use crate::{Result, Session};
 
 const ID: &str = "ink.separations";
@@ -17,7 +17,17 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(query "file.flattenerPreview", "Flattener Preview", [], None,
         "{flatten?: high|medium|low|ppi (as file.exportPdf; default medium), page?: 1-based page position (default: every spread)} — what Export PDF's transparency flattener rasterises → {ppi, spreads: [{spread, whole (every page an image, for transparent parent items), regions: [{x, y, width, height}] (pt, spread), transparent: [ids], affected: [ids] (drawn into the regions)}]}; parent items are listed by their ids on the parent; an object on a layer that doesn't print makes no region (export's image of it doesn't print), though export's warning counts it",
         has_doc, flattener_preview),
+        cmd!(query "flattener.resolve", "Flattener Settings", [], None,
+        "{flatten?: a preset name, high|medium|low, ppi 36 to 1200, true (300 ppi), false or a settings object, as file.exportPdf takes it} → {preset: name|null, source: builtIn|user|ppi|inline|null, settings: {rasterVectorBalance, lineArtPpi, gradientPpi, outlineText, outlineStrokes, clipComplexRegions}|null}: what the value flattens with, without an export; null when transparency stays live",
+        always, resolve_flatten),
     ]
+}
+
+fn resolve_flatten(s: &mut Session, p: &Value) -> Result<Value> {
+    Ok(match crate::flattener::resolve_preset(s, "flattener.resolve", p.get("flatten"))? {
+        Some(r) => json!({"preset": r.name, "source": r.source, "settings": r.settings}),
+        None => json!({"preset": null, "source": null, "settings": null}),
+    })
 }
 
 const PREVIEW: &str = "file.flattenerPreview";
