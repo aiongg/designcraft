@@ -24,12 +24,18 @@ impl<'a> Ex<'a> {
         self.char_font_attrs(el, props, a);
         if let Some(v) = &a.fill {
             el.set("FillColor", self.sw(v));
+            if let Some(on) = self.swatch_overprint(v) {
+                el.set("OverprintFill", on);
+            }
         }
         if let Some(v) = a.fill_tint {
             el.set("FillTint", tint_value(v));
         }
         if let Some(v) = &a.stroke {
             el.set("StrokeColor", self.sw(v));
+            if let Some(on) = self.swatch_overprint(v) {
+                el.set("OverprintStroke", on);
+            }
         }
         if let Some(v) = a.stroke_tint {
             el.set("StrokeTint", tint_value(v));
@@ -165,6 +171,9 @@ impl<'a> Ex<'a> {
             }
             if let Some(c) = c {
                 el.set(&format!("{k}Color"), if c.is_empty() { "Text Color".into() } else { self.sw(c) });
+                if let Some(on) = self.swatch_overprint(c).filter(|_| !c.is_empty()) {
+                    el.set(&format!("{k}Overprint"), on);
+                }
             }
             if let Some(t) = t {
                 el.set(&format!("{k}Tint"), tint_value(t));
