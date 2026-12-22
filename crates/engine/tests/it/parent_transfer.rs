@@ -5,7 +5,7 @@ use std::sync::Arc;
 use designcraft_doc::cjk::{CompositeFont, CompositeFontEntry, MojikumiTable};
 use designcraft_doc::{
     ActionEntry, AltStrokes, Article, Button, ButtonAction, ButtonEvent, CellStroke, CharAttrs, CharacterStyle, Condition, Document, ExportTag,
-    ItemId, LiveCaption, NumberedList, ParaAttrs, ParagraphStyle, ParentInfo, Rule, Spread, SpreadId, StoryId, StrokeStyleDef, StrokeType,
+    ItemId, LiveCaption, NumberedList, ParaAttrs, ParagraphStyle, ParentInfo, Rule, Spread, SpreadId, Storage, StoryId, StrokeStyleDef, StrokeType,
     VisibilityTarget,
 };
 use designcraft_engine::Session;
@@ -325,7 +325,8 @@ fn an_edited_template_replaces_what_it_brought_before() {
     assert!(corners(&d.parents[0]) == corners(&own), "the document's own A-Parent");
 }
 
-/// A graphic a template links to is found beside the template, also after the two were moved together.
+/// A graphic a template links to is found beside the template, also after the two were moved together: a linked one, and a
+/// small bitmap, which the document keeps a copy of. The link is then relative to the document it came into.
 #[test]
 fn a_linked_graphic_is_found_beside_the_template() {
     let t = tempfile::Builder::new().prefix("dc-parents-link-").tempdir().unwrap();
@@ -334,18 +335,35 @@ fn a_linked_graphic_is_found_beside_the_template() {
     let png = designcraft_engine::cmd::base64_decode(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
     );
-    std::fs::write(was.join("logo.png"), png).unwrap();
+    std::fs::write(was.join("logo.png"), &png).unwrap();
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>"#;
+    std::fs::write(was.join("art.svg"), svg).unwrap();
+    // A time old enough to tell the file by, so nothing waits for its hash.
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::OpenOptions::new().write(true).open(was.join("art.svg")).unwrap().set_modified(hour_ago).unwrap();
     let mut template = Session::new();
     run(&mut template, "file.new", json!({"facingPages": false}));
     run(&mut template, "file.saveAs", json!({"path": was.join("t.designcraft")}));
-    run(&mut template, "file.place", json!({"path": was.join("logo.png"), "spread": {"kind": "parent", "index": 0}, "x": 36, "y": 36}));
+    for (name, y) in [("logo.png", 36), ("art.svg", 136)] {
+        run(&mut template, "file.place", json!({"path": was.join(name), "spread": {"kind": "parent", "index": 0}, "x": 36, "y": y}));
+    }
     run(&mut template, "file.save", json!({}));
     std::fs::rename(&was, &now).unwrap();
 
     let mut s = two();
+    let mine = t.path().join("mine");
+    std::fs::create_dir(&mine).unwrap();
+    run(&mut s, "file.saveAs", json!({"path": mine.join("d.designcraft")}));
     run(&mut s, LOAD, json!({"path": now.join("t.designcraft"), "conflicts": "replace"}));
-    let links: Vec<_> = doc(&s, 0).assets.values().filter_map(|a| a.link.clone()).collect();
-    assert_eq!(links, [now.join("logo.png").to_string_lossy()]);
+    let named = |name: &str| doc(&s, 0).assets.values().find(|a| a.name == name).unwrap_or_else(|| panic!("no {name}"));
+    let (logo, art) = (named("logo.png"), named("art.svg"));
+    assert_eq!((logo.storage, art.storage), (Storage::Embedded, Storage::Linked), "the test needs one of each");
+    for a in [logo, art] {
+        assert_eq!(a.link.as_deref(), Some(&*now.join(&a.name).to_string_lossy()));
+        assert_eq!(a.link_relative, Some(format!("../now/{}", a.name)));
+    }
+    assert_eq!((*logo.data.load().unwrap()).as_slice(), png, "the copy stays in the document");
+    assert_eq!((*art.data.load().unwrap()).as_slice(), svg.as_bytes(), "read from where the file is now");
 }
 
 /// A small repeatable random source: the same seed gives the same case.
