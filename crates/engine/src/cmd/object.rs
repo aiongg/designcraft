@@ -17,7 +17,7 @@ use super::{
     CommandSpec, bad, bool_or, cmd, f64_or, fitting, has_doc, has_selection, has_selection_or_guides, has_text_or_selection, ok, point_param,
     rect_param, spread_param, str_param, targets,
 };
-use crate::{Result, Session};
+use crate::{Result, Session, WhenScaling};
 
 /// The heaviest stroke an object takes, in points.
 pub(crate) const MAX_STROKE_WEIGHT: f64 = 1000.0;
@@ -124,13 +124,13 @@ pub fn specs() -> Vec<CommandSpec> {
             if sx.abs() < 1e-4 || sy.abs() < 1e-4 {
                 return Err(bad("transform.scale", "scale too small"));
             }
-            let strokes = s.prefs.scale_strokes;
+            let scaling = Scaling::of(&s.prefs);
             let ids = targets(s, p)?;
             s.edit(|d, _| {
                 let c = union_bounds(d, &ids).center();
                 let m = Affine::translate(c.to_vec2()) * Affine::scale_non_uniform(sx, sy) * Affine::translate(-c.to_vec2());
                 for id in &ids {
-                    scale_object(d, *id, m, (sx * sy).abs().sqrt(), strokes);
+                    scale_object(d, *id, m, (sx * sy).abs().sqrt(), scaling);
                 }
                 ok()
             })
@@ -2152,7 +2152,7 @@ fn transform_resize(s: &mut Session, p: &Value) -> Result<Value> {
     if !rect_map.as_coeffs().iter().all(|v| v.is_finite()) {
         return Err(bad("transform.resize", "the position and size must stay finite numbers"));
     }
-    let strokes = s.prefs.scale_strokes;
+    let scaling = Scaling::of(&s.prefs);
     s.edit(|d, _| {
         let pictures = super::content_fit::Pictures::of(d);
         for id in &ids {
@@ -2174,7 +2174,7 @@ fn transform_resize(s: &mut Session, p: &Value) -> Result<Value> {
                 let c = it.bounds().center();
                 it.xf = Affine::translate(m * c - c) * it.xf;
             } else if scale_content {
-                scale_object(d, *id, m, (sx * sy).abs().sqrt(), strokes);
+                scale_object(d, *id, m, (sx * sy).abs().sqrt(), scaling);
             } else if it.flex.is_some() {
                 resize_container(it, m);
             } else if it.is_group() || (!own && matches!(it.content, Content::Group { .. })) {
@@ -2260,23 +2260,50 @@ pub(crate) fn scale_item(it: &mut Item, m: Affine, k: f64, strokes: bool) {
                 it.stroke.weight *= k;
             }
         }
-        Content::Text(_) | Content::Group { .. } => {
-            it.xf = m * it.xf;
-            if !strokes && k > 1e-9 {
-                scale_weights(it, 1.0 / k);
-            }
+        Content::Text(_) | Content::Group { .. } => scale_whole(it, m, k, strokes),
+    }
+}
+
+/// Scale an item as a whole by `m`, so that it shows the new percentage. With Scale Strokes off its
+/// weights are divided by `k`, the mean scale factor, to keep their look.
+fn scale_whole(it: &mut Item, m: Affine, k: f64, strokes: bool) {
+    it.xf = m * it.xf;
+    if !strokes && k > 1e-9 {
+        scale_weights(it, 1.0 / k);
+    }
+}
+
+/// The When Scaling preferences.
+#[derive(Clone, Copy)]
+pub(crate) struct Scaling {
+    /// Stroke weights take the scale.
+    pub(crate) strokes: bool,
+    pub(crate) when: WhenScaling,
+}
+
+impl Scaling {
+    pub(crate) fn of(prefs: &crate::Prefs) -> Self {
+        Self { strokes: prefs.scale_strokes, when: prefs.when_scaling }
+    }
+
+    /// Scales `it` by `m`, its strokes by `k`, as the preferences say; text is not set again.
+    pub(crate) fn scale_item(self, it: &mut Item, m: Affine, k: f64) {
+        match self.when {
+            WhenScaling::ApplyToContent => scale_item(it, m, k, self.strokes),
+            WhenScaling::AdjustPercentage => scale_whole(it, m, k, self.strokes),
         }
     }
 }
 
-/// Scale the object `id` and its content by `m` (see [`scale_item`]); a text frame's text takes the
-/// scale as [`scale_text_frame`] sets it.
-pub(super) fn scale_object(d: &mut Document, id: ItemId, m: Affine, k: f64, strokes: bool) {
-    if scale_text_frame(d, id, m, k, strokes) {
+/// Scale the object `id` and its content by `m`: as a whole ([`scale_whole`]), or, applying the
+/// scale to the content, as [`scale_item`] does, with a text frame's text set as
+/// [`scale_text_frame`] sets it.
+pub(super) fn scale_object(d: &mut Document, id: ItemId, m: Affine, k: f64, scaling: Scaling) {
+    if scaling.when == WhenScaling::ApplyToContent && scale_text_frame(d, id, m, k, scaling.strokes) {
         return;
     }
     if let Some(it) = d.item_mut(id) {
-        scale_item(it, m, k, strokes);
+        scaling.scale_item(it, m, k);
     }
 }
 
@@ -2508,7 +2535,7 @@ fn transform_info(s: &mut Session, p: &Value) -> Result<Value> {
 /// Absolute rotation / shear / scale from the Transform panel, about the reference point.
 fn transform_values(s: &mut Session, p: &Value, ids: &[ItemId], rf: usize) -> Result<Value> {
     let totals = s.prefs.transformations_are_totals;
-    let strokes = s.prefs.scale_strokes;
+    let scaling = Scaling::of(&s.prefs);
     let get = |k: &str| p.get(k).and_then(Value::as_f64);
     let (rot, shear, sx, sy) = (get("rotation"), get("shear").map(|v| v.clamp(-85.0, 85.0)), get("scaleX"), get("scaleY"));
     if [sx, sy].iter().flatten().any(|v| v.abs() < 0.01) {
@@ -2544,7 +2571,7 @@ fn transform_values(s: &mut Session, p: &Value, ids: &[ItemId], rf: usize) -> Re
                 let (fx, fy) = (sx.map_or(1.0, |x| x / 100.0 / v.scale_x), sy.map_or(1.0, |y| y / 100.0 / v.scale_y));
                 let m = Affine::translate(a.to_vec2()) * Affine::scale_non_uniform(fx, fy) * Affine::translate(-a.to_vec2());
                 let m = parent.inverse() * m * parent;
-                scale_object(d, *id, m, (fx * fy).abs().sqrt(), strokes);
+                scale_object(d, *id, m, (fx * fy).abs().sqrt(), scaling);
             }
         }
         ok()

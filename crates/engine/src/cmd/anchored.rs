@@ -580,7 +580,7 @@ fn resize(s: &mut Session, p: &Value) -> Result<Value> {
     // top-left, so after a left or top handle the frame and picture shift together.
     let m = Affine::translate((to.x0.min(to.x1), to.y0.min(to.y1))) * Affine::scale_non_uniform(sx, sy) * Affine::translate((-from.x0, -from.y0));
     let content = p.get("content").and_then(Value::as_bool).unwrap_or(false);
-    let strokes = s.prefs.scale_strokes;
+    let scaling = super::object::Scaling::of(&s.prefs);
     s.edit(|d, _| {
         let pictures = super::content_fit::Pictures::of(d);
         let st = text_scope_mut(d, a.story, a.cell)?;
@@ -588,7 +588,7 @@ fn resize(s: &mut Session, p: &Value) -> Result<Value> {
         let o = Arc::make_mut(o);
         let it = &mut o.item;
         if content {
-            super::object::scale_item(it, m, (sx * sy).sqrt(), strokes);
+            scaling.scale_item(it, m, (sx * sy).sqrt());
         } else if matches!(it.content, Content::Group { .. }) {
             it.xf = m * it.xf;
         } else {

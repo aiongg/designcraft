@@ -92,6 +92,7 @@ pub mod reference;
 mod rulers;
 mod scripts;
 mod select;
+pub use select::{AT_TOP_LEVEL, NO_CONTENT, has_container, has_content};
 pub mod spelling;
 mod states;
 mod strokes;

@@ -15,8 +15,8 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "select.nextAbove", "Next Object Above", ["Object", "Select"], Some("Cmd+Alt+]"), "{}", has_doc, |s, _| select_stacked(s, Step::Up)),
         cmd!(noundo "select.nextBelow", "Next Object Below", ["Object", "Select"], Some("Cmd+Alt+["), "{}", has_doc, |s, _| select_stacked(s, Step::Down)),
         cmd!(noundo "select.lastBelow", "Last Object Below", ["Object", "Select"], Some("Cmd+Alt+Shift+["), "{} — the backmost object on the spread", has_doc, |s, _| select_stacked(s, Step::Bottom)),
-        cmd!(noundo "select.container", "Container", ["Object", "Select"], None, "{} — the group or frame holding the selection", has_selection, |s, _| select_container(s)),
-        cmd!(noundo "select.content", "Content", ["Object", "Select"], None, "{} — the graphic in a frame, or the first object in a group", has_selection, |s, _| select_content(s)),
+        cmd!(noundo "select.container", "Container", ["Object", "Select"], None, "{} — from each selected graphic to its frame, and from each selected object to the group or frame it is in → {ids, changed, unchanged: [id] (objects with nowhere to go, which stay selected), reason?}", has_selection, |s, _| select_moved(s, to_container, AT_TOP_LEVEL)),
+        cmd!(noundo "select.content", "Content", ["Object", "Select"], None, "{} — the graphics of the selected frames, or the first object of each selected group or frame with pasted-in objects → {ids, changed, unchanged: [id] (objects with nowhere to go, which stay selected), reason?}", has_selection, |s, _| select_moved(s, to_content, NO_CONTENT)),
         cmd!(noundo "select.nextInGroup", "Next Object in Group", ["Object", "Select"], None, "{}", has_selection, |s, _| select_sibling(s, 1)),
         cmd!(noundo "select.previousInGroup", "Previous Object in Group", ["Object", "Select"], None, "{}", has_selection, |s, _| select_sibling(s, -1)),
         cmd!(
@@ -80,33 +80,99 @@ fn parent_loc(l: &ItemLoc) -> Option<ItemLoc> {
     (l.path.len() > 1).then(|| ItemLoc { spread: l.spread, path: l.path[..l.path.len() - 1].to_vec() })
 }
 
-fn select_container(s: &mut Session) -> Result<Value> {
-    let st = s.doc_mut()?;
-    let Some(id) = st.selection.items.first().copied() else { return ok() };
-    if st.selection.content {
-        st.selection = Selection::items(vec![id]);
-    } else if let Some(p) = st.doc.find(id).and_then(|l| parent_loc(&l)).and_then(|l| st.doc.item_at(&l).map(|it| it.id)) {
-        st.selection = Selection::items(vec![p]);
-    } else {
-        return ok();
-    }
-    st.bump_revision();
-    Ok(json!({"id": st.selection.items[0].0}))
+/// Why Select Container leaves the selection as it is.
+pub const AT_TOP_LEVEL: &str = "Already at the top level";
+/// Why Select Content leaves the selection as it is.
+pub const NO_CONTENT: &str = "This frame has no separate content";
+
+/// Where Select Container or Select Content leads.
+struct Moved {
+    selection: Selection,
+    /// The selected objects with nowhere to go, which stay selected.
+    unchanged: Vec<ItemId>,
+    changed: bool,
 }
 
-fn select_content(s: &mut Session) -> Result<Value> {
-    let st = s.doc_mut()?;
-    let Some(id) = st.selection.items.first().copied() else { return ok() };
-    let Some(it) = st.doc.item(id) else { return ok() };
-    if let Some(c) = it.children().first() {
-        st.selection = Selection::items(vec![c.id]);
-    } else if matches!(it.content, Content::Graphic(_)) {
-        st.selection = Selection { content: true, ..Selection::items(vec![id]) };
-    } else {
-        return ok();
+impl Moved {
+    /// `ids` selected as objects, each once, and none inside another of them.
+    fn to(d: &Document, ids: Vec<ItemId>, unchanged: Vec<ItemId>, changed: bool) -> Self {
+        let mut kept: Vec<(ItemId, Option<ItemLoc>)> = Vec::new();
+        for id in ids {
+            if !kept.iter().any(|(k, _)| *k == id) {
+                kept.push((id, d.find(id)));
+            }
+        }
+        let inside = |a: &ItemLoc, b: &ItemLoc| a.spread == b.spread && a.path.len() > b.path.len() && a.path.starts_with(&b.path);
+        let outermost =
+            |loc: &Option<ItemLoc>| !kept.iter().any(|(_, other)| matches!((loc, other), (Some(loc), Some(other)) if inside(loc, other)));
+        let items = kept.iter().filter(|(_, loc)| outermost(loc)).map(|(id, _)| *id).collect();
+        Self { selection: Selection::items(items), unchanged, changed }
     }
-    st.bump_revision();
-    Ok(json!({"id": st.selection.items[0].0}))
+}
+
+/// From each selected graphic to its frame, and from each object to the group or frame it is in.
+fn to_container(d: &Document, selection: &Selection) -> Moved {
+    if selection.content {
+        return Moved::to(d, selection.items.clone(), Vec::new(), true);
+    }
+    let mut unchanged = Vec::new();
+    let mut ids = Vec::new();
+    for &id in &selection.items {
+        let holder = d.find(id).and_then(|l| parent_loc(&l)).and_then(|l| d.item_at(&l).map(|it| it.id));
+        if holder.is_none() {
+            unchanged.push(id);
+        }
+        ids.push(holder.unwrap_or(id));
+    }
+    let changed = unchanged.len() < selection.items.len();
+    Moved::to(d, ids, unchanged, changed)
+}
+
+/// From graphic frames to their graphics when only such frames are selected; else from each group,
+/// or frame with objects pasted into it, to its first object.
+fn to_content(d: &Document, selection: &Selection) -> Moved {
+    let items = &selection.items;
+    if !items.is_empty() && items.iter().all(|id| d.item(*id).is_some_and(|it| it.graphic().is_some())) {
+        let unchanged = if selection.content { items.clone() } else { Vec::new() };
+        let selected = Selection { content: true, ..Selection::items(items.clone()) };
+        return Moved { selection: selected, unchanged, changed: !selection.content };
+    }
+    let mut unchanged = Vec::new();
+    let mut ids = Vec::new();
+    for &id in items {
+        let first = d.item(id).and_then(|it| it.children().first()).map(|c| c.id);
+        if first.is_none() {
+            unchanged.push(id);
+        }
+        ids.push(first.unwrap_or(id));
+    }
+    let changed = unchanged.len() < items.len();
+    Moved::to(d, ids, unchanged, changed)
+}
+
+/// Whether Select Container would change the selection.
+pub fn has_container(s: &Session) -> bool {
+    s.active().is_some_and(|st| to_container(&st.doc, &st.selection).changed)
+}
+
+/// Whether Select Content would change the selection.
+pub fn has_content(s: &Session) -> bool {
+    s.active().is_some_and(|st| to_content(&st.doc, &st.selection).changed)
+}
+
+fn select_moved(s: &mut Session, step: fn(&Document, &Selection) -> Moved, stays: &str) -> Result<Value> {
+    let st = s.doc_mut()?;
+    let moved = step(&st.doc, &st.selection);
+    if moved.changed {
+        st.selection = moved.selection;
+        st.bump_revision();
+    }
+    let ids = |ids: &[ItemId]| ids.iter().map(|id| id.0).collect::<Vec<_>>();
+    let mut out = json!({"ids": ids(&st.selection.items), "changed": moved.changed, "unchanged": ids(&moved.unchanged)});
+    if !moved.changed {
+        out["reason"] = json!(stays);
+    }
+    Ok(out)
 }
 
 fn select_sibling(s: &mut Session, dir: isize) -> Result<Value> {
