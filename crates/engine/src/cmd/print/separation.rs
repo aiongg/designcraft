@@ -267,7 +267,8 @@ impl Separation {
                 let process = designcraft_doc::process_ink_name(&choice.ink)?;
                 out.iter().position(|ink| ink.name == process)
             });
-            let Some((ink, set)) = at.and_then(|at| Some((out.get_mut(at)?, set.get_mut(at)?))) else { continue };
+            let Some(at) = at else { continue };
+            let (Some(ink), Some(set)) = (out.get_mut(at), set.get_mut(at)) else { continue };
             if std::mem::replace(set, true) {
                 return Err(twice(id, &ink.name));
             }
@@ -388,9 +389,8 @@ impl JobInk {
         // With room for a resolution rounded to `f32`.
         match self.frequency {
             Some(lpi) if lpi > dpi / 2.0 * (1.0 + 1e-6) => Err(format!(
-                "`inks.frequency` of {}: {lpi} lpi is too high for {:.0} dpi, which screens at most {:.0} lpi",
+                "`inks.frequency` of {}: {lpi} lpi is too high for {dpi:.0} dpi, which screens at most {:.0} lpi",
                 self.name,
-                dpi,
                 (dpi / 2.0).floor()
             )),
             _ => Ok(()),
