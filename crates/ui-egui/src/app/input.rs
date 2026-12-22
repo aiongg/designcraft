@@ -81,8 +81,10 @@ impl DesignApp {
         use craft_ui_widgets::runtime::commands::{FirePhase, FireSource};
         for f in fired {
             let Some((_, feature)) = APP_DISPATCHED.iter().find(|(id, _)| *id == f.command.id) else { continue };
+            // A panel menu's row carries parameters. Without any it is Quick Apply's pick, which Quick Apply runs.
             if f.phase == FirePhase::Press
                 && f.source != FireSource::Key
+                && !f.command.params.is_null()
                 && let Some(Err(e)) = crate::menus::run_ui(self, &f.command.id, &f.command.params)
             {
                 self.status_error(feature, e);
@@ -421,7 +423,7 @@ fn with_framework_command_states<R>(
         let command = CommandRef::with_params(crate::panels::special_characters::VIEW_COMMAND, serde_json::json!({ "view": view }));
         states.set(command, CommandState::new().checked(ui.special_characters_grid == grid));
     }
-    states.set(CommandRef::new(crate::panels::preflight::FOR_ALL_COMMAND), CommandState::new().checked(preflight_for_all));
+    states.set(crate::panels::preflight::menu_command(crate::panels::preflight::FOR_ALL_COMMAND), CommandState::new().checked(preflight_for_all));
     if let Some(menu) = &ui.paragraph_menu {
         crate::panels::properties::paragraph_menu::set_menu_states(menu, &mut states);
     }
