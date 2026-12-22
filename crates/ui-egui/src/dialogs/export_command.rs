@@ -197,7 +197,7 @@ fn export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
 }
 
 fn choose_folder(app: &mut DesignApp, from: &str) {
-    let start = Some(std::path::PathBuf::from(from)).filter(|f| f.is_dir());
+    let start = Some(std::path::PathBuf::from(from)).filter(|f| designcraft_engine::io::is_write_dir(f).unwrap_or(false));
     let asked = app.ask_folder_at("Export", Bound::Document, start, |app, folder| {
         if let Some(d) = app.ui.dialog.as_mut().filter(|d| d.id == EXPORT) {
             d.fields.insert("folder".into(), json!(folder));
@@ -267,8 +267,10 @@ pub(crate) fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> 
         if !folder.is_absolute() {
             return refuse(app, d, "Type the whole path of the folder");
         }
-        if !folder.is_dir() {
-            return refuse(app, d, "The folder doesn't exist");
+        match designcraft_engine::io::is_write_dir(&folder) {
+            Ok(true) => {}
+            Ok(false) => return refuse(app, d, "The folder doesn't exist"),
+            Err(e) => return refuse(app, d, &e),
         }
         folder.join(name).to_string_lossy().into_owned()
     };

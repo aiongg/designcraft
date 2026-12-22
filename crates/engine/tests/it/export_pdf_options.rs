@@ -358,6 +358,8 @@ fn a_value_of_the_wrong_type_is_refused_by_its_key() {
 /// with a warning, and the checker finds one in a file from elsewhere.
 #[test]
 fn a_pdfx_file_has_no_links_and_says_so() {
+    // PDF/X-1a takes the working CMYK space's profile only as ICC v2, which other tests' spaces aren't.
+    let _settings = designcraft_engine::colormgmt::lock_settings();
     let mut s = session(1);
     let id = s.execute("frame.create", &json!({"rect": [72, 300, 200, 400]})).unwrap()["id"].clone();
     s.execute("hyperlink.create", &json!({"url": "https://example.com/", "ids": [id]})).unwrap();
@@ -517,6 +519,8 @@ fn an_open_password_alone_leaves_no_way_in() {
 /// has a thumbnail of what is left.
 #[test]
 fn thumbnails_follow_the_standard_and_the_cut() {
+    // PDF/X-1a takes the working CMYK space's profile only as ICC v2, which other tests' spaces aren't.
+    let _settings = designcraft_engine::colormgmt::lock_settings();
     let mut s = session(1);
     for standard in ["x1a", "x3"] {
         let r = s.execute("file.exportPdf", &json!({"standard": standard, "thumbnails": true})).unwrap();

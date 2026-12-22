@@ -49,7 +49,7 @@ fn export(d: &Document, opts: PdfOptions) -> (ExportReport, String) {
 }
 
 #[test]
-fn button_actions_are_event_actions_in_interactive_pdf_and_a_link_in_pdfx() {
+fn button_actions_are_events_in_interactive_pdf_a_link_in_plain_pdf_and_left_out_of_pdfx() {
     let interactive = || PdfOptions { media: true, ..PdfOptions::default() };
     let d = document(Some(Zoom::FitWidth));
     let (report, text) = export(&d, interactive());
@@ -62,8 +62,12 @@ fn button_actions_are_event_actions_in_interactive_pdf_and_a_link_in_pdfx() {
     let (_, inherit) = export(&document(Some(Zoom::Inherit)), interactive());
     assert!(!inherit.contains("/FitH"), "an inherit-zoom page action sets no fit");
 
+    let (_, linked) = export(&d, PdfOptions { media: false, ..PdfOptions::default() });
+    assert!(linked.contains("/Link") && !linked.contains("/AA"), "a PDF without fields keeps a link, no event actions");
+
     let (x4, x4_text) = export(&d, PdfOptions { standard: Standard::PdfX4, media: true, ..PdfOptions::default() });
-    assert!(x4_text.contains("/Link") && !x4_text.contains("/AA"), "PDF/X-4 keeps a link, no event actions");
+    assert!(!x4_text.contains("/Link") && !x4_text.contains("/AA"), "PDF/X allows neither links nor actions");
+    assert_eq!(x4.warnings.iter().filter(|w| w.contains("link(s) were left out")).count(), 1, "{:?}", x4.warnings);
     assert!(x4.warnings.iter().any(|w| w.contains("button actions")), "the left-out actions are reported: {:?}", x4.warnings);
 }
 
@@ -332,7 +336,7 @@ fn a_reported_page_step_is_not_kept_as_a_link() {
         issues.iter().any(|i| i.id == go && i.kind == "goToNextPage" && i.reason == IssueReason::Broken),
         "Next Page from the last page is broken: {issues:?}"
     );
-    let (report, text) = export(&d, PdfOptions { standard: Standard::PdfX4, spreads: true, media: true, ..PdfOptions::default() });
+    let (report, text) = export(&d, PdfOptions { spreads: true, media: false, ..PdfOptions::default() });
     assert!(!text.contains("/Link"), "the reported Next Page is not written as a link, and the Show/Hide can't be one");
     assert!(report.warnings.iter().any(|w| w.contains("button actions were left out")), "the Show/Hide is counted: {:?}", report.warnings);
 }
@@ -370,7 +374,7 @@ fn a_page_step_on_the_right_page_of_a_spread_counts_from_that_page() {
     d.insert_item(SpreadRef::Doc(1), it, None).unwrap();
     assert_eq!(d.page_of_item(go), Some(2), "Go is on page 3, the right page of the middle spread");
 
-    let (_, text) = export(&d, PdfOptions { standard: Standard::PdfX4, spreads: true, media: true, ..PdfOptions::default() });
+    let (_, text) = export(&d, PdfOptions { spreads: true, media: false, ..PdfOptions::default() });
     assert_eq!(first_link_target(&text), Some(2), "Next Page from page 3 goes to page 4, on the last sheet");
 }
 

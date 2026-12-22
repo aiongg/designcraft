@@ -16,7 +16,7 @@ fn rejects(numbers: &[u64]) {
                 match session.execute(command, &json!({"pages": pages})) {
                     Err(EngineError::BadParams { cmd, msg }) => {
                         assert_eq!(cmd, command);
-                        assert_eq!(msg, format!("bad page {number}"));
+                        assert!(msg.contains(&format!("bad page {number}:")) && msg.contains("has 1 page"), "{msg}");
                     }
                     Ok(_) => panic!("EXPECTED_BAD_PARAMS: {command} pages {pages} was accepted"),
                     Err(other) => panic!("EXPECTED_BAD_PARAMS: {command} pages {pages} returned {other:?}"),

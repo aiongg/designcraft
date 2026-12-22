@@ -22,11 +22,7 @@ pub(crate) fn pages_param(id: &str, p: &Value, page_count: usize) -> Result<Opti
             let mut v = Vec::new();
             let mut seen = vec![false; page_count];
             for x in a {
-                let n = x
-                    .as_u64()
-                    .and_then(|n| usize::try_from(n).ok())
-                    .filter(|n| *n >= 1 && *n <= page_count)
-                    .ok_or_else(|| bad(id, format!("`pages`: each page is a number from 1 to {page_count}")))?;
+                let n = page_position(id, x, page_count)?;
                 // A page named twice is one page, as `"2,2"` already is: the list says which
                 // pages to export, not how many times. `[2, 2]` exported two copies of page 2
                 // while `"2,2"` exported one.
@@ -37,15 +33,17 @@ pub(crate) fn pages_param(id: &str, p: &Value, page_count: usize) -> Result<Opti
             }
             Some(v)
         }
-        Some(Value::Number(n)) => {
-            let n = n
-                .as_u64()
-                .and_then(|n| usize::try_from(n).ok())
-                .filter(|n| *n >= 1 && *n <= page_count)
-                .ok_or_else(|| bad(id, format!("`pages`: a page is a number from 1 to {page_count}")))?;
-            Some(vec![n - 1])
-        }
+        Some(n @ Value::Number(_)) => Some(vec![page_position(id, n, page_count)? - 1]),
         Some(_) => return Err(bad(id, "`pages` must be a range as text, a list of page numbers or one number")),
+    })
+}
+
+/// A page of `pages` as its position from 1; one the document doesn't have is an error naming it.
+fn page_position(id: &str, v: &Value, page_count: usize) -> Result<usize> {
+    let Value::Number(n) = v else { return Err(bad(id, "`pages`: each page is a whole number")) };
+    n.as_u64().and_then(|n| usize::try_from(n).ok()).filter(|n| (1..=page_count).contains(n)).ok_or_else(|| {
+        let has = if page_count == 1 { "1 page".to_owned() } else { format!("pages 1 to {page_count}") };
+        bad(id, format!("`pages`: bad page {n}: the document has {has}"))
     })
 }
 
@@ -1372,6 +1370,8 @@ mod overset_tests {
     /// cleanly, and PDF/X-1a omits `/DefaultCMYK`.
     #[test]
     fn export_pdf_command_attaches_default_cmyk_according_to_standard() {
+        // PDF/X-1a takes the working CMYK space's profile only as ICC v2, which other tests' spaces aren't.
+        let _settings = crate::colormgmt::lock_settings();
         let mut s = Session::new();
         s.execute("file.new", &json!({"intent": "print"})).unwrap();
         s.execute("frame.create", &json!({"rect": [36, 36, 200, 200]})).unwrap();

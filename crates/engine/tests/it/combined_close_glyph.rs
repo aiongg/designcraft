@@ -15,6 +15,9 @@ fn serial_renderer() -> Renderer {
 }
 
 fn text_document(s: &mut Session, text: &str) -> StoryId {
+    // The system font catalog, once scanned, makes the layouts composed before it outdated, and each new layout is another
+    // entry of the glyph cache. Scanned here, so that it doesn't happen between two counts.
+    let _ = designcraft_fonts::FontDb::global().families();
     s.execute("file.new", &json!({})).unwrap();
     let value = s.execute("frame.create", &json!({"rect":[36,36,500,700],"content":"text","text":text})).unwrap();
     StoryId(value["story"].as_u64().unwrap())

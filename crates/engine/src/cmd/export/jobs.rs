@@ -22,6 +22,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, bad};
+use crate::io::real_path;
 use crate::snapshot::Snapshot;
 use crate::{EngineError, Result, Session};
 
@@ -250,22 +251,16 @@ struct Files {
 impl Files {
     /// Notes that job `id` writes `path`, unless that is an open document's file.
     fn take(&mut self, id: u64, path: &Path) -> std::result::Result<(), String> {
-        let path = real(path);
+        let given = path;
+        let path = real_path(given);
         if self.open.iter().any(|open| same_file(open, &path)) {
-            return Err(format!("{}: a document opened from this file is open: export to another one", path.display()));
+            return Err(format!("{}: a document opened from this file is open: export to another one", given.display()));
         }
         if !self.writing.iter().any(|(job, p)| *job == id && *p == path) {
             self.writing.push((id, path));
         }
         Ok(())
     }
-}
-
-/// One spelling for a file: links followed as far as it exists.
-fn real(path: &Path) -> PathBuf {
-    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let real = |p: &Path| std::fs::canonicalize(p).ok();
-    real(&absolute).or_else(|| Some(real(absolute.parent()?)?.join(absolute.file_name()?))).unwrap_or(absolute)
 }
 
 /// Whether two real paths lead to one file, also where they are spelled in different case.
@@ -292,10 +287,11 @@ pub(crate) fn claim(s: &Session, path: &str) -> Result<()> {
         return Ok(());
     }
     let mut files = lock(&s.export_jobs.files);
-    let path = real(Path::new(path));
+    let given = path;
+    let path = real_path(Path::new(given));
     if files.writing.iter().any(|(_, writing)| same_file(writing, &path)) {
         let why = "an export is writing this file; wait for it or cancel it in Background Tasks";
-        return Err(EngineError::Other(format!("{}: {why}", path.display())));
+        return Err(EngineError::Other(format!("{given}: {why}")));
     }
     files.open.push(path);
     files.named = None;
@@ -316,7 +312,7 @@ pub(crate) fn note_open(s: &Session) {
 }
 
 fn open_files(s: &Session) -> Vec<PathBuf> {
-    s.documents().iter().filter_map(|st| st.path.as_deref()).map(|p| real(Path::new(p))).collect()
+    s.documents().iter().filter_map(|st| st.path.as_deref()).map(|p| real_path(Path::new(p))).collect()
 }
 
 // ---------- what a writer calls ----------

@@ -2137,12 +2137,16 @@ mod anchored_text_frame_tests {
         assert!(cs.frames[0].lines.iter().flat_map(|l| &l.glyphs).any(|g| g.rendered_char == '성' && g.gid != 0));
         let report = s.execute("preflight.run", &json!({})).unwrap();
         assert!(!report["issues"].as_array().unwrap().iter().any(|i| i["kind"] == "missingGlyphs"), "{report}");
-        // PDF/X-4 keeps its real text and hyperlink.
+        // PDF/X-4 keeps its real text; its hyperlink is in an ordinary PDF only.
         let r = s.execute("file.exportPdf", &json!({"standard": "x4"})).unwrap();
         let pdf = crate::cmd::base64_decode(r["base64"].as_str().unwrap());
         assert_eq!(designcraft_pdf::check_pdfx4(&pdf), Vec::<String>::new());
         let text = crate::tests::pdf_text(&pdf).join("\n");
         assert!(text.contains('성') && text.contains("+120%"), "{text}");
+        assert!(!String::from_utf8_lossy(&pdf).contains("/Subtype/Link"), "PDF/X allows no links");
+        assert_eq!(r["warnings"].as_array().unwrap().iter().filter(|w| w.as_str().unwrap().contains("link(s) were left out")).count(), 1, "{r}");
+        let r = s.execute("file.exportPdf", &json!({})).unwrap();
+        let pdf = crate::cmd::base64_decode(r["base64"].as_str().unwrap());
         let raw = String::from_utf8_lossy(&pdf);
         assert!(raw.contains("/Subtype/Link") && raw.contains("https://example.com/plan"));
         // IDML reopens the threaded host and the anchored frame with its text and corners.
@@ -2187,13 +2191,19 @@ mod anchored_text_frame_tests {
         s.execute("text.select", &json!({"story": note_sid.0, "anchor": 0, "focus": len})).unwrap();
         s.execute("hyperlink.create", &json!({"url": "https://example.com/anchored"})).unwrap();
         anchor(&mut s, note, host_sid, 7, json!({"position": "inline"}));
-        let r = s.execute("file.exportPdf", &json!({"standard": "x4"})).unwrap();
-        let bytes = crate::cmd::base64_decode(r["base64"].as_str().unwrap());
-        let text = crate::tests::pdf_text(&bytes).join("\n");
-        assert!(text.contains("Note link"), "{text}");
-        let raw = String::from_utf8_lossy(&bytes);
-        assert!(raw.contains("/Subtype/Link"), "the hyperlink annotation is written");
-        assert!(raw.contains("https://example.com/anchored"), "the hyperlink target is written");
-        assert_eq!(designcraft_pdf::check_pdfx4(&bytes), Vec::<String>::new());
+        for (standard, linked) in [("none", true), ("x4", false)] {
+            let r = s.execute("file.exportPdf", &json!({"standard": standard})).unwrap();
+            let bytes = crate::cmd::base64_decode(r["base64"].as_str().unwrap());
+            let text = crate::tests::pdf_text(&bytes).join("\n");
+            assert!(text.contains("Note link"), "{standard}: {text}");
+            let raw = String::from_utf8_lossy(&bytes);
+            assert_eq!(raw.contains("/Subtype/Link"), linked, "{standard}: the hyperlink annotation");
+            assert_eq!(raw.contains("https://example.com/anchored"), linked, "{standard}: the hyperlink target");
+            let left_out = r["warnings"].as_array().unwrap().iter().filter(|w| w.as_str().unwrap().contains("link(s) were left out")).count();
+            assert_eq!(left_out, usize::from(!linked), "{standard}: PDF/X says once that it has no links: {r}");
+            if !linked {
+                assert_eq!(designcraft_pdf::check_pdfx4(&bytes), Vec::<String>::new());
+            }
+        }
     }
 }
