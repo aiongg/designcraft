@@ -231,9 +231,10 @@ impl DesignApp {
     }
 
     /// Place an ordered batch of files, as File › Place with several chosen: every graphic goes to the place cursor,
-    /// after what it holds; one file alone goes where [`Self::place_path`] puts it. Images in a row load together. A file that can't be placed is left out: an alert names each
-    /// with the reason once the rest is placed. With no file placed that is the error returned, so automation doesn't
-    /// carry on as if the batch had loaded. A dialog that is open already stops the batch.
+    /// after what it holds; one file alone goes where [`Self::place_path`] puts it. Images in a row load together. A file
+    /// that can't be placed is left out: an alert names each with the reason once the rest is placed. With no file placed
+    /// that is the error returned, so automation doesn't carry on as if the batch had loaded. A dialog that is open
+    /// already stops the batch.
     pub(crate) fn place_paths(&mut self, paths: Vec<String>) -> Result<(), String> {
         self.place_batch(paths, self.ui.place_options.show_import_options)
     }

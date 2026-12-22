@@ -563,10 +563,12 @@ impl DesignApp {
     pub(crate) fn place_file(&mut self, way: Way, mut params: Value, file: String) -> Result<Value, String> {
         let waiting = self.session.loaded.is_some();
         let options = self.ui.place_options;
-        merge(&mut params, json!({"caption": options.caption()}));
+        // What waits in the place cursor stays there, whichever way this file goes: of several pages chosen for one frame,
+        // the first fills it and the others load.
+        let append = waiting || params.get("append").and_then(Value::as_bool) == Some(true);
+        merge(&mut params, json!({"caption": options.caption(), "append": append}));
         match way {
             Way::Load => {
-                merge(&mut params, json!({"append": waiting}));
                 return self.open_named_file("place.load", params, file);
             }
             Way::Drop => {
@@ -1204,7 +1206,7 @@ pub(crate) mod browser_import_tests {
     fn image() -> Vec<u8> {
         br##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#ff0000"/></svg>"##.to_vec()
     }
-    fn pdf_pages(count: usize) -> Vec<u8> {
+    pub(crate) fn pdf_pages(count: usize) -> Vec<u8> {
         let kids = (0..count).map(|i| format!("{} 0 R", 3 + i * 2)).collect::<Vec<_>>().join(" ");
         let mut objects = vec!["<< /Type /Catalog /Pages 2 0 R >>".to_string(), format!("<< /Type /Pages /Kids [{kids}] /Count {count} >>")];
         for (i, color) in ["1 0 0", "0 1 0", "0 0 1"].iter().take(count).enumerate() {
