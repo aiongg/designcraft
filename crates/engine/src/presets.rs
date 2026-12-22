@@ -27,6 +27,7 @@ use craft_host::{MemorySections, SectionStore};
 use craft_settings::presets::PRESETS_DIR;
 use craft_settings::presets::{MAX_FILE_BYTES, MAX_NAME_CHARS, PresetFolder, PresetFolderError};
 use designcraft_color::cms::ColorSettings;
+use designcraft_doc::FlattenerSettings;
 use designcraft_doc::build::NewDocument;
 use designcraft_doc::presets::{PresetEntry, same_name};
 use serde::de::DeserializeOwned;
@@ -87,6 +88,15 @@ pub trait PresetKind: Clone + PartialEq + Default + Serialize + DeserializeOwned
     const BUILTIN_OVERRIDE: bool = false;
     /// The built-in presets, in the order lists show them.
     fn builtins() -> Vec<(String, Self)>;
+    /// A name no user preset may take besides the built-ins' own, such as a short id that means a
+    /// built-in. An import under such a name takes another one.
+    fn reserved(_name: &str) -> bool {
+        false
+    }
+    /// What the built-in preset `_builtin` is for: an English sentence a manager shows with it.
+    fn description(_builtin: &str) -> Option<&'static str> {
+        None
+    }
     /// Normalises the settings in place, or says why they can't be a preset.
     fn check(&mut self) -> std::result::Result<(), String> {
         Ok(())
@@ -135,6 +145,8 @@ pub trait KindOps: Sync {
     fn max_user(&self) -> usize;
     /// The manager's lines for `settings`; `None` when they are not settings of this kind.
     fn summary(&self, settings: &Value) -> Option<Vec<(&'static str, String)>>;
+    /// What built-in preset `name` is for, in English.
+    fn description(&self, name: &str) -> Option<&'static str>;
     /// Built-ins in their order, then the active document's entries (travelling kinds) in stored
     /// order, then user presets sorted ignoring case. User presets are read from the place once
     /// per [`Session::presets_revision`] and shared by every reader.
@@ -147,7 +159,8 @@ pub trait KindOps: Sync {
     /// Saves a user preset; `replace: false` refuses a name a user preset has. Returns the name.
     fn save(&self, s: &mut Session, cmd: &str, name: &str, settings: &Value, replace: bool) -> Result<String>;
     /// The name a copy of preset `name` takes unless the user names it: the first free one of
-    /// `<name> copy`, `<name> copy 2`, … within the name limit.
+    /// `<name> copy`, `<name> copy 2`, … within the name limit, a built-in's name without its
+    /// square brackets.
     fn copy_name(&self, s: &Session, name: &str) -> Option<String>;
     /// Copies a preset to a user preset named `new_name`, or [`KindOps::copy_name`]. Returns the
     /// new name.
@@ -183,9 +196,15 @@ impl<T> Kind<T> {
 }
 
 #[cfg(not(any(test, feature = "testing")))]
-static KINDS: &[&dyn KindOps] = &[&Kind::<NewDocument>::NEW, &Kind::<ExportJob>::NEW, &Kind::<ColorSettings>::NEW];
+static KINDS: &[&dyn KindOps] = &[&Kind::<NewDocument>::NEW, &Kind::<ExportJob>::NEW, &Kind::<ColorSettings>::NEW, &Kind::<FlattenerSettings>::NEW];
 #[cfg(any(test, feature = "testing"))]
-static KINDS: &[&dyn KindOps] = &[&Kind::<NewDocument>::NEW, &Kind::<ExportJob>::NEW, &Kind::<ColorSettings>::NEW, &Kind::<testing::Travelling>::NEW];
+static KINDS: &[&dyn KindOps] = &[
+    &Kind::<NewDocument>::NEW,
+    &Kind::<ExportJob>::NEW,
+    &Kind::<ColorSettings>::NEW,
+    &Kind::<FlattenerSettings>::NEW,
+    &Kind::<testing::Travelling>::NEW,
+];
 
 /// Every registered kind.
 pub fn kinds() -> &'static [&'static dyn KindOps] {
@@ -501,8 +520,9 @@ fn bad_name(name: &str) -> String {
 /// `name` checked as the name of a user preset: also not a built-in's name (unless the kind lets
 /// user presets shadow built-ins) and not in square brackets, which built-ins such as `[Default]`
 /// use. A kind that lets user presets shadow built-ins also takes its own built-in's bracketed
-/// name, so print's `[Default]` can be edited.
-fn user_name<T: PresetKind>(name: &str) -> std::result::Result<String, String> {
+/// name, so print's `[Default]` can be edited. A name the kind reserves ([`PresetKind::reserved`]) is
+/// refused too.
+pub fn user_name<T: PresetKind>(name: &str) -> std::result::Result<String, String> {
     let name = checked_name(name)?;
     let shadows = T::BUILTIN_OVERRIDE && builtin::<T>(&name).is_some();
     if name.starts_with('[') && name.ends_with(']') && !shadows {
@@ -510,6 +530,9 @@ fn user_name<T: PresetKind>(name: &str) -> std::result::Result<String, String> {
     }
     if !T::BUILTIN_OVERRIDE && builtin::<T>(&name).is_some() {
         return Err(format!("`{name}` is a built-in preset"));
+    }
+    if T::reserved(&name) {
+        return Err(format!("`{name}` is reserved for a built-in preset"));
     }
     Ok(name)
 }
@@ -724,6 +747,10 @@ impl<T: PresetKind> KindOps for Kind<T> {
         decode::<T>(settings).map(|v| v.summary())
     }
 
+    fn description(&self, name: &str) -> Option<&'static str> {
+        T::description(name)
+    }
+
     fn list(&self, s: &Session, with_settings: bool) -> Vec<Listed> {
         let stored = stored::<T>(s);
         // A preset that fails the kind's check is hidden, as an unreadable file is.
@@ -778,7 +805,9 @@ impl<T: PresetKind> KindOps for Kind<T> {
 
     fn copy_name(&self, s: &Session, name: &str) -> Option<String> {
         let folder = folder::<T>(s);
-        free_name(name, "copy", |n| builtin::<T>(n).is_some() || user_exists(&folder, n))
+        let base = name.trim();
+        let base = base.strip_prefix('[').and_then(|n| n.strip_suffix(']')).unwrap_or(base);
+        free_name(base, "copy", |n| user_name::<T>(n).is_err() || builtin::<T>(n).is_some() || user_exists(&folder, n))
     }
 
     fn duplicate(&self, s: &mut Session, cmd: &str, name: &str, source: Option<Source>, new_name: Option<&str>) -> Result<String> {

@@ -82,9 +82,11 @@ fn pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
     let standards = captioned(&lang, &[("none", "None"), ("x1a", "PDF/X-1a:2003"), ("x4", "PDF/X-4"), ("a2b", "PDF/A-2b")]);
-    let flatteners = captioned(&lang, &[("", "None"), ("high", "High Resolution"), ("medium", "Medium Resolution"), ("low", "Low Resolution")]);
-    // Each layout's name and its pages as range text, written in the numbering the dialog sends as `pageNumbering`.
+    let flatteners = crate::flattener_choice::rows(app);
+    // A book's pages are in several documents, whose transparency isn't known here.
     let numbering = super::typed_page_numbering(app);
+    let transparency = d.b("book") || crate::flattener_choice::pages_have_transparency(app, ui.ctx(), &d.s("pages"), numbering);
+    // Each layout's name and its pages as range text, written in the numbering the dialog sends as `pageNumbering`.
     let layouts: Vec<(String, String)> = app
         .session
         .active()
@@ -222,6 +224,9 @@ fn pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
             FieldGroup::new(tr("Transparency Flattener")).id_salt("pdf_export_flattener_fields").show(ui, |ui, _| {
                 field(ui, &tr("Preset:"), "flatten", |ui| select(ui, d, "flatten", &tr("Preset:"), &flatteners, true));
             });
+            let missing = d.fields.get(super::FLATTEN_NOTE).and_then(Value::as_str).map(str::to_owned);
+            let note = missing.or_else(|| crate::flattener_choice::note(&lang, &d.s("standard"), None, &d.s("flatten"), transparency));
+            crate::flattener_choice::show_note(ui, "pdf_export", note);
             check(ui, d, "tagged", &tr("Tagged PDF"), !locked);
         });
         // Why OK did not go on to ask where to save (a book export the engine would refuse). The merge note above
@@ -231,6 +236,9 @@ fn pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
             Text::new(tr(&status)).tone(Tone::Bad).sizing(Sizing::FillWidth).show(ui);
         }
     });
+    if d.fields.get("flatten") != before.get("flatten") {
+        d.fields.remove(super::FLATTEN_NOTE);
+    }
     // Any edit other than picking a preset means the settings are no longer that preset.
     if !preset_clicked && d.fields != before {
         d.fields.insert("preset".into(), json!("Custom"));
@@ -344,7 +352,10 @@ fn print(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     #[cfg(target_arch = "wasm32")]
     let sides = captioned(&lang, &[("default", "Printer default"), ("off", "One-sided"), ("longEdge", "Long edge"), ("shortEdge", "Short edge")]);
     let standards = captioned(&lang, &[("none", "None"), ("x1a", "PDF/X-1a:2003"), ("x4", "PDF/X-4")]);
-    let flatteners = captioned(&lang, &[("", "None"), ("high", "High Resolution"), ("medium", "Medium Resolution"), ("low", "Low Resolution")]);
+    let flatteners = crate::flattener_choice::rows(app);
+    // A choice of layouts is judged by the whole document: nothing transparent in it, nothing in them.
+    let pages = if d.s("range") == "range" { d.s("pages") } else { "all".to_owned() };
+    let transparency = crate::flattener_choice::pages_have_transparency(app, ui.ctx(), &pages, super::typed_page_numbering(app));
     #[cfg(target_arch = "wasm32")]
     let printers: Vec<(String, String)> = d
         .fields
@@ -460,6 +471,8 @@ fn print(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
                     select(ui, d, "flatten", &tr("Transparency Flattener:"), &flatteners, true);
                 });
             });
+            let note = crate::flattener_choice::note(&lang, &d.s("standard"), None, &d.s("flatten"), transparency);
+            crate::flattener_choice::show_note(ui, "print", note);
             check(ui, d, "compressImages", &tr("Compress images"), true);
         });
         let status = d.s("status");
@@ -777,7 +790,7 @@ mod tests {
         kit::type_and_commit(&mut h, "Weight:", 0, "0.5 pt");
         kit::type_and_commit(&mut h, "Offset:", 0, "8 pt");
         kit::pick(&mut h, "Standard:", "PDF/X-4");
-        kit::pick(&mut h, "Transparency Flattener:", "Medium Resolution");
+        kit::pick(&mut h, "Transparency Flattener:", "[Medium Resolution]");
         kit::click(&mut h, CHECK, "Compress images", 0);
 
         let d = kit::draft(&h);

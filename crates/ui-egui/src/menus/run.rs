@@ -657,19 +657,8 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.ui.language = v.to_string();
             Ok(json!(v))
         }
-        "app.flattener" => {
-            let v = p.get("preset").and_then(Value::as_str).unwrap_or("");
-            if !["", "high", "medium", "low"].contains(&v) {
-                return Some(Err(format!("unknown preset `{v}`")));
-            }
-            if app.ui.pdf_export.resolved_flatten(&app.ui.flattener) != v {
-                app.ui.pdf_export.preset = "Custom".into();
-            }
-            app.ui.flattener = v.to_string();
-            app.ui.pdf_export.flatten.clear();
-            app.ui.pdf_export.flatten_chosen = false;
-            Ok(json!(v))
-        }
+        "app.flattener" => crate::flattener_choice::set_default(app, p.get("preset").and_then(Value::as_str).unwrap_or("")),
+        "app.flattenerPresetOptions" => crate::flattener_options_dialog::command(app, p),
         "app.graphicCell" => match p.get("path").and_then(Value::as_str) {
             Some(path) => app.run("table.placeGraphic", json!({"path": path})),
             None => rerun_with_path(app, "place", id, p, "path"),
