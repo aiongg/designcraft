@@ -5,7 +5,7 @@ use craft_pages::imposition::Binding;
 
 use super::super::blank::BlankCheck;
 use super::super::impose::{self, Face, Params, Style, creep_shift, drop_blank_sheets, impose};
-use super::super::pipeline::{bleed_lr, used_bleed};
+use super::super::pipeline::{bleed_lr, outset, used_bleed};
 use super::super::sheets::{Placement, TOLERANCE, cut, place_on_paper};
 use super::*;
 
@@ -304,6 +304,11 @@ impl BookletPart {
     /// The trimmed spread on the sheet, before creep moves its pages.
     pub fn trim_box(&self) -> Rect {
         self.placement.matrix().transform_rect_bbox(Rect::new(0.0, 0.0, self.trim.0, self.trim.1))
+    }
+
+    /// The trimmed spread with the bleed at its outer edges on the sheet. Margins that are too small cut the bleed there.
+    pub fn bleed_box(&self) -> Rect {
+        self.placement.matrix().transform_rect_bbox(outset(Rect::new(0.0, 0.0, self.trim.0, self.trim.1), self.bleed))
     }
 
     /// The trimmed spread with its margins on the sheet.

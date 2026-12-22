@@ -71,6 +71,8 @@ pub(super) struct View {
     pub(super) cells: Vec<Cell>,
     pub(super) blank: Vec<Rect>,
     trim: Rect,
+    /// The bleed, as far as the margins leave it, when there is any.
+    pub(super) bleed: Option<Rect>,
     margins: Rect,
     pub(super) overflow: Vec<Rect>,
     crop: bool,
@@ -114,6 +116,7 @@ impl View {
             cells,
             blank,
             trim: rect(part.trim_box),
+            bleed: Some(rect(part.bleed_box).intersect(rect(part.margin_box))).filter(|_| part.bleed_box != part.trim_box),
             margins: rect(part.margin_box),
             overflow,
             crop: on("crop"),
@@ -145,7 +148,7 @@ impl View {
         pages.extend(self.blank.iter().map(|blank| SheetPage::new(corners(*blank), tr(lang, "Blank"))));
         PrintSheet::pages(self.canvas.size(), pages, self.caption.clone().into())
             .outlines(vec![self.sheet.translate(shift)])
-            .borders(vec![self.margins.translate(shift), self.trim.translate(shift)])
+            .borders([self.margins, self.trim].into_iter().chain(self.bleed).map(|border| border.translate(shift)).collect())
     }
 }
 

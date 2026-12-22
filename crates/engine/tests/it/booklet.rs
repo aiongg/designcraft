@@ -111,8 +111,8 @@ fn the_plan_is_what_the_booklet_writes() {
     assert_eq!(serde_json::to_value(&before).unwrap(), serde_json::to_value(&s.doc().unwrap().doc).unwrap(), "the document is untouched");
 }
 
-/// The boxes of a part hold its pages: the trim box all of them where nothing creeps, and the margin box is the whole
-/// sheet made for the spread, or as much of the paper as its overflow leaves out.
+/// The boxes of a part hold its pages: the trim box all of them where nothing creeps, the bleed box the bleed around that,
+/// and the margin box is the whole sheet made for the spread, or as much of the paper as its overflow leaves out.
 #[test]
 fn a_part_says_where_its_spread_and_margins_lie() {
     let mut s = document(8, json!({}));
@@ -120,7 +120,7 @@ fn a_part_says_where_its_spread_and_margins_lie() {
     for params in [
         json!({"marks": true}),
         json!({"type": "perfectBound", "spaceBetween": 30, "autoMargins": false, "margins": [5, 10, 20, 40]}),
-        json!({"type": "threeUpConsecutive", "marks": true, "paper": [300, 300]}),
+        json!({"type": "threeUpConsecutive", "marks": true, "bleed": [14, 16, 28, 28], "paper": [300, 300]}),
         json!({"paper": [300, 200], "scaleToFit": false, "autoMargins": false, "margins": {"left": 30}}),
     ] {
         let p = plan(&mut s, params.clone());
@@ -133,6 +133,10 @@ fn a_part_says_where_its_spread_and_margins_lie() {
         // Top, bottom, left, right.
         assert!(near(number(trim, 1) - number(margin, 1), number(&part["margins"], 0)), "{params}");
         assert!(near(number(trim, 0) - number(margin, 0), number(&part["margins"], 2)), "{params}");
+        let scale = part["scale"].as_f64().unwrap();
+        let bleed = |at: usize| params["bleed"][at].as_f64().unwrap_or(0.0) * scale;
+        assert!(near(number(trim, 1) - number(&part["bleedBox"], 1), bleed(0)), "{params}");
+        assert!(near(number(trim, 0) - number(&part["bleedBox"], 0), bleed(2)), "{params}");
         let beyond = number(margin, 0) < -0.5 || number(margin, 0) + number(margin, 2) > number(sheet, 0) + 0.5;
         assert_eq!(beyond, !spread["overflow"].as_array().unwrap().is_empty(), "{params}");
         if params["paper"].is_null() {

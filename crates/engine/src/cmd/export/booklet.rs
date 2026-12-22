@@ -389,6 +389,7 @@ fn parts_json(plan: &BookletPlan, kind: BookletKind) -> Value {
             "trim": [part.trim.0 * k, part.trim.1 * k],
             "margins": part.margins.map(|m| m * k),
             "trimBox": rect(&part.trim_box()),
+            "bleedBox": rect(&part.bleed_box()),
             "marginBox": rect(&part.margin_box()),
             "blankPagesLeftOut": part.blank_pages_left_out,
             "blankSheetsLeftOut": part.blank_sheets_left_out,

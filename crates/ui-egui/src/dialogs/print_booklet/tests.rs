@@ -291,6 +291,21 @@ fn the_preview_draws_the_plan() {
     assert!(overflowing > 0);
 }
 
+/// The bleed of the print settings is outlined around the spread, only as far as the margins let it print.
+#[test]
+fn the_preview_outlines_the_bleed_that_prints() {
+    let mut app = app(8);
+    let mut bleed = |params: Value| {
+        let plan: Plan = serde_json::from_value(app.session.execute("file.bookletPlan", &params).unwrap()).unwrap();
+        View::new("en", &plan, &Map::new(), 0, |page| page.to_string()).unwrap().bleed.map(|bleed| bleed.size())
+    };
+    assert_eq!(bleed(json!({"marks": true})), None);
+    let near = |size: Option<egui::Vec2>, expected: egui::Vec2| size.is_some_and(|size| (size - expected).length() < 0.1);
+    // The spread is 400 x 300 pt.
+    assert!(near(bleed(json!({"bleed": 9})), egui::vec2(418.0, 318.0)));
+    assert!(near(bleed(json!({"bleed": 9, "autoMargins": false, "margins": [9, 9, 9, 2]})), egui::vec2(411.0, 318.0)));
+}
+
 /// The spreads are stepped through with the keys on the preview and with the buttons; the image's name follows.
 #[test]
 fn the_preview_steps_through_the_spreads() {
@@ -407,6 +422,23 @@ fn stored_print_settings_apply_and_the_others_are_named() {
 
     let stored = app.run("document.outputSettings", json!({"kind": "print"})).unwrap();
     assert_eq!(stored["settings"]["scaling"], "exact");
+}
+
+/// Of settings this build can't use, only those a booklet would use are refused; it leaves the others out with those it has no
+/// use for. Marks with one this build doesn't know keep the known ones.
+#[test]
+fn only_the_settings_a_booklet_uses_are_refused() {
+    let mut app = app(2);
+    let settings = json!({"marks": {"crop": true, "fromLater": 1}, "bleed": "yes", "standard": "x9", "scaling": "exact"});
+    let sorted = print_settings::of_preset(&app, settings.as_object().unwrap());
+    assert_eq!(sorted.settings.keys().collect::<Vec<_>>(), ["marks"]);
+    assert!(sorted.refused.len() == 2 && sorted.refused.iter().any(|why| why.contains("`bleed`")), "{sorted:?}");
+    assert!(sorted.unused.len() == 2 && ["standard", "scaling"].iter().all(|key| sorted.unused.iter().any(|name| name == key)), "{sorted:?}");
+    // What is left is asked for by itself, and the engine takes it.
+    opened(&mut app, json!({}));
+    let settings = settings_of(&app, draft_of(&app), &Sources { document: sorted, preset: None });
+    let params = params(&app, draft_of(&app), &settings, false);
+    app.session.execute("file.bookletPlan", &params).unwrap();
 }
 
 /// The settings of a preset are asked for by its name; a preset that is gone stops the booklet instead of printing with

@@ -1,7 +1,8 @@
 //! Print Booklet's Print Preset menu: the only place that asks for print presets.
 //!
-//! The preset store has no kind `print` yet, so there are none to list. PRT-P06 brings it: [`names`] is then
-//! `print_preset_names`, [`settings`] the kind's `get`, and [`define`] opens the preset manager.
+//! Waits for PRT-P06, which adds the preset kind `print`: [`names`] is then the engine's `print_preset_names`, [`settings`] the
+//! kind's `get`, as `print_dialog::presets::preset` calls it, and [`define`] `presets_dialog::open` with this dialog to come
+//! back to.
 
 use serde_json::{Map, Value};
 

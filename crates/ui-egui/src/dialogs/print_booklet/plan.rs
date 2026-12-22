@@ -60,6 +60,7 @@ pub(super) struct Part {
     /// Top, bottom, left and right, on the sheet.
     pub(super) margins: [f64; 4],
     pub(super) trim_box: Area,
+    pub(super) bleed_box: Area,
     pub(super) margin_box: Area,
     pub(super) sheet_size: [f64; 2],
     pub(super) scale: f64,
