@@ -410,9 +410,9 @@ fn current(s: &Session, style: Option<&str>, c: &str) -> Result<(Vec<TabStop>, I
         }
     };
     let width = if style.is_none() { column_of(s).map(|c| c.width) } else { None }.unwrap_or_else(|| page_column_width(s));
+    let indents = Indents::new(props.left_indent, props.first_line_indent, props.right_indent, width, props.lines_rtl());
     // A list that never went through the checks (one set by code) reads as a file's would.
-    let tabs = TabStop::sanitized_list(props.tabs);
-    Ok((tabs, Indents::new(props.left_indent, props.first_line_indent, props.right_indent, width, props.lines_rtl())))
+    Ok((TabStop::sanitized_list(props.tabs), indents))
 }
 
 /// The text column of the first selected paragraph.

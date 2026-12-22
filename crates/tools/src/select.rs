@@ -2057,22 +2057,7 @@ impl Tool for SelectionTool {
                                 return vec![Action::Exec("selection.set".into(), anchor_selection(cx, &points, ev.mods.shift))];
                             }
                         }
-                        // Items whose visible portion inside their spread's pasteboard intersects the marquee.
-                        let mut ids: Vec<Value> = Vec::new();
-                        for slot in &cx.layout.slots {
-                            let Some(sp) = cx.doc.spread(slot.spread) else { continue };
-                            for it in &sp.items {
-                                let locked = it.locked || cx.doc.layer(it.layer).is_some_and(|l| l.locked || !l.visible);
-                                if locked || it.hidden {
-                                    continue;
-                                }
-                                if self.direct && it.is_group() {
-                                    collect_direct_marquee_ids(cx, it, slot.pasteboard, r, &mut ids);
-                                } else if marquee_touches(it, slot.xf, slot.pasteboard, r) {
-                                    ids.push(Value::from(it.id.0));
-                                }
-                            }
-                        }
+                        let mut ids = marquee_ids(cx, self.direct, r);
                         let guides = if ids.is_empty() { guides_crossing(cx, r) } else { vec![] };
                         if guides.is_empty() {
                             vec![Action::Exec("selection.set".into(), json!({"ids": ids, "add": ev.mods.shift}))]
@@ -2372,6 +2357,27 @@ fn edit_text_at(cx: &ToolContext, p: Point) -> Option<Vec<Action>> {
     }
     let (_, sp) = cx.layout.spread_at(p).unwrap_or((SpreadRef::Doc(0), p));
     Some(vec![Action::SwitchTool("type".into()), Action::Exec("text.placeCaret".into(), json!({"frame": id.0, "point": [sp.x, sp.y]}))])
+}
+
+/// The items whose visible portion inside their spread's pasteboard the marquee `r` (canvas) touches;
+/// with `direct`, those inside groups instead of the groups.
+fn marquee_ids(cx: &ToolContext, direct: bool, r: Rect) -> Vec<Value> {
+    let mut ids = Vec::new();
+    for slot in &cx.layout.slots {
+        let Some(sp) = cx.doc.spread(slot.spread) else { continue };
+        for it in &sp.items {
+            let locked = it.locked || cx.doc.layer(it.layer).is_some_and(|l| l.locked || !l.visible);
+            if locked || it.hidden {
+                continue;
+            }
+            if direct && it.is_group() {
+                collect_direct_marquee_ids(cx, it, slot.pasteboard, r, &mut ids);
+            } else if marquee_touches(it, slot.xf, slot.pasteboard, r) {
+                ids.push(Value::from(it.id.0));
+            }
+        }
+    }
+    ids
 }
 
 /// Whether the marquee `r` (canvas) touches what shows of `it` inside its spread's pasteboard. `xf`
