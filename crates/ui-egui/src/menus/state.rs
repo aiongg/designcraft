@@ -138,6 +138,7 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
             super::shown_types(&app.ui).contains(&kind)
         }
         "view.frameEdges" => app.ui.frame_edges,
+        "app.trapPresetsSmallRows" => app.ui.trap_presets_small_rows,
         "view.overprintPreview" => app.ui.overprint_preview,
         "view.separations" => {
             let sep = app.ui.separations.as_ref();

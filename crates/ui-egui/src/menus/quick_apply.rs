@@ -475,6 +475,11 @@ const NOT_SEARCHED: &[&str] = &[
     // The Special Characters panel's view and the Paragraph panel's menu rows, which their panel menus run.
     "window.specialCharactersView",
     "window.paragraphMenu",
+    // The Trap Presets panel's commands for the presets selected in it.
+    "window.trapPresetsMenu",
+    "app.trapPresetDelete",
+    // It changes how that panel lists them, which the panel's menu offers.
+    "app.trapPresetsSmallRows",
     // A Story Editor table block's view, which its header row and context menu set.
     "app.storyEditorTable",
     // The Presentation background, which B, W and G set while presenting.

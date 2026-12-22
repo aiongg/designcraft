@@ -333,6 +333,7 @@ impl DesignApp {
         // minimized window) keeps what the last one asked.
         if ctx.current_pass_index() == 0 {
             self.ui.paragraph_menu_asked = false;
+            self.ui.trap_presets_menu_asked = false;
         }
         // The Transform pilot's field rects are this frame's only: a frame that draws no pilot field
         // (bespoke units, no selection, Properties hidden) reports none rather than the last ones.

@@ -543,6 +543,20 @@ pub struct UiState {
     /// first pass starts).
     #[serde(skip)]
     pub paragraph_menu_asked: bool,
+    /// The Trap Presets panel shows the names alone, in lower rows.
+    pub trap_presets_small_rows: bool,
+    /// The trap preset the panel scrolls to in its next pass.
+    #[serde(skip)]
+    pub trap_presets_reveal: Option<String>,
+    /// The Trap Presets panel menu with its states for the framework's board, read as `paragraph_menu` is.
+    #[serde(skip)]
+    pub trap_presets_menu: Option<Vec<Vec<panels::trap_presets::MenuEntry>>>,
+    /// The dock asked for the Trap Presets panel's menu rows in the last frame that drew the window.
+    #[serde(skip)]
+    pub trap_presets_menu_asked: bool,
+    /// The file Load Trap Presets reads once its question about taken names is answered: `trap.presetLoad`'s parameters.
+    #[serde(skip)]
+    pub trap_load: Option<std::sync::Arc<serde_json::Value>>,
     /// Edit › Color Settings (re-applied at start).
     pub color_settings: Option<designcraft_color::cms::ColorSettings>,
     /// ICC files loaded with Edit › Color Settings › Load Profile… (loaded again at start, before
@@ -855,6 +869,11 @@ impl Default for UiState {
             special_characters_grid: false,
             paragraph_menu: None,
             paragraph_menu_asked: false,
+            trap_presets_small_rows: false,
+            trap_presets_reveal: None,
+            trap_presets_menu: None,
+            trap_presets_menu_asked: false,
+            trap_load: None,
             color_settings: None,
             color_profiles: Vec::new(),
             last_relink_folder: None,
