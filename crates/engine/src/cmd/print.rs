@@ -21,6 +21,7 @@ pub fn specs() -> Vec<CommandSpec> {
             let catalog = craft_print::cups::media_catalog(printer);
             Ok(json!({"sizes": catalog.sizes.iter().map(|size| json!({"key": size.key, "label": size.label})).collect::<Vec<_>>(), "default": catalog.default}))
         }),
+        cmd!(query "file.printProfiles", "Printer Profiles", [], None, "{} → {rgb: [names], cmyk: [names]} (the profiles file.print takes as colorManagement.profile with colorMode rgb and cmyk)", super::always, |_, _| Ok(color::profiles())),
         cmd!(
             query "file.printerOptions",
             "Printer Options",
@@ -35,7 +36,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Print…",
             ["File"],
             Some("Cmd+P"),
-            "{printer?, copies?: 1, collate?: true, duplex?: \"default\"|\"off\"|\"longEdge\"|\"shortEdge\", scaling?: \"shrinkToFit\"|\"exact\", colorMode?: \"unchanged\"|\"gray\"|\"rgb\"|\"cmyk\" (gray: pages converted to Rec.709 gray, monochrome requested; rgb: every colour written as sRGB; cmyk: every colour written as CMYK in the printer profile), grayscale?: false (the older form of colorMode gray), media?: a paper key from file.printerMedia for the selected CUPS queue, sequence?: \"all\"|\"odd\"|\"even\" (1-based page positions; cannot be combined with `spreads`), reverseOrder?: false, driverOptions?: {ppdKey: value} (CUPS PPD options; refused on non-CUPS backends), pages?: \"1-3,5\", pageNumbering?: absolute|section (as file.exportPdf; the Print dialog sends section unless absolute page numbers are on), layouts?: [layout names] (their pages; instead of `pages`), separateJobs?: bool (a print job per layout, titled after it), dryRun?: bool (export and preview submission without printing or grayscale conversion), preset?: name (a built-in PDF preset, as file.exportPdf), useDocumentSettings?: bool (the print settings stored with the document, see document.outputSettings, under the keys given here; not with preset), …the PDF settings of file.exportPdf (the PDF it writes is what prints)} → {printer, copies, pages, command, bytes, warnings, jobs, submissions: [{title, receipt}]}",
+            "{printer?, copies?: 1, collate?: true, duplex?: \"default\"|\"off\"|\"longEdge\"|\"shortEdge\", scaling?: \"shrinkToFit\"|\"exact\", colorMode?: \"unchanged\"|\"gray\"|\"rgb\"|\"cmyk\" (gray: pages converted to Rec.709 gray, monochrome requested; rgb: every colour written as sRGB; cmyk: every colour written as CMYK in the printer profile), grayscale?: false (the older form of colorMode gray), textAsBlack?: false (text prints in black, except text in [None], [Paper] or white), colorManagement?: {handling?: \"app\" (default)|\"printer\" (the printer converts the colours, so no profile or preserve choice), profile?: a name from file.printProfiles for colorMode rgb or cmyk (default sRGB, or the document's CMYK), preserveRgb?: false (colorMode rgb: RGB colours keep their numbers), preserveCmyk?: false (colorMode cmyk: CMYK colours keep their numbers)}, media?: a paper key from file.printerMedia for the selected CUPS queue, sequence?: \"all\"|\"odd\"|\"even\" (1-based page positions; cannot be combined with `spreads`), reverseOrder?: false, driverOptions?: {ppdKey: value} (CUPS PPD options; refused on non-CUPS backends), pages?: \"1-3,5\", pageNumbering?: absolute|section (as file.exportPdf; the Print dialog sends section unless absolute page numbers are on), layouts?: [layout names] (their pages; instead of `pages`), separateJobs?: bool (a print job per layout, titled after it), dryRun?: bool (export and preview submission without printing or grayscale conversion), preset?: name (a built-in PDF preset, as file.exportPdf), useDocumentSettings?: bool (the print settings stored with the document, see document.outputSettings, under the keys given here; not with preset), …the PDF settings of file.exportPdf (the PDF it writes is what prints)} → {printer, copies, pages, command, bytes, warnings, jobs, submissions: [{title, receipt}], colour: {mode, handling, destination, conversion, textAsBlack}}",
             has_doc,
             print
         ),
@@ -248,6 +249,7 @@ fn print(s: &mut Session, p: &Value) -> Result<Value> {
     #[cfg(target_arch = "wasm32")]
     {
         let p = &super::export::effective_params(s, "file.print", designcraft_doc::OutputKind::Print, p)?;
+        let p = &color::ColorPlan::parse("file.print", p)?.apply(p);
         let page_count = s.doc()?.doc.page_count();
         let opts = super::export::options(p, page_count)?;
         let order = PageOrder::parse("file.print", p, opts.spreads)?;
@@ -291,6 +293,8 @@ fn print_with_backend(
     let driver_settings = s.active_mut().and_then(|active| active.staged_print_driver_settings.0.take());
     // After the staged settings are taken, so a refused `preset` consumes them too.
     let p = &super::export::effective_params(s, "file.print", designcraft_doc::OutputKind::Print, p)?;
+    let colors = color::ColorPlan::parse("file.print", p)?;
+    let p = &colors.apply(p);
     let d = &s.doc()?.doc;
     let page_count = d.page_count();
     let opts = super::export::options(p, page_count)?;
@@ -324,7 +328,7 @@ fn print_with_backend(
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let mut out = Value::Null;
     let (mut total_pages, mut total_bytes) = (0usize, 0usize);
-    let (mut titles, mut warnings) = (Vec::new(), Vec::<String>::new());
+    let (mut titles, mut warnings) = (Vec::new(), colors.warnings());
     // Every job's PDF first, so a failing one sends nothing.
     let mut ready = Vec::new();
     for (title, pages) in jobs {
@@ -336,7 +340,7 @@ fn print_with_backend(
         if let (Some(pages), Some(o)) = (&resolved_pages, params.as_object_mut()) {
             o.insert("pages".into(), json!(pages.iter().map(|p| p.saturating_add(1)).collect::<Vec<_>>()));
         }
-        let mut pdf = super::export::pdf_export(s, &params)?;
+        let mut pdf = colors.export(s, &params)?;
         if job.grayscale && !dry {
             pdf.bytes = grayscale::convert(&pdf.bytes, &title).map_err(|error| bad("file.print", error.to_string()))?;
             // The pages are neutral now: the driver's grayscale request must not make the job refuse.
@@ -374,6 +378,7 @@ fn print_with_backend(
     out["warnings"] = json!(warnings);
     out["jobs"] = json!(titles);
     out["submissions"] = json!(submissions);
+    out["colour"] = colors.describe(&s.doc()?.doc, &opts);
     Ok(out)
 }
 

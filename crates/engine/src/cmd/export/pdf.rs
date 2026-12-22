@@ -345,6 +345,11 @@ pub(crate) fn print_pdf(
     opts: &PdfOptions,
     ppi: Option<f64>,
 ) -> Result<designcraft_pdf::ExportReport> {
+    // Before anything is rendered: text in a flattened region or an effects image is black too.
+    if let Some(black) = opts.text_black {
+        let (doc, cache) = designcraft_pdf::text_as_black(d, cache, black);
+        return print_pdf(&doc, &cache, &PdfOptions { text_black: None, ..opts.clone() }, ppi);
+    }
     // PDF/X-1a: craft-prepress flattens the PDF in its inks; `ppi` sets its resolution.
     let x1a = opts.standard == Standard::PdfX1a;
     let mut opts = opts.clone();
@@ -426,7 +431,19 @@ pub(crate) fn pdf_export(s: &Session, p: &Value) -> Result<designcraft_pdf::Expo
 
 /// [`pdf_export`] of `doc`: `file.package` writes its PDF of the packaged copy with it.
 pub(crate) fn pdf_report(doc: &designcraft_doc::Document, cache: &designcraft_compose::Cache, p: &Value) -> Result<designcraft_pdf::ExportReport> {
-    let opts = options(p, doc.page_count())?;
+    pdf_report_with(doc, cache, p, |_| {})
+}
+
+/// [`pdf_report`] with `adjust` applied to the options read from `p`: what File › Print sets that
+/// Export PDF has no key for.
+pub(crate) fn pdf_report_with(
+    doc: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    p: &Value,
+    adjust: impl FnOnce(&mut PdfOptions),
+) -> Result<designcraft_pdf::ExportReport> {
+    let mut opts = options(p, doc.page_count())?;
+    adjust(&mut opts);
     let ppi = flatten_ppi("file.exportPdf", p)?;
     let (cat, dest) = view_options("file.exportPdf", p)?;
     let mut r = print_pdf(doc, cache, &opts, ppi)?;
