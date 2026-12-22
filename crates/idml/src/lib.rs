@@ -93,6 +93,8 @@ pub struct Unwritten {
     /// Words the document's dictionary removes: not written, so they are spelled correctly again
     /// when the package is opened.
     pub removed_words: usize,
+    /// The document's trap presets, its own `[Default]` included: not written at all.
+    pub trap_presets: usize,
     /// Compose Using is other than both lists: not written, so the package composes with both.
     pub compose_using: bool,
 }
@@ -106,8 +108,8 @@ impl Unwritten {
 
 /// What [`export_idml`] leaves out of `d`. Editorial notes and endnotes are anchored only in
 /// stories (not in table cells or footnotes), so the stories are all there is to count;
-/// hyphenation exceptions, colour profiles, stored output settings, removed words and Compose
-/// Using belong to the document.
+/// hyphenation exceptions, colour profiles, stored output settings, removed words, trap presets
+/// and Compose Using belong to the document.
 pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
     let document_default = || {
         d.placed_items()
@@ -124,6 +126,7 @@ pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
         output_settings: usize::from(output.pdf_export.is_some()) + usize::from(output.print.is_some()),
         ink_settings: unwritten_ink_settings(d),
         removed_words: d.removed_words.len(),
+        trap_presets: unwritten_trap_presets(d),
         compose_using: !d.settings.compose_using.is_both(),
         ..Unwritten::default()
     };
@@ -132,6 +135,11 @@ pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
         endnotes: u.endnotes.saturating_add(st.endnotes.len()),
         ..u
     })
+}
+
+/// How many trap presets the IDML writer leaves out: all the document has.
+pub(crate) fn unwritten_trap_presets(d: &designcraft_doc::Document) -> usize {
+    d.presets.get("trap").len()
 }
 
 /// How many ink settings the IDML writer leaves out: those of inks that are neither a process ink

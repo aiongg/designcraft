@@ -90,6 +90,7 @@ pub mod text;
 mod thread;
 pub(crate) mod toc;
 mod transitions;
+mod trapping;
 mod variables;
 mod wrap_path;
 mod xml;
@@ -273,6 +274,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(tabs::specs());
         v.extend(style::specs());
         v.extend(prepress::specs());
+        v.extend(trapping::specs());
         v.extend(load_styles::specs());
         v.extend(table::specs());
         v.extend(layout::specs());

@@ -10,8 +10,8 @@ use designcraft_doc::presets::{PresetEntry, same_name};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    PresetKind, Source, bad_name, builtin, checked_name, doc_entries, find, folder, folder_error, free_name_from, kind, load_live, not_found,
-    not_in_document, noun, partly_done, same_settings, stored_name, user_exists, user_name,
+    PresetKind, Source, bad_name, builtin, checked_name, decode, doc_entries, document_name, find, folder, folder_error, free_name_from, kind,
+    load_live, not_found, not_in_document, noun, partly_done, same_settings, stored_name, user_exists, user_name,
 };
 use crate::cmd::bad;
 use crate::{Result, Session};
@@ -264,8 +264,8 @@ fn import_into_document<T: PresetKind>(
     for e in &list {
         by_name.entry(e.name.to_lowercase()).or_insert(e);
     }
-    let current = |n: &str| by_name.get(&n.to_lowercase()).map(|e| super::decode::<T>(&e.settings));
-    let writes = plan::<T>(entries, on_conflict, &mut report, &current, &|_: &str| false);
+    let current = |n: &str| by_name.get(&n.to_lowercase()).map(|e| decode::<T>(&e.settings));
+    let writes = plan::<T>(entries, on_conflict, &mut report, &current, &|n: &str| document_name::<T>(n).is_err());
     if writes.is_empty() {
         return Ok(report);
     }
@@ -286,6 +286,34 @@ fn import_into_document<T: PresetKind>(
 }
 
 // ---------- embedding ----------
+
+pub(super) fn save_in_document<T: PresetKind>(s: &mut Session, cmd: &str, name: &str, mut value: T, replace: bool) -> Result<String> {
+    if !T::TRAVELS {
+        return Err(bad(cmd, cant_travel::<T>()));
+    }
+    let name = document_name::<T>(name).map_err(|e| bad(cmd, e))?;
+    value.check().map_err(|e| bad(cmd, e))?;
+    value.set_name(&name);
+    let settings = serde_json::to_value(&value).map_err(|e| bad(cmd, e.to_string()))?;
+    s.doc()?;
+    if let Some(e) = doc_entries(s, T::ID).iter().find(|e| same_name(&e.name, &name)) {
+        let Some(held) = decode::<T>(&e.settings) else {
+            return Err(bad(cmd, format!("the document's preset `{}` can't be read; it may come from a newer DesignCraft", e.name)));
+        };
+        if !replace {
+            return Err(bad(cmd, format!("the document has a preset named `{}`", e.name)));
+        }
+        if e.name == name && held == value {
+            return Ok(name);
+        }
+    }
+    s.edit(|d, _| {
+        d.presets.put(T::ID, PresetEntry { name: name.clone(), settings });
+        Ok(())
+    })?;
+    s.presets_changed();
+    Ok(name)
+}
 
 pub(super) fn embed<T: PresetKind>(s: &mut Session, cmd: &str, name: &str, source: Option<Source>) -> Result<String> {
     if !T::TRAVELS {
@@ -325,6 +353,9 @@ pub(super) fn unembed<T: PresetKind>(s: &mut Session, cmd: &str, name: &str) -> 
     s.doc()?;
     if !doc_entries(s, T::ID).iter().any(|e| same_name(&e.name, name)) {
         return Err(bad(cmd, not_in_document::<T>(name)));
+    }
+    if let Some(why) = T::document_delete_refusal(&s.doc()?.doc, name) {
+        return Err(bad(cmd, why));
     }
     s.edit(|d, _| {
         d.presets.remove(T::ID, name);

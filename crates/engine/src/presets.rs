@@ -149,6 +149,10 @@ pub trait KindOps: Sync {
     fn normalise(&self, cmd: &str, settings: &Value) -> Result<Value>;
     /// Saves a user preset; `replace: false` refuses a name a user preset has. Returns the name.
     fn save(&self, s: &mut Session, cmd: &str, name: &str, settings: &Value, replace: bool) -> Result<String>;
+    /// Saves an entry of the active document (kinds that travel); `replace: false` refuses a name an
+    /// entry has. An entry that holds the same settings already stays as it is, without an edit.
+    /// Returns the name.
+    fn save_in_document(&self, s: &mut Session, cmd: &str, name: &str, settings: &Value, replace: bool) -> Result<String>;
     /// The name a copy of preset `name` takes unless the user names it: the first free one of
     /// `<name> copy`, `<name> copy 2`, … within the name limit.
     fn copy_name(&self, s: &Session, name: &str) -> Option<String>;
@@ -737,7 +741,9 @@ impl<T: PresetKind> KindOps for Kind<T> {
         let mut out = Vec::new();
         for (name, v) in T::builtins() {
             let by_user = user.iter().any(|u| same_name(&u.name, &name));
-            let by_document = T::TRAVELS && T::document_override(&name) && doc_entries(s, T::ID).iter().any(|e| same_name(&e.name, &name));
+            let by_document = T::TRAVELS
+                && T::document_override(&name)
+                && doc_entries(s, T::ID).iter().any(|e| same_name(&e.name, &name) && decode::<T>(&e.settings).is_some());
             out.push(Listed {
                 is_default: !by_user && is_default(&name),
                 overridden: by_user || by_document,
@@ -786,6 +792,11 @@ impl<T: PresetKind> KindOps for Kind<T> {
         save::<T>(s, name, v, replace).map_err(|e| bad(cmd, e))
     }
 
+    fn save_in_document(&self, s: &mut Session, cmd: &str, name: &str, settings: &Value, replace: bool) -> Result<String> {
+        let v: T = serde_json::from_value(settings.clone()).map_err(|e| bad(cmd, format!("bad `settings`: {e}")))?;
+        transfer::save_in_document::<T>(s, cmd, name, v, replace)
+    }
+
     fn copy_name(&self, s: &Session, name: &str) -> Option<String> {
         let folder = folder::<T>(s);
         free_name(name, "copy", |n| builtin::<T>(n).is_some() || user_exists(&folder, n))
@@ -829,6 +840,9 @@ impl<T: PresetKind> KindOps for Kind<T> {
                 let deleted = s.edit(|d, _| {
                     if let Some(n) = unique.iter().find(|n| !d.presets.get(T::ID).iter().any(|e| same_name(&e.name, n))) {
                         return Err(bad(cmd, not_in_document::<T>(n)));
+                    }
+                    if let Some(why) = unique.iter().find_map(|n| T::document_delete_refusal(d, n)) {
+                        return Err(bad(cmd, why));
                     }
                     Ok(unique.iter().filter_map(|n| d.presets.remove(T::ID, n).map(|e| e.name)).collect::<Vec<_>>())
                 })?;
@@ -909,19 +923,23 @@ fn rename_user<T: PresetKind>(s: &mut Session, cmd: &str, name: &str, new_name: 
 }
 
 fn rename_in_document<T: PresetKind>(s: &mut Session, cmd: &str, name: &str, new_name: &str) -> Result<String> {
-    let to = checked_name(new_name).map_err(|e| bad(cmd, e))?;
     let name = name.trim();
+    if let Some((own, _)) = builtin::<T>(name).filter(|(own, _)| T::document_override(own)) {
+        return Err(bad(cmd, format!("the name of {own} can't change")));
+    }
+    let to = user_name::<T>(new_name).map_err(|e| bad(cmd, e))?;
     s.edit(|d, _| {
         let list = d.presets.0.get_mut(T::ID).ok_or_else(|| bad(cmd, not_found::<T>(name)))?;
         if list.iter().any(|e| !same_name(&e.name, name) && same_name(&e.name, &to)) {
             return Err(bad(cmd, format!("the document has a preset named `{to}`")));
         }
         let entry = list.iter_mut().find(|e| same_name(&e.name, name)).ok_or_else(|| bad(cmd, not_found::<T>(name)))?;
-        entry.name = to.clone();
         if let Some(mut v) = decode::<T>(&entry.settings) {
             v.set_name(&to);
             entry.settings = serde_json::to_value(&v).map_err(|e| bad(cmd, e.to_string()))?;
         }
+        let from = std::mem::replace(&mut entry.name, to.clone());
+        T::renamed_in_document(d, &from, &to);
         Ok(to.clone())
     })
 }

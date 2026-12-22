@@ -22,6 +22,9 @@ pub const AVAILABLE: bool = false;
 /// The warning commands give, while nothing traps, when they save trap presets.
 pub const UNAVAILABLE: &str = "trapping isn't built into this version yet: presets change no output";
 
+/// The same for commands that assign them to pages.
+pub const ASSIGNED_UNAVAILABLE: &str = "trapping isn't built into this version yet: assignments change no output";
+
 /// The built-in preset of pages without an assignment. A document may hold its own settings for it.
 pub const DEFAULT: &str = "[Default]";
 /// The built-in preset that means a page isn't trapped, whatever its settings say.
@@ -226,8 +229,11 @@ pub struct Row {
     pub name: String,
     /// [`DEFAULT`] and [`NO_TRAP`].
     pub built_in: bool,
-    /// The document holds settings of its own for a built-in ([`DEFAULT`]).
+    /// The settings are the document's own for a built-in ([`DEFAULT`]).
     pub overridden: bool,
+    /// The document has an entry for a built-in that this build can't read: the settings are the
+    /// built-in's.
+    pub unreadable: bool,
     pub settings: TrapSettings,
 }
 
@@ -258,13 +264,17 @@ pub fn is_builtin(name: &str) -> bool {
 }
 
 /// The presets of `doc` as lists show them: the two built-ins, then the document's own in stored
-/// order. An entry this build can't read is left out.
+/// order. Of these an entry this build can't read is left out.
 pub fn rows(doc: &Document) -> Vec<Row> {
-    let builtin = |name: &str| Row {
-        name: name.to_owned(),
-        built_in: true,
-        overridden: same_name(name, DEFAULT) && entry(doc, name).is_some(),
-        settings: settings(doc, name).unwrap_or_default(),
+    let builtin = |name: &str| {
+        let own = entry(doc, name).filter(|_| same_name(name, DEFAULT)).map(|e| decode::<TrapSettings>(&e.settings));
+        Row {
+            name: name.to_owned(),
+            built_in: true,
+            overridden: matches!(own, Some(Some(_))),
+            unreadable: matches!(own, Some(None)),
+            settings: own.flatten().unwrap_or_default(),
+        }
     };
     let mut rows = vec![builtin(DEFAULT), builtin(NO_TRAP)];
     let mut seen = std::collections::HashSet::new();
@@ -273,7 +283,7 @@ pub fn rows(doc: &Document) -> Vec<Row> {
         if seen.insert(e.name.to_lowercase())
             && let Some(settings) = decode::<TrapSettings>(&e.settings)
         {
-            rows.push(Row { name: e.name.clone(), built_in: false, overridden: false, settings });
+            rows.push(Row { name: e.name.clone(), built_in: false, overridden: false, unreadable: false, settings });
         }
     }
     rows
@@ -282,6 +292,15 @@ pub fn rows(doc: &Document) -> Vec<Row> {
 /// The presets of `doc` that no page uses, built-ins left out, in list order.
 pub fn unused(doc: &Document) -> Vec<String> {
     rows(doc).into_iter().filter(|r| !r.built_in && assigned_pages(doc, &r.name).is_empty()).map(|r| r.name).collect()
+}
+
+/// The name a new preset of `doc` gets unless the user names it: `Trap Preset 1`, or the first
+/// number after it that is free.
+pub fn new_name(doc: &Document) -> String {
+    let name = |n: usize| format!("Trap Preset {n}");
+    // One more number than there are entries, so one is always free.
+    let last = entries(doc).len() + 1;
+    (1..last).map(name).find(|n| entry(doc, n).is_none()).unwrap_or_else(|| name(last))
 }
 
 // ---------- pages ----------
@@ -349,16 +368,23 @@ pub fn effective(doc: &Document, page: &Page) -> Effective {
     }
 }
 
-/// A sentence for each page of `doc` whose preset can't be used, in page order.
-pub fn warnings(doc: &Document) -> Vec<String> {
-    let warning = |(abs, _, page): (usize, usize, &Page)| {
-        let why = match effective(doc, page).fault? {
-            Fault::Missing => "this document lacks",
-            Fault::Unreadable => "this version can't read",
-        };
-        Some(format!("page {} names trap preset \"{}\", which {why}; using {DEFAULT}", abs + 1, assigned(page)?))
+/// The warning for `page`, at 1-based `position`, when the preset it names can't be used.
+pub fn warning(position: usize, page: &Page, effective: &Effective) -> Option<String> {
+    let why = match effective.fault? {
+        Fault::Missing => "this document lacks",
+        Fault::Unreadable => "this version can't read",
     };
-    doc.pages().filter_map(warning).collect()
+    Some(format!("page {position} names trap preset \"{}\", which {why}; using {DEFAULT}", assigned(page)?))
+}
+
+/// The [`warning`]s of the pages of `doc`, in page order.
+pub fn warnings(doc: &Document) -> Vec<String> {
+    doc.pages().filter_map(|(abs, _, page)| warning(abs + 1, page, &effective(doc, page))).collect()
+}
+
+/// How many pages of `doc` have no preset assigned and so use [`DEFAULT`].
+pub fn unassigned_pages(doc: &Document) -> usize {
+    doc.pages().filter(|(_, _, page)| assigned(page).is_none()).count()
 }
 
 /// The 1-based positions of the document pages that preset `name` is assigned to, ascending. A page
