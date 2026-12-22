@@ -115,9 +115,11 @@ pub(crate) const SECTIONS: &[Section] = &[
             "Transformations are Totals",
             "Page Numbering",
             "Absolute Numbering (instead of Section Numbering)",
+            "Swatches",
+            "Replace swatches of the same name with incoming spot colors",
         ],
         general,
-        &["scaleStrokes", "dimensionsIncludeStroke", "transformationsAreTotals", "absolutePageNumbers"],
+        &["scaleStrokes", "dimensionsIncludeStroke", "transformationsAreTotals", "absolutePageNumbers", "placedSpotsReplace"],
     ),
     page(
         "interface",
@@ -912,6 +914,10 @@ fn general(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
         check(ui, d, "transformationsAreTotals", &tr("Transformations are Totals"));
     });
     group(ui, &tr("Page Numbering"), |ui| check(ui, d, "absolutePageNumbers", &tr("Absolute Numbering (instead of Section Numbering)")));
+    group(ui, &tr("Swatches"), |ui| {
+        check(ui, d, "placedSpotsReplace", &tr("Replace swatches of the same name with incoming spot colors"));
+        Text::new(tr("Off: the document's value is kept.")).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+    });
 }
 
 /// Interface: the suite's Appearance group (a pick shows at once; OK keeps it, Cancel goes back to what Preferences

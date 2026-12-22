@@ -170,7 +170,8 @@ pub(crate) fn inspect_rows(app: &DesignApp) -> Value {
     let open = |group: &str| app.egui_ctx.as_ref().is_none_or(|ctx| rows::group_open(ctx, group));
     let selected: HashSet<&RowKey> = app.ui.lists.swatches.keys_of(Some((st.uid, st.identity_epoch))).iter().collect();
     let by_name: HashMap<&str, &designcraft_color::Swatch> = swatches.iter().rev().map(|w| (w.name.as_str(), w)).collect();
-    let shown = rows::rows(swatches, groups, app.ui.swatches_view.filter, &open);
+    // The marks and tooltips, which the spots are for, are no part of this.
+    let shown = rows::rows(swatches, groups, app.ui.swatches_view.filter, &open, Default::default());
     shown
         .iter()
         .map(|row| {

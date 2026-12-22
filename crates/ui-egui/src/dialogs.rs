@@ -41,6 +41,7 @@ pub(crate) mod print_controls;
 pub(crate) mod relink_forms;
 pub(crate) mod special_codes;
 mod special_forms;
+pub(crate) mod spots_replaced;
 pub(crate) mod style_cjk;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
@@ -3713,6 +3714,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
     let alert_title = d.s("title");
     let title = match d.id.as_str() {
         "alert" => crate::i18n::tr(&app.ui.language, &alert_title),
+        spots_replaced::ID => crate::i18n::tr(&app.ui.language, spots_replaced::TITLE),
         "ruby" => crate::i18n::tr(&app.ui.language, "Ruby"),
         "newDocument" => crate::i18n::tr(&app.ui.language, "New Document"),
         "frameSize" => crate::i18n::tr(&app.ui.language, "Rectangle"),
@@ -3831,7 +3833,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
 /// open, so OK is all it offers; Escape keeps its defaults), have OK only.
 pub(crate) fn has_cancel(d: &Dialog) -> bool {
     match d.id.as_str() {
-        "alert" => false,
+        "alert" | spots_replaced::ID => false,
         "profileAlert" => colormgmt_forms::asks_paste(d),
         id if link_forms::is_link_dialog(id) => false,
         swatch_forms::OPTIONS_ID => !swatch_forms::read_only(d),
@@ -5301,6 +5303,7 @@ fn confirm_part4(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
                     "autocorrect": d.b("autocorrect"), "showAddedText": d.b("showAddedText"), "showNoteAnchors": d.b("showNoteAnchors"),
                     "recoveryMinutes": d.n("recoveryMinutes").unwrap_or(0.5), "linkTextFiles": d.b("linkTextFiles"),
                     "relinkPreservesDimensions": d.b("relinkPreservesDimensions"), "checkLinksOnOpen": d.b("checkLinksOnOpen"),
+                    "placedSpotsReplace": d.b("placedSpotsReplace"),
                     "recentFilesMax": d.n("recentFilesMax").unwrap_or(20.0).clamp(0.0, f64::from(designcraft_engine::MAX_RECENT_FILES)) as u32,
                     "autocorrectList": d.s("autocorrectText").lines().filter_map(|l| {
                         let (a, b) = l.split_once('→').or_else(|| l.split_once("->"))?;
@@ -5705,7 +5708,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             app.run("xref.insert", params)
         }
         "footnoteOptions" => confirm_footnote_options(app, d),
-        "alert" => Ok(Value::Null),
+        "alert" | spots_replaced::ID => Ok(Value::Null),
         crate::effects_dialog::ID => crate::effects_dialog::confirm(app, &d),
         crate::export_batch_dialog::ID => crate::export_batch_dialog::confirm(app, &d),
         // Done: the manager has nothing to apply; it goes back to Export Layouts when it came from there.
