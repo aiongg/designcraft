@@ -1262,7 +1262,8 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             Ok(Value::Null)
         }
         "view.rotateSpread" => {
-            // Turns the spread in the middle of the view (InDesign's Rotate Spread).
+            // Turns the current spread: the targeted page's, else the one in the middle of the view (InDesign's Rotate
+            // Spread).
             let angle = p.get("angle").and_then(Value::as_i64).unwrap_or(90);
             let Some(st) = app.session.active() else { return Some(Err("no document".into())) };
             let layout = st.canvas_layout();
