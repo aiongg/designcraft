@@ -328,14 +328,6 @@ fn one_change_is_found_and_named() {
             &["height"],
         ),
         (
-            "bookmark",
-            |d| {
-                d.bookmarks.push(designcraft_doc::Bookmark { name: "One".into(), page: 0, children: vec![], generated_by_toc: false });
-                true
-            },
-            &["bookmarks"],
-        ),
-        (
             "swatch",
             |d| {
                 d.swatches.push(Swatch::color("New", Color::BLACK));
@@ -399,15 +391,20 @@ fn one_change_is_found_and_named() {
     assert!(tried.iter().all(|n| *n > 3), "every change was tried: {tried:?}");
 }
 
-/// Endnotes become plain text, which `unwritten` reports; the comparison doesn't repeat it. A
-/// mark IDML export writes as another one is a difference.
+/// Endnotes become plain text, and bookmarks and Script Labels are dropped: `unwritten` reports
+/// them and the comparison doesn't repeat it. A mark IDML export writes as another one is a
+/// difference.
 #[test]
 fn known_losses_are_not_differences() {
     let mut d = small_doc();
     let story = *d.stories.keys().next().unwrap();
     d.story_mut(story).unwrap().insert_endnote(3, "An endnote.", ParaFormat::default());
+    let bookmark = |generated_by_toc, children| designcraft_doc::Bookmark { name: "One".into(), page: 0, children, generated_by_toc };
+    d.bookmarks.push(bookmark(true, vec![bookmark(false, vec![])]));
+    first_item(&mut d).label = "for a script".into();
     let back = import_idml(&export_idml(&d)).unwrap();
-    assert!(unwritten(&d).endnotes == 1 && unwritten(&back).is_empty());
+    assert_eq!(unwritten(&d), Unwritten { endnotes: 1, bookmarks: 1, script_labels: 1, ..Default::default() });
+    assert!(unwritten(&back).is_empty());
     let found = round_trip_diff(&d, &back);
     assert!(found.is_empty(), "{found:?}");
 

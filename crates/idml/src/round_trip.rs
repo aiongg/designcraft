@@ -145,7 +145,6 @@ impl<'d> Diff<'d> {
         self.same(AT, "parent pages", a.parents.len(), b.parents.len());
         self.same(AT, "stories", a.stories.values().len(), b.stories.values().len());
         self.same(AT, "hyperlinks", a.hyperlinks.len(), b.hyperlinks.len());
-        self.same(AT, "bookmarks", a.bookmarks.len(), b.bookmarks.len());
         self.same(AT, "facing pages", a.settings.facing_pages, b.settings.facing_pages);
         for (i, side) in ["top", "bottom", "inside", "outside"].iter().enumerate() {
             self.near(AT, &format!("bleed {side}"), a.settings.bleed[i], b.settings.bleed[i], NEAR);

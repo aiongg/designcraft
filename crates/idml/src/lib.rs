@@ -100,6 +100,11 @@ pub struct Unwritten {
     pub removed_words: usize,
     /// Compose Using is other than both lists: not written, so the package composes with both.
     pub compose_using: bool,
+    /// Bookmarks, not written at all. Those a table of contents made don't count: updating it
+    /// makes them again.
+    pub bookmarks: usize,
+    /// Items with a Script Label: the labels are not written.
+    pub script_labels: usize,
 }
 
 impl Unwritten {
@@ -130,6 +135,8 @@ pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
         ink_settings: unwritten_ink_settings(d),
         removed_words: d.removed_words.len(),
         compose_using: !d.settings.compose_using.is_both(),
+        bookmarks: unwritten_bookmarks(d),
+        script_labels: d.placed_items().iter().filter(|it| !it.label.is_empty()).count(),
         ..Unwritten::default()
     };
     d.stories.values().fold(all, |u, st| Unwritten {
@@ -137,6 +144,17 @@ pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
         endnotes: u.endnotes.saturating_add(st.endnotes.len()),
         ..u
     })
+}
+
+/// The bookmarks that were made by hand, nested ones too.
+fn unwritten_bookmarks(d: &designcraft_doc::Document) -> usize {
+    let mut open: Vec<_> = d.bookmarks.iter().collect();
+    let mut count = 0;
+    while let Some(b) = open.pop() {
+        count += usize::from(!b.generated_by_toc);
+        open.extend(&b.children);
+    }
+    count
 }
 
 /// How many ink settings the IDML writer leaves out: those of inks that are neither a process ink

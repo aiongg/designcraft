@@ -96,7 +96,7 @@ pub(super) fn to_bytes_with_preview(d: &Document, cache: &crate::Cache) -> Resul
 /// The bytes a save to `path` writes: an IDML package (images embedded) for a `.idml` name, else
 /// DesignCraft's own format with its first-page picture (Preferences › File Handling › Save
 /// documents as). An IDML save that would lose content IDML can't hold (editorial notes,
-/// endnotes, hyphenation exceptions, the document's colour profiles, stored output settings, settings of inks without a swatch, removed words, Compose Using) is refused unless `allow_loss`: the save marks the document saved and drops its
+/// endnotes, hyphenation exceptions, the document's colour profiles, stored output settings, settings of inks without a swatch, removed words, Compose Using, bookmarks, Script Labels) is refused unless `allow_loss`: the save marks the document saved and drops its
 /// recovery copy, so the loss would be silent and for good. Also → the warnings an IDML export
 /// gives (images written as links past the embedded-image limit, Bounding Box crops of PDFs that
 /// can't be read, and hyphenation exceptions that are not written).
@@ -121,6 +121,8 @@ pub(crate) fn idml_losses_text(lost: &designcraft_idml::Unwritten) -> String {
         (lost.output_settings, "kind(s) of stored output settings"),
         (lost.ink_settings, "ink setting(s) of inks without a swatch"),
         (lost.removed_words, "removed word(s)"),
+        (lost.bookmarks, "bookmark(s)"),
+        (lost.script_labels, "Script Label(s)"),
     ];
     let mut kinds: Vec<String> = counted.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
     if lost.color_profiles {
@@ -151,6 +153,8 @@ pub(crate) fn idml_losses_json(lost: &designcraft_idml::Unwritten) -> serde_json
         "inkSettings": lost.ink_settings,
         "removedWords": lost.removed_words,
         "composeUsing": lost.compose_using,
+        "bookmarks": lost.bookmarks,
+        "scriptLabels": lost.script_labels,
     })
 }
 

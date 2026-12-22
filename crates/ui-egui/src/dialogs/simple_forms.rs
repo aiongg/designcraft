@@ -219,6 +219,10 @@ fn idml_loss(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let ink_line = tr(app, "{} ink setting(s) of inks without a swatch").replace("{}", &inks.to_string());
     let removed = count("removedWords");
     let removed_line = tr(app, "{} removed dictionary word(s)").replace("{}", &removed.to_string());
+    let bookmarks = count("bookmarks");
+    let bookmark_line = tr(app, "{} bookmark(s)").replace("{}", &bookmarks.to_string());
+    let labels = count("scriptLabels");
+    let label_line = tr(app, "{} Script Label(s)").replace("{}", &labels.to_string());
     let compose_using = d.fields.get("composeUsing").and_then(Value::as_bool).unwrap_or(false);
     let compose_line = tr(app, "The Compose Using setting: the file composes with both word lists");
     Stack::new().id_salt("simple_idml_loss").fill_width().show(ui, |ui, _| {
@@ -243,6 +247,12 @@ fn idml_loss(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         }
         if removed > 0 {
             Text::new(format!("•  {removed_line}")).shade(Shade::Muted).show(ui);
+        }
+        if bookmarks > 0 {
+            Text::new(format!("•  {bookmark_line}")).shade(Shade::Muted).show(ui);
+        }
+        if labels > 0 {
+            Text::new(format!("•  {label_line}")).shade(Shade::Muted).show(ui);
         }
         if compose_using {
             Text::new(format!("•  {compose_line}")).shade(Shade::Muted).show(ui);

@@ -387,7 +387,7 @@ fn handle_export(
             wrote(io, json!({"wrote": out, "slides": r["slides"], "bytes": r["bytes"], "warnings": warnings(&r)}))?;
         }
         Export::Command(cmd) => {
-            let r = s.execute(cmd, &json!({"path": out})).map_err(CliError::engine)?;
+            let r = s.execute(cmd, &json!({"path": out})).map_err(|e| CliError::Engine(refused_export(cmd, out, e.to_string())))?;
             errln!(io, "wrote {out} ({} bytes)", r["bytes"]);
             for w in r["warnings"].as_array().into_iter().flatten() {
                 errln!(io, "warning: {}", w.as_str().unwrap_or_default());
@@ -398,6 +398,15 @@ fn handle_export(
         }
     }
     Ok(())
+}
+
+/// `error` from an `--export`, with the command that goes ahead when the format can't keep all of the
+/// document: `--export` takes no `allowLoss`.
+fn refused_export(cmd: &str, out: &str, error: String) -> String {
+    if !error.contains("allowLoss") {
+        return error;
+    }
+    format!("{error}. To export anyway, use --cmd '{cmd}={}' instead of --export", json!({"path": out, "allowLoss": true}))
 }
 
 /// The warnings of an export result, as an array whether it reported any or none: a command that
@@ -523,7 +532,7 @@ fn script(a: &ScriptArgs, io: &mut Io) -> Result<(), CliError> {
                 // A copy: the document in the app stays the file it is (`--save` is Save As).
                 Export::Document => exec(b, "file.saveACopy", p),
                 Export::Pptx => exec(b, "file.exportPptx", p),
-                Export::Command(cmd) => exec(b, cmd, p),
+                Export::Command(cmd) => exec(b, cmd, p.clone()).map_err(|e| refused_export(cmd, p["path"].as_str().unwrap_or_default(), e)),
             }
             .map_err(CliError::Engine)?;
             // What the export itself reports (effects rasterised, transparency flattened…) goes
