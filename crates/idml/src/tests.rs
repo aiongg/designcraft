@@ -954,13 +954,15 @@ fn ink_density_and_print_flag_round_trip() {
     };
     check(&original);
     assert_eq!(original.inks.settings("Unlisted").unwrap().neutral_density, Some(2.5));
-    let (output, warnings) = export_idml_report(&original, &ExportOptions::default());
-    let graphics = zip_text(&output, "Resources/Graphic.xml");
+    let written = crate::export_idml_steps(&original, &ExportOptions::default(), &mut |_, _| true).unwrap();
+    let (output, warnings) = (&written.bytes, &written.warnings);
+    let graphics = zip_text(output, "Resources/Graphic.xml");
     assert!(graphics.contains(r#"NeutralDensity="0.9""#) && graphics.contains(r#"NeutralDensity="1.2""#), "{graphics}");
     assert_eq!(graphics.matches(r#"PrintInk="false""#).count(), 1);
     assert!(!graphics.contains("Unlisted"));
     assert!(warnings.iter().any(|w| w.starts_with("1 ink setting(s) for inks without a swatch")), "{warnings:?}");
-    check(&import_idml_with(&output, &|_| None).unwrap());
+    assert!(!written.warnings_beside_losses().iter().any(|w| w.contains("ink setting")), "`unwritten` counts it: {warnings:?}");
+    check(&import_idml_with(output, &|_| None).unwrap());
 }
 
 fn assert_fixture_settings_and_pages(d: &Document) {

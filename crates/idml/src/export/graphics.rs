@@ -130,7 +130,7 @@ impl<'a> Ex<'a> {
         }
         let unwritten = crate::unwritten_ink_settings(d);
         if unwritten > 0 {
-            self.warnings.push(format!("{unwritten} ink setting(s) for inks without a swatch are not written to IDML"));
+            self.counted.push(format!("{unwritten} ink setting(s) for inks without a swatch are not written to IDML"));
         }
         for s in &d.swatches {
             let SwatchValue::Gradient { gradient } = &s.value else { continue };
