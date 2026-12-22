@@ -121,40 +121,48 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-fn asset_param(p: &Value, cmd: &str) -> Result<AssetId> {
-    p.get("asset").and_then(Value::as_u64).map(AssetId).ok_or_else(|| bad(cmd, "missing asset"))
+/// The parameter `key` of a links command. A null one counts as not given.
+fn given<'a>(p: &'a Value, key: &str) -> Option<&'a Value> {
+    p.get(key).filter(|v| !v.is_null())
 }
 
-/// The `assets` list of `cmd`: graphics of `d`, each once, in the order given; `None` when it
-/// isn't given. A null `assets`, `asset` or `story` isn't given. An empty list is refused rather
-/// than taken for every graphic.
+/// The id `key` gives, if it is given. Anything but an id is an error: a command that acts on
+/// every link when none is named must not take it for that.
+fn id_param(p: &Value, key: &str, cmd: &str) -> Result<Option<u64>> {
+    given(p, key).map(|v| v.as_u64().ok_or_else(|| bad(cmd, format!("`{key}` must be an integer id")))).transpose()
+}
+
+/// The ids `key` lists, each once, in the order given, if it is given.
+fn id_list_param(p: &Value, key: &str, cmd: &str) -> Result<Option<Vec<u64>>> {
+    let Some(list) = given(p, key) else { return Ok(None) };
+    let ids = list.as_array().and_then(|list| list.iter().map(Value::as_u64).collect::<Option<Vec<_>>>());
+    let mut ids = ids.ok_or_else(|| bad(cmd, format!("`{key}` must be a list of ids")))?;
+    let mut seen = BTreeSet::new();
+    ids.retain(|id| seen.insert(*id));
+    Ok(Some(ids))
+}
+
+/// [`id_list_param`] for a command that acts on every link when none is named: an empty list is an
+/// error, not "all", and so is a list beside the `asset` or `story` that names one link.
+fn ids_param(p: &Value, key: &str, cmd: &str) -> Result<Option<Vec<u64>>> {
+    let Some(ids) = id_list_param(p, key, cmd)? else { return Ok(None) };
+    if given(p, "asset").is_some() || given(p, "story").is_some() {
+        return Err(bad(cmd, format!("`{key}` can't be given with `asset` or `story`")));
+    }
+    if ids.is_empty() {
+        return Err(bad(cmd, format!("`{key}` is empty; give at least one id")));
+    }
+    Ok(Some(ids))
+}
+
+/// The `assets` list of `cmd` ([`ids_param`]): graphics of `d`.
 fn assets_param(d: &Document, p: &Value, cmd: &str) -> Result<Option<Vec<AssetId>>> {
     let Some(ids) = ids_param(p, "assets", cmd)? else { return Ok(None) };
     ids.into_iter().map(|id| graphic_asset(d, AssetId(id), cmd).map(|a| a.id)).collect::<Result<_>>().map(Some)
 }
 
-/// The ids `key` lists, each once; `None` when it isn't given. An empty list is an error, not
-/// "all", and so is a list beside the `asset` or `story` that names one link.
-fn ids_param(p: &Value, key: &str, cmd: &str) -> Result<Option<Vec<u64>>> {
-    let given = |key: &str| p.get(key).filter(|v| !v.is_null());
-    let Some(list) = given(key) else { return Ok(None) };
-    if given("asset").is_some() || given("story").is_some() {
-        return Err(bad(cmd, format!("`{key}` can't be given with `asset` or `story`")));
-    }
-    let not_ids = || bad(cmd, format!("`{key}` must be a list of ids"));
-    let list = list.as_array().ok_or_else(not_ids)?;
-    if list.is_empty() {
-        return Err(bad(cmd, format!("`{key}` is empty; give at least one id")));
-    }
-    let mut seen = BTreeSet::new();
-    let mut out = Vec::new();
-    for v in list {
-        let id = v.as_u64().ok_or_else(not_ids)?;
-        if seen.insert(id) {
-            out.push(id);
-        }
-    }
-    Ok(Some(out))
+fn asset_param(p: &Value, cmd: &str) -> Result<AssetId> {
+    id_param(p, "asset", cmd)?.map(AssetId).ok_or_else(|| bad(cmd, "missing asset"))
 }
 
 /// The graphic `id` names.
@@ -176,10 +184,6 @@ fn linked_story<'a>(d: &'a Document, id: StoryId, cmd: &str) -> Result<(&'a Arc<
     Ok((st, st.file_link.as_ref().ok_or_else(|| bad(cmd, "the story isn't linked to a file"))?))
 }
 
-fn story_param(p: &Value) -> Option<StoryId> {
-    p.get("story").and_then(Value::as_u64).map(StoryId)
-}
-
 /// The mutually exclusive target accepted by placement/source Links commands.
 #[derive(Clone, Copy)]
 enum LinkSelector {
@@ -191,16 +195,7 @@ enum LinkSelector {
 /// Exactly one Links selector, with field-specific type errors instead of silently preferring
 /// one selector when callers accidentally send several.
 fn link_selector(p: &Value, cmd: &str) -> Result<LinkSelector> {
-    let id = |key: &str| -> Result<Option<u64>> {
-        match p.get(key) {
-            None => Ok(None),
-            Some(v) => v.as_u64().map(Some).ok_or_else(|| bad(cmd, format!("`{key}` must be an integer id"))),
-        }
-    };
-    let asset = id("asset")?;
-    let item = id("item")?;
-    let story = id("story")?;
-    match (asset, item, story) {
+    match (id_param(p, "asset", cmd)?, id_param(p, "item", cmd)?, id_param(p, "story", cmd)?) {
         (Some(id), None, None) => Ok(LinkSelector::Asset(AssetId(id))),
         (None, Some(id), None) => Ok(LinkSelector::Item(ItemId(id))),
         (None, None, Some(id)) => Ok(LinkSelector::Story(StoryId(id))),
@@ -1651,7 +1646,7 @@ fn relink_folder_with(s: &mut Session, p: &Value, images: &mut ImageChecks) -> R
     }
     let missing_only = p.get("missingOnly").and_then(Value::as_bool).unwrap_or(dir.is_some() && ext.is_none());
     let preserve = size::preserve_param(s, p);
-    let only: Option<Vec<u64>> = p.get("assets").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).collect());
+    let only = id_list_param(p, "assets", "links.relinkFolder")?;
     let st = s.doc()?;
     let (d, document) = (&st.doc, st.path.as_deref().map(Path::new));
     let mut todo: Vec<(AssetId, std::path::PathBuf)> = Vec::new();
@@ -1811,7 +1806,7 @@ fn relink_files(s: &mut Session, p: &Value) -> Result<Value> {
     let mut fresh = Vec::new();
     let mut used = vec![false; files.len()];
     let (mut not_found, mut ambiguous, mut failed) = (Vec::new(), Vec::new(), Vec::new());
-    if let Some(aid) = p.get("asset").and_then(Value::as_u64).map(AssetId) {
+    if let Some(aid) = id_param(p, "asset", ID)?.map(AssetId) {
         let a = d.assets.get(&aid).ok_or_else(|| bad(ID, "no such graphic"))?;
         let ((name, _), b64) = files.first().zip(data.first()).ok_or_else(|| bad(ID, "no file"))?;
         let (asset, natural) = relinked_bytes(a, name, super::base64_decode(b64))?;
@@ -1879,7 +1874,7 @@ fn embed(s: &mut Session, p: &Value) -> Result<Value> {
             Ok(json!({"embedded": ids.len()}))
         });
     }
-    if let Some(sid) = story_param(p) {
+    if let Some(sid) = id_param(p, "story", ID)?.map(StoryId) {
         return s.edit(|d, _| {
             d.story_mut(sid).ok_or_else(|| bad(ID, "no such story"))?.file_link = None;
             Ok(Value::Null)
@@ -2117,19 +2112,20 @@ fn unembedded(a: &Asset, bytes: Arc<Vec<u8>>, to: UnembedTo, document: Option<&P
 /// `links.update`: re-read the modified links (one, those listed, or every one) from where they
 /// resolve.
 fn update(s: &mut Session, p: &Value) -> Result<Value> {
+    const ID: &str = "links.update";
     let (d, document) = {
         let st = s.doc()?;
         (st.doc.clone(), st.path.clone())
     };
     let document = document.as_deref().map(Path::new);
-    let listed = assets_param(&d, p, "links.update")?;
-    let listed_stories = ids_param(p, "stories", "links.update")?;
+    let listed = assets_param(&d, p, ID)?;
+    let listed_stories = ids_param(p, "stories", ID)?;
     for id in listed_stories.iter().flatten() {
-        linked_story(&d, StoryId(*id), "links.update")?;
+        linked_story(&d, StoryId(*id), ID)?;
     }
+    let only_stories = listed_stories.or(id_param(p, "story", ID)?.map(|id| vec![id]));
+    let only_assets = listed.or(id_param(p, "asset", ID)?.map(|id| vec![AssetId(id)]));
     let LinkListChecks { text: checks, images, .. } = &mut s.link_checks;
-    let only_stories = listed_stories.or_else(|| story_param(p).map(|id| vec![id.0]));
-    let only_assets = listed.or_else(|| p.get("asset").and_then(Value::as_u64).map(|id| vec![AssetId(id)]));
     let all = only_assets.is_none() && only_stories.is_none();
     // A link craft-docpath refuses is missing, so it is never read or refreshed.
     let resolved = |link: &str| crate::io::document_path(link, document).ok();

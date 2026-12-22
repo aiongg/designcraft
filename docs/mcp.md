@@ -332,7 +332,7 @@ Every link action runs headless through `execute`: `links.list`, `links.summary`
 how many are still being checked, the facts the window's warnings show), `links.relink` with `asset`, `item` (one placed
 graphic, an id from `links.list`'s `uses`) or `story` and optional `findOthers`, `links.relinkFolder` (also with
 `extension`), `links.findMissing {dirs?}`, `links.update`, `links.unlink`, `links.embed` and `links.unembed` (update,
-embed and unembed also take a list, `assets`), and `links.goTo`. `links.list {"details": true}` adds what the files
+embed and unembed also take a list, `assets`, and update one of text files, `stories`), and `links.goTo`. `links.list {"details": true}` adds what the files
 record (colour space, profile, resolution), `links.info` gives one link's row, `links.pathText` its path as text, and
 `links.metadata` its file's EXIF, IPTC and XMP. The Links panel's own commands need the window: connected, `ui_inspect` ›
 `linksPanel` has the panel's rows, selection and columns, and `links.panelOptions` sets its options

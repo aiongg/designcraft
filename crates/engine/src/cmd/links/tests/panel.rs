@@ -305,6 +305,88 @@ fn a_list_of_graphics_is_updated_embedded_and_unembedded_as_one_step() {
     assert_eq!(statuses(&mut s), ["ok", "ok", "ok"], "one step");
 }
 
+/// `links.update` with graphics and text files listed together reloads those in one undo step, or
+/// changes nothing: when the lists don't name links, and when one of the files can't be read.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn listed_graphics_and_text_files_update_together_or_not_at_all() {
+    let dir = TempDir::new("update-lists");
+    let at = |name: &str| dir.0.join(name);
+    let mut s = session(json!({}));
+    let [a, b] = [("a.png", 10), ("b.png", 11)].map(|(name, width)| {
+        std::fs::write(at(name), png(width, 10)).unwrap();
+        set_age(&at(name), 60);
+        s.doc_mut().unwrap().selection = Default::default();
+        placed(&mut s, json!({"path": at(name).to_string_lossy()})).0
+    });
+    let [t, u] = ["t.txt", "u.txt"].map(|name| {
+        std::fs::write(at(name), "Old").unwrap();
+        s.doc_mut().unwrap().selection = Default::default();
+        let r = s.execute("file.place", &json!({"path": at(name).to_string_lossy(), "link": true, "rect": [72, 72, 200, 200]})).unwrap();
+        r["story"].as_u64().unwrap()
+    });
+    let plain = s.execute("frame.create", &json!({"rect": [300, 72, 400, 200], "content": "text", "text": "Typed"})).unwrap()["story"].clone();
+    std::fs::write(at("a.png"), png(20, 10)).unwrap();
+    set_age(&at("a.png"), 30);
+    std::fs::write(at("t.txt"), "New text").unwrap();
+    std::fs::write(at("b.png"), "not a picture").unwrap();
+    std::fs::File::create(at("u.txt")).unwrap().set_len(MAX_TEXT_LINK_BYTES + 1).unwrap();
+    let text = |s: &Session, id: u64| s.doc().unwrap().doc.story(StoryId(id)).unwrap().text.clone();
+    let width = |s: &Session, id: u64| asset_of(s, AssetId(id)).pixels.unwrap().0;
+
+    let before = Arc::clone(&s.doc().unwrap().doc);
+    let steps = s.doc().unwrap().history.undo.len();
+    for (params, why) in [
+        (json!({"assets": [a, 999_999], "stories": [t]}), "no such graphic"),
+        (json!({"assets": [a], "stories": [t, 999_999]}), "no such story"),
+        (json!({"assets": [a], "stories": [t, plain]}), "isn't linked"),
+        (json!({"stories": []}), "empty"),
+        (json!({"stories": t}), "list of ids"),
+        (json!({"assets": [a], "stories": ["t"]}), "list of ids"),
+        (json!({"stories": [t], "asset": a}), "can't be given with"),
+        (json!({"stories": [t], "story": t}), "can't be given with"),
+        // Not taken for "every link".
+        (json!({"asset": "a"}), "integer id"),
+        (json!({"story": -1}), "integer id"),
+        // One of the files can't be read.
+        (json!({"assets": [a, b], "stories": [t]}), ""),
+        (json!({"assets": [a], "stories": [t, u]}), ""),
+    ] {
+        let e = error(&mut s, "links.update", params.clone());
+        assert!(e.contains(why), "{params}: {e}");
+        let st = s.doc().unwrap();
+        assert!(Arc::ptr_eq(&before, &st.doc) && st.history.undo.len() == steps, "{params} changed something");
+    }
+
+    let r = s.execute("links.update", &json!({"assets": [a, a], "stories": [t, t], "asset": null, "story": null})).unwrap();
+    assert_eq!((&r["updated"], s.doc().unwrap().history.undo.len()), (&json!(2), steps + 1), "each once, in one step");
+    assert_eq!((width(&s, a), text(&s, t).as_str()), (20, "New text"));
+    assert_eq!((width(&s, b), text(&s, u).as_str()), (11, "Old"), "only what is listed");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!((width(&s, a), text(&s, t).as_str()), (10, "Old"));
+}
+
+/// A null id isn't given, in each command that takes one; anything else that is no id is refused.
+#[test]
+fn a_null_id_is_not_given() {
+    let mut s = session(json!({}));
+    let id = place_bytes(&mut s, "p.png", &png(10, 10)).1;
+    for command in ["links.info", "links.goTo", "links.metadata"] {
+        s.execute(command, &json!({"asset": id.0, "item": null, "story": null})).unwrap();
+        let e = error(&mut s, command, json!({"asset": null, "item": null}));
+        assert!(e.contains("give exactly one"), "{command}: {e}");
+        let e = error(&mut s, command, json!({"asset": id.0, "item": "p"}));
+        assert!(e.contains("integer id"), "{command}: {e}");
+    }
+    for command in ["links.embed", "links.unembed"] {
+        let e = error(&mut s, command, json!({"asset": null, "assets": null, "story": null}));
+        assert!(e.contains("missing asset"), "{command}: {e}");
+    }
+    let missing = json!({"extension": "tif", "assets": null});
+    assert_eq!(s.execute("links.relinkFolder", &missing).unwrap()["relinked"], 0);
+    assert!(error(&mut s, "links.relinkFolder", json!({"extension": "tif", "assets": id.0})).contains("list of ids"));
+}
+
 /// An Unembed that can't write one of its files takes back those it wrote for the others, and
 /// leaves alone a file it found there with the right bytes.
 #[cfg(not(target_arch = "wasm32"))]
