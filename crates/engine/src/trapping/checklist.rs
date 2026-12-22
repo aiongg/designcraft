@@ -99,8 +99,7 @@ pub fn checklist(doc: &Document, job: Job) -> Vec<Item> {
     });
     out.push(match errors {
         0 => item("preflight", "Document", State::Ready, "preflight finds no errors".into()),
-        1 => item("preflight", "Document", State::Check, "preflight finds 1 error".into()),
-        n => item("preflight", "Document", State::Check, format!("preflight finds {n} errors")),
+        n => item("preflight", "Document", State::Check, format!("preflight finds {}", crate::cmd::preflight::counted(n, "error"))),
     });
     let sheets = printed_sheets(doc, spreads);
     presets(doc, &sheets, dpi, &mut out);
