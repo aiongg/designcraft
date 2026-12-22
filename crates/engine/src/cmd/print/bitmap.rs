@@ -70,8 +70,7 @@ pub(super) fn convert(
     for (index, (w, h)) in source.sizes().into_iter().enumerate() {
         let name = page_name(names, index);
         let grid = raster_grid(w, h, dpi, LIMITS)?;
-        let mut pixels =
-            source.render_rgb(index, (grid.width, grid.height)).map_err(|e| format!("cannot render page {name} as a bitmap: {e}"))?;
+        let mut pixels = source.render_rgb(index, (grid.width, grid.height)).map_err(|e| format!("cannot render page {name} as a bitmap: {e}"))?;
         let added = if let Some(film) = gray {
             pixels = pixels.as_chunks::<3>().0.iter().map(|&rgb| luma(rgb)).collect();
             film.apply(&mut pixels, grid.width as usize);
