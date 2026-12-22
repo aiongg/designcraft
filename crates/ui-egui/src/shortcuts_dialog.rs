@@ -175,6 +175,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context) {
     // saves the sets itself.
     if app.ui.shortcuts != *app.keymap.overrides() {
         app.ui.shortcuts = app.keymap.overrides().clone();
+        crate::keys::settle_defaults(app);
     }
     let refused = asked_ok && !matches!(outcome, Some(Outcome::Ok));
     match outcome {
@@ -296,7 +297,7 @@ fn save_file(app: &mut DesignApp, name: &str, bytes: &[u8]) {
 /// Loads the active set into the keymap and `ui.shortcuts` (after an import made a new set).
 pub(crate) fn load_active_set(app: &mut DesignApp) {
     let overrides = app.ui.shortcut_sets.active_overrides(&BUILTINS).clone();
-    app.keymap.set_overrides(overrides.clone());
+    app.keymap = crate::keys::new_keymap(overrides.clone());
     app.ui.shortcuts = overrides;
 }
 
