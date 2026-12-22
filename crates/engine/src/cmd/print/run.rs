@@ -1,10 +1,14 @@
 //! `file.print`: the PDF of each job, then its submission to the spooler.
 
 #[cfg(not(target_arch = "wasm32"))]
+use designcraft_compose::Cache;
+#[cfg(not(target_arch = "wasm32"))]
 use designcraft_doc::Document;
 use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Arc;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::graphics::{Fonts, SendData};
@@ -57,13 +61,21 @@ pub(super) fn check(p: &Value, job: &craft_print::Job) -> Result<Checked> {
 
 #[cfg(windows)]
 impl Session {
-    /// Attaches settings returned by the native dialog to the next `file.print` command.
+    /// Attaches settings returned by the native dialog to the next `file.print` or `book.print` command.
     /// The command consumes the settings on every result and uses them only for the chosen queue.
     /// The host clears the staging slot if it does not dispatch the command.
     pub fn stage_print_driver_settings(&mut self, settings: Option<craft_print::DriverSettings>) {
-        if let Some(active) = self.active_mut() {
-            active.staged_print_driver_settings.0 = settings;
+        match self.active_mut() {
+            Some(active) => active.staged_print_driver_settings.0 = settings,
+            // A book prints without an open document.
+            None => self.staged_print_driver_settings.0 = settings,
         }
+    }
+
+    /// The staged settings, which this takes from their slot.
+    pub(super) fn take_print_driver_settings(&mut self) -> Option<craft_print::DriverSettings> {
+        let of_session = self.staged_print_driver_settings.0.take();
+        self.active_mut().and_then(|active| active.staged_print_driver_settings.0.take()).or(of_session)
     }
 }
 
@@ -81,10 +93,10 @@ pub(super) fn print_with_backend(
     s: &mut Session,
     p: &Value,
     backend: Option<craft_print::Backend>,
-    mut submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>,
+    submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>,
 ) -> Result<Value> {
     #[cfg(windows)]
-    let driver_settings = s.active_mut().and_then(|active| active.staged_print_driver_settings.0.take());
+    let driver_settings = s.take_print_driver_settings();
     // After the staged settings are taken, so a refused `preset` consumes them too.
     let p = &selection::params(s, p)?;
     let colors = color::ColorPlan::parse("file.print", p)?;
@@ -96,18 +108,9 @@ pub(super) fn print_with_backend(
     let base_job = build_job("file.print", p, d.title.clone(), backend)?;
     let (send, fonts) = (SendData::parse("file.print", p)?, Fonts::parse("file.print", p)?);
     let Checked { bitmap, per_job, separation } = check(p, &base_job)?;
-    #[cfg(unix)]
-    if let Some((_, requested)) = base_job.options.iter().find(|(key, _)| key == "media")
-        && let Some(printer) = &base_job.printer
-        && !craft_print::cups::media_catalog(printer).sizes.iter().any(|paper| paper.key == *requested)
-    {
-        return Err(bad("file.print", "the selected printer does not advertise this paper"));
-    }
+    check_paper(&base_job)?;
     #[cfg(windows)]
-    let base_job = {
-        let driver_settings = driver_settings.filter(|settings| base_job.printer.as_deref() == Some(settings.printer()));
-        craft_print::Job { driver_settings, ..base_job }
-    };
+    let base_job = with_driver_settings(base_job, driver_settings);
     // In groups of `pagesPerJob`.
     let jobs = visible_jobs(d, p, &opts, &order)?;
     let parts: Vec<_> = jobs.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
@@ -116,7 +119,7 @@ pub(super) fn print_with_backend(
     let inks = separation.inks("file.print", &ink_doc)?;
     let destination = colors.plates_into(d);
     let maker = PlateMaker { doc: &ink_doc, settings: &separation, inks: &inks, destination };
-    let mut pictures = Pictures { doc: d, maker, bitmap, spreads: opts.spreads, dry, bitmap_pages: Vec::new(), plate_pages: Vec::new() };
+    let pictures = Pictures { doc: d, maker, bitmap, spreads: opts.spreads, dry, bitmap_pages: Vec::new(), plate_pages: Vec::new() };
     let mut out = Value::Null;
     let (mut total_pages, mut total_bytes) = (0usize, 0usize);
     let (mut titles, mut warnings) = (Vec::new(), colors.warnings().into_iter().map(str::to_owned).collect::<Vec<_>>());
@@ -126,31 +129,11 @@ pub(super) fn print_with_backend(
     }
     // Every job's PDF first, so a failing one sends nothing.
     let mut ready = Vec::new();
-    let mut replaced = 0;
-    let mut subset_fallbacks = Vec::new();
+    let mut found = Found { warnings, ..Found::default() };
+    let mut maker = PageMaker { s, doc: d, cache: &s.cache, colors: &colors, params: p, send, pictures };
     for (title, resolved_pages) in parts {
         let mut job = craft_print::Job { title: title.clone(), ..base_job.clone() };
-        // The PDF that Export PDF writes with these settings, on the job's pages, in the job's colours.
-        let mut params = p.clone();
-        if let (Some(pages), Some(o)) = (&resolved_pages, params.as_object_mut()) {
-            o.insert("pages".into(), json!(pages.iter().map(|p| p.saturating_add(1)).collect::<Vec<_>>()));
-        }
-        let mut pdf = colors.export(s, d, &params)?;
-        if send == SendData::None {
-            let opts = export::options(&params, page_count)?;
-            replaced += designcraft_pdf::drawn_graphics(d, &s.cache, &opts).map_err(|e| bad("file.print", e.to_string()))?;
-        }
-        for font in std::mem::take(&mut pdf.subset_fallbacks) {
-            if !subset_fallbacks.contains(&font) {
-                subset_fallbacks.push(font);
-            }
-        }
-        pictures.convert(&mut pdf, &mut job, resolved_pages).map_err(|error| bad("file.print", error))?;
-        for w in std::mem::take(&mut pdf.warnings) {
-            if !warnings.contains(&w) {
-                warnings.push(w);
-            }
-        }
+        let pdf = maker.make(&mut job, resolved_pages, &mut found)?;
         // None of the job's pages has ink on a plate that prints.
         if pdf.pages == 0 {
             continue;
@@ -165,47 +148,16 @@ pub(super) fn print_with_backend(
     if ready.is_empty() && matches!(separation.pages, Pages::Plates | Pages::Proof) {
         return Err(bad("file.print", "no page has ink on a plate that prints"));
     }
-    let mut submissions = Vec::new();
-    if !dry {
-        for (pdf, job) in &ready {
-            match submit(pdf, job) {
-                Ok(receipt) => submissions.push(json!({"title": job.title, "receipt": receipt})),
-                Err(error) if submissions.is_empty() => return Err(bad("file.print", error.to_string())),
-                Err(error) => {
-                    return Err(bad(
-                        "file.print",
-                        format!("The spooler acknowledged {} of {} jobs before an error: {error}", submissions.len(), ready.len()),
-                    ));
-                }
-            }
-        }
-    }
-    if replaced > 0 {
-        warnings.push(format!("Graphics are replaced by frames: {replaced} graphics"));
-    }
-    if dry && matches!(send, SendData::Optimized(_) | SendData::Proxy) {
-        warnings.push(format!("Images are sent at reduced quality (Send Data: {})", send.label()));
-    }
-    if bitmap.is_some() {
-        let spots = if base_job.grayscale { "grey" } else { "RGB" };
-        warnings.push(format!("Print as Bitmap: pages are printed as pictures; text is not selectable and spot colours are {spots}"));
-    }
-    let Pictures { bitmap_pages, plate_pages, .. } = pictures;
+    let submissions = if dry { Vec::new() } else { submit_all("file.print", &ready, submit)? };
+    let Found { replaced, subset_fallbacks, mut warnings } = found;
+    warnings.extend(content_notes(replaced, dry, send, bitmap.is_some(), base_job.grayscale));
+    let Pictures { bitmap_pages, plate_pages, .. } = maker.pictures;
     warnings.extend(picture_warnings(&separation, bitmap.is_some(), opts.standard));
     warnings.extend(groups::size_warning(ready.iter().map(|(pdf, _)| pdf.len()).max().unwrap_or(0), ready.len()));
     out["graphics"] = json!({"sendData": send.id(), "replaced": replaced});
     out["fonts"] = json!({"mode": fonts.id(), "subsetFallbacks": subset_fallbacks});
     out["proof"] = json!(separation.pages == Pages::Proof);
-    out["separations"] = match separation.pages {
-        Pages::Composite | Pages::Overprint => Value::Null,
-        Pages::Plates | Pages::Proof => json!({
-            "dpi": separation.dpi,
-            "pages": plate_pages,
-            "flip": separation.film.flip_id(),
-            "negative": separation.film.negative,
-            "output": if separation.pages == Pages::Proof { "proof" } else { "plates" },
-        }),
-    };
+    out["separations"] = describe_plates(&separation, plate_pages);
     out["bitmap"] = bitmap.map_or(Value::Null, |dpi| json!({"dpi": dpi, "pages": bitmap_pages}));
     out["pages"] = json!(total_pages);
     out["skippedHidden"] = json!(jobs.skipped_hidden);
@@ -219,9 +171,147 @@ pub(super) fn print_with_backend(
     Ok(out)
 }
 
+/// Refuses a paper the job's queue doesn't have.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn check_paper(job: &craft_print::Job) -> Result<()> {
+    #[cfg(unix)]
+    if let Some((_, requested)) = job.options.iter().find(|(key, _)| key == "media")
+        && let Some(printer) = &job.printer
+        && !craft_print::cups::media_catalog(printer).sizes.iter().any(|paper| paper.key == *requested)
+    {
+        return Err(bad("file.print", "the selected printer does not advertise this paper"));
+    }
+    #[cfg(not(unix))]
+    let _ = job;
+    Ok(())
+}
+
+/// `job` with the native dialog's settings, where they are its queue's.
+#[cfg(windows)]
+pub(super) fn with_driver_settings(job: craft_print::Job, settings: Option<craft_print::DriverSettings>) -> craft_print::Job {
+    let driver_settings = settings.filter(|settings| job.printer.as_deref() == Some(settings.printer()));
+    craft_print::Job { driver_settings, ..job }
+}
+
+/// Sends the PDFs of `ready` to the spooler in order, up to the first it refuses, and says what it answered to each.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn submit_all(
+    id: &str,
+    ready: &[(Vec<u8>, craft_print::Job)],
+    mut submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>,
+) -> Result<Vec<Value>> {
+    let mut submissions = Vec::new();
+    for (pdf, job) in ready {
+        match submit(pdf, job) {
+            Ok(receipt) => submissions.push(json!({"title": job.title, "receipt": receipt})),
+            Err(error) if submissions.is_empty() => return Err(bad(id, error.to_string())),
+            Err(error) => {
+                return Err(bad(
+                    id,
+                    format!("The spooler acknowledged {} of {} jobs before an error: {error}", submissions.len(), ready.len()),
+                ));
+            }
+        }
+    }
+    Ok(submissions)
+}
+
+/// What making a print's PDFs found, over all of them.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub(super) struct Found {
+    /// How many graphics are replaced by frames.
+    pub(super) replaced: usize,
+    /// The fonts sent as subsets where the whole font was asked for.
+    pub(super) subset_fallbacks: Vec<String>,
+    /// Each text once.
+    pub(super) warnings: Vec<String>,
+}
+
+/// Makes the PDFs of a print from the pages of one document.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct PageMaker<'a> {
+    pub(super) s: &'a Session,
+    pub(super) doc: &'a Arc<Document>,
+    /// The compositions of `doc`.
+    pub(super) cache: &'a Cache,
+    pub(super) colors: &'a color::ColorPlan,
+    /// The parameters of the print, as [`color::ColorPlan::apply`] gives them.
+    pub(super) params: &'a Value,
+    pub(super) send: SendData,
+    pub(super) pictures: Pictures<'a>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PageMaker<'_> {
+    /// The PDF that Export PDF writes with the print's settings, on `pages` (0-based; every page without a list), in the
+    /// print's colours and, where `job` prints pictures, with its pages made into them. It has no pages when none of them has
+    /// ink on a plate that prints.
+    pub(super) fn make(
+        &mut self,
+        job: &mut craft_print::Job,
+        pages: Option<Vec<usize>>,
+        found: &mut Found,
+    ) -> Result<designcraft_pdf::ExportReport> {
+        let mut params = self.params.clone();
+        if let (Some(pages), Some(o)) = (&pages, params.as_object_mut()) {
+            o.insert("pages".into(), json!(pages.iter().map(|p| p.saturating_add(1)).collect::<Vec<_>>()));
+        }
+        let mut pdf = self.colors.export(self.s, self.doc, self.cache, &params)?;
+        if self.send == SendData::None {
+            let opts = export::options(&params, self.doc.page_count())?;
+            found.replaced += designcraft_pdf::drawn_graphics(self.doc, self.cache, &opts).map_err(|e| bad("file.print", e.to_string()))?;
+        }
+        for font in std::mem::take(&mut pdf.subset_fallbacks) {
+            if !found.subset_fallbacks.contains(&font) {
+                found.subset_fallbacks.push(font);
+            }
+        }
+        self.pictures.convert(&mut pdf, job, pages).map_err(|error| bad("file.print", error))?;
+        for w in std::mem::take(&mut pdf.warnings) {
+            if !found.warnings.contains(&w) {
+                found.warnings.push(w);
+            }
+        }
+        Ok(pdf)
+    }
+}
+
+/// What a print says of its graphics, `replaced` of them by frames, and of pages printed as bitmaps.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn content_notes(replaced: usize, dry: bool, send: SendData, bitmap: bool, gray: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    if replaced > 0 {
+        out.push(format!("Graphics are replaced by frames: {replaced} graphics"));
+    }
+    if dry && matches!(send, SendData::Optimized(_) | SendData::Proxy) {
+        out.push(format!("Images are sent at reduced quality (Send Data: {})", send.label()));
+    }
+    if bitmap {
+        let spots = if gray { "grey" } else { "RGB" };
+        out.push(format!("Print as Bitmap: pages are printed as pictures; text is not selectable and spot colours are {spots}"));
+    }
+    out
+}
+
+/// The separations of a print as its result reports them, with what each page of `pages` prints; null for composite pages.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn describe_plates(separation: &Separation, pages: Vec<Value>) -> Value {
+    match separation.pages {
+        Pages::Composite | Pages::Overprint => Value::Null,
+        Pages::Plates | Pages::Proof => json!({
+            "dpi": separation.dpi,
+            "pages": pages,
+            "flip": separation.film.flip_id(),
+            "negative": separation.film.negative,
+            "output": if separation.pages == Pages::Proof { "proof" } else { "plates" },
+        }),
+    }
+}
+
 /// What a job whose pages are pictures says besides what each page does.
 #[cfg(not(target_arch = "wasm32"))]
-fn picture_warnings(separation: &Separation, bitmap: bool, standard: designcraft_pdf::Standard) -> Vec<String> {
+pub(super) fn picture_warnings(separation: &Separation, bitmap: bool, standard: designcraft_pdf::Standard) -> Vec<String> {
     let mut out = Vec::new();
     if separation.pages == Pages::Overprint {
         out.push("Simulate Overprint: pages are printed as pictures".to_owned());
@@ -240,15 +330,15 @@ fn picture_warnings(separation: &Separation, bitmap: bool, standard: designcraft
 
 /// Makes a job's pages into the pictures it asks for, and notes what it did for each page.
 #[cfg(not(target_arch = "wasm32"))]
-struct Pictures<'a> {
-    doc: &'a Document,
-    maker: PlateMaker<'a>,
+pub(super) struct Pictures<'a> {
+    pub(super) doc: &'a Document,
+    pub(super) maker: PlateMaker<'a>,
     /// The resolution of Print as Bitmap.
-    bitmap: Option<f64>,
-    spreads: bool,
-    dry: bool,
-    bitmap_pages: Vec<Value>,
-    plate_pages: Vec<Value>,
+    pub(super) bitmap: Option<f64>,
+    pub(super) spreads: bool,
+    pub(super) dry: bool,
+    pub(super) bitmap_pages: Vec<Value>,
+    pub(super) plate_pages: Vec<Value>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]

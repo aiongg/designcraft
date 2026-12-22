@@ -4,8 +4,8 @@ use designcraft_doc::Document;
 use serde_json::Value;
 
 use super::bool_opt;
-use crate::Result;
 use crate::cmd::bad;
+use crate::{EngineError, Result};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PageSequence {
@@ -79,6 +79,17 @@ impl PageOrder {
         self.reverse_order
     }
 
+    /// Whether `sequence` takes the page at `position` (from 0) of the job.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn takes(&self, position: usize) -> bool {
+        self.sequence.matches(position)
+    }
+
+    /// The refusal of a job of which `sequence` takes no page.
+    pub(super) fn none_taken(&self) -> EngineError {
+        bad("file.print", format!("no pages match `sequence` \"{}\"", self.sequence.label()))
+    }
+
     /// The pages of a job that asks for `base` (0-based; every page without a list), in print order, without those on hidden
     /// spreads and those `is_blank`. Odd and even count the document's visible pages, blank ones too, so leaving a blank page
     /// out moves no other page; among parent pages laid out to print they count those alone.
@@ -116,7 +127,7 @@ impl PageOrder {
             None => (0..page_count).filter(taken).collect(),
         };
         if pages.is_empty() {
-            return Err(bad("file.print", format!("no pages match `sequence` \"{}\"", self.sequence.label())));
+            return Err(self.none_taken());
         }
         if self.reverse_order {
             pages.reverse();
