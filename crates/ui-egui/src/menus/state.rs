@@ -30,7 +30,7 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if id == "app.exportBookPdf" {
         return Some(app.session.book.is_some());
     }
-    if id == "app.inkManager" {
+    if matches!(id, "app.inkManager" | "app.export") {
         return Some(app.session.active().is_some());
     }
     if matches!(id, "links.editOriginal" | "links.reveal") {

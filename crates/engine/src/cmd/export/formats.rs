@@ -362,38 +362,148 @@ pub(super) fn export_pptx(s: &mut Session, p: &Value) -> Result<Value> {
     }
 }
 
+impl Session {
+    /// Whether text is selected, more than a caret: what Export Text can be limited to.
+    pub fn has_selected_text(&self) -> bool {
+        self.active().and_then(|st| st.selection.text.as_ref()).is_some_and(|t| !t.is_caret())
+    }
+}
+
 pub(super) fn has_story_target(s: &Session) -> std::result::Result<(), String> {
     crate::cmd::text::story_of(s, &Value::Null).map(|_| ()).ok_or_else(|| "edit text or select a text frame".into())
 }
 
+/// What Export Text writes: a whole story, or the text selected in it.
+struct TextTarget {
+    story: designcraft_doc::StoryId,
+    /// The table cell or note whose own text it is.
+    cell: Option<designcraft_doc::CellAddr>,
+    range: Option<std::ops::Range<usize>>,
+}
+
+fn text_target(s: &Session, p: &Value) -> Result<TextTarget> {
+    const ID: &str = "file.exportText";
+    let story = crate::cmd::text::validated_story_of(s, p, ID)?.ok_or_else(|| bad(ID, "edit text or select a text frame"))?;
+    let st = s.doc()?;
+    let named = ["story", "frame"].iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null()));
+    if !named && st.selection.text.is_none() {
+        let mut stories: Vec<_> = st.selection.items.iter().filter_map(|i| Some(st.doc.item(*i)?.text_frame()?.story)).collect();
+        stories.sort_unstable();
+        stories.dedup();
+        if stories.len() > 1 {
+            return Err(bad(ID, "Select one story to export"));
+        }
+    }
+    let edited = st.selection.text.as_ref().filter(|t| t.story == story);
+    let selected = edited.filter(|t| !t.is_caret());
+    let part = match str_param(p, "range") {
+        Some("all") => false,
+        Some("selection") if selected.is_none() => return Err(bad(ID, "no text is selected")),
+        Some("selection") => true,
+        Some(r) => return Err(bad(ID, format!("unknown range `{r}` (all, selection)"))),
+        None => !named && selected.is_some(),
+    };
+    Ok(TextTarget {
+        story,
+        // A story named by the caller is that story, wherever the caret is.
+        cell: edited.filter(|_| part || !named).and_then(|t| t.cell),
+        range: selected.filter(|_| part).map(designcraft_doc::TextSel::range),
+    })
+}
+
+/// `text` in `encoding`, and how many characters it has no place for (written as `?`).
+fn encode_text(text: &str, encoding: &str) -> (Vec<u8>, usize) {
+    /// Windows 1252 from 0x80 to 0x9F; the rest above ASCII is Latin-1. NUL: not used.
+    const HIGH: [char; 32] = [
+        '€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0', '\0', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š',
+        '›', 'œ', '\0', 'ž', 'Ÿ',
+    ];
+    match encoding {
+        "utf16" => (std::iter::once(0xFEFF).chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect(), 0),
+        "windows1252" => {
+            let mut lost = 0;
+            let byte = |c: char| match u32::from(c) {
+                n @ (0..=0x7F | 0xA0..=0xFF) => n as u8,
+                _ => HIGH.iter().position(|h| *h == c && c != '\0').map_or_else(
+                    || {
+                        lost += 1;
+                        b'?'
+                    },
+                    |at| 0x80 + at as u8,
+                ),
+            };
+            let bytes = text.chars().map(byte).collect();
+            (bytes, lost)
+        }
+        _ => (text.as_bytes().to_vec(), 0),
+    }
+}
+
 pub(super) fn export_text(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "file.exportText";
-    let sid = crate::cmd::text::validated_story_of(s, p, ID)?.ok_or_else(|| bad(ID, "edit text or select a text frame"))?;
-    let source = &s.doc()?.doc;
+    let target = text_target(s, p)?;
+    let sid = target.story;
     let path = str_param(p, "path");
+    let extension = path.and_then(|x| std::path::Path::new(x).extension()).map(|e| e.to_string_lossy().to_lowercase());
     let format = match str_param(p, "format") {
-        Some(f @ ("rtf" | "tagged")) => f,
+        Some(f @ ("rtf" | "tagged" | "docx")) => f,
         Some("txt") | Some("text") => "txt",
-        Some(f) => return Err(bad(ID, format!("unknown format `{f}` (txt, rtf, tagged)"))),
+        Some(f) => return Err(bad(ID, format!("unknown format `{f}` (txt, rtf, tagged, docx)"))),
         None if path.is_some_and(|x| craft_file_formats::detect(x, &[]) == Some(craft_file_formats::Format::Rtf)) => "rtf",
+        None if extension.as_deref() == Some("docx") => "docx",
+        None if extension.as_deref() == Some("tag") => "tagged",
         None => "txt",
     };
-    let paged = story_export_doc(source, &s.cache, sid, format);
-    let doc: &designcraft_doc::Document = &paged;
-    let story = doc.stories.get(&sid).ok_or_else(|| bad(ID, format!("no story {}", sid.0)))?;
-    let text = match format {
-        "rtf" => designcraft_textimport::export::rtf(doc, story),
-        "tagged" => designcraft_textimport::tagged::tagged_text(doc, story),
-        _ => designcraft_textimport::export::plain_text(doc, story),
+    let encoding = match str_param(p, "encoding") {
+        None => "utf8",
+        Some(_) if !matches!(format, "txt" | "tagged") => return Err(bad(ID, format!("`encoding` is for txt and tagged, not {format}"))),
+        Some(e @ ("utf8" | "utf16" | "windows1252")) => e,
+        Some(e) => return Err(bad(ID, format!("unknown encoding `{e}` (utf8, utf16, windows1252)"))),
     };
-    match path {
-        Some(path) => {
-            #[cfg(not(target_arch = "wasm32"))]
-            crate::io::write_file(path, text.as_bytes()).map_err(EngineError::Other)?;
-            Ok(json!({"path": path, "bytes": text.len()}))
+    let paged = story_export_doc(&s.doc()?.doc, &s.cache, sid, format);
+    let doc: &designcraft_doc::Document = &paged;
+    let whole = doc.text_story(sid, target.cell).ok_or_else(|| bad(ID, format!("no story {}", sid.0)))?;
+    let part = target.range.clone().map(|range| whole.extract(range));
+    let story = part.as_ref().unwrap_or(whole);
+    let mut warnings = Vec::new();
+    let text = match format {
+        "rtf" => Some(designcraft_textimport::export::rtf(doc, story)),
+        // The header names the encoding.
+        "tagged" if encoding == "utf16" => Some(designcraft_textimport::tagged::tagged_text(doc, story).replacen("<ASCII-WIN>", "<UNICODE-WIN>", 1)),
+        "tagged" => Some(designcraft_textimport::tagged::tagged_text(doc, story)),
+        "docx" => None,
+        _ => Some(designcraft_textimport::export::plain_text(doc, story)),
+    };
+    let bytes = match &text {
+        Some(text) => {
+            let (bytes, lost) = encode_text(text, encoding);
+            match lost {
+                0 => {}
+                1 => warnings.push("1 character not exported in Windows 1252".to_owned()),
+                n => warnings.push(format!("{n} characters not exported in Windows 1252")),
+            }
+            bytes
         }
-        None => Ok(json!({"bytes": text.len(), "text": text})),
+        None => {
+            // The document's links are found by their place in the story; a cell's text has none.
+            let from = target.cell.is_none().then(|| (sid, target.range.as_ref().map_or(0, |r| r.start)));
+            let (bytes, lost) = designcraft_textimport::docx_export::docx(doc, story, from).map_err(EngineError::Other)?;
+            warnings = lost;
+            bytes
+        }
+    };
+    let range = if part.is_some() { "selection" } else { "all" };
+    let mut out = json!({"bytes": bytes.len(), "format": format, "range": range, "warnings": warnings});
+    match (path, text) {
+        (Some(path), _) => {
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::io::write_file(path, &bytes).map_err(EngineError::Other)?;
+            out["path"] = json!(path);
+        }
+        (None, Some(text)) if encoding == "utf8" => out["text"] = json!(text),
+        (None, _) => out["base64"] = json!(crate::cmd::base64_encode(&bytes)),
     }
+    Ok(out)
 }
 
 /// Text of the frames on page `abs`, in line order (for fixed-layout pages).
