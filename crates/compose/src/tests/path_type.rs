@@ -171,7 +171,7 @@ fn a_path_holds_one_line_of_whole_words() {
     assert!(lines > 10);
     assert!(set(105.0, 1, Align::Left).line_count() > 1, "the first rules keep their lines");
     // The line is the paragraph's last one on this path: justified text isn't stretched to the end bracket.
-    let end = |revision: u32| set(105.0, revision, Align::Justify).frames[0].lines[0].end_x;
+    let end = |revision: u32| set(105.0, revision, Align::LeftJustified).frames[0].lines[0].end_x;
     assert!(end(2) < 100.0 && end(1) > 103.0, "{} and {}", end(2), end(1));
 }
 
