@@ -1,115 +1,157 @@
-//! File › Package…: InDesign's Package dialog. Summary counts what the package carries (fonts,
-//! links and images, inks), with a warning where something is missing or modified; Fonts, Links
-//! and Images and Colors and Inks list them (Show Problems Only). Package… asks for the folder to
-//! create and writes the package (`file.package`), after the Printing Instructions when Create
-//! Printing Instructions is on.
+//! File › Package… and Package Book…: what a package would hold, and making it.
+//!
+//! 1. Package lists the fonts, links and inks of the document or of the book's documents, as
+//!    `package.inventory` gives them, and repairs links ([`repair`]).
+//! 2. Printing Instructions, when Create Printing Instructions is on.
+//! 3. Package Publication: where the package goes and what goes in.
+//! 4. The progress of the package, made on another thread ([`job`]).
 
-use serde_json::{Value, json};
+use std::path::Path;
+
+use serde_json::{Map, Value, json};
 
 use crate::DesignApp;
 use crate::app::file_dialogs::Bound;
+use crate::book_preflight::held_book;
 use crate::dialogs::Dialog;
+use crate::dialogs::framework::Form;
 
 mod form;
+#[cfg(not(target_arch = "wasm32"))]
+mod job;
+mod lists;
+mod repair;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use job::{confirm_publication, hold_quit, poll, show_progress};
+pub(crate) use repair::repair_all;
 
 /// The Package dialog's id.
 pub const ID: &str = "package";
 /// The Printing Instructions dialog's id.
 pub const INSTRUCTIONS: &str = "printingInstructions";
+/// The Package Publication dialog's id.
+pub(crate) const PUBLICATION: &str = "packagePublication";
+/// The id of the dialog that shows how far a package is.
+pub(crate) const PROGRESS: &str = "packageProgress";
 
-/// The dialog's pages: (key, label).
+/// The Package dialog on the framework's dialog host.
+pub(crate) const FORM: Form = Form::new(form::package).width(820.0);
+/// The Printing Instructions dialog on the framework's dialog host.
+pub(crate) const INSTRUCTIONS_FORM: Form = Form::new(form::instructions).width(520.0);
+/// The Package Publication dialog on the framework's dialog host.
+pub(crate) const PUBLICATION_FORM: Form = Form::new(form::publication).width(560.0);
+
+/// Why the browser build can't package (an i18n key).
+pub(crate) const NEEDS_DESKTOP: &str = "Packaging needs the desktop version";
+
+/// The Package dialog's pages: (key, label).
 const PAGES: [(&str, &str); 4] = [("summary", "Summary"), ("fonts", "Fonts"), ("links", "Links and Images"), ("inks", "Colors and Inks")];
 
-/// The process inks every package prints with.
-const PROCESS_INKS: [&str; 4] = ["Process Cyan", "Process Magenta", "Process Yellow", "Process Black"];
-
-/// The Printing Instructions' fields: (key, label, lines).
-const INSTRUCTION_FIELDS: [(&str, &str, usize); 7] = [
+/// The Printing Instructions' fields, as `file.package` names them: (key, label, lines).
+const INSTRUCTION_FIELDS: [(&str, &str, usize); 9] = [
+    ("filename", "Filename:", 1),
     ("contact", "Contact:", 1),
     ("company", "Company:", 1),
     ("address", "Address:", 3),
     ("phone", "Phone:", 1),
     ("fax", "Fax:", 1),
     ("email", "Email:", 1),
+    ("projectDetails", "Project Details:", 4),
     ("instructions", "Instructions:", 4),
 ];
 
-/// Open the Package dialog on its Summary, with the document's fonts, links and spot inks.
+/// The fields that say what is packaged, which each dialog hands on to the next: `scope` (document, book or
+/// selected), the document's `doc` (uid) or the `book` as it was ([`held_book`]) with the `documents` selected
+/// (indices), and the `name` it is shown by.
+const TARGET: [&str; 5] = ["scope", "doc", "book", "documents", "name"];
+
+/// What the window keeps of packaging.
+#[derive(Default)]
+pub(crate) struct State {
+    /// The Package dialog that Cancel in Printing Instructions goes back to.
+    returns: Option<Dialog>,
+    /// Printing Instructions as last filled in, for the session.
+    instructions: Map<String, Value>,
+    #[cfg(not(target_arch = "wasm32"))]
+    job: Option<job::Job>,
+    /// Makes the next package on its thread, which waits for this first.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    gate: Option<std::sync::mpsc::Receiver<()>>,
+}
+
+fn tr(app: &DesignApp, s: &str) -> String {
+    crate::i18n::tr(&app.ui.language, s).to_owned()
+}
+
+/// Whether dialog `d` is about a document, not a book.
+fn of_document(d: &Dialog) -> bool {
+    !matches!(d.s("scope").as_str(), "book" | "selected")
+}
+
+/// What a question asked from dialog `d` is bound to.
+fn bound(d: &Dialog) -> Bound {
+    if of_document(d) { Bound::Document } else { Bound::App }
+}
+
+/// `app.packageDialog`: the Package dialog on its Summary, for the active document.
 pub fn open(app: &mut DesignApp) -> Result<(), String> {
-    if app.session.active().is_none() {
-        return Err("no document open".into());
+    let Some(st) = app.session.active() else { return Err("no document open".into()) };
+    let target = json!({"scope": "document", "doc": st.uid, "name": st.title()});
+    open_on(app, target)
+}
+
+/// `app.packageBook {documents?}`: the Package dialog for the open book, for the documents given or else those
+/// selected in the Book panel, or for all of them.
+pub(crate) fn open_book(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
+    let Some(book) = app.session.book.as_ref() else { return Err("no book is open".into()) };
+    if book.documents.is_empty() {
+        return Err("the book has no documents".into());
     }
-    let fonts: Vec<Value> = app
-        .session
-        .execute("font.list", &json!({}))
-        .ok()
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default()
-        .iter()
-        // Fonts only unused styles name are not in the document's text.
-        .filter(|f| f["inStylesOnly"] != true)
-        .map(|f| {
-            let status = font_status(f);
-            let name = format!("{} {}", f["family"].as_str().unwrap_or(""), f["style"].as_str().unwrap_or("")).trim().to_string();
-            json!({"name": name, "source": f["source"].as_str().unwrap_or(""), "status": status})
-        })
-        .collect();
-    let links: Vec<Value> = app
-        .session
-        .execute("links.list", &json!({}))
-        .ok()
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default()
-        .iter()
-        .map(|l| {
-            let page = l["uses"].as_array().and_then(|u| u.iter().find_map(|u| u["page"].as_str())).unwrap_or("");
-            json!({"name": l["name"].as_str().unwrap_or(""), "page": page, "status": l["status"].as_str().unwrap_or("ok")})
-        })
-        .collect();
-    // Spot inks, of swatches and of placed graphics (`other`), print on their own plates unless
-    // the Ink Manager makes them process.
-    let inks = app.session.execute("ink.list", &json!({})).unwrap_or_default();
-    let all_process = inks["allToProcess"].as_bool().unwrap_or(false);
-    let spot: Vec<Value> = inks["inks"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter(|i| !all_process && i["kind"] != "process" && !i["process"].as_bool().unwrap_or(false))
-                .filter_map(|i| i["name"].as_str())
-                .map(|n| json!(n))
-                .collect()
-        })
-        .unwrap_or_default();
-    // The packaged PDF's preset: the one last used for Export PDF, as InDesign suggests it.
-    let last = app.ui.pdf_export.preset.clone();
-    let preset = crate::dialogs::pdf_presets().find(|p| *p == last).unwrap_or("Desktop Printing");
-    let doc = app.session.active().map(|d| d.uid);
-    app.ui.dialog = Some(Dialog::new(
-        ID,
-        json!({"page": "summary", "doc": doc, "fonts": fonts, "links": links, "spot": spot, "instructions": false, "idml": true, "pdf": false,
-            "pdfPreset": preset, "problemsOnly": false}),
-    ));
+    let documents = match p.get("documents") {
+        None => book.selection.clone(),
+        Some(_) => designcraft_engine::cmd::book::targets(book, p, "app.packageBook").map_err(|e| e.to_string())?,
+    };
+    let scope = if documents.is_empty() { "book" } else { "selected" };
+    let name = stem(Some(&book.path)).unwrap_or_else(|| "Book".into());
+    let target = json!({"scope": scope, "documents": documents, "book": held_book(app), "name": name});
+    open_on(app, target).map(|()| Value::Null)
+}
+
+fn open_on(app: &mut DesignApp, target: Value) -> Result<(), String> {
+    if cfg!(target_arch = "wasm32") {
+        return Err(tr(app, NEEDS_DESKTOP));
+    }
+    refuse_second(app)?;
+    let mut d = Dialog::new(ID, target);
+    for (key, value) in [("page", json!("summary")), ("instructions", json!(false)), ("problemsOnly", json!(false))] {
+        d.fields.insert(key.into(), value);
+    }
+    lists::read(app, &mut d)?;
+    crate::dialogs::replace_dialog(app, d);
     Ok(())
 }
 
-/// A `font.list` entry's status here: a missing font, or a style its family lacks, is missing
-/// (as `file.package` counts them); a style it stands in for is substituted.
-fn font_status(f: &Value) -> &'static str {
-    if f["missing"].as_bool().unwrap_or(false) || f["styleMissing"].as_bool().unwrap_or(false) {
-        "missing"
-    } else if f["matchStatus"] == "styleSubstitute" {
-        "substituted"
-    } else {
-        "ok"
-    }
+/// One package is made at a time.
+fn refuse_second(app: &DesignApp) -> Result<(), String> {
+    if running(app) { Err(tr(app, "A package is being made. Wait until it is done, or cancel it.")) } else { Ok(()) }
 }
 
-/// The document the dialog was opened on is still the active one (automation can switch
-/// documents while it is open, and the package must be of the one summarised).
-fn same_document(app: &DesignApp, d: &Dialog) -> Result<(), String> {
+/// The name of the file at `path` without its extension.
+fn stem(path: Option<&str>) -> Option<String> {
+    path.and_then(|p| Path::new(p).file_stem()).map(|name| name.to_string_lossy().into_owned())
+}
+
+/// The document or book dialog `d` was opened for is still the active document or the open book, with the same
+/// documents (automation can change either while the dialog is open, and the package must be of what was summarised).
+fn same_target(app: &DesignApp, d: &Dialog) -> Result<(), String> {
+    if !of_document(d) {
+        let same = app.session.book.is_some() && d.fields.get("book") == Some(&held_book(app));
+        return if same { Ok(()) } else { Err(tr(app, "the book changed after the Package dialog opened")) };
+    }
     match app.session.active() {
         Some(doc) if d.fields.get("doc").and_then(Value::as_u64) == Some(doc.uid) => Ok(()),
-        _ => Err("the active document changed after the Package dialog opened".into()),
+        _ => Err(tr(app, "the active document changed after the Package dialog opened")),
     }
 }
 
@@ -118,200 +160,207 @@ fn page_of(d: &Dialog) -> String {
     d.fields.get("page").and_then(Value::as_str).unwrap_or("summary").to_string()
 }
 
-fn rows(d: &Dialog, key: &str) -> Vec<Value> {
-    d.fields.get(key).and_then(Value::as_array).cloned().unwrap_or_default()
+/// Dialog `id` about what `from` is about.
+fn next(id: &str, from: &Dialog) -> Dialog {
+    let target = TARGET.iter().filter_map(|key| Some(((*key).to_owned(), from.fields.get(*key)?.clone())));
+    Dialog::new(id, Value::Object(target.collect()))
 }
 
-/// How many of `rows` have one of `statuses`.
-fn count(rows: &[Value], statuses: &[&str]) -> usize {
-    rows.iter().filter(|r| r["status"].as_str().is_some_and(|s| statuses.contains(&s))).count()
-}
-
-/// The Summary's lines: (text, whether it warns).
-fn summary_lines(lang: &str, d: &Dialog) -> Vec<(String, bool)> {
-    let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
-    let (fonts, links) = (rows(d, "fonts"), rows(d, "links"));
-    let missing_fonts = count(&fonts, &["missing"]);
-    let (modified, missing) = (count(&links, &["modified"]), count(&links, &["missing"]));
-    vec![
-        (
-            tr("Fonts: {used} in use, {missing} unavailable")
-                .replace("{used}", &fonts.len().to_string())
-                .replace("{missing}", &missing_fonts.to_string()),
-            missing_fonts > 0,
-        ),
-        (
-            tr("Links and Images: {found} linked, {modified} changed, {missing} not found")
-                .replace("{found}", &links.len().to_string())
-                .replace("{modified}", &modified.to_string())
-                .replace("{missing}", &missing.to_string()),
-            modified + missing > 0,
-        ),
-        (tr("Embedded images: {embedded}").replace("{embedded}", &count(&links, &["embedded"]).to_string()), false),
-        (
-            tr("Colors and Inks: {process} process, {spot} spot")
-                .replace("{process}", &PROCESS_INKS.len().to_string())
-                .replace("{spot}", &rows(d, "spot").len().to_string()),
-            false,
-        ),
-    ]
-}
-
-/// How a status is shown: coloured with the theme's warning or error colour.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Level {
-    Warn,
-    Bad,
-}
-
-fn status_text(lang: &str, status: &str) -> (String, Option<Level>) {
-    let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
-    match status {
-        "missing" => (format!("\u{26A0} {}", tr("Missing")), Some(Level::Bad)),
-        "modified" => (format!("\u{25B2} {}", tr("Modified")), Some(Level::Warn)),
-        "substituted" => (tr("Substituted"), Some(Level::Warn)),
-        "embedded" => (tr("Embedded"), None),
-        _ => (tr("OK"), None),
-    }
-}
-
-/// A page's list: its id, column headers and rows (each with the level of its status, which is its last cell).
-struct Listed {
-    id: &'static str,
-    header: Vec<String>,
-    rows: Vec<(Vec<String>, Option<Level>)>,
-}
-
-/// The list the page `page` shows (Fonts, Links and Images, Colors and Inks); `None` for the Summary.
-fn page_table(lang: &str, d: &Dialog, page: &str) -> Option<Listed> {
-    let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
-    let problems_only = d.b("problemsOnly");
-    Some(match page {
-        "fonts" => {
-            let rows = rows(d, "fonts")
-                .iter()
-                .filter(|f| !problems_only || f["status"] != "ok")
-                .map(|f| {
-                    let (status, level) = status_text(lang, f["status"].as_str().unwrap_or("ok"));
-                    let source = match f["source"].as_str().unwrap_or("") {
-                        "bundled" => tr("Bundled"),
-                        "installed" => tr("Installed"),
-                        "document" => tr("Document"),
-                        "added" => tr("Added"),
-                        _ => String::new(),
-                    };
-                    (vec![f["name"].as_str().unwrap_or("").to_string(), source, status], level)
-                })
-                .collect();
-            Listed { id: "package_fonts", header: vec![tr("Name"), tr("Source"), tr("Status")], rows }
-        }
-        "links" => {
-            let rows = rows(d, "links")
-                .iter()
-                .filter(|l| !problems_only || matches!(l["status"].as_str(), Some("missing" | "modified")))
-                .map(|l| {
-                    let (status, level) = status_text(lang, l["status"].as_str().unwrap_or("ok"));
-                    (vec![l["name"].as_str().unwrap_or("").to_string(), l["page"].as_str().unwrap_or("").to_string(), status], level)
-                })
-                .collect();
-            Listed { id: "package_links", header: vec![tr("Name"), tr("Page"), tr("Status")], rows }
-        }
-        "inks" => {
-            let spot = rows(d, "spot");
-            let mut inks: Vec<_> = PROCESS_INKS.iter().map(|n| (vec![tr(n), tr("Process")], None)).collect();
-            inks.extend(spot.iter().filter_map(Value::as_str).map(|n| (vec![n.to_string(), tr("Spot")], None)));
-            // The ink's kind: the "Type:" key (the "Type" key is the menu's, which reads Text).
-            let kind = tr("Type:").trim_end_matches([':', '：']).trim_end().to_string();
-            Listed { id: "package_inks", header: vec![tr("Name"), kind], rows: inks }
-        }
-        _ => return None,
-    })
-}
-
-/// The `pdf` of `file.package`: false, or the options of the chosen PDF preset.
-fn pdf_param(d: &Dialog) -> Value {
-    if d.b("pdf") { crate::dialogs::pdf_preset_params(&d.s("pdfPreset")) } else { json!(false) }
-}
-
-/// Package…: the Printing Instructions first when asked for, else the folder.
+/// Package…: Printing Instructions when asked for, else Package Publication.
 pub fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
-    same_document(app, d)?;
-    // Errors are said before the instructions and the folder are asked for.
-    let d = match crate::preflight_output::hold(app, d.clone()) {
-        Ok(d) => d,
-        Err(held) => return held,
-    };
-    let (idml, pdf) = (d.b("idml"), pdf_param(&d));
-    if d.b("instructions") {
-        app.ui.dialog = Some(Dialog::new(INSTRUCTIONS, json!({"idml": idml, "pdf": pdf, "doc": d.fields.get("doc")})));
+    same_target(app, d)?;
+    let mut d = d.clone();
+    if of_document(&d) {
+        // Errors are said before anything else is asked. Those of a book's documents are in the Summary.
+        d = match crate::preflight_output::hold(app, d) {
+            Ok(d) => d,
+            Err(held) => return held,
+        };
+    }
+    if !d.b("instructions") {
+        app.ui.dialog = Some(publication(app, &d, Value::Null));
         return Ok(Value::Null);
     }
-    package_to_folder(app, idml, pdf, None, d)
+    let mut asked = next(INSTRUCTIONS, &d);
+    asked.fields.insert("filename".into(), json!("Instructions"));
+    asked.fields.extend(app.package.instructions.clone());
+    d.fields.remove("status");
+    app.package.returns = Some(d);
+    app.ui.dialog = Some(asked);
+    Ok(Value::Null)
 }
 
-/// The instructions as they go into the package's Instructions.txt: the contact lines, then the
-/// instructions. Empty fields are left out.
-fn instructions_text(d: &Dialog) -> String {
-    let mut out = String::new();
-    for (key, label) in
-        [("contact", "Contact"), ("company", "Company"), ("address", "Address"), ("phone", "Phone"), ("fax", "Fax"), ("email", "Email")]
-    {
-        let v = d.s(key);
-        let v = v.trim();
-        if !v.is_empty() {
-            out += &format!("{label}: {}\n", v.replace('\n', "\n  "));
-        }
-    }
-    let ins = d.s("instructions");
-    if !ins.trim().is_empty() {
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        out += ins.trim();
-        out.push('\n');
-    }
-    out
-}
-
-/// Continue: the folder, with the instructions.
+/// Continue: Package Publication, with the instructions.
 pub fn confirm_instructions(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
-    same_document(app, d)?;
-    let text = instructions_text(d);
-    package_to_folder(app, d.b("idml"), d.fields.get("pdf").cloned().unwrap_or(json!(false)), Some(text).filter(|t| !t.is_empty()), d.clone())
+    same_target(app, d)?;
+    let filled = keep_instructions(app, d);
+    app.package.returns = None;
+    app.ui.dialog = Some(publication(app, d, Value::Object(filled)));
+    Ok(Value::Null)
 }
 
-/// Ask for the folder to create ("<title> Folder") and package the document into it once it is
-/// chosen (Cancel packages nothing). Packaging that fails reopens `asking`, the dialog that asked,
-/// with its options. `pdf`:
-/// false, true or the PDF's `file.exportPdf` options.
-pub fn package_to_folder(app: &mut DesignApp, idml: bool, pdf: Value, instructions: Option<String>, asking: Dialog) -> Result<Value, String> {
-    let name = app.session.active().map(|d| format!("{} Folder", d.doc.title)).unwrap_or_default();
-    app.ask_save(&name, Bound::Document, move |app, dir| {
-        let mut p = json!({"dir": dir, "idml": idml, "pdf": pdf});
-        if let Some(t) = instructions {
-            p["instructions"] = json!(t);
-        }
-        let r = app.run("file.package", p);
-        match &r {
-            Ok(v) => app.status(
-                crate::i18n::tr(&app.ui.language, "Packaged {count} files into {dir}")
-                    .replace("{count}", &v["files"].as_array().map_or(0, |f| f.len()).to_string())
-                    .replace("{dir}", v["dir"].as_str().unwrap_or("")),
-            ),
-            Err(_) if app.ui.dialog.is_none() => app.ui.dialog = Some(asking),
-            Err(_) => {}
-        }
-        r
-    })
+/// Keeps what is filled in for the session, and returns it.
+fn keep_instructions(app: &mut DesignApp, d: &Dialog) -> Map<String, Value> {
+    let filled: Map<String, Value> = INSTRUCTION_FIELDS.iter().map(|(key, ..)| ((*key).to_owned(), json!(d.s(key)))).collect();
+    app.package.instructions.clone_from(&filled);
+    filled
 }
 
-/// The Package dialog on the framework's dialog host.
-pub(crate) const FORM: crate::dialogs::framework::Form = crate::dialogs::framework::Form::new(form::package).width(720.0);
-/// The Printing Instructions dialog on the framework's dialog host.
-pub(crate) const INSTRUCTIONS_FORM: crate::dialogs::framework::Form = crate::dialogs::framework::Form::new(form::instructions).width(520.0);
+/// Cancel in Printing Instructions goes back to the Package dialog, and in the progress it stops the package. Whether
+/// the open dialog was one of these.
+pub(crate) fn cancelled(app: &mut DesignApp) -> bool {
+    let Some(d) = app.ui.dialog.take_if(|d| matches!(d.id.as_str(), INSTRUCTIONS | PROGRESS)) else { return false };
+    if d.id == INSTRUCTIONS {
+        keep_instructions(app, &d);
+        let about = |d: &Dialog| TARGET.map(|key| d.fields.get(key).cloned());
+        app.ui.dialog = app.package.returns.take().filter(|package| about(package) == about(&d));
+    } else if stop(app) {
+        app.ui.dialog = Some(d);
+    }
+    true
+}
 
-#[cfg(test)]
-mod tests;
+/// Enter or a click on the progress' only button, Cancel.
+pub(crate) fn confirm_progress(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
+    if stop(app) {
+        app.ui.dialog = Some(d);
+    }
+    Ok(Value::Null)
+}
+
+pub(crate) fn progress_title(app: &DesignApp, d: &Dialog) -> String {
+    tr(app, "Packaging {name}…").replace("{name}", &d.s("name"))
+}
+
+/// Package Publication for what `from` is about; `instructions` are those filled in, or null. What goes in is as last
+/// used, and the PDF preset is the one last used for Export PDF.
+fn publication(app: &DesignApp, from: &Dialog, instructions: Value) -> Dialog {
+    let file = if of_document(from) {
+        app.session.active().and_then(|st| st.path.as_deref())
+    } else {
+        app.session.book.as_ref().map(|b| b.path.as_str())
+    };
+    let base = stem(file).or_else(|| app.session.active().map(|st| st.doc.title.clone())).unwrap_or_default();
+    let beside = file.and_then(|f| Path::new(f).parent()).filter(|folder| folder.is_dir()).map(|folder| folder.to_string_lossy().into_owned());
+    let location = beside.or_else(|| app.ui.last_save_folder.clone()).unwrap_or_default();
+    let last = &app.ui.pdf_export.preset;
+    let preset = crate::dialogs::pdf_presets().find(|p| p == last).unwrap_or("Desktop Printing");
+    let used = app.ui.package;
+    let mut d = next(PUBLICATION, from);
+    for (key, value) in [
+        ("location", json!(location)),
+        ("folder", json!(format!("{base} Folder"))),
+        ("copyFonts", json!(used.copy_fonts)),
+        ("copyLinks", json!(used.copy_links)),
+        ("updateLinks", json!(used.update_links)),
+        ("includeHidden", json!(used.include_hidden)),
+        ("idml", json!(used.idml)),
+        ("pdf", json!(used.pdf)),
+        ("pdfPreset", json!(preset)),
+        ("documentHyphenation", json!(used.document_hyphenation)),
+        ("viewReport", json!(used.view_report)),
+        ("instructions", instructions),
+    ] {
+        d.fields.insert(key.into(), value);
+    }
+    d
+}
+
+/// Whether Package Publication `d` comes with Printing Instructions, so that there is a report to view.
+fn has_instructions(d: &Dialog) -> bool {
+    d.fields.get("instructions").is_some_and(Value::is_object)
+}
+
+/// Shows Package Publication `d` again with `why` as its message, which takes the focus.
+#[cfg(not(target_arch = "wasm32"))]
+fn ask_again(app: &mut DesignApp, mut d: Dialog, why: &str) {
+    d.fields.insert("status".into(), json!(why));
+    d.fields.insert(form::FOCUS_STATUS.into(), json!(2));
+    d.announce_status = true;
+    app.ui.dialog = Some(d);
+    app.status(why);
+}
+
+/// Choose…: asks for the folder the package's folder is made in.
+fn choose_location(app: &mut DesignApp, d: &mut Dialog) {
+    let title = tr(app, "Choose Location");
+    let start = Some(std::path::PathBuf::from(d.s("location"))).filter(|folder| folder.is_absolute() && folder.is_dir());
+    let asked = app.ask_folder_at(&title, bound(d), start, |app, folder| {
+        if let Some(d) = app.ui.dialog.as_mut().filter(|d| d.id == PUBLICATION) {
+            let times = d.fields.get(form::CHOSEN).and_then(Value::as_u64).unwrap_or(0);
+            d.fields.insert(form::CHOSEN.into(), json!(times + 1));
+            d.fields.insert("location".into(), json!(folder));
+            d.fields.remove("status");
+        }
+        Ok(Value::Null)
+    });
+    if let Err(why) = asked {
+        d.fields.insert("status".into(), json!(why));
+        d.announce_status = true;
+    }
+}
+
+/// `app.packageDialog {dir}`: packages into `dir` at once.
+pub(crate) fn package_into(app: &mut DesignApp, dir: &str) -> Result<Value, String> {
+    refuse_second(app)?;
+    let made = app.run("file.package", json!({"dir": dir}))?;
+    app.status(packaged(&app.ui.language, &made));
+    Ok(made)
+}
+
+/// What is said of `made`, the answer of `file.package` or `book.package`.
+fn packaged(lang: &str, made: &Value) -> String {
+    crate::i18n::tr(lang, "Packaged {count} files into {dir}")
+        .replace("{count}", &made["files"].as_array().map_or(0, Vec::len).to_string())
+        .replace("{dir}", made["folder"].as_str().unwrap_or_default())
+}
+
+/// Whether a package is being made.
+#[cfg(not(target_arch = "wasm32"))]
+fn running(app: &DesignApp) -> bool {
+    app.package.job.is_some()
+}
+
+/// Cancels the package being made; false when there is none.
+#[cfg(not(target_arch = "wasm32"))]
+fn stop(app: &DesignApp) -> bool {
+    app.package.job.as_ref().inspect(|job| job.cancel()).is_some()
+}
+
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use serde_json::Value;
+
+    use crate::DesignApp;
+    use crate::dialogs::Dialog;
+
+    pub(super) fn running(_: &DesignApp) -> bool {
+        false
+    }
+
+    pub(super) fn stop(_: &DesignApp) -> bool {
+        false
+    }
+
+    pub(crate) fn confirm_publication(app: &mut DesignApp, _: Dialog) -> Result<Value, String> {
+        Err(super::tr(app, super::NEEDS_DESKTOP))
+    }
+
+    pub(crate) fn hold_quit(_: &mut DesignApp) -> bool {
+        false
+    }
+
+    pub(crate) fn poll(_: &mut DesignApp) {}
+
+    pub(crate) fn show_progress(app: &mut DesignApp, _: &egui::Context, _: bool) {
+        app.ui.dialog = None;
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web::{confirm_publication, hold_quit, poll, show_progress};
+#[cfg(target_arch = "wasm32")]
+use web::{running, stop};
 
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
@@ -320,3 +369,7 @@ mod framework_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod successor_tests;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
+mod tests;

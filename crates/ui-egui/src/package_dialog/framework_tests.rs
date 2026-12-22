@@ -87,7 +87,7 @@ fn instructions_fixture() -> DesignApp {
     let mut app = app();
     let doc = app.session.active().unwrap().uid;
     // Explicit second-stage DTO fixture; the full journey below reaches this stage via Package….
-    app.ui.dialog = Some(Dialog::new(INSTRUCTIONS, json!({"doc": doc, "idml": true, "pdf": false})));
+    app.ui.dialog = Some(Dialog::new(INSTRUCTIONS, json!({"scope": "document", "doc": doc})));
     app
 }
 fn cancelled_folders(app: &mut DesignApp) -> Arc<AtomicUsize> {
@@ -177,7 +177,7 @@ fn draft<'a>(h: &'a Harness<'_, DesignApp>) -> &'a Dialog {
 }
 fn field_role(label: &str) -> Role {
     match label {
-        "Address:" | "Instructions:" => Role::MultilineTextInput,
+        "Address:" | "Project Details:" | "Instructions:" => Role::MultilineTextInput,
         _ => Role::TextInput,
     }
 }
@@ -193,29 +193,49 @@ fn pick_pdf(h: &mut Harness<'_, DesignApp>, preset: &str) {
     click_at(h, pos);
     assert_eq!(draft(h).s("pdfPreset"), preset);
 }
+/// The list row named `name`: its accessible name goes on with its other cells.
+fn row<'a>(h: &'a Harness<'_, DesignApp>, name: &str) -> Option<egui_kittest::Node<'a>> {
+    let start = format!("{name}, ");
+    h.query_all_by_role(Role::ListItem).find(|n| n.accesskit_node().label().is_some_and(|label| label.starts_with(&start)))
+}
 fn diagnostic_fixture(app: &mut DesignApp) {
     // Synthetic display fixture, NOT a genuine missing-link/font or packaging-I/O proof.
-    app.ui.dialog.as_mut().unwrap().fields.extend(
+    let font = |name: &str, status: &str| {
+        let problem = status != "ok";
         json!({
-            "fonts": [
-                {"name":"Fixture Installed Font", "source":"installed", "status":"ok"},
-                {"name":"Fixture Missing Font", "source":"document", "status":"missing"},
-                {"name":"Fixture Substituted Font", "source":"bundled", "status":"substituted"}
-            ],
-            "links": [
-                {"name":"fixture-ok.png", "page":"1", "status":"ok"},
-                {"name":"fixture-missing.png", "page":"2", "status":"missing"},
-                {"name":"fixture-modified.png", "page":"3", "status":"modified"},
-                {"name":"fixture-embedded.png", "page":"4", "status":"embedded"}
-            ],
-            "spot": ["Fixture Spot Blue", "Fixture Spot Orange"]
+            "family": name, "style": "", "status": status, "source": "installed", "uses": ["text"], "licence": "ok", "problem": problem
         })
-        .as_object()
-        .unwrap()
-        .clone(),
+    };
+    let link = |name: &str, page: u32, status: &str, rgb: bool| {
+        let problem = rgb || status == "missing" || status == "modified";
+        let space = if rgb { "rgb" } else { "cmyk" };
+        json!({
+            "asset": page, "story": null, "name": name, "page": page.to_string(), "status": status, "colorSpace": space,
+            "rgbInPrint": rgb, "problem": problem
+        })
+    };
+    let ink = |name: &str, kind: &str| json!({"name": name, "kind": kind, "toProcess": false});
+    app.ui.dialog.as_mut().unwrap().fields.insert(
+        "inventory".into(),
+        json!({
+            "fonts": [font("Fixture Installed Font", "ok"), font("Fixture Missing Font", "missing"), font("Fixture Substituted Font", "substituted")],
+            "links": [
+                link("fixture-ok.png", 1, "ok", false),
+                link("fixture-missing.png", 2, "missing", false),
+                link("fixture-modified.png", 3, "modified", false),
+                link("fixture-embedded.png", 4, "embedded", false),
+                link("fixture-rgb.png", 5, "ok", true)
+            ],
+            "inks": [
+                ink("Cyan", "process"), ink("Magenta", "process"), ink("Yellow", "process"), ink("Black", "process"),
+                ink("Fixture Spot Blue", "spot"), ink("Fixture Spot Orange", "spot")
+            ],
+            "preflight": {"errors": 2, "warnings": 0, "profile": "Basic"}
+        }),
     );
 }
 
+/// The problem rows carry their status in words with a warning mark; Show Problems Only keeps them alone.
 #[test]
 fn sdk_package_diagnostic_pages_and_problem_filters_are_draft_only() {
     let mut app = app();
@@ -223,39 +243,47 @@ fn sdk_package_diagnostic_pages_and_problem_filters_are_draft_only() {
     let before = snapshot(&app);
     let mut h = harness(app);
     let expected = vec![
-        ("Fonts: 3 in use, 1 unavailable".to_owned(), true),
-        ("Links and Images: 4 linked, 1 changed, 1 not found".to_owned(), true),
+        ("Fonts: 3 in use, 2 unavailable".to_owned(), true),
+        ("Links and Images: 5 linked, 1 changed, 1 not found".to_owned(), true),
+        ("RGB images: 1".to_owned(), true),
         ("Embedded images: 1".to_owned(), false),
         ("Colors and Inks: 4 process, 2 spot".to_owned(), false),
+        ("Preflight errors: 2, warnings: 0".to_owned(), true),
     ];
-    assert_eq!(summary_lines("en", draft(&h)), expected);
+    assert_eq!(lists::summary_lines("en", draft(&h)), expected);
     for (line, _) in &expected {
         assert!(h.get_by_label(line).rect().is_positive());
     }
-    // A table row is a list item; its first cell carries the same name.
     page(&mut h, "Fonts");
     assert_eq!(draft(&h).s("page"), "fonts");
-    assert!(h.query_by_role_and_label(Role::ListItem, "Fixture Installed Font").is_some());
+    assert!(row(&h, "Fixture Installed Font").is_some());
     click(&mut h, Role::CheckBox, "Show Problems Only");
     assert!(draft(&h).b("problemsOnly"));
-    assert!(h.query_by_role_and_label(Role::ListItem, "Fixture Installed Font").is_none());
-    for label in ["Fixture Missing Font", "Fixture Substituted Font"] {
-        assert!(h.get_by_role_and_label(Role::ListItem, label).rect().is_positive());
+    assert!(row(&h, "Fixture Installed Font").is_none());
+    for (name, status) in [("Fixture Missing Font", "Missing"), ("Fixture Substituted Font", "Substituted")] {
+        assert!(row(&h, name).unwrap().rect().is_positive());
+        assert!(row(&h, name).unwrap().accesskit_node().label().unwrap().ends_with(status));
+        assert!(h.query_by_label(&format!("\u{26A0} {status}")).is_some(), "the cell has the mark and the word");
     }
     page(&mut h, "Links and Images");
-    for label in ["fixture-ok.png", "fixture-embedded.png"] {
-        assert!(h.query_by_role_and_label(Role::ListItem, label).is_none());
+    for name in ["fixture-ok.png", "fixture-embedded.png"] {
+        assert!(row(&h, name).is_none());
     }
-    for label in ["fixture-missing.png", "fixture-modified.png"] {
-        assert!(h.get_by_role_and_label(Role::ListItem, label).rect().is_positive());
+    for (name, said) in [
+        ("fixture-missing.png", "fixture-missing.png, page 2, CMYK, Missing"),
+        ("fixture-modified.png", "fixture-modified.png, page 3, CMYK, Modified"),
+        ("fixture-rgb.png", "fixture-rgb.png, page 5, RGB, OK, RGB"),
+    ] {
+        assert!(row(&h, name).unwrap().rect().is_positive());
+        assert_eq!(row(&h, name).unwrap().accesskit_node().label().as_deref(), Some(said));
     }
     click(&mut h, Role::CheckBox, "Show Problems Only");
-    for label in ["fixture-ok.png", "fixture-embedded.png"] {
-        assert!(h.get_by_role_and_label(Role::ListItem, label).rect().is_positive());
+    for name in ["fixture-ok.png", "fixture-embedded.png"] {
+        assert!(row(&h, name).unwrap().rect().is_positive());
     }
     page(&mut h, "Colors and Inks");
-    for label in ["Process Cyan", "Process Magenta", "Process Yellow", "Process Black", "Fixture Spot Blue", "Fixture Spot Orange"] {
-        assert!(h.get_by_role_and_label(Role::ListItem, label).rect().is_positive());
+    for name in ["Process Cyan", "Process Magenta", "Process Yellow", "Process Black", "Fixture Spot Blue", "Fixture Spot Orange"] {
+        assert!(row(&h, name).unwrap().rect().is_positive());
     }
     page(&mut h, "Summary");
     assert_eq!(draft(&h).s("page"), "summary");
@@ -265,75 +293,120 @@ fn sdk_package_diagnostic_pages_and_problem_filters_are_draft_only() {
     assert_quiet(&h, &before);
 }
 
+/// Several links are selected with the platform's modifier, and the repair buttons follow the selection.
+#[test]
+fn sdk_package_repair_buttons_follow_the_selected_links() {
+    let mut app = app();
+    diagnostic_fixture(&mut app);
+    let before = snapshot(&app);
+    let mut h = harness(app);
+    page(&mut h, "Links and Images");
+    let on = |h: &Harness<'_, DesignApp>| {
+        ["Update", "Relink…", "Repair All"].map(|label| !h.get_by_role_and_label(Role::Button, label).accesskit_node().is_disabled())
+    };
+    assert_eq!(on(&h), [false, false, true]);
+    let at = row(&h, "fixture-modified.png").unwrap().rect().center();
+    click_at(&mut h, at);
+    assert_eq!(on(&h), [true, false, true]);
+    let at = row(&h, "fixture-missing.png").unwrap().rect().center();
+    let modifiers = Modifiers { command: true, ctrl: !cfg!(target_os = "macos"), mac_cmd: cfg!(target_os = "macos"), ..Modifiers::NONE };
+    for part in [
+        Event::PointerMoved(at),
+        Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers },
+        Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers },
+    ] {
+        h.input_mut().events.push(Event::ModifiersChanged(modifiers));
+        event(&mut h, part);
+    }
+    event(&mut h, Event::ModifiersChanged(Modifiers::NONE));
+    idle(&mut h, 3);
+    assert_eq!(on(&h), [true, true, true]);
+    assert_quiet(&h, &before);
+}
+
+/// From the Package dialog to Package Publication, whose location is a folder that is there.
+fn publication_harness(mut app: DesignApp) -> Harness<'static, DesignApp> {
+    // An unsaved document is packaged where something was saved last.
+    app.ui.last_save_folder = Some(std::env::temp_dir().to_string_lossy().into_owned());
+    let mut h = harness(app);
+    click(&mut h, Role::Button, "Package…");
+    assert_eq!(draft(&h).id, PUBLICATION);
+    h
+}
+
 #[test]
 fn sdk_package_inclusion_flags_and_pdf_preset_preserve_draft_mapping() {
     let app = app();
     let before = snapshot(&app);
-    let mut h = harness(app);
-    assert!(draft(&h).b("idml"));
-    assert!(!draft(&h).b("pdf"));
+    let mut h = publication_harness(app);
+    let params = |h: &Harness<'_, DesignApp>| job::params(h.state(), draft(h)).unwrap();
+    assert_eq!((params(&h)["idml"].clone(), params(&h)["pdf"].clone()), (json!(true), json!(false)));
     let initial = draft(&h).s("pdfPreset");
     assert!(h.get_by_role_and_label(Role::ComboBox, "PDF Preset:").accesskit_node().is_disabled());
     click(&mut h, Role::ComboBox, "PDF Preset:");
     assert_eq!(draft(&h).s("pdfPreset"), initial);
     assert!(h.query_by_role_and_label(Role::ListBox, "PDF Preset:").is_none());
     click(&mut h, Role::CheckBox, "Include IDML");
-    click(&mut h, Role::CheckBox, "Create Printing Instructions");
-    assert!(!draft(&h).b("idml"));
-    assert!(draft(&h).b("instructions"));
+    assert_eq!(params(&h)["idml"], false);
     click(&mut h, Role::CheckBox, "Include PDF (Print)");
     assert!(!h.get_by_role_and_label(Role::ComboBox, "PDF Preset:").accesskit_node().is_disabled());
     pick_pdf(&mut h, "PDF/X-4");
-    assert_eq!(pdf_param(draft(&h)), crate::dialogs::pdf_preset_params("PDF/X-4"));
-    assert_eq!(pdf_param(draft(&h))["standard"], "x4");
+    assert_eq!(params(&h)["pdf"], json!({"preset": "PDF/X-4"}));
     click(&mut h, Role::CheckBox, "Include PDF (Print)");
     assert_eq!(draft(&h).s("pdfPreset"), "PDF/X-4");
-    assert_eq!(pdf_param(draft(&h)), json!(false));
+    assert_eq!(params(&h)["pdf"], json!(false));
+    // The links can only be updated to copies that are made; the choice comes back with the copies.
+    let update = "Update Graphic Links In Package";
+    for (copies, updates) in [(false, false), (true, true)] {
+        click(&mut h, Role::CheckBox, "Copy Linked Graphics");
+        assert_eq!(!h.get_by_role_and_label(Role::CheckBox, update).accesskit_node().is_disabled(), copies);
+        assert_eq!((params(&h)["copyLinks"].clone(), params(&h)["updateLinks"].clone()), (json!(copies), json!(updates)));
+    }
+    assert!(h.get_by_role_and_label(Role::CheckBox, "View Report").accesskit_node().is_disabled(), "without instructions");
     click(&mut h, Role::Button, "Cancel");
     assert!(h.state().ui.dialog.is_none());
     assert_quiet(&h, &before);
 }
 
 #[test]
-fn sdk_package_two_stage_all_seven_fields_continue_to_actual_cancelled_folder() {
+fn sdk_package_all_instruction_fields_reach_publication_and_a_cancelled_folder() {
     let mut app = app();
     let requests = cancelled_folders(&mut app);
     let before = snapshot(&app);
     let uid = app.session.active().unwrap().uid;
     let mut h = normal_harness(app);
     click(&mut h, Role::CheckBox, "Create Printing Instructions");
-    click(&mut h, Role::CheckBox, "Include IDML");
-    click(&mut h, Role::CheckBox, "Include PDF (Print)");
-    pick_pdf(&mut h, "PDF/X-4");
     click(&mut h, Role::Button, "Package…");
     assert_eq!(draft(&h).id, INSTRUCTIONS);
     assert_eq!(draft(&h).fields["doc"], uid);
-    assert!(!draft(&h).b("idml"));
-    assert_eq!(draft(&h).fields["pdf"], crate::dialogs::pdf_preset_params("PDF/X-4"));
-    assert_eq!(requests.load(Ordering::SeqCst), 0, "stage one asks no folder when instructions were requested");
-    for (key_name, label, text) in [
+    let filled = [
+        ("filename", "Filename:", "Press Notes"),
         ("contact", "Contact:", "Dana"),
         ("company", "Company:", "Print Lab"),
         ("address", "Address:", "1 Studio Lane\nTown"),
         ("phone", "Phone:", "+1 408 0100"),
         ("fax", "Fax:", "+1 408 0101"),
         ("email", "Email:", "press@example.test"),
+        ("projectDetails", "Project Details:", "Spring catalogue\n48 pages"),
         ("instructions", "Instructions:", "Keep plates separate.\nCall first."),
-    ] {
+    ];
+    for (key_name, label, text) in filled {
         type_field(&mut h, label, text);
         assert_eq!(draft(&h).s(key_name), text);
         assert_eq!(h.get_by_role_and_label(field_role(label), label).value().as_deref(), Some(text));
     }
-    assert_eq!(
-        instructions_text(draft(&h)),
-        "Contact: Dana\nCompany: Print Lab\nAddress: 1 Studio Lane\n  Town\nPhone: +1 408 0100\nFax: +1 408 0101\nEmail: press@example.test\n\nKeep plates separate.\nCall first.\n"
-    );
     assert_quiet(&h, &before);
     click(&mut h, Role::Button, "Continue");
+    assert_eq!(draft(&h).id, PUBLICATION);
+    let filled: Map<String, Value> = filled.iter().map(|(key, _, text)| ((*key).to_owned(), json!(text))).collect();
+    assert_eq!(draft(&h).fields["instructions"], Value::Object(filled));
+    assert!(!h.get_by_role_and_label(Role::CheckBox, "View Report").accesskit_node().is_disabled());
+    assert_eq!(requests.load(Ordering::SeqCst), 0);
+    click(&mut h, Role::Button, "Choose…");
     h.state_mut().settle_dialogs();
     idle(&mut h, 3);
     assert_eq!(requests.load(Ordering::SeqCst), 1);
-    assert!(h.state().ui.dialog.is_none());
+    assert_eq!((draft(&h).id.as_str(), draft(&h).s("location")), (PUBLICATION, String::new()));
     assert_quiet(&h, &before);
     h.state_mut().settle_dialogs();
     idle(&mut h, 3);
@@ -342,45 +415,56 @@ fn sdk_package_two_stage_all_seven_fields_continue_to_actual_cancelled_folder() 
 }
 
 #[test]
-fn sdk_package_direct_folder_cancel_is_once_and_never_packages() {
+fn sdk_package_without_a_location_says_so_and_never_packages() {
     let mut app = app();
     let requests = cancelled_folders(&mut app);
     let before = snapshot(&app);
-    let mut h = harness(app);
+    // The app's own frames, whose keyboard rules the message's focus follows.
+    let mut h = normal_harness(app);
     assert!(!draft(&h).b("instructions"));
     click(&mut h, Role::Button, "Package…");
+    assert_eq!((draft(&h).id.as_str(), draft(&h).s("location")), (PUBLICATION, String::new()));
+    click(&mut h, Role::Button, "Choose…");
     h.state_mut().settle_dialogs();
     idle(&mut h, 3);
     assert_eq!(requests.load(Ordering::SeqCst), 1);
+    click(&mut h, Role::Button, "Package");
+    let why = draft(&h).s("status");
+    assert!(!why.is_empty());
+    let message = h.query_all_by(|node| node.value().as_deref() == Some(why.as_str())).next().expect("the reason is shown");
+    assert!(message.is_focused(), "and takes the focus");
+    assert_quiet(&h, &before);
+    h.state_mut().settle_dialogs();
+    idle(&mut h, 3);
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+    assert_quiet(&h, &before);
+    click(&mut h, Role::Button, "Cancel");
     assert!(h.state().ui.dialog.is_none());
-    assert_quiet(&h, &before);
-    h.state_mut().settle_dialogs();
-    idle(&mut h, 3);
-    assert_eq!(requests.load(Ordering::SeqCst), 1);
-    assert_quiet(&h, &before);
 }
 
 #[test]
-fn sdk_package_both_stages_reject_stale_document_without_folder_or_write() {
-    for second_stage in [false, true] {
+fn sdk_package_every_stage_rejects_a_stale_document_without_folder_or_write() {
+    for (stage, accept) in [(ID, "Package…"), (INSTRUCTIONS, "Continue"), (PUBLICATION, "Package")] {
         let mut app = app();
         let stale = app.ui.dialog.take().unwrap();
         let old_uid = app.session.active().unwrap().uid;
         app.run("file.new", json!({"title":"Other document"})).unwrap();
         assert_ne!(app.session.active().unwrap().uid, old_uid);
         // Explicit stale pending-dialog fixture; actual footer and unchanged validator must refuse it.
-        let pending = if second_stage {
-            Dialog::new(INSTRUCTIONS, json!({"doc": old_uid, "idml": true, "pdf": false, "contact":"Retain me", "instructions":"Do not package"}))
-        } else {
-            stale
-        };
+        let mut pending = if stage == ID { stale } else { next(stage, &stale) };
+        if stage == INSTRUCTIONS {
+            pending.fields.extend([("contact".to_owned(), json!("Retain me")), ("instructions".to_owned(), json!("Do not package"))]);
+        }
         let fields = pending.fields.clone();
         app.ui.dialog = Some(pending);
         let requests = cancelled_folders(&mut app);
         let before = snapshot(&app);
         let mut h = harness(app);
-        click(&mut h, Role::Button, if second_stage { "Continue" } else { "Package…" });
-        assert_eq!(draft(&h).fields, fields, "refusal retains all draft fields");
+        click(&mut h, Role::Button, accept);
+        assert_eq!(draft(&h).id, stage);
+        for (key, value) in &fields {
+            assert_eq!(draft(&h).fields.get(key), Some(value), "refusal retains all draft fields");
+        }
         assert_eq!(h.state().ui.status, "the active document changed after the Package dialog opened");
         h.state_mut().settle_dialogs();
         idle(&mut h, 3);
@@ -442,7 +526,10 @@ fn sdk_package_long_contact_company_and_instructions_retain_exact_text() {
         assert_eq!(draft(&h).s(key_name), *text);
         assert_eq!(h.get_by_role_and_label(field_role(label), label).value().as_deref(), Some(text.as_str()));
     }
-    assert_eq!(instructions_text(draft(&h)), format!("Contact: {contact}\nCompany: {company}\n\n{instructions}\n"));
+    click(&mut h, Role::Button, "Continue");
+    for (key_name, text) in [("contact", &contact), ("company", &company), ("instructions", &instructions)] {
+        assert_eq!(draft(&h).fields["instructions"][key_name], *text);
+    }
     click(&mut h, Role::Button, "Cancel");
     assert!(h.state().ui.dialog.is_none());
     h.state_mut().settle_dialogs();
@@ -451,7 +538,7 @@ fn sdk_package_long_contact_company_and_instructions_retain_exact_text() {
 }
 
 #[test]
-fn sdk_package_normal_single_line_enter_continues_once_to_cancelled_folder() {
+fn sdk_package_normal_single_line_enter_continues_once_to_publication() {
     let mut app = instructions_fixture();
     let requests = cancelled_folders(&mut app);
     let before = snapshot(&app);
@@ -463,12 +550,14 @@ fn sdk_package_normal_single_line_enter_continues_once_to_cancelled_folder() {
     key(&mut h, Key::Enter, Modifiers::NONE);
     h.state_mut().settle_dialogs();
     idle(&mut h, 3);
-    assert_eq!(requests.load(Ordering::SeqCst), 1, "untaken single-line Submit takes the real default Continue once");
-    assert!(h.state().ui.dialog.is_none());
+    assert_eq!(draft(&h).id, PUBLICATION, "untaken single-line Submit takes the real default Continue once");
+    assert_eq!(draft(&h).fields["instructions"]["company"], "Keyboard company");
+    assert!(draft(&h).s("status").is_empty(), "the same Enter does not press Package");
     assert_quiet(&h, &before);
     h.state_mut().settle_dialogs();
     idle(&mut h, 3);
-    assert_eq!(requests.load(Ordering::SeqCst), 1, "released/idle input never requests a second folder");
+    assert_eq!(draft(&h).id, PUBLICATION);
+    assert_eq!(requests.load(Ordering::SeqCst), 0, "released/idle input never requests a folder");
     assert_quiet(&h, &before);
 }
 
@@ -486,7 +575,7 @@ fn sdk_package_normal_pointer_cancel_and_quiet_escape_are_no_io() {
             // in the platform's display order; neither owns a text-edit Escape.
             click(&mut h, Role::TextInput, "Contact:");
             assert!(h.get_by_role_and_label(Role::TextInput, "Contact:").is_focused());
-            for _ in 0..7 {
+            for _ in 0..INSTRUCTION_FIELDS.len() - 1 {
                 key(&mut h, Key::Tab, Modifiers::NONE);
             }
             assert!(
@@ -554,7 +643,15 @@ fn sdk_package_normal_held_enter_does_not_replay_across_instructions_transition(
     assert_eq!(draft(&h).id, INSTRUCTIONS);
     assert_eq!(requests.load(Ordering::SeqCst), 0);
     assert_quiet(&h, &before);
+    // Cancel goes back to the Package dialog, and what was filled in is there the next time.
+    type_field(&mut h, "Contact:", "Dana");
     click(&mut h, Role::Button, "Cancel");
+    assert_eq!((draft(&h).id.as_str(), draft(&h).b("instructions")), (ID, true));
+    click(&mut h, Role::Button, "Package…");
+    assert_eq!((draft(&h).id.as_str(), draft(&h).s("contact")), (INSTRUCTIONS, "Dana".to_owned()));
+    for _ in 0..2 {
+        click(&mut h, Role::Button, "Cancel");
+    }
     assert!(h.state().ui.dialog.is_none());
     assert_quiet(&h, &before);
 }
@@ -590,8 +687,7 @@ fn sdk_package_normal_composition_enter_does_not_activate_continue() {
 fn sdk_package_normal_refusal_retains_long_draft_options_status_and_dialog_scope() {
     let mut app = instructions_fixture();
     let mut pending = app.ui.dialog.take().unwrap();
-    pending.fields.insert("idml".into(), json!(false));
-    pending.fields.insert("pdf".into(), crate::dialogs::pdf_preset_params("PDF/X-4"));
+    pending.fields.insert("name".into(), json!("Package fixture"));
     // Same explicit stale-document fixture as the existing both-stage validator journey.
     app.run("file.new", json!({"title":"Other document"})).unwrap();
     app.ui.dialog = Some(pending);
