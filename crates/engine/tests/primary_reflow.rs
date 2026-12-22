@@ -98,7 +98,7 @@ fn explicit_primary_removals_survive_unrelated_edits_with_a_cold_cache() {
         s.execute("frame.create", &json!({"rect": [10, 30, 100, 60], "content": "text", "text": "Other story", "caret": false})).unwrap();
         assert_removed(&s, &before, sid, last, pages);
         assert!(s.cache.composed_for(&s.doc().unwrap().doc, sid).is_none(), "unrelated commands do not compose the primary story");
-        assert!(s.prefs.smart_text_reflow);
+        assert!(s.doc().unwrap().doc.settings.smart_text_reflow.enabled);
     }
 }
 
@@ -256,7 +256,7 @@ fn unchanged_wrapping_flex_does_not_resume_deliberately_removed_primary_pages() 
     assert_eq!(flowed.settings.primary_story, Some(sid));
     assert_eq!(flowed.story(sid).unwrap().text, before.story(sid).unwrap().text);
     assert_eq!(s.doc().unwrap().history.undo.len(), undo + 1);
-    assert!(s.prefs.smart_text_reflow);
+    assert!(s.doc().unwrap().doc.settings.smart_text_reflow.enabled);
     flowed.check().unwrap();
     s.execute("edit.undo", &json!({})).unwrap();
     assert!(Arc::ptr_eq(&s.doc().unwrap().doc, &edited));
