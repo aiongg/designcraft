@@ -5,6 +5,8 @@
 mod general;
 mod image;
 mod layers;
+#[cfg(test)]
+mod option_tests;
 mod preview;
 
 use super::Dialog;
@@ -101,15 +103,20 @@ impl Facts {
 
 /// The fields a dialog opens with where nothing else fills them.
 pub(super) fn defaults(fields: &Map<String, Value>) -> Value {
-    let artboards = fields.get("artboards").and_then(Value::as_bool) == Some(true) || fields.get("info").is_some_and(|info| info["format"] == "ai");
-    json!({
+    let info = fields.get("info").unwrap_or(&Value::Null);
+    let artboards = fields.get("artboards").and_then(Value::as_bool) == Some(true) || info["format"] == "ai";
+    let mut defaults = json!({
         "tab": "general",
         "page": "1",
         "pageChoice": "previewed",
         "range": "",
         "crop": default_crop(artboards).name(),
         "transparent": true,
-    })
+    });
+    if let Value::Object(defaults) = &mut defaults {
+        image::add_defaults(info, defaults);
+    }
+    defaults
 }
 
 /// The crop a file opens with until one was chosen for its format.
@@ -207,11 +214,13 @@ pub(super) fn title(d: &Dialog) -> &'static str {
 // ---------------------------------------------------------------------------------------------------------------------
 // The pages chosen
 
-/// Why the pages chosen can't be placed.
+/// Why OK can't take the choices as they stand.
 pub(super) enum Problem {
     /// The page number names several pages, or none.
     Single { artboards: bool },
     List(PageListError, bool),
+    /// A field of another tab holds what it can't take. An i18n key.
+    Field(&'static str),
 }
 
 impl Problem {
@@ -223,6 +232,7 @@ impl Problem {
                 let (key, values) = e.text(*artboards);
                 values.iter().fold(tr(lang, key).to_string(), |text, (name, value)| text.replace(&format!("{{{name}}}"), value))
             }
+            Self::Field(reason) => tr(lang, reason).to_string(),
         }
     }
 }
@@ -257,9 +267,9 @@ fn chosen(d: &Dialog, facts: &Facts) -> Result<usize, Problem> {
     parse_page_list(&list, facts.pages).map(|pages| pages.len()).map_err(|e| Problem::List(e, facts.artboards))
 }
 
-/// Why OK can't take the pages as they stand.
+/// Why OK can't take the choices as they stand, whichever tab they are on.
 pub(super) fn problem(d: &Dialog) -> Option<Problem> {
-    chosen(d, &Facts::of(d)).err()
+    chosen(d, &Facts::of(d)).err().or_else(|| image::problem(d))
 }
 
 /// The `import` parameter of the choices: only the keys the file's format takes.
@@ -320,12 +330,9 @@ fn confirm_place(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
         };
     }
     let facts = Facts::of(&d);
-    let pages = match chosen(&d, &facts) {
-        Ok(pages) => pages,
-        Err(problem) => {
-            let reason = problem.text("en");
-            return keep(app, d, reason);
-        }
+    let pages = match (chosen(&d, &facts), image::problem(&d)) {
+        (Ok(pages), None) => pages,
+        (Err(problem), _) | (_, Some(problem)) => return keep(app, d, problem.text("en")),
     };
     match app.place_asked(&d, json!({"import": import_param(&d, &facts)}), pages) {
         Ok(placed) => {
@@ -385,6 +392,9 @@ pub(super) fn line(ui: &mut Ui, text: &str) {
     Text::new(text.to_owned()).sizing(Sizing::FillWidth).show(ui);
 }
 
+/// The draft fields that hold the choices.
+const ANSWERS: [&str; 10] = ["page", "pageChoice", "range", "crop", "clip", "alpha", "pngTransparency", "pngBackground", "pngGammaOn", "pngGamma"];
+
 /// The tabs the file has something in: their ids and captions.
 fn tabs(d: &Dialog, facts: &Facts) -> Vec<(&'static str, &'static str)> {
     let mut tabs = Vec::new();
@@ -405,7 +415,7 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.clone();
     let own = job(d);
     let mut preview = app.import_preview.take().filter(|preview| preview.job == own).unwrap_or_else(|| Preview::new(own, None));
-    let answers = |d: &Dialog| ["page", "pageChoice", "range", "crop"].map(|key| d.s(key));
+    let answers = |d: &Dialog| ANSWERS.map(|key| d.s(key));
     let before = answers(d);
     let narrow = main_window_rect(ui.ctx()).width() * DIALOG_WIDTH_SHARE < TWO_PANES;
     Stack::new().id_salt("graphic_import").fill_width().scroll(Scroll::vertical()).room_height(body_room(ui)).show(ui, |ui, _| {
@@ -431,6 +441,9 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         if !status.is_empty() && problem.is_none_or(|problem| problem.text("en") != status) {
             line(ui, tr(&lang, &status));
         }
+        if let Some(note) = image::note(d) {
+            line(ui, tr(&lang, note));
+        }
     });
     if answers(d) != before {
         // The refusal was about what is changed.
@@ -441,8 +454,8 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     None
 }
 
-/// Reads out the page turned to and a new reason why OK is off. A measuring run of the body says nothing, so the change
-/// waits for the run that is shown.
+/// Reads out the page turned to, a new reason why OK is off and a new note on the choices. A measuring run of the body
+/// says nothing, so the change waits for the run that is shown.
 fn announce_changes(ui: &Ui, d: &Dialog, facts: &Facts, lang: &str, preview: &mut Preview) {
     if ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) {
         return;
@@ -453,6 +466,13 @@ fn announce_changes(ui: &Ui, d: &Dialog, facts: &Facts, lang: &str, preview: &mu
             announce(ui.ctx(), reason.clone(), Politeness::Polite);
         }
         preview.said_reason = reason;
+    }
+    let note = image::note(d);
+    if preview.said_note != note {
+        if let Some(note) = note {
+            announce(ui.ctx(), tr(lang, note).to_string(), Politeness::Polite);
+        }
+        preview.said_note = note;
     }
     let Some(page) = previewed_page(d, facts).ok().filter(|_| facts.paged()) else { return };
     // The page the dialog opens on is in the field the focus lands on.

@@ -106,9 +106,10 @@ pub(crate) struct Preview {
     shown: Option<(Request, Option<[f64; 4]>)>,
     texture: Option<egui::TextureHandle>,
     unavailable: Option<String>,
-    /// What was read out last: the page turned to and why OK is off.
+    /// What was read out last: the page turned to, why OK is off and the note on the choices.
     pub(super) said_page: Option<u32>,
     pub(super) said_reason: String,
+    pub(super) said_note: Option<&'static str>,
 }
 
 /// Reads the file and draws the newest request each time, until the preview is gone.
@@ -150,6 +151,7 @@ impl Preview {
             unavailable: None,
             said_page: None,
             said_reason: String::new(),
+            said_note: None,
         }
     }
 
