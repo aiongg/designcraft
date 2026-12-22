@@ -98,6 +98,9 @@ pub struct Imported {
     /// Story → the lines of `warnings` about that story alone (its tables set as text because it
     /// runs on a path), so a caller that takes only some stories reports only theirs.
     pub story_warnings: HashMap<StoryId, Vec<String>>,
+    /// The swatches of `document` made for colours and gradients that objects use and the package
+    /// lists nowhere.
+    pub unlisted_swatches: Vec<String>,
 }
 
 /// Import with a custom reader for linked files, reporting the problems that did not stop it.
@@ -169,6 +172,7 @@ pub fn import_idml_linked(
     let story_ids = im.story_ids.clone();
     let style_warnings = std::mem::take(&mut im.style_warnings);
     let story_warnings = std::mem::take(&mut im.story_warnings);
+    let unlisted_swatches = std::mem::take(&mut im.unlisted_swatches);
     // `finish` resolves what needs the whole document (hyperlinks, #1446) and so reports its own
     // warnings; it is called after this append, so they come back with the document.
     let (mut document, finishing) = im.finish(&root).map_err(|e| match e {
@@ -182,7 +186,7 @@ pub fn import_idml_linked(
     // A file can repeat a table's id inside its own cells; commands find tables by id.
     document.repair_table_ids();
     document.check().map_err(|e| IdmlError::Invalid(e.to_string()))?;
-    Ok(Imported { document, warnings, story_ids, style_warnings, story_warnings })
+    Ok(Imported { document, warnings, story_ids, style_warnings, story_warnings, unlisted_swatches })
 }
 
 struct ItemCtx {
@@ -243,6 +247,8 @@ struct Importer<'r> {
     hidden_colors: HashMap<String, Color>,
     /// Unnamed swatches (gradients, mixed inks) added on first use.
     hidden_swatches: HashMap<String, Swatch>,
+    /// See [`Imported::unlisted_swatches`].
+    unlisted_swatches: Vec<String>,
     color_groups: Vec<designcraft_doc::ColorGroup>,
     mixed_ink_groups: Vec<designcraft_color::MixedInkGroup>,
     mixed_ink_faults: mixed_inks::MixedInkFaults,
@@ -380,6 +386,7 @@ impl<'r> Importer<'r> {
             swatch_names,
             hidden_colors: HashMap::new(),
             hidden_swatches: HashMap::new(),
+            unlisted_swatches: Vec::new(),
             color_groups: Vec::new(),
             mixed_ink_groups: Vec::new(),
             mixed_ink_faults: Default::default(),
