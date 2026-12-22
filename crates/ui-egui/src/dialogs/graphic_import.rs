@@ -586,14 +586,14 @@ fn note(d: &Dialog, preview: &Preview, lang: &str) -> String {
 /// there is to say waits for the run that is shown. What changes in the silence is said after it, as it then stands: the
 /// `said_` fields of `preview` change only with what is read out, but for the page the dialog opens on.
 fn is_heard(ui: &Ui, d: &Dialog, facts: &Facts, preview: &mut Preview) -> bool {
-    if preview.opened_at.is_none() && preview.said_page.is_none() {
-        // The field the focus lands on says this page. A measuring run is the first to see it.
-        preview.said_page = page_turned_to(d, facts);
-    }
     if ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) {
         return false;
     }
     let now = ui.input(|input| input.time);
+    if preview.opened_at.is_none() {
+        // The field the focus lands on says this page.
+        preview.said_page = page_turned_to(d, facts);
+    }
     let silent = SILENT - (now - *preview.opened_at.get_or_insert(now));
     if silent > 0.0 {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(silent));
