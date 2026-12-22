@@ -230,7 +230,6 @@ fn options(app: &DesignApp, ui: &mut Ui, pass: &Pass, acts: &mut Vec<Act>) {
         if button {
             acts.push(Act::Run("app.customStyleMapping", json!({})));
         }
-        check(ui, pass, "collectThreaded", "Collect All Threaded Frames", options.collect_threaded, acts);
     });
     let places = [
         (AfterPlacing::Remove, "remove", "Remove Items from Conveyor After Placing"),
@@ -243,6 +242,7 @@ fn options(app: &DesignApp, ui: &mut Ui, pass: &Pass, acts: &mut Vec<Act>) {
     if let Some(place) = shown.events.committed().filter(|place| **place != held) {
         acts.push(Act::Options(json!({"place": place})));
     }
+    check(ui, pass, "collectThreaded", "Collect All Threaded Frames", options.collect_threaded, acts);
 }
 
 /// Whether the icon button `label` was pressed; it is off with a `reason`.
