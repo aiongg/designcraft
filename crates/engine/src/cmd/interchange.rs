@@ -17,8 +17,11 @@ use crate::{DocState, EngineError, Result, Session};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(query "file.exportIdml", "Export IDML…", [], None,
-            "{path?, embedImages?: true} — writes an IDML package to `path`, or returns {base64} without a path; `warnings` names each image written as a link because the embedded-image limit was reached, and each Bounding Box crop of a PDF that can't be read, written with only its size, and says when hyphenation exceptions are not written. An own-file path refuses with onDiskChanged if the disk contents changed, or diskVersionUnavailable when verification is unavailable; use a different path to keep the edits",
+            "{path?, background?: bool (see file.export), embedImages?: true} — writes an IDML package to `path`, or returns {base64} without a path; `warnings` names each image written as a link because the embedded-image limit was reached, and each Bounding Box crop of a PDF that can't be read, written with only its size, and says when hyphenation exceptions are not written. An own-file path refuses with onDiskChanged if the disk contents changed, or diskVersionUnavailable when verification is unavailable; use a different path to keep the edits",
             has_doc, export_idml),
+        cmd!(query "file.idmlCheck", "Check IDML", [], None,
+            "{path | base64} — reads an IDML package without opening it and lists its structural faults → {problems: [{part, element, id (the element's Self, or the nearest one around it), kind: not a package|missing part|unlisted part|duplicate part|unreadable part|mixed versions|duplicate id|escaped id|dangling reference|cycle|illegal character|bad value, message}] (at most 200), more: problems past those, parts: XML parts read}. It is not a schema validator",
+            always, idml_check),
         cmd!(noundo "file.openIdml", "Open IDML", [], None,
         "{path | base64, name?, askProfiles?, profiles? (as file.open)} — opens an IDML package, or an InDesign document or template (.indd, .indt: converted to IDML first; its conversion warnings join `warnings`), as a new document (linked images are read next to the file or from its Links/ folder; the fonts in a `Document Fonts` folder beside it load first) → {index, documentFonts, warnings: conversion warnings, package parts missing, font files skipped, GREP styles whose pattern can't compile; colorProfiles, profileQuestions? (as file.open)}",
         always, |s, p| {
@@ -58,6 +61,25 @@ fn export_idml(s: &mut Session, p: &Value) -> Result<Value> {
         out["warnings"] = json!(warnings);
     }
     Ok(out)
+}
+
+fn idml_check(_: &mut Session, p: &Value) -> Result<Value> {
+    let bytes = match (str_param(p, "base64"), str_param(p, "path")) {
+        (Some(b), _) => base64_decode(b),
+        #[cfg(not(target_arch = "wasm32"))]
+        (None, Some(path)) => crate::io::read_file(path).map_err(EngineError::Other)?,
+        _ => return Err(bad("file.idmlCheck", "missing `path` or `base64`")),
+    };
+    Ok(problems_json(&designcraft_idml::check(&bytes)))
+}
+
+fn problems_json(checked: &designcraft_idml::Checked) -> Value {
+    let problems: Vec<Value> = checked
+        .problems
+        .iter()
+        .map(|p| json!({"part": p.part, "element": p.element, "id": p.id, "kind": p.kind.name(), "message": p.message}))
+        .collect();
+    json!({"problems": problems, "more": checked.more, "parts": checked.parts})
 }
 
 /// Whether a placement holds an Object Layer Options choice an export can still apply: a graphic

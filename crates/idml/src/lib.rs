@@ -51,6 +51,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod arabic;
+mod check;
 mod cjk;
 mod export;
 mod import;
@@ -61,6 +62,7 @@ mod xml;
 #[cfg(test)]
 mod tests;
 
+pub use check::{Checked, Problem, ProblemKind, check};
 pub use craft_idml::is_idml;
 pub use craft_idml::value::{base64_decode, base64_encode};
 pub use export::{ExportOptions, export_idml, export_idml_report, export_idml_with};

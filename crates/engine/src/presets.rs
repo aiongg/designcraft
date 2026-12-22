@@ -50,6 +50,17 @@ pub enum Place {
     Sections(Arc<dyn SectionStore>),
 }
 
+impl Place {
+    /// The same presets, for another session.
+    pub(crate) fn share(&self) -> Place {
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Place::Folder(folder) => Place::Folder(folder.clone()),
+            Place::Sections(store) => Place::Sections(store.clone()),
+        }
+    }
+}
+
 impl Default for Place {
     fn default() -> Self {
         Place::Sections(Arc::new(MemorySections::default()))
@@ -214,11 +225,22 @@ impl Session {
 #[derive(Default)]
 pub struct Cache(Mutex<CacheState>);
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct CacheState {
     revision: Option<u64>,
-    /// Kind id to `Arc<Vec<Stored<T>>>` of that kind.
-    kinds: HashMap<&'static str, Box<dyn Any + Send>>,
+    /// Kind id to the `Vec<Stored<T>>` of that kind.
+    kinds: HashMap<&'static str, Arc<dyn Any + Send + Sync>>,
+}
+
+impl Cache {
+    /// Every kind's user presets of `s` as they are now, for a session that must not see them
+    /// change ([`crate::snapshot`]).
+    pub(crate) fn full(s: &Session) -> Cache {
+        for kind in kinds() {
+            kind.list(s, false);
+        }
+        Cache(Mutex::new(s.preset_cache.0.lock().unwrap_or_else(PoisonError::into_inner).clone()))
+    }
 }
 
 /// A readable user preset: its name as stored and its settings, checked when `usable` (a preset
@@ -238,8 +260,8 @@ fn stored<T: PresetKind>(s: &Session) -> Arc<Vec<Stored<T>>> {
         state.kinds.clear();
         state.revision = Some(s.presets_revision);
     }
-    if let Some(hit) = state.kinds.get(T::ID).and_then(|b| b.downcast_ref::<Arc<Vec<Stored<T>>>>()) {
-        return Arc::clone(hit);
+    if let Some(hit) = state.kinds.get(T::ID).and_then(|kept| Arc::clone(kept).downcast::<Vec<Stored<T>>>().ok()) {
+        return hit;
     }
     let folder = folder::<T>(s);
     let list: Vec<Stored<T>> = folder
@@ -253,7 +275,8 @@ fn stored<T: PresetKind>(s: &Session) -> Arc<Vec<Stored<T>>> {
         })
         .collect();
     let list = Arc::new(list);
-    state.kinds.insert(T::ID, Box::new(Arc::clone(&list)));
+    let kept: Arc<dyn Any + Send + Sync> = Arc::clone(&list);
+    state.kinds.insert(T::ID, kept);
     list
 }
 

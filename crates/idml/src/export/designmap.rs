@@ -296,7 +296,16 @@ fn text_variable_el(v: &designcraft_doc::vars::TextVariable) -> El {
             settings: settings.clone(),
         },
     };
-    crate::xml::from_craft(TextVariableValues { self_id: None, name: v.name.clone(), before: v.before.clone(), after: v.after.clone(), kind }.to_el())
+    crate::xml::from_craft(
+        TextVariableValues {
+            self_id: Some(names::text_variable_self(&v.name)),
+            name: v.name.clone(),
+            before: v.before.clone(),
+            after: v.after.clone(),
+            kind,
+        }
+        .to_el(),
+    )
 }
 
 impl Ex<'_> {

@@ -2892,6 +2892,7 @@ dependencies = [
  "craft-idml",
  "craft-prepress",
  "craft-xml",
+ "craft-zip",
  "designcraft-color",
  "designcraft-compose",
  "designcraft-doc",

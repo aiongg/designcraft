@@ -1,0 +1,106 @@
+use designcraft_engine::cmd::{ExportStep, export_gate::Gate};
+use serde_json::json;
+
+use super::*;
+use crate::Services;
+
+fn app() -> DesignApp {
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), Services::default());
+    app.run("file.new", json!({"pages": 2, "facingPages": false})).unwrap();
+    app
+}
+
+fn request(params: Value) -> ExportRequest {
+    let dialog = Dialog::new("pdfExport", json!({"openPassword": "sesame", "title": "Report"}));
+    ExportRequest { command: "file.exportPdf", params, extension: "pdf", dialog: Some(dialog), files: None, done: None }
+}
+
+fn uid(app: &DesignApp) -> u64 {
+    app.session.active().unwrap().uid
+}
+
+/// Quit with an export running waits for it once the user says so, and only then closes; the answer Don't Quit leaves
+/// the export running.
+#[test]
+fn a_quit_waits_for_the_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf").to_string_lossy().into_owned();
+    let ctx = egui::Context::default();
+    let mut app = app();
+    let gate = Gate::hold(&path, ExportStep::Preparing);
+    let doc = uid(&app);
+    app.start_export(request(json!({})), path.clone(), doc).unwrap();
+    gate.reached();
+    app.poll_exports(&ctx);
+
+    assert!(app.hold_quit_for_exports(&ctx));
+    crate::dialogs::cancel(&mut app);
+    app.poll_exports(&ctx);
+    assert!(!app.exports.holds_quit() && app.session.exporting(None), "Don't Quit");
+
+    assert!(app.hold_quit_for_exports(&ctx));
+    crate::dialogs::confirm(&mut app).unwrap();
+    app.poll_exports(&ctx);
+    assert!(app.exports.holds_quit() && !app.quit_requested, "still exporting");
+    drop(gate);
+    app.session.wait_for_exports();
+    app.poll_exports(&ctx);
+    assert!(app.quit_requested && !app.exports.holds_quit());
+    assert!(!app.hold_quit_for_exports(&ctx), "nothing holds the quit now");
+    assert!(std::path::Path::new(&path).exists());
+}
+
+/// Closing a document asks when it is the one exported, not when another is.
+#[test]
+fn closing_an_exporting_document_asks_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf").to_string_lossy().into_owned();
+    let mut app = app();
+    let exporting = uid(&app);
+    let gate = Gate::hold(&path, ExportStep::Preparing);
+    app.start_export(request(json!({})), path.clone(), exporting).unwrap();
+    gate.reached();
+    app.run("file.new", json!({})).unwrap();
+    crate::menus::close_document(&mut app, None);
+    assert!(app.ui.dialog.is_none() && app.session.documents().len() == 1, "another document closes unasked");
+
+    crate::menus::close_document(&mut app, None);
+    assert_eq!(app.session.documents().len(), 1, "it asks");
+    app.ui.dialog.as_mut().unwrap().fields.insert("cancelExport".into(), json!(true));
+    crate::dialogs::confirm(&mut app).unwrap();
+    assert!(app.session.documents().is_empty());
+    drop(gate);
+    app.session.wait_for_exports();
+    assert!(!std::path::Path::new(&path).exists());
+}
+
+/// A failed export can be run again. Its passwords are gone with the job: it opens its options instead, without them.
+#[test]
+fn a_failed_export_keeps_its_options_but_no_password() {
+    let ctx = egui::Context::default();
+    let mut app = app();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("missing").join("a.pdf").to_string_lossy().into_owned();
+    let doc = uid(&app);
+    // The folder doesn't exist: the export fails when it writes.
+    let run = |app: &mut DesignApp, params: Value| {
+        let job = app.start_export(request(params), path.clone(), doc).unwrap()["job"].as_u64().unwrap();
+        app.session.wait_for_exports();
+        app.poll_exports(&ctx);
+        let info = app.session.export_job(job).unwrap();
+        assert!(info.state == JobState::Failed && info.hints == ["folder"], "{info:?}");
+        job
+    };
+    let plain = run(&mut app, json!({}));
+    std::fs::create_dir(dir.path().join("missing")).unwrap();
+    command(&mut app, "app.exportRetry", &json!({"id": plain})).unwrap();
+    app.session.wait_for_exports();
+    assert!(std::path::Path::new(&path).exists());
+    assert!(app.session.export_job(plain).is_none(), "the failed row makes way for the new one");
+
+    app.exports.failed.push(FailedRun::of(&Run { id: 99, request: request(json!({"openPassword": "sesame"})), path, document: doc }));
+    let kept = &app.exports.failed[0];
+    assert!(kept.locked && !kept.request.params.to_string().contains("sesame"));
+    let dialog = kept.request.dialog.as_ref().unwrap();
+    assert!(!dialog.fields.contains_key("openPassword") && dialog.fields["title"] == "Report");
+}
