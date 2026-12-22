@@ -33,6 +33,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Undo {label}", "ביטול {label}"),
     ("Redo {label}", "ביצוע מחדש של {label}"),
     ("Place Options", "אפשרויות מיקום"),
+    ("Show Import Options", "הצגת אפשרויות ייבוא"),
     ("Replace Selected Item", "החלפת הפריט הנבחר"),
     ("Create Static Captions", "יצירת כיתובים סטטיים"),
     ("Place Caption", "מיקום כיתוב"),
