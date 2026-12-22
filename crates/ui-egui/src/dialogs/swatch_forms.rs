@@ -622,3 +622,7 @@ pub(super) fn check_name(app: &DesignApp, doc: &Document, d: &Dialog, own: Optio
 pub(super) fn run(app: &mut DesignApp, id: &str, p: Value) -> Result<Value, Refusal> {
     crate::panels::swatches::run_on_shown(app, id, p).map_err(Refusal::new)
 }
+
+#[cfg(test)]
+#[path = "swatch_forms_tests.rs"]
+mod tests;

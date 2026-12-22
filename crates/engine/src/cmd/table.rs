@@ -35,7 +35,7 @@ mod styles;
 mod target;
 mod tracks;
 
-pub(crate) use cell::check_stroke_edges;
+pub(crate) use cell::{check_stroke_edges, chosen_sides, recolor_sides};
 pub(crate) use clear::clear_cells;
 pub(crate) use content::{cell_graphic, fit_in_cell};
 pub(crate) use navigate::{Arrow, extend_cells, leave_cell};

@@ -1,11 +1,18 @@
 use super::color::{check_text_nesting, edited_gradient, gradient_param};
+use super::swatch_tint::{self, Source};
 use super::{Result, Session, Styles, Swatch, SwatchValue, Value, bad, json, str_param};
 
 pub(super) fn create_swatch(s: &mut Session, p: &Value) -> Result<Value> {
+    if p.get("base").is_some_and(|b| !b.is_null()) {
+        return swatch_tint::create(s, p);
+    }
+    if p.get("tint").is_some_and(|t| !t.is_null()) {
+        return Err(bad("swatch.create", "a tint needs a base"));
+    }
     if let Some(g) = p.get("gradient") {
         return create_gradient_swatch(s, p, g);
     }
-    let c = p.get("color").ok_or_else(|| bad("swatch.create", "missing color (or gradient)"))?;
+    let c = p.get("color").ok_or_else(|| bad("swatch.create", "missing color (or gradient, or base and tint)"))?;
     let color = read_color(c).map_err(|e| bad("swatch.create", e))?;
     let spot = p.get("spot").and_then(Value::as_bool).unwrap_or(false);
     let name = str_param(p, "name").map(str::to_string).unwrap_or_else(|| value_name(color));
@@ -40,21 +47,19 @@ fn create_gradient_swatch(s: &mut Session, p: &Value, g: &Value) -> Result<Value
 
 /// `swatch.new`: InDesign's New Swatch. An unnamed colour or gradient (the selection's, or
 /// `swatch`) is added to the swatches under a name, and stays applied; a named swatch is
-/// duplicated (`swatch.duplicate`).
+/// duplicated (`swatch.duplicate`). A colour below full tint becomes a tint swatch, applied where
+/// that tint was.
 pub(super) fn new_swatch(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "swatch.new";
+    let source = Source::read(s, p, ID)?;
     let st = s.doc()?;
-    let name = match str_param(p, "swatch") {
-        Some(n) => n.to_string(),
-        None => {
-            let Some(id) = st.selection.items.first().copied() else {
-                // Nothing selected: a new colour swatch.
-                return create_swatch(s, &json!({"color": {"c": 0, "m": 50, "y": 100, "k": 0}}));
-            };
-            let it = st.doc.item(id).ok_or_else(|| bad(ID, "no such item"))?;
-            if str_param(p, "target") == Some("stroke") { it.stroke.swatch.clone() } else { it.fill.swatch.clone() }
-        }
-    };
+    if source.makes_tint(&st.doc) {
+        return source.make_tint(s, ID, None);
+    }
+    if str_param(p, "swatch").is_none() && source.is_new_object() {
+        return create_swatch(s, &json!({"color": {"c": 0, "m": 50, "y": 100, "k": 0}}));
+    }
+    let name = source.swatch;
     let w = st.doc.swatch(&name).cloned().ok_or_else(|| bad(ID, format!("no swatch named `{name}`")))?;
     if matches!(w.value, SwatchValue::None | SwatchValue::Registration) {
         return Err(bad(ID, format!("`{name}` can't be made a new swatch")));
@@ -65,7 +70,7 @@ pub(super) fn new_swatch(s: &mut Session, p: &Value) -> Result<Value> {
             SwatchValue::Gradient { .. } => Styles::unique_name(|n| st.doc.swatch(n).is_some(), "New Gradient Swatch"),
             _ => name.clone(),
         };
-        return add_to_swatches(s, &json!({"swatch": name, "name": new}));
+        return list_swatch(s, ID, &name, Some(&new));
     }
     let mut made = super::swatch_list::duplicate(s, &json!({"names": [name]}))?;
     made["name"] = made["names"][0].clone();
@@ -247,35 +252,44 @@ pub(super) fn save_swatches(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 pub(super) fn add_to_swatches(s: &mut Session, p: &Value) -> Result<Value> {
-    let st = s.doc()?;
-    let name = match str_param(p, "swatch") {
-        Some(n) => n.to_string(),
-        None => {
-            let id = st.selection.items.first().copied().ok_or_else(|| bad("swatch.addToSwatches", "select an object or give `swatch`"))?;
-            let it = st.doc.item(id).ok_or_else(|| bad("swatch.addToSwatches", "no such item"))?;
-            if str_param(p, "target") == Some("stroke") { it.stroke.swatch.clone() } else { it.fill.swatch.clone() }
-        }
+    const ID: &str = "swatch.addToSwatches";
+    let with_tint = match p.get("withTint") {
+        None | Some(Value::Null) => true,
+        Some(v) => v.as_bool().ok_or_else(|| bad(ID, "withTint must be true or false"))?,
     };
-    let rename = str_param(p, "name").map(str::to_string);
+    let source = Source::read(s, p, ID)?;
+    let name = str_param(p, "name");
+    if with_tint && source.makes_tint(&s.doc()?.doc) {
+        return source.make_tint(s, ID, name);
+    }
+    if str_param(p, "swatch").is_none() && source.is_new_object() {
+        return Err(bad(ID, "select an object or give `swatch`"));
+    }
+    list_swatch(s, ID, &source.swatch, name)
+}
+
+/// Lists swatch `name`, under the name `rename` when given; every use follows a rename.
+pub(super) fn list_swatch(s: &mut Session, id: &str, name: &str, rename: Option<&str>) -> Result<Value> {
+    let missing = || bad(id, format!("no swatch `{name}`"));
     let result = s.edit(|d, _| {
-        let w = d.swatches.iter_mut().find(|w| w.name == name).ok_or_else(|| bad("swatch.addToSwatches", format!("no swatch `{name}`")))?;
+        let w = d.swatches.iter_mut().find(|w| w.name == name).ok_or_else(missing)?;
         if w.locked {
-            return Err(bad("swatch.addToSwatches", "special swatches are already listed"));
+            return Err(bad(id, "special swatches are already listed"));
         }
         w.hidden = false;
         let Some(new) = rename.filter(|n| *n != name) else { return Ok(json!({"name": name})) };
         if d.swatches.iter().any(|w| w.name == new) {
-            return Err(bad("swatch.addToSwatches", format!("a swatch named `{new}` exists")));
+            return Err(bad(id, format!("a swatch named `{new}` exists")));
         }
-        check_text_nesting(d, "swatch.addToSwatches")?;
-        let w = d.swatches.iter_mut().find(|w| w.name == name).ok_or_else(|| bad("swatch.addToSwatches", format!("no swatch `{name}`")))?;
-        w.name = new.clone();
+        check_text_nesting(d, id)?;
+        let w = d.swatches.iter_mut().find(|w| w.name == name).ok_or_else(missing)?;
+        w.name = new.to_string();
         w.named = true;
-        d.rename_swatch_refs(&name, &new);
+        d.rename_swatch_refs(name, new);
         Ok(json!({"name": new}))
     })?;
     if let Some(new) = result.get("name").and_then(Value::as_str) {
-        crate::cmd::text::rename_typing_swatch(s, &name, new);
+        crate::cmd::text::rename_typing_swatch(s, name, new);
     }
     Ok(result)
 }

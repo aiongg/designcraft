@@ -67,15 +67,19 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
         let boxes = proxy.show(ui);
         let affects = crate::panels::affect_buttons(app, ui, "color-affects");
         Text::new(name.clone()).shade(Shade::Faint).elide(Elide::End).sizing(Sizing::FillWidth).show(ui);
-        (boxes, affects, panel_menu(app, ui))
+        (boxes, affects, panel_menu(app, ui, can_add(&doc, &name, if stroke { stroke_tint } else { fill_tint })))
     });
     let (boxes, affects, menu) = shown.inner.unwrap_or_default();
     boxes.run(app);
     if let Some(on) = affects {
         let _ = app.run("app.formattingAffectsText", json!({"on": on}));
     }
-    if let Some((id, params)) = menu {
-        let _ = app.run(id, params);
+    match menu {
+        Some(MenuChoice::Run(id, params)) => {
+            let _ = app.run(id, params);
+        }
+        Some(MenuChoice::Add) => add_to_swatches(app, &name, stroke),
+        None => {}
     }
     // The box clicked this pass is the one edited from here on.
     let stroke = app.ui.stroke_front;
@@ -140,14 +144,36 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
     let out = ColorEntry { color: c, mode: panel_mode(app), options, tandem: app.ui.color_sliders_tandem, lang: &lang }.show(ui);
     take(app, ui, out, stroke, |app, c| apply_color(app, json!(c), target));
     spectrum_or_wheel(app, ui, stroke, Some(c));
-    let unnamed = sw.as_ref().is_some_and(|w| w.hidden);
-    if Button::new(tr(&lang, "Add to Swatches").to_owned()).id_salt("add-to-swatches").enabled(unnamed).show(ui).clicked() {
-        let _ = app.run("swatch.addToSwatches", json!({"swatch": name, "target": target}));
+    let addable = can_add(&doc, &name, if stroke { stroke_tint } else { fill_tint });
+    if Button::new(tr(&lang, "Add to Swatches").to_owned()).id_salt("add-to-swatches").enabled(addable).show(ui).clicked() {
+        add_to_swatches(app, &name, stroke);
     }
 }
 
-/// The panel menu: the colour models and Move Sliders in Tandem; the command of the row that ran.
-fn panel_menu(app: &DesignApp, ui: &mut Ui) -> Option<(&'static str, serde_json::Value)> {
+/// Whether Add to Swatches makes something of swatch `name` at `tint`: an unnamed colour becomes a swatch, a colour or
+/// tint swatch below 100 % a tint swatch.
+fn can_add(doc: &designcraft_doc::Document, name: &str, tint: f32) -> bool {
+    use designcraft_color::SwatchKind;
+    doc.swatch(name).is_some_and(|w| {
+        w.hidden || tint < super::list::FULL_TINT && matches!(w.kind(), SwatchKind::Process | SwatchKind::Spot | SwatchKind::Black | SwatchKind::Tint)
+    })
+}
+
+fn add_to_swatches(app: &mut DesignApp, name: &str, stroke: bool) {
+    let Ok(mut params) = crate::panels::paint_params(app, stroke) else { return };
+    params["swatch"] = json!(name);
+    super::menu::execute(app, "swatch.addToSwatches", params);
+}
+
+/// What a row of the panel menu asks for.
+enum MenuChoice {
+    Run(&'static str, serde_json::Value),
+    Add,
+}
+
+/// The panel menu: the colour models, Move Sliders in Tandem and Add to Swatches, on when `addable`; what the row that
+/// ran asks for.
+fn panel_menu(app: &DesignApp, ui: &mut Ui, addable: bool) -> Option<MenuChoice> {
     let lang = &app.ui.language;
     let (mode, tandem) = (panel_mode(app), app.ui.color_sliders_tandem);
     let name = tr(lang, "Color").to_owned();
@@ -161,12 +187,16 @@ fn panel_menu(app: &DesignApp, ui: &mut Ui) -> Option<(&'static str, serde_json:
         let mut ran = None;
         for m in MODES {
             if MenuItem::new(tr(lang, m.name()).to_owned()).id_salt(m.id()).radio_mark(m == mode).show(ui).ran {
-                ran = Some(("app.colorEntryMode", json!({"mode": m.id()})));
+                ran = Some(MenuChoice::Run("app.colorEntryMode", json!({"mode": m.id()})));
             }
         }
         Divider::horizontal().show(ui);
         if MenuItem::new(tr(lang, "Move Sliders in Tandem").to_owned()).id_salt("tandem").check(tandem).show(ui).ran {
-            ran = Some(("app.colorSlidersTandem", json!({"on": !tandem})));
+            ran = Some(MenuChoice::Run("app.colorSlidersTandem", json!({"on": !tandem})));
+        }
+        Divider::horizontal().show(ui);
+        if MenuItem::new(tr(lang, "Add to Swatches").to_owned()).id_salt("add-to-swatches").enabled(addable).show(ui).ran {
+            ran = Some(MenuChoice::Add);
         }
         ran
     });

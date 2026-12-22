@@ -414,7 +414,8 @@ impl Act {
                 let _ = crate::panels::apply_swatch(app, true, &name, None);
             }
             Act::New(target) => {
-                if let Some(made) = execute(app, "swatch.new", json!({ "target": target })) {
+                let Ok(params) = crate::panels::paint_params(app, target == "stroke") else { return };
+                if let Some(made) = execute(app, "swatch.new", params) {
                     select_new(app, &made);
                 }
             }
