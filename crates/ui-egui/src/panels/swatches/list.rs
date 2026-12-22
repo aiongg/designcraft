@@ -113,10 +113,9 @@ fn panel_state(app: &mut DesignApp, doc: &Document, identity: DocKey, front: Opt
     PanelState::new(&doc.swatches, names, mixed, options)
 }
 
-/// Whether a colour drag is a paint the list may add. Its own rows move by its reorder, and another document's mean
-/// nothing here.
-fn is_paint(drag: &ColorDrag, _: &DropAt<RowKey>) -> bool {
-    drag.source().is_none()
+/// Whether a colour drag is a paint the list of `identity` may add: any but its own rows, which move by its reorder.
+fn takes_paint(identity: DocKey) -> impl Fn(&ColorDrag, &DropAt<RowKey>) -> bool {
+    move |drag, _| drag.rows_of(identity).is_none()
 }
 
 /// The swatch list in the display size chosen, `natural` as tall as its rows, else filling its room and scrolling. What
@@ -189,8 +188,8 @@ fn tree(
         .reorder(ReorderRule::new().into_groups().keys(ReorderKeys::AltArrows))
         .can_drag(|key: &RowKey| key.swatch().is_some())
         .accepts(|drag: &ListDrag<RowKey>, _: Option<&RowKey>, insert: usize| rows.takes(&drag.keys, insert))
-        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Onto, is_paint))
-        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Between, is_paint))
+        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Onto, takes_paint(identity)))
+        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Between, takes_paint(identity)))
         .selection(selection)
         .show_items(ui, rows, &mut |_, icx| {
             let Some(data) = rows.get(icx.at) else { return ListRow::spacer() };
@@ -241,8 +240,8 @@ fn grid(
         .drag_payload(move |drag: &ListDrag<RowKey>| rows_drag(identity, drag))
         .reorder(ReorderRule::new().keys(ReorderKeys::AltArrows))
         .accepts(|drag: &ListDrag<RowKey>, _: Option<&RowKey>, insert: usize| rows.takes(&drag.keys, insert))
-        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Onto, is_paint))
-        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Between, is_paint))
+        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Onto, takes_paint(identity)))
+        .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Between, takes_paint(identity)))
         .selection(selection)
         .show_items(ui, &tiles, &mut |key, _| match tiles.of(key) {
             Some((key, swatch)) => tile(lang, key.name(), swatch),
