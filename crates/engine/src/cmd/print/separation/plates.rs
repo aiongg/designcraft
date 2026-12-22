@@ -20,7 +20,7 @@ use super::super::grayscale::{luma, page_name};
 use super::traps::PageTraps;
 use super::{DOT_SHAPES, Film, JobInk, PIXELS_PER_CELL, Pages, Separation, same_ink};
 use crate::halftone::{DotShape, Screen};
-use crate::separations::{lowered, printing_condition};
+use crate::separations::{clear_varnishes, lowered, printing_condition, varnish_plates};
 use crate::trapping::plates::Sheet;
 
 /// A refusal in plain text; the command that asked puts its name to it.
@@ -169,7 +169,7 @@ struct Page {
 /// A picture of the page as its plates print it, while its rows arrive.
 struct Picture {
     rows: RasterRows,
-    /// Which plates it shows, by [`InkId::index`].
+    /// Which plates it shows, by [`InkId::index`]: not a varnish, unless it is the only plate.
     shown: Vec<bool>,
     mixer: Mixer,
     /// The page's inks as the picture mixes them, where Use Standard Lab Values For Spots gives them other colours than
@@ -222,7 +222,9 @@ impl<'a> PageSink<'a> {
         let picture = match pages {
             Pages::Composite | Pages::Plates => None,
             Pages::Proof | Pages::Overprint => {
-                let shown = plates.inks.iter().map(|(id, _)| pages == Pages::Overprint || printed.iter().any(|(on, _)| *on == id)).collect();
+                let mut shown: Vec<bool> =
+                    plates.inks.iter().map(|(id, _)| pages == Pages::Overprint || printed.iter().any(|(on, _)| *on == id)).collect();
+                clear_varnishes(&mut shown, &varnish_plates(self.maker.doc, &plates.inks));
                 let press = self.press.take().ok_or("the page has no printing condition")?;
                 let mode = if pages == Pages::Proof { ColorMode::Rgb } else { mode };
                 let inks = Some(with_lab_spots(self.maker.doc, plates.inks.clone())).filter(|inks| *inks != plates.inks);
@@ -395,7 +397,7 @@ impl Mixer {
                 gray
             }
             Self::Cmyk(output) => plates.composite_to(shown, output),
-            Self::Press(ramps) => press_numbers(plates, ramps),
+            Self::Press(ramps) => press_numbers(plates, ramps, shown),
         };
         if samples.is_empty() { Err("not enough memory to mix the plates".into()) } else { Ok(samples) }
     }
@@ -412,12 +414,12 @@ fn ramp(spot: &Spot, press: &Output) -> Vec<[u8; 4]> {
     tints.composite_to(&[], press).as_chunks::<4>().0.to_vec()
 }
 
-/// The process plates' own numbers, with the spot plates printed over them: inks add, as
-/// [`Plates::composite_to`] adds them.
-fn press_numbers(plates: &Plates, ramps: &[(InkId, Vec<[u8; 4]>)]) -> Vec<u8> {
+/// The process plates' own numbers, with the spot plates that `shown` marks printed over them: inks
+/// add, as [`Plates::composite_to`] adds them.
+fn press_numbers(plates: &Plates, ramps: &[(InkId, Vec<[u8; 4]>)], shown: &[bool]) -> Vec<u8> {
     let [Some(c), Some(m), Some(y), Some(k)] = craft_prepress::Process::ALL.map(|p| plates.plane(InkId::process(p))) else { return Vec::new() };
     let mut out: Vec<[u8; 4]> = c.iter().zip(m).zip(y).zip(k).map(|(((c, m), y), k)| [*c, *m, *y, *k]).collect();
-    for (id, ramp) in ramps {
+    for (id, ramp) in ramps.iter().filter(|(id, _)| shown.get(id.index()).copied().unwrap_or(true)) {
         let Some(plane) = plates.plane(*id) else { continue };
         for (pixel, tint) in out.iter_mut().zip(plane).filter(|(_, tint)| **tint > 0) {
             let Some(ink) = ramp.get(usize::from(*tint)) else { continue };

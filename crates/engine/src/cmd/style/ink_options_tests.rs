@@ -199,6 +199,49 @@ fn an_idml_package_prints_aliased_spots_as_the_document_does() {
     }
 }
 
+/// A varnish has the type Transparent until one is chosen. A chosen type wins, Normal included, also when it comes in
+/// one batch with the flag, and stays when the flag goes.
+#[test]
+fn a_varnish_is_transparent_until_a_type_is_chosen() {
+    let mut s = with_spots(&["Gloss"]);
+    for (change, now, default) in [
+        (json!({"varnish": true}), "transparent", "transparent"),
+        (json!({"type": "normal"}), "normal", "transparent"),
+        (json!({"type": null}), "transparent", "transparent"),
+        (json!({"type": "opaque"}), "opaque", "transparent"),
+        (json!({"varnish": false}), "opaque", "normal"),
+        (json!({"type": "normal", "varnish": true}), "normal", "transparent"),
+        (json!({"type": "transparent"}), "transparent", "transparent"),
+        (json!({"varnish": false}), "normal", "normal"),
+    ] {
+        let mut params = change.clone();
+        params["ink"] = json!("Gloss");
+        s.execute("ink.options", &params).unwrap();
+        let gloss = ink(&mut s, "Gloss").unwrap();
+        assert_eq!((&gloss["inkType"], &gloss["defaultInkType"]), (&json!(now), &json!(default)), "{change}");
+        let bytes = crate::cmd::file_bytes(&s.doc().unwrap().doc).unwrap();
+        assert_eq!(crate::cmd::file_from(&bytes).unwrap().inks, inks(&s), "{change}");
+    }
+    assert!(inks(&s).inks.is_empty(), "{:?}", inks(&s));
+}
+
+/// A varnish flag on a name that is no spot swatch, which only an edited file has, gives the ink no default of its own.
+#[test]
+fn a_varnish_flag_without_a_spot_swatch_changes_no_type() {
+    let mut s = with_spots(&[]);
+    s.edit(|d, _| {
+        for name in ["Foil", "Cyan"] {
+            d.inks.set(name, |i| (i.varnish, i.print) = (true, false));
+        }
+        Ok(())
+    })
+    .unwrap();
+    for name in ["Foil", "Cyan"] {
+        let ink = ink(&mut s, name).unwrap();
+        assert_eq!((&ink["varnish"], &ink["inkType"], &ink["defaultInkType"]), (&json!(false), &json!("normal"), &json!("normal")), "{name}");
+    }
+}
+
 #[test]
 fn ink_settings_survive_a_save() {
     let mut s = with_spots(&["Gold", "Navy"]);
