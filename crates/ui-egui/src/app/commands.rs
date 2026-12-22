@@ -61,6 +61,12 @@ impl DesignApp {
         {
             p.entry("spread").or_insert(json!(spread));
         }
+        if id == "layout.pages.add"
+            && let Some(page) = crate::panels::pages::active_page(self)
+            && let Some(p) = params.as_object_mut()
+        {
+            p.entry("page").or_insert(json!(page));
+        }
         Self::ask_paste_profiles(id, &mut params, !self.in_control);
         // How the views stand before the command, for what it hides or unhides.
         canvas::hidden::settle(self);
@@ -138,6 +144,7 @@ impl DesignApp {
         self.note_dropped_actions(&r, status_before);
         if let Ok(v) = &r {
             canvas::hidden::after_jump(self, id, v);
+            crate::panels::pages::settle_added(self, id, v);
         }
         if r.is_ok() && matches!(id, "file.open" | "file.openIdml" | "file.openBytes") {
             if self.ui.dialog.as_ref().is_some_and(|d| d.id == "findFont") {

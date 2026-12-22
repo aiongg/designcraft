@@ -277,6 +277,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Document Setup", "הגדרת מסמך"),
     ("Drop Shadow", "הצללה"),
     ("Duplicate Spread", "שכפול כפולת עמודים"),
+    ("Add Page", "הוספת עמוד"),
+    ("Add Page at End of Document", "הוספת עמוד בסוף המסמך"),
     ("Email", "דוא״ל"),
     ("Embed", "הטמע"),
     ("Export PDF", "ייצוא PDF"),

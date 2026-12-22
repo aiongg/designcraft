@@ -998,6 +998,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Document Grid", "Dokumentrutnät"),
     ("Document Recovery Data", "Återställningsdata för dokument"),
     ("Duplicate Spread", "Duplicera uppslag"),
+    ("Add Page", "Lägg till sida"),
+    ("Add Page at End of Document", "Lägg till sida i slutet av dokumentet"),
     ("Duplicate Spread at End of Document", "Duplicera uppslag i slutet av dokumentet"),
     ("Delete Spread", "Radera uppslag"),
     ("Parent Pages", "Mallsidor"),

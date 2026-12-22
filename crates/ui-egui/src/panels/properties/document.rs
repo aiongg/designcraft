@@ -416,7 +416,7 @@ mod framework {
         let id = cid(ui, "delete-page");
         let del = icon_button(ui, sub(b, 198.0, 0.0, 22.0, FIELD_H), id, "trash", crate::i18n::tr(&lang, "Delete Page"), false);
         if add {
-            crate::panels::pages::add_pages(app, cur, 1);
+            crate::panels::pages::add_page(app, cur);
         }
         if del {
             let _ = crate::dialogs::delete_pages(app, vec![cur]);
@@ -477,7 +477,7 @@ mod framework {
         }
         let id = cid(ui, "quick-insert-page");
         if button(ui, Some(sub(b, half + 10.0, 0.0, half, h)), id, crate::i18n::tr(&lang, "Insert Page"), true).clicked() {
-            crate::panels::pages::add_pages(app, cur, 1);
+            crate::panels::pages::add_page(app, cur);
         }
     }
 }

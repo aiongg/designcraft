@@ -31,7 +31,7 @@ pub(super) fn settle_moved(app: &mut DesignApp, was: &Document, pages: &[usize])
 }
 
 /// Makes page `id` the target, bringing it into view when it is out of it.
-fn target(app: &mut DesignApp, doc: &Document, id: PageId) {
+pub(super) fn target(app: &mut DesignApp, doc: &Document, id: PageId) {
     // While parents are edited, the target is one of their pages.
     if app.session.active().is_none_or(|st| st.editing_parents) {
         return;

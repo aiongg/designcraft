@@ -85,8 +85,8 @@ fn activate_inner(app: &mut DesignApp, id: &str, params: &Value) {
         return;
     }
     if params.is_null() && id == "layout.pages.insert" {
-        let cur = crate::canvas::current_page(app).unwrap_or(0);
-        crate::dialogs::open_insert_pages(app, cur);
+        let page = crate::panels::pages::active_page(app).unwrap_or(0);
+        crate::dialogs::open_insert_pages(app, page);
         return;
     }
     if params.is_null() && id == "layout.pages.applyParent" {

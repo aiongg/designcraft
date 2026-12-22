@@ -38,6 +38,7 @@ mod layer_merge_descendants;
 mod list_deletes;
 #[cfg(not(target_arch = "wasm32"))]
 mod output_settings;
+mod page_commands;
 mod page_owners;
 mod param_keys;
 mod parent_sets;

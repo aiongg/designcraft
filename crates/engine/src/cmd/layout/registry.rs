@@ -1,3 +1,4 @@
+mod add_pages;
 mod labels;
 mod layers;
 mod pages;
@@ -11,6 +12,7 @@ use super::{CommandSpec, Result, Session, Value, bad};
 
 pub fn specs() -> Vec<CommandSpec> {
     let mut v = pages::specs();
+    v.extend(add_pages::specs());
     v.extend(parents::specs());
     v.extend(setup::specs());
     v.extend(spreads::specs());

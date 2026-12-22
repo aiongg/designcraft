@@ -261,7 +261,7 @@ fn installed_pages_footer_create_pointer_has_exact_payload_one_undo_and_real_red
     let start = h.state().app.session.journal.len();
     let cur = crate::canvas::current_page(&h.state().app).unwrap();
     click(&mut h, "Create new page");
-    journal_one(&h, start, "layout.pages.insert", json!({"after":cur,"count":1}));
+    journal_one(&h, start, "layout.pages.add", json!({"page":cur}));
     assert_eq!(count(&h), 4);
     assert_eq!(mark(&h).2, (before.2.0 + 1, 0));
     let after = mark(&h).0;
@@ -273,6 +273,29 @@ fn installed_pages_footer_create_pointer_has_exact_payload_one_undo_and_real_red
     idle(&mut h, 2);
     assert_eq!(mark(&h).0.as_ref(), after.as_ref());
     assert_eq!(mark(&h).2, (before.2.0 + 1, 0));
+}
+/// The button adds a page after the last selected page, which becomes the selection and the target; with Alt it asks how many.
+#[test]
+fn the_new_page_button_follows_the_selection_and_opens_insert_pages_with_alt() {
+    let mut app = fixture();
+    let doc = app.session.active().unwrap().doc.clone();
+    selection::select_pages(&mut app, vec![doc.page(0).unwrap().id, doc.page(1).unwrap().id]);
+    let mut h = harness(app, false);
+    h.input_mut().modifiers = Modifiers::ALT;
+    click(&mut h, "Create new page");
+    h.input_mut().modifiers = Modifiers::NONE;
+    assert_eq!(count(&h), 3, "nothing is added yet");
+    let dialog = h.state_mut().app.ui.dialog.take().unwrap();
+    assert_eq!((dialog.id.as_str(), dialog.fields.get("insert")), ("insertPages", Some(&json!("after"))));
+    idle(&mut h, 2);
+    click(&mut h, "Create new page");
+    let app = &h.state().app;
+    let now = &app.session.active().unwrap().doc;
+    assert_eq!(now.page(1).unwrap().id, doc.page(1).unwrap().id);
+    assert!(doc.pages().all(|(_, _, page)| page.id != now.page(2).unwrap().id), "the new page is the third");
+    assert_eq!(explicit_selection(app, now), Some(vec![2]));
+    assert_eq!(crate::canvas::current_page(app), Some(2));
+    assert!(app.ui.status.contains("Added page"), "{}", app.ui.status);
 }
 #[test]
 fn installed_pages_footer_natural_tab_space_and_enter_activate_once() {
@@ -289,7 +312,7 @@ fn installed_pages_footer_natural_tab_space_and_enter_activate_once() {
         let start = h.state().app.session.journal.len();
         key(&mut h, k);
         idle(&mut h, 3);
-        journal_one(&h, start, "layout.pages.insert", json!({"after":cur,"count":1}));
+        journal_one(&h, start, "layout.pages.add", json!({"page":cur}));
         assert_eq!(count(&h), old + 1);
     }
 }
@@ -459,7 +482,7 @@ fn installed_pages_footer_held_press_retires_on_current_page_or_document_revisio
     let cur = crate::canvas::current_page(&h.state().app).unwrap();
     let start = h.state().app.session.journal.len();
     click(&mut h, "Create new page");
-    journal_one(&h, start, "layout.pages.insert", json!({"after":cur,"count":1}));
+    journal_one(&h, start, "layout.pages.add", json!({"page":cur}));
 }
 #[test]
 fn installed_pages_footer_held_press_cannot_cross_documents_with_the_same_local_page_index() {

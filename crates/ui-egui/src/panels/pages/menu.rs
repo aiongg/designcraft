@@ -371,7 +371,7 @@ pub(super) fn page_entries(
     }
     let multi_spreads = target_spreads.len() > 1;
     let mut entries = vec![
-        MenuEntry::item(tr("Insert Pages…"), Act::InsertPages(abs)),
+        MenuEntry::item(tr("Insert Pages…"), Act::InsertPages(target_pages.last().copied().unwrap_or(abs))),
         MenuEntry::item(tr("Move Pages…"), Act::MovePages(target_pages.clone())),
         MenuEntry::item(tr("Move Pages to Document…"), Act::MovePagesToDocument(target_pages.clone())).enabled(app.session.documents().len() > 1),
         MenuEntry::item(

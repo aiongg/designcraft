@@ -1473,7 +1473,11 @@ fn footer_contents(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Docu
             // Create new page; pages dropped on it are duplicated at the end of the document, parents after the last one.
             let create = tr("Create new page");
             let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
-            let tip = tr(if mac { "Create new page. Cmd-click: new parent." } else { "Create new page. Ctrl-click: new parent." });
+            let tip = tr(if mac {
+                "Create new page. Option-click: Insert Pages. Cmd-click: new parent."
+            } else {
+                "Create new page. Alt-click: Insert Pages. Ctrl-click: new parent."
+            });
             let shown = DropAction::new(|payload: &PageDrag| !matches!(payload, PageDrag::Parent { parent: None, .. }))
                 .id(footer_id.with("plus-drop"))
                 .show(ui, |ui, _| footer_button_with_tip(ui, "plus", (dragging, true), (&create, &tip), footer_id.with("plus"), false));
@@ -1495,11 +1499,14 @@ fn footer_contents(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Docu
                 }
                 Some(PageDrag::Parent { all, .. }) => parent_acts::duplicate(app, &all),
                 None => {
-                    if plus.clicked() && craft_ui_widgets::runtime::pointer::mods(ui.ctx()).cmd {
+                    let mods = craft_ui_widgets::runtime::pointer::mods(ui.ctx());
+                    let after = fallback_targets.last().copied().unwrap_or(cur);
+                    if plus.clicked() && mods.cmd {
                         super::open_new_parent(app);
+                    } else if plus.clicked() && mods.alt {
+                        crate::dialogs::open_insert_pages(app, after);
                     } else if plus.clicked() {
-                        let after = fallback_targets.last().copied().unwrap_or(cur);
-                        super::add_pages(app, after, 1);
+                        super::add_page(app, after);
                     }
                 }
             }

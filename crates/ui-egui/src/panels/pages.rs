@@ -7,6 +7,7 @@ use designcraft_doc::{Document, PageId};
 use egui::Color32;
 use serde_json::json;
 
+pub(crate) use self::added::{active_page, add_page, settle_added};
 use self::menu::{Act, MenuEntry, empty_entries, layout_entries, page_entries, parent_menu_entries, select_by_name_entries};
 pub(crate) use self::names::NamedList;
 use self::names::{ByName, Naming};
@@ -606,6 +607,7 @@ pub(crate) fn open_parent_options(app: &mut DesignApp, doc: &designcraft_doc::Do
     app.ui.dialog = Some(d);
 }
 
+mod added;
 mod flow;
 mod framework;
 mod island;
