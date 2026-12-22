@@ -136,12 +136,17 @@ fn transform_nested(it: &mut Item, m: Affine, follow: Affine, held: &Held, depth
         it.xf = m * it.xf;
         return;
     }
-    let before = it.path.bounds();
-    it.path.transform(inner);
-    if let Some(wrap) = &mut it.wrap.path {
-        wrap.transform(inner);
-    }
+    let (before, length) = (it.path.bounds(), type_path_length(it));
+    crate::cmd::object::bake(it, inner);
     let after = it.path.bounds();
+    if let (Some(old), Some(new)) = (length, type_path_length(it))
+        && let Some(k) = ratio(old, new)
+        && let Some(path) = it.text_frame_mut().and_then(|t| t.options.path.as_mut())
+    {
+        // Distances along the path.
+        path.start *= k;
+        path.end = path.end.map(|end| end * k);
+    }
     let is_group = it.is_group();
     match &mut it.content {
         Content::Group { items } => {
@@ -171,6 +176,11 @@ fn transform_nested(it: &mut Item, m: Affine, follow: Affine, held: &Held, depth
         }
         Content::Unassigned | Content::Text(_) => {}
     }
+}
+
+/// The length of the path that type runs along, when the object holds such type.
+fn type_path_length(it: &Item) -> Option<f64> {
+    it.text_frame()?.options.path.as_ref().map(|_| it.path.length())
 }
 
 /// How the content of a frame that went from `from` to `to` follows it: scaled by one factor

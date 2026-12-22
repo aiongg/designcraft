@@ -533,3 +533,52 @@ fn a_very_deep_group_stays_whole() {
     assert!(a.is_finite() && b.is_finite() && a.width() > 1.0);
     near((b.x0 - a.x1) / a.width(), 0.5);
 }
+
+#[test]
+fn a_gradient_drawn_across_an_object_follows_it() {
+    // Free, a member of a group, and a locked member of a page that moves in its spread.
+    let mut s = open(json!({"pages": 3, "facingPages": true, "width": 600, "height": 800, "margins": 36}));
+    let ids = [[700.0, 100.0, 800.0, 200.0], [900.0, 100.0, 1000.0, 200.0], [900.0, 300.0, 1000.0, 400.0]].map(|r| frame_on(&mut s, 1, r));
+    for id in ids {
+        change(&mut s, id, |it| {
+            let b = it.inner_bounds();
+            let v = Some([b.x0, b.y0, b.x1, b.y1]);
+            (it.fill.gradient_vector, it.stroke.gradient_vector) = (v, v);
+        });
+    }
+    s.execute("object.group", &json!({"ids": [ids[1].0, ids[2].0]})).unwrap();
+    change(&mut s, ids[2], |it| it.locked = true);
+    s.execute("layout.adjust", &json!({"width": 900, "height": 1000})).unwrap();
+    for id in ids {
+        let d = &s.doc().unwrap().doc;
+        let it = d.item(id).unwrap();
+        let b = it.inner_bounds();
+        for v in [it.fill.gradient_vector, it.stroke.gradient_vector] {
+            let [x0, y0, x1, y1] = v.unwrap();
+            near_rect(Rect::new(x0, y0, x1, y1), b);
+        }
+    }
+}
+
+
+#[test]
+fn type_on_a_path_starts_and_ends_at_the_same_part_of_it() {
+    let mut s = page();
+    let made = s.execute("frame.create", &json!({"rect": [100, 100, 300, 200], "content": "text", "text": "Round", "shape": "ellipse"})).unwrap();
+    let id = ItemId(made["id"].as_u64().unwrap());
+    let part = |s: &Session| {
+        let d = &s.doc().unwrap().doc;
+        let it = d.item(id).unwrap();
+        let on = it.text_frame().unwrap().options.path.as_ref().unwrap();
+        (on.start / it.path.length(), on.end.unwrap() / it.path.length(), it.path.length())
+    };
+    change(&mut s, id, |it| {
+        let path = designcraft_doc::PathType { start: 50.0, end: Some(400.0), ..Default::default() };
+        it.text_frame_mut().unwrap().options.path = Some(path);
+    });
+    let was = part(&s);
+    s.execute("layout.adjust", &json!({"width": 400, "height": 600})).unwrap();
+    let now = part(&s);
+    assert!(now.2 < was.2 - 10.0, "the path got shorter");
+    assert!((now.0 - was.0).abs() < 1e-5 && (now.1 - was.1).abs() < 1e-5, "{was:?} became {now:?}");
+}
