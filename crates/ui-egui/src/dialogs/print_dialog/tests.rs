@@ -801,6 +801,7 @@ fn linked_sides_stay_together_while_typing() {
         if !print {
             crate::dialogs::cancel(h.state_mut());
             crate::dialogs::open_pdf_export(h.state_mut());
+            set(h.state_mut(), "section", json!("marks"));
         }
         let d = h.state_mut().ui.dialog.as_mut().unwrap();
         d.fields.insert("bleed".into(), json!(false));
