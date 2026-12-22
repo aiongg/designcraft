@@ -1092,10 +1092,10 @@ mod plate_action_tests {
                 Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers },
                 Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers },
             ] {
-                h.input_mut().modifiers = modifiers;
+                h.input_mut().events.push(egui::Event::ModifiersChanged(modifiers));
                 frame(h, Some(event));
             }
-            h.input_mut().modifiers = Modifiers::NONE;
+            h.input_mut().events.push(egui::Event::ModifiersChanged(Modifiers::NONE));
             idle(h, 2);
         };
         for ink in ["Magenta", "Magenta", "Cyan"] {
