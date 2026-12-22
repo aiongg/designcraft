@@ -153,7 +153,7 @@ fn package_pdf_takes_export_options() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// A preset that flattens transparency (Screen and Email's `flatten: low`) gives the packaged
+/// Settings that flatten transparency give the packaged
 /// PDF the flattening `file.exportPdf` does.
 #[test]
 fn the_packaged_pdf_is_flattened_as_export_flattens_it() {
@@ -164,8 +164,10 @@ fn the_packaged_pdf_is_flattened_as_export_flattens_it() {
     let id = s.execute("frame.create", &json!({"rect": [10, 10, 100, 100], "content": "unassigned"})).unwrap()["id"].clone();
     s.execute("object.fill", &json!({"ids": [id], "swatch": "[Black]"})).unwrap();
     s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
-    let exported = super::super::base64_decode(s.execute("file.exportPdf", &json!({"flatten": "low"})).unwrap()["base64"].as_str().unwrap());
-    s.execute("file.package", &json!({"dir": dir.to_string_lossy(), "idml": false, "pdf": {"flatten": "low"}})).unwrap();
+    // No vector pieces, so what was flattened is a picture.
+    let settings = json!({"flatten": {"rasterVectorBalance": 0}});
+    let exported = super::super::base64_decode(s.execute("file.exportPdf", &settings).unwrap()["base64"].as_str().unwrap());
+    s.execute("file.package", &json!({"dir": dir.to_string_lossy(), "idml": false, "pdf": settings})).unwrap();
     let packaged = std::fs::read(dir.join("Flat.pdf")).unwrap();
     let images = |pdf: &[u8]| pdf.windows(b"/Subtype/Image".len()).filter(|w| *w == b"/Subtype/Image").count();
     assert!(images(&exported) > 0, "the export rasterises the transparent object");

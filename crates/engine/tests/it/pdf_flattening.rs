@@ -172,7 +172,7 @@ fn the_preview_reports_what_the_export_does() {
     for blend in ["cmyk", "rgb"] {
         let mut s = page();
         let [yellow, cyan, text] = glass(&mut s);
-        s.execute("edit.blendSpace", &json!({"space": blend})).unwrap();
+        s.execute("edit.transparencyBlendSpace", &json!({"space": blend})).unwrap();
         let preview = s.execute("file.flattenerPreview", &json!({"flatten": "medium"})).unwrap();
         let (pdf, export) = flattening(&mut s, json!({"flatten": "medium"}));
         for key in ["regions", "transparent", "affected", "picturesOnly"] {
@@ -191,7 +191,7 @@ fn the_preview_reports_what_the_export_does() {
 #[test]
 fn an_rgb_document_flattens_to_rgb_pictures() {
     let mut s = page();
-    s.execute("edit.blendSpace", &json!({"space": "rgb"})).unwrap();
+    s.execute("edit.transparencyBlendSpace", &json!({"space": "rgb"})).unwrap();
     s.execute("swatch.create", &json!({"name": "Gold", "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}})).unwrap();
     filled(&mut s, [20.0, 20.0, 100.0, 100.0], "Gold");
     let frame = s.execute("frame.create", &json!({"rect": [30, 30, 90, 60], "content": "text", "text": "Under", "caret": false})).unwrap();

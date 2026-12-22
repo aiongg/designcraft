@@ -356,7 +356,7 @@ fn flattener_judges_the_parent_items_that_show() {
     s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
     s.execute("layout.parents.options", &json!({"parent": "B", "basedOn": "A"})).unwrap();
     s.execute("layout.pages.applyParent", &json!({"pages": [1], "parent": "B"})).unwrap();
-    s.edit(|d, _| d.settings.blend_space = designcraft_doc::BlendSpace::Rgb);
+    s.execute("edit.transparencyBlendSpace", &json!({"space": "rgb"})).unwrap();
     let flattened = |s: &mut Session| -> Vec<String> {
         let r = s.execute("file.exportPdf", &json!({"flatten": "low"})).unwrap();
         r["warnings"].as_array().unwrap().iter().filter_map(|w| w.as_str()).filter(|w| w.contains("flattened")).map(str::to_string).collect()
