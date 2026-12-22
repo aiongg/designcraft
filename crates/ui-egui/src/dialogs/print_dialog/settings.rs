@@ -70,11 +70,8 @@ pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
             continue;
         }
         let alone: Map<String, Value> = std::iter::once((key.clone(), value.clone())).collect();
-        let why = if understood(key, value, &given_back(&alone)) {
-            "contradicts another saved setting"
-        } else {
-            "this version doesn't know all of it"
-        };
+        let why =
+            if understood(key, value, &given_back(&alone)) { "contradicts another saved setting" } else { "this version doesn't know all of it" };
         otherwise.push((key.clone(), format!("`{key}` ({why})")));
     }
     usable.retain(|key, _| key == "marks" || !otherwise.iter().any(|(name, _)| name == key));

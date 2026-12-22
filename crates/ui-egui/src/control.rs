@@ -654,7 +654,9 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
         "ui.dialog.set" => set_dialog_field(app, p),
         "ui.dialog.open" => {
             let Some(id) = s("id") else { return err("missing `id`") };
-            if let Some(why) = crate::dialogs::print_dialog::note_refusal(id, p.get("fields").and_then(Value::as_object).into_iter().flat_map(|f| f.keys())) {
+            if let Some(why) =
+                crate::dialogs::print_dialog::note_refusal(id, p.get("fields").and_then(Value::as_object).into_iter().flat_map(|f| f.keys()))
+            {
                 return err(why);
             }
             // Replacing a modal cancels its transaction just like its Cancel button.

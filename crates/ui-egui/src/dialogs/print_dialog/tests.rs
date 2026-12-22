@@ -740,7 +740,11 @@ fn save_writes_the_groups_that_changed_and_no_others() {
                 crate::dialogs::open_print(app);
                 let of_group = |d: &crate::dialogs::Dialog| {
                     let params = print_params(d);
-                    group.iter().filter(|key| !params[**key].is_null()).map(|key| ((*key).to_owned(), params[*key].clone())).collect::<serde_json::Map<_, _>>()
+                    group
+                        .iter()
+                        .filter(|key| !params[**key].is_null())
+                        .map(|key| ((*key).to_owned(), params[*key].clone()))
+                        .collect::<serde_json::Map<_, _>>()
                 };
                 let opened = app.ui.dialog.as_ref().unwrap().clone();
                 if edit != Edit::Another {
