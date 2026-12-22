@@ -542,11 +542,16 @@ mod framework_path {
     fn the_page_menu_follows_indesigns_order() {
         let mut h = open(app_with(2, false), vec2(320.0, 700.0));
         right_click(&mut h, "Page 1");
-        let ys: Vec<f32> =
-            ["Insert Pages…", "Move Pages…", "Duplicate Page", "Duplicate Spread", "Duplicate Spread at End of Document", "Delete Page"]
-                .iter()
-                .map(|label| h.get_by_label(label).rect().center().y)
-                .collect();
+        let labels = [
+            "Insert Pages…",
+            "Move Pages…",
+            "Duplicate Page",
+            "Duplicate Spread",
+            "Duplicate Spread at End of Document",
+            "Delete Page",
+            "Apply Parent to Pages…",
+        ];
+        let ys: Vec<f32> = labels.iter().map(|label| h.get_by_label(label).rect().center().y).collect();
         assert!(ys.windows(2).all(|w| w[0] < w[1]), "{ys:?}");
         click(&mut h, "Duplicate Spread at End of Document");
         assert_eq!(document(&h).page_count(), 3);
