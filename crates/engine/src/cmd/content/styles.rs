@@ -156,7 +156,8 @@ fn same_definitions(a: &Styles, b: &Styles) -> bool {
 /// Gives `styles` the styles of every kind of `of`; its other settings stay.
 fn set_definitions(styles: &mut Styles, of: Styles) {
     let Styles { paragraph, character, object, cell, table, groups, .. } = of;
-    (styles.paragraph, styles.character, styles.object, styles.cell, styles.table, styles.groups) = (paragraph, character, object, cell, table, groups);
+    (styles.paragraph, styles.character, styles.object, styles.cell, styles.table, styles.groups) =
+        (paragraph, character, object, cell, table, groups);
 }
 
 /// Adds the styles of `from` whose names `styles` doesn't have.

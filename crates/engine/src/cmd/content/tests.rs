@@ -536,7 +536,14 @@ fn style_of_every_kind(d: &mut Document, name: &str, size: f64) {
     let (name, styles) = (name.to_string(), d.styles_mut());
     let chars = CharAttrs { size: Some(size), ..Default::default() };
     let para = Default::default();
-    styles.paragraph.push(ParagraphStyle { name: name.clone(), based_on: None, next_style: None, para, chars: chars.clone(), shortcut: String::new() });
+    styles.paragraph.push(ParagraphStyle {
+        name: name.clone(),
+        based_on: None,
+        next_style: None,
+        para,
+        chars: chars.clone(),
+        shortcut: String::new(),
+    });
     styles.character.push(CharacterStyle { name: name.clone(), based_on: None, chars, shortcut: String::new() });
     let fill = Fill { tint: size as f32 / 10.0, ..Fill::swatch("[Black]") };
     styles.object.push(ObjectStyle { name: name.clone(), fill: Some(fill), ..Default::default() });
