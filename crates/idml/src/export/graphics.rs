@@ -146,7 +146,7 @@ impl<'a> Ex<'a> {
             graphic.color_groups.push(ColorGroupDefinition { self_id: format!("ColorGroup/{}", escape_id(&g.name)), name: g.name.clone(), members });
         }
         for st in &d.stroke_styles {
-            let id = format!("CustomStrokeStyle/{}", st.name);
+            let id = crate::names::custom_stroke_self(&st.name);
             let pcts = |v: &[f64]| v.iter().map(|x| num(x * 100.0)).collect::<Vec<_>>().join(" ");
             let el = match &st.kind {
                 designcraft_doc::StrokeType::Stripes { bands } => {
