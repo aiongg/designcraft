@@ -197,7 +197,7 @@ fn pick_screening(entries: &mut Vec<Entry>, list: &[Ink], picked: &str) -> Optio
 /// what to say through the polite live region.
 pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
     let separations = mode(d) == "separations";
-    let document_all = app.session.active()?.doc.inks.all_to_process;
+    let document_all = super::document(app, d)?.doc.inks.all_to_process;
     // The document's setting shows until the job has one of its own.
     let own = d.fields.get("allSpotsToProcess").and_then(Value::as_bool).filter(|own| d.fields.get(DOCUMENT_ALL) != Some(&json!(own)));
     d.fields.insert(DOCUMENT_ALL.into(), json!(document_all));
@@ -525,9 +525,6 @@ pub(super) fn action(app: &mut DesignApp, d: &mut Dialog, id: &str) {
                 manager.held = Some(Box::new(d.clone()));
             }
         }
-        Err(why) => {
-            d.fields.insert("status".into(), json!(why));
-            d.announce_status = true;
-        }
+        Err(why) => super::say(d, why),
     }
 }

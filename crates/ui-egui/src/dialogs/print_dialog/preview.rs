@@ -138,7 +138,7 @@ impl Preview {
             self.said.sheet = None;
         }
         self.choice = Some(choice);
-        let Some(doc) = app.session.active().map(|st| (st.uid, st.revision)) else {
+        let Some(doc) = super::document(app, d).map(|st| (st.uid, st.revision)) else {
             self.shown = None;
             return;
         };

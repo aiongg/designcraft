@@ -172,13 +172,52 @@ fn level_effects(it: &designcraft_doc::Item) -> bool {
 /// composite over what's behind). Objects in `skip` stay as they are, and so do objects holding a
 /// frame of a threaded story or a printed button or form field (an image has no widget, so the
 /// PDF writer draws such an object, without these effects). Parent items are drawn by the PDF
-/// writer, without these effects.
+/// writer, without these effects. `placed_ppi` limits the resolution of an image that takes in a
+/// placed raster, which would go out at more than that inside it.
 pub(super) fn rasterize_effects(
     d: &designcraft_doc::Document,
     cache: &designcraft_compose::Cache,
     skip: &std::collections::HashMap<designcraft_doc::ItemId, designcraft_pdf::ShadowMask>,
+    placed_ppi: Option<f64>,
 ) -> (Option<designcraft_doc::Document>, usize) {
-    rasterize_where_with_links(d, cache, 300.0, true, true, |it| effects_image(d, skip, it))
+    const PPI: f64 = 300.0;
+    let ppi = |it: &designcraft_doc::Item| match placed_ppi {
+        Some(limit) if limit < PPI && holds_raster(d, it, 0) => limit,
+        _ => PPI,
+    };
+    rasterize_where_with_links(d, cache, ppi, true, true, |it| effects_image(d, skip, it))
+}
+
+/// Whether drawing `it` draws a placed raster: its own, or one in it, in its text or in a table
+/// there. An object nested too deeply to tell counts.
+fn holds_raster(d: &designcraft_doc::Document, it: &designcraft_doc::Item, depth: usize) -> bool {
+    if it.hidden || it.nonprinting {
+        return false;
+    }
+    depth > MAX_STAND_IN_DEPTH
+        || it.drawn_graphic(&d.assets).is_some_and(|g| raster_graphic(d, &g))
+        || printed_children(it).any(|c| holds_raster(d, c, depth + 1))
+        || it.text_frame().and_then(|t| d.story(t.story)).is_some_and(|st| story_holds_raster(d, st, depth + 1))
+}
+
+fn story_holds_raster(d: &designcraft_doc::Document, st: &designcraft_doc::Story, depth: usize) -> bool {
+    depth > MAX_STAND_IN_DEPTH
+        || st.objects.iter().any(|o| holds_raster(d, &o.item, depth + 1))
+        || st.notes.iter().chain(&st.endnotes).any(|n| story_holds_raster(d, &n.text, depth + 1))
+        || st.tables.values().flat_map(|t| &t.cells).any(|c| match &c.graphic {
+            Some(g) => raster_graphic(d, g),
+            None => story_holds_raster(d, &c.text, depth + 1),
+        })
+}
+
+/// Whether `g` shows the pixels of a placed file: not a placed PDF or SVG, a video frame or a
+/// picture the export made itself.
+fn raster_graphic(d: &designcraft_doc::Document, g: &designcraft_doc::Graphic) -> bool {
+    d.assets.get(&g.asset).is_some_and(|a| {
+        a.role == designcraft_doc::AssetRole::File
+            && !matches!(a.mime.as_str(), "application/pdf" | "image/svg+xml")
+            && designcraft_doc::media_kind(&a.mime).is_none()
+    })
 }
 
 fn effects_image(
@@ -279,7 +318,9 @@ pub(super) fn undecodable_in_effects(
         .filter(|it| !it.hidden && d.layer(it.layer).is_some_and(designcraft_pdf::layer_exported) && effects_image(d, skip, it))
     {
         walk_printed(it, &mut |x| {
+            // A placeholder's frame is drawn, whatever its file.
             if let Some(a) = x.graphic().and_then(|g| d.assets.get(&g.asset))
+                && a.role != designcraft_doc::AssetRole::Placeholder
                 && a.data.load().is_ok_and(|b| !drawn_by_renderer(a, &b))
             {
                 names.insert(a.name.clone());
@@ -415,7 +456,7 @@ pub(super) fn rasterize_where(
     keep_wrap: bool,
     pred: impl Fn(&designcraft_doc::Item) -> bool,
 ) -> (Option<designcraft_doc::Document>, usize) {
-    rasterize_where_with_links(d, cache, ppi, keep_wrap, false, pred)
+    rasterize_where_with_links(d, cache, |_| ppi, keep_wrap, false, pred)
 }
 
 /// The most pixels in one object's image.
@@ -424,7 +465,7 @@ const MAX_EFFECT_PIXELS: f64 = 60_000_000.0;
 fn rasterize_where_with_links(
     d: &designcraft_doc::Document,
     cache: &designcraft_compose::Cache,
-    ppi: f64,
+    ppi: impl Fn(&designcraft_doc::Item) -> f64,
     keep_wrap: bool,
     keep_links: bool,
     pred: impl Fn(&designcraft_doc::Item) -> bool,
@@ -438,10 +479,10 @@ fn rasterize_where_with_links(
     let mut out = d.clone();
     let mut rr = designcraft_render::Renderer::new();
     rr.threads = designcraft_render::default_threads();
-    let k = ppi / 72.0;
     let mut n = 0;
     for (si, id) in todo {
         let Some(it) = d.item(id) else { continue };
+        let k = ppi(it) / 72.0;
         let reach = effects_reach(it);
         // Just this object on its spread, no paper, at Normal blending: the image takes the
         // object's blend mode, so it blends with what's behind it as the object did.

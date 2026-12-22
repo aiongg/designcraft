@@ -126,7 +126,7 @@ pub(super) fn print_within(
         && let Some(printer) = &base_job.printer
         && !craft_print::cups::media_catalog(printer).sizes.iter().any(|paper| paper.key == *requested)
     {
-        return Err(bad("file.print", "the selected printer does not advertise this paper"));
+        return Err(bad("file.print", "`media`: the selected printer does not advertise this paper"));
     }
     #[cfg(windows)]
     let base_job = {
@@ -136,7 +136,8 @@ pub(super) fn print_within(
     let sheets = Sheets::find("file.print", p, &sheet_keys, Ask::Printer, backend)?;
     // In groups of `pagesPerJob`.
     let jobs = visible_jobs(d, p, &opts, &order)?;
-    let parts: Vec<_> = jobs.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
+    let mut parts: Vec<_> = jobs.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
+    groups::tell_apart(&mut parts);
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let ink_doc = colors.document(d);
     let inks = separation.inks("file.print", &ink_doc)?;
@@ -227,8 +228,8 @@ pub(super) fn print_within(
     if replaced > 0 {
         warnings.push(format!("Graphics are replaced by frames: {replaced} graphics"));
     }
-    if dry && matches!(send, SendData::Optimized(_) | SendData::Proxy) {
-        warnings.push(format!("Images are sent at reduced quality (Send Data: {})", send.label()));
+    if dry && send != SendData::None {
+        warnings.extend(send.warning().map(str::to_owned));
     }
     if bitmap.is_some() {
         let spots = if base_job.grayscale { "grey" } else { "RGB" };

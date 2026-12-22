@@ -23,9 +23,14 @@ pub(super) const SECTION: SectionSpec = SectionSpec {
     seed,
     params,
     check,
+    action,
     announcement,
     ..SectionSpec::new(ID, "Setup", rows)
 };
+
+/// The row button's action: asks for the paper sizes again.
+#[cfg(unix)]
+const RETRY: &str = "retryPapers";
 
 pub(super) const ID: &str = "setup";
 
@@ -103,16 +108,15 @@ pub(super) fn settle(d: &mut Dialog) {
     }
 }
 
-/// Drops a paper of the queue's own that `papers`, the ones it offers, don't have.
+/// Drops a paper of the queue's own once the queue has answered that it doesn't have it, and returns it.
 #[cfg(unix)]
-pub(super) fn settle_media(d: &mut Dialog) {
-    let papers = d.print_queue.papers();
-    if let PaperChoice::Media(key) = paper_choice(d)
-        && !papers.is_empty()
-        && !papers.iter().any(|(offered, _)| *offered == key)
-    {
-        forget_media(d);
+pub(super) fn settle_media(d: &mut Dialog) -> Option<String> {
+    let PaperChoice::Media(key) = paper_choice(d) else { return None };
+    if !d.print_queue.lacks_paper(&key) {
+        return None;
     }
+    forget_media(d);
+    Some(key)
 }
 
 fn tiled(d: &Dialog) -> bool {
@@ -180,9 +184,19 @@ fn paper_rows(d: &Dialog, lang: &str) -> Vec<Param> {
     let own = options.len();
     let of_printer = |label: &str| text("Printer: {paper}").replace("{paper}", label);
     options.extend(papers(d).iter().map(|(key, label)| (format!("{PRINTERS}{key}"), of_printer(label).into())));
+    // The chosen one shows also before the queue has said what it offers.
+    if let PaperChoice::Media(key) = paper_choice(d)
+        && !papers(d).iter().any(|(offered, _)| *offered == key)
+    {
+        options.push((format!("{PRINTERS}{key}"), of_printer(&key).into()));
+    }
     let last = options.len();
     options.push((CUSTOM.to_owned(), text("Custom…").into()));
     let mut rows = vec![Param::new("paperSize", text("Paper Size:"), ParamKind::choice(options, None)).separated_at(own).separated_at(last)];
+    #[cfg(unix)]
+    if d.print_queue.papers_failed() {
+        rows.push(Param::content_line("papersFailed", text(crate::dialogs::print_controls::PAPERS_FAILED)).action(RETRY, text("Retry")));
+    }
     if paper_choice(d) == PaperChoice::Custom {
         let measure = |key: &str, label: &str, default: &str| Param::new(key, text(label), ParamKind::text(default)).field_chars(MEASURE_CHARS);
         rows.extend([
@@ -260,7 +274,7 @@ fn tile_rows(app: &DesignApp, d: &Dialog, lang: &str) -> Vec<Param> {
 
 /// Where the rulers have their zero on the page shown in the window, or on its spread when spreads print.
 fn zero_point(app: &DesignApp, d: &Dialog) -> [f64; 2] {
-    let Some(st) = app.session.active() else { return [0.0; 2] };
+    let Some(st) = super::document(app, d) else { return [0.0; 2] };
     // A parent page doesn't print: the first spread stands for it.
     let (spread, page) = match crate::canvas::current_spread_page(app) {
         Some((SpreadRef::Doc(spread), page)) => (spread, page),
@@ -345,6 +359,16 @@ fn seed_measure(d: &mut Dialog, key: &str, points: Option<f64>, default: &str) {
         }
     }
 }
+
+#[cfg(unix)]
+fn action(_: &mut DesignApp, d: &mut Dialog, id: &str) {
+    if id == RETRY {
+        d.print_queue.ask_papers_again();
+    }
+}
+
+#[cfg(not(unix))]
+fn action(_: &mut DesignApp, _: &mut Dialog, _: &str) {}
 
 fn seed(d: &mut Dialog, p: &Value) {
     for key in ["orientation", "position", "scaling", "duplex"] {

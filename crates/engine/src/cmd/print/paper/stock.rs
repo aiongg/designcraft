@@ -136,7 +136,7 @@ pub(super) fn offered(
     };
     if let Some(media) = media {
         let paper = catalog.sizes.iter().find(|paper| paper.key == media);
-        let paper = paper.ok_or_else(|| bad(id, "the selected printer does not advertise this paper"))?;
+        let paper = paper.ok_or_else(|| bad(id, "`media`: the selected printer does not advertise this paper"))?;
         return if same(&paper) { Ok(Some(media.to_owned())) } else { Err(bad(id, "`media` and `paper` name different sizes")) };
     }
     // A queue that lists nothing has been unreachable or keeps it to itself.
@@ -149,5 +149,5 @@ pub(super) fn offered(
     let key = named.or_else(|| catalog.sizes.iter().find(same)).map(|paper| paper.key.clone());
     let [width, height] = size;
     let custom = || catalog.custom_media(width, height).or_else(|| catalog.custom_media(height, width));
-    key.or_else(custom).map(Some).ok_or_else(|| bad(id, format!("the printer does not offer {name}")))
+    key.or_else(custom).map(Some).ok_or_else(|| bad(id, format!("`paper`: the printer does not offer {name}")))
 }

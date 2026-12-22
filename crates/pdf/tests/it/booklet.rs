@@ -89,7 +89,7 @@ fn every_booklet_reads_in_order_once_folded() {
                     let plan = plan_booklet(&doc, &opts).unwrap();
                     let kept = |pages: Vec<usize>| pages.into_iter().filter(|p| print_blank_pages || ink(*p)).collect::<Vec<_>>();
                     let selected: Vec<_> = [pages.clone(), (0..count).collect()].map(kept).into_iter().filter(|p| !p.is_empty()).collect();
-                    assert_eq!(plan.refusal().is_some(), selected.len() < 2, "{case}");
+                    assert_eq!(plan.refusal().is_some(), selected.is_empty(), "{case}");
                     assert_eq!(plan.parts.iter().map(|p| p.pages.clone()).collect::<Vec<_>>(), selected, "{case}");
                     for (i, pages) in selected.iter().enumerate() {
                         let read = read_through(&plan, i, binding);
@@ -148,6 +148,41 @@ fn creep_that_is_cut_off_or_has_no_effect_is_said() {
     assert_eq!(codes(24.0, Some([0.0, 0.0, 12.0, 5.0]), 16), [ConflictCode::CreepClipped]);
     assert!(codes(-24.0, Some([0.0; 4]), 16).is_empty());
     assert_eq!(codes(24.0, Some([0.0; 4]), 4), [ConflictCode::CreepNeedsSheets]);
+    // 200 pt is where the innermost pages, 100 pt wide, are past the fold altogether.
+    assert!(codes(-199.0, None, 16).is_empty());
+    assert_eq!(codes(-200.0, None, 16), [ConflictCode::SpaceBelowCreep]);
+}
+
+/// Marks and the pages moved outward share the margin: it is as wide as the wider of the two.
+#[test]
+fn marks_and_outward_pages_share_the_margin() {
+    let doc = document(16, true, false, |_| false);
+    let left = |crop: bool, creep: f64, margins: Option<[f64; 4]>| {
+        let marks = Marks { crop, offset: 10.0, ..Marks::NONE };
+        let opts = BookletOptions { creep, margins, pdf: PdfOptions { marks, ..Default::default() }, ..Default::default() };
+        let plan = plan_booklet(&doc, &opts).unwrap();
+        (plan.parts[0].margins[2], plan.conflicts.iter().map(|c| c.code).collect::<Vec<_>>())
+    };
+    let (marks, creep) = (left(true, 0.0, None).0, left(false, 40.0, None).0);
+    assert!(marks > creep && creep > 0.0);
+    assert_eq!(left(true, 40.0, None).0, marks, "the marks' margin holds the pages");
+    assert_eq!(left(true, 2.0 * marks + 40.0, None).0, marks + 20.0, "pages past the marks widen it");
+    let cut = left(true, 40.0, Some([marks, marks, creep + 1.0, marks])).1;
+    assert_eq!(cut, [ConflictCode::MarksClipped], "the pages still fit");
+}
+
+/// A sheet longer than a PDF page can be is a refusal of its part.
+#[test]
+fn sheets_past_the_longest_pdf_page_are_refused() {
+    let doc = document(4, true, false, |_| true);
+    let codes = |space_between: f64, paper: Option<(f64, f64)>| -> Vec<ConflictCode> {
+        let opts = BookletOptions { kind: BookletKind::TwoUpConsecutive, space_between, paper, ..Default::default() };
+        plan_booklet(&doc, &opts).unwrap().conflicts.iter().map(|c| c.code).collect()
+    };
+    assert!(codes(14_400.0 - 2.0 * WIDTH, None).is_empty());
+    assert_eq!(codes(14_401.0 - 2.0 * WIDTH, None), [ConflictCode::SheetTooLarge]);
+    assert_eq!(codes(14_400.0, Some((500.0, 500.0))), [ConflictCode::SpreadScaled], "on paper it is scaled");
+    assert_eq!(codes(0.0, Some((500.0, 14_401.0))), [ConflictCode::SheetTooLarge]);
 }
 
 #[test]
@@ -164,6 +199,8 @@ fn values_no_booklet_can_have_are_refused() {
         // One page too many to impose, and one imposition too many.
         BookletOptions { parts: Some(vec![vec![0; 100_001]]), ..Default::default() },
         BookletOptions { parts: Some(vec![vec![0]; 101]), ..Default::default() },
+        // Each imposition is within the limit, all of them together aren't.
+        BookletOptions { parts: Some(vec![vec![0; 60_000]; 2]), ..Default::default() },
     ];
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1e300, 1e300] {
         hostile.extend([

@@ -130,7 +130,7 @@ impl PaperKey {
             return Ok(Self::Printer);
         }
         let named = PAPER_SIZES.iter().find(|named| paper_id(named.name) == size);
-        named.map(Self::Named).ok_or_else(|| bad(id, format!("unknown paper `{size}` ({})", ids())))
+        named.map(Self::Named).ok_or_else(|| bad(id, format!("`paper.size`: unknown paper `{size}` ({})", ids())))
     }
 
     fn custom(id: &str, paper: &Map<String, Value>) -> Result<CustomPaper> {

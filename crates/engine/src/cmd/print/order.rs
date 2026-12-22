@@ -80,19 +80,20 @@ impl PageOrder {
     }
 
     /// The pages of a job that asks for `base` (0-based; every page without a list), in print order, without those on hidden
-    /// spreads and those `is_blank`. Odd and even count the document's visible pages, blank ones too, so leaving a blank page
-    /// out moves no other page; among parent pages laid out to print they count those alone.
+    /// spreads and those `is_blank`. Odd and even go by a page's place among the document's visible pages, whatever `base`
+    /// asks for and blank ones counted, so leaving a blank page out moves no other page; parent pages laid out to print are
+    /// counted among themselves.
     pub(super) fn job_pages(&self, d: &Document, base: Option<&[usize]>, is_blank: impl Fn(usize) -> bool) -> Result<JobPages> {
+        let (visible, hidden_in_all) = d.visible_pages(None);
         let (shown, hidden) = d.visible_pages(base);
         let (blank, shown): (Vec<usize>, Vec<usize>) = shown.into_iter().partition(|&page| is_blank(page));
         let parents = d.laid_parent_pages();
-        if hidden == 0 && blank.is_empty() && parents.is_empty() {
-            return Ok(JobPages { pages: self.take(base, d.page_count(), |page| page)?, hidden, blank });
+        if hidden_in_all == 0 && blank.is_empty() && parents.is_empty() {
+            return Ok(JobPages { pages: self.apply(base, d.page_count())?, hidden, blank });
         }
         if shown.is_empty() {
             return Ok(JobPages { pages: Some(shown), hidden, blank });
         }
-        let visible = d.visible_pages(None).0;
         // The visible pages are in document order.
         let position = |page| if page >= parents.start { page - parents.start } else { visible.partition_point(|&before| before < page) };
         Ok(JobPages { pages: self.take(Some(&shown), d.page_count(), position)?, hidden, blank })

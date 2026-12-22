@@ -272,7 +272,7 @@ fn an_ink_with_a_frequency_prints_as_dots_of_its_tint() {
     assert!(printed(&mut s, job).0 == pdf, "the same screens give the same plates");
 
     let screened = |lpi: f64| json!({"colorMode": "separations", "dryRun": true, "inks": [{"ink": "Cyan", "frequency": lpi}]});
-    assert!(refusal(&mut s, screened(400.0)).contains("`frequency` 400 lpi is too high for 600 dpi"));
+    assert!(refusal(&mut s, screened(400.0)).contains("`inks.frequency` 400 lpi is too high for 600 dpi"));
     assert!(refusal(&mut s, screened(5.0)).contains("from 10 to 400"));
     assert!(mentions(&s.execute("file.print", &screened(200.0)).unwrap(), "fewer than 17 grey levels"));
     // Twelve inches across is more than the renderer draws at 2400 dpi.
