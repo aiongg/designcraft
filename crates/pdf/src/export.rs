@@ -26,10 +26,11 @@ use krilla::surface::Surface;
 use krilla::tagging::{Artifact, ArtifactType, ContentTag, Identifier, Tag, TagGroup, TagTree};
 
 use crate::color_out::ColorOut;
-use crate::{ExportReport, PdfError, PdfOptions, Result, Standard};
+use crate::{ExportReport, Failure, PdfError, PdfOptions, Result, Standard};
 
 mod booklet;
 mod common;
+mod failure;
 mod crop;
 mod graphics;
 mod grayscale;
@@ -42,6 +43,7 @@ mod walk;
 
 pub use booklet::{BookletKind, BookletOptions, booklet_pairs, export_booklet, merge_pdfs};
 use common::TagEntry;
+pub(crate) use failure::kind as failure_kind;
 pub(crate) use common::{norm, q, registration, regular, solid_fill, tf, to_path};
 use graphics::CoverageImage;
 pub use grayscale::{GrayPage, gray_pdf};
