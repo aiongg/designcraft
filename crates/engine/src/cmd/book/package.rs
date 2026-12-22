@@ -8,8 +8,8 @@ use std::sync::Arc;
 use designcraft_compose::Cache;
 use serde_json::{Value, json};
 
-use super::preflight::read_member;
-use super::{Book, MAX_BATCH_CHAPTERS, book_preflight_gate, chapter, identity, member_name, member_status, no_book, targets};
+use super::preflight::{book_preflight_gate, read_member};
+use super::{Book, MAX_BATCH_CHAPTERS, chapter, identity, member_name, member_status, no_book, targets};
 use crate::cmd::package::inventory::{look, preflight_json};
 use crate::cmd::package::job::{BookFile, Held, Member, OpenDocument, base_name};
 use crate::cmd::package::options::{Contents, Options};
