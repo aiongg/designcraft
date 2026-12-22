@@ -10,6 +10,7 @@ mod initial_font_catalog;
 mod pdf_geometry;
 mod perf;
 mod placeable;
+mod placed_eps;
 mod placed_pdf;
 mod stroke_alignment;
 mod text_frame_bottom;

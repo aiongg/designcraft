@@ -51,7 +51,7 @@ use color::{PLATE, rect_overlaps, set_fill_paint};
 pub use color::{blend_mode, color_of, proof_view};
 pub(crate) use color::{overprints, screen_color};
 use decode::halve;
-pub use decode::{asset_pixels, decode_pixmap, decode_pixmap_page, image_mime, image_size, natural_size, on_white};
+pub use decode::{EpsPng, asset_pixels, decode_pixmap, decode_pixmap_page, eps_png, image_mime, image_size, natural_size, on_white};
 pub use designcraft_images::{HEIF_REASON, PlaceableFormat, heif_refusal, is_heif, is_picture_name, placeable_by_name, placeable_formats};
 pub use export_image::ImageColor;
 pub use import_preview::import_preview;
