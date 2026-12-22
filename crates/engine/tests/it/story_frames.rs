@@ -39,13 +39,13 @@ fn select(s: &mut Session, ids: &[ItemId]) {
 fn the_steps_follow_the_thread_and_stop_at_its_ends() {
     let (mut s, f) = threaded(4);
     select(&mut s, &[f[1]]);
-    let steps = s.doc().unwrap().undo.len();
+    let steps = s.doc().unwrap().history.undo.len();
     for (step, want) in [(NEXT, 2), (NEXT, 3), (PREVIOUS, 2), (FIRST, 0), (LAST, 3)] {
         let r = run(&mut s, step, json!({}));
         assert_eq!(r, json!({"id": f[want].0, "index": want, "count": 4}), "{step}");
         assert_eq!(s.doc().unwrap().selection, Selection::items(vec![f[want]]), "{step}");
     }
-    assert_eq!(s.doc().unwrap().undo.len(), steps);
+    assert_eq!(s.doc().unwrap().history.undo.len(), steps);
     // No step wraps around; a refusal leaves the selection.
     for (at, step) in [(3, NEXT), (3, LAST), (0, PREVIOUS), (0, FIRST)] {
         select(&mut s, &[f[at]]);
