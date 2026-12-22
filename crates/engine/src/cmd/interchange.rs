@@ -25,7 +25,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "{path | base64} — reads an IDML package without opening it and lists its structural faults → {problems: [{part, element, id (the element's Self, or the nearest one around it), kind: not a package|missing part|unlisted part|duplicate part|unreadable part|mixed versions|duplicate id|escaped id|dangling reference|cycle|illegal character|bad value, message}] (at most 200), more: problems past those, parts: XML parts read}. It is not a schema validator",
             always, idml_check),
         cmd!(noundo "file.idmlRoundTrip", "Repair via IDML", [], None,
-            "{compare?: true, openCopy?: true, allowLoss?} — writes the document to IDML in memory, reads it back and compares the two → {index: the copy, opened as a new unsaved document (not with openCopy: false), differences: [{path, property, before, after}], compared: what was looked at, in words (anything else can differ without being listed), losses (as file.idmlLosses), warnings, problems, more, parts (as file.idmlCheck)}. The original doesn't change. Refused when IDML can't keep some of the document unless allowLoss; what IDML can't keep is in `losses`, not in `differences`",
+            "{compare?: true, openCopy?: true, allowLoss?} — writes the document to IDML in memory, reads it back and compares the two → {index: the copy, opened as a new unsaved document (not with openCopy: false), differences: [{path, property, before, after}], compared: what was looked at, in words (anything else can differ without being listed), losses (as file.idmlLosses), warnings, problems, more, parts (as file.idmlCheck)}. The original doesn't change. Refused when IDML can't keep some of the document unless allowLoss; what `losses` counts isn't in `differences`, and `warnings` says only what `losses` doesn't",
             has_doc, round_trip::idml_round_trip),
         cmd!(noundo "file.openIdml", "Open IDML", [], None,
         "{path | base64, name?, askProfiles?, profiles? (as file.open)} — opens an IDML package, or an InDesign document or template (.indd, .indt: converted to IDML first; its conversion warnings join `warnings`), as a new document (linked images are read next to the file or from its Links/ folder; the fonts in a `Document Fonts` folder beside it load first) → {index, documentFonts, warnings: conversion warnings, package parts missing, font files skipped, GREP styles whose pattern can't compile; colorProfiles, profileQuestions? (as file.open)}",
@@ -52,7 +52,7 @@ fn export_idml(s: &mut Session, p: &Value) -> Result<Value> {
     if !lost.is_empty() && p.get("allowLoss").and_then(Value::as_bool) != Some(true) {
         return Err(bad("file.exportIdml", format!("{}; pass allowLoss to export anyway", super::file::idml_losses_text(&lost))));
     }
-    let designcraft_idml::Exported { bytes, mut warnings, version } = write_idml(doc, &opts, true)?;
+    let designcraft_idml::Exported { bytes, mut warnings, version, .. } = write_idml(doc, &opts, true)?;
     // A debug build always checks what it wrote, so a writer that breaks a reference shows in tests.
     let checked = (cfg!(debug_assertions) || p.get("validate").and_then(Value::as_bool) == Some(true)).then(|| designcraft_idml::check(&bytes));
     if let Some(checked) = &checked {
@@ -248,8 +248,8 @@ pub(crate) fn idml_bytes(doc: &Document, opts: &designcraft_idml::ExportOptions)
 
 /// [`idml_bytes`] with every placed PDF as its file shows it: a package that links its files
 /// (File › Package) has nowhere to keep a layer choice.
-pub(crate) fn idml_bytes_as_placed(doc: &Document, opts: &designcraft_idml::ExportOptions) -> Result<(Vec<u8>, Vec<String>)> {
-    write_idml(doc, opts, false).map(|written| (written.bytes, written.warnings))
+pub(crate) fn idml_bytes_as_placed(doc: &Document, opts: &designcraft_idml::ExportOptions) -> Result<designcraft_idml::Exported> {
+    write_idml(doc, opts, false)
 }
 
 /// Every IDML file is written here. `layer_choices`: with the placed PDFs' layer choices.

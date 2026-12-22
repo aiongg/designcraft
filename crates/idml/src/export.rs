@@ -63,8 +63,17 @@ pub struct Exported {
     pub bytes: Vec<u8>,
     /// What is missing from it.
     pub warnings: Vec<String>,
+    /// Those of `warnings` that only say what [`unwritten`](crate::unwritten) counts.
+    pub counted: Vec<String>,
     /// The version it is for.
     pub version: ExportVersion,
+}
+
+impl Exported {
+    /// The warnings for a report that lists the losses of [`unwritten`](crate::unwritten) too, so it says each once.
+    pub fn warnings_beside_losses(&self) -> Vec<String> {
+        self.warnings.iter().filter(|w| !self.counted.contains(w)).cloned().collect()
+    }
 }
 
 impl Default for ExportOptions {
@@ -114,15 +123,17 @@ fn export_steps(doc: &Document, opts: &ExportOptions, embed_limit: usize, step: 
     let parts = ex.build(step)?;
     let exceptions = doc.hyphenation_exceptions.len();
     if exceptions > 0 {
-        ex.warnings.push(format!("{exceptions} hyphenation exception(s) are not written to IDML: the words they cover can break differently"));
+        ex.counted.push(format!("{exceptions} hyphenation exception(s) are not written to IDML: the words they cover can break differently"));
     }
     if ex.own_dashes.get() {
         ex.warnings.push("dashes and stripes that are no stroke style are not written to IDML: those strokes become dashed or solid ones".into());
     }
-    let mut warnings = ex.warnings;
+    let counted = ex.counted;
+    let mut warnings = counted.clone();
+    warnings.extend(ex.warnings);
     warnings.extend(ex.styles.warning());
     let (parts, version) = lowered(parts, opts.version, &mut warnings);
-    Some(Exported { bytes: zip_parts(&parts), warnings, version })
+    Some(Exported { bytes: zip_parts(&parts), warnings, counted, version })
 }
 
 const DESIGNMAP: &str = "designmap.xml";
@@ -205,6 +216,8 @@ struct Ex<'a> {
     embed_limit: usize,
     /// Images written as links because the embed limit was reached (one line per placement).
     warnings: Vec<String>,
+    /// See [`Exported::counted`].
+    counted: Vec<String>,
     /// Object style name → whether its chain or `[None]` sets corners, found once per style.
     style_corners: HashMap<String, bool>,
     /// The TOC styles to write, with the stories generated from each.
@@ -235,6 +248,7 @@ impl<'a> Ex<'a> {
             embedded: 0,
             embed_limit: MAX_EMBEDDED_BYTES,
             warnings: Vec::new(),
+            counted: Vec::new(),
             style_corners: HashMap::new(),
             toc_styles: styles::toc_styles_out(d),
             styles: missing_styles::StyleIds::of(d),

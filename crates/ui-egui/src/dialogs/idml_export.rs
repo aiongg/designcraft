@@ -420,7 +420,7 @@ mod tests {
 
         std::fs::remove_dir_all(&out).unwrap();
         asked(&mut app);
-        app.session.execute("book.new", &json!({"path": dir.path().join("other.dcbook")})).unwrap();
+        app.session.execute("book.new", &json!({"path": dir.path().join("other.dcbook"), "discard": true})).unwrap();
         app.session.execute("book.add", &json!({"paths": paths[..1]})).unwrap();
         crate::menus::answer_idml_loss(&mut app, LossyAnswer::SaveAnyway).unwrap_err();
         assert!(!out.exists(), "another book was exported");

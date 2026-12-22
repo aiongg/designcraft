@@ -5,7 +5,7 @@ use designcraft_doc::Document;
 use serde_json::{Value, json};
 
 use super::super::file::{idml_losses_json, idml_losses_text};
-use super::{EngineError, Result, Session, check_json, idml_bytes, import_within};
+use super::{EngineError, Result, Session, check_json, import_within, write_idml};
 use crate::DocState;
 
 pub(super) fn idml_round_trip(s: &mut Session, p: &Value) -> Result<Value> {
@@ -19,7 +19,9 @@ pub(super) fn idml_round_trip(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(super::super::bad("file.idmlRoundTrip", format!("{}; pass allowLoss to go on anyway", idml_losses_text(&lost))));
     }
 
-    let (bytes, mut warnings) = idml_bytes(&original, &designcraft_idml::ExportOptions::default())?;
+    let written = write_idml(&original, &designcraft_idml::ExportOptions::default(), true)?;
+    let mut warnings = written.warnings_beside_losses();
+    let bytes = written.bytes;
     let checked = designcraft_idml::check(&bytes);
     let read =
         import_within(&bytes, None, &std::collections::HashMap::new(), designcraft_doc::asset_data::MAX_LINKED_BYTES, true, original.font_scope)
@@ -98,7 +100,9 @@ mod tests {
         };
         assert!(!report(&mut s, "whole").contains("IDML copy lacks"));
         s.execute("bookmark.add", &json!({"name": "One", "page": 0})).unwrap();
-        assert!(report(&mut s, "less").contains("1 bookmark"));
+        s.execute("hyphenation.addException", &json!({"word": "Re~port"})).unwrap();
+        let less = report(&mut s, "less");
+        assert!(less.contains("1 bookmark") && less.matches("1 hyphenation exception").count() == 1, "each loss once: {less}");
     }
 
     /// A document IDML can't hold is refused and nothing opens; allowed, the loss is listed. A
@@ -113,6 +117,7 @@ mod tests {
         let r = s.execute("file.idmlRoundTrip", &json!({"allowLoss": true, "openCopy": false})).unwrap();
         assert_eq!(r["losses"]["hyphenationExceptions"], 1);
         assert_eq!(r["differences"], json!([]), "a loss is no difference");
+        assert!(!r["warnings"].to_string().contains("hyphenation exception"), "said once: {r}");
         assert_eq!(s.documents().len(), open);
     }
 }
