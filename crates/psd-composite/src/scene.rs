@@ -4,11 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use craft_psd::adjust;
-use craft_psd::descriptor::{Descriptor, Value, VersionedDescriptor};
+use craft_psd::descriptor::{Descriptor, ParseLimits, Value, VersionedDescriptor};
 use craft_psd::layer::{CHANNEL_REAL_USER_MASK, CHANNEL_TRANSPARENCY, CHANNEL_USER_MASK};
 use craft_psd::path::VectorMaskBlock;
 use craft_psd::tagged::channel_restrictions;
-use craft_psd::text::TypeLayer;
+use craft_psd::text::TypeLayerPrefix;
 use craft_psd::{
     BlendMode, BlockData, ChannelData, LayerMask, LayerNode, LayerRecord, MaskData, PsdError, PsdFile, Rect, SectionDivider, SectionType, TaggedBlock,
 };
@@ -429,7 +429,7 @@ fn layer_content<'a, const N: usize>(
         return Ok(Some(Content::Solid(color)));
     }
     let missing = match kind {
-        Kind::Text => layer.says(&[*b"TySh"], budget, |data| !TypeLayer::from_bytes(data).is_ok_and(|t| t.text.trim().is_empty()))?,
+        Kind::Text => layer.says(&[*b"TySh"], budget, |data| !is_empty_text(data))?,
         Kind::Smart | Kind::Shape | Kind::Fill => true,
         _ => !rec.rect.is_empty(),
     };
@@ -440,6 +440,13 @@ fn layer_content<'a, const N: usize>(
         reasons.push(Reason::Adjustment);
     }
     Ok(None)
+}
+
+/// Whether a type layer has no text. Its text engine data stays unparsed: parsed, it can take over
+/// 70 times its length, more than [`Budget::parse`] counts.
+fn is_empty_text(data: &[u8]) -> bool {
+    TypeLayerPrefix::from_bytes_with_limits(data, ParseLimits::default())
+        .is_ok_and(|t| t.descriptor.get_text("Txt ").unwrap_or_default().trim().is_empty())
 }
 
 /// The mode a layer is drawn in. `passes`: a pass-through group may draw its children straight

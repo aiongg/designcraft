@@ -17,8 +17,9 @@ const STRIP_BYTES: usize = 1 << 20;
 const MAX_ZIP_RATIO: u64 = 1032;
 
 /// Bytes of memory a byte of settings can need while it is parsed: the smallest items of a
-/// descriptor take five bytes and become a value of about eighty, in a list that grows by doubling.
-const PARSED_BYTES: u64 = 32;
+/// descriptor take five bytes and become a value of about eighty, in a list that doubles when it is
+/// full and holds its old and new storage while it grows.
+const PARSED_BYTES: u64 = 48;
 
 /// Why drawing stopped.
 pub(crate) enum Fail {

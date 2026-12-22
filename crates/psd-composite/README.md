@@ -78,7 +78,7 @@ floating point, which sets the largest canvas. About this many megapixels fit, f
 
 Each such group inside another takes as much again. Masks take no more. Layers with ZIP compressed
 channels, which 16-bit files usually have, need room for those channels, encoded and decoded. A block
-of a layer's settings needs 32 times its length while it is parsed.
+of a layer's settings needs 48 times its length while it is parsed.
 
 A pass-through group that is reported for the layers clipped to it takes three buffers instead of
 one, and more inside another, because each level copies all it draws on. For groups as large as the
@@ -93,8 +93,8 @@ canvas, in 8-bit RGB:
 **Time.** There is no limit in this crate, which reads no clock. A small file can claim many layers on
 a large canvas, so a program that has to go on calls `composite_within` with a stop check. It is asked
 before every step, and once it says `true` the call ends with `Error::Stopped`. A step is a layer
-record (or 4096 of its blocks), one block of a visible layer's settings, opening one channel, decoding about
-1 MiB of a channel's rows, or drawing a strip of about 65,000 pixels; rows are not split. The number of
+record (or 4096 of its blocks), looking at one layer or group, parsing one block of a visible layer's
+settings, opening one channel, decoding about 1 MiB of a channel's rows, or drawing a strip of about 65,000 pixels; rows are not split. The number of
 steps grows with the layers times the strips, however groups are nested, and doubles when a layer
 turns out to be damaged, because the picture is then drawn a second time.
 

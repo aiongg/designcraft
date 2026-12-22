@@ -150,7 +150,7 @@ pub enum Error {
 pub struct Limits {
     /// Bytes held at once: the canvas in floating point, the finished samples, the buffers of
     /// groups, clipping groups and masks, and opened channels: a ZIP compressed one with its
-    /// encoded and its decoded bytes. A block of a layer's settings counts with 32 times its
+    /// encoded and its decoded bytes. A block of a layer's settings counts with 48 times its
     /// length while it is parsed, about the most its parsed form can take. Not counted is what
     /// stays small or within the size of the file: the layer tree, a list of each layer's blocks,
     /// and the rows being decoded, about 1 MiB or one row at a time.
@@ -300,7 +300,7 @@ pub fn composite(file: &PsdFile, visibility: &Visibility) -> Result<Composite, E
 /// What `craft_psd` does in one call can't be interrupted. The longest is opening a ZIP compressed
 /// channel, which inflates all of it: bounded by the channel's bytes in the file and by its decoded
 /// size, which must fit [`Limits::memory`] together. Decoding RLE rows is bounded by their bytes in
-/// the file, and parsing a block of settings by its own, 32 times which must fit.
+/// the file, and parsing a block of settings by its own, 48 times which must fit.
 ///
 /// So the call can go on for a while after `stop` has said `true`. Don't wait for it: leave it to its
 /// thread and drop the result when it comes. Until then it holds its memory, so don't start another
