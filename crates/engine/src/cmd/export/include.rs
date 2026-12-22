@@ -381,20 +381,24 @@ mod tests {
         d
     }
 
+    fn by_id(id: &str) -> Option<ExportLayers> {
+        ExportLayers::IDS.iter().find(|l| l.0 == id).map(|l| l.1)
+    }
+
     #[test]
     fn export_layers_chooses_what_is_drawn_and_which_groups_there_are() {
         let d = layered();
         let inks = ["InkText", "InkNotes", "InkDraft"];
         let shown = [("Text", true), ("Notes", true), ("Draft", false)];
         for (id, layers) in [("visibleAndPrintable", 1), ("visible", 2), ("all", 3)] {
-            let inc = Include { export_layers: ExportLayers::parse(id).unwrap(), create_layers: true, ..Default::default() };
+            let inc = Include { export_layers: by_id(id).unwrap(), create_layers: true, ..Default::default() };
             assert_eq!(drawn(&d, &Cache::new(), &inc, &inks), inks[..layers], "{id}");
             let mut opts = PdfOptions::default();
             prepare(&d, &inc, &mut opts);
             let groups: Vec<_> = opts.layers.iter().flat_map(|l| l.iter()).map(|g| (g.name.as_str(), g.visible)).collect();
             assert_eq!(groups, shown[..layers], "{id}: the document's order, on as in the layout");
         }
-        assert_eq!(ExportLayers::parse("printable"), None);
+        assert_eq!(by_id("printable"), None);
         let printing = Include { non_printing: true, ..Default::default() };
         assert_eq!(drawn(&d, &Cache::new(), &printing, &inks), inks[..2], "a layer set not to print is drawn, a hidden one isn't");
         let mut opts = PdfOptions::default();
