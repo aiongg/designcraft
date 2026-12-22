@@ -78,8 +78,10 @@ fn an_interactive_pdf_below_1_5_leaves_button_actions_out_with_a_warning() {
     assert!(!warned.contains("button actions were left out"), "{warned}");
 }
 
+/// A frame without a stroke: the default one is black, which overprints, and would add regions.
 fn filled(s: &mut Session, rect: [f64; 4], swatch: &str) -> u64 {
     let id = frame(s, rect);
+    s.execute("object.stroke", &json!({"swatch": "[None]", "ids": [id]})).unwrap();
     s.execute("object.fill", &json!({"swatch": swatch, "ids": [id]})).unwrap();
     id
 }
@@ -447,7 +449,7 @@ fn transparency_on_a_parent_page_keeps_the_bleed() {
 #[test]
 fn pdf_x1a_keeps_cmyk_numbers_and_names_overprinting_objects() {
     let mut s = page();
-    s.execute("swatch.create", &json!({"name": "Mix", "color": {"c": 20, "m": 40, "y": 60, "k": 10}})).unwrap();
+    s.execute("swatch.create", &json!({"name": "Mix", "color": {"c": 20, "m": 40, "y": 60, "k": 20}})).unwrap();
     filled(&mut s, [20.0, 20.0, 120.0, 120.0], "Mix");
     let shade = filled(&mut s, [90.0, 90.0, 160.0, 160.0], "C=0 M=100 Y=0 K=0");
     s.execute("object.opacity", &json!({"ids": [shade], "opacity": 0.5})).unwrap();
@@ -457,7 +459,7 @@ fn pdf_x1a_keeps_cmyk_numbers_and_names_overprinting_objects() {
     let r = s.execute("file.exportPdf", &json!({"standard": "x1a"})).unwrap();
     let file = Read::new(base64_decode(r["base64"].as_str().unwrap()));
     let contents = String::from_utf8_lossy(&file.contents(0)).into_owned();
-    assert!(contents.contains("0.2 0.4 0.6 0.1 k"), "{contents}");
+    assert!(contents.contains("0.2 0.4 0.6 0.2 k"), "{contents}");
     assert_eq!(r["flattening"]["reason"], json!("standard"));
     let warnings = r["warnings"].to_string();
     assert!(warnings.contains("soft effects") && warnings.contains(&format!("with overprint were flattened: ids {shade}.")), "{warnings}");

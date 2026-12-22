@@ -12,7 +12,7 @@ use designcraft_geom::{Rect, Vec2};
 use designcraft_pdf::{PageFlattening, PageRegion, PdfOptions, RasterReason, RegionKind};
 use serde_json::{Value, json};
 
-use super::{FlattenJob, painted, prints};
+use super::{painted, prints};
 use crate::{EngineError, Result};
 
 /// Why a file was flattened, or why it wasn't.
@@ -389,24 +389,6 @@ pub(super) fn translucent_gradient(doc: &Document) -> bool {
 pub(super) fn may_be_transparent(doc: &Document, it: &Item) -> bool {
     let holds = |x: &Item| x.graphic().is_some() || x.text_frame().and_then(|t| doc.story(t.story)).is_some_and(|st| holds_artwork(st));
     it.involves_transparency() || any(it, &holds) || translucent_gradient(doc)
-}
-
-/// What `job` flattens in `doc`: one entry per spread, the spreads it leaves live unflattened.
-/// `None` when `cancel` was set.
-pub fn report_for_export(doc: &Document, cache: &Cache, job: &FlattenJob, cancel: &AtomicBool) -> Result<Option<FlattenerReport>> {
-    let mut spreads = Vec::with_capacity(doc.spreads.len());
-    for (si, sp) in doc.spreads.iter().enumerate() {
-        let entry = match job.settings(si) {
-            Some(settings) => report_spread(doc, cache, si, settings, cancel)?,
-            None => {
-                let first = doc.first_page_of_spread(si);
-                Some(SpreadFlattening { spread: si, pages: (1..=sp.pages.len()).map(|i| first.saturating_add(i)).collect(), ..Default::default() })
-            }
-        };
-        let Some(entry) = entry else { return Ok(None) };
-        spreads.push(entry);
-    }
-    Ok(Some(FlattenerReport { reason: FlattenReason::Preview, spreads, exact: false, rgb_spots: Vec::new() }))
 }
 
 /// `spread` with what the PDF writer did to its exported `pages`: the area each shows, in spread
