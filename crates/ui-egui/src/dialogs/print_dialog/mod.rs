@@ -20,9 +20,11 @@ pub(crate) mod host;
 mod marks_bleed;
 mod output;
 mod parts;
+mod preview;
 mod settings;
 mod setup;
 mod summary;
+mod textures;
 #[cfg(test)]
 mod tests;
 
