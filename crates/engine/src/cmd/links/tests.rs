@@ -754,7 +754,7 @@ fn eps_legacy_preview_document_is_upgraded_by_update() {
 }
 
 #[test]
-fn eps_source_exports_preview_to_pdf_html_and_epub_without_editing_document() {
+fn eps_without_artwork_exports_its_stand_in_to_pdf_html_and_epub_without_editing_document() {
     use hayro_syntax::object::Name;
     use std::io::Read;
 
@@ -777,7 +777,7 @@ fn eps_source_exports_preview_to_pdf_html_and_epub_without_editing_document() {
     .unwrap();
     let before = s.doc().unwrap().doc.clone();
     let result = s.execute("file.exportPdf", &json!({})).unwrap();
-    assert!(result["warnings"].as_array().unwrap().is_empty(), "{:?}", result["warnings"]);
+    assert_eq!(result["warnings"].as_array().unwrap().len(), 1, "{:?}", result["warnings"]);
     let pdf = hayro_syntax::Pdf::new(super::super::file::base64_decode(result["base64"].as_str().unwrap())).unwrap();
     assert_eq!(
         pdf.objects()

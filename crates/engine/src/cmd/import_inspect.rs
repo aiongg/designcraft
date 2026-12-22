@@ -11,8 +11,9 @@ use crate::{Result, Session};
 
 const ID: &str = "import.inspect";
 
-/// The formats, pages, layers, channels, saved paths and PNG settings of the file `p` names. No pixels are decoded.
-pub(super) fn inspect(_: &mut Session, p: &Value) -> Result<Value> {
+/// The formats, pages, layers, channels, saved paths and PNG settings of the file `p` names. No pixels are decoded; an
+/// EPS is converted to say how it is drawn.
+pub(super) fn inspect(s: &mut Session, p: &Value) -> Result<Value> {
     let source = super::file::read_source(p)?;
     let (name, bytes) = (source.name.as_str(), source.bytes.as_slice());
     let kind = FileKind::of(name, bytes);
@@ -81,6 +82,9 @@ pub(super) fn inspect(_: &mut Session, p: &Value) -> Result<Value> {
             }
             set("png", settings);
         }
+    }
+    for (key, value) in super::eps::inspect(s, bytes).into_iter().flatten() {
+        set(key, value);
     }
     set("layers", layers);
     set("comps", json!([]));

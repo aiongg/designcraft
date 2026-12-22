@@ -933,6 +933,9 @@ pub struct Session {
     /// polled): a file of the recorded size and time isn't read again, and one touched but not
     /// changed is read once.
     pub(crate) link_checks: cmd::LinkListChecks,
+    /// A window draws this session: commands don't wait while a placed EPS is converted, but report
+    /// it as `epsPending` and have it converted in the background.
+    pub defer_eps: bool,
     /// Per-nesting-level history rollback logs while [`Session::guarded`] is active.
     pub(crate) guard_history: Vec<guard::GuardFrame>,
     /// The background image loads [`Session::refresh_outlines`] last saw
@@ -993,6 +996,7 @@ impl Session {
             copied_table: None,
             copied_tracks: None,
             link_checks: Default::default(),
+            defer_eps: false,
             guard_history: Vec::new(),
             outline_images: 0,
             outlines_deferred: false,

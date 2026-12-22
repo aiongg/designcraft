@@ -19,6 +19,7 @@ mod datamerge;
 mod edit;
 mod editorial;
 mod endnotes;
+pub(crate) mod eps;
 mod export;
 pub use export::booklet_spread_is_landscape;
 pub(crate) use export::print_pdf;

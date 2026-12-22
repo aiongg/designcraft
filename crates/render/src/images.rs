@@ -702,10 +702,10 @@ pub(crate) fn defer() {
     DEFERRED.with(|d| d.set(true));
 }
 
-/// Advance [`generation`] (and run the waker): background work a deferred frame waited for is
-/// done.
+/// Advance [`generation`] (and run the waker): background work that a deferred frame or a panel
+/// waited for is done.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn advance() {
+pub fn advance() {
     background::advance();
 }
 
