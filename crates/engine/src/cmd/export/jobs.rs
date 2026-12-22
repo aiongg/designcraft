@@ -15,7 +15,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
@@ -225,11 +225,84 @@ fn now() -> Option<f64> {
     None
 }
 
+// ---------- open documents and files being written ----------
+
+/// The files of the open documents, and those unfinished jobs are about to write. An export never
+/// replaces an open document's file behind its back, whichever comes first: opening or saving
+/// there is refused once a job is to write it ([`claim`]), and a job stops at a file that is open
+/// ([`Files::take`]). One lock guards both lists.
+#[derive(Default)]
+struct Files {
+    open: Vec<PathBuf>,
+    /// By job. A job of several files adds each when it makes it.
+    writing: Vec<(u64, PathBuf)>,
+}
+
+impl Files {
+    /// Notes that job `id` writes `path`, unless that is an open document's file.
+    fn take(&mut self, id: u64, path: &Path) -> std::result::Result<(), String> {
+        let path = real(path);
+        if self.open.contains(&path) {
+            return Err(format!("{}: a document opened from this file is open: export to another one", path.display()));
+        }
+        if !self.writing.iter().any(|(job, p)| *job == id && *p == path) {
+            self.writing.push((id, path));
+        }
+        Ok(())
+    }
+}
+
+/// One spelling for a file: links followed as far as it exists.
+fn real(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    real(&absolute).or_else(|| Some(real(absolute.parent()?)?.join(absolute.file_name()?))).unwrap_or(absolute)
+}
+
+fn lock(files: &Mutex<Files>) -> MutexGuard<'_, Files> {
+    files.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Commands that change which files the open documents have, or write one.
+fn moves_files(id: &str) -> bool {
+    matches!(id, "file.open" | "file.openIdml" | "file.save" | "file.saveAs" | "file.saveACopy" | "file.close")
+}
+
+/// Before the command `id` opens or saves a document: refused for a file an unfinished export is
+/// to write. From here on no export takes that file.
+pub(crate) fn claim(s: &Session, id: &str, params: &Value) -> Result<()> {
+    if !moves_files(id) || !s.exporting(None) {
+        return Ok(());
+    }
+    let own = s.active().and_then(|st| st.path.as_deref()).filter(|_| id == "file.save");
+    let Some(path) = params.get("path").and_then(Value::as_str).or(own) else { return Ok(()) };
+    let mut files = lock(&s.export_jobs.files);
+    let path = real(Path::new(path));
+    if files.writing.iter().any(|(_, p)| *p == path) {
+        return Err(bad(id, format!("{}: an export is writing this file; wait for it or cancel it in Background Tasks", path.display())));
+    }
+    files.open.push(path);
+    Ok(())
+}
+
+/// After such a command: the files of the documents open now.
+pub(crate) fn note_open(s: &Session, id: &str) {
+    if moves_files(id) && s.exporting(None) {
+        lock(&s.export_jobs.files).open = open_files(s);
+    }
+}
+
+fn open_files(s: &Session) -> Vec<PathBuf> {
+    s.documents().iter().filter_map(|st| st.path.as_deref()).map(|p| real(Path::new(p))).collect()
+}
+
 // ---------- what a writer calls ----------
 
 /// The job running on this thread.
 struct Current {
     shared: Arc<Shared>,
+    #[cfg(not(target_arch = "wasm32"))]
+    files: Arc<Mutex<Files>>,
     /// The last page given to [`step`].
     page: Option<usize>,
     blame: Option<(ExportErrorKind, Option<String>)>,
@@ -308,6 +381,11 @@ pub(crate) fn stage(path: &Path, bytes: &[u8]) -> Option<std::result::Result<(),
     if cancelled() {
         return Some(Err(CANCELLED.into()));
     }
+    let (id, files) = with_current(|c| (c.shared.lock().id, c.files.clone()))?;
+    if let Err(e) = lock(&files).take(id, path) {
+        blame(ExportErrorKind::Write, None);
+        return Some(Err(e));
+    }
     // Outside the borrow: staging reads the file access scope and may take long.
     let staged = crate::io::Staged::file(path, bytes);
     Some(match staged {
@@ -325,6 +403,7 @@ pub(crate) fn stage(path: &Path, bytes: &[u8]) -> Option<std::result::Result<(),
 /// when the job ends.
 struct Job {
     shared: Arc<Shared>,
+    files: Arc<Mutex<Files>>,
     snapshot: Snapshot,
     run: crate::cmd::Run,
     params: Value,
@@ -369,17 +448,21 @@ impl Queue {
 #[cfg(not(target_arch = "wasm32"))]
 fn start_next(queue: &Arc<Queue>) {
     while let Some(job) = queue.next() {
-        let (shared, after) = (job.shared.clone(), queue.clone());
+        let (shared, files, after) = (job.shared.clone(), job.files.clone(), queue.clone());
         let work = move || {
             run(job);
             start_next(&after);
         };
         match std::thread::Builder::new().name("designcraft-export".into()).spawn(work) {
             Ok(_) => return,
-            Err(e) => shared.finish(End::Failed {
-                error: format!("could not start the export: {e}"),
-                failure: Failure { kind: ExportErrorKind::Memory, page: None, item: None },
-            }),
+            Err(e) => end_job(
+                &shared,
+                &files,
+                End::Failed {
+                    error: format!("could not start the export: {e}"),
+                    failure: Failure { kind: ExportErrorKind::Memory, page: None, item: None },
+                },
+            ),
         }
     }
 }
@@ -400,7 +483,7 @@ fn run(job: Job) {
         let mut info = shared.lock();
         if info.cancelling {
             drop(info);
-            return shared.finish(End::Cancelled);
+            return end_job(&shared, &job.files, End::Cancelled);
         }
         info.state = JobState::Running;
         info.started_at = now();
@@ -408,13 +491,15 @@ fn run(job: Job) {
     CURRENT.with(|c| {
         *c.borrow_mut() = Some(Current {
             shared: shared.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            files: job.files.clone(),
             page: None,
             blame: None,
             #[cfg(not(target_arch = "wasm32"))]
             staged: Vec::new(),
         });
     });
-    let (colour, roots) = (job.colour.clone(), job.roots.clone());
+    let (colour, roots, files) = (job.colour.clone(), job.roots.clone(), job.files.clone());
     let work = std::panic::AssertUnwindSafe(|| {
         colour.run(|| {
             let export = || export(job);
@@ -430,7 +515,14 @@ fn run(job: Job) {
     let current = CURRENT.with(|c| c.borrow_mut().take());
     drop(current);
     designcraft_render::images::forget_apart();
+    end_job(&shared, &files, end);
+}
+
+/// Records how a job ended and frees the files it was to write.
+fn end_job(shared: &Shared, files: &Mutex<Files>, end: End) {
     shared.finish(end);
+    let id = shared.lock().id;
+    lock(files).writing.retain(|(job, _)| *job != id);
 }
 
 fn failed(error: String) -> End {
@@ -482,6 +574,7 @@ pub(crate) struct Jobs {
     /// Oldest first.
     list: Vec<Arc<Shared>>,
     queue: Arc<Queue>,
+    files: Arc<Mutex<Files>>,
 }
 
 /// The app is going away, or the document's session: nothing waits for these files any more.
@@ -507,7 +600,7 @@ impl Jobs {
             at.and_then(|at| waiting.jobs.remove(at))
         };
         if waiting.is_some() {
-            shared.finish(End::Cancelled);
+            end_job(shared, &self.files, End::Cancelled);
             return true;
         }
         let mut info = shared.lock();
@@ -528,24 +621,25 @@ impl Jobs {
     }
 }
 
-/// Whether `params` ask the export command `id` to run as a job.
+/// Whether `params` ask the export command `id` to run as a job. [`start`] refuses the commands
+/// that can't.
 pub(crate) fn wanted(id: &str, params: &Value) -> bool {
-    params.get("background").and_then(Value::as_bool) == Some(true) && super::command::by_command(id, params).is_some()
+    params.get("background").and_then(Value::as_bool) == Some(true) && id != "file.export" && id.contains(".export")
 }
 
 /// Queues the export command `spec` with `params` and returns `{job}`.
 pub(crate) fn start(s: &mut Session, spec: &CommandSpec, params: &Value) -> Result<Value> {
     let id = spec.id;
-    let format = super::command::by_command(id, params).ok_or_else(|| bad(id, "this command has no `background`"))?;
+    let format = super::command::by_command(id, params).ok_or_else(|| {
+        // Its chapters may be open with unsaved changes, which a snapshot of one document lacks.
+        let book = "a book can't be exported in the background yet: leave out `background`";
+        bad(id, if id.starts_with("book.") { book } else { "this command has no `background`" })
+    })?;
     let path = params.get("path").and_then(Value::as_str).filter(|p| !p.is_empty());
     let path = path.ok_or_else(|| bad(id, "`background` needs a `path` to write"))?.to_owned();
     // The gesture's preview is in the document and can still be cancelled.
     if s.doc()?.interaction.is_some() {
         return Err(bad(id, "finish the gesture before exporting"));
-    }
-    // Replacing an open document's own file has to update what its session knows of that file.
-    if s.documents().iter().filter_map(|st| st.path.as_deref()).any(|own| same_path(own, &path)) {
-        return Err(bad(id, "that file is open: export to another one, or without `background`"));
     }
     crate::file_access::check_write(&path).map_err(|e| bad(id, e))?;
     let snapshot = Snapshot::of(s)?;
@@ -553,8 +647,14 @@ pub(crate) fn start(s: &mut Session, spec: &CommandSpec, params: &Value) -> Resu
     if let Some(p) = params.as_object_mut() {
         p.remove("background");
     }
+    let open = open_files(s);
     let jobs = &mut s.export_jobs;
     jobs.last += 1;
+    {
+        let mut files = lock(&jobs.files);
+        files.open = open;
+        files.take(jobs.last, Path::new(&path)).map_err(|e| bad(id, e))?;
+    }
     let info = JobInfo {
         id: jobs.last,
         command: spec.id,
@@ -580,6 +680,7 @@ pub(crate) fn start(s: &mut Session, spec: &CommandSpec, params: &Value) -> Resu
     let shared = Arc::new(Shared(Mutex::new(info)));
     let job = Job {
         shared: shared.clone(),
+        files: jobs.files.clone(),
         run: spec.run,
         params,
         colour: designcraft_color::cms::Context::for_document(&snapshot.document().color_profiles),
@@ -599,11 +700,6 @@ pub(crate) fn start(s: &mut Session, spec: &CommandSpec, params: &Value) -> Resu
         start_next(&queue);
     }
     Ok(json!({"job": id}))
-}
-
-fn same_path(a: &str, b: &str) -> bool {
-    let absolute = |p: &str| std::path::absolute(p).unwrap_or_else(|_| p.into());
-    absolute(a) == absolute(b)
 }
 
 impl Session {

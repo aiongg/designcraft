@@ -1388,11 +1388,13 @@ impl Session {
         let nested = self.in_undo_step;
         self.in_undo_step = nested || spec.undoable;
         let outer_label = self.step_label.take();
+        cmd::export_jobs::claim(self, id, params)?;
         let ran = if cmd::export_jobs::wanted(id, params) { cmd::export_jobs::start(self, spec, params) } else { (spec.run)(self, params) };
         self.in_undo_step = nested;
         if nested {
             self.step_label = outer_label;
         }
+        cmd::export_jobs::note_open(self, id);
         let r = match ran {
             Ok(r) => r,
             Err(e) => {

@@ -106,6 +106,64 @@ fn an_export_is_of_the_document_as_it_was() {
     assert_eq!((job.state, job.result.unwrap()["pages"].as_u64()), (JobState::Done, Some(3)));
 }
 
+/// An export and an open document never share a file: a job doesn't replace the file of a document
+/// opened or saved there while it runs, and once it is to write a file, none is opened or saved
+/// there.
+#[test]
+fn an_export_never_replaces_an_open_documents_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session_with_pages(1);
+    let hold = file(&dir, "hold.pdf");
+    let gate = gate::Gate::hold(&hold, Step::Preparing);
+    queue(&mut s, "pdf", &hold);
+    // Its path is known from the start, though it is still queued.
+    let waiting = file(&dir, "waiting.idml");
+    queue(&mut s, "idml", &waiting);
+    let e = s.execute("file.saveAs", &json!({"path": waiting, "allowLoss": true})).unwrap_err().to_string();
+    assert!(e.contains("an export is writing this file"), "{e}");
+    // The second file of a job is known only when it is made; by then a document is there.
+    let late = queue_run(&mut s, &file(&dir, "first.html"), |_, p| {
+        let first = Path::new(p["path"].as_str().unwrap());
+        for name in ["first.html", "second.designcraft"] {
+            crate::io::write_file(first.with_file_name(name), b"export").map_err(EngineError::Other)?;
+        }
+        Ok(json!({}))
+    });
+    let own = file(&dir, "second.designcraft");
+    s.execute("file.saveAs", &json!({"path": own})).unwrap();
+    let saved = std::fs::read(&own).unwrap();
+    drop(gate);
+    s.wait_for_exports();
+    let job = s.export_job(late).unwrap();
+    assert!(job.state == JobState::Failed && job.error.as_deref().is_some_and(|e| e.contains("is open")), "{job:?}");
+    assert!(std::fs::read(&own).unwrap() == saved);
+    assert!(!Path::new(&file(&dir, "first.html")).exists());
+    // Finished jobs hold no file.
+    s.execute("file.saveAs", &json!({"path": waiting, "allowLoss": true})).unwrap();
+}
+
+/// A user preset named in a queued export is read when the export starts, not when its turn comes.
+#[test]
+fn a_waiting_export_keeps_the_presets_it_started_with() {
+    use crate::presets::{Source, kind};
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session_with_pages(1);
+    let presets = kind("document").unwrap();
+    let settings = presets.list(&s, true).into_iter().find_map(|p| p.settings).unwrap();
+    presets.save(&mut s, "test", "Mine", &settings, false).unwrap();
+    let hold = file(&dir, "hold.pdf");
+    let gate = gate::Gate::hold(&hold, Step::Preparing);
+    queue(&mut s, "pdf", &hold);
+    let waiting = queue_run(&mut s, &file(&dir, "a.html"), |s, _| {
+        kind("document").unwrap().get(s, "test", "Mine", Some(Source::User)).map(|p| json!({"preset": p.settings}))
+    });
+    presets.delete(&mut s, "test", &["Mine".into()], Source::User).unwrap();
+    drop(gate);
+    s.wait_for_exports();
+    let job = s.export_job(waiting).unwrap();
+    assert_eq!((job.state, &job.result.unwrap()["preset"]), (JobState::Done, &settings), "{:?}", job.error);
+}
+
 /// Files appear together, once the whole export has succeeded. A failure or a panic leaves none,
 /// and the queue goes on.
 #[test]

@@ -14,6 +14,8 @@ pub(crate) struct Snapshot {
     cache: Arc<Cache>,
     prefs: Prefs,
     preset_place: presets::Place,
+    preset_cache: presets::Cache,
+    presets_revision: u64,
     preset_defaults: presets::Defaults,
     user_dictionaries: Arc<designcraft_doc::UserDictionaries>,
 }
@@ -32,6 +34,8 @@ impl Snapshot {
             cache: s.cache.clone(),
             prefs: s.prefs.clone(),
             preset_place: s.preset_place.share(),
+            preset_cache: presets::Cache::full(s),
+            presets_revision: s.presets_revision,
             preset_defaults: s.preset_defaults.clone(),
             user_dictionaries: s.user_dictionaries.clone(),
         })
@@ -53,7 +57,10 @@ impl Snapshot {
         s.active = Some(0);
         s.cache = Arc::new(Cache::over(self.cache));
         s.prefs = self.prefs;
+        // Read already: a preset changed or deleted since doesn't change the export.
         s.preset_place = self.preset_place;
+        s.preset_cache = self.preset_cache;
+        s.presets_revision = self.presets_revision;
         s.preset_defaults = self.preset_defaults;
         s.user_dictionaries = self.user_dictionaries;
         s
