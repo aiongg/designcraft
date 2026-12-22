@@ -329,7 +329,7 @@ fn copy_layout(
     let name = unique_layout_name(d, name, None);
     let src = d.clone();
     let last_parent = d.page_loc(n.saturating_sub(1)).and_then(|(si, pi)| d.spreads.get(si).and_then(|sp| sp.pages.get(pi))).and_then(|p| p.parent);
-    d.insert_pages(n.checked_sub(1), count, last_parent)?;
+    let copies = d.insert_pages(n.checked_sub(1), count, last_parent)?;
     // The new layout starts numbering at 1 and a spread of its own.
     d.sections.retain(|x| x.start != n);
     d.sections.push(designcraft_doc::Section {
@@ -343,6 +343,7 @@ fn copy_layout(
     });
     d.sections.sort_by_key(|x| x.start);
     d.repaginate();
+    d.copy_spread_flattening(&src, (from.start..).zip(copies));
     for k in 0..count {
         let i = from.start + k;
         let (Some((si, pi)), Some((ti, tj))) = (src.page_loc(i), d.page_loc(n + k)) else { continue };

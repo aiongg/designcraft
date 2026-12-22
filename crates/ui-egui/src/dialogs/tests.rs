@@ -1797,6 +1797,7 @@ fn pdf_export_defaults() {
         "grayDownsample",
         "grayPpi",
         "grayQuality",
+        "ignoreSpreadOverrides",
         "marksBleed",
         "marksCrop",
         "marksOffset",

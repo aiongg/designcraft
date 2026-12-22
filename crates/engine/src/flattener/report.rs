@@ -446,16 +446,16 @@ fn region_on_spread(doc: &Document, r: &PageRegion, origin: Vec2, stack: &[Drawn
 }
 
 /// An object the spread's export draws, and what it paints in spread coordinates.
-struct Drawn<'a> {
-    item: &'a Item,
-    rect: Rect,
+pub(super) struct Drawn<'a> {
+    pub item: &'a Item,
+    pub rect: Rect,
     /// A parent item, shown by a page of the spread.
     parent: bool,
 }
 
 /// The objects the export of spread `si` draws, bottom to top: layers back to front, and in a
 /// layer the parent items its pages show, then its own.
-fn drawn(doc: &Document, si: usize) -> Vec<Drawn<'_>> {
+pub(super) fn drawn(doc: &Document, si: usize) -> Vec<Drawn<'_>> {
     let Some(sp) = doc.spreads.get(si) else { return Vec::new() };
     let shown: Vec<Drawn<'_>> = (0..sp.pages.len())
         .flat_map(|pi| doc.shown_parent_items(SpreadRef::Doc(si), pi))

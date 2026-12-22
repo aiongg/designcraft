@@ -56,8 +56,8 @@ mod mathexpr;
 mod media;
 mod notes;
 mod object;
-pub(crate) use object::MAX_FRAME_COLUMNS;
 pub use object::text_frame_options_frames;
+pub(crate) use object::{MAX_FRAME_COLUMNS, duplicate_from};
 mod overrides;
 mod package;
 pub mod params;
@@ -451,7 +451,7 @@ pub use file::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use file::{ReadDocument, read_document};
-pub use layout::chapter_numbering;
+pub use layout::{chapter_numbering, flattening_spreads};
 pub use paste_image::{
     IMAGE_EXTENSIONS, MAX_PASTED_BYTES, MAX_PASTED_PIXELS, PASTED_IMAGE_NAME, VECTOR_EXTENSIONS, check_pasted_base64, check_pasted_size,
     is_readable_vector, pasted_pixels, pasted_png,

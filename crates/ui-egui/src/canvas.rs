@@ -69,7 +69,7 @@ use text_overlay::{draw_dynamic_spelling, draw_hidden_characters};
 #[cfg(test)]
 use text_overlay::{draw_text_selection, hidden_character_marks};
 use tool_overlays::draw_tool_overlays;
-pub(crate) use view::page_in_view;
+pub(crate) use view::{page_in_view, spreads_in_view};
 use view::present_fit;
 pub use view::{
     PageBox, apply_view_request, apply_view_shifts, can_go_through_history, current_page, current_parent_page, current_slot, current_spread,
@@ -418,7 +418,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
             draw_hidden_characters(app, &painter, &xf, &doc, &layout);
         }
         if app.ui.flattener_highlight != crate::state::FlattenerHighlight::None {
-            draw_flattener_preview(app, &painter, &xf, &doc, &layout);
+            draw_flattener_preview(app, &painter, &xf, &doc, &layout, &t);
         }
         if app.ui.dynamic_spelling && !preview {
             draw_dynamic_spelling(app, ui.ctx(), &painter, &xf, &doc, &layout);

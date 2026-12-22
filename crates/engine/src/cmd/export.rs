@@ -28,7 +28,7 @@ pub(crate) use pdf::{content_warnings, pdf_export};
 pub(crate) use pdf::{flatten_settings, options, pdf_to_analyze, print_pdf};
 pub use presets::{pdf_preset, pdf_presets};
 pub use registry::specs;
-pub(crate) use settings::{Stored, book_page_numbering, book_params, effective_params, effective_params_with};
+pub(crate) use settings::{Stored, book_page_numbering, book_params, effective_params, effective_params_with, ignore_spread_overrides};
 pub use settings::{Unknown, from_params};
 
 #[cfg(test)]

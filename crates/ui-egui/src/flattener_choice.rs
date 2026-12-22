@@ -29,15 +29,19 @@ pub(crate) fn export_value(app: &DesignApp) -> String {
     flattener::choice(&app.session, app.ui.pdf_export.resolved_flatten(&default)).unwrap_or_default()
 }
 
+/// Preset name `name` as shown: a built-in's is translated inside its brackets.
+pub(crate) fn caption(lang: &str, name: &str) -> String {
+    match name.strip_prefix('[').and_then(|n| n.strip_suffix(']')) {
+        Some(builtin) => format!("[{}]", tr(lang, builtin)),
+        None => name.to_owned(),
+    }
+}
+
 /// The rows of a flattener select, as (value, caption): None, the built-ins, then the user presets.
 pub(crate) fn rows(app: &DesignApp) -> Vec<(String, String)> {
     let lang = app.ui.language.as_str();
-    let caption = |name: String| match name.strip_prefix('[').and_then(|n| n.strip_suffix(']')) {
-        Some(builtin) => format!("[{}]", tr(lang, builtin)),
-        None => name,
-    };
     std::iter::once((String::new(), tr(lang, "None").to_owned()))
-        .chain(flattener::choices(&app.session).into_iter().map(|(value, name)| (value, caption(name))))
+        .chain(flattener::choices(&app.session).into_iter().map(|(value, name)| (value, caption(lang, &name))))
         .collect()
 }
 

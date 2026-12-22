@@ -6,20 +6,22 @@
 //! transparent areas from the renderer (`cmd::export::flatten`), which follows [`plan_spread`].
 
 mod job;
+mod opaque;
 mod presets;
+mod preview;
 mod report;
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use designcraft_doc::{AssetId, Document, Item, ItemId, SpreadRef};
+use designcraft_doc::{AssetId, Document, Item, SpreadRef};
 use designcraft_geom::Rect;
 
 pub use designcraft_pdf::{RasterReason, RegionKind};
-pub use job::FlattenJob;
-pub use presets::{
-    FlattenSource, PRESETS, Resolved, STROKES_NOTE, STROKES_OPTION, builtin, choice, choices, default_choice, preset_ppi, resolve, resolve_preset,
-};
+pub use job::{FlattenJob, SpreadJob, job, override_id};
+pub(crate) use presets::settings_object;
+pub use presets::{FlattenSource, Resolved, STROKES_NOTE, STROKES_OPTION, builtin, choice, choices, default_choice, resolve, resolve_preset};
+pub use preview::{PreviewedSpread, preview, transparent_objects};
 pub use report::{AffectedItem, FlatRegion, FlattenReason, FlattenerReport, SpreadFlattening, report_for_export, report_spread};
 pub(crate) use report::{ink_flattening, rgb_regions};
 
@@ -121,34 +123,6 @@ impl<'a> TransparentArt<'a> {
     }
 }
 
-/// Window › Output › Flattener Preview for one document spread. Rectangles are in spread
-/// coordinates; parent items are where the spread's pages show them.
-#[derive(Clone, Debug, Default)]
-pub struct SpreadPreview {
-    /// Every page of the spread is rasterised, for the parent items that show on it.
-    pub whole: bool,
-    /// The areas export rasterises (each page's bounds when `whole`). An object on a layer that
-    /// doesn't print is left out: export's image of it doesn't print either.
-    pub regions: Vec<Rect>,
-    /// The objects that involve transparency and what each paints.
-    pub transparent: Vec<(ItemId, Rect)>,
-    /// The objects export draws into the rasterised areas (wholly or in part) and what each
-    /// paints: the objects involving transparency and those under them.
-    pub affected: Vec<(ItemId, Rect)>,
-}
-
-impl SpreadPreview {
-    /// Nothing on the spread is rasterised.
-    pub fn is_empty(&self) -> bool {
-        self.regions.is_empty()
-    }
-
-    /// How many different objects are affected (a parent item shown on two pages counts once).
-    pub fn affected_objects(&self) -> usize {
-        self.affected.iter().map(|(id, _)| *id).collect::<HashSet<_>>().len()
-    }
-}
-
 /// What `it` paints on the spread, moved by `dx` (a parent item shown on a page).
 fn painted(it: &Item, dx: f64) -> Rect {
     let out = designcraft_render::effect_outset(it) + it.stroke.extent();
@@ -158,50 +132,4 @@ fn painted(it: &Item, dx: f64) -> Rect {
 /// Whether the spread's export draws `it`.
 fn prints(d: &Document, it: &Item) -> bool {
     designcraft_pdf::item_exported(it) && d.layer(it.layer).is_some_and(designcraft_pdf::layer_exported)
-}
-
-/// The RGB flattener's work on document spread `si`, as Flattener Preview highlights it.
-pub fn preview_spread(d: &Document, si: usize, _ppi: f64) -> SpreadPreview {
-    let Some(sp) = d.spreads.get(si) else { return SpreadPreview::default() };
-    let sr = SpreadRef::Doc(si);
-    // The parent items each page shows, with their offset onto the spread.
-    let shown: Vec<(&Item, f64)> = (0..sp.pages.len()).flat_map(|pi| d.shown_parent_items(sr, pi)).map(|s| (s.item, s.dx)).collect();
-    let transparent: Vec<(ItemId, Rect)> = shown
-        .iter()
-        .filter(|(it, _)| !it.hidden && it.involves_transparency())
-        .map(|(it, dx)| (it.id, painted(it, *dx)))
-        .chain(sp.items.iter().filter(|it| !it.hidden && it.involves_transparency()).map(|it| (it.id, painted(it, 0.0))))
-        .collect();
-    let plan = plan_spread(d, si);
-    let mut seen = HashSet::new();
-    let mut affected = Vec::new();
-    let mut add = |it: &Item, dx: f64| {
-        if seen.insert((it.id, dx.to_bits())) {
-            affected.push((it.id, painted(it, dx)));
-        }
-    };
-    let regions = if plan.whole {
-        for (it, dx) in shown.iter().filter(|(it, _)| prints(d, it)) {
-            add(it, *dx);
-        }
-        for it in sp.items.iter().filter(|it| prints(d, it)) {
-            add(it, 0.0);
-        }
-        sp.pages.iter().map(|pg| pg.bounds()).collect()
-    } else {
-        // An image on a layer that doesn't print leaves the PDF as it was.
-        let regions: Vec<(usize, Rect)> =
-            plan.regions.into_iter().filter(|(idx, _)| d.layer(sp.items[*idx].layer).is_some_and(designcraft_pdf::layer_exported)).collect();
-        for (idx, reach) in &regions {
-            let under = |r: Rect| r.intersect(*reach).area() > 0.0;
-            for (it, dx) in shown.iter().filter(|(it, dx)| prints(d, it) && under(painted(it, *dx))) {
-                add(it, *dx);
-            }
-            for it in sp.items.iter().take(idx + 1).filter(|it| prints(d, it) && under(painted(it, 0.0))) {
-                add(it, 0.0);
-            }
-        }
-        regions.into_iter().map(|(_, r)| r).collect()
-    };
-    SpreadPreview { whole: plan.whole, regions, transparent, affected }
 }

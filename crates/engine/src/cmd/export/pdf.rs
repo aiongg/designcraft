@@ -187,6 +187,7 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         None => Standard::None,
     };
     let compatibility = compatibility_param(id, p, standard)?;
+    super::settings::ignore_spread_overrides(id, p)?;
     let created = match p.get("created") {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_i64().ok_or_else(|| bad(id, "`created`: Unix seconds, an integer"))?),
@@ -578,7 +579,15 @@ pub(crate) fn pdf_report(s: &Session, doc: &designcraft_doc::Document, cache: &d
     let opts = options(p, doc.page_count())?;
     let preset = crate::flattener::resolve_preset(s, "file.exportPdf", p.get("flatten"))?;
     let (cat, dest) = view_options("file.exportPdf", p)?;
-    let mut r = print_pdf(doc, cache, &opts, preset.as_ref().map(|r| &r.settings))?;
+    // Spreads can be output without their transparency or with flattener settings of their own.
+    let ignore = super::settings::ignore_spread_overrides("file.exportPdf", p)?;
+    let mut flattening = crate::flattener::job(doc, preset.as_ref().map(|r| &r.settings), ignore);
+    let exported = flattening.document(doc, cache)?;
+    let mut r = print_pdf_with(&exported, cache, &opts, &flattening.job)?;
+    let ignored = flattening.describe(&mut r.flattening);
+    if ignored > 0 {
+        r.warnings.push(format!("{ignored} spread flattening override(s) were ignored (Ignore Spread Overrides)"));
+    }
     if let Some(preset) = preset {
         r.flattening["preset"] = json!({"name": preset.name, "source": preset.source});
     }

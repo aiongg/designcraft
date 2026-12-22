@@ -188,6 +188,7 @@ impl Dialog {
                     "colorConversion": "none",
                     "destination": "",
                     "flatten": "",
+                    "ignoreSpreadOverrides": false,
                     "spreads": false,
                     "bleed": true,
                     "marksCrop": false,
@@ -1843,6 +1844,7 @@ pub fn open_print(app: &mut DesignApp) {
             "marksOffset": "6 pt",
             "standard": "none",
             "flatten": flatten,
+            "ignoreSpreadOverrides": false,
             "compressImages": false,
         }),
     ));
@@ -2337,6 +2339,10 @@ fn pdf_export_params(d: &Dialog) -> Value {
         "marks": marks_params(d),
     });
     params["flatten"] = print_choice(d, "flatten", json!(false));
+    // Sent only when on: the presets don't name it, and a preset picked here exports what its name does.
+    if d.b("ignoreSpreadOverrides") {
+        params["ignoreSpreadOverrides"] = json!(true);
+    }
     if let Some(output) = pdf_output_param(d) {
         params["output"] = output;
     }
@@ -2404,6 +2410,7 @@ pub(crate) fn print_params(d: &Dialog) -> Value {
     params["marks"] = marks;
     params["standard"] = print_choice(d, "standard", json!("none"));
     params["flatten"] = print_choice(d, "flatten", json!(false));
+    params["ignoreSpreadOverrides"] = json!(d.b("ignoreSpreadOverrides"));
     params["compressImages"] = json!(d.b("compressImages"));
     params
 }
@@ -3821,6 +3828,8 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package"),
         crate::ink_manager::ID => crate::i18n::tr(&app.ui.language, "Ink Manager"),
         crate::flattener_options_dialog::ID => crate::i18n::tr(&app.ui.language, crate::flattener_options_dialog::title(d)),
+        crate::flattener_preview_dialog::ID => crate::i18n::tr(&app.ui.language, crate::flattener_preview_dialog::TITLE),
+        crate::spread_flattener_dialog::ID => crate::i18n::tr(&app.ui.language, "Custom Spread Flattener Settings"),
         crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Printing Instructions"),
         crate::object_style_dialog::ID => crate::i18n::tr(&app.ui.language, crate::object_style_dialog::title(d)),
         id => match id.strip_prefix("cmd:").and_then(designcraft_engine::find_command) {
@@ -5138,6 +5147,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 // A preset is remembered; settings made for this export alone are not.
                 app.ui.pdf_export.flatten = d.fields.get("flatten").and_then(Value::as_str).unwrap_or_default().to_owned();
                 app.ui.pdf_export.flatten_chosen = true;
+                app.ui.pdf_export.ignore_spread_overrides = d.b("ignoreSpreadOverrides");
                 app.ui.pdf_export.spreads = d.b("spreads");
                 app.ui.pdf_export.bleed = d.b("bleed");
                 app.ui.pdf_export.marks_crop = d.b("marksCrop");
@@ -5721,6 +5731,8 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         }
         crate::ink_manager::ID => crate::ink_manager::confirm(app, &d),
         crate::flattener_options_dialog::ID => crate::flattener_options_dialog::confirm(app, d),
+        crate::flattener_preview_dialog::ID => crate::flattener_preview_dialog::confirm(app, &d),
+        crate::spread_flattener_dialog::ID => crate::spread_flattener_dialog::confirm(app, d),
         crate::package_dialog::ID | crate::package_dialog::INSTRUCTIONS => {
             let r = if d.id == crate::package_dialog::ID {
                 crate::package_dialog::confirm(app, &d)
