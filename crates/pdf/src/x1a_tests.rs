@@ -488,5 +488,12 @@ fn x3_export_is_identified_and_checked_as_x3() {
         assert!(r.standard_issues.is_empty() && !check_pdfx1a(&r.bytes).is_empty());
         assert!(r.warnings.iter().all(|w| !w.contains("X-1a")), "{:?}", r.warnings);
         assert!(extract_text(&r.bytes).concat().contains("Live text"));
+        assert!(!r.warnings.iter().any(|w| w.contains("RGB")), "the document has no RGB: {:?}", r.warnings);
     }
+    let mut rgb = Document::new(&NewDocument::default());
+    let red = Color::rgb(1.0, 0.0, 0.0);
+    rgb.swatches.push(Swatch { value: SwatchValue::Color { color: red, color_type: ColorType::Process }, ..Swatch::color("Red", red) });
+    add(&mut rgb, Rect::new(0.0, 0.0, 100.0, 100.0), "Red", |_| {});
+    let r = export_pdf_with_report(&rgb, &Cache::new(), &PdfOptions { standard: Standard::PdfX3, ..PdfOptions::default() }).unwrap();
+    assert!(r.warnings.iter().any(|w| w.contains("RGB") && w.contains("converted")), "{:?}", r.warnings);
 }

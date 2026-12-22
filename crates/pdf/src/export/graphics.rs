@@ -2,8 +2,8 @@ use super::common::{device, tf, to_path};
 use super::crop::{Crop, Visible};
 use super::images::{
     CMYK_FALLBACK_CONVERTED_WARNING, CMYK_FALLBACK_WARNING, Class, Compression, ConvertedImage, DOWNSAMPLE_SKIPPED_WARNING, ImageColour,
-    OrientedImage, RasterMode, UNCONVERTED_VECTORS_WARNING, UNCONVERTED_WARNING, cmyk_psd, cmyk_tiff, lossless, own_intent_count, own_intent_warning,
-    raster, upright_placement, with_own_profile,
+    MONO_CODEC_UNUSED_WARNING, OrientedImage, RasterMode, UNCONVERTED_VECTORS_WARNING, UNCONVERTED_WARNING, cmyk_psd, cmyk_tiff, lossless,
+    own_intent_count, own_intent_warning, raster, upright_placement, with_own_profile,
 };
 use super::pipeline::{relabel_catalog_version, relabel_pdf_header};
 use super::*;
@@ -190,6 +190,7 @@ impl Exporter<'_> {
             tagged_cmyk: crate::profiles::tags_cmyk_images(self.opts),
             unconverted: Default::default(),
             downsample_skipped: Default::default(),
+            mono_codec_unused: Default::default(),
         };
         let img = match fmt {
             // An image past the decoding budget can't take its Image Color Settings. The stored
@@ -232,6 +233,10 @@ impl Exporter<'_> {
         if img.is_some() && compression.downsample_skipped.get() {
             warnings.push(DOWNSAMPLE_SKIPPED_WARNING);
             self.warn(format!("{}: {DOWNSAMPLE_SKIPPED_WARNING}", asset.name));
+        }
+        if img.is_some() && compression.mono_codec_unused.get() {
+            warnings.push(MONO_CODEC_UNUSED_WARNING);
+            self.warn(format!("{}: {MONO_CODEC_UNUSED_WARNING}", asset.name));
         }
         if img.is_none() {
             if data.is_empty() {
@@ -549,6 +554,7 @@ impl Exporter<'_> {
             tagged_cmyk: false,
             unconverted: Default::default(),
             downsample_skipped: Default::default(),
+            mono_codec_unused: Default::default(),
         };
         let class = if tone == designcraft_images::Tone::Bitmap { Class::Mono } else { Class::Gray };
         let plan = compression.plan(class, rgba.dimensions(), false);

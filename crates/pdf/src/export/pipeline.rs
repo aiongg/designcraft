@@ -638,6 +638,7 @@ fn export_with_form_fields(
     progress(ExportProgress::phase("finishing"));
     let mut bytes = writer.finish().map_err(PdfError::from)?;
     bytes = crate::whole_fonts::drop_subset_tags(bytes, &ex.font_use, &mut ex.warnings);
+    let converted_rgb = ex.x1a_process.as_ref().is_some_and(crate::pdfx1a::ProcessConversion::used);
     let mut warnings = ex.warnings;
     let mut standard_issues = Vec::new();
     if ex.has_optional_content {
@@ -671,6 +672,9 @@ fn export_with_form_fields(
         standard_issues = crate::pdfx1a::check_pdfx1a(&bytes);
     }
     if opts.standard == Standard::PdfX3 {
+        if converted_rgb || crate::pdfx3::uses_rgb(&bytes) {
+            warnings.push("PDF/X-3: RGB colors were converted to the CMYK of the output intent".into());
+        }
         bytes = crate::pdfx3::flatten_x3(&bytes, opts.flatten_dpi, &page_graphics(doc, &sheets), &opts.output, &mut warnings)?;
         standard_issues = crate::pdfx3::check_pdfx3(&bytes);
     }

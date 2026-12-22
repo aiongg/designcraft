@@ -11,7 +11,11 @@ pub(crate) use craft_prepress::pdfx1a::PageGraphics;
 /// and black point compensation, for PDF/X-1a. The flattener converts the RGB left in the print
 /// file relative colorimetric without black point compensation, so this is made only for other
 /// settings: otherwise the export stays the flattener's.
-pub(crate) struct ProcessConversion(std::sync::Arc<craft_cms::Transform>);
+pub(crate) struct ProcessConversion {
+    transform: std::sync::Arc<craft_cms::Transform>,
+    /// Whether it has converted a colour.
+    used: std::cell::Cell<bool>,
+}
 
 impl ProcessConversion {
     /// Into CMYK profile `icc` with `intent` and black point compensation `bpc`; `None` for
@@ -26,7 +30,11 @@ impl ProcessConversion {
             return None;
         }
         let opts = craft_cms::TransformOptions { intent: intent.into(), bpc, precise_float: false };
-        craft_cms::cached(craft_cms::builtin::srgb(), &profile, opts).ok().map(Self)
+        craft_cms::cached(craft_cms::builtin::srgb(), &profile, opts).ok().map(|transform| Self { transform, used: Default::default() })
+    }
+
+    pub(crate) fn used(&self) -> bool {
+        self.used.get()
     }
 
     /// The CMYK of 8-bit sRGB `rgb` (as the flattener reads DeviceRGB); `None` when it can't
@@ -34,7 +42,8 @@ impl ProcessConversion {
     pub(crate) fn cmyk(&self, rgb: [u8; 3]) -> Option<[f32; 4]> {
         let src = rgb.map(|v| f32::from(v) / 255.0);
         let mut out = [0.0f32; 4];
-        self.0.convert_f32(&src, 3, &mut out, 4, false).ok()?;
+        self.transform.convert_f32(&src, 3, &mut out, 4, false).ok()?;
+        self.used.set(true);
         Some(out.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }))
     }
 }
