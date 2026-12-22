@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use craft_prepress::{CmsConversion, Fallback, InkId, Options, Plates, Process};
+use craft_prepress::{Above, CmsConversion, Fallback, InkId, Options, Plates, Process};
 use designcraft_compose::Cache;
 use designcraft_doc::{Document, PageSide};
 use designcraft_geom::Rect;
@@ -22,8 +22,51 @@ use crate::{EngineError, Result};
 pub const MAX_DPI: f32 = 300.0;
 /// The lowest resolution a preview separates at.
 pub const MIN_DPI: f32 = 9.0;
-/// The color over-limit areas show in, sRGB.
-pub const OVER_LIMIT: [u8; 3] = [230, 40, 40];
+/// The highest ink limit asked for, in percent: every ink a spread can separate into at 100%.
+pub const MAX_INK_LIMIT: f64 = 100.0 * (4 + craft_prepress::MAX_SPOT_INKS) as f64;
+/// The Black percentages rich black can be marked from.
+pub const RICH_BLACK_START: std::ops::RangeInclusive<f64> = 50.0..=100.0;
+/// The percentage points over the ink limit from which an area is far over: it shows in the darkest red.
+pub const SEVERE_EXCESS: f32 = 50.0;
+/// The colors of an area just over the ink limit and of one far over it, sRGB.
+const OVER_LIMIT: ([u8; 3], [u8; 3]) = ([255, 170, 170], [130, 0, 0]);
+/// The color rich black areas show in, sRGB: apart from the ink limit's reds in hue and lightness.
+const RICH_BLACK: [u8; 3] = [0, 110, 230];
+
+/// What a view marks over its picture. Every ink counts, shown or not, as the press lays them all down.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Overlay {
+    #[default]
+    None,
+    /// Areas whose total ink is over this percentage.
+    InkLimit(f32),
+    /// Areas with Black from this percentage and any Cyan, Magenta or Yellow under it.
+    RichBlack(f32),
+}
+
+impl Overlay {
+    /// The marked pixels of `plates`; `None` with nothing to mark, or for a percentage that isn't finite.
+    pub fn marked(self, plates: &Plates) -> Option<Above> {
+        match self {
+            Overlay::InkLimit(limit) if limit.is_finite() => Some(plates.above(limit, &[])),
+            Overlay::RichBlack(start) if start.is_finite() => Some(plates.rich_black(start, &[])),
+            _ => None,
+        }
+    }
+}
+
+/// The red of an area `excess` percentage points over the ink limit: the further over, the darker.
+fn over_limit_red(excess: f32) -> [u8; 3] {
+    let t = (excess / SEVERE_EXCESS).clamp(0.0, 1.0);
+    let mix = |light: u8, dark: u8| (f32::from(light) + t * (f32::from(dark) - f32::from(light))).round() as u8;
+    let ([r0, g0, b0], [r1, g1, b1]) = OVER_LIMIT;
+    [mix(r0, r1), mix(g0, g1), mix(b0, b1)]
+}
+
+/// The pixels of `plates` at least [`SEVERE_EXCESS`] over an ink limit of `limit` percent.
+pub fn severe_pixels(plates: &Plates, limit: f32) -> usize {
+    plates.tac(&[]).into_iter().filter(|total| total - limit.max(0.0) >= SEVERE_EXCESS).count()
+}
 
 /// A spread separated into plates.
 pub struct Sheet {
@@ -170,32 +213,41 @@ impl Sheet {
 
     /// The preview as opaque RGBA8 (`plates.width` × `plates.height`) of the inks `shown`
     /// marks (as [`Sheet::shown`] gives it; inks past its end are shown, so `&[]` shows every
-    /// ink): one ink alone as gray film (black is 100%), several in their own colours, every ink
-    /// as the composite, and none as paper white. With `ink_limit` (percent of total ink) that
-    /// image turns gray and the areas over the limit show in [`OVER_LIMIT`]; the limit counts
-    /// every ink, shown or not, as the press lays them all down.
-    pub fn image(&self, shown: &[bool], ink_limit: Option<f32>) -> Vec<u8> {
+    /// ink): every ink as the composite, several in their own colours, none as paper white, and
+    /// one alone as gray film (black is 100%) with `single_black`, else in its own colour. With an
+    /// `overlay` that image turns gray and the marked areas show in colour: over the ink limit in
+    /// red, darker the further over, and rich black in blue.
+    pub fn image(&self, shown: &[bool], overlay: Overlay, single_black: bool) -> Vec<u8> {
         let p = &self.plates;
         let on: Vec<InkId> = p.inks.iter().map(|(id, _)| id).filter(|id| shown.get(id.index()).copied().unwrap_or(true)).collect();
+        let film = match on[..] {
+            [id] if single_black => p.plane(id),
+            _ => None,
+        };
         let mut rgb = if on.len() == p.inks.len() {
             p.composite(&[], &self.cms)
         } else if on.is_empty() {
             let len = (p.width as usize).checked_mul(p.height as usize).and_then(|n| n.checked_mul(3)).unwrap_or(0);
             vec![255; len]
-        } else if let [id] = on[..]
-            && let Some(plane) = p.plane(id)
-        {
+        } else if let Some(plane) = film {
             plane.iter().flat_map(|t| [255 - t; 3]).collect()
         } else {
             p.composite(shown, &self.cms)
         };
-        if let Some(limit) = ink_limit.filter(|l| l.is_finite()) {
+        if let Some(marked) = overlay.marked(p) {
             for px in rgb.as_chunks_mut::<3>().0 {
                 let [r, g, b] = px.map(u32::from);
                 let y = ((r * 77 + g * 150 + b * 29) >> 8) as u8;
                 *px = [y; 3];
             }
-            p.above(limit, &[]).paint(&mut rgb, OVER_LIMIT);
+            if let Overlay::InkLimit(limit) = overlay {
+                let over = marked.mask.iter().zip(p.tac(&[]));
+                for (px, (_, total)) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(over).filter(|(_, (over, _))| **over) {
+                    *px = over_limit_red(total - limit.max(0.0));
+                }
+            } else {
+                marked.paint(&mut rgb, RICH_BLACK);
+            }
         }
         rgb.as_chunks::<3>().0.iter().flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect()
     }
@@ -254,7 +306,7 @@ mod tests {
         assert!(tint(&sheet, "cyan", 350.0, 122.0) > 250);
 
         // The Gold plate alone: film only where the Gold square is.
-        let img = sheet.image(&sheet.shown(Some("Gold"), &[]), None);
+        let img = sheet.image(&sheet.shown(Some("Gold"), &[]), Overlay::None, true);
         let at = |x: f64, y: f64| {
             let k = f64::from(sheet.plates.dpi) / 72.0;
             let i = (((y - sheet.area.y0) * k) as usize * sheet.plates.width as usize + ((x - sheet.area.x0) * k) as usize) * 4;
@@ -328,13 +380,14 @@ mod tests {
         assert!(r["inks"].as_array().unwrap().iter().any(|i| i["name"] == "Gold" && i["spot"] == true));
 
         let sheet = sheet(&s);
-        let img = sheet.image(&[], Some(300.0));
+        let img = sheet.image(&[], Overlay::InkLimit(300.0), true);
         let k = f64::from(sheet.plates.dpi) / 72.0;
         let at = |x: f64, y: f64| {
             let i = (((y - sheet.area.y0) * k) as usize * sheet.plates.width as usize + ((x - sheet.area.x0) * k) as usize) * 4;
             [img[i], img[i + 1], img[i + 2]]
         };
-        assert_eq!(at(122.0, 450.0), OVER_LIMIT);
+        let over = at(122.0, 450.0);
+        assert!(over[0] > over[1] + 50 && over[1] == over[2], "the 400% square is red: {over:?}");
         let gray = at(350.0, 122.0);
         assert!(gray[0] == gray[1] && gray[1] == gray[2], "under the limit the preview is gray: {gray:?}");
     }
@@ -356,9 +409,9 @@ mod tests {
             let i = (((122.0 - sheet.area.y0) * k) as usize * sheet.plates.width as usize + ((350.0 - sheet.area.x0) * k) as usize) * 4;
             [img[i], img[i + 1], img[i + 2]]
         };
-        let shown = at(&sheet.image(&two, None));
-        let alone = at(&sheet.image(&sheet.shown(Some("Gold"), &[]), None));
-        let all = at(&sheet.image(&[], None));
+        let shown = at(&sheet.image(&two, Overlay::None, true));
+        let alone = at(&sheet.image(&sheet.shown(Some("Gold"), &[]), Overlay::None, true));
+        let all = at(&sheet.image(&[], Overlay::None, true));
         let apart = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).any(|(x, y)| x.abs_diff(y) > 20);
         assert!(apart(shown, alone) && apart(shown, all), "two shown {shown:?}, Gold alone {alone:?}, every ink {all:?}");
         assert!(shown[0].abs_diff(shown[2]) > 20, "Gold shows in its colour, not gray: {shown:?}");
@@ -397,5 +450,96 @@ mod tests {
         let sheet = separate(&doc, &s.cache, 0, 36.0, &Print::default()).unwrap();
         assert!(sheet.ink("Gold").is_none(), "Gold prints as process: {:?}", sheet.inks());
         assert!(tint(&sheet, "Yellow", 122.0, 122.0) > 150, "Gold's yellow");
+    }
+
+    /// Pseudorandom numbers below `n`, the same every run.
+    struct Dice(u64);
+    impl Dice {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n as u64) as usize
+        }
+    }
+
+    /// A small sheet of the process inks and up to three spots, its tints mostly at the edges the
+    /// marks turn on; `coarse` keeps to multiples of 20%, so totals land exactly on a limit.
+    fn generated(dice: &mut Dice, coarse: bool) -> Sheet {
+        use craft_prepress::{Alternate, Conversion, Ink, InkSet, Spot};
+        let (width, height, spots) = (1 + dice.below(9), 1 + dice.below(7), dice.below(4));
+        let mut inks = InkSet::new();
+        for i in 0..spots {
+            inks.add(Ink::Spot(Spot { name: format!("Spot {i}"), alternate: Alternate::Cmyk([0.0, 0.2, 0.8, 0.1]), solidity: None }));
+        }
+        let tints: &[u8] = if coarse { &[0, 0, 51, 102, 204, 255, 255] } else { &[0, 0, 0, 1, 7, 90, 127, 128, 242, 243, 254, 255, 255] };
+        let planes = (0..4 + spots).map(|_| (0..width * height).map(|_| tints[dice.below(tints.len())]).collect()).collect();
+        let (width, height) = (width as u32, height as u32);
+        let plates = Plates { inks, unseparated: Vec::new(), width, height, dpi: 72.0, conversion: Conversion::DeviceFormulas, planes };
+        Sheet { spread: 0, area: Rect::new(0.0, 0.0, 1.0, 1.0), plates, cms: CmsConversion::fogra39(), warnings: Vec::new() }
+    }
+
+    /// Which of `n` inks a view shows: any set, every ink, or one alone.
+    fn some_shown(dice: &mut Dice, n: usize) -> Vec<bool> {
+        let (kind, only) = (dice.below(3), dice.below(n));
+        (0..n).map(|i| if kind == 0 { dice.below(2) == 0 } else { kind == 1 || i == only }).collect()
+    }
+
+    /// A pixel over the ink limit by `excess`, in 1/255 of a percentage point: from light to dark red over 50 points.
+    fn is_red(px: [u8; 3], excess: i64) -> bool {
+        let t = (excess as f64 / (255.0 * 50.0)).min(1.0);
+        let want = [255.0 - t * 125.0, 170.0 - t * 170.0, 170.0 - t * 170.0];
+        px.into_iter().zip(want).all(|(got, want)| (f64::from(got) - want).abs() <= 1.0)
+    }
+
+    /// The ink limit's reds, the rich black marks and the single-plate pictures against per-pixel
+    /// integer arithmetic on generated plates: totals at, just over and far over the limit, Black at
+    /// the start, traces of colour under it, hidden plates and one plate alone.
+    #[test]
+    fn marks_and_single_plates_match_a_per_pixel_model() {
+        let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
+        // How often each case came up: over the limit, far over, exactly at it, rich black, one plate alone.
+        let mut seen = [0_usize; 5];
+        for round in 0..400 {
+            let sheet = generated(&mut dice, round % 2 == 0);
+            let planes = &sheet.plates.planes;
+            let shown = some_shown(&mut dice, planes.len());
+            let single_black = dice.below(2) == 0;
+            // Whole percentages, so the model compares integers: a tint byte is 100/255 percent.
+            let (limit, start) = (20 * dice.below(26), 50 + dice.below(51));
+            let picture = |overlay| -> Vec<[u8; 3]> {
+                sheet.image(&shown, overlay, single_black).as_chunks::<4>().0.iter().map(|[r, g, b, _]| [*r, *g, *b]).collect()
+            };
+            let (base, red, blue) = (picture(Overlay::None), picture(Overlay::InkLimit(limit as f32)), picture(Overlay::RichBlack(start as f32)));
+            let on: Vec<usize> = (0..planes.len()).filter(|i| shown[*i]).collect();
+            let colours = sheet.plates.composite(&shown, &sheet.cms);
+            seen[4] += usize::from(on.len() == 1);
+            let mut severe = 0;
+            for (at, colour) in colours.as_chunks::<3>().0.iter().enumerate() {
+                let expected = match on[..] {
+                    [] => [255; 3],
+                    [only] if single_black => [255 - planes[only][at]; 3],
+                    _ => *colour,
+                };
+                let [r, g, b] = expected.map(u32::from);
+                let gray = [((77 * r + 150 * g + 29 * b) / 256) as u8; 3];
+                let excess = 100 * planes.iter().map(|p| i64::from(p[at])).sum::<i64>() - 255 * limit as i64;
+                let black = usize::from(planes[3][at]);
+                let rich = 100 * black >= 255 * start && planes[..3].iter().any(|p| p[at] > 0);
+                let right = [
+                    base[at] == expected,
+                    if excess > 0 { is_red(red[at], excess) } else { red[at] == gray },
+                    blue[at] == if rich { RICH_BLACK } else { gray },
+                ];
+                let what = format!("round {round}, pixel {at}, shown {shown:?}, limit {limit}, start {start}, excess {excess}, rich {rich}");
+                assert_eq!(right, [true; 3], "{what}: {:?} {:?} {:?} over {expected:?}", base[at], red[at], blue[at]);
+                severe += usize::from(excess >= 255 * 50);
+                for (count, case) in seen.iter_mut().zip([excess > 0, excess >= 255 * 50, excess == 0 && limit > 0, rich]) {
+                    *count += usize::from(case);
+                }
+            }
+            assert_eq!(severe_pixels(&sheet.plates, limit as f32), severe, "round {round}, limit {limit}");
+        }
+        assert!(seen.iter().all(|n| *n > 20), "every case came up: {seen:?}");
     }
 }

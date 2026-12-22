@@ -139,7 +139,11 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
         }
         "view.frameEdges" => app.ui.frame_edges,
         "view.overprintPreview" => app.ui.overprint_preview,
+        _ if id == "view.separationsAll" || id.starts_with(crate::separations::PLATE_COMMAND) => crate::separations::plate_command_checked(app, id),
         "view.separations" => {
+            if let Some(view) = params.get("view").and_then(Value::as_str) {
+                return Some(crate::separations::View::of(&app.ui).name() == view);
+            }
             let sep = app.ui.separations.as_ref();
             if let Some(ink) = params.get("toggle").and_then(Value::as_str) {
                 return Some(sep.is_some_and(|x| x.shows(ink, crate::separations::cached_sheet(app).as_deref())));

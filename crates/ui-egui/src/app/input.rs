@@ -71,7 +71,7 @@ impl DesignApp {
             // The board refused both catalogs: the frame has no app commands, and the UI's own controls still work.
             None => CommandInput::new(),
         };
-        let commands = with_framework_command_states(&self.ui, |states| commands.states(states));
+        let commands = with_framework_command_states(&self.ui, crate::panels::separations::MenuState::of(self), |states| commands.states(states));
         FrameInput::new(self.root_env()).host(crate::framework_host::host(&self.ui.language)).commands(commands)
     }
 
@@ -81,8 +81,10 @@ impl DesignApp {
         use craft_ui_widgets::runtime::commands::{FirePhase, FireSource};
         for f in fired {
             let Some((_, feature)) = APP_DISPATCHED.iter().find(|(id, _)| *id == f.command.id) else { continue };
+            // A panel menu's row carries parameters. Without any it is Quick Apply's pick, which Quick Apply runs.
             if f.phase == FirePhase::Press
                 && f.source != FireSource::Key
+                && !f.command.params.is_null()
                 && let Some(Err(e)) = crate::menus::run_ui(self, &f.command.id, &f.command.params)
             {
                 self.status_error(feature, e);
@@ -388,13 +390,17 @@ fn screen_to_window(at: egui::Pos2, zoom: f32, inner: egui::Rect) -> Option<egui
 const APP_DISPATCHED: &[(&str, &str)] = &[
     (crate::panels::special_characters::VIEW_COMMAND, "Special Characters"),
     (crate::panels::properties::paragraph_menu::MENU_COMMAND, "Paragraph"),
+    ("view.separations", "Separations Preview"),
+    ("app.inkManager", "Ink Manager"),
 ];
 
 /// Runs `with` on the state of the board's commands for this frame: the Special Characters view that is on is checked,
-/// and the Paragraph panel menu's rows have their labels, checks and enabled states. The same `Tracked` every frame
-/// while these hold, so the framework reads the states again only when one changes.
+/// and the rows of the Separations Preview and Paragraph panel menus have their checks and enabled states (the
+/// Paragraph rows their labels too). The same `Tracked` every frame while these hold, so the framework reads the
+/// states again only when one changes.
 fn with_framework_command_states<R>(
     ui: &crate::state::UiState,
+    separations: crate::panels::separations::MenuState,
     with: impl FnOnce(&craft_ui_widgets::contract::Tracked<craft_ui_widgets::runtime::commands::CommandStates>) -> R,
 ) -> R {
     use craft_keymap::CommandRef;
@@ -402,10 +408,11 @@ fn with_framework_command_states<R>(
     use craft_ui_widgets::runtime::commands::{CommandState, CommandStates};
     use std::sync::{Mutex, PoisonError};
     type Paragraph = Option<Vec<Vec<crate::panels::properties::paragraph_menu::MenuEntry>>>;
-    static HELD: Mutex<Option<(bool, Paragraph, Tracked<CommandStates>)>> = Mutex::new(None);
+    static HELD: Mutex<Option<(bool, crate::panels::separations::MenuState, Paragraph, Tracked<CommandStates>)>> = Mutex::new(None);
     let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((grid, paragraph, states)) = held.as_ref()
+    if let Some((grid, plates, paragraph, states)) = held.as_ref()
         && *grid == ui.special_characters_grid
+        && *plates == separations
         && *paragraph == ui.paragraph_menu
     {
         return with(states);
@@ -415,9 +422,10 @@ fn with_framework_command_states<R>(
         let command = CommandRef::with_params(crate::panels::special_characters::VIEW_COMMAND, serde_json::json!({ "view": view }));
         states.set(command, CommandState::new().checked(ui.special_characters_grid == grid));
     }
+    separations.set(&mut states);
     if let Some(menu) = &ui.paragraph_menu {
         crate::panels::properties::paragraph_menu::set_menu_states(menu, &mut states);
     }
-    let (_, _, states) = held.insert((ui.special_characters_grid, ui.paragraph_menu.clone(), Tracked::new(states)));
+    let (_, _, _, states) = held.insert((ui.special_characters_grid, separations, ui.paragraph_menu.clone(), Tracked::new(states)));
     with(states)
 }

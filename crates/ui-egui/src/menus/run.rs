@@ -1,6 +1,6 @@
 use super::export::{
     download_document, export_book_pdf, export_bytes, export_epub, export_idml, export_images, export_pdf, export_pdf_named, export_png,
-    separations_view,
+    overprint_preview, separations_plate, separations_view,
 };
 use super::invoke::guide_spread;
 use super::state::{is_window_control, menu_enabled, window_control_available};
@@ -1159,10 +1159,7 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         "color.applyGradient" => crate::toolbar::apply_gradient(app),
         "color.applyNone" => crate::toolbar::apply_none(app),
         "view.frameEdges" => flag(&mut app.ui.frame_edges),
-        "view.overprintPreview" => {
-            app.canvas.shown = None;
-            flag(&mut app.ui.overprint_preview)
-        }
+        "view.overprintPreview" => overprint_preview(app, p),
         "view.fastDisplay" | "view.typicalDisplay" | "view.highQualityDisplay" => {
             use designcraft_render::DisplayQuality as Q;
             app.ui.display_quality = match id {
@@ -1316,6 +1313,14 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         "app.imageColorSettings" => crate::dialogs::colormgmt_forms::open_image_color_settings(app),
         "app.inkManager" => crate::ink_manager::open(app),
         "view.separations" => separations_view(app, p),
+        "view.separationsAll"
+        | "view.separationsPlate1"
+        | "view.separationsPlate2"
+        | "view.separationsPlate3"
+        | "view.separationsPlate4"
+        | "view.separationsPlate5"
+        | "view.separationsPlate6"
+        | "view.separationsPlate7" => separations_plate(app, id),
         "view.firstPage" | "view.previousPage" | "view.nextPage" | "view.lastPage" => {
             let n = app.session.active().map_or(0, |d| d.doc.page_count());
             if n > 0 {
