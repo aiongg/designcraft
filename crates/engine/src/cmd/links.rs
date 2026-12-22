@@ -874,7 +874,8 @@ fn known_missing(a: &Asset, open: &super::native_links::OpenLinks) -> bool {
 }
 
 /// The linked asset already showing the file `fresh` was just read from, as the file is now: the
-/// same link, page, crop and storage, and the same recorded hash (else size and time).
+/// same link, page, crop, import options and storage, and the same recorded hash (else size and
+/// time).
 /// [`designcraft_doc::find_same_asset`] tells linked bytes apart by their version, which a new
 /// read never shares.
 fn same_linked_asset(assets: &BTreeMap<AssetId, Arc<Asset>>, fresh: &Asset) -> Option<AssetId> {
@@ -894,6 +895,7 @@ fn same_linked_asset(assets: &BTreeMap<AssetId, Arc<Asset>>, fresh: &Asset) -> O
                 && a.page == fresh.page
                 && a.pdf_crop == fresh.pdf_crop
                 && a.pdf_recorded_box == fresh.pdf_recorded_box
+                && a.import_options() == fresh.import_options()
                 && same_version(a)
         })
         .map(|a| a.id)

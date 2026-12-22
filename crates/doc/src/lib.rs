@@ -26,6 +26,7 @@ pub mod flex;
 pub mod framegrid;
 pub mod generated;
 pub mod ids;
+pub mod import_options;
 pub mod index;
 pub mod item;
 pub mod items;
@@ -70,6 +71,7 @@ pub use file_info::FileInfo;
 pub use flex::{FlexAlign, FlexDirection, FlexJustify, FlexLayout, FlexSize};
 pub use framegrid::FrameGrid;
 pub use ids::*;
+pub use import_options::{ImportOptions, PngBackground, UpdateLayers};
 pub use index::{INDEX_MARK, IndexRef};
 pub use item::*;
 pub use items::{ItemFlags, ItemList};
@@ -1099,6 +1101,10 @@ pub struct Asset {
     /// (`designcraft_render::shown_box`); a file that changed since is measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pdf_recorded_box: Option<[f64; 4]>,
+    /// How the file is read, when not as it is stored ([`Asset::set_import`]). Readers that don't
+    /// know the field show the file as it is stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import: Option<Box<ImportOptions>>,
 }
 
 /// An asset's bytes for output ([`Asset::output_bytes`]) and what to tell the user about them.

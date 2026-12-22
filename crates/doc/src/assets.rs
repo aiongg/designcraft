@@ -93,8 +93,8 @@ impl Asset {
     }
 
     /// Whether `other` holds the same file: the same type, PDF page and crop (with the crop's
-    /// recorded box), link, bytes and following of the file ([`Asset::auto_embedded`]). Files at
-    /// different paths stay apart even with identical bytes, since each can be updated or
+    /// recorded box), import options, link, bytes and following of the file
+    /// ([`Asset::auto_embedded`]). Files at different paths stay apart even with identical bytes, since each can be updated or
     /// relinked on its own; so do a graphic that follows its file and one embedded by choice.
     /// Assets without bytes (a link that couldn't be read) are the same only when they link to
     /// the same path.
@@ -107,6 +107,10 @@ impl Asset {
         }
         // Each placement was sized against its own recorded box: one asset per box.
         if self.pdf_recorded_box != other.pdf_recorded_box {
+            return false;
+        }
+        // The same file read another way is another picture.
+        if self.import_options() != other.import_options() {
             return false;
         }
         if self.link != other.link {
