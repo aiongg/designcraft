@@ -1188,7 +1188,7 @@ mod tests {
     fn split_columns_keeps_empty_primary_frame_page_under_smart_text_reflow() {
         let mut s = Session::new();
         s.execute("file.new", &json!({"pages": 2, "primaryTextFrame": true, "columns": 2, "gutter": 12.0})).unwrap();
-        assert!(s.prefs.smart_text_reflow);
+        assert!(s.doc().unwrap().doc.settings.smart_text_reflow.enabled);
         let sid = s.doc().unwrap().doc.settings.primary_story.unwrap();
         let primary_frames = s.doc().unwrap().doc.story(sid).unwrap().frames.clone();
         assert_eq!(primary_frames.len(), 2);
@@ -1204,10 +1204,10 @@ mod tests {
         }
         d.check().unwrap();
 
-        // Unrelated later edits to the primary story still trigger Smart Text Reflow normally.
+        // Later edits to the primary story reflow it, and leave a page that never held text.
         s.execute("text.select", &json!({"story": sid.0, "anchor": 0, "focus": 0})).unwrap();
         s.execute("text.insert", &json!({"text": "a"})).unwrap();
-        assert_eq!(s.doc().unwrap().doc.page_count(), 1, "subsequent edit still prunes the empty trailing page");
+        assert_eq!(s.doc().unwrap().doc.page_count(), 2, "an edit elsewhere keeps the page that was never filled");
     }
 
     #[test]

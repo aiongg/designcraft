@@ -3066,7 +3066,7 @@ fn column_params(d: &Dialog, bad: &dyn Fn(&str) -> String) -> Result<Map<String,
     };
     for (key, what) in widths {
         if edited(d, key) || (edited(d, "columnsKind") && !d.s(key).is_empty()) {
-            p.insert((*key).into(), json!(d.m(key).ok_or_else(|| bad(*what))?));
+            p.insert((*key).into(), json!(d.m(key).ok_or_else(|| bad(what))?));
         }
     }
     Ok(p)
