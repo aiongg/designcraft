@@ -106,7 +106,7 @@ fn dialog<'a>(keymap: &'a mut Keymap, sets: &'a mut Profiles, options: &'a Optio
 
 /// Edit › Keyboard Shortcuts…; with `select`, the dialog opens on that command.
 pub fn open(app: &mut DesignApp, select: Option<&craft_keymap::CommandRef>) {
-    crate::dialogs::cancel(app);
+    crate::dialogs::make_way(app);
     app.sync_keymap();
     let mut host = Host::new();
     if let Some(command) = select {

@@ -19,6 +19,8 @@ use designcraft_doc::{
 use designcraft_geom::{Affine, Point, Rect};
 use serde_json::Value;
 
+use crate::export::{range_attrs, range_overlays};
+
 /// How far lengths (pt), sizes and angles (degrees) may move.
 const NEAR: f64 = 0.01;
 /// How far tints and opacities (0–1) may move.
@@ -146,6 +148,8 @@ impl<'d> Diff<'d> {
         self.same(AT, "stories", a.stories.values().len(), b.stories.values().len());
         self.same(AT, "hyperlinks", a.hyperlinks.len(), b.hyperlinks.len());
         self.same(AT, "facing pages", a.settings.facing_pages, b.settings.facing_pages);
+        self.same(AT, "chapter number", a.chapter_label(), b.chapter_label());
+        self.same(AT, "chapter numbering", format!("{:?}", a.settings.chapter_source), format!("{:?}", b.settings.chapter_source));
         for (i, side) in ["top", "bottom", "inside", "outside"].iter().enumerate() {
             self.near(AT, &format!("bleed {side}"), a.settings.bleed[i], b.settings.bleed[i], NEAR);
             self.near(AT, &format!("slug {side}"), a.settings.slug[i], b.settings.slug[i], NEAR);
@@ -166,6 +170,13 @@ impl<'d> Diff<'d> {
                 let at = format!("swatch {}", s.name);
                 self.same(&at, "base colour", base, base_b);
                 self.near(&at, "tint", f64::from(*tint), f64::from(*tint_b), NEAR_SHARE);
+            }
+        }
+        self.names("condition", a.conditions.iter().map(|c| &c.name), b.conditions.iter().map(|c| &c.name));
+        for c in &a.conditions {
+            if let Some(found) = b.conditions.iter().find(|found| found.name == c.name) {
+                let shows = |visible: bool| if visible { "shown" } else { "hidden" };
+                self.same(&format!("condition {}", c.name), "visibility", shows(c.visible), shows(found.visible));
             }
         }
         self.sections();
@@ -507,13 +518,25 @@ struct Look {
     leading: Leading,
     color: String,
     tint: f32,
+    /// In the order of their names: text shows when any of them does.
+    conditions: Vec<String>,
 }
 
 impl Look {
-    fn of(styles: &Styles, base: &designcraft_doc::CharProps, f: &CharFormat) -> Look {
-        let p = styles.resolve_char(base, f);
+    /// `overlays`: the styles laid over the text that give it conditions ([`range_overlays`]).
+    fn of(styles: &Styles, base: &designcraft_doc::CharProps, f: &CharFormat, overlays: &[String]) -> Look {
         let style = if f.style.is_empty() { st::NO_CHAR_STYLE.to_string() } else { f.style.clone() };
-        Look { style, font: format!("{} {}", p.font_family, p.font_style), size: p.size, leading: p.leading, color: p.fill, tint: p.fill_tint }
+        let mut p = styles.resolve_char(base, &CharFormat { style: f.style.clone(), over: range_attrs(styles, f, overlays) });
+        p.conditions.sort_unstable();
+        Look {
+            style,
+            font: format!("{} {}", p.font_family, p.font_style),
+            size: p.size,
+            leading: p.leading,
+            color: p.fill,
+            tint: p.fill_tint,
+            conditions: p.conditions,
+        }
     }
 
     fn differences(&self, after: &Look) -> Vec<(&'static str, String, String)> {
@@ -543,6 +566,9 @@ impl Look {
         } else if !is_near(self.tint.into(), after.tint.into(), NEAR_SHARE) {
             out.push(("text tint", shown(self.tint.into()), shown(after.tint.into())));
         }
+        if self.conditions != after.conditions {
+            out.push(("conditions", self.conditions.join(", "), after.conditions.join(", ")));
+        }
         out
     }
 }
@@ -557,7 +583,8 @@ fn paragraphs<'d>(d: &'d Document, s: &'d Story) -> Vec<Paragraph<'d>> {
     let ranges = s.para_ranges();
     let mut out = Vec::with_capacity(ranges.len());
     for (i, range) in ranges.into_iter().enumerate() {
-        let (_, base) = d.styles.resolve_para(s.paras.get(i).unwrap_or(&plain));
+        let (props, base) = d.styles.resolve_para(s.paras.get(i).unwrap_or(&plain));
+        let overlays = range_overlays(d, s, range.clone(), &props);
         let mut p = Paragraph {
             text: String::new(),
             style: s.paras.get(i).map_or("", |p| p.style.as_str()),
@@ -565,7 +592,7 @@ fn paragraphs<'d>(d: &'d Document, s: &'d Story) -> Vec<Paragraph<'d>> {
             table: s.para_table(i).map(|t| &**t),
         };
         let start = range.start;
-        let mut looked = None;
+        let mut looked: Option<(usize, Vec<String>)> = None;
         for (at, c) in s.text.get(range).unwrap_or_default().char_indices() {
             while runs.get(run).is_some_and(|(r, _)| r.end <= start + at) {
                 run += 1;
@@ -583,10 +610,11 @@ fn paragraphs<'d>(d: &'d Document, s: &'d Story) -> Vec<Paragraph<'d>> {
             };
             let chars = written.chars().count();
             p.text.push_str(&written);
-            if looked != Some(run) {
-                looked = Some(run);
+            let over: Vec<String> = overlays.iter().filter(|(r, _)| r.contains(&(start + at))).map(|(_, style)| style.clone()).collect();
+            if looked.as_ref().is_none_or(|(seen, under)| *seen != run || *under != over) {
                 let format = runs.get(run).map(|(_, f)| (*f).clone()).unwrap_or_default();
-                p.runs.push(Run { chars: 0, look: Look::of(&d.styles, &base, &format) });
+                p.runs.push(Run { chars: 0, look: Look::of(&d.styles, &base, &format, &over) });
+                looked = Some((run, over));
             }
             if let Some(last) = p.runs.last_mut() {
                 last.chars += chars;

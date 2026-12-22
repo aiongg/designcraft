@@ -15,12 +15,14 @@ mod images;
 pub(crate) mod jobs;
 pub use images::{image_export_parts, image_export_size, image_files};
 mod include;
+pub(crate) mod missing_links;
 pub use jobs::{ExportErrorKind, JobInfo, JobProgress, JobState, JobWatch, hints as export_hints};
 mod names;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use names::files_in;
 pub use names::{NameParts, file_names};
 mod pdf;
+mod pdf_check;
 mod pdf_job;
 mod pdf_options;
 mod pdf_rules;

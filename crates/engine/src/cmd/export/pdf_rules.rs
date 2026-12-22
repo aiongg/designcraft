@@ -28,6 +28,24 @@ pub struct Unavailable {
     pub refusal: Option<String>,
 }
 
+/// The choices of export params `p`, refused as command `id` when a value is none the command knows.
+pub(super) fn state(id: &str, p: &Value) -> Result<PdfState> {
+    let standard = match str_param(p, "standard") {
+        Some(name) => Standard::parse(name).ok_or_else(|| bad(id, format!("unknown standard `{name}`")))?,
+        None => Standard::None,
+    };
+    let version = match str_param(p, "compatibility") {
+        Some(v) => Compatibility::from_id(v).ok_or_else(|| bad(id, format!("unknown compatibility `{v}`")))?,
+        None => standard.default_version(),
+    };
+    let conversion = match p.get("output").and_then(|o| o.get("conversion")).and_then(Value::as_str) {
+        Some(c) => ColorConversion::from_id(c).ok_or_else(|| bad(id, format!("unknown conversion `{c}`")))?,
+        None => ColorConversion::None,
+    };
+    let tagged = p.get("tagged").and_then(Value::as_bool).unwrap_or(false);
+    Ok(PdfState { standard, version, conversion, tagged })
+}
+
 /// PDF layers need PDF 1.5, and a standard that has them.
 fn layers_allowed(standard: Standard, version: Compatibility) -> bool {
     version.has_layers() && !standard.flattens()

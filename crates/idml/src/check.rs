@@ -189,7 +189,7 @@ const REFERENCES_ON: &[(&str, &str)] = &[("Hyperlink", "Source"), ("Hyperlink", 
 /// Attributes that hold several ids, separated by spaces.
 const REFERENCE_LISTS: &[&str] = &["OverrideList", "StoryList"];
 
-/// Condition ids are names, which can hold spaces, so their list is split before each of these.
+/// What the id of a condition starts with.
 const CONDITION: &str = "Condition/";
 
 /// The attribute with a list of condition ids.
@@ -197,6 +197,25 @@ const CONDITIONS: &str = "AppliedConditions";
 
 pub(crate) fn is_reference(element: &str, attr: &str) -> bool {
     REFERENCES.contains(&attr) || REFERENCE_ENDINGS.iter().any(|end| attr.ends_with(end)) || REFERENCES_ON.contains(&(element, attr))
+}
+
+/// The ids in the value of an `AppliedConditions`. They are separated by a space, and a condition's
+/// id is its name, which can hold spaces too: the list is split before each word that starts an id.
+/// A name that itself holds such a word can't be told from two ids.
+pub(crate) fn condition_ids(value: &str) -> impl Iterator<Item = &str> {
+    let starts = value.match_indices(CONDITION).map(|(at, _)| at).filter(move |&at| at > 0 && value[..at].ends_with(char::is_whitespace));
+    let ends = starts.clone().chain([value.len()]);
+    std::iter::once(0).chain(starts).zip(ends).map(move |(start, end)| {
+        let id = &value[start..end];
+        // The separator is no part of the id before it; further spaces are.
+        if end == value.len() { id } else { id.strip_suffix(char::is_whitespace).unwrap_or(id) }
+    })
+}
+
+/// What `known` has for `id`, one of [`condition_ids`]: as it is written, without the spaces around
+/// it, or with its escapes read once, since the list can hold an id escaped once more.
+pub(crate) fn condition_of<T>(id: &str, known: impl Fn(&str) -> Option<T>) -> Option<T> {
+    known(id).or_else(|| known(id.trim())).or_else(|| known(&percent_decode(id.trim())))
 }
 
 /// Does `value` stand for something other than an element of the package: nothing (`n`), the
@@ -508,15 +527,11 @@ impl Scan {
     }
 
     fn conditions(&mut self, part: usize, element: &str, id: &str, value: &str) {
-        let mut start = 0;
-        for (at, _) in value.match_indices(CONDITION) {
-            // Only where a word starts: a condition's name can hold the text too.
-            if at > start && value[..at].ends_with(' ') {
-                self.refer(part, element, id, CONDITIONS, value[start..at].trim());
-                start = at;
+        for one in condition_ids(value) {
+            if !one.trim().is_empty() {
+                self.refer(part, element, id, CONDITIONS, one);
             }
         }
-        self.refer(part, element, id, CONDITIONS, value[start..].trim());
     }
 
     fn chain(&mut self, from: &str, to: &str, which: fn(&mut Chains) -> &mut BTreeMap<String, String>) {
@@ -556,8 +571,7 @@ impl Scan {
         let decoded: HashSet<String> = self.ids.keys().map(|id| percent_decode(id)).collect();
         for (value, r) in open {
             let times = if r.count > 1 { format!(" ({} times)", r.count) } else { String::new() };
-            // A condition's id can be escaped once more in the list.
-            if r.attr == CONDITIONS && self.ids.contains_key(&percent_decode(&value)) {
+            if r.attr == CONDITIONS && condition_of(&value, |id| self.ids.contains_key(id).then_some(())).is_some() {
                 continue;
             }
             let (kind, why) = if decoded.contains(&percent_decode(&value)) {

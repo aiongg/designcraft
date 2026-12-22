@@ -556,7 +556,7 @@ fn writable_chapter(s: &Session, path: &str, command: &'static str) -> Result<()
 #[path = "book/export_idml.rs"]
 mod export_idml;
 #[cfg(not(target_arch = "wasm32"))]
-pub use export_idml::book_idml_files;
+pub use export_idml::{book_idml_files, book_idml_losses};
 #[path = "book/toc.rs"]
 mod toc;
 
@@ -888,6 +888,8 @@ struct BookPdf {
     /// The pages left out because they are on hidden spreads.
     skipped_hidden: usize,
     warnings: Vec<String>,
+    /// `missingLinks` of `file.exportPdf`, each with its `document`.
+    missing_links: Vec<Value>,
     /// What flattening did to each exported chapter: `file.exportPdf`'s report and the chapter's
     /// `document`. Its pages and spreads are counted in the chapter.
     flattening: Vec<Value>,
@@ -961,6 +963,7 @@ fn export_pdf_inner(s: &Session, p: &Value, fonts: bool, mut read: impl FnMut(&s
     }
     let mut warnings = Vec::new();
     let mut files = Vec::new();
+    let mut missing_links = Vec::new();
     let mut flattening = Vec::new();
     let mut held = 0usize;
     let mut skipped_hidden = 0usize;
@@ -995,6 +998,7 @@ fn export_pdf_inner(s: &Session, p: &Value, fonts: bool, mut read: impl FnMut(&s
         let mut r = super::export::pdf_report(s, &d, &cache, &options)
             .map_err(|e| EngineError::Other(format!("Book PDF preparation failed for {path}: {e}")))?;
         let unfit = super::export::content_warnings(&d, &cache, &options)?;
+        missing_links.extend(r.missing_links.iter().map(|m| crate::cmd::with_param(&m.value(), "document", json!(path))));
         r.flattening["document"] = json!(path);
         flattening.push(r.flattening);
         warnings.extend(r.warnings.into_iter().chain(unfit).map(|w| format!("{path}: {w}")));
@@ -1020,7 +1024,7 @@ fn export_pdf_inner(s: &Session, p: &Value, fonts: bool, mut read: impl FnMut(&s
         return Err(super::export::all_hidden());
     }
     if !merge && let Some((bytes, pages)) = files.pop() {
-        return Ok(BookPdf { bytes, pages, skipped_hidden, warnings, flattening, preset: resolved.preset });
+        return Ok(BookPdf { bytes, pages, skipped_hidden, warnings, missing_links, flattening, preset: resolved.preset });
     }
     // Every page's size from one opening of each chapter's PDF (not one per page).
     let files: Vec<(Vec<u8>, Vec<(f32, f32)>)> = files
@@ -1032,7 +1036,7 @@ fn export_pdf_inner(s: &Session, p: &Value, fonts: bool, mut read: impl FnMut(&s
         .collect();
     let pages = files.iter().map(|p| p.1.len()).sum();
     let bytes = designcraft_pdf::merge_pdfs(&files, str_param(p, "title")).map_err(|e| EngineError::Other(e.to_string()))?;
-    Ok(BookPdf { bytes, pages, skipped_hidden, warnings, flattening, preset: resolved.preset })
+    Ok(BookPdf { bytes, pages, skipped_hidden, warnings, missing_links, flattening, preset: resolved.preset })
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1833,7 +1837,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "{allowOutside?: bool} — close all Book documents first; stabilize one configured Entire Book TOC and Book numbering in at most four passes, then save (chapters outside the book's folder only with allowOutside, see book.outsideFolder) → {story, entries, tocs: [{story, entries}], passes, fresh, pendingSave, history}", refresh_available, refresh_toc),
         cmd!(query "book.tocFreshness", "Book Table of Contents Freshness", [], None,
         "{check?: bool} → {configured, fresh, reason?}; read-only validation of saved Book TOC sources, numbering and content. configured is false with fresh false and a reason when the Book could not be checked for an Entire Book table (an unreadable chapter, or a size limit). With check false it only looks for an Entire Book table and returns {configured} without fresh when there is one", has_book, |s, p| toc_freshness(s, p)),
-        cmd!(noundo "book.exportIdml", "Export Book to IDML…", [], None, "{dir, documents?: [index] (default: the whole book), compatibility?: current|14.0|12.0|10.0|8.0|6.0 (as file.exportIdml), embedImages?: true, allowLoss?, overwrite?} — writes each document of the book as an IDML file named after it into the folder `dir` (made if it isn't there); documents of one name get -2, -3 → {dir, files: [{document, index, path, bytes, targetVersion, warnings, losses (as file.idmlLosses)}], warnings}. IDML has no form for a book, so the book itself is not written. An open document with unsaved changes is exported as it was saved, with a warning. Nothing is written when a document is missing, when a file is there already (unless overwrite; a document of the book or an open one is never replaced) or when IDML can't keep some of a document (unless allowLoss)", has_book, |s, p| {
+        cmd!(noundo "book.exportIdml", "Export Book to IDML…", [], None, "{dir, documents?: [index] (default: the whole book), compatibility?: current|14.0|12.0|10.0|8.0|6.0 (as file.exportIdml), embedImages?: true, allowLoss?, overwrite?} — writes each document of the book as an IDML file named after it into the folder `dir` (made if it isn't there); documents of one name get -2, -3 → {dir, files: [{document, index, path, bytes, targetVersion, warnings, losses (as file.idmlLosses)}], warnings}. IDML has no form for a book, so the book itself is not written. An open document with unsaved changes is exported as it was saved, with a warning. Nothing is written when a document is missing, when a file is there already (unless overwrite; a document of the book or an open one is never replaced), when a file can't be replaced or put in place, or when IDML can't keep some of a document (unless allowLoss; the refusal has a line for each such document)", has_book, |s, p| {
             #[cfg(not(target_arch = "wasm32"))]
             return export_idml::export_idml(s, p);
             #[cfg(target_arch = "wasm32")]
@@ -1842,7 +1846,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 Err(EngineError::Other("books need a file system".into()))
             }
         }),
-        cmd!(noundo "book.exportPdf", "Export Book to PDF…", [], None, "{path?, pages?: \"1-3,5\" or [n] (counted through the book, in book order), pageNumbering?: absolute (section is refused: a book has no single set of sections), preset?: name (a PDF export preset, built in or saved, as file.exportPdf; when pages of several chapters are merged, its tagging is left out and a preset with a standard is refused unless standard is given; useDocumentSettings is refused: a book has no single document's settings), …the options of file.exportPdf (bleed, marks, spreads, flatten, ignoreSpreadOverrides (for the spreads of every document), compressImages, title; standard, compatibility, tagged, createLayers, thumbnails, fastWebView, security, media, author, created, view, pageLayout, fullScreen, bookmarksPanel and advanceSeconds only when the pages come from one chapter; separateFiles, dryRun and onStandardFailure are refused)} — every document in order as one PDF; refused while numberingNeedsUpdate is set (reordered, or an Entire Book table of contents not yet saved: Update Numbering or save it first) and while the Book has an Entire Book table of contents that is out of date, see book.tocFreshness → {path, bytes, pages, skippedHidden? (pages on hidden spreads, left out unless includeHiddenSpreads), warnings, flattening: {chapters: [{document, …the flattening of file.exportPdf, its pages and spreads counted in the chapter}]}, preset: as file.exportPdf (with `preset`)} (no path: {base64, …})", has_book, |s, p| {
+        cmd!(noundo "book.exportPdf", "Export Book to PDF…", [], None, "{path?, pages?: \"1-3,5\" or [n] (counted through the book, in book order), pageNumbering?: absolute (section is refused: a book has no single set of sections), preset?: name (a PDF export preset, built in or saved, as file.exportPdf; when pages of several chapters are merged, its tagging is left out and a preset with a standard is refused unless standard is given; useDocumentSettings is refused: a book has no single document's settings), …the options of file.exportPdf (bleed, marks, spreads, flatten, ignoreSpreadOverrides (for the spreads of every document), compressImages, title; standard, compatibility, tagged, createLayers, thumbnails, fastWebView, security, media, author, created, view, pageLayout, fullScreen, bookmarksPanel and advanceSeconds only when the pages come from one chapter; separateFiles, dryRun and onStandardFailure are refused)} — every document in order as one PDF; refused while numberingNeedsUpdate is set (reordered, or an Entire Book table of contents not yet saved: Update Numbering or save it first) and while the Book has an Entire Book table of contents that is out of date, see book.tocFreshness → {path, bytes, pages, skippedHidden? (pages on hidden spreads, left out unless includeHiddenSpreads), warnings, missingLinks: as file.exportPdf, each with its document, flattening: {chapters: [{document, …the flattening of file.exportPdf, its pages and spreads counted in the chapter}]}, preset: as file.exportPdf (with `preset`)} (no path: {base64, …})", has_book, |s, p| {
             let b = s.book.as_ref().ok_or_else(no_book)?;
             // Chapters numbered in an old order print wrong page numbers, with or without a table of contents.
             if b.numbering_needs_update {
@@ -1852,8 +1856,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 return Err(bad("book.exportPdf", "The Book's page numbering is out of date: the chapter order changed, or an Entire Book table of contents moved the chapters and was not saved. Run Update Numbering before exporting."));
             }
-            let BookPdf { bytes, pages, skipped_hidden, warnings, flattening, preset } = export_pdf(s, p)?;
-            let mut out = json!({"bytes": bytes.len(), "pages": pages, "warnings": warnings, "flattening": {"chapters": flattening}});
+            let BookPdf { bytes, pages, skipped_hidden, warnings, missing_links, flattening, preset } = export_pdf(s, p)?;
+            let mut out = json!({"bytes": bytes.len(), "pages": pages, "warnings": warnings, "missingLinks": missing_links, "flattening": {"chapters": flattening}});
             if let Some(preset) = preset {
                 preset.report(&mut out);
             }
