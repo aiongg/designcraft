@@ -30,7 +30,7 @@ pub struct ColorDrag {
 pub enum DragPaint {
     /// A swatch of the document by name, `[None]` included. A gradient swatch leaves the target its own gradient angle.
     Swatch(String),
-    /// A colour that has no swatch of its own.
+    /// A colour that has no swatch of its own, each value in its range.
     Colour(Color),
     /// A gradient as an object shows it, with its angle.
     Gradient {
@@ -78,7 +78,7 @@ impl ColorDrag {
 
     /// `color` at full tint.
     pub fn colour(color: Color) -> Self {
-        ColorDrag { paint: DragPaint::Colour(color), tint: 1.0, source: None, rows: None }
+        ColorDrag { paint: DragPaint::Colour(color.in_range()), tint: 1.0, source: None, rows: None }
     }
 
     /// The paint of a fill or stroke of `doc`, the open document `key`, that shows `swatch` at `tint`, a gradient at
@@ -89,13 +89,15 @@ impl ColorDrag {
         } else {
             match doc.swatch(swatch) {
                 Some(w) if w.hidden => match &w.value {
-                    SwatchValue::Color { color, .. } => DragPaint::Colour(*color),
+                    SwatchValue::Color { color, .. } => DragPaint::Colour(color.in_range()),
                     _ => DragPaint::Swatch(swatch.to_owned()),
                 },
                 _ => DragPaint::Swatch(swatch.to_owned()),
             }
         };
         let source = (!matches!(paint, DragPaint::Colour(_))).then_some(key);
+        // A document file can hold any tint; the commands refuse one out of range.
+        let tint = if tint.is_nan() { 1.0 } else { tint.clamp(0.0, 1.0) };
         ColorDrag { paint, tint, source, rows: None }
     }
 
@@ -125,7 +127,7 @@ impl ColorDrag {
             DragPaint::Swatch(name) => doc.swatch(name),
             // The unnamed swatch the dragged box shows, before an equal named one: that one is on objects.
             DragPaint::Colour(color) => {
-                let same = |w: &&designcraft_color::swatch::Swatch| matches!(&w.value, SwatchValue::Color { color: c, .. } if c == color);
+                let same = |w: &&designcraft_color::swatch::Swatch| matches!(&w.value, SwatchValue::Color { color: c, .. } if c.in_range() == *color);
                 doc.swatches.iter().filter(|w| w.hidden).find(same).or_else(|| doc.swatches.iter().find(same))
             }
             DragPaint::Gradient { swatch, gradient, .. } => swatch
@@ -144,7 +146,7 @@ fn gradient_param<'g>(gradient: &'g Gradient, named: impl Fn(&'g str) -> Option<
         .iter()
         .map(|s| {
             let pct = |v: f32| f64::from(v) * 100.0;
-            let mut stop = json!({"location": pct(s.offset), "color": s.color, "opacity": pct(s.opacity), "midpoint": pct(s.midpoint)});
+            let mut stop = json!({"location": pct(s.offset), "color": s.color.in_range(), "opacity": pct(s.opacity), "midpoint": pct(s.midpoint)});
             if let Some((name, from)) = s.swatch.as_deref().and_then(&named) {
                 stop["swatch"] = json!(name);
                 if let Some((uid, epoch)) = from {
@@ -340,5 +342,31 @@ mod tests {
         assert!(refuse_closed(&mut app, &accent));
         assert!(app.ui.status.contains("no longer in the document"), "{:?}", app.ui.status);
         assert!(!refuse_closed(&mut app, &fade));
+    }
+
+    /// A colour, a gradient's stops and a tint that a hand-made file holds out of range are dropped at the nearest value,
+    /// each colour in its own model.
+    #[test]
+    fn paint_out_of_range_in_the_document_can_be_dropped() {
+        use designcraft_color::{ColorType, GradientStop, Swatch};
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let id = app.run("frame.create", json!({"rect": [10, 10, 60, 60], "content": "unassigned"})).unwrap()["id"].clone();
+        let (key, mut doc) = (active_document(&app).unwrap(), (*app.session.active().unwrap().doc).clone());
+        let wild = [Color::cmyk(1.4, -0.2, 0.5, 0.0), Color::lab(140.0, 300.0, -300.0)];
+        let stop = |offset: f32, color| GradientStop { offset, color, opacity: 1.0, midpoint: 0.5, swatch: None };
+        let gradient = Gradient { stops: vec![stop(0.0, wild[0]), stop(1.0, wild[1])], ..Default::default() };
+        let mut hidden = |name: &str, value| {
+            doc.swatches.push(Swatch { name: name.into(), value, locked: false, named: false, hidden: true });
+        };
+        hidden("Wild ink", SwatchValue::Color { color: wild[0], color_type: ColorType::Process });
+        hidden("Wild fade", SwatchValue::Gradient { gradient });
+        // The document in front has neither, so the paint goes by the values the drag carries.
+        for (name, model) in [("Wild ink", "/color/model"), ("Wild fade", "/gradient/stops/0/color/model")] {
+            let paint = ColorDrag::of(key, &doc, name, 1.6, None).to_param(&app);
+            assert_eq!(paint.pointer(model), Some(&json!("cmyk")), "{paint}");
+            let done = app.run("object.applyPaint", json!({"to": id, "slot": "fill", "paint": paint}));
+            assert_eq!(done.map(|done| done["changed"].clone()), Ok(json!(1)), "{name}");
+        }
     }
 }
