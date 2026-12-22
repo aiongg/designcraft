@@ -25,8 +25,9 @@ pub struct AdoptedStyles {
 /// What a listed swatch that arrives does when this document defines its name differently.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SwatchClash {
-    /// It comes in under the first free numbered name ("Red 2") and what names it follows: what
-    /// comes from another document or a file looks as it did there.
+    /// It takes a numbered name, and what names it follows: what comes from another document or a
+    /// file looks as it did there. That is the lowest-numbered swatch here ("Red 2") defined as it
+    /// is, else a new one under the first free number, so bringing it again adds nothing.
     #[default]
     Number,
     /// This document's definition is used: a copy pasted back into the document it was made in
@@ -769,8 +770,8 @@ impl Document {
     }
 
     /// Bring swatch `w` from another document or a file into this one and return the name it has
-    /// here: its own when this document has none of that name or defines it alike, else the first
-    /// free numbered one ("Red 2"). What `w` is made from is named as in this document.
+    /// here: its own when this document has none of that name or defines it alike, else a numbered
+    /// one ("Red 2", [`SwatchClash::Number`]). What `w` is made from is named as in this document.
     pub fn adopt_swatch(&mut self, w: &Swatch) -> String {
         let mut op = SwatchAdoption::default();
         self.adopt_swatches(std::slice::from_ref(w), BTreeSet::from([w.name.clone()]), &mut op);
@@ -783,26 +784,30 @@ impl Document {
     /// - One this document has none of that name for comes in as it is.
     /// - One this document defines alike, once its base and stops have their names here, is not
     ///   added; a listed one shows this document's if that was hidden.
-    /// - One this document defines differently follows `op.clash`; a new name goes into
-    ///   `op.renamed`, for the caller to give what names the swatch. What the added swatches are
-    ///   made from follows it here.
+    /// - One this document defines differently follows `op.clash`; a numbered name, of a swatch
+    ///   added or of one here already, goes into `op.renamed`, for the caller to give what names
+    ///   the swatch. What the added swatches are made from follows it here.
     ///
     /// Every document has the special swatches, so its own are always used. Names already in
     /// `op.renamed` came in with an earlier call.
     pub fn adopt_swatches(&mut self, src: &[Swatch], names: BTreeSet<String>, op: &mut SwatchAdoption) -> AdoptedSwatches {
         let theirs: HashMap<&str, (usize, &Swatch)> = src.iter().enumerate().rev().map(|(i, w)| (w.name.as_str(), (i, w))).collect();
-        let mine: HashMap<String, Swatch> = self.swatches.iter().rev().map(|w| (w.name.clone(), w.clone())).collect();
+        let mut mine: HashMap<String, Swatch> = self.swatches.iter().rev().map(|w| (w.name.clone(), w.clone())).collect();
         let special = |w: &Swatch| mine.get(&w.name).is_some_and(|here| here.locked || w.is_special());
         let kept = |w: &Swatch| op_keeps(op.clash, w) && mine.contains_key(&w.name);
 
         // What a swatch is made from comes before it, so its references have their names here when
         // it is compared.
         let mut order: Vec<(usize, &Swatch)> = Vec::new();
+        // How many steps of references each stands on.
+        let mut level: HashMap<&str, usize> = HashMap::new();
         let mut seen: HashSet<&str> = HashSet::new();
         let mut todo: Vec<((usize, &Swatch), bool)> = names.iter().rev().filter_map(|n| theirs.get(n.as_str())).map(|w| (*w, false)).collect();
         while let Some((at, made_from_done)) = todo.pop() {
             let w = at.1;
             if made_from_done {
+                let below = w.references().iter().filter_map(|n| level.get(n.as_str()).copied()).max();
+                level.insert(w.name.as_str(), below.map_or(0, |n| n + 1));
                 order.push(at);
                 continue;
             }
@@ -815,42 +820,54 @@ impl Document {
             }
         }
 
-        let mut out = AdoptedSwatches::default();
-        let (mut added, mut shown): (Vec<(usize, Swatch)>, HashSet<String>) = (Vec::new(), HashSet::new());
-        let mut new_names: HashSet<String> = HashSet::new();
+        // "Red 2" before "Red": a "Red" that clashes finds the "Red 2" that comes with it, as it
+        // will when both are brought again.
+        order.sort_by_key(|(i, w)| (level.get(w.name.as_str()).copied(), std::cmp::Reverse(w.name.len()), *i));
+
+        let mut numbered: HashMap<String, BTreeMap<usize, String>> = HashMap::new();
+        for name in mine.keys() {
+            note_number(&mut numbered, name);
+        }
+        let (mut added, mut reused): (Vec<(usize, Swatch)>, Vec<(usize, String)>) = (Vec::new(), Vec::new());
+        let mut shown: HashSet<String> = HashSet::new();
         for (i, w) in order {
             let mut w = w.clone();
             w.map_references(&mut |v| op.follow(v));
-            match mine.get(&w.name) {
-                None => {}
-                Some(_) if special(&w) || op_keeps(op.clash, &w) => {
-                    out.reused.push(w.name);
+            let same = match mine.get(&w.name) {
+                None => None,
+                Some(here) if here.locked || w.is_special() || op_keeps(op.clash, &w) => {
+                    reused.push((i, w.name));
                     continue;
                 }
-                Some(here) if here.same_definition(&w) => {
-                    if here.hidden && !w.hidden && op.clash == SwatchClash::Number {
-                        shown.insert(w.name.clone());
-                    }
-                    out.reused.push(w.name);
-                    continue;
-                }
+                Some(here) if here.same_definition(&w) => Some(w.name.clone()),
                 Some(_) => {
-                    let taken = |n: &str| mine.contains_key(n) || new_names.contains(n) || seen.contains(n);
-                    let free = crate::styles::Styles::unique_name(taken, &w.name);
-                    op.renamed.insert(w.name.clone(), free.clone());
-                    w.name = free;
+                    let alike = |n: &&String| mine.get(*n).is_some_and(|here| here.same_definition(&w));
+                    let same = numbered.get(&w.name).and_then(|names| names.values().find(alike)).cloned();
+                    let taken = |n: &str| mine.contains_key(n) || seen.contains(n);
+                    let name = same.clone().unwrap_or_else(|| crate::styles::Styles::unique_name(taken, &w.name));
+                    op.renamed.insert(std::mem::replace(&mut w.name, name.clone()), name);
+                    same
                 }
+            };
+            if let Some(name) = same {
+                if !w.hidden && op.clash == SwatchClash::Number {
+                    shown.insert(name.clone());
+                }
+                reused.push((i, name));
+                continue;
             }
-            new_names.insert(w.name.clone());
+            note_number(&mut numbered, &w.name);
+            mine.insert(w.name.clone(), w.clone());
             added.push((i, w));
         }
+        added.sort_by_key(|(i, _)| *i);
+        reused.sort_by_key(|(i, _)| *i);
+        let mut out = AdoptedSwatches { added: added.iter().map(|(_, w)| w.name.clone()).collect(), reused: Vec::new() };
+        let mut listed: HashSet<String> = out.added.iter().cloned().collect();
+        out.reused.extend(reused.into_iter().map(|(_, name)| name).filter(|name| listed.insert(name.clone())));
+        self.swatches.extend(added.into_iter().map(|(_, w)| w));
         for w in self.swatches.iter_mut().filter(|w| shown.contains(&w.name)) {
             w.hidden = false;
-        }
-        added.sort_by_key(|(i, _)| *i);
-        for (_, w) in added {
-            out.added.push(w.name.clone());
-            self.swatches.push(w);
         }
         // An adopted gradient's stops show this document's colour for a swatch it already had.
         if !out.added.is_empty() {
@@ -886,6 +903,18 @@ impl Document {
             adopted.1.insert(name);
         }
         adopted
+    }
+}
+
+/// Notes a name with a number, as [`crate::styles::Styles::unique_name`] makes them ("Red 2"), under the name
+/// without it.
+fn note_number(numbered: &mut HashMap<String, BTreeMap<usize, String>>, name: &str) {
+    let Some((base, digits)) = name.rsplit_once(' ') else { return };
+    if let Ok(n) = digits.parse::<usize>()
+        && n >= 2
+        && n.to_string() == digits
+    {
+        numbered.entry(base.to_string()).or_default().insert(n, name.to_string());
     }
 }
 
