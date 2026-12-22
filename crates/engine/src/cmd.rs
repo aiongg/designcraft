@@ -21,8 +21,8 @@ mod export;
 pub use export::booklet_spread_is_landscape;
 pub(crate) use export::print_pdf;
 pub use export::{
-    Unknown as UnknownOutputSetting, check_export_pdf, from_params as output_settings_from_params, image_file_name, image_labels, pdf_preset,
-    pdf_presets, print_stored_keys,
+    DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE, Unknown as UnknownOutputSetting, check_export_pdf,
+    from_params as output_settings_from_params, image_file_name, image_labels, pdf_preset, pdf_presets, print_stored_keys,
 };
 pub mod export_batch;
 pub mod eyedropper;
@@ -87,6 +87,16 @@ pub use print::graphics::{
 pub use print::groups::{PAGES_PER_JOB as PRINT_PAGES_PER_JOB, check_print_parts};
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::job_options as print_job_options;
+pub use print::layout::{OVERFLOW_WARNINGS as PRINT_OVERFLOW_WARNINGS, PrintPaper, drawn_document as print_drawn_document};
+pub use print::paper::{
+    PAPER_SIDES as PRINT_PAPER_SIDES, PER_SHEET as PRINT_THUMBNAILS_PER_SHEET, SCALE_PERCENT as PRINT_SCALE_PERCENT, check_print_paper,
+    paper_names as print_paper_sizes, paper_size as print_paper_size, tile_zero_point as print_tile_zero_point,
+};
+pub use print::selection::{PageSize, page_sizes, print_range};
+pub use print::separation::{
+    DEFAULT_PLATE_RESOLUTION as DEFAULT_PRINT_PLATE_RESOLUTION, PLATE_RESOLUTIONS as PRINT_PLATE_RESOLUTIONS,
+    SCREEN_FREQUENCIES as PRINT_SCREEN_FREQUENCIES, SCREEN_PRESETS as PRINT_SCREEN_PRESETS, check_print_separations,
+};
 pub use proof::{PROOF_KEYS, PROOF_NEEDS_COLOR_MANAGEMENT, proof_condition, proof_json};
 mod qr;
 pub mod reference;

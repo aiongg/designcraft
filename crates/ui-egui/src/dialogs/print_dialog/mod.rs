@@ -6,7 +6,7 @@
 //! [`PRINT_SECTIONS`] and one file here; a new one needs both and nothing else.
 
 use craft_ui::patterns::form_dialogs::Param;
-use designcraft_engine::cmd::{DEFAULT_PRINT_BITMAP_RESOLUTION, DEFAULT_PRINT_OUTPUT_RESOLUTION};
+use designcraft_engine::cmd::{DEFAULT_PRINT_BITMAP_RESOLUTION, DEFAULT_PRINT_OUTPUT_RESOLUTION, DEFAULT_PRINT_PLATE_RESOLUTION};
 use serde_json::{Map, Value, json};
 
 use super::{Dialog, link_forms, page_numbering_param};
@@ -20,11 +20,16 @@ pub(crate) mod host;
 mod marks_bleed;
 mod output;
 mod parts;
+mod preview;
+mod separations;
 mod settings;
-mod setup;
+pub(super) mod setup;
+#[cfg(test)]
+mod setup_tests;
 mod summary;
 #[cfg(test)]
 mod tests;
+mod textures;
 
 /// The dialog's id.
 pub(crate) const ID: &str = "print";
@@ -64,6 +69,8 @@ pub(crate) struct SectionSpec {
     pub(crate) params: fn(&Dialog, &mut Value),
     /// Why its fields can't print, an i18n key: keeps the dialog open.
     pub(crate) check: fn(&Dialog) -> Option<String>,
+    /// Like `check`, for what takes the document to say: asked when the dialog is confirmed.
+    pub(crate) verify: fn(&DesignApp, &Dialog) -> Option<String>,
     /// Runs the action a button of its rows asked for ([`Param::action`]). The sections layout draws
     /// no title-row buttons, so a section's buttons stand in its rows.
     pub(crate) action: fn(&mut DesignApp, &mut Dialog, &str),
@@ -84,6 +91,7 @@ impl SectionSpec {
             seed: |_, _| {},
             params: |_, _| {},
             check: |_| None,
+            verify: |_, _| None,
             action: |_, _, _| {},
             announcement: |_, _, _| None,
         }
@@ -109,7 +117,7 @@ fn section(id: &str) -> Option<&'static SectionSpec> {
 
 /// The fields a new draft starts with.
 pub(super) fn defaults() -> Value {
-    json!({
+    let mut fields = json!({
         "section": "general",
         "copies": 1,
         "collate": true,
@@ -124,16 +132,51 @@ pub(super) fn defaults() -> Value {
         "sequence": "all",
         "reverseOrder": false,
         "spreads": false,
+        "separateSizes": false,
+        "parentPages": false,
+        "printBlankPages": true,
+        "layers": "visiblePrintable",
+        "nonPrinting": false,
+        "guidesOn": false,
+        "paperSize": "",
+        "paperWidth": "",
+        "paperHeight": "",
+        "paperOffset": "0 pt",
+        "paperGap": "0 pt",
+        "paperTransverse": false,
+        "orientation": "auto",
+        "position": "center",
         "scaling": "shrinkToFit",
+        "scaleWidth": 100,
+        "scaleHeight": 100,
+        "constrain": true,
+        "tile": "off",
+        "overlap": "0 pt",
+        "thumbnails": false,
+        "perSheet": "4",
         "duplex": "default",
+    });
+    // An object of its own: with every field in one, `json!` passes the compiler's recursion limit.
+    let output = json!({
         "bleed": false,
+        "slug": false,
         "marksCrop": false,
         "marksBleed": false,
+        "marksRegistration": false,
+        "marksColorBars": false,
         "marksPageInfo": false,
+        "marksType": "default",
         "marksWeight": "0.25 pt",
         "marksOffset": "6 pt",
         "standard": "none",
         "flatten": "",
+        "separationsOutput": "plates",
+        "plateResolution": DEFAULT_PRINT_PLATE_RESOLUTION,
+        "screening": "default",
+        "inks": [],
+        "flip": "none",
+        "negative": false,
+        "simulateOverprint": false,
         "compressImages": false,
         "sendData": "all",
         "outputResolution": DEFAULT_PRINT_OUTPUT_RESOLUTION,
@@ -142,7 +185,11 @@ pub(super) fn defaults() -> Value {
         "bitmapResolution": DEFAULT_PRINT_BITMAP_RESOLUTION,
         "splitJobs": false,
         "pagesPerJob": parts::PAGES,
-    })
+    });
+    if let (Some(fields), Value::Object(output)) = (fields.as_object_mut(), output) {
+        fields.extend(output);
+    }
+    fields
 }
 
 /// A draft for the active document: its stored print settings over the defaults, on the printer and
@@ -154,7 +201,9 @@ pub(crate) fn draft(app: &mut DesignApp, given: Value) -> Dialog {
     d.fields.insert(DOCUMENT.into(), crate::object_style_dialog::document_key(app));
     // The printer's name is checked once the spooler has listed its queues.
     d.fields.insert("printer".into(), json!(app.ui.print_printer));
+    super::marks_bleed::open(&mut d, app.session.active().map(|st| &*st.doc));
     settings::recall(app, &mut d);
+    general::note_current_page(app, &mut d);
     if let Some(spec) = section(&app.ui.print_section).filter(|spec| (spec.shown)(app, &d)) {
         d.fields.insert("section".into(), json!(spec.id));
     }
@@ -243,7 +292,7 @@ pub(super) fn leave_printer(d: &mut Dialog) {
 
 /// Drops what belongs to the printer the draft leaves: its paper, its options and its driver settings.
 fn forget_printer(d: &mut Dialog) {
-    d.fields.remove("media");
+    setup::forget_media(d);
     d.fields.remove("driverOptions");
     #[cfg(windows)]
     d.forget_printer_driver();
@@ -304,6 +353,7 @@ pub(crate) fn print_seed(d: &mut Dialog, params: &Value) {
 fn job_params(app: &DesignApp, d: &Dialog) -> Value {
     let mut params = print_params(d);
     params["pageNumbering"] = page_numbering_param(app);
+    general::add_view_guides(app, d, &mut params);
     params
 }
 
@@ -329,10 +379,10 @@ fn refuse(app: &mut DesignApp, mut d: Dialog, spec: Option<&SectionSpec>, why: S
     Err(why)
 }
 
-/// The section whose parameter the refusal `why` is about: commands name it in backquotes before any
-/// value, which could itself read like a parameter. `None` when it names none.
+/// The section whose parameter, or a member of it, the refusal `why` is about: commands name it in
+/// backquotes before any value, which could itself read like a parameter. `None` when it names none.
 fn named_section(why: &str) -> Option<&'static SectionSpec> {
-    let key = why.split('`').nth(1)?;
+    let key = why.split('`').nth(1)?.split('.').next()?;
     PRINT_SECTIONS.iter().find(|spec| spec.keys.contains(&key))
 }
 
@@ -344,7 +394,10 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     if let Err(why) = same_document(app, &d) {
         return refuse(app, d, None, why);
     }
-    if let Some((spec, why)) = refusal(&d).or_else(|| general::missing_layout(app, &d).map(|why| (&general::SECTION, why))) {
+    if let Some((spec, why)) = refusal(&d) {
+        return refuse(app, d, Some(spec), why);
+    }
+    if let Some((spec, why)) = PRINT_SECTIONS.iter().find_map(|spec| (spec.verify)(app, &d).map(|why| (spec, why))) {
         return refuse(app, d, Some(spec), why);
     }
     let params = job_params(app, &d);

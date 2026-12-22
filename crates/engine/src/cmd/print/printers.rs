@@ -12,13 +12,13 @@ pub(super) fn printers() -> Value {
     json!({"printers": names, "default": default})
 }
 
-/// The paper sizes the queue `printer` offers, by their CUPS key.
+/// The paper sizes the queue `printer` offers, by their CUPS key, with their sides in points.
 #[cfg(unix)]
 pub(super) fn printer_media(_s: &mut Session, p: &Value) -> Result<Value> {
     let printer = str_param(p, "printer").ok_or_else(|| bad("file.printerMedia", "choose a printer"))?;
     let catalog = craft_print::cups::media_catalog(printer);
     Ok(
-        json!({"sizes": catalog.sizes.iter().map(|size| json!({"key": size.key, "label": size.label})).collect::<Vec<_>>(), "default": catalog.default}),
+        json!({"sizes": catalog.sizes.iter().map(|size| json!({"key": size.key, "label": size.label, "width": size.width, "height": size.height})).collect::<Vec<_>>(), "default": catalog.default}),
     )
 }
 
