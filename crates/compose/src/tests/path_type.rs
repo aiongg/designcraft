@@ -5,7 +5,7 @@ use designcraft_doc::PathType;
 use designcraft_geom::{PathData, SubPath};
 
 /// `text` on the polyline `corners` of a document of `revision`.
-fn on_path(text: &str, para: ParaAttrs, corners: &[Point], closed: bool, brackets: PathType, revision: u32) -> (Document, StoryId, ItemId) {
+pub(super) fn on_path(text: &str, para: ParaAttrs, corners: &[Point], closed: bool, brackets: PathType, revision: u32) -> (Document, StoryId, ItemId) {
     let (mut d, sid, id) = doc_with(text, Rect::new(0.0, 0.0, 200.0, 100.0), para);
     d.settings.composition_revision = revision;
     put_on_path(&mut d, id, corners, closed, brackets);
@@ -19,7 +19,7 @@ fn put_on_path(d: &mut Document, id: ItemId, corners: &[Point], closed: bool, br
     it.text_frame_mut().unwrap().options.path = Some(brackets);
 }
 
-fn line_of(length: f64) -> [Point; 2] {
+pub(super) fn line_of(length: f64) -> [Point; 2] {
     [Point::ZERO, Point::new(length, 0.0)]
 }
 
@@ -63,16 +63,16 @@ fn covered(length: f64, wraps: bool, start: f64, end: Option<f64>) -> Vec<(f64, 
 }
 
 /// Numbers from a fixed seed (xorshift).
-struct Numbers(u64);
+pub(super) struct Numbers(pub(super) u64);
 
 impl Numbers {
-    fn below(&mut self, n: u64) -> u64 {
+    pub(super) fn below(&mut self, n: u64) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0 % n
     }
-    fn up_to(&mut self, max: f64) -> f64 {
+    pub(super) fn up_to(&mut self, max: f64) -> f64 {
         self.below(1_000_001) as f64 / 1e6 * max
     }
 }

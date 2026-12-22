@@ -287,7 +287,7 @@ impl PathTextMap {
     }
 
     /// [`Self::place`] for glyph `g` of the line, which is carried whole.
-    fn place_glyph(&self, g: &PlacedGlyph) -> Option<Affine> {
+    pub(crate) fn place_glyph(&self, g: &PlacedGlyph) -> Option<Affine> {
         let centre = g.x + g.adv / 2.0;
         let letter = self.letters.as_ref().and_then(|letters| letters.of_glyph(g));
         self.placed(letter.map_or((centre, 0.0), |l| self.foot(l, centre)))

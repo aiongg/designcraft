@@ -1,0 +1,224 @@
+//! How letters stand on a path: the effects, the side of the stroke and the spacing.
+
+use super::path_type::{Numbers, line_of, on_path};
+use super::*;
+use designcraft_doc::{PathAlign, PathEffect, PathSide, PathType, Stroke};
+use designcraft_geom::{PathData, Shape as _, SubPath, Vec2, shapes};
+
+const EFFECTS: [PathEffect; 5] = [PathEffect::Rainbow, PathEffect::Skew, PathEffect::Ribbon3d, PathEffect::StairStep, PathEffect::Gravity];
+
+/// An open or closed polyline, or an ellipse.
+fn some_path(rng: &mut Numbers) -> PathData {
+    match rng.below(4) {
+        0 => shapes::ellipse(Rect::new(0.0, 0.0, 120.0 + rng.up_to(200.0), 120.0 + rng.up_to(200.0))),
+        kind => {
+            let corners: Vec<Point> = (0..2 + kind + rng.below(2)).map(|_| Point::new(rng.up_to(400.0), rng.up_to(400.0))).collect();
+            PathData::single(SubPath::polyline(&corners, kind == 1))
+        }
+    }
+}
+
+fn pick<T: Copy>(rng: &mut Numbers, of: &[T]) -> T {
+    of[rng.below(of.len() as u64) as usize]
+}
+
+/// The visible letters of a line, each with its left and right edge.
+fn letters(line: &Line) -> Vec<(&PlacedGlyph, f64, f64)> {
+    line.glyphs.iter().filter(|g| g.visible && g.len > 0 && g.adv > 0.0).map(|g| (g, g.x - g.dx, g.x - g.dx + g.adv)).collect()
+}
+
+fn line_on_path(line: &Line, align: PathAlign) -> f64 {
+    match align {
+        PathAlign::Baseline => line.baseline,
+        PathAlign::Ascender => line.baseline - line.ascent,
+        PathAlign::Descender => line.baseline + line.descent,
+        PathAlign::Center => line.baseline - (line.ascent - line.descent) / 2.0,
+    }
+}
+
+/// Whatever the options, on straight, bent and round paths, flipped or not, in either direction of
+/// writing: the letters stand on the path as their effect says, on the asked side of the stroke, and
+/// read in the direction of the text; the caret and the highlight stand on the letter; a click on a
+/// letter finds it. Without any option a letter turns with the path about its middle.
+#[test]
+fn letters_carets_highlights_and_hits_agree_under_every_option() {
+    let mut rng = Numbers(0x9E37_79B9_7F4A_7C15);
+    let (mut leftwards, mut right_to_left, mut spaced) = (0, 0, 0);
+    for case in 0..300 {
+        let rtl = rng.below(4) == 0;
+        let text = if rtl { "\u{5E9}\u{5DC}\u{5D5}\u{5DD} \u{5E2}\u{5D5}\u{5DC}\u{5DD}" } else { "Will a mole map nine ink jam lines?" };
+        let mut para = ParaAttrs::default();
+        if rtl {
+            para.direction = Some(designcraft_doc::TextDirection::RightToLeft);
+            para.align = Some(Align::Right);
+        } else if rng.below(4) == 0 {
+            (para.drop_cap_lines, para.drop_cap_chars) = (Some(2), Some(1));
+        }
+        let (mut d, sid, id) = doc_with(text, Rect::new(0.0, 0.0, 200.0, 100.0), para);
+        d.settings.composition_revision = 1 + rng.below(3).min(1) as u32;
+        let stroke = pick(&mut rng, &[0.0, 1.0, 24.0]);
+        let options = PathType {
+            flip: rng.below(2) == 1,
+            align: pick(&mut rng, &[PathAlign::Baseline, PathAlign::Ascender, PathAlign::Descender, PathAlign::Center]),
+            to_path: pick(&mut rng, &[PathSide::Top, PathSide::Center, PathSide::Bottom]),
+            spacing: pick(&mut rng, &[0.0, 0.0, 2.0, PathType::MAX_SPACING]),
+            ..Default::default()
+        };
+        let it = d.item_mut(id).unwrap();
+        it.shape = designcraft_doc::Shape::Path;
+        it.path = some_path(&mut rng);
+        it.stroke = Stroke { weight: stroke, ..Default::default() };
+        it.text_frame_mut().unwrap().options.path = Some(options.clone());
+        let it = d.item(id).unwrap();
+        let path = it.path.to_bezpath();
+        let middle = path.bounding_box().center();
+        let warp = d.path_type_warp(it, &options);
+        let cs = compose_story(&d, sid, &ComposeOptions::default());
+        let ft = &cs.frames[0];
+        let Some(line) = ft.lines.first() else { continue };
+        let on = line_on_path(line, options.align);
+        let (top, bottom) = (line.baseline - line.ascent, line.baseline + line.descent);
+        right_to_left += usize::from(letters(line).iter().any(|(g, ..)| g.rtl));
+        spaced += usize::from(options.spacing > 0.0);
+
+        let plain = PathTextMap::on_path(&path, &PathType { to_path: PathSide::Center, spacing: 0.0, ..options.clone() }, stroke, ft);
+        for (g, x0, _) in letters(line) {
+            let centre = g.x + g.adv / 2.0;
+            let (q, a) = warp.at(centre).unwrap();
+            let turned = Affine::translate(q.to_vec2()) * Affine::rotate(a) * Affine::translate((-centre, -on));
+            assert_eq!(plain.place_glyph(g).unwrap().as_coeffs(), turned.as_coeffs(), "case {case}");
+            let (q, a) = warp.at(x0).unwrap();
+            let caret = q + Vec2::new(-a.sin(), a.cos()) * (top - on);
+            assert!(plain.to_path(Point::new(x0, top)).distance(caret) < 1e-9, "case {case}");
+            let hit = plain.to_line(caret);
+            assert!(warp.is_closed() || (hit.x - warp.nearest(caret)).abs() < 1e-9, "case {case}: {hit:?}");
+        }
+
+        // Where the letters are and which way the text runs there, with spacing.
+        let turning = PathTextMap::on_path(&path, &PathType { to_path: PathSide::Center, ..options.clone() }, stroke, ft);
+        for effect in EFFECTS {
+            let options = PathType { effect, ..options.clone() };
+            let stairs = effect == PathEffect::StairStep;
+            let map = PathTextMap::on_path(&path, &options, stroke, ft);
+            for (g, x0, x1) in letters(line) {
+                let what = format!("case {case}, byte {}, stroke {stroke}: {options:?}", g.byte);
+                let centre = g.x + g.adv / 2.0;
+                let m = map.place_glyph(g).unwrap();
+                let foot = Point::new(if stairs { x0 } else { centre }, on);
+                let landed = m * foot;
+                let (across, up) = (m * (foot + Vec2::new(1.0, 0.0)) - landed, m * (foot - Vec2::new(0.0, 1.0)) - landed);
+                let rest = if options.spacing == 0.0 {
+                    warp.at(foot.x).map(|(q, a)| (q, Vec2::new(a.cos(), a.sin())))
+                } else {
+                    // Stair Step's letters rest on another point than the turned ones.
+                    turning.place_glyph(g).filter(|_| !stairs).map(|t| (t * foot, t * (foot + Vec2::new(1.0, 0.0)) - t * foot))
+                };
+                if let Some((q, along)) = rest {
+                    leftwards += usize::from(along.x < -0.1);
+                    let side = Vec2::new(along.y, -along.x);
+                    let lift = landed - q;
+                    let (weight, towards) = match options.to_path {
+                        PathSide::Top => (stroke / 2.0, 1.0),
+                        PathSide::Center => (0.0, 1.0),
+                        PathSide::Bottom => (stroke / 2.0, -1.0),
+                    };
+                    assert!((lift.hypot() - weight).abs() < 1e-6 && lift.dot(along).abs() < 1e-6, "{what}: off the path by {lift:?}");
+                    assert!(lift.dot(up) * towards >= -1e-4, "{what}: {lift:?} is on the other side");
+                    if effect != PathEffect::Gravity {
+                        assert!(across.dot(along) > -1e-5 && up.dot(side) > -1e-5, "{what}: reads the other way");
+                    }
+                    let gentle = along.x.abs() > 0.18;
+                    let stands = match effect {
+                        PathEffect::Rainbow => (across - along).hypot() < 1e-9,
+                        PathEffect::Skew => up.x.abs() < 1e-9 && (!gentle || across.cross(along).abs() < 1e-6),
+                        PathEffect::Ribbon3d => across.y.abs() < 1e-9 && (!gentle || up.dot(along).abs() < 1e-6),
+                        PathEffect::StairStep => up.x.abs() < 1e-9 && across.y.abs() < 1e-9,
+                        PathEffect::Gravity => up.cross(q - middle).abs() < 1e-4,
+                    };
+                    assert!(stands, "{what}: across {across:?}, up {up:?} where the path runs {along:?}");
+                }
+
+                for y in [top, bottom] {
+                    let p = Point::new(centre, y);
+                    assert!(map.to_path(p).distance(m * p) < 1e-6, "{what}: the line is not on its letter");
+                    let caret = Point::new(if g.rtl { x1 } else { x0 }, y);
+                    assert!(!stairs || map.to_path(caret).distance(m * caret) < 1e-6, "{what}: the caret stands on another step");
+                }
+                if stairs {
+                    let band = map.band((x0, x1), (top, bottom));
+                    let step = [(x0, top), (x1, top), (x1, bottom), (x0, bottom)].map(|(x, y)| m * Point::new(x, y));
+                    assert!(band.len() == 1 && band[0].iter().zip(step).all(|(a, b)| a.distance(b) < 1e-6), "{what}: {band:?}, not {step:?}");
+                }
+                let default = effect == PathEffect::Rainbow && options.spacing == 0.0 && (stroke == 0.0 || options.to_path == PathSide::Center);
+                let hit = map.to_line(m * Point::new(centre, (top + bottom) / 2.0)).x;
+                assert!(default || (x0 - 1e-6..=x1 + 1e-6).contains(&hit), "{what}: a click on {x0}..{x1} finds {hit}");
+            }
+        }
+    }
+    assert!(leftwards > 100 && right_to_left > 10 && spaced > 10, "{leftwards} leftwards, {right_to_left} right to left, {spaced} spaced");
+}
+
+/// Spacing closes one gap at a corner, the letters keep their order and those on the straight parts
+/// their distances. The end the paragraph is set to stays where it is. On a straight line it does
+/// nothing.
+#[test]
+fn spacing_closes_letters_up_at_a_corner_only() {
+    let text = "n ".repeat(24);
+    let bent = [Point::ZERO, Point::new(150.0, 0.0), Point::new(150.0, 150.0)];
+    // How far along the path each letter stands.
+    let places = |corners: &[Point], align: Align, spacing: f64| -> Vec<f64> {
+        let para = ParaAttrs { align: Some(align), ..Default::default() };
+        let (d, sid, id) = on_path(&text, para, corners, false, PathType { spacing, ..Default::default() }, 2);
+        let cs = compose_story(&d, sid, &ComposeOptions::default());
+        let ft = &cs.frames[0];
+        let map = PathTextMap::new(d.item(id).unwrap(), ft).unwrap();
+        letters(&ft.lines[0])
+            .iter()
+            .filter(|(g, ..)| text.as_bytes()[g.byte] == b'n')
+            .map(|(g, ..)| map.place_glyph(g).unwrap() * Point::new(g.x + g.adv / 2.0, ft.lines[0].baseline))
+            .map(|p| p.x + p.y)
+            .collect()
+    };
+    let same = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
+    let gaps = |places: &[f64]| places.windows(2).map(|p| p[1] - p[0]).collect::<Vec<_>>();
+    for align in [Align::Left, Align::Center, Align::Right] {
+        let loose = places(&bent, align, 0.0);
+        let n = loose.len() - 1;
+        assert!(loose[0] < 140.0 && loose[n] > 160.0, "{align:?}: no letters on one side of the corner");
+        let mut before = 0.0;
+        for spacing in [0.5, 6.0, PathType::MAX_SPACING] {
+            let close = places(&bent, align, spacing);
+            let closed: Vec<f64> = gaps(&loose).iter().zip(gaps(&close)).map(|(a, b)| a - b).collect();
+            assert_eq!(closed.iter().filter(|by| by.abs() > 1e-6).count(), 1, "{align:?}, {spacing}: {closed:?}");
+            assert!(gaps(&close).iter().all(|gap| *gap > 0.0), "{align:?}, {spacing}: letters change places");
+            let by: f64 = closed.iter().sum();
+            assert!(by >= before && by > 0.0 && by <= spacing + 1e-6, "{align:?}, {spacing}: {by}");
+            before = by;
+            assert!(close[0] >= loose[0] - 1e-6 && close[n] <= loose[n] + 1e-6, "{align:?}, {spacing}");
+            assert!(align != Align::Left || (close[0] - loose[0]).abs() < 1e-6, "{spacing}: the start moved");
+            assert!(align != Align::Right || (close[n] - loose[n]).abs() < 1e-6, "{spacing}: the end moved");
+        }
+    }
+    let straight = |spacing: f64| places(&line_of(400.0), Align::Left, spacing);
+    assert!(same(&straight(0.0), &straight(PathType::MAX_SPACING)));
+}
+
+/// An accent set on a letter goes with it to its step.
+#[test]
+fn an_accent_stays_with_its_letter_on_the_steps() {
+    // No font has these pairs as one glyph.
+    let text = "m\u{302}m\u{302}m\u{302}m";
+    let slope = [Point::ZERO, Point::new(120.0, 120.0)];
+    let (d, sid, id) = on_path(text, ParaAttrs::default(), &slope, false, PathType { effect: PathEffect::StairStep, ..Default::default() }, 2);
+    let cs = compose_story(&d, sid, &ComposeOptions::default());
+    let ft = &cs.frames[0];
+    let map = PathTextMap::new(d.item(id).unwrap(), ft).unwrap();
+    let step = |g: &PlacedGlyph| map.place_glyph(g).unwrap().translation();
+    let glyphs = &ft.lines[0].glyphs;
+    let accents: Vec<&PlacedGlyph> = glyphs.iter().filter(|g| g.visible && g.adv == 0.0).collect();
+    assert!(!accents.is_empty());
+    for accent in accents {
+        let letter = glyphs.iter().filter(|g| g.adv > 0.0 && g.byte <= accent.byte).max_by_key(|g| g.byte).unwrap();
+        assert!((step(accent) - step(letter)).hypot() < 1e-9, "the accent at {} stands at {:?}, not {:?}", accent.byte, step(accent), step(letter));
+    }
+}

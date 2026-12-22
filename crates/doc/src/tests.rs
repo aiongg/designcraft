@@ -1082,3 +1082,18 @@ fn ancestor_locked_ignores_the_items_own_lock() {
     assert!(d.ancestor_locked(f) && d.is_locked(f));
     assert!(!d.ancestor_locked(g), "a top-level item has no ancestors");
 }
+
+/// Options of type on a path that this version doesn't know or that are out of range don't keep a
+/// document from opening, and a document without any is written as before there were any.
+#[test]
+fn unreadable_options_of_type_on_a_path_read_as_the_default() {
+    let read = |v: serde_json::Value| serde_json::from_value::<PathType>(v).unwrap();
+    let kept = PathType { start: 5.0, flip: true, ..Default::default() };
+    let bad = read(serde_json::json!({"start": 5.0, "flip": true, "effect": "twirl", "toPath": 3, "spacing": "wide"}));
+    assert_eq!(bad, kept);
+    assert_eq!(read(serde_json::json!({"spacing": 1e6})).spacing, PathType::MAX_SPACING);
+    let written = serde_json::to_value(&kept).unwrap();
+    assert!(["effect", "toPath", "spacing"].iter().all(|key| written.get(key).is_none()), "{written}");
+    let set = PathType { effect: PathEffect::Ribbon3d, to_path: PathSide::Bottom, spacing: 5.0, ..kept };
+    assert_eq!(read(serde_json::to_value(&set).unwrap()), set);
+}
