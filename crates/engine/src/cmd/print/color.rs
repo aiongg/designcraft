@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use designcraft_color::cms::{self, ProfileKind};
 use designcraft_doc::Document;
-use designcraft_pdf::{ColorConversion, DOCUMENT_CMYK, OutputSettings, Standard};
+use designcraft_pdf::{ColorConversion, Compatibility, DOCUMENT_CMYK, OutputSettings, PdfOptions, Standard};
 use serde_json::{Map, Value, json};
 
 use super::bool_opt;
@@ -33,7 +33,8 @@ const IDLE_DESTINATION: &str = "`output.destination` has no effect without `outp
 /// The job warning for grey pages.
 const GRAY_PAGES: &str = "Composite Gray prints each page as an image, placed graphics included.";
 
-/// The warning for plates of pages that a transparency flattener goes over first.
+/// The warning for plates of pages whose transparent areas become RGB pictures first. An export that blends in CMYK is
+/// flattened in its inks instead: spot inks stay on their plates, and the flattener reports on overprint itself.
 pub(crate) const FLATTENED_INKS: &str =
     "The transparency flattener makes pictures of transparent areas: spot inks in them print as process colors, and overprinting there is lost.";
 
@@ -142,8 +143,10 @@ pub(crate) struct ColorPlan {
     all_spots: Option<bool>,
     /// The pages are made from plates, so the PDF keeps its inks and overprint until then.
     from_plates: bool,
-    /// Transparent areas of those pages become RGB pictures before their plates are made.
-    loses_inks: bool,
+    /// The job has a flattener preset or settings.
+    flattens: bool,
+    /// Spreads with a flattening of their own are printed as the others.
+    ignores_spreads: bool,
     /// The proof printed instead of the document.
     pub(crate) proof: Option<PrintProof>,
 }
@@ -236,9 +239,6 @@ impl ColorPlan {
             super::separation::check_keeps_inks(id, p, mode)?;
         }
         let from_plates = mixes || proof.as_ref().is_some_and(PrintProof::keeps_inks);
-        // PDF/X-1a is flattened in its inks.
-        let flattened = p.get("flatten").is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)));
-        let loses_inks = from_plates && flattened && str_param(p, "standard").and_then(Standard::parse) != Some(Standard::PdfX1a);
         Ok(Self {
             mode,
             handling,
@@ -249,7 +249,8 @@ impl ColorPlan {
             idle_destination: output.destination && !output.converts,
             all_spots,
             from_plates,
-            loses_inks,
+            flattens: p.get("flatten").is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false))),
+            ignores_spreads: p.get("ignoreSpreadOverrides") == Some(&Value::Bool(true)),
             proof,
         })
     }
@@ -307,11 +308,16 @@ impl ColorPlan {
         if self.mode == ColorMode::Gray {
             out.push(GRAY_PAGES);
         }
-        if self.loses_inks {
-            out.push(FLATTENED_INKS);
-        }
         out.extend(self.idle_destination());
         out
+    }
+
+    /// The warning when transparent areas of the pages of `doc`, exported with `opts`, are RGB pictures before their plates
+    /// are made.
+    pub(crate) fn lost_inks(&self, doc: &Document, opts: &PdfOptions) -> Option<&'static str> {
+        let flattened =
+            || self.flattens || opts.version() == Compatibility::Pdf13 || !crate::flattener::job(doc, None, self.ignores_spreads).job.is_empty();
+        (self.from_plates && !designcraft_pdf::print_color(doc, opts) && flattened()).then_some(FLATTENED_INKS)
     }
 
     /// The warning for an `output.destination` that nothing converts into, printed or not.

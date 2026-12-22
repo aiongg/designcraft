@@ -480,6 +480,7 @@ fn warnings(cx: &SummaryCx<'_>) -> Vec<String> {
 /// The warnings that aren't about the paper.
 fn job_warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
     let mut out = cx.colors.warnings();
+    out.extend(cx.colors.lost_inks(cx.doc, cx.opts));
     // Already read without a refusal when the jobs were made.
     out.extend(selection::plate_warnings(cx.params, cx.opts).unwrap_or_default());
     let without = |bleed: &[f64; 4]| bleed.iter().all(|side| *side <= 0.0);

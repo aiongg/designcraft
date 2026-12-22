@@ -924,7 +924,7 @@ fn write_report(
         let opened = super::pdf_job::as_opened(&exported, &opts);
         let plates = for_plates(opts.clone());
         let mut r = print_pdf_with(&opened, cache, &plates, &flattening.job, progress, should_cancel)?;
-        if !flattening.job.is_empty() {
+        if !flattening.job.is_empty() && !designcraft_pdf::print_color(&opened, &plates) {
             r.warnings.push(crate::cmd::print::color::FLATTENED_INKS.into());
         }
         progress(designcraft_pdf::ExportProgress::phase("rasterizing"));
