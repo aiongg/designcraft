@@ -337,15 +337,17 @@ fn a_gradient_runs_down_upright_letters_on_screen_and_in_pdf() {
         let p = pdf.data()[y * pdf.width() as usize + x];
         [p.r, p.g, p.b, p.a].map(|c| c + (255 - p.a))
     };
-    // The red less the blue of each row's ink, down the column.
+    // The red less the blue of each row's ink, down the column. The paper that shows through a letter's edge lightens red,
+    // green and blue alike, so dividing by how far green is from white gives the ink's own colour there too.
     let down = |at: &dyn Fn(usize, usize) -> [u8; 4]| -> Vec<i32> {
-        let ink = |y: usize| (0..60).map(|x| at(x, y)).filter(|p| p[1] < 60).map(|p| i32::from(p[0]) - i32::from(p[2])).max();
+        let own = |[r, g, b, _]: [u8; 4]| (i32::from(r) - i32::from(b)) * 255 / (255 - i32::from(g));
+        let ink = |y: usize| (0..60).map(|x| at(x, y)).filter(|p| p[1] < 60).map(own).max();
         (0..300).filter_map(ink).collect()
     };
     for (what, rows) in [("screen", down(&on_screen)), ("pdf", down(&in_pdf))] {
         let (first, last) = (rows.first().copied().unwrap_or(0), rows.last().copied().unwrap_or(0));
         assert!(first > 150 && last < -150, "{what}: red less blue {first} at the top, {last} at the bottom");
-        assert!(rows.windows(2).all(|w| w[1] < w[0] + 40), "{what}: one run down the column: {rows:?}");
+        assert!(rows.windows(2).all(|w| w[1] < w[0] + 10), "{what}: one run down the column: {rows:?}");
     }
 }
 

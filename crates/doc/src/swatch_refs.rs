@@ -10,10 +10,11 @@ use designcraft_color::{Swatch, SwatchClass, SwatchValue};
 
 use crate::attrs::{CharAttrs, ParaAttrs};
 use crate::item::{Fill, Item, Stroke, TextFrameOptions};
+use crate::notes::NoteRule;
 use crate::story::Story;
 use crate::styles::{AltFillsAttrs, AltStrokesAttrs, CellStrokeAttrs};
 use crate::table::{AltFills, AltStrokes, Cell, CellStroke, DiagonalLines, Table, TableOptions};
-use crate::{Document, ItemId, NewObjectColors, NoteRule, StyleKind, Styles};
+use crate::{Document, ItemId, NewObjectColors, StyleKind, Styles};
 
 /// The paragraph and character styles a paste or copy from another document brought in, by name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

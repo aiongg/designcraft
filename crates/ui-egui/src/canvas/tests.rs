@@ -3035,6 +3035,32 @@ fn esc_that_closes_a_dialog_keeps_the_type_tool_and_its_text_selection() {
     assert_eq!(h.state().session.tool_id(), "selection");
 }
 
+/// Escape reaches the tool through the canvas while that has the focus, and through the window while nothing has.
+#[test]
+fn esc_empties_a_loaded_eyedropper_before_it_leaves_the_tool() {
+    for focused in [true, false] {
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let id = app.run("frame.create", json!({"rect": [72, 72, 200, 200]})).unwrap()["id"].clone();
+        app.run("selection.set", json!({"ids": [id]})).unwrap();
+        app.select_tool("eyedropper");
+        app.run("eyedropper.pickUp", json!({"from": id, "apply": false})).unwrap();
+        let mut h = harness(app);
+        let esc = |h: &mut Harness<'_, DesignApp>| {
+            let canvas = h.ctx.memory(|m| m.focused()).expect("the canvas takes the focus nothing else has");
+            if !focused {
+                h.ctx.memory_mut(|m| m.surrender_focus(canvas));
+            }
+            h.key_press(egui::Key::Escape);
+            h.run_steps(3);
+            let session = &h.state().session;
+            (session.tool_id().to_owned(), session.eyedropper_load().is_some(), session.doc().unwrap().selection.items.len())
+        };
+        assert_eq!(esc(&mut h), ("eyedropper".to_owned(), false, 1), "canvas focused: {focused}");
+        assert_eq!(esc(&mut h).0, "selection", "canvas focused: {focused}");
+    }
+}
+
 #[test]
 fn slow_clicks_do_not_add_up() {
     let (mut h, id) = typing("One two. Three four!");
