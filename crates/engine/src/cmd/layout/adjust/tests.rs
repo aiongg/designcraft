@@ -1,8 +1,11 @@
-use designcraft_doc::{AssetId, Content, Fill, Fitting, Graphic, Item, ItemId, LayerId, StoryId};
+use std::sync::Arc;
+
+use designcraft_doc::{AssetId, Content, Fill, Fitting, Graphic, Item, ItemId, LayerId, LayoutAdjustment, Page, PageId, PageSide, Spread, StoryId};
 use designcraft_geom::{Affine, PathData, Point, Rect, SubPath, Vec2, shapes};
 use serde_json::{Value, json};
 
 use super::place::{overlaps, visible_extent};
+use super::{AdjustMode, AdjustOptions, LayoutSnapshot, adjust_layout};
 use crate::Session;
 
 fn open(params: Value) -> Session {
@@ -1209,6 +1212,113 @@ fn a_picture_over_the_spread_goes_on_filling_it_when_the_binding_turns() {
     for (id, r) in ids.into_iter().zip(rects) {
         near_rect(bounds(&s, id), Rect::new(r[0], r[1], r[2], r[3]));
     }
+}
+
+/// Document Setup splits facing pages: a picture over both, bleed and all, fills the page it goes with.
+#[test]
+fn a_picture_over_the_spread_fills_its_page_when_the_pages_part() {
+    let mut s = spread_of_two(json!(36));
+    s.execute("layout.documentSetup", &json!({"bleed": 9})).unwrap();
+    let id = frame_on(&mut s, 1, [-9.0, -9.0, 1209.0, 809.0]);
+    s.execute("layout.documentSetup", &json!({"facingPages": false, "adjustLayout": true})).unwrap();
+    let on = s.doc().unwrap().doc.spreads.iter().find(|sp| sp.items.iter().any(|it| it.id == id)).unwrap().clone();
+    assert_eq!(on.pages.len(), 1);
+    near_rect(bounds(&s, id), Rect::new(on.pages[0].x - 9.0, -9.0, on.pages[0].x + 609.0, 809.0));
+}
+
+/// Runs of 2 to 4 pages, split after each page or not at all, in the same order or the other one,
+/// with and without a page that joins the last part. In each run another page is so wide that it has
+/// the centre, so the object goes with every part in turn.
+#[test]
+fn a_picture_over_a_run_of_pages_fills_the_part_its_page_is_in() {
+    const INSIDE: f64 = 4.0;
+    const OUTSIDE: f64 = 9.0;
+    for (n, own) in (2..=4usize).flat_map(|n| (0..n).map(move |own| (n, own))) {
+        let mut s = open(json!({"pages": n + 1, "facingPages": true, "width": 600, "height": 800, "margins": 36}));
+        s.edit(|d, _| {
+            d.settings.bleed = [0.0, 0.0, INSIDE, OUTSIDE];
+            let mut pages: Vec<Page> = d.spreads.iter().flat_map(|sp| sp.pages.iter().cloned()).collect();
+            for (i, p) in pages.iter_mut().enumerate() {
+                p.width = if i == own { 1000.0 } else { 300.0 + 10.0 * i as f64 };
+            }
+            let extra = side_by_side(&d.spreads[0], pages.split_off(n));
+            d.spreads = vec![Arc::new(side_by_side(&d.spreads[0], pages)), Arc::new(extra)];
+            Ok(())
+        })
+        .unwrap();
+        let run: Vec<PageId> = s.doc().unwrap().doc.spreads[0].pages.iter().map(|p| p.id).collect();
+        let end = s.doc().unwrap().doc.spreads[0].bounds().x1;
+        // Into the bleed or not, on the line or a hair inside it.
+        let objects = [(false, 0.0), (false, 0.008), (true, 0.0), (true, 0.008)].map(|(bleeds, off)| {
+            let by = if bleeds { OUTSIDE } else { 0.0 };
+            (bleeds, off, frame_on(&mut s, 0, [off - by, 0.0, end + by - off, 800.0]))
+        });
+        for case in 0..n * 8 {
+            let (cut, turned, joined, allow_resize) = (case / 8 + 1, case & 1 != 0, case & 2 != 0, case & 4 != 0);
+            if cut == n && !turned {
+                // Whole and in order: nothing happened to the run.
+                continue;
+            }
+            let mut d = (*s.doc().unwrap().doc).clone();
+            let before = LayoutSnapshot::take(&d, AdjustMode::Asked);
+            let (whole, extra) = (d.spreads[0].clone(), d.spreads[1].pages.clone());
+            let mut parts: Vec<Vec<Page>> = vec![whole.pages[..cut].to_vec()];
+            if cut < n {
+                parts.push(whole.pages[cut..].to_vec());
+            }
+            if joined {
+                parts.last_mut().unwrap().extend(extra);
+            } else {
+                parts.push(extra);
+            }
+            d.spreads.clear();
+            for mut part in parts {
+                if turned {
+                    part.reverse();
+                }
+                let mut sp = side_by_side(&whole, part);
+                if sp.pages.iter().any(|p| p.id == run[own]) {
+                    sp.items = whole.items.clone();
+                }
+                d.spreads.push(Arc::new(sp));
+            }
+            adjust_layout("test", &mut d, &before, &AdjustOptions::from(&LayoutAdjustment { allow_resize, ..Default::default() })).unwrap();
+            let sp = d.spreads.iter().find(|sp| sp.pages.iter().any(|p| p.id == run[own])).unwrap();
+            let kept: Vec<usize> = (0..sp.pages.len()).filter(|&i| run.contains(&sp.pages[i].id)).collect();
+            let (first, last) = (kept[0], kept[kept.len() - 1]);
+            for (bleeds, off, id) in objects {
+                let low = if !bleeds || first > 0 {
+                    0.0
+                } else if sp.pages.len() > 1 {
+                    OUTSIDE
+                } else {
+                    INSIDE
+                };
+                let high = if bleeds && last == sp.pages.len() - 1 { OUTSIDE } else { 0.0 };
+                let lo = sp.pages[first].x - low + off;
+                let hi = sp.pages[last].x + sp.pages[last].width + high - off;
+                let overhang = if bleeds { OUTSIDE - off } else { -off };
+                let hi = if allow_resize { hi } else { lo + end + 2.0 * overhang };
+                let b = d.item(id).unwrap().bounds();
+                assert!(
+                    (b.x0 - lo).abs() < 1e-6 && (b.x1 - hi).abs() < 1e-6,
+                    "{n} pages, the object's {own}, split after {cut}, turned {turned}, joined {joined}, may resize {allow_resize}, bleeds {bleeds}, {off} off: {b:?}, not {lo}..{hi}"
+                );
+            }
+        }
+    }
+}
+
+/// A spread like `sp` of `pages` from left to right, without objects. The first page is a left one,
+/// unless it is alone.
+fn side_by_side(sp: &Spread, mut pages: Vec<Page>) -> Spread {
+    let (alone, mut x) = (pages.len() == 1, 0.0);
+    for (i, p) in pages.iter_mut().enumerate() {
+        p.side = if i == 0 && !alone { PageSide::Left } else { PageSide::Right };
+        p.move_to(x);
+        x += p.width;
+    }
+    Spread { pages, items: Default::default(), ..sp.clone() }
 }
 
 /// An imported spread can keep a gap between its pages; a resize closes it. The stroke reaches the

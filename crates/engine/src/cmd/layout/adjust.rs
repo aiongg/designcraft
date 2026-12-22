@@ -252,6 +252,7 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
     let held = Held::new(d, opts.ignore_locks);
     let guides = adjust_guides(d, &before.pages, &pages, opts, &mut report);
     let spreads = by_spread(&before.pages);
+    let spreads_now = by_spread(&after);
     let mut frames: BTreeMap<StoryId, Vec<(ItemId, f64)>> = BTreeMap::new();
     // The objects placed, with the page and bounds each had.
     let mut placed_from: HashMap<ItemId, (PageId, Rect)> = HashMap::new();
@@ -282,7 +283,8 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
             let from = it.bounds() - carried;
             let neighbours = spreads.get(&page.old.spread).map(Vec::as_slice).unwrap_or_default();
             let edges = [(from.x0, Side::Low), (from.x1, Side::High)].map(|(x, side)| page_under(x, side, page, neighbours, &pages));
-            let refill = refilled(from, page, neighbours, &pages);
+            let beside = spreads_now.get(&page.new.spread).map(Vec::as_slice).unwrap_or_default();
+            let refill = refilled(from, page, neighbours, &pages, beside);
             // A change of any page an edge lies over moves that edge, whichever page has the centre,
             // and so does a page between them that pushes the pages apart.
             let changed = page.changed || edges.iter().any(|p| p.changed) || pushed_apart(from, page, edges, neighbours, &pages) || refill.is_some();
@@ -410,9 +412,10 @@ fn pushed_apart(from: Rect, page: &PageChange<'_>, edges: [&PageChange<'_>; 2], 
         && neighbours.iter().filter(under).any(|p| pages.get(&p.id).is_some_and(|p| p.changed))
 }
 
-/// The left and right edge of an object that filled pages side by side, or them and the bleed
-/// beside them, when those pages now stand in another order: it goes on filling them.
-fn refilled(from: Rect, page: &PageChange<'_>, neighbours: &[&PageBox], pages: &Pages<'_>) -> Option<(f64, f64)> {
+/// The left and right edge of an object that filled a run of pages side by side, or them and the
+/// bleed beside them, when those pages now stand in another order or on more than one spread: it
+/// goes on filling the ones on its own page's spread. `beside` are all the pages of that spread now.
+fn refilled(from: Rect, page: &PageChange<'_>, neighbours: &[&PageBox], pages: &Pages<'_>, beside: &[&PageBox]) -> Option<(f64, f64)> {
     let mut run: Vec<&PageChange<'_>> = neighbours.iter().filter_map(|p| pages.get(&p.id)).collect();
     run.sort_by(|a, b| a.old.bounds.x0.total_cmp(&b.old.bounds.x0));
     let first = run.iter().position(|p| on_page_edge(from.x0, p.old.bounds.x0));
@@ -423,15 +426,24 @@ fn refilled(from: Rect, page: &PageChange<'_>, neighbours: &[&PageBox], pages: &
     let first = if bleeds_low { 0 } else { first? };
     let last = if bleeds_high { run.len() - 1 } else { last? };
     let run = run.get(first..=last)?;
-    if run.iter().any(|p| !p.adjusted || p.new.spread != page.new.spread) || run.iter().map(|p| p.new.bounds.x0).is_sorted() {
+    if run.iter().any(|p| !p.adjusted) {
         return None;
     }
-    let left = run.iter().min_by(|a, b| a.new.bounds.x0.total_cmp(&b.new.bounds.x0))?;
-    let right = run.iter().max_by(|a, b| a.new.bounds.x0.total_cmp(&b.new.bounds.x0))?;
+    let stay: Vec<&PageChange<'_>> = run.iter().copied().filter(|p| p.new.spread == page.new.spread).collect();
+    if stay.len() == run.len() && stay.iter().map(|p| p.new.bounds.x0).is_sorted() {
+        return None;
+    }
+    let left = stay.iter().min_by(|a, b| a.new.bounds.x0.total_cmp(&b.new.bounds.x0))?.new;
+    let right = stay.iter().max_by(|a, b| a.new.bounds.x0.total_cmp(&b.new.bounds.x0))?.new;
     let (old_left, old_right) = (run.first()?.old, run.last()?.old);
-    let lo = if bleeds_low { left.new.bleed.x0 - old_left.bleed.x0 } else { left.new.bounds.x0 - old_left.bounds.x0 };
-    let hi = if bleeds_high { right.new.bleed.x1 - old_right.bleed.x1 } else { right.new.bounds.x1 - old_right.bounds.x1 };
-    Some((from.x0 + lo, from.x1 + hi))
+    // The same holds for the pages as they are now: with another page beyond, the page edge it is.
+    let opens_low = beside.iter().all(|p| p.bounds.x0 >= left.bounds.x0);
+    let opens_high = beside.iter().all(|p| p.bounds.x0 <= right.bounds.x0);
+    let was_lo = if bleeds_low { old_left.bleed.x0 } else { old_left.bounds.x0 };
+    let was_hi = if bleeds_high { old_right.bleed.x1 } else { old_right.bounds.x1 };
+    let lo = if bleeds_low && opens_low { left.bleed.x0 } else { left.bounds.x0 };
+    let hi = if bleeds_high && opens_high { right.bleed.x1 } else { right.bounds.x1 };
+    Some((from.x0 + (lo - was_lo), from.x1 + (hi - was_hi)))
 }
 
 /// The page an edge of an object is over, or the nearest one. Where two pages touch, it is the one
