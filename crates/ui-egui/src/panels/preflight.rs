@@ -1,18 +1,185 @@
-//! Window › Output › Preflight: whether live preflight is on, the issues last found for the active
-//! document, and the page and item each one leads to.
+//! Window › Output › Preflight: whether the active document is checked, with which profile, the
+//! issues last found, and the page and item each one leads to. Also the profile menu, which the
+//! status bar shows too, and the steps that keep a profile in the document.
 
 use craft_behavior::Proposal;
 use craft_theme::ControlSize;
+use craft_ui_widgets::buttons::{Button, IconButton};
 use craft_ui_widgets::choice::Checkbox;
-use craft_ui_widgets::contract::{Bind, Props as _, Show as _};
-use craft_ui_widgets::display::{Elide, Shade, Text};
+use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft_ui_widgets::display::{Divider, Elide, Shade, Text};
+use craft_ui_widgets::menu::{Menu, MenuItem};
+use craft_ui_widgets::primitives::IconSpec;
 use craft_ui_widgets::style::{TypeRole, Variant};
+use designcraft_doc::presets::same_name;
+use designcraft_engine::cmd::preflight::{Resolved, embedded, resolved};
+use designcraft_engine::preflight_profile::{PreflightProfile, RULES};
+use designcraft_engine::presets::{self, Source};
 use serde_json::json;
 
 use super::properties::{block, sub};
 use crate::DesignApp;
 use crate::theme::Tokens;
 use crate::widgets::{FIELD_H, divider};
+
+/// The panel menu's commands.
+pub(crate) const OPTIONS_COMMAND: &str = "app.preflightOptions";
+pub(crate) const PROFILES_COMMAND: &str = "app.defineProfiles";
+pub(crate) const FOR_ALL_COMMAND: &str = "app.preflightForAll";
+
+/// The Preflight panel's own menu rows, which the dock shows on its tab strip.
+pub(crate) fn menu_rows() -> Vec<craft_ui_widgets::menu::PanelRow> {
+    use craft_ui_widgets::menu::PanelRow;
+    [OPTIONS_COMMAND, PROFILES_COMMAND, FOR_ALL_COMMAND].map(|id| PanelRow::Command(craft_keymap::CommandRef::new(id))).into()
+}
+
+/// The definitions of [`menu_rows`]'s commands for the board, labelled in `lang`; the app runs them.
+pub(crate) fn menu_defs(lang: &str) -> Vec<craft_keymap::CommandDef> {
+    use craft_keymap::{CommandDef, CommandKind, CommandRef, Dispatch, Scope};
+    let def = |id, label| CommandDef::new(CommandRef::new(id), crate::i18n::tr(lang, label), Scope::app()).with_dispatch(Dispatch::App);
+    vec![
+        def(OPTIONS_COMMAND, "Preflight Options…"),
+        def(PROFILES_COMMAND, "Define Profiles…"),
+        def(FOR_ALL_COMMAND, "Enable Preflight for All Documents").with_kind(CommandKind::Toggle),
+    ]
+}
+
+/// What the profile menu asks for.
+pub(crate) enum ProfileAsk {
+    Choose(String),
+    Define,
+}
+
+/// The profile menu: a button named "Profile: <name>" that paints `caption`, and the profiles it
+/// opens: the built-ins, the document's own, the user's, then Define Profiles….
+pub(crate) fn profile_menu(app: &DesignApp, ui: &mut egui::Ui, used: &Resolved, caption: &str, salt: &str) -> Option<ProfileAsk> {
+    let lang = app.ui.language.as_str();
+    let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
+    let label = tr("Profile: {name}").replace("{name}", &used.name);
+    let opener = Button::new(label).painted(caption.to_owned()).id_salt((salt, "button")).variant(Variant::GHOST).show(ui);
+    let mut ask = None;
+    let _ = Menu::new(tr("Preflight Profile")).id_salt((salt, "menu")).opened_by(&opener.response, Trigger::Click).show(ui, |ui, _| {
+        let listed = presets::names::<PreflightProfile>(&app.session);
+        let own = |name: &str| listed.iter().any(|l| l.source == Source::Document && same_name(&l.name, name));
+        // The document's copy is the one its name finds, so a user profile of that name has no row.
+        for row in listed.iter().filter(|l| l.source != Source::User || !own(&l.name)) {
+            let shown = match row.source {
+                Source::Document => tr("{name} (embedded)").replace("{name}", &row.name),
+                _ => row.name.clone(),
+            };
+            let checked = row.source == used.source && same_name(&row.name, &used.name);
+            if MenuItem::new(shown).id_salt((row.name.as_str(), row.source == Source::Document)).check(checked).show(ui).ran {
+                ask = Some(ProfileAsk::Choose(row.name.clone()));
+            }
+        }
+        Divider::horizontal().show(ui);
+        if MenuItem::new(tr("Define Profiles…")).id_salt("define").show(ui).ran {
+            ask = Some(ProfileAsk::Define);
+        }
+    });
+    ask
+}
+
+/// Does what the profile menu asked for, and says a new choice.
+pub(crate) fn run_profile_ask(app: &mut DesignApp, ask: ProfileAsk) {
+    let said = match ask {
+        ProfileAsk::Define => app.run(PROFILES_COMMAND, json!({})).map(|_| None),
+        ProfileAsk::Choose(name) => app.run("preflight.setProfile", json!({"name": name})).map(|_| Some(("Profile set to {name}", name))),
+    };
+    report(app, said);
+}
+
+/// Says a step's result: a message with `{name}` in it and the name, or the error.
+fn report(app: &mut DesignApp, said: Result<Option<(&str, String)>, String>) {
+    match said {
+        Ok(Some((message, name))) => {
+            let message = crate::i18n::tr(&app.ui.language, message).replace("{name}", &name);
+            app.status_announced(message);
+        }
+        Ok(None) => {}
+        Err(e) => app.status_announced(e),
+    }
+}
+
+/// The dialogs that ask before the document's own profile is replaced or removed.
+pub(crate) const REPLACE_DIALOG: &str = "preflightReplaceEmbedded";
+pub(crate) const REMOVE_DIALOG: &str = "preflightRemoveEmbedded";
+
+/// The profile the document keeps, when it is not `name`: embedding `name` would replace it.
+pub(crate) fn replaced_by(app: &DesignApp, name: &str) -> Option<String> {
+    let held = embedded(&app.session.active()?.doc)?;
+    (!same_name(&held.name, name)).then(|| held.name.clone())
+}
+
+/// The question [`REPLACE_DIALOG`] asks.
+pub(crate) fn replace_question(lang: &str, held: &str, name: &str) -> String {
+    crate::i18n::tr(lang, "Replace the embedded profile '{held}' with '{name}'?").replace("{held}", held).replace("{name}", name)
+}
+
+/// The question [`REMOVE_DIALOG`] asks.
+pub(crate) fn remove_question(lang: &str, name: &str) -> String {
+    crate::i18n::tr(lang, "Remove the embedded profile '{name}' from this document?").replace("{name}", name)
+}
+
+/// Keeps profile `name` in the document, in place of the one it has.
+pub(crate) fn embed_profile(app: &mut DesignApp, name: &str) -> Result<serde_json::Value, String> {
+    let done = app.run("preflight.embed", json!({"name": name, "replace": true}));
+    report(app, done.clone().map(|_| Some(("Profile {name} embedded", name.to_owned()))));
+    done
+}
+
+/// Removes the profile the document keeps.
+pub(crate) fn unembed_profile(app: &mut DesignApp) -> Result<serde_json::Value, String> {
+    let done = app.run("preflight.unembed", json!({}));
+    report(app, done.clone().map(|r| Some(("Embedded profile {name} removed", r["name"].as_str().unwrap_or_default().to_owned()))));
+    done
+}
+
+/// The Embed button beside the profile menu: pressed while the profile in use is the document's
+/// own, when it removes it. Built-ins are never embedded.
+fn embed_button(app: &mut DesignApp, ui: &mut egui::Ui, used: &Resolved) {
+    let own = used.source == Source::Document;
+    let label = crate::i18n::tr(&app.ui.language, if own { "Remove embedded profile" } else { "Embed this profile" }).to_owned();
+    let tip = if own { label.clone() } else { crate::i18n::tr(&app.ui.language, "Embed this profile in the document").to_owned() };
+    let clicked = IconButton::new(IconSpec::svg(crate::icons::id("preset-save")))
+        .id_salt("preflight_embed")
+        .label(label)
+        .tooltip(tip)
+        .selected(own)
+        .enabled(used.source != Source::BuiltIn && app.session.active().is_some())
+        .show(ui)
+        .clicked();
+    if !clicked {
+        return;
+    }
+    if own {
+        // The button removes the embedded profile; an entry an older file carries beside it is not it.
+        let held = app.session.active().and_then(|st| embedded(&st.doc)).map(|e| e.name.clone());
+        app.ui.dialog = held.map(|name| crate::dialogs::Dialog::new(REMOVE_DIALOG, json!({"name": name})));
+    } else if let Some(held) = replaced_by(app, &used.name) {
+        app.ui.dialog = Some(crate::dialogs::Dialog::new(REPLACE_DIALOG, json!({"name": used.name, "held": held})));
+    } else {
+        let _ = embed_profile(app, &used.name);
+    }
+}
+
+/// What the profile in use leaves unsaid by the issue list: a chosen profile that is not there,
+/// one that checks nothing, rules only Preflight Document checks.
+fn profile_notes(app: &DesignApp, used: &Resolved) -> Vec<String> {
+    let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
+    let mut out = Vec::new();
+    if let Some(missing) = &used.missing {
+        out.push(tr("Profile '{name}' not found; using {working}").replace("{name}", missing).replace("{working}", &used.name));
+    }
+    if used.profile.rules_on().0 == 0 {
+        out.push(tr("All checks are off in {name}").replace("{name}", &used.name));
+    }
+    let unchecked: Vec<String> = RULES.iter().filter(|d| !d.live && used.profile.on(d.rule)).map(|d| tr(d.label)).collect();
+    if !unchecked.is_empty() {
+        out.push(tr("Not checked live: {rules}").replace("{rules}", &unchecked.join(", ")));
+    }
+    out
+}
 
 /// A result is a navigation target, never a row index or whichever item happens to be selected.
 /// Keep the worker's last-known issues visible, but a held press cannot follow a new document
@@ -23,7 +190,7 @@ fn preflight_issue_button(app: &DesignApp, ui: &mut egui::Ui, issue: &designcraf
     let target_exists = app.session.active().is_some_and(|st| {
         issue.item.is_none_or(|id| st.doc.item(designcraft_doc::ItemId(id)).is_some()) && issue.page.is_none_or(|p| p < st.doc.page_count())
     });
-    let sign = if issue.severity == "error" { "⛔" } else { "⚠" };
+    let sign = if issue.is_error() { "⛔" } else { "⚠" };
     let text = format!("{sign}  {}", issue.message);
     // Page and item context distinguish identical messages and expose the complete action name.
     let name = match (page, issue.item) {
@@ -44,14 +211,8 @@ fn preflight_issue_button(app: &DesignApp, ui: &mut egui::Ui, issue: &designcraf
     let mut message = Text::new(issue.message.clone()).role(TypeRole::Label).enabled(target_exists);
     let height = message.measure_in(ui, Proposal::Width(room)).y.max(mark_size.y);
     let row = block(ui, height + 2.0 * PAD_Y);
-    let clicked = craft_ui_widgets::buttons::Button::new(name)
-        .painted("")
-        .id(id)
-        .enabled(target_exists)
-        .size(ControlSize::Sm)
-        .variant(Variant::GHOST)
-        .show_at(ui, row)
-        .clicked();
+    let clicked =
+        Button::new(name).painted("").id(id).enabled(target_exists).size(ControlSize::Sm).variant(Variant::GHOST).show_at(ui, row).clicked();
     mark.show_at(ui, sub(row, 0.0, PAD_Y, mark_size.x, mark_size.y));
     message.show_at(ui, sub(row, indent, PAD_Y, room, height));
     if let Some(page) = page {
@@ -63,10 +224,10 @@ fn preflight_issue_button(app: &DesignApp, ui: &mut egui::Ui, issue: &designcraf
     clicked
 }
 
-/// The Preflight panel's status: Preflight off, Checking, No errors, or the error and warning counts.
+/// The Preflight panel's status: Preflight is off, Checking, No errors, or the error and warning counts.
 fn preflight_status(app: &DesignApp, live: bool, checking: bool, issues: &[designcraft_engine::cmd::preflight::Issue], errors: usize) -> String {
     if !live {
-        crate::i18n::tr(&app.ui.language, "Preflight off").to_string()
+        crate::i18n::tr(&app.ui.language, "Preflight is off").to_string()
     } else if checking {
         crate::i18n::tr(&app.ui.language, "Checking").to_string()
     } else if issues.is_empty() {
@@ -103,27 +264,36 @@ fn preflight_go_to(app: &mut DesignApp, issue: &designcraft_engine::cmd::preflig
 
 /// The panel's body.
 pub fn preflight_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
-    let live = app.ui.live_preflight;
-    let on_out = Checkbox::new(Bind::given(live))
-        .id_salt("preflight_on")
-        .label(crate::i18n::tr(&app.ui.language, "On").to_owned())
-        .description(crate::i18n::tr(&app.ui.language, "Live Preflight").to_owned())
-        .show(ui);
-    if let Some(next) = on_out.events.committed().copied().filter(|next| *next != live) {
-        let _ = app.run("preflight.live", json!({"on": next}));
+    let used = resolved(&app.session);
+    ui.horizontal(|ui| {
+        let live = crate::preflight_worker::live(app);
+        let on_out = Checkbox::new(Bind::given(live))
+            .id_salt("preflight_on")
+            .label(crate::i18n::tr(&app.ui.language, "On").to_owned())
+            .description(crate::i18n::tr(&app.ui.language, "Check this document while it is edited").to_owned())
+            .enabled(app.session.active().is_some())
+            .show(ui);
+        if let Some(next) = on_out.events.committed().copied().filter(|next| *next != live) {
+            let _ = app.run("preflight.setOn", json!({"on": next}));
+        }
+        if app.session.active().is_some() {
+            let caption = format!("{} ▾", used.name);
+            if let Some(ask) = profile_menu(app, ui, &used, &caption, "preflight_profile") {
+                run_profile_ask(app, ask);
+            }
+            embed_button(app, ui, &used);
+        }
+    });
+    for note in profile_notes(app, &used) {
+        Text::new(note).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
     }
     ui.add_space(4.0);
-    let live = app.ui.live_preflight;
-    let found = if live {
-        crate::preflight_worker::issues(app, ui.ctx())
-    } else {
-        app.preflight.stop();
-        None
-    };
+    let live = crate::preflight_worker::live(app);
+    let found = crate::preflight_worker::issues(app, ui.ctx());
     // The active document's first check hasn't ended.
     let checking = live && found.is_none() && app.session.active().is_some();
     let issues = found.unwrap_or_default();
-    let errors = issues.iter().filter(|i| i.severity == "error").count();
+    let errors = issues.iter().filter(|i| i.is_error()).count();
     let b = block(ui, FIELD_H);
     // The status dot is drawing only; the status text after it is what is read out.
     let t = Tokens::get(ui.ctx());
@@ -304,6 +474,9 @@ mod ui_preflight_navigation_tests {
         }
         assert!(h.get_by_role_and_label(egui::accesskit::Role::Button, label).is_focused(), "natural Tab reaches the exact real issue row");
     }
+    fn issue_rows(h: &Harness<'_, DesignApp>) -> usize {
+        h.query_all_by(|n| n.role() == egui::accesskit::Role::Button && n.label().is_some_and(|l| l.starts_with(['⛔', '⚠']))).count()
+    }
     fn sdk_row(h: &Harness<'_, DesignApp>, label: &str) {
         let record = craft_ui_widgets::runtime::inspect::recorded(&h.ctx, egui::Id::NULL.with("preflight_issue_test_region")).unwrap();
         let matches: Vec<_> = record
@@ -324,6 +497,31 @@ mod ui_preflight_navigation_tests {
         assert_eq!(app.session.journal.len(), journal_len + 1, "exactly one real selection command");
         assert_eq!(app.session.journal.last(), Some(&("selection.set".to_owned(), json!({"ids": [item]}))));
         assert_quiet(app, before, Some(st.uid));
+    }
+
+    /// The menu chooses the profile the document is checked with, and the button beside it keeps that profile in the
+    /// document, then offers to remove it.
+    #[test]
+    fn ui_preflight_profile_menu_and_embed_button_act_on_the_document() {
+        use egui::accesskit::Role;
+        let (mut app, _) = fixture();
+        let quiet = json!({"text": {"overset": {"on": false}}});
+        app.run("preset.save", json!({"kind": "preflight", "name": "Proof", "settings": quiet})).unwrap();
+        let mut h = harness(app);
+        let embed =
+            |h: &Harness<'_, DesignApp>, label: &str| h.query_by_role_and_label(Role::Button, label).map(|n| n.accesskit_node().is_disabled());
+        assert_eq!(embed(&h, "Embed this profile"), Some(true), "a built-in is not embedded");
+        click(&mut h, "Profile: [Basic]");
+        let row = h.query_all_by(|n| n.label().as_deref() == Some("Proof")).next().expect("the user profile's row").rect().center();
+        frame(&mut h, Some(Event::PointerMoved(row)));
+        pointer(&mut h, row, true);
+        pointer(&mut h, row, false);
+        idle(&mut h, 3);
+        assert_eq!(resolved(&h.state().session).name, "Proof");
+        assert!(h.query_all_by(|n| n.label().is_some_and(|l| l.contains("Overset"))).next().is_none(), "the profile's rules are in force");
+        click(&mut h, "Embed this profile");
+        assert_eq!(resolved(&h.state().session).source, Source::Document);
+        assert_eq!(embed(&h, "Remove embedded profile"), Some(false));
     }
 
     #[test]
@@ -398,14 +596,14 @@ mod ui_preflight_navigation_tests {
         h.state_mut().run("file.new", json!({"title": "Clean Preflight"})).unwrap();
         idle(&mut h, 3);
         assert!(h.query_by_label("No errors").is_some());
-        assert_eq!(h.query_all_by_role(egui::accesskit::Role::Button).count(), 0);
+        assert_eq!(issue_rows(&h), 0);
         while !h.state().session.documents().is_empty() {
             h.state_mut().session.execute("file.close", &json!({"force": true})).unwrap();
         }
         let journal = h.state().session.journal.clone();
         idle(&mut h, 3);
         assert!(h.query_by_label("No errors").is_some());
-        assert_eq!(h.query_all_by_role(egui::accesskit::Role::Button).count(), 0);
+        assert_eq!(issue_rows(&h), 0);
         assert_eq!(h.state().session.journal, journal);
     }
 

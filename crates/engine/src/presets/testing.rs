@@ -1,4 +1,5 @@
-//! A preset kind that travels, for tests of embedding: no shipped kind travels yet. Registered in
+//! A preset kind that travels, for tests of embedding in general: any number of its presets can
+//! be kept in a document. Registered in
 //! [`super::kinds`] only in test builds (`cfg(test)` or the `testing` feature).
 
 use serde::{Deserialize, Serialize};
