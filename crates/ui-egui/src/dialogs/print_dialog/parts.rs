@@ -15,7 +15,7 @@ use crate::i18n::tr;
 pub(super) const KEYS: [&str; 3] = ["asBitmap", "bitmapResolution", "pagesPerJob"];
 
 /// How many pages a job holds when the split is first switched on.
-const PAGES: i64 = 10;
+pub(super) const PAGES: i64 = 10;
 
 /// Whether the copies must come out as whole sets, which page groups would mix.
 fn collated_copies(d: &Dialog) -> bool {

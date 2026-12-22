@@ -1,4 +1,4 @@
-//! Print › Output: the PDF standard, the flattener, compression and grey.
+//! Print › Output: the PDF standard, the flattener and grey.
 
 use craft_ui::patterns::form_dialogs::{Param, ParamKind};
 use serde_json::{Value, json};
@@ -9,7 +9,7 @@ use crate::DesignApp;
 use crate::dialogs::Dialog;
 
 pub(super) const SECTION: SectionSpec =
-    SectionSpec { keys: &["standard", "flatten", "compressImages", "grayscale"], seed, params, ..SectionSpec::new("output", "Output", rows) };
+    SectionSpec { keys: &["standard", "flatten", "grayscale"], seed, params, ..SectionSpec::new("output", "Output", rows) };
 
 fn rows(app: &mut DesignApp, _: &Dialog) -> Vec<Param> {
     let lang = app.ui.language.as_str();
@@ -20,12 +20,11 @@ fn rows(app: &mut DesignApp, _: &Dialog) -> Vec<Param> {
         Param::new("grayscale", tr("Print in grayscale"), ParamKind::bool(false)),
         Param::new("standard", tr("Standard:"), choice(lang, &standards, ParamKind::choice)),
         Param::new("flatten", tr("Transparency Flattener:"), choice(lang, &flatteners, ParamKind::choice)),
-        Param::new("compressImages", tr("Compress images"), ParamKind::bool(false)),
     ]
 }
 
 fn seed(d: &mut Dialog, p: &Value) {
-    for key in ["standard", "compressImages", "grayscale"] {
+    for key in ["standard", "grayscale"] {
         seed_field(d, p, key);
     }
     match p.get("flatten") {
@@ -40,5 +39,4 @@ fn params(d: &Dialog, p: &mut Value) {
     p["grayscale"] = json!(d.b("grayscale"));
     p["standard"] = print_choice(d, "standard", json!("none"));
     p["flatten"] = print_choice(d, "flatten", json!(false));
-    p["compressImages"] = json!(d.b("compressImages"));
 }

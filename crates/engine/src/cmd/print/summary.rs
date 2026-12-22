@@ -10,7 +10,8 @@ use designcraft_pdf::PdfOptions;
 use serde_json::{Value, json};
 
 use super::color::ColorMode;
-use super::{PageOrder, build_job, run};
+use super::graphics::{Fonts, SendData};
+use super::{PageOrder, bitmap, build_job, groups, run};
 use crate::cmd::{export, str_param};
 use crate::{Result, Session};
 
@@ -65,6 +66,7 @@ const GROUPS: &[(&str, &str, Lines)] = &[
     ("setup", "Setup", lines_setup),
     ("marksAndBleed", "Marks and Bleed", lines_marks_and_bleed),
     ("output", "Output", lines_output),
+    ("graphics", "Graphics", lines_graphics),
     ("advanced", "Advanced", lines_advanced),
 ];
 
@@ -78,8 +80,8 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, doc.title.clone(), craft_print::backend())?;
     let (mut pages, mut sheets) = (Vec::new(), 0);
-    for (_, of_job) in run::jobs(doc, p)? {
-        let resolved = order.apply(of_job.as_deref().or(opts.pages.as_deref()), page_count)?;
+    run::check(p, &job)?;
+    for (_, resolved) in run::visible_jobs(doc, p, &opts, &order)?.0 {
         let sheet_opts = PdfOptions { pages: resolved.clone(), spreads: opts.spreads, ..PdfOptions::default() };
         sheets += designcraft_pdf::sheet_spreads(doc, &sheet_opts).len();
         pages.extend(resolved.unwrap_or_else(|| (0..page_count).collect()));
@@ -180,11 +182,7 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         Some(Value::Number(ppi)) => format!("{ppi} ppi"),
         _ => "None".to_owned(),
     };
-    let mut lines = vec![
-        Line::new("standard", "Standard", standard),
-        Line::new("flatten", "Transparency flattener", flatten),
-        Line::on_off("compressImages", "Compress images", cx.opts.compress_images),
-    ];
+    let mut lines = vec![Line::new("standard", "Standard", standard), Line::new("flatten", "Transparency flattener", flatten)];
     // Settings stored with the document that have no control in the dialog still print.
     let others: Vec<&str> = ["compression", "output", "tagged"].into_iter().filter(|key| cx.params.get(key).is_some_and(|v| !v.is_null())).collect();
     if !others.is_empty() {
@@ -193,9 +191,30 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     Ok(lines)
 }
 
+fn lines_graphics(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let send = SendData::parse("file.print", cx.params)?;
+    let mut lines = vec![Line::new("sendData", "Send Data", send.label())];
+    if let SendData::Optimized(dpi) = send {
+        lines.push(Line::new("outputResolution", "Output Resolution", format!("{dpi} dpi")));
+    }
+    lines.push(Line::on_off("compressImages", "Compress images", cx.opts.compress_images));
+    lines.push(Line::new("fonts", "Fonts", Fonts::parse("file.print", cx.params)?.label()));
+    Ok(lines)
+}
+
 fn lines_advanced(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let mut lines = Vec::new();
     let changed = cx.params.get("driverOptions").and_then(Value::as_object).map_or(0, |options| options.len());
-    Ok(if changed == 0 { Vec::new() } else { vec![Line::new("driverOptions", "Printer options changed", changed.to_string())] })
+    if changed > 0 {
+        lines.push(Line::new("driverOptions", "Printer options changed", changed.to_string()));
+    }
+    if let Some(dpi) = bitmap::resolution("file.print", cx.params)? {
+        lines.push(Line::new("asBitmap", "Print as Bitmap", format!("{dpi} dpi")));
+    }
+    if let Some(pages) = groups::pages_per_job("file.print", cx.params)? {
+        lines.push(Line::new("pagesPerJob", "Pages in each job", pages.to_string()));
+    }
+    Ok(lines)
 }
 
 /// What to know before sending the job, one text each.
@@ -210,6 +229,11 @@ fn warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
         && sizes.any(|(w, h)| (w - width).abs() > 0.01 || (h - height).abs() > 0.01)
     {
         out.push("The pages differ in size; the printer's scaling is applied to each");
+    }
+    if let (Ok(Some(dpi)), Some(printer)) = (bitmap::resolution("file.print", cx.params), bitmap::printer_resolution(cx.job))
+        && printer < dpi
+    {
+        out.push("Printer resolution is lower than the bitmap resolution");
     }
     out
 }

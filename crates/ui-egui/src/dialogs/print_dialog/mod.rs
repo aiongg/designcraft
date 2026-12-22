@@ -6,6 +6,7 @@
 //! [`PRINT_SECTIONS`] and one file here; a new one needs both and nothing else.
 
 use craft_ui::patterns::form_dialogs::Param;
+use designcraft_engine::cmd::{DEFAULT_PRINT_BITMAP_RESOLUTION, DEFAULT_PRINT_OUTPUT_RESOLUTION};
 use serde_json::{Map, Value, json};
 
 use super::{Dialog, link_forms, page_numbering_param};
@@ -13,9 +14,11 @@ use crate::DesignApp;
 
 mod advanced;
 mod general;
+mod graphics;
 pub(crate) mod host;
 mod marks_bleed;
 mod output;
+mod parts;
 mod settings;
 mod setup;
 mod summary;
@@ -64,7 +67,7 @@ impl SectionSpec {
 
 /// The sections, in list order.
 pub(crate) const PRINT_SECTIONS: &[SectionSpec] =
-    &[general::SECTION, setup::SECTION, marks_bleed::SECTION, output::SECTION, advanced::SECTION, summary::SECTION];
+    &[general::SECTION, setup::SECTION, marks_bleed::SECTION, output::SECTION, graphics::SECTION, advanced::SECTION, summary::SECTION];
 
 /// The section listed under `id`.
 fn section(id: &str) -> Option<&'static SectionSpec> {
@@ -94,6 +97,13 @@ pub(super) fn defaults() -> Value {
         "standard": "none",
         "flatten": "",
         "compressImages": false,
+        "sendData": "all",
+        "outputResolution": DEFAULT_PRINT_OUTPUT_RESOLUTION,
+        "fonts": "subset",
+        "asBitmap": false,
+        "bitmapResolution": DEFAULT_PRINT_BITMAP_RESOLUTION,
+        "splitJobs": false,
+        "pagesPerJob": parts::PAGES,
     })
 }
 

@@ -1,10 +1,11 @@
-//! Print › Advanced: the options the chosen printer's own driver has, on CUPS. A choice other than the queue's default is
-//! kept in the draft's `driverOptions` (keyword to value) and goes with this job only.
+//! Print › Advanced: the options the chosen printer's own driver has, on CUPS, above Print as Bitmap and Split into jobs
+//! ([`parts`]). An option's choice other than the queue's default is kept in the draft's `driverOptions` (keyword to
+//! value) and goes with this job only.
 
 use craft_ui::patterns::form_dialogs::Param;
 use serde_json::Value;
 
-use super::SectionSpec;
+use super::{SectionSpec, parts};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
@@ -16,7 +17,14 @@ const RESET: &str = "resetOptions";
 #[cfg(unix)]
 const RETRY: &str = "retryOptions";
 
-pub(super) const SECTION: SectionSpec = SectionSpec { keys: &[FIELD], shown, params, action, ..SectionSpec::new(ID, "Advanced", rows) };
+pub(super) const SECTION: SectionSpec = SectionSpec {
+    keys: &[FIELD, parts::KEYS[0], parts::KEYS[1], parts::KEYS[2]],
+    seed: parts::seed,
+    params,
+    check: parts::check,
+    action,
+    ..SectionSpec::new(ID, "Advanced", rows)
+};
 
 /// The key of the row of the option `keyword`.
 pub(super) fn row_key(keyword: &str) -> String {
@@ -32,6 +40,7 @@ fn params(d: &Dialog, p: &mut Value) {
     if let Some(options) = d.fields.get(FIELD).filter(|v| v.as_object().is_none_or(|options| !options.is_empty())) {
         p[FIELD] = options.clone();
     }
+    parts::params(d, p);
 }
 
 /// Puts the choice `value` of the option `keyword` into the draft; the queue's default takes the option out of the job.
@@ -61,22 +70,21 @@ fn default_choice(option: &craft_print::PrinterOption) -> String {
     if option.choices.iter().any(|(value, _)| *value == option.default) { option.default.clone() } else { String::new() }
 }
 
-/// Listed while the queue has options, or reading them failed. A lookup still running lists it only where it already
-/// shows, so the list doesn't change under the pointer for a queue that turns out to have none.
-#[cfg(unix)]
-fn shown(_: &DesignApp, d: &Dialog) -> bool {
-    !d.print_queue.options().is_empty() || d.print_queue.options_failed() || (d.print_queue.options_loading() && d.s("section") == ID)
-}
-
-#[cfg(not(unix))]
-fn shown(_: &DesignApp, _: &Dialog) -> bool {
-    false
-}
-
-#[cfg(unix)]
+/// The printer's own options, then the bitmap and page-group rows every printer has.
 fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
+    let mut rows = printer_rows(app, d);
+    rows.extend(parts::rows(&app.ui.language, d));
+    rows
+}
+
+/// The Printer Options group, while the queue has options, is being asked for them, or couldn't say.
+#[cfg(unix)]
+fn printer_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
     use craft_ui::patterns::form_dialogs::ParamKind;
 
+    if d.print_queue.options().is_empty() && !d.print_queue.options_failed() && !d.print_queue.options_loading() {
+        return Vec::new();
+    }
     let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
     let mut rows = vec![Param::section(tr("Printer Options"))];
     if d.print_queue.options_loading() {
@@ -121,7 +129,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
 }
 
 #[cfg(not(unix))]
-fn rows(_: &mut DesignApp, _: &Dialog) -> Vec<Param> {
+fn printer_rows(_: &DesignApp, _: &Dialog) -> Vec<Param> {
     Vec::new()
 }
 
