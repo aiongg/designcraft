@@ -12,6 +12,8 @@ use craft_ui_panels::dialog::ButtonPlace;
 use craft_ui_widgets::runtime::focus::Initial;
 use egui::Ui;
 
+#[path = "page_forms.rs"]
+pub(crate) mod page_forms;
 #[path = "parent_forms.rs"]
 pub(crate) mod parent_forms;
 #[path = "simple_forms.rs"]
@@ -47,6 +49,8 @@ pub(crate) struct Form {
     /// The dialog keeps its content size in a window of its own: a short message or a yes/no prompt, which has nothing
     /// that more room would show.
     pub(crate) fixed_size: bool,
+    /// Whether the draft can be accepted: OK is disabled, and Enter does nothing, until it can.
+    pub(crate) ready: Option<fn(&DesignApp, &Dialog) -> bool>,
 }
 
 impl Form {
@@ -61,7 +65,13 @@ impl Form {
             actions: &[],
             initial_focus: None,
             fixed_size: false,
+            ready: None,
         }
+    }
+
+    pub(crate) const fn ready(mut self, ready: fn(&DesignApp, &Dialog) -> bool) -> Self {
+        self.ready = Some(ready);
+        self
     }
 
     pub(crate) const fn width(mut self, width: f32) -> Self {
@@ -359,7 +369,8 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     let (ok, cancel) = super::footer_labels(app, &d);
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).trim().to_owned();
-    let mut buttons = vec![FooterButton::new(tr(&ok), DialogRole::Accept).enabled(enabled).stays_open(true)];
+    let accepts = enabled && form.ready.is_none_or(|ready| ready(app, &d));
+    let mut buttons = vec![FooterButton::new(tr(&ok), DialogRole::Accept).enabled(accepts).stays_open(true)];
     if super::has_cancel(&d) {
         buttons.push(FooterButton::new(tr(cancel), DialogRole::Cancel).enabled(enabled));
     }
@@ -395,7 +406,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
             .drag_bounds(craft_ui::contract::overlay::DragBounds::TitleVisible)
             .closable(false)
             .outer_gesture(false)
-            .close_on_enter(enabled)
+            .close_on_enter(accepts)
             .button_place(form.button_place)
             .buttons(buttons);
         let dialog = in_own_window(dialog, own, !form.fixed_size);

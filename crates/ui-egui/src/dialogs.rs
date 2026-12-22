@@ -777,7 +777,7 @@ mod color_theme_tests {
         crate::dialogs::open_insert_pages(h.state_mut(), 0);
         kit::steps(&mut h, 3);
         pick(&mut h, "Insert:", "Before Page");
-        pick(&mut h, "Page", "4");
+        kit::type_and_commit(&mut h, "Page", 0, "4");
         pick(&mut h, "Parent:", "[None]");
         kit::click(&mut h, &[Role::Button], "OK", 0);
         let then = ids(h.state());
@@ -4474,18 +4474,6 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
     confirm_part1(app, d)
 }
 
-/// Whether Insert Pages goes to the start or the end of the document (`place`: `start` or `end`) and the spread there
-/// doesn't shuffle: that spread takes pages put next to one of its own, but these get spreads of their own.
-fn at_a_kept_end(app: &DesignApp, place: &str) -> bool {
-    let Some(st) = app.session.active() else { return false };
-    let spread = match place {
-        "start" => st.doc.spreads.first(),
-        "end" => st.doc.spreads.last(),
-        _ => None,
-    };
-    spread.is_some_and(|sp| !sp.allow_shuffle)
-}
-
 /// One slice of the dialogs' Apply; later slices take the ids this one doesn't.
 fn confirm_part1(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     match d.id.as_str() {
@@ -4573,22 +4561,8 @@ fn confirm_part1(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             r
         }
         "insertPages" => {
-            let n = app.session.active().map_or(1, |st| st.doc.page_count());
-            // The page the menu shows: a page past the end is the last.
-            let page = (d.n("page").unwrap_or(0.0).max(0.0) as usize).min(n.saturating_sub(1));
-            let mut p = json!({"count": d.n("count").unwrap_or(1.0).clamp(1.0, 9999.0) as u64});
-            match d.s("insert").as_str() {
-                "before" => p["before"] = json!(page),
-                "start" => p["before"] = json!(0),
-                "end" => p["after"] = json!(n.saturating_sub(1)),
-                _ => p["after"] = json!(page),
-            }
-            if at_a_kept_end(app, &d.s("insert")) {
-                p["join"] = json!(false);
-            }
-            // A parent's id, or [None].
-            p["parent"] = d.s("parent").parse::<u64>().map_or(Value::Null, |id| json!(id));
-            app.run("layout.pages.insert", p)
+            let r = framework::page_forms::insert_params(app, &d).and_then(|p| app.run("layout.pages.insert", p));
+            framework::page_forms::settle(app, d, r)
         }
         "goToPage" => {
             // A page name ("iv", "A-3"), a number, "+n" for an absolute position, or a parent.

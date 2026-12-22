@@ -49,7 +49,7 @@ pub(crate) const GO_TO_ROW: Form = Form::new(go_to_row);
 /// Go to Page: a page name or number.
 pub(crate) const GO_TO_PAGE: Form = Form::new(go_to_page);
 /// Insert Pages: how many, where and with which parent.
-pub(crate) const INSERT_PAGES: Form = Form::new(insert_pages).width(440.0);
+pub(crate) const INSERT_PAGES: Form = Form::new(insert_pages).width(440.0).ready(super::page_forms::can_insert);
 /// Apply Parent to Pages: which parent and which 1-based page range.
 pub(crate) const APPLY_PARENT: Form = Form::new(apply_parent).width(380.0);
 /// Panel Options of the Pages panel.
@@ -354,17 +354,15 @@ fn go_to_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
 /// Insert Pages, as InDesign's: how many, where (after or before a page, at the start or the end of the document) and
 /// with which parent.
 fn insert_pages(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
-    let st = app.session.active()?;
-    let pages: Vec<String> = (0..st.doc.page_count()).map(|i| app.session.page_label(i)).collect();
+    let doc = app.session.active()?.doc.clone();
     let mut parents = vec![(String::new(), tr(app, "[None]"))];
-    parents.extend(st.doc.parents.iter().map(|p| (p.id.0.to_string(), p.parent.as_ref().map(|i| i.label()).unwrap_or_default())));
+    parents.extend(doc.parents.iter().map(|p| (p.id.0.to_string(), p.parent.as_ref().map(|i| i.label()).unwrap_or_default())));
     let wheres: Vec<(String, String)> =
         [("after", "After Page"), ("before", "Before Page"), ("start", "At Start of Document"), ("end", "At End of Document")]
             .into_iter()
             .map(|(value, caption)| (value.to_owned(), tr(app, caption)))
             .collect();
-    let (title, count_label, insert, page_label, parent) =
-        (tr(app, "Insert Pages"), tr(app, "Pages:"), tr(app, "Insert:"), tr(app, "Page"), tr(app, "Parent:"));
+    let (title, count_label, insert, parent) = (tr(app, "Insert Pages"), tr(app, "Pages:"), tr(app, "Insert:"), tr(app, "Parent:"));
     let count = d.n("count").unwrap_or(1.0).clamp(1.0, 9999.0) as u32;
     FieldGroup::new(title).show(ui, |ui, _| {
         Field::new(count_label.clone()).id_salt("simple_insert_count").show(ui, |ui, _| {
@@ -387,20 +385,12 @@ fn insert_pages(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
         Field::new(insert.clone()).id_salt("simple_insert_where").show(ui, |ui, _| {
             Row::new().id_salt("simple_insert_where_row").fill_width().show(ui, |ui, _| {
                 choice(ui, d, "insert", insert.clone(), &wheres, true);
-                // The page, by name: At Start and At End need none.
-                let current = (d.n("page").unwrap_or(0.0).max(0.0) as usize).min(pages.len().saturating_sub(1));
-                let entries: Vec<Entry<usize>> = pages.iter().enumerate().map(|(at, name)| Entry::new(at, name.clone())).collect();
-                let out = Select::new(page_label.clone(), Bind::given(current), &entries)
-                    .id_salt("simple_insert_page")
-                    .enabled(matches!(d.s("insert").as_str(), "after" | "before"))
-                    .show(ui);
-                if let Some(next) = out.events.committed().filter(|next| **next != current) {
-                    d.fields.insert("page".into(), json!(next));
-                }
+                super::page_forms::page_field(app, ui, d, &doc, "insert");
             });
         });
         Field::new(parent.clone()).id_salt("simple_insert_parent").show(ui, |ui, _| choice(ui, d, "parent", parent.clone(), &parents, true));
     });
+    super::page_forms::refusal(app, ui, d);
     None
 }
 
@@ -1195,6 +1185,30 @@ mod tests {
         assert_eq!(journal(&h, "layout.pages.insert"), vec![json!({"count": 2, "after": 2, "parent": parent})]);
         h.state_mut().run("edit.undo", json!({})).unwrap();
         assert_eq!(pages(&h), 3);
+    }
+
+    /// The page field takes a page's name or `+n`, and OK waits, for the mouse and for Enter, until it names a page.
+    #[test]
+    fn insert_pages_waits_for_a_page_the_document_has() {
+        let mut app = app_of(5);
+        app.run("layout.section", json!({"page": 4, "style": "lowerLetters", "startNumber": 1})).unwrap();
+        let last = app.session.doc().unwrap().doc.page_name(4);
+        assert_ne!(last, "5", "the page has a name of its own");
+        crate::dialogs::open_insert_pages(&mut app, 1);
+        let mut h = open(app);
+        let ok_disabled = |h: &Harness<'_, DesignApp>| h.get_by_role_and_label(Role::Button, "OK").accesskit_node().is_disabled();
+        type_into(&mut h, Role::ComboBox, "Page", "9");
+        assert!(shows(&h, "No page \"9\"") && ok_disabled(&h));
+        key(&mut h, Key::Enter);
+        assert!(h.state().ui.dialog.is_some(), "Enter neither inserts nor cancels");
+        assert_eq!(pages(&h), 5);
+        for (typed, after) in [("+2", 1), (last.as_str(), 4)] {
+            type_into(&mut h, Role::ComboBox, "Page", typed);
+            key(&mut h, Key::Tab);
+            assert!(!ok_disabled(&h), "{typed}");
+            let params = crate::dialogs::framework::page_forms::insert_params(h.state(), dialog(&h)).unwrap();
+            assert_eq!(params["after"], after, "{typed}");
+        }
     }
 
     #[test]
