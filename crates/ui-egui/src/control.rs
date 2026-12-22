@@ -537,6 +537,68 @@ fn control_paste(app: &mut DesignApp, ctx: &egui::Context, p: &Value) -> Outcome
     ok(Value::Null)
 }
 
+/// `ui.set`: what the window shows, each given key on its own. The first error is the answer; the rest still applies.
+fn control_set(app: &mut DesignApp, p: &Value) -> Outcome {
+    let s = |k: &str| p.get(k).and_then(Value::as_str);
+    let mut r = Ok(Value::Null);
+    r = both(r, set_theme(app, p).map(|()| Value::Null));
+    if let Some(pn) = s("panel") {
+        r = both(r, app.run("window.panel", json!({"panel": pn})));
+    }
+    if let Some(st) = s("status") {
+        app.ui.status = st.to_string();
+    }
+    for (k, flag) in [
+        ("rulers", "view.rulers"),
+        ("frameEdges", "view.frameEdges"),
+        ("guides", "view.guides"),
+        ("baselineGrid", "view.baselineGrid"),
+        ("documentGrid", "view.documentGrid"),
+        ("textThreads", "view.textThreads"),
+        ("linkBadge", "view.linkBadge"),
+    ] {
+        if let Some(want) = p.get(k).and_then(Value::as_bool) {
+            let cur = match k {
+                "rulers" => app.ui.rulers,
+                "frameEdges" => app.ui.frame_edges,
+                "guides" => app.ui.guides,
+                "baselineGrid" => app.ui.baseline_grid,
+                "documentGrid" => app.ui.document_grid,
+                "linkBadge" => app.ui.link_badge,
+                _ => app.ui.text_threads,
+            };
+            if cur != want {
+                r = both(r, app.run(flag, json!({})));
+            }
+        }
+    }
+    if let Some(m) = s("screenMode") {
+        r = both(r, app.run("view.screenMode", json!({"mode": m})));
+    }
+    if let Some(z) = p.get("zoom").and_then(Value::as_f64) {
+        r = both(r, app.run("view.zoom", json!({"zoom": z})));
+    }
+    if let Some(pg) = p.get("page").and_then(Value::as_u64) {
+        crate::canvas::go_to_page(app, (pg as usize).saturating_sub(1));
+    }
+    if let Some(f) = s("fit") {
+        r = both(r, app.run(if f == "page" { "view.fitPage" } else { "view.fitSpread" }, json!({})));
+    }
+    if let Some(v) = p.get("controlBar").and_then(Value::as_bool) {
+        app.ui.control_bar = v;
+    }
+    if let Some(dock) = p.get("controlBarDock").filter(|v| !v.is_null()) {
+        r = both(r, app.run("window.controlBarDock", json!({"dock": dock})));
+    }
+    if p.get("closePanel").is_some() {
+        r = both(r, crate::panel_docking::close_visible(app).map(|_| Value::Null));
+    }
+    if let Some(v) = p.get("dockExpanded").and_then(Value::as_bool) {
+        r = both(r, crate::panel_docking::set_iconic(app, !v));
+    }
+    wrap(r)
+}
+
 fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest) -> Outcome {
     let p = &req.params;
     let s = |k: &str| p.get(k).and_then(Value::as_str);
@@ -625,65 +687,7 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
             ctx.request_repaint();
             ok(Value::Null)
         }
-        "ui.set" => {
-            let mut r = Ok(Value::Null);
-            r = both(r, set_theme(app, p).map(|()| Value::Null));
-            if let Some(pn) = s("panel") {
-                r = both(r, app.run("window.panel", json!({"panel": pn})));
-            }
-            if let Some(st) = s("status") {
-                app.ui.status = st.to_string();
-            }
-            for (k, flag) in [
-                ("rulers", "view.rulers"),
-                ("frameEdges", "view.frameEdges"),
-                ("guides", "view.guides"),
-                ("baselineGrid", "view.baselineGrid"),
-                ("documentGrid", "view.documentGrid"),
-                ("textThreads", "view.textThreads"),
-                ("linkBadge", "view.linkBadge"),
-            ] {
-                if let Some(want) = p.get(k).and_then(Value::as_bool) {
-                    let cur = match k {
-                        "rulers" => app.ui.rulers,
-                        "frameEdges" => app.ui.frame_edges,
-                        "guides" => app.ui.guides,
-                        "baselineGrid" => app.ui.baseline_grid,
-                        "documentGrid" => app.ui.document_grid,
-                        "linkBadge" => app.ui.link_badge,
-                        _ => app.ui.text_threads,
-                    };
-                    if cur != want {
-                        r = both(r, app.run(flag, json!({})));
-                    }
-                }
-            }
-            if let Some(m) = s("screenMode") {
-                r = both(r, app.run("view.screenMode", json!({"mode": m})));
-            }
-            if let Some(z) = p.get("zoom").and_then(Value::as_f64) {
-                r = both(r, app.run("view.zoom", json!({"zoom": z})));
-            }
-            if let Some(pg) = p.get("page").and_then(Value::as_u64) {
-                crate::canvas::go_to_page(app, (pg as usize).saturating_sub(1));
-            }
-            if let Some(f) = s("fit") {
-                r = both(r, app.run(if f == "page" { "view.fitPage" } else { "view.fitSpread" }, json!({})));
-            }
-            if let Some(v) = p.get("controlBar").and_then(Value::as_bool) {
-                app.ui.control_bar = v;
-            }
-            if let Some(dock) = p.get("controlBarDock").filter(|v| !v.is_null()) {
-                r = both(r, app.run("window.controlBarDock", json!({"dock": dock})));
-            }
-            if p.get("closePanel").is_some() {
-                r = both(r, crate::panel_docking::close_visible(app).map(|_| Value::Null));
-            }
-            if let Some(v) = p.get("dockExpanded").and_then(Value::as_bool) {
-                r = both(r, crate::panel_docking::set_iconic(app, !v));
-            }
-            wrap(r)
-        }
+        "ui.set" => control_set(app, p),
         "ui.dialog.set" => match app.ui.dialog.as_mut() {
             Some(d) => {
                 let Some(f) = s("field") else { return err("missing `field`") };
