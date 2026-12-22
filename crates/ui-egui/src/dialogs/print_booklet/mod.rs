@@ -12,7 +12,7 @@
 //! the print settings come from: `document`, `preset` (named by `preset`) or `custom` (the ones in `staged`).
 
 use designcraft_engine::cmd::{booklet_settings, is_booklet_job_setting};
-use designcraft_geom::{Unit, units::parse_measure};
+use designcraft_geom::units::parse_measure;
 use serde_json::{Map, Value, json};
 
 use super::print_dialog::{PRINTER_CHOSEN, booklet as print_settings, host::NOTICE, plain};

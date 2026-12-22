@@ -5,7 +5,7 @@
 //! gives back. craft-print's `PrintMode::Settings` (craft-libs#10683) can show the same rows once it is pinned.
 
 use craft_ui::patterns::form_dialogs::{Param, ParamKind, ParamRows, open_fields};
-use craft_ui_widgets::contract::{Bind, Politeness, Props as _, Scroll, Show as _, ShowContainer as _, announce};
+use craft_ui_widgets::contract::{Bind, Politeness, Props as _, Scroll, ShowContainer as _, announce};
 use craft_ui_widgets::layout_components::{Row, Stack};
 use designcraft_engine::cmd::booklet_settings;
 use egui::Ui;

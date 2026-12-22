@@ -316,8 +316,11 @@ pub(super) fn show(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, state: &State) 
     if let Some(EditEvent::Commit { before: Mixed::Same(before), after, .. } | EditEvent::Set { before: Mixed::Same(before), after, .. }) =
         out.events.ended()
     {
-        for key in MEASURES.into_iter().filter(|key| before.text(key) != after.text(key) && !d.s(key).trim().is_empty()) {
-            if let Some(points) = length(d, key) {
+        for key in MEASURES {
+            if before.text(key) != after.text(key)
+                && !d.s(key).trim().is_empty()
+                && let Some(points) = length(d, key)
+            {
                 d.set_measure(key, points);
             }
         }
