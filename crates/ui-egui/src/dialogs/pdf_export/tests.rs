@@ -1502,13 +1502,18 @@ fn the_buttons_of_the_check_fix_what_they_are_about() {
 #[test]
 fn the_check_is_for_what_the_file_is_for() {
     let (_dir, mut app, _) = app_with_folder();
+    let small = json!({"downsample": "average", "ppi": 96});
+    save_preset(&mut app, "Web", json!({"compression": {"color": small, "gray": small}}));
     open_pdf_export(&mut app);
-    for (preset, workflow) in [("Screen and Email", "screen"), ("PDF/X-4", "print"), ("Review Copy", "review")] {
+    for (preset, workflow) in [("Screen and Email", "screen"), ("PDF/X-4", "print"), ("Web", "screen"), ("Review Copy", "review")] {
         apply_pdf_preset(app.ui.dialog.as_mut().unwrap(), preset);
         assert_eq!(checked(&mut app).workflow, workflow, "{preset}");
+        // One change after the other, each of which would make another preset's file one for print.
+        for (field, value) in [("colorDownsample", json!("none")), ("marksCrop", json!(true))] {
+            set(&mut app, field, value);
+            assert_eq!(checked(&mut app).workflow, workflow, "{preset}, with another {field}");
+        }
     }
-    set(&mut app, "thumbnails", json!(true));
-    assert_eq!(checked(&mut app).workflow, "review", "Review Copy, modified");
     set(&mut app, super::check::WORKFLOW, json!("print"));
     assert_eq!(checked(&mut app).workflow, "print");
     cancel(&mut app);

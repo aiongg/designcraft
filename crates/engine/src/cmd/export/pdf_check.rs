@@ -60,6 +60,15 @@ impl Workflow {
     }
 }
 
+/// What a file made with PDF preset `name`, as it is saved, is for: `print`, `screen` or `review`. `None` when there is no such
+/// preset or its options can't be read.
+pub fn preset_workflow(s: &Session, name: &str) -> Option<&'static str> {
+    let (name, _, mut settings) = super::presets::find(s, name)?;
+    settings.0.remove(super::presets::DESCRIPTION);
+    let opts = super::pdf::options(&Value::Object(settings.0), 1).ok()?;
+    Some(Workflow::of(&opts, Some(&name)).id())
+}
+
 /// How much an item matters, the worst first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Severity {

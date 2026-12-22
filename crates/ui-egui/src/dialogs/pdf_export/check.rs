@@ -12,7 +12,7 @@ use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::contract::{Politeness, Props as _, Show as _, ShowContainer as _, Sizing, announce, clicked};
 use craft_ui_widgets::display::Text;
 use craft_ui_widgets::layout_components::Stack;
-use designcraft_engine::cmd::{ExportCheck, LinkListChecks};
+use designcraft_engine::cmd::{ExportCheck, LinkListChecks, pdf_preset_workflow};
 use egui::Ui;
 use serde_json::{Value, json};
 
@@ -25,9 +25,6 @@ use crate::i18n::tr;
 /// The field of the workflow chosen in the group; empty while the check infers it. It goes with the dialog.
 pub(super) const WORKFLOW: &str = "checkWorkflow";
 pub(super) const WORKFLOWS: [(&str, &str); 3] = [("print", "Print"), ("screen", "Screen"), ("review", "Review")];
-
-/// The built-in preset that says the file is for review, also once its settings were changed.
-const REVIEW_COPY: &str = "Review Copy";
 
 /// Seconds without a change before the check runs.
 const DEBOUNCE: f64 = 0.3;
@@ -94,14 +91,15 @@ pub(super) struct Shown {
     pub estimating: bool,
 }
 
-/// The parameters of the check of `d`.
+/// The parameters of the check of `d`. A held preset for a screen or a review says what the file is for, also once its settings
+/// were changed: only another preset or a choice in the group changes that. For any other, the check infers it.
 fn params(app: &DesignApp, d: &Dialog) -> Value {
     let mut p = super::summary_params(app, d);
     let chosen = d.s(WORKFLOW);
     if !chosen.is_empty() {
         p["workflow"] = json!(chosen);
-    } else if d.s("preset") == REVIEW_COPY {
-        p["workflow"] = json!("review");
+    } else if let Some(held) = pdf_preset_workflow(&app.session, &d.s("preset")).filter(|held| *held != "print") {
+        p["workflow"] = json!(held);
     }
     p
 }
