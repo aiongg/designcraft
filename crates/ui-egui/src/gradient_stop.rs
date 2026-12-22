@@ -3,11 +3,12 @@
 
 use designcraft_color::swatch::{StopRefusal, resolve_gradient, stop_color};
 use designcraft_color::{Gradient, GradientStop};
-use designcraft_doc::{AnchoredSel, Fill, ItemId, TableSel};
+use designcraft_doc::{AnchoredSel, Fill, Item, ItemId, TableSel};
 use serde_json::{Value, json};
 
 use crate::DesignApp;
 use crate::i18n::tr;
+use crate::widgets::stop_color::StopColorState;
 
 /// What's selected on a ramp: a stop, or the midpoint after a stop.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -40,12 +41,23 @@ impl RampSel {
             RampSel::Stop(i) | RampSel::Mid(i) => i,
         }
     }
+
+    /// The marker as it stands once a gradient of `stops` stops is reversed.
+    pub fn reversed(self, stops: usize) -> Self {
+        let last = stops.saturating_sub(1);
+        match self.on(stops) {
+            RampSel::Stop(i) => RampSel::Stop(last - i),
+            RampSel::Mid(i) => RampSel::Mid(last.saturating_sub(i + 1)),
+        }
+    }
 }
 
-/// The marker selected on the Gradient panel's ramp, and the target its stop is armed for.
+/// The marker selected on the Gradient panel's ramp, how its stop's colour is entered there, and the target the stop is
+/// armed for.
 #[derive(Clone, Debug, Default)]
 pub struct StopSelection {
     pub marker: RampSel,
+    pub(crate) color: StopColorState,
     armed: Option<TargetKey>,
 }
 
@@ -54,6 +66,8 @@ pub struct StopSelection {
 struct TargetKey {
     document: (u64, u64),
     items: Vec<ItemId>,
+    /// Images are selected inside their frames, which leaves them out of an edit.
+    content: bool,
     anchored: Option<AnchoredSel>,
     cells: Option<TableSel>,
     stroke: bool,
@@ -64,8 +78,12 @@ struct TargetKey {
 pub struct Target {
     key: TargetKey,
     pub paint: Fill,
-    /// Its gradient; `None` while it has another paint.
+    /// Its gradient, stops in order; `None` while it has another paint.
     pub gradient: Option<Gradient>,
+    /// Everything edited shows this gradient, or none of it a gradient.
+    pub one_gradient: bool,
+    /// The gradients of everything edited are of one type, or there are none.
+    pub one_kind: bool,
 }
 
 /// Why there is nothing for the Gradient panel to edit.
@@ -79,6 +97,15 @@ pub enum NoTarget {
 }
 
 impl NoTarget {
+    /// What the accessible name of each of the panel's controls adds, a translation key; `None` with nothing selected.
+    pub fn reason(self) -> Option<&'static str> {
+        match self {
+            NoTarget::Nothing => None,
+            NoTarget::Image => Some("unavailable for images"),
+            NoTarget::CellStroke => Some("unavailable for cells"),
+        }
+    }
+
     /// What the panel says, a translation key.
     pub fn text(self) -> &'static str {
         match self {
@@ -96,41 +123,59 @@ impl Target {
         let st = app.session.active().ok_or(NoTarget::Nothing)?;
         let stroke = app.ui.stroke_front;
         let document = (st.uid, st.identity_epoch);
-        let target = |paint: Fill, items: Vec<ItemId>, anchored: Option<AnchoredSel>, cells: Option<TableSel>| {
-            let gradient = resolve_gradient(&st.doc.swatches, &paint.swatch).cloned();
-            Target { key: TargetKey { document, items, anchored, cells, stroke }, paint, gradient }
+        let content = st.selection.content;
+        // `swatches`: the paint's swatch on each object or cell edited.
+        let target = |paint: Fill, swatches: &[&str], items: Vec<ItemId>, anchored: Option<AnchoredSel>, cells: Option<TableSel>| {
+            let of = |name: &str| resolve_gradient(&st.doc.swatches, name);
+            let first = of(&paint.swatch);
+            let others: Vec<Option<&Gradient>> = swatches.iter().filter(|name| **name != paint.swatch).map(|name| of(name)).collect();
+            let one_gradient = others.iter().all(|g| *g == first);
+            let one_kind = others.iter().all(|g| g.map(|g| g.kind) == first.map(|g| g.kind));
+            let mut gradient = first.cloned();
+            if let Some(g) = &mut gradient {
+                g.sort();
+            }
+            Target { key: TargetKey { document, items, content, anchored, cells, stroke }, paint, gradient, one_gradient, one_kind }
         };
         if crate::panels::colors_affect_cells(app) {
             if stroke {
                 return Err(NoTarget::CellStroke);
             }
-            let cells = st.selection.cells.ok_or(NoTarget::Nothing)?;
-            let paint = st.doc.story(cells.story).and_then(|s| s.find_table(cells.table)).and_then(|t| {
-                let &(row, col) = t.selected_owners(cells.range).first()?;
-                let c = t.cell(row, col)?;
-                Some(Fill { swatch: c.fill.clone(), tint: c.fill_tint, gradient_angle: c.gradient_angle, ..Fill::none() })
-            });
-            return Ok(target(paint.ok_or(NoTarget::Nothing)?, Vec::new(), None, Some(cells)));
+            let sel = st.selection.cells.ok_or(NoTarget::Nothing)?;
+            let table = st.doc.story(sel.story).and_then(|s| s.find_table(sel.table)).ok_or(NoTarget::Nothing)?;
+            let cells: Vec<_> = table.selected_owners(sel.range).iter().filter_map(|&(row, col)| table.cell(row, col)).collect();
+            let first = cells.first().ok_or(NoTarget::Nothing)?;
+            let paint = Fill { swatch: first.fill.clone(), tint: first.fill_tint, gradient_angle: first.gradient_angle, ..Fill::none() };
+            let swatches: Vec<&str> = cells.iter().map(|c| c.fill.as_str()).collect();
+            return Ok(target(paint, &swatches, Vec::new(), None, Some(sel)));
         }
         if crate::panels::image_inside_frame(app) {
             return Err(NoTarget::Image);
         }
         let anchored = st.selection.anchored;
-        let item = match anchored {
-            Some(a) => a.object(&st.doc).map(|o| &o.item),
-            // The engine leaves images selected inside their frames out: the first object that takes a gradient.
-            None => st.selection.items.iter().filter_map(|id| st.doc.item(*id)).find(|it| !(st.selection.content && it.graphic().is_some())),
+        let objects: Vec<&Item> = match anchored {
+            Some(a) => a.object(&st.doc).map(|o| &o.item).into_iter().collect(),
+            // The engine leaves images selected inside their frames out: the objects that take a gradient.
+            None => st.selection.items.iter().filter_map(|id| st.doc.item(*id)).filter(|it| !(content && it.graphic().is_some())).collect(),
         };
-        let item = item.ok_or(NoTarget::Nothing)?;
-        let paint = if stroke { item.stroke.as_fill() } else { item.fill.clone() };
-        Ok(target(paint, st.selection.items.clone(), anchored, None))
+        let first = *objects.first().ok_or(NoTarget::Nothing)?;
+        let paint = if stroke { first.stroke.as_fill() } else { first.fill.clone() };
+        let swatches: Vec<&str> = objects.iter().map(|it| if stroke { it.stroke.swatch.as_str() } else { it.fill.swatch.as_str() }).collect();
+        Ok(target(paint, &swatches, st.selection.items.clone(), anchored, None))
+    }
+
+    /// Changes with whatever an edit of the whole gradient would land on: the document, the selection or the box in front.
+    /// The salt of the controls that don't depend on the marker, and of the ramp, where a drag may move a stop past
+    /// another; see [`Target::id`].
+    pub fn paint_id(&self) -> egui::Id {
+        egui::Id::unique(("gradient-target", format!("{:?}", self.key)))
     }
 
     /// Changes with whatever an edit of `marker` would land on: the document, the selection, the box in front or the
     /// marker. Give it to a field as its salt and to a colour entry as its `target`, so that a drag or a typed value in
     /// progress ends without applying when it does. An edit doesn't change it, so the field keeps the focus.
     pub fn id(&self, marker: RampSel) -> egui::Id {
-        egui::Id::unique(("gradient-stop-target", format!("{:?}", self.key), format!("{marker:?}")))
+        self.paint_id().with(format!("{marker:?}"))
     }
 
     pub fn is_stroke(&self) -> bool {
@@ -180,6 +225,11 @@ pub fn select(app: &mut DesignApp, marker: RampSel) {
         RampSel::Stop(_) => Target::of(app).ok().filter(|t| t.gradient.is_some()).map(|t| t.key),
         RampSel::Mid(_) => None,
     };
+}
+
+/// Keeps the selection on its marker, which an edit has moved to `marker`; whether its stop is armed stays.
+pub fn follow(app: &mut DesignApp, marker: RampSel) {
+    app.ui.gradient_stop.marker = marker;
 }
 
 /// `app.gradientStop {index?, midpoint?, done?}`.

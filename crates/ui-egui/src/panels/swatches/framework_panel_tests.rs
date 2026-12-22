@@ -132,7 +132,7 @@ pub(super) fn undo_len(h: &Harness<'_, State>) -> usize {
     h.state().app.session.active().unwrap().history.undo.len()
 }
 
-fn gradient(h: &Harness<'_, State>) -> Option<designcraft_color::Gradient> {
+pub(super) fn gradient(h: &Harness<'_, State>) -> Option<designcraft_color::Gradient> {
     let st = h.state().app.session.active().unwrap();
     let id = st.selection.items[0];
     designcraft_color::swatch::resolve_gradient(&st.doc.swatches, &st.doc.item(id).unwrap().fill.swatch).cloned()
@@ -353,7 +353,7 @@ fn installed_swatch_dragged_onto_the_ramp_is_a_new_stop() {
     assert!((g.stops[1].offset - 0.5).abs() < 0.05, "{}", g.stops[1].offset);
 }
 
-/// The Gradient panel's thumbnail dragged onto the Swatches list keeps the selection's gradient as a swatch, which
+/// The Gradient panel's Gradient Fill box dragged onto the Swatches list keeps the selection's gradient as a swatch, which
 /// the object then uses by name.
 #[test]
 fn installed_gradient_thumbnail_dropped_on_the_list_becomes_a_swatch() {
@@ -362,7 +362,7 @@ fn installed_gradient_thumbnail_dropped_on_the_list_becomes_a_swatch() {
     let mut h = harness(app, vec![gradient_panel as Panel, show as Panel]);
     let named = |h: &Harness<'_, State>| h.state().app.session.active().unwrap().doc.swatches.iter().filter(|w| !w.hidden).count();
     let before = named(&h);
-    let thumb = rect_of(&h, Role::Button, "Gradient").center();
+    let thumb = rect_of(&h, Role::Button, "Gradient Fill").center();
     let to = row(&h, "[Black]").expect("a row of the list").center();
     drag(&mut h, thumb, to);
     assert_eq!(named(&h), before + 1);

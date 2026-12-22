@@ -88,7 +88,6 @@ fn a_typed_tint_is_kept_while_typing_and_applied_on_enter_or_leaving_the_field()
 /// Gradient panel (black, then) and its C/M/Y/K fields colour that stop, keeping the others.
 #[test]
 fn the_color_panel_edits_the_gradient_stop_selected_in_the_gradient_panel() {
-    use super::swatches::{GRAD_SEL, RampSel};
     let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
     app.run("file.new", json!({})).unwrap();
     let id = app.run("frame.create", json!({"rect": [36, 36, 200, 200], "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
@@ -97,7 +96,7 @@ fn the_color_panel_edits_the_gradient_stop_selected_in_the_gradient_panel() {
     app.run("object.gradient", json!({})).unwrap();
     let mut h = harness(app);
     h.run_steps(2);
-    h.ctx.data_mut(|d| d.insert_temp(egui::Id::unique(GRAD_SEL), RampSel::Stop(1)));
+    h.state_mut().ui.gradient_stop.marker = crate::gradient_stop::RampSel::Stop(1);
     h.run_steps(3);
     assert!(h.query_by_label("R=0 G=0 B=0").is_some(), "the black stop's values");
     // C: the topmost field.
