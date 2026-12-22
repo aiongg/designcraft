@@ -272,6 +272,10 @@ pub struct BookletPart {
     pub signatures: usize,
     /// Folded sheets, without the blank ones left out; `None` for the consecutive kinds.
     pub sheets: Option<usize>,
+    /// How many pages of the part were left out because they print nothing.
+    pub blank_pages_left_out: usize,
+    /// How many sheets were left out because no page is on them.
+    pub blank_sheets_left_out: usize,
     pub page_size: (f64, f64),
     /// The trimmed spread, before scaling to the paper.
     pub trim: (f64, f64),
@@ -293,6 +297,17 @@ pub struct BookletPart {
 }
 
 impl BookletPart {
+    /// The trimmed spread on the sheet, before creep moves its pages.
+    pub fn trim_box(&self) -> Rect {
+        self.placement.matrix().transform_rect_bbox(Rect::new(0.0, 0.0, self.trim.0, self.trim.1))
+    }
+
+    /// The trimmed spread with its margins on the sheet.
+    pub fn margin_box(&self) -> Rect {
+        let [top, bottom, left, right] = self.margins;
+        self.placement.matrix().transform_rect_bbox(Rect::new(-left, -top, self.trim.0 + right, self.trim.1 + bottom))
+    }
+
     /// The left edge of cell `cell` moved by `shift`, from the trimmed spread's left edge.
     pub(super) fn cell_x(&self, cell: usize, shift: f64) -> f64 {
         cell as f64 * (self.page_size.0 + self.gap) + shift
@@ -417,6 +432,7 @@ fn plan_part(
         return Err(PdfError::BadPage(bad.saturating_add(1)));
     }
     let Some((pages, page_size)) = pages_of_one_size(doc_pages, opts, asked, found) else { return Ok(None) };
+    let blank_pages_left_out = asked.len() - pages.len();
     let doc = doc_pages.doc;
     let binding = opts.binding.unwrap_or(if doc.settings.right_to_left_binding { Binding::Right } else { Binding::Left });
     let signature_size = opts.signature_size.unwrap_or(DEFAULT_SIGNATURE);
@@ -437,7 +453,9 @@ fn plan_part(
             n => found.push(BookletConflict::info(ConflictCode::BlankPagesAdded, format!("{n} blank pages complete the last signature"))),
         }
     }
+    let every_side = imposed.len();
     let imposed = if opts.print_blank_spreads { imposed } else { drop_blank_sheets(imposed) };
+    let blank_sheets_left_out = (every_side - imposed.len()) / 2;
 
     let across = opts.kind.style().pages_per_spread() as f64;
     let trim = (across * page_size.0 + (across - 1.0) * gap, page_size.1);
@@ -455,6 +473,8 @@ fn plan_part(
         number,
         signatures,
         sheets: opts.kind.folds().then_some(imposed.len() / 2),
+        blank_pages_left_out,
+        blank_sheets_left_out,
         page_size,
         trim,
         margins,

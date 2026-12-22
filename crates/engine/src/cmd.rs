@@ -18,7 +18,7 @@ mod edit;
 mod editorial;
 mod endnotes;
 mod export;
-pub use export::booklet_spread_is_landscape;
+pub use export::{booklet_print_setting, booklet_range_refusal};
 pub(crate) use export::print_pdf;
 pub use export::{
     DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE, Unknown as UnknownOutputSetting, check_export_pdf,

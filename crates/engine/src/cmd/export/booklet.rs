@@ -1,7 +1,7 @@
 //! File › Print Booklet: `file.printBooklet`'s options, its plan (`file.bookletPlan`) and the PDF or
 //! print job it makes of the plan. The planning itself is `designcraft_pdf::plan_booklet`.
 
-use designcraft_doc::page_range::resolve_page_range;
+use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_doc::{Document, OutputKind};
 use designcraft_pdf::{
     Binding, BookletConflict, BookletKind, BookletOptions, BookletPart, BookletPlan, ConflictCode, ConflictLevel, Face, MAX_BOOKLET_PARTS, PdfError,
@@ -183,17 +183,35 @@ fn parts_param(doc: &Document, p: &Value) -> Result<Option<Vec<Vec<usize>>>> {
             .collect::<Result<_>>()?,
         Some(_) => return Ok(Some(vec![pages_param(ID, p, count)?.unwrap_or_default()])),
     };
-    let texts: Vec<&str> = texts.into_iter().flat_map(|t| t.split(';')).filter(|t| !t.trim().is_empty()).take(MAX_BOOKLET_PARTS + 1).collect();
+    ranges(doc, &texts, numbering).map(Some).map_err(|message| bad(ID, message))
+}
+
+/// The 0-based pages of each part that `;` separates in `texts`, without the empty parts, or what is wrong with one.
+fn ranges(doc: &Document, texts: &[&str], numbering: PageNumbering) -> std::result::Result<Vec<Vec<usize>>, String> {
+    let count = doc.page_count();
+    let texts: Vec<&str> = texts.iter().flat_map(|t| t.split(';')).filter(|t| !t.trim().is_empty()).take(MAX_BOOKLET_PARTS + 1).collect();
     if texts.len() > MAX_BOOKLET_PARTS {
-        return Err(bad(ID, format!("too many impositions (at most {MAX_BOOKLET_PARTS})")));
+        return Err(format!("too many impositions (at most {MAX_BOOKLET_PARTS})"));
     }
     let part = |(i, text): (usize, &&str)| {
         resolve_page_range(Some(doc), text, count, numbering).map_err(|e| {
             let e = e.to_string();
-            bad(ID, if texts.len() > 1 { format!("part {}: {e}", i + 1) } else { e })
+            if texts.len() > 1 { format!("part {}: {e}", i + 1) } else { e }
         })
     };
-    texts.iter().enumerate().map(part).collect::<Result<_>>().map(Some)
+    texts.iter().enumerate().map(part).collect()
+}
+
+/// Why a booklet refuses the text `pages`, whose page names are read as `numbering` says.
+pub fn booklet_range_refusal(doc: &Document, pages: &str, numbering: PageNumbering) -> Option<String> {
+    ranges(doc, &[pages], numbering).err()
+}
+
+/// Whether a booklet takes the `file.print` setting `key` of a document or a preset, and whether only a printed one does.
+pub fn booklet_print_setting(key: &str) -> Option<bool> {
+    let stored = keys(OutputKind::Print).contains(&key) || key == "driverOptions";
+    let job = JOB_KEYS.contains(&key);
+    (stored && (job || SHEET_KEYS.contains(&key))).then_some(job)
 }
 
 /// `margins`: `{top, bottom, left, right}`, a side left out being 0, or the four in that order.
@@ -338,6 +356,10 @@ fn parts_json(plan: &BookletPlan, kind: BookletKind) -> Value {
             "pageSize": [part.page_size.0, part.page_size.1],
             "trim": [part.trim.0 * k, part.trim.1 * k],
             "margins": part.margins.map(|m| m * k),
+            "trimBox": rect(&part.trim_box()),
+            "marginBox": rect(&part.margin_box()),
+            "blankPagesLeftOut": part.blank_pages_left_out,
+            "blankSheetsLeftOut": part.blank_sheets_left_out,
             "sheetSize": [part.sheet_size.0, part.sheet_size.1],
             "scale": k,
         })
@@ -345,8 +367,12 @@ fn parts_json(plan: &BookletPlan, kind: BookletKind) -> Value {
     plan.parts.iter().enumerate().map(part).collect()
 }
 
+/// `[x, y, width, height]`.
+fn rect(r: &designcraft_geom::Rect) -> Value {
+    json!([r.x0, r.y0, r.width(), r.height()])
+}
+
 fn plan_json(plan: &BookletPlan, kind: BookletKind) -> Value {
-    let rect = |r: &designcraft_geom::Rect| json!([r.x0, r.y0, r.width(), r.height()]);
     let rects = |rects: &[designcraft_geom::Rect]| rects.iter().map(rect).collect::<Vec<_>>();
     let spreads: Vec<Value> = plan
         .spreads
@@ -440,18 +466,6 @@ fn print_booklet_with(
         None => out["base64"] = json!(crate::cmd::file::base64_encode(&bytes)),
     }
     Ok(out)
-}
-
-/// Whether a printer spread of two of `doc`'s pages with `space_between` (a negative gap is none)
-/// between them is wider than tall: the paper orientation a two-page booklet takes by default. Saddle
-/// stitch has no gap. In a document of several page sizes, the largest width and height count.
-pub fn booklet_spread_is_landscape(doc: &Document, space_between: f64) -> bool {
-    let (mut pw, mut ph) = (0.0f64, 0.0f64);
-    for page in doc.spreads.iter().flat_map(|s| &s.pages) {
-        pw = pw.max(page.width);
-        ph = ph.max(page.height);
-    }
-    2.0 * pw + space_between.max(0.0) > ph
 }
 
 #[cfg(test)]
