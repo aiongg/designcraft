@@ -514,6 +514,10 @@ pub(crate) fn pdf_report(
     if flatten_with.is_some() {
         report.warnings.push(crate::cmd::print::color::FLATTENED_INKS.into());
     }
+    // The spots that print as process colours, as File › Print says it.
+    if let Some(note) = designcraft_pdf::inks::simulate_note(doc, str::to_owned) {
+        report.warnings.insert(0, note);
+    }
     let report = into_pictures(ID, doc, &opts, report)?;
     Ok(with_view(doc, &opts, p, view, report))
 }
