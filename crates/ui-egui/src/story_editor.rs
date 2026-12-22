@@ -172,8 +172,8 @@ struct PendingFocus {
     anchor: Option<usize>,
     reveal: Reveal,
     passes: u8,
-    /// The stop took the focus once. The move asks one pass more: a window that first appears in the pass the stop
-    /// took the focus moves it to its first control after the body asked.
+    /// The stop had the focus once ([`Changes::arrived`]). The move asks one pass more: a window that first appears in
+    /// the pass the stop took the focus moves it to its first control after the body asked.
     settled: bool,
 }
 
@@ -1139,7 +1139,9 @@ struct Changes {
     refocus: Option<Stop>,
     /// The stop that holds the focus, and where the focus goes when its table is gone.
     focused: Option<(Stop, Fallback)>,
-    /// The pending focus move's stop took the focus, with its caret where the move put it.
+    /// The pending focus move's stop took the focus, with its caret where the move put it. A text field had it before the
+    /// pass showed it: the text part hears of a focus given in a pass only in the next, and puts a caret that is not bound
+    /// then at the end of the text.
     arrived: bool,
     /// The pending focus move's stop is in a cell the scroll container did not show.
     unshown: bool,
@@ -2820,6 +2822,8 @@ mod framework {
             // egui draws no other shape: the field paints the cursor over the text.
             ui.visuals_mut().text_cursor.stroke.color = egui::Color32::TRANSPARENT;
         }
+        let focus = |ctx: &egui::Context| ctx.memory(|memory| memory.focused());
+        let before = focus(ui.ctx());
         let output = text.show(ui);
         if output.width.is_some() {
             changes.width = output.width;
@@ -2827,7 +2831,8 @@ mod framework {
         if output.focused {
             changes.focused = Some((stop, fallback));
             changes.reached_stop |= asked.is_some();
-            changes.arrived |= asked.is_some() && (caret.is_none() || output.edit.caret == caret);
+            let heard = before == focus(ui.ctx());
+            changes.arrived |= asked.is_some() && heard && (caret.is_none() || output.edit.caret == caret);
         }
         if let Some(down) = output.cross {
             changes.cross = Some((stop, down));
