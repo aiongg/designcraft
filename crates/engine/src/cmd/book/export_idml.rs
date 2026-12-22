@@ -56,6 +56,8 @@ pub(super) fn export_idml(s: &Session, p: &Value) -> Result<Value> {
     }
     let mut staged = Vec::with_capacity(files.len());
     let mut written = Vec::with_capacity(files.len());
+    // What IDML can't keep, of every document that has some: one answer is asked for all of it.
+    let mut refused = Vec::new();
     // One document in memory at a time.
     for (number, (&index, file)) in documents.iter().zip(&files).enumerate() {
         step(Step::Page { number: number + 1, of: files.len() })?;
@@ -72,7 +74,11 @@ pub(super) fn export_idml(s: &Session, p: &Value) -> Result<Value> {
         d.font_scope = font_scope;
         let lost = designcraft_idml::unwritten(&d);
         if !lost.is_empty() && flag("allowLoss") != Some(true) {
-            return Err(bad(ID, format!("{name}: {}; pass allowLoss to export anyway", idml_losses_text(&lost))));
+            refused.push(format!("{name}: {}", idml_losses_text(&lost)));
+        }
+        if !refused.is_empty() {
+            staged.clear();
+            continue;
         }
         let exported = crate::cmd::interchange::write_idml(&d, &opts, true).map_err(|e| EngineError::Other(format!("{name}: {e}")))?;
         crate::file_access::check_write(file).map_err(EngineError::Other)?;
@@ -86,6 +92,9 @@ pub(super) fn export_idml(s: &Session, p: &Value) -> Result<Value> {
             "warnings": exported.warnings,
             "losses": idml_losses_json(&lost),
         }));
+    }
+    if !refused.is_empty() {
+        return Err(bad(ID, format!("{}\n{NEEDS_ALLOW_LOSS}", refused.join("\n"))));
     }
     step(Step::Finishing)?;
     crate::io::put_all(Path::new(dir), staged).map_err(EngineError::Other)?;
@@ -112,6 +121,17 @@ fn planned(s: &Session, p: &Value, dir: &Path) -> Result<(Vec<usize>, Vec<PathBu
 pub fn book_idml_files(s: &Session, p: &Value) -> Result<Vec<PathBuf>> {
     let dir = str_param(p, "dir").unwrap_or_default();
     planned(s, p, Path::new(dir)).map(|(_, files)| files)
+}
+
+/// The last line of the refusal that lists, a line for each document, what IDML can't keep.
+const NEEDS_ALLOW_LOSS: &str = "Pass allowLoss to export anyway";
+
+/// When `error` refused `book.exportIdml` for what IDML can't keep: a line for each document that
+/// loses something.
+pub fn book_idml_losses(error: &str) -> Option<Vec<String>> {
+    let lines = error.strip_suffix(NEEDS_ALLOW_LOSS)?;
+    let lines = lines.split_once(&format!("`{ID}`: ")).map_or(lines, |(_, lines)| lines);
+    Some(lines.lines().map(str::to_owned).collect())
 }
 
 /// `overwrite` replaces earlier exports, never a document of the book or an open one. Where that
@@ -193,6 +213,13 @@ mod tests {
         s.execute("hyphenation.addException", &json!({"word": "ex~ample"})).unwrap();
         s.execute("file.save", &json!({})).unwrap();
         refused(&mut s, json!({"overwrite": true}), "c.designcraft: IDML does not keep 1 hyphenation exception");
+        // Every document's losses are in the one refusal.
+        s.execute("file.open", &json!({"path": dir.path().join("a.designcraft")})).unwrap();
+        s.execute("bookmark.add", &json!({"name": "One", "page": 0})).unwrap();
+        s.execute("file.save", &json!({})).unwrap();
+        let e = s.execute(ID, &json!({"dir": out, "overwrite": true})).unwrap_err().to_string();
+        let lines = book_idml_losses(&e).unwrap();
+        assert!(lines.len() == 2 && lines[0].starts_with("a.designcraft: ") && lines[1].starts_with("c.designcraft: "), "{lines:?}");
         // A file that can't be replaced stops the export before any other is.
         std::fs::create_dir_all(out.join("c.idml/inside")).unwrap();
         let e = s.execute(ID, &json!({"dir": out, "overwrite": true, "allowLoss": true})).unwrap_err().to_string();
