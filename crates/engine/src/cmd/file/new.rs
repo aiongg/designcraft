@@ -96,6 +96,7 @@ fn new_document(nd: &NewDocument) -> Document {
         st.para.hyph_last_word = Some(false);
         st.para.hyph_across_column = Some(false);
     }
+    d.link_id = crate::cmd::content::identity::new_link_id();
     d
 }
 

@@ -234,8 +234,13 @@ fn loaded_pages(s: &Session, assets: &[AssetId], pages: usize) -> Value {
 
 /// `r` with the `warnings`, when there are any.
 pub(super) fn with_warnings(mut r: Value, warnings: &[String]) -> Value {
-    if !warnings.is_empty() {
-        r["warnings"] = json!(warnings);
+    if warnings.is_empty() {
+        return r;
+    }
+    // What is there already (copies that lost their link) stays first.
+    match r.get_mut("warnings").and_then(Value::as_array_mut) {
+        Some(all) => all.extend(warnings.iter().map(|w| json!(w))),
+        None => r["warnings"] = json!(warnings),
     }
     r
 }

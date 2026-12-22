@@ -328,7 +328,7 @@ fn adopt_path(a: &mut Asset, path: &Path, document: Option<&Path>) {
 }
 
 /// `target` relative to the folder of the document file `document`, as link records store it.
-fn relative_to(document: &Path, target: &Path) -> Option<String> {
+pub(in crate::cmd) fn relative_to(document: &Path, target: &Path) -> Option<String> {
     let document = std::path::absolute(document).ok()?;
     let dir = document.parent()?;
     let relative = super::datamerge::relative_between(dir, target);
@@ -843,6 +843,10 @@ pub(crate) fn absolute_links(d: &mut Document, document: Option<&Path>) {
             a.link_relative = second;
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if super::content::identity::names_places(d) {
+        super::content::identity::absolute_places(d, document);
+    }
     #[cfg(target_arch = "wasm32")]
     let _ = (d, document);
 }
@@ -866,10 +870,14 @@ pub(crate) fn stored_links(d: &Document, destination: &Path) -> Option<Document>
             (relative != a.link_relative).then_some((a.id, relative))
         })
         .collect();
-    if changes.is_empty() {
+    let places = super::content::identity::names_places(d);
+    if changes.is_empty() && !places {
         return None;
     }
     let mut stored = d.clone();
+    if places {
+        super::content::identity::store_places(&mut stored, destination);
+    }
     for (id, relative) in changes {
         if let Some(a) = stored.assets.get_mut(&id) {
             Arc::make_mut(a).link_relative = relative;

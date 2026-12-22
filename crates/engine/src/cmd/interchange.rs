@@ -137,6 +137,7 @@ fn write_prepared(
     if doc.placed_items().into_iter().any(|it| it.button.is_some() || it.form_field.is_some()) {
         warnings.push(format!("buttons and form fields are not written to {file}"));
     }
+    warnings.extend(super::content::copies::exported_without_link(doc));
     Ok((bytes, warnings))
 }
 

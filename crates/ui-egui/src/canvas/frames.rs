@@ -7,6 +7,8 @@ use super::{
     Affine, CanvasLayout, Color32, Content, DRect, DesignApp, Document, Item, Point, Pos2, Rect, Selection, Stroke, StrokeKind, Xf, compose, in_view,
     pos2, vec2,
 };
+use crate::panels::properties::LinkKey;
+use designcraft_doc::ItemId;
 
 /// Spread-space → canvas transform for an item at `loc`.
 pub(crate) fn item_canvas_xf(doc: &Document, layout: &CanvasLayout, id: designcraft_doc::ItemId) -> Option<(Affine, &'static str)> {
@@ -385,12 +387,48 @@ pub(super) fn link_statuses(app: &mut DesignApp, ctx: &egui::Context, doc: &Docu
         .collect()
 }
 
+/// The badges of linked content, by the object that carries each: a linked object itself, a linked story's first frame.
+pub(super) type ContentBadges = std::collections::HashMap<ItemId, (LinkKey, LinkBadge)>;
+
+/// The state of the active document's linked content, from the rows the Links panel lists.
+pub(super) fn content_badges(app: &mut DesignApp, ctx: &egui::Context) -> ContentBadges {
+    let rows = crate::content_links::rows(app, ctx, false);
+    let badge = |row: &serde_json::Value| {
+        let (item, key) = match (row["item"].as_u64(), row["story"].as_u64()) {
+            (Some(item), _) => (item, LinkKey::LinkedItem(ItemId(item))),
+            (None, Some(story)) => (row["frames"][0].as_u64()?, LinkKey::LinkedStory(designcraft_doc::StoryId(story))),
+            (None, None) => return None,
+        };
+        let kind = match row["status"].as_str() {
+            Some("missing") => LinkBadge::Missing,
+            Some("modified") => LinkBadge::Modified,
+            _ => LinkBadge::Linked,
+        };
+        Some((ItemId(item), (key, kind)))
+    };
+    rows.iter().filter_map(badge).collect()
+}
+
+/// The badge of an object with a link to a file and one to its parent: the one in trouble, else the parent's.
+fn worse(file: Option<(LinkKey, LinkBadge)>, content: Option<(LinkKey, LinkBadge)>) -> Option<(LinkKey, LinkBadge)> {
+    let rank = |badge: LinkBadge| match badge {
+        LinkBadge::Linked => 0,
+        LinkBadge::Modified => 1,
+        LinkBadge::Missing => 2,
+    };
+    match (file, content) {
+        (Some(file), Some(content)) => Some(if rank(file.1) > rank(content.1) { file } else { content }),
+        (file, content) => file.or(content),
+    }
+}
+
 /// Collect visible link badges for a single spread `slot` whose centres lie inside `slot.pasteboard`.
 pub(super) fn slot_link_badges(
     doc: &Document,
     slot: &super::SpreadSlot,
     xf: &Xf,
     status: &std::collections::HashMap<u64, String>,
+    content: &ContentBadges,
     out: &mut Vec<(Pos2, LinkBadge, Color32, Marked)>,
 ) {
     fn walk(
@@ -399,42 +437,36 @@ pub(super) fn slot_link_badges(
         (slot, pb): (designcraft_doc::SpreadRef, Rect),
         it: &Item,
         a: Affine,
-        status: &std::collections::HashMap<u64, String>,
+        (status, content): (&std::collections::HashMap<u64, String>, &ContentBadges),
         out: &mut Vec<(Pos2, LinkBadge, Color32, Marked)>,
     ) {
         if it.hidden || doc.layer(it.layer).is_some_and(|l| !l.visible) {
             return;
         }
-        match &it.content {
-            Content::Group { .. } => {
-                for c in it.shown_children() {
-                    walk(doc, xf, (slot, pb), c, a * it.xf, status, out);
-                }
+        let linked = it.graphic().filter(|g| doc.assets.get(&g.asset).is_some_and(|asset| asset.link.is_some()));
+        let file = linked.map(|g| {
+            let badge = match status.get(&g.asset.0).map(String::as_str) {
+                Some("missing") => LinkBadge::Missing,
+                Some("modified") => LinkBadge::Modified,
+                _ => LinkBadge::Linked,
+            };
+            (LinkKey::Asset(g.asset), badge)
+        });
+        if let Some((link, badge)) = worse(file, content.get(&it.id).copied()) {
+            // On the frame's own top edge (rotated with it), 16 px in from its left corner.
+            let b = it.inner_bounds();
+            let m = a * it.xf;
+            let (tl, tr) = (xf.to_screen(m * Point::new(b.x0, b.y0)), xf.to_screen(m * Point::new(b.x1, b.y0)));
+            let len = (tr - tl).length();
+            let at = if len > 0.0 { tl + (tr - tl) / len * 16.0f32.min(len / 2.0) } else { tl };
+            if len.is_finite() && pb.contains(at) {
+                out.push((at, badge, layer_color(doc, it), Marked { link, item: it.id, slot, clickable: takes_clicks(len) }));
             }
-            Content::Graphic(g) => {
-                if doc.assets.get(&g.asset).is_none_or(|asset| asset.link.is_none()) {
-                    return;
-                }
-                // On the frame's own top edge (rotated with it), 16 px in from its left corner.
-                let b = it.inner_bounds();
-                let m = a * it.xf;
-                let (tl, tr) = (xf.to_screen(m * Point::new(b.x0, b.y0)), xf.to_screen(m * Point::new(b.x1, b.y0)));
-                let len = (tr - tl).length();
-                if !len.is_finite() {
-                    return;
-                }
-                let at = if len > 0.0 { tl + (tr - tl) / len * 16.0f32.min(len / 2.0) } else { tl };
-                if !pb.contains(at) {
-                    return;
-                }
-                let badge = match status.get(&g.asset.0).map(String::as_str) {
-                    Some("missing") => LinkBadge::Missing,
-                    Some("modified") => LinkBadge::Modified,
-                    _ => LinkBadge::Linked,
-                };
-                out.push((at, badge, layer_color(doc, it), Marked { asset: g.asset, item: it.id, slot, clickable: takes_clicks(len) }));
+        }
+        if matches!(it.content, Content::Group { .. }) {
+            for c in it.shown_children() {
+                walk(doc, xf, (slot, pb), c, a * it.xf, (status, content), out);
             }
-            _ => {}
         }
     }
     let Some(sp) = doc.spread(slot.spread) else { return };
@@ -450,12 +482,12 @@ pub(super) fn slot_link_badges(
                 if (parent.pages.len() > 1 && parent.page_at_x(it.bounds().center().x) != Some(ppg)) || overridden.contains(&it.id) {
                     continue;
                 }
-                walk(doc, xf, place, it, slot.xf * Affine::translate((dx, 0.0)), status, out);
+                walk(doc, xf, place, it, slot.xf * Affine::translate((dx, 0.0)), (status, content), out);
             }
         }
     }
     for it in &sp.items {
-        walk(doc, xf, place, it, slot.xf, status, out);
+        walk(doc, xf, place, it, slot.xf, (status, content), out);
     }
 }
 
@@ -472,7 +504,7 @@ pub(super) fn link_badges(
 ) -> Vec<(Pos2, LinkBadge, Color32, Marked)> {
     let mut out = Vec::new();
     for slot in &layout.slots {
-        slot_link_badges(doc, slot, xf, status, &mut out);
+        slot_link_badges(doc, slot, xf, status, &ContentBadges::new(), &mut out);
     }
     out
 }

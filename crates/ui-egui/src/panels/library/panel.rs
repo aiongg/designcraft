@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use craft_ui_widgets::buttons::{Button, IconButton};
 use craft_ui_widgets::contract::{CollectionEvent, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec};
-use craft_ui_widgets::display::{Divider, Shade, Text};
+use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::primitives::IconSpec;
 use craft_ui_widgets::runtime::drag::{self, DropZone, zone_target};
@@ -30,8 +30,6 @@ use crate::list_select::{ListSelection, NameSelect};
 /// What a run of the body leaves for [`Pass::finish`].
 #[derive(Default)]
 pub(super) struct Outcome {
-    /// The conveyor's Clear was pressed.
-    clear_conveyor: bool,
     pub run: Option<Run>,
     /// The tab the user picked.
     activate: Option<u32>,
@@ -117,11 +115,10 @@ pub(super) fn menu_memory(list: Id) -> Id {
 pub(super) struct Pass {
     pub lang: String,
     measuring: bool,
-    conveyor: Vec<String>,
     front: Option<Front>,
 }
 
-/// The Library panel: the conveyor, a tab for each open library, the items of the one in front and the footer.
+/// The Library panel: a tab for each open library, the items of the one in front and the footer.
 pub(super) fn show(app: &mut DesignApp, ui: &mut Ui) {
     let measuring = ui.is_sizing_pass() || measure::active(ui.ctx());
     let pass = Pass::of(app, ui, measuring);
@@ -141,9 +138,8 @@ impl Pass {
 
     fn of(app: &mut DesignApp, ui: &Ui, measuring: bool) -> Self {
         let lang = app.ui.language.clone();
-        let conveyor = app.session.conveyor.iter().map(|collected| collected.0.clone()).collect();
         let front = Front::of(app, ui, measuring, &lang);
-        Pass { lang, measuring, conveyor, front }
+        Pass { lang, measuring, front }
     }
 
     fn finish(self, app: &mut DesignApp, ui: &Ui, outcome: Outcome) {
@@ -172,9 +168,6 @@ impl Pass {
             app.ui.library_tabs.pictures.make(&mut app.session, ctx, front.handle, &wanted);
         }
         targets::outline(app, ui);
-        if outcome.clear_conveyor {
-            let _ = app.run("conveyor.clear", serde_json::json!({}));
-        }
         if let Some(library) = outcome.activate
             && let Err(e) = app.run("library.activate", serde_json::json!({"library": library}))
         {
@@ -192,8 +185,7 @@ fn caption(ui: &mut Ui, text: String) {
 
 fn body(app: &DesignApp, pass: &Pass, ui: &mut Ui) -> Outcome {
     let lang = pass.lang.as_str();
-    let mut out = Outcome { clear_conveyor: super::conveyor_section(ui, &pass.conveyor, lang), ..Outcome::default() };
-    Divider::horizontal().show(ui);
+    let mut out = Outcome::default();
     let library = pass.front.as_ref().and_then(|front| Some((front, app.session.libraries.get(front.handle)?)));
     let Some((front, library)) = library else {
         caption(ui, tr(lang, "No library open.").to_owned());

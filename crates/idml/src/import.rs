@@ -971,6 +971,8 @@ impl<'r> Importer<'r> {
             index: None,
             created: self.created.unwrap_or_else(designcraft_doc::vars::now),
             modified: self.modified.unwrap_or(0),
+            link_id: String::new(),
+            style_mappings: Vec::new(),
             next_id: self.next_id,
             id_floor: Default::default(),
             font_scope: 0,

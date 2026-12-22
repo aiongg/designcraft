@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
-use designcraft_doc::{Selection, SpreadRef};
+use designcraft_doc::{PlacedPage, Selection, SpreadRef};
 use designcraft_geom::{Affine, Point, Rect, Vec2};
 use serde_json::{Value, json};
 
@@ -266,8 +266,6 @@ fn place_page(s: &mut Session, page: &LoadedPage, spread: SpreadRef, at: Point, 
         }
         for copy in stories.values() {
             let Some(story) = d.story_mut(*copy) else { continue };
-            // A story placed with the one it is linked to follows that copy. Its old id would name another story here.
-            story.link = story.link.and_then(|(parent, revision)| Some((*stories.get(&parent)?, revision)));
             story.for_each_text_mut(&mut |text| {
                 for object in &mut text.objects {
                     crate::cmd::object::set_layer_deep(&mut Arc::make_mut(object).item, layer, 0);
@@ -290,6 +288,12 @@ fn place_page(s: &mut Session, page: &LoadedPage, spread: SpreadRef, at: Point, 
             // The page's content takes the size it is placed at, whatever When Scaling says.
             let applied = Scaling { strokes: true, when: WhenScaling::ApplyToContent };
             crate::cmd::object::scale_object(d, id, place * Affine::translate(-at.to_vec2()), scale, applied);
+        }
+        if let Some(path) = source.path()
+            && let Some(it) = d.item_mut(id)
+        {
+            let path = std::path::absolute(path).map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into_owned());
+            it.placed_page = Some(Box::new(PlacedPage { name: source.name().to_string(), path, path_relative: None, page: page.page }));
         }
         *sel = Selection::items(vec![id]);
         Ok((id, new.len(), lost))

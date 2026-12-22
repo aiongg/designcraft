@@ -44,9 +44,9 @@ pub(crate) fn title(app: &DesignApp, d: &Dialog) -> String {
 fn graphic_of(doc: &Document, key: LinkKey) -> Option<AssetId> {
     let shown = |id: ItemId| doc.item(id).or_else(|| doc.anchored_item(id)).and_then(|it| it.graphic()).map(|g| g.asset);
     match key {
-        LinkKey::Asset(asset) => Some(asset),
+        LinkKey::Asset(asset) | LinkKey::PageAsset(_, asset) => Some(asset),
         LinkKey::Item(item) => shown(item),
-        LinkKey::Story(_) => None,
+        LinkKey::Story(_) | LinkKey::PageStory(..) | LinkKey::LinkedItem(_) | LinkKey::LinkedStory(_) | LinkKey::Page(_) => None,
     }
 }
 

@@ -13,6 +13,7 @@ pub mod anchored;
 mod anchors;
 pub mod catalog;
 pub mod clip_anchors;
+mod conveyor;
 mod corners;
 mod frame;
 mod gradient;
@@ -242,6 +243,8 @@ pub enum LoadedKind {
     Snippet { original: bool },
     /// The caption of the picture placed last; `size` is the frame a click makes.
     Caption,
+    /// The current item of the Content Conveyor, which the Content Placer places.
+    Conveyor,
 }
 
 impl LoadedCursor {
@@ -674,8 +677,8 @@ pub fn create(id: &str) -> Box<dyn Tool> {
         "page" => Box::new(nav::PageTool::default()),
         "typeOnPath" => Box::new(nav::PathTypeTool),
         "gap" => Box::new(nav::GapTool::default()),
-        "contentCollector" => Box::new(nav::ConveyorTool::new(false)),
-        "contentPlacer" => Box::new(nav::ConveyorTool::new(true)),
+        "contentCollector" => Box::new(conveyor::CollectorTool::default()),
+        "contentPlacer" => Box::new(conveyor::PlacerTool::default()),
         other => Box::new(NoopTool(tool_info(other).map(|t| t.id).unwrap_or("selection"))),
     }
 }

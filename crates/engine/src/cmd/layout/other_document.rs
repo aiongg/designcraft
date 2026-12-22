@@ -150,16 +150,17 @@ fn copy_from_document(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let from_file = s.documents().get(from).and_then(|st| st.path.as_deref());
     let source = crate::cmd::object::CopySource::other(&src, from_file, s.doc()?.path.as_deref());
+    let source = s.documents().get(from).into_iter().fold(source, |source, st| source.open_as(st));
     let src = crate::cmd::native_links::for_paste(s, src, from_file.map(std::path::Path::new));
     s.edit(|d, _| {
         let mut op = CopiedFieldNames::from_source(source);
         let (page, warnings) = copy_pages(d, &src, &pages, at, &mut op)?;
-        let mut out = crate::cmd::object::with_dropped_actions(json!({"page": page, "pages": distinct_pages(&pages)}), &op);
+        let mut out = json!({"page": page, "pages": distinct_pages(&pages)});
         // Only when a shortcut was not kept.
         if !warnings.is_empty() {
             out["warnings"] = json!(warnings);
         }
-        Ok(out)
+        Ok(crate::cmd::object::with_dropped_actions(out, &op))
     })
 }
 
@@ -595,12 +596,12 @@ fn adopt_conditions(d: &mut Document, src: &Document, names: &BTreeSet<String>) 
 
 /// Names of the styles copied objects use.
 #[derive(Default)]
-struct UsedStyles {
-    paragraph: BTreeSet<String>,
-    character: BTreeSet<String>,
-    object: HashSet<String>,
-    table: HashSet<String>,
-    cell: HashSet<String>,
+pub(in crate::cmd) struct UsedStyles {
+    pub paragraph: BTreeSet<String>,
+    pub character: BTreeSet<String>,
+    pub object: HashSet<String>,
+    pub table: HashSet<String>,
+    pub cell: HashSet<String>,
     conditions: BTreeSet<String>,
 }
 
@@ -609,7 +610,7 @@ const MAX_DEPTH: usize = 64;
 
 impl UsedStyles {
     /// `it` and its members; the stories of its text frames go to `stories`.
-    fn item(&mut self, it: &Item, stories: &mut Vec<StoryId>) {
+    pub(in crate::cmd) fn item(&mut self, it: &Item, stories: &mut Vec<StoryId>) {
         it.walk(&mut |i| {
             if !i.object_style.is_empty() {
                 self.object.insert(i.object_style.clone());
@@ -621,7 +622,7 @@ impl UsedStyles {
     }
 
     /// The text of `st`, its tables and notes, and its anchored objects.
-    fn story(&mut self, st: &Story, stories: &mut Vec<StoryId>, depth: usize) {
+    pub(in crate::cmd) fn story(&mut self, st: &Story, stories: &mut Vec<StoryId>, depth: usize) {
         self.paragraph.extend(st.paras.iter().map(|p| p.style.clone()));
         self.character.extend(st.chars.iter().map(|c| c.format.style.clone()));
         self.conditions.extend(st.chars.iter().flat_map(|c| c.format.over.conditions.iter().flatten().cloned()));

@@ -22,6 +22,7 @@ pub mod appearance;
 pub mod canvas;
 pub mod channel;
 pub mod chrome;
+mod content_links;
 pub mod control;
 pub mod credits;
 pub mod cursors;
@@ -252,6 +253,8 @@ pub struct DesignApp {
     /// operating-system timeout.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) links_worker: links_worker::State,
+    pub(crate) content_links: content_links::State,
+    pub(crate) conveyor_panel: panels::conveyor::State,
     pub(crate) link_open: crate::app::link_open::LinkOpen,
     pub(crate) find_missing: Option<Box<dialogs::find_missing::FindMissing>>,
     /// Live preflight: the issues last found for the active document.

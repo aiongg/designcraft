@@ -53,10 +53,14 @@ fn row_of_item(model: &Model, item: &Item) -> Option<LinkKey> {
 
 /// The rows of everything linked that is selected on the canvas, in the order it was selected.
 fn selected_rows(st: &DocState, model: &Model) -> Vec<LinkKey> {
-    let items = st.selection.items.iter().filter_map(|id| st.doc.item(*id)).chain(anchored_item(st));
+    let items: Vec<&Item> = st.selection.items.iter().filter_map(|id| st.doc.item(*id)).chain(anchored_item(st)).collect();
     let mut rows: Vec<LinkKey> = Vec::new();
-    let caret = caret_story(st).map(|story| LinkKey::Story(designcraft_doc::StoryId(story))).filter(|key| model.knows(*key));
-    for key in items.filter_map(|item| row_of_item(model, item)).chain(caret) {
+    let caret = caret_story(st).map(designcraft_doc::StoryId);
+    let caret = caret.into_iter().flat_map(|story| [LinkKey::Story(story), LinkKey::LinkedStory(story)]).filter(|key| model.knows(*key));
+    // The link to a file comes first: it was there before the object could be linked content.
+    let files = items.iter().filter_map(|item| row_of_item(model, item));
+    let content = items.iter().filter_map(|item| model.content_showing(item.id));
+    for key in files.chain(content).chain(caret) {
         if !rows.contains(&key) {
             rows.push(key);
         }
@@ -79,6 +83,7 @@ pub(super) struct Followed {
 pub(super) fn follow(st: &DocState, view: &mut LinksView, list: &mut ListSelection<LinkKey>, model: &Model, lang: &str) -> Followed {
     let now = canvas_selection(st);
     let asked = view.show.take();
+    let asked_link = view.show_link.take().filter(|key| model.knows(*key));
     let changed = view.followed.as_ref() != Some(&now);
     // The panel's first pass shows what is selected without saying it.
     let first_pass = view.followed.is_none();
@@ -87,6 +92,7 @@ pub(super) fn follow(st: &DocState, view: &mut LinksView, list: &mut ListSelecti
             let graphic = Some(LinkKey::Asset(asset)).filter(|key| model.knows(*key));
             model.row_showing(item).or(graphic).into_iter().collect()
         }
+        None if asked_link.is_some() => asked_link.into_iter().collect(),
         None if changed => selected_rows(st, model),
         None => Vec::new(),
     };
@@ -95,12 +101,13 @@ pub(super) fn follow(st: &DocState, view: &mut LinksView, list: &mut ListSelecti
     if rows.is_empty() {
         return Followed::default();
     }
-    view.open.extend(rows.iter().filter_map(|key| model.group_of(*key)));
+    view.open.extend(rows.iter().filter_map(|key| model.group_of(*key)).map(LinkKey::Asset));
     let lines = model.lines(&view.open, 0.0);
     let first = rows.iter().copied().min_by_key(|key| lines.index_of(key).unwrap_or(usize::MAX));
     // Only the graphics changed (Unlink of one of several rows): rows picked in the panel beside these stay picked.
-    let picked = asked.is_none() && same_objects && list.lead().is_some_and(|lead| rows.contains(lead)) && rows.iter().all(|row| list.contains(row));
-    let news = !picked && list.lead() != first.as_ref() && asked.is_none() && !first_pass;
+    let asked = asked.is_some() || asked_link.is_some();
+    let picked = !asked && same_objects && list.lead().is_some_and(|lead| rows.contains(lead)) && rows.iter().all(|row| list.contains(row));
+    let news = !picked && list.lead() != first.as_ref() && !asked && !first_pass;
     if !picked {
         list.set(rows);
         list.bound().lead = first;
@@ -134,9 +141,40 @@ fn went_to(app: &DesignApp, result: &Value) -> Option<ItemId> {
     ids.chain(st.selection.items.iter().copied()).find(|id| st.doc.find(*id).is_some())
 }
 
+/// Go To Link for a row that is no file's: selects the linked object, the frames of the linked story or the placed page.
+fn go_to_content(app: &mut DesignApp, key: LinkKey) {
+    let Some(st) = app.session.active() else { return };
+    let doc = (st.uid, st.identity_epoch);
+    let items: Vec<ItemId> = match key {
+        LinkKey::LinkedStory(story) => st.doc.story(story).map(|story| story.frames.clone()).unwrap_or_default(),
+        LinkKey::LinkedItem(id) | LinkKey::Page(id) | LinkKey::PageAsset(id, _) | LinkKey::PageStory(id, _) => vec![id],
+        LinkKey::Asset(_) | LinkKey::Item(_) | LinkKey::Story(_) => return,
+    };
+    let anchored = items.first().is_some_and(|id| st.doc.find(*id).is_none());
+    let Some(first) = items.first().copied().filter(|_| !anchored) else {
+        let text = if anchored { "The object is anchored in text: select it there" } else { "The story has no frame" };
+        return app.status_announced(tr(&app.ui.language, text));
+    };
+    show_side_of(app, first);
+    let ids: Vec<u64> = items.iter().map(|id| id.0).collect();
+    // A refusal is already in the status line.
+    if app.run("selection.set", json!({"ids": ids})).is_err() {
+        return;
+    }
+    if let Some((spread, bounds)) = app.session.active().and_then(|st| place_of(&st.doc, first)) {
+        crate::canvas::go_to_spread_rect(app, spread, bounds);
+    }
+    if let Some(now) = app.session.active().map(canvas_selection) {
+        app.ui.links_views.of(doc).followed = Some(now);
+    }
+}
+
 /// Go To Link for the row `key`: selects its graphic on the canvas (the first placement for a group, every frame of a
 /// linked text file) and scrolls to it. The panel's own selection stays as it is.
 pub(crate) fn go_to_link(app: &mut DesignApp, key: LinkKey) {
+    if !matches!(key, LinkKey::Asset(_) | LinkKey::Item(_) | LinkKey::Story(_)) {
+        return go_to_content(app, key);
+    }
     let Some(st) = app.session.active() else { return };
     let doc = (st.uid, st.identity_epoch);
     let document = st.path.as_deref().map(std::path::Path::new);

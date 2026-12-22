@@ -115,6 +115,7 @@ icon_set![
     "leading",
     "link",
     "link-broken",
+    "link-edited",
     "link-embedded",
     "link-missing",
     "link-unchecked",

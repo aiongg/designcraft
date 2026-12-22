@@ -201,7 +201,7 @@ config works across the suite) keep the agent to the folders you give it:
 
 - Every file a command reads must lie inside a **read root**: `open_document`, `file.open`,
   `file.openIdml`, `place_image`, `snippet.place` and `file.place` / `place.load` / `import.inspect` / `media.options` with a `path`, `edit.pasteImage` with `files`,
-  `links.relink`, `links.relinkFolder`, `links.findMissing` with `dirs` (and every file its search reads), `links.metadata`, `color.loadProfile`, `swatch.load`, `library.open`, `library.addFile`,
+  `links.relink`, `content.relinkParent`, `links.relinkFolder`, `links.findMissing` with `dirs` (and every file its search reads), `links.metadata`, `color.loadProfile`, `swatch.load`, `library.open`, `library.addFile`,
   `book.open`, `book.replace`, `data.source.select`, `data.merge` and `file.importXml` / `xml.loadDtd` with a `path`,
   and `file.recovery.list` / `file.recovery.open` with a `dir`. A DesignCraft document names more
   files than the agent does: linked images, data sources, book chapters, the `Document Fonts` folder
@@ -338,6 +338,12 @@ record (colour space, profile, resolution), `links.info` gives one link's row, `
 `linksPanel` has the panel's rows, selection and columns, and `links.panelOptions` sets its options
 ([control-protocol.md](control-protocol.md#links-panel)). Headless, `links.pathText` gives the text `links.copyInfo` copies. Exports never
 ask about links headless; their results keep their `warnings`. Details: [linked-artwork.md](linked-artwork.md).
+
+Linked content (copies of objects and stories that follow the original) runs headless too: `content.placeAndLink {ids | story, x, y}`
+within a document; across two open ones `conveyor.collect`, `file.activate`, then `conveyor.place {"link": true}`.
+`content.links` lists every link with its status and local edits, reading a closed parent's file when it has changed;
+`content.update` never asks and lists in `overwritten` what lost local edits; `content.setOptions`, `content.unlink`, `content.relinkParent` and
+`style.mapping.set` do the rest. `links.list {"content": true}` adds these rows, and those of placed pages, after the files.
 
 ```text
 execute          {"command": "links.summary", "params": {}}

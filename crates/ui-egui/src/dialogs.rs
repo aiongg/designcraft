@@ -17,6 +17,7 @@ pub(crate) mod clipping_path;
 mod color_forms;
 pub(crate) mod colormgmt_forms;
 mod command_form;
+pub(crate) mod content_options;
 pub(crate) mod document_forms;
 pub(crate) mod export_forms;
 pub(crate) mod find_forms;
@@ -36,6 +37,7 @@ pub(crate) mod link_forms;
 #[cfg(test)]
 mod link_tests;
 pub(crate) mod links_options;
+pub(crate) mod load_conveyor;
 mod object_format;
 pub(crate) mod object_layers;
 mod options;
@@ -48,6 +50,7 @@ pub(crate) mod relink_forms;
 pub(crate) mod special_codes;
 mod special_forms;
 pub(crate) mod style_cjk;
+pub(crate) mod style_mapping;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod successor_dialog_tests;
@@ -3794,7 +3797,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "pagesPanelOptions" => crate::i18n::tr(&app.ui.language, "Panel Options"),
         "newParent" => crate::i18n::tr(&app.ui.language, "New Parent"),
         "parentOptions" => crate::i18n::tr(&app.ui.language, "Parent Options"),
-        "updateLink" => crate::i18n::tr(&app.ui.language, "Update Link"),
+        "updateLink" | crate::content_links::update::ID => crate::i18n::tr(&app.ui.language, "Update Link"),
         "menus" => crate::i18n::tr(&app.ui.language, "Menu Customization"),
         "importOptions" => crate::i18n::tr(&app.ui.language, "Import Options"),
         "spreadsheetImportOptions" => crate::i18n::tr(&app.ui.language, "Spreadsheet Import Options"),
@@ -3808,6 +3811,9 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::title(&d.id)),
         relink_forms::EXTENSION | relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, relink_forms::title(&d.id)),
         links_options::ID => crate::i18n::tr(&app.ui.language, links_options::TITLE),
+        content_options::ID => crate::i18n::tr(&app.ui.language, content_options::title(d)),
+        load_conveyor::ID => crate::i18n::tr(&app.ui.language, "Load Conveyor"),
+        style_mapping::ID => crate::i18n::tr(&app.ui.language, "Custom Style Mapping"),
         id if library_forms::title(id).is_some() => crate::i18n::tr(&app.ui.language, library_forms::title(id).unwrap_or_default()),
         "pdfExport" => crate::i18n::tr(&app.ui.language, "Export PDF"),
         "epubExport" => crate::i18n::tr(&app.ui.language, "EPUB Export Options"),
@@ -3850,12 +3856,14 @@ pub(crate) fn has_cancel(d: &Dialog) -> bool {
 }
 
 /// Why the dialog can't be accepted as it is, in the language `lang`: import options name pages the file doesn't have, a
-/// library item has no name, a date of a library subset can't be read.
+/// library item has no name, a date of a library subset can't be read, a style mapping is unfinished.
 pub(crate) fn refusal(d: &Dialog, lang: &str) -> Option<String> {
-    if d.id == graphic_import::ID {
-        return graphic_import::problem(d).map(|problem| problem.text(lang));
+    match d.id.as_str() {
+        graphic_import::ID => graphic_import::problem(d).map(|problem| problem.text(lang)),
+        load_conveyor::ID => load_conveyor::problem(d),
+        style_mapping::ID => style_mapping::problem(d, lang),
+        _ => library_forms::problem(d, lang),
     }
-    library_forms::problem(d, lang)
 }
 
 /// The labels of the dialog's accept and cancel buttons.
@@ -3866,7 +3874,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
     let ok_label = match d.id.as_str() {
         "colorTheme" => crate::i18n::tr(&app.ui.language, "Add to Swatches").to_string(),
         "closeDocument" => crate::i18n::tr(&app.ui.language, "  Save  ").to_string(),
-        "updateLink" => crate::i18n::tr(&app.ui.language, "  Update  ").to_string(),
+        "updateLink" | crate::content_links::update::ID => crate::i18n::tr(&app.ui.language, "  Update  ").to_string(),
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
         link_file_info::ID => crate::i18n::tr(&app.ui.language, "Close").to_string(),
         relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
@@ -4327,6 +4335,9 @@ pub fn cancel(app: &mut DesignApp) {
         end_dialog_preview(app, d);
     }
     app.import_dialog_cancelled(d.as_ref());
+    if let Some(d) = d.as_ref().filter(|d| d.id == style_mapping::ID) {
+        style_mapping::return_to_options(app, d);
+    }
     // The open's profile alert keeps its defaults; what the open queued behind it shows now.
     if let Some(d) = d.as_ref().filter(|d| d.id == "profileAlert") {
         app.asked_paste = None;
@@ -5033,6 +5044,9 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         relink_forms::EXTENSION => relink_forms::confirm_extension(app, d),
         relink_forms::UNLINK_MISSING => relink_forms::confirm_unlink(app, d),
         links_options::ID => links_options::confirm(app, d),
+        content_options::ID => content_options::confirm(app, d),
+        load_conveyor::ID => load_conveyor::confirm(app, d),
+        style_mapping::ID => style_mapping::confirm(app, d),
         id if library_forms::title(id).is_some() => library_forms::confirm(app, d),
         "pdfExport" => {
             // Resolutions that don't read keep the dialog open to be fixed, rather than silently
@@ -5461,6 +5475,7 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             Ok(Value::Null)
         }
         "updateLink" => relink_forms::confirm_update(app, &d),
+        crate::content_links::update::ID => crate::content_links::update::confirm(app, &d),
         "idmlLoss" => {
             let answer = if d.b("asDesigncraft") { crate::menus::LossyAnswer::SaveAsDesigncraft } else { crate::menus::LossyAnswer::SaveAnyway };
             if matches!(answer, crate::menus::LossyAnswer::SaveAnyway)

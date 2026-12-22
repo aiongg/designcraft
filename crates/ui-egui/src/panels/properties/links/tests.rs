@@ -243,6 +243,13 @@ fn pick(h: &mut Harness<'_, DesignApp>, name: &str) {
     click_at(h, rect);
 }
 
+/// Clicks the `at`th row of the list, for linked stories whose texts, and so whose names, are the same.
+fn pick_linked(h: &mut Harness<'_, DesignApp>, at: usize) {
+    let mut found: Vec<egui::Rect> = h.query_all_by_role(Role::TreeItem).map(|n| n.rect()).collect();
+    found.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    click_at(h, found[at]);
+}
+
 /// A row of the open menu, as a person and a screen reader find it.
 #[derive(Debug)]
 struct MenuRow {
@@ -415,22 +422,22 @@ fn ui223_links_missing_graphic_update_and_embed_are_inert() {
 
 #[test]
 fn ui223_links_pointer_story_update_targets_one_child_and_undo_restores_it() {
-    let (app, parent, a, b) = linked_stories();
+    let (app, _, a, b) = linked_stories();
     let frames = app.session.active().unwrap().doc.story(b).unwrap().frames.clone();
     let mut h = harness(app);
-    let label = format!("Story {} ← story {}", b.0, parent.0);
-    let y = h.get_by_label(&label).rect().center().y;
-    let rect = h.get_all_by_label("Update").find(|n| n.rect().y_range().contains(y)).unwrap().rect();
+    pick_linked(&mut h, 1);
+    assert_eq!(picked(&h), [LinkKey::LinkedStory(b)]);
+    let rect = button(&h, "Update Link").rect;
     let steps = undo(h.state());
-    let count = command_count(h.state(), "story.updateLink");
+    let count = command_count(h.state(), "content.update");
     click_at(&mut h, rect);
-    assert_last_command(h.state(), "story.updateLink", json!({"story": b.0}));
+    assert_last_command(h.state(), "content.update", json!({"ids": [b.0]}));
     assert_eq!(text(h.state(), b), "Revised");
     assert_eq!(text(h.state(), a), "Original");
     assert_eq!(h.state().session.active().unwrap().doc.story(b).unwrap().frames, frames);
     assert_eq!(undo(h.state()), steps + 1);
     idle(&mut h, 5);
-    assert_eq!(command_count(h.state(), "story.updateLink"), count + 1);
+    assert_eq!(command_count(h.state(), "content.update"), count + 1);
     h.state_mut().run("edit.undo", json!({})).unwrap();
     assert_eq!(text(h.state(), b), "Original");
     assert_eq!(text(h.state(), a), "Original");
@@ -443,7 +450,8 @@ fn ui223_links_natural_tab_and_enter_update_story_once() {
     // Only one out-of-date child, so the natural Tab target is unambiguous.
     app.run("story.updateLink", json!({"story": b.0})).unwrap();
     let mut h = harness(app);
-    let update = button(&h, "Update");
+    pick_linked(&mut h, 0);
+    let update = button(&h, "Update Link");
     for _ in 0..8 {
         key(&mut h, Key::Tab);
         if h.ctx.memory(|m| m.focused()) == Some(update.id) {
@@ -452,14 +460,14 @@ fn ui223_links_natural_tab_and_enter_update_story_once() {
     }
     assert_eq!(h.ctx.memory(|m| m.focused()), Some(update.id), "Tab must naturally reach the real SDK Button");
     assert_eq!(text(h.state(), a), "Original", "Tab does not activate");
-    let count = command_count(h.state(), "story.updateLink");
+    let count = command_count(h.state(), "content.update");
     let steps = undo(h.state());
     key(&mut h, Key::Enter);
     assert_eq!(text(h.state(), a), "Revised");
-    assert_last_command(h.state(), "story.updateLink", json!({"story": a.0}));
+    assert_last_command(h.state(), "content.update", json!({"ids": [a.0]}));
     assert_eq!(undo(h.state()), steps + 1);
     idle(&mut h, 5);
-    assert_eq!(command_count(h.state(), "story.updateLink"), count + 1);
+    assert_eq!(command_count(h.state(), "content.update"), count + 1);
     h.state_mut().run("edit.undo", json!({})).unwrap();
     assert_eq!(text(h.state(), a), "Original");
 }

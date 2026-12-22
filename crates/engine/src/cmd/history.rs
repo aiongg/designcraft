@@ -207,6 +207,10 @@ fn new_document(s: &mut Session, p: &Value) -> Result<Value> {
     s.untitled += 1;
     let mut inner = (*doc).clone();
     inner.title = format!("Untitled-{}", s.untitled);
+    // A document of its own: links to the source don't find it.
+    if !inner.link_id.is_empty() {
+        inner.link_id = super::content::identity::new_link_id();
+    }
     // Its own floor, from where the source's ids stand: a clone would share the source's.
     let base = inner.id_base();
     inner.id_floor = designcraft_doc::IdFloor::default();

@@ -560,6 +560,8 @@ pub struct Prefs {
     pub recent_files: Vec<String>,
     /// Preferences › File Handling › Number of Recent Items to Display (0 keeps no list).
     pub recent_files_max: u32,
+    /// Link Options of new links to content (Place and Link, the Content Placer with Create Link).
+    pub link_options: designcraft_doc::LinkOptions,
     /// Preferences › File Handling › Save documents as: the format Save suggests for a new
     /// document, and, as IDML, an opened `.idml` file is saved back to itself.
     pub save_format: SaveFormat,
@@ -823,6 +825,7 @@ impl Default for Prefs {
             check_links_on_open: true,
             recent_files: Vec::new(),
             recent_files_max: 20,
+            link_options: designcraft_doc::LinkOptions::default(),
             save_format: SaveFormat::Designcraft,
             default_units: DefaultUnits::default(),
             paste_from_other_apps: PasteFrom::Formatted,
@@ -913,6 +916,8 @@ pub struct Session {
     pub(crate) pending_caption: Option<PendingCaption>,
     /// Something to say about the last place from the cursor, whose result nobody reads; the UI takes it.
     pub place_note: Option<&'static str>,
+    /// What to tell the user about the item the Content Placer placed last, whose result nobody reads; the UI takes it.
+    pub content_notes: Vec<String>,
     /// The snippet placed last from File › Place or its cursor; the UI takes it to say what became of it.
     pub placed_snippet: Option<PlacedSnippet>,
     pub(crate) untitled: u32,
@@ -944,8 +949,10 @@ pub struct Session {
     /// its length or modified time changes.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) book_members: std::collections::HashMap<std::path::PathBuf, cmd::book::MemberInfo>,
-    /// Content Collector conveyor: collected objects as snippets (name, bytes).
-    pub conveyor: Vec<(String, Vec<u8>)>,
+    /// The Content Conveyor: what was collected from every document of the session.
+    pub conveyor: cmd::conveyor::Conveyor,
+    /// What is known of the parents and children of linked content.
+    pub(crate) content: cmd::content::ContentCache,
     /// New Document's Preview: the preview document's uid and the uid of the document that was
     /// active before it (see [`Session::preview_new_document`]).
     pub(crate) new_document_preview: Option<(u64, Option<u64>)>,
@@ -1031,6 +1038,7 @@ impl Session {
             loaded_queue: Default::default(),
             pending_caption: None,
             place_note: None,
+            content_notes: Vec::new(),
             placed_snippet: None,
             transforms: Default::default(),
             text_drag: false,
@@ -1039,7 +1047,8 @@ impl Session {
             line_end_caret: None,
             cell_focus: None,
             libraries: Default::default(),
-            conveyor: Vec::new(),
+            conveyor: Default::default(),
+            content: Default::default(),
             book: None,
             #[cfg(not(target_arch = "wasm32"))]
             pending_book_toc: None,
@@ -1442,6 +1451,10 @@ impl Session {
             if !stabilized_toc {
                 self.layout_after_edit(spec, before.as_ref());
             }
+            // After those passes: what they do to a new copy is no edit of it.
+            if !nested {
+                cmd::content::settle(self);
+            }
             // Whether an open Book lists the document: without one, no update of every table reaches the Entire Book table.
             let listed = !stabilized_toc
                 && matches!(id, "toc.generate" | "toc.update")
@@ -1489,9 +1502,9 @@ impl Session {
         if let Err(e) = (spec.enabled)(self) {
             // Explicit story/frame targets do not need a selection. Keep menu enablement
             // selection-based; these handlers validate even malformed non-null targets.
-            if matches!(id, "file.exportText" | "type.fillWithPlaceholder")
+            if matches!(id, "file.exportText" | "type.fillWithPlaceholder" | "content.placeAndLink")
                 && self.active().is_some()
-                && ["story", "frame"].iter().any(|key| params.get(*key).is_some_and(|v| !v.is_null()))
+                && ["story", "frame", "ids"].iter().any(|key| params.get(*key).is_some_and(|v| !v.is_null()))
             {
                 return Ok(());
             }

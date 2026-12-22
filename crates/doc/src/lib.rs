@@ -18,6 +18,7 @@ pub mod attrs;
 pub mod build;
 pub mod cjk;
 pub mod cjk_settings;
+mod content_link;
 pub mod datamerge;
 mod edit;
 pub mod endnotes;
@@ -59,6 +60,9 @@ pub use anchored::{AnchorPosition, AnchoredObject, OBJECT_MARK};
 pub use asset_data::{AssetData, LinkedSource, SourceKey, Unavailable, WeakAssetData};
 pub use assets::{AssetIndex, find_same_asset, insert_asset, remap_story_assets, story_asset_refs};
 pub use attrs::*;
+pub use content_link::{
+    ContentLink, ContentParent, DocRef, LinkOptions, LinkPart, LinkedObject, PartStamps, PlacedPage, Preserve, RenamedStyle, StyleMapping, StyleRule,
+};
 pub use datamerge::{
     DataField, DataFieldKind, DataMerge, DataSource, Delimiter, DelimiterOrigin, Fingerprint, MergeOptions, Placeholder, PlaceholderAnchor,
     PlaceholderRole, SourceStatus,
@@ -1497,6 +1501,13 @@ pub struct Document {
     pub created: i64,
     #[serde(default)]
     pub modified: i64,
+    /// What links in other documents name this one by: 32 random hex digits. Empty in a document
+    /// saved before links between documents, until one is made.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub link_id: String,
+    /// Custom Style Mapping: the rules for the styles of linked content.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub style_mappings: Vec<StyleMapping>,
     pub next_id: u64,
     /// Ids an undone or rolled-back state of this document handed out; see [`IdFloor`]. Not saved.
     #[serde(skip)]

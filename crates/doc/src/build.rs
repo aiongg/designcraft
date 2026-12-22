@@ -221,6 +221,8 @@ impl Document {
             index: None,
             created: crate::vars::now(),
             modified: 0,
+            link_id: String::new(),
+            style_mappings: Vec::new(),
             next_id: 0,
             id_floor: Default::default(),
             font_scope: 0,

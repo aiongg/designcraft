@@ -68,6 +68,21 @@ PDF/A, HTML, EPUB and PowerPoint take the artwork as an image. An Output convers
 
 Not drawn: binary tokens of PostScript Level 2, CID fonts with Type 1 or Type 3 glyphs, OPI images and the plates of a separated (DCS) file.
 
+## Linked content
+
+An object or a story can be a copy of another one, in the same document or in another, that takes its content again when that changes. Edit › Place and Link and the Content Placer with Create Link make such copies (`content.placeAndLink`, `conveyor.place {link: true}`). The copy (the child) holds the link; the original (the parent) knows nothing of it.
+
+- **What a link names.** Every new document has a random link id, which its file keeps. A document from before that gets one when the first link to or from it is made, and then has something to save. A link names the parent by that id, the parent's own id in it, and the file it was in. Save As and Save a Copy to another file give the new file an id of its own, so links keep following the first one.
+- **Finding the parent.** An open document with the id counts, as it is in its window, saved or not. Otherwise the file is read: at its recorded path, then at its path relative to the child's document. A file with another id is a different document, and the parent is missing. `content.relinkParent` points a link at the parent document's new place.
+- **Status.** Links compare content, not dates: undoing an edit of the parent makes its children up to date again. Where the parent is, its name, layer, lock and visibility don't count. A change to the definition of a style it uses doesn't count either.
+- **Local edits.** `content.links` lists which parts of a child were edited here: appearance, size and shape, interactivity, frame content, others, or the text of a linked story. An update (`content.update`) replaces every part the link's options don't preserve and keeps the child's position, layer, name, script label and lock.
+- **Copies.** A copy of a child follows the copy of its parent when both are copied together, else the same parent. In another document it names the parent's document. Snippets and library items can't name one: what is placed from them has no link, and the result says so.
+- **Styles.** With Map Styles, a style that exists here by name stays as it is here. Without it, one that is defined differently comes in under another name. A document's own rules (`style.mapping.set`) come before both.
+- **In the window.** The Content Conveyor panel (Window › Content Conveyor; it also opens with either of its tools, key B) holds what was collected, with Create Link, Map Styles and the other options, which the app remembers. The Links panel lists each child as a Linked Object or Linked Story, and Link Info says what its parent is, when it was updated and what was edited here. Its badge on the page is the same chain, triangle or stop sign as a linked file's. A closed parent's file is read in the background; the row says Checking… until then.
+- **Options.** Link Options… in the Links panel's menu sets how the selected links update; Link Options for New Links… in the conveyor's menu sets what new ones start with. Before an update replaces edits its options don't keep, the window asks, unless the link's warning is off. The commands never ask.
+- **Placed pages.** A page of a layout document placed with File › Place has a row too, a group of the links that came with it. Those graphics are also listed on their own, as links of this document.
+- **Older builds** show linked content as plain copies, and lose the links when they save. Linked stories within one document keep the older record too, which those builds follow. IDML has no such links; an export says how many it left out.
+
 ## Links panel
 
 Window › Links lists the document's linked and embedded graphics, then its linked text files, one row each.
@@ -96,6 +111,8 @@ Actual PPI is the resolution the file records; Effective PPI is the image's pixe
 | Embedded | Embedded page |
 | Auto-embedded and up to date | Embedded page, with the tooltip "Small image kept in the document; still linked to its file" |
 | Checking | Spinner |
+| Text Modified, Edited Locally (linked content edited here, its parent unchanged) | Pencil on a chain |
+| Missing Parent | Stop sign with a question mark; the tooltip says why |
 | Too large to check | Warning triangle with a clock |
 
 The words are in the icon's tooltip and in the row's accessible name.

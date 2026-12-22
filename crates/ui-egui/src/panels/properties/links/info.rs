@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::columns::{self, Column};
 use super::pass::Listed;
-use super::rows::{LOW_PPI, LinkStatus, Use, pair, ppi_text, size_text, text, time_text, uses_of};
+use super::rows::{LOW_PPI, LinkStatus, Use, content_groups, pair, ppi_text, size_text, text, time_text, uses_of};
 use super::{LinkKey, eps, proxy_thumb};
 use crate::DesignApp;
 use crate::i18n::{tr, tr_context};
@@ -152,6 +152,9 @@ fn type_words(short: &str) -> Option<&'static str> {
 /// What Link Info shows for the row `key`, made from its `links.list` value `value`. The Image values of a group are its
 /// graphic's, its scale and effective resolution the range over its placements.
 pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGroup> {
+    if !key.is_file() {
+        return content_groups(value, key, lang);
+    }
     let status = LinkStatus::of(value);
     let row = |name: &str, value: Option<String>| {
         let value = value.filter(|value| !value.is_empty()).unwrap_or_else(|| NO_VALUE.to_owned());
@@ -169,7 +172,7 @@ pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGro
     let path = (status != LinkStatus::Embedded).then(|| text(&value["path"]));
     let size = value["bytes"].as_u64().map(size_text);
     let modified = value["modifiedAt"].as_i64().map(time_text);
-    if matches!(key, LinkKey::Story(_)) {
+    if matches!(key, LinkKey::Story(_) | LinkKey::PageStory(..)) {
         let rows = vec![row("Name", Some(file)), row("Status", words), row("Path", path), row("Size", size), row("Last Modified", modified)];
         return vec![group("Link", rows)];
     }

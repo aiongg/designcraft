@@ -145,5 +145,21 @@ pub(super) fn summary(s: &mut Session, _: &Value) -> Result<Value> {
             _ => {}
         }
     }
-    Ok(json!({"missing": missing, "modified": modified, "checking": checking}))
+    let mut out = json!({"missing": missing, "modified": modified, "checking": checking});
+    // Linked content is counted apart: it isn't a file that output needs.
+    let content = crate::cmd::content::rows(s, true);
+    if !content.is_empty() {
+        let brief = |row: &Value| {
+            let key = if row.get("item").is_some() { "item" } else { "story" };
+            json!({key: row.get(key), "name": row.get("name")})
+        };
+        let with = |status: &str| content.iter().filter(|r| r.get("status").and_then(Value::as_str) == Some(status)).map(brief).collect::<Vec<_>>();
+        let edited = |r: &&Value| r.get("localEdits").and_then(Value::as_array).is_some_and(|parts| !parts.is_empty());
+        out["content"] = json!({
+            "missing": with("missing"),
+            "modified": with("modified"),
+            "edited": content.iter().filter(edited).map(brief).collect::<Vec<_>>(),
+        });
+    }
+    Ok(out)
 }

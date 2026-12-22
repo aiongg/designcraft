@@ -19,6 +19,8 @@ pub(crate) mod imagecolor;
 pub use imagecolor::selection_has_raster;
 pub use pdflayers::selection_can_have_layers;
 mod conditions;
+pub mod content;
+pub mod conveyor;
 pub(crate) mod content_fit;
 mod datamerge;
 mod edit;
@@ -190,9 +192,12 @@ pub const NOTHING_SELECTED: &str = "nothing selected";
 /// call that names its objects still runs, and the command checks those instead.
 pub const CANT_GROUP_SELECTION: &str = "select two or more objects on one spread, all top-level or all in the same group";
 
+/// Why Edit › Place and Link is disabled without objects or an insertion point.
+pub const NOTHING_TO_LINK: &str = "Select objects or click in text first";
+
 /// Whether `reason` only concerns the selection, so a call that names its objects runs anyway.
 pub(crate) fn selection_reason(reason: &str) -> bool {
-    [NOTHING_SELECTED, CANT_GROUP_SELECTION, clipping::NO_CLIP].contains(&reason)
+    [NOTHING_SELECTED, CANT_GROUP_SELECTION, NOTHING_TO_LINK, clipping::NO_CLIP].contains(&reason)
 }
 pub fn has_selection(s: &Session) -> std::result::Result<(), String> {
     has_doc(s)?;
@@ -274,7 +279,8 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(changes::specs());
         v.extend(conditions::specs());
         v.extend(library::commands::specs());
-        v.extend(library::specs());
+        v.extend(conveyor::specs());
+        v.extend(content::specs());
         v.extend(lists::specs());
         v.extend(linked::specs());
         v.extend(native_links::specs());

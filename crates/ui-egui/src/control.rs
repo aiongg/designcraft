@@ -223,6 +223,7 @@ pub fn inspect(app: &DesignApp, ctx: &egui::Context) -> Value {
         // The Links panel's rows, columns and options.
         "linksPanel": crate::panels::properties::links_report(app),
         "libraryPanel": crate::panels::library::ui_commands::report(app),
+        "conveyor": crate::panels::conveyor::report(app),
     })
 }
 

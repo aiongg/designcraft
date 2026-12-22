@@ -90,40 +90,9 @@ pub(crate) fn is_library_file(path: &str) -> bool {
     extension.is_some_and(|extension| ["dclib", "indl", "inlx"].iter().any(|known| extension.eq_ignore_ascii_case(known)))
 }
 
-/// A framework button of a panel, a Tab stop identified by `salt`.
-fn framework_action(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, label: &str, enabled: bool, small: bool) -> bool {
-    use craft_ui_widgets::contract::{Props as _, Show as _};
-    craft_ui_widgets::buttons::Button::new(label.to_owned())
-        .id_salt(salt)
-        .enabled(enabled)
-        .size(if small { craft_theme::ControlSize::Sm } else { craft_theme::ControlSize::Md })
-        .show(ui)
-        .clicked()
-}
-
 /// The Library panel.
 pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     panel::show(app, ui);
-}
-
-/// The Content Collector's conveyor above the libraries, `names` the objects on it. Whether Clear was pressed.
-fn conveyor_section(ui: &mut egui::Ui, names: &[String], lang: &str) -> bool {
-    use craft_ui_widgets::contract::{Props as _, Show as _, Sizing};
-    use craft_ui_widgets::display::{Shade, Text};
-    use craft_ui_widgets::style::TypeRole;
-
-    let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
-    Text::new(format!("{} ({})", tr("Conveyor"), names.len())).role(TypeRole::BodyStrong).sizing(Sizing::FillWidth).show(ui);
-    if names.is_empty() {
-        Text::new(tr("Collect objects with the Content Collector (B); place them with the Content Placer."))
-            .role(TypeRole::Caption)
-            .shade(Shade::Muted)
-            .sizing(Sizing::FillWidth)
-            .show(ui);
-        return false;
-    }
-    Text::new(names.join(", ")).role(TypeRole::Caption).sizing(Sizing::FillWidth).show(ui);
-    framework_action(ui, "library_conveyor_clear", &tr("Clear"), true, true)
 }
 
 /// A dialog that couldn't be asked for, in the status line as `feature`'s error.

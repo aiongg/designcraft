@@ -291,6 +291,7 @@ fn merge_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     merged.data_merge.sources.clear();
     merged.data_merge.placeholders.clear();
     merged.title = format!("{} merged", src.title);
+    merged.link_id = crate::cmd::content::identity::new_link_id();
     let pages = merged.page_count();
     // The merged images' Alpha Channel outlines first: the overset count composes with them.
     crate::cmd::alpha_wrap::sync(&mut merged);

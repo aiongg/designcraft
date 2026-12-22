@@ -53,6 +53,7 @@ impl DesignApp {
     /// [`Self::run`] once the clipboard's content is in `params` and the session's clipboards (`dropped`: what the
     /// pasted copy loses).
     fn run_with_input(&mut self, id: &str, mut params: Value, system_clipboard: bool, dropped: &[String]) -> Result<Value, String> {
+        crate::panels::conveyor::restore_options(self);
         let id = self.svg_paste(id, &mut params);
         // Copied objects paste on the spread in view.
         if matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteSvg")
@@ -131,7 +132,7 @@ impl DesignApp {
                 self.paste_notice(dropped, v.get("warnings"))
             }
             Ok(v) if id == "edit.pasteImage" => self.refused_files_notice(v.get("refused")),
-            Ok(v) => match crate::fitting::notice(&self.ui.language, id, v) {
+            Ok(v) => match crate::fitting::notice(&self.ui.language, id, v).or_else(|| crate::content_links::notice::notice(&self.ui.language, id, v)) {
                 Some(text) => self.status_announced(text),
                 None => self.row_start_notice(id, v),
             },
@@ -200,9 +201,14 @@ impl DesignApp {
         if let Some(note) = self.session.place_note.take() {
             self.status_announced(crate::i18n::tr(&self.ui.language, note));
         }
+        let notes = std::mem::take(&mut self.session.content_notes);
+        if !notes.is_empty() {
+            self.status_announced(notes.join("; "));
+        }
         if let Some(placed) = self.session.placed_snippet.take() {
             self.status_announced(canvas::placed_snippet_message(&self.ui.language, &placed));
         }
+        crate::panels::conveyor::follow(self);
         canvas::apply_view_shifts(self);
         // New documents get a fitted view.
         if let Some(st) = self.session.active() {

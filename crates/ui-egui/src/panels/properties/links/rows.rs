@@ -17,6 +17,10 @@ use super::columns::Column;
 use super::eps::{self, Drawn};
 use crate::i18n::tr;
 
+mod content;
+pub(crate) use content::PARTS;
+pub(super) use content::groups as content_groups;
+
 /// Below this effective resolution a graphic is flagged as low for print.
 pub(super) const LOW_PPI: f64 = 150.0;
 
@@ -31,10 +35,19 @@ pub(crate) enum LinkStatus {
     Embedded,
     Checking,
     TooLarge,
+    /// Linked content whose parent isn't there.
+    MissingParent,
+    /// A linked story, up to date with its parent, whose text was edited here.
+    TextEdited,
+    /// A linked object, up to date with its parent, that was edited here.
+    Edited,
 }
 
 impl LinkStatus {
     pub(super) fn of(row: &Value) -> Self {
+        if row["contentLink"] == true {
+            return content::status_of(row);
+        }
         match row["status"].as_str() {
             Some("missing") => LinkStatus::Missing,
             Some("modified") => LinkStatus::Modified,
@@ -49,9 +62,9 @@ impl LinkStatus {
     /// The status `links.list` reports for it.
     pub fn id(self) -> &'static str {
         match self {
-            LinkStatus::Ok | LinkStatus::Kept => "ok",
+            LinkStatus::Ok | LinkStatus::Kept | LinkStatus::TextEdited | LinkStatus::Edited => "ok",
             LinkStatus::Modified => "modified",
-            LinkStatus::Missing => "missing",
+            LinkStatus::Missing | LinkStatus::MissingParent => "missing",
             LinkStatus::Embedded => "embedded",
             LinkStatus::Checking => "checking",
             LinkStatus::TooLarge => "tooLarge",
@@ -67,6 +80,9 @@ impl LinkStatus {
             LinkStatus::Embedded => "Embedded",
             LinkStatus::Checking => "Checking…",
             LinkStatus::TooLarge => "Too large to check",
+            LinkStatus::MissingParent => "Missing Parent",
+            LinkStatus::TextEdited => "Text Modified",
+            LinkStatus::Edited => "Edited Locally",
         }
     }
 
@@ -77,19 +93,22 @@ impl LinkStatus {
             LinkStatus::Modified => "Modified: the file changed after it was placed.",
             LinkStatus::Missing => "Missing: the file isn't at its path.",
             LinkStatus::Embedded => "Embedded: the document holds the graphic.",
-            LinkStatus::Ok | LinkStatus::Checking | LinkStatus::TooLarge => self.words(),
+            LinkStatus::TextEdited => "Text Modified: the text was edited here since it was last updated.",
+            LinkStatus::Edited => "Edited Locally: the object was edited here since it was last updated.",
+            LinkStatus::Ok | LinkStatus::Checking | LinkStatus::TooLarge | LinkStatus::MissingParent => self.words(),
         }
     }
 
     /// How urgent the state is: missing first, a link that is fine last.
     fn rank(self) -> f64 {
         match self {
-            LinkStatus::Missing => 0.0,
+            LinkStatus::Missing | LinkStatus::MissingParent => 0.0,
             LinkStatus::Modified => 1.0,
             LinkStatus::TooLarge => 2.0,
             LinkStatus::Checking => 3.0,
-            LinkStatus::Ok | LinkStatus::Kept => 4.0,
-            LinkStatus::Embedded => 5.0,
+            LinkStatus::TextEdited | LinkStatus::Edited => 4.0,
+            LinkStatus::Ok | LinkStatus::Kept => 5.0,
+            LinkStatus::Embedded => 6.0,
         }
     }
 }
@@ -122,7 +141,7 @@ pub(crate) struct Row {
     modified: Option<i64>,
     /// Where it shows: its placements in page order, or the frames of a linked text file.
     pub uses: Vec<ItemId>,
-    /// What a screen reader reads: the name, the status, the page, the number of placements and how an EPS is drawn.
+    /// What a screen reader reads: the name (with the type, for a row that is no file's), the status, the page, the number of placements and how an EPS is drawn.
     pub accessible: String,
     /// The placements of a group in page order, then the links the file itself holds.
     pub children: Vec<Row>,
@@ -223,12 +242,13 @@ impl Row {
     /// The name for a screen reader, once the folder is known; also of the rows in it.
     fn describe(&mut self, lang: &str) {
         let name = if self.folder.is_empty() { self.name.clone() } else { format!("{} — {}", self.name, self.folder) };
+        let kind = Some(self.kind.clone()).filter(|_| !self.key.is_file());
         let status = Some(self.cell(Column::Status, lang)).filter(|words| !words.is_empty());
         let page = match self.page_index {
             Some(_) => Some(tr(lang, "page {page}").replace("{page}", &self.page)),
             None => Some(self.page.clone()).filter(|page| !page.is_empty()),
         };
-        let parts = std::iter::once(name).chain(status).chain(page).chain(self.placements_text(lang)).chain(self.drawn_text());
+        let parts = std::iter::once(name).chain(kind).chain(status).chain(page).chain(self.placements_text(lang)).chain(self.drawn_text());
         self.accessible = parts.collect::<Vec<_>>().join(", ");
         for child in &mut self.children {
             child.describe(lang);
@@ -310,8 +330,16 @@ impl Use {
 
 /// The key of the row a `links.list` value makes; `None` for a value that names neither a graphic nor a story.
 fn key_of(value: &Value) -> Option<LinkKey> {
+    if let Some(key) = content::key_of(value) {
+        return Some(key);
+    }
     let graphic = value["asset"].as_u64().map(|id| LinkKey::Asset(AssetId(id)));
     graphic.or_else(|| value["story"].as_u64().map(|id| LinkKey::Story(StoryId(id))))
+}
+
+/// Whether `value` is what the row `key` is made from.
+pub(super) fn is_row(value: &Value, key: LinkKey) -> bool {
+    key_of(value) == Some(key)
 }
 
 /// The links the file of a `links.list` value holds.
@@ -369,9 +397,12 @@ fn page_of(uses: &[Use]) -> String {
 /// The row of a `links.list` value; `None` for a value that names neither a graphic nor a story.
 fn row_of(value: &Value, lang: &str) -> Option<Row> {
     let key = key_of(value)?;
+    if !key.is_file() {
+        return Some(content::row(value, key, lang));
+    }
     let asset = match key {
         LinkKey::Asset(asset) => Some(asset),
-        LinkKey::Item(_) | LinkKey::Story(_) => None,
+        _ => None,
     };
     let uses = uses_of(value, lang);
     let file = text(&value["name"]);
@@ -517,6 +548,8 @@ pub(crate) struct Model {
     stamp: u64,
     /// The row of each placement and of each frame of a linked text file, and the group it is in.
     places: HashMap<ItemId, (LinkKey, Option<AssetId>)>,
+    /// The row of each linked object, of each frame of a linked story and of the group of each placed page.
+    content: HashMap<ItemId, LinkKey>,
 }
 
 impl Model {
@@ -530,14 +563,18 @@ impl Model {
         if let Some(sort) = sort {
             sort_rows(&mut rows, sort);
         }
-        let mut places = HashMap::new();
+        let (mut places, mut content) = (HashMap::new(), HashMap::new());
         for row in &rows {
             let group = match row.key {
                 LinkKey::Asset(asset) if row.placements() > 0 => Some(asset),
                 _ => None,
             };
             for item in &row.uses {
-                places.insert(*item, (group.map_or(row.key, |_| LinkKey::Item(*item)), group));
+                if row.key.is_file() {
+                    places.insert(*item, (group.map_or(row.key, |_| LinkKey::Item(*item)), group));
+                } else {
+                    content.insert(*item, row.key);
+                }
             }
         }
         Model {
@@ -549,6 +586,7 @@ impl Model {
             lang: lang.to_owned(),
             rows,
             places,
+            content,
         }
     }
 
@@ -567,7 +605,11 @@ impl Model {
     pub fn value(&self, key: LinkKey) -> Option<&Value> {
         let link = match key {
             LinkKey::Item(_) => LinkKey::Asset(self.find(key)?.asset?),
-            LinkKey::Asset(_) | LinkKey::Story(_) => key,
+            // The uses of a file listed in a page are those in that page.
+            LinkKey::PageAsset(page, _) | LinkKey::PageStory(page, _) => {
+                return nested_links(self.value(LinkKey::Page(page))?).iter().find(|value| key_of(value).map(|link| content::in_page(link, page)) == Some(key));
+            }
+            _ => key,
         };
         at_path(self.values(), self.value_paths.get(&link)?, nested_links)
     }
@@ -582,11 +624,16 @@ impl Model {
         self.places.get(&item).map(|(key, _)| *key)
     }
 
+    /// The row of the linked object, linked story or placed page that item `item` shows.
+    pub fn content_showing(&self, item: ItemId) -> Option<LinkKey> {
+        self.content.get(&item).copied()
+    }
+
     /// The group the row `key` is in.
     pub fn group_of(&self, key: LinkKey) -> Option<AssetId> {
         match key {
             LinkKey::Item(item) => self.places.get(&item).and_then(|(_, group)| *group),
-            LinkKey::Asset(_) | LinkKey::Story(_) => None,
+            _ => None,
         }
     }
 
@@ -595,7 +642,7 @@ impl Model {
         match key {
             _ if self.knows(key) => Some(key),
             LinkKey::Item(item) => self.row_showing(item),
-            LinkKey::Asset(_) | LinkKey::Story(_) => None,
+            _ => None,
         }
     }
 
@@ -633,14 +680,14 @@ impl Model {
         let parts = [
             part("{n} link", "{n} links", self.rows.len()),
             part("{n} modified", "{n} modified", self.count(LinkStatus::Modified)),
-            part("{n} missing", "{n} missing", self.count(LinkStatus::Missing)),
+            part("{n} missing", "{n} missing", self.count(LinkStatus::Missing) + self.count(LinkStatus::MissingParent)),
         ];
         let parts: Vec<String> = parts.into_iter().flatten().collect();
         if parts.is_empty() { tr(lang, "No placed graphics.").to_owned() } else { parts.join(", ") }
     }
 
     /// The lines shown while the groups `open` are open, each `height` points high.
-    pub fn lines(&self, open: &HashSet<AssetId>, height: f32) -> Lines<'_> {
+    pub fn lines(&self, open: &HashSet<LinkKey>, height: f32) -> Lines<'_> {
         let mut lines = Lines { lines: Vec::new(), index: HashMap::new(), height, revision: 0 };
         lines.push(&self.rows, 0, open);
         let mut hasher = DefaultHasher::new();
@@ -685,13 +732,13 @@ pub(crate) struct Lines<'m> {
 }
 
 impl<'m> Lines<'m> {
-    fn push(&mut self, rows: &'m [Row], depth: usize, open: &HashSet<AssetId>) {
+    fn push(&mut self, rows: &'m [Row], depth: usize, open: &HashSet<LinkKey>) {
         for row in rows {
             // The list tells its rows apart by key: a file listed again inside another one shows where it is met first.
             if self.index.contains_key(&row.key) {
                 continue;
             }
-            let shown = !row.children.is_empty() && matches!(row.key, LinkKey::Asset(asset) if open.contains(&asset));
+            let shown = !row.children.is_empty() && open.contains(&row.key);
             self.index.insert(row.key, self.lines.len());
             self.lines.push(Line { row, depth, open: shown });
             if shown {
@@ -797,7 +844,7 @@ mod tests {
         assert_eq!(keys(&closed), [asset(1), asset(2), asset(3), asset(4), LinkKey::Story(StoryId(6))]);
         assert!(closed.has_children(0) && !closed.open(0) && !closed.has_children(1));
 
-        let open = HashSet::from([AssetId(1), AssetId(4)]);
+        let open = HashSet::from([asset(1), asset(4)]);
         let lines = model.lines(&open, 34.0);
         let item = |id| LinkKey::Item(ItemId(id));
         // The placements in page order, the one in overset text last; the file's own link under it.
@@ -859,7 +906,7 @@ mod tests {
         const SHOWN: [&str; 2] = ["name", "status"];
         let revision =
             |values: Vec<Value>, sort: Option<&ColumnSort>, open: &[u64], height: f32, thumbnails: bool, columns: &[&'static str], lang: &str| {
-                let open: HashSet<AssetId> = open.iter().copied().map(AssetId).collect();
+                let open: HashSet<LinkKey> = open.iter().copied().map(asset).collect();
                 let sort_mark = sort.and_then(|sort| Some((Column::of(&sort.key)?.id(), sort.descending)));
                 let setup = Setup { thumbnails, columns: columns.to_vec(), sort: sort_mark, lang };
                 Model::new(&Arc::new(values), sort, lang).lines(&open, height).shown_in(&setup).revision()

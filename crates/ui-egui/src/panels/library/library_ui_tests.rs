@@ -168,7 +168,7 @@ fn enter_places_the_selected_item_once_and_a_double_click_opens_its_information(
     assert_eq!((d.id.as_str(), d.s("type").as_str()), (crate::dialogs::library_forms::INFORMATION, "geometry"));
 }
 
-/// New Library Item needs a document and objects. The keyboard reaches it and the conveyor's Clear, and each runs once.
+/// New Library Item needs a document and objects. The keyboard reaches it, and it runs once.
 #[test]
 fn the_footer_adds_the_selection_once_and_only_when_there_is_one() {
     for document in [false, true] {
@@ -187,22 +187,14 @@ fn the_footer_adds_the_selection_once_and_only_when_there_is_one() {
     }
     let (mut app, objects) = app();
     let lib = library(&mut app, &objects, &["First"]);
-    app.run("conveyor.collect", json!({"ids": [objects[0]]})).unwrap();
     app.run("selection.set", json!({"ids": []})).unwrap();
     let mut h = window(app);
-    let before = h.state().session.journal.len();
-    tab_to(&mut h, "Clear");
-    assert!(ran(&h, before).is_empty(), "Tab only moves the focus");
-    key(&mut h, Key::Space, Modifiers::NONE);
-    steps(&mut h, 4);
-    assert_eq!(ran(&h, before), ["conveyor.clear"]);
-    assert!(h.state().session.conveyor.is_empty());
-
     h.state_mut().run("selection.set", json!({"ids": [objects[1]]})).unwrap();
     steps(&mut h, 2);
     assert!(!disabled(&h, "New Library Item"));
     let before = h.state().session.journal.len();
     tab_to(&mut h, "New Library Item");
+    assert!(ran(&h, before).is_empty(), "Tab only moves the focus");
     key(&mut h, Key::Enter, Modifiers::NONE);
     steps(&mut h, 5);
     assert_eq!(ran(&h, before), ["library.add"]);
@@ -238,12 +230,11 @@ fn deleting_takes_the_selected_one_of_two_items_of_a_name() {
 fn a_disabled_panel_and_a_sizing_pass_run_nothing() {
     let (mut app, objects) = app();
     let lib = library(&mut app, &objects, &["Logo", "Box"]);
-    app.run("conveyor.collect", json!({"ids": [objects[0]]})).unwrap();
     app.run("selection.set", json!({"ids": [objects[1]]})).unwrap();
     let mut h = scoped_window(app);
     click(&mut h, "Box, ");
     let before = h.state().session.journal.len();
-    let buttons = ["Clear", "Library Item Information", "Show Library Subset", "New Library Item", "Delete Library Item"];
+    let buttons = ["Library Item Information", "Show Library Subset", "New Library Item", "Delete Library Item"];
     for scope in [Scope::Disabled, Scope::Sizing] {
         for name in buttons {
             assert!(!disabled(&h, name), "{name} can run");
@@ -268,7 +259,7 @@ fn a_disabled_panel_and_a_sizing_pass_run_nothing() {
             assert!(ran(&h, before).is_empty() && h.state().ui.dialog.is_none(), "{pressed:?}, {scope:?}: {:?}", ran(&h, before));
         }
     }
-    assert_eq!((names(h.state(), lib).len(), h.state().session.conveyor.len()), (2, 1));
+    assert_eq!(names(h.state(), lib).len(), 2);
     press(&mut h, "New Library Item");
     steps(&mut h, 4);
     assert_eq!(ran(&h, before), ["library.add"]);

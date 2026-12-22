@@ -47,6 +47,9 @@ pub(crate) struct Form {
     pub(crate) fixed_size: bool,
     /// Cancel takes the focus and Enter: the accepting button destroys what can't be brought back.
     pub(crate) cancel_default: bool,
+    /// Cancel reads Reset while Alt is held; it then sets this field to `true` for the form to act on, and the dialog
+    /// stays open.
+    pub(crate) alt_reset: Option<&'static str>,
 }
 
 impl Form {
@@ -62,6 +65,7 @@ impl Form {
             initial_focus: None,
             fixed_size: false,
             cancel_default: false,
+            alt_reset: None,
         }
     }
 
@@ -97,6 +101,11 @@ impl Form {
 
     pub(crate) const fn cancel_default(mut self) -> Self {
         self.cancel_default = true;
+        self
+    }
+
+    pub(crate) const fn alt_reset(mut self, field: &'static str) -> Self {
+        self.alt_reset = Some(field);
         self
     }
 }
@@ -267,6 +276,10 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::relink_forms::EXTENSION => Some(super::relink_forms::RELINK_EXTENSION),
         super::relink_forms::UNLINK_MISSING => Some(super::relink_forms::UNLINK_MISSING_FORM),
         super::links_options::ID => Some(super::links_options::FORM),
+        super::content_options::ID => Some(super::content_options::FORM),
+        super::load_conveyor::ID => Some(super::load_conveyor::FORM),
+        super::style_mapping::ID => Some(super::style_mapping::FORM),
+        crate::content_links::update::ID => Some(crate::content_links::update::FORM),
         "newWorkspace" => Some(simple_forms::NEW_WORKSPACE),
         "frameSize" => Some(simple_forms::FRAME_SIZE),
         "goToRow" => Some(simple_forms::GO_TO_ROW),
@@ -365,6 +378,9 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     let (ok, cancel) = super::footer_labels(app, &d);
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).trim().to_owned();
+    // The dialog's own window has the keys: what it saw in the pass before decides.
+    let alt_held = egui::Id::unique("framework_dialog_alt");
+    let resets = form.alt_reset.filter(|_| ctx.data(|data| data.get_temp::<bool>(alt_held)).unwrap_or_default());
     // An Accept button that is off takes no Enter either: the dialog would close on it as cancelled.
     let refusal = super::refusal(&d, &lang);
     let accepts = enabled && refusal.is_none();
@@ -377,13 +393,15 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
         None => accept,
     }];
     if super::has_cancel(&d) {
-        buttons.push(FooterButton::new(tr(cancel), leaves).enabled(enabled));
+        let label = if resets.is_some() { "Reset" } else { cancel };
+        buttons.push(FooterButton::new(tr(label), leaves).enabled(enabled).stays_open(resets.is_some()));
     }
     for (label, _) in form.extra.iter().chain(form.actions) {
         buttons.push(FooterButton::new(tr(label), DialogRole::Other).enabled(enabled).stays_open(true));
     }
     let mut opened = true;
     let mut from_form = None;
+    let mut alt = false;
     // Import options of the next file are another dialog, though its id is the same.
     let opening = match d.fields.get(crate::app::import_queue::JOB) {
         Some(job) => opening(ctx, &format!("{dialog_id}#{job}")),
@@ -415,7 +433,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
             .drag_bounds(craft_ui::contract::overlay::DragBounds::TitleVisible)
             .closable(false)
             .outer_gesture(false)
-            .close_on_enter(accepts)
+            .close_on_enter(accepts || form.cancel_default)
             .button_place(form.button_place)
             .buttons(buttons);
         let dialog = in_own_window(dialog, own, !form.fixed_size);
@@ -445,6 +463,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
                 let mut held = cell.borrow_mut();
                 let (app, d) = &mut *held;
                 announce_status(app, ui, d);
+                alt |= ui.input(|input| input.modifiers.alt);
                 // The body can run more than once in a pass (a measuring run), and only the run that saw the click reports it.
                 from_form = (form.show)(app, ui, d).or(from_form);
             })
@@ -453,6 +472,15 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     let (app, mut d) = state.into_inner();
     let out = shown.inner;
     let picked_after = out.picked.and_then(|picked| picked.checked_sub(if super::has_cancel(&d) { 2 } else { 1 }));
+    if form.alt_reset.is_some() && alt != resets.is_some() {
+        ctx.data_mut(|data| data.insert_temp(alt_held, alt));
+        ctx.request_repaint();
+    }
+    let reset = resets.filter(|_| out.picked == Some(1));
+    if let Some(field) = reset {
+        d.fields.insert(field.into(), serde_json::json!(true));
+        ctx.request_repaint();
+    }
     let picked_extra = picked_after.filter(|at| *at < form.extra.len());
     if let Some((_, field)) = picked_extra.and_then(|at| form.extra.get(at)) {
         d.fields.insert((*field).into(), serde_json::json!(true));
@@ -466,6 +494,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     let result = match (out.picked, from_form) {
         _ if !enabled => None,
         (_, Some(result)) => Some(result),
+        _ if reset.is_some() => None,
         (Some(0), _) => Some(true),
         (Some(1), _) if form.cancel_default => Some(false),
         (Some(_), _) if picked_extra.is_some() => Some(true),

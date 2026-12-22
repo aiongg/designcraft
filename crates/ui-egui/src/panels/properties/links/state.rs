@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use craft_ui_widgets::contract::{ColumnLayout, ColumnSort};
-use designcraft_doc::{AssetId, Document, ItemId, StoryId};
+use designcraft_doc::{AssetId, Document, ItemId, Story, StoryId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -22,24 +22,66 @@ pub enum LinkKey {
     Item(ItemId),
     /// A linked text file.
     Story(StoryId),
+    /// A linked object: a copy of another one that follows it.
+    LinkedItem(ItemId),
+    /// A story whose text follows another one's.
+    LinkedStory(StoryId),
+    /// A placed page of a layout document: the group of its objects.
+    Page(ItemId),
+    /// A graphic in the placed page of that group. The graphic has a row of its own too.
+    PageAsset(ItemId, AssetId),
+    /// A linked text file in the placed page of that group. It has a row of its own too.
+    PageStory(ItemId, StoryId),
 }
 
 impl LinkKey {
-    /// The selector the `links.*` commands take for this row: `{asset}`, `{item}` or `{story}`.
+    /// The selector the `links.*` commands take for this row, or for linked content the `content.*` ones: `{asset}`,
+    /// `{item}` or `{story}`.
     pub fn selector(self) -> Value {
         match self {
-            LinkKey::Asset(id) => json!({"asset": id.0}),
-            LinkKey::Item(id) => json!({"item": id.0}),
-            LinkKey::Story(id) => json!({"story": id.0}),
+            LinkKey::Asset(id) | LinkKey::PageAsset(_, id) => json!({"asset": id.0}),
+            LinkKey::Item(id) | LinkKey::LinkedItem(id) | LinkKey::Page(id) => json!({"item": id.0}),
+            LinkKey::Story(id) | LinkKey::LinkedStory(id) | LinkKey::PageStory(_, id) => json!({"story": id.0}),
         }
+    }
+
+    /// The row in `ui.inspect`: its selector, and what tells it from a row of the same graphic, object or story.
+    pub(crate) fn report(self) -> Value {
+        let mut row = self.selector();
+        match self {
+            LinkKey::Asset(_) | LinkKey::Item(_) | LinkKey::Story(_) => {}
+            LinkKey::LinkedItem(_) | LinkKey::LinkedStory(_) => row["contentLink"] = json!(true),
+            LinkKey::Page(_) => row["placedPage"] = json!(true),
+            LinkKey::PageAsset(page, _) | LinkKey::PageStory(page, _) => row["inPage"] = json!(page.0),
+        }
+        row
+    }
+
+    /// The id of a linked object or story, for the `content.*` commands.
+    pub fn linked_content(self) -> Option<u64> {
+        match self {
+            LinkKey::LinkedItem(id) => Some(id.0),
+            LinkKey::LinkedStory(id) => Some(id.0),
+            _ => None,
+        }
+    }
+
+    /// Whether the row is a link to a graphic or text file, which the `links.*` commands act on.
+    pub fn is_file(self) -> bool {
+        !matches!(self, LinkKey::LinkedItem(_) | LinkKey::LinkedStory(_) | LinkKey::Page(_))
     }
 
     /// Whether `doc` still holds what the row stands for.
     pub fn is_in(self, doc: &Document) -> bool {
+        let item = |id: ItemId| doc.item(id).or_else(|| doc.anchored_item(id));
         match self {
             LinkKey::Asset(id) => doc.assets.contains_key(&id),
-            LinkKey::Item(id) => doc.item(id).is_some() || doc.anchored_item(id).is_some(),
+            LinkKey::Item(id) => item(id).is_some(),
             LinkKey::Story(id) => doc.story(id).is_some_and(|st| st.file_link.is_some()),
+            LinkKey::LinkedItem(id) => item(id).is_some_and(|it| it.content_link.is_some()),
+            LinkKey::LinkedStory(id) => doc.story(id).is_some_and(Story::is_linked),
+            LinkKey::Page(id) => item(id).is_some_and(|it| it.placed_page.is_some()),
+            LinkKey::PageAsset(page, _) | LinkKey::PageStory(page, _) => LinkKey::Page(page).is_in(doc),
         }
     }
 }
@@ -92,14 +134,16 @@ pub struct Canvas {
 /// One document's Links panel, for the session.
 #[derive(Clone, Debug, Default)]
 pub struct LinksView {
-    /// The groups shown open.
-    pub open: HashSet<AssetId>,
+    /// The groups shown open: graphics placed more than once and placed pages.
+    pub open: HashSet<LinkKey>,
     /// The column the rows are sorted by; `None` is the document's order.
     pub sort: Option<ColumnSort>,
     /// The canvas selection the rows last followed.
     pub followed: Option<Canvas>,
     /// A placement whose row the next pass selects and scrolls to ([`show_placement`]).
     pub show: Option<(AssetId, ItemId)>,
+    /// The same for a linked object or story ([`show_link`]).
+    pub show_link: Option<LinkKey>,
     /// The rows the panel last showed, for its next pass and for the panel menu, which the dock draws outside the panel.
     pub(super) model: Option<Arc<Model>>,
 }
@@ -148,6 +192,17 @@ impl LinksViews {
 pub(crate) fn show_placement(app: &mut DesignApp, asset: AssetId, item: ItemId) {
     let Some(doc) = app.session.active().map(|st| (st.uid, st.identity_epoch)) else { return };
     app.ui.links_views.of(doc).show = Some((asset, item));
+    bring_up(app);
+}
+
+/// [`show_placement`] for the row `key` of a linked object or story.
+pub(crate) fn show_link(app: &mut DesignApp, key: LinkKey) {
+    let Some(doc) = app.session.active().map(|st| (st.uid, st.identity_epoch)) else { return };
+    app.ui.links_views.of(doc).show_link = Some(key);
+    bring_up(app);
+}
+
+fn bring_up(app: &mut DesignApp) {
     // `window.panel` on a panel whose flyout is open closes it.
     if app.ui.hidden_panels == 0 && crate::panel_docking::showing(app, "links") {
         return;
