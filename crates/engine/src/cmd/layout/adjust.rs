@@ -539,14 +539,7 @@ fn adjust_guides(d: &mut Document, before: &[PageBox], pages: &Pages<'_>, opts: 
                     continue;
                 }
                 let line = Line { kind: LineKind::RulerGuide, side: None, old: was, new: now };
-                if upright && g.spread {
-                    // It crosses the whole spread: an edge of an object that ends where the guide's
-                    // page starts is on it too.
-                    let beside = |p: &&&PageBox| pages.get(&p.id).is_some_and(|p| p.new.spread == owner.new.spread);
-                    for p in old_pages.iter().filter(beside) {
-                        lines.entry(p.id).or_default().0.push(line);
-                    }
-                } else if upright {
+                if upright {
                     lines.entry(owner.old.id).or_default().0.push(line);
                 } else if g.spread {
                     for p in old_pages {
