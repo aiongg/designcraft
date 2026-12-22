@@ -1,0 +1,627 @@
+//! Spreads hidden by Hide Spread, in a window: whether each view lays them out (View › Show Hidden
+//! Spreads), how the views and the selection follow a change of what is laid out, the marks on
+//! hidden spreads that are shown, and the alert when an action goes to a page of one that isn't.
+
+use std::collections::{HashMap, HashSet};
+
+use designcraft_doc::{PageId, SpreadId};
+use designcraft_engine::{Destination, DocState};
+
+use super::view::{centred_origin, fit, go_through_history, go_to_destination, go_to_spread_rect, page_ids, show_page, slot_near_centre};
+use super::{
+    CanvasLayout, Color32, DRect, DesignApp, Document, Point, Rect, ScreenMode, SpreadRef, SpreadSlot, Stroke, Tokens, Value, View, Xf, json, pos2,
+    vec2,
+};
+use crate::i18n::tr;
+
+/// What sets the second pane's view key apart from the first's (`DesignApp::view_key`).
+const SECOND_PANE: u64 = 1 << 63;
+
+/// The window's part in hidden spreads. Session state, never saved.
+#[derive(Default)]
+pub(crate) struct HiddenSpreads {
+    /// The views, keyed as `DesignApp::views`, with Show Hidden Spreads on.
+    shown: HashSet<u64>,
+    /// What each document's views were last laid out from, by document uid.
+    laid: HashMap<u64, Laid>,
+    alert: Option<Alert>,
+    /// How many alerts were raised.
+    raised: u64,
+}
+
+impl HiddenSpreads {
+    pub(crate) fn alert_open(&self) -> bool {
+        self.alert.is_some()
+    }
+
+    /// Document `uid`'s views were moved to its layout as it is now: later changes count from there.
+    pub(super) fn forget(&mut self, uid: u64) {
+        self.laid.remove(&uid);
+    }
+}
+
+/// What a [`Laid`] was worked out from.
+#[derive(Clone, Copy, PartialEq)]
+struct Source {
+    doc: usize,
+    revision: u64,
+    pasteboard_revision: u64,
+    editing_parents: bool,
+    presenting: bool,
+    /// Show Hidden Spreads in the first and the second pane.
+    shown: (bool, bool),
+}
+
+impl Source {
+    fn of(app: &DesignApp, st: &DocState) -> Self {
+        Source {
+            doc: std::sync::Arc::as_ptr(&st.doc) as usize,
+            revision: st.revision,
+            pasteboard_revision: st.pasteboard_revision,
+            editing_parents: st.editing_parents,
+            presenting: app.ui.screen_mode == ScreenMode::Presentation,
+            shown: (app.hidden_spreads.shown.contains(&st.uid), app.hidden_spreads.shown.contains(&(st.uid ^ SECOND_PANE))),
+        }
+    }
+
+    fn shows(&self, second: bool) -> bool {
+        if second { self.shown.1 } else { self.shown.0 }
+    }
+
+    /// Presentation never shows hidden spreads.
+    fn lays_out(&self, second: bool) -> bool {
+        self.shows(second) && !self.presenting
+    }
+}
+
+/// A document's spreads as its views laid them out.
+struct Laid {
+    from: Source,
+    /// The document spreads in order, and whether each is hidden.
+    spreads: Vec<(SpreadId, bool)>,
+    /// With the hidden spreads.
+    all: CanvasLayout,
+    /// Without them.
+    visible: CanvasLayout,
+}
+
+impl Laid {
+    fn of(st: &DocState, from: Source) -> Self {
+        let spreads: Vec<(SpreadId, bool)> = st.doc.spreads.iter().map(|sp| (sp.id, sp.hidden)).collect();
+        let all = st.canvas_layout_with(false, true);
+        let visible = if spreads.iter().any(|(_, hidden)| *hidden) { st.canvas_layout_visible() } else { all.clone() };
+        Laid { from, spreads, all, visible }
+    }
+
+    fn layout(&self, hidden: bool) -> &CanvasLayout {
+        if hidden { &self.all } else { &self.visible }
+    }
+
+    /// The spreads that were in `old` too and turned hidden (or, with `hidden` false, visible).
+    fn turned(&self, old: &Laid, hidden: bool) -> Vec<SpreadId> {
+        if self.spreads == old.spreads {
+            return Vec::new();
+        }
+        let was: HashMap<SpreadId, bool> = old.spreads.iter().copied().collect();
+        self.spreads.iter().filter(|(id, now)| *now == hidden && was.get(id).is_some_and(|w| *w != hidden)).map(|(id, _)| *id).collect()
+    }
+}
+
+/// Whether Show Hidden Spreads is on in the current view.
+pub(crate) fn shows_hidden_spreads(app: &DesignApp) -> bool {
+    app.view_key().is_some_and(|key| app.hidden_spreads.shown.contains(&key))
+}
+
+/// Whether the view `key` lays hidden spreads out.
+pub(super) fn lays_out(app: &DesignApp, key: u64) -> bool {
+    app.hidden_spreads.shown.contains(&key) && app.ui.screen_mode != ScreenMode::Presentation
+}
+
+/// Lay the active document out as the current view shows it.
+pub(crate) fn sync(app: &mut DesignApp) {
+    let Some(key) = app.view_key() else { return };
+    let lay = lays_out(app, key);
+    if app.session.active().is_some_and(|st| st.lay_out_hidden != lay)
+        && let Some(st) = app.session.active_mut()
+    {
+        st.lay_out_hidden = lay;
+    }
+}
+
+/// [`sync`], and when the active document's spreads were hidden or unhidden since the last call (by
+/// any command, undo included) or a view began or stopped showing hidden ones: keep the views on
+/// what they showed, deselect what went out of sight and say what happened.
+pub(crate) fn settle(app: &mut DesignApp) {
+    sync(app);
+    let Some(st) = app.session.active() else { return };
+    let uid = st.uid;
+    let from = Source::of(app, st);
+    if app.hidden_spreads.laid.get(&uid).is_some_and(|l| l.from == from) {
+        return;
+    }
+    let new = Laid::of(st, from);
+    match app.hidden_spreads.laid.remove(&uid) {
+        Some(old) => follow(app, uid, &old, &new),
+        None => {
+            let open: HashSet<u64> = app.session.documents().iter().map(|d| d.uid).collect();
+            app.hidden_spreads.laid.retain(|uid, _| open.contains(uid));
+            app.hidden_spreads.shown.retain(|key| open.contains(&(key & !SECOND_PANE)));
+        }
+    }
+    app.hidden_spreads.laid.insert(uid, new);
+}
+
+fn follow(app: &mut DesignApp, uid: u64, old: &Laid, new: &Laid) {
+    let (hidden, unhidden) = (new.turned(old, true), new.turned(old, false));
+    let same_views = (old.from.shown, old.from.presenting) == (new.from.shown, new.from.presenting);
+    if hidden.is_empty() && unhidden.is_empty() && same_views {
+        return;
+    }
+    // The views show the parents then, which don't move.
+    if !old.from.editing_parents && !new.from.editing_parents {
+        for second in [false, true] {
+            move_views(app, uid, second, old, new);
+        }
+    }
+    let second = app.focus_pane == 1;
+    let shows = new.from.shows(second);
+    if !shows {
+        let gone: Vec<SpreadId> =
+            if old.from.shows(second) { new.spreads.iter().filter(|(_, h)| *h).map(|(id, _)| *id).collect() } else { hidden.clone() };
+        deselect(app, &gone);
+    }
+    let said = match (hidden.is_empty(), unhidden.is_empty()) {
+        (false, _) if shows => "Spread hidden",
+        (false, _) => "Spread hidden. View > Show Hidden Spreads shows it.",
+        (true, false) => "Spread shown",
+        (true, true) => return,
+    };
+    let said = tr(&app.ui.language, said).to_string();
+    app.status_announced(said);
+}
+
+/// Move a pane's view of document `uid`, and the one Presentation will give back to it, from `old`
+/// to `new`.
+fn move_views(app: &mut DesignApp, uid: u64, second: bool, old: &Laid, new: &Laid) {
+    let key = if second { uid ^ SECOND_PANE } else { uid };
+    let Some(rect) = pane_rect(app, second) else { return };
+    if let Some(v) = app.views.get_mut(&key)
+        && let Some(origin) = followed(v, rect, (old, old.from.lays_out(second)), (new, new.from.lays_out(second)))
+    {
+        v.origin = origin;
+    }
+    if let Some((kept, v)) = app.ui.presentation_view.as_mut()
+        && *kept == key
+        && let Some(origin) = followed(v, rect, (old, old.from.shows(second)), (new, new.from.shows(second)))
+    {
+        v.origin = origin;
+    }
+}
+
+/// The canvas rect of a pane; the current pane's for one that hasn't been drawn.
+fn pane_rect(app: &DesignApp, second: bool) -> Option<Rect> {
+    let own = if (app.pane == 1) == second { app.canvas_rect } else { app.other_pane.as_ref().and_then(|o| o.1) };
+    own.or(app.canvas_rect)
+}
+
+/// The origin that keeps `view` on the spread nearest its centre when the layout goes from `old` to
+/// `new` (each with its hidden spreads laid out or not). A spread that lost its place gives way to
+/// the next one laid out, else to the last before it. `None` when the spread was deleted.
+fn followed(view: &View, rect: Rect, old: (&Laid, bool), new: (&Laid, bool)) -> Option<Point> {
+    let (before, after) = (old.0.layout(old.1), new.0.layout(new.1));
+    let slot = before.slots.get(slot_near_centre(view, rect, before)?)?;
+    let SpreadRef::Doc(si) = slot.spread else { return None };
+    let id = old.0.spreads.get(si)?.0;
+    let at = new.0.spreads.iter().position(|(s, _)| *s == id)?;
+    if let Some(now) = after.slot(SpreadRef::Doc(at)) {
+        let delta = now.bounds.origin() - slot.bounds.origin();
+        return (delta.x.is_finite() && delta.y.is_finite()).then(|| view.origin + delta);
+    }
+    let next = after.slots.iter().find(|s| matches!(s.spread, SpreadRef::Doc(i) if i > at)).or(after.slots.last())?;
+    Some(centred_origin(view, rect, next.bounds.center()))
+}
+
+/// The view a second pane opens with on a document it hasn't shown: the first pane's, to be fitted.
+pub(crate) fn second_pane_view(app: &DesignApp) -> Option<View> {
+    let st = app.session.active()?;
+    let mut v = app.views.get(&st.uid).copied()?;
+    v.fitted = false;
+    let from = Source::of(app, st);
+    if from.lays_out(false) != from.lays_out(true) && !st.editing_parents {
+        let laid = Laid::of(st, from);
+        if let Some(origin) = pane_rect(app, false).and_then(|rect| followed(&v, rect, (&laid, from.lays_out(false)), (&laid, from.lays_out(true)))) {
+            v.origin = origin;
+        }
+    }
+    Some(v)
+}
+
+/// The second pane closed: the next one starts with Show Hidden Spreads off.
+pub(crate) fn second_pane_closed(app: &mut DesignApp) {
+    app.hidden_spreads.shown.retain(|key| key & SECOND_PANE == 0);
+    settle(app);
+}
+
+/// Presentation ended, and the view `key` is about to be given back as it was kept.
+pub(crate) fn presentation_ended(app: &mut DesignApp, key: u64) {
+    settle(app);
+    let uid = key & !SECOND_PANE;
+    // Another document is active: this one's views are counted from anew when it shows again.
+    if app.session.active().is_none_or(|st| st.uid != uid) {
+        app.hidden_spreads.forget(uid);
+    }
+}
+
+/// `view.showHiddenSpreads`: → whether the current view shows them now.
+pub(crate) fn show_hidden_spreads(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
+    let on = match p.get("show") {
+        None | Some(Value::Null) => !shows_hidden_spreads(app),
+        Some(Value::Bool(on)) => *on,
+        Some(other) => return Err(format!("view.showHiddenSpreads: `show` must be true or false, not {other}")),
+    };
+    let key = app.view_key().ok_or("no document")?;
+    settle(app);
+    if on {
+        app.hidden_spreads.shown.insert(key);
+    } else {
+        app.hidden_spreads.shown.remove(&key);
+    }
+    settle(app);
+    Ok(json!(on))
+}
+
+/// Deselect what is on the spreads `gone`, which the view no longer shows.
+fn deselect(app: &mut DesignApp, gone: &[SpreadId]) {
+    if gone.is_empty() {
+        return;
+    }
+    let caret = caret_place(app).map(|(r, _)| r);
+    let caret = caret.zip(app.session.active()).and_then(|(r, st)| st.doc.spread(r)).is_some_and(|sp| gone.contains(&sp.id));
+    app.session.deselect_on_spreads(gone, caret);
+}
+
+/// The spread the text selection's moving end is on, laid out or not, and that end's middle in the
+/// spread's coordinates.
+fn caret_place(app: &mut DesignApp) -> Option<(SpreadRef, Point)> {
+    app.session.active()?.selection.text?;
+    let info = app.view_info();
+    let lay = std::mem::replace(&mut app.session.active_mut()?.lay_out_hidden, true);
+    let caret = app.session.text_caret(info);
+    let st = app.session.active_mut()?;
+    let layout = st.canvas_layout();
+    st.lay_out_hidden = lay;
+    let (top, bottom) = caret?;
+    layout.spread_at(top.lerp(bottom, 0.5))
+}
+
+/// Where the selection is, on whichever spread: the caret, else the first selected object's bounds
+/// in its spread's coordinates.
+fn selection_place(app: &mut DesignApp) -> Option<(SpreadRef, DRect)> {
+    if let Some((r, p)) = caret_place(app) {
+        return Some((r, DRect::from_center_size(p, (1.0, 1.0))));
+    }
+    let st = app.session.active()?;
+    let id = *st.selection.items.first()?;
+    let loc = st.doc.find(id)?;
+    Some((loc.spread, st.doc.parent_xf(&loc).transform_rect_bbox(st.doc.item(id)?.bounds())))
+}
+
+/// Whether page `abs` is on a hidden spread the current view doesn't lay out.
+pub(crate) fn out_of_sight(app: &mut DesignApp, abs: usize) -> bool {
+    sync(app);
+    app.session.active().is_some_and(|st| !st.lay_out_hidden && spread_of_page(&st.doc, abs).is_some_and(|sp| sp.hidden))
+}
+
+fn spread_of_page(doc: &Document, abs: usize) -> Option<&designcraft_doc::Spread> {
+    let (si, _) = doc.page_loc(abs)?;
+    doc.spreads.get(si).map(|sp| &**sp)
+}
+
+/// The document page at `r`'s middle on spread `spread`.
+fn page_at(doc: &Document, spread: SpreadRef, r: DRect) -> Option<usize> {
+    let SpreadRef::Doc(si) = spread else { return None };
+    Some(doc.first_page_of_spread(si) + doc.spreads.get(si)?.page_at_x(r.center().x).unwrap_or(0))
+}
+
+/// What the action the alert stopped was going to show.
+pub(super) enum Goal {
+    Page,
+    /// A rectangle on the page's spread.
+    Rect(DRect),
+    FitSelection,
+    /// What a command just selected.
+    Selection,
+    /// Go Back or Go Forward.
+    History(isize),
+}
+
+struct Alert {
+    uid: u64,
+    spread: SpreadId,
+    page: PageId,
+    goal: Goal,
+    serial: u64,
+    announced: bool,
+    /// Cancel has had the focus.
+    focused: bool,
+}
+
+/// Whether an action on its way to page `abs` stops here, because the page is on a hidden spread
+/// that isn't shown: the alert then asks, and goes on to `goal`. Under control nobody could answer
+/// it, so the status line says why instead.
+pub(super) fn stops(app: &mut DesignApp, abs: usize, goal: Goal) -> bool {
+    if !out_of_sight(app, abs) {
+        return false;
+    }
+    if app.in_control {
+        let said = alert_body(app, abs);
+        app.status_announced(said);
+        return true;
+    }
+    // One alert per action: its first stop is what it was going to.
+    if app.hidden_spreads.alert.is_some() {
+        return true;
+    }
+    let serial = app.hidden_spreads.raised.wrapping_add(1);
+    let alert = app.session.active().and_then(|st| {
+        Some(Alert {
+            uid: st.uid,
+            spread: spread_of_page(&st.doc, abs)?.id,
+            page: st.doc.page(abs)?.id,
+            goal,
+            serial,
+            announced: false,
+            focused: false,
+        })
+    });
+    app.hidden_spreads.raised = serial;
+    app.hidden_spreads.alert = alert;
+    true
+}
+
+/// [`stops`] for a rectangle on `spread`.
+pub(super) fn stops_at_rect(app: &mut DesignApp, spread: SpreadRef, r: DRect) -> bool {
+    let page = app.session.active().and_then(|st| page_at(&st.doc, spread, r));
+    page.is_some_and(|abs| stops(app, abs, Goal::Rect(r)))
+}
+
+/// [`stops`] for a selection none of which is laid out.
+pub(super) fn stops_at_selection(app: &mut DesignApp, goal: Goal) -> bool {
+    let layout = app.session.layout();
+    let in_sight =
+        app.session.active().is_some_and(|st| st.selection.items.iter().any(|id| st.doc.find(*id).is_some_and(|l| layout.slot(l.spread).is_some())));
+    if in_sight {
+        return false;
+    }
+    let Some((spread, r)) = selection_place(app) else { return false };
+    let page = app.session.active().and_then(|st| page_at(&st.doc, spread, r));
+    page.is_some_and(|abs| stops(app, abs, goal))
+}
+
+/// The engine commands that go to something by selecting it.
+const SELECTING_JUMPS: &[&str] = &["find.next", "find.nextObject", "footnote.goToReference", "hyperlink.goToSource", "links.goTo"];
+
+/// After command `id` from the window: what it went to and selected may be on a hidden spread.
+pub(crate) fn after_jump(app: &mut DesignApp, id: &str, result: &Value) {
+    let found = result.get("found").is_none_or(|f| *f != Value::Bool(false)) && !(result.is_null() && id.starts_with("find."));
+    if !app.in_control && found && SELECTING_JUMPS.contains(&id) {
+        stops_at_selection(app, Goal::Selection);
+    }
+}
+
+fn alert_body(app: &DesignApp, abs: usize) -> String {
+    tr(&app.ui.language, "Page {name} is on a hidden spread.").replace("{name}", &app.session.page_label(abs))
+}
+
+/// The two ways to a page on a hidden spread.
+#[derive(Clone, Copy)]
+enum Reveal {
+    Show,
+    Unhide,
+}
+
+fn reveal(app: &mut DesignApp, how: Reveal, spread: SpreadId) -> Result<(), String> {
+    match how {
+        Reveal::Show => {
+            show_hidden_spreads(app, &json!({"show": true}))?;
+            // Presentation leaves hidden spreads out whatever the view shows.
+            if app.ui.screen_mode == ScreenMode::Presentation {
+                app.run("view.togglePresentation", json!({}))?;
+            }
+        }
+        Reveal::Unhide => {
+            let at = app.session.active().and_then(|st| st.doc.spreads.iter().position(|sp| sp.id == spread));
+            let si = at.ok_or("no such spread")?;
+            app.run("layout.spreadVisibility", json!({"spreads": [si], "hidden": false}))?;
+        }
+    }
+    Ok(())
+}
+
+/// Do what the alert's button asked, then go where the stopped action was going.
+fn go_on(app: &mut DesignApp, alert: &Alert, how: Reveal) {
+    if let Err(e) = reveal(app, how, alert.spread) {
+        app.status_announced(e);
+        return;
+    }
+    let place = app.session.active().and_then(|st| {
+        let page = page_ids(&st.doc).iter().position(|id| *id == alert.page)?;
+        Some((page, SpreadRef::Doc(st.doc.page_loc(page)?.0)))
+    });
+    let Some((page, spread)) = place else { return };
+    match alert.goal {
+        Goal::Page => show_page(app, page),
+        Goal::Rect(r) => go_to_spread_rect(app, spread, r),
+        Goal::FitSelection => {
+            if let Some(rect) = app.canvas_rect {
+                fit(app, rect, "selection");
+            }
+        }
+        Goal::Selection => {
+            if let Some((r, b)) = selection_place(app) {
+                go_to_spread_rect(app, r, b);
+            }
+        }
+        Goal::History(step) => go_through_history(app, step),
+    }
+}
+
+/// Why automation can't go to page `abs`, when it is on a hidden spread that isn't shown. A window
+/// action gets the alert instead.
+pub(crate) fn refusal(app: &mut DesignApp, abs: usize) -> Option<String> {
+    (app.in_control && out_of_sight(app, abs))
+        .then(|| format!("view.goToPage: page {} is on a hidden spread; pass reveal: \"show\" or \"unhide\"", abs.saturating_add(1)))
+}
+
+/// `view.goToPage`: go to the page (or parent) `page` names, first making a hidden page's spread
+/// visible as `reveal` says; without `page`, open the dialog.
+pub(crate) fn go_to_page_command(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
+    let how = match p.get("reveal") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_str() {
+            Some("show") => Some(Reveal::Show),
+            Some("unhide") => Some(Reveal::Unhide),
+            _ => return Err(format!("view.goToPage: reveal must be \"show\" or \"unhide\", not {v}")),
+        },
+    };
+    let (abs, name) = match p.get("page") {
+        Some(Value::Number(n)) => {
+            let count = app.session.active().map_or(0, |d| d.doc.page_count());
+            let abs = n.as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(1).saturating_sub(1);
+            if abs >= count {
+                return Err(format!("no page {n} (the document has {count} pages)"));
+            }
+            (Some(abs), None)
+        }
+        Some(Value::String(s)) => match app.session.resolve_destination(s) {
+            Some(Destination::Page(abs)) => (Some(abs), Some(s)),
+            _ => (None, Some(s)),
+        },
+        _ => {
+            app.ui.dialog = Some(crate::dialogs::Dialog::new("goToPage", json!({})));
+            return Ok(Value::Null);
+        }
+    };
+    if let (Some(how), Some(abs)) = (how, abs)
+        && out_of_sight(app, abs)
+        && let Some(spread) = app.session.active().and_then(|st| spread_of_page(&st.doc, abs)).map(|sp| sp.id)
+    {
+        reveal(app, how, spread)?;
+    }
+    if let Some(name) = name {
+        return go_to_destination(app, name);
+    }
+    let Some(abs) = abs else { return Ok(Value::Null) };
+    if let Some(e) = refusal(app, abs) {
+        return Err(e);
+    }
+    show_page(app, abs);
+    Ok(json!({"page": abs + 1}))
+}
+
+/// Escape on the alert.
+pub(crate) fn cancel_alert(app: &mut DesignApp) {
+    app.hidden_spreads.alert = None;
+}
+
+/// The alert, while it asks. It closes by itself when its page can be shown or is gone.
+pub(crate) fn show_alert(app: &mut DesignApp, ctx: &egui::Context) {
+    use craft_ui_panels::dialog::Dialog;
+    use craft_ui_widgets::buttons::Button;
+    use craft_ui_widgets::contract::{Bind, Politeness, Props as _, Show as _, ShowContainer as _, announce};
+    use craft_ui_widgets::display::Text;
+    use craft_ui_widgets::runtime::focus::Initial;
+
+    let Some(mut alert) = app.hidden_spreads.alert.take() else { return };
+    let page = app.session.active().filter(|st| st.uid == alert.uid).and_then(|st| page_ids(&st.doc).iter().position(|id| *id == alert.page));
+    let Some(page) = page.filter(|abs| out_of_sight(app, *abs)) else { return };
+    let title = tr(&app.ui.language, "Spread is hidden").to_string();
+    let body = alert_body(app, page);
+    if !std::mem::replace(&mut alert.announced, true) {
+        announce(ctx, format!("{title}. {body}"), Politeness::Assertive);
+    }
+    let answers = [("Show Hidden Spreads", Some(Reveal::Show)), ("Unhide Spread", Some(Reveal::Unhide)), ("Cancel", None)]
+        .map(|(label, answer)| (tr(&app.ui.language, label).to_string(), label, answer));
+    let mut picked: Option<Option<Reveal>> = None;
+    let mut focused = alert.focused;
+    let area = egui::Id::unique("designcraft_hidden_spread_alert").with(alert.serial);
+    let shown = egui::Area::new(area).order(egui::Order::Foreground).show(ctx, |ui| {
+        // The buttons stand in the footer's own content, not as its `buttons`: their order is the Tab order asked for on
+        // every platform, and Cancel is the default although it is the last.
+        Dialog::new(title.clone())
+            .opened(Bind::given(true))
+            .initial_focus(Initial::Keep)
+            .close_on_enter(false)
+            .message_line()
+            .footer(|ui, _| {
+                let measuring = ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx());
+                ui.horizontal(|ui| {
+                    for (label, salt, answer) in &answers {
+                        let button = Button::new(label.clone()).id_salt(*salt).show(ui);
+                        if button.clicked() {
+                            picked = Some(*answer);
+                        }
+                        // The dialog may take a pass to let the focus in.
+                        if answer.is_none() && !focused && !measuring {
+                            focused = button.response.has_focus();
+                            if !focused {
+                                button.response.request_focus();
+                            }
+                        }
+                    }
+                });
+            })
+            .show(ui, |ui, _| {
+                Text::new(body.clone()).show(ui);
+            })
+            .output
+    });
+    alert.focused = focused;
+    match picked {
+        Some(Some(how)) => go_on(app, &alert, how),
+        Some(None) => {}
+        None if shown.inner.closed.is_some() => {}
+        None => app.hidden_spreads.alert = Some(alert),
+    }
+}
+
+/// Screen points between the hatch's lines.
+const HATCH_GAP: f32 = 14.0;
+
+/// The diagonal hatch over the pages of the hidden spreads among `slots`, and the "Hidden" tag at
+/// each page's top left.
+pub(super) fn draw_marks(app: &DesignApp, painter: &egui::Painter, xf: &Xf, doc: &Document, slots: &[&SpreadSlot], t: &Tokens) {
+    let hidden = |slot: &SpreadSlot| doc.spread(slot.spread).filter(|sp| sp.hidden && matches!(slot.spread, SpreadRef::Doc(_)));
+    for (slot, sp) in slots.iter().filter_map(|slot| Some((slot, hidden(slot)?))) {
+        for page in &sp.pages {
+            let r = xf.rect(slot.xf.transform_rect_bbox(page.bounds()));
+            let seen = r.intersect(painter.clip_rect());
+            if !r.is_finite() || !seen.is_positive() {
+                continue;
+            }
+            let painter = painter.with_clip_rect(seen);
+            hatch(&painter, r, seen, t);
+            let text = painter.layout_no_wrap(tr(&app.ui.language, "Hidden").to_string(), egui::FontId::proportional(11.0), t.readout_text);
+            let tag = Rect::from_min_size(r.min, text.size() + vec2(10.0, 6.0));
+            painter.rect_filled(tag, 0.0, t.readout_bg);
+            painter.galley(tag.min + vec2(5.0, 3.0), text, t.readout_text);
+        }
+    }
+}
+
+/// Lines from top right to bottom left over the part `seen` of page `r`, fixed to the page. Dark on a
+/// light edge, so they show on any artwork.
+fn hatch(painter: &egui::Painter, r: Rect, seen: Rect, t: &Tokens) {
+    // Along one line x + y stays the same.
+    let start = r.min.x + r.min.y;
+    let (first, last) = (seen.min.x + seen.min.y - start, seen.max.x + seen.max.y - start);
+    let (from, to) = ((first / HATCH_GAP).ceil() as i32, (last / HATCH_GAP).floor() as i32);
+    let line = |i: i32, width: f32, color: Color32| {
+        let sum = start + i as f32 * HATCH_GAP;
+        painter.line_segment([pos2(sum - seen.min.y, seen.min.y), pos2(sum - seen.max.y, seen.max.y)], Stroke::new(width, color));
+    };
+    for i in from..=to {
+        line(i, 3.0, t.readout_bg.gamma_multiply(0.6));
+        line(i, 1.0, t.readout_text);
+    }
+}

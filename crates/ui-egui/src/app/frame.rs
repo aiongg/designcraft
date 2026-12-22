@@ -28,6 +28,7 @@ impl DesignApp {
         // A linked image loaded in the background (to draw it): text wraps around its outline.
         self.session.refresh_outlines_after_image_loads();
         self.drain_control(ctx);
+        canvas::hidden::settle(self);
         updates_ui::tick(self, ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_copy();
@@ -235,14 +236,11 @@ impl DesignApp {
             for (k, half) in [first, second].into_iter().enumerate() {
                 self.switch_pane(k as u8);
                 // A new pane starts at the other pane's view.
-                if k == 1 && self.view().is_none() {
-                    self.switch_pane(0);
-                    let v = self.view().copied();
-                    self.switch_pane(1);
-                    if let (Some(mut v), Some(m)) = (v, self.view_mut()) {
-                        v.fitted = false;
-                        *m = v;
-                    }
+                if k == 1
+                    && self.view().is_none()
+                    && let Some((key, v)) = self.view_key().zip(canvas::hidden::second_pane_view(self))
+                {
+                    self.views.insert(key, v);
                 }
                 ui.scope_builder(egui::UiBuilder::new().max_rect(half), |ui| canvas::show(self, ui));
             }

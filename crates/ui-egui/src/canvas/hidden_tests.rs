@@ -1,0 +1,159 @@
+//! Hidden spreads in a window: the canvas, the steps, Presentation and the alert.
+
+use egui::accesskit::Role;
+use egui_kittest::{Harness, kittest::Queryable as _};
+
+use super::target_tests::{page_bounds, press, zoomed_out};
+use super::*;
+
+/// Pages 1 | 2-3 | 4-5 | 6-7 | 8 with 4-5 hidden and page `page` in the middle.
+fn with_hidden_spread(page: usize) -> Harness<'static, DesignApp> {
+    let mut h = zoomed_out(8);
+    go_to_page(h.state_mut(), page - 1);
+    h.state_mut().run("layout.spreadVisibility", json!({"pages": [4], "hidden": true})).unwrap();
+    h.run_steps(2);
+    h
+}
+
+fn is_hidden(app: &DesignApp, si: usize) -> bool {
+    app.session.active().unwrap().doc.spreads[si].hidden
+}
+
+/// Where the centre of spread `si` is from the middle of the view, in canvas points down.
+fn below_middle(app: &DesignApp, si: usize) -> f64 {
+    let (v, r) = (app.view().unwrap(), app.canvas_rect.unwrap());
+    let slot = *app.session.active().unwrap().canvas_layout().slot(SpreadRef::Doc(si)).unwrap();
+    slot.bounds.center().y - (v.origin.y + r.height() as f64 / 2.0 / v.zoom)
+}
+
+fn answer(h: &mut Harness<'_, DesignApp>, button: &str) {
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, button).click();
+    h.run_steps(3);
+    assert!(!h.state().hidden_spreads.alert_open(), "{button} closes the alert");
+}
+
+#[test]
+fn an_object_after_a_hidden_spread_is_hit_where_it_is_drawn() {
+    let mut h = zoomed_out(8);
+    let (si, page6) = page_bounds(h.state(), 5);
+    let middle = page6.center();
+    let rect = json!([middle.x - 100.0, middle.y - 100.0, middle.x + 100.0, middle.y + 100.0]);
+    let made = h.state_mut().run("frame.create", json!({"spread": si, "rect": rect})).unwrap();
+    h.state_mut().run("edit.deselectAll", json!({})).unwrap();
+    h.state_mut().run("layout.spreadVisibility", json!({"pages": [4], "hidden": true})).unwrap();
+    go_to_page(h.state_mut(), 5);
+    h.run_steps(2);
+    press(&mut h, si, middle);
+    let picked = |app: &DesignApp| app.session.active().unwrap().selection.items.iter().map(|id| id.0).collect::<Vec<_>>();
+    assert_eq!(picked(h.state()), [made["id"].as_u64().unwrap()]);
+    assert_eq!(current_page(h.state()), Some(5));
+}
+
+#[test]
+fn hiding_and_showing_keep_the_view_on_the_same_spread() {
+    let mut h = zoomed_out(8);
+    go_to_page(h.state_mut(), 6);
+    h.run_steps(2);
+    let before = below_middle(h.state(), 3);
+    let same = |app: &DesignApp, what: &str| assert!((below_middle(app, 3) - before).abs() < 0.01, "{what}");
+    let app = h.state_mut();
+    app.run("layout.spreadVisibility", json!({"pages": [4], "hidden": true})).unwrap();
+    same(app, "hide");
+    assert!(app.session.active().unwrap().canvas_layout().slot(SpreadRef::Doc(2)).is_none());
+    app.run("view.showHiddenSpreads", json!({})).unwrap();
+    same(app, "show");
+    assert!(app.session.active().unwrap().canvas_layout().slot(SpreadRef::Doc(2)).is_some());
+    app.run("view.showHiddenSpreads", json!({"show": false})).unwrap();
+    same(app, "stop showing");
+    app.run("edit.undo", json!({})).unwrap();
+    same(app, "undo");
+    assert!(!is_hidden(app, 2), "the toggle was no undo step");
+}
+
+#[test]
+fn hiding_the_spread_in_view_goes_to_the_next_one_and_deselects_what_was_on_it() {
+    let mut h = zoomed_out(8);
+    let app = h.state_mut();
+    app.run("frame.create", json!({"spread": 2, "rect": [50, 50, 150, 150]})).unwrap();
+    go_to_page(app, 3);
+    app.run("layout.spreadVisibility", json!({"spreads": [2], "hidden": true})).unwrap();
+    assert_eq!(current_spread(app), Some(SpreadRef::Doc(3)));
+    assert!(app.session.active().unwrap().selection.is_empty());
+    assert!(app.ui.status.contains("Show Hidden Spreads"), "{}", app.ui.status);
+}
+
+#[test]
+fn the_steps_and_presentation_pass_over_hidden_spreads() {
+    let mut h = with_hidden_spread(3);
+    let app = h.state_mut();
+    app.run("view.nextPage", json!({})).unwrap();
+    assert_eq!(current_page(app), Some(5));
+    app.run("view.previousPage", json!({})).unwrap();
+    assert_eq!(current_page(app), Some(2));
+    app.run("layout.spreadVisibility", json!({"pages": [8], "hidden": true})).unwrap();
+    app.run("view.lastPage", json!({})).unwrap();
+    assert_eq!((current_page(app), step_ends(app)), (Some(6), Some((false, true))));
+    assert!(!app.hidden_spreads.alert_open());
+
+    // Presentation starts at the next visible spread, although the view shows the hidden one.
+    app.run("view.showHiddenSpreads", json!({"show": true})).unwrap();
+    go_to_page(app, 3);
+    let kept = *app.view().unwrap();
+    app.run("view.screenMode", json!({"mode": "presentation"})).unwrap();
+    assert_eq!(current_spread(app), Some(SpreadRef::Doc(3)));
+    step_spread(app, -1);
+    assert_eq!(current_spread(app), Some(SpreadRef::Doc(1)));
+    step_spread(app, isize::MAX);
+    assert_eq!(current_spread(app), Some(SpreadRef::Doc(3)));
+    app.run("view.screenMode", json!({"mode": "normal"})).unwrap();
+    assert_eq!((app.view().unwrap().origin, current_spread(app)), (kept.origin, Some(SpreadRef::Doc(2))), "the view comes back");
+}
+
+#[test]
+fn the_alert_leaves_everything_shows_the_spreads_or_unhides_one() {
+    let mut h = with_hidden_spread(1);
+    h.state_mut().run("layout.spreadVisibility", json!({"pages": [6], "hidden": true})).unwrap();
+    let before = h.state().view().unwrap().origin;
+    let go = |h: &mut Harness<'_, DesignApp>| {
+        h.state_mut().run("view.goToPage", json!({"page": "4"})).unwrap();
+        assert!(h.state().hidden_spreads.alert_open());
+        assert_eq!(h.state().view().unwrap().origin, before, "the view waits for the answer");
+    };
+
+    go(&mut h);
+    h.run_steps(3);
+    assert!(h.get_by_role_and_label(Role::Button, "Cancel").is_focused());
+    answer(&mut h, "Cancel");
+    assert_eq!(h.state().view().unwrap().origin, before);
+    assert!(is_hidden(h.state(), 2) && !shows_hidden_spreads(h.state()));
+
+    go(&mut h);
+    answer(&mut h, "Unhide Spread");
+    assert_eq!(current_page(h.state()), Some(3));
+    assert!(!is_hidden(h.state(), 2) && is_hidden(h.state(), 3), "only the page's spread");
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    assert!(is_hidden(h.state(), 2), "one undo step");
+
+    go_to_page(h.state_mut(), 0);
+    h.run_steps(2);
+    h.state_mut().run("view.goToPage", json!({"page": 4})).unwrap();
+    answer(&mut h, "Show Hidden Spreads");
+    assert_eq!(current_page(h.state()), Some(3));
+    assert!(is_hidden(h.state(), 2) && shows_hidden_spreads(h.state()));
+}
+
+#[test]
+fn automation_names_how_to_reach_a_hidden_page() {
+    let mut h = with_hidden_spread(1);
+    let app = h.state_mut();
+    app.in_control = true;
+    for page in [json!(4), json!("4")] {
+        let e = app.run("view.goToPage", json!({"page": page})).unwrap_err();
+        assert!(e.contains("page 4 is on a hidden spread") && e.contains("reveal"), "{e}");
+    }
+    assert!(!app.hidden_spreads.alert_open() && current_page(app) == Some(0));
+    assert!(app.run("view.goToPage", json!({"page": 4, "reveal": "peek"})).is_err());
+    app.run("view.goToPage", json!({"page": 4, "reveal": "unhide"})).unwrap();
+    assert!(!is_hidden(app, 2) && current_page(app) == Some(3));
+}

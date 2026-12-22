@@ -230,6 +230,8 @@ pub struct DesignApp {
     pub(crate) page_history: HashMap<u64, page_history::PageHistory>,
     /// The targeted page of each view, keyed as `views` (session state).
     pub(crate) page_targets: HashMap<u64, state::PageTarget>,
+    /// View › Show Hidden Spreads of each view, and what goes with it (session state).
+    pub(crate) hidden_spreads: canvas::hidden::HiddenSpreads,
     /// The file name each document's PDF export was last saved under (#2712): its next export
     /// proposes that name instead of the document's. Keyed by the file the document was saved
     /// under, so closing and reopening it in the session finds the name again; a document without

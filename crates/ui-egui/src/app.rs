@@ -122,6 +122,7 @@ impl DesignApp {
             views: HashMap::new(),
             page_history: HashMap::new(),
             page_targets: HashMap::new(),
+            hidden_spreads: Default::default(),
             pdf_export_names: HashMap::new(),
             pdf_export_file_keys: HashMap::new(),
             preset_rows: Default::default(),
@@ -456,14 +457,10 @@ impl DesignApp {
             ctx.show_viewport_immediate(second_window_viewport(), second, |ui, class| {
                 egui::CentralPanel::default().frame(egui::Frame::NONE.fill(fill)).show(ui, |ui| {
                     self.switch_pane(1);
-                    if self.view().is_none() {
-                        self.switch_pane(0);
-                        let v = self.view().copied();
-                        self.switch_pane(1);
-                        if let (Some(mut v), Some(m)) = (v, self.view_mut()) {
-                            v.fitted = false;
-                            *m = v;
-                        }
+                    if self.view().is_none()
+                        && let Some((key, v)) = self.view_key().zip(canvas::hidden::second_pane_view(self))
+                    {
+                        self.views.insert(key, v);
                     }
                     if ui.input(|i| i.pointer.any_pressed()) {
                         self.focus_pane = 1;
@@ -493,6 +490,7 @@ impl DesignApp {
         }
         story_editor::show(self, &ctx);
         dialogs::show_in(self, &ctx, ui.is_enabled());
+        canvas::hidden::show_alert(self, &ctx);
         screen_picker::show(self, ui);
         about::show(self, &ctx);
         updates_ui::show(self, ui);

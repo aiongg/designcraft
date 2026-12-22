@@ -1808,15 +1808,18 @@ mod framework_path {
 
         let from = p1.center();
         let empty_below = egui::pos2(p3.center().x, p3.max.y + 40.0);
-        // Non-copy trailing move must be suppressed cleanly rather than showing a line and panicking.
+        // A move to the end goes after the spread that doesn't shuffle, which keeps its pages.
         event(&mut h, Event::PointerMoved(from), Modifiers::NONE);
         press(&mut h, from, PointerButton::Primary, true, Modifiers::NONE);
         event(&mut h, Event::PointerMoved(from + vec2(12.0, 0.0)), Modifiers::NONE);
         steps(&mut h, 2);
         event(&mut h, Event::PointerMoved(empty_below), Modifiers::NONE);
         steps(&mut h, 2);
-        assert_eq!(craft_ui_widgets::runtime::drag::mark(&h.ctx), None);
+        assert!(matches!(craft_ui_widgets::runtime::drag::mark(&h.ctx), Some(DropMark::Line { .. })));
         press(&mut h, empty_below, PointerButton::Primary, false, Modifiers::NONE);
+        steps(&mut h, 4);
+        assert_eq!(ids(&h), [orig[1], orig[2], orig[0]]);
+        h.state_mut().run("edit.undo", json!({})).unwrap();
         steps(&mut h, 4);
         assert_eq!(ids(&h), orig);
 
@@ -1843,11 +1846,11 @@ mod framework_path {
         assert!(!orig.contains(&after[3]));
     }
 
-    /// Dragging pages hides insertion lines and ignores non-copy (and non-end Alt-copy) drops when a locked
-    /// multi-page spread disables `Document::supports_multi_page_move`; once unlocked, single-page drag shows its
-    /// line and reorders to the exact indicated slot.
+    /// In a document with a locked multi-page spread, pages dragged between its pages join it and pages dragged below it
+    /// go to the end; a copy never goes into it. Once unlocked, single-page drag shows its line and reorders to the
+    /// exact indicated slot.
     #[test]
-    fn multi_page_drag_shows_no_drop_line_when_document_has_locked_multi_page_spread() {
+    fn dragged_pages_join_a_locked_multi_page_spread_or_go_past_it() {
         use craft_ui_widgets::contract::DropMark;
 
         let mut app = app_with(4, true);
@@ -1873,28 +1876,38 @@ mod framework_path {
         press(&mut h, from, PointerButton::Primary, true, Modifiers::NONE);
         event(&mut h, Event::PointerMoved(from + vec2(12.0, 0.0)), Modifiers::NONE);
         steps(&mut h, 2);
-        for target in [spine_23, empty_below] {
-            event(&mut h, Event::PointerMoved(target), Modifiers::NONE);
-            steps(&mut h, 2);
-            assert_eq!(craft_ui_widgets::runtime::drag::mark(&h.ctx), None, "expected no line at {target:?}");
-        }
+        let joins = |mark| matches!(mark, Some(DropMark::Into(_)));
+        let goes_between = |mark| matches!(mark, Some(DropMark::Line { .. }));
+        event(&mut h, Event::PointerMoved(spine_23), Modifiers::NONE);
+        steps(&mut h, 2);
+        assert!(joins(craft_ui_widgets::runtime::drag::mark(&h.ctx)));
+        event(&mut h, Event::PointerMoved(empty_below), Modifiers::NONE);
+        steps(&mut h, 2);
+        assert!(goes_between(craft_ui_widgets::runtime::drag::mark(&h.ctx)));
         press(&mut h, empty_below, PointerButton::Primary, false, Modifiers::NONE);
+        steps(&mut h, 4);
+        assert_eq!(ids(&h), [orig[1], orig[2], orig[0], orig[3]]);
+        h.state_mut().run("edit.undo", json!({})).unwrap();
         steps(&mut h, 4);
         assert_eq!(ids(&h), orig);
 
-        // Single-page non-copy drags and non-end Alt-copy also stay suppressed while the multi-page spread is locked.
+        // A single page does the same, and an Alt-copy between the locked pages stays suppressed.
         click(&mut h, "Page 1");
         let p1_single = h.get_by_label("Page 1").rect().center();
         event(&mut h, Event::PointerMoved(p1_single), Modifiers::NONE);
         press(&mut h, p1_single, PointerButton::Primary, true, Modifiers::NONE);
         event(&mut h, Event::PointerMoved(p1_single + vec2(12.0, 0.0)), Modifiers::NONE);
         steps(&mut h, 2);
-        for target in [spine_23, empty_below] {
-            event(&mut h, Event::PointerMoved(target), Modifiers::NONE);
-            steps(&mut h, 2);
-            assert_eq!(craft_ui_widgets::runtime::drag::mark(&h.ctx), None, "expected no singleton line at {target:?}");
-        }
+        event(&mut h, Event::PointerMoved(empty_below), Modifiers::NONE);
+        steps(&mut h, 2);
+        assert!(goes_between(craft_ui_widgets::runtime::drag::mark(&h.ctx)));
+        event(&mut h, Event::PointerMoved(spine_23), Modifiers::NONE);
+        steps(&mut h, 2);
+        assert!(joins(craft_ui_widgets::runtime::drag::mark(&h.ctx)));
         press(&mut h, spine_23, PointerButton::Primary, false, Modifiers::NONE);
+        steps(&mut h, 4);
+        assert_eq!(ids(&h), [orig[1], orig[0], orig[2], orig[3]]);
+        h.state_mut().run("edit.undo", json!({})).unwrap();
         steps(&mut h, 4);
         assert_eq!(ids(&h), orig);
 
@@ -1987,15 +2000,18 @@ mod framework_path {
         let slot = egui::Rect::from_min_max(egui::pos2(80.0, 8.0), egui::pos2(120.0, 45.0));
         let payload = super::PageDrag::Pages(vec![2]);
 
-        let target = |clip| super::framework::SpreadDropTarget {
+        let doc = Document::new(&designcraft_doc::build::NewDocument { pages: 3, ..Default::default() });
+        let target = |clip| super::spread_drop::SpreadDropTarget {
+            doc: &doc,
+            si: 0,
             first: 0,
             slots: vec![(0, slot)],
             rtl_spread: false,
+            stacked: true,
             row,
             clip,
             copyable: false,
-            page_count: 3,
-            can_reorder: true,
+            joining: Default::default(),
         };
 
         let top_padding_only = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(200.0, 3.0));
@@ -2158,5 +2174,171 @@ mod framework_path {
         steps(&mut h, 4);
         assert!(["Page 2", "Page 3"].iter().all(|page| !told(&h, page).contains("transparency") && !told(&h, page).contains("rotated")));
         assert_eq!(places(&h), before);
+    }
+
+    fn page_ids(h: &Installed) -> Vec<PageId> {
+        document(h).pages().map(|(_, _, page)| page.id).collect()
+    }
+
+    /// Only a spread of several pages that doesn't shuffle has its label in brackets, and says so to a screen reader.
+    #[test]
+    fn an_island_spread_has_its_label_in_brackets() {
+        let mut app = app_with(6, true);
+        app.run("layout.spreadShuffle", json!({"spreads": [0, 1], "allow": false})).unwrap();
+        let doc = app.session.doc().unwrap().doc.clone();
+        let label = |si, target| super::island::shown_label(&app, &doc, si, target);
+        let island = label(1, Some(2));
+        assert_eq!(island.text, "[2\u{2013}3]");
+        let marked: String = island.text.chars().skip(island.target.clone().unwrap().start).take(island.target.unwrap().len()).collect();
+        assert_eq!(marked, "3", "the targeted page's name is the part marked");
+        assert!([0, 2].iter().all(|si| !label(*si, None).text.contains('[')), "a standalone page and a pair that shuffles");
+        let h = open(app, vec2(300.0, 760.0));
+        assert!(h.query_by_label("Island spread, pages 2\u{2013}3").is_some());
+        assert!(h.query_by_label("4\u{2013}5").is_some());
+    }
+
+    /// A page dropped on an island joins it at the bar, in the order its thumbnails run on screen; one undo step takes
+    /// it back.
+    #[test]
+    fn a_page_dropped_on_an_island_joins_it_at_the_bar() {
+        // Where page 5 is dropped, by the thumbnails of pages 2 and 3, and where the island then has it.
+        type Place = fn(egui::Rect, egui::Rect) -> egui::Pos2;
+        let cases: [(&str, Place, usize); 4] = [
+            ("leftToRight", |two, three| two.right_center().lerp(three.left_center(), 0.5), 1),
+            ("leftToRight", |two, _| two.left_center(), 0),
+            ("rightToLeft", |_, three| three.left_center(), 2),
+            ("rightToLeft", |two, _| two.right_center(), 0),
+        ];
+        for (binding, place, at) in cases {
+            let mut app = DesignApp::new_for_panel_tests(designcraft_engine::Session::new(), crate::Services::default());
+            app.run("file.new", json!({"pages": 6, "facingPages": true, "binding": binding})).unwrap();
+            app.run("layout.spreadShuffle", json!({"spreads": [0, 1], "allow": false})).unwrap();
+            let mut h = open(app, vec2(300.0, 760.0));
+            let orig = page_ids(&h);
+            let (two, three) = (h.get_by_label("Page 2").rect(), h.get_by_label("Page 3").rect());
+            assert_eq!(two.min.x < three.min.x, binding == "leftToRight");
+            let from = pos_of(&h, "Page 5");
+            drag(&mut h, from, place(two, three), Modifiers::NONE);
+
+            let mut island = vec![orig[1], orig[2]];
+            island.insert(at, orig[4]);
+            let doc = document(&h);
+            assert_eq!(doc.spreads[1].pages.iter().map(|p| p.id).collect::<Vec<_>>(), island, "{binding}, place {at}");
+            assert!(!doc.spreads[1].allow_shuffle);
+            assert_eq!(explicit_selection(h.state(), &doc), Some(vec![1 + at]), "the dropped page is selected");
+            assert_eq!(crate::canvas::current_page(h.state()), Some(1 + at), "and the target");
+            assert!(h.state().ui.status.contains("[2\u{2013}4]"), "{}", h.state().ui.status);
+            h.state_mut().run("edit.undo", json!({})).unwrap();
+            steps(&mut h, 3);
+            assert_eq!(page_ids(&h), orig);
+        }
+    }
+
+    /// Dragged to the gap after its island, a page leaves it and doesn't shuffle, the last page too, whose place in the
+    /// document stays; with the spreads in one column and side by side.
+    #[test]
+    fn a_page_dragged_out_of_an_island_is_on_its_own() {
+        for vertical in [true, false] {
+            let mut app = app_with(6, true);
+            app.run("layout.pages.toSpread", json!({"page": 4, "spread": 1})).unwrap();
+            app.ui.pages_panel.pages_vertical = vertical;
+            let mut h = open(app, vec2(300.0, 760.0));
+            let orig = page_ids(&h);
+            let drag_after = |h: &mut Installed, page: &str, last: &str| {
+                let last = h.get_by_label(last).rect();
+                let gap = if vertical { last.center_bottom() + vec2(0.0, 6.0) } else { last.right_center() + vec2(5.0, 0.0) };
+                let from = pos_of(h, page);
+                drag(h, from, gap, Modifiers::NONE);
+            };
+            let shape = |h: &Installed| document(h).spreads.iter().take(4).map(|sp| (sp.pages.len(), sp.allow_shuffle)).collect::<Vec<_>>();
+
+            drag_after(&mut h, "Page 3", "Page 4");
+            assert_eq!(page_ids(&h), [orig[0], orig[1], orig[3], orig[2], orig[4], orig[5]], "vertical: {vertical}");
+            assert_eq!(shape(&h)[1..3], [(2, false), (1, false)]);
+            assert!(h.state().ui.status.contains("Page 4"), "{}", h.state().ui.status);
+
+            let order = page_ids(&h);
+            drag_after(&mut h, "Page 3", "Page 3");
+            assert_eq!(page_ids(&h), order);
+            assert_eq!(shape(&h)[1..4], [(1, false); 3]);
+            h.state_mut().run("edit.undo", json!({})).unwrap();
+            steps(&mut h, 3);
+            assert_eq!(shape(&h)[1..3], [(2, false), (1, false)], "one step");
+        }
+    }
+
+    /// A spread's label carries all its pages; dropped on their own spread, they stay.
+    #[test]
+    fn a_dragged_spread_label_moves_the_whole_spread() {
+        let mut app = app_with(6, true);
+        app.run("layout.documentShuffle", json!({"allow": false})).unwrap();
+        let mut h = open(app, vec2(300.0, 760.0));
+        let orig = page_ids(&h);
+        let label = "Island spread, pages 4\u{2013}5";
+        let start = h.state().session.journal.len();
+        let (from, own) = (pos_of(&h, label), pos_of(&h, "Page 4"));
+        drag(&mut h, from, own, Modifiers::NONE);
+        assert_eq!(h.state().session.journal.len(), start, "dropped on its own spread");
+
+        let six = h.get_by_label("Page 6").rect();
+        drag(&mut h, from, six.right_center() - vec2(1.0, 0.0), Modifiers::NONE);
+        assert_eq!(page_ids(&h), [orig[0], orig[1], orig[2], orig[5], orig[3], orig[4]]);
+        let doc = document(&h);
+        assert_eq!(doc.spreads.iter().map(|sp| sp.pages.len()).collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(explicit_selection(h.state(), &doc), Some(vec![4, 5]));
+    }
+
+    /// Hide Spread needs a visible spread that isn't the last one, Unhide Spread a hidden one; a disabled row says why.
+    #[test]
+    fn the_hide_rows_are_enabled_when_they_can_run() {
+        let mut h = open(app_with(3, true), vec2(320.0, 1100.0));
+        let enabled = |h: &Installed, label: &str| {
+            let node = h.get_by_label(label);
+            let node = node.accesskit_node();
+            assert!(!node.is_disabled() || node.description().is_some_and(|why| !why.is_empty()), "{label} says why it is disabled");
+            !node.is_disabled()
+        };
+        right_click(&mut h, "Page 1");
+        assert!(enabled(&h, "Hide Spread") && !enabled(&h, "Unhide Spread"));
+        click(&mut h, "Hide Spread");
+        assert!(document(&h).spreads[0].hidden);
+        assert!(h.get_by_label("Page 1").accesskit_node().description().is_some_and(|told| told.contains("Hidden")));
+
+        right_click(&mut h, "Page 2");
+        assert!(!enabled(&h, "Hide Spread") && !enabled(&h, "Unhide Spread"), "the last visible spread");
+        key(&mut h, Key::Escape);
+        right_click(&mut h, "Page 1");
+        assert!(!enabled(&h, "Hide Spread") && enabled(&h, "Unhide Spread"));
+        click(&mut h, "Unhide Spread");
+        assert!(!document(&h).spreads[0].hidden);
+    }
+
+    /// Allow Selected Spread to Shuffle is mixed for spreads that differ, and then turns shuffling on for all of them.
+    #[test]
+    fn the_shuffle_row_is_mixed_for_spreads_that_differ() {
+        let mut app = app_with(6, true);
+        app.run("layout.spreadShuffle", json!({"spread": 1, "allow": false})).unwrap();
+        let mut h = open(app, vec2(320.0, 1100.0));
+        click(&mut h, "Page 2");
+        click_mods(&mut h, "Page 4", Modifiers::COMMAND);
+        right_click(&mut h, "Page 4");
+        let row = "Allow Selected Spread to Shuffle";
+        assert_eq!(h.get_by_label(row).accesskit_node().toggled(), Some(egui::accesskit::Toggled::Mixed));
+        click(&mut h, row);
+        assert!(document(&h).spreads.iter().all(|sp| sp.allow_shuffle));
+    }
+
+    /// The New Page button puts its page after an island, not into it.
+    #[test]
+    fn create_new_page_does_not_join_an_island() {
+        let mut app = app_with(6, true);
+        app.run("layout.spreadShuffle", json!({"spread": 1, "allow": false})).unwrap();
+        let mut h = open(app, vec2(300.0, 760.0));
+        let orig = page_ids(&h);
+        click(&mut h, "Page 2");
+        click(&mut h, "Create new page");
+        let ids = page_ids(&h);
+        assert_eq!((ids.len(), &ids[..3]), (7, &orig[..3]));
+        assert_eq!(document(&h).spreads[1].pages.len(), 2);
     }
 }

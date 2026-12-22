@@ -34,6 +34,7 @@ impl DesignApp {
         let old = (std::mem::replace(&mut self.canvas, c), std::mem::replace(&mut self.canvas_rect, r));
         self.other_pane = Some(old);
         self.pane = pane;
+        crate::canvas::hidden::sync(self);
     }
 
     pub fn view_info(&self) -> ViewInfo {

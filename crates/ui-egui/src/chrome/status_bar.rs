@@ -121,9 +121,9 @@ mod framework {
     /// point the way the pages lie: with right-to-left binding the next page is on the left. `mirrored`: the interface
     /// runs right to left, so the bar's first button is its rightmost.
     fn page_buttons(app: &DesignApp, mirrored: bool) -> [PageButton; 4] {
-        let position = crate::canvas::step_position(app);
-        let (at_first, at_last) = position.map_or((true, true), |(cur, count)| (cur == 0, cur + 1 >= count));
-        let any = position.is_some_and(|(_, count)| count > 0);
+        let ends = crate::canvas::step_ends(app);
+        let (at_first, at_last) = ends.unwrap_or((true, true));
+        let any = ends.is_some();
         let button = |glyph, label, tip, command, enabled| PageButton { glyph, label, tip, command, enabled };
         let previous_tip = if at_first { "First page" } else { "Previous Page" };
         let next_tip = if at_last { "Last page" } else { "Next Page" };

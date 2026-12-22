@@ -1,10 +1,11 @@
 //! The entries of the Pages panel's menus and what each one does.
 
-use designcraft_doc::{PageSide, SpreadId};
+use designcraft_doc::SpreadId;
 use serde_json::json;
 
 use super::names::NamedList;
 use super::selection::{select_parent, selected_parent, target_parent};
+use super::spread_rows::{SpreadAct, spread_rows};
 use super::{layout_index, open_create_alternate, open_layout_options, open_panel_options, open_parent_options};
 use crate::DesignApp;
 
@@ -81,17 +82,8 @@ pub(super) enum Act {
     DeleteAlternate(usize),
     /// Numbering & Section Options… for the page named: the page the menu was opened on.
     Section(usize),
-    Shuffle {
-        si: usize,
-        allow: bool,
-    },
-    ToPreviousSpread {
-        page: usize,
-        si: usize,
-    },
-    SplitSpread {
-        si: usize,
-    },
+    /// Shuffling, joining, splitting and hiding spreads.
+    Spread(SpreadAct),
     /// Page Attributes › Color Label: `color` as `layout.pages.colorLabel` takes it.
     ColorLabel {
         target: LabelTarget,
@@ -156,26 +148,12 @@ impl Act {
                 }
             }
             Act::Section(page) => {
-                // The dialog opens on the page in view, so the clicked page is brought into view first, leaving Edit Parents
-                // as a page click does, as the section marker does.
-                if app.session.active().is_some_and(|st| st.editing_parents) {
-                    let _ = app.run("layout.parents.edit", json!({"on": false}));
-                    if let Some(v) = app.view_mut() {
-                        v.fitted = false;
-                    }
+                // The dialog opens on the page in view, so the clicked page is brought into view first.
+                if go_to_page_clicked(app, page) {
+                    crate::menus::activate(app, "layout.section", &serde_json::Value::Null);
                 }
-                crate::canvas::go_to_page(app, page);
-                crate::menus::activate(app, "layout.section", &serde_json::Value::Null);
             }
-            Act::Shuffle { si, allow } => {
-                let _ = app.run("layout.spreadShuffle", json!({"spread": si, "allow": allow}));
-            }
-            Act::ToPreviousSpread { page, si } => {
-                let _ = app.run("layout.pages.toSpread", json!({"page": page + 1, "spread": si.saturating_sub(1)}));
-            }
-            Act::SplitSpread { si } => {
-                let _ = app.run("layout.pages.splitSpread", json!({"spread": si}));
-            }
+            Act::Spread(act) => act.run(app, doc),
             Act::ColorLabel { target, color } => {
                 let params = match target {
                     LabelTarget::Pages(pages) => json!({"pages": pages, "color": color}),
@@ -192,12 +170,43 @@ impl Act {
     }
 }
 
+/// The check mark of a menu row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Checked {
+    Off,
+    On,
+    /// On for some of what the row acts on, off for the rest.
+    Mixed,
+}
+
+impl From<bool> for Checked {
+    fn from(on: bool) -> Checked {
+        if on { Checked::On } else { Checked::Off }
+    }
+}
+
+/// Goes to a page picked in the panel, leaving Edit Parents, so that the canvas moves on document pages again and fits
+/// the page's spread. Whether the page is in view: one on a hidden spread raises the alert instead, and leaves the
+/// parents as they are.
+pub(super) fn go_to_page_clicked(app: &mut DesignApp, page: usize) -> bool {
+    let asks = crate::canvas::out_of_sight(app, page);
+    if !asks && app.session.active().is_some_and(|st| st.editing_parents) {
+        let _ = app.run("layout.parents.edit", json!({"on": false}));
+        if let Some(view) = app.view_mut() {
+            view.fitted = false;
+        }
+    }
+    crate::canvas::go_to_page(app, page);
+    !asks
+}
+
 /// An entry of a Pages panel menu.
 pub(super) enum MenuEntry {
     Item {
         label: String,
         enabled: bool,
-        check: Option<bool>,
+        check: Option<Checked>,
+        /// What it does, or, while it is disabled, why it can't run.
         hint: Option<String>,
         act: Act,
     },
@@ -331,7 +340,7 @@ fn page_attributes(lang: &str, doc: &designcraft_doc::Document, target: LabelTar
 }
 
 /// The entries of the menu of page `abs` in spread `si`, in InDesign's order: pages, parents, layouts and numbering,
-/// shuffling. `apply_parent_pages` are the 0-based pages Apply Parent to Pages… opens with when they differ from the
+/// spreads. `apply_parent_pages` are the 0-based pages Apply Parent to Pages… opens with when they differ from the
 /// pages the other entries act on (the panel menu without a Pages panel selection).
 pub(super) fn page_entries(
     app: &DesignApp,
@@ -365,7 +374,7 @@ pub(super) fn page_entries(
         ),
         MenuEntry::item(
             if multi_spreads { tr("Duplicate Spreads at End of Document") } else { tr("Duplicate Spread at End of Document") },
-            Act::DuplicateSpread { spreads: target_spreads, at_end: true },
+            Act::DuplicateSpread { spreads: target_spreads.clone(), at_end: true },
         ),
         MenuEntry::item(if multi { tr("Delete Pages") } else { tr("Delete Page") }, Act::DeletePages(delete_pages)).enabled(allow_delete),
     ];
@@ -397,35 +406,7 @@ pub(super) fn page_entries(
     entries.push(MenuEntry::item(tr("Numbering & Section Options…"), Act::Section(abs)));
     entries.push(page_attributes(lang, doc, label_target));
     entries.push(MenuEntry::Sep);
-    let shuffle = doc.spreads.get(si).is_none_or(|sp| sp.allow_shuffle);
-    entries.push(MenuEntry::Item {
-        label: tr("Allow Selected Spread to Shuffle"),
-        enabled: true,
-        check: Some(shuffle),
-        hint: None,
-        act: Act::Shuffle { si, allow: !shuffle },
-    });
-    // Not in InDesign's menu (it drags pages into spreads): kept for spreads of up to 10 pages.
-    if si > 0 {
-        entries.push(MenuEntry::Item {
-            label: tr("Add to Previous Spread"),
-            enabled: true,
-            check: None,
-            hint: Some(tr("Spreads of up to 10 pages")),
-            act: Act::ToPreviousSpread { page: abs, si },
-        });
-    }
-    if pages_in_spread > 1 {
-        // The command refuses a spread with a single-sided page: only facing pages can be split.
-        let splittable = doc.spreads.get(si).is_some_and(|sp| sp.pages.iter().all(|p| p.side != PageSide::Single));
-        entries.push(MenuEntry::Item {
-            label: tr("Split Spread into Single Pages"),
-            enabled: splittable,
-            check: None,
-            hint: Some(tr("Keeps facing pages and each page's side")),
-            act: Act::SplitSpread { si },
-        });
-    }
+    entries.extend(spread_rows(app, doc, &target_spreads, (abs, si)));
     entries.push(MenuEntry::Sep);
     let absolute = app.session.prefs.absolute_page_numbers;
     let numbering = |label: &str, mode: &'static str, chosen: bool| MenuEntry::Choice {
