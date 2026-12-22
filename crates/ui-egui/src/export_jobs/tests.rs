@@ -176,3 +176,40 @@ fn choosing_another_folder_asks_before_replacing() {
         assert_eq!(app.session.export_job(failed).is_none(), replaced);
     }
 }
+
+/// A foreground export goes on under any dialog that takes the place of its progress, which comes back afterwards;
+/// closing the progress dialog itself cancels.
+#[test]
+fn only_closing_its_progress_cancels_a_foreground_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf").to_string_lossy().into_owned();
+    let ctx = egui::Context::default();
+    let mut app = app();
+    app.session.prefs.export_in_background = false;
+    let gate = Gate::hold(&path, ExportStep::Preparing);
+    let doc = uid(&app);
+    let id = app.start_export(request(json!({})), path.clone(), doc).unwrap()["job"].as_u64().unwrap();
+    gate.reached();
+    let cancelling = |app: &DesignApp| app.session.export_job(id).unwrap().cancelling;
+    let shown = |app: &DesignApp| app.ui.dialog.as_ref().unwrap().id.clone();
+
+    assert!(app.hold_quit_for_exports(&ctx));
+    let question = shown(&app);
+    app.poll_exports(&ctx);
+    assert!(!cancelling(&app) && shown(&app) == question, "nothing was answered yet");
+    crate::dialogs::cancel(&mut app);
+    app.poll_exports(&ctx);
+    assert!(!cancelling(&app) && shown(&app) == crate::dialogs::export::PROGRESS, "Don't Quit");
+    app.run("app.keyboardShortcuts", json!({})).unwrap();
+    app.poll_exports(&ctx);
+    assert!(!cancelling(&app), "another dialog");
+    crate::dialogs::cancel(&mut app);
+    app.poll_exports(&ctx);
+
+    crate::dialogs::cancel(&mut app);
+    assert!(cancelling(&app));
+    drop(gate);
+    app.session.wait_for_exports();
+    app.poll_exports(&ctx);
+    assert!(app.ui.dialog.is_none() && !std::path::Path::new(&path).exists());
+}

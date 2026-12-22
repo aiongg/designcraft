@@ -172,9 +172,10 @@ impl DesignApp {
         };
         if !in_background(self) {
             self.exports.foreground = Some(id);
-            self.ui.dialog = Some(Dialog::new(crate::dialogs::export::PROGRESS, json!({"job": id, "file": file_name(&path)})));
+            self.ui.dialog = None;
         }
         self.exports.runs.push(Run { id, request, path, document });
+        self.keep_foreground_export();
         if let Some(watch) = self.session.watch_export(id) {
             self.exports.open.insert(id, watch);
         }
@@ -288,10 +289,20 @@ impl DesignApp {
         }
     }
 
-    /// The progress dialog of a foreground export: closed (its button, Escape), it cancels.
+    /// Shows the progress dialog of the foreground export whenever no other dialog is up: one that took its place says
+    /// nothing about the export.
     fn keep_foreground_export(&mut self) {
-        let Some(id) = self.exports.foreground else { return };
-        if self.ui.dialog.as_ref().is_none_or(|d| d.id != crate::dialogs::export::PROGRESS) {
+        if self.ui.dialog.is_none()
+            && let Some(id) = self.exports.foreground
+        {
+            let file = self.exports.runs.iter().find(|r| r.id == id).map(|r| file_name(&r.path)).unwrap_or_default();
+            self.ui.dialog = Some(Dialog::new(crate::dialogs::export::PROGRESS, json!({"job": id, "file": file})));
+        }
+    }
+
+    /// The user closed the progress dialog (its button, Escape).
+    pub(crate) fn cancel_foreground_export(&mut self) {
+        if let Some(id) = self.exports.foreground {
             // Refused once it is saving: it ends in a moment.
             let _ = self.session.execute("file.export.cancel", &json!({"id": id}));
         }
