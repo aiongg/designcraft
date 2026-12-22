@@ -1,5 +1,5 @@
 use super::common::{TagEntry, blend, device, norm, rects_overlap, solid_fill, tf, to_path};
-use super::graphics::draw_coverage;
+use super::graphics::{draw_coverage, inked_tone};
 use super::pipeline::{drawn_children, item_exported, layer_exported, shown_parent_items};
 use super::*;
 use designcraft_doc::{ItemId, ParaRole, StoryId, StructNode, StructRole, XmlContent, pdf_para_role};
@@ -862,6 +862,46 @@ pub fn drawn_graphics(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Resul
         });
     });
     Ok(n)
+}
+
+/// A placed 1-bit or greyscale image that an export paints as one ink color through the image's darkness.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InkedImage {
+    /// The corners of the whole image, cropped or not, in order around it, in spread coordinates.
+    pub corners: [designcraft_geom::Point; 4],
+    /// Whether the file is a 1-bit image: its white is clear, a greyscale image's is opaque.
+    pub one_bit: bool,
+}
+
+/// The [`InkedImage`]s an export with `opts` draws, in painting order for each of its sheets. One whose swatch is missing
+/// is listed too, though a greyscale image then keeps its own colors, and so is one that an effect turns into a picture.
+pub fn inked_images(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<Vec<Vec<InkedImage>>> {
+    let doc = &*opts.scope.document(doc);
+    let mut tones = HashMap::new();
+    let mut out = Vec::new();
+    for sheet in super::pipeline::page_sheets(doc, opts)? {
+        let mut found = Vec::new();
+        visit_drawn(doc, &mut |sid, page| cache.get(doc, sid, page), &[(sheet.spread, sheet.shown())], &mut |drawn| {
+            let (g, xf) = match drawn {
+                Drawn::Item(it, xf, _) => match &it.content {
+                    Content::Graphic(g) => (drawn_graphic(it, g, doc), xf),
+                    _ => return,
+                },
+                Drawn::Cell(g, xf, _) => (g.clone(), xf),
+            };
+            let tone = *tones.entry((g.asset, g.fill.is_none())).or_insert_with(|| {
+                let output = doc.assets.get(&g.asset)?.output_bytes().ok()?;
+                inked_tone(&g, &output.bytes)
+            });
+            if let Some(tone) = tone {
+                let (w, h) = g.size;
+                let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|(x, y)| xf * g.xf * designcraft_geom::Point::new(x, y));
+                found.push(InkedImage { corners, one_bit: tone == designcraft_images::Tone::Bitmap });
+            }
+        });
+        out.push(found);
+    }
+    Ok(out)
 }
 
 /// Whether the cells that clip an anchored object (`clips`, from [`anchored_objects`]) hide it

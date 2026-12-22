@@ -218,8 +218,8 @@ pub struct Print {
 }
 
 /// Spread `si` as Export PDF prints it with `print`: one page for the spread, with the document bleed, without printer's
-/// marks. With the area the page covers.
-fn printed(doc: &Document, cache: &Cache, si: usize, print: &Print) -> Result<(Rect, designcraft_pdf::ExportReport)> {
+/// marks. With the area the page covers and the settings it was made with.
+fn printed(doc: &Document, cache: &Cache, si: usize, print: &Print) -> Result<(Rect, designcraft_pdf::ExportReport, PdfOptions)> {
     let missing = || EngineError::Other(format!("spread {si} does not exist"));
     let sp = doc.spreads.get(si).ok_or_else(missing)?;
     let first = doc.first_page_of_spread(si);
@@ -233,7 +233,7 @@ fn printed(doc: &Document, cache: &Cache, si: usize, print: &Print) -> Result<(R
         compress_images: print.compress_images,
         ..PdfOptions::default()
     };
-    Ok((area, crate::cmd::print_pdf(doc, cache, &opts, print.flatten.as_ref())?))
+    Ok((area, crate::cmd::print_pdf(doc, cache, &opts, print.flatten.as_ref())?, opts))
 }
 
 /// The resolutions traps are shown at, in dpi: at a lower one most are thinner than a pixel.
@@ -297,7 +297,7 @@ fn cut_out(pdf: Vec<u8>, sheet: Rect, area: Rect) -> Result<Vec<u8>> {
 pub fn separate_trapped(doc: &Document, cache: &Cache, si: usize, area: Rect, dpi: f32, print: &Print) -> Result<Sheet> {
     use crate::trapping::plates::{BandTrapper, Sheet as TrapSheet, width_warnings};
     let failed = |e: String| EngineError::Other(format!("the traps can't be shown: {e}"));
-    let (sheet, report) = printed(doc, cache, si, print)?;
+    let (sheet, report, opts) = printed(doc, cache, si, print)?;
     let pdf = cut_out(report.bytes, sheet, area)?;
     let dpi = if dpi.is_finite() { dpi.clamp(*TRAP_DPI.start(), *TRAP_DPI.end()) } else { *TRAP_DPI.start() };
     let (fallback, cms) = printing_condition(&designcraft_color::cms::active());
@@ -308,7 +308,8 @@ pub fn separate_trapped(doc: &Document, cache: &Cache, si: usize, area: Rect, dp
         let rect = part.rect.intersect(area);
         crate::trapping::SheetArea { rect, ..part }
     });
-    let traps = TrapSheet { areas: areas.collect(), origin: area.origin(), size: (area.width(), area.height()) };
+    let inked = designcraft_pdf::inked_images(doc, cache, &opts).map_err(|e| failed(e.to_string()))?.pop().unwrap_or_default();
+    let traps = TrapSheet { areas: areas.collect(), origin: area.origin(), size: (area.width(), area.height()), inked };
     let made_at = f64::from(plates.dpi);
     for settings in traps.areas.iter().filter_map(|part| part.effective.settings.as_ref()) {
         for warning in width_warnings(settings, made_at) {
@@ -318,7 +319,7 @@ pub fn separate_trapped(doc: &Document, cache: &Cache, si: usize, area: Rect, dp
         }
     }
     if traps.traps(made_at) {
-        let photos = crate::trapping::photos::Photos::read(doc, &pdf, 0, fallback).map_err(failed)?;
+        let photos = crate::trapping::photos::Photos::read(doc, &traps, &pdf, 0, fallback).map_err(failed)?;
         let mut step = BandTrapper::new(doc, &traps, photos);
         let mut planes = vec![Vec::new(); plates.planes.len()];
         let page = craft_prepress::Band { top: 0, page_height: plates.height, plates };
@@ -363,7 +364,7 @@ pub(crate) fn varnish_plates(doc: &Document, inks: &InkSet) -> Vec<bool> {
 /// resolution is separated at a lower one; `plates.dpi` says which, and a warning says it was
 /// lowered (#2945). A request outside that range is clamped, and a warning says that too.
 pub fn separate(doc: &Document, cache: &Cache, si: usize, dpi: f32, print: &Print) -> Result<Sheet> {
-    let (area, report) = printed(doc, cache, si, print)?;
+    let (area, report, _) = printed(doc, cache, si, print)?;
     let asked = dpi;
     let dpi = if dpi.is_finite() { dpi.clamp(MIN_DPI, MAX_DPI) } else { MIN_DPI };
     let (fallback, cms) = printing_condition(&designcraft_color::cms::active());
@@ -1046,5 +1047,57 @@ mod tests {
         assert_eq!(seen(&s), [true, true, false], "as if the varnish weren't there");
         s.execute("ink.options", &json!({"ink": "Gloss", "type": "opaque"})).unwrap();
         assert_eq!(seen(&s), [true, false, true], "a type chosen for it counts");
+    }
+
+    /// A 1-bit BMP of 32 by 32 pixels, all black.
+    fn black_bitmap() -> Vec<u8> {
+        let mut out = b"BM".to_vec();
+        for v in [62 + 128_u32, 0, 62, 40, 32, 32] {
+            out.extend(v.to_le_bytes());
+        }
+        out.extend([1_u16, 1].iter().flat_map(|v| v.to_le_bytes()));
+        for v in [0, 128_u32, 2835, 2835, 2, 2, 0, 0x00FF_FFFF] {
+            out.extend(v.to_le_bytes());
+        }
+        out.extend([0; 128]);
+        out
+    }
+
+    /// A 1-bit image left of a yellow box, meeting at x = 200, plain and with a swatch: the PDF paints it as an ink through a mask.
+    #[test]
+    fn trap_1_bit_images_decides_the_edges_of_a_placed_1_bit_image() {
+        for swatch in [None, Some("C")] {
+            let mut s = Session::new();
+            s.execute("file.new", &json!({})).unwrap();
+            for (name, color) in [("Y", json!({"c": 0, "m": 0, "y": 100, "k": 0})), ("C", json!({"c": 100, "m": 0, "y": 0, "k": 0}))] {
+                s.execute("swatch.create", &json!({"name": name, "color": color})).unwrap();
+            }
+            let image = s.execute("frame.create", &json!({"rect": [150, 100, 200, 150], "content": "graphic"})).unwrap()["id"].clone();
+            let file = crate::cmd::base64_encode(&black_bitmap());
+            s.execute("file.place", &json!({"base64": file, "name": "bits.bmp", "frame": image})).unwrap();
+            s.execute("object.fit", &json!({"ids": [image], "mode": "fitContentToFrame"})).unwrap();
+            if let Some(swatch) = swatch {
+                std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().doc).update_items(
+                    |it| it.graphic().is_some(),
+                    |it| {
+                        if let designcraft_doc::Content::Graphic(g) = &mut it.content {
+                            g.fill = designcraft_doc::Fill::swatch(swatch);
+                        }
+                    },
+                );
+            }
+            let id = s.execute("frame.create", &json!({"rect": [200, 100, 250, 150]})).unwrap()["id"].clone();
+            s.execute("object.fill", &json!({"swatch": "Y", "ids": [id]})).unwrap();
+            let mut trapped = |one_bit: bool, to_images: bool| {
+                let settings = json!({"widthDefault": 2, "widthBlack": 2, "oneBitImages": one_bit, "objectsToImages": to_images, "placement": "spread"});
+                s.execute("trap.presetSave", &json!({"name": "[Default]", "settings": settings})).unwrap();
+                let doc = &s.doc().unwrap().doc;
+                let TrapView::Area(area) = trap_view(doc, 0, Rect::new(180.0, 110.0, 220.0, 140.0)) else { panic!("the view fits") };
+                let sheet = separate_trapped(doc, &s.cache, 0, area, 600.0, &Print::default()).unwrap();
+                tint(&sheet, "Yellow", 199.0, 125.0) > 250
+            };
+            assert!(trapped(true, false), "{swatch:?}: the lighter yellow goes into the image, whatever Placement says");
+            assert!(!trapped(false, true), "{swatch:?}: the other switches aren't for it");
+        }
     }
 }

@@ -165,6 +165,7 @@ pub(super) fn print_within(
     }
     let mut pictures = Pictures {
         doc: d,
+        cache: &s.cache,
         maker,
         proof: colors.proof.as_ref(),
         bitmap,
@@ -333,6 +334,7 @@ fn picture_warnings(separation: &Separation, bitmap: bool, standard: designcraft
 #[cfg(not(target_arch = "wasm32"))]
 struct Pictures<'a> {
     doc: &'a Document,
+    cache: &'a designcraft_compose::Cache,
     maker: PlateMaker<'a>,
     /// The proof the pages are printed as.
     proof: Option<&'a PrintProof>,
@@ -371,7 +373,7 @@ impl Pictures<'_> {
         printed: Option<Vec<usize>>,
     ) -> std::result::Result<(), String> {
         let film = self.maker.settings.film;
-        let sheets = self.maker.settings.traps.then(|| traps::sheets(self.doc, self.opts, printed.as_deref())).transpose()?;
+        let sheets = self.maker.settings.traps.then(|| traps::sheets_with_images(self.doc, self.cache, self.opts, printed.as_deref())).transpose()?;
         let names = || -> Vec<String> {
             let printed = printed.unwrap_or_else(|| (0..self.doc.page_count()).collect());
             let name = |sheet: &Vec<usize>| sheet.iter().map(|&page| self.doc.page_name(page)).collect::<Vec<_>>().join("–");

@@ -1,5 +1,5 @@
 //! The Print dialog's rows for traps, in Output under the separations: whether the plates are trapped, the memory it
-//! takes, the checklist, and what to do instead.
+//! takes, and what to do instead. The checklist can be opened in every color mode.
 //!
 //! The dialog's fields: `trapping`, the `file.print` key, and `trapChecklist`, whether the checklist shows. The choice
 //! stays in its field while the color mode has no use for it; the job's parameters carry it only with separations.
@@ -34,23 +34,28 @@ fn on(d: &Dialog) -> bool {
 pub(super) fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     let lang = app.ui.language.clone();
     let text = |s: &str| tr(&lang, s).to_owned();
-    if !separations(d) {
-        return vec![
+    // The section's rows are made in every pass; the document is asked only while they show.
+    let shown = d.s("section") == super::output::SECTION.id;
+    let mut rows = if separations(d) {
+        vec![Param::new(KEY, text("Trapping:"), choice(&lang, &CHOICES, ParamKind::choice))]
+    } else {
+        vec![
             Param::read_only_text("trappingOff", text("Trapping:"), text("Off")),
             Param::content_line("trappingNote", text(SEPARATIONS_ONLY)),
-        ];
-    }
-    let mut rows = vec![Param::new(KEY, text("Trapping:"), choice(&lang, &CHOICES, ParamKind::choice))];
-    // The section's rows are made in every pass; the document is asked only while they show.
-    if on(d) && d.s("section") == super::output::SECTION.id {
+        ]
+    };
+    if shown && on(d) {
         rows.push(Param::content_line("trappingMemory", memory(app, d, &lang)));
-        rows.push(Param::new(CHECKLIST, text("Show Trapping Checklist"), ParamKind::bool(false)));
-        if d.b(CHECKLIST) {
-            let lines = checklist(app, d, &lang).into_iter().enumerate();
-            rows.extend(lines.map(|(at, line)| Param::content_line(format!("trappingCheck{at}"), line)));
-        }
     }
-    rows.push(Param::content_line("trappingHelp", text(HELP)));
+    // What to look at is read before traps are chosen, so it shows whatever the job prints.
+    rows.push(Param::new(CHECKLIST, text("Show Trapping Checklist"), ParamKind::bool(false)));
+    if shown && d.b(CHECKLIST) {
+        let lines = checklist(app, d, &lang).into_iter().enumerate();
+        rows.extend(lines.map(|(at, line)| Param::content_line(format!("trappingCheck{at}"), line)));
+    }
+    if separations(d) {
+        rows.push(Param::content_line("trappingHelp", text(HELP)));
+    }
     rows
 }
 
@@ -109,7 +114,7 @@ pub(super) fn params(d: &Dialog, p: &mut Value) {
     }
 }
 
-/// What to say through the polite live region when an edit turned `before` into `after`: that rows came with the traps.
+/// What to say through the polite live region when an edit turned `before` into `after`: that a line came with the traps.
 pub(super) fn announcement(lang: &str, before: &Dialog, after: &Dialog) -> Option<String> {
-    (separations(before) && !on(before) && on(after)).then(|| tr(lang, "Trapping is on: memory estimate and checklist available").to_owned())
+    (separations(before) && !on(before) && on(after)).then(|| tr(lang, "Trapping is on: memory estimate available").to_owned())
 }
