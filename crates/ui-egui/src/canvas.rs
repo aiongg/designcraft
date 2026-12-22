@@ -44,7 +44,7 @@ use frames::{draw_frames, draw_link_badge, draw_selection, draw_text_wraps, link
 use guides::{GUIDE_DRAG, GUIDE_PRESS, GuideDrag, GuidePress, guide_readout, guide_spot, moving_guides, readout_at};
 #[cfg(test)]
 use guides::{guide_at, guide_drag_delta, guide_measure};
-pub(crate) use hidden::shows_hidden_spreads;
+pub(crate) use hidden::{out_of_sight, shows_hidden_spreads};
 use ime::ime_canvas_pass;
 pub(crate) use ime::{CanvasIme, ime_observe};
 pub(crate) use input::{TableSelection, announce_table_change_later, forwarded_keys, table_selection};

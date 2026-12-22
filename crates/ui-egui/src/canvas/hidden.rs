@@ -307,7 +307,7 @@ fn selection_place(app: &mut DesignApp) -> Option<(SpreadRef, DRect)> {
 }
 
 /// Whether page `abs` is on a hidden spread the current view doesn't lay out.
-fn out_of_sight(app: &mut DesignApp, abs: usize) -> bool {
+pub(crate) fn out_of_sight(app: &mut DesignApp, abs: usize) -> bool {
     sync(app);
     app.session.active().is_some_and(|st| !st.lay_out_hidden && spread_of_page(&st.doc, abs).is_some_and(|sp| sp.hidden))
 }

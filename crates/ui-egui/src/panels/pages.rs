@@ -6,7 +6,9 @@ use designcraft_doc::{Document, PageId};
 use egui::Color32;
 use serde_json::json;
 
-use self::menu::{Act, MenuEntry, empty_entries, layout_entries, page_entries, parent_menu_entries};
+use self::menu::{Act, MenuEntry, empty_entries, layout_entries, page_entries, parent_menu_entries, select_by_name_entries};
+pub(crate) use self::names::NamedList;
+use self::names::{ByName, Naming};
 pub(super) use self::selection::{
     clear_page_selection, select_page_range, select_single_page, select_spread_pages, selected_pages, toggle_page_selection,
 };
@@ -297,6 +299,9 @@ struct Plan {
     thumbnails: bool,
     layouts: Vec<designcraft_doc::LayoutRange>,
     columns: bool,
+    /// Select by Name among the thumbnails and among the parents' tiles, set as each part is shown.
+    pages_naming: Naming,
+    tiles_naming: Naming,
 }
 
 /// The width of a parent's tile when the parents lie side by side (Show Vertically off): its icon and the prefix.
@@ -391,6 +396,8 @@ impl Plan {
             thumbnails,
             layouts,
             columns,
+            pages_naming: Naming::default(),
+            tiles_naming: Naming::default(),
         }
     }
 
@@ -421,8 +428,8 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         worker::poll(ui.ctx());
     }
     let doc = st.doc.clone();
-    let plan = Plan::new(app, ui, &doc, (st.uid, st.revision), st.editing_parents);
-    framework::show(app, ui, &doc, &plan);
+    let mut plan = Plan::new(app, ui, &doc, (st.uid, st.revision), st.editing_parents);
+    framework::show(app, ui, &doc, &mut plan);
 }
 
 /// The panel menu's page commands, acting on the selected pages (or the current page; Delete stays disabled when selection was explicitly cleared).
@@ -570,12 +577,15 @@ mod island;
 mod label_bar;
 mod menu;
 mod moved;
+mod names;
 mod selection;
 mod spread_drop;
 mod spread_rows;
 mod state_icons;
 mod thumbs;
 
+#[cfg(test)]
+mod names_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod successor_tests;

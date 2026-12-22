@@ -3,6 +3,7 @@
 use designcraft_doc::SpreadId;
 use serde_json::json;
 
+use super::names::NamedList;
 use super::selection::{select_parent, selected_parent, target_parent};
 use super::spread_rows::{SpreadAct, spread_rows};
 use super::{layout_index, open_create_alternate, open_layout_options, open_panel_options, open_parent_options};
@@ -91,6 +92,7 @@ pub(super) enum Act {
     /// Page Numbering: `mode` as `view.pageNumbering` takes it.
     PageNumbering(&'static str),
     PanelOptions,
+    SelectByName(NamedList),
 }
 
 impl Act {
@@ -146,16 +148,10 @@ impl Act {
                 }
             }
             Act::Section(page) => {
-                // The dialog opens on the page in view, so the clicked page is brought into view first, leaving Edit Parents
-                // as a page click does, as the section marker does.
-                if app.session.active().is_some_and(|st| st.editing_parents) {
-                    let _ = app.run("layout.parents.edit", json!({"on": false}));
-                    if let Some(v) = app.view_mut() {
-                        v.fitted = false;
-                    }
+                // The dialog opens on the page in view, so the clicked page is brought into view first.
+                if go_to_page_clicked(app, page) {
+                    crate::menus::activate(app, "layout.section", &serde_json::Value::Null);
                 }
-                crate::canvas::go_to_page(app, page);
-                crate::menus::activate(app, "layout.section", &serde_json::Value::Null);
             }
             Act::Spread(act) => act.run(app, doc),
             Act::ColorLabel { target, color } => {
@@ -169,6 +165,7 @@ impl Act {
                 let _ = app.run("view.pageNumbering", json!({"mode": mode}));
             }
             Act::PanelOptions => open_panel_options(app),
+            Act::SelectByName(part) => app.ui.pages_select_by_name = Some(part),
         }
     }
 }
@@ -186,6 +183,21 @@ impl From<bool> for Checked {
     fn from(on: bool) -> Checked {
         if on { Checked::On } else { Checked::Off }
     }
+}
+
+/// Goes to a page picked in the panel, leaving Edit Parents, so that the canvas moves on document pages again and fits
+/// the page's spread. Whether the page is in view: one on a hidden spread raises the alert instead, and leaves the
+/// parents as they are.
+pub(super) fn go_to_page_clicked(app: &mut DesignApp, page: usize) -> bool {
+    let asks = crate::canvas::out_of_sight(app, page);
+    if !asks && app.session.active().is_some_and(|st| st.editing_parents) {
+        let _ = app.run("layout.parents.edit", json!({"on": false}));
+        if let Some(view) = app.view_mut() {
+            view.fitted = false;
+        }
+    }
+    crate::canvas::go_to_page(app, page);
+    !asks
 }
 
 /// An entry of a Pages panel menu.
@@ -287,7 +299,14 @@ pub(super) fn parent_menu_entries(lang: &str, doc: &designcraft_doc::Document, i
     let mut entries = parent_entries(lang, doc, Some(id), false);
     entries.push(MenuEntry::Sep);
     entries.push(page_attributes(lang, doc, LabelTarget::Parent(id)));
+    entries.extend(select_by_name_entries(lang, NamedList::Parents));
     entries
+}
+
+/// The end of the menu of a page's thumbnail or of a parent: the row that arms select-by-name in `part`.
+pub(super) fn select_by_name_entries(lang: &str, part: NamedList) -> [MenuEntry; 2] {
+    let label = crate::i18n::tr(lang, crate::list_select::SELECT_BY_NAME).to_owned();
+    [MenuEntry::Sep, MenuEntry::item(label, Act::SelectByName(part))]
 }
 
 /// Page Attributes › Color Label for `target`. The label every target has of its own is the chosen one.

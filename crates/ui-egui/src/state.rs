@@ -515,6 +515,9 @@ pub struct UiState {
     /// another document or session).
     #[serde(skip)]
     pub pages_selection: Option<PagesSelection>,
+    /// The part of the Pages panel whose menu's Select by Name was picked, until the panel's next pass arms it.
+    #[serde(skip)]
+    pub(crate) pages_select_by_name: Option<panels::pages::NamedList>,
     /// The rows selected in the list panels (styles, swatches, layers), per document (session-only).
     #[serde(skip)]
     pub lists: crate::list_select::ListSelections,
@@ -847,6 +850,7 @@ impl Default for UiState {
             pages_parents_height: None,
             pages_selected_parent: None,
             pages_selection: None,
+            pages_select_by_name: None,
             lists: Default::default(),
             style_groups_open: Default::default(),
             style_current_shown: Default::default(),
