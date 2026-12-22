@@ -4,6 +4,8 @@
 //! A section's lines come from one `lines_<section>` function, listed in [`GROUPS`]; a setting added
 //! to `file.print` adds its line to the function of its section.
 
+use std::sync::Arc;
+
 use designcraft_doc::{Document, OutputKind};
 use designcraft_geom::format_measure;
 use designcraft_pdf::PdfOptions;
@@ -11,7 +13,8 @@ use serde_json::{Value, json};
 
 use super::color::{self, ColorMode, ColorPlan, Handling};
 use super::graphics::{Fonts, SendData};
-use super::{PageOrder, bitmap, build_job, groups, run};
+use super::separation::Pages;
+use super::{PageOrder, build_job, run};
 use crate::cmd::{export, str_param};
 use crate::{Result, Session};
 
@@ -35,13 +38,14 @@ impl Line {
 
 /// The job the lines describe, read as `file.print` reads it.
 pub(super) struct SummaryCx<'a> {
-    pub(super) doc: &'a Document,
+    pub(super) doc: &'a Arc<Document>,
     /// The parameters as given, before stored settings and page names are resolved.
     pub(super) given: &'a Value,
     /// The parameters the job runs with.
     pub(super) params: &'a Value,
     pub(super) opts: &'a PdfOptions,
     pub(super) colors: &'a ColorPlan,
+    pub(super) checked: &'a run::Checked,
     pub(super) order: &'a PageOrder,
     pub(super) job: &'a craft_print::Job,
     /// The 0-based pages of every job, in the order they print.
@@ -83,13 +87,13 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, doc.title.clone(), craft_print::backend())?;
     let (mut pages, mut sheets) = (Vec::new(), 0);
-    run::check(p, &job)?;
+    let checked = &run::check(p, &job)?;
     for (_, resolved) in run::visible_jobs(doc, p, &opts, &order)?.0 {
         let sheet_opts = PdfOptions { pages: resolved.clone(), spreads: opts.spreads, ..PdfOptions::default() };
         sheets += designcraft_pdf::sheet_spreads(doc, &sheet_opts).len();
         pages.extend(resolved.unwrap_or_else(|| (0..page_count).collect()));
     }
-    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, order: &order, job: &job, pages: &pages, sheets };
+    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, pages: &pages, sheets };
     let mut groups = Vec::new();
     for (id, label, lines) in GROUPS {
         let lines = lines(&cx)?;
@@ -182,6 +186,7 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
             other => other.to_owned(),
         },
         Some(Value::Number(ppi)) => format!("{ppi} ppi"),
+        None | Some(Value::Null) if cx.colors.mode == ColorMode::Separations => "High Resolution".to_owned(),
         _ => "None".to_owned(),
     };
     let color = match cx.colors.mode {
@@ -189,16 +194,46 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         ColorMode::Gray => "Composite Gray",
         ColorMode::Rgb => "Composite RGB",
         ColorMode::Cmyk => "Composite CMYK",
+        ColorMode::Separations => "Separations",
     };
     let mut lines = vec![Line::new("colorMode", "Color", color)];
     if cx.colors.text_as_black {
         lines.push(Line::on_off("textAsBlack", "Text As Black", true));
     }
+    lines.extend(lines_separation(cx)?);
     lines.extend([Line::new("standard", "Standard", standard), Line::new("flatten", "Transparency flattener", flatten)]);
     // Settings stored with the document that have no control in the dialog still print.
     let others: Vec<&str> = ["compression", "output", "tagged"].into_iter().filter(|key| cx.params.get(key).is_some_and(|v| !v.is_null())).collect();
     if !others.is_empty() {
         lines.push(Line::new("otherSettings", "Other PDF settings", others.join(", ")));
+    }
+    Ok(lines)
+}
+
+/// Separations, Simulate Overprint, and Flip and Negative, where the job uses them.
+fn lines_separation(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let separation = &cx.checked.separation;
+    let doc = color::with_all_spots(cx.doc, cx.colors.all_spots(cx.doc));
+    let inks = separation.inks("file.print", &doc)?;
+    let mut lines = Vec::new();
+    let dpi = separation.dpi;
+    match separation.pages {
+        Pages::Composite => {}
+        Pages::Overprint => lines.push(Line::new("simulateOverprint", "Simulate Overprint", format!("{dpi} dpi"))),
+        Pages::Plates | Pages::Proof => {
+            let plates = inks.iter().filter(|ink| ink.print && ink.own_plate).count();
+            let plates = if plates == 1 { "1 plate".to_owned() } else { format!("{plates} plates") };
+            let proof = if separation.pages == Pages::Proof { ", proof" } else { "" };
+            lines.push(Line::new("separations", "Separations", format!("{plates}, {dpi} dpi{proof}")));
+            if separation.pages == Pages::Plates {
+                lines.push(Line::new("screening", "Screening", separation.screening(&inks)));
+            }
+        }
+    }
+    if separation.pages == Pages::Plates || separation.mode == ColorMode::Gray {
+        lines.push(Line::new("flip", "Flip", separation.film.flip_label()));
+        lines.push(Line::on_off("negative", "Negative", separation.film.negative));
+        lines.push(Line::new("film", "Film", separation.film.reading()));
     }
     Ok(lines)
 }
@@ -223,7 +258,8 @@ fn lines_color_management(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     }
     let mut lines = vec![Line::new("colorHandling", "Color handling", if colors.handling == Handling::App { "DesignCraft" } else { "Printer" })];
     if matches!(colors.mode, ColorMode::Rgb | ColorMode::Cmyk) {
-        lines.extend(color::destination(cx.doc, cx.opts).map(|name| Line::new("printerProfile", "Printer profile", name)));
+        let (conversion, name) = colors.written(cx.opts);
+        lines.extend(color::destination(cx.doc, conversion, name).map(|name| Line::new("printerProfile", "Printer profile", name)));
         if colors.preserve {
             let kept = if colors.mode == ColorMode::Rgb { "RGB" } else { "CMYK" };
             lines.push(Line::new("preserveNumbers", "Preserved numbers", kept));
@@ -238,10 +274,10 @@ fn lines_advanced(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     if changed > 0 {
         lines.push(Line::new("driverOptions", "Printer options changed", changed.to_string()));
     }
-    if let Some(dpi) = bitmap::resolution("file.print", cx.params)? {
+    if let Some(dpi) = cx.checked.bitmap {
         lines.push(Line::new("asBitmap", "Print as Bitmap", format!("{dpi} dpi")));
     }
-    if let Some(pages) = groups::pages_per_job("file.print", cx.params)? {
+    if let Some(pages) = cx.checked.per_job {
         lines.push(Line::new("pagesPerJob", "Pages in each job", pages.to_string()));
     }
     Ok(lines)

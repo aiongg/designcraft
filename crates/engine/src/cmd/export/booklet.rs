@@ -401,7 +401,7 @@ fn print_booklet_with(
     if let Some(mut job) = job {
         let mut bytes = bytes;
         if job.grayscale && !dry_run {
-            bytes = crate::cmd::print::gray_pages(&bytes, &job.title).map_err(|e| bad(ID, e.to_string()))?;
+            bytes = crate::cmd::print::gray_pages(&bytes, &job.title, Default::default()).map_err(|e| bad(ID, e.to_string()))?;
             // The pages are neutral now: the driver's grayscale request must not make the job refuse.
             job.grey_pages = true;
         }

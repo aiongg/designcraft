@@ -7,6 +7,8 @@ use serde_json::Value;
 use super::bool_opt;
 use super::color::ColorMode;
 use super::graphics::number;
+#[cfg(not(target_arch = "wasm32"))]
+use super::separation::Film;
 use crate::Result;
 use crate::cmd::bad;
 
@@ -26,6 +28,7 @@ pub(crate) fn resolution(id: &str, p: &Value) -> Result<Option<f64>> {
 pub(crate) fn check_mode(id: &str, mode: ColorMode) -> Result<()> {
     match mode {
         ColorMode::Unchanged | ColorMode::Rgb | ColorMode::Gray => Ok(()),
+        ColorMode::Separations => Err(bad(id, "`asBitmap` can't be used with separations: the plates are already bitmaps")),
         ColorMode::Cmyk => Err(bad(id, "Print as Bitmap writes RGB or grey pages: choose Composite RGB, Composite Gray or Leave Unchanged")),
     }
 }
@@ -45,9 +48,9 @@ pub(super) struct Bitmaps {
 }
 
 /// The pages of `pdf` as pictures at `dpi`, or lower where a page would be too large; grey ones
-/// with `gray`. The pages keep their size in points.
+/// with `gray`, turned as it says. The pages keep their size in points.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn convert(pdf: &[u8], title: &str, dpi: f64, gray: bool) -> designcraft_pdf::Result<Bitmaps> {
+pub(super) fn convert(pdf: &[u8], title: &str, dpi: f64, gray: Option<Film>) -> designcraft_pdf::Result<Bitmaps> {
     use craft_print::raster::{RasterLimits, raster_grid};
     use designcraft_pdf::{GrayPage, PdfError, RgbPage};
 
@@ -60,11 +63,11 @@ pub(super) fn convert(pdf: &[u8], title: &str, dpi: f64, gray: bool) -> designcr
         let pixels = source.render_rgb(index, size).map_err(|e| PdfError::Write(format!("cannot render page {} as a bitmap: {e}", index + 1)))?;
         Ok(RgbPage { points: (w as f32, h as f32), size, pixels })
     });
-    let pdf = if gray {
-        let gray = |page: RgbPage| GrayPage {
-            points: page.points,
-            size: page.size,
-            pixels: page.pixels.as_chunks::<3>().0.iter().map(|&rgb| super::grayscale::luma(rgb)).collect(),
+    let pdf = if let Some(film) = gray {
+        let gray = |page: RgbPage| {
+            let mut pixels: Vec<u8> = page.pixels.as_chunks::<3>().0.iter().map(|&rgb| super::grayscale::luma(rgb)).collect();
+            film.apply(&mut pixels, page.size.0 as usize);
+            GrayPage { points: page.points, size: page.size, pixels }
         };
         designcraft_pdf::gray_pdf(pages.map(|page| page.map(gray)), title)?
     } else {

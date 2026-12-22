@@ -38,6 +38,7 @@ mod metadata;
 mod page_images;
 mod paint;
 mod pipeline;
+mod raster_pdf;
 mod sheets;
 mod walk;
 
@@ -62,6 +63,7 @@ pub(crate) use pipeline::{MARK_CLEARANCE, MARK_LEN, Sheet, exported_items, mark_
 pub use pipeline::{
     drawn_children, export_pdf, export_pdf_with_report, item_exported, layer_exported, page_is_blank, print_color, sheet_spreads, shown_parent_items,
 };
+pub use raster_pdf::{Mirror, RasterPdf, RasterRows, RasterSpace};
 pub use walk::drawn_graphics;
 #[cfg(test)]
 impl std::hash::Hasher for ConstantImageHasher {
