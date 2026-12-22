@@ -422,7 +422,7 @@ fn border_paths(bd: &Border, o: Rect, open_top: bool, open_bottom: bool, centred
     let drawn = edges(bd, open_top, open_bottom);
     let mut out = Vec::new();
     let mut add = |path: &BezPath, w: f64, perimeter: f64| {
-        if bd.kind != StrokeType::Solid {
+        if bd.kind.leaves_gaps(w, perimeter) {
             let gap = stroke_outline(path, w, &StrokeType::Solid, Cap::Butt, bd.join, perimeter);
             out.push((gap, true));
         }
@@ -485,11 +485,8 @@ fn stroke_outline(path: &BezPath, w: f64, kind: &StrokeType, cap: Cap, join: Joi
         },
         _ => None,
     };
-    if let Some(d) = dashes {
-        let period: f64 = d.iter().sum();
-        if period > 1e-3 && length / period < MAX_DASHES {
-            st = st.with_dashes(0.0, d);
-        }
+    if let Some(d) = dashes.filter(|d| StrokeType::expandable_dashes(d, length)) {
+        st = st.with_dashes(0.0, d);
     }
     kurbo::stroke(path.iter(), &st, &kurbo::StrokeOpts::default(), TOL)
 }

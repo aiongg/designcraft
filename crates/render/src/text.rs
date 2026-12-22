@@ -743,7 +743,7 @@ pub fn edge_marks(
 ) -> Vec<EdgeMark> {
     let kind = doc.stroke_kind(&s.stroke.kind);
     let mut marks = Vec::new();
-    if !matches!(kind, designcraft_doc::StrokeType::Solid) && doc.resolve_color(&s.stroke.gap_color, s.stroke.gap_tint).is_some() {
+    if kind.leaves_gaps(s.stroke.weight, s.a.distance(s.b)) && doc.resolve_color(&s.stroke.gap_color, s.stroke.gap_tint).is_some() {
         marks.push(EdgeMark::Gap(capped.0, capped.1));
     }
     match kind.outline(&kurbo::Line::new(capped.0, capped.1).to_path(0.1), s.stroke.weight, tolerance) {
@@ -762,7 +762,7 @@ fn stroke_of(doc: &designcraft_doc::Document, st: &designcraft_compose::RunStyle
 }
 
 /// Run `paint` in a Multiply layer when `overprint` is set.
-fn overprinting(ctx: &mut RenderContext, overprint: bool, paint: impl FnOnce(&mut RenderContext)) {
+pub(crate) fn overprinting(ctx: &mut RenderContext, overprint: bool, paint: impl FnOnce(&mut RenderContext)) {
     if overprint {
         ctx.push_layer(None, Some(peniko::BlendMode::new(peniko::Mix::Multiply, peniko::Compose::SrcOver)), None, None, None);
     }
