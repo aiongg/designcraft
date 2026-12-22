@@ -210,6 +210,9 @@ impl ColorPlan {
             Some(_) => Some(bool_opt(id, p, "allSpotsToProcess", false)?),
         };
         let from_plates = mode == ColorMode::Separations || bool_opt(id, p, "simulateOverprint", false)?;
+        if from_plates {
+            super::separation::check_keeps_inks(id, p, mode)?;
+        }
         // PDF/X-1a is flattened in its inks.
         let flattened = p.get("flatten").is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)));
         let loses_inks = from_plates && flattened && str_param(p, "standard").and_then(Standard::parse) != Some(Standard::PdfX1a);
@@ -367,7 +370,8 @@ pub(super) fn profiles() -> Value {
 ///   `output.destination`, without a mode beside it, replaces a stored converting mode;
 /// - a printer profile belongs to the mode it was stored with;
 /// - with `handling: "printer"` given, the stored profile and preserve choices don't apply;
-/// - Flip, Negative and Simulate Overprint belong to the modes that take them.
+/// - Flip, Negative and Simulate Overprint belong to the modes that take them, and a stored conversion to
+///   RGB gives way to pages made from plates ([`super::separation::settle_stored`]).
 ///
 /// Keys of `given` that disagree with each other stay as they are, for the command to refuse.
 pub(crate) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, Value>) {
