@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicBool;
 use craft_pdf::cos::{Dict, Document, ObjRef, Object};
 use designcraft_doc::{AnchoredObject, FlattenerSettings, ItemId, StoryId};
 use designcraft_engine::flattener::{RasterReason, RegionKind, SpreadFlattening, report_spread};
+use designcraft_engine::separations::{Print, separate};
 use designcraft_engine::{Session, cmd::base64_decode};
 use serde_json::{Value, json};
 
@@ -506,15 +507,13 @@ fn traps_survive_and_thin_ones_in_pictures_are_named() {
     assert_eq!(risky, [&json!(hairline)], "{r}");
 }
 
-/// A one-page PDF whose only picture can't be decoded.
-fn broken_picture() -> Vec<u8> {
+/// A PDF with a page of 100 pt, its `resources`, its `content` and one more object, number 5.
+fn one_page_pdf(resources: &str, content: &str, object: &str) -> Vec<u8> {
     let mut out = b"%PDF-1.4\n".to_vec();
     let mut at = Vec::new();
-    let page = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R/Resources<</XObject<</I 5 0 R>>>>>>";
-    let image =
-        "<</Type/XObject/Subtype/Image/Width 8/Height 8/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length 4>>\nstream\nnope\nendstream";
-    let content = "<</Length 28>>\nstream\nq 100 0 0 100 0 0 cm /I Do Q\nendstream";
-    for body in ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", page, content, image] {
+    let page = format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R/Resources<<{resources}>>>>");
+    let content = format!("<</Length {}>>\nstream\n{content}\nendstream", content.len());
+    for body in ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", &page, &content, object] {
         at.push(out.len());
         out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", at.len()).as_bytes());
     }
@@ -525,6 +524,48 @@ fn broken_picture() -> Vec<u8> {
     }
     out.extend_from_slice(format!("trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
     out
+}
+
+/// A one-page PDF whose only picture can't be decoded.
+fn broken_picture() -> Vec<u8> {
+    let image =
+        "<</Type/XObject/Subtype/Image/Width 8/Height 8/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length 4>>\nstream\nnope\nendstream";
+    one_page_pdf("/XObject<</I 5 0 R>>", "q 100 0 0 100 0 0 cm /I Do Q", image)
+}
+
+/// A placed PDF whose black text overprints has nothing transparent: a preset leaves the file as it
+/// is without one, whatever the page blends in, and the black prints over what is under the placed
+/// PDF. With an opacity in it the placed page is flattened.
+#[test]
+fn overprint_in_a_placed_pdf_is_no_transparency() {
+    let black = |opacity: &str| {
+        let resources = format!("/ExtGState<</O<</OP true/op true/OPM 1{opacity}>>>>/Font<</F 5 0 R>>");
+        let content = "/O gs 0 0 0 1 k 0 0 50 50 re f BT /F 20 Tf 10 70 Td (Black) Tj ET";
+        one_page_pdf(&resources, content, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>")
+    };
+    let over_yellow = |blend: &str, pdf: Vec<u8>| {
+        let mut s = page();
+        s.execute("edit.transparencyBlendSpace", &json!({"space": blend})).unwrap();
+        filled(&mut s, [0.0, 0.0, 200.0, 200.0], "C=0 M=0 Y=100 K=0");
+        let placed = json!({"base64": designcraft_engine::cmd::base64_encode(&pdf), "name": "black.pdf", "x": 0, "y": 0, "width": 100});
+        s.execute("file.place", &placed).unwrap();
+        s
+    };
+    for blend in ["cmyk", "rgb"] {
+        let mut s = over_yellow(blend, black(""));
+        let (live, _) = export(&mut s, json!({"created": 0})).unwrap();
+        let (flat, r) = flattening(&mut s, json!({"created": 0, "flatten": "high"}));
+        assert_eq!(r["spreads"][0]["flattened"], false, "{blend}: {r}");
+        assert!(flat == live, "{blend}: the text stays text");
+        let (_, r) = flattening(&mut over_yellow(blend, black("/ca 0.5")), json!({"flatten": "low"}));
+        assert_eq!(r["spreads"][0]["flattened"], true, "{blend}: {r}");
+    }
+
+    let s = over_yellow("cmyk", black(""));
+    let sheet = separate(&s.doc().unwrap().doc, &s.cache, 0, 72.0, &Print::default()).unwrap();
+    // In the black square, which is at the bottom left of the placed page.
+    let tint = |ink: &str| sheet.plates.tint(sheet.ink(ink).unwrap(), 25, 75).unwrap();
+    assert!(tint("Black") > 250 && tint("Yellow") > 250, "black {}, yellow {}", tint("Black"), tint("Yellow"));
 }
 
 /// COL-T07-S17: a page the flattener can't read refuses PDF 1.3, which can't have transparency,

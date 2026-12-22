@@ -590,6 +590,9 @@ fn export_with_form_fields(
         // drawn, so the page shows the text rather than nothing (#2810).
         return export_with_form_fields(doc, cache, opts, cms, false);
     }
+    if !ex.pdfs.is_empty() {
+        bytes = crate::flatten::plain_placed_pages(bytes);
+    }
     // Before the CMYK profile is attached to the pages, so the flattener reads their CMYK numbers
     // as they are and the flattened pages get the profile too.
     let mut flattened;
