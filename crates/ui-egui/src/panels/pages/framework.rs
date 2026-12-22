@@ -504,7 +504,7 @@ fn menu_rows(ui: &mut Ui, entries: &[MenuEntry], picked: &mut Option<Act>) {
             MenuEntry::Choice { label, enabled, chosen, rgb, act } => {
                 let mut item = MenuItem::new(crate::menus::row_label(label)).id_salt(at).enabled(*enabled).radio_mark(*chosen);
                 if let Some([r, g, b]) = *rgb {
-                    let chip = FacePaint::new([r, g, b], move |cx, rect| {
+                    let chip = FacePaint::new(u64::from(u32::from_be_bytes([0, r, g, b])), move |cx, rect| {
                         cx.painter.rect_filled(rect, 0.0, Color32::from_rgb(r, g, b));
                     });
                     item = item.sample(ThumbAspect::SQUARE, chip);
