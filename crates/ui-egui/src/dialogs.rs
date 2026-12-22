@@ -4457,6 +4457,18 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
     confirm_part1(app, d)
 }
 
+/// Whether Insert Pages goes to the start or the end of the document (`place`: `start` or `end`) and the spread there
+/// doesn't shuffle: that spread takes pages put next to one of its own, but these get spreads of their own.
+fn at_a_kept_end(app: &DesignApp, place: &str) -> bool {
+    let Some(st) = app.session.active() else { return false };
+    let spread = match place {
+        "start" => st.doc.spreads.first(),
+        "end" => st.doc.spreads.last(),
+        _ => None,
+    };
+    spread.is_some_and(|sp| !sp.allow_shuffle)
+}
+
 /// One slice of the dialogs' Apply; later slices take the ids this one doesn't.
 fn confirm_part1(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     match d.id.as_str() {
@@ -4553,6 +4565,9 @@ fn confirm_part1(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 "start" => p["before"] = json!(0),
                 "end" => p["after"] = json!(n.saturating_sub(1)),
                 _ => p["after"] = json!(page),
+            }
+            if at_a_kept_end(app, &d.s("insert")) {
+                p["join"] = json!(false);
             }
             // A parent's id, or [None].
             p["parent"] = d.s("parent").parse::<u64>().map_or(Value::Null, |id| json!(id));

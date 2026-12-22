@@ -1446,6 +1446,37 @@ fn every_merged_record_keeps_the_hidden_pages_of_the_template() {
     }
 }
 
+/// In a template whose pages don't shuffle, each record gets the template's spreads.
+#[test]
+fn every_merged_record_keeps_the_spreads_of_a_template_that_does_not_shuffle() {
+    let mut s = Session::new();
+    exec(&mut s, "file.new", json!({"facingPages": true, "pages": 5}));
+    text_frame(&mut s, [72.0, 72.0, 172.0, 172.0], "<<Name>>", None);
+    exec(&mut s, "layout.documentShuffle", json!({"allow": false}));
+    select_csv(&mut s, "Name\nA\nB\n");
+    exec(&mut s, "data.merge", json!({}));
+    let sizes: Vec<usize> = s.doc().unwrap().doc.spreads.iter().map(|sp| sp.pages.len()).collect();
+    assert_eq!(sizes, [1, 2, 2, 1, 2, 2]);
+}
+
+/// The template's first page opens a spread that can't take the pages the records need: they go
+/// after it, with the records, and the other pages of the spread stay empty.
+#[test]
+fn records_past_a_full_first_spread_go_on_the_pages_added_for_them() {
+    let mut s = Session::new();
+    new_doc(&mut s, 1);
+    exec(&mut s, "layout.documentShuffle", json!({"allow": false}));
+    exec(&mut s, "layout.pages.insert", json!({"after": 0, "count": 8}));
+    text_frame(&mut s, [72.0, 72.0, 272.0, 272.0], "<<Name>>", Some(0));
+    select_csv(&mut s, "Name\nA\nB\nC\nD\nE\nF\nG\nH\nI\nJ\nK\nL\nM\nN\nO\n");
+    exec(&mut s, "data.options", json!({"perPage": "multiple"}));
+    exec(&mut s, "data.merge", json!({}));
+    let d = &s.doc().unwrap().doc;
+    let used: std::collections::BTreeSet<usize> = d.spreads.iter().flat_map(|sp| sp.items.iter()).map(|it| d.page_of_item(it.id).unwrap()).collect();
+    assert!(used.len() >= 3 && used.contains(&0), "{used:?}");
+    assert!(used.iter().all(|page| *page == 0 || *page > 8), "a record landed on a page of the template's spread: {used:?}");
+}
+
 /// An IME delete-surrounding while a record is previewed edits the template, not the filled
 /// record, and its undo step restores the template.
 #[test]

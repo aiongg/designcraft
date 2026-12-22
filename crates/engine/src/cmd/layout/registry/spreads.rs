@@ -116,7 +116,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Split Page from Spread",
             [],
             None,
-            "{page: 1-based} → {page: its new number (1-based), spreads} — a page of a spread that doesn't shuffle becomes a spread of its own right after it, with its side, objects and ruler guides; facing pages only",
+            "{page: 1-based} → {page: its new number (1-based), spreads} — a page of a spread that doesn't shuffle becomes a spread of its own right after it, with its side, objects and ruler guides; facing pages only. A page of a hidden spread is visible afterwards",
             has_doc,
             |s, p| {
                 const ID: &str = "layout.pages.splitPage";
@@ -132,7 +132,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Split Spread into Single Pages",
             ["Layout", "Pages"],
             None,
-            "{spread?: 0-based, page?: 1-based page (its spread, instead of `spread`)} → {spreads} — every page of the spread becomes a spread of its own, keeping its side, margins, objects and ruler guides; facing pages stay on, and the new spreads stop shuffling. PDF export of pages then has the bleed on all four sides",
+            "{spread?: 0-based, page?: 1-based page (its spread, instead of `spread`)} → {spreads} — every page of the spread becomes a spread of its own, keeping its side, margins, objects and ruler guides; facing pages stay on, and the new spreads stop shuffling; those of a hidden spread stay hidden. PDF export of pages then has the bleed on all four sides",
             has_doc,
             |s, p| {
                 // Absent or null is no selector; a value that isn't a whole number is refused, not ignored.

@@ -292,6 +292,12 @@ impl DocState {
         self.canvas_layout_with(parents, self.lay_out_hidden)
     }
 
+    /// Whether spread `r` is laid out ([`Self::lay_out_hidden`]): what a command picks objects from
+    /// when it isn't told which.
+    pub fn lays_out(&self, r: designcraft_doc::SpreadRef) -> bool {
+        self.lay_out_hidden || matches!(r, designcraft_doc::SpreadRef::Parent(_)) || self.doc.spread(r).is_none_or(|sp| !sp.hidden)
+    }
+
     /// Canvas layout of the document spreads that aren't hidden: the ones Presentation shows.
     pub fn canvas_layout_visible(&self) -> designcraft_tools::CanvasLayout {
         self.canvas_layout_with(false, false)
