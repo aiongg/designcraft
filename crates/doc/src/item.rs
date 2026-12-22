@@ -23,8 +23,8 @@ pub use button::{
 };
 pub use content::{Content, Shape};
 pub use effects::{
-    Bevel, BevelTechnique, DEFAULT_LIGHT_ALTITUDE, DirectionalFeather, DropShadow, Effects, FeatherCorners, FeatherOptions, GlowTechnique,
-    GradientFeather, InnerGlow, InnerShadow, OuterGlow, Satin,
+    Bevel, BevelTechnique, DEFAULT_LIGHT_ALTITUDE, DirectionalFeather, DirectionalShape, DropShadow, Effects, FEATHER_STOPS, FeatherCorners,
+    FeatherOptions, FeatherStop, GlowTechnique, GradientFeather, InnerGlow, InnerShadow, OuterGlow, Satin,
 };
 pub use graphic::{
     ClippingKind, ClippingPath, ExportOptions, FieldKind, Fitting, FormField, GRAPHIC_LAYER_RENDERING_WARNING, Graphic, GraphicLayerOptions,
@@ -598,6 +598,17 @@ mod tests {
         assert_eq!((kept.feather_options.noise, kept.bevel.altitude), (100.0, 90.0));
         e.outer_glow.noise = f64::NAN;
         assert_eq!(e.sanitized().unwrap_err(), "outerGlow.noise must be a finite number");
+    }
+
+    /// A directional feather's settings from a file are read within their limits, and one without them saves as it was.
+    #[test]
+    fn directional_feather_settings_from_files_stay_in_range() {
+        let read = |v: serde_json::Value| serde_json::from_value::<DirectionalFeather>(v).unwrap();
+        let wild = read(serde_json::json!({"on": true, "choke": 1e9, "angle": 270, "shape": "allEdges"}));
+        assert_eq!((wild.choke, wild.angle, wild.shape), (100.0, -90.0, DirectionalShape::AllEdges));
+        assert!(read(serde_json::json!({"angle": 1e300})).angle.abs() <= 180.0);
+        let old = serde_json::json!({"on": true, "widths": [1.0, 2.0, 3.0, 4.0]});
+        assert_eq!(serde_json::to_value(read(old.clone())).unwrap(), old);
     }
 
     #[test]

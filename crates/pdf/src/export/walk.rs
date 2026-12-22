@@ -378,7 +378,7 @@ impl Exporter<'_> {
         let (p0, p1) = gf.points(it.feather_bounds());
         let gray = |a: f32| -> krilla::color::Color { luma::Color::new((a.clamp(0.0, 1.0) * 255.0).round() as u8).into() };
         let stops: Vec<_> = gf
-            .stops()
+            .ramp()
             .into_iter()
             .map(|(o, a)| Stop { offset: NormalizedF32::new(o).unwrap_or(NormalizedF32::ONE), color: gray(a), opacity: NormalizedF32::ONE })
             .collect();
