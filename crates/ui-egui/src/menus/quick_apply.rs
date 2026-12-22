@@ -522,6 +522,14 @@ const NOT_SEARCHED: &[&str] = &[
     // The rows selected in the Links panel, whose menus say which form of the path to copy.
     "links.copyInfo",
     "links.fileInfo",
+    // An open library or its selected items; File › New Library is searched as the engine's command.
+    "library.newDialog",
+    "library.show",
+    "library.setView",
+    "library.setSort",
+    "library.showSubset",
+    "library.showInfo",
+    "library.confirmDelete",
     // A window edge, an app page, a recent file, a swatch or color group.
     "window.resize",
     "help.app",

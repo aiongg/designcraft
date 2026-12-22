@@ -28,6 +28,8 @@ pub struct NativeMenu {
     /// Keyboard Shortcuts dialog records keys (the menu then has no key equivalents, so the keys
     /// reach the dialog): the menu is rebuilt when any of them changes.
     shown_for: (String, bool, bool),
+    /// The open object libraries at the end of the Window menu: the menu is rebuilt when they change.
+    libraries: String,
     /// File › Open Recent, rebuilt when the list of recent files changes.
     recent: Option<RecentMenu>,
     /// The commands with key equivalents and the shortcut each was given: the menu is rebuilt
@@ -123,7 +125,11 @@ impl NativeMenu {
             };
         }
         let _ = menu.append(&app_menu);
-        for (title, entries) in menus::native_menu_tree() {
+        let libraries = menus::library_items(app);
+        for (title, mut entries) in menus::native_menu_tree() {
+            if title == "Window" {
+                entries.extend(libraries.iter().cloned());
+            }
             let sub = Submenu::new(menu_title(app, title), true);
             build(app, &sub, &entries, &mut items, &mut counter, title, &mut recent);
             let _ = menu.append(&sub);
@@ -145,6 +151,7 @@ impl NativeMenu {
             last_refresh: 0.0,
             presenting: false,
             shown_for: (app.ui.language.clone(), designcraft_ui_egui::cjk_features(app), app.shortcut_recording()),
+            libraries: format!("{libraries:?}"),
             recent,
             keys,
         }
@@ -202,6 +209,7 @@ impl NativeMenu {
         if app.ui.language != self.shown_for.0
             || designcraft_ui_egui::cjk_features(app) != self.shown_for.1
             || app.shortcut_recording() != self.shown_for.2
+            || format!("{:?}", menus::library_items(app)) != self.libraries
         {
             let events = std::mem::replace(&mut self.events, channel().1);
             *self = Self::build_bar(app, events);
@@ -278,7 +286,8 @@ fn build(
                 *counter += 1;
                 let mid = format!("dc{counter}");
                 let sc = if params.is_null() && !app.shortcut_recording() { shortcut(app, id).as_deref().and_then(accel) } else { None };
-                let label = menu_title(app, label);
+                // An object library's row is the name of its file.
+                let label = if id == "library.show" { menus::native_label(label) } else { menu_title(app, label) };
                 let handle = if menus::checked(app, id, params).is_some() {
                     let c = CheckMenuItem::with_id(mid.clone(), label, true, false, sc);
                     let _ = parent.append(&c);

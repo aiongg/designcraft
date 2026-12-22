@@ -215,6 +215,7 @@ mod framework {
                         "window.resetWorkspace" => {
                             format!("{} {}", crate::i18n::tr(lang, "Reset"), crate::i18n::workspace_name(lang, &app.ui.workspace))
                         }
+                        "library.show" => label.clone(),
                         _ => crate::i18n::tr(lang, label).to_owned(),
                     };
                     let mut row = MenuItem::new(text).id_salt(("cmd", path.to_owned(), i)).enabled(menus::menu_item_enabled(app, id, params));
@@ -230,6 +231,9 @@ mod framework {
                     }
                 }
             }
+        }
+        if path == "Window" {
+            hidden += rows(app, ui, &menus::library_items(app), "Window/Libraries", asks);
         }
         hidden
     }

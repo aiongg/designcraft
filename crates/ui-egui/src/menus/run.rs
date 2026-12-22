@@ -1486,6 +1486,7 @@ fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             Ok(json!({"on": on}))
         }
         "links.panelOptions" => crate::dialogs::links_options::run(app, p),
+        id if id.starts_with("library.") => return crate::panels::library::ui_commands::run_command(app, id, p),
         "links.searchChosenFolder" => {
             let on = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.relink_search_folder);
             app.ui.relink_search_folder = on;

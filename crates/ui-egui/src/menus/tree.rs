@@ -272,7 +272,18 @@ pub(super) fn menu_items(app: &DesignApp, ui: &mut egui::Ui, items: &[Item], pat
             }
         }
     }
+    if path == "Window" {
+        hidden += menu_items(app, ui, &library_items(app), WINDOW_LIBRARIES, pick);
+    }
     hidden
+}
+
+/// The path of the Window menu's library rows, which Edit › Menus doesn't list.
+const WINDOW_LIBRARIES: &str = "Window/Libraries";
+
+/// The rows at the end of the Window menu: one for each open object library.
+pub fn library_items(app: &DesignApp) -> Vec<Item> {
+    crate::panels::library::ui_commands::window_items(app)
 }
 
 /// A command's row: its label in the interface language, its shortcut in effect, its check mark, greyed when it can't
@@ -284,11 +295,17 @@ fn command_row(app: &DesignApp, ui: &mut egui::Ui, label: &str, id: &str, params
     let label = match id {
         "window.workspace" => format!("[{}]", crate::i18n::workspace_name(lang, label)),
         "window.resetWorkspace" => format!("{} {}", crate::i18n::tr(lang, "Reset"), crate::i18n::workspace_name(lang, &app.ui.workspace)),
+        // The name of a file.
+        "library.show" => label.to_owned(),
         // With a text field focused, Undo and Redo act on the field.
         "edit.undo" | "edit.redo" if ui.ctx().text_edit_focused() => crate::i18n::tr(lang, label).to_owned(),
         _ => history_row_label(app, id).unwrap_or_else(|| crate::i18n::tr(lang, label).to_owned()),
     };
     let mut row = MenuItem::new(row_label(&label)).enabled(menu_item_enabled(app, id, params));
+    if id == "library.show" {
+        // Two libraries can have the same name.
+        row = row.id_salt(("library", params.to_string()));
+    }
     if let Some(on) = checked(app, id, params) {
         // The Appearance rows are one choice, shown as radio rows as in the suite's other apps.
         row = if matches!(id, "window.theme" | "window.appearanceMode") { row.radio_mark(on) } else { row.check(on) };
