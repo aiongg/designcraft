@@ -72,7 +72,13 @@ pub fn show_spread(app: &mut DesignApp, r: SpreadRef) {
 
 /// Index of the slot of the targeted page, else of the slot nearest the view centre.
 pub fn current_slot(app: &DesignApp, layout: &CanvasLayout) -> Option<usize> {
-    held_target(app, layout).map(|h| h.slot).or_else(|| slot_near_centre(app.view()?, app.canvas_rect?, layout))
+    held_target(app, layout).map(|h| h.slot).or_else(|| middle_slot(app, layout))
+}
+
+/// Index of the slot in the middle of the view, whichever page is current: what measures the canvas
+/// as it is seen goes by it (the rulers, the zero point, a guide's readout).
+pub(super) fn middle_slot(app: &DesignApp, layout: &CanvasLayout) -> Option<usize> {
+    slot_near_centre(app.view()?, app.canvas_rect?, layout)
 }
 
 /// Where a target that still holds is in a layout.
