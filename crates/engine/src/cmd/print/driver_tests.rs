@@ -17,8 +17,8 @@ fn session(pages: usize) -> Session {
 /// The value `lp` prints with for the option `name`: the last one it is given.
 fn used(job: &craft_print::Job, name: &str) -> Option<String> {
     let args = craft_print::lp_args(job);
-    let given = args.iter().zip(args.iter().skip(1)).filter(|(flag, _)| *flag == "-o").filter_map(|(_, option)| option.split_once('='));
-    given.filter(|(key, _)| key.eq_ignore_ascii_case(name)).next_back().map(|(_, value)| value.to_owned())
+    let mut given = args.iter().zip(args.iter().skip(1)).filter(|(flag, _)| *flag == "-o").filter_map(|(_, option)| option.split_once('='));
+    given.rfind(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.to_owned())
 }
 
 /// Every setting a job has a key for, at each of its values, against every kind of driver option: the job's value prints,
