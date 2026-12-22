@@ -9,7 +9,6 @@ use crate::app::file_dialogs::Bound;
 /// shows its name and page from `anchors` (`anchor.list`), or that it is missing once its text is gone.
 fn dest_text(lang: &str, d: &Value, anchors: &[Value]) -> String {
     use crate::i18n::tr;
-    use crate::panels::library::{LibraryDrag, structure_drop};
     let v = &d["value"];
     match d["kind"].as_str() {
         Some("url") => v.as_str().unwrap_or("").to_string(),
@@ -123,6 +122,7 @@ fn tags_targets(app: &DesignApp) -> String {
 mod framework {
     use super::{Refocus, StructKey, TagsWorkflowDraft, ask_then_run, dest_text, tags_editable, tags_identity, tags_targets};
     use crate::DesignApp;
+    use crate::panels::library::{LibraryDrag, structure_drop};
     use craft_behavior::{DisplayOrder, ItemSource, Selection};
     use craft_theme::ControlSize;
     use craft_theme::Srgba;
@@ -817,7 +817,7 @@ mod framework {
                     .natural_height(true)
                     .sizing(Sizing::FillWidth)
                     .enabled(enabled)
-                    .takes_drop(structure_drop::on_element(app, |id: &RowId| {
+                    .takes_drop(structure_drop::on_element(app, ui.ctx(), |id: &RowId| {
                         rows.row(id).filter(|row| row.structural()).and_then(|row| row.element)
                     }))
                     .selection(Bind::bound(&mut selection));

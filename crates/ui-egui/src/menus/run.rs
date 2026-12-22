@@ -384,7 +384,7 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             if app.opens_in_background()
                 && let Some(path) = path.as_ref().filter(|p| designcraft_engine::io::is_file(p))
             {
-                return Some(app.open_document(path.clone()));
+                return Some(app.open_path(path));
             }
             let name = path.as_deref().map(recent_label).unwrap_or_default();
             app.open_named_file("file.openRecent", json!({"index": index}), name)

@@ -59,9 +59,13 @@ impl DesignApp {
     }
 
     /// Open the file at `path` as File › Open does: a book file (.dcbook) opens in the Book panel,
-    /// as the panel's Open… does, rather than being read as a document (#2727); anything else opens
+    /// as the panel's Open… does, rather than being read as a document (#2727); an object library (.dclib) opens in the
+    /// Library panel; anything else opens
     /// as a new document ([`Self::open_document`]).
     pub(crate) fn open_path(&mut self, path: &str) -> Result<Value, String> {
+        if crate::panels::library::is_library_file(path) {
+            return self.open_library_file(json!({"path": path}), path);
+        }
         if !designcraft_engine::cmd::book::is_book_file(path) {
             return self.open_document(path.to_string());
         }
@@ -80,6 +84,11 @@ impl DesignApp {
     /// panel and anything else as `file.open` opens it (no `path` is `file.open`'s error). An error
     /// is answered, not shown in an alert, so automation never waits on a click.
     pub(crate) fn open_scripted(&mut self, path: Option<&str>) -> Result<Value, String> {
+        if let Some(library) = path.filter(|p| crate::panels::library::is_library_file(p)) {
+            let opened = self.run("library.open", json!({"path": library}))?;
+            crate::panels::library::run::show_panel(self);
+            return Ok(opened);
+        }
         let Some(book) = path.filter(|p| designcraft_engine::cmd::book::is_book_file(p)) else { return self.run("file.open", json!({"path": path})) };
         let opened = self.run("book.open", json!({"path": book}))?;
         if let Err(e) = self.run("window.panel.activate", json!({"panel": "book"})) {
@@ -371,6 +380,9 @@ impl DesignApp {
         let files = std::mem::take(&mut *inbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         let mut waiting = Vec::new();
         for file in self.relink_from_inbox(files) {
+            if crate::panels::library::take_delivered(self, &file) {
+                continue;
+            }
             if file.request.purpose == "shortcuts" {
                 shortcut_import::import_delivered(self, &file.bytes);
             } else if let Some(kind) = file.request.purpose.strip_prefix("presets:") {
@@ -489,7 +501,7 @@ impl DesignApp {
         if craft_file_formats::detect(path, &[]) == Some(craft_file_formats::Format::Ase) {
             return Some(self.run("swatch.load", json!({"path": path})));
         }
-        if designcraft_engine::cmd::book::is_book_file(path) {
+        if designcraft_engine::cmd::book::is_book_file(path) || crate::panels::library::is_library_file(path) {
             return Some(self.open_path(path));
         }
         let document = opens_as_document(path)

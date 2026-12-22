@@ -31,6 +31,7 @@ mod layer_comps;
 mod layer_list;
 mod layout_forms;
 pub(crate) mod link_file_info;
+pub(crate) mod library_forms;
 pub(crate) mod link_forms;
 #[cfg(test)]
 mod link_tests;
@@ -3807,6 +3808,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::title(&d.id)),
         relink_forms::EXTENSION | relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, relink_forms::title(&d.id)),
         links_options::ID => crate::i18n::tr(&app.ui.language, links_options::TITLE),
+        id if library_forms::title(id).is_some() => crate::i18n::tr(&app.ui.language, library_forms::title(id).unwrap_or_default()),
         "pdfExport" => crate::i18n::tr(&app.ui.language, "Export PDF"),
         "epubExport" => crate::i18n::tr(&app.ui.language, "EPUB Export Options"),
         "exportImages" => crate::i18n::tr(&app.ui.language, "Export Images"),
@@ -3847,9 +3849,13 @@ pub(crate) fn has_cancel(d: &Dialog) -> bool {
     }
 }
 
-/// Why the dialog can't be accepted as it is, in the language `lang`: import options name pages the file doesn't have.
+/// Why the dialog can't be accepted as it is, in the language `lang`: import options name pages the file doesn't have, a
+/// library item has no name, a date of a library subset can't be read.
 pub(crate) fn refusal(d: &Dialog, lang: &str) -> Option<String> {
-    (d.id == graphic_import::ID).then(|| graphic_import::problem(d))?.map(|problem| problem.text(lang))
+    if d.id == graphic_import::ID {
+        return graphic_import::problem(d).map(|problem| problem.text(lang));
+    }
+    library_forms::problem(d, lang)
 }
 
 /// The labels of the dialog's accept and cancel buttons.
@@ -3864,6 +3870,9 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
         link_file_info::ID => crate::i18n::tr(&app.ui.language, "Close").to_string(),
         relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
+        id if library_forms::accept_label(id).is_some() => {
+            crate::i18n::tr(&app.ui.language, library_forms::accept_label(id).unwrap_or_default()).to_string()
+        }
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Update Anyway").to_string(),
         "findFont" => crate::i18n::tr(&app.ui.language, "Replace All").to_string(),
         "newDocument" => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Create")),
@@ -5024,6 +5033,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         relink_forms::EXTENSION => relink_forms::confirm_extension(app, d),
         relink_forms::UNLINK_MISSING => relink_forms::confirm_unlink(app, d),
         links_options::ID => links_options::confirm(app, d),
+        id if library_forms::title(id).is_some() => library_forms::confirm(app, d),
         "pdfExport" => {
             // Resolutions that don't read keep the dialog open to be fixed, rather than silently
             // not downsampling.

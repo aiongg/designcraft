@@ -22,14 +22,9 @@ fn has_elements(app: &DesignApp, drag: &LibraryDrag) -> bool {
 }
 
 /// The drops the list takes. `holds` answers the element a row stands for when it can hold others.
-pub(crate) fn on_element<'a, K>(app: &DesignApp, holds: impl Fn(&K) -> Option<u64> + 'a) -> DropKind<'a, K> {
-    let fits = drag_fits(app);
+pub(crate) fn on_element<'a, K>(app: &DesignApp, ctx: &egui::Context, holds: impl Fn(&K) -> Option<u64> + 'a) -> DropKind<'a, K> {
+    let fits = drag::active::<LibraryDrag>(ctx).is_some_and(|drag| has_elements(app, &drag));
     DropKind::new(DropPlace::Onto, move |_: &LibraryDrag, at: &DropAt<K>| fits && at.key().and_then(&holds).is_some())
-}
-
-/// Whether what is dragged now can go into the structure.
-fn drag_fits(app: &DesignApp) -> bool {
-    app.egui_ctx.as_ref().and_then(drag::active::<LibraryDrag>).is_some_and(|drag| has_elements(app, &drag))
 }
 
 /// The name of the root over the list.
