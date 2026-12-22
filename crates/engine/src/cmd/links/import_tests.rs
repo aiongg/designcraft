@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use designcraft_doc::{Asset, AssetId, Item, ItemId, SpreadRef, StoryId};
+use designcraft_doc::{Asset, AssetId, ImportOptions, Item, ItemId, PdfCrop, SpreadRef, StoryId};
 use serde_json::{Value, json};
 
 use super::tests::TempDir;
@@ -15,6 +15,28 @@ fn layered(name: &str) -> Vec<u8> {
     assert_eq!(name.len(), 3, "the offsets of the file stay");
     String::from_utf8(two_layer_pdf()).unwrap().replace("(Red)", &format!("({name})")).into_bytes()
 }
+
+/// A PDF with a page for each of `pages`: its boxes, and what it draws.
+fn pdf(pages: &[(&str, &str)]) -> Vec<u8> {
+    let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", 3 + 2 * i)).collect();
+    let mut objects = vec!["<</Type/Catalog/Pages 2 0 R>>".to_string(), format!("<</Type/Pages/Kids[{}]/Count {}>>", kids.join(" "), pages.len())];
+    for (i, (boxes, content)) in pages.iter().enumerate() {
+        objects.push(format!("<</Type/Page/Parent 2 0 R{boxes}/Resources<<>>/Contents {} 0 R>>", 4 + 2 * i));
+        objects.push(format!("<</Length {}>>\nstream\n{content}\nendstream", content.len()));
+    }
+    let mut out = "%PDF-1.4\n".to_string();
+    let mut table = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for (i, object) in objects.iter().enumerate() {
+        table.push_str(&format!("{:010} 00000 n \n", out.len()));
+        out.push_str(&format!("{} 0 obj\n{object}\nendobj\n", i + 1));
+    }
+    let xref = out.len();
+    out.push_str(&format!("{table}trailer\n<</Size {}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1));
+    out.into_bytes()
+}
+
+/// A page of 120 by 80 points that is 80 by 50 when trimmed.
+const TRIMMED: (&str, &str) = ("/MediaBox[0 0 120 80]/TrimBox[20 20 100 70]", "");
 
 fn png(width: u32, height: u32) -> Vec<u8> {
     designcraft_render::Rendered { width, height, pixels: [30, 90, 180, 255].repeat((width * height) as usize) }.to_png()
@@ -123,4 +145,148 @@ fn a_relink_keeps_the_layers_chosen_only_where_the_file_has_them() {
     }
     let r = s.execute("links.relinkFolder", &json!({"extension": "png", "missingOnly": false})).unwrap();
     assert_eq!((r["relinked"].clone(), hiding(&s)), (json!(1), vec![false; 3]), "Relink File Extension: {r}");
+}
+
+fn size(s: &Session, id: ItemId) -> (f64, f64) {
+    let (w, h) = item(s, id).graphic().unwrap().size;
+    (w.round(), h.round())
+}
+
+/// A relink with import options shows the page asked for, at the scale of the old one, and keeps the options left out. By
+/// item the other placements keep their file, also when it is the file they show read another way. Each is one step.
+#[test]
+fn a_relink_shows_the_page_and_options_asked_for() {
+    for by in ["asset", "item"] {
+        let dir = TempDir::new(&format!("relink-import-{by}"));
+        let a = write(&dir, "a.pdf", &pdf(&[("/MediaBox[0 0 300 100]", ""), ("/MediaBox[0 0 200 200]/TrimBox[10 10 110 60]", "")]));
+        let b = write(&dir, "b.pdf", &pdf(&[("/MediaBox[0 0 90 90]", ""), ("/MediaBox[0 0 60 60]", ""), TRIMMED]));
+        let mut s = session();
+        let (first, asset) = place(&mut s, &a, 0, json!({"pages": 2, "crop": "trim", "transparentBackground": false}));
+        let second = copy(&mut s, first);
+        assert_eq!(size(&s, first), (100.0, 50.0));
+        let relink = |s: &mut Session, id: ItemId, path: &std::path::Path, import: Value| {
+            let of = if by == "asset" { shown(s, id).id.0 } else { id.0 };
+            let before = steps(s);
+            let params = json!({by: of, "path": path.to_string_lossy(), "import": import, "preserveDimensions": false});
+            s.execute("links.relink", &params).unwrap();
+            assert_eq!(steps(s), before + 1, "{by}");
+        };
+
+        let scale = item(&s, first).graphic().unwrap().xf;
+        relink(&mut s, first, &b, json!({"pages": "3"}));
+        let new = shown(&s, first);
+        assert_eq!((new.page, new.pdf_crop, new.import_options().pdf_transparent), (2, PdfCrop::Trim, false), "{by}");
+        assert_eq!((size(&s, first), item(&s, first).graphic().unwrap().xf), ((80.0, 50.0), scale), "{by}");
+        let other = shown(&s, second).name.clone();
+        assert_eq!(other, if by == "asset" { "b.pdf" } else { "a.pdf" });
+
+        s.execute("links.relink", &json!({"item": second.0, "path": b.to_string_lossy(), "import": {"pages": 3}})).unwrap();
+        relink(&mut s, first, &b, json!({"crop": "crop", "transparentBackground": true}));
+        let (one, two) = (shown(&s, first), shown(&s, second));
+        assert_eq!((one.page, one.pdf_crop, one.import_options().pdf_transparent), (2, PdfCrop::Crop, true), "{by}");
+        assert_eq!(size(&s, first), (120.0, 80.0), "{by}: the file they share, read another way");
+        assert_eq!(one.id == two.id, by == "asset", "{by}: one item takes a graphic of its own");
+        if by == "item" {
+            assert_eq!((two.pdf_crop, size(&s, second)), (PdfCrop::Trim, (80.0, 50.0)), "the other keeps its options");
+        }
+
+        for _ in 0..3 {
+            s.execute("edit.undo", &json!({})).unwrap();
+        }
+        assert_eq!((shown(&s, first).id, shown(&s, first).name.as_str(), size(&s, first)), (asset, "a.pdf", (100.0, 50.0)), "{by}: undone");
+    }
+}
+
+/// Import options that don't fit the new file refuse the relink, and nothing changes.
+#[test]
+fn a_refused_import_changes_nothing() {
+    let dir = TempDir::new("relink-refused");
+    let a = write(&dir, "a.pdf", &two_layer_pdf());
+    let b = write(&dir, "b.pdf", &pdf(&[TRIMMED, TRIMMED]));
+    let mut s = session();
+    let (id, asset) = place(&mut s, &a, 0, json!({}));
+    let story = s.execute("frame.create", &json!({"rect": [36, 300, 400, 560], "content": "text", "text": "Text"})).unwrap()["story"].clone();
+    let text = write(&dir, "a.txt", b"Text");
+    let (before, steps_before) = (Arc::clone(&s.doc().unwrap().doc), steps(&s));
+    let refusals = [
+        (json!({"pages": "1-2"}), "A placement shows one page."),
+        (json!({"pages": 3}), "2 pages"),
+        (json!({"png": {"gamma": 1.0}}), "a PDF"),
+        (json!({"clip": {"savedPath": 0}}), "a PDF"),
+        (json!({"layers": [{"name": "Red", "visible": false}]}), "Red"),
+        (json!({"page": 1}), "page"),
+    ];
+    for (import, reason) in refusals {
+        for (by, of) in [("asset", asset.0), ("item", id.0)] {
+            let r = s.execute("links.relink", &json!({by: of, "path": b.to_string_lossy(), "import": import, "findOthers": true}));
+            let e = r.unwrap_err().to_string();
+            assert!(e.contains(reason), "{by} {import}: {e}");
+        }
+    }
+    let base64 = super::super::file::base64_encode(&pdf(&[TRIMMED]));
+    let files = json!({"files": [{"name": "a.pdf", "base64": base64}], "import": {"crop": "trim"}});
+    assert!(s.execute("links.relinkFiles", &files).is_err(), "for no graphic in particular");
+    let text = json!({"story": story, "path": text.to_string_lossy(), "import": {"pages": 1}});
+    assert!(s.execute("links.relink", &text).unwrap_err().to_string().contains("text story"));
+    assert!(Arc::ptr_eq(&before, &s.doc().unwrap().doc) && steps(&s) == steps_before);
+}
+
+/// Options of the old file stay for a file of its type and go with another type, which is read as when it is placed.
+#[test]
+fn options_go_with_the_type_of_file_they_are_for() {
+    let dir = TempDir::new("relink-types");
+    let first = write(&dir, "a.png", &png(20, 10));
+    let second = write(&dir, "b.png", &png(30, 10));
+    let page = write(&dir, "c.pdf", &pdf(&[TRIMMED]));
+    let art = write(&dir, "d.ai", &pdf(&[("/MediaBox[0 0 120 80]", "1 0 0 rg 10 10 30 20 re f")]));
+    let mut s = session();
+    let (id, asset) = place(&mut s, &first, 0, json!({"png": {"gamma": 1.0}}));
+    let mut relink = |path: &std::path::Path, import: Value| {
+        let params = json!({"asset": asset.0, "path": path.to_string_lossy(), "import": import, "showImportOptions": true});
+        s.execute("links.relink", &params).unwrap();
+        (shown(&s, id).import_options().clone(), shown(&s, id).pdf_crop, size(&s, id))
+    };
+    assert_eq!(relink(&second, Value::Null).0.png_gamma, Some(1.0));
+    let (options, crop, _) = relink(&art, Value::Null);
+    assert_eq!((options, crop), (ImportOptions::STORED, PdfCrop::ContentVisible), "what an artboard shows");
+    let (options, crop, art_size) = relink(&art, json!({"transparentBackground": false}));
+    assert_eq!((options.pdf_transparent, crop, art_size), (false, PdfCrop::ContentVisible, (30.0, 20.0)));
+    let (options, crop, _) = relink(&page, json!({"crop": "trim"}));
+    assert_eq!((options.pdf_transparent, crop), (false, PdfCrop::Trim), "an .ai file counts as a PDF");
+    let (options, crop, _) = relink(&first, Value::Null);
+    assert_eq!((options, crop), (ImportOptions::STORED, PdfCrop::Crop));
+    assert_eq!(relink(&page, Value::Null).1, PdfCrop::Crop);
+}
+
+/// The layers and the clip chosen go to every placement of the graphic, from the browser's files too. A clip that can't be
+/// made is said, and the one of the old picture goes.
+#[test]
+fn a_relink_gives_the_layers_and_the_clip_chosen_to_every_placement() {
+    let dir = TempDir::new("relink-choices");
+    let a = write(&dir, "a.png", &png(20, 10));
+    let b = write(&dir, "b.pdf", &two_layer_pdf());
+    let mut s = session();
+    let (id, asset) = place(&mut s, &a, 0, json!({}));
+    anchor_in_a_cell(&mut s, id);
+    let clips = |s: &Session| {
+        let items = s.doc().unwrap().doc.placed_items();
+        items.into_iter().filter_map(|it| Some(it.graphic()?.clip.is_some())).collect::<Vec<_>>()
+    };
+    let half_clear = (0..20u32 * 20).flat_map(|i| [200, 90, 40, if i % 20 < 10 { 0 } else { 255 }]).collect();
+    let cut_out = super::super::file::base64_encode(&designcraft_images::png_from_rgba(20, 20, half_clear).unwrap());
+    let files = |import: Value| json!({"asset": asset.0, "files": [{"name": "cut.png", "base64": cut_out}], "import": import});
+    s.execute("links.relinkFiles", &files(json!({"clip": {"alphaChannel": "transparency"}}))).unwrap();
+    assert_eq!(clips(&s), [true; 2]);
+    s.execute("links.relinkFiles", &files(Value::Null)).unwrap();
+    assert_eq!(clips(&s), [true; 2], "nothing said of the clip");
+    let r = s.execute("links.relinkFiles", &files(json!({"clip": {"savedPath": 0}}))).unwrap();
+    assert!(r["warnings"][0].is_string(), "{r}");
+    assert_eq!(clips(&s), [false; 2]);
+
+    let relink = json!({"asset": asset.0, "path": b.to_string_lossy(), "import": {"layers": [{"name": "Blue", "visible": false}]}});
+    s.execute("links.relink", &relink).unwrap();
+    assert_eq!(hiding(&s), [true; 2]);
+    let as_stored = json!({"asset": asset.0, "path": b.to_string_lossy(), "import": {"layers": [{"name": "Blue", "visible": true}]}});
+    s.execute("links.relink", &as_stored).unwrap();
+    assert_eq!(hiding(&s), [false; 2], "the layers the file shows are no choice");
 }

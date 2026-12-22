@@ -143,6 +143,15 @@ impl ImportParam {
         page_list::parse_page_list(pages, count).map(Some).map_err(|e| bad(&self.command, e.message(artboards)))
     }
 
+    /// The one page asked for, from 0, of a file of `count` pages that takes another's place; `None` without a choice.
+    pub(crate) fn one_page(&self, count: usize, artboards: bool) -> Result<Option<u32>> {
+        match self.page_list(count, artboards)?.as_deref() {
+            None => Ok(None),
+            Some([page]) => Ok(Some(*page)),
+            Some(_) => Err(bad(&self.command, "A placement shows one page.")),
+        }
+    }
+
     /// The one page of a document asked for, from 1; `None` without a choice.
     pub(crate) fn document_page(&self) -> Result<Option<u64>> {
         let Some(pages) = &self.pages else { return Ok(None) };
