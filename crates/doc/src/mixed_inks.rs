@@ -139,6 +139,16 @@ impl Document {
         self.swatches.iter().filter(|w| w.mixed.as_ref().is_some_and(|m| m.uses_spot(name))).map(|w| w.name.clone()).collect()
     }
 
+    /// Takes the mixed ink off swatches of a damaged file that are something else: special swatches,
+    /// tints and gradients.
+    pub fn repair_mixed_inks(&mut self) {
+        for w in &mut self.swatches {
+            if w.mixed.is_some() && (w.locked || w.is_special() || !matches!(w.value, SwatchValue::Color { .. })) {
+                w.mixed = None;
+            }
+        }
+    }
+
     /// Sets mixed inks right after swatches came in from another document one by one: one that holds a
     /// spot ink this document lacks becomes the process colour it came with, and groups that didn't come
     /// are left.
