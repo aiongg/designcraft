@@ -5,7 +5,7 @@
 //! `store.of(doc).bound()`, call [`ListSelection::settle`] right after the list, and build its commands from
 //! [`ListSelection::keys`] or [`ListSelection::targets`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use craft_behavior::Selection;
@@ -29,6 +29,9 @@ pub const SELECT_ONE_TO_APPLY: &str = "Select one item to apply it.";
 
 /// A document as the panels tell them apart: `(uid, identity_epoch)`.
 pub type DocKey = (u64, u64);
+
+/// The Swatches panel's list with no document open, the swatches new documents start with. Documents' uids start at 1.
+pub const NO_DOCUMENT: DocKey = (0, 0);
 
 /// The rows one list has selected, per document.
 #[derive(Clone, Debug)]
@@ -178,12 +181,10 @@ impl<K: Clone + Eq + Hash> ListSelection<K> {
     /// order the change listed them (a toggle appends, a range lists from its anchor).
     fn sync(&mut self) {
         let items = &self.selection.items;
-        self.order.retain(|key| items.contains(key));
-        for key in items {
-            if !self.order.contains(key) {
-                self.order.push(key.clone());
-            }
-        }
+        let picked: HashSet<&K> = items.iter().collect();
+        self.order.retain(|key| picked.contains(key));
+        let mut held: HashSet<K> = self.order.iter().cloned().collect();
+        self.order.extend(items.iter().filter(|key| held.insert((*key).clone())).cloned());
         let last = self.order.last().cloned();
         if self.selection.lead.as_ref().is_some_and(|lead| !items.contains(lead)) {
             self.selection.lead = last.clone();
@@ -241,7 +242,8 @@ impl ListSelections {
         for list in [&mut self.paragraph_styles, &mut self.character_styles, &mut self.object_styles, &mut self.cell_styles, &mut self.table_styles] {
             list.retain_docs(live);
         }
-        self.swatches.retain_docs(live);
+        // The default swatches are no document's, and never close.
+        self.swatches.retain_docs(&[live, &[NO_DOCUMENT][..]].concat());
         self.layers.retain_docs(live);
         self.layer_picks.retain(|doc, _| live.contains(doc));
     }

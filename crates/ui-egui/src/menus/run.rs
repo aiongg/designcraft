@@ -172,7 +172,9 @@ pub(super) fn guard_idml_loss(
         let mut lost = app.run("file.idmlLosses", json!({}))?;
         let count = |k: &str| lost.get(k).and_then(Value::as_u64).unwrap_or(0);
         let flag = |k: &str| lost.get(k).and_then(Value::as_bool).unwrap_or(false);
-        if ["editorialNotes", "endnotes", "hyphenationExceptions", "outputSettings", "inkSettings", "varnishes", "removedWords"].into_iter().any(|k| count(k) > 0)
+        if ["editorialNotes", "endnotes", "hyphenationExceptions", "outputSettings", "inkSettings", "varnishes", "removedWords"]
+            .into_iter()
+            .any(|k| count(k) > 0)
             || flag("colorProfiles")
             || flag("composeUsing")
         {
@@ -613,6 +615,9 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         }
         // The Eyedropper's clicks for the keyboard, on what is selected.
         "app.eyedropperPickUp" | "app.eyedropperApply" => {
+            if let Some(Err(why)) = super::state::eyedropper_on_selection(app, id) {
+                return Some(Err(crate::i18n::tr(&app.ui.language, &why).to_owned()));
+            }
             let target = if app.ui.stroke_front { "stroke" } else { "fill" };
             app.run(if id == "app.eyedropperPickUp" { "eyedropper.pickUp" } else { "eyedropper.apply" }, json!({"target": target}))
         }

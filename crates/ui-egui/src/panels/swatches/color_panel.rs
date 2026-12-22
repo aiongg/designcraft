@@ -237,7 +237,9 @@ fn take_edit(app: &mut DesignApp, ui: &Ui, edit: Option<EntryEdit>, stroke: bool
     let (c, on_stroke, done) = match edit {
         None => return,
         Some(EntryEdit::Preview(c)) => {
-            ui.data_mut(|d| d.insert_temp(egui::Id::unique(PREVIEW), (ui.ctx().cumulative_frame_nr(), c)));
+            // Read before `data_mut`, which holds the context's lock.
+            let frame = ui.ctx().cumulative_frame_nr();
+            ui.data_mut(|d| d.insert_temp(egui::Id::unique(PREVIEW), (frame, c)));
             return;
         }
         Some(EntryEdit::Commit(c)) => {

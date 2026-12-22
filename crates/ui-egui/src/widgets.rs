@@ -594,15 +594,17 @@ pub fn paint_stroke_chip(p: &egui::Painter, r: egui::Rect, color: Option<Color32
 
 /// Resolve a swatch to a display colour, or a gradient swatch to its ramp.
 pub fn swatch_colors(doc: &designcraft_doc::Document, name: &str, tint: f32) -> (Option<Color32>, Option<ChipGradient>) {
-    swatch_colors_in(&doc.swatches, name, tint)
+    swatch_colors_with(&|name| doc.swatch(name), name, tint)
 }
 
-/// [`swatch_colors`] of a swatch in the list `swatches`.
-pub fn swatch_colors_in(swatches: &[designcraft_color::Swatch], name: &str, tint: f32) -> (Option<Color32>, Option<ChipGradient>) {
-    if let Some(gradient) = designcraft_color::swatch::resolve_gradient(swatches, name).and_then(ChipGradient::of) {
+/// [`swatch_colors`] of a swatch in the list `find` looks in.
+pub fn swatch_colors_with(find: designcraft_color::swatch::FindSwatch<'_, '_>, name: &str, tint: f32) -> (Option<Color32>, Option<ChipGradient>) {
+    if let Some(designcraft_color::SwatchValue::Gradient { gradient }) = find(name).map(|w| &w.value)
+        && let Some(gradient) = ChipGradient::of(gradient)
+    {
         return (None, Some(gradient));
     }
-    (designcraft_color::swatch::resolve(swatches, name, tint).map(opaque), None)
+    (designcraft_color::swatch::resolve_with(find, name, tint).map(opaque), None)
 }
 
 /// Paint an icon toggle at the requested size and expose it as a selected button named by its tooltip.

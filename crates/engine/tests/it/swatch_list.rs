@@ -308,3 +308,25 @@ fn default_swatches_are_what_new_documents_start_with() {
     run(&mut s, "file.new", json!({}));
     assert_eq!(names(&s), factory);
 }
+
+/// Colour chosen for the next typed text follows a deletion of several swatches, also when an unnamed colour that takes
+/// one's place gets the name another of them had.
+#[test]
+fn the_next_typed_text_keeps_its_colour_when_names_change_hands() {
+    let mut s = Session::new();
+    run(&mut s, "file.new", json!({}));
+    color(&mut s, "Pick", 10, false);
+    color(&mut s, "C=10 M=0 Y=0 K=0", 20, false);
+    for name in ["Pick", "C=10 M=0 Y=0 K=0"] {
+        filled(&mut s, name);
+    }
+    let wanted = s.doc().unwrap().doc.resolve_color("Pick", 1.0);
+    let story = run(&mut s, "frame.create", json!({"rect": [72, 72, 300, 200], "content": "text", "text": "ab"}))["story"].as_u64().unwrap();
+    run(&mut s, "text.select", json!({"story": story, "anchor": 2, "focus": 2}));
+    run(&mut s, "type.char", json!({"attrs": {"fill": "Pick"}}));
+    run(&mut s, "swatch.delete", json!({"names": ["Pick", "C=10 M=0 Y=0 K=0"], "unnamed": true}));
+    run(&mut s, "text.insert", json!({"text": "x"}));
+    let d = &s.doc().unwrap().doc;
+    let fill = d.story(designcraft_doc::StoryId(story)).unwrap().char_format_at(2).over.fill.clone().unwrap();
+    assert_eq!(d.resolve_color(&fill, 1.0), wanted, "{fill}");
+}

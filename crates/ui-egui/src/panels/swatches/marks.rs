@@ -6,6 +6,7 @@ use craft_ui_widgets::display::Icon;
 use craft_ui_widgets::list::ListRow;
 use craft_ui_widgets::primitives::{Glyph, IconSpec};
 use craft_ui_widgets::style::UiTokens;
+use designcraft_color::swatch::FindSwatch;
 use designcraft_color::{ColorType, GradientShape, Swatch, SwatchKind, SwatchMode};
 use egui::{Color32, Rect, pos2, vec2};
 
@@ -61,7 +62,7 @@ fn type_label(color_type: ColorType) -> &'static str {
 const NOT_EDITABLE_LABEL: &str = "Cannot be edited";
 
 /// The marks of `sw`; a tint has the type and mode of its base in `swatches`.
-pub(super) fn row_marks(sw: &Swatch, swatches: &[Swatch]) -> RowMarks {
+pub(super) fn row_marks(sw: &Swatch, find: FindSwatch<'_, '_>) -> RowMarks {
     let kind = sw.kind();
     let mode = match kind {
         SwatchKind::None => Some(RowMode::None),
@@ -69,7 +70,7 @@ pub(super) fn row_marks(sw: &Swatch, swatches: &[Swatch]) -> RowMarks {
         SwatchKind::Paper => None,
         SwatchKind::Gradient(GradientShape::Linear) => Some(RowMode::Linear),
         SwatchKind::Gradient(GradientShape::Radial) => Some(RowMode::Radial),
-        _ => match sw.mode(swatches) {
+        _ => match sw.mode_with(find) {
             Some(SwatchMode::Cmyk) => Some(RowMode::Cmyk),
             Some(SwatchMode::Rgb) => Some(RowMode::Rgb),
             Some(SwatchMode::Gray) => Some(RowMode::Gray),
@@ -78,7 +79,7 @@ pub(super) fn row_marks(sw: &Swatch, swatches: &[Swatch]) -> RowMarks {
         },
     };
     // Paper's colour can be edited, whatever the swatch is called (as the options dialog allows).
-    RowMarks { not_editable: sw.locked && kind != SwatchKind::Paper, kind: sw.color_type(swatches), mode }
+    RowMarks { not_editable: sw.locked && kind != SwatchKind::Paper, kind: sw.color_type_with(find), mode }
 }
 
 /// A row's accessible name: the swatch's name, then what its marks show (colour type, colour
@@ -97,11 +98,11 @@ pub(super) enum Corner {
 }
 
 /// The corner mark of `sw`. Special swatches and gradients have none, nor has a tint of a process colour in `swatches`.
-pub(super) fn corner(sw: &Swatch, swatches: &[Swatch]) -> Option<Corner> {
+pub(super) fn corner(sw: &Swatch, find: FindSwatch<'_, '_>) -> Option<Corner> {
     match sw.kind() {
         SwatchKind::Process => Some(Corner::Process),
         SwatchKind::Spot => Some(Corner::Spot),
-        SwatchKind::Tint => (sw.color_type(swatches) == Some(ColorType::Spot)).then_some(Corner::Spot),
+        SwatchKind::Tint => (sw.color_type_with(find) == Some(ColorType::Spot)).then_some(Corner::Spot),
         _ => None,
     }
 }
