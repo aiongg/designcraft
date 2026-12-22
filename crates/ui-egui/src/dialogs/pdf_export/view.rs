@@ -245,8 +245,8 @@ struct Facts {
     merges: bool,
     /// Why a book's standard, tagging, layers, version and passwords can't be chosen.
     locked: Option<String>,
-    /// The pages show anything transparent.
-    transparency: bool,
+    /// What the flattener chosen means for these pages.
+    flattener_note: Option<String>,
     /// A spread has a flattening of its own. A book's documents aren't looked into, so it may.
     overrides: bool,
     /// The system can open a file.
@@ -269,11 +269,24 @@ impl Facts {
             merges,
             // A range the engine rejects isn't known to be one document's pages, so nothing is offered for it either.
             locked: if merges { Some(tr(&lang, MERGE_NOTE).to_owned()) } else { range.and_then(Result::err) },
-            transparency: book || flattener_choice::pages_have_transparency(app, ctx, &d.s("pages"), numbering),
+            flattener_note: (d.s("section") == "advanced").then(|| flattener_note(app, ctx, d, numbering)).flatten(),
             overrides: book || has_spread_overrides(app),
             viewer: app.services.open_path.is_some(),
         }
     }
+}
+
+/// What to say under the flattener list of `d`: that its preset is gone, or what the choice means for the pages.
+fn flattener_note(app: &DesignApp, ctx: &egui::Context, d: &Dialog, numbering: PageNumbering) -> Option<String> {
+    if let Some(gone) = d.fields.get(FLATTEN_NOTE).and_then(Value::as_str) {
+        return Some(gone.to_owned());
+    }
+    // Settings of this export's own are no less chosen than a preset.
+    let chosen = if d.fields.get("flatten").is_some_and(Value::is_object) { CUSTOM_FLATTENER.to_owned() } else { d.s("flatten") };
+    let settings = model::settings(d);
+    // A book's pages are in several documents, whose transparency isn't known here.
+    let transparency = || if d.b("book") { Some(true) } else { flattener_choice::pages_have_transparency(app, ctx, &d.s("pages"), numbering) };
+    flattener_choice::note(&app.ui.language, &d.s("standard"), Some(settings.compatibility.id()), &chosen, transparency)
 }
 
 /// Each layout's name and its pages as range text, written in the numbering the dialog sends as `pageNumbering`.
@@ -555,7 +568,7 @@ impl Host<'_> {
     }
 
     /// The flattener presets and Custom…, with what the choice means for these pages.
-    fn flattener(&mut self, ui: &mut Ui, settings: &PdfSettings) {
+    fn flattener(&mut self, ui: &mut Ui) {
         let custom = self.custom_flattener();
         let offers = self.facts.flatteners.iter().map(|(id, name)| Offer { value: id.clone(), caption: name.clone(), reason: None });
         let own = custom.then(|| Offer { value: CUSTOM_FLATTENER.to_owned(), caption: self.tr(CUSTOM_FLATTENER), reason: None });
@@ -568,13 +581,7 @@ impl Host<'_> {
         if clicked(&Button::new(self.tr("Custom\u{2026}")).id_salt("pdf_export_custom_flattener").show(ui)) {
             self.actions.push(Action::CustomFlattener);
         }
-        let said = self.d.fields.get(FLATTEN_NOTE).and_then(Value::as_str).map(str::to_owned).or_else(|| {
-            // Settings of this export's own are no less chosen than a preset.
-            let chosen = if self.custom_flattener() { CUSTOM_FLATTENER.to_owned() } else { self.d.s("flatten") };
-            let version = Some(settings.compatibility.id());
-            flattener_choice::note(self.lang, &self.d.s("standard"), version, &chosen, self.facts.transparency)
-        });
-        flattener_choice::show_note(ui, "pdf_export", said);
+        flattener_choice::show_note(ui, "pdf_export", self.facts.flattener_note.clone());
     }
 
     /// The text field of `key`.
@@ -790,7 +797,7 @@ impl PdfExportHost for Host<'_> {
             "compatibility" => self.compatibility(ui),
             "output.destination" => self.destination(ui, settings),
             "output.profiles" => self.profiles(ui, settings),
-            "flattenerPreset" => self.flattener(ui, settings),
+            "flattenerPreset" => self.flattener(ui),
             _ => match path.strip_prefix("compression.").and_then(|row| row.split_once('.')) {
                 Some((class, leaf)) => self.image_row(ui, class, leaf),
                 None => return,

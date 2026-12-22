@@ -137,10 +137,10 @@ fn print(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     #[cfg(target_arch = "wasm32")]
     let sides = captioned(&lang, &[("default", "Printer default"), ("off", "One-sided"), ("longEdge", "Long edge"), ("shortEdge", "Short edge")]);
     let standards = captioned(&lang, &[("none", "None"), ("x1a", "PDF/X-1a:2003"), ("x4", "PDF/X-4")]);
-    let flatteners = crate::flattener_choice::rows(app);
+    let flatteners = crate::flattener_choice::rows_for(app, d.fields.get("flatten"));
     // A choice of layouts is judged by the whole document: nothing transparent in it, nothing in them.
     let pages = if d.s("range") == "range" { d.s("pages") } else { "all".to_owned() };
-    let transparency = crate::flattener_choice::pages_have_transparency(app, ui.ctx(), &pages, super::typed_page_numbering(app));
+    let numbering = super::typed_page_numbering(app);
     let overrides = has_spread_overrides(app);
     #[cfg(target_arch = "wasm32")]
     let printers: Vec<(String, String)> = d
@@ -257,6 +257,7 @@ fn print(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
                     select(ui, d, "flatten", &tr("Transparency Flattener:"), &flatteners, true);
                 });
             });
+            let transparency = || crate::flattener_choice::pages_have_transparency(app, ui.ctx(), &pages, numbering);
             let note = crate::flattener_choice::note(&lang, &d.s("standard"), None, &d.s("flatten"), transparency);
             crate::flattener_choice::show_note(ui, "print", note);
             ignore_spread_overrides(ui, d, &lang, overrides);

@@ -13,7 +13,7 @@ use designcraft_doc::OutputParams;
 use serde_json::{Map, Value as Json, json};
 
 use super::{JobOptions, Value};
-use crate::{Compatibility, MONO_CODECS, MonoCodec, ProfileInclusion, Standard};
+use crate::{Compatibility, MONO_CODECS, MonoCodec, ProfilePolicy, Standard};
 
 /// The export options of a job-options file.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -288,11 +288,6 @@ fn version(r: &Reader, standard: Standard) -> (Option<Compatibility>, bool) {
         version = standard.default_version();
         why = Some(format!(" for {}", standard.label()));
     }
-    // The writer makes PDF 1.3 only of a standard that flattens the whole file.
-    if version == Compatibility::Pdf13 && !standard.flattens() {
-        version = Compatibility::Pdf14;
-        why = Some(", with its transparency flattened".to_owned());
-    }
     if let Some(why) = why {
         r.note(KEY, format!("PDF {} is written as PDF {}{why}", shown(&level.to_string()), version.id()));
     }
@@ -461,19 +456,15 @@ fn colours(r: &Reader) -> Map<String, Json> {
         (Target::Cmyk, None) => {}
     }
     let policy = match include {
-        None if target == Target::Keep && strategy.is_some_and(|s| s.1) => "all",
+        None if target == Target::Keep && strategy.is_some_and(|s| s.1) => ProfilePolicy::All,
         None => return out,
-        Some(false) => "none",
-        Some(true) if target != Target::Keep => "destination",
-        Some(true) if !leaves_cmyk.unwrap_or(true) => "all",
-        Some(true) if leaves_rgb.unwrap_or(false) => "taggedSource",
-        Some(true) => "rgbAndTaggedCmyk",
+        Some(false) => ProfilePolicy::None,
+        Some(true) if target != Target::Keep => ProfilePolicy::Destination,
+        Some(true) if !leaves_cmyk.unwrap_or(true) => ProfilePolicy::All,
+        Some(true) if leaves_rgb.unwrap_or(false) => ProfilePolicy::TaggedSource,
+        Some(true) => ProfilePolicy::RgbAndTaggedCmyk,
     };
-    let known = ProfileInclusion::from_id(policy).is_some();
-    if !known {
-        r.note("IncludeProfiles", "all profiles are included, also for CMYK colors without one");
-    }
-    out.insert("profiles".into(), json!(if known { policy } else { "all" }));
+    out.insert("profiles".into(), json!(policy.id()));
     out
 }
 

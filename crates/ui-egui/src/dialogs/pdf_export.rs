@@ -40,7 +40,7 @@ pub(super) use view::show;
 pub(crate) const ID: &str = "pdfExport";
 
 /// The Export PDF draft's note that its remembered flattener preset is gone, until a flattener is chosen.
-const FLATTEN_NOTE: &str = "flattenNote";
+pub(crate) const FLATTEN_NOTE: &str = "flattenNote";
 
 /// Why a merge of documents is exported without a standard or tagging.
 pub(super) const MERGE_NOTE: &str = "Pages of several documents are merged, which can't be exported with a PDF standard or tagging.";

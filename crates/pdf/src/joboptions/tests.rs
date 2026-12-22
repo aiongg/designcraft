@@ -154,7 +154,7 @@ fn check(text: &str, options: &[(&str, Json)], notes: &[&str]) {
 fn whole_files_become_presets() {
     let options = [
         ("standard", json!("none")),
-        ("compatibility", json!("1.4")),
+        ("compatibility", json!("1.3")),
         ("flatten", json!("high")),
         ("compression.color", json!({"downsample": "bicubic", "ppi": 300.0, "abovePpi": 450.0, "compression": "jpeg"})),
         ("output", json!({"conversion": "none"})),
@@ -164,8 +164,8 @@ fn whole_files_become_presets() {
         ("fastWebView", json!(true)),
         ("fontSubsetPercent", json!(100.0)),
     ];
-    check(INTERIOR, &options, &["CompatibilityLevel", "PDFXOutputIntentProfile", "DefaultRenderingIntent"]);
-    check(COVER, &options, &["CompatibilityLevel", "PDFXOutputIntentProfile"]);
+    check(INTERIOR, &options, &["PDFXOutputIntentProfile", "DefaultRenderingIntent"]);
+    check(COVER, &options, &["PDFXOutputIntentProfile"]);
     let x3 = [
         ("standard", json!("x3")),
         ("compatibility", json!("1.3")),
@@ -189,9 +189,10 @@ fn each_setting_becomes_an_option_or_a_note() {
         ("/CheckCompliance [ (PDF/A-1b:2005 \\050CMYK\\051) ]", &[("standard", json!("a2b"))], &["CheckCompliance"]),
         ("/CheckCompliance [ /PDFX4 /PDFA2B:2011 ]", &[("standard", json!("x4"))], &["CheckCompliance"]),
         ("/CheckCompliance [ /PDFVT1 ]", &[("standard", json!("none"))], &["CheckCompliance"]),
-        // Versions: the nearest there is, one of the standard's, and 1.3 only with a flattened standard.
+        // Versions: the nearest there is, and one of the standard's. PDF 1.3 has no transparency.
         ("/CompatibilityLevel 1.6", &[("compatibility", json!("1.6")), ("flatten", json!(false))], &[]),
-        ("/CompatibilityLevel 1.2", &[("compatibility", json!("1.4")), ("flatten", json!("high"))], &["CompatibilityLevel"]),
+        ("/CompatibilityLevel 1.2", &[("compatibility", json!("1.3")), ("flatten", json!("high"))], &["CompatibilityLevel"]),
+        ("/CompatibilityLevel 1.3", &[("compatibility", json!("1.3")), ("flatten", json!("high"))], &[]),
         ("/CompatibilityLevel 9.9", &[("compatibility", json!("1.7"))], &["CompatibilityLevel"]),
         ("/CompatibilityLevel 1.3 /PDFX3Check true", &[("compatibility", json!("1.3"))], &[]),
         ("/CompatibilityLevel 1.7 /PDFX1aCheck true", &[("compatibility", json!("1.4"))], &["CompatibilityLevel"]),
@@ -238,6 +239,11 @@ fn each_setting_becomes_an_option_or_a_note() {
         (
             "/ConvertColors /NoConversion /IncludeProfiles true /UntaggedCMYKHandling /LeaveUntagged /UntaggedRGBHandling /LeaveUntagged",
             &[("output.profiles", json!("taggedSource"))],
+            &[],
+        ),
+        (
+            "/ConvertColors /NoConversion /IncludeProfiles true /UntaggedCMYKHandling /LeaveUntagged /UntaggedRGBHandling /UseDocumentProfile",
+            &[("output.profiles", json!("rgbAndTaggedCmyk"))],
             &[],
         ),
         // The output intent of PDF/X, and its texts.
@@ -366,8 +372,10 @@ fn assert_exportable(params: &Map<String, Json>, text: &str) {
         crate::check_compression(&compression).and_then(|()| crate::check_compression_values(&compression)).unwrap_or_else(|e| panic!("{e}: {text}"));
     }
     if let Some(output) = params.get("output") {
-        let output: crate::OutputSettings = serde_json::from_value(output.clone()).unwrap_or_else(|e| panic!("{e}: {text}"));
-        crate::check_output(&output).unwrap_or_else(|e| panic!("{e}: {text}"));
+        let mut output = output.clone();
+        let policy = output.as_object_mut().unwrap().remove("profiles").map(|id| crate::ProfilePolicy::from_id(id.as_str().unwrap()).unwrap());
+        let output: crate::OutputSettings = serde_json::from_value(output).unwrap_or_else(|e| panic!("{e}: {text}"));
+        crate::check_output(&output).and_then(|()| crate::check_profiles(policy, output.conversion)).unwrap_or_else(|e| panic!("{e}: {text}"));
     }
     if let Some(marks) = params.get("marks") {
         for (key, limit) in [("weight", 2.0), ("offset", 72.0)] {

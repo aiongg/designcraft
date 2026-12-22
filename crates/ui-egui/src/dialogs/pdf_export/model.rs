@@ -705,7 +705,7 @@ pub(super) fn preset_draft(name: &str) -> Option<Dialog> {
 /// Fills every setting from preset `preset`: what it names, and any other option at its default. What belongs to the job
 /// stays ([`JOB_KEYS`], pages, title). [`CUSTOM`] and any unknown name
 /// change nothing.
-pub(in crate::dialogs) fn apply_pdf_preset(d: &mut Dialog, preset: &str) {
+pub(crate) fn apply_pdf_preset(d: &mut Dialog, preset: &str) {
     let Some(filled) = preset_draft(preset) else { return };
     d.fields.extend(filled.fields.into_iter().filter(|(key, _)| !JOB_KEYS.contains(&key.as_str())));
     clear_passwords(d);

@@ -304,13 +304,15 @@ fn separate_files_have_one_flattening_report() {
         s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
     }
     s.execute("layout.spreadFlattening", &json!({"spreads": [2], "mode": "custom", "settings": {"gradientPpi": 100}})).unwrap();
-    let mut p = json!({"compatibility": "1.3", "ignoreSpreadOverrides": true});
+    // A setting without effect gives a note, which both flattened files have.
+    let flatten = json!({"outlineText": true});
+    let mut p = json!({"compatibility": "1.3", "flatten": flatten, "ignoreSpreadOverrides": true});
     let one = s.execute("file.exportPdf", &p).unwrap()["flattening"].clone();
     p["separateFiles"] = json!(true);
     p["path"] = json!(dir.path().join("a.pdf"));
     let r = s.execute("file.exportPdf", &p).unwrap();
     assert_eq!(r["files"].as_array().unwrap().len(), 3);
-    assert!(one["totals"]["regionsVector"].as_u64().unwrap() > 0 && one["ignoredOverrides"] == 1, "{one}");
+    assert!(one["totals"]["regionsVector"].as_u64().unwrap() > 0 && one["ignoredOverrides"] == 1 && one["note"].is_string(), "{one}");
     assert_eq!(r["flattening"], one);
     for file in r["files"].as_array().unwrap() {
         let pdf = std::fs::read(file.as_str().unwrap()).unwrap();
