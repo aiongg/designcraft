@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::base64_encode;
 use super::place_pages_tests::{pdf, pdf_of};
 use super::place_replace_tests::{png, session};
+use crate::cmd::graphic_layers::tests::{COMPS, Made, poster, psd};
 use crate::cmd::pdflayers::tests::two_layer_pdf;
 use crate::{LoadedGraphic, STEP_PLACE, Session};
 
@@ -203,6 +204,7 @@ fn options_a_file_does_not_have_are_refused_and_change_nothing() {
     let mut s = session();
     let (pdf, png) = (json!({"base64": base64_encode(&trimmed_pdf()), "name": "a.pdf"}), json!({"base64": png(20, 10), "name": "a.png"}));
     let text = json!({"base64": base64_encode(b"Hello"), "name": "a.txt"});
+    let psd = json!({"base64": base64_encode(&poster()), "name": "a.psd"});
     let before = s.doc().unwrap().doc.clone();
     for (file, import, reason) in [
         (&pdf, json!({"png": {}}), "`png` doesn't apply to a PDF"),
@@ -215,7 +217,12 @@ fn options_a_file_does_not_have_are_refused_and_change_nothing() {
         (&pdf, json!({"page": 2}), "`page`"),
         (&pdf, json!({"pages": "2-9"}), "Page 9 does not exist; the file has 3 pages."),
         (&pdf, json!({"layers": [{"name": "Red", "visible": false}]}), "no layer named \"Red\""),
-        (&pdf, json!({"layerComp": "Winter"}), "no layer comps"),
+        (&pdf, json!({"layerComp": "Winter"}), "`layerComp` doesn't apply to a PDF"),
+        (&png, json!({"layers": []}), "`layers` doesn't apply to a PNG"),
+        (&psd, json!({"layerComp": "Winter"}), "no layer comp named \"Winter\""),
+        (&psd, json!({"layerComp": ""}), "no layer comp named \"\""),
+        (&psd, json!({"layerComp": 1}), "`layerComp` must be text"),
+        (&psd, json!({"layerComp": "Web", "layers": [{"name": "Red", "visible": false}]}), "no layer named \"Red\""),
         (&text, json!({}), "`import` doesn't apply to a text file"),
         (&pdf, json!([]), "`import` must be an object"),
     ] {
@@ -231,6 +238,80 @@ fn options_a_file_does_not_have_are_refused_and_change_nothing() {
     twice["pdfPage"] = json!(1);
     twice["import"] = json!({"pages": 2});
     assert!(s.execute("file.place", &twice).unwrap_err().to_string().contains("not both"));
+}
+
+/// A PSD comes with the layers of a comp, and those changed in it, whichever way it is placed. In the place of another
+/// PSD it hides the layers chosen for that one, until others are chosen.
+#[test]
+fn a_psd_is_placed_with_the_layers_chosen() {
+    let mut s = session();
+    let file = |import: Value| json!({"base64": base64_encode(&poster()), "name": "poster.psd", "import": import});
+    let print = json!({"layerComp": "Print", "layers": [{"name": "Notes", "visible": true}], "updateLayers": "file"});
+    s.execute("place.load", &file(print)).unwrap();
+    let loaded = s.execute("place.drop", &json!({"x": 10, "y": 10})).unwrap()["id"].clone();
+    assert_eq!(item(&s, &loaded).pdf_hidden_layers, ["Logo"]);
+    assert_eq!(asset(&s, &loaded).import_options().update_layers, designcraft_doc::UpdateLayers::File);
+
+    let mut placed = |params: Value| {
+        let r = s.execute("file.place", &params).unwrap();
+        let it = item(&s, &r["id"]);
+        (r["id"].clone(), it.has_pdf_layer_override().then_some(it.pdf_hidden_layers))
+    };
+    let alone = |import: Value| {
+        let mut params = file(import);
+        params["x"] = json!(0);
+        params["y"] = json!(0);
+        params
+    };
+    let into = |frame: &Value, import: Value| {
+        let mut params = file(import);
+        params["frame"] = frame.clone();
+        params
+    };
+    let web = json!({"layerComp": "Web"});
+    assert_eq!(placed(alone(web.clone())).1, Some(vec!["Shadow".to_string()]), "the first comp of that name");
+    let as_saved = json!({"layerComp": "Print", "layers": [{"name": "Logo", "visible": true}]});
+    let (id, hidden) = placed(alone(as_saved.clone()));
+    assert_eq!(hidden, None, "the layers the file shows are no choice");
+
+    placed(into(&id, web.clone()));
+    let another = |layers: &[Made]| json!({"base64": base64_encode(&psd(layers)), "name": "b.psd", "frame": id});
+    assert_eq!(placed(another(&[Made::new("Shadow"), Made::new("Art")])).1, Some(vec!["Shadow".to_string()]));
+    assert_eq!(placed(another(&[Made::new("City"), Made::new("Art")])).1, None);
+    placed(into(&id, web));
+    assert_eq!(placed(into(&id, as_saved)).1, None, "the file's own layers were chosen");
+}
+
+/// A PSD is described whatever is wrong with its layers or comps, and says so.
+#[test]
+fn inspect_lists_the_layers_and_comps_of_a_psd() {
+    let mut s = Session::new();
+    let mut inspect = |bytes: &[u8]| s.execute("import.inspect", &json!({"base64": base64_encode(bytes), "name": "a.psd"})).unwrap();
+    let facts = inspect(&poster());
+    assert_eq!(facts["layers"][0], json!({"name": "Notes", "depth": 0, "visible": false}));
+    let comps: Vec<&str> = facts["comps"].as_array().unwrap().iter().map(|comp| comp["name"].as_str().unwrap()).collect();
+    assert_eq!((comps, &facts["comps"][0]["hidden"]), (COMPS.to_vec(), &json!(["Shadow"])));
+    assert_eq!((&facts["layerProblem"], &facts["warnings"]), (&Value::Null, &json!([])));
+    let twice = inspect(&psd(&[Made::new("Logo"), Made::new("Logo")]));
+    assert_eq!((&twice["layers"][0]["key"], &twice["layers"][1]["key"]), (&Value::Null, &json!("Logo#2")));
+
+    let made = craft_psd::PsdFile::from_bytes(&poster()).unwrap();
+    let mut lab = made.clone();
+    lab.header.color_mode = craft_psd::ColorMode::Lab;
+    let mut comps_cut = made;
+    comps_cut.resources.iter_mut().find(|r| r.id == 1065).unwrap().data.truncate(9);
+    let header_only = poster()[..30].to_vec();
+    for (what, bytes, layers, problem, warned) in [
+        ("flat", psd(&[]), 0, false, 0),
+        ("one layer", psd(&[Made::new("")]), 1, false, 0),
+        ("Lab", lab.to_bytes().unwrap(), 4, true, 0),
+        ("damaged comps", comps_cut.to_bytes().unwrap(), 4, false, 1),
+        ("cut off", header_only, 0, true, 0),
+    ] {
+        let facts = inspect(&bytes);
+        let count = |key: &str| facts[key].as_array().unwrap().len();
+        assert_eq!((count("layers"), facts["layerProblem"].is_string(), count("warnings")), (layers, problem, warned), "{what}: {facts}");
+    }
 }
 
 /// What a file offers is read without a document open.

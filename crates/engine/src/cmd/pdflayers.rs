@@ -77,17 +77,16 @@ fn with_approximated(mut r: Value, approximated: Option<usize>) -> Value {
     r
 }
 
-/// `object.graphicLayers`: the layers of the first graphic that has any.
+/// `object.graphicLayers`: the layers of the first graphic that has any. When none has, but the layers of one can't be
+/// read, that one without layers, with the reason.
 fn graphic_layer_list(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "object.graphicLayers";
     let mut files = LayerFiles::default();
-    let mut refusal = NO_LAYERS;
+    let mut unread = None;
     for id in targets(s, p)? {
         let Some(Layered { file, .. }) = layered(s, &mut files, id) else { continue };
         if file.layers().is_empty() {
-            if refusal == NO_LAYERS {
-                refusal = file.no_layers();
-            }
+            unread = unread.or(file.problem().map(|problem| (id, problem)));
             continue;
         }
         let own = own_choice(s, id)?;
@@ -106,7 +105,8 @@ fn graphic_layer_list(s: &mut Session, p: &Value) -> Result<Value> {
         }
         return Ok(with_approximated(r, approximated(own.iter().map(|hidden| (&*file, hidden.as_slice())))));
     }
-    Err(bad(ID, refusal))
+    let (id, problem) = unread.ok_or_else(|| bad(ID, NO_LAYERS))?;
+    Ok(with_approximated(json!({"id": id.0, "layers": [], "comps": [], "problem": problem.text()}), Some(0)))
 }
 
 /// `object.layerOptions`: the same `hidden` layers for every graphic, or a layer comp and `layers` shown and hidden in
@@ -258,7 +258,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Object Layers",
             [],
             None,
-            "{ids?} → {id, layers: [{name, key?, depth: how many groups it is in, visible, originalVisible: what the file shows}], comps: [{name, hidden: [key]}] (a PSD's layer comps, and the layers each hides), approximate: bool, approximated: how many visible effect, adjustment and other layers are not drawn exactly (null: can't be told, which counts as approximate), problem?: why the layers can be listed and not changed, warnings?: [text]} — the layers of the first of these placed PDFs and PSDs that has any, a PSD's top first. `key` names one layer exactly; it is left out when it is the name",
+            "{ids?} → {id, layers: [{name, key?, depth: how many groups it is in, visible, originalVisible: what the file shows}], comps: [{name, hidden: [key]}] (a PSD's layer comps, and the layers each hides), approximate: bool, approximated: how many visible effect, adjustment and other layers are not drawn exactly (null: can't be told, which counts as approximate), problem?: why the layers can't be changed, or can't be read (`layers` is then empty), warnings?: [text]} — the layers of the first of these placed PDFs and PSDs that has any, a PSD's top first. `key` names one layer exactly; it is left out when it is the name",
             has_selection,
             graphic_layer_list
         ),
