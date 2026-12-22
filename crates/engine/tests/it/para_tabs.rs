@@ -129,7 +129,7 @@ fn an_indent_marker_goes_where_the_lines_start() {
 #[test]
 fn a_new_ruler_unit_moves_default_tabs_under_the_current_rules_only() {
     let (mut s, id, story) = session("A\tB");
-    s.execute("object.textFrameOptions", &json!({"ids": [id.0], "autoSize": "heightAndWidth", "autoSizeReference": "topLeft"})).unwrap();
+    s.execute("object.textFrameOptions", &json!({"ids": [id.0], "autoSize": "heightAndWidth", "noLineBreaks": true, "autoSizeReference": "topLeft"})).unwrap();
     let composed = |s: &Session| s.cache.get(&s.doc().unwrap().doc, story, None);
     let state = |s: &mut Session| {
         let b = composed(s).frames[0].lines[0].glyphs.iter().rfind(|g| g.visible).unwrap().x;

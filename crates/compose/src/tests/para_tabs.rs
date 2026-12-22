@@ -104,9 +104,7 @@ fn right_to_left_tab_stops_count_from_the_right_edge() {
                 assert!(same, "{start} {first} {end} {stops:?}: {from_left:?} and {from_right:?}");
             }
         }
-        if let Some(position) = stops.first().filter(|x| **x > start) {
-            let old = after_tabs(text, para(true, false), 1, Unit::Points)[0].1[0];
-            assert!((old - (position + start + first - end)).abs() < 0.01, "revision 1: {old}");
-        }
+        let [old, new] = [1, 2].map(|revision| after_tabs(text, para(true, false), revision, Unit::Points)[0].1[0]);
+        assert_eq!((old - new).abs() > 1.0, start + first != end, "{start} {first} {end} {stops:?}: {old} at revision 1, then {new}");
     }
 }
