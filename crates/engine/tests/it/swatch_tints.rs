@@ -168,7 +168,14 @@ fn a_created_tint_is_of_a_listed_colour() {
     for base in ["[None]", "[Paper]", "[Registration]", "Fade", "Mixed", "Lost", "Round", "Unknown"] {
         assert!(s.execute("swatch.create", &json!({"base": base, "tint": 0.4})).is_err(), "{base}");
     }
-    for bad in [json!({"base": "Brand"}), json!({"base": "Brand", "tint": 1.5}), json!({"base": "Brand", "tint": 0.4, "color": "#ff0000"})] {
+    for bad in [
+        json!({"base": "Brand"}),
+        json!({"base": "Brand", "tint": 1.5}),
+        json!({"base": "Brand", "tint": 0.4, "color": "#ff0000"}),
+        json!({"base": "Brand", "tint": 0.4, "name": 5}),
+        json!({"color": "#ff0000", "spot": 1}),
+        json!({"color": "#ff0000", "nameWithValue": "yes"}),
+    ] {
         assert!(s.execute("swatch.create", &bad).is_err(), "{bad}");
     }
     assert_eq!(*s.doc().unwrap().doc, *before);
@@ -178,16 +185,31 @@ fn a_created_tint_is_of_a_listed_colour() {
 #[test]
 fn an_unnamed_colour_gives_up_its_name_to_a_new_or_renamed_swatch() {
     let mut s = palette();
-    let id = painted(&mut s, "Mixed", 1.0);
-    let looked = look(&s, id, "fill");
-    for (command, p) in [
-        ("swatch.create", json!({"name": "Mixed", "color": "#ff0000"})),
-        ("swatch.create", json!({"name": "Mixed", "base": "Brand", "tint": 0.3})),
-        ("swatch.options", json!({"name": "Half", "to": "Mixed"})),
+    s.edit(|d, _| {
+        // Unnamed colours with the names that the commands give by themselves.
+        for name in ["Brand 30%", "New Gradient Swatch", "Other"] {
+            d.swatches.push(Swatch { hidden: true, named: false, ..Swatch::color(name, Color::rgb(0.1, 0.4, 0.6)) });
+        }
+        Ok(())
+    })
+    .unwrap();
+    let stops = json!([{"location": 0, "swatch": "Brand"}, {"location": 100, "color": "#ffffff"}]);
+    for (taken, command, p) in [
+        ("Mixed", "swatch.create", json!({"name": "Mixed", "color": "#ff0000"})),
+        ("Mixed", "swatch.create", json!({"name": "Mixed", "base": "Brand", "tint": 0.3})),
+        ("Brand 30%", "swatch.create", json!({"base": "Brand", "tint": 0.3})),
+        ("Mixed", "swatch.create", json!({"name": "Mixed", "gradient": {"stops": stops}})),
+        ("New Gradient Swatch", "swatch.create", json!({"gradient": {"stops": stops}})),
+        ("Mixed", "swatch.options", json!({"name": "Half", "to": "Mixed"})),
+        ("Mixed", "swatch.addToSwatches", json!({"swatch": "Other", "name": "Mixed"})),
+        ("Mixed", "swatch.addToSwatches", json!({"swatch": "Brand", "tint": 0.3, "name": "Mixed"})),
     ] {
-        assert_eq!(run(&mut s, command, p.clone())["name"], "Mixed", "{command} {p}");
-        assert!(!s.doc().unwrap().doc.swatch("Mixed").unwrap().hidden);
-        assert_ne!(paint_of(&s, id, "fill").0, "Mixed");
+        let id = painted(&mut s, taken, 1.0);
+        let looked = look(&s, id, "fill");
+        run(&mut s, "edit.deselectAll", json!({}));
+        assert_eq!(run(&mut s, command, p.clone())["name"], taken, "{command} {p}");
+        assert!(!s.doc().unwrap().doc.swatch(taken).unwrap().hidden);
+        assert_ne!(paint_of(&s, id, "fill").0, taken);
         assert_eq!(look(&s, id, "fill"), looked, "{command} {p}");
         run(&mut s, "edit.undo", json!({}));
     }
