@@ -148,3 +148,17 @@ fn a_typed_name_selects_a_parent_and_never_makes_or_opens_one() {
         assert_eq!(st.doc.parents.len(), parents.len());
     }
 }
+
+/// The label under a spread is a cell of its own: an arming press that moves on it drags no pages either.
+#[test]
+fn an_arming_press_on_a_spreads_label_drags_nothing() {
+    let mut app = DesignApp::new_for_panel_tests(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({"pages": 6, "facingPages": false})).unwrap();
+    let mut h = open(app);
+    let pages = page_ids(&h);
+    let from = h.get_by_label("2").rect().center();
+    let to = h.get_by_label("Page 4").rect().right_center() + vec2(2.0, 0.0);
+    stroke(&mut h, from, to, PointerButton::Primary, ARMS);
+    assert!(h.query_by_label(TYPE_A_NAME).is_some(), "the press arms the thumbnails");
+    assert_eq!(page_ids(&h), pages, "and moves or copies nothing");
+}

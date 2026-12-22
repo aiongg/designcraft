@@ -118,8 +118,7 @@ fn go_to_page_opens_a_parent_and_the_page_steps_then_walk_the_parents() {
     assert_eq!(current_page(h.state()), Some(2));
 }
 
-/// With the target away from the middle of the view, text pasted from another app lies on the page it is put on, not at
-/// that page's spread's coordinates of the spread in the middle.
+/// Text pasted from another app lies on the targeted page, also when another spread is in the middle of the view.
 #[test]
 fn a_paste_lands_on_the_targeted_page_away_from_the_middle() {
     let mut h = zoomed_out(8);
