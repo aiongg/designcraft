@@ -3771,6 +3771,14 @@ How to read an entry:
 
 ## story
 
+### `story.counts`
+
+**Story Counts**
+
+```text
+{story?: id (default the text selection's story), cell?: {table, row, col} (a table cell of the story, row and col 0-based; or the text of a footnote: table 18446744073709551615, row the footnote's id, col 0; default, without `story`, the text selection's), from?: byte offset, to?: byte offset (default, with neither, the text selection when it is in that text; else the text's start and end; from = to counts the whole text and gives the position there)} → {characters, words, lines, paragraphs, oversetCharacters, position (1-based, of the caret or the end of the range; null without one), scope: story|selection}. Characters and words leave out paragraph returns, breaks, markers, deleted and hidden text; a text variable counts as the text it shows, and a table as the text of its cells, but notes don't count
+```
+
 ### `story.get`
 
 **Get Story**
@@ -3816,7 +3824,7 @@ How to read an entry:
 **Edit Story**
 
 ```text
-{story, cell?: {table, row, col} (a table cell of the story; row and col 0-based), start, end, text} — replace a byte range of the story's text, or of the cell's text, keeping surrounding formatting
+{story, cell?: {table, row, col} (a table cell of the story, row and col 0-based; or the text of a footnote: table 18446744073709551615, row the footnote's id, col 0), start, end, text} — replace a byte range of the story's text, or of the cell's or footnote's text, keeping surrounding formatting
 ```
 
 ### `story.setDirection`
@@ -4954,7 +4962,7 @@ How to read an entry:
 **Select Text**
 
 ```text
-{story, anchor, focus} (UTF-8 byte offsets into the story text, as find.find reports them: á or — counts 2 or 3)
+{story, anchor, focus, cell?: {table, row, col} (a table cell of the story, row and col 0-based; or the text of a footnote: table 18446744073709551615, row the footnote's id, col 0)} (UTF-8 byte offsets into the story text, or into the cell's or footnote's text, as find.find reports them: á or — counts 2 or 3)
 ```
 
 ### `text.selectAt`

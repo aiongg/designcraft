@@ -5379,6 +5379,11 @@ fn confirm_part4(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
             if let Some(size) = d.n("storyEditorSize").filter(|v| v.is_finite()) {
                 interface.insert("storyEditorSize".to_owned(), json!(size));
             }
+            for key in ["storyEditorTheme", "storyEditorCaret", "storyEditorCaretBlink"] {
+                if let Some(value) = d.fields.get(key) {
+                    interface.insert(key.to_owned(), value.clone());
+                }
+            }
             if let Some(on) = d.fields.get("autoCollapseIconicPanels").and_then(Value::as_bool) {
                 interface.insert("autoCollapseIconicPanels".to_owned(), json!(on));
             }

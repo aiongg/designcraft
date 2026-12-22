@@ -379,6 +379,11 @@ pub fn shortcut_display(keymap: &Keymap, cmd: &CommandRef) -> Option<String> {
     shown_binding(keymap, cmd).map(|b| b.trigger.display(keymap.platform()))
 }
 
+/// The key chords that run command `id`, pressed once.
+pub(crate) fn chords(app: &DesignApp, id: &str) -> Vec<Chord> {
+    app.keymap.bindings(&CommandRef::new(id)).iter().filter_map(|b| b.trigger.single_chord()).collect()
+}
+
 /// A key press as shortcut text ("Cmd+Shift+K"); `None` for a key the keymap has no name for.
 pub fn chord_text(m: egui::Modifiers, key: egui::Key) -> Option<String> {
     let key = Key::from_egui(key)?;

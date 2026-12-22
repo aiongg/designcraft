@@ -4145,6 +4145,8 @@ fn a_later_field_taking_the_keyboard_ends_the_composition_in_that_pass() {
     app.select_tool("type");
     app.run("text.select", json!({"story": sid, "anchor": 2, "focus": 2})).unwrap();
     app.run("app.storyEditor", json!({"story": sid})).unwrap();
+    // The window opens with the focus; here the canvas has the keyboard when the composition starts.
+    crate::story_editor::leave_focus(&mut app);
     let mut h = crate::test_window::open(app, egui::vec2(1440.0, 900.0));
     h.event(preedit("い", 1));
     h.run_steps(2);

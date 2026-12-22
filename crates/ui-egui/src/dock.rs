@@ -61,7 +61,16 @@ pub const ICON_PANELS: &[(&str, &str, &str)] = &[
 
 /// (id, label, icon) of the panels that only float (they open from a menu): floating windows of the docking layout
 /// that take no other panel and never dock.
-pub const FLOATING_PANELS: &[(&str, &str, &str)] = &[("tabs", "Tabs", "tab-left"), (crate::story_editor::PANEL, "Story Editor", "story-editor")];
+pub const FLOATING_PANELS: &[(&str, &str, &str)] = &{
+    let editors = crate::story_editor::PANELS;
+    let mut panels = [("tabs", "Tabs", "tab-left"); 1 + crate::story_editor::PANELS.len()];
+    let mut k = 0;
+    while k < editors.len() {
+        panels[k + 1] = (editors[k], "Story Editor", "story-editor");
+        k += 1;
+    }
+    panels
+};
 
 /// Every panel: the default dock's, the iconic column's and the float-only ones.
 pub fn all_panels() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
@@ -77,10 +86,7 @@ pub fn panel_label(id: &str) -> &'static str {
 /// shows the panel's translated name. The dock reads the titles each frame and builds its panel specs again only when
 /// one of them changed.
 pub fn panel_title(app: &DesignApp, id: &str) -> Option<String> {
-    match id {
-        crate::story_editor::PANEL => crate::story_editor::title(app),
-        _ => None,
-    }
+    if crate::story_editor::is_panel(id) { crate::story_editor::title(app, id) } else { None }
 }
 
 /// The panels showing a changing title ([`panel_title`]), with that title.
@@ -91,25 +97,15 @@ pub fn panel_titles(app: &DesignApp) -> Vec<(String, String)> {
 /// Panels that lay out their own scrolling parts (the Pages and History panels and the style panels: their rows over a
 /// footer; the Special Characters panel: the characters over a footer; the Story Editor, whose text scrolls inside it).
 pub fn scrolls_itself(id: &str) -> bool {
-    matches!(
-        id,
-        "pages"
-            | "history"
-            | "specialCharacters"
-            | "paragraphStyles"
-            | "characterStyles"
-            | "objectStyles"
-            | "tableStyles"
-            | "cellStyles"
-            | crate::story_editor::PANEL
-    )
+    matches!(id, "pages" | "history" | "specialCharacters" | "paragraphStyles" | "characterStyles" | "objectStyles" | "tableStyles" | "cellStyles")
+        || crate::story_editor::is_panel(id)
 }
 
 /// The contents of an icon-column panel.
 pub fn panel_body(app: &mut DesignApp, ui: &mut egui::Ui, id: &str) {
     match id {
         "properties" => panels::properties::show(app, ui),
-        crate::story_editor::PANEL => crate::story_editor::body(app, ui),
+        id if crate::story_editor::is_panel(id) => crate::story_editor::body(app, ui, id),
         "pages" => panels::pages::show(app, ui),
         "layers" => panels::layers::show(app, ui),
         "history" => panels::history::show(app, ui),

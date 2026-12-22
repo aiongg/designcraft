@@ -2775,7 +2775,7 @@ fn searched_ui_commands_run_without_parameters_and_keep_preferences() {
     // without it, but runs in one of the contexts; none changes a preference it wasn't asked to.
     // Opening a panel or collapsing the dock to icons changes where the panels are, as it should.
     // Edit in Story Editor opens the editor as a float-only panel of the dock, as Type › Tabs does
-    // (`story_editor::follow_target`), so it changes where the panels are too.
+    // (`story_editor::open_command`), so it changes where the panels are too.
     let opens_a_panel = [
         "app.tabsPanel",
         "app.storyEditor",

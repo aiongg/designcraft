@@ -476,6 +476,29 @@ impl Document {
         props.change == ChangeMark::Deleted || self.conditions_hide(&props.conditions)
     }
 
+    /// The stretches of `story`'s text that hidden conditions keep off the page
+    /// ([`Self::conditions_hide`]), sorted, with neighbours merged. Only the conditions set on the
+    /// text itself are read, not those of its styles, and a tracked deletion doesn't count as
+    /// hidden.
+    pub fn hidden_ranges(&self, story: &Story) -> Vec<std::ops::Range<usize>> {
+        let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+        for span in story.attr_spans(0..story.text.len()).filter(|s| self.conditions_hide(s.conditions)) {
+            match out.last_mut() {
+                Some(last) if last.end == span.range.start => last.end = span.range.end,
+                _ => out.push(span.range),
+            }
+        }
+        out
+    }
+
+    /// Is the character of `story` holding byte `at` in one of its [`Self::hidden_ranges`]? No
+    /// character is at or past the end of the text. This walks the story's runs: to ask about many
+    /// places, take the ranges once.
+    pub fn is_hidden(&self, story: &Story, at: usize) -> bool {
+        let at = story::floor_char_boundary(&story.text, at);
+        story.attr_spans(at..at + 1).any(|s| self.conditions_hide(s.conditions))
+    }
+
     /// The byte ranges of `st` that show, in order: the runs [`Self::hides_run`] hides left out.
     /// Paragraphs and runs are walked together, once; take it once per story.
     pub fn visible_spans(&self, st: &Story) -> Vec<std::ops::Range<usize>> {

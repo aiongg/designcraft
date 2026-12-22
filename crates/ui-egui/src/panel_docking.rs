@@ -925,7 +925,7 @@ fn known(action: &Action<String>) -> bool {
 
 /// Type › Tabs and the other float-only panels: floating windows of the layout that take no other panel and never
 /// dock ([`model_permissions`]). Float Panel (and Window › the panel) opens one at `x`, `y`, or moves it there when it is
-/// open; Window › the panel brings an open one to the front; Dock Panel closes it, as it has no dock place to go back to.
+/// open, at `width` by `height` when they are given; Window › the panel brings an open one to the front; Dock Panel closes it, as it has no dock place to go back to.
 fn float_only_panel(app: &mut DesignApp, id: &str, panel: &str, params: &Value) -> Result<Value, String> {
     let key = panel.to_string();
     let txn = Transaction::begin(app)?;
@@ -950,7 +950,9 @@ fn float_only_panel(app: &mut DesignApp, id: &str, panel: &str, params: &Value) 
     }
     let mut layout = txn.workspace.layout().clone();
     let window = layout.fresh_window_id();
-    layout.floating.push(Floating::single(window, vec![key.clone()], 0, Rect::from_min_size(at, floating_size(panel))));
+    let own = floating_size(panel);
+    let size = vec2(number(params, "width", own.x)?, number(params, "height", own.y)?);
+    layout.floating.push(Floating::single(window, vec![key.clone()], 0, Rect::from_min_size(at, size)));
     layout.validate().map_err(|e| e.to_string())?;
     let hidden: Vec<(String, Location<String>)> = txn.workspace.hidden().iter().filter(|(p, _)| *p != key).cloned().collect();
     let floated = txn.workspace.floated().to_vec();
@@ -1453,7 +1455,7 @@ fn floating_size(panel: &str) -> egui::Vec2 {
         // The Tabs panel spans a text column: its window moves over the frame at the column's width (`TABS_PLACE`).
         // Tall enough for the panel strip, the controls (on two rows where Leader and Align On wrap) and the whole ruler.
         "tabs" => egui::vec2(560.0, 210.0),
-        crate::story_editor::PANEL => egui::vec2(560.0, 520.0),
+        panel if crate::story_editor::is_panel(panel) => crate::story_editor::SIZE,
         _ => egui::vec2(280.0, 360.0),
     }
 }

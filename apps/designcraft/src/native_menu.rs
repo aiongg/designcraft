@@ -30,6 +30,8 @@ pub struct NativeMenu {
     shown_for: (String, bool, bool),
     /// File › Open Recent, rebuilt when the list of recent files changes.
     recent: Option<RecentMenu>,
+    /// The end of the Window menu, rebuilt when the Story Editor's windows or their titles change.
+    windows: Option<WindowRows>,
     /// The commands with key equivalents and the shortcut each was given: the menu is rebuilt
     /// when one changes, so a shortcut moved to another command leaves its old item.
     keys: Vec<(String, Option<String>)>,
@@ -39,6 +41,15 @@ struct RecentMenu {
     submenu: Submenu,
     /// The files shown, and the native items standing for them (with their trailing separator).
     shown: Vec<String>,
+    ids: Vec<String>,
+    separator: Option<PredefinedMenuItem>,
+}
+
+/// The Window menu's rows for the Story Editor's windows.
+struct WindowRows {
+    submenu: Submenu,
+    /// The labels and window parameters shown, and the native items standing for them (after their separator).
+    shown: Vec<(String, Value)>,
     ids: Vec<String>,
     separator: Option<PredefinedMenuItem>,
 }
@@ -84,6 +95,7 @@ impl NativeMenu {
         let mut items = HashMap::new();
         let mut counter = 0usize;
         let mut recent = None;
+        let mut windows = None;
         // Application menu: our own About splash (with the community links) instead of the stock
         // panel, and Settings… (Edit › Preferences… on the other platforms).
         let app_menu = Submenu::new("DesignCraft", true);
@@ -127,6 +139,9 @@ impl NativeMenu {
             let sub = Submenu::new(menu_title(app, title), true);
             build(app, &sub, &entries, &mut items, &mut counter, title, &mut recent);
             let _ = menu.append(&sub);
+            if title == "Window" {
+                windows = Some(WindowRows { submenu: sub, shown: Vec::new(), ids: Vec::new(), separator: None });
+            }
         }
         menu.init_for_nsapp();
         app.native_menu = true;
@@ -146,6 +161,7 @@ impl NativeMenu {
             presenting: false,
             shown_for: (app.ui.language.clone(), designcraft_ui_egui::cjk_features(app), app.shortcut_recording()),
             recent,
+            windows,
             keys,
         }
     }
@@ -186,6 +202,45 @@ impl NativeMenu {
         r.shown = app.session.prefs.recent_files.clone();
     }
 
+    /// Put the Story Editor's windows at the end of the Window menu when they changed.
+    fn refresh_windows(&mut self, app: &DesignApp) {
+        let Some(w) = self.windows.as_mut() else { return };
+        let rows = designcraft_ui_egui::story_editor::window_items(app);
+        let now: Vec<(String, Value)> = rows
+            .iter()
+            .filter_map(|it| if let Item::Cmd { label, params, .. } = it { Some((label.clone(), params.clone())) } else { None })
+            .collect();
+        if w.shown == now {
+            return;
+        }
+        for id in w.ids.drain(..) {
+            if let Some((_, _, Handle::Check(item))) = self.items.remove(&id) {
+                let _ = w.submenu.remove(&item);
+            }
+        }
+        if let Some(sep) = w.separator.take() {
+            let _ = w.submenu.remove(&sep);
+        }
+        for it in rows {
+            match it {
+                Item::Cmd { label, id, params, .. } => {
+                    let mid = format!("dc-story-editor{}", w.ids.len());
+                    let item = CheckMenuItem::with_id(mid.clone(), menus::native_label(&label), true, false, None);
+                    let _ = w.submenu.append(&item);
+                    self.items.insert(mid.clone(), (id, params, Handle::Check(item)));
+                    w.ids.push(mid);
+                }
+                Item::Sep => {
+                    let sep = PredefinedMenuItem::separator();
+                    let _ = w.submenu.append(&sep);
+                    w.separator = Some(sep);
+                }
+                Item::Sub(..) => {}
+            }
+        }
+        w.shown = now;
+    }
+
     pub fn poll(&mut self, app: &mut DesignApp, ctx: &egui::Context) {
         app.poll_native_actions(ctx, || {
             loop {
@@ -223,6 +278,7 @@ impl NativeMenu {
             self.presenting = presenting;
         }
         self.refresh_recent(app);
+        self.refresh_windows(app);
         for (cmd, params, h) in self.items.values() {
             let en = menus::native_menu_enabled(app, ctx, cmd);
             match h {

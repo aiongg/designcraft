@@ -264,7 +264,13 @@ pub(crate) const SECTIONS: &[Section] = &[
     ),
     page("notes", "Notes", &["Show Note Anchors in Layout View"], notes, &["showNoteAnchors"]),
     page("trackChanges", "Track Changes", &["Added Text (highlighted)", "Highlight"], track_changes, &["showAddedText"]),
-    page("storyEditor", "Story Editor Display", &["Text Display Options", "Font Size:"], story_editor, &["storyEditorSize"]),
+    page(
+        "storyEditor",
+        "Story Editor Display",
+        &["Text Display Options", "Font Size:", "Theme:", "Light", "Dark", "Cursor Options", "Cursor:", "Thick", "Block", "Underscore", "Blink"],
+        story_editor,
+        &["storyEditorSize", "storyEditorTheme", "storyEditorCaret", "storyEditorCaretBlink"],
+    ),
     page("display", "Display Performance", &["Default View:", "Fast", "Typical", "High Quality"], display, &["displayQuality"]),
     page(
         "black",
@@ -702,9 +708,19 @@ fn track_changes(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
 }
 
 fn story_editor(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
-    let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
+    let lang = app.ui.language.clone();
+    let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
     group(ui, &tr("Text Display Options"), |ui| {
         slider(ui, d, "storyEditorSize", &tr("Font Size:"), Range { default: 14.0, min: 8.0, max: 36.0, step: 1.0 }, " pt");
+        let choices = crate::story_editor::Theme::ALL.map(|theme| (theme.id(), theme.label()));
+        let held = d.s("storyEditorTheme");
+        choose_text(ui, d, "storyEditorTheme", &tr("Theme:"), &held, &choices, &lang);
+    });
+    group(ui, &tr("Cursor Options"), |ui| {
+        let choices = crate::story_editor::Caret::ALL.map(|caret| (caret.id(), caret.label()));
+        let held = d.s("storyEditorCaret");
+        choose_text(ui, d, "storyEditorCaret", &tr("Cursor:"), &held, &choices, &lang);
+        check(ui, d, "storyEditorCaretBlink", &tr("Blink"));
     });
 }
 

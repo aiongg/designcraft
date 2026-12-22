@@ -562,6 +562,13 @@ pub struct UiState {
     pub dynamic_spelling: bool,
     /// Preferences › Story Editor Display: text size (points).
     pub story_editor_size: f32,
+    /// Preferences › Story Editor Display: the theme and the text cursor's shape, by the names `story_editor::look` reads,
+    /// and whether the cursor blinks.
+    pub story_editor_theme: String,
+    pub story_editor_caret: String,
+    pub story_editor_caret_blink: bool,
+    /// View › Story Editor › Expand/Collapse All Footnotes.
+    pub story_editor_footnotes: bool,
     /// View › Story Editor › Show/Hide Depth Ruler.
     pub story_editor_depth_ruler: bool,
     /// View › Story Editor › Show/Hide Style Name Column.
@@ -829,6 +836,10 @@ impl Default for UiState {
             hidden_menu_items: Vec::new(),
             show_full_menus: false,
             story_editor_size: 14.0,
+            story_editor_theme: "interface".into(),
+            story_editor_caret: "bar".into(),
+            story_editor_caret_blink: true,
+            story_editor_footnotes: false,
             story_editor_depth_ruler: true,
             story_editor_style_column: true,
             story_editor_style_width: story_editor::STYLE_COLUMN_WIDTH,

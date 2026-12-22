@@ -477,6 +477,12 @@ const NOT_SEARCHED: &[&str] = &[
     "window.paragraphMenu",
     // A Story Editor table block's view, which its header row and context menu set.
     "app.storyEditorTable",
+    // A Story Editor window by its number, which the Window menu lists, and its footnotes, which its menu row turns round.
+    "app.storyEditorWindow",
+    // These act on the Story Editor window with the focus, which Quick Apply itself takes.
+    "app.editInLayout",
+    "app.storyEditorNewWindow",
+    "view.storyEditorFootnotes",
     // The Presentation background, which B, W and G set while presenting.
     "view.presentationBackground",
     // The workspace to switch to or delete.

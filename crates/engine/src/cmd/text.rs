@@ -11,6 +11,7 @@ use crate::{Result, Session};
 
 mod asian;
 mod caret;
+mod counts;
 mod edit;
 pub(crate) mod format;
 mod grid_align;
@@ -19,9 +20,10 @@ mod story;
 mod substituted;
 
 use asian::{auto_tcy_cmd, grid_settings_cmd, kenten_cmd, ruby_cmd, shatai_cmd, warichu_cmd};
+pub use caret::{extend_by_word, next_char, next_word, prev_char, prev_word, word_or_spaces_at};
 use caret::{move_caret, para_bounds, place, release, select_around, select_at, sentence_bounds};
-pub use caret::{next_char, next_word, prev_char, prev_word};
 pub(crate) use caret::{story_of, validated_story_of};
+pub use counts::StoryCounts;
 pub use edit::{PLACEHOLDER, quote_marks};
 use edit::{change_case, delete, delete_surrounding, fill_placeholder, insert};
 pub(crate) use edit::{curl_quotes, delete_selection};
@@ -87,13 +89,18 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "text.selectStory", "Select Story", [], None, "{frame, point} — all the text of the story under the point, threaded frames included", has_doc, |s, p| {
             select_around(s, p, "text.selectStory", |t, _| (0, t.len()))
         }),
-        cmd!(noundo "text.select", "Select Text", [], None, "{story, anchor, focus} (UTF-8 byte offsets into the story text, as find.find reports them: á or — counts 2 or 3)", has_doc, |s, p| {
+        cmd!(noundo "text.select", "Select Text", [], None, "{story, anchor, focus, cell?: {table, row, col} (a table cell of the story, row and col 0-based; or the text of a footnote: table 18446744073709551615, row the footnote's id, col 0)} (UTF-8 byte offsets into the story text, or into the cell's or footnote's text, as find.find reports them: á or — counts 2 or 3)", has_doc, |s, p| {
             let sid = StoryId(p.get("story").and_then(Value::as_u64).unwrap_or(0));
             let st = s.doc_mut()?;
-            let text = &st.doc.story(sid).ok_or_else(|| bad("text.select", "no such story"))?.text;
+            st.doc.story(sid).ok_or_else(|| bad("text.select", "no such story"))?;
+            let cell = cell_param("text.select", p)?;
+            if let Some(c) = cell {
+                check_cell("text.select", &st.doc, sid, c)?;
+            }
+            let text = st.doc.text_story(sid, cell).map_or("", |t| t.text.as_str());
             let a = floor_char_boundary(text, p.get("anchor").and_then(Value::as_u64).unwrap_or(0) as usize);
             let f = floor_char_boundary(text, p.get("focus").and_then(Value::as_u64).map(|v| v as usize).unwrap_or(a));
-            st.selection = Selection::text(TextSel { story: sid, anchor: a, focus: f, frame: None, cell: None });
+            st.selection = Selection::text(TextSel { story: sid, anchor: a, focus: f, frame: None, cell });
             st.bump_revision();
             s.typing_format = None;
             ok()
@@ -187,7 +194,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Edit Story",
             [],
             None,
-            "{story, cell?: {table, row, col} (a table cell of the story; row and col 0-based), start, end, text} — replace a byte range of the story's text, or of the cell's text, keeping surrounding formatting",
+            "{story, cell?: {table, row, col} (a table cell of the story, row and col 0-based; or the text of a footnote: table 18446744073709551615, row the footnote's id, col 0), start, end, text} — replace a byte range of the story's text, or of the cell's or footnote's text, keeping surrounding formatting",
             has_doc,
             replace_range
         ),
@@ -205,6 +212,15 @@ pub fn specs() -> Vec<CommandSpec> {
             v["lines"] = json!(cs.line_count());
             Ok(v)
         }),
+        cmd!(
+            query "story.counts",
+            "Story Counts",
+            [],
+            None,
+            "{story?: id (default the text selection's story), cell?: {table, row, col} (a table cell of the story, row and col 0-based; or the text of a footnote: table 18446744073709551615, row the footnote's id, col 0; default, without `story`, the text selection's), from?: byte offset, to?: byte offset (default, with neither, the text selection when it is in that text; else the text's start and end; from = to counts the whole text and gives the position there)} → {characters, words, lines, paragraphs, oversetCharacters, position (1-based, of the caret or the end of the range; null without one), scope: story|selection}. Characters and words leave out paragraph returns, breaks, markers, deleted and hidden text; a text variable counts as the text it shows, and a table as the text of its cells, but notes don't count",
+            has_doc,
+            counts::counts
+        ),
         cmd!("type.fillWithPlaceholder", "Fill with Placeholder Text", ["Type"], None, "{frame?, story?}", has_text_or_frames, fill_placeholder),
         cmd!(
             "type.char",
@@ -659,7 +675,7 @@ mod alignment_shortcut_tests {
 #[cfg(test)]
 mod target_tests;
 
-/// `story.replaceRange`: replaces a byte range of a story's text, or of the text of one of its table cells.
+/// `story.replaceRange`: replaces a byte range of a story's text, or of the text of one of its table cells or footnotes.
 fn replace_range(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "story.replaceRange";
     let sid = StoryId(p.get("story").and_then(Value::as_u64).ok_or_else(|| bad(CMD, "missing story"))?);
@@ -669,27 +685,29 @@ fn replace_range(s: &mut Session, p: &Value) -> Result<Value> {
         Some(v) => offset(v)?,
         None => a,
     };
-    let cell = match p.get("cell").filter(|v| !v.is_null()) {
-        Some(v) => Some(cell_param(v)?),
-        None => None,
-    };
+    let cell = cell_param(CMD, p)?;
     let text = super::text_param(p, "text");
     s.edit(|d, sel| {
         if let Some(c) = cell {
-            check_cell(d, sid, c)?;
+            check_cell(CMD, d, sid, c)?;
         }
         let len = {
             let st = d.text_story_mut(sid, cell).ok_or(designcraft_doc::DocError::NoStory(sid))?;
             let n = st.len();
             if a > b || b > n || !st.text.is_char_boundary(a) || !st.text.is_char_boundary(b) {
-                let what = if cell.is_some() { "the cell text" } else { "the story" };
+                let what = match cell {
+                    Some(c) if c.footnote_id().is_some() => "the footnote text",
+                    Some(_) => "the cell text",
+                    None => "the story",
+                };
                 let msg = format!("range {a}..{b} must be UTF-8 byte offsets on character boundaries, start <= end; {what} is {n} bytes");
                 return Err(bad(CMD, msg));
             }
             st.replace(a..b, &text);
             st.len()
         };
-        // Hyperlinks and the other text ranges belong to the outer story, so a cell edit leaves them (as `text.insert`).
+        // Hyperlinks and the other text ranges belong to the outer story, so a cell or footnote edit leaves them (as
+        // `text.insert`).
         if cell.is_none() {
             d.adjust_text_ranges(sid, a..b, text.len());
         }
@@ -709,7 +727,7 @@ fn replace_range(s: &mut Session, p: &Value) -> Result<Value> {
             t.anchor = floor_char_boundary(st_text, shift(t.anchor));
             t.focus = floor_char_boundary(st_text, shift(t.focus));
         }
-        // A selection in a cell of a nested table the edit deleted goes to the edit point.
+        // A selection in a table cell or a footnote the edit deleted goes to the edit point.
         if let Some(t) = sel.text.as_mut().filter(|t| t.story == sid && t.cell.is_some() && t.cell != cell && d.text_story(sid, t.cell).is_none()) {
             t.cell = cell;
             t.anchor = a;
@@ -722,34 +740,34 @@ fn replace_range(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
-/// The `cell` parameter of `story.replaceRange`: `{table, row, col}`.
-fn cell_param(v: &Value) -> Result<CellAddr> {
-    const CMD: &str = "story.replaceRange";
-    let field = |key: &str| v.get(key).and_then(Value::as_u64).ok_or_else(|| bad(CMD, format!("cell.{key} must be a whole number")));
-    let index = |key: &str| field(key).and_then(|n| usize::try_from(n).map_err(|_| bad(CMD, format!("cell.{key} is out of range"))));
-    let table = field("table")?;
-    if table == designcraft_doc::FOOTNOTE_TABLE {
-        return Err(bad(CMD, "cell.table must be a table id"));
-    }
-    Ok(CellAddr { table, row: index("row")?, col: index("col")? })
+/// The `cell` parameter of `cmd`, if given: `{table, row, col}`, a table cell or, with [`designcraft_doc::FOOTNOTE_TABLE`]
+/// as the table and its id as the row, a footnote's text ([`CellAddr::footnote`]).
+fn cell_param(cmd: &str, p: &Value) -> Result<Option<CellAddr>> {
+    let Some(v) = p.get("cell").filter(|v| !v.is_null()) else { return Ok(None) };
+    let field = |key: &str| v.get(key).and_then(Value::as_u64).ok_or_else(|| bad(cmd, format!("cell.{key} must be a whole number")));
+    let index = |key: &str| field(key).and_then(|n| usize::try_from(n).map_err(|_| bad(cmd, format!("cell.{key} is out of range"))));
+    Ok(Some(CellAddr { table: field("table")?, row: index("row")?, col: index("col")? }))
 }
 
-/// Refuses a cell that is not an owning cell of a table in story `sid`'s tree (a covered cell's text is never shown or
-/// composed) and a graphic cell, which holds no text.
-fn check_cell(d: &designcraft_doc::Document, sid: StoryId, c: CellAddr) -> Result<()> {
-    const CMD: &str = "story.replaceRange";
+/// Refuses, for `cmd`, a footnote story `sid` doesn't have, a cell that is not an owning cell of a table in its tree (a
+/// covered cell's text is never shown or composed) and a graphic cell, which holds no text.
+fn check_cell(cmd: &str, d: &designcraft_doc::Document, sid: StoryId, c: CellAddr) -> Result<()> {
     let st = d.story(sid).ok_or(designcraft_doc::DocError::NoStory(sid))?;
-    let t = st.find_table(c.table).ok_or_else(|| bad(CMD, format!("no table {} in story {}", c.table, sid.0)))?;
+    if let Some(id) = c.footnote_id() {
+        // Any other column names the same text under an address no selection has.
+        return if c.col == 0 && st.note(id).is_some() { Ok(()) } else { Err(bad(cmd, "no such footnote")) };
+    }
+    let t = st.find_table(c.table).ok_or_else(|| bad(cmd, format!("no table {} in story {}", c.table, sid.0)))?;
     let (rows, cols) = (t.nrows(), t.ncols());
     if c.row >= rows || c.col >= cols {
-        return Err(bad(CMD, format!("cell {},{} is outside the {rows}×{cols} table", c.row, c.col)));
+        return Err(bad(cmd, format!("cell {},{} is outside the {rows}×{cols} table", c.row, c.col)));
     }
     let (r, k) = t.owner(c.row, c.col);
     if (r, k) != (c.row, c.col) {
-        return Err(bad(CMD, format!("cell {},{} is covered by the merged cell at {r},{k}", c.row, c.col)));
+        return Err(bad(cmd, format!("cell {},{} is covered by the merged cell at {r},{k}", c.row, c.col)));
     }
     if super::table::is_graphic_cell(d, sid, Some(c)) {
-        return Err(bad(CMD, super::table::GRAPHIC_CELL_HOLDS_NO_TEXT));
+        return Err(bad(cmd, super::table::GRAPHIC_CELL_HOLDS_NO_TEXT));
     }
     Ok(())
 }

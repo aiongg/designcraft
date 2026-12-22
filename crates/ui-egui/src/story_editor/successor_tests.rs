@@ -41,7 +41,7 @@ fn depth_marks_wait_for_composition_after_editing() {
                 ready = true;
                 return;
             }
-            super::body(app, ui);
+            super::body(app, ui, super::PANEL);
         },
         app,
     );
@@ -87,7 +87,7 @@ fn paragraph_break_marks_show_and_hide_from_the_view_menu() {
                 ready = true;
                 return;
             }
-            super::body(app, ui);
+            super::body(app, ui, super::PANEL);
         },
         app,
     );
@@ -150,7 +150,7 @@ fn rtl_paragraph_break_marks_stay_inside_the_story_text_column() {
                 ready = true;
                 return;
             }
-            super::body(app, ui);
+            super::body(app, ui, super::PANEL);
         },
         app,
     );
@@ -229,7 +229,7 @@ fn narrow_rtl_story_editor_keeps_painting_text_when_marks_show() {
                 ready = true;
                 return;
             }
-            super::body(app, ui);
+            super::body(app, ui, super::PANEL);
         },
         app,
     );

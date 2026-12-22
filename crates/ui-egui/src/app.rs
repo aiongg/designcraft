@@ -57,6 +57,8 @@ impl DesignApp {
     }
 
     fn install_framework_with_backend(&mut self, ctx: &egui::Context, backend: craft_host::target::Backend) {
+        // The Story Editor's fields leave some keys to the document: taken before the runtime below reads them.
+        story_editor::install(ctx);
         // The main window's frame: the app's own title bar where decorations are off, the bar under the macOS traffic lights.
         let chrome = if self.custom_titlebar {
             craft_host::target::WindowChrome::Integrated
@@ -152,8 +154,9 @@ impl DesignApp {
             control_input_frame: Default::default(),
             clipboard_guard_installed: false,
             control_clipboard: Default::default(),
-            story_editor: None,
+            story_editors: Vec::new(),
             story_editor_view: Default::default(),
+            text_counts: None,
             spelling_context: None,
             control_rx: None,
             #[cfg(not(target_arch = "wasm32"))]

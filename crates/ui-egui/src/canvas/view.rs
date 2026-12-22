@@ -332,6 +332,14 @@ pub(crate) fn follow_caret(app: &mut DesignApp, ctx: &egui::Context, rect: Rect)
     }
 }
 
+/// Makes the pane with the keyboard scroll to the caret in its next frame, though the caret has not moved.
+pub(crate) fn reveal_caret(app: &DesignApp) {
+    let (Some(st), Some(ctx)) = (app.session.active(), &app.egui_ctx) else { return };
+    let key = egui::Id::unique("canvas-caret-seen").with(app.focus_pane);
+    let seen: (u64, bool, Option<designcraft_doc::TextSel>) = (st.uid, st.editing_parents, None);
+    ctx.data_mut(|d| d.insert_temp(key, seen));
+}
+
 /// The document's pages by id, in page order.
 fn page_ids(doc: &Document) -> Vec<designcraft_doc::ids::PageId> {
     doc.spreads.iter().flat_map(|s| s.pages.iter().map(|p| p.id)).collect()
