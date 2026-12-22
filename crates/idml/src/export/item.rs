@@ -45,6 +45,9 @@ impl<'a> Ex<'a> {
                 start_bracket,
                 end_bracket,
             ));
+            text_path.set("PathEffect", names::path_effect_out(pt.effect));
+            text_path.set("PathAlignment", names::path_side_out(pt.to_path));
+            text_path.set("PathSpacing", craft_idml::value::num(pt.spacing));
             self.set_thread(&mut text_path, it.id.0);
             el.push(text_path);
         } else if let Content::Text(t) = &it.content {
