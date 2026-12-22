@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 
 use super::Dialog;
 use super::gradient_form;
+use super::mixed_inks;
 use super::swatch_forms::{self, check_name, draft_color, draft_tint, is_spot, name_follows_color, set_color};
 use crate::DesignApp;
 use crate::color_entry::EntryMode;
@@ -29,6 +30,7 @@ impl Refusal {
 /// The kind of swatch Swatch Options shows `w` as, which picks its fields and what OK sends.
 fn swatch_kind_of(w: &Swatch) -> &'static str {
     match &w.value {
+        _ if w.mixed.is_some() => mixed_inks::KIND,
         SwatchValue::Color { .. } if !w.locked => "color",
         SwatchValue::Paper { .. } => "paper",
         SwatchValue::Tint { .. } => "tint",
@@ -50,7 +52,11 @@ pub fn open_swatch_options(app: &mut DesignApp, name: &str) -> Result<(), String
     f.insert("placed".into(), json!(placed));
     f.insert("locked".into(), json!(w.locked));
     f.insert("kind".into(), json!(swatch_kind_of(w)));
+    if let Some(mix) = &w.mixed {
+        mixed_inks::set_mix(&doc, &mut f, mix);
+    }
     match &w.value {
+        _ if w.mixed.is_some() => {}
         SwatchValue::Color { color, color_type } if !w.locked => {
             f.insert("nameWithValue".into(), json!(!w.named));
             f.insert("colorType".into(), json!(if *color_type == ColorType::Spot { "spot" } else { "process" }));
@@ -122,12 +128,21 @@ fn options_params(app: &DesignApp, d: &Dialog) -> Result<Map<String, Value>, Ref
         "gradient" if changed("gradient") => {
             p.insert("gradient".into(), gradient_form::params(app, d)?);
         }
+        mixed_inks::KIND => {
+            if changed(mixed_inks::INKS) {
+                p.insert("mixedInk".into(), mixed_inks::parts(d));
+            }
+            if mixed_inks::becomes_process(d) {
+                p.insert("toProcess".into(), json!(true));
+            }
+        }
         _ => {}
     }
     Ok(p)
 }
 
-/// OK of Swatch Options: one `swatch.options` with what changed, or nothing.
+/// OK of Swatch Options: one `swatch.options` with what changed, or nothing. Mixed inks that became process colours are
+/// reported.
 pub(super) fn confirm_swatch_options(app: &mut DesignApp, d: &Dialog) -> Result<Value, Refusal> {
     if swatch_forms::read_only(d) {
         return Ok(Value::Null);
@@ -151,6 +166,8 @@ pub(super) fn confirm_swatch_options(app: &mut DesignApp, d: &Dialog) -> Result<
             }
         }
     }
+    let texts = if d.s("kind") == mixed_inks::KIND { mixed_inks::CONVERTED } else { mixed_inks::LEFT_WITHOUT_SPOT };
+    mixed_inks::report_conversion(app, &r, texts);
     Ok(r)
 }
 
