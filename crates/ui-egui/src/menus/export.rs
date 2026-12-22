@@ -330,7 +330,7 @@ impl SeparationsParams {
             Some(Value::String(s)) if s == "toggle" => Some(!traps),
             Some(_) => return Err("`traps` must be true or false".into()),
         };
-        if traps == Some(true) && !designcraft_engine::trapping::PREVIEWED {
+        if traps == Some(true) && !designcraft_engine::trapping::AVAILABLE {
             return Err(crate::separations::NO_TRAPS.into());
         }
         let percent = |key: &str, range: std::ops::RangeInclusive<f64>, refusal: &str| match p.get(key) {
