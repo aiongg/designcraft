@@ -139,6 +139,22 @@ impl Document {
         self.swatches.iter().filter(|w| w.mixed.as_ref().is_some_and(|m| m.uses_spot(name))).map(|w| w.name.clone()).collect()
     }
 
+    /// Sets mixed inks right after swatches came in from another document one by one: one that holds a
+    /// spot ink this document lacks becomes the process colour it came with, and groups that didn't come
+    /// are left.
+    pub fn settle_mixed_inks(&mut self) {
+        if self.swatches.iter().all(|w| w.mixed.is_none()) {
+            return;
+        }
+        let spots = spot_colors(&self.swatches);
+        for w in &mut self.swatches {
+            if w.mixed.as_ref().is_some_and(|m| m.spots().any(|n| !spots.contains_key(n))) {
+                w.mixed = None;
+            }
+        }
+        self.refresh_gradient_stops();
+    }
+
     /// Turns mixed inks `names` into the process colours nearest to them, which leaves their group. The
     /// others among `names` are skipped. `spot` gives the colour a spot ink prints as. Returns the
     /// swatches converted.

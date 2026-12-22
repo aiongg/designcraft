@@ -36,6 +36,7 @@ impl PasteSwatches {
         let mut gradients = Vec::new();
         for w in &d.swatches {
             match &w.value {
+                _ if w.mixed.is_some() => {}
                 // The first swatch of a colour is the one, as a search from the start finds it.
                 SwatchValue::Color { color, color_type: ColorType::Process } => {
                     by_color.entry(key(*color)).or_insert_with(|| w.name.clone());

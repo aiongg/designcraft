@@ -12,6 +12,7 @@ pub(crate) mod copies;
 pub(crate) mod delete;
 mod groups;
 pub(crate) mod kinds;
+mod mixed_inks;
 mod object;
 mod paragraph;
 pub(crate) mod refs;
@@ -266,7 +267,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Color Swatch…",
             [],
             None,
-            "{name?, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1)|{model: lab|hsb, …} (as object.color), spot?: bool, nameWithValue?: bool (the name is the colour's values and follows them; `name` is ignored)} | {name? (\"New Gradient Swatch\"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: the name of a colour or tint swatch or [Paper] | color?, opacity?: 0–100, midpoint?: 13–87}]}} | {name? (\"<base> <n>%\"), base: a listed colour swatch or [Black] or a tint swatch (its own base is taken and the tints are multiplied), tint: 0–1} → {name, base?, tint?} — the name is numbered when taken by a listed swatch; `base` and `tint` are those of the tint swatch made; a [Paper] stop shows the paper colour and prints no ink; [None], [Registration] and gradients can't be stops",
+            "{name?, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1)|{model: lab|hsb, …} (as object.color), spot?: bool, nameWithValue?: bool (the name is the colour's values and follows them; `name` is ignored)} | {name? (\"New Gradient Swatch\"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: the name of a colour or tint swatch or [Paper] | color?, opacity?: 0–100, midpoint?: 13–87}]}} | {name? (\"<base> <n>%\"), base: a listed colour swatch or [Black] or a tint swatch (its own base is taken and the tints are multiplied), tint: 0–1} | {name? (\"New Mixed Ink Swatch\", in a group \"<group> Swatch <n>\"), mixedInk: {parts: [{ink: spot swatch | process: cyan|magenta|yellow|black, percent: 0–100}] (two to eight inks, at least one a spot ink), group?: a mixed ink group (its included inks; one left out is 0)}} → {name, base?, tint?} — the name is numbered when taken by a listed swatch; `base` and `tint` are those of the tint swatch made; a [Paper] stop shows the paper colour and prints no ink; [None], [Registration] and gradients can't be stops",
             has_doc,
             create_swatch
         ),
@@ -414,7 +415,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Swatch Options…",
             [],
             None,
-            "{name, to?: new name, nameWithValue?: bool, color?: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b]|{gray}(0..100)|{model: …} (as object.color), spot?: bool, varnish?: bool (spot swatches: a clear coating, as ink.options), tint?: 0–1 (tint swatches), base?: colour swatch (tint swatches), gradient?: {kind?, stops?} (gradient swatches; as swatch.create, a part left out stays)} → {name} — every use follows a rename; [None], [Registration], [Black] and [Paper] keep their names",
+            "{name, to?: new name, nameWithValue?: bool, color?: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b]|{gray}(0..100)|{model: …} (as object.color), spot?: bool, varnish?: bool (spot swatches: a clear coating, as ink.options), tint?: 0–1 (tint swatches), base?: colour swatch (tint swatches), gradient?: {kind?, stops?} (gradient swatches; as swatch.create, a part left out stays), mixedInk?: {parts} (mixed inks: all the parts, as swatch.create; in a group, the percentages to change), toProcess?: bool (a mixed ink becomes the process colour nearest to it)} → {name, converted?: [names], spotPlatesLost?: [spot inks nothing uses any more]} — every use follows a rename; [None], [Registration], [Black] and [Paper] keep their names; a spot swatch made process leaves the mixed inks that hold it, which take the process inks nearest to it, and one left without a spot ink becomes a process colour (`converted`)",
             has_doc,
             swatch_options
         ),
@@ -423,7 +424,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Ink Manager",
             [],
             None,
-            "{} → {allToProcess, inks: [{name, kind: process|spot|other, spot: bool, print: bool, neutralDensity: number|null, defaultNeutralDensity: number|null, plate: ink|null (null: prints as process), process: bool (prints as process), alias?, aliasEnd? (the spot swatch its alias chain ends at, converted or not, when not itself), toProcess: bool, varnish: bool, duplicates: [{name, reason: sameName|sameColor}], moreDuplicates: number}]} — every ink: the process inks, the spot swatches in Swatches panel order, then the inks that are neither: a placed graphic's spot inks without a spot swatch, and other names with settings; `duplicates`: spot inks printing the same ink on plates of their own, at most 8, with `moreDuplicates` counting the rest",
+            "{} → {allToProcess, inks: [{name, kind: process|spot|other, spot: bool, print: bool, neutralDensity: number|null, defaultNeutralDensity: number|null, plate: ink|null (null: prints as process), process: bool (prints as process), alias?, aliasEnd? (the spot swatch its alias chain ends at, converted or not, when not itself), toProcess: bool, varnish: bool, duplicates: [{name, reason: sameName|sameColor}], moreDuplicates: number, usedByMixedInks: number}]} — every ink: the process inks, the spot swatches in Swatches panel order, then the inks that are neither: a placed graphic's spot inks without a spot swatch, and other names with settings; `duplicates`: spot inks printing the same ink on plates of their own, at most 8, with `moreDuplicates` counting the rest",
             has_doc,
             |s, _| Ok(ink_list_json(&s.doc()?.doc))
         ),
@@ -440,12 +441,16 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 fn is_spot_swatch(w: &Swatch) -> bool {
-    matches!(w.value, SwatchValue::Color { color_type: designcraft_color::swatch::ColorType::Spot, .. })
+    w.is_spot_color()
 }
 
 fn ink_list_json(d: &designcraft_doc::Document) -> Value {
     use designcraft_pdf::inks::{DuplicateReason, InkKind};
     let set = designcraft_pdf::inks::ink_set(d);
+    let mut mixes: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for name in d.swatches.iter().filter_map(|w| w.mixed.as_ref()).flat_map(|m| m.spots()) {
+        *mixes.entry(name).or_default() += 1;
+    }
     let inks: Vec<Value> = designcraft_pdf::inks::ink_list(d)
         .into_iter()
         .map(|i| {
@@ -478,6 +483,7 @@ fn ink_list_json(d: &designcraft_doc::Document) -> Value {
                 "varnish": i.varnish,
                 "duplicates": duplicates,
                 "moreDuplicates": i.more_duplicates,
+                "usedByMixedInks": mixes.get(i.name.as_str()).copied().unwrap_or(0),
             });
             let end = matches!(i.kind, InkKind::Spot).then(|| designcraft_pdf::inks::spot_output(d, &set, &i.name).0).filter(|end| *end != i.name);
             if let Some(o) = v.as_object_mut() {

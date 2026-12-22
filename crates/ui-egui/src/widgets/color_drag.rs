@@ -88,7 +88,7 @@ impl ColorDrag {
             DragPaint::Gradient { swatch: Some(swatch.to_owned()), gradient: gradient.clone(), angle }
         } else {
             match doc.swatch(swatch) {
-                Some(w) if w.hidden => match &w.value {
+                Some(w) if w.hidden && w.mixed.is_none() => match &w.value {
                     SwatchValue::Color { color, .. } => DragPaint::Colour(color.in_range()),
                     _ => DragPaint::Swatch(swatch.to_owned()),
                 },
@@ -127,7 +127,7 @@ impl ColorDrag {
             DragPaint::Swatch(name) => doc.swatch(name),
             // The unnamed swatch the dragged box shows, before an equal named one: that one is on objects.
             DragPaint::Colour(color) => {
-                let same = |w: &&designcraft_color::swatch::Swatch| matches!(&w.value, SwatchValue::Color { color: c, .. } if c.in_range() == *color);
+                let same = |w: &&designcraft_color::swatch::Swatch| w.mixed.is_none() && matches!(&w.value, SwatchValue::Color { color: c, .. } if c.in_range() == *color);
                 doc.swatches.iter().filter(|w| w.hidden).find(same).or_else(|| doc.swatches.iter().find(same))
             }
             DragPaint::Gradient { swatch, gradient, .. } => swatch

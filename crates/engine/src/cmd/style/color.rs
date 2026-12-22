@@ -485,6 +485,7 @@ pub(crate) fn color_swatch(d: &mut designcraft_doc::Document, color: designcraft
 /// The process swatch [`color_swatch`] reuses for this colour, if there is one.
 fn existing_color_swatch(d: &designcraft_doc::Document, color: designcraft_color::Color) -> Option<String> {
     let process = |w: &&Swatch| match &w.value {
+        _ if w.mixed.is_some() => None,
         SwatchValue::Color { color: c, color_type: designcraft_color::ColorType::Process } => Some(*c),
         _ => None,
     };
