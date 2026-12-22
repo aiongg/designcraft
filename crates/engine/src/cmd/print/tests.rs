@@ -241,25 +241,18 @@ fn print_spools_what_export_pdf_writes() {
     let id = s.execute("frame.create", &json!({"rect": [72, 72, 200, 200]})).unwrap()["id"].clone();
     s.execute("object.fill", &json!({"ids": [id], "swatch": "C=100 M=0 Y=0 K=0"})).unwrap();
     s.execute("object.dropShadow", &json!({"ids": [id], "on": true, "distance": 8, "size": 6})).unwrap();
-    let params = json!({"standard": "x4"});
-    // The creation date is in whole seconds: an attempt can straddle a second boundary.
-    let mut matched = false;
-    for _ in 0..3 {
-        let exported = s.execute("file.exportPdf", &params).unwrap();
-        let mut printed = Vec::new();
-        let r = print_with(&mut s, &params, |pdf, _| {
-            printed = pdf.to_vec();
-            Ok("request id is Office-1".into())
-        })
-        .unwrap();
-        assert_eq!(r["warnings"], exported["warnings"]);
-        assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("soft effects")), "{r}");
-        if printed == crate::cmd::file::base64_decode(exported["base64"].as_str().unwrap()) {
-            matched = true;
-            break;
-        }
-    }
-    assert!(matched, "File › Print spools Export PDF's bytes");
+    let params = json!({"standard": "x4", "created": 1_700_000_000});
+    let exported = s.execute("file.exportPdf", &params).unwrap();
+    let mut printed = Vec::new();
+    let r = print_with(&mut s, &params, |pdf, _| {
+        printed = pdf.to_vec();
+        Ok("request id is Office-1".into())
+    })
+    .unwrap();
+    assert_eq!(r["warnings"], exported["warnings"]);
+    assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("soft effects")), "{r}");
+    let exported = crate::cmd::file::base64_decode(exported["base64"].as_str().unwrap());
+    assert!(printed == exported, "File › Print spools Export PDF's bytes");
 }
 
 #[cfg(windows)]
@@ -619,11 +612,12 @@ fn text_as_black_is_black_in_rgb_and_gray_pages() {
 }
 
 /// What a sent file holds: the operands of the first page's RGB and CMYK fills, in any colour space of three or four
-/// components, and the colour spaces of the file's pictures.
+/// components, and the colour spaces of the file's pictures, with whether all their pixels are neutral.
 struct Held {
     rgb: Vec<Vec<f32>>,
     cmyk: Vec<Vec<f32>>,
     pictures: Vec<String>,
+    neutral: bool,
 }
 
 fn held(pdf: &[u8]) -> Held {
@@ -632,7 +626,7 @@ fn held(pdf: &[u8]) -> Held {
     let content = pdf.pages()[0].page_stream().unwrap().to_vec();
     let text = String::from_utf8_lossy(&content);
     let tokens: Vec<&str> = text.split_whitespace().collect();
-    let mut held = Held { rgb: Vec::new(), cmyk: Vec::new(), pictures: Vec::new() };
+    let mut held = Held { rgb: Vec::new(), cmyk: Vec::new(), pictures: Vec::new(), neutral: true };
     for (at, _) in tokens.iter().enumerate().filter(|(_, t)| matches!(**t, "rg" | "k" | "sc" | "scn")) {
         let mut color: Vec<f32> = tokens[..at].iter().rev().map_while(|t| t.parse().ok()).collect();
         color.reverse();
@@ -643,8 +637,10 @@ fn held(pdf: &[u8]) -> Held {
         }
     }
     let streams = pdf.objects().into_iter().filter_map(|o| o.into_stream());
-    let images = streams.filter(|s| s.dict().get::<Name<'_>>(b"Subtype").is_some_and(|n| n.as_str() == "Image"));
-    held.pictures.extend(images.filter_map(|s| s.dict().get::<Name<'_>>(b"ColorSpace").map(|n| n.as_str().to_owned())));
+    for image in streams.filter(|s| s.dict().get::<Name<'_>>(b"Subtype").is_some_and(|n| n.as_str() == "Image")) {
+        held.pictures.extend(image.dict().get::<Name<'_>>(b"ColorSpace").map(|n| n.as_str().to_owned()));
+        held.neutral &= image.decoded().unwrap().as_chunks::<3>().0.iter().all(|[r, g, b]| r == g && g == b);
+    }
     held
 }
 
@@ -710,9 +706,11 @@ fn check_said(s: &mut Session, p: &Value, job: &Value, sent: &super::color::Sent
 #[test]
 fn a_job_says_what_its_file_holds() {
     use super::color::{PageColors, Pictures, print_sent_colors};
-    use designcraft_color::cms::{COATED_FOGRA39, Cms, ColorSettings, DocProfile, Intent, SRGB};
+    use designcraft_color::cms::{COATED_FOGRA39, Cms, ColorSettings, DocProfile, GENERIC_CMYK, Intent, SRGB};
     use designcraft_color::{Color, Swatch};
-    let (rgb, ink) = ([0.9, 0.2, 0.1], [0.6, 0.3, 0.1, 0.05]);
+    // A colour every profile can print: how one it can't is brought in differs between a profile's table, which the file is
+    // converted with, and the press model behind it, which `inks` asks.
+    let (rgb, ink) = ([0.6, 0.4, 0.3], [0.6, 0.3, 0.1, 0.05]);
     let mut s = Session::new();
     s.execute("file.new", &json!({"width": 100, "height": 100, "pages": 1})).unwrap();
     s.edit(|d, _| {
@@ -758,6 +756,9 @@ fn a_job_says_what_its_file_holds() {
             "cmyk" => !output.is_null() || standard == "a2b" || bitmap,
             _ => false,
         };
+        // PDF/X-1a names its CMYK in an ICC v2 profile, which the generic one isn't.
+        let cmyk = if output["destination"] == other { other } else { own_cmyk };
+        let refused = refused || (standard == "x1a" && cmyk == GENERIC_CMYK);
         assert_eq!(job.is_err(), refused, "{p}: {job:?}");
         let Ok(job) = job else { continue };
         printed += 1;
@@ -768,12 +769,13 @@ fn a_job_says_what_its_file_holds() {
         let what = format!("{p}: {sent:?}, {} RGB and {:?} CMYK fills, pictures {:?}", held.rgb.len(), held.cmyk, held.pictures);
         match (sent.pictures, &sent.pages) {
             (Some(pictures), _) => {
-                let (space, id, profile) = match pictures {
-                    Pictures::Gray => ("DeviceGray", "grayPictures", Value::Null),
-                    Pictures::Rgb => ("DeviceRGB", "rgbPictures", json!(SRGB)),
+                // Grey pages are written as RGB pictures of neutral pixels.
+                let (neutral, id, profile) = match pictures {
+                    Pictures::Gray => (true, "grayPictures", Value::Null),
+                    Pictures::Rgb => (false, "rgbPictures", json!(SRGB)),
                     other => panic!("{what}: no job here is made from plates, {other:?}"),
                 };
-                assert!(held.rgb.is_empty() && held.cmyk.is_empty() && held.pictures == [space], "{what}");
+                assert!(held.rgb.is_empty() && held.cmyk.is_empty() && held.pictures == ["DeviceRGB"] && held.neutral == neutral, "{what}");
                 assert_eq!((&said["writtenAs"], &said["destination"]), (&json!(id), &profile), "{what}");
             }
             (None, pages) => {
@@ -793,7 +795,9 @@ fn a_job_says_what_its_file_holds() {
                         // PDF/X-1a without a conversion of its own reads the document's RGB numbers as sRGB.
                         let from = if name == designcraft_pdf::DOCUMENT_CMYK && mode != "cmyk" { SRGB } else { own_rgb };
                         assert!(held.rgb.is_empty() && held.cmyk.len() >= 2, "{what}");
-                        assert!(nearest(&held.cmyk, inks(into, from)) < nearest(&held.cmyk, inks(not, from)), "the inks of {into}: {what}");
+                        let (expected, others) = (inks(into, from), inks(not, from));
+                        let near = nearest(&held.cmyk, expected);
+                        assert!(near < 0.03 && near < nearest(&held.cmyk, others), "{expected:?} of {into}, not {others:?}: {what}");
                         let kept = holds(&held.cmyk, &ink, 0.01);
                         assert_eq!(kept, into == own_cmyk || sent.preserved == Some("CMYK"), "{what}");
                         assert_eq!((&said["writtenAs"], &said["destination"]), (&json!("cmyk"), &json!(into)), "{what}");
@@ -804,7 +808,7 @@ fn a_job_says_what_its_file_holds() {
 
         check_said(&mut s, &p, &job, &sent, &what);
     }
-    assert!(printed > 100, "most combinations print: {printed}");
+    assert!(printed >= 80, "many combinations print: {printed}");
 }
 
 /// Without colour settings a job sends the file Export PDF writes with the same settings, byte for byte.
