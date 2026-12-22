@@ -196,7 +196,7 @@ pub fn refuses_text(doc: &Document, id: ItemId) -> Option<&'static str> {
     match &it.content {
         Content::Text(t) => (!doc.story(t.story).is_some_and(|s| s.text.is_empty())).then_some("this frame already holds text"),
         Content::Unassigned if it.path.encloses_area() => None,
-        Content::Graphic(_) => Some("the frame is a graphic frame"),
+        Content::Graphic(_) => Some("this frame holds a graphic"),
         _ => Some("this object can't hold text"),
     }
 }

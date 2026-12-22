@@ -79,6 +79,9 @@ fn text_goes_only_into_empty_open_frames_and_starts_at_the_head_of_their_thread(
     s.execute("text.thread", &json!({"from": a, "to": b})).unwrap();
     let filled = frame(&mut s, json!({"rect": [200, 50, 300, 90], "content": "text", "text": "Taken", "caret": false}));
     let graphic = frame(&mut s, json!({"rect": [200, 100, 300, 140], "content": "graphic"}));
+    let picture = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#;
+    let picture = designcraft_engine::cmd::base64_encode(picture.as_bytes());
+    s.execute("file.place", &json!({"base64": picture, "name": "picture.svg", "frame": graphic})).unwrap();
     let locked = frame(&mut s, json!({"rect": [200, 150, 300, 190], "content": "text", "caret": false}));
     s.execute("object.lock", &json!({"ids": [locked]})).unwrap();
 
@@ -86,12 +89,12 @@ fn text_goes_only_into_empty_open_frames_and_starts_at_the_head_of_their_thread(
     let (before, count) = (doc(&s), steps(&s));
     for (drop, why) in [
         (json!({"frame": filled}), "already holds text"),
-        (json!({"frame": graphic}), "is a graphic frame"),
+        (json!({"frame": graphic}), "holds a graphic"),
         (json!({"frame": locked}), "is locked"),
         (json!({"frame": 999_999}), "no such frame"),
         (json!({"frame": a, "flow": "sideways"}), "unknown flow"),
         (json!({"frame": a, "flow": "fixed", "autoflow": true}), "autoflow and flow disagree"),
-        (json!({"x": 10, "y": 10, "spread": 99}), ""),
+        (json!({"x": 10, "y": 10, "spread": 99}), "no such spread"),
     ] {
         let e = s.execute("place.drop", &drop).unwrap_err().to_string();
         assert!(e.contains(why), "{drop}: {e}");

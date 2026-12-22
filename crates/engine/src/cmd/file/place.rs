@@ -1536,8 +1536,10 @@ pub(super) mod image_place_tests {
         assert_eq!(d.story(tf.story).unwrap().text, "First file");
         s.execute("edit.undo", &json!({})).unwrap();
         assert!(s.doc().unwrap().doc.item(text_id).is_none(), "grid undoes atomically");
+        assert_eq!(loaded_names(&s), ["a.txt", "b.txt", "c.txt"], "the text goes back in the cursor, the image doesn't");
 
         // Skip drops one text item; cancel clears the rest without creating frames.
+        s.execute("place.skip", &json!({})).unwrap();
         s.execute("place.skip", &json!({})).unwrap();
         assert_eq!(loaded_names(&s), ["c.txt"]);
         // Cycling backward on a single loaded item keeps it loaded.

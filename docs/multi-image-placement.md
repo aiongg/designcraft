@@ -60,7 +60,7 @@ Text files (`.txt`, `.docx`, `.rtf`, `.md`) and spreadsheets (`.xlsx`, `.xls`, `
 - The cursor displays a preview card with a text badge, the opening snippet of the text, and the remaining item count `(N)` when multiple items are queued.
 - Clicking empty canvas makes a text frame as wide as the column there, down to the bottom margin; dragging draws a text frame with live `W:` / `H:` dimensions and snaps.
 - Clicking an empty frame places the text in it. In a thread of empty frames the text starts in the first frame. Clicking an empty text frame of the parent page, or its primary text frame, overrides that frame on the page and fills it.
-- A frame that already holds text, a graphic frame, a locked or hidden frame and a table cell take no loaded text: the cursor shows that, and the text stays loaded.
+- A frame that already holds text or a graphic, a locked or hidden frame and a table cell take no loaded text: the cursor shows that, and the text stays loaded.
 - The keys held at the click, or at the end of the drag, choose how the text flows:
   - none: one frame.
   - Alt (Option on macOS): one frame, and the cursor loads again with the rest of the text. The next frame joins the same thread.
