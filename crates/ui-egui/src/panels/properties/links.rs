@@ -479,8 +479,36 @@ pub fn info_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
 }
 
 /// The Info panel's lines: the selection's position, size, fill and stroke, or the document's page, story and item
-/// counts (none without a document).
+/// counts (none without a document), and with the cursor in text the counts of its story or of the selected text.
 fn info_lines(app: &mut DesignApp) -> Vec<String> {
+    let mut lines = object_lines(app);
+    lines.extend(text_lines(app));
+    lines
+}
+
+/// The characters, words, lines, paragraphs and overset characters of the selected text, or with a caret of its story,
+/// and the caret's position. Counted when the document or the selection changes.
+fn text_lines(app: &mut DesignApp) -> Vec<String> {
+    let Some((doc, sel)) = app.session.active().and_then(|st| Some((st.doc.clone(), st.selection.text?))) else {
+        app.text_counts = None;
+        return Vec::new();
+    };
+    let kept = app.text_counts.as_ref().is_some_and(|(of, at, _)| std::sync::Arc::ptr_eq(of, &doc) && *at == sel);
+    if !kept {
+        app.text_counts = app.session.story_counts(sel.story, sel.cell, Some(sel.range())).map(|counts| (doc, sel, counts));
+    }
+    let Some((_, _, counts)) = &app.text_counts else { return Vec::new() };
+    let line = |label: &str, n: usize| format!("{}: {n}", crate::i18n::tr(&app.ui.language, label));
+    let mut lines =
+        vec![line("Characters", counts.characters), line("Words", counts.words), line("Lines", counts.lines), line("Paragraphs", counts.paragraphs)];
+    lines.extend(counts.position.map(|at| line("Position", at)));
+    if counts.overset_characters > 0 {
+        lines.push(line("Overset", counts.overset_characters));
+    }
+    lines
+}
+
+fn object_lines(app: &mut DesignApp) -> Vec<String> {
     let u = units(app);
     match sel_info(app) {
         Some(i) => {

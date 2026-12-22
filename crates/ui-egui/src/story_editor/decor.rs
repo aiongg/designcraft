@@ -129,9 +129,7 @@ pub(super) fn decorate(cx: &DecorCx<'_>) -> Vec<Decoration> {
 /// The replacements `decorations` make in the text over `range`, counted from its start.
 pub(super) fn substitutes(decorations: &[Decoration], range: &Range<usize>) -> Vec<Substitute> {
     let atom = |d: &Decoration| match &d.kind {
-        DecorKind::Atom { shown, .. } => {
-            Some(Substitute { story: d.story.start - range.start..d.story.end - range.start, shown: shown.clone() })
-        }
+        DecorKind::Atom { shown, .. } => Some(Substitute { story: d.story.start - range.start..d.story.end - range.start, shown: shown.clone() }),
         DecorKind::Mark { .. } => None,
     };
     decorations.iter().filter(|d| d.story.start >= range.start && d.story.end <= range.end).filter_map(atom).collect()

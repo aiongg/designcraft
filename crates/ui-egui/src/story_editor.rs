@@ -2,10 +2,12 @@
 //! style in the left column, the depth ruler beside it and the overset point marked. Edits are
 //! applied as minimal range replacements, so formatting around them is kept.
 //!
-//! The editor is a float-only panel of the dock (`dock::FLOATING_PANELS`): a floating window that takes no other
-//! panel.
+//! Each window of the editor is a float-only panel of the dock (`dock::FLOATING_PANELS`): a floating window that takes
+//! no other panel ([`windows`]). A field shows its text with markers and other content drawn as labels: [`decor`] says
+//! what is drawn, and [`display`] maps between the text shown and the story's. The selection of the field that has the
+//! focus is the document's text selection, so the commands that act on that work in the editor.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
 use egui::pos2;
@@ -13,13 +15,14 @@ use serde_json::json;
 
 use craft_ui_widgets::contract::{Politeness, announce};
 use designcraft_compose::ComposedStory;
-use designcraft_doc::{CellAddr, Document, MAX_TABLE_NESTING, Story, StoryId, Table};
+use designcraft_compose::vars::{RunningIndex, has_running, page_of};
+use designcraft_doc::{CellAddr, Document, MAX_TABLE_NESTING, Story, StoryId, Table, TextDirection};
 
 use crate::DesignApp;
 use crate::theme::Tokens;
 
-/// The editor's panel id in the dock.
-pub const PANEL: &str = "storyEditor";
+/// The dock panel of the editor's first window.
+pub const PANEL: &str = windows::PANELS[0];
 /// Width of the style name column before its bar is dragged, in screen points.
 pub const STYLE_COLUMN_WIDTH: f32 = 130.0;
 /// Narrowest and widest the style name column can be dragged, in screen points.
@@ -55,6 +58,24 @@ const FOCUS_PASSES: u8 = 60;
 const CHUNK_CELLS: usize = 64;
 
 mod blocks;
+mod decor;
+mod display;
+mod field_keys;
+mod look;
+mod windows;
+
+use decor::{AtomLook, DecorCx, DecorKind, Decoration, Variables};
+use display::{Display, DisplayOptions, Side, edit_at};
+pub(crate) use field_keys::install;
+pub(crate) use look::{Caret, Theme};
+pub use windows::{EditorWindow, visible, window_items};
+pub(crate) use windows::{
+    PANELS, SIZE, edit_in_layout_command, footnotes_command, has_focus, is_focused, is_panel, new_window_command, open_command, title, typing,
+    window_command,
+};
+
+/// How far an expanded footnote's text is indented from its header, in screen points.
+const NOTE_INDENT: f32 = 24.0;
 
 /// The order a table block lists its cells in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -113,14 +134,18 @@ fn arranged(table: &Table, arrange: Arrange) -> Vec<(usize, usize)> {
 }
 
 /// A focus stop of the editor's body. The stops follow the blocks: a text block, a table's header row, its cells' text
-/// blocks (and the stops of the tables nested in them) while it is expanded, the next text block.
+/// blocks (and the stops of the tables nested in them) while it is expanded, an expanded footnote's header row and its
+/// text, the next text block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stop {
     /// The text block counted from 0.
     Text(usize),
     /// The header row of a table.
     Header(u64),
-    /// A text block of a table cell's text, counted from 0: one for a cell without nested tables.
+    /// The header row of an expanded footnote.
+    Note(u64),
+    /// A text block of a table cell's text, counted from 0: one for a cell without nested tables. A footnote's address
+    /// names its text, one block.
     Cell(CellAddr, usize),
 }
 
@@ -129,7 +154,7 @@ enum Stop {
 enum CaretAt {
     Start,
     End,
-    /// A byte of the field's text, moved back to a character boundary inside it.
+    /// A byte of the text the field's block covers, moved back to a character boundary inside it.
     At(usize),
 }
 
@@ -141,11 +166,25 @@ struct PendingFocus {
     stop: Stop,
     /// Where the caret goes; `None` for a header row.
     caret: Option<CaretAt>,
+    /// The other end of the selection, in bytes of the text the field's block covers; `None` for a caret.
+    anchor: Option<usize>,
     reveal: Reveal,
     passes: u8,
     /// The stop took the focus once. The move asks one pass more: a window that first appears in the pass the stop
     /// took the focus moves it to its first control after the body asked.
     settled: bool,
+}
+
+impl PendingFocus {
+    fn new(target: Target, stop: Stop, caret: Option<CaretAt>, reveal: Reveal) -> PendingFocus {
+        PendingFocus { target, stop, caret, anchor: None, reveal, passes: FOCUS_PASSES, settled: false }
+    }
+
+    /// A move to `stop` that selects its text from `ends.0` to the caret at `ends.1`.
+    fn selecting(target: Target, stop: Stop, ends: (usize, usize), reveal: Reveal) -> PendingFocus {
+        let (anchor, focus) = ends;
+        PendingFocus { anchor: (anchor != focus).then_some(anchor), ..PendingFocus::new(target, stop, Some(CaretAt::At(focus)), reveal) }
+    }
 }
 
 /// How a focus move brings a stop inside a table cell into view. The places it glides the scroll container to are
@@ -186,17 +225,68 @@ struct FocusedStop {
     fallback: Fallback,
 }
 
-/// The Story Editor's view state on the app.
+/// The view state the editor's windows share.
 #[derive(Default)]
 pub struct EditorView {
     /// Each table block's view, by document uid, story and table id.
     pub tables: HashMap<(u64, StoryId, u64), TableView>,
+    /// The uid and revision of each open document when `tables` was last pruned.
+    pruned: Vec<(u64, u64)>,
+    /// How many windows were opened since the app started: the number of the last.
+    opened: u32,
+}
+
+/// A selection in the editor's story: the cell or footnote whose text it is in, its anchor and its focus.
+type Selected = (Option<CellAddr>, usize, usize);
+
+/// The view state of one window.
+#[derive(Default)]
+struct WindowView {
     focus: Option<PendingFocus>,
     focused: Option<FocusedStop>,
     /// The cell orders of the editor's tables, kept while their document does not change.
     orders: Option<CellOrders>,
-    /// The uid and revision of each open document when `tables` was last pruned.
-    pruned: Vec<(u64, u64)>,
+    /// The decorations of the story's text, kept while its document does not change.
+    decor: Option<Arc<KeptDecor>>,
+    /// The focus is in a field whose selection is the document's.
+    mirrors: bool,
+    /// The document's selection in the story as the last pass left it: another one was made elsewhere.
+    document: Option<Selected>,
+    /// The field's selection as the last pass left it: another one was made in the field.
+    own: Option<Selected>,
+    /// The document's selection was just taken over ([`WindowView::adopt`]).
+    adopted: bool,
+    /// The shown caret of the focused field in the last pass, for the way an arrow key was going.
+    caret: Option<(Stop, usize)>,
+    /// Text of the story runs right to left, so paragraph marks need room on both sides; with whether a paragraph had
+    /// that direction when it was worked out.
+    both_sides: Option<(bool, bool)>,
+    /// The words and characters of the selection, for the document and selection they were counted from.
+    selected: Option<(Arc<Document>, Selected, (usize, usize))>,
+}
+
+impl WindowView {
+    /// The body stops running: nothing holds the focus and no move waits.
+    fn leave(&mut self) {
+        (self.focus, self.focused, self.mirrors, self.own, self.caret) = (None, None, false, None, None);
+    }
+
+    /// The field's selection is, or is about to be, the document's selection `selection`.
+    fn adopt(&mut self, selection: Option<Selected>) {
+        (self.document, self.own, self.adopted) = (selection, selection, true);
+    }
+}
+
+/// The decorations of the editor's story, worked out from one state of the document.
+struct KeptDecor {
+    doc: Arc<Document>,
+    story: StoryId,
+    lang: String,
+    found: Vec<Decoration>,
+    /// A paragraph has the right-to-left direction.
+    marked: bool,
+    /// What running headers show, while a variable of the story is one.
+    running: Option<Arc<RunningIndex>>,
 }
 
 /// The owning cells of the editor's tables in the order each lists them, worked out at one revision of the document.
@@ -214,13 +304,18 @@ struct Memo {
     orders: HashMap<u64, (Arrange, Arc<[CellSpot]>)>,
 }
 
-/// Sets the view of table `table` (a table of the editor's story or of one of its cells): whether its block is expanded
+/// Sets the view of table `table` (a table of the story in a shown window, the focused one first, or of one of its
+/// cells): whether its block is expanded
 /// and the order it lists its cells in, each when given. Returns the view, also when neither is given. A table nested
 /// deeper than the editor shows the cells of stays collapsed.
 pub fn set_table_view(app: &mut DesignApp, table: u64, expanded: Option<bool>, arrange: Option<Arrange>) -> Result<TableView, String> {
-    let target = app.story_editor.filter(|_| visible(app)).ok_or("the Story Editor is not open")?;
+    let windows = windows::windows_showing(app);
+    let targets = windows.iter().filter_map(|&k| Some(app.story_editors.get(k)?.target));
     let missing = || format!("no table {table} in the story in the Story Editor");
-    let story = app.session.active().and_then(|st| st.doc.story(target.story)).ok_or_else(missing)?;
+    let st = app.session.active().ok_or("the Story Editor is not open")?;
+    let holds = |t: &Target| st.doc.story(t.story).is_some_and(|story| story.find_table(table).is_some());
+    let target = targets.clone().find(holds).or_else(|| targets.clone().next()).ok_or("the Story Editor is not open")?;
+    let story = st.doc.story(target.story).ok_or_else(missing)?;
     let found = story.find_table(table).ok_or_else(missing)?;
     let depth = blocks::table_path(story, table).ok_or_else(missing)?.len() + 1;
     let view = app.story_editor_view.tables.entry((target.doc, target.story, table)).or_insert_with(|| TableView::of(found));
@@ -252,7 +347,7 @@ pub fn table_command(app: &mut DesignApp, p: &serde_json::Value) -> Result<serde
     };
     let before = set_table_view(app, table, None, None)?;
     let after = set_table_view(app, table, expanded, arrange)?;
-    let on_header = app.story_editor_view.focused.is_some_and(|f| Some(f.target) == app.story_editor && f.stop == Stop::Header(table));
+    let on_header = app.story_editors.iter().any(|w| w.view.focused.is_some_and(|f| f.target == w.target && f.stop == Stop::Header(table)));
     let mut news = Vec::new();
     if after.arrange != before.arrange {
         news.push(match after.arrange {
@@ -271,26 +366,26 @@ pub fn table_command(app: &mut DesignApp, p: &serde_json::Value) -> Result<serde
     Ok(json!({"table": table, "expanded": after.expanded, "arrange": after.arrange.name()}))
 }
 
-/// Opens table cell `cell` of the editor's story (in its text or nested in a cell) in the editor: the blocks of its
-/// table and of the tables around it expand, the editor scrolls to the cell, and the cell's text block that holds byte
-/// `caret` of the cell's text takes the focus with the caret there. A position a merged cell covers names that cell.
-pub fn reveal_cell(app: &mut DesignApp, cell: CellAddr, caret: usize) {
-    let Some(target) = app.story_editor else { return };
-    let Some(st) = app.session.active().filter(|st| st.uid == target.doc) else { return };
-    let Some(story) = st.doc.story(target.story) else { return };
+/// The focus move that opens table cell `cell` of story `target` (in its text or nested in a cell) in the editor: the
+/// blocks of its table and of the tables around it expand, the editor scrolls to the cell, and the cell's text block
+/// that holds byte `focus` of the cell's text takes the focus with the caret there and the text from `anchor` selected.
+/// A position a merged cell covers names that cell. `None` when the editor does not show the cell.
+fn cell_stop(app: &mut DesignApp, target: Target, cell: CellAddr, anchor: usize, focus: usize) -> Option<PendingFocus> {
+    let st = app.session.active().filter(|st| st.uid == target.doc)?;
+    let story = st.doc.story(target.story)?;
     // The editor shows the cells of tables nested down to MAX_TABLE_NESTING levels.
-    let Some(path) = blocks::table_path(story, cell.table).filter(|path| path.len() < MAX_TABLE_NESTING) else { return };
-    let Some(table) = story.find_table(cell.table) else { return };
+    let path = blocks::table_path(story, cell.table).filter(|path| path.len() < MAX_TABLE_NESTING)?;
+    let table = story.find_table(cell.table)?;
     if cell.col >= table.ncols() {
-        return;
+        return None;
     }
-    let Some(&(row, col)) = table.owners().get(cell.row * table.ncols() + cell.col) else { return };
-    let Some(text) = table.cell(row, col).map(|c| &c.text) else { return };
+    let &(row, col) = table.owners().get(cell.row * table.ncols() + cell.col)?;
+    let text = table.cell(row, col).map(|c| &c.text)?;
     // The last text block that starts at or before the caret.
-    let mut place = (0, 0);
+    let mut place = (0, 0, 0);
     for (block, range) in blocks::text_ranges(text).enumerate() {
-        if range.start <= caret {
-            place = (block, caret - range.start);
+        if range.start <= focus {
+            place = (block, anchor.clamp(range.start, range.end) - range.start, focus - range.start);
         }
     }
     // Each table on the way expands, so only the default arrangement is taken from a new entry.
@@ -298,12 +393,11 @@ pub fn reveal_cell(app: &mut DesignApp, cell: CellAddr, caret: usize) {
         app.story_editor_view.tables.entry((target.doc, target.story, id)).or_default().expanded = true;
     }
     let stop = Stop::Cell(CellAddr { table: cell.table, row, col }, place.0);
-    app.story_editor_view.focus =
-        Some(PendingFocus { target, stop, caret: Some(CaretAt::At(place.1)), reveal: Reveal::To(0), passes: FOCUS_PASSES, settled: false });
+    Some(PendingFocus::selecting(target, stop, (place.1, place.2), Reveal::To(0)))
 }
 
-/// The story open in the Story Editor. Story ids are counted per document, so the editor is bound
-/// to the document the story belongs to.
+/// The story a window shows. Story ids are counted per document, so the window is bound to the document the story
+/// belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {
     /// [`designcraft_engine::DocState::uid`] of the story's document.
@@ -311,20 +405,7 @@ pub struct Target {
     pub story: StoryId,
 }
 
-/// The editor is open and its document is the active one.
-pub fn visible(app: &DesignApp) -> bool {
-    app.story_editor.is_some_and(|t| app.session.active().is_some_and(|st| st.uid == t.doc))
-}
-
-/// The editor's title while it shows a story: its name and the story's word count.
-pub fn title(app: &DesignApp) -> Option<String> {
-    let target = app.story_editor?;
-    let story = app.session.active().filter(|st| st.uid == target.doc)?.doc.story(target.story)?;
-    let words = story.text.split_whitespace().count().to_string();
-    Some(crate::i18n::tr(&app.ui.language, "Story Editor — {count} words").replace("{count}", &words))
-}
-
-/// How the editor shows every field this frame: the View menu's settings.
+/// How the editor shows every field this frame: the View menu's settings and Preferences › Story Editor Display.
 struct View {
     unit: designcraft_geom::Unit,
     /// The style name column's width, while it shows.
@@ -336,20 +417,40 @@ struct View {
     /// View › Story Editor › Show Paragraph Break Marks: a ¶ after each paragraph's last row, as Type › Show Hidden
     /// Characters marks paragraph ends on the canvas.
     marks: bool,
+    /// Paragraph marks keep room on the left too: text of the story runs right to left. It is worked out when the
+    /// window opens and when a paragraph's direction changes, not from what is typed, so that typing never moves the
+    /// text (issue 3531).
+    both_sides: bool,
+    /// A paragraph of the story has the right-to-left direction.
+    marked: bool,
+    theme: Theme,
+    caret: Caret,
+    /// The caret blinks.
+    blink: bool,
 }
 
-/// One text field of the editor: a text block of the story, or of the text of a table cell.
+impl View {
+    /// The colours the editor is painted in.
+    fn tokens(&self, ctx: &egui::Context) -> Tokens {
+        self.theme.tokens().unwrap_or_else(|| Tokens::get(ctx))
+    }
+}
+
+/// One text field of the editor: a text block of the story, or of the text of a table cell or footnote.
 struct Field {
-    /// The cell whose text it shows; `None` for the story's own text.
+    /// The cell or footnote whose text it shows; `None` for the story's own text.
     cell: Option<CellAddr>,
     /// The bytes of the story's (or the cell's) text it shows.
     range: std::ops::Range<usize>,
-    text: String,
+    /// The text it shows and how that maps to the story's. Every offset below counts in it.
+    display: Display,
+    /// What is drawn in it.
+    decor: Vec<Drawn>,
     /// The style name of each paragraph it lays out, in the interface language.
     styles: Vec<String>,
-    /// The first byte of `text` that does not fit.
+    /// The first byte that does not fit.
     overset: Option<usize>,
-    /// The depth ruler's values, as bytes of `text`, while the ruler shows beside it.
+    /// The depth ruler's values, while the ruler shows beside it.
     depths: Option<Vec<(usize, f64)>>,
     /// Its accessible name: `Story Editor` for the story's text, a cell's label line for a cell's, followed by
     /// `, after table {number}` in a text block after a table.
@@ -360,6 +461,25 @@ struct Field {
     indent: f32,
     /// It refuses edits: a nested cell that `Document::text_story` does not resolve.
     read_only: bool,
+}
+
+/// A decoration in a field's shown text.
+#[derive(Clone, Debug, PartialEq)]
+struct Drawn {
+    shown: std::ops::Range<usize>,
+    kind: DecorKind,
+    tip: Option<String>,
+    name: Option<String>,
+    note: Option<u64>,
+}
+
+/// An expanded footnote, as the editor lists it.
+struct NoteItem {
+    id: u64,
+    /// `Footnote {n}`, its number as the page shows it.
+    header: String,
+    field: Field,
+    fallback: Fallback,
 }
 
 /// A cell of a table block.
@@ -401,6 +521,8 @@ struct TableItem {
     deep: bool,
     /// `Document::text_story` resolves its cells, so they can be edited.
     editable: bool,
+    /// The page the table's anchor is on, for the variables in its cells.
+    page: Option<usize>,
     fallback: Fallback,
 }
 
@@ -420,20 +542,65 @@ impl TableItem {
 enum Item {
     Text(Field),
     Table(TableItem),
+    Note(NoteItem),
 }
 
-/// What building the editor's blocks reads: the interface language, the document and story, the table views and cell
-/// orders of the editor's story, and what the pass worked out so far.
+/// What building the editor's blocks reads: the interface language, the document and story, its composition and
+/// decorations, which footnotes are expanded, the table views and cell orders of the editor's story, and what the pass
+/// worked out so far.
 struct Lister<'a> {
     lang: &'a str,
     doc: &'a Document,
     sid: StoryId,
+    cs: &'a ComposedStory,
+    decor: &'a [Decoration],
+    variables: &'a Variables,
+    notes: &'a Notes,
+    options: DisplayOptions,
     views: &'a HashMap<u64, TableView>,
     orders: &'a HashMap<u64, (Arrange, Arc<[CellSpot]>)>,
     memo: &'a std::cell::Cell<Memo>,
 }
 
+/// Which footnotes a window shows expanded: the setting for every window, and what this one shows otherwise.
+#[derive(Clone, Default)]
+struct Notes {
+    all: bool,
+    own: BTreeMap<u64, bool>,
+}
+
+impl Notes {
+    fn expanded(&self, id: u64) -> bool {
+        self.own.get(&id).copied().unwrap_or(self.all)
+    }
+}
+
 impl Lister<'_> {
+    /// The blocks of `story`: with the expanded footnotes when it is the editor's story, whose footnotes alone open.
+    fn blocks(&self, story: &Story, own: bool) -> Vec<blocks::Block> {
+        if own { blocks::blocks_with(story, &|id| self.notes.expanded(id)) } else { blocks::blocks(story) }
+    }
+
+    /// The decorations of the text `story` of cell or footnote `cell`, which is on page `page`.
+    fn decorations(&self, story: &Story, cell: CellAddr, page: Option<usize>) -> Vec<Decoration> {
+        let cx = DecorCx {
+            doc: self.doc,
+            sid: self.sid,
+            cell: Some(cell),
+            text: story,
+            cs: Some(self.cs),
+            page,
+            lang: self.lang,
+            variables: self.variables,
+        };
+        decor::decorate(&cx)
+    }
+
+    /// The page byte `at` of the editor's story is on, when a variable could show it.
+    fn page_at(&self, at: usize) -> Option<usize> {
+        if self.doc.text_variables.is_empty() { None } else { page_of(self.doc, self.cs, at) }
+    }
+
     /// How the block of `table`, nested `depth` levels deep, shows it: collapsed past the deepest level shown. A table
     /// with no view yet takes its default, worked out once.
     fn view(&self, table: &Table, depth: usize) -> TableView {
@@ -486,18 +653,49 @@ struct HostText<'a> {
     depths: Option<&'a [(usize, f64)]>,
     /// The story's text block before the outermost table, and its length; `None` in the story itself.
     root: Option<(usize, usize)>,
+    /// The page it is on, for a cell.
+    page: Option<usize>,
 }
 
-/// The blocks of `h`, in text order: one text block for a text without tables.
+/// The blocks of `h`, in text order: one text block for a text without tables and expanded footnotes.
 fn list_blocks(l: &Lister, h: &HostText) -> Vec<Item> {
-    let split = blocks::blocks(h.story);
+    let split = l.blocks(h.story, h.cell.is_none());
     let last = split.len().saturating_sub(1);
+    let ranges: Vec<_> = split
+        .iter()
+        .filter_map(|block| match block {
+            blocks::Block::Text(range) => Some(range.clone()),
+            blocks::Block::Table { .. } | blocks::Block::Note { .. } => None,
+        })
+        .collect();
+    let own;
+    let decorations = match h.cell {
+        None => l.decor,
+        Some((addr, _)) => {
+            own = l.decorations(h.story, addr, h.page);
+            own.as_slice()
+        }
+    };
+    let mut found = decor::by_block(decorations, &ranges).into_iter();
+    // Each footnote with its reference's decoration, both in text order.
+    let mut notes = HashMap::new();
+    if split.iter().any(|block| matches!(block, blocks::Block::Note { .. })) {
+        notes.extend(decorations.iter().filter(|d| d.note.is_some()).zip(&h.story.notes).map(|(d, note)| (note.id, (d, &note.text))));
+    }
     let mut items = Vec::with_capacity(split.len());
     let (mut texts, mut tables, mut before_len) = (0usize, 0usize, 0usize);
+    let fallback = |texts: usize, before_len: usize| {
+        let block = texts.saturating_sub(1);
+        let before = match h.cell {
+            Some((addr, _)) => Stop::Cell(addr, block),
+            None => Stop::Text(block),
+        };
+        Fallback { before, at: before_len, root: h.root.unwrap_or((block, before_len)) }
+    };
     for (i, block) in split.iter().enumerate() {
         match block {
             blocks::Block::Text(range) => {
-                let mut field = text_block(l.lang, h.story, range, h.overset, h.depths, i == last);
+                let mut field = text_block(l, h, range, i == last, found.next().unwrap_or_default());
                 if let Some((addr, name)) = h.cell {
                     field.cell = Some(addr);
                     field.name = name.to_owned();
@@ -516,26 +714,52 @@ fn list_blocks(l: &Lister, h: &HostText) -> Vec<Item> {
                 before_len = range.len();
             }
             blocks::Block::Table { range, table, para } => {
-                let block = texts.saturating_sub(1);
-                let before = match h.cell {
-                    Some((addr, _)) => Stop::Cell(addr, block),
-                    None => Stop::Text(block),
-                };
-                let fallback = Fallback { before, at: before_len, root: h.root.unwrap_or((block, before_len)) };
-                items.push(Item::Table(table_item(l, h, range, (*table, *para), fallback)));
+                items.push(Item::Table(table_item(l, h, range, (*table, *para), fallback(texts, before_len))));
                 tables += 1;
+            }
+            blocks::Block::Note { id, .. } => {
+                if let Some(&(reference, text)) = notes.get(id) {
+                    items.push(Item::Note(note_item(l, *id, reference, text, fallback(texts, before_len))));
+                }
             }
         }
     }
     items
 }
 
-/// What the editor shows of its story this frame.
+/// The expanded footnote `id`: its header row, named as its reference is, and its text.
+fn note_item(l: &Lister, id: u64, reference: &Decoration, text: &Story, fallback: Fallback) -> NoteItem {
+    let header = reference.name.clone().unwrap_or_default();
+    let addr = CellAddr::footnote(id);
+    let page = l.page_at(reference.story.start);
+    let host = HostText {
+        story: text,
+        cell: Some((addr, &header)),
+        read_only: false,
+        depth: 1,
+        cs: None,
+        overset: None,
+        depths: None,
+        root: Some(fallback.root),
+        page,
+    };
+    let mut field = text_block(l, &host, &(0..text.text.len()), true, l.decorations(text, addr, page));
+    (field.cell, field.name, field.indent) = (Some(addr), header.clone(), NOTE_INDENT);
+    NoteItem { id, header, field, fallback }
+}
+
+/// What a window of the editor shows of its story this frame.
 struct Snapshot {
     target: Target,
+    /// The window's number.
+    window: u32,
     sid: StoryId,
     doc: Arc<Document>,
     lang: String,
+    cs: Arc<ComposedStory>,
+    decor: Arc<KeptDecor>,
+    variables: Variables,
+    notes: Notes,
     /// The table views of the editor's story, by table id.
     views: HashMap<u64, TableView>,
     /// The cell orders of the editor's tables kept at the document's revision, by table id.
@@ -549,25 +773,40 @@ struct Snapshot {
     /// The first byte of the story's text that does not fit its frames.
     overset: Option<usize>,
     view: View,
-    /// The story's blocks, in text order: one text block for a story without tables.
+    /// The words and characters of the story.
+    counts: (usize, usize),
+    /// The story's blocks, in text order: one text block for a story without tables and expanded footnotes.
     items: Vec<Item>,
 }
 
 impl Snapshot {
-    /// The story the editor is open on, while its document is the active one.
-    fn of(app: &DesignApp) -> Option<Snapshot> {
-        let target = app.story_editor?;
+    /// The story window `k` is open on, while its document is the active one.
+    fn of(app: &DesignApp, k: usize) -> Option<Snapshot> {
+        let window = app.story_editors.get(k)?;
+        let target = window.target;
         let st = app.session.active().filter(|st| st.uid == target.doc)?;
         let sid = target.story;
         let story = st.doc.story(sid)?;
         let cs = app.session.cache.get(&st.doc, sid, None);
         let lang = app.ui.language.as_str();
+        let kept = window.view.decor.as_ref().filter(|kept| kept.story == sid && kept.lang == lang && Arc::ptr_eq(&kept.doc, &st.doc));
+        let decor = kept.cloned().unwrap_or_else(|| Arc::new(KeptDecor::of(app, &st.doc, story, &cs)));
+        let both_sides = app.ui.story_editor_paragraph_marks
+            && match window.view.both_sides {
+                Some((before, both)) if before == decor.marked => both,
+                _ => decor.marked || reads_right_to_left(&story.text),
+            };
         let view = View {
             unit: st.doc.settings.vertical_units,
             style_width: app.ui.story_editor_style_column.then(|| style_column_width(app.ui.story_editor_style_width)),
             ruler: app.ui.story_editor_depth_ruler,
             size: app.ui.story_editor_size.clamp(8.0, 36.0),
             marks: app.ui.story_editor_paragraph_marks,
+            marked: decor.marked,
+            both_sides,
+            theme: Theme::named(&app.ui.story_editor_theme),
+            caret: Caret::named(&app.ui.story_editor_caret),
+            blink: app.ui.story_editor_caret_blink,
         };
         let views: HashMap<u64, TableView> = app
             .story_editor_view
@@ -576,34 +815,61 @@ impl Snapshot {
             .filter(|((doc, s, _), _)| *doc == target.doc && *s == sid)
             .map(|(&(_, _, table), &v)| (table, v))
             .collect();
-        let orders = match &app.story_editor_view.orders {
+        let orders = match &window.view.orders {
             Some(kept) if kept.target == target && kept.revision == st.revision => kept.tables.clone(),
             _ => HashMap::new(),
         };
         let memo = std::cell::Cell::new(Memo::default());
         let depths = view.ruler.then(|| line_depths(&cs));
-        let l = Lister { lang, doc: &st.doc, sid, views: &views, orders: &orders, memo: &memo };
-        let host =
-            HostText { story, cell: None, read_only: false, depth: 1, cs: Some(&*cs), overset: cs.overset_at, depths: depths.as_deref(), root: None };
-        let items = list_blocks(&l, &host);
-        Some(Snapshot {
+        let mut s = Snapshot {
             target,
+            window: window.n,
             sid,
             doc: st.doc.clone(),
             lang: lang.to_owned(),
+            variables: Variables::new(decor.running.clone()),
+            decor,
+            notes: Notes { all: app.ui.story_editor_footnotes, own: window.notes.clone() },
             views,
             orders,
             memo,
             revision: st.revision,
             text: story.text.clone(),
             overset: cs.overset_at,
+            cs: cs.clone(),
             view,
-            items,
-        })
+            counts: window.counts(),
+            items: Vec::new(),
+        };
+        let host = HostText {
+            story,
+            cell: None,
+            read_only: false,
+            depth: 1,
+            cs: Some(&*cs),
+            overset: cs.overset_at,
+            depths: depths.as_deref(),
+            root: None,
+            page: None,
+        };
+        s.items = list_blocks(&s.lister(), &host);
+        Some(s)
     }
 
     fn lister(&self) -> Lister<'_> {
-        Lister { lang: &self.lang, doc: &self.doc, sid: self.sid, views: &self.views, orders: &self.orders, memo: &self.memo }
+        Lister {
+            lang: &self.lang,
+            doc: &self.doc,
+            sid: self.sid,
+            cs: &self.cs,
+            decor: &self.decor.found,
+            variables: &self.variables,
+            notes: &self.notes,
+            options: DisplayOptions::default(),
+            views: &self.views,
+            orders: &self.orders,
+            memo: &self.memo,
+        }
     }
 
     /// The characters of the text after the overset point.
@@ -611,10 +877,27 @@ impl Snapshot {
         self.text[overset.min(self.text.len())..].chars().count()
     }
 
-    /// The story has tables, so its blocks are listed in a scroll container rather than as one text filling the panel.
-    fn has_tables(&self) -> bool {
-        self.items.iter().any(|item| matches!(item, Item::Table(_)))
+    /// The story is one text block, which fills the panel rather than being listed in a scroll container.
+    fn is_one_text(&self) -> bool {
+        matches!(self.items.as_slice(), [Item::Text(_)])
     }
+}
+
+impl KeptDecor {
+    fn of(app: &DesignApp, doc: &Arc<Document>, story: &Story, cs: &ComposedStory) -> KeptDecor {
+        let lang = app.ui.language.clone();
+        let running = has_running(doc, story).then(|| app.session.cache.running_index(doc));
+        let variables = Variables::new(running.clone());
+        let cx = DecorCx { doc, sid: story.id, cell: None, text: story, cs: Some(cs), page: None, lang: &lang, variables: &variables };
+        let found = decor::decorate(&cx);
+        let marked = story.paras.iter().any(|p| doc.styles.resolve_para(p).0.direction == TextDirection::RightToLeft);
+        KeptDecor { doc: doc.clone(), story: story.id, found, marked, running, lang }
+    }
+}
+
+/// A paragraph of `text` reads right to left by its letters.
+fn reads_right_to_left(text: &str) -> bool {
+    !text.is_ascii() && text.split('\n').any(|para| unicode_bidi::get_base_direction(para) == unicode_bidi::Direction::Rtl)
 }
 
 /// The style names of `story`'s paragraphs `paras`, in the interface language.
@@ -622,29 +905,51 @@ fn style_names(lang: &str, story: &Story, paras: std::ops::Range<usize>) -> Vec<
     story.paras.get(paras).unwrap_or_default().iter().map(|para| crate::i18n::style_name(lang, &para.style).to_owned()).collect()
 }
 
-/// The field of the text block over `range` of `story`: the overset point and the depth ruler's values that fall in it
-/// (in the last block, also those at the end of the story).
-fn text_block(
-    lang: &str,
-    story: &Story,
-    range: &std::ops::Range<usize>,
-    overset: Option<usize>,
-    depths: Option<&[(usize, f64)]>,
-    last: bool,
-) -> Field {
+/// The field of the text block over `range` of `h`: its text with `found`, the decorations that touch it, and the overset
+/// point and the depth ruler's values that fall in it (in the last block, also those at the end of the story).
+fn text_block(l: &Lister, h: &HostText, range: &std::ops::Range<usize>, last: bool, found: Vec<Decoration>) -> Field {
     let inside = |at: usize| range.contains(&at) || (last && at == range.end);
+    let display = Display::new(&h.story.text[range.clone()], decor::substitutes(&found, range), l.options);
+    let shown = |at: usize| display.to_shown(at.clamp(range.start, range.end) - range.start, Side::Before);
     Field {
         cell: None,
         range: range.clone(),
-        text: story.text[range.clone()].to_owned(),
-        styles: style_names(lang, story, blocks::label_paras(story, range)),
-        overset: overset.filter(|&at| inside(at)).map(|at| at - range.start),
-        depths: depths.map(|depths| depths.iter().filter(|(at, _)| inside(*at)).map(|&(at, depth)| (at - range.start, depth)).collect()),
-        name: crate::i18n::tr(lang, "Story Editor").to_owned(),
+        styles: style_names(l.lang, h.story, blocks::label_paras(h.story, range)),
+        overset: h.overset.filter(|&at| inside(at)).map(shown),
+        depths: h.depths.map(|depths| depths.iter().filter(|(at, _)| inside(*at)).map(|&(at, depth)| (shown(at), depth)).collect()),
+        decor: drawn(&display, range, found),
+        display,
+        name: crate::i18n::tr(l.lang, "Story Editor").to_owned(),
         caption: None,
         indent: 0.0,
         read_only: false,
     }
+}
+
+/// The decorations `found` in the text over `range` as they show in `display`, in the order they start there. One whose
+/// text the display does not replace, for another replacement covers it, is left out.
+fn drawn(display: &Display, range: &std::ops::Range<usize>, found: Vec<Decoration>) -> Vec<Drawn> {
+    // Several names can stand at one place of the text: they are told apart by their order.
+    let mut pieces: HashMap<std::ops::Range<usize>, VecDeque<std::ops::Range<usize>>> = HashMap::new();
+    for piece in &display.pieces {
+        pieces.entry(piece.story.clone()).or_default().push_back(piece.shown.clone());
+    }
+    let mut out: Vec<Drawn> = Vec::with_capacity(found.len());
+    for d in found {
+        let story = d.story.start.max(range.start) - range.start..d.story.end.clamp(range.start, range.end) - range.start;
+        let shown = match &d.kind {
+            DecorKind::Atom { .. } => match pieces.get_mut(&story).and_then(VecDeque::pop_front) {
+                Some(shown) => shown,
+                None => continue,
+            },
+            DecorKind::Mark { .. } => display.to_shown(story.start, Side::After)..display.to_shown(story.end, Side::Before),
+        };
+        if shown.start < shown.end {
+            out.push(Drawn { shown, kind: d.kind, tip: d.tip, name: d.name, note: d.note });
+        }
+    }
+    out.sort_by_key(|d| d.shown.start);
+    out
 }
 
 /// The table block of table `id`, anchored in paragraph `para` of `h`, covering `range` of it, shown as its view says.
@@ -667,6 +972,7 @@ fn table_item(l: &Lister, h: &HostText, range: &std::ops::Range<usize>, (id, par
         depth: h.depth,
         deep,
         editable: true,
+        page: if h.cell.is_none() { l.page_at(range.start) } else { h.page },
         fallback,
     };
     let Some(table) = h.story.tables.get(&id) else { return item };
@@ -715,6 +1021,7 @@ fn cell_item(l: &Lister, item: &TableItem, spot: CellSpot) -> Option<CellItem> {
         overset,
         depths: None,
         root: Some(item.fallback.root),
+        page: item.page,
     };
     Some(CellItem::Text(list_blocks(l, &host)))
 }
@@ -729,8 +1036,9 @@ fn stops(l: &Lister, story: &Story) -> Vec<Stop> {
 /// The stops of `story` (the editor's story, or the text of cell `cell`), whose tables are nested `depth` levels deep.
 fn text_stops(l: &Lister, story: &Story, cell: Option<CellAddr>, depth: usize, out: &mut Vec<Stop>) {
     let mut texts = 0;
-    for block in blocks::blocks(story) {
+    for block in l.blocks(story, cell.is_none()) {
         match block {
+            blocks::Block::Note { id, .. } => out.extend([Stop::Note(id), Stop::Cell(CellAddr::footnote(id), 0)]),
             blocks::Block::Text(_) => {
                 out.push(match cell {
                     Some(addr) => Stop::Cell(addr, texts),
@@ -781,11 +1089,14 @@ fn cell_label(lang: &str, name: blocks::CellName, overset: bool) -> String {
     label
 }
 
-/// An edit in one field: the field's cell and range, and the edit as bytes of the field's text.
+/// An edit in one field: the field's cell and range, and the edit as bytes of the text the field's block covers.
 struct FieldEdit {
     cell: Option<CellAddr>,
     range: std::ops::Range<usize>,
     edit: (usize, usize, String),
+    /// The shown text changes by more than what was typed or deleted: a marker went whole, or a tab shows as an indent.
+    /// The field's caret is then put where the edit ended.
+    replaced: bool,
 }
 
 /// What the person did in the editor this frame.
@@ -813,15 +1124,36 @@ struct Changes {
     revealed: usize,
     /// The pass asked for a glide to the pending focus move's own cell.
     reached: bool,
+    /// The selection of the focused field, in its story's text.
+    selection: Option<Selected>,
+    /// The shown caret of the focused field.
+    caret: Option<(Stop, usize)>,
+    /// The footnote whose reference is what the field has selected: Enter opens or closes it.
+    chosen_note: Option<u64>,
+    /// The footnote whose reference or header row was clicked, or whose header row a key closed.
+    note: Option<u64>,
+    /// The place of the text a double click was at, to select its word.
+    word: Option<(Option<CellAddr>, usize)>,
+    /// The selection was made across blocks and stops at this one's edge.
+    stopped: bool,
 }
 
-/// Applies `changes` to the editor's story: the column width, the table views and the focus moves, then the text edit.
-/// A text block's edit is shifted to its story's (or cell's) text, with the returns that keep tables in paragraphs of
-/// their own.
-fn apply(app: &mut DesignApp, s: &Snapshot, changes: Changes) {
-    let Changes { edit, width, expand, arrange, cross, refocus, focused, arrived, unshown, revealed, reached } = changes;
+/// Applies `changes` to the story of window `k`: the column width, the table and footnote views and the focus moves,
+/// then the text edit or the selection. A text block's edit is shifted to its story's (or cell's) text, with the returns
+/// that keep tables in paragraphs of their own.
+fn apply(app: &mut DesignApp, k: usize, s: &Snapshot, changes: Changes) {
+    let Changes { edit, width, expand, arrange, cross, refocus, focused, arrived, unshown, revealed, reached, .. } = changes;
+    let had_focus = app.story_editors.get(k).is_some_and(|w| w.view.focused.is_some());
     // The focus first: `app.storyEditorTable` announces a change made away from the table's header row.
-    app.story_editor_view.focused = focused.map(|(stop, fallback)| FocusedStop { target: s.target, stop, fallback });
+    if let Some(window) = app.story_editors.get_mut(k) {
+        window.view.focused = focused.map(|(stop, fallback)| FocusedStop { target: s.target, stop, fallback });
+        window.view.mirrors = changes.selection.is_some();
+        window.view.caret = changes.caret;
+        window.view.both_sides = s.view.marks.then(|| (window.view.both_sides, s.view.both_sides)).map(|(kept, both)| {
+            // The choice stands until a paragraph's direction makes another one.
+            kept.filter(|&(before, _)| before == s.view.marked).unwrap_or((s.view.marked, both))
+        });
+    }
     if let Some(w) = width {
         let _ = app.run("view.storyEditorStyleColumn", json!({"width": w}));
     }
@@ -831,20 +1163,126 @@ fn apply(app: &mut DesignApp, s: &Snapshot, changes: Changes) {
     if let Some((table, arrange)) = arrange {
         let _ = app.run("app.storyEditorTable", json!({"table": table, "arrange": arrange.name()}));
     }
-    move_focus(&mut app.story_editor_view, s, cross, (arrived, unshown), (revealed, reached));
-    if let Some(stop) = refocus {
-        app.story_editor_view.focus =
-            Some(PendingFocus { target: s.target, stop, caret: None, reveal: Reveal::Unasked, passes: FOCUS_PASSES, settled: false });
+    if let Some(window) = app.story_editors.get_mut(k) {
+        move_focus(&mut window.view, s, cross, (arrived, unshown), (revealed, reached));
+        if let Some(stop) = refocus {
+            window.view.focus = Some(PendingFocus::new(s.target, stop, None, Reveal::Unasked));
+        }
     }
-    let Some(FieldEdit { cell, range, edit }) = edit else { return };
+    if let Some(FieldEdit { cell, range, edit, replaced }) = edit {
+        apply_edit(app, k, s, (cell, &range), edit, replaced);
+        return;
+    }
+    if let Some(id) = changes.note {
+        let _ = app.run("view.storyEditorFootnotes", json!({"id": id, "toggle": true, "window": s.window}));
+    }
+    if changes.stopped {
+        let text = crate::i18n::tr(&app.ui.language, "Select within one block.").to_owned();
+        app.status(text);
+    }
+    if let Some((cell, at)) = changes.word {
+        let Some(text) = app.session.active().and_then(|st| st.doc.text_story(s.sid, cell)).map(|text| text.text.clone()) else { return };
+        let (from, to) = designcraft_engine::cmd::text::word_or_spaces_at(&text, at);
+        select_in_document(app, s.sid, (cell, from, to));
+        // Made here, not in the field: the next pass moves the field's selection to it.
+        return;
+    }
+    mirror(app, k, s, had_focus, changes.selection);
+}
+
+/// Runs the edit `edit` of the block over `at.1` of cell or footnote `at.0`, and puts the document's caret where it ends.
+fn apply_edit(
+    app: &mut DesignApp,
+    k: usize,
+    s: &Snapshot,
+    at: (Option<CellAddr>, &std::ops::Range<usize>),
+    edit: (usize, usize, String),
+    replaced: bool,
+) {
+    let (cell, range) = at;
     let sid = s.sid;
+    let typed = edit.2.clone();
     let Some(text) = app.session.active().and_then(|st| st.doc.text_story(sid, cell)) else { return };
-    let (a, b, text) = blocks::story_edit(text, &range, edit);
-    let mut params = json!({"story": sid.0, "start": a, "end": b, "text": text});
+    let (a, b, text) = blocks::story_edit(text, range, edit);
+    // Returns put in around the typed text do not move the caret from its end.
+    let caret = a + text.find(&typed).unwrap_or(0) + typed.len();
+    let params = with_cell(json!({"story": sid.0, "start": a, "end": b, "text": text}), cell);
+    if app.run("story.replaceRange", params).is_ok() {
+        select_in_document(app, sid, (cell, caret, caret));
+    }
+    let now = document_selection(app, s);
+    if let Some(window) = app.story_editors.get_mut(k) {
+        // A move that waits was asked before the edit: its caret counts in the text the edit changed.
+        window.view.focus = None;
+        window.view.adopt(now);
+        if replaced {
+            window.view.document = None;
+        }
+    }
+}
+
+/// `params` with the address `cell` in the commands' form.
+fn with_cell(mut params: serde_json::Value, cell: Option<CellAddr>) -> serde_json::Value {
     if let Some(c) = cell {
         params["cell"] = json!({"table": c.table, "row": c.row, "col": c.col});
     }
-    let _ = app.run("story.replaceRange", params);
+    params
+}
+
+/// Makes `selection` in story `sid` the document's text selection.
+fn select_in_document(app: &mut DesignApp, sid: StoryId, selection: Selected) {
+    let (cell, anchor, focus) = selection;
+    let _ = app.run("text.select", with_cell(json!({"story": sid.0, "anchor": anchor, "focus": focus}), cell));
+}
+
+/// The document's text selection, while it is in the window's story.
+fn document_selection(app: &DesignApp, s: &Snapshot) -> Option<Selected> {
+    let st = app.session.active().filter(|st| st.uid == s.target.doc)?;
+    st.selection.text.filter(|t| t.story == s.sid).map(|t| (t.cell, t.anchor, t.focus))
+}
+
+/// Keeps the document's text selection and that of the focused field of window `k`, `field`, the same. A selection made
+/// elsewhere since the last pass (by a command, or on the canvas) moves the field's; else a new one in the field becomes
+/// the document's. A window without the focus keeps its own.
+fn mirror(app: &mut DesignApp, k: usize, s: &Snapshot, had_focus: bool, field: Option<Selected>) {
+    let now = document_selection(app, s);
+    let Some(window) = app.story_editors.get_mut(k) else { return };
+    let view = &mut window.view;
+    if view.focused.is_none() {
+        view.document = now;
+        view.own = None;
+        return;
+    }
+    // A move that waits gives the field its selection first.
+    if view.focus.is_some() {
+        view.document = now;
+        return;
+    }
+    if had_focus && view.document != now && now.is_some() && now != field {
+        view.adopt(now);
+        if let Some((cell, anchor, focus)) = now {
+            let moved = windows::stop_at(app, k, cell, anchor, focus);
+            if let Some(window) = app.story_editors.get_mut(k) {
+                window.view.focus = moved;
+            }
+        }
+        return;
+    }
+    if std::mem::take(&mut view.adopted) && now.is_some() && now == view.document {
+        // The field shows as much of the document's selection as is in its block: that is no new selection.
+        view.own = field;
+        return;
+    }
+    view.document = now;
+    let Some(field) = field.filter(|&field| view.own != Some(field)) else { return };
+    view.own = Some(field);
+    if now != Some(field) {
+        select_in_document(app, s.sid, field);
+        let now = document_selection(app, s);
+        if let Some(window) = app.story_editors.get_mut(k) {
+            window.view.document = now;
+        }
+    }
 }
 
 /// Moves the pending focus move on by one pass: it ends one pass after its stop took the focus
@@ -853,7 +1291,7 @@ fn apply(app: &mut DesignApp, s: &Snapshot, changes: Changes) {
 /// Then Up or Down out of stop `cross.0` asks for the next stop down (caret at its start) or the one before (caret at
 /// its end).
 fn move_focus(
-    view: &mut EditorView,
+    view: &mut WindowView,
     s: &Snapshot,
     cross: Option<(Stop, bool)>,
     (arrived, unshown): (bool, bool),
@@ -880,16 +1318,19 @@ fn move_focus(
     let next = if down { stops.get(at + 1) } else { at.checked_sub(1).and_then(|before| stops.get(before)) };
     let Some(&stop) = next else { return };
     let caret = match stop {
-        Stop::Header(_) => None,
+        Stop::Header(_) | Stop::Note(_) => None,
         Stop::Text(_) | Stop::Cell(..) => Some(if down { CaretAt::Start } else { CaretAt::End }),
     };
-    view.focus = Some(PendingFocus { target: s.target, stop, caret, reveal: Reveal::Unasked, passes: FOCUS_PASSES, settled: false });
+    view.focus = Some(PendingFocus::new(s.target, stop, caret, Reveal::Unasked));
 }
 
 /// The body shows stop `stop`: it is one of [`stops`], found without listing them all.
 fn shows_stop(l: &Lister, s: &Snapshot, stop: Stop) -> bool {
     let Some(story) = s.doc.story(s.sid) else { return false };
+    let open = |id: u64| s.notes.expanded(id) && story.note(id).is_some();
     match stop {
+        Stop::Note(id) => open(id),
+        Stop::Cell(addr, block) if addr.footnote_id().is_some() => block == 0 && addr.footnote_id().is_some_and(open),
         Stop::Text(block) => block < s.items.iter().filter(|item| matches!(item, Item::Text(_))).count(),
         Stop::Header(id) => blocks::table_path(story, id).is_some_and(|path| folded(l, story, &path).is_none()),
         Stop::Cell(addr, block) => {
@@ -927,16 +1368,37 @@ fn folded(l: &Lister, story: &Story, path: &[CellAddr]) -> Option<Stop> {
 /// The focus of a stop that is gone: the header row or a cell's text block of a table that was deleted goes to the text
 /// block that took the table's place, at the end of the text the block before the table had (the story's, or the text
 /// block of the cell that held the table, while that cell is there); a stop under a table that collapsed goes to that
-/// table's header row; a text block of a cell that lost a nested table goes to the cell's last text block.
-fn refocus_lost_stop(view: &mut EditorView, s: &Snapshot) {
+/// table's header row; a text block of a cell that lost a nested table goes to the cell's last text block; a footnote
+/// that collapsed goes to its reference in the text.
+fn refocus_lost_stop(view: &mut WindowView, s: &Snapshot) {
     let Some(held) = view.focused.filter(|held| held.target == s.target) else { return };
     if view.focus.is_some() {
         return;
     }
     let Some(story) = s.doc.story(s.sid) else { return };
     let l = s.lister();
+    let note = match held.stop {
+        Stop::Note(id) => Some(id),
+        Stop::Cell(addr, _) => addr.footnote_id(),
+        Stop::Text(_) | Stop::Header(_) => None,
+    };
+    if let Some(id) = note {
+        if shows_stop(&l, s, held.stop) {
+            return;
+        }
+        let place = story.note_anchor(id).and_then(|at| {
+            let texts = l.blocks(story, true).into_iter().filter_map(|b| if let blocks::Block::Text(range) = b { Some(range) } else { None });
+            texts.enumerate().find(|(_, range)| range.contains(&at)).map(|(block, range)| (block, at - range.start))
+        });
+        let (stop, at) = match (place, held.fallback.before) {
+            (Some((block, at)), _) => (Stop::Text(block), at),
+            (None, before) => (before, held.fallback.at),
+        };
+        view.focus = Some(PendingFocus::new(s.target, stop, Some(CaretAt::At(at)), Reveal::Unasked));
+        return;
+    }
     let (table, cell) = match held.stop {
-        Stop::Text(_) => return,
+        Stop::Text(_) | Stop::Note(_) => return,
         Stop::Header(id) => (id, None),
         Stop::Cell(addr, block) => (addr.table, Some((addr, block))),
     };
@@ -976,19 +1438,19 @@ fn refocus_lost_stop(view: &mut EditorView, s: &Snapshot) {
                     .and_then(|_| cell_text_blocks(story, addr))
                     .filter(|&count| count > 0)
                     .map(|count| (Stop::Cell(addr, block.min(count - 1)), Some(CaretAt::At(fb.at)))),
-                Stop::Text(_) | Stop::Header(_) => None,
+                Stop::Text(_) | Stop::Header(_) | Stop::Note(_) => None,
             };
             in_cell.unwrap_or_else(|| {
                 let texts = s.items.iter().filter(|item| matches!(item, Item::Text(_))).count();
                 let (block, at) = match fb.before {
                     Stop::Text(block) => (block, fb.at),
-                    Stop::Cell(..) | Stop::Header(_) => fb.root,
+                    Stop::Cell(..) | Stop::Header(_) | Stop::Note(_) => fb.root,
                 };
                 (Stop::Text(block.min(texts.saturating_sub(1))), Some(CaretAt::At(at)))
             })
         }
     };
-    view.focus = Some(PendingFocus { target: s.target, stop, caret, reveal: Reveal::Unasked, passes: FOCUS_PASSES, settled: false });
+    view.focus = Some(PendingFocus::new(s.target, stop, caret, Reveal::Unasked));
 }
 
 /// Drops the table views of documents that closed, of stories gone from their document and of tables gone from their
@@ -1018,144 +1480,106 @@ fn prune_table_views(app: &mut DesignApp) {
             })
             .contains(&table)
     });
-    view.orders = view.orders.take().filter(|kept| now.contains(&(kept.target.doc, kept.revision)));
+    for window in &mut app.story_editors {
+        window.view.orders = window.view.orders.take().filter(|kept| now.contains(&(kept.target.doc, kept.revision)));
+    }
     view.pruned = now;
 }
 
-/// Keeps what the pass `s` worked out for the next passes: the default views of the tables it saw first (a view set in
-/// the meantime stays), and its cell orders at the document's revision.
-fn keep_memo(app: &mut DesignApp, s: &Snapshot) {
+/// Keeps what the pass `s` of window `k` worked out for the next passes: the default views of the tables it saw first (a
+/// view set in the meantime stays), its cell orders at the document's revision, and the decorations.
+fn keep_memo(app: &mut DesignApp, k: usize, s: &Snapshot) {
     let Memo { views, orders } = s.memo.take();
     let target = s.target;
     for (table, view) in views {
         app.story_editor_view.tables.entry((target.doc, target.story, table)).or_insert(view);
     }
+    let Some(window) = app.story_editors.get_mut(k).filter(|w| w.n == s.window) else { return };
+    window.view.decor = Some(s.decor.clone());
     if orders.is_empty() {
         return;
     }
-    match &mut app.story_editor_view.orders {
+    match &mut window.view.orders {
         Some(kept) if kept.target == target && kept.revision == s.revision => kept.tables.extend(orders),
         kept => *kept = Some(CellOrders { target, revision: s.revision, tables: orders }),
     }
 }
 
-/// Floats the editor's panel while it has a story, and closes it while it has none: `app.storyEditor` calls it after
-/// it picked the story.
-pub fn follow_target(app: &mut DesignApp) {
-    let open = crate::panel_docking::floating_panels(app).iter().any(|p| p == PANEL);
-    if app.story_editor.is_some() {
-        if open {
-            let _ = crate::panel_docking::command(app, "window.panel", &json!({"panel": PANEL}));
-        } else {
-            let _ = crate::panel_docking::command(app, "window.panel.float", &opening_place(app));
-        }
-    } else if open {
-        let _ = crate::panel_docking::command(app, "window.panel.dock", &json!({"panel": PANEL}));
-    }
-}
-
-/// Where the editor's window opens: at the lower left of the canvas, clear of the frame the story is in, and inside the
-/// canvas where its size lets it.
-fn opening_place(app: &DesignApp) -> serde_json::Value {
-    const SIZE: (f32, f32) = (560.0, 520.0);
-    const MARGIN: f32 = 16.0;
-    match app.canvas_rect {
-        Some(canvas) => {
-            let x = canvas.min.x + MARGIN;
-            let y = (canvas.max.y - SIZE.1 - MARGIN).max(canvas.min.y + MARGIN);
-            json!({"panel": PANEL, "x": x, "y": y})
-        }
-        None => json!({"panel": PANEL}),
-    }
-}
-
-/// Where the editor's window was when its document stopped being the active one, kept to open it there again.
-#[derive(Clone, Copy)]
-struct Parked {
-    target: Target,
-    at: Option<egui::Pos2>,
-}
-
-fn parked_id() -> egui::Id {
-    egui::Id::unique("story_editor_parked")
-}
-
-/// Keeps the editor with its story: it closes with its document or story, and hides while another document is active.
-/// The dock draws its panel.
-pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
-    if let Some(target) = app.story_editor {
-        let doc = app.session.documents().iter().find(|d| d.uid == target.doc);
-        let active = app.session.active().is_some_and(|st| st.uid == target.doc);
-        if doc.is_none() || (active && doc.is_some_and(|d| d.doc.story(target.story).is_none())) {
-            app.story_editor = None;
-        }
-    }
+/// Keeps the windows with their stories: each closes with its document or story, and hides while another document is
+/// active. The dock draws their panels.
+pub fn show(app: &mut DesignApp, _ctx: &egui::Context) {
+    windows::sync_panels(app);
     prune_table_views(app);
-    sync_panel(app, ctx);
 }
 
-/// The editor's panel follows its story: it closes while another document is active and opens again where it was
-/// when that document is back; a panel the person closed closes the editor.
-fn sync_panel(app: &mut DesignApp, ctx: &egui::Context) {
-    let open = crate::panel_docking::floating_panels(app).iter().any(|p| p == PANEL);
-    let parked = ctx.data(|d| d.get_temp::<Parked>(parked_id()));
-    let target = app.story_editor;
-    if !visible(app) {
-        // The body, which moves and follows the focus, does not run while the editor is closed or hidden.
-        app.story_editor_view.focus = None;
-        app.story_editor_view.focused = None;
+/// The contents of the window in dock panel `panel`.
+pub fn body(app: &mut DesignApp, ui: &mut egui::Ui, panel: &str) {
+    let Some(k) = windows::in_panel(app, panel) else { return };
+    let keys = field_keys::taken(ui.ctx());
+    for key in keys {
+        run_key(app, k, key);
     }
-    match target {
-        None => {
-            ctx.data_mut(|d| d.remove::<Parked>(parked_id()));
-            if open {
-                let _ = crate::panel_docking::command(app, "window.panel.dock", &json!({"panel": PANEL}));
-            }
-        }
-        Some(target) if visible(app) => {
-            if open {
-                return;
-            }
-            match parked.filter(|p| p.target == target) {
-                Some(p) => {
-                    ctx.data_mut(|d| d.remove::<Parked>(parked_id()));
-                    let params = match p.at {
-                        Some(at) => json!({"panel": PANEL, "x": at.x, "y": at.y}),
-                        None => json!({"panel": PANEL}),
-                    };
-                    let _ = crate::panel_docking::command(app, "window.panel.float", &params);
-                }
-                // The person closed the window.
-                None => app.story_editor = None,
-            }
-        }
-        Some(target) => {
-            if open {
-                let at = crate::panel_docking::floating_rect(app, PANEL).map(|r| r.min);
-                ctx.data_mut(|d| d.insert_temp(parked_id(), Parked { target, at }));
-                let _ = crate::panel_docking::command(app, "window.panel.dock", &json!({"panel": PANEL}));
-            }
-        }
+    // A key can have put the window away.
+    let Some(s) = Snapshot::of(app, k).filter(|_| app.story_editors.get(k).is_some_and(|w| w.shown)) else { return };
+    let selected = selection_counts(app, k, &s);
+    if let Some(window) = app.story_editors.get_mut(k) {
+        refocus_lost_stop(&mut window.view, &s);
+    }
+    let changes = framework::body(app, k, ui, &s, selected);
+    let (focused, edits, chosen) = (changes.focused.is_some(), changes.selection.is_some(), changes.chosen_note);
+    apply(app, k, &s, changes);
+    keep_memo(app, k, &s);
+    if focused {
+        let back = crate::keys::chords(app, "app.storyEditor");
+        field_keys::arm(ui.ctx(), field_keys::Armed { platform: app.keymap.platform(), back, edits, note: chosen });
     }
 }
 
-/// The editor's contents in its panel.
-pub fn body(app: &mut DesignApp, ui: &mut egui::Ui) {
-    let Some(s) = Snapshot::of(app) else { return };
-    refocus_lost_stop(&mut app.story_editor_view, &s);
-    let changes = framework::body(app, ui, &s);
-    apply(app, &s, changes);
-    keep_memo(app, &s);
-}
-
-/// The byte of `text` that `at` puts the caret at, on a character boundary.
-fn caret_byte(text: &str, at: CaretAt) -> usize {
-    let at = match at {
-        CaretAt::Start => 0,
-        CaretAt::End => text.len(),
-        CaretAt::At(at) => at.min(text.len()),
+/// Runs a key that a field of window `k` left to the document.
+fn run_key(app: &mut DesignApp, k: usize, key: field_keys::Taken) {
+    use field_keys::Taken;
+    let _ = match key {
+        Taken::Copy => app.run("edit.copy", json!({})),
+        Taken::Cut => app.run("edit.cut", json!({})),
+        Taken::Paste(text, plain) => app.run(if plain { "edit.pasteWithoutFormatting" } else { "edit.paste" }, json!({"text": text})),
+        Taken::SelectAll => app.run("edit.selectAll", json!({})),
+        Taken::Undo => app.run("edit.undo", json!({})),
+        Taken::Redo => app.run("edit.redo", json!({})),
+        Taken::ExtendByWord(left) => app.run("text.move", json!({"dir": if left { "left" } else { "right" }, "extend": true, "word": true})),
+        Taken::BackToLayout => app.run("app.storyEditor", json!({})),
+        Taken::ToggleNote(id) => {
+            let window = app.story_editors.get(k).map(|w| w.n);
+            app.run("view.storyEditorFootnotes", json!({"id": id, "toggle": true, "window": window}))
+        }
     };
-    (0..=at).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0)
+}
+
+/// The words and characters of the document's selection in window `k`, while the window's field has one.
+fn selection_counts(app: &mut DesignApp, k: usize, s: &Snapshot) -> Option<(usize, usize)> {
+    let view = &app.story_editors.get(k)?.view;
+    let selection = view.own.filter(|&(_, anchor, focus)| view.mirrors && anchor != focus)?;
+    if let Some((doc, of, counts)) = &view.selected
+        && Arc::ptr_eq(doc, &s.doc)
+        && *of == selection
+    {
+        return Some(*counts);
+    }
+    let (cell, anchor, focus) = selection;
+    let counts = app.session.story_counts(s.sid, cell, Some(anchor.min(focus)..anchor.max(focus)))?;
+    let counts = (counts.words, counts.characters);
+    if let Some(window) = app.story_editors.get_mut(k) {
+        window.view.selected = Some((s.doc.clone(), selection, counts));
+    }
+    Some(counts)
+}
+
+/// The byte of the shown text of `display` that `at` puts the caret at, on a character boundary.
+fn caret_byte(display: &Display, at: CaretAt) -> usize {
+    match at {
+        CaretAt::Start => 0,
+        CaretAt::End => display.text.len(),
+        CaretAt::At(at) => designcraft_doc::floor_char_boundary(&display.text, display.to_shown(at, Side::After)),
+    }
 }
 
 /// Whether the rows of `galley` (laid out from `text`) that hold the caret at byte `caret` are its first and its last.
@@ -1200,8 +1624,8 @@ fn paint_ruler(
     bar: egui::Rect,
     galley: &egui::Galley,
     top: f32,
+    t: &Tokens,
 ) {
-    let t = Tokens::get(painter.ctx());
     painter.rect_filled(bar, 0.0, t.ruler);
     let ticks = depth_ticks(depths, unit.ruler_ticks(1.0).0);
     let rows = start_rows(galley, &char_offsets(text, ticks.iter().map(|tick| tick.0)));
@@ -1387,23 +1811,23 @@ fn paragraph_start_offsets(rows: impl Iterator<Item = (f32, bool)>) -> Vec<f32> 
 /// The OVERSET line under them is framework text.
 mod framework {
     use super::{
-        Arrange, CHUNK_CELLS, CellAddr, CellItem, CellSpot, Changes, Fallback, Field, FieldEdit, Item, LABEL_HEIGHT, LABEL_SIZE, Lister, OVERSET_RED,
-        PendingFocus, RULER_WIDTH, Reveal, STYLE_BAR_WIDTH, Snapshot, Stop, TEXT_ROWS, TableItem, View, blocks, caret_byte, caret_edges, cell_item,
-        char_offsets, minimal_edit, paint_ruler, paragraph_start_offsets, start_rows, style_column_width,
+        Arrange, AtomLook, CHUNK_CELLS, Caret, CellAddr, CellItem, CellSpot, Changes, DecorKind, Drawn, Fallback, Field, FieldEdit, Item,
+        LABEL_HEIGHT, LABEL_SIZE, Lister, NoteItem, OVERSET_RED, PendingFocus, RULER_WIDTH, Reveal, STYLE_BAR_WIDTH, Side, Snapshot, Stop, TEXT_ROWS,
+        TableItem, View, blocks, caret_byte, caret_edges, cell_item, char_offsets, decor, edit_at, paint_ruler, paragraph_start_offsets, start_rows,
+        style_column_width,
     };
     use crate::DesignApp;
-    use crate::theme::Tokens;
     use craft_behavior::{CursorIcon, Metrics, MoveMods, NavMove, PartKey, PlainText, PressPhase, Proposal, Sense};
     use craft_theme::variant::Tone;
     use craft_ui_widgets::contract::{
         Access, Bind, BindMut, Common, Component, Cx, Edit as _, EditResponse, Entry, Focus as _, Input, Lazy, MeasureCx, Name, NoValue, Outcome,
-        PaintUi, PartsCx, Pointer as _, Props as _, Remember as _, Role, Scroll, Show as _, ShowContainer as _, Sizing,
+        PaintUi, PartsCx, Pointer as _, Props as _, Remember as _, Role, Scroll, Show as _, ShowContainer as _, Sizing, ThemeScope,
     };
     use craft_ui_widgets::controls::disclosure::DisclosureGlyph;
     use craft_ui_widgets::display::{Shade, Text};
     use craft_ui_widgets::layout_components::{Row, Stack};
     use craft_ui_widgets::menu::Menu;
-    use craft_ui_widgets::primitives::{TextKey, TextLayout, TextOptions, TextRun, Wrap};
+    use craft_ui_widgets::primitives::{ColorRange, RangeInk, TextKey, TextLayout, TextOptions, TextRun, Wrap};
     use craft_ui_widgets::runtime::focus::{FocusRequest, KeepKeys, KeyUse};
     use craft_ui_widgets::style::{ComponentStyle, StyleCx, TypeRole};
     use egui::{FontId, Pos2, Rect, Response, Stroke, Vec2, pos2, vec2};
@@ -1411,6 +1835,7 @@ mod framework {
     const TEXT: PartKey = PartKey::new("text");
     const BAR: PartKey = PartKey::new("bar");
     const STYLE: PartKey = PartKey::new("style");
+    const DECOR: PartKey = PartKey::new("decor");
     /// The least room the text takes beside the columns, in screen points.
     const LEAST_TEXT: Vec2 = Vec2::new(120.0, 60.0);
     /// Room a text field takes beyond its laid-out rows: the text part's one-point margin above and below.
@@ -1460,6 +1885,20 @@ mod framework {
         pub(super) width: Option<f32>,
         pub(super) cross: Option<bool>,
         pub(super) focused: bool,
+        /// Where its decorations show, while the text part shows the field's text and no draft of another.
+        places: Option<Vec<Place>>,
+        /// The text part's layout and where it is on the screen.
+        layout: Option<(TextLayout, Pos2)>,
+    }
+
+    /// One row's stretch of a decoration.
+    #[derive(Clone, Copy, Debug)]
+    struct Place {
+        rect: Rect,
+        /// The decoration, an index into [`Field::decor`].
+        decor: usize,
+        /// It is the decoration's first row.
+        first: bool,
     }
 
     impl Outcome for StoryTextOutput {
@@ -1468,6 +1907,11 @@ mod framework {
         fn response(&self) -> &Response {
             &self.edit.response
         }
+    }
+
+    /// The editor draws its own text cursor: one the text part has no shape for, or one that does not blink.
+    fn own_caret(view: &View) -> bool {
+        view.caret != Caret::Bar || !view.blink
     }
 
     /// Where a field's or line's columns are: the style names and their bar while the column shows, the depth ruler
@@ -1503,18 +1947,13 @@ mod framework {
 
     /// Where the text part goes in the text column `column` of a field showing `value`: under the label line, and, while
     /// paragraph marks show, clear of the gutter they are drawn in.
-    fn text_rect(view: &View, field: &Field, value: &str, column: Rect) -> Rect {
+    fn text_rect(view: &View, field: &Field, column: Rect) -> Rect {
         let mut text_rect = column;
         text_rect.min.y = (text_rect.min.y + caption_height(field)).min(text_rect.max.y);
         if view.marks {
             let gutter = view.size.round();
-            // Keep the right gutter. Reserve space on the left only if a paragraph with a break can end there.
-            // The laid-out rows still decide where each mark goes, including neutral rows that follow RTL text.
-            let rtl_break = value.rsplit_once('\n').is_some_and(|(marked, _)| {
-                !marked.is_ascii() && marked.split('\n').any(|para| unicode_bidi::get_base_direction(para) == unicode_bidi::Direction::Rtl)
-            });
             text_rect.max.x = (text_rect.max.x - gutter).max(text_rect.min.x);
-            if rtl_break {
+            if view.both_sides {
                 // Leave a font-size worth of editing room when possible. In a narrower column,
                 // let the clip trim the optional mark rather than taking space from the text.
                 let left_gutter = (text_rect.width() - gutter).clamp(0.0, gutter);
@@ -1522,6 +1961,59 @@ mod framework {
             }
         }
         text_rect
+    }
+
+    /// Where the decorations of `field` that show in `clip` are, with its text laid out as `galley` at `origin`: a
+    /// rectangle for each row a decoration has characters on, whichever way they run.
+    fn places(field: &Field, galley: &egui::Galley, origin: Pos2, clip: Rect) -> Vec<Place> {
+        if field.decor.is_empty() {
+            return Vec::new();
+        }
+        let mut ends: Vec<usize> = field.decor.iter().flat_map(|d| [d.shown.start, d.shown.end]).collect();
+        ends.sort_unstable();
+        ends.dedup();
+        let chars = char_offsets(&field.display.text, ends.iter().copied());
+        let char_at = |byte: usize| ends.binary_search(&byte).ok().and_then(|k| chars.get(k)).copied().unwrap_or(0);
+        let spans: Vec<(usize, usize)> = field.decor.iter().map(|d| (char_at(d.shown.start), char_at(d.shown.end))).collect();
+        let mut out = Vec::new();
+        let mut start = 0;
+        for row in &galley.rows {
+            let end = start + row.char_count_including_newline().0;
+            let (top, bottom) = (origin.y + row.min_y(), origin.y + row.max_y());
+            if bottom >= clip.min.y && top <= clip.max.y {
+                for (decor, &(from, to)) in spans.iter().enumerate().filter(|(_, (from, to))| *from < end && *to > start) {
+                    let glyphs = row.glyphs.iter().skip(from.saturating_sub(start)).take(to.min(end) - from.max(start));
+                    let across = glyphs.map(|g| (g.pos.x, g.max_x())).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+                    let Some((left, right)) = across else { continue };
+                    let x = origin.x + row.pos.x;
+                    out.push(Place { rect: Rect::from_x_y_ranges(x + left..=x + right, top..=bottom), decor, first: from >= start });
+                }
+            }
+            start = end;
+        }
+        out
+    }
+
+    /// The state of the text widget that has the focus in this window: egui keeps its cursor by the widget's id, which
+    /// the text part does not give out.
+    fn focused_text(ctx: &egui::Context) -> Option<(egui::Id, egui::text_edit::TextEditState)> {
+        let id = ctx.memory(|memory| memory.focused())?;
+        Some((id, egui::text_edit::TextEditState::load(ctx, id)?))
+    }
+
+    /// The selection of the focused text field showing `text`, as bytes: its anchor and its caret.
+    fn field_selection(ctx: &egui::Context, text: &str) -> Option<(usize, usize)> {
+        let range = focused_text(ctx)?.1.cursor.char_range()?;
+        let byte = |at: usize| text.char_indices().nth(at).map_or(text.len(), |(byte, _)| byte);
+        Some((byte(range.secondary.index.0), byte(range.primary.index.0)))
+    }
+
+    /// Selects `text` of the focused text field from byte `anchor` to the caret at byte `caret`.
+    fn select_in_field(ctx: &egui::Context, text: &str, (anchor, caret): (usize, usize)) {
+        let Some((id, mut state)) = focused_text(ctx) else { return };
+        let cursor = |at: usize| egui::text::CCursor::new(text.get(..at).map_or(0, |head| head.chars().count()));
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::two(cursor(anchor), cursor(caret))));
+        state.store(ctx, id);
     }
 
     /// Each paragraph's style name and the screen y of the first row it is laid out on.
@@ -1558,6 +2050,86 @@ mod framework {
         caret: Option<usize>,
         width: Option<f32>,
         cross: Option<bool>,
+        places: Option<Vec<Place>>,
+    }
+
+    impl StoryText<'_> {
+        /// Draws the decorations at `places`: the marks under their text, and the names and chips over theirs, a chip in
+        /// the selection `selected` (bytes of the shown text) with a heavier edge.
+        fn paint_decor(&self, painter: &egui::Painter, places: &[Place], selected: Option<(usize, usize)>) {
+            let t = self.view.tokens(painter.ctx());
+            let size = self.view.size;
+            for place in places {
+                let Some(Drawn { shown, kind, .. }) = self.field.decor.get(place.decor) else { continue };
+                let rect = place.rect;
+                let held = selected.is_some_and(|(a, b)| a.min(b) <= shown.start && shown.end <= a.max(b) && a != b);
+                let edge = |color: egui::Color32| Stroke::new(if held { 2.0 } else { 1.0 }, if held { t.accent } else { color });
+                let body = rect.shrink2(vec2(0.5, (rect.height() * 0.05).max(0.5)));
+                match kind {
+                    DecorKind::Mark { muted, underline } => {
+                        let color = if *muted { t.text_dim } else { t.accent };
+                        let y = rect.max.y - 1.5;
+                        let line = [pos2(rect.min.x, y), pos2(rect.max.x, y)];
+                        match underline {
+                            decor::Underline::Solid => {
+                                painter.line_segment(line, Stroke::new(1.0, color));
+                            }
+                            decor::Underline::Dotted => {
+                                painter.extend(egui::Shape::dotted_line(&line, color, 3.0, 0.75));
+                            }
+                        }
+                    }
+                    DecorKind::Atom { look: AtomLook::Chip(label), .. } => {
+                        painter.rect(body, 3.0, t.button, edge(t.text_dim), egui::StrokeKind::Inside);
+                        let font = FontId::proportional((size * 0.75).max(7.0));
+                        painter.text(body.center(), egui::Align2::CENTER_CENTER, label, font, t.text);
+                    }
+                    DecorKind::Atom { look: AtomLook::Name(color), .. } => {
+                        let color = color.map_or(t.text_dim, |[r, g, b]| egui::Color32::from_rgb(r, g, b));
+                        painter.rect(body, 3.0, color.gamma_multiply(0.15), edge(color), egui::StrokeKind::Inside);
+                    }
+                    DecorKind::Atom { look: AtomLook::Result, .. } => {
+                        painter.rect(body, 2.0, t.accent.gamma_multiply(0.18), edge(t.accent.gamma_multiply(0.5)), egui::StrokeKind::Inside);
+                    }
+                }
+            }
+        }
+
+        /// Draws the text cursor in the shape the preferences choose, at byte `caret` of the text laid out as `galley` at
+        /// `origin`. The standard blinking one is egui's own.
+        fn paint_caret(&self, painter: &egui::Painter, galley: &egui::Galley, origin: Pos2, caret: usize) {
+            let t = self.view.tokens(painter.ctx());
+            let text = &self.field.display.text;
+            let at = text.get(..caret).map_or(0, |head| head.chars().count());
+            let stem = galley.pos_from_cursor(egui::text::CCursor::new(at)).translate(origin.to_vec2());
+            let next = text.get(caret..).and_then(|rest| rest.chars().next()).filter(|c| *c != '\n');
+            // The character's cell, to the left of the caret when it runs right to left.
+            let after = next.map(|_| galley.pos_from_cursor(egui::text::CCursor::new(at + 1)).translate(origin.to_vec2()));
+            let across = match after {
+                Some(after) if (after.min.y - stem.min.y).abs() < 1.0 && (after.center().x - stem.center().x).abs() > 0.5 => after.center().x,
+                _ => stem.center().x + self.view.size * 0.5,
+            };
+            let x = stem.center().x;
+            let cell = Rect::from_x_y_ranges(x.min(across)..=x.max(across), stem.y_range());
+            let bar = |width: f32| Rect::from_center_size(stem.center(), vec2(width, stem.height()));
+            match self.view.caret {
+                Caret::Bar => {
+                    painter.rect_filled(bar(1.5), 0.0, t.text);
+                }
+                Caret::Thick => {
+                    painter.rect_filled(bar(3.0), 0.0, t.text);
+                }
+                Caret::Underscore => {
+                    painter.rect_filled(Rect::from_min_max(pos2(cell.min.x, cell.max.y - 1.5), cell.max), 0.0, t.text);
+                }
+                Caret::Block => {
+                    painter.rect_filled(cell, 0.0, t.text);
+                    if let Some(c) = next.filter(|c| !c.is_whitespace()) {
+                        painter.text(cell.center(), egui::Align2::CENTER_CENTER, c, FontId::proportional(self.view.size), t.input);
+                    }
+                }
+            }
+        }
     }
 
     impl Component for StoryText<'_> {
@@ -1597,7 +2169,7 @@ mod framework {
             let width = offered.unwrap_or(columns + LEAST_TEXT.x);
             let value = cx.value().map_or("", String::as_str);
             let g = geometry(self.view, Rect::from_min_size(Pos2::ZERO, vec2(width, 0.0)), self.field.indent);
-            let wrap_at = text_rect(self.view, self.field, value, g.text).width().max(1.0);
+            let wrap_at = text_rect(self.view, self.field, g.text).width().max(1.0);
             // The text part sets the text in the body role's face at the editor's size.
             let base = cx.tokens.typography.get(TypeRole::Body).size;
             let scale = if base > 0.0 { self.view.size / base } else { 1.0 };
@@ -1628,8 +2200,18 @@ mod framework {
             // The editor has no edit menu of its own, as the native editor has none.
             options.own_menu = true;
             options.caret = self.caret;
+            let marks = self.field.decor.iter().filter_map(|d| match d.kind {
+                DecorKind::Mark { muted, .. } => Some(ColorRange::new(d.shown.clone(), if muted { RangeInk::Muted } else { RangeInk::Accent })),
+                DecorKind::Atom { .. } => None,
+            });
+            let marks: Vec<ColorRange> = marks.collect();
+            if !marks.is_empty() {
+                // A draft the story does not hold yet has other places.
+                let len = self.field.display.text.len();
+                options.color_ranges = Some(std::sync::Arc::new(move |text: &str| if text.len() == len { marks.clone() } else { Vec::new() }));
+            }
             if let Some(value) = cx.value() {
-                let rect = text_rect(self.view, self.field, value, g.text);
+                let rect = text_rect(self.view, self.field, g.text);
                 cx.text(text_key(), rect, &PlainText, value, &options);
             }
         }
@@ -1659,6 +2241,10 @@ mod framework {
                 _ => Edges::default(),
             };
             *cx.memory::<Edges>() = now;
+            self.places = cx.text(&text_key()).and_then(|outcome| {
+                let layout = outcome.layout.as_ref().filter(|layout| layout.full() == self.field.display.text)?;
+                Some(places(self.field, &layout.galley, outcome.origin, cx.rect))
+            });
             let Some(width) = self.view.style_width else { return };
             let mut held = cx.memory::<Held>().clone();
             let to = |held: &Held, x: f32| held.drag.map(|(width, origin)| style_column_width(width + x - origin));
@@ -1677,7 +2263,7 @@ mod framework {
         fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
             let content = ui.content_painter(cx);
             let painter = &content.painter;
-            let t = Tokens::get(painter.ctx());
+            let t = self.view.tokens(painter.ctx());
             let g = geometry(self.view, cx.content_rect, self.field.indent);
             if let Some(bar) = g.bar {
                 let part = cx.part(BAR);
@@ -1700,17 +2286,18 @@ mod framework {
             }
             // The ruler and the overset line place the composed story's offsets on the rows: not in a pass whose typing
             // the story does not hold yet, whose rows show other text.
-            if layout.full() != self.field.text {
-                return;
-            }
+            let Some(places) = &self.places else { return };
+            let text = self.field.display.text.as_str();
+            let selection = if cx.is_focused() { field_selection(painter.ctx(), text) } else { None };
+            self.paint_decor(&painter.with_clip_rect(painter.clip_rect().intersect(outcome.rect)), places, selection);
             let overset_y = self.field.overset.map(|o| {
-                let at = char_offsets(&self.field.text, std::iter::once(o));
+                let at = char_offsets(text, std::iter::once(o));
                 origin.y + start_rows(&layout.galley, &at).first().map_or(0.0, |row| row.0)
             });
             if let (Some(ruler), Some(depths)) = (g.ruler, self.field.depths.as_ref()) {
                 let bottom = overset_y.unwrap_or(origin.y + layout.galley.size().y);
                 let bar = Rect::from_min_max(pos2(ruler.min.x, origin.y), pos2(ruler.max.x, bottom));
-                paint_ruler(painter, self.view.unit, &self.field.text, depths, bar, &layout.galley, origin.y);
+                paint_ruler(painter, self.view.unit, text, depths, bar, &layout.galley, origin.y, &t);
             }
             // A ¶ past each paragraph's last row, in the faint text, while the View menu shows them.
             if self.view.marks {
@@ -1724,15 +2311,24 @@ mod framework {
             if let Some(y) = overset_y {
                 paint_overset(painter, &g, y);
             }
+            if let Some((_, caret)) = selection.filter(|_| own_caret(self.view) && (!self.view.blink || outcome.caret_visible)) {
+                self.paint_caret(&painter.with_clip_rect(painter.clip_rect().intersect(outcome.rect)), &layout.galley, origin, caret);
+            }
         }
 
-        /// The first field's bar, and each style name the column shows, as nodes of their own.
+        /// The first field's bar, each style name the column shows and each decoration with a name, as nodes of their own.
         fn access(&self, access: &mut Access, cx: &Cx<'_, Self>) {
             let g = geometry(self.view, cx.content_rect, self.field.indent);
             if let (Some(bar), Some(divider)) = (g.bar, self.divider.as_ref()) {
                 let node = access.node(BAR, Role::SPLITTER);
                 node.name = Name::Text(divider.clone());
                 node.bounds(bar);
+            }
+            for place in self.places.iter().flatten().filter(|place| place.first) {
+                let Some(name) = self.field.decor.get(place.decor).and_then(|d| d.name.as_ref()) else { continue };
+                let node = access.node(DECOR.at(place.decor as u64), Role::LABEL);
+                node.name = Name::Text(name.clone());
+                node.bounds(place.rect.intersect(cx.rect));
             }
             let (Some(column), Some(outcome)) = (g.column, cx.text(&text_key())) else { return };
             let Some(layout) = outcome.layout.as_ref() else { return };
@@ -1748,7 +2344,8 @@ mod framework {
         }
 
         fn finish(self, cx: Cx<'_, Self>) -> StoryTextOutput {
-            StoryTextOutput { edit: cx.edit_response(), width: self.width, cross: self.cross, focused: cx.is_focused() }
+            let layout = cx.text(&text_key()).and_then(|outcome| Some((outcome.layout.clone()?, outcome.origin)));
+            StoryTextOutput { edit: cx.edit_response(), width: self.width, cross: self.cross, focused: cx.is_focused(), places: self.places, layout }
         }
     }
 
@@ -1800,7 +2397,7 @@ mod framework {
         fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
             let content = ui.content_painter(cx);
             let painter = &content.painter;
-            let t = Tokens::get(painter.ctx());
+            let t = self.view.tokens(painter.ctx());
             let rect = cx.content_rect;
             let g = geometry(self.view, rect, self.indent);
             if !self.caption.is_empty() {
@@ -1818,7 +2415,7 @@ mod framework {
         }
     }
 
-    /// Where the pieces of a table's header row go in its text column `row`: the disclosure triangle, the table icon
+    /// Where the pieces of a header row go in its text column `row`: the disclosure triangle, the icon
     /// and the label after them, mirrored in a right-to-left interface; and the span from the triangle to the label's
     /// end, which a primary click toggles.
     struct HeaderPlaces {
@@ -1848,7 +2445,7 @@ mod framework {
         HeaderPlaces { triangle, icon, label, galley, span }
     }
 
-    /// What a table's header row reports: the expanded state a key or a click asked for, whether Up (`false`) or Down
+    /// What a header row reports: the expanded state a key or a click asked for, whether Up (`false`) or Down
     /// (`true`) left it, and whether it holds the focus. Its response is the opener of the table's context menu.
     #[derive(Debug)]
     pub(super) struct HeaderOutput {
@@ -1866,8 +2463,22 @@ mod framework {
         }
     }
 
-    /// A table block's header row: the disclosure triangle, the table icon and the table's size, with its anchor
-    /// paragraph's style in the column and the overset line above it while the story's text stops fitting at the table.
+    /// What the header row of a table block or an expanded footnote shows.
+    struct HeaderRow<'a> {
+        label: &'a str,
+        /// The style name beside it.
+        style: &'a str,
+        icon: &'static str,
+        indent: f32,
+        expanded: bool,
+        /// It cannot expand.
+        fixed: bool,
+        overset: bool,
+    }
+
+    /// The header row of a table block or an expanded footnote: the disclosure triangle, an icon and the table's size or
+    /// the footnote's number, for a table with its anchor paragraph's style in the column and the overset line above it
+    /// while the story's text stops fitting at the table.
     /// It is one focus stop, a tree item with the expanded state. A primary click on the triangle or the label, Enter
     /// and Space toggle the block; Right Arrow expands it and Left Arrow collapses it (swapped in a right-to-left
     /// interface); Up and Down leave it for the stop before or after it. A table nested too deep to show has no
@@ -1875,25 +2486,25 @@ mod framework {
     /// which hangs from the row's response.
     #[derive(craft_ui_widgets::contract::Component, craft_ui_widgets::contract::Props)]
     #[component(content_painter)]
-    pub(super) struct TableHeader<'a> {
+    pub(super) struct BlockHeader<'a> {
         #[common]
         common: Common,
         view: &'a View,
-        table: &'a TableItem,
+        row: HeaderRow<'a>,
         set: Option<bool>,
         cross: Option<bool>,
     }
 
-    impl TableHeader<'_> {
+    impl BlockHeader<'_> {
         fn places(&self, cx: &Cx<'_, Self>) -> (Geometry, HeaderPlaces) {
-            let g = geometry(self.view, cx.content_rect, self.table.indent());
-            let ink = Tokens::get(&cx.ctx).text;
-            let places = header_places(&cx.ctx, g.text, &self.table.header, ink, cx.env.direction().is_rtl());
+            let g = geometry(self.view, cx.content_rect, self.row.indent);
+            let ink = self.view.tokens(&cx.ctx).text;
+            let places = header_places(&cx.ctx, g.text, self.row.label, ink, cx.env.direction().is_rtl());
             (g, places)
         }
     }
 
-    impl Component for TableHeader<'_> {
+    impl Component for BlockHeader<'_> {
         const ROLE: Role = Role::TREE_ITEM;
         const PARTS: bool = false;
         const OVERLAYS: bool = false;
@@ -1901,7 +2512,7 @@ mod framework {
         type Style = StoryTextStyle;
         type Output = HeaderOutput;
 
-        fn style(_: &StyleCx<'_>, _: TableHeaderStyleKey) -> StoryTextStyle {
+        fn style(_: &StyleCx<'_>, _: BlockHeaderStyleKey) -> StoryTextStyle {
             StoryTextStyle
         }
 
@@ -1918,7 +2529,7 @@ mod framework {
         }
 
         fn update(&mut self, cx: &mut Cx<'_, Self>) {
-            let mut expanded = self.table.view.expanded;
+            let mut expanded = self.row.expanded;
             let start = expanded;
             if let Some(activation) = cx.activation() {
                 let released = match cx.press().phase {
@@ -1938,14 +2549,14 @@ mod framework {
                     _ => self.cross = Some(mv == NavMove::Down),
                 }
             }
-            if expanded != start && !self.table.deep {
+            if expanded != start && !self.row.fixed {
                 self.set = Some(expanded);
             }
         }
 
         fn access(&self, access: &mut Access, _: &Cx<'_, Self>) {
-            if !self.table.deep {
-                access.expanded(self.set.unwrap_or(self.table.view.expanded));
+            if !self.row.fixed {
+                access.expanded(self.set.unwrap_or(self.row.expanded));
             }
         }
 
@@ -1953,20 +2564,20 @@ mod framework {
             let (g, places) = self.places(cx);
             let content = ui.content_painter(cx);
             let painter = &content.painter;
-            let t = Tokens::get(painter.ctx());
+            let t = self.view.tokens(painter.ctx());
             let rect = cx.content_rect;
             if let Some(column) = g.column {
-                let galley = crate::rtl::truncated(painter.ctx(), &self.table.style, FontId::proportional(LABEL_SIZE), t.text_dim, column.width());
+                let galley = crate::rtl::truncated(painter.ctx(), self.row.style, FontId::proportional(LABEL_SIZE), t.text_dim, column.width());
                 painter.galley(pos2(column.min.x, rect.center().y - galley.size().y / 2.0), galley, t.text_dim);
             }
-            if !self.table.deep {
-                let open = if self.set.unwrap_or(self.table.view.expanded) { 1.0 } else { 0.0 };
+            if !self.row.fixed {
+                let open = if self.set.unwrap_or(self.row.expanded) { 1.0 } else { 0.0 };
                 let points = DisclosureGlyph::new(open).path(places.triangle, cx.env.direction());
                 painter.add(egui::Shape::convex_polygon(points, t.text_dim, Stroke::NONE));
             }
-            crate::icons::paint_with(&content, places.icon, "panel-table", t.text_dim);
+            crate::icons::paint_with(&content, places.icon, self.row.icon, t.text_dim);
             painter.galley(places.label, places.galley, t.text);
-            if self.table.overset {
+            if self.row.overset {
                 paint_overset(painter, &g, rect.min.y + 1.0);
             }
         }
@@ -2014,7 +2625,7 @@ mod framework {
 
         fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
             let content = ui.content_painter(cx);
-            let t = Tokens::get(content.painter.ctx());
+            let t = self.view.tokens(content.painter.ctx());
             let g = geometry(self.view, cx.content_rect, self.indent);
             let y = cx.content_rect.center().y;
             content.painter.line_segment([pos2(g.text.min.x, y), pos2(g.text.max.x, y)], Stroke::new(1.0, t.section_divider));
@@ -2036,29 +2647,36 @@ mod framework {
     }
 
     /// Shows `field` at `slot` and records in `changes` its edit, its bar drag, its focus and an Up or Down that left it.
-    /// While the pending focus move `pending` names its stop, it asks for the focus and puts its caret where the move
-    /// says. A read-only field takes the focus and refuses edits.
-    fn show_field<S: egui::AsIdSalt>(
-        ui: &mut egui::Ui,
-        view: &View,
-        field: &Field,
-        slot: FieldSlot<S>,
-        pending: Option<&PendingFocus>,
-        changes: &mut Changes,
-    ) {
+    /// While the pending focus move names its stop, it asks for the focus and puts its selection where the move says. A
+    /// read-only field takes the focus and refuses edits.
+    fn show_field<S: egui::AsIdSalt>(ui: &mut egui::Ui, view: &View, field: &Field, slot: FieldSlot<S>, cx: &ShowCx<'_>, changes: &mut Changes) {
         let FieldSlot { salt, stop, divider, fill, fallback } = slot;
-        let asked = pending.filter(|p| p.stop == stop).map(|p| p.caret);
-        let caret = asked.flatten().map(|at| caret_byte(&field.text, at));
-        let mut text =
-            StoryText { common: Common::new(), value: Bind::given(field.text.clone()), view, field, divider, fill, caret, width: None, cross: None }
-                .label(field.name.clone())
-                .id_salt(salt)
-                .sizing(if fill { Sizing::Fill } else { Sizing::FillWidth });
+        let asked = cx.pending.filter(|p| p.stop == stop);
+        let caret = asked.and_then(|p| p.caret).map(|at| caret_byte(&field.display, at));
+        let mut text = StoryText {
+            common: Common::new(),
+            value: Bind::given(field.display.text.clone()),
+            view,
+            field,
+            divider,
+            fill,
+            caret,
+            width: None,
+            cross: None,
+            places: None,
+        }
+        .label(field.name.clone())
+        .id_salt(salt)
+        .sizing(if fill { Sizing::Fill } else { Sizing::FillWidth });
         if field.read_only {
             text = text.read_only(true);
         }
         if asked.is_some() {
             text = text.request_focus(FocusRequest::Take);
+        }
+        if own_caret(view) {
+            // egui draws no other shape: the field paints the cursor over the text.
+            ui.visuals_mut().text_cursor.stroke.color = egui::Color32::TRANSPARENT;
         }
         let output = text.show(ui);
         if output.width.is_some() {
@@ -2073,10 +2691,81 @@ mod framework {
         }
         if changes.edit.is_none()
             && !field.read_only
-            && let Some(edit) = output.edit.value().and_then(|text| minimal_edit(&field.text, text))
+            && let Some(new) = output.edit.value()
+            && let Some(shown) = edit_at(&field.display.text, new, output.edit.caret)
         {
-            changes.edit = Some(FieldEdit { cell: field.cell, range: field.range.clone(), edit });
+            let (from, to, typed) = (shown.0, shown.1, shown.2.contains('\t'));
+            if let Some(edit) = field.display.story_edit(shown) {
+                let replaced = typed || edit.1 - edit.0 != to - from;
+                changes.edit = Some(FieldEdit { cell: field.cell, range: field.range.clone(), edit, replaced });
+            }
+        } else {
+            pointer_on_decor(ui, field, &output, changes);
+            if output.focused && output.places.is_some() && !field.read_only {
+                field_selected(ui, field, stop, cx, asked, changes);
+            }
         }
+    }
+
+    /// The pointer over `field`: the tooltip of the decoration under it, a click on a footnote's reference, and the word
+    /// under a double click.
+    fn pointer_on_decor(ui: &egui::Ui, field: &Field, output: &StoryTextOutput, changes: &mut Changes) {
+        let (Some(places), Some((layout, origin))) = (&output.places, &output.layout) else { return };
+        let ctx = ui.ctx();
+        let Some(at) = ctx.pointer_hover_pos().filter(|at| output.edit.response.rect.contains(*at) && ui.clip_rect().contains(*at)) else {
+            return;
+        };
+        if ctx.layer_id_at(at).is_some_and(|layer| layer != ui.layer_id()) {
+            return;
+        }
+        let (clicked, doubled, down) = ui.input(|i| {
+            let primary = egui::PointerButton::Primary;
+            (i.pointer.button_clicked(primary), i.pointer.button_double_clicked(primary), i.pointer.any_down())
+        });
+        // The last drawn is in front.
+        let under = |wanted: &dyn Fn(&Drawn) -> bool| {
+            let mut found = places.iter().rev().filter(|place| place.rect.contains(at)).filter_map(|place| field.decor.get(place.decor));
+            found.find(|d| wanted(d))
+        };
+        if clicked && let Some(id) = under(&|d| d.note.is_some()).and_then(|d| d.note) {
+            changes.note = Some(id);
+        } else if doubled && !field.read_only {
+            let index = layout.galley.cursor_from_pos(at - *origin).index.0;
+            let byte = field.display.text.char_indices().nth(index).map_or(field.display.text.len(), |(byte, _)| byte);
+            changes.word = Some((field.cell, field.range.start + field.display.to_story(byte)));
+        }
+        if !down && let Some(tip) = under(&|d| d.tip.is_some()).and_then(|d| d.tip.clone()) {
+            let id = output.edit.response.id.with("story_editor_tip");
+            egui::Tooltip::always_open(ctx.clone(), ui.layer_id(), id, egui::PopupAnchor::Pointer).gap(12.0).show(|ui| ui.label(tip));
+        }
+    }
+
+    /// Records the selection of the focused `field`, moved out of the pieces it shows whole. The pending focus move
+    /// `asked` that just put the caret selects the text up to its other end.
+    fn field_selected(ui: &egui::Ui, field: &Field, stop: Stop, cx: &ShowCx<'_>, asked: Option<&PendingFocus>, changes: &mut Changes) {
+        let (ctx, display) = (ui.ctx(), &field.display);
+        let Some((anchor, caret)) = field_selection(ctx, &display.text) else { return };
+        let before = cx.last.filter(|(at, _)| *at == stop).map(|(_, caret)| caret);
+        let mut ends = (display.snap(anchor, None), display.snap(caret, before));
+        if anchor == caret {
+            ends.0 = ends.1;
+        }
+        if changes.arrived
+            && let Some(other) = asked.and_then(|p| p.anchor)
+        {
+            ends.0 = caret_byte(display, super::CaretAt::At(other));
+        }
+        if ends != (anchor, caret) {
+            select_in_field(ctx, &display.text, ends);
+        }
+        let story = |at: usize| field.range.start + display.to_story(at);
+        changes.caret = Some((stop, ends.1));
+        changes.selection = Some((field.cell, story(ends.0), story(ends.1)));
+        let whole = ends.0.min(ends.1)..ends.0.max(ends.1);
+        changes.chosen_note = field.decor.iter().find(|d| d.note.is_some() && d.shown == whole).and_then(|d| d.note);
+        // A Shift-click from another block starts a selection of its own here.
+        let shift_click = ui.input(|i| i.modifiers.shift && i.pointer.primary_pressed());
+        changes.stopped |= shift_click && cx.last.is_some_and(|(at, _)| at != stop);
     }
 
     /// The height a cell's field is taken to have before it first shows: its label line and one row of text, a row being
@@ -2085,11 +2774,10 @@ mod framework {
         LABEL_HEIGHT + view.size * 1.25 + TEXT_SLACK
     }
 
-    /// A table block's header row, asking for the focus while `asked`.
-    fn table_header(ui: &mut egui::Ui, view: &View, table: &TableItem, asked: bool) -> HeaderOutput {
-        let mut header = TableHeader { common: Common::new(), view, table, set: None, cross: None }
-            .label(table.header.clone())
-            .id_salt(("story_editor_table_header", table.id));
+    /// The header row `row`, under the id `salt`, asking for the focus while `asked`.
+    fn block_header<S: egui::AsIdSalt>(ui: &mut egui::Ui, view: &View, row: HeaderRow<'_>, salt: S, asked: bool) -> HeaderOutput {
+        let label = row.label.to_owned();
+        let mut header = BlockHeader { common: Common::new(), view, row, set: None, cross: None }.label(label).id_salt(salt);
         if asked {
             header = header.request_focus(FocusRequest::Take);
         }
@@ -2097,10 +2785,12 @@ mod framework {
     }
 
     /// What every block of a pass reads: the pending focus move, the cells from the story down to its stop's (which
-    /// the scroll container runs and brings into view), and the translator.
+    /// the scroll container runs and brings into view), the caret of the last pass, and the translator.
     struct ShowCx<'a> {
         pending: Option<&'a PendingFocus>,
         pending_path: Vec<CellAddr>,
+        /// The field that had the focus in the last pass, and its caret in the shown text.
+        last: Option<(Stop, usize)>,
         tr: &'a dyn Fn(&str) -> String,
     }
 
@@ -2127,7 +2817,16 @@ mod framework {
         Stack::new().id_salt(("story_editor_table", table.id)).label(table.header.clone()).fill_width().show(ui, |ui, _| {
             let stop = Stop::Header(table.id);
             let asked = cx.pending.is_some_and(|p| p.stop == stop);
-            let header = table_header(ui, view, table, asked);
+            let row = HeaderRow {
+                label: &table.header,
+                style: &table.style,
+                icon: "panel-table",
+                indent: table.indent(),
+                expanded: table.view.expanded,
+                fixed: table.deep,
+                overset: table.overset,
+            };
+            let header = block_header(ui, view, row, ("story_editor_table_header", table.id), asked);
             if header.focused {
                 changes.focused = Some((stop, table.fallback));
                 changes.arrived |= asked;
@@ -2202,10 +2901,12 @@ mod framework {
                         Item::Text(field) => {
                             let salt = ("story_editor_cell_text", table.id, spot.row, spot.col, texts);
                             let slot = FieldSlot { salt, stop: Stop::Cell(addr, texts), divider: None, fill: false, fallback: table.fallback };
-                            show_field(ui, &s.view, field, slot, cx.pending, changes);
+                            show_field(ui, &s.view, field, slot, cx, changes);
                             texts += 1;
                         }
                         Item::Table(nested) => table_block(ui, s, nested, cx, changes),
+                        // A cell's text lists no footnotes: only those of the story's own text open.
+                        Item::Note(_) => {}
                     }
                 }
             }
@@ -2220,12 +2921,42 @@ mod framework {
         }
     }
 
+    /// An expanded footnote: a group named like its header, holding the header row, which collapses it, and its text.
+    fn note_block(ui: &mut egui::Ui, s: &Snapshot, note: &NoteItem, cx: &ShowCx<'_>, changes: &mut Changes) {
+        let view = &s.view;
+        Stack::new().id_salt(("story_editor_note", note.id)).label(note.header.clone()).fill_width().show(ui, |ui, _| {
+            let stop = Stop::Note(note.id);
+            let asked = cx.pending.is_some_and(|p| p.stop == stop);
+            let row = HeaderRow { label: &note.header, style: "", icon: "panel-notes", indent: 0.0, expanded: true, fixed: false, overset: false };
+            let header = block_header(ui, view, row, ("story_editor_note_header", note.id), asked);
+            if header.focused {
+                changes.focused = Some((stop, note.fallback));
+                changes.arrived |= asked;
+            }
+            if header.set == Some(false) {
+                changes.note = Some(note.id);
+            }
+            if let Some(down) = header.cross {
+                changes.cross = Some((stop, down));
+            }
+            let slot = FieldSlot {
+                salt: ("story_editor_note_text", note.id),
+                stop: Stop::Cell(CellAddr::footnote(note.id), 0),
+                divider: None,
+                fill: false,
+                fallback: note.fallback,
+            };
+            show_field(ui, view, &note.field, slot, cx, changes);
+        });
+    }
+
     /// The cells from the story down to the pending focus move's stop: to its own cell, or to the cell that holds the
     /// table of its header row. Empty for a stop outside every cell.
     fn pending_path(s: &Snapshot, pending: Option<&PendingFocus>) -> Vec<CellAddr> {
         let Some(story) = s.doc.story(s.sid) else { return Vec::new() };
         let (table, cell) = match pending.map(|p| p.stop) {
-            None | Some(Stop::Text(_)) => return Vec::new(),
+            None | Some(Stop::Text(_) | Stop::Note(_)) => return Vec::new(),
+            Some(Stop::Cell(addr, _)) if addr.footnote_id().is_some() => return Vec::new(),
             Some(Stop::Header(id)) => (id, None),
             Some(Stop::Cell(addr, _)) => (addr.table, Some(addr)),
         };
@@ -2234,18 +2965,25 @@ mod framework {
         path
     }
 
-    /// The editor's body: the story's text with its columns, filling the panel, or, for a story with tables, its blocks
-    /// in a scroll container; the OVERSET line under it while text does not fit.
-    pub(super) fn body(app: &DesignApp, ui: &mut egui::Ui, s: &Snapshot) -> Changes {
+    /// The body of window `k`: the story's text with its columns, filling the panel, or, for a story with tables or
+    /// expanded footnotes, its blocks in a scroll container; under it the OVERSET line while text does not fit, and the
+    /// counts of the story and of the selection, `selected` words and characters.
+    pub(super) fn body(app: &DesignApp, k: usize, ui: &mut egui::Ui, s: &Snapshot, selected: Option<(usize, usize)>) -> Changes {
         let lang = app.ui.language.as_str();
         let tr = |text: &str| crate::i18n::tr(lang, text).to_owned();
-        let pending = app.story_editor_view.focus.as_ref().filter(|p| p.target == s.target);
+        let window = app.story_editors.get(k);
+        let pending = window.and_then(|w| w.view.focus.as_ref()).filter(|p| p.target == s.target);
+        let cx = ShowCx { pending, pending_path: pending_path(s, pending), last: window.and_then(|w| w.view.caret), tr: &tr };
         let mut changes = Changes::default();
         let room = ui.available_rect_before_wrap();
-        let tables = s.has_tables();
-        Stack::new().id_salt("story_editor_body").fill().show_at(ui, room, |ui, _| {
-            if tables {
-                let cx = ShowCx { pending, pending_path: pending_path(s, pending), tr: &tr };
+        let mut body = Stack::new().id_salt("story_editor_body").fill();
+        if let Some(mode) = s.view.theme.mode() {
+            // A theme of the editor's own also takes the background.
+            ui.painter().rect_filled(room, 0.0, s.view.tokens(ui.ctx()).panel);
+            body = body.theme(ThemeScope::new().mode(mode));
+        }
+        body.show_at(ui, room, |ui, _| {
+            if !s.is_one_text() {
                 Stack::new().id_salt("story_editor_blocks").fill().scroll(Scroll::vertical()).show(ui, |ui, _| {
                     let mut divider = Some(tr("Style name column divider"));
                     let mut texts = 0usize;
@@ -2259,14 +2997,15 @@ mod framework {
                                 // first table or deleting its last gives the text a new id.
                                 if texts == 0 {
                                     let slot = FieldSlot { salt: "story_editor_text", stop, divider: divider.take(), fill: false, fallback };
-                                    show_field(ui, &s.view, field, slot, pending, &mut changes);
+                                    show_field(ui, &s.view, field, slot, &cx, &mut changes);
                                 } else {
                                     let slot = FieldSlot { salt: ("story_editor_text", texts), stop, divider: divider.take(), fill: false, fallback };
-                                    show_field(ui, &s.view, field, slot, pending, &mut changes);
+                                    show_field(ui, &s.view, field, slot, &cx, &mut changes);
                                 }
                                 texts += 1;
                             }
                             Item::Table(table) => table_block(ui, s, table, &cx, &mut changes),
+                            Item::Note(note) => note_block(ui, s, note, &cx, &mut changes),
                         }
                     }
                 });
@@ -2279,7 +3018,7 @@ mod framework {
                     fill: true,
                     fallback: Fallback::default(),
                 };
-                show_field(ui, &s.view, field, slot, pending, &mut changes);
+                show_field(ui, &s.view, field, slot, &cx, &mut changes);
             }
             if let Some(o) = s.overset {
                 Row::new().id_salt("story_editor_overset").show(ui, |ui, _| {
@@ -2287,6 +3026,15 @@ mod framework {
                     Text::new(tr("{count} characters don't fit").replace("{count}", &s.overset_chars(o).to_string())).shade(Shade::Muted).show(ui);
                 });
             }
+            let line = |text: &str, (words, characters): (usize, usize)| {
+                tr(text).replace("{words}", &words.to_string()).replace("{characters}", &characters.to_string())
+            };
+            Row::new().id_salt("story_editor_counts").show(ui, |ui, _| {
+                Text::new(line("{words} words, {characters} characters", s.counts)).shade(Shade::Muted).show(ui);
+                if let Some(selected) = selected {
+                    Text::new(line("Selection: {words} words, {characters} characters", selected)).shade(Shade::Muted).show(ui);
+                }
+            });
         });
         changes
     }
@@ -2689,11 +3437,11 @@ mod tests {
         h.run_steps(2);
         assert_eq!(story_text(&h.state().app, 1), "Bravo story");
         assert_eq!(story_text(&h.state().app, 0), a);
-        assert!(h.state().app.story_editor.is_some(), "the editor waits for its document");
+        assert!(!h.state().app.story_editors.is_empty(), "the editor waits for its document");
 
         h.state_mut().app.run("file.close", json!({"index": 0})).unwrap();
         h.run_steps(2);
-        assert_eq!(h.state().app.story_editor, None);
+        assert!(h.state().app.story_editors.is_empty());
     }
 
     /// The editor's panel follows its document: it closes while another document is active and opens again with it;
@@ -2717,13 +3465,13 @@ mod tests {
         h.state_mut().app.run("file.activate", json!({"index": 1})).unwrap();
         h.run_steps(2);
         assert!(!open(&h), "the panel closes while another document is active");
-        assert!(h.state().app.story_editor.is_some(), "the editor waits for its document");
+        assert!(!h.state().app.story_editors.is_empty(), "the editor waits for its document");
         h.state_mut().app.run("file.activate", json!({"index": 0})).unwrap();
         h.run_steps(2);
         assert!(open(&h), "the panel opens again with its document");
         h.state_mut().app.run("window.panel.close", json!({"panel": super::PANEL})).unwrap();
         h.run_steps(2);
-        assert_eq!(h.state().app.story_editor, None, "closing the panel's window closes the editor");
+        assert!(h.state().app.story_editors.is_empty(), "closing the panel's window closes the editor");
     }
 
     /// Cmd+Y with the caret in a table cell opens the editor's window with that cell's field focused and the caret where
@@ -2747,7 +3495,7 @@ mod tests {
         h.event(egui::Event::Key { key: egui::Key::Y, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND });
         h.event(egui::Event::Key { key: egui::Key::Y, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::COMMAND });
         h.run_steps(6);
-        assert!(h.state().app.story_editor.is_some(), "Cmd+Y opens the editor");
+        assert!(!h.state().app.story_editors.is_empty(), "Cmd+Y opens the editor");
         let field = h.get_by(|n| n.role() == Role::MultilineTextInput && n.label().is_some_and(|label| label.starts_with("Row 2, Column 2")));
         assert!(field.is_focused(), "the cell's field takes the focus");
         h.event(egui::Event::Text("Z".into()));
@@ -2807,7 +3555,7 @@ mod framework_tests {
                     ready = true;
                     return;
                 }
-                super::body(app, ui);
+                super::body(app, ui, super::PANEL);
             },
             app,
         );

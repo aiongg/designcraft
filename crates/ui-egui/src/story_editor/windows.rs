@@ -5,9 +5,10 @@
 //! number a window is called by ([`EditorWindow::n`]) is its own and is not used again while the app runs.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use craft_ui_widgets::contract::{Politeness, announce};
-use designcraft_doc::{CellAddr, StoryId, without_markers};
+use designcraft_doc::{CellAddr, Document, StoryId, without_markers};
 use egui::{Pos2, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -67,10 +68,12 @@ pub struct EditorWindow {
     title: Title,
 }
 
-/// A window's title and its story's counts, worked out at one revision of the document.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// A window's title and its story's counts, worked out from one state of the document.
+#[derive(Default)]
 struct Title {
-    revision: Option<u64>,
+    /// The document they were worked out from, while it was the active one. Its revision would not do: moving the caret
+    /// changes that too, and counting reads the whole story.
+    doc: Option<Arc<Document>>,
     story: String,
     words: usize,
     characters: usize,
@@ -153,13 +156,13 @@ fn name(app: &DesignApp, window: &EditorWindow) -> String {
     if alone { story.to_owned() } else { format!("{story} : {}", window.n) }
 }
 
-/// Brings every window's title and counts up to its document's revision.
+/// Brings every window's title and counts up to its document.
 fn refresh_titles(app: &mut DesignApp) {
     for k in 0..app.story_editors.len() {
         let Some(window) = app.story_editors.get(k) else { continue };
         let Target { doc, story } = window.target;
         let Some(st) = app.session.documents().iter().find(|d| d.uid == doc) else { continue };
-        if window.title.revision == Some(st.revision) {
+        if window.title.doc.as_ref().is_some_and(|kept| Arc::ptr_eq(kept, &st.doc)) {
             continue;
         }
         let text = st.doc.story(story).map_or("", |s| s.text.as_str());
@@ -169,7 +172,7 @@ fn refresh_titles(app: &mut DesignApp) {
         let counts = if active { app.session.story_counts(story, None, None) } else { None };
         let kept = (window.title.words, window.title.characters);
         let (words, characters) = counts.map_or(kept, |c| (c.words, c.characters));
-        let title = Title { revision: active.then_some(st.revision), story: start.trim().to_owned(), words, characters };
+        let title = Title { doc: active.then(|| st.doc.clone()), story: start.trim().to_owned(), words, characters };
         if let Some(window) = app.story_editors.get_mut(k) {
             window.title = title;
         }
@@ -423,7 +426,7 @@ pub(crate) fn footnotes_command(app: &mut DesignApp, p: &Value) -> Result<Value,
     };
     let (expanded, toggle) = (flag("expanded")?, flag("toggle")? == Some(true));
     let window = p.get("window").filter(|v| !v.is_null()).cloned();
-    let which = json!({ "n": window });
+    let which = json!({ "n": window.unwrap_or_default() });
     let all = app.ui.story_editor_footnotes;
     match p.get("id").filter(|v| !v.is_null()) {
         Some(id) => {
@@ -448,6 +451,13 @@ pub(crate) fn footnotes_command(app: &mut DesignApp, p: &Value) -> Result<Value,
             }
         }
         None => {}
+    }
+    // The blocks changed under a text field that has the focus: it goes back to where the caret was.
+    let held = |w: &EditorWindow| w.view.focused.is_some_and(|f| matches!(f.stop, Stop::Text(_)));
+    for k in 0..app.story_editors.len() {
+        if (toggle || expanded.is_some()) && app.story_editors.get(k).is_some_and(held) {
+            focus_selection(app, k);
+        }
     }
     let shown = named_window(app, &which).ok().and_then(|k| app.story_editors.get(k));
     let overrides: BTreeMap<String, bool> = shown.map(|w| w.notes.iter().map(|(id, on)| (id.to_string(), *on)).collect()).unwrap_or_default();

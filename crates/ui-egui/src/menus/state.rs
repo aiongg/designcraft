@@ -39,6 +39,9 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if id == "app.storyEditorTable" {
         return Some(crate::story_editor::visible(app));
     }
+    if id == "app.editInLayout" || id == "app.storyEditorNewWindow" {
+        return Some(crate::story_editor::has_focus(app));
+    }
     // Find Missing Links and Relink File Extension open only where they can act, in the menus as in the palette.
     if id == "links.findMissingDialog" {
         return Some(crate::dialogs::find_missing::enabled(app));
@@ -173,6 +176,8 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
         "view.storyEditorStyleColumn" => app.ui.story_editor_style_column,
         "view.storyEditorDepthRuler" => app.ui.story_editor_depth_ruler,
         "view.storyEditorParagraphMarks" => app.ui.story_editor_paragraph_marks,
+        "view.storyEditorFootnotes" => app.ui.story_editor_footnotes,
+        "app.storyEditorWindow" => crate::story_editor::is_focused(app, params.get("n")?.as_u64()?),
         "changes.track" => app.session.active().is_some_and(|d| d.doc.settings.track_changes),
         // Start Row: checked when every body row the command targets starts where the item says.
         // Rows inside cells merged across rows take no Start Row, as the command skips them. Without

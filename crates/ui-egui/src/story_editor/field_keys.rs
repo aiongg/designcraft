@@ -20,18 +20,26 @@ pub(super) enum Taken {
     SelectAll,
     Undo,
     Redo,
+    /// The selection grows by a word, to the left or the right, as it does in the layout.
+    ExtendByWord(bool),
+    /// Enter with a footnote's reference selected opens or closes the footnote.
+    ToggleNote(u64),
     /// The shortcut of Edit in Story Editor.
     BackToLayout,
 }
 
-/// The keymap's part of what is taken: the platform and the chords that go back to the layout.
+/// What is taken from a window: the chords that go back to the layout, and while the focus is in a field whose selection
+/// is the document's, the editing keys.
 #[derive(Clone, Debug)]
 pub(super) struct Armed {
     pub(super) platform: Platform,
     pub(super) back: Vec<Chord>,
+    pub(super) edits: bool,
+    /// The footnote whose reference is selected.
+    pub(super) note: Option<u64>,
 }
 
-/// The windows whose focused field is the editor's, and what was taken from each for its next pass.
+/// The windows with the focus in the editor, and what was taken from each for its next pass.
 #[derive(Default)]
 pub(super) struct FieldKeys {
     armed: ViewportIdMap<Armed>,
@@ -44,7 +52,7 @@ impl egui::Plugin for FieldKeys {
     }
 
     fn input_hook(&mut self, _ctx: &egui::Context, input: &mut RawInput) {
-        // The body arms the window again in each pass its field has the focus.
+        // The body arms the window again in each pass it has the focus.
         let Some(armed) = self.armed.remove(&input.viewport_id) else { return };
         let taken = take(&armed, input);
         self.taken.insert(input.viewport_id, taken);
@@ -58,12 +66,18 @@ fn command(armed: &Armed, key: egui::Key, modifiers: egui::Modifiers) -> Option<
     if armed.back.iter().any(|back| back.effective(armed.platform) == chord) {
         return Some(Taken::BackToLayout);
     }
+    if !armed.edits {
+        return None;
+    }
     let shifted = Mods { shift: true, ..Mods::CMD };
+    let by_word = if armed.platform.is_mac() { Mods { alt: true, shift: true, ..Mods::NONE } } else { shifted };
     match (chord.mods, chord.key) {
         (mods, Key::A) if mods == Mods::CMD => Some(Taken::SelectAll),
         (mods, Key::Z) if mods == Mods::CMD => Some(Taken::Undo),
         (mods, Key::Z) if mods == shifted => Some(Taken::Redo),
         (mods, Key::Y) if mods == Mods::CMD && !armed.platform.is_mac() => Some(Taken::Redo),
+        (mods, Key::Left | Key::Right) if mods == by_word => Some(Taken::ExtendByWord(chord.key == Key::Left)),
+        (Mods::NONE, Key::Enter) => armed.note.map(Taken::ToggleNote),
         _ => None,
     }
 }
@@ -78,9 +92,9 @@ fn take(armed: &Armed, input: &mut RawInput) -> Vec<Taken> {
     let shift = input.modifiers.shift;
     input.events.retain(|event| {
         let took = match event {
-            Event::Copy => Some(Taken::Copy),
-            Event::Cut => Some(Taken::Cut),
-            Event::Paste(text) => Some(Taken::Paste(text.clone(), shift)),
+            Event::Copy if armed.edits => Some(Taken::Copy),
+            Event::Cut if armed.edits => Some(Taken::Cut),
+            Event::Paste(text) if armed.edits => Some(Taken::Paste(text.clone(), shift)),
             Event::Key { key, pressed: true, modifiers, .. } => command(armed, *key, *modifiers),
             _ => None,
         };
@@ -96,7 +110,7 @@ pub(crate) fn install(ctx: &egui::Context) {
     ctx.add_plugin(FieldKeys::default());
 }
 
-/// The editor's field has the focus in the window `ctx` is in: its next input leaves the document's keys here.
+/// The editor has the focus in the window `ctx` is in: its next input leaves the document's keys here.
 pub(super) fn arm(ctx: &egui::Context, armed: Armed) {
     let window: ViewportId = ctx.viewport_id();
     ctx.with_plugin(|keys: &mut FieldKeys| keys.armed.insert(window, armed));

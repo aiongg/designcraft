@@ -204,6 +204,11 @@ pub(super) fn guide_spread(app: &DesignApp) -> Option<Value> {
 /// ⌘A, ⌘C, ⌘X, ⌘V, ⌘Z and ⇧⌘Z before the window sees them, so while a text field has keyboard
 /// focus, Select All, Copy, Cut, Paste, Undo and Redo act on that field, as in any Mac app.
 pub fn activate_native(app: &mut DesignApp, ctx: &egui::Context, id: &str, params: &Value) {
+    // The Story Editor's selection is the document's: the commands act on that, wherever its window is.
+    if params.is_null() && TEXT_FIELD_COMMANDS.contains(&id) && crate::story_editor::typing(app) {
+        activate(app, id, params);
+        return;
+    }
     // A text field in a dialog's own window, when that window has the keyboard.
     let field_window = super::window_fields::field_window(ctx);
     if params.is_null()

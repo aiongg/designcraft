@@ -327,7 +327,11 @@ mod tests {
                 let Block::Note { id, .. } = b else { continue };
                 let anchor = st.note_anchor(*id).unwrap();
                 assert!(expanded(*id) && anchor < r.end, "after its reference: {bs:?}");
-                assert_eq!(st.text[anchor..r.end].matches('\n').count(), usize::from(st.para_at(anchor) + 1 < st.paras.len()), "and before the next paragraph");
+                assert_eq!(
+                    st.text[anchor..r.end].matches('\n').count(),
+                    usize::from(st.para_at(anchor) + 1 < st.paras.len()),
+                    "and before the next paragraph"
+                );
             }
             assert_eq!(at, st.text.len(), "the blocks reach the end: {bs:?}");
             let notes = bs.iter().filter(|b| matches!(b, Block::Note { .. })).count();

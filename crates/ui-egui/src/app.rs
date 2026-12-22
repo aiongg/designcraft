@@ -156,6 +156,7 @@ impl DesignApp {
             control_clipboard: Default::default(),
             story_editors: Vec::new(),
             story_editor_view: Default::default(),
+            text_counts: None,
             spelling_context: None,
             control_rx: None,
             #[cfg(not(target_arch = "wasm32"))]

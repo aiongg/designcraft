@@ -733,31 +733,10 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
                 None => Err("no writer".into()),
             }
         }
-        "app.storyEditor" => {
-            let target = app.session.active().and_then(|st| {
-                let story = p.get("story").and_then(Value::as_u64).map(designcraft_doc::StoryId).or_else(|| {
-                    st.selection
-                        .text
-                        .map(|t| t.story)
-                        .or_else(|| st.selection.items.iter().find_map(|i| st.doc.item(*i)?.text_frame().map(|t| t.story)))
-                })?;
-                Some(crate::story_editor::Target { doc: st.uid, story })
-            });
-            match target {
-                Some(t) => {
-                    app.story_editor = if app.story_editor == Some(t) { None } else { Some(t) };
-                    crate::story_editor::follow_target(app);
-                    let in_cell = app.session.active().and_then(|st| st.selection.text).filter(|s| s.story == t.story);
-                    if app.story_editor == Some(t)
-                        && let Some((cell, caret)) = in_cell.and_then(|s| Some((s.cell?, s.focus)))
-                    {
-                        crate::story_editor::reveal_cell(app, cell, caret);
-                    }
-                    Ok(Value::Null)
-                }
-                None => Err("select a text frame or place the cursor in text".into()),
-            }
-        }
+        "app.storyEditor" => crate::story_editor::open_command(app, p),
+        "app.editInLayout" => crate::story_editor::edit_in_layout_command(app),
+        "app.storyEditorNewWindow" => crate::story_editor::new_window_command(app, p),
+        "app.storyEditorWindow" => crate::story_editor::window_command(app, p),
         "app.storyEditorTable" => crate::story_editor::table_command(app, p),
         "app.findChange" => {
             app.session.reset_find_scope();
@@ -1002,6 +981,9 @@ pub(crate) fn preferences_draft(app: &mut DesignApp, source: Source) -> Map<Stri
     f["richBlack"] = json!(ui.rich_black);
     f["dynamicSpelling"] = json!(ui.dynamic_spelling);
     f["storyEditorSize"] = json!(ui.story_editor_size);
+    f["storyEditorTheme"] = json!(crate::story_editor::Theme::named(&ui.story_editor_theme).id());
+    f["storyEditorCaret"] = json!(crate::story_editor::Caret::named(&ui.story_editor_caret).id());
+    f["storyEditorCaretBlink"] = json!(ui.story_editor_caret_blink);
     let prefs = factory_prefs.as_ref().unwrap_or(&app.session.prefs);
     let list = prefs.autocorrect_list.iter().map(|(a, b)| format!("{a} → {b}")).collect::<Vec<_>>().join("\n");
     f["autocorrectText"] = json!(list);
@@ -1213,6 +1195,7 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         }
         "view.storyEditorDepthRuler" => flag(&mut app.ui.story_editor_depth_ruler),
         "view.storyEditorParagraphMarks" => flag(&mut app.ui.story_editor_paragraph_marks),
+        "view.storyEditorFootnotes" => crate::story_editor::footnotes_command(app, p),
         "window.hidePanels" | "window.hidePanelsExceptTools" => {
             let mode = if id == "window.hidePanels" { 1 } else { 2 };
             app.ui.hidden_panels = if app.ui.hidden_panels == mode { 0 } else { mode };
@@ -1608,6 +1591,8 @@ fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             }
             Ok(json!(on))
         }
+        // With a Story Editor window in front, another window on its story.
+        "window.newWindow" if p.get("on").is_none() && crate::story_editor::has_focus(app) => crate::story_editor::new_window_command(app, p),
         "window.newWindow" => {
             // The second view moves into its own window (on the web: a floating window).
             let on = p.get("on").and_then(Value::as_bool).unwrap_or(true);
@@ -1788,6 +1773,7 @@ fn set_interface_preferences(app: &mut DesignApp, p: &Value) -> Result<Value, St
         _ => return Err("window.preferences: expected an object of preferences".to_owned()),
     };
     let (mut spelling, mut size, mut collapse) = (None, None, None);
+    let (mut theme, mut caret, mut blink) = (None, None, None);
     for (key, v) in keys {
         match key.as_str() {
             "dynamicSpelling" => spelling = Some(v.as_bool().ok_or("window.preferences: dynamicSpelling must be true or false")?),
@@ -1801,6 +1787,15 @@ fn set_interface_preferences(app: &mut DesignApp, p: &Value) -> Result<Value, St
                         .clamp(8.0, 36.0) as f32,
                 )
             }
+            "storyEditorTheme" => {
+                let named = v.as_str().and_then(crate::story_editor::Theme::parse);
+                theme = Some(named.ok_or("window.preferences: storyEditorTheme must be interface, light or dark")?);
+            }
+            "storyEditorCaret" => {
+                let named = v.as_str().and_then(crate::story_editor::Caret::parse);
+                caret = Some(named.ok_or("window.preferences: storyEditorCaret must be bar, thick, block or underscore")?);
+            }
+            "storyEditorCaretBlink" => blink = Some(v.as_bool().ok_or("window.preferences: storyEditorCaretBlink must be true or false")?),
             _ => return Err(format!("unknown preference {key}")),
         }
     }
@@ -1813,9 +1808,21 @@ fn set_interface_preferences(app: &mut DesignApp, p: &Value) -> Result<Value, St
     if let Some(on) = collapse {
         app.ui.dock_auto_collapse = on;
     }
+    if let Some(theme) = theme {
+        app.ui.story_editor_theme = theme.id().to_owned();
+    }
+    if let Some(caret) = caret {
+        app.ui.story_editor_caret = caret.id().to_owned();
+    }
+    if let Some(on) = blink {
+        app.ui.story_editor_caret_blink = on;
+    }
     Ok(json!({
         "dynamicSpelling": app.ui.dynamic_spelling,
         "storyEditorSize": app.ui.story_editor_size,
+        "storyEditorTheme": crate::story_editor::Theme::named(&app.ui.story_editor_theme).id(),
+        "storyEditorCaret": crate::story_editor::Caret::named(&app.ui.story_editor_caret).id(),
+        "storyEditorCaretBlink": app.ui.story_editor_caret_blink,
         "autoCollapseIconicPanels": app.ui.dock_auto_collapse,
     }))
 }
