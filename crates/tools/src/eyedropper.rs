@@ -7,8 +7,9 @@ use serde_json::json;
 
 use crate::{Action, Cursor, Mods, PointerEvent, PointerKind, Tool, ToolContext};
 
-/// The spread and spread point under `p` when a placed raster shows there. Other graphic formats
-/// still block an image behind them, but use attribute matching instead of pixel sampling.
+/// The spread and spread point under `p` when a placed graphic (raster image, SVG, PDF or EPS)
+/// shows there. Other graphic frames (media, missing or unrecognised assets) still block a graphic
+/// behind them, but use attribute matching instead of pixel sampling.
 fn image_under(cx: &ToolContext, p: Point) -> Option<(SpreadRef, Point)> {
     use designcraft_doc::{Content, Item};
     fn shows(d: &designcraft_doc::Document, it: &Item, outer: designcraft_geom::Affine, at: Point, depth: usize) -> Option<bool> {
@@ -30,7 +31,7 @@ fn image_under(cx: &ToolContext, p: Point) -> Option<(SpreadRef, Point)> {
             return None;
         }
         Some(match &it.content {
-            Content::Graphic(g) => d.assets.get(&g.asset).is_some_and(|a| a.is_raster()),
+            Content::Graphic(g) => d.assets.get(&g.asset).is_some_and(|a| a.is_graphic()),
             _ => false,
         })
     }
