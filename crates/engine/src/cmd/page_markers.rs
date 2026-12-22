@@ -88,12 +88,18 @@ fn page_markers(s: &mut Session, p: &Value) -> Result<Value> {
 /// text order, each with the offset in `text` it is at (a table's or footnote's: its anchor).
 fn shown_in(ft: &FrameText, text: &str) -> Vec<(usize, Shown)> {
     let mut out: Vec<(usize, Shown)> = Vec::new();
-    for g in ft.lines.iter().flat_map(|l| &l.glyphs).filter(|g| !g.list_label && !g.hidden_text) {
-        let Some(kind) = text.get(g.byte..).and_then(|t| t.chars().next()).and_then(kind) else { continue };
+    for g in ft.lines.iter().flat_map(|l| &l.glyphs).filter(|g| !g.hidden_text) {
         let shown = g.generated_text.as_deref().unwrap_or_default();
-        match out.last_mut() {
-            Some((pos, last)) if *pos == g.byte => last.text.push_str(shown),
-            _ => out.push((g.byte, Shown { kind, pos: g.byte, text: shown.to_owned(), cell: None, note: None })),
+        // A marker's first glyph has the length of its character, the rest have none. A list or
+        // footnote label before it is at the same offset, without a length.
+        if g.len == 0 {
+            if let Some((pos, last)) = out.last_mut()
+                && *pos == g.byte
+            {
+                last.text.push_str(shown);
+            }
+        } else if let Some(kind) = text.get(g.byte..).and_then(|t| t.chars().next()).and_then(kind) {
+            out.push((g.byte, Shown { kind, pos: g.byte, text: shown.to_owned(), cell: None, note: None }));
         }
     }
     for t in &ft.tables {
