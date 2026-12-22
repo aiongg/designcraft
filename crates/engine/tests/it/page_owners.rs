@@ -39,7 +39,7 @@ fn edges(p: &Page) -> (f64, f64) {
     (p.x, p.x + p.width)
 }
 
-/// The page at `x`, else the nearest.
+/// The page at `x`, else the nearest; the one to the right in the middle of a gap.
 fn page_of(sp: &Spread, x: f64) -> &Page {
     let away = |p: &Page| {
         let (left, right) = edges(p);
@@ -51,7 +51,7 @@ fn page_of(sp: &Spread, x: f64) -> &Page {
             x - right
         }
     };
-    sp.pages.iter().min_by(|a, b| away(a).total_cmp(&away(b))).unwrap()
+    sp.pages.iter().min_by(|a, b| away(a).total_cmp(&away(b)).then(b.x.total_cmp(&a.x))).unwrap()
 }
 
 fn off_every_page(sp: &Spread, b: Rect) -> bool {
@@ -122,6 +122,7 @@ fn add_objects(s: &mut Session, si: usize, placed: &mut Vec<Placed>) {
         let (from, to) = (edges(pair[0]).1, edges(pair[1]).0);
         if to > from {
             wanted.push(("in a gap, nearer to its left", from + 20.0, 20.0, 50.0));
+            wanted.push(("in a gap, in its middle", (from + to) / 2.0, 20.0, 50.0));
             wanted.push(("in a gap, nearer to its right", to - 20.0, 20.0, 50.0));
         } else {
             wanted.push(("across the spine", to + 5.0, 130.0, 300.0));

@@ -111,10 +111,11 @@ fn by_spread(pages: &[PageBox]) -> HashMap<SpreadRef, Vec<&PageBox>> {
 }
 
 /// Picks the page on a spread that owns horizontal coordinate `x`, matching `Spread::page_at_x`:
-/// half-open page bounds `[x0, x1)`, falling back to the nearest page bounds on the pasteboard.
+/// half-open page bounds `[x0, x1)`, falling back to the nearest page bounds on the pasteboard and
+/// in a gap, the ones to the right in the middle of it.
 fn page_for_x<'a>(pages: &[&'a PageBox], x: f64) -> Option<&'a PageBox> {
     let away = |p: &PageBox| (p.bounds.x0 - x).max(x - p.bounds.x1).max(0.0);
-    pages.iter().copied().find(|p| x >= p.bounds.x0 && x < p.bounds.x1).or_else(|| pages.iter().copied().min_by(|a, b| away(a).total_cmp(&away(b))))
+    pages.iter().copied().find(|p| x >= p.bounds.x0 && x < p.bounds.x1).or_else(|| pages.iter().copied().min_by(|a, b| away(a).total_cmp(&away(b)).then(b.bounds.x0.total_cmp(&a.bounds.x0))))
 }
 
 /// Each top-level item with the page its centre is on, or is nearest to.

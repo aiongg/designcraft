@@ -91,7 +91,7 @@ impl LaidSpread {
     /// As [`designcraft_doc::Spread::page_at_x`], which says what page a view is on.
     fn page_at_x(&self, x: f64) -> Option<usize> {
         let away = |r: &DRect| if x >= r.x0 && x < r.x1 { -1.0 } else { (r.x0 - x).max(x - r.x1) };
-        self.bounds.iter().enumerate().min_by(|(_, a), (_, b)| away(a).total_cmp(&away(b))).map(|(k, _)| k)
+        self.bounds.iter().enumerate().min_by(|(_, a), (_, b)| away(a).total_cmp(&away(b)).then(b.x0.total_cmp(&a.x0))).map(|(k, _)| k)
     }
 }
 
@@ -266,7 +266,8 @@ fn followed(view: &View, rect: Rect, target: Option<PageId>, old: (&Laid, bool),
         if Some(k) == current { -1.0 } else { was.bounds.get(k).map_or(f64::INFINITY, gap) }
     };
     let mut nearest: Vec<usize> = (0..was.pages.len()).collect();
-    nearest.sort_by(|a, b| away(*a).total_cmp(&away(*b)));
+    let left = |k: usize| was.bounds.get(k).map_or(f64::NEG_INFINITY, |r| r.x0);
+    nearest.sort_by(|a, b| away(*a).total_cmp(&away(*b)).then(left(*b).total_cmp(&left(*a))));
     let (k, at, pi) = nearest.into_iter().find_map(|k| {
         let page = was.pages.get(k)?;
         new.0.spreads.iter().enumerate().find_map(|(at, sp)| Some((k, at, sp.pages.iter().position(|p| p == page)?)))
