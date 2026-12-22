@@ -143,7 +143,8 @@ fn partners(key: &str, shown: &Value) -> Map<String, Value> {
 }
 
 /// The members of `stored` the command accepts, each judged by itself or with its [`partners`], and the
-/// others with why each was refused. `given_back` says which parameters a draft of some of them has.
+/// others with why each was refused. Of `marks` it is what this build knows, which [`recall`] compares with all that is
+/// stored. `given_back` says which parameters a draft of some of them has.
 fn usable(
     s: &Session,
     stored: &Map<String, Value>,
@@ -157,7 +158,7 @@ fn usable(
         let shown = given_back(&usable);
         for (key, value) in members {
             let mut one = partners(key, &shown);
-            one.insert(key.clone(), value.clone());
+            one.insert(key.clone(), if key == "marks" { known_marks(value) } else { value.clone() });
             match output_settings_from_params(s, OutputKind::Print, "file.print", &Value::Object(one), UnknownOutputSetting::Refuse) {
                 Ok(valid) => usable.extend(valid.0.into_iter().filter(|(member, _)| member == key)),
                 Err(e) => refused.push((key.clone(), format!("`{key}` ({e})"))),
@@ -165,6 +166,15 @@ fn usable(
         }
     }
     (usable, refused)
+}
+
+/// The `marks` setting without the members this build doesn't know, which the command refuses.
+fn known_marks(marks: &Value) -> Value {
+    let mut known = marks.clone();
+    if let Value::Object(members) = &mut known {
+        members.retain(|member, _| designcraft_engine::cmd::MARK_MEMBERS.contains(&member.as_str()));
+    }
+    known
 }
 
 /// Whether a draft whose parameters are `shown` gives back the stored member `key` as the setting it
