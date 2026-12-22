@@ -422,6 +422,7 @@ fn export_with_form_fields(
         #[cfg(test)]
         image_conversions: 0,
         pdfs: HashMap::new(),
+        drawn_pdfs: Vec::new(),
         variants: HashMap::new(),
         kept_layers: HashMap::new(),
         has_optional_content: false,
@@ -515,6 +516,7 @@ fn export_with_form_fields(
     } else {
         left_out_warning(doc, &sheets, opts, buttons_interactive(opts)).into_iter().collect()
     };
+    ex.warn_kept_inks();
     ex.check_placed_versions()?;
     if let Some(error) = ex.layer_error {
         return Err(error);
