@@ -586,31 +586,38 @@ fn layer_choices_reach_the_file() {
     }
 }
 
-/// The flattener's report on separate files is one report: every spread, and the counts of all files together.
+/// The flattener's report on separate files is one report: every spread, the counts of all files together, and once what
+/// they all note.
 #[test]
 fn separate_files_have_one_flattening_report() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut s = session(3);
-    for si in [0, 2] {
-        let rect = json!({"spread": {"kind": "doc", "index": si}, "rect": [20, 20, 60, 60], "content": "unassigned"});
-        let id = s.execute("frame.create", &rect).unwrap()["id"].clone();
-        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [id]})).unwrap();
-        s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
-    }
-    s.execute("layout.spreadFlattening", &json!({"spreads": [2], "mode": "custom", "settings": {"gradientPpi": 100}})).unwrap();
-    // A setting without effect gives a note, which both flattened files have.
-    let flatten = json!({"outlineText": true});
-    let mut p = json!({"compatibility": "1.3", "flatten": flatten, "ignoreSpreadOverrides": true});
-    let one = s.execute("file.exportPdf", &p).unwrap()["flattening"].clone();
-    p["separateFiles"] = json!(true);
-    p["path"] = json!(dir.path().join("a.pdf"));
-    let r = s.execute("file.exportPdf", &p).unwrap();
-    assert_eq!(r["files"].as_array().unwrap().len(), 3);
-    assert!(one["totals"]["regionsVector"].as_u64().unwrap() > 0 && one["ignoredOverrides"] == 1 && one["note"].is_string(), "{one}");
-    assert_eq!(r["flattening"], one);
-    for file in r["files"].as_array().unwrap() {
-        let pdf = std::fs::read(file.as_str().unwrap()).unwrap();
-        assert!(pdf.starts_with(b"%PDF-1.3") && !designcraft_pdf::has_transparency(&pdf), "{file}");
+    // An export that blends in RGB makes pictures and notes that the other settings have no effect, for each of the two
+    // files that are flattened.
+    for (blend, regions, noted) in [("cmyk", "regionsVector", false), ("rgb", "regionsRaster", true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = session(3);
+        s.execute("edit.transparencyBlendSpace", &json!({"space": blend})).unwrap();
+        for si in [0, 2] {
+            let rect = json!({"spread": {"kind": "doc", "index": si}, "rect": [20, 20, 60, 60], "content": "unassigned"});
+            let id = s.execute("frame.create", &rect).unwrap()["id"].clone();
+            s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [id]})).unwrap();
+            s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
+        }
+        s.execute("layout.spreadFlattening", &json!({"spreads": [2], "mode": "custom", "settings": {"gradientPpi": 100}})).unwrap();
+        // At 144 ppi a point is two pixels, so the whole pixels of the files add up to those of the one file.
+        let flatten = json!({"outlineText": true, "gradientPpi": 144});
+        let mut p = json!({"compatibility": "1.3", "flatten": flatten, "ignoreSpreadOverrides": true});
+        let one = s.execute("file.exportPdf", &p).unwrap()["flattening"].clone();
+        p["separateFiles"] = json!(true);
+        p["path"] = json!(dir.path().join("a.pdf"));
+        let r = s.execute("file.exportPdf", &p).unwrap();
+        assert_eq!(r["files"].as_array().unwrap().len(), 3);
+        assert!(one["totals"][regions].as_u64().unwrap() > 0 && one["ignoredOverrides"] == 1, "{blend}: {one}");
+        assert_eq!(one["note"].is_string(), noted, "{blend}: {one}");
+        assert_eq!(r["flattening"], one, "{blend}");
+        for file in r["files"].as_array().unwrap() {
+            let pdf = std::fs::read(file.as_str().unwrap()).unwrap();
+            assert!(pdf.starts_with(b"%PDF-1.3") && !designcraft_pdf::has_transparency(&pdf), "{blend}: {file}");
+        }
     }
 }
 
