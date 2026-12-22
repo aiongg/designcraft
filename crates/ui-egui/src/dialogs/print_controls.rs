@@ -2,7 +2,7 @@
 //! a Windows driver.
 
 #[cfg(windows)]
-use super::{Dialog, print_params};
+use super::{Dialog, print_dialog::print_params};
 #[cfg(windows)]
 use crate::DesignApp;
 #[cfg(windows)]
@@ -52,6 +52,8 @@ pub(super) struct QueueDraft {
     printer: Option<String>,
     /// Its paper sizes as (key, label).
     papers: Lookup<Vec<(String, String)>>,
+    /// The options of its driver that no other setting of the dialog is for.
+    options: Lookup<Vec<craft_print::PrinterOption>>,
 }
 
 #[cfg(unix)]
@@ -60,14 +62,47 @@ impl QueueDraft {
     pub(super) fn poll(&mut self, ctx: &egui::Context, printer: &str) {
         if self.printer.as_deref() != Some(printer) {
             *self = Self { printer: Some(printer.to_owned()), ..Self::default() };
-            // The system's default queue, named by nothing, has no papers to choose by key.
-            if !printer.is_empty() {
-                self.papers = Lookup::start(ctx, printer, |printer| {
-                    craft_print::cups::media_catalog(printer).sizes.into_iter().map(|size| (size.key, size.label)).collect()
-                });
-            }
+        }
+        // The system's default queue, chosen by no name, can't be asked.
+        if printer.is_empty() {
+            return;
+        }
+        if matches!(self.papers, Lookup::NotAsked) {
+            self.papers = Lookup::start(ctx, printer, |printer| {
+                craft_print::cups::media_catalog(printer).sizes.into_iter().map(|size| (size.key, size.label)).collect()
+            });
+        }
+        if matches!(self.options, Lookup::NotAsked) {
+            self.options = Lookup::start(ctx, printer, |printer| own_options(craft_print::printer_options(printer)));
         }
         self.papers.poll();
+        self.options.poll();
+    }
+
+    /// The driver options of the queue, none before it has answered.
+    pub(super) fn options(&self) -> &[craft_print::PrinterOption] {
+        match &self.options {
+            Lookup::Answered(options) => options,
+            _ => &[],
+        }
+    }
+
+    pub(super) fn options_loading(&self) -> bool {
+        matches!(self.options, Lookup::Waiting(_))
+    }
+
+    pub(super) fn options_failed(&self) -> bool {
+        matches!(self.options, Lookup::Failed)
+    }
+
+    pub(super) fn ask_options_again(&mut self) {
+        self.options = Lookup::NotAsked;
+    }
+
+    /// The answers of the queue `printer`: its driver's `options`, no papers.
+    #[cfg(test)]
+    pub(super) fn answered(printer: &str, options: Vec<craft_print::PrinterOption>) -> Self {
+        Self { printer: Some(printer.to_owned()), papers: Lookup::Answered(Vec::new()), options: Lookup::Answered(own_options(options)) }
     }
 
     /// Asks again at the next [`poll`](Self::poll).
@@ -81,6 +116,15 @@ impl QueueDraft {
             _ => &[],
         }
     }
+}
+
+/// The driver options that are choices of their own: the ones with a setting elsewhere in the dialog (paper, two-sided,
+/// collation, scaling) are left to it, as `file.print` refuses them in `driverOptions`.
+#[cfg(unix)]
+fn own_options(options: Vec<craft_print::PrinterOption>) -> Vec<craft_print::PrinterOption> {
+    let elsewhere =
+        |key: &str| key.eq_ignore_ascii_case("media") || craft_print::HANDLED_OPTIONS.iter().any(|handled| handled.eq_ignore_ascii_case(key));
+    options.into_iter().filter(|option| !option.choices.is_empty() && !elsewhere(&option.key)).collect()
 }
 
 /// Native driver data may contain private options. It stays out of dialog JSON and Debug text.
@@ -152,7 +196,6 @@ fn apply_driver_properties(
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
-    use crate::DesignApp;
     use craft_print::{DriverChoices, DriverSettings};
 
     fn mode() -> craft_print::rgb::DevMode {
