@@ -366,16 +366,19 @@ fn sheet_settings(opts: &PdfOptions, sheets: &[Sheet]) -> Vec<Option<designcraft
 }
 
 /// `bytes` with the pages of the spreads [`PdfOptions::flatten`] names flattened, and what was done
-/// to each page (nothing without such spreads). PDF/X-1a's own step flattens later. `cmyk_icc`: the
-/// CMYK profile of print output.
+/// to each page (nothing without such spreads). PDF/X-1a's own step flattens later. `placed`: the
+/// file holds placed PDF pages; those without transparency become part of their page first, in every
+/// export. `cmyk_icc`: the CMYK profile of print output.
 fn flatten_sheets(
     doc: &Document,
     opts: &PdfOptions,
     bytes: Vec<u8>,
+    placed: bool,
     sheets: &[Sheet],
     cmyk_icc: Option<&[u8]>,
     warnings: &mut Vec<String>,
 ) -> Result<(Vec<u8>, Vec<crate::PageFlattening>)> {
+    let bytes = if placed { crate::flatten::plain_placed_pages(bytes) } else { bytes };
     if opts.flatten.is_empty() || opts.standard == Standard::PdfX1a || !print_color(doc, opts) {
         return Ok((bytes, Vec::new()));
     }
@@ -590,13 +593,10 @@ fn export_with_form_fields(
         // drawn, so the page shows the text rather than nothing (#2810).
         return export_with_form_fields(doc, cache, opts, cms, false);
     }
-    if !ex.pdfs.is_empty() {
-        bytes = crate::flatten::plain_placed_pages(bytes);
-    }
     // Before the CMYK profile is attached to the pages, so the flattener reads their CMYK numbers
     // as they are and the flattened pages get the profile too.
     let mut flattened;
-    (bytes, flattened) = flatten_sheets(doc, opts, bytes, &sheets, cmyk_icc.as_deref(), &mut warnings)?;
+    (bytes, flattened) = flatten_sheets(doc, opts, bytes, !ex.pdfs.is_empty(), &sheets, cmyk_icc.as_deref(), &mut warnings)?;
     if opts.standard == Standard::PdfX4 {
         // The XMP dates krilla doesn't write, then check the result after DefaultCMYK is attached.
         match crate::pdfx::make_pdfx4(&bytes, created) {
