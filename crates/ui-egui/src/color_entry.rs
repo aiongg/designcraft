@@ -611,8 +611,7 @@ pub(crate) fn screen_color(mode: EntryMode, picked: Srgba) -> Color {
         let [c, m, y, k] = cms.srgb_to_cmyk(shown, cms.settings().intent).map(|v| (v * 100.0).round() / 100.0);
         Color::cmyk(c, m, y, k)
     } else {
-        let [r, g, b] = cms.srgb_to_rgb(shown).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() / 255.0);
-        Color::rgb(r, g, b)
+        cms.color_shown_as(shown)
     }
 }
 

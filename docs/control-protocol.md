@@ -157,6 +157,23 @@ point, `object` otherwise. `window.controlBarMode {mode}` picks among them:
 | `table` | The Table Formatting Controls while the insertion point or a cell selection is in a table: `{mode: "table"}`, held while the selection stays in that table. Outside a table it is an error and nothing changes |
 | none | Toggles A and ¶ |
 
+## Eyedropper
+
+The Eyedropper's clicks are engine commands (`engine.execute`), so it works without the window. What it holds belongs to
+the session: it stays from command to command and when `file.activate` changes the document, and is never saved.
+
+| Command | Does |
+|---|---|
+| `tool.eyedropperSettings {set?, reset?}` | Which attributes are copied; returns them all as `{<attribute>: bool}` |
+| `eyedropper.pickUp {from?, …}` | Loads the attributes of an object, a text or a placed graphic, in any open document (`doc`), and applies them to the selection when it was empty (`apply` says otherwise) |
+| `eyedropper.apply {to?, …}` | Gives them to objects, a paragraph, the text between two points, or the selection; `applied` counts what changed |
+| `eyedropper.state` | `{loaded, source: {doc, kind}, object, text, colour}`: what it holds, by attribute name |
+| `eyedropper.clear` | Empties it |
+
+`shift` limits a call to the colour of `target` (`fill` or `stroke`), or for type to paragraph attributes, as the Shift
+key does on the canvas. The options dialog, the cursors and the drag over text need the window; `to: {frame, point, end}`
+formats what a drag would.
+
 ## Shared panel docking
 
 Panel arrangements support tab grouping and reordering, horizontal and vertical splits,

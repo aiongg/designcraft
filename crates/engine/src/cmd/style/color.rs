@@ -436,13 +436,38 @@ pub(super) fn sample_color(s: &mut Session, p: &Value) -> Result<Value> {
             None => Err(bad(ID, "no placed image under the point")),
         };
     };
-    let hex = color.to_hex();
     let mut params = p.clone();
-    params["color"] = json!(hex);
+    params["color"] = color.param();
     let mut result = apply_color(s, &params)?;
-    result["color"] = json!(hex);
+    result["color"] = json!(color.hex());
     result["from"] = json!(from.0);
     Ok(result)
+}
+
+/// A colour as the screen shows it (sRGB), such as one sampled off the page. Not a document's colour until it is given to
+/// one, whose RGB numbers can mean other colours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScreenColor([u8; 3]);
+
+impl ScreenColor {
+    fn hex(self) -> String {
+        let [r, g, b] = self.0;
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
+
+    /// The active document's colour that shows as this one.
+    pub(crate) fn in_document(self) -> designcraft_color::Color {
+        designcraft_color::cms::active().color_shown_as(self.0.map(|v| f32::from(v) / 255.0))
+    }
+
+    /// [`ScreenColor::in_document`] as a colour parameter, in its own numbers: a hex string would do, but
+    /// [`designcraft_color::Color::to_hex`] gives the numbers of the screen.
+    fn param(self) -> Value {
+        match self.in_document() {
+            designcraft_color::Color::Rgb { r, g, b } => json!({"model": "rgb", "r": r, "g": g, "b": b}),
+            other => json!(other.to_hex()),
+        }
+    }
 }
 
 /// The colour the page shows at `at` on spread `sr` where a placed graphic shows an opaque pixel, and the graphic's frame,
@@ -453,7 +478,7 @@ pub(crate) fn sampled_color(
     sr: designcraft_doc::SpreadRef,
     at: designcraft_geom::Point,
     mut hidden: Vec<designcraft_doc::ItemId>,
-) -> Option<(designcraft_doc::ItemId, designcraft_color::Color)> {
+) -> Option<(designcraft_doc::ItemId, ScreenColor)> {
     let (from, file_color) = image_color_at(d, sr, at, &hidden)?;
     // The sampled image, and every group or frame holding it, stays: leaving it out would sample
     // the bare paper instead of the image.
@@ -484,7 +509,7 @@ fn shown_color_at(
     sr: designcraft_doc::SpreadRef,
     at: designcraft_geom::Point,
     hidden: Vec<designcraft_doc::ItemId>,
-) -> Option<designcraft_color::Color> {
+) -> Option<ScreenColor> {
     let placed = [designcraft_render::Placed { spread: sr, xf: designcraft_geom::Affine::IDENTITY }];
     let view = designcraft_geom::Affine::scale(SAMPLE_SCALE) * designcraft_geom::Affine::translate((-at.x, -at.y));
     let opts = designcraft_render::RenderOptions { paper: true, hidden, rich_black: true, blend_space_view: true, ..Default::default() };
@@ -496,11 +521,11 @@ fn shown_color_at(
     // Premultiplied, over the paper (an image on the pasteboard has no page under it).
     let paper = d.resolve_color(designcraft_color::swatch::PAPER, 1.0).unwrap_or(designcraft_color::Color::WHITE).to_rgba8(1.0);
     let over = |c: u8, p: u8| (u32::from(c) + u32::from(p) * (255 - u32::from(a)) / 255).min(255) as u8;
-    Some(designcraft_color::Color::rgb8(over(r, paper[0]), over(g, paper[1]), over(b, paper[2])))
+    Some(ScreenColor([over(r, paper[0]), over(g, paper[1]), over(b, paper[2])]))
 }
 
 enum SampleHit {
-    Pixel(designcraft_doc::ItemId, designcraft_color::Color),
+    Pixel(designcraft_doc::ItemId, ScreenColor),
     Blocked,
     Pass,
 }
@@ -563,12 +588,12 @@ fn fill_covers(d: &designcraft_doc::Document, fill: &designcraft_doc::Fill, bp: 
 /// asset blocks the point, or no opaque graphic pixel lies under it. Items in `excluded` do not
 /// block graphics behind them, though a graphic in `excluded` (or inside an excluded group) can
 /// still be sampled itself.
-pub(crate) fn image_color_at(
+fn image_color_at(
     d: &designcraft_doc::Document,
     sr: designcraft_doc::SpreadRef,
     at: designcraft_geom::Point,
     excluded: &[designcraft_doc::ItemId],
-) -> Option<(designcraft_doc::ItemId, designcraft_color::Color)> {
+) -> Option<(designcraft_doc::ItemId, ScreenColor)> {
     let sp = d.spread(sr)?;
     let mut items: Vec<&designcraft_doc::Item> = sp.items.iter().map(|i| &**i).collect();
     items.sort_by_key(|i| d.layer_rank(i.layer));
@@ -646,7 +671,7 @@ fn sample_item(
             if !clipped {
                 let gp = g.xf.inverse() * inner;
                 if let Some([r, gr, b, _]) = designcraft_render::sample_graphic_pixel(d, it, g, xf, gp, SAMPLE_SCALE) {
-                    return SampleHit::Pixel(it.id, designcraft_color::Color::rgb8(r, gr, b));
+                    return SampleHit::Pixel(it.id, ScreenColor([r, gr, b]));
                 }
             }
             if !excluded_self && fill_covers(d, &it.fill, &bp, inner) { SampleHit::Blocked } else { SampleHit::Pass }
