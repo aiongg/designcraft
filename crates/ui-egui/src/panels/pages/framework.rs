@@ -699,16 +699,25 @@ fn parents_list(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
     }
     by_name.end(ui);
     let rows: Vec<SpreadId> = p.rows.iter().filter_map(|row| row.parent.map(|(_, id)| id)).collect();
+    // The second click of a double click with Alt is not another one.
+    let again = ctx.input(|i| {
+        let primary = egui::PointerButton::Primary;
+        i.pointer.button_double_clicked(primary) || i.pointer.button_triple_clicked(primary)
+    });
     let (keyed, plain) = (out.activation_clicks == 0, !(mods.shift || mods.cmd || mods.alt));
     let mut menu = None;
     for event in out.events {
         match event {
             CollectionEvent::Selection { change, mods, .. } if mods.alt && !mods.cmd => {
-                if let Some(key) = changed_key(&change).filter(|key| *key != ParentKey::New) {
+                if let Some(key) = changed_key(&change).filter(|key| *key != ParentKey::New && !again) {
                     alt_click(app, doc, &p.selected_pages, key.parent());
                 }
             }
-            CollectionEvent::Picked { key, mods } if mods.alt && !mods.cmd => alt_click(app, doc, &p.selected_pages, key.parent()),
+            CollectionEvent::Picked { key, mods } if mods.alt && !mods.cmd => {
+                if !again {
+                    alt_click(app, doc, &p.selected_pages, key.parent());
+                }
+            }
             CollectionEvent::Selection { change, by, mods: picked } => {
                 let by_keys = matches!(by, LeadSource::Keys);
                 match (changed_key(&change), &change) {

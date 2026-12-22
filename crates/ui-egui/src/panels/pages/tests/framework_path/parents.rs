@@ -243,6 +243,25 @@ fn a_click_with_alt_bases_the_parent_left_selected_by_edit_parents() {
     }
 }
 
+/// The second click of a double click with Alt applies nothing again and opens no parent.
+#[test]
+fn a_double_click_with_alt_is_one_click() {
+    for vertical in [true, false] {
+        let mut h = panel(3, false, 2, vertical);
+        click(&mut h, "Page 2");
+        let undo_steps = |h: &Installed| h.state().session.doc().unwrap().history.undo.len();
+        let before = undo_steps(&h);
+        let at = pos_of(&h, "B-Parent");
+        event(&mut h, Event::PointerMoved(at), Modifiers::ALT);
+        for pressed in [true, false, true, false] {
+            press(&mut h, at, PointerButton::Primary, pressed, Modifiers::ALT);
+        }
+        steps(&mut h, 4);
+        assert_eq!((applied(&h).as_str(), undo_steps(&h)), ("ABA", before + 1), "list: {vertical}");
+        assert!(!h.state().session.active().unwrap().editing_parents, "list: {vertical}");
+    }
+}
+
 /// A parent stays the only thing selected after another document was shown. The commands act on it, not on the current
 /// page, which a click with Cmd doesn't add either.
 #[test]
