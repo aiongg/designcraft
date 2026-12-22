@@ -54,7 +54,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Gradient Feather",
             ["Object", "Effects"],
             None,
-            "{on?: bool (left out: on with any setting given, else switched), radial?, angle? (takes the place of a drawn line), stops?: [{location 0–100, opacity 0–100, midpoint?: 13–87 (50; halfway to the next stop's opacity)}…] (2 to 32, in any order), start?: opacity 0–100 (100) and end? (0) of the first and the last stop, reverse?: true (mirrors the stops, after the settings given with it), from?: [x,y], to?: [x,y] (spread coords: the Gradient Feather tool's drag), ids?}",
+            "{on?: bool (left out: on with any setting given, else switched), radial?, angle? (takes the place of a drawn line), stops?: [{location 0–100, opacity 0–100, midpoint?: 13–87 (50; halfway to the next stop's opacity)}…] (2 to 32, in any order), start?: opacity 0–100 of the first stop (100), end?: opacity 0–100 of the last stop (0), reverse?: true (mirrors the stops, after the settings given with it), from?: [x,y], to?: [x,y] (spread coords: the Gradient Feather tool's drag), ids?}",
             has_selection,
             gradient_feather
         ),
