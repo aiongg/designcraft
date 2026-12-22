@@ -12,6 +12,7 @@ mod eps;
 mod formats;
 mod jpeg;
 mod paths;
+mod png_facts;
 mod psd;
 mod resolution;
 mod tiff_reduced;
@@ -338,6 +339,7 @@ pub fn svg_tree(bytes: &[u8]) -> Option<usvg::Tree> {
 }
 
 pub use paths::{PsdKnot, PsdSubpath, SavedPath, saved_paths};
+pub use png_facts::{PngFacts, png_facts};
 pub use resolution::{orientation, raster_resolution};
 
 /// Natural size of a placed graphic in points: rasters at their embedded resolution when sane
