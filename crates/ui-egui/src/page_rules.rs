@@ -31,9 +31,8 @@ pub(crate) fn shown(lang: &str, d: &Document, sr: SpreadRef, pi: usize) -> Strin
 /// rule is named as [`shown`] says it. That is the entry's label, not its closed label: a screen reader reads the label.
 pub(crate) fn entries(lang: &str, d: &Document, sr: SpreadRef, pi: usize) -> Vec<Entry<usize>> {
     let own = d.spread(sr).and_then(|sp| sp.pages.get(pi)).map(|page| page.liquid);
-    let entry = |(i, rule): (usize, &LiquidRule)| {
-        Entry::new(i, if own == Some(*rule) { shown(lang, d, sr, pi) } else { tr(lang, label(*rule)).to_owned() })
-    };
+    let entry =
+        |(i, rule): (usize, &LiquidRule)| Entry::new(i, if own == Some(*rule) { shown(lang, d, sr, pi) } else { tr(lang, label(*rule)).to_owned() });
     LIQUID_RULES.iter().enumerate().map(entry).collect()
 }
 
