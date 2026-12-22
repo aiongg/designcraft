@@ -18,7 +18,8 @@
 //!   shape, blurred and clipped) with screen / multiply blending; satin shows where two offset
 //!   copies' coverages differ.
 //! - Feather: the object is masked by its shape inset by half the width and blurred, so the
-//!   edge fades from ~0 at the path to full strength `width` inside. The basic, directional and
+//!   edge fades from ~0 at the path to full strength `width` inside. On the Stroke, Text and
+//!   Graphic levels and on groups the shape is what they paint. The basic, directional and
 //!   gradient feathers fade the inner effects with the object.
 //!
 //! This file holds what the effects share. `shadows` has the shadows and glows, `bevel` the bevel
@@ -46,8 +47,8 @@ mod groups;
 mod noise;
 mod shadows;
 
-use feathers::fades;
-pub(crate) use feathers::gradient_feather_mask;
+use feathers::Feathers;
+pub(crate) use feathers::feathered;
 use noise::{Grain, apply_noise};
 
 /// Shadow offset (spread units) for an InDesign angle (degrees, light direction) and distance.
@@ -215,15 +216,15 @@ pub(crate) fn text_margin(it: &Item, r: Rect) -> f64 {
 
 /// What the effects inside an object are drawn on: the spread-space box of what they paint, the
 /// object's shape and its transform to the spread. With `painted` (the object and the page it shows
-/// on) an effect follows what the object paints instead of its shape. With `fade` it fades with that
-/// object's feathers.
+/// on) an effect follows what the object paints instead of its shape. With `fade` it fades with those
+/// feathers.
 #[derive(Clone, Copy)]
 struct Inside<'a> {
     reach: Rect,
     bp: &'a BezPath,
     xf: Affine,
     painted: Option<(&'a Item, ShownOn)>,
-    fade: Option<&'a Item>,
+    fade: Option<&'a Feathers<'a>>,
 }
 
 /// An edge [`Renderer::inner_edge`] draws: how far the shape moves (spread space), the blur, the growth
@@ -251,9 +252,10 @@ impl Renderer {
         // Glyphs overhang their frame (italics, swashes, big initials): the same margin as culling
         // gives text frames, so the shadow and glow keep that ink.
         let margin = text_margin(it, reach);
-        self.draw_below(ctx, f, Caster { it, bp, xf, page }, reach.inflate(margin, margin));
-        let fading = fades(it);
-        self.draw_faded(ctx, f, it, bp, xf, page);
+        let who = Caster { it, bp, xf, page };
+        self.draw_below(ctx, f, who, reach.inflate(margin, margin));
+        let feathers = self.feathers_of(ctx, f, who, reach);
+        self.draw_feathered(ctx, f, who, feathers.as_ref());
         // The inner effects of an open path's own shape have no inside; a Stroke or Text level's
         // follow what it paints, which an open path has too.
         if !it.path.is_closed() && !self.proxy_paints_coverage() {
@@ -261,7 +263,7 @@ impl Renderer {
         }
         // The feathers fade the inner effects with the object: each one is faded in its own
         // layer before it blends with what is behind.
-        let fade = fading.then_some(it);
+        let fade = feathers.as_ref();
         // An image's edge is where it is opaque, not the frame: inner shadows, glows and bevels
         // follow what is painted when the frame holds a graphic. On the Stroke and Text levels'
         // proxies they follow what that level paints: the band of the stroke, the glyphs. The
@@ -360,8 +362,8 @@ impl Renderer {
         // that reach outside the path and needs its clip.
         self.with_filters(ctx, f, reach, sigma, (!self.proxy_paints_coverage()).then_some((bp, xf)), draw);
         apply_noise(ctx, f, reach, grain);
-        if let Some(it) = fade {
-            self.fade(ctx, f, it, bp, xf, reach);
+        if let Some(feathers) = fade {
+            self.fade(ctx, f, feathers);
         }
         if layered {
             ctx.pop_layer();

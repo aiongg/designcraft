@@ -1,6 +1,7 @@
 mod blend_over_paper;
 mod colorize;
 mod effects;
+mod feathers;
 mod glyph_retention;
 mod gradient_inks;
 mod gradients;

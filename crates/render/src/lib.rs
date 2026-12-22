@@ -197,6 +197,8 @@ pub struct Renderer {
     kept: fx::KeptEffects,
     /// Drawing a group's silhouette for its drop shadow or outer glow: objects without effects.
     bare: bool,
+    /// Drawing what an object paints for its shape, which its own feathers and those inside it don't change.
+    shapes_only: bool,
     /// Drawing the proxy of this level's effects ([`level_proxy`]): its inner effects follow what
     /// it paints, not the frame's path.
     proxy: Option<designcraft_doc::Level>,

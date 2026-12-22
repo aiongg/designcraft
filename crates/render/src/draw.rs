@@ -211,20 +211,25 @@ impl Renderer {
                 self.draw_below(ctx, f, fx::Caster { it, bp: &bp, xf, page }, reach);
             }
         }
-        // Gradient feather: the group's objects drawn together, then faded as one.
-        let feather = it.effects.gradient_feather.on && f.opts.quality != DisplayQuality::Fast;
+        // Feathers: the group's objects drawn together, then faded as one.
+        let bp = it.path.to_bezpath();
+        let feathers = if f.opts.quality != DisplayQuality::Fast && fx::feathered(it) {
+            self.feathers_of(ctx, f, fx::Caster { it, bp: &bp, xf, page }, fx::group_reach(it, xf))
+        } else {
+            None
+        };
         // Isolate Blending / Knockout: the group's objects are their own layer (blend modes stop at
         // it), above the group's shadow and glow. A knockout group's objects clear what is behind
         // them there, so only their siblings, not the effect.
         let isolated = it.isolate || it.knockout;
-        let own_layer = feather || isolated && (below || !layered);
+        let own_layer = feathers.is_some() || isolated && (below || !layered);
         if own_layer {
             ctx.set_transform(Affine::IDENTITY);
             ctx.push_layer(None, None, None, None, None);
         }
         self.draw_children(ctx, f, it, xf, page);
-        if feather {
-            fx::gradient_feather_mask(ctx, f, it, xf);
+        if let Some(feathers) = &feathers {
+            self.fade(ctx, f, feathers);
         }
         if own_layer {
             ctx.pop_layer();

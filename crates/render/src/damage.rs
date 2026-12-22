@@ -226,6 +226,16 @@ fn changed_frame_areas(old: &Document, new: &Document, f: ItemId) -> Option<Vec<
 fn frame_area(d: &Document, f: ItemId) -> Option<(SpreadRef, Rect)> {
     let loc = d.find(f)?;
     let it = d.item_at(&loc)?;
+    // A group's feathers fade its objects together: text that changes in one changes how all of them fade.
+    let mut in_feathered = false;
+    if loc.path.len() > 1
+        && let Some(top) = loc.path.first().and_then(|i| d.spread(loc.spread)?.items.get(*i))
+    {
+        top.walk(&mut |i| in_feathered |= i.is_group() && crate::fx::feathered(i));
+    }
+    if in_feathered {
+        return None;
+    }
     let pxf = d.parent_xf(&loc);
     let b = pxf.transform_rect_bbox(painted_bounds(it)?);
     // Overhang of italics, swashes and big initials, and anchored objects pinned to lines.
