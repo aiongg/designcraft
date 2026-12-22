@@ -730,7 +730,8 @@ fn book_export_follows_the_page_range_as_it_is_edited() {
     range(&mut h, "2-3");
     let _ = h.get_by_label(MERGE_NOTE);
     let d = kit::draft(&h);
-    assert_eq!((d.s("standard"), d.b("tagged"), d.s("preset")), ("none".to_owned(), false, "Custom".to_owned()), "a merge keeps neither");
+    assert_eq!((d.s("standard"), d.b("tagged")), ("none".to_owned(), false), "a merge keeps neither");
+    assert!(d.s("preset") == "Desktop Printing" && model::modified(d), "the preset sets no standard: it is held, as modified");
     assert!(!kit::disabled(&h, COMBO, "Preset", 0), "a merge still takes the presets that set no standard");
     assert!(kit::disabled(&h, COMBO, "Standard", 0) && kit::disabled(&h, CHECK, "Tagged PDF", 0));
     for merging in ["1-4", "all", "", "1,3"] {
