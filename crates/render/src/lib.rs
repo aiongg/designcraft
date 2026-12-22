@@ -40,6 +40,7 @@ mod driver;
 mod export_image;
 mod import_preview;
 mod pdf_raster;
+mod picture_layers;
 mod placeable;
 mod prepare;
 mod stroke;
@@ -52,9 +53,11 @@ pub use color::{blend_mode, color_of, proof_view};
 pub(crate) use color::{overprints, screen_color};
 use decode::halve;
 pub use decode::{asset_pixels, decode_pixmap, decode_pixmap_page, image_mime, image_size, natural_size, on_white};
-pub use designcraft_images::{HEIF_REASON, PlaceableFormat, heif_refusal, is_heif, is_picture_name, placeable_by_name, placeable_formats};
+pub use designcraft_images::{
+    HEIF_REASON, LayerProblem, PlaceableFormat, heif_refusal, is_heif, is_picture_name, placeable_by_name, placeable_formats,
+};
 pub use export_image::ImageColor;
-pub use import_preview::import_preview;
+pub use import_preview::{ImportPreview, import_preview};
 pub use fx::level_proxy;
 #[cfg(test)]
 use pdf_raster::PDF_RENDERS;
@@ -63,6 +66,7 @@ pub use pdf_raster::{
     pdf_page_box, pdf_page_count, pdf_page_png, pdf_page_png_checked, pdf_page_png_options_checked, pdf_page_size, pdf_page_sizes,
     pdf_pages_define_box, pdf_user_box, render_pdf_page, render_pdf_page_checked, shown_box, unreadable_reason,
 };
+pub use picture_layers::{PictureLayers, drawing_layers, picture_layers, take_layer_notes};
 pub use placeable::placeable_size;
 pub(crate) use types::Frame;
 pub use types::{

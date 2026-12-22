@@ -1,5 +1,6 @@
 use super::flatten::{rasterize_where, threaded_within};
 use super::pdf::pages_param;
+use super::picture_layers::{add_warnings, with_picture_layers};
 use super::{Arc, Cow, EngineError, Result, Session, Value, bad, json, str_param};
 
 pub(super) fn print_booklet(s: &mut Session, p: &Value) -> Result<Value> {
@@ -110,9 +111,11 @@ fn print_booklet_impl(s: &mut Session, p: &Value, #[cfg(not(target_arch = "wasm3
         (None, false)
     };
     let opts = designcraft_pdf::BookletOptions { kind, space_between, title: None, paper };
-    let r = designcraft_pdf::export_booklet(&crate::cmd::interchange::with_pdf_boxes(&st.doc), &s.cache, &opts)
+    let (doc, picture_warnings) = with_picture_layers(&st.doc);
+    let r = designcraft_pdf::export_booklet(&crate::cmd::interchange::with_pdf_boxes(&doc), &s.cache, &opts)
         .map_err(|e| EngineError::Other(e.to_string()))?;
     let mut warnings = r.warnings.clone();
+    add_warnings(&mut warnings, picture_warnings);
     warnings.extend(notes);
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(job) = job {
@@ -307,8 +310,10 @@ pub(super) fn export_html(s: &mut Session, p: &Value) -> Result<Value> {
         language: str_param(p, "language").map(str::to_string),
         generic_families: generic_families(&st.doc),
     };
-    let paged = with_xref_pages(&st.doc, &st.doc, &s.cache);
+    let (pictured, picture_warnings) = with_picture_layers(&st.doc);
+    let paged = with_xref_pages(&pictured, &st.doc, &s.cache);
     let (doc, mut warnings) = eps_previews(&paged);
+    add_warnings(&mut warnings, picture_warnings);
     let text = designcraft_epub::export_html(&doc, &opts);
     warnings.extend(crate::cmd::buttons::export_warnings(&st.doc, designcraft_doc::ExportTarget::Html));
     match str_param(p, "path") {
@@ -341,11 +346,13 @@ pub(super) fn export_pptx(s: &mut Session, p: &Value) -> Result<Value> {
     // Object Export Options › Rasterize, and what PowerPoint has no objects for (a threaded frame,
     // or an object holding one, stays as it is: a picture of it would drop the rest of its story).
     let auto = p.get("rasterize").and_then(Value::as_bool).unwrap_or(true);
-    let (raster, rasterized) = rasterize_where(&st.doc, &s.cache, 300.0, true, |it| {
-        !threaded_within(&st.doc, it, 0) && (it.export_options.rasterize || (auto && designcraft_pptx::needs_raster(&st.doc, it)))
+    let (pictured, picture_warnings) = with_picture_layers(&st.doc);
+    let (raster, rasterized) = rasterize_where(&pictured, &s.cache, 300.0, true, |it| {
+        !threaded_within(&pictured, it, 0) && (it.export_options.rasterize || (auto && designcraft_pptx::needs_raster(&pictured, it)))
     });
-    let doc: &designcraft_doc::Document = raster.as_ref().unwrap_or(&st.doc);
+    let doc: &designcraft_doc::Document = raster.as_ref().unwrap_or(&pictured);
     let mut r = designcraft_pptx::export_pptx(doc, &s.cache, &opts).map_err(|e| EngineError::Other(e.to_string()))?;
+    add_warnings(&mut r.warnings, picture_warnings);
     if rasterized > 0 {
         r.warnings.push(format!("{rasterized} object(s) went in as images"));
     }
@@ -493,9 +500,10 @@ pub(crate) fn epub_split_param(id: &str, doc: &designcraft_doc::Document, v: &Va
 pub(super) fn export_epub(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
     let split = p.get("split").map(|v| epub_split_param("file.exportEpub", &st.doc, v)).transpose()?;
+    let (pictured, picture_warnings) = with_picture_layers(&st.doc);
     // Object Export Options › Rasterize: those objects go in as images.
-    let (raster, _) = rasterize_where(&st.doc, &s.cache, 144.0, false, |it| it.export_options.rasterize && !threaded_within(&st.doc, it, 0));
-    let epub_doc: &designcraft_doc::Document = raster.as_ref().unwrap_or(&st.doc);
+    let (raster, _) = rasterize_where(&pictured, &s.cache, 144.0, false, |it| it.export_options.rasterize && !threaded_within(&pictured, it, 0));
+    let epub_doc: &designcraft_doc::Document = raster.as_ref().unwrap_or(&pictured);
     let fixed = p.get("fixedLayout").and_then(Value::as_bool).unwrap_or(false);
     let want_cover = p.get("cover").and_then(Value::as_bool).unwrap_or(false);
     let mut rr = designcraft_render::Renderer::new();
@@ -503,12 +511,13 @@ pub(super) fn export_epub(s: &mut Session, p: &Value) -> Result<Value> {
     let ropts = designcraft_render::RenderOptions { printing_only: true, ..Default::default() };
     let target = if fixed { designcraft_doc::ExportTarget::EpubFixed } else { designcraft_doc::ExportTarget::Epub };
     let mut warnings: Vec<String> = crate::cmd::buttons::export_warnings(&st.doc, target);
+    add_warnings(&mut warnings, picture_warnings);
     // A cover image file (PNG or JPEG), else the first page rendered when `cover` asks for it.
     let cover = match p.get("coverImage").and_then(Value::as_str).filter(|_| !fixed) {
         Some(path) => {
             Some(crate::cmd::datamerge::read_path_capped(path, crate::cmd::datamerge::MAX_IMAGE_FILE_BYTES).map_err(crate::EngineError::Other)?)
         }
-        None => (want_cover && !fixed).then(|| rr.render_page(&st.doc, &s.cache, 0, 2.0, false, &ropts).map(|img| img.to_png())).flatten(),
+        None => (want_cover && !fixed).then(|| rr.render_page(&pictured, &s.cache, 0, 2.0, false, &ropts).map(|img| img.to_png())).flatten(),
     };
     if let Some(c) = &cover
         && !(c.starts_with(b"\x89PNG") || c.starts_with(&[0xFF, 0xD8, 0xFF]))
@@ -540,7 +549,7 @@ pub(super) fn export_epub(s: &mut Session, p: &Value) -> Result<Value> {
         modified: None,
     };
     if fixed {
-        let d = &st.doc;
+        let d: &designcraft_doc::Document = &pictured;
         let mut pages = Vec::new();
         for i in 0..d.page_count() {
             let Some((si, pi)) = d.page_loc(i) else {
@@ -565,7 +574,7 @@ pub(super) fn export_epub(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let paged = with_xref_pages(epub_doc, &st.doc, &s.cache);
     let (epub_doc, eps_warnings) = eps_previews(&paged);
-    warnings.extend(eps_warnings);
+    add_warnings(&mut warnings, eps_warnings);
     let bytes = designcraft_epub::export_epub(&epub_doc, &opts).map_err(|e| crate::EngineError::Other(e.to_string()))?;
     warnings.extend(
         designcraft_epub::images_without_alt(&epub_doc)

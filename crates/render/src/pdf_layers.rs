@@ -1,11 +1,14 @@
 //! Object Layer Options for placed PDFs: the file's optional-content layers, and a variant of the
 //! file with some layers off (an appended catalog whose default configuration turns them off,
-//! which the PDF renderer honours).
+//! which the PDF renderer honours). The variants are kept here, those of placed PSDs
+//! ([`crate::picture_layers`]) included.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
 use designcraft_doc::{AssetData, SourceKey, WeakAssetData};
+
+use designcraft_images::LayerProblem;
 
 use craft_pdf::syntax::Pdf;
 use craft_pdf::syntax::object::{Array, Dict, MaybeRef, Name, ObjRef, Object, ObjectIdentifier};
@@ -257,22 +260,49 @@ pub(crate) enum Layered {
 }
 
 /// A source's bytes and the layers hidden in them.
-type Key = (SourceKey, Vec<String>);
+pub(crate) type Key = (SourceKey, Vec<String>);
 
-enum Variant {
-    /// The file couldn't be rewritten with these layers off.
+/// Why a choice of layers has no variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoVariant {
+    /// The PDF couldn't be rewritten with these layers off.
     Failed,
-    Made(WeakAssetData),
+    /// The PSD shows these layers as it is saved, or has none.
+    AsSaved,
+    /// The PSD can't be drawn from its layers: the picture saved in it stands in.
+    Stored(LayerProblem),
 }
 
-/// Shared copies of layer variants (by source and hidden set). A variant keeps its identity
+/// How many layers of a PSD a variant doesn't draw exactly, and how many it leaves out as damaged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Inexact {
+    pub approximated: usize,
+    pub unreadable: usize,
+}
+
+enum Variant {
+    No(NoVariant),
+    Made(WeakAssetData, Inexact),
+}
+
+/// What is known of a key.
+struct Known {
+    /// The hash of the source bytes it was found from, 0 for a PDF. A linked file rewritten with the
+    /// same size in the same second is read under the key of its earlier bytes: this tells them
+    /// apart.
+    source: u64,
+    variant: Variant,
+}
+
+/// Shared copies of layer variants (by source and hidden set). They are only ever here: no document,
+/// package or link holds one. A variant keeps its identity
 /// (the same [`SourceKey`]) across rebuilds: the image cache keys decodes by it, so a variant
 /// rebuilt under a new key would miss decodes it already has and be decoded again. The bytes of
 /// a variant are a function of its source's and the hidden set, so the same key always names the
 /// same bytes. Recent variants are held here; older ones are made again when asked for.
 #[derive(Default)]
 struct Variants {
-    known: HashMap<Key, Variant>,
+    known: HashMap<Key, Known>,
     /// Variants kept alive, oldest first.
     keep: VecDeque<AssetData>,
     /// Their bytes.
@@ -306,57 +336,80 @@ impl Variants {
         if self.known.len() <= 4 * KEEP {
             return;
         }
-        self.known.retain(|_, variant| match variant {
-            Variant::Failed => true,
-            Variant::Made(weak) => weak.upgrade().is_some() || crate::images::has_decodes(weak.key()),
+        self.known.retain(|_, known| match &known.variant {
+            Variant::No(_) => true,
+            Variant::Made(weak, _) => weak.upgrade().is_some() || crate::images::has_decodes(weak.key()),
         });
-        // Failures are cheap to find again; a hostile run of hidden sets doesn't grow this.
+        // What has no variant can be found again; a hostile run of hidden sets doesn't grow this.
         if self.known.len() > 4 * KEEP {
-            self.known.retain(|_, variant| matches!(variant, Variant::Made(_)));
+            self.known.retain(|_, known| matches!(known.variant, Variant::Made(..)));
         }
         if self.known.len() > 4 * KEEP {
-            self.known.retain(|_, variant| matches!(variant, Variant::Made(weak) if weak.upgrade().is_some()));
+            self.known.retain(|_, known| matches!(&known.variant, Variant::Made(weak, _) if weak.upgrade().is_some()));
         }
     }
 }
 
 /// What is known of the variant `key` names.
-enum Found {
-    Ready(AssetData),
-    Failed,
+pub(crate) enum Found {
+    Ready(AssetData, Inexact),
+    No(NoVariant),
     /// Made before and let go since, under this key.
     Gone(SourceKey),
     Unknown,
 }
 
-fn find(key: &Key) -> Found {
-    with(|v| match v.known.get(key) {
-        Some(Variant::Failed) => Found::Failed,
-        Some(Variant::Made(weak)) => weak.upgrade().map_or_else(|| Found::Gone(weak.key()), Found::Ready),
-        None => Found::Unknown,
+impl Known {
+    fn found(&self) -> Found {
+        match &self.variant {
+            Variant::No(why) => Found::No(*why),
+            Variant::Made(weak, inexact) => weak.upgrade().map_or_else(|| Found::Gone(weak.key()), |v| Found::Ready(v, *inexact)),
+        }
+    }
+}
+
+pub(crate) fn find(key: &Key) -> Found {
+    with(|v| v.known.get(key).map_or(Found::Unknown, Known::found))
+}
+
+/// [`find`] for source bytes with the hash `source`: what was found from others is unknown.
+pub(crate) fn find_from(key: &Key, source: u64) -> Found {
+    with(|v| v.known.get(key).filter(|known| known.source == source).map_or(Found::Unknown, Known::found))
+}
+
+/// Remember what was made (outside the lock) for `key` from bytes with the hash `source`. A variant
+/// another thread made of them meanwhile is the one returned.
+pub(crate) fn remember(key: Key, source: u64, made: Result<(Vec<u8>, Inexact), NoVariant>) -> Found {
+    with(|v| {
+        let mut id = SourceKey::fresh();
+        if let Some(known) = v.known.get(&key).filter(|known| known.source == source) {
+            match known.found() {
+                found @ Found::Ready(..) => return found,
+                Found::Gone(gone) => id = gone,
+                Found::No(_) | Found::Unknown => {}
+            }
+        }
+        let (variant, found) = match made {
+            Ok((bytes, inexact)) => {
+                let made = AssetData::embedded_under(id, bytes);
+                v.keep(made.clone());
+                (Variant::Made(made.downgrade(), inexact), Found::Ready(made, inexact))
+            }
+            Err(why) => (Variant::No(why), Found::No(why)),
+        };
+        v.known.insert(key, Known { source, variant });
+        v.forget();
+        found
     })
 }
 
-/// Make the variant `key` names from its source's `bytes` (outside the lock) and remember it.
-/// A variant another thread made meanwhile is the one returned.
+/// Make the variant `key` names of a PDF from its source's `bytes` and remember it.
 fn make(key: Key, bytes: &[u8]) -> Option<AssetData> {
-    let made = pdf_hide_layers(bytes, &key.1);
-    with(|v| {
-        let id = match v.known.get(&key) {
-            Some(Variant::Made(weak)) => match weak.upgrade() {
-                Some(live) => return Some(live),
-                None => weak.key(),
-            },
-            _ => SourceKey::fresh(),
-        };
-        let made = made.map(|b| AssetData::embedded_under(id, b));
-        v.known.insert(key, made.as_ref().map_or(Variant::Failed, |m| Variant::Made(m.downgrade())));
-        if let Some(m) = &made {
-            v.keep(m.clone());
-        }
-        v.forget();
-        made
-    })
+    let made = pdf_hide_layers(bytes, &key.1).map(|b| (b, Inexact::default())).ok_or(NoVariant::Failed);
+    match remember(key, 0, made) {
+        Found::Ready(v, _) => Some(v),
+        _ => None,
+    }
 }
 
 /// The variant of `data` (a placed PDF) with the layers named in `hidden` off. With `wait`, it is
@@ -368,8 +421,8 @@ fn make(key: Key, bytes: &[u8]) -> Option<AssetData> {
 pub(crate) fn layered(data: &AssetData, hidden: &[String], wait: bool, covered: impl Fn(SourceKey) -> bool) -> Layered {
     let key = (data.key(), hidden.to_vec());
     let gone = match find(&key) {
-        Found::Ready(v) => return Layered::Ready(v),
-        Found::Failed => return Layered::Failed,
+        Found::Ready(v, _) => return Layered::Ready(v),
+        Found::No(_) => return Layered::Failed,
         Found::Gone(id) => Some(id),
         Found::Unknown => None,
     };
@@ -391,7 +444,7 @@ pub(crate) fn layered(data: &AssetData, hidden: &[String], wait: bool, covered: 
     match queued {
         crate::prepare::Queued::Yes => Layered::Making(gone),
         crate::prepare::Queued::Ran => match find(&key) {
-            Found::Ready(v) => Layered::Ready(v),
+            Found::Ready(v, _) => Layered::Ready(v),
             _ => Layered::Failed,
         },
     }

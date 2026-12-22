@@ -26,8 +26,9 @@ pub fn color_at(app: &mut DesignApp, ctx: &egui::Context, pos: Pos2) -> Option<[
     let view = Affine::scale(ppp) * Affine::scale(xf.zoom) * Affine::translate((-at.x, -at.y));
     let mut opts = screen_options(app, &layout, app.ui.screen_mode != ScreenMode::Normal, ppp);
     // The colour picked is applied: an image still decoding is decoded for it here, rather than
-    // sampling the placeholder or a coarser stand-in the canvas shows meanwhile.
-    opts.defer_images = false;
+    // sampling the placeholder or a coarser stand-in the canvas shows meanwhile. The layers of a
+    // PSD take too long to wait for: until they are drawn, the colour is the one on the canvas.
+    opts.defer_images = designcraft_render::drawing_layers();
     let mut img = app.canvas.patcher.render(&doc, &app.session.cache, &placed, (1, 1), view, &opts);
     // The colour as the canvas shows it (proofed).
     screen_post(app, &mut img);

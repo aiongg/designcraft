@@ -9,12 +9,13 @@
 use super::Dialog;
 use super::framework::Form;
 use super::layer_list::{self, Layer};
+use super::{layer_comps, object_layers};
 use crate::DesignApp;
 use craft_behavior::{Anchor9, EditEvent, Mixed};
 use craft_ui_panels::sections::GroupBox;
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
-use craft_ui_widgets::contract::{Bind, Entry, Gap, LeastHeight, Props as _, Show as _, ShowContainer as _, Sizing};
+use craft_ui_widgets::contract::{Bind, Entry, Gap, LeastHeight, Props, Show as _, ShowContainer as _, Sizing, TooltipSpec};
 use craft_ui_widgets::display::{Divider, Shade, Text};
 use craft_ui_widgets::form::{Field, FieldGroup};
 use craft_ui_widgets::layout_components::{Row, Stack};
@@ -172,6 +173,13 @@ pub(super) fn captioned(lang: &str, options: &[(&str, &str)]) -> Vec<(String, St
 pub(super) fn points(ui: &mut Ui, label: &str, salt: &str, current: Option<Anchor9>) -> Option<Anchor9> {
     let out = ReferencePoint::new(label.to_owned(), Bind::given(current)).id_salt(("frame_form_points", salt.to_owned())).show(ui);
     out.events.committed().copied().flatten().filter(|picked| Some(*picked) != current)
+}
+
+/// `control`, turned off and saying why when there is a `reason`, an i18n key.
+pub(super) fn unless<C: Props>(control: C, reason: Option<&str>, lang: &str) -> C {
+    let Some(reason) = reason else { return control };
+    let reason = crate::i18n::tr(lang, reason).to_string();
+    control.enabled(false).description(reason.clone()).tooltip(TooltipSpec::new(reason.clone()).disabled_text(reason))
 }
 
 /// A message under the form.
@@ -589,11 +597,21 @@ fn layer_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
     let rows = d.fields.get("layers").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut layers: Vec<Layer> = rows.iter().map(Layer::read).collect();
+    let problem = d.fields.get("problem").and_then(Value::as_str).map(str::to_owned);
+    let problem = problem.as_deref();
     Stack::new().id_salt("frame_layers").fill_width().show(ui, |ui, _| {
-        if layers.is_empty() {
+        if layers.is_empty() && problem.is_none() {
             message(ui, &tr("This PDF has no layers."));
         }
-        let changed = layer_list::show(ui, lang, &mut layers);
+        for warning in d.fields.get("warnings").map(|told| layer_comps::warnings(told, lang)).unwrap_or_default() {
+            Text::new(warning).sizing(Sizing::FillWidth).show(ui);
+        }
+        let comps = d.fields.get("comps").unwrap_or(&Value::Null);
+        let comp = layer_comps::show(ui, lang, &d.s(layer_comps::CHOSEN), comps, &mut layers, problem);
+        let changed = layer_list::show(ui, lang, &mut layers, problem) || comp.is_some();
+        if let Some(note) = object_layers::note(d, &layers, lang) {
+            Text::new(note).sizing(Sizing::FillWidth).show(ui);
+        }
         let reset = Button::new(tr("Use File Defaults")).id_salt("frame_layers_defaults").show(ui).clicked();
         if changed || reset {
             let mut rows = rows.clone();
@@ -607,6 +625,9 @@ fn layer_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
             }
             d.fields.insert("layers".into(), json!(rows));
             d.fields.insert("useDefaults".into(), json!(reset));
+            if let Some(comp) = comp {
+                d.fields.insert(layer_comps::CHOSEN.into(), json!(comp));
+            }
             // The refusal was about the choice before.
             d.fields.remove("status");
         }

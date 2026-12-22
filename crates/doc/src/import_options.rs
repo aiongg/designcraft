@@ -76,9 +76,6 @@ pub struct ImportOptions {
     /// The gamma a PNG's colours are corrected by ([`ImportOptions::gamma`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub png_gamma: Option<f64>,
-    /// The layer comp the placement's layers were chosen by.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub layer_comp: Option<String>,
 }
 
 impl ImportOptions {
@@ -94,7 +91,6 @@ impl ImportOptions {
         png_transparency: true,
         png_background: PngBackground::None,
         png_gamma: None,
-        layer_comp: None,
     };
 
     /// The gamma to correct by: `None` for none, for one that changes nothing, and for one out of

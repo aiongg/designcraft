@@ -3,11 +3,12 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use designcraft_doc::{Asset, AssetId, ImportOptions, Item, ItemId, PdfCrop, SpreadRef, StoryId};
+use designcraft_doc::{Asset, AssetId, ImportOptions, Item, ItemId, PdfCrop, SpreadRef, StoryId, UpdateLayers};
 use serde_json::{Value, json};
 
 use super::tests::TempDir;
 use crate::Session;
+use crate::cmd::graphic_layers::tests::{Made, psd};
 use crate::cmd::pdflayers::tests::two_layer_pdf;
 
 /// The two-layer PDF (Blue, Red) with the layer Red called `name`, of as many letters.
@@ -364,6 +365,63 @@ fn a_hidden_layer_the_new_version_lacks_does_not_hide_the_picture() {
     assert_eq!(update(&two_layer_pdf()), (false, red, false, false), "Red is back, and hidden");
     let flat = pdf(&[("/MediaBox[0 0 100 100]", "1 0 0 rg 0 0 100 100 re f")]);
     assert_eq!(update(&flat), (true, Vec::new(), true, false), "a version without layers");
+}
+
+/// The layers chosen of a PSD stay with another PSD that has one of them, and with every new version of the file whose
+/// layers can be chosen. A layer the version lacks has no effect until it is back.
+#[test]
+fn a_psd_keeps_the_layers_chosen_as_a_pdf_does() {
+    let logo = psd(&[Made::new("Logo"), Made::new("Art")]);
+    let other = psd(&[Made::new("City plan"), Made::new("Art")]);
+    let flat = psd(&[]);
+    let hides_logo = json!({"layers": [{"name": "Logo", "visible": false}]});
+
+    let dir = TempDir::new("psd-relink");
+    let mut s = session();
+    let (id, asset) = place(&mut s, &write(&dir, "a.psd", &logo), 0, hides_logo.clone());
+    let more = psd(&[Made::new("New"), Made::new("Logo"), Made::new("Art")]);
+    let files = [
+        ("more.psd", more.clone(), true),
+        ("other.psd", other.clone(), false),
+        ("flat.psd", flat.clone(), false),
+        ("a.pdf", layered("Map"), false),
+    ];
+    for (name, bytes, keeps) in files {
+        let path = write(&dir, name, &bytes);
+        let base64 = super::super::file::base64_encode(&bytes);
+        for (command, params) in [
+            ("links.relink", json!({"asset": asset.0, "path": path.to_string_lossy()})),
+            ("links.relink", json!({"item": id.0, "path": path.to_string_lossy()})),
+            ("links.relinkFiles", json!({"asset": asset.0, "files": [{"name": name, "base64": base64}]})),
+        ] {
+            s.execute(command, &params).unwrap();
+            assert_eq!(hiding(&s), [keeps], "{command} {name}");
+            s.execute("edit.undo", &json!({})).unwrap();
+        }
+    }
+    let path = write(&dir, "chosen.psd", &more);
+    let import = json!({"layers": [{"name": "New", "visible": false}], "updateLayers": "file"});
+    s.execute("links.relink", &json!({"asset": asset.0, "path": path.to_string_lossy(), "import": import})).unwrap();
+    assert_eq!(item(&s, id).pdf_hidden_layers, ["New", "Logo"], "with the layer hidden before");
+    assert_eq!(shown(&s, id).import_options().update_layers, UpdateLayers::File);
+
+    for update in ["keep", "file"] {
+        let dir = TempDir::new(&format!("psd-update-{update}"));
+        let mut s = session();
+        let mut import = hides_logo.clone();
+        import["updateLayers"] = json!(update);
+        let (id, _) = place(&mut s, &write(&dir, "a.psd", &logo), 0, import);
+        let mut updated = |bytes: &[u8]| {
+            write(&dir, "a.psd", bytes);
+            let r = s.execute("links.update", &json!({})).unwrap();
+            assert_eq!(r["updated"], 1, "{r}");
+            (item(&s, id).pdf_hidden_layers.clone(), r["warnings"].as_array().unwrap().len())
+        };
+        let kept = if update == "keep" { vec!["Logo".to_string()] } else { Vec::new() };
+        assert_eq!(updated(&other), (kept.clone(), 0), "{update}: a version without Logo");
+        assert_eq!(updated(&more), (kept.clone(), 0), "{update}: a version with it");
+        assert_eq!(updated(&flat), (Vec::new(), kept.len()), "{update}: a version without layers");
+    }
 }
 
 /// A page that is gone from one file doesn't stop the others from updating.

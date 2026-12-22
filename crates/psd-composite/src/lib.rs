@@ -44,7 +44,8 @@
 //!
 //! Layer effects, adjustment layers, smart filter masks, feathered masks, Blend If, knockouts
 //! and the other cases of [`Reason`] are left out. [`Composite::approximated`] names every
-//! visible layer that has one of them, so that a program can tell its user.
+//! visible layer that has one of them, so that a program can tell its user. [`approximations`]
+//! names them without drawing, except for damage that shows only when pixels are decoded.
 //!
 //! Type edges are mixed at the reference editor's default text blending gamma. It is a setting of
 //! that program, which files don't record.
@@ -319,6 +320,37 @@ pub fn composite(file: &PsdFile, visibility: &Visibility) -> Result<Composite, E
 ///
 /// A damaged layer is not an error: it is left out and reported as [`Reason::Damaged`].
 pub fn composite_within(file: &PsdFile, visibility: &Visibility, limits: Limits, stop: &dyn Fn() -> bool) -> Result<Composite, Error> {
+    check(file, visibility)?;
+    let budget = Budget::new(limits.memory, stop);
+    match file.header.color_mode {
+        ColorMode::Grayscale => flatten::<2>(file, visibility, budget),
+        ColorMode::Rgb => flatten::<4>(file, visibility, budget),
+        ColorMode::Cmyk => flatten::<5>(file, visibility, budget),
+        mode => Err(unsupported(mode)),
+    }
+}
+
+/// The layers [`composite_within`] would report in [`Composite::approximated`], found from the
+/// layers' settings without decoding a pixel, so it takes a fraction of the time and memory.
+///
+/// Pixels and masks that can't be decoded are found only by drawing: a layer that looks sound here
+/// can still be reported as [`Reason::Damaged`] there.
+///
+/// `stop` is asked as in [`composite_within`], before each layer record, layer and block of settings.
+/// The errors are the same too, except that no canvas has to fit into the memory.
+pub fn approximations(file: &PsdFile, visibility: &Visibility, limits: Limits, stop: &dyn Fn() -> bool) -> Result<Vec<Approximated>, Error> {
+    check(file, visibility)?;
+    let budget = Budget::new(limits.memory, stop);
+    match file.header.color_mode {
+        ColorMode::Grayscale => report::<2>(file, visibility, &budget),
+        ColorMode::Rgb => report::<4>(file, visibility, &budget),
+        ColorMode::Cmyk => report::<5>(file, visibility, &budget),
+        mode => Err(unsupported(mode)),
+    }
+}
+
+/// Whether `file` has layers of a depth that is drawn, and `visibility` is for them.
+fn check(file: &PsdFile, visibility: &Visibility) -> Result<(), Error> {
     let header = &file.header;
     header.validate()?;
     if !matches!(header.depth, 8 | 16) {
@@ -330,13 +362,17 @@ pub fn composite_within(file: &PsdFile, visibility: &Visibility, limits: Limits,
     if visibility.visible.len() != file.layers().len() {
         return Err(PsdError::Invalid("the visibility is for a file with another number of layers".into()).into());
     }
-    let budget = Budget::new(limits.memory, stop);
-    match header.color_mode {
-        ColorMode::Grayscale => flatten::<2>(file, visibility, budget),
-        ColorMode::Rgb => flatten::<4>(file, visibility, budget),
-        ColorMode::Cmyk => flatten::<5>(file, visibility, budget),
-        mode => Err(PsdError::Unsupported(format!("compositing layers in color mode {mode:?}")).into()),
-    }
+    Ok(())
+}
+
+fn unsupported(mode: ColorMode) -> Error {
+    PsdError::Unsupported(format!("compositing layers in color mode {mode:?}")).into()
+}
+
+/// [`approximations`] with `N` samples per pixel, the alpha included.
+fn report<const N: usize>(file: &PsdFile, visibility: &Visibility, budget: &Budget<'_>) -> Result<Vec<Approximated>, Error> {
+    let canvas = Rect::from_xywh(0, 0, file.header.width, file.header.height);
+    scene::read::<N>(file, visibility, &BTreeSet::new(), canvas, budget).map(|(_, approximated)| approximated)
 }
 
 /// [`composite_within`] with `N` samples per pixel, the alpha included.

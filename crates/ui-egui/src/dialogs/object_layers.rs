@@ -1,7 +1,7 @@
 //! Object Layer Options: which layers the selected graphics show. The dialog lists those of the first graphic that has
-//! any; a change goes by name to every graphic it was opened for.
+//! any; a change goes by the layer's key to every graphic it was opened for.
 
-use super::layer_list::Layer;
+use super::layer_list::{self, Layer};
 use super::{Dialog, placements};
 use crate::DesignApp;
 use serde_json::{Value, json};
@@ -14,13 +14,41 @@ pub(crate) fn dialog(app: &mut DesignApp) -> Result<Dialog, String> {
     let listed = app.session.execute("object.graphicLayers", &json!({})).map_err(|e| e.to_string())?;
     let layers = listed["layers"].as_array().into_iter().flatten().map(|layer| {
         json!({
-            "name": layer["name"], "depth": layer["depth"], "visible": layer["visible"], "original": layer["originalVisible"],
-            "shown": layer["visible"],
+            "name": layer["name"], "key": layer.get("key").unwrap_or(&layer["name"]), "depth": layer["depth"],
+            "visible": layer["visible"], "original": layer["originalVisible"], "shown": layer["visible"],
         })
     });
     let mut fields = placements::fields(app);
     fields.insert("layers".into(), layers.collect());
+    for key in ["comps", "problem", "warnings", "approximate", "approximated"] {
+        if let Some(told) = listed.get(key) {
+            fields.insert(key.into(), told.clone());
+        }
+    }
     Ok(Dialog::new("layerOptions", Value::Object(fields)))
+}
+
+/// What `object.graphicLayers` or `object.layerOptions` answers of a picture that isn't drawn exactly.
+fn approximation(lang: &str, answer: impl Fn(&str) -> Value) -> Option<String> {
+    if answer("approximate") != true {
+        return None;
+    }
+    layer_list::approximation(lang, answer("approximated").as_u64())
+}
+
+/// The note under the list of `d`: about the layers the graphic shows, so there is none once `layers` differ from them.
+pub(super) fn note(d: &Dialog, layers: &[Layer], lang: &str) -> Option<String> {
+    let rows = d.fields.get("layers").and_then(Value::as_array)?;
+    let as_shown = rows.iter().zip(layers).all(|(row, layer)| row["shown"] == layer.visible);
+    if as_shown { approximation(lang, |key| d.fields.get(key).cloned().unwrap_or_default()) } else { None }
+}
+
+/// Has the status line say of the change `done` that its pictures aren't exact.
+fn tell(app: &mut DesignApp, done: Value) -> Value {
+    if let Some(note) = approximation(&app.ui.language, |key| done[key].clone()) {
+        app.status_announced(note);
+    }
+    done
 }
 
 /// The dialog's OK.
@@ -28,12 +56,12 @@ pub(super) fn confirm(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     let rows = d.fields.get("layers").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let Some(ids) = d.fields.get("ids").filter(|ids| ids.is_array()) else {
         // A dialog a script opened over fields of its own: it gives the selection the whole choice.
-        let hidden: Vec<Value> = rows.iter().filter(|layer| layer["visible"] == false).map(|layer| layer["name"].clone()).collect();
+        let hidden: Vec<Value> = rows.iter().filter(|layer| layer["visible"] == false).map(|layer| json!(Layer::read(layer).key)).collect();
         // Without `useDefaults`, a list with nothing turned off resets the graphics to their files' layers: showing
         // every layer is a choice too, and only `false` makes it.
         let use_defaults = d.fields.get("useDefaults").and_then(Value::as_bool).unwrap_or(hidden.is_empty());
         let hidden = if use_defaults { Vec::new() } else { hidden };
-        return app.run("object.layerOptions", json!({"hidden": hidden, "useDefaults": use_defaults}));
+        return app.run("object.layerOptions", json!({"hidden": hidden, "useDefaults": use_defaults})).map(|done| tell(app, done));
     };
     let mut params = if d.b("useDefaults") {
         json!({"hidden": [], "useDefaults": true})
@@ -48,14 +76,14 @@ pub(super) fn confirm(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     };
     params["ids"] = ids.clone();
     match placements::activate(app, &d).and_then(|()| app.run("object.layerOptions", params)) {
-        Ok(done) => Ok(done),
+        Ok(done) => Ok(tell(app, done)),
         Err(e) => super::graphic_import::keep(app, d, e),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::graphic_import::option_tests::layered_pdf;
+    use super::super::graphic_import::option_tests::{layered_pdf, layered_psd};
     use super::super::{confirm as ok, table_layout_kit as kit};
     use super::*;
     use designcraft_engine::cmd::base64_encode;
@@ -102,6 +130,29 @@ mod tests {
         assert!(ok(app).unwrap_err().contains("changed"));
         assert!(!app.ui.dialog.as_ref().unwrap().s("status").is_empty(), "the dialog stays and says why");
         assert_eq!(hidden(app, both), ["Photo"]);
+    }
+
+    /// Of two layers with one name in a PSD, OK hides the one chosen, in one undo step; the other PSD the dialog was opened
+    /// for hides its own at the same place. A comp brings both back to what it shows.
+    #[test]
+    fn a_layer_of_a_psd_is_a_choice_of_its_own() {
+        let mut app = kit::app(1, false);
+        let ids = ["a.psd", "b.psd"].map(|name| place(&mut app, name, &layered_psd()));
+        app.run("selection.set", json!({"ids": ids})).unwrap();
+        kit::open(&mut app, "app.layerOptions");
+        let mut h = kit::harness(app);
+        kit::click(&mut h, CHECK, "Show layer Logo", 1);
+        let steps = kit::undo_steps(&h);
+        kit::click(&mut h, &[Role::Button], "OK", 0);
+        assert_eq!(kit::undo_steps(&h), steps + 1);
+        assert_eq!(ids.map(|id| hidden(h.state(), id)), [["Art/Logo"], ["Art/Logo"]]);
+
+        kit::open(h.state_mut(), "app.layerOptions");
+        kit::steps(&mut h, 3);
+        assert!(kit::picker_shows(&h, "Layer Comp", "Web"), "the layers show as that comp has them");
+        kit::pick(&mut h, "Layer Comp", "Print");
+        kit::click(&mut h, &[Role::Button], "OK", 0);
+        assert_eq!(ids.map(|id| hidden(h.state(), id)), [["Logo"], ["Logo"]]);
     }
 
     /// A graphic without layers gets the reason, not an empty dialog.

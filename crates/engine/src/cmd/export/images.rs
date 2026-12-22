@@ -194,6 +194,9 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
     let mut warnings = crate::cmd::preflight::overset_warnings(s, Some(&shown));
     warnings.extend(crate::cmd::preflight::missing_glyph_warnings(s, Some(&shown)));
 
+    let (doc, picture_warnings) = super::picture_layers::with_picture_layers(&st.doc);
+    warnings.extend(picture_warnings);
+
     let mut renderer = designcraft_render::Renderer::new();
     let mut out = Vec::new();
     let mut inline = 0;
@@ -206,8 +209,8 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
             // into base64, so an image never holds both at once.
             let (width, height, bytes) = {
                 let img = match t.spread {
-                    Some(si) => renderer.render_spread_on(&st.doc, &s.cache, si, scale, bleed, &opts),
-                    None => renderer.render_page_on(&st.doc, &s.cache, first, scale, bleed, &opts),
+                    Some(si) => renderer.render_spread_on(&doc, &s.cache, si, scale, bleed, &opts),
+                    None => renderer.render_page_on(&doc, &s.cache, first, scale, bleed, &opts),
                 }
                 .ok_or_else(|| bad(id, format!("page {label} is too large to render at {ppi} ppi")))?;
                 let bytes = match kind {

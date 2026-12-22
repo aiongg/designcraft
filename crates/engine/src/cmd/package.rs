@@ -554,9 +554,11 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
         let opts = designcraft_idml::ExportOptions { embed_images: false, ink_densities: super::interchange::idml_ink_densities(&packed) };
         // Bounding Box crops get the box they are drawn with, as Export IDML writes them.
         let (boxed, unread) = super::interchange::with_recorded_boxes(&packed);
-        let (bytes, idml_warnings) = designcraft_idml::export_idml_report(&boxed, &opts);
+        let (optioned, unchosen) = super::export::with_layer_options(&boxed);
+        let (bytes, idml_warnings) = designcraft_idml::export_idml_report(&optioned, &opts);
         root.write(&path, &bytes)?;
         warnings.extend(unread);
+        warnings.extend(unchosen);
         warnings.extend(idml_warnings);
         files.push(path);
         if super::interchange::has_applicable_pdf_layer_overrides(&packed) {

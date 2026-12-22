@@ -12,9 +12,9 @@ use designcraft_doc::{Asset, AssetId, ClippingPath, Content, Document, Graphic, 
 use super::too_deep;
 use crate::cmd::file::{default_crop, missing_box};
 use crate::cmd::file_kind::{FileKind, has_artboards};
-use crate::cmd::graphic_layers::FileLayer;
+use crate::cmd::graphic_layers::{self, FileChoice, FileLayers, LayerFiles};
 use crate::cmd::import_param::ImportParam;
-use crate::cmd::{bad, clip_source, graphic_layers};
+use crate::cmd::{bad, clip_source};
 use crate::{EngineError, Result};
 
 /// Has `a`, a copy of a graphic that is relinked, read the file `bytes` called `name` as `import` asks. What it leaves
@@ -44,8 +44,8 @@ pub(super) fn read_another(a: &mut Asset, bytes: &[u8], name: &str, import: Opti
 /// What the `import` of a relink chose for the placements it touches, rather than for the file.
 #[derive(Default)]
 pub(super) struct Chosen {
-    /// The file's layers, and which to show and hide. A placement keeps its own choice of the others.
-    layers: Option<(Vec<FileLayer>, BTreeMap<String, bool>)>,
+    /// The layers to show and hide. A placement keeps its own choice of the ones not named, unless a comp was chosen.
+    layers: Option<FileChoice>,
     clip: Option<Arc<ClippingPath>>,
     /// A clip was asked for and there is none: the one made for the old picture goes.
     unclipped: bool,
@@ -55,13 +55,15 @@ pub(super) struct Chosen {
 
 impl Chosen {
     /// The choices of `import` for `fresh`, the graphic of natural size `size` just read with it. Refused when it names a
-    /// layer the file lacks.
-    pub(super) fn of(import: Option<&ImportParam>, fresh: &Asset, size: (f64, f64)) -> Result<Self> {
+    /// layer or a layer comp the file lacks.
+    pub(super) fn of(import: Option<&ImportParam>, fresh: &Asset, size: (f64, f64), files: &mut LayerFiles) -> Result<Self> {
         let Some(import) = import else { return Ok(Self::default()) };
         let bytes = fresh.data.load().map_err(|e| EngineError::Other(format!("{}: {e}", fresh.name)))?;
-        import.hidden_layers(&bytes)?;
-        let layers = import.layer_changes().map(|changes| (graphic_layers::file_layers(&bytes), changes.clone()));
-        let mut chosen = Self { layers, ..Self::default() };
+        let mut chosen = Self::default();
+        if import.chooses_layers() {
+            let file = files.read(&fresh.data).ok_or_else(|| EngineError::Other(format!("{}: the file can't be read", fresh.name)))?;
+            chosen.layers = Some(import.layers_of(&file)?);
+        }
         if let Some(clip) = import.clip() {
             match clip_source::build(&bytes, size, clip) {
                 Ok(clip) => chosen.clip = clip.map(Arc::new),
@@ -75,9 +77,8 @@ impl Chosen {
 
     /// Gives `it`, relinked already, these choices.
     pub(super) fn give(&self, it: &mut Item) {
-        if let Some((layers, changes)) = &self.layers {
-            let own = it.has_pdf_layer_override().then_some(it.pdf_hidden_layers.as_slice());
-            let hidden = graphic_layers::hidden_after(layers, own, changes);
+        if let Some(layers) = &self.layers {
+            let hidden = layers.hidden(it.has_pdf_layer_override().then_some(it.pdf_hidden_layers.as_slice()));
             it.pdf_layer_override = hidden.is_some();
             it.pdf_hidden_layers = hidden.unwrap_or_default();
         }
@@ -116,7 +117,7 @@ impl Chosen {
         if !reached {
             return Err(too_deep(cmd));
         }
-        if in_a_cell && self.layers.as_ref().is_some_and(|(layers, changes)| graphic_layers::hidden_after(layers, None, changes).is_some()) {
+        if in_a_cell && self.layers.as_ref().is_some_and(|layers| layers.hidden(None).is_some()) {
             warnings.push("A table cell doesn't keep which layers show: the picture shows them as its file does.".to_string());
         }
         Ok(warnings)
@@ -128,23 +129,22 @@ impl Chosen {
     }
 }
 
-/// Whether a placement that hides the layers `hidden` of a file of type `old` goes on doing so when it is relinked to
-/// `new`: another file of that type with these layers.
-fn relinked_keeps(new: &Asset, old: &str, hidden: &[String]) -> bool {
-    new.mime == old && new.data.load().is_ok_and(|bytes| graphic_layers::still_applies(&bytes, hidden))
-}
-
-/// Drops the choice of layers of `it`, relinked from a file of type `old` to `new`, when it means nothing there.
-pub(super) fn keep_item_layers(it: &mut Item, new: &Asset, old: &str) {
-    if it.has_pdf_layer_override() && !relinked_keeps(new, old, &it.pdf_hidden_layers) {
+/// Drops the choice of layers of `it`, relinked from a file of type `old` to `new`, unless `new` is another file of that
+/// type with these layers.
+pub(super) fn keep_item_layers(it: &mut Item, new: &Asset, old: &str, files: &mut LayerFiles) {
+    if !it.has_pdf_layer_override() {
+        return;
+    }
+    let keeps = new.mime == old && files.read(&new.data).is_some_and(|file| file.still_applies(&it.pdf_hidden_layers));
+    if !keeps {
         it.forget_pdf_layers();
     }
 }
 
 /// [`keep_item_layers`] for every placement of the graphics of `old`, each relinked already, with the type of the file it
 /// had. Fails, changing nothing, when a placement nests too deeply to be reached (`cmd` names the command).
-pub(super) fn keep_layers(d: &mut Document, old: &BTreeMap<AssetId, String>, cmd: &str) -> Result<()> {
-    settle_layers(d, old, cmd, relinked_keeps).map(|_| ())
+pub(super) fn keep_layers(d: &mut Document, old: &BTreeMap<AssetId, String>, cmd: &str, files: &mut LayerFiles) -> Result<()> {
+    settle_layers(d, old, cmd, files, |_| true, FileLayers::still_applies).map(|_| ())
 }
 
 /// What to say of `a`, a placed PDF that can't be read again from its file at `read`, when that is because the file no
@@ -170,24 +170,26 @@ pub(super) fn update_layers(d: &mut Document, old: &BTreeMap<AssetId, String>, c
     let name = |d: &Document, id: &AssetId| d.assets.get(id).map(|a| a.name.clone()).unwrap_or_default();
     let as_saved: BTreeSet<AssetId> =
         old.keys().copied().filter(|id| d.assets.get(id).is_some_and(|a| a.import_options().update_layers == UpdateLayers::File)).collect();
-    let dropped = settle_layers(d, old, cmd, |new, was, hidden| {
-        let keeps = new.import_options().update_layers == UpdateLayers::Keep;
-        keeps && new.mime == was && new.data.load().is_ok_and(|bytes| graphic_layers::check_choice(&bytes, hidden, cmd).is_ok())
-    })?;
+    let mut files = LayerFiles::default();
+    let keeps = |new: &Asset| new.import_options().update_layers == UpdateLayers::Keep;
+    let dropped = settle_layers(d, old, cmd, &mut files, keeps, |file, hidden| file.check(hidden, cmd).is_ok())?;
     if !as_saved.is_empty() && d.has_graphic_layer_options() && !d.drop_layer_options(&as_saved) {
         return Err(too_deep(cmd));
     }
-    let lost = dropped.difference(&as_saved).filter(|id| old.get(*id).is_some_and(|was| was == "application/pdf"));
+    let lost = dropped.difference(&as_saved).filter(|id| old.get(*id).is_some_and(|was| graphic_layers::has_layers(was)));
     Ok(lost.map(|id| format!("{}: the layers of the new version can't be chosen, so it shows them as the file does", name(d, id))).collect())
 }
 
-/// Drops the choice of layers of every placement of the graphics of `old` that `keeps` refuses, asked with the graphic as
-/// it is, the type of the file it had, and the layers hidden. → the graphics that lost a choice.
+/// Drops the choice of layers of every placement of the graphics of `old`, but where `keeps` allows the graphic one, its
+/// file is still of the type it was, and `applies` says that the choice (the layers hidden) does to that file. → the
+/// graphics that lost a choice.
 fn settle_layers(
     d: &mut Document,
     old: &BTreeMap<AssetId, String>,
     cmd: &str,
-    keeps: impl Fn(&Asset, &str, &[String]) -> bool,
+    files: &mut LayerFiles,
+    keeps: impl Fn(&Asset) -> bool,
+    applies: impl Fn(&FileLayers, &[String]) -> bool,
 ) -> Result<BTreeSet<AssetId>> {
     let mut dropped = BTreeSet::new();
     if !d.has_pdf_layer_overrides() {
@@ -201,7 +203,9 @@ fn settle_layers(
         let Placement::Item(it) = placement else { return };
         let Some(id) = it.graphic().map(|g| g.asset).filter(|_| it.has_pdf_layer_override()) else { return };
         let (Some(new), Some(old)) = (new.get(&id), old.get(&id)) else { return };
-        let keep = *known.entry((id, it.pdf_hidden_layers.clone())).or_insert_with(|| keeps(new, old, &it.pdf_hidden_layers));
+        let keep = *known.entry((id, it.pdf_hidden_layers.clone())).or_insert_with(|| {
+            new.mime == *old && keeps(new) && files.read(&new.data).is_some_and(|file| applies(&file, &it.pdf_hidden_layers))
+        });
         if !keep {
             it.forget_pdf_layers();
             dropped.insert(id);

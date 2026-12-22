@@ -4,9 +4,10 @@ use designcraft_images::{alpha_channels, png_facts, saved_paths};
 use serde_json::{Map, Value, json};
 
 use super::file_kind::FileKind;
+use super::graphic_layers::FileLayers;
 use super::interchange::LinkedFiles;
 use super::layout_source::LayoutSource;
-use super::{bad, graphic_layers, str_param};
+use super::{bad, str_param};
 use crate::{Result, Session};
 
 const ID: &str = "import.inspect";
@@ -26,7 +27,8 @@ pub(super) fn inspect(_: &mut Session, p: &Value) -> Result<Value> {
     set("format", json!(kind.name()));
     set("options", json!(kind.has_import_options()));
     set("artboards", json!(kind == FileKind::Ai));
-    let (mut layers, mut channels, mut paths) = (json!([]), json!([]), json!([]));
+    let (mut layers, mut comps, mut channels, mut paths) = (json!([]), json!([]), json!([]), json!([]));
+    let mut warnings: Vec<&str> = Vec::new();
     match kind {
         FileKind::Pdf | FileKind::Ai => {
             designcraft_render::check_pdf_input_size(bytes.len()).map_err(|e| bad(ID, e.to_string()))?;
@@ -35,12 +37,22 @@ pub(super) fn inspect(_: &mut Session, p: &Value) -> Result<Value> {
                 .ok_or_else(|| bad(ID, format!("{name}: {}", designcraft_render::unreadable_reason(bytes))))?;
             set("pages", json!(sizes.len()));
             set("pageSizes", json!(sizes));
-            layers = graphic_layers::listed(&graphic_layers::file_layers(bytes));
+            layers = FileLayers::read(&source.bytes).listed();
         }
         FileKind::Psd | FileKind::Tiff | FileKind::Jpeg | FileKind::Png | FileKind::Picture => {
             let (w, h) = designcraft_render::placeable_size(name, bytes).map_err(|e| bad(ID, e))?;
             set("pages", json!(1));
             set("pageSizes", json!([super::file::natural_size(bytes, None, 0, (w, h))]));
+            if kind == FileKind::Psd {
+                let file = FileLayers::read(&source.bytes);
+                layers = file.listed();
+                let (listed, unread) = file.listed_comps();
+                comps = listed;
+                warnings.extend(unread);
+                if let Some(problem) = file.problem() {
+                    set("layerProblem", json!(problem.text()));
+                }
+            }
         }
         _ => {}
     }
@@ -83,10 +95,10 @@ pub(super) fn inspect(_: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     set("layers", layers);
-    set("comps", json!([]));
+    set("comps", comps);
     set("alphaChannels", channels);
     set("savedPaths", paths);
-    set("warnings", json!([]));
+    set("warnings", json!(warnings));
     Ok(Value::Object(facts))
 }
 

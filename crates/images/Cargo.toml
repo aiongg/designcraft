@@ -15,6 +15,7 @@ craft-svg = { workspace = true }
 designcraft-color = { workspace = true }
 designcraft-doc = { workspace = true }
 designcraft-fonts = { workspace = true }
+designcraft-psd-composite = { workspace = true }
 image = { workspace = true, features = ["png"] }
 skrifa = { workspace = true }
 log = { workspace = true }

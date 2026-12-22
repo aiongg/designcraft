@@ -2,13 +2,13 @@
 //! transparency and gamma of a PNG are read.
 
 use super::super::Dialog;
-use super::super::frame_forms::field;
+use super::super::frame_forms::{field, unless};
 use super::{Job, OPENED, Problem, line};
 use crate::DesignApp;
 use crate::i18n::tr;
 use craft_ui_panels::sections::{HeaderStrength, Section};
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
-use craft_ui_widgets::contract::{Bind, Entry, Props, Show as _, ShowContainer as _, TooltipSpec};
+use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::text::NumberField;
@@ -193,13 +193,6 @@ fn read_png(d: &Dialog, png: &Value, options: &mut ImportOptions) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The form
-
-/// `control`, turned off and saying why when there is a `reason`, an i18n key.
-fn unless<C: Props>(control: C, reason: Option<&str>, lang: &str) -> C {
-    let Some(reason) = reason else { return control };
-    let reason = tr(lang, reason).to_string();
-    control.enabled(false).description(reason.clone()).tooltip(TooltipSpec::new(reason.clone()).disabled_text(reason))
-}
 
 /// A check box over the draft flag `key`, off with a `reason`.
 fn check(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, reason: Option<&str>, lang: &str) {

@@ -2142,7 +2142,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn png_bytes(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
+    pub(crate) fn png_bytes(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
         let mut out = Vec::new();
         image::RgbaImage::from_pixel(w, h, image::Rgba(rgba)).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
         out
@@ -2185,7 +2185,7 @@ pub(crate) mod tests {
 
     /// A page with linked image `data` (64 × 64 pixels, `proxy` its preview) drawn 100 points wide
     /// at (100, 100).
-    fn page_with_linked_image(path: &str, data: AssetData, proxy: designcraft_doc::Proxy) -> designcraft_doc::Document {
+    pub(crate) fn page_with_linked_image(path: &str, data: AssetData, proxy: designcraft_doc::Proxy) -> designcraft_doc::Document {
         use designcraft_doc::build::NewDocument;
         use designcraft_doc::{Document, Item, SpreadRef};
         use designcraft_geom::kurbo::{Affine, Rect};
@@ -2229,7 +2229,7 @@ pub(crate) mod tests {
 
     /// The colour at page point (150, 150), the middle of the image, once a render at `scale`
     /// shows `want` (or the last one tried).
-    fn settled_colour(d: &designcraft_doc::Document, scale: f64, opts: &crate::RenderOptions, want: [u8; 3]) -> [u8; 3] {
+    pub(crate) fn settled_colour(d: &designcraft_doc::Document, scale: f64, opts: &crate::RenderOptions, want: [u8; 3]) -> [u8; 3] {
         let cache = crate::Cache::new();
         let mut r = crate::Renderer::new();
         r.threads = 0;

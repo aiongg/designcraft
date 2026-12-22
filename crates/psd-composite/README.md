@@ -61,6 +61,9 @@ with layers clipped to it.
 
 Layers clipped to an adjustment layer are drawn onto what is below it, by its opacity and mask.
 
+`approximations(&file, &visibility, limits, stop)` gives the same list without drawing, from the layers'
+settings alone. Pixels or masks that can't be decoded show only when the picture is drawn.
+
 ## Limits
 
 Groups may nest 100 deep. Past a limit the result is an error.

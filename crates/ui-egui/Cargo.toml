@@ -61,6 +61,8 @@ egui = { workspace = true, features = ["default_fonts", "monochrome_emoji_fonts"
 tempfile = { workspace = true }
 designcraft-idml = { workspace = true }
 zip = { workspace = true }
+# Writes the layered files the import options tests read.
+craft-psd = { workspace = true }
 craft-objects = { workspace = true }
 # Headless (offscreen wgpu) rendering of the whole window for UI screenshots: `examples/ui_shot.rs`.
 egui_kittest = { workspace = true, features = ["wgpu", "snapshot"] }

@@ -1,15 +1,21 @@
-//! Placed PDF object commands: Object › Object Layer Options (show or hide the layers, optional
-//! content) and Object › Placed PDF Page (show another page or artboard).
+//! Object › Object Layer Options (show or hide the layers of a placed PDF or PSD) and Object › Placed PDF Page (show
+//! another page or artboard).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
-use designcraft_doc::ItemId;
+use designcraft_doc::{ItemId, SourceKey};
 use serde_json::{Value, json};
+use web_time::Instant;
 
-use super::graphic_layers::{self, FileLayer, NO_LAYERS};
+use super::graphic_layers::{FileLayers, LayerChanges, LayerChoice, LayerFiles, NO_COMPS_READ, NO_LAYERS, has_layers};
 use super::{CommandSpec, bad, cmd, has_selection, targets};
 use crate::{Result, Session};
+
+/// How long a command goes on telling how exactly the layers chosen can be drawn.
+const TELLING: Duration = Duration::from_secs(1);
 
 /// The file of the placed PDF `id` shows.
 fn placed_pdf(s: &Session, id: ItemId) -> Option<Arc<Vec<u8>>> {
@@ -25,22 +31,29 @@ fn placed_pdf(s: &Session, id: ItemId) -> Option<Arc<Vec<u8>>> {
 pub fn selection_can_have_layers(s: &Session) -> bool {
     s.active().is_some_and(|st| {
         let mime = |id: &ItemId| Some(st.doc.assets.get(&st.doc.item(*id)?.graphic()?.asset)?.mime.as_str());
-        st.selection.items.iter().filter_map(mime).any(|mime| mime == "application/pdf")
+        st.selection.items.iter().filter_map(mime).any(has_layers)
     })
 }
 
-/// A layer as a placement shows it.
-struct ShownLayer {
-    layer: FileLayer,
-    /// What the placement shows; [`FileLayer::visible`] is what the file does.
-    visible: bool,
+/// A placed PDF or PSD, with the layers of its file.
+struct Layered {
+    id: ItemId,
+    /// Placements with the same key show the same file.
+    key: SourceKey,
+    file: Rc<FileLayers>,
 }
 
-/// The layers `id`, a placement of the file `bytes`, shows and hides, and whether it has a choice of its own.
-fn shown_layers(s: &Session, id: ItemId, bytes: &[u8]) -> Result<(Vec<ShownLayer>, bool)> {
-    let hidden = s.doc()?.doc.item(id).filter(|it| it.has_pdf_layer_override()).map(|it| it.pdf_hidden_layers.clone());
-    let shown = |layer: FileLayer| ShownLayer { visible: hidden.as_ref().map_or(layer.visible, |hidden| !hidden.contains(&layer.name)), layer };
-    Ok((graphic_layers::file_layers(bytes).into_iter().map(shown).collect(), hidden.is_some()))
+/// The graphic `id` shows, when its file is of a kind that can have layers.
+fn layered(s: &Session, files: &mut LayerFiles, id: ItemId) -> Option<Layered> {
+    let d = &s.active()?.doc;
+    let a = d.assets.get(&d.item(id)?.graphic()?.asset)?;
+    let file = files.read(&a.data).filter(|file| file.can_have_layers())?;
+    Some(Layered { id, key: a.data.key(), file })
+}
+
+/// The layers the placement `id` hides, when it has a choice of its own.
+fn own_choice(s: &Session, id: ItemId) -> Result<Option<Vec<String>>> {
+    Ok(s.doc()?.doc.item(id).filter(|it| it.has_pdf_layer_override()).map(|it| it.pdf_hidden_layers.clone()))
 }
 
 /// `object.pdfLayers`.
@@ -49,50 +62,78 @@ fn pdf_layers(s: &mut Session, p: &Value) -> Result<Value> {
     let selected = || s.active().and_then(|d| d.selection.items.iter().copied().find(|id| placed_pdf(s, *id).is_some()));
     let id = super::id_param(p, "id").or_else(selected).ok_or_else(|| bad(ID, "no selection"))?;
     let bytes = placed_pdf(s, id).ok_or_else(|| bad(ID, "not a placed PDF"))?;
-    let (layers, overridden) = shown_layers(s, id, &bytes)?;
-    Ok(layers
-        .into_iter()
-        .map(|ShownLayer { layer, visible }| {
-            json!({"visible": visible, "name": layer.name, "depth": layer.depth, "default": layer.visible, "overridden": overridden})
-        })
-        .collect())
+    let file = FileLayers::read(&bytes);
+    let own = own_choice(s, id)?;
+    let shown = file.shown(own.as_deref());
+    let rows = file.layers().iter().zip(shown).map(|(layer, visible)| {
+        json!({"visible": visible, "name": layer.name, "depth": layer.depth, "default": layer.visible, "overridden": own.is_some()})
+    });
+    Ok(rows.collect())
 }
 
-/// `object.graphicLayers`: the layers of the first graphic that has any.
+/// How many visible layers the pictures of `choices` can't show exactly, each a file and the layers hidden of it;
+/// `None` when that can't be told in the time there is.
+fn approximated<'a>(choices: impl Iterator<Item = (&'a FileLayers, &'a [String])>) -> Option<usize> {
+    let started = Instant::now();
+    let mut counts = choices.map(|(file, hidden)| file.approximated(Some(hidden), &|| started.elapsed() >= TELLING));
+    counts.try_fold(0usize, |sum, count| Some(sum.saturating_add(count?)))
+}
+
+/// `r` with what [`approximated`] found. A count that can't be told is `null`, and counts as approximate.
+fn with_approximated(mut r: Value, approximated: Option<usize>) -> Value {
+    r["approximate"] = json!(approximated != Some(0));
+    r["approximated"] = json!(approximated);
+    r
+}
+
+/// `object.graphicLayers`: the layers of the first graphic that has any. When none has, but the layers of one can't be
+/// read, that one without layers, with the reason.
 fn graphic_layer_list(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "object.graphicLayers";
+    let mut files = LayerFiles::default();
+    let mut unread = None;
     for id in targets(s, p)? {
-        let Some(bytes) = placed_pdf(s, id) else { continue };
-        let (layers, _) = shown_layers(s, id, &bytes)?;
-        if layers.is_empty() {
+        let Some(Layered { file, .. }) = layered(s, &mut files, id) else { continue };
+        if file.layers().is_empty() {
+            unread = unread.or(file.problem().map(|problem| (id, problem)));
             continue;
         }
-        let rows: Value = layers
-            .iter()
-            .map(|ShownLayer { layer, visible }| {
-                json!({"name": layer.name, "depth": layer.depth, "visible": visible, "originalVisible": layer.visible})
-            })
-            .collect();
-        return Ok(json!({"id": id.0, "layers": rows, "comps": [], "approximate": false}));
+        let own = own_choice(s, id)?;
+        let rows = file.layers().iter().zip(file.shown(own.as_deref())).map(|(layer, visible)| {
+            let mut row = layer.row(visible);
+            row["originalVisible"] = json!(layer.visible);
+            row
+        });
+        let (comps, warning) = file.listed_comps();
+        let mut r = json!({"id": id.0, "layers": rows.collect::<Value>(), "comps": comps});
+        if let Some(problem) = file.problem() {
+            r["problem"] = json!(problem.text());
+        }
+        if let Some(warning) = warning {
+            r["warnings"] = json!([warning]);
+        }
+        return Ok(with_approximated(r, approximated(own.iter().map(|hidden| (&*file, hidden.as_slice())))));
     }
-    Err(bad(ID, NO_LAYERS))
+    let (id, problem) = unread.ok_or_else(|| bad(ID, NO_LAYERS))?;
+    Ok(with_approximated(json!({"id": id.0, "layers": [], "comps": [], "problem": problem.text()}), Some(0)))
 }
 
-/// `object.layerOptions`: the same `hidden` layers for every graphic, or `layers` shown and hidden by name in those
-/// that have them.
+/// `object.layerOptions`: the same `hidden` layers for every graphic, or a layer comp and `layers` shown and hidden in
+/// those that have them.
 fn layer_options(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "object.layerOptions";
     let given = |key: &str| p.get(key).filter(|v| !v.is_null());
-    if given("comp").is_some() {
-        return Err(bad(ID, "this file has no layer comps"));
-    }
-    let targets = targets(s, p)?;
-    let graphics: Vec<(ItemId, Arc<Vec<u8>>)> = targets.into_iter().filter_map(|id| Some((id, placed_pdf(s, id)?))).collect();
-    if let Some(layers) = given("layers") {
+    let mut files = LayerFiles::default();
+    let graphics: Vec<Layered> = targets(s, p)?.into_iter().filter_map(|id| layered(s, &mut files, id)).collect();
+    let choice = LayerChoice {
+        comp: given("comp").map(|v| v.as_str().map(str::to_string).ok_or_else(|| bad(ID, "`comp` must be text"))).transpose()?,
+        changes: given("layers").map(|v| LayerChanges::parse(v, ID)).transpose()?,
+    };
+    if choice.is_given() {
         if given("hidden").is_some() || given("useDefaults").is_some() {
-            return Err(bad(ID, "give either `layers`, or `hidden` and `useDefaults`"));
+            return Err(bad(ID, "give either `comp` and `layers`, or `hidden` and `useDefaults`"));
         }
-        return change_layers(s, &graphics, &graphic_layers::changes_param(layers, ID)?);
+        return change_layers(s, &graphics, &choice);
     }
     let hidden: Vec<String> = p
         .get("hidden")
@@ -106,78 +147,107 @@ fn layer_options(s: &mut Session, p: &Value) -> Result<Value> {
     if use_defaults && !hidden.is_empty() {
         return Err(bad(ID, "useDefaults cannot be combined with hidden layers"));
     }
-    // A choice kept from another file can be reset on a PDF without layers.
-    let layered = || graphics.iter().any(|(_, bytes)| !graphic_layers::file_layers(bytes).is_empty());
-    if graphics.is_empty() || !(use_defaults || layered()) {
-        return Err(bad(ID, NO_LAYERS));
+    // A choice kept from another file can be reset on a PDF or PSD without layers.
+    if graphics.is_empty() || !(use_defaults || graphics.iter().any(|graphic| !graphic.file.layers().is_empty())) {
+        return Err(no_layers(&graphics));
     }
-    // Validate every selected PDF before editing any item or recording undo, so a
-    // mixed request stays atomic. Any explicit choice, including all-on
-    // (useDefaults:false with no hidden names), needs one actual rewrite per distinct
-    // source: a PDF can list readable layers and still fail the rewrite, and a
-    // layerless PDF cannot be rewritten at all. Resetting to the file defaults needs no
-    // variant and is always allowed.
-    if !use_defaults {
-        let mut checked = HashSet::new();
-        for (_, bytes) in &graphics {
-            if checked.insert(Arc::as_ptr(bytes)) {
-                graphic_layers::check_choice(bytes, &hidden, ID)?;
+    // Validate every selected graphic before editing any item or recording undo, so a mixed request stays atomic. Any
+    // explicit choice of a PDF's layers, including all-on (useDefaults:false with no hidden names), needs one actual
+    // rewrite per distinct source: a PDF can list readable layers and still fail the rewrite, and a layerless PDF cannot
+    // be rewritten at all. Resetting to the file defaults needs no variant and is always allowed.
+    let mut choices: HashMap<SourceKey, Option<Vec<String>>> = HashMap::new();
+    let mut next = Vec::new();
+    for graphic in &graphics {
+        let kept = match choices.get(&graphic.key) {
+            _ if use_defaults => None,
+            Some(kept) => kept.clone(),
+            None => {
+                let kept = graphic.file.hiding_only(&hidden, ID)?;
+                choices.insert(graphic.key, kept.clone());
+                kept
             }
-        }
+        };
+        next.push((graphic, kept));
     }
-    s.edit(|d, _| {
-        for (id, _) in &graphics {
-            if let Some(it) = d.item_mut(*id) {
-                it.pdf_hidden_layers = hidden.clone();
-                it.pdf_layer_override = !use_defaults;
-            }
-        }
-        Ok(json!({"hidden": hidden, "useDefaults": use_defaults}))
-    })
+    let mut r = give_layers(s, next)?;
+    r["hidden"] = json!(hidden);
+    r["useDefaults"] = json!(use_defaults);
+    Ok(r)
 }
 
-/// Makes `changes` to each of `graphics` that has a layer they name; the others stay as they are. A graphic that then
-/// shows what its file does keeps no choice.
-fn change_layers(s: &mut Session, graphics: &[(ItemId, Arc<Vec<u8>>)], changes: &BTreeMap<String, bool>) -> Result<Value> {
+/// The refusal for a selection whose files have no layers to choose from.
+fn no_layers(graphics: &[Layered]) -> crate::EngineError {
+    let unread = graphics.iter().find(|graphic| graphic.file.problem().is_some());
+    bad("object.layerOptions", unread.map_or(NO_LAYERS, |graphic| graphic.file.no_layers()))
+}
+
+/// Makes `choice` in each of `graphics` that has the comp or a layer it names; the others stay as they are. A graphic
+/// that then shows what its file does keeps no choice.
+fn change_layers(s: &mut Session, graphics: &[Layered], choice: &LayerChoice) -> Result<Value> {
     const ID: &str = "object.layerOptions";
-    // Copies of one graphic share their file: it is read once.
-    let mut files: HashMap<*const Vec<u8>, Vec<FileLayer>> = HashMap::new();
+    if graphics.iter().all(|graphic| graphic.file.layers().is_empty()) {
+        return Err(no_layers(graphics));
+    }
+    let changes = choice.changes.clone().unwrap_or_default();
+    if let Some(layer) = changes.missing(graphics.iter().map(|graphic| &*graphic.file)) {
+        return Err(bad(ID, format!("no selected graphic has a layer {layer}")));
+    }
+    let (mut comp_found, mut comps_unread) = (false, false);
     let mut checked = HashSet::new();
     let mut next = Vec::new();
-    for (id, bytes) in graphics {
-        let file = Arc::as_ptr(bytes);
-        let layers = files.entry(file).or_insert_with(|| graphic_layers::file_layers(bytes));
-        if !layers.iter().any(|layer| changes.contains_key(&layer.name)) {
-            continue;
-        }
-        let current = s.doc()?.doc.item(*id).filter(|it| it.has_pdf_layer_override()).map(|it| it.pdf_hidden_layers.clone());
-        let hidden = graphic_layers::hidden_after(layers, current.as_deref(), changes);
+    for graphic in graphics {
+        let file = &graphic.file;
+        let comp = match choice.comp.as_deref().map(|name| file.comp(name)) {
+            None => None,
+            Some(Ok(comp)) => comp,
+            Some(Err(_)) => {
+                comps_unread = true;
+                None
+            }
+        };
+        comp_found |= comp.is_some();
+        let hidden = match comp {
+            Some(shows) => file.hidden_after(shows, &changes),
+            None if changes.touch(file) => file.hidden_after(&file.shown(own_choice(s, graphic.id)?.as_deref()), &changes),
+            None => continue,
+        };
         if let Some(hidden) = &hidden
-            && checked.insert((file, hidden.clone()))
+            && checked.insert((graphic.key, hidden.clone()))
         {
-            graphic_layers::check_choice(bytes, hidden, ID)?;
+            file.check(hidden, ID)?;
         }
-        next.push((*id, hidden));
+        next.push((graphic, hidden));
     }
-    let names: HashSet<&str> = files.values().flatten().map(|layer| layer.name.as_str()).collect();
-    if names.is_empty() {
-        return Err(bad(ID, NO_LAYERS));
+    if let Some(name) = choice.comp.as_ref().filter(|_| !comp_found) {
+        let none = || format!("no selected graphic has a layer comp named \"{name}\"");
+        return Err(bad(ID, if comps_unread { NO_COMPS_READ.to_string() } else { none() }));
     }
-    if let Some(name) = changes.keys().find(|name| !names.contains(name.as_str())) {
-        return Err(bad(ID, format!("no selected graphic has a layer named \"{name}\"")));
-    }
+    give_layers(s, next)
+}
+
+/// Has each graphic hide the layers beside it, in one undo step; `None`: it shows them as its file does. →
+/// `{ids, approximate, approximated}`.
+fn give_layers(s: &mut Session, next: Vec<(&Layered, Option<Vec<String>>)>) -> Result<Value> {
+    let ids: Vec<u64> = next.iter().map(|(graphic, _)| graphic.id.0).collect();
+    let left_out = {
+        // Copies that hide the same layers show one picture.
+        let mut told = HashSet::new();
+        let pictures = next.iter().filter_map(|(graphic, hidden)| Some((*graphic, hidden.as_deref()?)));
+        let pictures = pictures.filter(|(graphic, hidden)| told.insert((graphic.key, *hidden)));
+        approximated(pictures.map(|(graphic, hidden)| (&*graphic.file, hidden)))
+    };
+    let r = with_approximated(json!({"ids": ids}), left_out);
     if next.is_empty() {
-        return Ok(json!({"ids": []}));
+        return Ok(r);
     }
     s.edit(|d, _| {
-        let ids: Vec<u64> = next.iter().map(|(id, _)| id.0).collect();
-        for (id, hidden) in next {
-            if let Some(it) = d.item_mut(id) {
+        for (graphic, hidden) in next {
+            if let Some(it) = d.item_mut(graphic.id) {
                 it.pdf_layer_override = hidden.is_some();
                 it.pdf_hidden_layers = hidden.unwrap_or_default();
             }
         }
-        Ok(json!({"ids": ids}))
+        Ok(r)
     })
 }
 
@@ -197,7 +267,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Object Layers",
             [],
             None,
-            "{ids?} → {id, layers: [{name, depth: how many groups it is in, visible, originalVisible: what the file shows}], comps: [], approximate: false} — the layers of the first of these graphics that has any",
+            "{ids?} → {id, layers: [{name, key?, depth: how many groups it is in, visible, originalVisible: what the file shows}], comps: [{name, hidden: [key]}] (a PSD's layer comps, and the layers each hides), approximate: bool, approximated: how many visible effect, adjustment and other layers are not drawn exactly (null: can't be told, which counts as approximate), problem?: why the layers can't be changed, or can't be read (`layers` is then empty), warnings?: [text]} — the layers of the first of these placed PDFs and PSDs that has any, a PSD's top first. `key` names one layer exactly; it is left out when it is the name",
             has_selection,
             graphic_layer_list
         ),
@@ -216,7 +286,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Object Layer Options…",
             ["Object"],
             None,
-            "{ids?, hidden: [layer name], useDefaults?: bool, layers?: [{name, visible}]} — hide layers; useDefaults:false makes [] explicitly all on; legacy [] restores file defaults. `layers`, in place of these two, shows and hides layers by name in every graphic that has one of them; the layers it doesn't name stay as they are",
+            "{ids?, hidden: [layer], useDefaults?: bool, comp?: name, layers?: [{name | key, visible}]} — hide layers of placed PDFs and PSDs; useDefaults:false makes [] explicitly all on; legacy [] restores file defaults. An entry of `hidden` is a PDF layer's name, or a PSD layer's key or name. In place of these two, `comp` shows the layers that the PSD layer comp of that name shows, in every graphic that has one, and `layers` then shows and hides layers in every graphic that has one of them; the layers it doesn't name stay as they are. A name is for every layer called so, a `key` (object.graphicLayers) for one, and wins over a name → {ids: the graphics changed, approximate, approximated (as object.graphicLayers), hidden?, useDefaults? (as given)}",
             has_selection,
             layer_options
         ),
