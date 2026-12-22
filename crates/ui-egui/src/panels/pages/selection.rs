@@ -137,6 +137,17 @@ pub(in crate::panels) fn select_single_page(app: &mut DesignApp, doc: &designcra
         Some(crate::state::PagesSelection { uid, identity_epoch, removal_seq, checked_revision, pages: vec![id], anchor: Some(id) });
 }
 
+/// Selects the pages `ids`; a range extends from the first.
+pub(super) fn select_pages(app: &mut DesignApp, ids: Vec<designcraft_doc::PageId>) {
+    let Some((uid, identity_epoch, removal_seq, checked_revision)) =
+        app.session.active().map(|st| (st.uid, st.identity_epoch, st.page_removal_seq, st.revision))
+    else {
+        return;
+    };
+    let anchor = ids.first().copied();
+    app.ui.pages_selection = Some(crate::state::PagesSelection { uid, identity_epoch, removal_seq, checked_revision, pages: ids, anchor });
+}
+
 pub(in crate::panels) fn select_page_range(
     app: &mut DesignApp,
     doc: &designcraft_doc::Document,

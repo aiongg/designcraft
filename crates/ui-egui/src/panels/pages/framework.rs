@@ -33,13 +33,16 @@ use egui::{Color32, Pos2, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, v
 use serde_json::json;
 
 use super::flow::{HEAD_H, flow};
+use super::island::{ShownLabel, shown_label};
 use super::label_bar::{BAR_H, LabelBar};
+use super::menu::Checked;
+use super::spread_drop::{PageDrop, SpreadDropTarget, TrailingDropTarget, apply_drop, single_spread_copyable};
 use super::state_icons::{self, Slots, StateIcon, paint_slots};
 use super::{
-    Act, BADGE, DIVIDER_H, FOOTER_H, LAYOUT_HEADER_H, MenuEntry, NEW_PARENT_H, PageDrag, PageDrop, ParentRow, Plan, SELECTED_TINT, ThumbOf,
-    apply_drop, clear_page_selection, empty_entries, explicit_selection, is_noop_move, layout_entries, layout_index, layout_size,
-    open_create_alternate, open_layout_options, page_entries, parent_menu_entries, select_page_range, select_parent, select_single_page,
-    select_spread_pages, spread_label, spread_range, thumb, tile_width, toggle_page_selection, truncate,
+    Act, BADGE, DIVIDER_H, FOOTER_H, LAYOUT_HEADER_H, MenuEntry, NEW_PARENT_H, PageDrag, ParentRow, Plan, SELECTED_TINT, ThumbOf,
+    clear_page_selection, empty_entries, explicit_selection, layout_entries, layout_index, layout_size, open_create_alternate, open_layout_options,
+    page_entries, parent_menu_entries, select_page_range, select_parent, select_single_page, select_spread_pages, spread_range, thumb, tile_width,
+    toggle_page_selection, truncate,
 };
 use crate::DesignApp;
 use crate::theme::Tokens;
@@ -343,124 +346,6 @@ fn takes_parent(drag: &PageDrag) -> bool {
     matches!(drag, PageDrag::Parent { .. })
 }
 
-/// Whether the active drag is a single-page spread that Alt-drop can duplicate at any insertion slot.
-fn single_spread_copyable(ctx: &egui::Context, doc: &designcraft_doc::Document) -> bool {
-    drag::active::<PageDrag>(ctx).is_some_and(|d| {
-        matches!(
-            &*d,
-            PageDrag::Pages(ps)
-                if ps.len() == 1
-                    && ps
-                        .first()
-                        .copied()
-                        .and_then(|p| doc.page_loc(p))
-                        .is_some_and(|(si, _)| doc.spreads.get(si).is_some_and(|s| s.pages.len() == 1))
-        )
-    })
-}
-
-/// Drop target covering one spread row: resolves a pointer position to an insertion slot before, between, or after
-/// pages (respecting LTR and RTL spread order) and paints a vertical drop-indicator line there.
-pub(super) struct SpreadDropTarget {
-    pub(super) first: usize,
-    /// Visual left-to-right pages `(abs, rect)` on this spread.
-    pub(super) slots: Vec<(usize, Rect)>,
-    pub(super) rtl_spread: bool,
-    pub(super) row: Rect,
-    pub(super) clip: Rect,
-    pub(super) copyable: bool,
-    pub(super) page_count: usize,
-    pub(super) can_reorder: bool,
-}
-
-impl SpreadDropTarget {
-    fn line_for(&self, k: usize) -> Option<(f32, f32, f32)> {
-        let (x, y_top, y_bot) = if k == 0 {
-            let (_, r) = self.slots.first()?;
-            ((r.min.x - 2.0).max(self.row.min.x + 1.0), r.min.y, r.max.y)
-        } else if let Some((_, r)) = (k >= self.slots.len()).then(|| self.slots.last()).flatten() {
-            ((r.max.x + 2.0).min(self.row.max.x - 1.0), r.min.y, r.max.y)
-        } else if let (Some((_, left)), Some((_, right))) = (k.checked_sub(1).and_then(|i| self.slots.get(i)), self.slots.get(k)) {
-            ((left.max.x + right.min.x) * 0.5, left.min.y.min(right.min.y), left.max.y.max(right.max.y))
-        } else {
-            return None;
-        };
-        let y0 = (y_top - 2.0).max(self.clip.min.y);
-        let y1 = (y_bot + 2.0).min(self.clip.max.y);
-        (x >= self.clip.min.x && x <= self.clip.max.x && y1 > y0).then_some((x, y0, y1))
-    }
-}
-
-impl DropTarget<PageDrag> for SpreadDropTarget {
-    type Drop = (PageDrop, (f32, f32, f32));
-
-    fn accept(&self, payload: &PageDrag, at: Pos2, op: DropOperation) -> Option<Self::Drop> {
-        let PageDrag::Pages(pages) = payload else {
-            return None;
-        };
-        if pages.is_empty() || self.slots.is_empty() {
-            return None;
-        }
-        if op == DropOperation::Copy && !self.copyable {
-            return None;
-        }
-        let k = self.slots.iter().position(|(_, r)| at.x < r.center().x).unwrap_or(self.slots.len());
-        let insert_at = if self.rtl_spread { self.first.saturating_add(self.slots.len().saturating_sub(k)) } else { self.first.saturating_add(k) };
-        let copy = op == DropOperation::Copy;
-        // `Document::move_page` and `Document::move_pages` both flatten spreads while keeping locked
-        // multi-page spreads intact, so only end-of-document Alt-copy (`atEnd`) is safe when any
-        // multi-page spread has `allow_shuffle == false`.
-        if !self.can_reorder && !(copy && insert_at == self.page_count) {
-            return None;
-        }
-        if !copy && is_noop_move(pages, insert_at) {
-            return None;
-        }
-        let line = self.line_for(k)?;
-        Some((PageDrop::Reorder { pages: pages.clone(), insert_at, copy }, line))
-    }
-
-    fn mark(&self, &(_, (x, y0, y1)): &Self::Drop) -> DropMark {
-        DropMark::line(pos2(x, y0), pos2(x, y1))
-    }
-}
-
-/// Drop target for the empty space below the last spread, placing dragged page(s) at the end of the document.
-struct TrailingDropTarget {
-    insert_at: usize,
-    line: (f32, f32, f32),
-    copyable: bool,
-    can_reorder: bool,
-}
-
-impl DropTarget<PageDrag> for TrailingDropTarget {
-    type Drop = PageDrop;
-
-    fn accept(&self, payload: &PageDrag, _: Pos2, op: DropOperation) -> Option<Self::Drop> {
-        let PageDrag::Pages(pages) = payload else {
-            return None;
-        };
-        if pages.is_empty() {
-            return None;
-        }
-        if op == DropOperation::Copy && !self.copyable {
-            return None;
-        }
-        let copy = op == DropOperation::Copy;
-        if !self.can_reorder && !copy {
-            return None;
-        }
-        if !copy && is_noop_move(pages, self.insert_at) {
-            return None;
-        }
-        Some(PageDrop::Reorder { pages: pages.clone(), insert_at: self.insert_at, copy })
-    }
-
-    fn mark(&self, _: &Self::Drop) -> DropMark {
-        DropMark::line(pos2(self.line.0, self.line.1), pos2(self.line.0, self.line.2))
-    }
-}
-
 /// A parent's icon: its rendered spread, or blank pages when it has none, the outline of each of its pages, its state icons
 /// and, under it, its colour label.
 struct ParentIcon {
@@ -542,13 +427,17 @@ fn menu_rows(ui: &mut Ui, entries: &[MenuEntry], picked: &mut Option<Act>) {
                 Divider::horizontal().show(ui);
             }
             MenuEntry::Item { label, enabled, check, hint, act } => {
-                let mut item = MenuItem::new(crate::menus::row_label(label)).id_salt(at).enabled(*enabled);
-                if let Some(on) = check {
-                    item = item.check(*on);
-                }
-                if let Some(hint) = hint {
-                    item = item.tooltip(hint.clone());
-                }
+                let item = MenuItem::new(crate::menus::row_label(label)).id_salt(at).enabled(*enabled);
+                let item = match check {
+                    None => item,
+                    Some(Checked::Mixed) => item.check(false).mixed(),
+                    Some(check) => item.check(*check == Checked::On),
+                };
+                let item = match hint {
+                    None => item,
+                    Some(hint) if *enabled => item.tooltip(hint.clone()),
+                    Some(reason) => item.disabled_reason(reason.clone()),
+                };
                 if item.show(ui).ran {
                     *picked = Some(act.clone());
                 }
@@ -899,12 +788,7 @@ fn pages(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &
         if let Some(line) = trailing {
             let visible_empty = empty.intersect(ui.clip_rect());
             if visible_empty.is_positive() {
-                let target = TrailingDropTarget {
-                    insert_at: doc.page_count(),
-                    line,
-                    copyable: single_spread_copyable(ui.ctx(), doc),
-                    can_reorder: doc.supports_multi_page_move(),
-                };
+                let target = TrailingDropTarget { doc, line, copyable: single_spread_copyable(ui.ctx(), doc) };
                 if let Some(resolved) =
                     drag::zone_target::<PageDrag, _>(ui, ui.scope_id().with("pages_empty_drop"), DropZone::new(ui.layer_id(), visible_empty), &target)
                 {
@@ -1033,8 +917,6 @@ fn spreads(
     // One scale for the whole document: each spread is as tall as its tallest page.
     let scale = p.scale(doc);
     let copyable = single_spread_copyable(ui.ctx(), doc);
-    let page_count = doc.page_count();
-    let can_reorder = doc.supports_multi_page_move();
     let mut last_edge = None;
     let (width, gap) = (ui.available_width(), ui.spacing().item_spacing.y);
     let flow = flow(doc, range.clone(), (scale, p.th * 0.25), width, gap, p.opts.pages_vertical);
@@ -1103,7 +985,9 @@ fn spreads(
                 }
             }
             if visible_row.is_positive() {
-                let target = SpreadDropTarget { first, slots, rtl_spread, row, clip, copyable, page_count, can_reorder };
+                let stacked = p.opts.pages_vertical;
+                let joining = std::cell::Cell::new(false);
+                let target = SpreadDropTarget { doc, si, first, slots, rtl_spread, stacked, row, clip, copyable, joining };
                 if let Some((resolved, _)) = drag::zone_target::<PageDrag, _>(
                     ui,
                     ui.scope_id().with(("pages_spread_drop", si)),
@@ -1112,6 +996,7 @@ fn spreads(
                 ) {
                     *drop = Some(resolved);
                 }
+                target.paint_outline(ui.painter(), Tokens::get(ui.ctx()).text_strong);
             }
         }
     }
@@ -1125,6 +1010,8 @@ fn described<C: Props>(shown: C, words: String) -> C {
 
 /// The height of the parent's prefix in a thumbnail's corner.
 const PREFIX_H: f32 = 10.0;
+/// How much of its strength the picture of a page on a hidden spread keeps.
+const HIDDEN_FADE: f32 = 0.35;
 
 /// What a thumbnail shows about its page or parent, in words for a screen reader.
 struct Told<'a> {
@@ -1173,6 +1060,7 @@ fn page(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &P
     let badge = if drag_pages.len() > 1 { crate::i18n::count_label(&app.ui.language, "pages", drag_pages.len()) } else { name.clone() };
     let shown_page = doc.page(abs);
     let id = shown_page.map(|page| page.id);
+    let hidden = doc.spreads.get(si).is_some_and(|sp| sp.hidden);
     let label = shown_page.map(|page| doc.page_color_label(page)).and_then(|(label, from)| Some((label?, from)));
     let told = Told { selected, targeted: p.target == Some(abs), label, icons }.words(&app.ui.language);
     let label = label.and_then(|(label, from)| Some((LabelBar::new(label, &Tokens::get(&ctx))?, from)));
@@ -1185,6 +1073,7 @@ fn page(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &P
         .takes(takes_parent, false)
         .painted(move |painter, rect, look| {
             let tint = if selected { SELECTED_TINT } else { Color32::WHITE };
+            let tint = if hidden { tint.gamma_multiply(HIDDEN_FADE) } else { tint };
             match &tex {
                 Some(tex) => {
                     painter.image(tex.id(), rect, full_uv(), tint);
@@ -1268,11 +1157,11 @@ fn section_marker(app: &mut DesignApp, ui: &mut Ui, p: &Plan, abs: usize, center
 }
 
 /// A spread's label under its thumbnails, with the badge on the spread of the targeted page and that page's name
-/// underlined; a click selects its pages
-/// and goes to the spread (Shift/Cmd adjusts selection without navigating). A label wider than `room` is cut short and
+/// underlined; a click selects its pages and goes to the spread (Shift/Cmd adjusts selection without navigating), and a
+/// drag carries all of them. A label wider than `room` is cut short and
 /// shown whole in its tooltip.
 fn spread_badge(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &Plan, (si, first): (usize, usize), center: Pos2, room: f32) {
-    let (label, target) = spread_label(app, doc, (first, doc.spreads[si].pages.len()), p.target);
+    let ShownLabel { text: label, target, spoken } = shown_label(app, doc, si, p.target);
     // White on the badge; the theme's text colour elsewhere, so it reads on a light panel.
     let badge = p.cur_spread == Some(si) && !p.editing_parents;
     let ink = if badge { Color32::WHITE } else { Tokens::get(ui.ctx()).text_strong };
@@ -1285,7 +1174,11 @@ fn spread_badge(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
         a.min(b)..=a.max(b)
     });
     let at = Rect::from_center_size(center, vec2(galley.size().x + 7.0, 12.5));
-    let mut cell = PageCell::button(label.clone()).id_salt(("pages_spread_label", si));
+    let len = doc.spreads.get(si).map_or(1, |sp| sp.pages.len());
+    let dragged = if len > 1 { crate::i18n::count_label(&app.ui.language, "pages", len) } else { label.clone() };
+    let mut cell = PageCell::button(spoken.unwrap_or_else(|| label.clone()))
+        .id_salt(("pages_spread_label", si))
+        .drags(PageDrag::Pages((first..first.saturating_add(len)).collect()), dragged);
     if galley.elided {
         cell = cell.tooltip(label);
     }
@@ -1302,7 +1195,6 @@ fn spread_badge(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
         })
         .show_at(ui, at);
     if let Some(click) = out.click {
-        let len = doc.spreads.get(si).map_or(1, |sp| sp.pages.len());
         select_parent(app, None);
         if click.mods.shift || click.mods.cmd {
             select_spread_pages(app, doc, (first, len), (click.mods.shift, click.mods.cmd), (p.cur, p.editing_parents));
@@ -1416,7 +1308,7 @@ fn footer_contents(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Docu
                 None => {
                     if plus.clicked() {
                         let after = fallback_targets.last().copied().unwrap_or(cur);
-                        let _ = app.run("layout.pages.insert", json!({"after": after, "count": 1}));
+                        super::add_pages(app, after, 1);
                     }
                 }
             }
