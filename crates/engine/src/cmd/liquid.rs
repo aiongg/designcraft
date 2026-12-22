@@ -19,6 +19,8 @@ mod page_rule;
 #[cfg(test)]
 mod rule_tests;
 pub(in crate::cmd) mod story_places;
+#[cfg(test)]
+mod text_model_tests;
 
 pub(crate) use adapt::{Adaptation, Adapted};
 
