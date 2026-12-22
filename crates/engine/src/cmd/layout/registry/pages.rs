@@ -255,7 +255,12 @@ pub(super) fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-fn configure_copied_spread_pages(d: &mut designcraft_doc::Document, sp: &designcraft_doc::Spread, dst_ids: &[designcraft_doc::PageId]) {
+fn configure_copied_spread_pages(
+    d: &mut designcraft_doc::Document,
+    sp: &designcraft_doc::Spread,
+    dst_ids: &[designcraft_doc::PageId],
+    owners: &designcraft_doc::PageOwners,
+) {
     for (src, &dst_id) in sp.pages.iter().zip(dst_ids) {
         let Some((nsi, npi)) = d.spreads.iter().enumerate().find_map(|(si, nsp)| nsp.pages.iter().position(|pg| pg.id == dst_id).map(|pi| (si, pi)))
         else {
@@ -266,7 +271,7 @@ fn configure_copied_spread_pages(d: &mut designcraft_doc::Document, sp: &designc
         // A copy on the other side of the spine has its dragged columns mirrored.
         let columns = pg.columns_from(src);
         (pg.width, pg.height, pg.margins, pg.columns, pg.liquid) = (src.width, src.height, src.margins, columns, src.liquid);
-        nsp.relayout();
+        nsp.relayout_with_items(owners);
     }
 }
 
@@ -322,7 +327,7 @@ fn duplicate_spreads(d: &mut designcraft_doc::Document, requested_spreads: &[usi
     }
     // Pass 2: settle every copied page's dimensions and spread layout first, then offset guides from final `pg.x`.
     for (sp, dst_ids) in &copied {
-        configure_copied_spread_pages(d, sp, dst_ids);
+        configure_copied_spread_pages(d, sp, dst_ids, &owners);
     }
     for (sp, dst_ids) in &copied {
         copy_copied_spread_guides(d, sp, dst_ids);

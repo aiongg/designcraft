@@ -795,15 +795,56 @@ impl Document {
             at = at.saturating_sub(pi).saturating_add(sp.pages.len());
         }
         let loc = self.page_loc(at);
+        let resized = self.new_page_sizes(at, parent);
         let pages = self.make_inserted_pages(at, count, parent);
-        let ids = pages.iter().map(|p| p.id).collect();
+        let ids: Vec<PageId> = pages.iter().map(|p| p.id).collect();
         let flows = |si: usize| self.settings.shuffle_pages && self.spreads.get(si).is_some_and(|sp| sp.allow_shuffle && !sp.hidden);
         match loc {
             Some((si, pi)) if pi > 0 || flows(si) => self.put_pages(owners, si, pi, pages),
             Some((si, _)) => self.put_spreads(owners, si, pages),
             None => self.put_spreads(owners, self.spreads.len(), pages),
         }
+        if let Some(sizes) = resized {
+            self.size_like_parent(owners, &ids, &sizes);
+        }
         Ok(ids)
+    }
+
+    /// The parent spread that gives pages inserted at `at` their sizes: `parent`, when the page
+    /// they follow has another one. Pages that go on with that page's parent, or have none, keep
+    /// that page's size (alternate layouts, pages resized on their own).
+    pub(crate) fn new_page_sizes(&self, at: usize, parent: Option<SpreadId>) -> Option<Arc<Spread>> {
+        let followed = self.page(at.saturating_sub(1).min(self.page_count().saturating_sub(1)));
+        if followed.is_some_and(|t| t.parent == parent) {
+            return None;
+        }
+        self.parents.get(self.parent_index(parent?)?).cloned()
+    }
+
+    /// Give the pages `ids`, just inserted, the sizes of the pages of `parent` on their sides. The
+    /// other pages keep their sizes, and take their objects and guides along: `owners` are the
+    /// objects' pages before the insertion.
+    pub(crate) fn size_like_parent(&mut self, owners: &PageOwners, ids: &[PageId], parent: &Spread) {
+        let new: HashSet<PageId> = ids.iter().copied().collect();
+        let usable = |v: f64| v.is_finite() && v > 0.0;
+        let size = |pi: usize, page: &Page| {
+            let src = new.contains(&page.id).then(|| parent.pages.get(parent.parent_page_at(page.side, pi)?)).flatten()?;
+            let differs = page.width != src.width || page.height != src.height;
+            (differs && usable(src.width) && usable(src.height)).then_some((src.width, src.height))
+        };
+        for sp in &mut self.spreads {
+            let sizes: Vec<Option<(f64, f64)>> = sp.pages.iter().enumerate().map(|(pi, page)| size(pi, page)).collect();
+            if sizes.iter().all(Option::is_none) {
+                continue;
+            }
+            let sp = Arc::make_mut(sp);
+            for (page, size) in sp.pages.iter_mut().zip(sizes) {
+                if let Some(size) = size {
+                    (page.width, page.height) = size;
+                }
+            }
+            sp.relayout_with_items(owners);
+        }
     }
 
     /// `count` new pages for position `at`, like the page before it, and the sections after it
@@ -2232,5 +2273,123 @@ mod tests {
         d.set_parent_page_count(pid, 2).unwrap();
         assert!(d.item(gap).is_some(), "an item between two kept pages stays");
         assert!(d.item(on_last).is_none(), "an item on the dropped page goes");
+    }
+
+    #[test]
+    fn insert_pages_applies_parent_size_and_keeps_neighbor_items_and_guides() {
+        for rtl in [false, true] {
+            let mut d = Document::new(&NewDocument {
+                pages: 2,
+                facing_pages: true,
+                right_to_left_binding: rtl,
+                width: 612.0,
+                height: 792.0,
+                ..Default::default()
+            });
+            // Resize page 1 locally so template != document size != B-Parent.
+            let pg0 = &mut Arc::make_mut(&mut d.spreads[0]).pages[0];
+            (pg0.width, pg0.height) = (500.0, 650.0);
+            // Put an item, a right-pasteboard item, and a vertical guide on page 2 (spread 1, page 0).
+            let lid = d.default_layer();
+            let on_page = ItemId(d.alloc());
+            let pasteboard = ItemId(d.alloc());
+            for (id, x0, x1) in [(on_page, 80.0, 140.0), (pasteboard, 620.0, 650.0)] {
+                d.insert_item(
+                    SpreadRef::Doc(1),
+                    Item::new(
+                        id,
+                        lid,
+                        crate::Shape::Rectangle,
+                        designcraft_geom::shapes::rectangle(designcraft_geom::Rect::new(x0, 40.0, x1, 100.0)),
+                    ),
+                    None,
+                )
+                .unwrap();
+            }
+            Arc::make_mut(&mut d.spreads[1]).pages[0].guides.push(Guide {
+                orientation: Orientation::Vertical,
+                position: 110.0,
+                spread: false,
+                locked: false,
+                layer: None,
+                liquid: false,
+            });
+            let existing_id = d.page(1).unwrap().id;
+            // Create B-Parent with distinct left (300×420) and right (360×480) page sizes.
+            let b = d.add_parent_with_pages("B", "Ad", 2, (300.0, 420.0), Columns::default(), Margins::uniform(20.0));
+            let bi = d.parent_index(b).unwrap();
+            let b_sp = Arc::make_mut(&mut d.parents[bi]);
+            for pg in &mut b_sp.pages {
+                if pg.side == PageSide::Right {
+                    (pg.width, pg.height) = (360.0, 480.0);
+                }
+            }
+            b_sp.relayout();
+
+            // Insert 1 page after page 1 using B-Parent: it pairs in spread 1 with old page 2.
+            d.insert_pages(Some(0), 1, Some(b)).unwrap();
+            let inserted = d.page(1).unwrap();
+            let expected = if inserted.side == PageSide::Left { (300.0, 420.0) } else { (360.0, 480.0) };
+            assert_eq!((inserted.width, inserted.height), expected, "rtl={rtl}");
+            let moved = d.page(2).unwrap();
+            assert_eq!(moved.id, existing_id);
+            assert_eq!((moved.width, moved.height), (612.0, 792.0), "existing page keeps its own size");
+            // Existing page's items (including pasteboard) and guide stay at their page-relative x.
+            assert!((d.item(on_page).unwrap().bounds().x0 - moved.x - 80.0).abs() < 1e-6, "rtl={rtl}");
+            assert!((d.item(pasteboard).unwrap().bounds().x0 - moved.x - 620.0).abs() < 1e-6, "rtl={rtl}");
+            assert!((moved.guides[0].position - moved.x - 110.0).abs() < 1e-6, "rtl={rtl}");
+            d.check().unwrap();
+        }
+    }
+
+    #[test]
+    fn insert_pages_before_locked_spread_uses_parent_size_and_none_keeps_previous_size() {
+        let mut d = Document::new(&NewDocument { pages: 3, facing_pages: true, width: 612.0, height: 792.0, ..Default::default() });
+        Arc::make_mut(&mut d.spreads[0]).pages[0].width = 480.0;
+        Arc::make_mut(&mut d.spreads[1]).allow_shuffle = false;
+        let b = d.add_parent_with_pages("B", "Narrow", 2, (280.0, 400.0), Columns::default(), Margins::uniform(18.0));
+
+        // Insert right before the locked spread (exercises the `!allow_shuffle` branch).
+        d.insert_pages(Some(0), 1, Some(b)).unwrap();
+        assert_eq!(d.page(1).map(|p| (p.width, p.height)), Some((280.0, 400.0)));
+        // Inserting with `[None]` parent keeps the previous page's size.
+        d.insert_pages(Some(0), 1, None).unwrap();
+        assert_eq!(d.page(1).map(|p| (p.width, p.height)), Some((480.0, 792.0)));
+        d.check().unwrap();
+    }
+
+    /// An object beside a page keeps its place from that page, and pages that go on with the parent
+    /// of the page they follow keep that page's size.
+    #[test]
+    fn insert_pages_keeps_left_pasteboard_item_and_same_parent_page_size() {
+        let mut d = Document::new(&NewDocument { pages: 2, facing_pages: true, width: 612.0, height: 792.0, ..Default::default() });
+        let lid = d.default_layer();
+        // Object on the pasteboard left of page 2 (centre x = -50 < 0).
+        let left_pb = ItemId(d.alloc());
+        d.insert_item(
+            SpreadRef::Doc(1),
+            Item::new(
+                left_pb,
+                lid,
+                crate::Shape::Rectangle,
+                designcraft_geom::shapes::rectangle(designcraft_geom::Rect::new(-80.0, 40.0, -20.0, 100.0)),
+            ),
+            None,
+        )
+        .unwrap();
+        let b = d.add_parent_with_pages("B", "Narrow", 2, (300.0, 420.0), Columns::default(), Margins::uniform(20.0));
+
+        // The new leading page is 300 wide, so page 2 starts there; its pasteboard item goes along.
+        d.insert_pages(Some(0), 1, Some(b)).unwrap();
+        assert_eq!(d.page(1).map(|p| (p.width, p.height)), Some((300.0, 420.0)));
+        assert!((d.page(2).unwrap().x - 300.0).abs() < 1e-6);
+        assert!((d.item(left_pb).unwrap().bounds().x0 - (300.0 - 80.0)).abs() < 1e-6);
+
+        // Continuing the followed page's own parent keeps its locally resized size.
+        let a = d.page(0).unwrap().parent;
+        Arc::make_mut(&mut d.spreads[0]).pages[0].width = 480.0;
+        d.insert_pages(Some(0), 1, a).unwrap();
+        assert_eq!(d.page(1).map(|p| (p.width, p.height)), Some((480.0, 792.0)));
+        d.check().unwrap();
     }
 }
