@@ -422,7 +422,7 @@ impl<'a> Ex<'a> {
                             &self.fresh(),
                             &v.name,
                             &result,
-                            &format!("dTextVariablen{}", v.name),
+                            &names::text_variable_self(&v.name),
                         ))));
                     }
                 } else if ch == designcraft_doc::NOTE_MARK {

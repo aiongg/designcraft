@@ -107,16 +107,25 @@ pub(crate) fn export_images(app: &mut DesignApp, p: &Value) -> Result<Value, Str
     write_image_files(app, p)
 }
 
-/// The images of an Export Images with `p`'s options, as the engine would number them, or why it
-/// would refuse them: what the dialog checks before it asks for a file name.
-pub(crate) fn image_labels(app: &DesignApp, p: &Value) -> Result<Vec<String>, String> {
+/// The engine command that exports images of `format`.
+pub(crate) fn image_command(format: &str) -> &'static str {
+    match format {
+        "png" => "file.exportPng",
+        "tiff" => "file.exportTiff",
+        _ => "file.exportJpeg",
+    }
+}
+
+/// The files an Export Images with `p`'s options writes, in order, or why the engine would refuse
+/// them: what the dialog checks before it asks for a file name.
+pub(crate) fn image_files(app: &DesignApp, p: &Value) -> Result<Vec<String>, String> {
     use designcraft_engine::EngineError;
-    let png = p.get("format").and_then(Value::as_str) == Some("png");
+    let command = image_command(p.get("format").and_then(Value::as_str).unwrap_or_default());
     let mut params = if p.is_object() { p.clone() } else { json!({}) };
     if let Some(o) = params.as_object_mut() {
         o.remove("format");
     }
-    designcraft_engine::cmd::image_labels(&app.session, png, &params).map_err(|e| match e {
+    designcraft_engine::cmd::image_files(&app.session, command, &params).map_err(|e| match e {
         EngineError::BadParams { msg, .. } => msg,
         e => e.to_string(),
     })
@@ -125,7 +134,7 @@ pub(crate) fn image_labels(app: &DesignApp, p: &Value) -> Result<Vec<String>, St
 /// The name is chosen: the numbered files that exist already are replaced only when the user says
 /// so, as the Save panel's own question covers just the name it was given.
 fn export_images_chosen(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
-    let files = image_files(app, p);
+    let files = numbered_files(app, p);
     let p = p.clone();
     #[cfg(not(target_arch = "wasm32"))]
     let (is_selection, initial_files, approved_existing) =
@@ -133,7 +142,7 @@ fn export_images_chosen(app: &mut DesignApp, p: &Value) -> Result<Value, String>
     app.ask_replace_files(Bound::Document, &files, move |app, _| {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let current = image_files(app, &p);
+            let current = numbered_files(app, &p);
             let unapproved = crate::app::file_dialogs::existing_files(&current).into_iter().any(|f| !approved_existing.contains(&f));
             if unapproved || (is_selection && current != initial_files) {
                 return Err(
@@ -145,27 +154,22 @@ fn export_images_chosen(app: &mut DesignApp, p: &Value) -> Result<Value, String>
     })
 }
 
-/// The files an Export Images of `p` (with its path) would write besides the path itself, which is the name the Save
-/// panel already asked about: the numbered files of several images. Options the engine refuses give none: they are
-/// refused again, with their message, when it writes.
-fn image_files(app: &DesignApp, p: &Value) -> Vec<String> {
-    let Some(path) = p.get("path").and_then(Value::as_str) else { return Vec::new() };
-    let Ok(labels) = image_labels(app, p) else { return Vec::new() };
-    let numbered = labels.len() > 1;
-    labels.iter().map(|label| designcraft_engine::cmd::image_file_name(path, label, numbered)).filter(|file| file != path).collect()
+/// The files of [`image_files`] besides the path itself, which is the name the Save panel already asked about. Options the
+/// engine refuses give none: they are refused again, with their message, when it writes.
+fn numbered_files(app: &DesignApp, p: &Value) -> Vec<String> {
+    let path = p.get("path").and_then(Value::as_str).unwrap_or_default();
+    image_files(app, p).unwrap_or_default().into_iter().filter(|file| file != path).collect()
 }
 
 /// Writes the images of `p` at its `path`.
 fn write_image_files(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
-    let png = p.get("format").and_then(Value::as_str) == Some("png");
     let path = p.get("path").and_then(Value::as_str).ok_or("no file name")?.to_string();
-    let mut params = if p.is_object() { p.clone() } else { json!({}) };
+    let mut params = p.clone();
     if let Some(o) = params.as_object_mut() {
         o.remove("format");
-        o.remove("path");
     }
-    let cmd = if png { "file.exportPng" } else { "file.exportJpeg" };
-    let r = write_images(app, cmd, params, &path)?;
+    let cmd = image_command(p.get("format").and_then(Value::as_str).unwrap_or_default());
+    let r = write_images(app, cmd, params)?;
     let files = r["files"].as_array().map_or(0, Vec::len);
     let msg = crate::i18n::tr(&app.ui.language, "Exported {count} image file(s)").replace("{count}", &files.to_string());
     app.status(msg);
@@ -173,36 +177,35 @@ fn write_image_files(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     Ok(r)
 }
 
-/// The images `cmd` makes, written at `path` (numbered beside it when there are several). The
-/// engine writes them where there is a file system; on the web they come back as bytes and go
-/// through the download writer.
+/// The images `cmd` makes with `params`, written at their `path` (named beside it when there are
+/// several). The engine writes them where there is a file system; on the web they come back as
+/// bytes and go through the download writer.
 #[cfg(not(target_arch = "wasm32"))]
-fn write_images(app: &mut DesignApp, cmd: &str, mut params: Value, path: &str) -> Result<Value, String> {
-    params["path"] = json!(path);
+fn write_images(app: &mut DesignApp, cmd: &'static str, params: Value) -> Result<Value, String> {
     app.run(cmd, params)
 }
 #[cfg(target_arch = "wasm32")]
-fn write_images(app: &mut DesignApp, cmd: &str, params: Value, path: &str) -> Result<Value, String> {
-    let r = app.run(cmd, params)?;
-    let images = r["images"].as_array().cloned().unwrap_or_default();
-    let numbered = images.len() > 1;
-    let mut files = Vec::new();
-    for (i, image) in images.iter().enumerate() {
-        let label = image["label"].as_str().map(str::to_owned).unwrap_or_else(|| {
-            let pages: Vec<u64> = image["pages"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
-            match (pages.first(), pages.last()) {
-                (Some(a), Some(b)) if a != b => format!("{a}-{b}"),
-                (Some(a), _) => a.to_string(),
-                _ => (i + 1).to_string(),
-            }
-        });
-        let name = designcraft_engine::cmd::image_file_name(path, &label, numbered);
+fn write_images(app: &mut DesignApp, cmd: &'static str, mut params: Value) -> Result<Value, String> {
+    let names = designcraft_engine::cmd::image_files(&app.session, cmd, &params).map_err(|e| e.to_string())?;
+    if let Some(o) = params.as_object_mut() {
+        o.remove("path");
+    }
+    let mut r = app.run(cmd, params)?;
+    let mut files = r["images"].take();
+    for (image, name) in files.as_array_mut().into_iter().flatten().zip(names) {
         let bytes = designcraft_engine::cmd::base64_decode(image["base64"].as_str().unwrap_or_default());
         let w = app.services.write.as_mut().ok_or("no writer")?;
         w(&name, &bytes)?;
-        files.push(json!({"path": name, "page": image["page"], "pages": image["pages"], "label": label, "bytes": bytes.len()}));
+        if let Some(o) = image.as_object_mut() {
+            o.remove("base64");
+            o.insert("path".into(), name.into());
+        }
     }
-    Ok(json!({"files": files, "pages": r["pages"], "warnings": r["warnings"]}))
+    r["files"] = files;
+    if let Some(o) = r.as_object_mut() {
+        o.remove("images");
+    }
+    Ok(r)
 }
 
 /// Export IDML: native paths go through the engine's checked writer; the web

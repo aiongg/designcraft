@@ -2372,7 +2372,7 @@ fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
 fn checked_image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
     let mut params = image_export_params(app, d)?;
     params["pageNumbering"] = page_numbering_param(app);
-    crate::menus::image_labels(app, &params)?;
+    crate::menus::image_files(app, &params)?;
     Ok(params)
 }
 
