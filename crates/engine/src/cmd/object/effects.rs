@@ -9,6 +9,10 @@ use super::{has_editable_selection_or_text, has_selection_or_text, path_editable
 use crate::cmd::{CommandSpec, bad, bool_or, cmd, f64_or, has_doc, str_param, targets};
 use crate::{Result, Session};
 
+pub(crate) mod transfer;
+
+use transfer::GroupOptions;
+
 pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(
@@ -235,7 +239,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
             "Effects",
             [],
             None,
-            "{effects?: {dropShadow?: {on?, color?, opacity?, angle?, globalLight?, distance?, size?, spread?}, innerShadow?, outerGlow?, innerGlow? {on?, color?, opacity?, size?, choke?, center?, mode? (blend mode: Screen, Multiply, …; Screen by default), technique?: softer|precise}, bevel?, satin?, feather? (width), featherOptions? {choke? (%), corners?: sharp|rounded|diffused}, directionalFeather?, gradientFeather?} (the fields given replace the object's, as the Effects dialog sets them), opacity?: 0..1, blend?, level?: object|fill|stroke|text|graphic (the level effects, opacity and blend go to; with the Type tool and no ids: text), levels?: {object?|fill?|stroke?|text?|graphic?: {effects?, opacity?, blend?}} (several levels at once, each merged as effects, opacity and blend are; not with level or the top-level effects, opacity and blend), globalLight? (the document's global light angle, as an Angle field with Use Global Light sets it), ids?} — every effect at once, one undo step",
+            "{effects?: {dropShadow?: {on?, color?, opacity?, angle?, globalLight?, distance?, size?, spread?}, innerShadow?, outerGlow?, innerGlow? {on?, color?, opacity?, size?, choke?, center?, mode? (blend mode: Screen, Multiply, …; Screen by default), technique?: softer|precise}, bevel?, satin?, feather? (width), featherOptions? {choke? (%), corners?: sharp|rounded|diffused}, directionalFeather?, gradientFeather?} (the fields given replace the object's, as the Effects dialog sets them), opacity?: 0..1, blend?, level?: object|fill|stroke|text|graphic (the level effects, opacity and blend go to; with the Type tool and no ids: text), levels?: {object?|fill?|stroke?|text?|graphic?: {effects?, opacity?, blend?}} (several levels at once, each merged as effects, opacity and blend are; not with level or the top-level effects, opacity and blend), isolate?: bool, knockout?: bool (a group's Isolate Blending and Knockout Group, as object.transparencyGroup sets them; objects that aren't groups ignore them), globalLight? (the document's global light angle, as an Angle field with Use Global Light sets it), ids?} — every effect at once, one undo step",
             has_selection_or_text,
             effects_all
         ),
@@ -447,6 +451,7 @@ fn effects_all(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_f64().filter(|a| a.is_finite()).ok_or_else(|| bad(ID, "globalLight must be a number"))?),
     };
+    let group_options = GroupOptions::checked(p, ID)?;
     let (ids, patches) = match p.get("levels") {
         None | Some(Value::Null) => {
             let (level, ids) = level_targets(s, p, ID)?;
@@ -482,12 +487,19 @@ fn effects_all(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let d = &s.doc()?.doc;
     let light = global_light.map(|a| (a + 180.0).rem_euclid(360.0) - 180.0).filter(|a| *a != d.settings.global_light);
+    // Objects the call only names for the group options, which they don't take, aren't counted.
+    let options_only = group_options.any() && light.is_none() && patches.iter().all(|(_, patch)| patch.is_empty());
     let mut changes = Vec::new();
+    let mut groups = Vec::new();
     let mut changed = 0;
     for id in &ids {
         let Some(it) = d.item(*id) else { continue };
         if it.locked {
             continue;
+        }
+        let takes_options = group_options.any() && it.is_group();
+        if takes_options && group_options.changes(it) {
+            groups.push(*id);
         }
         let mut has_level = false;
         for (level, patch) in &patches {
@@ -499,9 +511,9 @@ fn effects_all(s: &mut Session, p: &Value) -> Result<Value> {
                 changes.push((*id, *level, t));
             }
         }
-        changed += usize::from(has_level);
+        changed += usize::from(takes_options || (has_level && !options_only));
     }
-    if changes.is_empty() && light.is_none() {
+    if changes.is_empty() && groups.is_empty() && light.is_none() {
         return Ok(json!({"changed": changed}));
     }
     s.edit(|d, _| {
@@ -511,6 +523,11 @@ fn effects_all(s: &mut Session, p: &Value) -> Result<Value> {
         for (id, level, t) in changes {
             if let Some(it) = d.item_mut(id) {
                 it.set_transparency(level, t);
+            }
+        }
+        for id in groups {
+            if let Some(it) = d.item_mut(id) {
+                group_options.apply(it);
             }
         }
         Ok(json!({"changed": changed}))
