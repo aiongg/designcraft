@@ -86,10 +86,10 @@ impl DesignApp {
 }
 
 /// What to say under a flattener select, if anything. `standard` and `compatibility` are
-/// `file.exportPdf`'s (`x1a`; `1.3`), `chosen` the select's value, and `transparency` whether the
+/// `file.exportPdf`'s (`x1a`, `x3`; `1.3`), `chosen` the select's value, and `transparency` whether the
 /// pages to output have any ([`pages_have_transparency`]).
 pub(crate) fn note(lang: &str, standard: &str, compatibility: Option<&str>, chosen: &str, transparency: bool) -> Option<String> {
-    let always = standard == "x1a" || compatibility == Some("1.3");
+    let always = matches!(standard, "x1a" | "x3") || compatibility == Some("1.3");
     let said = match (chosen.is_empty(), transparency) {
         (false, false) => "These pages have no transparency: the preset has no effect.",
         (true, true) if always => "This setting always flattens transparency: [High Resolution] is used.",
@@ -164,7 +164,8 @@ mod tests {
     /// something is transparent, and the output can't keep it.
     #[test]
     fn the_note_says_when_a_choice_has_no_effect_or_is_overruled() {
-        for (standard, compatibility, always) in [("none", None, false), ("x4", Some("1.4"), false), ("x1a", None, true), ("none", Some("1.3"), true)]
+        for (standard, compatibility, always) in
+            [("none", None, false), ("x4", Some("1.4"), false), ("x1a", None, true), ("x3", None, true), ("none", Some("1.3"), true)]
         {
             for chosen in ["", "high", "Fine"] {
                 for transparency in [false, true] {
