@@ -15,6 +15,8 @@ mod cell_options_form;
 pub(crate) mod char_sections;
 mod color_forms;
 pub(crate) mod colormgmt_forms;
+#[cfg(test)]
+pub(crate) use color_forms::COLOR_SETTINGS_LOCK;
 mod command_form;
 pub mod delete_swatch;
 pub(crate) mod document_forms;
