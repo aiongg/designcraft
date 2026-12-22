@@ -2079,8 +2079,7 @@ pub fn open_print_booklet(app: &mut DesignApp, p: &Value) -> Result<(), String> 
         }
         Some(_) => return Err("`paper`: a page-size preset name or [width, height] in points".into()),
     }
-    // Replacing a dialog ends its transaction, as its Cancel does: an open style preview must not stay applied.
-    cancel(app);
+    make_way(app);
     app.ui.dialog = Some(print_booklet_dialog(app, fields));
     Ok(())
 }
@@ -4627,10 +4626,23 @@ pub fn delete_pages(app: &mut DesignApp, pages: Vec<usize>) -> Result<Value, Str
     app.run("layout.pages.delete", json!({"pages": pages}))
 }
 
+/// Ends the open dialog for another that takes its place: as its Cancel does, so an open style preview doesn't stay
+/// applied. An export under its progress dialog goes on, and the dialog comes back.
+pub(crate) fn make_way(app: &mut DesignApp) {
+    if app.ui.dialog.as_ref().is_some_and(|d| d.id == export::PROGRESS) {
+        app.ui.dialog = None;
+    } else {
+        cancel(app);
+    }
+}
+
 /// Close the open dialog without applying it (Cancel, Esc, the control channel): a previewing
 /// dialog puts the document back as it was, and Preferences puts back the interface language it
 /// opened with, since choosing one previews it at once.
 pub fn cancel(app: &mut DesignApp) {
+    if app.ui.dialog.as_ref().is_some_and(|d| d.id == export::PROGRESS) {
+        app.cancel_foreground_export();
+    }
     if app.ui.dialog.as_ref().is_some_and(|d| d.id == "findChange") {
         app.session.reset_find_scope();
     }
@@ -6052,8 +6064,8 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             app.run("xref.insert", params)
         }
         "footnoteOptions" => confirm_footnote_options(app, d),
-        "alert" | export::PROGRESS => Ok(Value::Null),
-        export::QUIT | export::CLOSE | export::DETAILS => export::confirm(app, &d),
+        "alert" => Ok(Value::Null),
+        export::QUIT | export::CLOSE | export::PROGRESS | export::DETAILS => export::confirm(app, &d),
         export_command::EXPORT | export_command::TEXT => export_command::confirm(app, &d),
         crate::effects_dialog::ID => crate::effects_dialog::confirm(app, &d),
         crate::export_batch_dialog::ID => crate::export_batch_dialog::confirm(app, &d),
