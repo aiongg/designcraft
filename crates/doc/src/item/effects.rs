@@ -443,7 +443,8 @@ impl GradientFeather {
 
 impl Effects {
     /// These effects with opacities in 0–1, percentages in 0–100 (a bevel's depth in 1–1000), altitudes in 0–90,
-    /// a bevel's softening in 0–16 points and sizes, widths and distances in 0–10,000 points, or an error naming the first value that isn't a finite number.
+    /// a bevel's softening in 0–16 points and sizes, widths and distances in 0–10,000 points, or an error naming the
+    /// first value that isn't a finite number.
     pub fn sanitized(mut self) -> Result<Effects, String> {
         fn finite(name: &str, v: f64) -> Result<f64, String> {
             if v.is_finite() { Ok(v) } else { Err(format!("{name} must be a finite number")) }
