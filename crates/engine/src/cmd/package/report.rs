@@ -5,7 +5,7 @@ use designcraft_geom::format_measure;
 use serde_json::Value;
 
 use super::fonts::FontRow;
-use crate::cmd::preflight::{Issue, Resolved, counts};
+use crate::cmd::preflight::{Issue, Resolved, counts, counts_text};
 
 /// What the report says of one document.
 pub(super) struct Section {
@@ -164,7 +164,7 @@ impl Section {
         match &self.issues {
             Ok(issues) => {
                 let (errors, warnings) = counts(issues);
-                let title = format!("Preflight: {errors} errors, {warnings} warnings (profile {profile})");
+                let title = format!("Preflight: {} (profile {profile})", counts_text(errors, warnings));
                 if issues.is_empty() {
                     out.push_str(&format!("\n{title}\n"));
                 }
