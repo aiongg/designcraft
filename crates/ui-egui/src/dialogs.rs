@@ -3810,6 +3810,8 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         crate::presets_dialog::ID => crate::i18n::tr(&app.ui.language, crate::presets_dialog::title(d)),
         crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package"),
         crate::ink_manager::ID => crate::i18n::tr(&app.ui.language, "Ink Manager"),
+        crate::preflight_profile_dialog::ID => crate::i18n::tr(&app.ui.language, "Preflight Profile Editor"),
+        crate::preflight_options_dialog::ID => crate::i18n::tr(&app.ui.language, "Preflight Options"),
         crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Printing Instructions"),
         crate::object_style_dialog::ID => crate::i18n::tr(&app.ui.language, crate::object_style_dialog::title(d)),
         id => match id.strip_prefix("cmd:").and_then(designcraft_engine::find_command) {
@@ -4288,6 +4290,9 @@ pub fn cancel(app: &mut DesignApp) {
     }
     if let Some(d) = d.as_ref().filter(|d| d.id == crate::presets_dialog::ID) {
         crate::presets_dialog::closed(app, d);
+    }
+    if let Some(d) = d.take_if(|d| d.id == crate::preflight_profile_dialog::ID) {
+        crate::preflight_profile_dialog::cancelled(app, d);
     }
     crate::new_document::end_preview(app);
     if let Some(d) = d.as_mut()
@@ -5709,6 +5714,8 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             Ok(Value::Null)
         }
         crate::ink_manager::ID => crate::ink_manager::confirm(app, &d),
+        crate::preflight_profile_dialog::ID => crate::preflight_profile_dialog::confirm(app, &d),
+        crate::preflight_options_dialog::ID => crate::preflight_options_dialog::confirm(app, &d),
         crate::package_dialog::ID | crate::package_dialog::INSTRUCTIONS => {
             let r = if d.id == crate::package_dialog::ID {
                 crate::package_dialog::confirm(app, &d)

@@ -56,6 +56,14 @@ struct Editor {
 const EDITORS: &[(&str, Editor)] = &[
     ("document", Editor { new: new_document_preset, edit: edit_document_preset, copy: copy_document_preset }),
     ("exportJob", Editor { new: new_export_preset, edit: edit_export_preset, copy: copy_export_preset }),
+    (
+        crate::preflight_profile_dialog::KIND,
+        Editor {
+            new: crate::preflight_profile_dialog::new_from_manager,
+            edit: crate::preflight_profile_dialog::edit_from_manager,
+            copy: crate::preflight_profile_dialog::copy_from_manager,
+        },
+    ),
 ];
 
 fn editor(kind: &str) -> Option<&'static Editor> {
@@ -148,6 +156,20 @@ pub(crate) fn open(app: &mut DesignApp, kind: &str, select: Option<&str>, return
     }
     app.ui.dialog = Some(dialog);
     Ok(Value::Null)
+}
+
+/// Opens the manager again on `kind` once the editor it opened closed. `manager` holds the fields it had: its selection
+/// stays, unless the editor `saved` a user preset, which is selected then, and Done still goes back where it would have.
+pub(crate) fn reopen(app: &mut DesignApp, manager: &Map<String, Value>, kind: &str, saved: Option<&str>) {
+    let mut dialog = Dialog::new(ID, Value::Object(manager.clone()));
+    dialog.fields.remove(STATUS);
+    dialog.fields.insert(KIND.into(), json!(kind));
+    dialog.fields.insert(OPENING.into(), json!(OPENINGS.fetch_add(1, Ordering::Relaxed)));
+    let listed = presets::kind(kind).map(|kind| kind.list(&app.session, false)).unwrap_or_default();
+    let saved = saved.and_then(|name| listed.iter().find(|l| l.source == Source::User && same_name(&l.name, name)).map(key_of));
+    let kept = selected_key(&dialog, kind).filter(|key| listed.iter().any(|l| key_of(l) == *key));
+    set_selected(&mut dialog, kind, saved.or(kept));
+    app.ui.dialog = Some(dialog);
 }
 
 /// Done, Escape or the close button: the manager closes, and Export Layouts opens again when it came from there.

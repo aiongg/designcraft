@@ -520,6 +520,19 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("app.assignProfiles", "Assign Profiles…", None, "{} — tag the document with RGB and CMYK profiles and intents"),
     ("app.imageColorSettings", "Image Color Settings…", None, "{} — source profile and rendering intent of the selected placed images"),
     ("app.inkManager", "Ink Manager…", None, "{} — open the Ink Manager: each ink's plate output, neutral density and conversion to process"),
+    ("app.defineProfiles", "Define Profiles…", None, "{select?: name} — the preset manager on the preflight profiles"),
+    (
+        "app.editPreflightProfile",
+        "Edit Preflight Profile…",
+        None,
+        "{name?} — the Preflight Profile Editor on that user profile, on a copy of that built-in or the document's profile, or on a new profile",
+    ),
+    (
+        "app.preflightOptions",
+        "Preflight Options…",
+        None,
+        "{} — the working profile, the profile documents open with and which objects are checked (preflight.options)",
+    ),
     (
         "view.separations",
         "Separations Preview",
