@@ -16,7 +16,8 @@ use crate::cmd::print::{PageOrder, bool_opt, build_job};
 const ID: &str = "file.printBooklet";
 
 /// The `file.print` keys about the pages or the sheets that a booklet takes.
-const SHEET_KEYS: &[&str] = &["marks", "bleed", "output", "sequence", "reverseOrder", "printBlankPages"];
+const SHEET_KEYS: &[&str] =
+    &["marks", "bleed", "output", "sequence", "reverseOrder", "printBlankPages", "layers", "nonPrinting", "guides"];
 /// The `file.print` keys about the print job that a booklet takes, with `print: true`.
 const JOB_KEYS: &[&str] = &["printer", "copies", "collate", "duplex", "colorMode", "grayscale", "driverOptions", "dryRun"];
 /// Keys chosen per job that aren't settings of the printed PDF.
@@ -134,7 +135,7 @@ fn request(s: &Session, p: &Value) -> Result<Request> {
         ));
     }
     let look: serde_json::Map<String, Value> =
-        ["marks", "bleed", "output"].into_iter().filter_map(|k| Some((k.to_string(), p.get(k)?.clone()))).collect();
+        ["marks", "bleed", "output", "layers", "nonPrinting", "guides"].into_iter().filter_map(|k| Some((k.to_string(), p.get(k)?.clone()))).collect();
     let pdf = PdfOptions { pages: None, ..options_for(ID, &Value::Object(look), doc.page_count())? };
     let opts = BookletOptions {
         kind,

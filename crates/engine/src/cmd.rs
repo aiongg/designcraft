@@ -79,6 +79,7 @@ pub use print::graphics::{
     DEFAULT_OUTPUT_RESOLUTION as DEFAULT_PRINT_OUTPUT_RESOLUTION, OUTPUT_RESOLUTIONS as PRINT_OUTPUT_RESOLUTIONS, check_print_graphics,
 };
 pub use print::groups::{PAGES_PER_JOB as PRINT_PAGES_PER_JOB, check_print_parts};
+pub use print::selection::{PageSize, page_sizes, print_range};
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::job_options as print_job_options;
 pub use print::separation::{

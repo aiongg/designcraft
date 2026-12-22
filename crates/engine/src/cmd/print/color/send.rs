@@ -26,10 +26,15 @@ impl ColorPlan {
         with_all_spots(doc, composite || self.all_spots(doc))
     }
 
-    /// The job's PDF for params `p` ([`Self::apply`]'s).
-    pub(crate) fn export(&self, s: &Session, p: &Value) -> Result<designcraft_pdf::ExportReport> {
-        let doc = self.document(&s.doc()?.doc);
-        crate::cmd::export::pdf_report_with(s, &doc, &s.cache, p, |opts| opts.text_black = self.text_black(opts))
+    /// The job's PDF of `doc` for params `p` ([`Self::apply`]'s). Guides have no plate to print on.
+    pub(crate) fn export(&self, s: &Session, doc: &Arc<Document>, p: &Value) -> Result<designcraft_pdf::ExportReport> {
+        let doc = self.document(doc);
+        crate::cmd::export::pdf_report_with(s, &doc, &s.cache, p, |opts| {
+            opts.text_black = self.text_black(opts);
+            if self.mode == ColorMode::Separations {
+                opts.guides = Default::default();
+            }
+        })
     }
 
     /// The job's colours as `file.print` reports them. `opts` are the job's PDF options; the
