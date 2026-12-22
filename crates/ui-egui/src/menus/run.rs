@@ -1351,22 +1351,8 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             crate::canvas::step_spread(app, if id == "view.nextSpread" { 1 } else { -1 });
             Ok(Value::Null)
         }
-        "view.goToPage" => match p.get("page") {
-            Some(Value::Number(n)) => {
-                let count = app.session.active().map_or(0, |d| d.doc.page_count());
-                let abs = n.as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(1).saturating_sub(1);
-                if abs >= count {
-                    return Some(Err(format!("no page {n} (the document has {count} pages)")));
-                }
-                crate::canvas::show_page(app, abs);
-                Ok(json!({"page": abs + 1}))
-            }
-            Some(Value::String(s)) => crate::canvas::go_to_destination(app, s),
-            _ => {
-                app.ui.dialog = Some(crate::dialogs::Dialog::new("goToPage", json!({})));
-                Ok(Value::Null)
-            }
-        },
+        "view.goToPage" => crate::canvas::hidden::go_to_page_command(app, p),
+        "view.showHiddenSpreads" => crate::canvas::hidden::show_hidden_spreads(app, p),
         "app.characterPanel"
         | "app.paragraphPanel"
         | "app.glyphsPanel"
@@ -1623,6 +1609,7 @@ fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             } else {
                 app.switch_pane(0);
                 app.focus_pane = 0;
+                crate::canvas::hidden::second_pane_closed(app);
             }
             Ok(json!(on))
         }
@@ -1637,6 +1624,7 @@ fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             if !app.second_window {
                 app.switch_pane(0);
                 app.focus_pane = 0;
+                crate::canvas::hidden::second_pane_closed(app);
             }
             Ok(json!(app.second_window))
         }
@@ -1964,6 +1952,7 @@ pub(crate) fn reset_built_in_workspace(ui: &mut crate::UiState) {
 /// Save by handing the serialized document to the host as a download (web).
 /// Switch screen modes; entering Presentation remembers the mode to return to.
 fn set_screen_mode(app: &mut DesignApp, mode: ScreenMode) {
+    let changes = app.ui.screen_mode != mode;
     let presenting = app.ui.screen_mode == ScreenMode::Presentation;
     if mode == ScreenMode::Presentation && !presenting {
         app.ui.presentation_return = app.ui.screen_mode;
@@ -1983,6 +1972,10 @@ fn set_screen_mode(app: &mut DesignApp, mode: ScreenMode) {
         // view back as a jump from there: the spreads in between would otherwise have replaced the
         // place the view was at with the presentation's.
         let shown = app.ui.presentation_page.take().zip(crate::canvas::page_in_view(app)).filter(|_| app.view_key() == Some(k));
+        // The view moves to the layout with the hidden spreads it shows before it is replaced by the one
+        // that was kept in that layout.
+        app.ui.screen_mode = mode;
+        crate::canvas::hidden::presentation_ended(app, k);
         let h = app.page_history.entry(k).or_default();
         *h = app.ui.presentation_history.take().unwrap_or_default();
         if let Some(((from, at), (to, offset))) = shown {
@@ -1999,7 +1992,7 @@ fn set_screen_mode(app: &mut DesignApp, mode: ScreenMode) {
     if entering != presenting {
         app.pending_window_commands.push(egui::ViewportCommand::Fullscreen(entering));
     }
-    if app.ui.screen_mode != mode {
+    if changes {
         // A refresh can enlarge an earlier spread and push the later ones down: both panes' views
         // (and the one Presentation will give back) follow the spread they show.
         let before = app.session.active_mut().and_then(|st| st.refresh_pasteboards_shifting().map(|old| (st.uid, old)));
@@ -2007,7 +2000,10 @@ fn set_screen_mode(app: &mut DesignApp, mode: ScreenMode) {
             crate::canvas::keep_views_in_place(app, uid, &old);
         }
     }
+    crate::canvas::hidden::settle(app);
     app.ui.screen_mode = mode;
+    // Presentation leaves hidden spreads out: it starts at the next spread when one was in view.
+    crate::canvas::hidden::settle(app);
 }
 
 /// The scope a theme, mode or level pick without `scope` goes to: DesignCraft's own choice while it holds one, else

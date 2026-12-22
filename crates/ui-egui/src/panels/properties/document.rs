@@ -97,7 +97,10 @@ fn margins_and_columns(app: &mut DesignApp, d: &designcraft_doc::Document, sprea
         designcraft_doc::SpreadRef::Doc(si) => crate::canvas::go_to_page(app, d.first_page_of_spread(si) + page),
         designcraft_doc::SpreadRef::Parent(_) => crate::canvas::show_spread(app, spread),
     }
-    crate::menus::activate(app, "layout.marginsAndColumns", &Value::Null);
+    // The dialog acts on the page in view, so not when the view didn't get there.
+    if !app.hidden_spreads.alert_open() {
+        crate::menus::activate(app, "layout.marginsAndColumns", &Value::Null);
+    }
 }
 
 /// Sets `page` of `spread` to `size`, about the reference point.

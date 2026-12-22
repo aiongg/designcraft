@@ -1397,7 +1397,7 @@ fn open_window_drops(app: &mut DesignApp, files: &[craft_ui::runtime::drag::OsFi
 /// Whether a modal (a dialog, About or Quick Apply) is open. Floating panels in their own OS
 /// windows take no input then, as the main window behind the modal doesn't.
 pub(crate) fn modal_open(app: &DesignApp) -> bool {
-    app.ui.dialog.is_some() || app.ui.about || app.ui.palette.is_some()
+    app.ui.dialog.is_some() || app.ui.about || app.ui.palette.is_some() || app.hidden_spreads.alert_open()
 }
 
 /// What the control channel reports: the layout in use (the framework's serialized `Layout`),

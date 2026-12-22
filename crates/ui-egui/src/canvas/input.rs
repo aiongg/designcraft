@@ -848,7 +848,7 @@ pub(crate) fn forwarded_keys(app: &mut DesignApp, events: Vec<egui::Event>, modi
 /// A dialog or Quick Apply has the keyboard. The canvas keeps egui's focus behind a modal, and it
 /// runs before the modal draws, so it must not also act on the Esc or Return that closes it.
 pub(super) fn modal_open(app: &DesignApp) -> bool {
-    app.ui.dialog.is_some() || app.ui.palette.is_some()
+    app.ui.dialog.is_some() || app.ui.palette.is_some() || app.hidden_spreads.alert_open()
 }
 
 /// Does the current pane take the keyboard? Both panes (split, or the second window) see the same

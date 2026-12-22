@@ -158,6 +158,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Fit Spread in Window", "התאמת כפולת עמודים לחלון"),
     ("Actual Size", "גודל אמיתי"),
     ("Screen Mode", "מצב מסך"),
+    ("Show Hidden Spreads", "הצגת כפולות עמודים מוסתרות"),
     ("Grids & Guides", "רשתות וקווי עזר"),
     ("Show Rulers", "הצגת סרגלים"),
     ("Snap to Guides", "הצמדה לקווי עזר"),

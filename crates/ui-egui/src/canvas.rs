@@ -18,6 +18,7 @@ mod caret;
 mod column_guides;
 mod frames;
 mod guides;
+pub(crate) mod hidden;
 pub(crate) mod hidden_marks;
 mod ime;
 mod input;
@@ -43,6 +44,7 @@ use frames::{draw_frames, draw_link_badge, draw_selection, draw_text_wraps, link
 use guides::{GUIDE_DRAG, GUIDE_PRESS, GuideDrag, GuidePress, guide_readout, guide_spot, moving_guides, readout_at};
 #[cfg(test)]
 use guides::{guide_at, guide_drag_delta, guide_measure};
+pub(crate) use hidden::shows_hidden_spreads;
 use ime::ime_canvas_pass;
 pub(crate) use ime::{CanvasIme, ime_observe};
 pub(crate) use input::{TableSelection, announce_table_change_later, forwarded_keys, table_selection};
@@ -73,7 +75,7 @@ use view::present_fit;
 pub use view::{
     PageBox, PageStep, apply_view_request, apply_view_shifts, can_go_through_history, current_page, current_parent_page, current_slot,
     current_spread, current_spread_page, drop_point, fit, go_through_history, go_to_destination, go_to_page, go_to_spread_rect, keep_views_in_place,
-    page_box, page_box_go, page_target, set_zoom, show_page, show_parent, show_spread, step_page, step_position, step_spread, view_centre, zoom_at,
+    page_box, page_box_go, page_target, set_zoom, show_page, show_parent, show_spread, step_ends, step_page, step_spread, view_centre, zoom_at,
 };
 pub(crate) use view::{page_in_view, target_page, targeted_page};
 
@@ -269,6 +271,7 @@ pub(crate) fn take_key_focus(app: &DesignApp, ctx: &egui::Context) {
     ctx.data_mut(|data| data.remove::<egui::Id>(key));
     if ctx.memory(|memory| memory.focused().is_some())
         || app.ui.dialog.is_some()
+        || app.hidden_spreads.alert_open()
         || app.ui.palette.is_some()
         || app.ui.about
         || any_open(ctx, OpenFilter::Keys)
@@ -316,6 +319,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         ui.allocate_rect(outer, Sense::hover());
         return;
     }
+    hidden::settle(app);
     let rot = app.view().map_or(0, |v| v.rotation % 4);
     let presenting = app.ui.screen_mode == ScreenMode::Presentation;
     // Scrollbars sit outside the view (right and bottom); rulers and the view share the rest.
@@ -428,6 +432,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     if presenting {
         return;
     }
+    hidden::draw_marks(app, &painter, &xf, &doc, &in_sight, &t);
     let sel_rect = draw_selection(app, &painter, &xf, &doc, &layout);
     locked_rows::note_hidden_row(app, ui.ctx());
     // Where the pointer moved on to another of the app's windows, this window's last pointer
@@ -620,6 +625,8 @@ mod parent_canvas_tests;
 #[path = "guide_selection_tests.rs"]
 mod guide_selection_tests;
 
+#[cfg(test)]
+mod hidden_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod successor_tests;

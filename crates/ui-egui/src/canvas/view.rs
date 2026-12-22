@@ -1,3 +1,4 @@
+use super::hidden::{self, Goal};
 use super::{CanvasLayout, DRect, DVec2, DesignApp, Document, Point, Pos2, Rect, SpreadRef, Value, View, Xf};
 
 /// Fit the current spread (or page) in the canvas.
@@ -30,7 +31,12 @@ pub fn fit(app: &mut DesignApp, rect: Rect, what: &str) {
                 Some(slot.xf.transform_rect_bbox(st.doc.item(*id)?.bounds()))
             })
             .collect();
-        let Some(u) = sel.into_iter().reduce(|a, b| a.union(b)) else { return };
+        let Some(u) = sel.into_iter().reduce(|a, b| a.union(b)) else {
+            if !st.selection.items.is_empty() {
+                hidden::stops_at_selection(app, Goal::FitSelection);
+            }
+            return;
+        };
         b = u.inflate(u.width().max(u.height()) * 0.05 + 1.0, u.width().max(u.height()) * 0.05 + 1.0);
     }
     fit_bounds(app, rect, b);
@@ -153,7 +159,7 @@ pub(super) fn target_pressed_page(app: &mut DesignApp, p: Point, picked: Option<
 }
 
 /// Index of the slot nearest the centre of `view` shown in a canvas of size `r`.
-fn slot_near_centre(v: &View, r: Rect, layout: &CanvasLayout) -> Option<usize> {
+pub(super) fn slot_near_centre(v: &View, r: Rect, layout: &CanvasLayout) -> Option<usize> {
     let c = Point::new(v.origin.x + r.width() as f64 / 2.0 / v.zoom, v.origin.y + r.height() as f64 / 2.0 / v.zoom);
     let dist = |pb: DRect| {
         if c.y < pb.y0 {
@@ -177,15 +183,18 @@ fn slot_near_centre(v: &View, r: Rect, layout: &CanvasLayout) -> Option<usize> {
 }
 
 /// Document `uid` has had its pasteboards refreshed, so its spreads may sit elsewhere on the canvas
-/// than in `old` (its layout before): move each pane's view by how far the spread nearest its centre
+/// than with `old` (its pasteboard bounds before): move each pane's view by how far the spread nearest its centre
 /// moved, so it keeps showing the same part of the document.
-pub fn keep_views_in_place(app: &mut DesignApp, uid: u64, old: &CanvasLayout) {
-    let Some(new) = app.session.documents().iter().find(|d| d.uid == uid).map(|d| d.canvas_layout()) else { return };
+pub fn keep_views_in_place(app: &mut DesignApp, uid: u64, old: &designcraft_engine::PasteboardBounds) {
     for pane in 0..2u8 {
         let key = if pane == 1 { uid ^ (1 << 63) } else { uid };
         let rect = if app.pane == pane { app.canvas_rect } else { app.other_pane.as_ref().and_then(|o| o.1) };
         let Some((view, rect)) = app.views.get(&key).zip(rect) else { continue };
-        let Some(before) = slot_near_centre(view, rect, old).and_then(|i| old.slots.get(i)) else { continue };
+        let Some(st) = app.session.documents().iter().find(|d| d.uid == uid) else { return };
+        let lay = hidden::lays_out(app, key);
+        let old = CanvasLayout::with_extents(&st.doc, st.editing_parents, Some(old), lay);
+        let new = st.canvas_layout_with(st.editing_parents, lay);
+        let Some(before) = slot_near_centre(view, rect, &old).and_then(|i| old.slots.get(i)) else { continue };
         let Some(after) = new.slot(before.spread) else { continue };
         let delta = after.bounds.origin() - before.bounds.origin();
         if delta.x == 0.0 && delta.y == 0.0 || !delta.x.is_finite() || !delta.y.is_finite() {
@@ -200,13 +209,17 @@ pub fn keep_views_in_place(app: &mut DesignApp, uid: u64, old: &CanvasLayout) {
             pv.origin += delta;
         }
     }
+    app.hidden_spreads.forget(uid);
 }
 
-/// Keep the views of documents the engine refreshed pasteboards of (a switch or a close) in place.
+/// Keep the views in place where the engine refreshed pasteboards (a switch or a close of a document)
+/// or spreads were hidden or unhidden.
 pub fn apply_view_shifts(app: &mut DesignApp) {
+    hidden::sync(app);
     for (uid, old) in std::mem::take(&mut app.session.view_shifts) {
         keep_views_in_place(app, uid, &old);
     }
+    hidden::settle(app);
 }
 
 /// The spread under the view centre (a parent spread while parents are edited).
@@ -315,6 +328,9 @@ pub fn page_box_go(app: &mut DesignApp, b: &PageBox, i: usize) {
 
 /// [`go_to_page`], leaving the parents first if they are shown.
 pub fn show_page(app: &mut DesignApp, abs: usize) {
+    if hidden::stops(app, abs, Goal::Page) {
+        return;
+    }
     if app.session.active().is_some_and(|st| st.editing_parents) {
         let _ = app.run("layout.parents.edit", serde_json::json!({"on": false}));
         // Fit the page's spread first, then centre the page.
@@ -343,11 +359,15 @@ fn parent_page_and_label(app: &DesignApp, id: designcraft_doc::SpreadId) -> Opti
 }
 
 /// Go to what `text` names, as Go to Page reads it: a page, or a parent, which opens for editing.
-/// → {page} (1-based position) or {parent} (id).
+/// → {page} (1-based position) or {parent} (id). A page on a hidden spread is refused to automation;
+/// from the window it raises the alert.
 pub fn go_to_destination(app: &mut DesignApp, text: &str) -> Result<Value, String> {
     use designcraft_engine::Destination;
     match app.session.resolve_destination(text) {
         Some(Destination::Page(abs)) => {
+            if let Some(e) = hidden::refusal(app, abs) {
+                return Err(e);
+            }
             show_page(app, abs);
             Ok(serde_json::json!({"page": abs + 1}))
         }
@@ -376,7 +396,7 @@ pub enum PageStep {
 
 /// Where the page steps are: the current page of how many, or the current parent of how many while
 /// parents are edited. `None` without a document.
-pub fn step_position(app: &DesignApp) -> Option<(usize, usize)> {
+fn step_position(app: &DesignApp) -> Option<(usize, usize)> {
     let st = app.session.active()?;
     Some(if st.editing_parents {
         // Not `current_parent_page`: a parent page the Page tool holds selected would pin the steps.
@@ -390,15 +410,37 @@ pub fn step_position(app: &DesignApp) -> Option<(usize, usize)> {
     })
 }
 
+/// The pages (or parents, while they are edited) the steps stop at, in order: not those on hidden
+/// spreads the view leaves out.
+fn step_stops(app: &DesignApp) -> Vec<usize> {
+    let Some(st) = app.session.active() else { return Vec::new() };
+    if st.editing_parents {
+        (0..st.doc.parents.len()).collect()
+    } else if st.lay_out_hidden {
+        (0..st.doc.page_count()).collect()
+    } else {
+        st.doc.visible_pages(None).0
+    }
+}
+
+/// Whether the page steps are at the first and at the last page they stop at. `None` when there is
+/// none.
+pub fn step_ends(app: &DesignApp) -> Option<(bool, bool)> {
+    let (cur, _) = step_position(app)?;
+    let stops = step_stops(app);
+    Some((cur <= *stops.first()?, cur >= *stops.last()?))
+}
+
 /// Take `step` (zoom kept), stopping at the ends, and target the page it reaches: a document page,
 /// or a parent's first page while parents are edited. What was reached, to be announced.
 pub fn step_page(app: &mut DesignApp, step: PageStep) -> Option<String> {
     let (cur, count) = step_position(app)?;
-    let last = count.checked_sub(1)?;
+    let stops = step_stops(app);
+    let (first, last) = (*stops.first()?, *stops.last()?);
     let to = match step {
-        PageStep::First => 0,
-        PageStep::Previous => cur.saturating_sub(1),
-        PageStep::Next => cur.saturating_add(1).min(last),
+        PageStep::First => first,
+        PageStep::Previous => stops.iter().rev().copied().find(|p| *p < cur).unwrap_or(first),
+        PageStep::Next => stops.iter().copied().find(|p| *p > cur).unwrap_or(last),
         PageStep::Last => last,
     };
     if app.session.active()?.editing_parents {
@@ -416,8 +458,11 @@ pub fn step_page(app: &mut DesignApp, step: PageStep) -> Option<String> {
 }
 
 /// Scroll so absolute page `abs` is centred (keeps zoom), and target it. A jump Go Back can return
-/// from.
+/// from. For a page on a hidden spread the view stays and the alert opens instead.
 pub fn go_to_page(app: &mut DesignApp, abs: usize) {
+    if hidden::stops(app, abs, Goal::Page) {
+        return;
+    }
     note_jump(app, false);
     centre_page(app, abs);
     note_jump(app, true);
@@ -446,14 +491,22 @@ fn centre_spread_page(app: &mut DesignApp, sr: SpreadRef, pi: usize) {
 fn centre_on(app: &mut DesignApp, c: Point) {
     let Some(rect) = app.canvas_rect else { return };
     if let Some(v) = app.view_mut() {
-        v.origin = Point::new(c.x - rect.width() as f64 / 2.0 / v.zoom, c.y - rect.height() as f64 / 2.0 / v.zoom);
+        v.origin = centred_origin(v, rect, c);
     }
+}
+
+/// The origin that puts canvas point `c` in the middle of `view`, shown in a canvas of size `rect`.
+pub(super) fn centred_origin(view: &View, rect: Rect, c: Point) -> Point {
+    Point::new(c.x - rect.width() as f64 / 2.0 / view.zoom, c.y - rect.height() as f64 / 2.0 / view.zoom)
 }
 
 /// Scroll so `r`, a rectangle on spread `spread` as the canvas lays it out now, is in the middle of
 /// the view from top to bottom, and from side to side when no part of it is in view across (keeps
-/// zoom). A jump Go Back can return from.
+/// zoom). A jump Go Back can return from. On a hidden spread, as [`go_to_page`].
 pub fn go_to_spread_rect(app: &mut DesignApp, spread: SpreadRef, r: DRect) {
+    if hidden::stops_at_rect(app, spread, r) {
+        return;
+    }
     note_jump(app, false);
     centre_spread_rect(app, spread, r);
     note_jump(app, true);
@@ -524,7 +577,7 @@ pub(crate) fn follow_caret(app: &mut DesignApp, ctx: &egui::Context, rect: Rect)
 }
 
 /// The document's pages by id, in page order.
-fn page_ids(doc: &Document) -> Vec<designcraft_doc::ids::PageId> {
+pub(super) fn page_ids(doc: &Document) -> Vec<designcraft_doc::ids::PageId> {
     doc.spreads.iter().flat_map(|s| s.pages.iter().map(|p| p.id)).collect()
 }
 
@@ -572,6 +625,12 @@ pub fn go_through_history(app: &mut DesignApp, step: isize) {
     }
     note_jump(app, false);
     let Some(ids) = app.session.active().filter(|st| !st.editing_parents).map(|st| page_ids(&st.doc)) else { return };
+    let to = app.page_history().cloned().and_then(|mut h| h.go(step, |id| ids.contains(&id)));
+    if let Some(abs) = to.and_then(|(to, _)| ids.iter().position(|id| *id == to))
+        && hidden::stops(app, abs, Goal::History(step))
+    {
+        return;
+    }
     let Some((id, offset)) = app.page_history_mut().and_then(|h| h.go(step, |id| ids.contains(&id))) else { return };
     let Some(st) = app.session.active() else { return };
     let Some(pr) = ids.iter().position(|p| *p == id).and_then(|abs| st.canvas_layout_for(false).page_rect(&st.doc, abs)) else { return };

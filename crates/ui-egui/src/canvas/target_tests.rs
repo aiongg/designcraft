@@ -5,7 +5,7 @@ use egui_kittest::Harness;
 use super::*;
 
 /// `pages` facing pages in a window, zoomed out far enough to show several spreads.
-fn zoomed_out(pages: usize) -> Harness<'static, DesignApp> {
+pub(super) fn zoomed_out(pages: usize) -> Harness<'static, DesignApp> {
     let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
     app.run("file.new", json!({"pages": pages, "facingPages": true})).unwrap();
     app.session.set_tool("selection");
@@ -28,7 +28,7 @@ fn canvas_point(app: &DesignApp, si: usize, p: Point) -> Point {
     app.session.active().unwrap().canvas_layout().to_canvas(SpreadRef::Doc(si), p)
 }
 
-fn press(h: &mut Harness<'_, DesignApp>, si: usize, p: Point) {
+pub(super) fn press(h: &mut Harness<'_, DesignApp>, si: usize, p: Point) {
     let app = h.state();
     let rect = app.canvas_rect.unwrap();
     let at = Xf::new(rect, app.view().unwrap()).to_screen(canvas_point(app, si, p));
@@ -42,7 +42,7 @@ fn press(h: &mut Harness<'_, DesignApp>, si: usize, p: Point) {
     h.run_steps(2);
 }
 
-fn page_bounds(app: &DesignApp, abs: usize) -> (usize, DRect) {
+pub(super) fn page_bounds(app: &DesignApp, abs: usize) -> (usize, DRect) {
     let doc = &app.session.active().unwrap().doc;
     let (si, pi) = doc.page_loc(abs).unwrap();
     (si, doc.spreads[si].pages[pi].bounds())

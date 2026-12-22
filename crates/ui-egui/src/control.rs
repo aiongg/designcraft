@@ -205,6 +205,8 @@ pub fn inspect(app: &DesignApp, ctx: &egui::Context) -> Value {
         "currentPage": crate::canvas::current_page(app),
         // The document page a press or a jump targeted, while it holds.
         "targetPage": crate::canvas::targeted_page(app),
+        // View › Show Hidden Spreads of the current view.
+        "showHiddenSpreads": crate::canvas::shows_hidden_spreads(app),
         "separations": crate::separations::inspect(app),
         "dialog": app.ui.dialog.as_ref().map(|d| serde_json::to_value(d).unwrap_or_default()),
         "activeDocument": app.session.active_index(),
@@ -621,7 +623,11 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
                 r = both(r, app.run("view.zoom", json!({"zoom": z})));
             }
             if let Some(pg) = p.get("page").and_then(Value::as_u64) {
-                crate::canvas::go_to_page(app, (pg as usize).saturating_sub(1));
+                let abs = (pg as usize).saturating_sub(1);
+                match crate::canvas::hidden::refusal(app, abs) {
+                    Some(e) => r = both(r, Err(e)),
+                    None => crate::canvas::go_to_page(app, abs),
+                }
             }
             if let Some(f) = s("fit") {
                 r = both(r, app.run(if f == "page" { "view.fitPage" } else { "view.fitSpread" }, json!({})));
