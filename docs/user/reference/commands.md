@@ -2105,7 +2105,7 @@ How to read an entry:
 **Document Setup…** · menu: File · shortcut: `Cmd+Alt+P`
 
 ```text
-{width?, height?, pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (objects and ruler guides follow the new page size, margins and bleed by the rules of layout.adjustment; default: whether those are enabled, for a change of size, margins or facing pages; without it they keep their distance from their page's edge), adjustFontSize?, fontSizeLimits?, minFontSize?, maxFontSize?, adjustLockedContent? (as for layout.adjust)} → the document setup (margins: the first page's), and adjusted? (as for layout.adjust)
+{width?, height? (0 < size ≤ 216 in, for every page and parent page), pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (objects and ruler guides follow the new page size, margins and bleed by the rules of layout.adjustment; default: whether those are enabled, for a change of size, margins or facing pages; without it they keep their distance from their page's edge), adjustFontSize?, fontSizeLimits?, minFontSize?, maxFontSize?, adjustLockedContent? (as for layout.adjust)} → the document setup (margins: the first page's), adjusted? (as for layout.adjust), and after a change warnings: ["pageSizeOver200in" when a side is over 200 in: such a page may not print or export]
 ```
 
 ### `layout.marginsAndColumns`
@@ -2113,7 +2113,7 @@ How to read an entry:
 **Margins and Columns…** · menu: Layout
 
 ```text
-{pages?: [index] (default all), margins?: number|{top,bottom,inside,outside}, columns?, gutter?, adjustLayout?: bool (objects and ruler guides follow the margins and columns by the rules of layout.adjustment; default: whether those are enabled), adjustFontSize?: bool (text follows the margin box), fontSizeLimits?: bool, minFontSize?: pt, maxFontSize?: pt, adjustLockedContent?: bool (as for layout.adjust), parent? (a parent's prefix, label or index)} → {adjusted? (as for layout.adjust)} — document pages take these as their own margins; with `parent` the parent's pages change instead (`pages` then indexes them), and so do the document pages without their own
+{pages?: [index] (default all), margins?: number|{top?,bottom?,inside?,outside?} (0 to 216 in), columns? (1 to 216, the nearer one outside), gutter?, columnDirection?: horizontal|vertical (vertical: columns stacked from top to bottom, and an upright baseline grid; the direction of text is another setting), adjustLayout?: bool (objects and ruler guides follow the margins and columns by the rules of layout.adjustment; default: whether those are enabled), adjustFontSize?: bool (text follows the margin box), fontSizeLimits?: bool, minFontSize?: pt, maxFontSize?: pt, adjustLockedContent?: bool (as for layout.adjust), parent? (a parent's prefix, label or index)} → {pages: how many, adjusted? (as for layout.adjust)} — a value left out stays each page's own; document pages take the values as their own margins; with `parent` the parent's pages change instead (`pages` then indexes them), and so do the document pages without their own; refused, with no page changed, when a page's margin box or its columns would be under 1 pt
 ```
 
 ### `layout.moveColumnGuide`
@@ -2153,7 +2153,7 @@ How to read an entry:
 **Page Size**
 
 ```text
-{pages: [1-based page numbers], width?, height?, preset?: "A4"|"Letter"|…, anchor?: 0–8 (reference point that stays put, row-major from the top-left; default 0), adjustLayout?: bool (objects and ruler guides follow the page's lines by the rules of layout.adjustment, whatever the anchor and the page's liquid rule; default: whether those are enabled, except on pages with a liquid rule)} → {pages: how many, adjusted? (as for layout.adjust)} — pages of their own size (Page tool); without an adjustment objects keep their place relative to the anchor, or follow the page's liquid rule
+{pages: [1-based page numbers], width?, height?, preset?: "A4"|"Letter"|…, anchor?: 0–8 (reference point that stays put, row-major from the top-left; default 0), adjustLayout?: bool (objects and ruler guides follow the page's lines by the rules of layout.adjustment, whatever the anchor and the page's liquid rule; default: whether those are enabled, except on pages with a liquid rule)} → {pages: how many, adjusted? (as for layout.adjust), warnings: ["pageSizeOver200in" when a side is over 200 in]} — pages of their own size (Page tool); without an adjustment objects keep their place relative to the anchor, or follow the page's liquid rule
 ```
 
 ### `layout.pages.applyParent`
@@ -2236,12 +2236,20 @@ How to read an entry:
 {page (1-based), spread (0-based)} — the page joins that spread (up to 10 pages; the spread stops shuffling)
 ```
 
+### `layout.parentOffset`
+
+**Parent Position**
+
+```text
+{pages: [1-based], x?: pt, y?: pt (where the parent's items show, right of and below their place on the parent), dx?: pt, dy?: pt (from where they show now), reset?: bool (back to their place)} → {pages: how many, offsets: [[x, y] of each page]} — moves everything the pages show of their parent, on these pages alone; the parent and its other pages stay as they are; ±100000 pt; refused for a page without a parent, except to reset it
+```
+
 ### `layout.parentPageSize`
 
 **Parent Page Size**
 
 ```text
-{parent: spread id, page: 0-based parent page index, width?, height?, anchor?: 0–8, adjustLayout?: bool (as for layout.pageSize)} → {parent, page, adjusted? (as for layout.adjust)} — resize only this parent page, keeping document page sizes independent
+{parent: spread id, page: 0-based parent page index, width?, height?, anchor?: 0–8, adjustLayout?: bool (as for layout.pageSize)} → {parent, page, adjusted? (as for layout.adjust), warnings (as for layout.pageSize)} — resize only this parent page, keeping document page sizes independent
 ```
 
 ### `layout.parents.delete`
