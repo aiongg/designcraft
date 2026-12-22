@@ -2,6 +2,7 @@ use super::flatten::{flatten, interactive_effects_kept, rasterize_effects, raste
 use super::formats::write_file;
 use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
 use crate::cmd::print::graphics::{Fonts, SendData};
+use crate::cmd::print::scope;
 use designcraft_doc::FlattenerSettings;
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_pdf::{CompressionSettings, ImageCodec, ImageCompression, MonoCompression, OutputSettings};
@@ -192,6 +193,8 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         tagged: p.get("tagged").and_then(Value::as_bool).unwrap_or(false),
         media: p.get("media").and_then(Value::as_bool).unwrap_or(false),
         created,
+        scope: scope::scope(id, p)?,
+        guides: scope::guides(id, p)?,
         ..PdfOptions::default()
     })
 }
@@ -214,6 +217,7 @@ pub(crate) fn with_their_spreads(d: &designcraft_doc::Document, pages: &[usize])
 /// The selection is widened to the spreads it touches before the warnings are collected (noted
 /// in review).
 pub(crate) fn content_warnings(d: &designcraft_doc::Document, cache: &designcraft_compose::Cache, p: &Value) -> Result<Vec<String>> {
+    let d = &*options(p, d.page_count())?.scope.document(d);
     let pages = warned_pages(d, p)?;
     let mut out = crate::cmd::preflight::overset_warnings_in(d, cache, pages.as_deref());
     // Characters drawn as the font's missing-glyph box are in the file as boxes (#3339).
@@ -351,6 +355,11 @@ pub(crate) fn print_pdf(
     if let Some(black) = opts.text_black {
         let (doc, cache) = designcraft_pdf::text_as_black(d, cache, black);
         return print_pdf(&doc, &cache, &PdfOptions { text_black: None, ..opts.clone() }, flatten_with);
+    }
+    // Before anything looks at which objects print.
+    if opts.scope != Default::default() {
+        let scoped = opts.scope.document(d);
+        return print_pdf(&scoped, cache, &PdfOptions { scope: Default::default(), ..opts.clone() }, flatten_with);
     }
     // Before the passes below draw any graphic into an image.
     let placeholders = opts.placeholder_graphics.then(|| d.with_placeholder_graphics());

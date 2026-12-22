@@ -57,6 +57,8 @@ pub(crate) struct SectionSpec {
     pub(crate) params: fn(&Dialog, &mut Value),
     /// Why its fields can't print, an i18n key: keeps the dialog open.
     pub(crate) check: fn(&Dialog) -> Option<String>,
+    /// Like `check`, for what takes the document to say: asked when the dialog is confirmed.
+    pub(crate) verify: fn(&DesignApp, &Dialog) -> Option<String>,
     /// Runs the action a button of its rows asked for ([`Param::action`]). The sections layout draws
     /// no title-row buttons, so a section's buttons stand in its rows.
     pub(crate) action: fn(&mut DesignApp, &mut Dialog, &str),
@@ -77,6 +79,7 @@ impl SectionSpec {
             seed: |_, _| {},
             params: |_, _| {},
             check: |_| None,
+            verify: |_, _| None,
             action: |_, _, _| {},
             announcement: |_, _, _| None,
         }
@@ -117,6 +120,12 @@ pub(super) fn defaults() -> Value {
         "sequence": "all",
         "reverseOrder": false,
         "spreads": false,
+        "separateSizes": false,
+        "parentPages": false,
+        "printBlankPages": true,
+        "layers": "visiblePrintable",
+        "nonPrinting": false,
+        "guidesOn": false,
         "scaling": "shrinkToFit",
         "duplex": "default",
         "bleed": false,
@@ -152,6 +161,7 @@ pub fn open_print(app: &mut DesignApp) {
     let mut d = Dialog::new(ID, json!({"printers": printers["printers"], "defaultPrinter": printers["default"]}));
     d.unit = super::doc_unit(app);
     settings::recall(app, &mut d);
+    general::note_current_page(app, &mut d);
     let last = app.ui.print_printer.as_str();
     let printer = if !last.is_empty() && listed(&d, last) { last.to_owned() } else { system_printer(&d) };
     d.fields.insert("printer".into(), json!(printer));
@@ -256,6 +266,7 @@ pub(crate) fn print_seed(d: &mut Dialog, params: &Value) {
 fn job_params(app: &DesignApp, d: &Dialog) -> Value {
     let mut params = print_params(d);
     params["pageNumbering"] = page_numbering_param(app);
+    general::add_view_guides(app, d, &mut params);
     params
 }
 
@@ -295,6 +306,9 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     // Taken off the draft, so a refused Save doesn't turn the next Print into one.
     let save = d.fields.remove(SAVE).is_some_and(|v| v == true);
     if let Some((spec, why)) = refusal(&d) {
+        return refuse(app, d, Some(spec), why);
+    }
+    if let Some((spec, why)) = PRINT_SECTIONS.iter().find_map(|spec| (spec.verify)(app, &d).map(|why| (spec, why))) {
         return refuse(app, d, Some(spec), why);
     }
     let params = job_params(app, &d);

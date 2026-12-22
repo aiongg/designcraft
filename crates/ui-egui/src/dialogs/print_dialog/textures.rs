@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use designcraft_doc::Document;
-use designcraft_engine::DocState;
 use designcraft_render::{RenderOptions, Renderer};
 
 /// How many pictures are kept.
@@ -13,13 +12,22 @@ const KEPT: usize = 24;
 /// What a picture shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Key {
-    /// The document and its revision.
-    doc: (u64, u64),
+    /// The document as it was: [`Pages::version`].
+    version: u64,
     /// The page, by its position from 0.
     page: usize,
     /// The pixels of its longer side.
     side: u32,
     gray: bool,
+}
+
+/// The document the pictures are of.
+#[derive(Clone, Copy)]
+pub(crate) struct Pages<'a> {
+    pub(crate) doc: &'a Arc<Document>,
+    pub(crate) cache: &'a Arc<designcraft_compose::Cache>,
+    /// Another number for each state of the document.
+    pub(crate) version: u64,
 }
 
 struct Job {
@@ -73,17 +81,17 @@ impl PageTextures {
         let _ = ctx;
     }
 
-    /// The picture of page `page` (from 0) of `st` with `side` pixels along its longer side, in greys with `gray`. Until it is
+    /// The picture of page `page` (from 0) of `pages` with `side` pixels along its longer side, in greys with `gray`. Until it is
     /// drawn, one of the page in another size stands in for it.
-    pub(crate) fn get(&mut self, st: &DocState, cache: &Arc<designcraft_compose::Cache>, page: usize, side: u32, gray: bool) -> PagePicture {
-        let key = Key { doc: (st.uid, st.revision), page, side, gray };
+    pub(crate) fn get(&mut self, pages: Pages<'_>, page: usize, side: u32, gray: bool) -> PagePicture {
+        let key = Key { version: pages.version, page, side, gray };
         if let Some(at) = self.kept.iter().position(|(kept, _)| *kept == key) {
             let entry = self.kept.remove(at);
             let picture = entry.1.as_ref().map_or(PagePicture::Failed, |texture| PagePicture::Ready(texture.id()));
             self.kept.push(entry);
             return picture;
         }
-        self.wanted.push(Job { key, doc: st.doc.clone(), cache: cache.clone() });
+        self.wanted.push(Job { key, doc: pages.doc.clone(), cache: pages.cache.clone() });
         let other = self.kept.iter().rev().find(|(kept, texture)| Key { side, ..*kept } == key && texture.is_some());
         other.and_then(|(_, texture)| texture.as_ref()).map_or(PagePicture::Drawing, |texture| PagePicture::Ready(texture.id()))
     }
@@ -122,7 +130,7 @@ impl PageTextures {
             let name = format!("print_page{}_{}", key.page, key.side);
             crate::widgets::load_texture(ctx, name, picture, egui::TextureOptions::LINEAR)
         });
-        self.kept.retain(|(kept, _)| kept.doc == key.doc && *kept != key);
+        self.kept.retain(|(kept, _)| kept.version == key.version && *kept != key);
         self.kept.push((key, texture));
         let over = self.kept.len().saturating_sub(KEPT);
         self.kept.drain(..over);
@@ -193,12 +201,17 @@ mod tests {
     use designcraft_engine::Session;
     use serde_json::json;
 
+    fn pages(s: &Session) -> Pages<'_> {
+        let st = s.active().unwrap();
+        Pages { doc: &st.doc, cache: &s.cache, version: st.revision }
+    }
+
     /// Asks for `page` until it is drawn, and says how it came out.
     fn drawn(textures: &mut PageTextures, ctx: &egui::Context, s: &Session, page: usize, side: u32) -> PagePicture {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             textures.begin(ctx);
-            let picture = textures.get(s.active().unwrap(), &s.cache, page, side, false);
+            let picture = textures.get(pages(s), page, side, false);
             textures.finish(ctx);
             if textures.wanted.is_empty() && !textures.drawing {
                 return picture;
@@ -219,18 +232,18 @@ mod tests {
         // The pager runs over pages 1 to 3 before the first is taken as drawn, and stops at 4.
         for page in 0..3 {
             textures.wanted.clear();
-            textures.get(s.active().unwrap(), &s.cache, page, 64, false);
+            textures.get(pages(&s), page, 64, false);
             textures.finish(&ctx);
         }
         let shown = drawn(&mut textures, &ctx, &s, 3, 64);
         assert!(matches!(shown, PagePicture::Ready(_)));
         assert_eq!(textures.kept.len(), 2, "pages 2 and 3 were passed over");
         textures.begin(&ctx);
-        assert_eq!(textures.get(s.active().unwrap(), &s.cache, 3, 64, false), shown, "kept");
-        assert_eq!(textures.get(s.active().unwrap(), &s.cache, 3, 128, false), shown, "another size stands in");
-        assert_eq!(textures.get(s.active().unwrap(), &s.cache, 3, 64, true), PagePicture::Drawing, "colour is no stand-in for grey");
+        assert_eq!(textures.get(pages(&s), 3, 64, false), shown, "kept");
+        assert_eq!(textures.get(pages(&s), 3, 128, false), shown, "another size stands in");
+        assert_eq!(textures.get(pages(&s), 3, 64, true), PagePicture::Drawing, "colour is no stand-in for grey");
         s.execute("frame.create", &json!({"rect": [0, 0, 50, 50]})).unwrap();
-        assert_eq!(textures.get(s.active().unwrap(), &s.cache, 3, 64, false), PagePicture::Drawing, "the document changed");
+        assert_eq!(textures.get(pages(&s), 3, 64, false), PagePicture::Drawing, "the document changed");
         assert_eq!(drawn(&mut textures, &ctx, &s, 99, 64), PagePicture::Failed);
     }
 }

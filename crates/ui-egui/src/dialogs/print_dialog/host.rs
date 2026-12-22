@@ -14,7 +14,7 @@ use craft_ui_widgets::runtime::env::{Direction, WordsOverride, with_env};
 use serde_json::{Value, json};
 
 use super::preview::{self, Preview};
-use super::{ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, forget_printer, listed, marks_bleed, separations, system_printer};
+use super::{ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, forget_printer, general, listed, marks_bleed, separations, system_printer};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
@@ -181,6 +181,9 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         }
         d.fields.remove("status");
         ctx.request_repaint();
+    }
+    if let Some(said) = general::range_announcement(app, &before, &d) {
+        announce(ctx, said, Politeness::Polite);
     }
     let shown = hosted.json_fields().and_then(|fields| fields["section"].as_str().map(str::to_owned));
     if let Some(picked) = specs.iter().find(|spec| Some(tr(spec.label)) == shown).filter(|spec| spec.id != current.id) {

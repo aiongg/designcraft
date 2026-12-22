@@ -67,6 +67,21 @@ fn the_sheet_shows_what_the_layout_lists() {
     assert!(spreads_seen > 0 && overflowed > 0, "{spreads_seen} {overflowed}");
 }
 
+/// The pictures are of the pages the sheet names, also when parent pages print, which stand after the document's own.
+#[test]
+fn the_pictures_are_of_the_pages_that_print() {
+    let mut s = session(400.0);
+    for params in [json!({"reverseOrder": true}), json!({"parentPages": true}), json!({"parentPages": true, "spreads": true, "nonPrinting": true})] {
+        let doc = print_drawn_document(&s.active().unwrap().doc, &params).unwrap();
+        let drawn = Drawn { from: Default::default(), doc, version: 0 };
+        let (layout, model) = laid_out(&mut s, params, None);
+        assert!(!model.pages.is_empty(), "{layout}");
+        for page in &model.pages {
+            assert_eq!(drawn.doc.page_name(drawn.page(page.position)), page.name, "{layout}");
+        }
+    }
+}
+
 /// The rows give the page at its own size beside the scale it prints at, the paper only when it is known, and each warning.
 #[test]
 fn the_rows_say_what_the_sheet_shows() {

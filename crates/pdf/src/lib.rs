@@ -68,19 +68,21 @@ mod forms;
 mod optional_content;
 mod pdfx;
 mod pdfx1a;
+mod scope;
 mod svg_options;
 mod text_black;
 mod transitions;
 pub use craft_pages::imposition::Binding;
 pub use export::{
-    BookletConflict, BookletKind, BookletOptions, BookletPart, BookletPlan, BookletSpread, ConflictCode, ConflictLevel, Face, GrayPage,
+    BookletConflict, BookletKind, BookletOptions, BookletPart, BookletPlan, BookletSpread, ConflictCode, ConflictLevel, Face, GrayPage, GuideLine,
     MAX_BOOKLET_PARTS, Mirror, RasterPdf, RasterRows, RasterSpace, RgbPage, Sheet as PageSheet, drawn_children, drawn_graphics, export_booklet,
-    export_pdf, export_pdf_with_report, gray_pdf, item_exported, layer_exported, merge_pdfs, page_is_blank, page_sheets, plan_booklet, print_color,
-    rgb_pdf, sheet_spreads, sheets, shown_parent_items, write_booklet,
+    export_pdf, export_pdf_with_report, gray_pdf, item_exported, layer_exported, merge_pdfs, page_guide_lines, page_is_blank, page_sheets,
+    plan_booklet, print_color, rgb_pdf, sheet_spreads, sheets, shown_parent_items, write_booklet,
 };
 pub use marks::print_margins;
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
 pub use pdfx1a::check_pdfx1a;
+pub use scope::{ExportScope, LayerSet, PrintedGuides};
 pub use text_black::text_as_black;
 pub use transitions::{add_blend_space, add_catalog_entries, add_page_entries, add_transitions, first_page_ref};
 
@@ -264,6 +266,10 @@ pub struct PdfOptions {
     /// Output: colour conversion to a CMYK destination or to sRGB, craft-pdf's settings model
     /// ([`check_output`] lists what this export honours).
     pub output: OutputSettings,
+    /// The layers and objects to draw.
+    pub scope: ExportScope,
+    /// The guides to draw over each page, under the marks.
+    pub guides: PrintedGuides,
     /// Text As Black: the black that text is drawn in instead of its own colour (see
     /// [`text_as_black`] for the text this leaves alone), written as it is, without the Output
     /// conversion. `None` keeps the text's colours.
@@ -326,6 +332,8 @@ impl Default for PdfOptions {
             placeholder_graphics: false,
             font_subset_percent: 100.0,
             output: OutputSettings::default(),
+            scope: ExportScope::default(),
+            guides: PrintedGuides::default(),
             text_black: None,
             ink_shadows: false,
             compress: true,
