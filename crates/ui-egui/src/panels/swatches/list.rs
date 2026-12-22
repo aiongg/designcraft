@@ -219,7 +219,7 @@ struct Frame<'a> {
     lang: &'a str,
     /// The row of the swatch in front.
     current: Option<RowKey>,
-    /// The group row to scroll to.
+    /// The row to scroll to.
     reveal: Option<RowKey>,
     natural: bool,
 }
@@ -346,8 +346,11 @@ fn grid(
         .collapsible()
         // The folders alone: a double click or F2 on one.
         .can_rename_groups();
-    // The grid scrolls to tiles only: a group's first.
-    let reveal = frame.reveal.as_ref().and_then(|row| rows.first_in(row.name()));
+    // The grid scrolls to tiles only: for a group, its first.
+    let reveal = frame.reveal.as_ref().and_then(|row| match row {
+        RowKey::Swatch { .. } => Some(row.clone()),
+        RowKey::Group(name) => rows.first_in(name),
+    });
     let grid = match reveal {
         Some(tile) => grid.reveal(tile),
         None => grid,

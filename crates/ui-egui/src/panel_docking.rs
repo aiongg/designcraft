@@ -1372,16 +1372,17 @@ pub(crate) fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     }
     #[cfg(not(target_arch = "wasm32"))]
     for dropped in &output.window_files {
-        open_window_drops(app, &dropped.files);
+        open_window_drops(app, &dropped.panel, &dropped.files);
     }
     // Keys pressed in a floating panel's own OS window that nothing there took run the main window's shortcuts.
     crate::menus::forwarded_shortcuts(app, ui.ctx(), output.forwarded_events, output.forwarded_modifiers.unwrap_or_default());
 }
 
 /// Files dropped on a floating panel's own OS window open or place as drops on the main window
-/// do. The pointer there is in that window's coordinates, so a placed file gets no canvas point.
+/// do. The pointer there is in that window's coordinates, so a placed file gets no canvas point. `panel` is the one they
+/// were dropped on.
 #[cfg(not(target_arch = "wasm32"))]
-fn open_window_drops(app: &mut DesignApp, files: &[craft_ui::runtime::drag::OsFile]) {
+fn open_window_drops(app: &mut DesignApp, panel: &str, files: &[craft_ui::runtime::drag::OsFile]) {
     let drops: Vec<(String, Option<egui::Pos2>)> = files
         .iter()
         .filter_map(|file| file.path.as_ref())
@@ -1390,7 +1391,7 @@ fn open_window_drops(app: &mut DesignApp, files: &[craft_ui::runtime::drag::OsFi
         .map(|p| (p, None))
         .collect();
     if !drops.is_empty() {
-        app.open_dropped_batch(drops);
+        app.open_drops(drops, panel == "swatches");
     }
 }
 
@@ -1472,6 +1473,9 @@ impl DockPanels<String> for PanelContent<'_> {
     /// panel and the Story Editor scroll their own parts.
     fn body(&mut self, panel: &String, ui: &mut egui::Ui, _: &mut BodyCx<'_>) {
         use craft_ui::contract::{Props as _, ShowContainer as _};
+        if panel == "swatches" {
+            crate::app::swatch_files::note_panel(ui);
+        }
         if crate::dock::scrolls_itself(panel) {
             crate::dock::panel_body(self.app, ui, panel);
             return;

@@ -222,7 +222,7 @@ fn a_grid_steps_over_a_folder_that_shows_nothing() {
     let one = RowKey::Swatch { group: Some("Kit".into()), name: "One".into() };
     let landing = |open: bool, keys: Vec<RowKey>| {
         let mv = ReorderMove::new(blue.clone(), keys, 2, false);
-        rows(&swatches, &groups, SwatchFilter::All, &|_| open, std::sync::Arc::default()).landing(&groups, &mv, false)
+        rows(&swatches, &groups, true, SwatchFilter::All, &|_| open, std::sync::Arc::default()).landing(&groups, &mv, false)
     };
     assert_eq!(landing(false, vec![blue.clone()]), Landing { before: None, group: None });
     assert_eq!(landing(true, vec![blue.clone(), one]), Landing { before: None, group: Some("Kit".into()) });

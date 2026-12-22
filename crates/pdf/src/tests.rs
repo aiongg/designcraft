@@ -226,7 +226,14 @@ fn table_gradient_fill_exports_a_shading() {
     let mut gradient = designcraft_color::Gradient::default();
     gradient.stops[0].color = Color::rgb(1.0, 0.0, 0.0);
     gradient.stops[1].color = Color::rgb(0.0, 0.0, 1.0);
-    d.swatches.push(Swatch { name: "Table gradient".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false });
+    d.swatches.push(Swatch {
+        name: "Table gradient".into(),
+        value: SwatchValue::Gradient { gradient },
+        locked: false,
+        named: true,
+        hidden: false,
+        imported: false,
+    });
     let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(36.0, 36.0, 336.0, 300.0), d.default_layer(), "", ParaFormat::default()).unwrap();
     let mut t = designcraft_doc::Table::new(1, 1, 2, 0, 0, 200.0);
     t.rows[0].height = 40.0;
@@ -3048,7 +3055,14 @@ fn srgb_output_writes_no_cmyk_and_no_cmyk_profile() {
     gradient.stops[0].color = Color::Gray { k: 0.8 };
     gradient.stops[1].color = gold;
     gradient.stops[1].swatch = Some("Gold".into());
-    d.swatches.push(Swatch { name: "Blend".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false });
+    d.swatches.push(Swatch {
+        name: "Blend".into(),
+        value: SwatchValue::Gradient { gradient },
+        locked: false,
+        named: true,
+        hidden: false,
+        imported: false,
+    });
     add_box(&mut d, Rect::new(36.0, 36.0, 136.0, 136.0), "Ink");
     add_box(&mut d, Rect::new(36.0, 200.0, 136.0, 300.0), "Gold");
     add_box(&mut d, Rect::new(200.0, 36.0, 300.0, 136.0), "Blend");
@@ -3188,7 +3202,14 @@ fn gradient_stops_convert_into_the_destination_once() {
     gradient.stops[1].color = Color::cmyk(0.0, 0.0, 0.0, 1.0);
     let mut d = Document::new(&NewDocument::default());
     d.swatches.push(Swatch::color("Ink", ink));
-    d.swatches.push(Swatch { name: "Blend".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false });
+    d.swatches.push(Swatch {
+        name: "Blend".into(),
+        value: SwatchValue::Gradient { gradient },
+        locked: false,
+        named: true,
+        hidden: false,
+        imported: false,
+    });
     add_box(&mut d, Rect::new(36.0, 36.0, 136.0, 136.0), "Ink");
     add_box(&mut d, Rect::new(36.0, 200.0, 136.0, 300.0), "Blend");
     let output = convert(ColorConversion::Destination, Some(designcraft_color::cms::GENERIC_CMYK));
@@ -3302,8 +3323,10 @@ fn exports_name_the_placed_inks_the_ink_settings_do_not_reach() {
         let mut d = doc_with_text("x");
         place(&mut d, placed.clone(), (10, 10));
         for asset in d.assets.values_mut() {
-            std::sync::Arc::make_mut(asset).spots =
-                inks.iter().map(|name| designcraft_doc::PlacedSpot { name: name.clone(), color: designcraft_doc::SpotColor::Cmyk([0.0, 0.2, 0.6, 0.1]) }).collect();
+            std::sync::Arc::make_mut(asset).spots = inks
+                .iter()
+                .map(|name| designcraft_doc::PlacedSpot { name: name.clone(), color: designcraft_doc::SpotColor::Cmyk([0.0, 0.2, 0.6, 0.1]) })
+                .collect();
         }
         d
     };

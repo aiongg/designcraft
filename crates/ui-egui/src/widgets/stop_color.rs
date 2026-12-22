@@ -1,15 +1,16 @@
 //! The colour of a gradient stop: a swatch of the document or a colour of the stop's own. It holds no document state: a
 //! host shows [`StopColor`] and gives the stop the [`StopPaint`] that comes back.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Weak};
 
 use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::Text;
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::runtime::focus::FocusRequest;
-use designcraft_color::swatch::{PAPER, is_paper, stop_color};
-use designcraft_color::{Color, GradientStop, Swatch};
+use designcraft_color::swatch::{PAPER, is_paper, is_paper_with, stop_color, stop_color_with};
+use designcraft_color::{Color, GradientStop, Swatch, cms};
 use designcraft_doc::Document;
 use egui::Ui;
 
@@ -103,7 +104,7 @@ pub(crate) fn named(label: &str, why: Option<&str>) -> String {
 /// (storytold/designcraft#1533).
 pub(crate) struct StopColor<'a> {
     pub(crate) stop: &'a GradientStop,
-    pub(crate) doc: &'a Document,
+    pub(crate) doc: &'a Arc<Document>,
     pub(crate) state: &'a mut StopColorState,
     /// What an edit lands on, stop included, as [`ColorEntry::target`]: an edit in progress ends without applying when it
     /// changes.
@@ -148,10 +149,10 @@ impl StopColor<'_> {
 
     fn swatch_list(&self, ui: &mut Ui) -> Option<StopPaint> {
         let swatches = &self.doc.swatches;
-        let entries = swatch_entries(self.doc, self.lang);
+        let entries = cached_entries(ui.ctx(), self.doc, self.lang);
         // By name: another swatch may have the same colour.
         let held = self.stop.swatch.clone().unwrap_or_default();
-        let select = Select::new(named(tr(self.lang, "Stop Color Swatch"), self.why), Bind::given(held), &entries)
+        let select = Select::new(named(tr(self.lang, "Stop Color Swatch"), self.why), Bind::given(held), entries.as_slice())
             .id_salt(("stop-color-swatch", self.id_salt, self.target))
             .sizing(Sizing::FillWidth)
             .enabled(self.enabled);
@@ -177,18 +178,50 @@ impl StopColor<'_> {
     }
 }
 
+/// What a kept list of [`swatch_entries`] was made of.
+#[derive(Clone)]
+struct EntriesOf {
+    /// Held, so that no other document gets its address.
+    doc: Weak<Document>,
+    lang: String,
+    /// The colour settings the entries' colours are shown through.
+    colors: u64,
+}
+
+/// [`swatch_entries`], kept from pass to pass until the document or what they are shown in changes.
+fn cached_entries(ctx: &egui::Context, doc: &Arc<Document>, lang: &str) -> Arc<Vec<Entry<String>>> {
+    let id = egui::Id::unique("stop-color-swatches");
+    let colors = cms::generation();
+    if let Some((of, entries)) = ctx.data(|d| d.get_temp::<(EntriesOf, Arc<Vec<Entry<String>>>)>(id))
+        && of.doc.ptr_eq(&Arc::downgrade(doc))
+        && of.lang == lang
+        && of.colors == colors
+    {
+        return entries;
+    }
+    let entries = Arc::new(swatch_entries(doc, lang));
+    let of = EntriesOf { doc: Arc::downgrade(doc), lang: lang.to_owned(), colors };
+    ctx.data_mut(|d| d.insert_temp(id, (of, entries.clone())));
+    entries
+}
+
 /// The listed swatches of `doc` that a stop can take: those outside colour groups, then each group's under its name.
 fn swatch_entries(doc: &Document, lang: &str) -> Vec<Entry<String>> {
     let grouped: HashSet<&str> = doc.color_groups.iter().flat_map(|g| g.swatches.iter().map(String::as_str)).collect();
+    let mut by_name: HashMap<&str, &Swatch> = HashMap::new();
+    for w in &doc.swatches {
+        by_name.entry(w.name.as_str()).or_insert(w);
+    }
+    let find = |name: &str| by_name.get(name).copied();
     let entry = |w: &Swatch| {
-        let color = stop_color(&doc.swatches, &w.name).ok().filter(|_| !w.hidden)?;
+        let color = stop_color_with(&find, &w.name).ok().filter(|_| !w.hidden)?;
         let label = if w.name == PAPER { tr(lang, "Paper (no ink)").to_owned() } else { w.name.clone() };
         let entry = Entry::new(w.name.clone(), label).swatch(srgba(&color));
-        Some(if is_paper(&doc.swatches, &w.name) { entry.description(tr(lang, PAPER_TIP).to_owned()) } else { entry })
+        Some(if is_paper_with(&find, &w.name) { entry.description(tr(lang, PAPER_TIP).to_owned()) } else { entry })
     };
     let mut entries: Vec<Entry<String>> = doc.swatches.iter().filter(|w| !grouped.contains(w.name.as_str())).filter_map(&entry).collect();
     for group in &doc.color_groups {
-        let members: Vec<Entry<String>> = group.swatches.iter().filter_map(|name| doc.swatch(name)).filter_map(&entry).collect();
+        let members: Vec<Entry<String>> = group.swatches.iter().filter_map(|name| find(name)).filter_map(&entry).collect();
         if !members.is_empty() {
             entries.push(Entry::heading(group.name.clone()));
             entries.extend(members);

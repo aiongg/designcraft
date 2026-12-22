@@ -451,15 +451,27 @@ impl SwatchList<'_> {
 /// gone or isn't a color keep the color they have. Whatever changes what a swatch resolves to ends
 /// with this: a stop is drawn in the color it holds.
 pub(crate) fn refresh_gradient_stops(swatches: &mut [Swatch]) {
+    let by_name: HashMap<&str, &Swatch> = swatches.iter().rev().map(|w| (w.name.as_str(), w)).collect();
+    // The color of a swatch that isn't a gradient, from it and the bases of a tint alone.
+    let color = |name: &str| {
+        let mut w = *by_name.get(name)?;
+        if matches!(w.value, SwatchValue::Gradient { .. }) {
+            return None;
+        }
+        let mut chain = vec![w.clone()];
+        while let SwatchValue::Tint { base, .. } = &w.value
+            && chain.len() <= usize::from(designcraft_color::swatch::MAX_TINT_DEPTH)
+        {
+            w = *by_name.get(base.as_str())?;
+            chain.push(w.clone());
+        }
+        resolve(&chain, name, 1.0)
+    };
     let mut fresh: Vec<(usize, usize, Color)> = Vec::new();
     for (wi, w) in swatches.iter().enumerate() {
         let SwatchValue::Gradient { gradient } = &w.value else { continue };
         for (si, stop) in gradient.stops.iter().enumerate() {
-            let Some(name) = &stop.swatch else { continue };
-            if designcraft_color::swatch::resolve_gradient(swatches, name).is_some() {
-                continue;
-            }
-            if let Some(c) = resolve(swatches, name, 1.0)
+            if let Some(c) = stop.swatch.as_deref().and_then(&color)
                 && c != stop.color
             {
                 fresh.push((wi, si, c));

@@ -8,6 +8,7 @@ use designcraft_color::swatch::{MAX_TINT_DEPTH, tint_name};
 use designcraft_doc::{CharProps, Document, Story, TableSel};
 
 use super::swatch_list::flag;
+use super::swatches::{Renames, follow_typing, free_name, is_listed, text_param};
 use super::{CharAttrs, Result, Session, Styles, Swatch, SwatchValue, Value, bad, json, str_param};
 use crate::cmd::paint::{FillPaint, Filled, Painted, paint_targets};
 use crate::cmd::table::{check_stroke_edges, chosen_sides, recolor_sides};
@@ -54,22 +55,23 @@ fn tint_param(p: &Value, id: &str) -> Result<Option<f32>> {
     }
 }
 
-/// Adds the tint swatch, under a numbered name when `name` (default "<base> <n>%") is taken.
-fn push_tint(d: &mut Document, base: &str, tint: f32, name: Option<&str>) -> String {
+/// Adds the tint swatch, under a numbered name when a listed swatch has `name` (default "<base> <n>%").
+fn push_tint(d: &mut Document, id: &str, base: &str, tint: f32, name: Option<&str>) -> Result<(String, Renames)> {
     let name = name.map_or_else(|| tint_name(base, tint), str::to_string);
+    let renames = free_name(d, id, &name)?;
     let name = Styles::unique_name(|n| d.swatch(n).is_some(), &name);
     let value = SwatchValue::Tint { base: base.to_string(), tint };
     d.swatches.push(Swatch { name: name.clone(), value, locked: false, named: true, hidden: false, imported: false });
-    name
+    Ok((name, renames))
 }
 
 /// `swatch.create {base, tint}`.
-pub(super) fn create(d: &mut Document, p: &Value) -> Result<Value> {
+pub(super) fn create(d: &mut Document, p: &Value) -> Result<(Value, Renames)> {
     const ID: &str = "swatch.create";
     if ["color", "gradient"].iter().any(|k| p.get(k).is_some_and(|v| !v.is_null())) {
         return Err(bad(ID, "give color or base"));
     }
-    let base = str_param(p, "base").ok_or_else(|| bad(ID, "a tint needs a base swatch"))?;
+    let base = text_param(ID, p, "base")?.ok_or_else(|| bad(ID, "a tint needs a base swatch"))?;
     let tint = tint_param(p, ID)?.ok_or_else(|| bad(ID, "tint is 0–1"))?;
     let (base, tint) = d
         .swatch(base)
@@ -78,9 +80,9 @@ pub(super) fn create(d: &mut Document, p: &Value) -> Result<Value> {
         .filter(|(w, _)| !w.hidden)
         .map(|(w, t)| (w.name.clone(), t))
         .ok_or_else(|| bad(ID, format!("`{base}` isn't a color swatch")))?;
-    let name = str_param(p, "name").filter(|n| !n.is_empty()).map(str::to_string);
-    let name = push_tint(d, &base, tint, name.as_deref());
-    Ok(json!({"name": name, "base": base, "tint": tint}))
+    let name = text_param(ID, p, "name")?.filter(|n| !n.is_empty());
+    let (name, renames) = push_tint(d, ID, &base, tint, name)?;
+    Ok((json!({"name": name, "base": base, "tint": tint}), renames))
 }
 
 /// What the selection paints with, as `object.color` finds it.
@@ -139,7 +141,7 @@ fn front(s: &Session, p: &Value, id: &str, stroke: bool) -> Result<Front> {
     let targets = paint_targets(s, &selection, id)?;
     let gone = || bad(id, "no such item");
     if stroke {
-        let objects = targets.stroked(d)?;
+        let objects = targets.stroked(d)?.objects;
         let it = objects.first().and_then(|o| o.item(d)).ok_or_else(gone)?;
         return Ok(Front { swatch: it.stroke.swatch.clone(), tint: it.stroke.tint, place: Place::Strokes(objects) });
     }
@@ -235,7 +237,7 @@ impl Source {
         let not_color = |n: &str| bad(id, format!("`{n}` isn't a color swatch"));
         let w = d.swatch(&self.swatch).ok_or_else(|| not_color(&self.swatch))?;
         let unnamed = w.hidden && matches!(w.value, SwatchValue::Color { .. });
-        if let Some(taken) = name.filter(|n| !unnamed && d.swatch(n).is_some()) {
+        if let Some(taken) = name.filter(|n| !unnamed && is_listed(d, n)) {
             return Err(bad(id, format!("a swatch named `{taken}` exists")));
         }
         let at_caret = self.front.as_ref().is_some_and(|f| matches!(f.place, Place::Caret) && self.is_paint(&f.swatch, f.tint));
@@ -247,14 +249,18 @@ impl Source {
         let (base, tint) = tint_of(d, &self.swatch, self.tint).map(|(w, t)| (w.name.clone(), t)).ok_or_else(|| not_color(&self.swatch))?;
         let name = name.filter(|_| !unnamed);
         let stroke = self.stroke;
-        let name = s.edit(|d, _| {
+        let (name, renames) = s.edit(|d, _| {
             if let Some(b) = d.swatches.iter_mut().find(|w| w.name == base) {
                 b.hidden = false;
             }
-            let name = push_tint(d, &base, tint, name);
+            let (name, renames) = push_tint(d, id, &base, tint, name)?;
+            if let Some((_, to)) = renames.iter().find(|(from, _)| *from == self.swatch) {
+                self.swatch.clone_from(to);
+            }
             self.apply(d, id, &name)?;
-            Ok(name)
+            Ok((name, renames))
         })?;
+        follow_typing(s, &renames);
         if at_caret {
             let attrs = if stroke { json!({"stroke": name, "strokeTint": 1.0}) } else { json!({"fill": name, "fillTint": 1.0}) };
             format_chars(s, &attrs)?;

@@ -1,10 +1,8 @@
 //! The Gradient panel: the gradient of the fill or stroke in front, its fields, the ramp and the colour of the stop
 //! selected on it.
 
-use std::cmp::Ordering;
 use std::sync::Arc;
 
-use craft_color_ui::ui::gradient::StopDrop;
 use craft_ui_widgets::buttons::IconButton;
 use craft_ui_widgets::contract::{Bind, Entry, PopupKind, Props as _, RowAlign, Show as _, ShowContainer as _, Trigger};
 use craft_ui_widgets::display::{Divider, Shade, Text};
@@ -14,8 +12,8 @@ use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::primitives::IconSpec;
 use craft_ui_widgets::runtime::env::UnitKind;
 use craft_ui_widgets::text::NumberField;
+use designcraft_color::GradientKind;
 use designcraft_color::swatch::{apply_tint, stop_color};
-use designcraft_color::{Gradient, GradientKind};
 use designcraft_doc::{Document, Intent};
 use egui::Ui;
 use serde_json::{Value, json};
@@ -25,7 +23,8 @@ use crate::gradient_stop::{self, NoTarget, RampSel, Target, gradient_json, kind_
 use crate::i18n::{tr, tr_context};
 use crate::widgets::color_drag::{ColorDrag, DragPaint, refuse_closed, shown_angle};
 use crate::widgets::fill_stroke::{FillStrokeProxy, GradientFillBox, ProxyAction};
-use crate::widgets::gradient_ramp::{GradientRamp, NEEDS_TWO_STOPS, RampOutput, add_stop, place_marker, remove_stop, share_field};
+use crate::widgets::gradient_edit::{Mark, NEEDS_TWO_STOPS, StopEdits, Tracked};
+use crate::widgets::gradient_ramp::{Dropped, GradientRamp, share_field};
 use crate::widgets::stop_color::{StopColor, StopColorOutput, StopPaint, named};
 
 /// What the panel shows in a pass, and what its controls edit.
@@ -34,8 +33,10 @@ struct Shown {
     doc: Arc<Document>,
     target: Result<Target, NoTarget>,
     /// The target's gradient; white to black while it has none, which the first edit gives it.
-    gradient: Gradient,
+    tracked: Tracked,
     marker: RampSel,
+    /// The salt of a control over the whole gradient, and of the ramp.
+    target_id: egui::Id,
     /// The target's gradient, to drag.
     drag: Option<ColorDrag>,
 }
@@ -47,23 +48,23 @@ enum Act {
     Add,
     /// The target takes the gradient shown.
     Apply,
-    /// `object.gradient` with these parameters.
-    Edit(Value),
+    Kind(GradientKind),
+    /// In degrees.
+    Angle(f64),
     Reverse,
-    DeleteStop,
-    /// New stops, and where the selected marker is among them.
-    Stops(Gradient, RampSel),
 }
 
 impl Shown {
-    fn of(app: &DesignApp) -> Option<Self> {
-        let st = app.session.active()?;
+    fn of(app: &mut DesignApp) -> Option<Self> {
+        app.session.active()?;
         let target = Target::of(app);
+        let tracked = gradient_stop::track(app, target.as_ref().ok());
+        let st = app.session.active()?;
         let shown = target.as_ref().ok().filter(|t| t.gradient.is_some());
         let drag = shown.map(|t| ColorDrag::of((st.uid, st.identity_epoch), &st.doc, &t.paint.swatch, t.paint.tint, shown_angle(&t.paint)));
-        let gradient = shown.and_then(|t| t.gradient.clone()).unwrap_or_default();
-        let marker = app.ui.gradient_stop.marker.on(gradient.stops.len());
-        Some(Shown { lang: app.ui.language.clone(), doc: st.doc.clone(), target, gradient, marker, drag })
+        let marker = app.ui.gradient_stop.marker.on(tracked.len());
+        let target_id = gradient_stop::target_id(app);
+        Some(Shown { lang: app.ui.language.clone(), doc: st.doc.clone(), target, tracked, marker, target_id, drag })
     }
 
     /// The target, while it has a gradient.
@@ -90,14 +91,15 @@ impl Shown {
         named(tr(&self.lang, label), self.why())
     }
 
-    /// The salt of a control over the whole gradient, and of the ramp.
-    fn paint_id(&self) -> egui::Id {
-        self.target.as_ref().map_or_else(|_| egui::Id::unique("no-gradient-target"), Target::paint_id)
+    /// The salt of a field over the whole gradient: a value typed or dragged there ends without applying once the gradient
+    /// is changed elsewhere.
+    fn gradient_id(&self) -> egui::Id {
+        self.target_id.with(self.tracked.epoch())
     }
 
-    /// The salt of a control over the selected marker.
-    fn marker_id(&self) -> egui::Id {
-        self.target.as_ref().map_or_else(|_| egui::Id::unique("no-gradient-target"), |t| t.id(self.marker))
+    /// The selected marker, by its stop.
+    fn mark(&self) -> Option<Mark> {
+        self.tracked.mark(self.marker)
     }
 
     /// The listed swatch the target takes its gradient from.
@@ -111,8 +113,8 @@ impl Shown {
 /// swatch they name as it is. While the target has no gradient the ramp shows white to black, and using it gives the
 /// target one.
 ///
-/// A value being typed or dragged ends without applying once it would land on something else: the controls are salted
-/// with what they edit ([`Target::id`]).
+/// A value being typed or dragged reaches the stop it began on or ends without applying: the controls are salted with the
+/// stop's [`Mark`], and what they report is applied to it once all are shown ([`gradient_stop::end_pass`]).
 pub fn gradient_panel(app: &mut DesignApp, ui: &mut Ui) {
     let Some(shown) = Shown::of(app) else { return };
     let options = app.ui.gradient_panel_options;
@@ -121,27 +123,46 @@ pub fn gradient_panel(app: &mut DesignApp, ui: &mut Ui) {
     if let Some(why) = shown.target.as_ref().err().filter(|why| why.reason().is_some()) {
         Text::new(shown.say(why.text())).shade(Shade::Muted).show(ui);
     }
-    let fields = if options { [type_row(ui, &shown), place_row(ui, &shown)] } else { [None, None] };
+    let mut edits = StopEdits::default();
+    let act = act.or(if options { type_row(ui, &shown) } else { None });
+    if options {
+        place_row(ui, &shown, &mut edits);
+    }
     ui.add_space(6.0);
     let ramp = GradientRamp {
         label: shown.name("Gradient ramp"),
-        gradient: &shown.gradient,
+        tracked: &shown.tracked,
         selected: shown.marker,
         inks: shown.doc.settings.intent == Intent::Print,
         enabled: shown.enabled(),
-        id: shown.paint_id(),
+        id: shown.target_id,
     }
     .show(ui);
     let color = stop_color_controls(app, ui, &shown, ramp.color_requested);
     if shown.named_swatch().is_some() {
-        let note = "Edits change this object only. To change every use, double-click the swatch.";
+        let note = "Edits here change what is selected only. To change every use, double-click the swatch.";
         Text::new(shown.say(note)).shade(Shade::Muted).show(ui);
     }
-    if let Some(act) = fields.into_iter().fold(act, Option::or) {
+    if let Some(news) = color.announce {
+        app.ui.status_announce = Some(news);
+    }
+    (edits.paint, edits.ramp, edits.select) = (color.paint, ramp.edited, ramp.selected);
+    if let Ok(target) = &shown.target {
+        gradient_stop::end_pass(app, target, &shown.tracked, shown.marker, edits);
+        if ramp.refused {
+            app.status_announced(shown.say(NEEDS_TWO_STOPS));
+        }
+        if let Some((at, drag)) = &ramp.dropped {
+            drop_on(app, &shown, *at, drag);
+        }
+    }
+    // A command that ran may have written its own line.
+    if let Some(status) = color.status {
+        app.status(status);
+    }
+    if let Some(act) = act {
         run(app, &shown, act);
     }
-    take_ramp(app, &shown, ramp);
-    take_color(app, &shown, color);
     // Last: the edits above are for the box that was in front.
     boxes.run(app);
 }
@@ -164,9 +185,10 @@ fn head(ui: &mut Ui, shown: &Shown, proxy: Option<&FillStrokeProxy>) -> (ProxyAc
 
 /// The Gradient Fill box over the gradient the ramp shows, the first object's where several are selected.
 fn fill_box(shown: &Shown) -> GradientFillBox {
-    let fill = GradientFillBox::new(shown.name("Gradient Fill"), shown.gradient.clone(), shown.drag.clone())
+    let gradient = shown.doc.blended_gradient(shown.tracked.gradient());
+    let fill = GradientFillBox::new(shown.name("Gradient Fill"), gradient.into_owned(), shown.drag.clone())
         .tooltip(shown.say("Gradient Fill"))
-        .id_salt(("gradient-panel-fill", shown.paint_id()))
+        .id_salt(("gradient-panel-fill", shown.target_id))
         .enabled(shown.enabled());
     match shown.named_swatch() {
         Some(name) => fill.description(name),
@@ -179,7 +201,7 @@ fn reverse(ui: &mut Ui, shown: &Shown) -> Option<Act> {
     let row = Row::new().id_salt("gradient-reverse").enabled(enabled).show(ui, |ui, _| {
         Text::new(shown.say("Reverse")).show(ui);
         IconButton::new(IconSpec::svg(crate::icons::id("swap")))
-            .id_salt(("grad_reverse", shown.paint_id()))
+            .id_salt(("grad_reverse", shown.target_id))
             .label(shown.name("Reverse the gradient"))
             .tooltip(shown.say("Reverse the gradient"))
             .enabled(enabled)
@@ -220,9 +242,9 @@ fn type_row(ui: &mut Ui, shown: &Shown) -> Option<Act> {
     let row = Row::new().id_salt("gradient-type").fill_width().enabled(shown.enabled()).show(ui, |ui, _| {
         Text::new(shown.say("Type:")).show(ui);
         // Blank without a gradient and where the types differ: a value that names no entry shows nothing.
-        let held = gradient.filter(|t| t.one_kind).map_or("", |_| kind_id(shown.gradient.kind));
+        let held = gradient.filter(|t| t.one_kind).map_or("", |_| kind_id(shown.tracked.gradient().kind));
         let kind = Select::new(named(tr_context(&shown.lang, "Type", "kind"), shown.why()), Bind::given(held), &entries)
-            .id_salt(("grad_type", shown.paint_id()))
+            .id_salt(("grad_type", shown.gradient_id()))
             .enabled(shown.enabled())
             .show(ui)
             .events
@@ -231,9 +253,9 @@ fn type_row(ui: &mut Ui, shown: &Shown) -> Option<Act> {
         Text::new(shown.say("Angle:")).show(ui);
         let angle = gradient.map(|t| shown_angle(&t.paint).unwrap_or(0.0));
         let angled = NumberField::new(shown.name("Angle"), Bind::given(angle))
-            .id_salt(("grad_angle", shown.paint_id()))
+            .id_salt(("grad_angle", shown.gradient_id()))
             .unit_kind(UnitKind::Degrees)
-            .enabled(gradient.is_some() && shown.gradient.kind != GradientKind::Radial)
+            .enabled(gradient.is_some() && shown.tracked.gradient().kind != GradientKind::Radial)
             .show(ui)
             .edit
             .events
@@ -241,52 +263,45 @@ fn type_row(ui: &mut Ui, shown: &Shown) -> Option<Act> {
             .copied()
             .flatten()
             .filter(|v| v.is_finite());
-        kind.map(|kind| Act::Edit(json!({ "kind": kind }))).or(angled.map(|v| Act::Edit(json!({ "angle": v }))))
+        let kind = kind.map(|kind| if kind == "radial" { GradientKind::Radial } else { GradientKind::Linear });
+        kind.map(Act::Kind).or(angled.map(Act::Angle))
     });
     row.inner.flatten()
 }
 
 /// Location, which for a midpoint is its place between its stops, Opacity and Delete Stop.
-fn place_row(ui: &mut Ui, shown: &Shown) -> Option<Act> {
-    let (g, on_gradient) = (&shown.gradient, shown.on_gradient().is_some());
+fn place_row(ui: &mut Ui, shown: &Shown, edits: &mut StopEdits) {
+    let on_gradient = shown.on_gradient().is_some();
+    let at = shown.tracked.gradient().stops.get(shown.marker.stop()).filter(|_| on_gradient);
     let (stop, location) = match shown.marker {
-        RampSel::Stop(i) => (g.stops.get(i), g.stops.get(i).map(|s| s.offset)),
-        RampSel::Mid(i) => (None, g.stops.get(i).map(|s| s.midpoint)),
+        RampSel::Stop(_) => (at, at.map(|s| s.offset)),
+        RampSel::Mid(_) => (None, at.map(|s| s.midpoint)),
     };
-    let stop = stop.filter(|_| on_gradient);
-    let row = Row::new().id_salt("gradient-location").fill_width().enabled(shown.enabled()).show(ui, |ui, _| {
+    Row::new().id_salt("gradient-location").fill_width().enabled(shown.enabled()).show(ui, |ui, _| {
+        let salt = |name: &str| shown.target_id.with((name, shown.mark()));
         Text::new(shown.say("Location:")).show(ui);
-        let salt = |name: &str| shown.marker_id().with(name);
-        let placed = share_field(ui, shown.name("Location"), salt("location"), location.filter(|_| on_gradient), shown.enabled())
-            .and_then(|share| place_marker(g, shown.marker, share))
-            .map(|(g, marker)| Act::Stops(g, marker));
+        edits.location = share_field(ui, shown.name("Location"), salt("location"), location, shown.enabled());
         Text::new(shown.say("Opacity:")).show(ui);
-        let faded = share_field(ui, shown.name("Opacity"), salt("opacity"), stop.map(|s| s.opacity), stop.is_some()).and_then(|opacity| {
-            let mut g = g.clone();
-            g.stops.get_mut(shown.marker.stop())?.opacity = opacity;
-            Some(Act::Stops(g, shown.marker))
-        });
-        let deleted = IconButton::new(IconSpec::svg(crate::icons::id("trash")))
-            .id_salt(("gradient-delete-stop", shown.marker_id()))
+        edits.opacity = share_field(ui, shown.name("Opacity"), salt("opacity"), stop.map(|s| s.opacity), stop.is_some());
+        edits.remove = IconButton::new(IconSpec::svg(crate::icons::id("trash")))
+            .id_salt(salt("gradient-delete-stop"))
             .label(shown.name("Delete Stop"))
             .tooltip(shown.say("Delete Stop"))
             .enabled(stop.is_some())
             .show(ui)
             .clicked();
-        placed.or(faded).or(deleted.then_some(Act::DeleteStop))
     });
-    row.inner.flatten()
 }
 
 /// The Stop Color controls for the selected stop, or the one before the selected midpoint.
 fn stop_color_controls(app: &mut DesignApp, ui: &mut Ui, shown: &Shown, focus: bool) -> StopColorOutput {
-    let Some(stop) = shown.gradient.stops.get(shown.marker.stop()) else { return StopColorOutput::default() };
+    let Some(stop) = shown.tracked.gradient().stops.get(shown.marker.stop()) else { return StopColorOutput::default() };
     StopColor {
         stop,
         doc: &shown.doc,
         tandem: app.ui.color_sliders_tandem,
         state: &mut app.ui.gradient_stop.color,
-        target: shown.marker_id(),
+        target: shown.target_id.with(shown.tracked.mark(RampSel::Stop(shown.marker.stop()))),
         enabled: shown.enabled(),
         why: shown.why(),
         focus,
@@ -305,68 +320,44 @@ fn run(app: &mut DesignApp, shown: &Shown, act: Act) {
         (Act::Add, Ok(target)) => {
             super::menu::execute(app, "swatch.new", json!({ "swatch": target.paint.swatch }));
         }
-        (Act::Apply, Ok(target)) => apply(app, shown, target),
-        (Act::Edit(params), Ok(target)) => {
-            let _ = target.edit(app, params);
+        (Act::Apply, Ok(_)) => apply(app),
+        (Act::Kind(kind), Ok(_)) => {
+            edit(app, json!({ "kind": kind_id(kind) }), |g| g.with_kind(kind));
         }
-        (Act::Reverse, Ok(target)) => {
-            if target.edit(app, json!({ "reverse": true })).is_ok() {
-                gradient_stop::follow(app, shown.marker.reversed(shown.gradient.stops.len()));
+        (Act::Angle(angle), Ok(_)) => {
+            edit(app, json!({ "angle": angle }), |g| g);
+        }
+        (Act::Reverse, Ok(_)) => {
+            if edit(app, json!({ "reverse": true }), Tracked::reversed) {
+                let stops = Target::of(app).ok().and_then(|t| t.gradient).map_or(0, |g| g.stops.len());
+                let marker = app.ui.gradient_stop.marker.reversed(stops);
+                gradient_stop::follow(app, marker);
             }
         }
-        (Act::DeleteStop, Ok(target)) => match remove_stop(&shown.gradient, shown.marker.stop()) {
-            Some((g, i)) => set_stops(app, shown, target, &g, RampSel::Stop(i)),
-            None => app.status_announced(shown.say(NEEDS_TWO_STOPS)),
-        },
-        (Act::Stops(g, marker), Ok(target)) => set_stops(app, shown, target, &g, marker),
     }
+}
+
+/// Runs `object.gradient` with `params`, which make `after` of the gradient, as the stop edits of the pass have left it.
+/// Whether it ran.
+fn edit(app: &mut DesignApp, params: Value, after: impl FnOnce(Tracked) -> Tracked) -> bool {
+    let Ok(target) = Target::of(app) else { return false };
+    let tracked = gradient_stop::track(app, Some(&target));
+    target.store(app, params, &after(tracked)).is_ok()
 }
 
 /// Gives everything edited the gradient shown, where it hasn't got it.
-fn apply(app: &mut DesignApp, shown: &Shown, target: &Target) {
+fn apply(app: &mut DesignApp) {
+    let Ok(target) = Target::of(app) else { return };
     let params = match (&target.gradient, target.one_gradient) {
         (Some(_), true) => return,
         (None, true) => json!({}),
-        (_, false) => gradient_json(&shown.gradient),
+        (_, false) => gradient_json(gradient_stop::track(app, Some(&target)).gradient()),
     };
-    let _ = target.edit(app, params);
-}
-
-/// Gives the target the stops of `edited`, with `marker` selected. A new stop is selected as one clicked is, which arms
-/// it; the stop left selected where one was removed is not the one that was armed.
-fn set_stops(app: &mut DesignApp, shown: &Shown, target: &Target, edited: &Gradient, marker: RampSel) {
-    if target.set_stops(app, &edited.stops).is_err() {
-        return;
-    }
-    let marker = marker.on(edited.stops.len());
-    match edited.stops.len().cmp(&shown.gradient.stops.len()) {
-        Ordering::Greater => gradient_stop::select(app, marker),
-        Ordering::Equal => gradient_stop::follow(app, marker),
-        Ordering::Less => {
-            gradient_stop::follow(app, marker);
-            gradient_stop::disarm(app);
-        }
-    }
-}
-
-fn take_ramp(app: &mut DesignApp, shown: &Shown, ramp: RampOutput) {
-    let Ok(target) = &shown.target else { return };
-    if let Some(edited) = &ramp.edited {
-        // The editor selects nothing once a stop is dragged off: the stop that takes its place is selected.
-        set_stops(app, shown, target, edited, ramp.selected.unwrap_or(shown.marker));
-    } else if let Some(marker) = ramp.selected {
-        gradient_stop::select(app, marker);
-    }
-    if ramp.refused {
-        app.status_announced(shown.say(NEEDS_TWO_STOPS));
-    }
-    if let Some((at, drag)) = &ramp.dropped {
-        drop_on(app, shown, target, *at, drag);
-    }
+    edit(app, params, |g| g);
 }
 
 /// The paint dropped on the ramp colours the stop it is dropped on; elsewhere it is a new stop there.
-fn drop_on(app: &mut DesignApp, shown: &Shown, target: &Target, at: StopDrop, drag: &ColorDrag) {
+fn drop_on(app: &mut DesignApp, shown: &Shown, at: Dropped, drag: &ColorDrag) {
     if refuse_closed(app, drag) {
         return;
     }
@@ -374,25 +365,21 @@ fn drop_on(app: &mut DesignApp, shown: &Shown, target: &Target, at: StopDrop, dr
         app.status_announced(shown.say("A stop takes a colour"));
         return;
     };
+    let Ok(target) = Target::of(app) else { return };
+    let tracked = gradient_stop::track(app, Some(&target));
     let placed = match at {
-        StopDrop::OnStop(i) => Some((shown.gradient.clone(), i)),
-        StopDrop::At(at) => add_stop(&shown.gradient, at),
-        _ => None,
+        Dropped::On(mark) => tracked.place(mark).map(|marker| (tracked, marker.stop())),
+        Dropped::At(at) => tracked.add(at, shown.doc.settings.intent == Intent::Print).map(|(added, i)| (added.with_opacity(i, 1.0), i)),
     };
-    let Some((mut g, i)) = placed else { return };
-    let added = g.stops.len() > shown.gradient.stops.len();
-    let Some(stop) = g.stops.get_mut(i) else { return };
-    if added {
-        stop.opacity = 1.0;
-    }
+    let Some((after, i)) = placed else { return };
     // A swatch of another document is brought in with the stop.
     let from = drag.from_other(app).filter(|_| paint.swatch.is_some());
-    paint.give(stop);
-    let mut stops = stops_json(&g.stops);
+    let after = after.painted(i, paint);
+    let mut stops = stops_json(&after.gradient().stops);
     if let (Some((uid, epoch)), Some(stop)) = (from, stops.get_mut(i)) {
         stop["from"] = json!([uid, epoch]);
     }
-    if target.edit(app, json!({ "stops": stops })).is_ok() {
+    if target.store(app, json!({ "stops": stops }), &after).is_ok() {
         gradient_stop::select(app, RampSel::Stop(i));
     }
 }
@@ -411,22 +398,5 @@ fn stop_paint(doc: &Document, drag: &ColorDrag) -> Option<StopPaint> {
         }
         DragPaint::Colour(color) => Some(StopPaint { color: apply_tint(*color, drag.tint), swatch: None }),
         DragPaint::Gradient { .. } => None,
-    }
-}
-
-fn take_color(app: &mut DesignApp, shown: &Shown, color: StopColorOutput) {
-    if let Some(news) = color.announce {
-        app.ui.status_announce = Some(news);
-    }
-    if let (Some(paint), Ok(target)) = (color.paint, &shown.target) {
-        let mut edited = shown.gradient.clone();
-        if let Some(stop) = edited.stops.get_mut(shown.marker.stop()) {
-            paint.give(stop);
-        }
-        set_stops(app, shown, target, &edited, shown.marker);
-    }
-    // Last: a command that ran may have written its own line.
-    if let Some(status) = color.status {
-        app.status(status);
     }
 }

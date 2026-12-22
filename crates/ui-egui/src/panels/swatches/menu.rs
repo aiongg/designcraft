@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use craft_ui_widgets::contract::{Props as _, Show as _};
 use craft_ui_widgets::display::Divider;
 use craft_ui_widgets::menu::{Menu, MenuItem};
-use designcraft_color::{Swatch, SwatchClass, SwatchKind};
+use designcraft_color::{Swatch, SwatchClass, SwatchKind, SwatchValue};
 use designcraft_doc::ColorGroup;
 use egui::Ui;
 use serde_json::{Value, json};
@@ -91,6 +91,8 @@ pub(super) struct PanelState {
     pub(super) defaults: bool,
     /// There is a swatch a tint can be made of.
     has_base: bool,
+    /// There is a colour of the user's own, which a swatch exchange file can hold.
+    can_save: bool,
     /// The one swatch selected is the one in front, which its object has at a tint below 100 %.
     pub(super) front_tinted: bool,
 }
@@ -124,6 +126,7 @@ impl PanelState {
             gradients_and_colors: gradients != 0 && gradients != found.len(),
             defaults,
             has_base: crate::dialogs::swatch_forms::has_base(swatches),
+            can_save: swatches.iter().any(|w| !w.hidden && !w.locked && !w.is_special() && matches!(w.value, SwatchValue::Color { .. })),
             front_tinted: false,
             names,
         }
@@ -332,7 +335,13 @@ const DIALOG_ENTRIES: &[PanelMenuEntry] = &[
     PanelMenuEntry { id: "color-theme", label: "Color Theme…", command: |_| Act::Open("swatch.addColorTheme"), enabled: always },
     PanelMenuEntry { id: "ink-manager", label: "Ink Manager…", command: |_| Act::Run("app.inkManager", json!({})), enabled: always },
     PanelMenuEntry { id: "load", label: "Load Swatches…", command: |_| Act::Run("app.loadSwatches", json!({})), enabled: always },
-    PanelMenuEntry { id: "save", label: "Save Swatches for Exchange…", command: |_| Act::Run("app.saveSwatches", json!({})), enabled: always },
+    PanelMenuEntry { id: "import", label: "Import Swatches…", command: |_| Act::Run("app.importSwatchesDialog", json!({})), enabled: always },
+    PanelMenuEntry {
+        id: "save",
+        label: "Save Swatches for Exchange…",
+        command: |_| Act::Run("app.saveSwatches", json!({})),
+        enabled: |s| (!s.can_save).then_some("No color swatch to save"),
+    },
 ];
 
 const NEW_GROUP: PanelMenuEntry =

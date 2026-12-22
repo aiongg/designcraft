@@ -27,6 +27,7 @@ pub(crate) mod frame_forms;
 pub(crate) mod framework;
 mod gradient_form;
 pub(crate) mod import_forms;
+pub(crate) mod import_swatches;
 mod layout_forms;
 pub(crate) mod link_forms;
 #[cfg(test)]
@@ -138,6 +139,9 @@ pub struct Dialog {
     /// What the Preferences window keeps between passes: the picked page, the search and the opening values.
     #[serde(skip)]
     preferences: Option<Box<preferences::Shell>>,
+    /// What Import Swatches read from its file, and what is checked in it.
+    #[serde(skip)]
+    pub(crate) import: Option<Box<import_swatches::Picker>>,
     #[cfg(windows)]
     #[serde(skip)]
     print_driver: print_controls::DriverDraft,
@@ -255,6 +259,7 @@ impl Dialog {
             announce_status: false,
             move_pages_source: None,
             preferences: None,
+            import: None,
             #[cfg(windows)]
             print_driver: Default::default(),
             #[cfg(unix)]
@@ -3812,6 +3817,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         swatch_forms::OPTIONS_ID | swatch_forms::NEW_ID => crate::i18n::tr(&app.ui.language, swatch_forms::title(d)),
         delete_swatch::ID => crate::i18n::tr(&app.ui.language, "Delete Swatch"),
         new_color_group::ID => crate::i18n::tr(&app.ui.language, "New Color Group"),
+        import_swatches::ID => return import_swatches::title(app, d),
         "colorGroupOptions" => crate::i18n::tr(&app.ui.language, "Color Group Options"),
         "layerSettings" => crate::i18n::tr(&app.ui.language, "Layer Options"),
         crate::effects_dialog::ID => crate::i18n::tr(&app.ui.language, "Effects"),
@@ -3858,6 +3864,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Update Anyway").to_string(),
         "findFont" => crate::i18n::tr(&app.ui.language, "Replace All").to_string(),
         delete_swatch::ID => crate::i18n::tr(&app.ui.language, "Delete").to_string(),
+        import_swatches::ID => crate::i18n::tr(&app.ui.language, "Add").to_string(),
         "newDocument" => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Create")),
         crate::export_batch_dialog::ID => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Export…")),
         crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package…").to_string(),
@@ -3866,7 +3873,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
     };
     let cancel_label = match d.id.as_str() {
         "newDocument" => "Close",
-        "findFont" => "Done",
+        "findFont" | import_swatches::ID => "Done",
         _ => "Cancel",
     };
     (ok_label, cancel_label)
@@ -4313,6 +4320,10 @@ pub fn cancel(app: &mut DesignApp) {
     if let Some(d) = d.as_ref().filter(|d| d.id == "profileAlert") {
         app.asked_paste = None;
         colormgmt_forms::show_after_profile_alert(app, d);
+    }
+    // New Color Swatch comes back from under Import Swatches.
+    if let Some(under) = d.as_ref().and_then(import_swatches::under) {
+        app.ui.dialog = Some(under);
     }
     if d.as_ref().is_some_and(|d| d.id == "idmlLoss")
         && let Err(e) = crate::menus::answer_idml_loss(app, crate::menus::LossyAnswer::Cancel)
@@ -4805,6 +4816,7 @@ fn confirm_part2(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         delete_swatch::ID => delete_swatch::confirm(app, d),
         swatch_forms::OPTIONS_ID | swatch_forms::NEW_ID => swatch_forms::confirm(app, d),
         new_color_group::ID => new_color_group::confirm(app, d),
+        import_swatches::ID => import_swatches::confirm(app, d),
         "colorGroupOptions" | "layerSettings" => {
             let r = match d.id.as_str() {
                 "colorGroupOptions" => options::confirm_color_group_options(app, &d),

@@ -396,7 +396,7 @@ fn swatches_save_and_load_ase() {
     assert_eq!(r["added"], 1);
     assert!(s.doc().unwrap().doc.swatch("Brand Teal").is_some());
     let r = s.execute("swatch.load", &json!({"base64": b64})).unwrap();
-    assert_eq!((r["added"].as_u64(), r["replaced"].as_u64()), (Some(0), Some(0)));
+    assert_eq!((r["added"].as_u64(), r["reused"].as_u64(), r["replaced"].as_u64()), (Some(0), Some(1), Some(0)));
     assert!(s.execute("swatch.load", &json!({"base64": "AAAA"})).is_err());
 }
 
@@ -413,21 +413,24 @@ fn loading_swatches_matches_the_first_swatch_of_each_name() {
         Ok(())
     })
     .unwrap();
-    let file = designcraft_color::ase::write(&[sw("New", 0.4), sw("New", 0.5), sw("Twin", 0.6), sw("Unnamed", 0.7), sw("[Black]", 0.8)]);
+    let loose = vec![sw("New", 0.4), sw("New", 0.5), sw("Twin", 0.6), sw("Unnamed", 0.7), sw("[Black]", 0.8)];
+    let file = designcraft_color::ase::write(&designcraft_color::ase::AseFile { loose, ..Default::default() }).unwrap();
     let b64 = crate::cmd::base64_encode(&file);
     let named = |s: &Session, name: &str| -> Vec<(SwatchValue, bool)> {
         s.doc().unwrap().doc.swatches.iter().filter(|w| w.name == name).map(|w| (w.value.clone(), w.hidden)).collect()
     };
-    // With `replace`, the file's second "New" is added as "New 2", only the first "Twin" changes, the hidden
-    // swatch becomes visible, and the locked [Black] stays.
+    // With `replace`, the file's second "New" is added as "New 2" and only the first "Twin" changes. The unnamed
+    // color and the locked [Black] stay, and what the file calls by their names comes in beside them.
     let r = s.execute("swatch.load", &json!({"base64": b64, "replace": true})).unwrap();
-    assert_eq!((r["added"].as_u64(), r["replaced"].as_u64()), (Some(2), Some(2)));
+    assert_eq!((r["added"].as_u64(), r["replaced"].as_u64()), (Some(4), Some(1)));
     assert_eq!(named(&s, "New"), [(ink(0.4), false)]);
     assert_eq!(named(&s, "New 2"), [(ink(0.5), false)]);
     assert_eq!(named(&s, "Twin"), [(ink(0.6), false), (ink(0.2), false)]);
-    assert_eq!(named(&s, "Unnamed"), [(ink(0.7), false)]);
+    assert_eq!(named(&s, "Unnamed"), [(ink(0.3), true)]);
+    assert_eq!(named(&s, "Unnamed 2"), [(ink(0.7), false)]);
     assert_eq!(named(&s, "[Black]"), [(ink(1.0), false)]);
-    // Without it, every name is already there and nothing changes.
+    assert_eq!(named(&s, "[Black] 2"), [(ink(0.8), false)]);
+    // Without it, every color is already there and nothing changes.
     let before = s.doc().unwrap().doc.swatches.clone();
     let r = s.execute("swatch.load", &json!({"base64": b64})).unwrap();
     assert_eq!((r["added"].as_u64(), r["replaced"].as_u64()), (Some(0), Some(0)));
@@ -447,15 +450,15 @@ fn loading_swatches_numbers_repeated_names_and_names_unnamed_colors() {
     })
     .unwrap();
     // "Red 2" comes before the second "Red", which takes "Red 3". Two unnamed colors share a value.
-    let file =
-        designcraft_color::ase::write(&[sw("Red", 0.2), sw("Red 2", 0.3), sw("Red", 0.4), sw("", 0.55), sw("", 0.55), sw("", 0.65), sw("Kept", 0.7)]);
+    let loose = vec![sw("Red", 0.2), sw("Red 2", 0.3), sw("Red", 0.4), sw("", 0.55), sw("", 0.55), sw("", 0.65), sw("Kept", 0.7)];
+    let file = designcraft_color::ase::write(&designcraft_color::ase::AseFile { loose, ..Default::default() }).unwrap();
     let b64 = crate::cmd::base64_encode(&file);
     let named = |s: &Session, name: &str| -> Vec<(SwatchValue, bool)> {
         s.doc().unwrap().doc.swatches.iter().filter(|w| w.name == name).map(|w| (w.value.clone(), w.named)).collect()
     };
-    // Names already in the document are kept.
+    // A color already in the document is kept, and the file's other one of that name gets a number.
     let r = s.execute("swatch.load", &json!({"base64": b64})).unwrap();
-    assert_eq!((r["added"].as_u64(), r["replaced"].as_u64()), (Some(6), Some(0)));
+    assert_eq!((r["added"].as_u64(), r["replaced"].as_u64()), (Some(7), Some(0)));
     assert_eq!(named(&s, "Red"), [(ink(0.2), true)]);
     assert_eq!(named(&s, "Red 2"), [(ink(0.3), true)]);
     assert_eq!(named(&s, "Red 3"), [(ink(0.4), true)]);
@@ -463,10 +466,11 @@ fn loading_swatches_numbers_repeated_names_and_names_unnamed_colors() {
     assert_eq!(named(&s, "C=0 M=0 Y=0 K=55 2"), [(ink(0.55), false)]);
     assert_eq!(named(&s, "C=0 M=0 Y=0 K=65"), [(ink(0.65), false)]);
     assert_eq!(named(&s, "Kept"), [(ink(0.1), true)]);
+    assert_eq!(named(&s, "Kept 2"), [(ink(0.7), true)]);
     assert!(named(&s, "").is_empty());
-    // With `replace`, the same file again replaces each of its colors once.
+    // With `replace`, the same file again changes only the color that differs.
     let r = s.execute("swatch.load", &json!({"base64": b64, "replace": true})).unwrap();
-    assert_eq!((r["added"].as_u64(), r["replaced"].as_u64()), (Some(0), Some(7)));
+    assert_eq!((r["added"].as_u64(), r["reused"].as_u64(), r["replaced"].as_u64()), (Some(0), Some(6), Some(1)));
     assert_eq!(named(&s, "Red"), [(ink(0.2), true)]);
     assert_eq!(named(&s, "Red 3"), [(ink(0.4), true)]);
     assert_eq!(named(&s, "Kept"), [(ink(0.7), true)]);

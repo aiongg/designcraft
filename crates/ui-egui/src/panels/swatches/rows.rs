@@ -324,11 +324,12 @@ pub(super) fn set_group_open(ctx: &egui::Context, group: &str, open: bool) {
 }
 
 /// The rows of `swatches` and `groups` that `filter` shows; `open` says which groups are unfolded. A filter for one type
-/// shows a group only when one of its swatches shows; the groups' own shows them all, and no top level. `spots` are those of
-/// the document `swatches` are in.
+/// shows a group only when one of its swatches shows; the groups' own shows them all, and no top level. `inks`: of a print
+/// document, whose chips blend Lab stops as inks. `spots` are those of the document `swatches` are in.
 pub(super) fn rows(
     swatches: &[Swatch],
     groups: &[ColorGroup],
+    inks: bool,
     filter: SwatchFilter,
     open: &dyn Fn(&str) -> bool,
     spots: Arc<Spots>,
@@ -343,7 +344,7 @@ pub(super) fn rows(
     let row = |w: &Swatch, group: Option<&str>| RowData {
         key: RowKey::Swatch { group: group.map(str::to_owned), name: w.name.clone() },
         kind: RowKind::Swatch(SwatchRow {
-            chip: crate::widgets::swatch_colors_with(&find, &w.name, 1.0),
+            chip: crate::widgets::swatch_colors_with(&find, &w.name, 1.0, inks),
             marks: row_marks(w, spots.placed().contains(&w.name), &find),
             corner: corner(w, &find),
             percent: match &w.value {
@@ -406,7 +407,8 @@ pub(super) fn cached(ctx: &egui::Context, doc: &Arc<Document>, (identity, revisi
         return rows.clone();
     }
     let spots = Spots::of(doc, key.colors, last.as_ref().map(|(_, rows)| &rows.spots));
-    let rows = Arc::new(rows(&doc.swatches, &doc.color_groups, filter, &open, spots));
+    let inks = doc.settings.intent == designcraft_doc::Intent::Print;
+    let rows = Arc::new(rows(&doc.swatches, &doc.color_groups, inks, filter, &open, spots));
     ctx.data_mut(|d| d.insert_temp(id, (key, rows.clone())));
     rows
 }
