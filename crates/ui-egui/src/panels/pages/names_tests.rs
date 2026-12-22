@@ -174,6 +174,8 @@ fn a_parent_picked_while_parents_are_edited_is_the_selected_row() {
             app.run("layout.parents.new", json!({"prefix": "B", "name": name})).unwrap();
         }
         app.ui.pages_panel.parents_vertical = vertical;
+        // Room for every row.
+        app.ui.pages_parents_height = Some([300.0, 400.0]);
         app.run("layout.parents.edit", json!({"on": true, "parent": "A"})).unwrap();
         let mut h = open(app);
         let selected = |h: &Panel| {

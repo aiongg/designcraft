@@ -228,7 +228,8 @@ pub fn apply_view_shifts(app: &mut DesignApp) {
     hidden::settle(app);
 }
 
-/// The spread under the view centre (a parent spread while parents are edited).
+/// The targeted page's spread, else the one under the view centre (a parent spread while parents
+/// are edited).
 pub fn current_spread(app: &DesignApp) -> Option<SpreadRef> {
     let st = app.session.active()?;
     let layout = st.canvas_layout();
@@ -722,8 +723,8 @@ pub fn apply_view_request(app: &mut DesignApp, p: &Value) {
     if let Some(r) = p.get("showSpread").and_then(|v| serde_json::from_value::<SpreadRef>(v.clone()).ok()) {
         show_spread(app, r);
     }
-    // Power Zoom (Hand tool, Alt-press): zoom out to the spread in the middle of the view, aim a view-sized rectangle, zoom
-    // back in where it was released.
+    // Power Zoom (Hand tool, Alt-press): zoom out to the spread in the middle of the view, aim a
+    // view-sized rectangle, zoom back in where it was released.
     if let Some(phase) = p.get("powerZoom").and_then(Value::as_str) {
         let at = p.get("at").and_then(Value::as_array).map(|a| Point::new(a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0)));
         match phase {
