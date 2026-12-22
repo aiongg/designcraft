@@ -38,7 +38,12 @@ pub(super) fn new(s: &mut Session, p: &Value) -> Result<Value> {
 pub(super) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "library.open";
     if let Some(text) = str_param(p, "json") {
-        let (library, warnings) = format::read("The library", text).map_err(|e| bad(ID, e))?;
+        let name = str_param(p, "name").filter(|name| !name.is_empty());
+        if let Some(refused) = name.and_then(format::foreign) {
+            return Err(bad(ID, refused));
+        }
+        let (mut library, warnings) = format::read(name.unwrap_or("The library"), text).map_err(|e| bad(ID, e))?;
+        library.title = name.map(str::to_string);
         let handle = s.libraries.add(library);
         return Ok(s.libraries.get(handle).map(|library| told(library, &warnings)).unwrap_or_default());
     }

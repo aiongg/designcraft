@@ -83,6 +83,8 @@ pub struct Library {
     pub handle: u32,
     /// Its file; `None` for a library in memory.
     pub path: Option<String>,
+    /// What a library in memory is called: the file its text came from.
+    pub title: Option<String>,
     pub id: String,
     pub items: Vec<LibraryItem>,
     pub read_only: bool,
@@ -110,6 +112,7 @@ impl Library {
         Library {
             handle: 0,
             path,
+            title: None,
             id: format!("{}{}", random_hex(), random_hex()),
             items: Vec::new(),
             read_only: false,
@@ -121,9 +124,9 @@ impl Library {
         }
     }
 
-    /// Its file's name without the extension.
+    /// The name of its file, or of the file its text came from, without the extension.
     pub fn name(&self) -> String {
-        let stem = self.path.as_deref().and_then(|path| std::path::Path::new(path).file_stem());
+        let stem = self.path.as_deref().or(self.title.as_deref()).and_then(|path| std::path::Path::new(path).file_stem());
         stem.map_or_else(|| "Untitled Library".to_string(), |stem| stem.to_string_lossy().into_owned())
     }
 

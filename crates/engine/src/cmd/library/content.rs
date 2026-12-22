@@ -29,7 +29,7 @@ pub(super) struct Described {
 }
 
 impl Described {
-    fn of(document: &Document) -> Option<Described> {
+    pub(super) fn of(document: &Document) -> Option<Described> {
         let items = &document.spreads.first()?.items;
         let first = items.iter().next()?;
         let kind = if items.len() > 1 { ItemKind::Mixed } else { kind_of(first) };

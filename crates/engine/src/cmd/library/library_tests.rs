@@ -368,6 +368,28 @@ fn a_closed_library_leaves_the_one_before_it_in_front() {
     assert!(message(&mut s, "library.list", json!({"library": 1})).contains("no library open"));
 }
 
+/// The window asks for the name and type before it adds the objects: what it shows is what the command would use.
+#[test]
+fn the_defaults_of_the_selection_are_what_adding_it_gives() {
+    let mut s = session();
+    let lib = library(&mut s, &[]);
+    let first = frame(&mut s, 72.0, Some("Logo"));
+    let second = frame(&mut s, 172.0, None);
+    for ids in [json!([first]), json!([second]), json!([first, second])] {
+        run(&mut s, "selection.set", json!({"ids": ids}));
+        let told = run(&mut s, "library.defaults", json!({}));
+        run(&mut s, "library.add", json!({}));
+        let added = list(&mut s, &lib).pop().unwrap();
+        for key in ["name", "type", "objects"] {
+            assert_eq!(told[key], added[key], "{key} of {ids}");
+        }
+    }
+    let text = run(&mut s, "library.json", json!({}))["json"].clone();
+    run(&mut s, "library.open", json!({"json": text, "name": "Brand kit.dclib"}));
+    assert_eq!(s.libraries.front().unwrap().name(), "Brand kit");
+    assert!(message(&mut s, "library.open", json!({"json": text, "name": "Old.indl"})).contains("another application"));
+}
+
 #[test]
 fn an_item_goes_out_as_a_snippet_file_and_comes_back_as_an_item() {
     let mut s = session();

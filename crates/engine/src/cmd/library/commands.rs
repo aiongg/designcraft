@@ -21,7 +21,7 @@ pub(in crate::cmd) fn specs() -> Vec<CommandSpec> {
             "Open Library",
             [],
             None,
-            "{path | json} — a library file (.dclib), or the text of one, in front of the others. The file of an open library brings that one to the front, with what the file holds now → {library, id, path, items, readOnly, alreadyOpen?, reloaded?, converted?: the file is of the first version and is written anew at the first change, warnings?}",
+            "{path} or {json, name?} — a library file (.dclib), or the text of one and what its file is called, in front of the others. The file of an open library brings that one to the front, with what the file holds now → {library, id, path, items, readOnly, alreadyOpen?, reloaded?, converted?: the file is of the first version and is written anew at the first change, warnings?}",
             always,
             files::open
         ),
@@ -105,6 +105,15 @@ pub(in crate::cmd) fn specs() -> Vec<CommandSpec> {
             "{library?, name?, description?, type?: geometry|image|text|grouped|page|mixed (default: what the objects are)} — the selected objects as one item at the end → {library, index, id}",
             has_selection,
             edit::add
+        ),
+        cmd!(
+            query "library.defaults",
+            "Library Item Defaults",
+            [],
+            None,
+            "{} → {name, type, objects}: the name and type library.add gives the selected objects unless the call has others",
+            has_selection,
+            edit::defaults
         ),
         cmd!(
             noundo "library.addPage",

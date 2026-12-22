@@ -10,7 +10,7 @@ use super::super::edit::{clip_doc, clip_items};
 use super::super::file::read_source;
 use super::super::snippet_source::{SnippetSource, refused_for};
 use super::super::{bad, bool_or, str_param};
-use super::content::{NewContent, describe};
+use super::content::{Described, NewContent, describe};
 use super::store::{ItemKind, LibraryItem, MAX_DESCRIPTION, MAX_NAME, change, chosen, now, picked, picked_one};
 use crate::{Result, Session};
 
@@ -117,6 +117,15 @@ pub(super) fn add(s: &mut Session, p: &Value) -> Result<Value> {
     let mut item = NewContent::of(clip, ID)?.into_item(name, now());
     set_info(&mut item, p, ID)?;
     append_one(s, handle, item, ID)
+}
+
+/// `library.defaults`: the name and type [`add`] gives the selected objects unless the call has others.
+pub(super) fn defaults(s: &mut Session, _: &Value) -> Result<Value> {
+    const ID: &str = "library.defaults";
+    let clip = clip_doc(s)?;
+    check_whole(&clip, s.doc()?.selection.items.len(), ID)?;
+    let found = Described::of(&clip).ok_or_else(|| bad(ID, "nothing to store in the library"))?;
+    Ok(json!({"name": default_name(&clip), "type": found.kind.key(), "objects": found.objects}))
 }
 
 /// The page (0-based) `page` names: a page name, or its number from 0. Without it the selected page, else the page of
