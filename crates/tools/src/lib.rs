@@ -13,6 +13,7 @@ pub mod anchored;
 mod anchors;
 pub mod catalog;
 mod corners;
+mod eyedropper;
 mod frame;
 mod gradient;
 pub mod layout;
@@ -236,6 +237,17 @@ pub struct ToolContext<'a> {
     pub stroke_in_front: bool,
     /// Natural size, in points, of the graphic loaded in the place cursor.
     pub loaded: Option<(f64, f64)>,
+    /// What the Eyedropper is loaded with.
+    pub eyedropper: Option<EyedropperLoad>,
+}
+
+/// The kind of attributes the Eyedropper holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EyedropperLoad {
+    /// Of an object, or a colour sampled from a placed graphic.
+    Object,
+    /// Of text.
+    Text,
 }
 
 impl ToolContext<'_> {
@@ -544,6 +556,10 @@ pub enum Cursor {
     ZoomIn,
     ZoomOut,
     Eyedropper,
+    /// The Eyedropper with attributes to apply.
+    EyedropperLoaded,
+    /// The Eyedropper with type attributes, over text it applies them to.
+    EyedropperLoadedText,
     LoadedText,
     /// Loaded text over a frame a click threads to.
     ThreadLink,
@@ -635,7 +651,7 @@ pub fn create(id: &str) -> Box<dyn Tool> {
         "rotate" => Box::new(xform::XformTool::new("rotate")),
         "scale" => Box::new(xform::XformTool::new("scale")),
         "shear" => Box::new(xform::XformTool::new("shear")),
-        "eyedropper" => Box::new(xform::EyedropperTool),
+        "eyedropper" => Box::new(eyedropper::EyedropperTool::default()),
         "colorTheme" => Box::new(xform::ColorThemeTool),
         "hand" => Box::new(nav::HandTool::default()),
         "placeGun" => Box::new(nav::PlaceGun::default()),

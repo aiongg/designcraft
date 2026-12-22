@@ -372,12 +372,22 @@ pub struct OutputIntent {
     pub condition: String,
 }
 
+/// What [`Cms::gamut`] finds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GamutCheck {
+    /// ΔE2000 between the colour and its best CMYK reproduction.
+    pub error: f32,
+    /// The closest printable colour (CMYK) when the colour is out of gamut.
+    pub nearest: Option<Color>,
+}
+
 /// Target colour model for [`Cms::convert`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Model {
     Rgb,
     Cmyk,
     Gray,
+    Lab,
 }
 
 #[derive(Clone)]
@@ -672,6 +682,7 @@ impl Cms {
             Color::Rgb { r, g, b } => self.rgb_to_srgb([r, g, b]),
             Color::Cmyk { c, m, y, k } => self.cmyk_to_srgb([c, m, y, k], false),
             Color::Gray { k } => [1.0 - k.clamp(0.0, 1.0); 3],
+            Color::Lab { l, a, b } => lab::lab_to_srgb(Lab::stored(l, a, b)),
         }
     }
 
@@ -679,6 +690,7 @@ impl Cms {
     pub fn lab(&self, c: &Color) -> Lab {
         match *c {
             Color::Cmyk { c, m, y, k } => self.cmyk_to_lab([c, m, y, k]),
+            Color::Lab { l, a, b } => Lab::stored(l, a, b),
             _ => lab::srgb_to_lab(self.display_rgb(c)),
         }
     }
@@ -689,13 +701,17 @@ impl Cms {
             Color::Cmyk { c, m, y, k } => [c, m, y, k],
             Color::Gray { k } => [0.0, 0.0, 0.0, k],
             Color::Rgb { .. } => self.srgb_to_cmyk(self.display_rgb(c), intent),
+            Color::Lab { l, a, b } => self.lab_to_cmyk(Lab::stored(l, a, b), intent),
         }
     }
 
     /// Convert `c` into `model` (a colour already in `model` is returned unchanged).
     pub fn convert(&self, c: &Color, model: Model, intent: Intent) -> Color {
         match (c, model) {
-            (Color::Rgb { .. }, Model::Rgb) | (Color::Cmyk { .. }, Model::Cmyk) | (Color::Gray { .. }, Model::Gray) => *c,
+            (Color::Rgb { .. }, Model::Rgb)
+            | (Color::Cmyk { .. }, Model::Cmyk)
+            | (Color::Gray { .. }, Model::Gray)
+            | (Color::Lab { .. }, Model::Lab) => *c,
             (_, Model::Cmyk) => {
                 let [c, m, y, k] = self.to_cmyk(c, intent);
                 Color::Cmyk { c, m, y, k }
@@ -710,6 +726,10 @@ impl Cms {
                 let v = lab::xyz_to_srgb(lab::lab_to_xyz(Lab::new(l, 0.0, 0.0)))[1];
                 Color::Gray { k: (1.0 - v).clamp(0.0, 1.0) }
             }
+            (_, Model::Lab) => {
+                let Lab { l, a, b } = self.lab(c);
+                Color::Lab { l, a, b }
+            }
         }
     }
 
@@ -721,22 +741,29 @@ impl Cms {
 
     /// How far (ΔE2000) the best CMYK reproduction of `c` is from `c` (0 for CMYK/grey colours).
     pub fn gamut_error(&self, c: &Color) -> f32 {
-        match c {
-            Color::Rgb { .. } => {
-                let srgb = self.display_rgb(c);
-                let src = lab::srgb_to_lab(srgb);
-                match &self.cmyk {
-                    CmykSpace::Generic(g) => g.gamut_error(src),
-                    CmykSpace::Device => 0.0,
-                    // The colour sent to the press (relative colorimetric, clipped) and measured back.
-                    CmykSpace::Icc(p) => match p.from_srgb(srgb, Intent::RelativeColorimetric, false).and_then(|cmyk| p.to_lab(&cmyk)) {
-                        Some(back) => delta_e2000(src, back),
-                        None => 0.0,
-                    },
-                }
-            }
-            _ => 0.0,
+        if !matches!(c, Color::Rgb { .. } | Color::Lab { .. }) {
+            return 0.0;
         }
+        let src = self.lab(c);
+        match &self.cmyk {
+            CmykSpace::Generic(g) => g.gamut_error(src),
+            CmykSpace::Device => 0.0,
+            // The colour sent to the press (relative colorimetric, clipped) and measured back.
+            CmykSpace::Icc(p) => {
+                let press = match c {
+                    Color::Lab { .. } => p.from_lab(src, Intent::RelativeColorimetric, false),
+                    _ => p.from_srgb(self.display_rgb(c), Intent::RelativeColorimetric, false),
+                };
+                press.and_then(|cmyk| p.to_lab(&cmyk)).map_or(0.0, |back| delta_e2000(src, back))
+            }
+        }
+    }
+
+    /// The gamut warning of `c`: how far off its best print is and, past [`GAMUT_THRESHOLD`], the
+    /// closest printable colour (converted with the settings' intent).
+    pub fn gamut(&self, c: &Color) -> GamutCheck {
+        let error = self.gamut_error(c);
+        GamutCheck { error, nearest: (error > GAMUT_THRESHOLD).then(|| self.convert(c, Model::Cmyk, self.settings.intent)) }
     }
 
     /// Gamut warning: can this colour be printed in the working CMYK space?
@@ -778,11 +805,11 @@ impl Cms {
     }
 
     /// `c`, a colour in `src`'s spaces, in this context's spaces with the same colour model (an
-    /// RGB colour stays RGB, CMYK stays CMYK, grey is unchanged). Identical spaces return `c`.
+    /// RGB colour stays RGB, CMYK stays CMYK; grey and Lab are unchanged). Identical spaces return `c`.
     pub fn convert_from(&self, src: &Cms, c: &Color, intent: Intent) -> Color {
         let opts = craft_cms::TransformOptions { intent: intent.into(), bpc: self.settings.bpc, precise_float: true };
         match *c {
-            Color::Gray { .. } => *c,
+            Color::Gray { .. } | Color::Lab { .. } => *c,
             Color::Rgb { r, g, b } => {
                 if same_rgb(&src.rgb, &self.rgb) {
                     return *c;

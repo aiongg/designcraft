@@ -24,6 +24,7 @@ pub mod guard;
 pub mod io;
 pub mod links;
 pub mod math;
+pub mod paint_target;
 pub mod presets;
 pub mod profile;
 pub mod recovery;
@@ -490,6 +491,8 @@ pub struct Prefs {
     /// Polygon Settings (double-click the Polygon tool): number of sides, star inset (0–1).
     pub polygon_sides: u32,
     pub star_inset: f64,
+    /// Eyedropper Options (double-click the Eyedropper): the attributes it copies.
+    pub eyedropper: cmd::eyedropper::EyedropperOptions,
     /// Scaling objects scales their stroke weights (Preferences › General › When Scaling).
     pub scale_strokes: bool,
     /// X/Y/W/H in the Control and Properties panels measure the stroke's outer edge.
@@ -580,6 +583,19 @@ pub struct Prefs {
     /// keys that differ from the factory settings are kept.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty", deserialize_with = "object_or_empty")]
     pub document_defaults: serde_json::Map<String, serde_json::Value>,
+    /// The swatches new documents start with, edited in the Swatches panel with no document open.
+    /// `None`: the ones the application comes with.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "readable_swatches")]
+    pub default_swatches: Option<Vec<designcraft_color::Swatch>>,
+}
+
+/// The entries of a list of swatches that can be read, `None` for anything but a list: a bad
+/// `defaultSwatches` in `prefs.json` loses only itself (`Prefs::sanitize` repairs the rest).
+fn readable_swatches<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Vec<designcraft_color::Swatch>>, D::Error> {
+    Ok(match <serde_json::Value as serde::Deserialize>::deserialize(d)? {
+        serde_json::Value::Array(list) => Some(list.into_iter().filter_map(|w| serde_json::from_value(w).ok()).collect()),
+        _ => None,
+    })
 }
 
 /// A JSON object as it is, anything else as an empty map: a `documentDefaults` in `prefs.json` that isn't an object
@@ -671,9 +687,16 @@ impl Prefs {
         }
     }
 
+    /// The swatches a new document starts with.
+    pub fn new_document_swatches(&self) -> Vec<designcraft_color::Swatch> {
+        self.default_swatches.clone().unwrap_or_else(designcraft_color::default_swatches)
+    }
+
     /// Drops the `document_defaults` entries that aren't new-document defaults or that the
-    /// settings refuse, so one bad entry in `prefs.json` loses only itself.
+    /// settings refuse and repairs `default_swatches`, so one bad entry in `prefs.json` loses only
+    /// itself.
     pub fn sanitize(&mut self) {
+        self.default_swatches = self.default_swatches.take().map(designcraft_doc::repaired_swatches);
         let factory = designcraft_doc::DocSettings::default();
         self.document_defaults.retain(|k, v| {
             let entry = serde_json::Map::from_iter([(k.clone(), v.clone())]);
@@ -785,6 +808,7 @@ impl Default for Prefs {
             typographers_quotes: true,
             polygon_sides: 6,
             star_inset: 0.0,
+            eyedropper: Default::default(),
             scale_strokes: true,
             dimensions_include_stroke: true,
             transformations_are_totals: true,
@@ -816,6 +840,7 @@ impl Default for Prefs {
             default_units: DefaultUnits::default(),
             paste_from_other_apps: PasteFrom::Formatted,
             document_defaults: serde_json::Map::new(),
+            default_swatches: None,
         }
     }
 }
@@ -884,6 +909,8 @@ pub struct Session {
     /// it needs from its document: a copy holding only the stories its anchored text frames show
     /// (and theirs) and the graphics the text and those stories place.
     pub text_clipboard: Option<clipboard::TextClip>,
+    /// Where the text copied last in this session came from.
+    pub(crate) text_origin: Option<clipboard::TextOrigin>,
     /// The last text copy, when it was exactly one table: other apps get the table as objects.
     pub(crate) copied_table: Option<clipboard::TableCopy>,
     /// The last copy, when it was whole rows or columns of a table (Table › Paste Before/After).
@@ -927,6 +954,8 @@ pub struct Session {
     /// its length or modified time changes.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) book_members: std::collections::HashMap<std::path::PathBuf, cmd::book::MemberInfo>,
+    /// The attributes the Eyedropper is loaded with.
+    pub(crate) eyedropper: cmd::eyedropper::Eyedropper,
     /// Content Collector conveyor: collected objects as snippets (name, bytes).
     pub conveyor: Vec<(String, Vec<u8>)>,
     /// New Document's Preview: the preview document's uid and the uid of the document that was
@@ -993,6 +1022,7 @@ impl Session {
             recovery_dir: None,
             recovery_owner: recovery::Owner::new(),
             text_clipboard: None,
+            text_origin: None,
             copied_table: None,
             copied_tracks: None,
             link_checks: Default::default(),
@@ -1008,6 +1038,7 @@ impl Session {
             text_drag: false,
             text_unit: None,
             typing_format: None,
+            eyedropper: Default::default(),
             line_end_caret: None,
             cell_focus: None,
             library: None,
@@ -1250,6 +1281,7 @@ impl Session {
             }
             self.sync_tool_doc();
             if self.docs.is_empty() {
+                self.empty_eyedropper();
                 // Retire this document generation's cache. In-flight render jobs may still
                 // own it, but must not repopulate the idle session's cache after closing.
                 self.cache = Arc::new(Cache::new());
@@ -1501,8 +1533,9 @@ impl Session {
             let named = if cmd::selection_reason(&e) { cmd::named_targets(spec, params) } else { None };
             let Some(ids) = named else { return Err(EngineError::Disabled(id.into(), e)) };
             let st = self.doc()?;
-            // Button commands also act on objects anchored in text; other handlers look up spreads only.
-            let anchored = id.starts_with("button.");
+            // Button commands and gradients also act on objects anchored in text; other handlers look
+            // up spreads only.
+            let anchored = id.starts_with("button.") || id == "object.gradient";
             if let Some(gone) = ids.iter().find(|i| st.doc.item(**i).is_none() && !(anchored && st.doc.anchored_item(**i).is_some())) {
                 return Err(EngineError::Disabled(id.into(), format!("no object with id {}", gone.0)));
             }

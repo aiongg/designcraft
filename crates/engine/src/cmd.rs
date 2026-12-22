@@ -26,10 +26,12 @@ pub use export::{
     pdf_presets,
 };
 pub mod export_batch;
+pub mod eyedropper;
 mod file;
 mod file_info;
 pub(crate) mod find;
 pub(crate) mod history;
+mod hit;
 pub(crate) use edit::spread_png;
 pub use edit::{ClipboardFormats, CopiedObjects, CopiedTable, copied_objects, copied_table};
 pub use find::same_find_domain;
@@ -61,6 +63,7 @@ pub(crate) use object::MAX_FRAME_COLUMNS;
 pub use object::text_frame_options_frames;
 mod overrides;
 mod package;
+pub mod paint;
 pub mod params;
 mod paste_image;
 mod paste_svg;
@@ -231,6 +234,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(interchange::specs());
         v.extend(export::specs());
         v.extend(export_batch::specs());
+        v.extend(eyedropper::specs());
         v.extend(presets::specs());
         v.extend(edit::specs());
         v.extend(history::specs());
@@ -239,6 +243,8 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(endnotes::specs());
         v.extend(editorial::specs());
         v.extend(object::specs());
+        v.extend(paint::specs());
+        v.extend(hit::specs());
         v.extend(anchors::specs());
         v.extend(wrap_path::specs());
         v.extend(articles::specs());
@@ -275,6 +281,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(thread::specs());
         v.extend(tabs::specs());
         v.extend(style::specs());
+        v.extend(style::swatch_list::specs());
         v.extend(prepress::specs());
         v.extend(trapping::specs());
         v.extend(trapping::assign::specs());

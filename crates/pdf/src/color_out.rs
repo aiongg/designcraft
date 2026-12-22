@@ -93,11 +93,13 @@ impl CmykConverter {
         &self.dest
     }
 
-    /// A vector colour as the destination prints it: RGB through the profiles; CMYK converted
-    /// or kept (see [`Self::cmyk_transform`]); grey keeps its value.
+    /// A vector colour as the destination prints it: RGB and Lab through the profiles; CMYK
+    /// converted or kept (see [`Self::cmyk_transform`]); grey keeps its value.
     pub(crate) fn color(&self, c: &Color) -> Color {
         let inks = match (*c, &self.cmyk) {
-            (Color::Rgb { .. }, _) => convert_one(&self.rgb, &self.source.display_rgb(c)),
+            // Not by way of RGB, which holds fewer colours than a press can print.
+            (Color::Lab { .. }, _) if self.dest.cmyk_icc_profile().is_some() => Some(self.dest.to_cmyk(c, self.dest.settings().intent)),
+            (Color::Rgb { .. } | Color::Lab { .. }, _) => convert_one(&self.rgb, &self.source.display_rgb(c)),
             (Color::Cmyk { c, m, y, k }, Some(t)) => convert_one(t, &[c, m, y, k].map(|v| v.clamp(0.0, 1.0))),
             _ => return *c,
         };
@@ -192,15 +194,26 @@ pub(crate) struct ColorOut<'a> {
     /// Output into sRGB: no plates, so [Registration] is a process colour.
     pub srgb: bool,
     pub to_cmyk: Option<&'a CmykConverter>,
+    /// A print document or a PDF/X file: Lab colours print in the document's CMYK. Otherwise they
+    /// are written as RGB.
+    pub print: bool,
     /// The document's colour context: CMYK goes to RGB through its CMYK profile.
     pub cms: &'a Cms,
 }
 
 impl ColorOut<'_> {
-    /// The colour as this export writes it (before PDF/A's CMYK → RGB).
+    /// The colour as this export writes it (before PDF/A's CMYK → RGB): never Lab.
     pub(crate) fn resolve(&self, c: &Color) -> Color {
-        match self.to_cmyk {
-            Some(conv) if !self.rgb_only => conv.color(c),
+        match (self.to_cmyk, c) {
+            (Some(conv), _) if !self.rgb_only => conv.color(c),
+            (_, Color::Lab { .. }) if self.print && !self.rgb_only => {
+                let [c, m, y, k] = self.cms.to_cmyk(c, self.cms.settings().intent);
+                Color::cmyk(c, m, y, k)
+            }
+            (_, Color::Lab { .. }) => {
+                let [r, g, b] = self.cms.display_rgb(c);
+                Color::rgb(r, g, b)
+            }
             _ => *c,
         }
     }

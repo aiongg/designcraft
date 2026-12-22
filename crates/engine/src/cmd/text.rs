@@ -17,16 +17,17 @@ mod opentype;
 mod story;
 
 use asian::{auto_tcy_cmd, grid_settings_cmd, kenten_cmd, ruby_cmd, shatai_cmd, warichu_cmd};
+pub(crate) use caret::{char_under, story_of, text_between, validated_story_of};
 use caret::{move_caret, para_bounds, place, release, select_around, select_at, sentence_bounds};
 pub use caret::{next_char, next_word, prev_char, prev_word};
-pub(crate) use caret::{story_of, validated_story_of};
 pub use edit::{PLACEHOLDER, quote_marks};
 use edit::{change_case, delete, delete_surrounding, fill_placeholder, insert};
 pub(crate) use edit::{curl_quotes, delete_selection};
+pub use format::format_ranges;
 pub(crate) use format::{
-    Target, TypingFormat, apply_char_attrs, drop_typing_char_style, effective_char_format, format_chars, format_paras, format_paras_with_options,
-    format_targets, format_targets_pub, justification_order_error, justification_rows_changed, justification_rows_named, rename_typing_char_style,
-    rename_typing_swatch, set_typing_char_style, validate_char_fill, validate_justification_order, validate_para_values,
+    Target, TypingFormat, apply_char_attrs, drop_typing_char_style, effective_char_format, forget_typing_swatch, format_chars, format_paras,
+    format_paras_with_options, format_targets, format_targets_pub, justification_order_error, justification_rows_changed, justification_rows_named,
+    rename_typing_char_style, rename_typing_swatch, set_typing_char_style, validate_char_fill, validate_justification_order, validate_para_values,
 };
 use format::{break_link, kern_pair, kern_step, leading_step, link_style, para_toggle, pick_up_format, step_size, swap_fill_stroke};
 use opentype::{open_type, open_type_features, set_features};
@@ -72,7 +73,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Apply Text Attributes (Eyedropper)",
             [],
             None,
-            "{frame, point} — the Eyedropper with text selected: the character and paragraph formatting (styles and overrides) of the text under the point go to the selected text",
+            "{frame, point, paragraphOnly?: bool (leaves the characters' formatting)} — the Eyedropper with text selected: the character and paragraph formatting (styles and overrides) of the text under the point go to the selected text",
             has_text,
             pick_up_format
         ),

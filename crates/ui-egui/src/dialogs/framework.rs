@@ -37,7 +37,7 @@ pub(crate) struct Form {
     /// `FooterSlot` (the Color Picker's column at the top right).
     pub(crate) button_place: ButtonPlace,
     /// Buttons after the extra ones that act and keep the dialog open: their labels (i18n keys) and the field each sets
-    /// to `true` for the form to act on in its next pass (the Color Picker's Add CMYK Swatch).
+    /// to `true` for the form to act on in its next pass (Eyedropper Options' Reset to Defaults).
     pub(crate) actions: &'static [(&'static str, &'static str)],
     /// What takes the keyboard focus when the dialog opens: the framework's default (the first text or number field)
     /// when `None`. `Initial::Keep` leaves it to the form's own widgets (the Color Picker focuses its hex digits).
@@ -69,6 +69,11 @@ impl Form {
 
     pub(crate) const fn extra(mut self, extra: &'static [(&'static str, &'static str)]) -> Self {
         self.extra = extra;
+        self
+    }
+
+    pub(crate) const fn actions(mut self, actions: &'static [(&'static str, &'static str)]) -> Self {
+        self.actions = actions;
         self
     }
 
@@ -279,6 +284,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         "textFrameOptions" => Some(super::frame_forms::TEXT_FRAME_OPTIONS),
         "fittingOptions" => Some(super::frame_forms::FITTING_OPTIONS),
         "polygonSettings" => Some(super::frame_forms::POLYGON_SETTINGS),
+        super::eyedropper_form::ID => Some(super::eyedropper_form::FORM),
         "qrCode" => Some(super::frame_forms::QR_CODE),
         "layerOptions" => Some(super::frame_forms::LAYER_OPTIONS),
         "pdfExport" => Some(super::export_forms::PDF_EXPORT),

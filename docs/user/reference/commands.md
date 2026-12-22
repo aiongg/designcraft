@@ -36,6 +36,7 @@ How to read an entry:
 - [document](#document)
 - [edit](#edit)
 - [endnote](#endnote)
+- [eyedropper](#eyedropper)
 - [file](#file)
 - [find](#find)
 - [flex](#flex)
@@ -598,7 +599,7 @@ How to read an entry:
 **Convert Color**
 
 ```text
-{color: {model: rgb, r, g, b} | {model: cmyk, c, m, y, k} | {model: gray, k}, to: rgb|cmyk|gray|lab} — through the document's colour spaces (the working spaces without a document)
+{color: a colour as object.color takes it, to: rgb|cmyk|gray|lab|hsb (default rgb)} → the colour; lab: {l, a, b, outOfGamut}, hsb: {h: 0–360, s, b: 0–1} — through the document's colour spaces (the working spaces without a document)
 ```
 
 ### `color.documentProfiles`
@@ -617,6 +618,14 @@ How to read an entry:
 {id?: selected image frame} → {from, colors: [up to five RGB hex colours]} — samples the source raster, ignoring transparent pixels; at most 16 million pixels
 ```
 
+### `color.gamut`
+
+**Check Printable Gamut**
+
+```text
+{color: a colour as object.color takes it} → {outOfGamut: bool, error: ΔE2000 between the colour and its best print, nearest: {model: cmyk, c, m, y, k}|null} — whether the document's CMYK (the working CMYK without a document) can print the colour, and the closest colour that prints; never out of gamut for CMYK and grey colours, or with colour management off
+```
+
 ### `color.loadProfile`
 
 **Load Profile…**
@@ -630,7 +639,7 @@ How to read an entry:
 **Sample Color (Eyedropper)**
 
 ```text
-{at: [x,y] (spread coords), spread?, target?: fill|stroke, ids?, matchFrom?: id} → {color: "#rrggbb", swatch, from: image id} — the Eyedropper on a placed image: the colour the page shows at the point as the canvas draws it in Normal view (an unnamed colour; Preview mode and Proof Colors are not followed, so non-printing objects over the image are sampled too) fills the selected text, else the selected objects. With no opaque image pixel there, `matchFrom` gives the object whose attributes apply instead (object.matchAttributes)
+{at: [x,y] (spread coords), spread?, target?: fill|stroke, ids?, matchFrom?: id} → {color: "#rrggbb", swatch, from: graphic id} — the Eyedropper on a placed graphic (raster image, SVG or PDF): the colour the page shows at the point as the canvas draws it in Normal view (an unnamed colour; Preview mode and Proof Colors are not followed, so non-printing objects over the graphic are sampled too) fills the selected text, else the selected objects. With no opaque graphic pixel there, `matchFrom` gives the object whose attributes apply instead (object.matchAttributes)
 ```
 
 ### `color.settings`
@@ -1111,6 +1120,48 @@ How to read an entry:
 
 ```text
 {style?: arabic|upperRoman|lowerRoman|upperLetters|lowerLetters|kanji, startAt?, prefix?, suffix?, heading?, headingStyle?, paraStyle?, separator?} → the options
+```
+
+## eyedropper
+
+### `eyedropper.apply`
+
+**Eyedropper**
+
+```text
+{to?: id | [ids] | {frame, point} (the paragraph there) | {frame, point, end, endFrame?} (the text between two points) | {at, spread?, id} (as id), target?: fill|stroke (the colour `shift` means, default fill), shift?: bool (only that colour, or of type attributes only the paragraph's), onSource?: pickUp (on the very object or text the attributes came from: load it again and apply it to the selection)} → {applied: n} — gives the loaded attributes to `to`, which becomes the selection, or without `to` to the selection
+```
+
+### `eyedropper.clear`
+
+**Empty the Eyedropper**
+
+```text
+{} — empties the Eyedropper
+```
+
+### `eyedropper.pickUp`
+
+**Load Eyedropper**
+
+```text
+{from?: id | {frame, point} (the text there) | {at: [x,y] (spread coords), spread?, id?} (the colour of the placed graphic there, with the attributes of its frame; where none shows, the attributes of object `id`), doc?: index of the open document `from` is in, target?: fill|stroke (which colour `shift` and a sampled colour mean, default fill), shift?: bool (only that colour, or of text only the paragraph attributes), apply?: bool (to the selection; with nothing selected, to new objects; default: when the Eyedropper is empty)} → {loaded: {object, text, colour}, applied: n} — loads the Eyedropper with the attributes chosen in tool.eyedropperSettings; without `from`, those of the selected object or the start of the selected text, applied to nothing
+```
+
+### `eyedropper.selectText`
+
+**Select Text**
+
+```text
+{frame, point, end, endFrame?} — selects the text between two points, as a drag with the loaded Eyedropper does; with the points in different stories the selection stays
+```
+
+### `eyedropper.state`
+
+**Eyedropper State**
+
+```text
+{} → {loaded: bool, source: {doc: index of the open document (null once closed), kind: object|text|graphic}, object: [attribute], text: [attribute], colour: fill|stroke|null (loaded with only that colour)}
 ```
 
 ## file
@@ -2774,7 +2825,7 @@ How to read an entry:
 **Apply Color**
 
 ```text
-{color: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, r,g,b|c,m,y,k|k}(0..1), target?: fill|stroke, text?: bool, cells?: bool, edges? (as table.setCell stroke edges), ids?} — an unnamed colour (not in the Swatches panel until Add to Swatches) on the selection (with nothing selected, the colour of new shapes); `text`: on the selected text, or the text of the selected frames (Formatting Affects Text); `cells`: with table cells selected, the cells' fill (target fill) or the chosen edges' stroke colour
+{color: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, r,g,b|c,m,y,k|k}(0..1)|{model: lab, l: 0–100, a, b: -128–127}|{model: hsb, h: 0–360, s, b: 0–1}, target?: fill|stroke, text?: bool, cells?: bool, edges? (as table.setCell stroke edges), ids?} — an unnamed colour (not in the Swatches panel until Add to Swatches) on the selection (with nothing selected, the colour of new shapes); `text`: on the selected text, or the text of the selected frames (Formatting Affects Text); `cells`: with table cells selected, the cells' fill (target fill) or the chosen edges' stroke colour
 ```
 
 ### `object.content`
@@ -2998,7 +3049,7 @@ How to read an entry:
 **Apply Attributes (Eyedropper)**
 
 ```text
-{from: id, ids?, target?: fill|stroke} — copy fill, stroke, corners, opacity, effects, wrap; with text selected, no ids or id and no objects selected, the text takes from's fill colour (its stroke colour with target stroke)
+{from: id, ids?, target?: fill|stroke} — copy fill, stroke, corners, opacity, blend mode and effects; with text selected, no ids or id and no objects selected, the text takes from's fill colour (its stroke colour with target stroke)
 ```
 
 ### `object.opacity`
@@ -4318,7 +4369,7 @@ How to read an entry:
 **New Color Swatch…**
 
 ```text
-{name?, color: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1), spot?: bool} | {name? ("New Gradient Swatch"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: a colour swatch's name | color?, opacity?: 0–100, midpoint?: 13–87}]}} → {name}
+{name?, color: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1)|{model: lab|hsb, …} (as object.color), spot?: bool} | {name? ("New Gradient Swatch"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: a colour swatch's name | color?, opacity?: 0–100, midpoint?: 13–87}]}} → {name}
 ```
 
 ### `swatch.delete`
@@ -4366,7 +4417,7 @@ How to read an entry:
 **Swatch Options…**
 
 ```text
-{name, to?: new name, nameWithValue?: bool, color?: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b]|{gray}(0..100), spot?: bool, tint?: 0–1 (tint swatches), base?: colour swatch (tint swatches)} → {name} — every use follows a rename; [None], [Registration], [Black] and [Paper] keep their names
+{name, to?: new name, nameWithValue?: bool, color?: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b]|{gray}(0..100)|{model: …} (as object.color), spot?: bool, tint?: 0–1 (tint swatches), base?: colour swatch (tint swatches)} → {name} — every use follows a rename; [None], [Registration], [Black] and [Paper] keep their names
 ```
 
 ### `swatch.renameColorGroup`
@@ -5073,6 +5124,14 @@ How to read an entry:
 
 ## tool
 
+### `tool.eyedropperSettings`
+
+**Eyedropper Options…**
+
+```text
+{set?: {<attribute>: bool}, reset?: true} → {<attribute>: bool} — which attributes the Eyedropper copies: fill.color, stroke.weight, character.font, paragraph.tabs, object.dropShadow… (the result lists all of them); `reset` puts back the defaults first
+```
+
 ### `tool.list`
 
 **List Tools**
@@ -5386,7 +5445,7 @@ How to read an entry:
 **Apply Text Attributes (Eyedropper)**
 
 ```text
-{frame, point} — the Eyedropper with text selected: the character and paragraph formatting (styles and overrides) of the text under the point go to the selected text
+{frame, point, paragraphOnly?: bool (leaves the characters' formatting)} — the Eyedropper with text selected: the character and paragraph formatting (styles and overrides) of the text under the point go to the selected text
 ```
 
 ### `type.romanWordBreak`

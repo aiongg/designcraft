@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use designcraft_color::Color;
 use designcraft_color::cms::{self, ColorSettings, DocProfile, DocProfiles, Intent, Policy, ProfileKind};
 use designcraft_doc::{Asset, AssetId};
 use serde_json::{Value, json};
@@ -217,6 +218,19 @@ fn convert_param(v: Option<&Value>) -> Result<crate::colormgmt::Models> {
     }
 }
 
+/// The `color` parameter, in any form the commands take a colour.
+fn color_param(p: &Value, id: &str) -> Result<Color> {
+    let c = p.get("color").ok_or_else(|| bad(id, "missing or bad color"))?;
+    super::style::read_color(c).map_err(|e| bad(id, e))
+}
+
+/// The colour context of the document shown: its own profiles and solid colour intent apply.
+/// Without a document, the working spaces: `cms::active` may still be another session's tagged
+/// document.
+fn context(s: &Session) -> Arc<cms::Cms> {
+    s.active().map_or_else(|| cms::for_document(&DocProfiles::default()), |st| cms::for_document(&st.doc.color_profiles))
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(
@@ -260,11 +274,9 @@ pub fn specs() -> Vec<CommandSpec> {
                 Err(bad("color.loadProfile", "no file system on the web"))
             }
         }),
-        cmd!(query "color.convert", "Convert Color", [], None, "{color: {model: rgb, r, g, b} | {model: cmyk, c, m, y, k} | {model: gray, k}, to: rgb|cmyk|gray|lab} — through the document's colour spaces (the working spaces without a document)", always, |s, p| {
-            let c: designcraft_color::Color = serde_json::from_value(p.get("color").cloned().unwrap_or_default()).map_err(|e| bad("color.convert", e.to_string()))?;
-            // The document's own profiles and solid colour intent apply. Without a document, the
-            // working spaces: `cms::active` may still be another session's tagged document.
-            let a = s.active().map_or_else(|| cms::for_document(&DocProfiles::default()), |st| cms::for_document(&st.doc.color_profiles));
+        cmd!(query "color.convert", "Convert Color", [], None, "{color: a colour as object.color takes it, to: rgb|cmyk|gray|lab|hsb (default rgb)} → the colour; lab: {l, a, b, outOfGamut}, hsb: {h: 0–360, s, b: 0–1} — through the document's colour spaces (the working spaces without a document)", always, |s, p| {
+            let c = color_param(p, "color.convert")?;
+            let a = context(s);
             let intent = a.settings().intent;
             Ok(match str_param(p, "to").unwrap_or("rgb") {
                 "lab" => {
@@ -273,8 +285,21 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 "cmyk" => json!(a.convert(&c, cms::Model::Cmyk, intent)),
                 "gray" => json!(a.convert(&c, cms::Model::Gray, intent)),
+                "hsb" => {
+                    // Of the document's own RGB numbers, which an HSB colour is stored as.
+                    let [h, s, b] = match a.convert(&c, cms::Model::Rgb, intent) {
+                        Color::Rgb { r, g, b } => Color::hsb_of([r, g, b]),
+                        other => other.to_hsb(),
+                    };
+                    json!({"h": h, "s": s, "b": b})
+                }
                 _ => json!(a.convert(&c, cms::Model::Rgb, intent)),
             })
+        }),
+        cmd!(query "color.gamut", "Check Printable Gamut", [], None, "{color: a colour as object.color takes it} → {outOfGamut: bool, error: ΔE2000 between the colour and its best print, nearest: {model: cmyk, c, m, y, k}|null} — whether the document's CMYK (the working CMYK without a document) can print the colour, and the closest colour that prints; never out of gamut for CMYK and grey colours, or with colour management off", always, |s, p| {
+            let c = color_param(p, "color.gamut")?;
+            let g = context(s).gamut(&c);
+            Ok(json!({"outOfGamut": g.nearest.is_some(), "error": g.error, "nearest": g.nearest}))
         }),
     ]
 }

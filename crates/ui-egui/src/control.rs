@@ -686,6 +686,7 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
                     d.fields.insert("doc".into(), crate::object_style_dialog::document_key(app));
                     d
                 }
+                crate::dialogs::eyedropper_form::ID => crate::dialogs::eyedropper_form::dialog(app, fields),
                 "preferences" => crate::dialogs::preferences_dialog(app, fields),
                 _ => crate::dialogs::Dialog::new(id, fields),
             };

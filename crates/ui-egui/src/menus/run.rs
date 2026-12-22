@@ -612,6 +612,15 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.ui.dialog = Some(crate::dialogs::Dialog::new("userDictionary", json!({"word": ""})));
             Ok(Value::Null)
         }
+        "app.eyedropperOptions" => {
+            app.ui.dialog = Some(crate::dialogs::eyedropper_form::dialog(app, json!({})));
+            Ok(Value::Null)
+        }
+        // The Eyedropper's clicks for the keyboard, on what is selected.
+        "app.eyedropperPickUp" | "app.eyedropperApply" => {
+            let target = if app.ui.stroke_front { "stroke" } else { "fill" };
+            app.run(if id == "app.eyedropperPickUp" { "eyedropper.pickUp" } else { "eyedropper.apply" }, json!({"target": target}))
+        }
         "app.qrCode" => {
             app.ui.dialog = Some(crate::dialogs::Dialog::new("qrCode", json!({})));
             Ok(Value::Null)
@@ -1515,6 +1524,11 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
 /// One slice of the UI commands: `None` if `id` isn't one of them.
 fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, String>> {
     Some(match id {
+        "app.colorEntryMode" => crate::panels::swatches::set_mode(app, p.get("mode").and_then(Value::as_str)),
+        "app.colorSlidersTandem" => {
+            app.ui.color_sliders_tandem = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.color_sliders_tandem);
+            Ok(json!({"on": app.ui.color_sliders_tandem}))
+        }
         "app.formattingAffectsText" => {
             app.ui.formatting_affects_text = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.formatting_affects_text);
             Ok(json!({"on": app.ui.formatting_affects_text}))

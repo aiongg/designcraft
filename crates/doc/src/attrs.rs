@@ -83,6 +83,11 @@ macro_rules! attr_set {
                 $( if let Some(v) = &self.$field { if *v != base.$field { out.$field = Some(v.clone()); } } )*
                 out
             }
+            /// Drop the fields whose flag in `keep` is off; `keep` follows the order of [`Self::all_keys`].
+            pub fn retain_fields(&mut self, keep: &[bool]) {
+                let mut keep = keep.iter();
+                $( if !keep.next().copied().unwrap_or(false) { self.$field = None; } )*
+            }
             /// Names of every attribute.
             pub fn all_keys() -> &'static [&'static str] {
                 &[ $( stringify!($field), )* ]
