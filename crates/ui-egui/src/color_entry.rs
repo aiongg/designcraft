@@ -254,7 +254,7 @@ impl Drag {
 /// What a [`ColorEntry`] shows.
 #[derive(Clone, Copy)]
 pub(crate) struct EntryOptions {
-    /// The modes offered, in the combo's order.
+    /// The modes offered, in the combo's order; none leaves the combo out, for a host with one of its own.
     pub(crate) modes: &'static [EntryMode],
     /// A hex field in RGB mode.
     pub(crate) hex: bool,
@@ -375,7 +375,8 @@ impl ColorEntry<'_> {
     pub(crate) fn show(self, ui: &mut Ui) -> EntryOutput {
         let Self { color, mode, options, target, lang, .. } = self;
         let salt = options.id_salt;
-        let mut out = EntryOutput { mode_changed: mode_select(ui, lang, salt, options.modes, mode), ..Default::default() };
+        let mode_changed = if options.modes.is_empty() { None } else { mode_select(ui, lang, salt, options.modes, mode) };
+        let mut out = EntryOutput { mode_changed, ..Default::default() };
         let values = self.shown_values(ui);
         let mut entered = self.sliders(ui, values, &mut out);
         if options.hex && mode == EntryMode::Rgb {
