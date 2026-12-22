@@ -267,6 +267,7 @@ pub(super) fn parent_options(s: &mut crate::Session, p: &Value) -> Result<Value>
     if new != info && parent_label_taken(d, &new.label(), Some(pi)) {
         return Err(bad(CMD, format!("a parent named {} exists", new.label())));
     }
+    let mut rules = crate::cmd::liquid::Adaptation::new(s.prefs.scale_strokes);
     s.edit(|d, sel| {
         if let Some(cur) = d.parents.get_mut(pi).map(std::sync::Arc::make_mut).and_then(|x| x.parent.as_mut()) {
             *cur = new;
@@ -310,7 +311,8 @@ pub(super) fn parent_options(s: &mut crate::Session, p: &Value) -> Result<Value>
                 let Some(pg) = d.parents.get(pi).and_then(|x| x.pages.get(qi)) else { continue };
                 let size = to(pg);
                 if size.0.is_some() || size.1.is_some() {
-                    super::pages::resize_spread_page_of(d, sr, qi, size, 0, &item_pages, before.as_ref());
+                    let mut follow = super::pages::Follow { before: before.as_ref(), rules: &mut rules };
+                    super::pages::resize_spread_page_of(d, sr, qi, size, 0, &item_pages, &mut follow);
                     resized = true;
                 }
             }
@@ -320,7 +322,7 @@ pub(super) fn parent_options(s: &mut crate::Session, p: &Value) -> Result<Value>
                 adjusted = before.map(|b| adjust_layout(CMD, d, &b, &opts)).transpose()?;
             }
         }
-        Ok(with_report(out, mode, adjusted))
+        Ok(with_report(super::with_adapted(out, rules.finish(d)), mode, adjusted))
     })
 }
 
@@ -355,13 +357,16 @@ pub(super) fn parent_page_size(s: &mut crate::Session, p: &Value) -> Result<Valu
         Some(v) => v.as_u64().filter(|n| *n <= 8).ok_or_else(|| bad(ID, "anchor: 0–8"))? as usize,
     };
     let mode = adjust_mode(ID, p, &s.doc()?.doc)?;
+    let mut rules = crate::cmd::liquid::Adaptation::new(s.prefs.scale_strokes);
     s.edit(|d, _| {
         let before = (mode != AdjustMode::Off).then(|| LayoutSnapshot::take(d, mode));
-        super::pages::resize_spread_page(d, designcraft_doc::SpreadRef::Parent(si), pi, (w, h), anchor, &Default::default(), before.as_ref());
+        let mut follow = super::pages::Follow { before: before.as_ref(), rules: &mut rules };
+        super::pages::resize_spread_page(d, designcraft_doc::SpreadRef::Parent(si), pi, (w, h), anchor, &Default::default(), &mut follow);
         d.sync_parent_margins();
         let opts = AdjustOptions::from(&d.settings.layout_adjustment);
         let adjusted = before.map(|b| adjust_layout(ID, d, &b, &opts)).transpose()?;
-        Ok(with_report(json!({"parent": d.parents[si].id.0, "page": pi}), mode, adjusted))
+        let adapted = rules.finish(d);
+        Ok(with_report(super::with_adapted(json!({"parent": d.parents[si].id.0, "page": pi}), adapted), mode, adjusted))
     })
 }
 

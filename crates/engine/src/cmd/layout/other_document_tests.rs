@@ -165,7 +165,7 @@ fn a_wider_page_keeps_its_neighbours_objects_on_their_page() {
     let mut s = Session::new();
     s.execute("file.new", &json!({"pages": 2, "facingPages": false})).unwrap();
     s.edit(|d, _| {
-        crate::cmd::layout::resize_pages(d, &[2], Some(792.0), None);
+        crate::cmd::layout::resize_pages(d, &[2], Some(792.0), None, &mut crate::cmd::liquid::Adaptation::new(true));
         Ok(())
     })
     .unwrap();

@@ -1,6 +1,7 @@
 use super::adjust::{AdjustMode, AdjustOptions, LayoutSnapshot, adjust_layout, adjust_mode, with_report};
 use super::margins::set_page_width;
 use super::{Result, Value, bad, json, str_param};
+use crate::cmd::liquid::{Adaptation, Adapted};
 
 #[allow(dead_code)]
 fn _r(_: Result<()>) {}
@@ -29,13 +30,14 @@ pub(super) fn page_size(s: &mut crate::Session, p: &Value) -> Result<Value> {
         Some(v) => v.as_u64().filter(|a| *a <= 8).ok_or_else(|| bad(ID, "`anchor`: 0–8"))? as usize,
     };
     let mode = adjust_mode(ID, p, &s.doc()?.doc)?;
+    let mut rules = Adaptation::new(s.prefs.scale_strokes);
     s.edit(|d, _| {
         let before = (mode != AdjustMode::Off).then(|| LayoutSnapshot::take(d, mode));
         let owners = d.page_owners();
-        resize_pages_from(d, &owners, &pages, (w, h), anchor, before.as_ref());
+        resize_pages_from(d, &owners, &pages, (w, h), anchor, &mut Follow { before: before.as_ref(), rules: &mut rules });
         let opts = AdjustOptions::from(&d.settings.layout_adjustment);
         let adjusted = before.map(|b| adjust_layout(ID, d, &b, &opts)).transpose()?;
-        Ok(with_report(json!({"pages": pages.len()}), mode, adjusted))
+        Ok(with_report(with_adapted(json!({"pages": pages.len()}), rules.finish(d)), mode, adjusted))
     })
 }
 
@@ -59,11 +61,27 @@ pub(super) fn page_options(s: &mut crate::Session, p: &Value) -> Result<Value> {
     })
 }
 
+/// What moves the objects of the pages a command resizes: an adjustment, or else each page's rule.
+pub(super) struct Follow<'a> {
+    /// The layout from before the command, when it adjusts the layout: [`adjust_layout`] then moves the objects of the
+    /// pages this adjusts.
+    pub before: Option<&'a LayoutSnapshot>,
+    pub rules: &'a mut Adaptation,
+}
+
+/// A command's result with what the page rules did as `adapted`, when one ran.
+pub(crate) fn with_adapted(result: Value, adapted: Option<Adapted>) -> Value {
+    let Some(adapted) = adapted else { return result };
+    let mut out = if result.is_object() { result } else { json!({}) };
+    out["adapted"] = json!(adapted);
+    out
+}
+
 /// Give `pages` (1-based) their own size. Objects stay on their page; pages with a liquid rule
 /// re-flow their objects by it.
-pub(crate) fn resize_pages(d: &mut designcraft_doc::Document, pages: &[usize], w: Option<f64>, h: Option<f64>) {
+pub(crate) fn resize_pages(d: &mut designcraft_doc::Document, pages: &[usize], w: Option<f64>, h: Option<f64>, rules: &mut Adaptation) {
     let owners = d.page_owners();
-    resize_pages_owned(d, &owners, pages, w, h);
+    resize_pages_owned(d, &owners, pages, (w, h), rules);
 }
 
 /// [`resize_pages`] as a step of a command, with the objects' pages before it.
@@ -71,22 +89,22 @@ pub(crate) fn resize_pages_owned(
     d: &mut designcraft_doc::Document,
     owners: &designcraft_doc::PageOwners,
     pages: &[usize],
-    w: Option<f64>,
-    h: Option<f64>,
+    size: NewSize,
+    rules: &mut Adaptation,
 ) {
-    resize_pages_from(d, owners, pages, (w, h), 0, None);
+    resize_pages_from(d, owners, pages, size, 0, &mut Follow { before: None, rules });
 }
 
 /// [`resize_pages`] keeping reference point `anchor` (0–8, row-major from the top-left) in place:
-/// the page grows away from it, so objects keep their place relative to it. The pages `before`
-/// adjusts are only resized: [`adjust_layout`] then moves their objects.
+/// the page grows away from it, so objects keep their place relative to it. The pages an
+/// adjustment places are only resized.
 fn resize_pages_from(
     d: &mut designcraft_doc::Document,
     owners: &designcraft_doc::PageOwners,
     pages: &[usize],
     (w, h): NewSize,
     anchor: usize,
-    before: Option<&LayoutSnapshot>,
+    follow: &mut Follow<'_>,
 ) {
     let size = (w.map(|v| v.max(1.0)), h.map(|v| v.max(1.0)));
     let locs: Vec<(usize, usize)> = pages.iter().filter_map(|page| page.checked_sub(1).and_then(|i| d.page_loc(i))).collect();
@@ -95,14 +113,14 @@ fn resize_pages_from(
         let sr = designcraft_doc::SpreadRef::Doc(si);
         let item_pages = by_spread.entry(si).or_insert_with(|| {
             let to = |k: usize, _: &designcraft_doc::Page| if locs.contains(&(si, k)) { size } else { (None, None) };
-            ItemPages::new(d, sr, owners, anchor, &to, before)
+            ItemPages::new(d, sr, owners, anchor, &to, follow.before)
         });
-        resize_spread_page_of(d, sr, pi, size, anchor, item_pages, before);
+        resize_spread_page_of(d, sr, pi, size, anchor, item_pages, follow);
     }
 }
 
 /// A width and height to give a page; none keeps the page's.
-type NewSize = (Option<f64>, Option<f64>);
+pub(crate) type NewSize = (Option<f64>, Option<f64>);
 
 /// The pages the top-level objects of a spread go by while pages of it change size, decided before
 /// any does and listed in the objects' order. None for the pasteboard objects an adjustment leaves
@@ -156,24 +174,24 @@ pub(super) fn resize_spread_page(
     size: NewSize,
     anchor: usize,
     owners: &designcraft_doc::PageOwners,
-    before: Option<&LayoutSnapshot>,
+    follow: &mut Follow<'_>,
 ) {
     let to = |k: usize, _: &designcraft_doc::Page| if k == pi { size } else { (None, None) };
-    let item_pages = ItemPages::new(d, sr, owners, anchor, &to, before);
-    resize_spread_page_of(d, sr, pi, size, anchor, &item_pages, before);
+    let item_pages = ItemPages::new(d, sr, owners, anchor, &to, follow.before);
+    resize_spread_page_of(d, sr, pi, size, anchor, &item_pages, follow);
 }
 
 /// Give every page of a spread the size `w` × `h`, laid out from x = 0. Objects and guides keep
-/// their distance from their page's left edge, except those `before` adjusts or a page rule moves.
+/// their distance from their page's left edge, except those `follow` moves.
 pub(super) fn resize_spread_pages(
     d: &mut designcraft_doc::Document,
     sr: designcraft_doc::SpreadRef,
     w: Option<f64>,
     h: Option<f64>,
     owners: &designcraft_doc::PageOwners,
-    before: Option<&LayoutSnapshot>,
+    follow: &mut Follow<'_>,
 ) {
-    let item_pages = ItemPages::new(d, sr, owners, 0, &|_, _| (w, h), before);
+    let item_pages = ItemPages::new(d, sr, owners, 0, &|_, _| (w, h), follow.before);
     let Some(sp) = d.spread_mut(sr) else { return };
     let old: Vec<(designcraft_doc::PageId, designcraft_geom::Rect)> = sp.pages.iter().map(|pg| (pg.id, pg.bounds())).collect();
     for pg in &mut sp.pages {
@@ -194,8 +212,8 @@ pub(super) fn resize_spread_pages(
         }
     }
     for (pi, ((id, old), by)) in old.into_iter().zip(shifts).enumerate() {
-        if !before.is_some_and(|b| b.adjusts(id)) {
-            crate::cmd::liquid::apply_with_owners(d, sr, pi, old + by, &item_pages.on);
+        if !follow.before.is_some_and(|b| b.adjusts(id)) {
+            follow.rules.run(d, sr, pi, old + by, &item_pages.on);
         }
     }
 }
@@ -208,10 +226,10 @@ pub(super) fn resize_spread_page_of(
     (w, h): NewSize,
     anchor: usize,
     item_pages: &ItemPages,
-    before: Option<&LayoutSnapshot>,
+    follow: &mut Follow<'_>,
 ) {
     let page = d.spread(sr).and_then(|sp| sp.pages.get(pi)).map(|pg| pg.id);
-    let adjusted = before.zip(page).is_some_and(|(b, id)| b.adjusts(id));
+    let adjusted = follow.before.zip(page).is_some_and(|(b, id)| b.adjusts(id));
     // An adjustment places the objects by the page's lines, whichever point stays put.
     let anchor = if adjusted { 0 } else { anchor };
     let (fx, fy) = ((anchor % 3) as f64 / 2.0, (anchor / 3).min(2) as f64 / 2.0);
@@ -270,7 +288,7 @@ pub(super) fn resize_spread_page_of(
     }
     // Liquid rules: objects were carried along with the page's left edge (and the anchor).
     let moved = old_bounds + designcraft_geom::Vec2::new(new.get(pi).copied().unwrap_or(0.0) - old.get(pi).copied().unwrap_or(0.0), 0.0) + shift;
-    crate::cmd::liquid::apply_with_owners(d, sr, pi, moved, &item_pages.on);
+    follow.rules.run(d, sr, pi, moved, &item_pages.on);
 }
 
 /// File › Document Setup values.
