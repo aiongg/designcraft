@@ -180,6 +180,7 @@ fn two_frames_one_hidden(lay_out_hidden: bool) -> (Session, u64, u64) {
     let (shown, hidden) = (frame(0), frame(1));
     s.execute("layout.spreadVisibility", &json!({"spreads": [1], "hidden": true})).unwrap();
     s.execute("edit.deselectAll", &json!({})).unwrap();
+    s.windowed = true;
     s.doc_mut().unwrap().lay_out_hidden = lay_out_hidden;
     (s, shown, hidden)
 }
@@ -199,10 +200,13 @@ fn select_all_leaves_out_hidden_spreads_the_view_does_not_show() {
 }
 
 #[test]
-fn select_all_reaches_hidden_spreads_the_view_shows() {
-    let (mut s, ..) = two_frames_one_hidden(true);
-    s.execute("edit.selectAll", &json!({})).unwrap();
-    assert_eq!(s.doc().unwrap().selection.items.len(), 2);
+fn select_all_reaches_hidden_spreads_the_view_shows_and_all_without_a_window() {
+    for windowed in [true, false] {
+        let (mut s, ..) = two_frames_one_hidden(windowed);
+        s.windowed = windowed;
+        s.execute("edit.selectAll", &json!({})).unwrap();
+        assert_eq!(s.doc().unwrap().selection.items.len(), 2, "windowed {windowed}");
+    }
 }
 
 /// Before the first page of a spread that doesn't shuffle is a place in it; the start of the
