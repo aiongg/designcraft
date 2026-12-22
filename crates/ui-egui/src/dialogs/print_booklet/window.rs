@@ -227,7 +227,14 @@ fn booklet(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, mut d: Dialo
                     open_settings(app, d);
                 }
             }
-            Some(Request::DefinePresets) => presets::define(app),
+            Some(Request::DefinePresets) => {
+                let chosen = app.ui.dialog.as_ref().filter(|d| d.s("settingsFrom") == "preset").map(|d| d.s("preset"));
+                if let Err(why) = presets::define(app, &chosen.unwrap_or_default())
+                    && let Some(d) = app.ui.dialog.take()
+                {
+                    let _ = super::refuse(app, d, why);
+                }
+            }
             Some(Request::Refresh) => {
                 if let Some(d) = app.ui.dialog.as_mut() {
                     d.print_printers.refresh();

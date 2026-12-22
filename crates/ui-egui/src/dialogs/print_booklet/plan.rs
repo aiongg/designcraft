@@ -4,9 +4,9 @@
 use designcraft_engine::EngineError;
 use designcraft_engine::cmd::booklet_range_refusal;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use super::{DOCUMENT_CHANGED, PrintSettings, document, params, print_settings, prints, setup};
+use super::{DOCUMENT_CHANGED, PrintSettings, Sources, document, named_preset, params, print_settings, prints, settings_of, setup};
 use crate::DesignApp;
 use crate::dialogs::{Dialog, print_dialog::plain, typed_page_numbering};
 use crate::i18n::tr;
@@ -118,6 +118,8 @@ struct Query {
     params: Value,
     /// The parameters of the job, when the booklet is to be printed.
     job: Option<Value>,
+    /// The print settings: a preset may change under its name.
+    settings: PrintSettings,
 }
 
 /// What the draft stands for now.
@@ -157,6 +159,8 @@ struct Answer {
 #[derive(Debug, Default)]
 pub(super) struct State {
     stored: Option<((u64, u64, u64), print_settings::Stored)>,
+    /// The preset named last, as it is kept and as a booklet can use it.
+    preset: Option<(Map<String, Value>, print_settings::Stored)>,
     /// What the answer is for.
     settled: Option<Wanted>,
     answer: Answer,
@@ -216,8 +220,16 @@ impl State {
 
     /// The print settings the draft asks for.
     pub(super) fn print_settings(&mut self, app: &mut DesignApp, d: &Dialog) -> PrintSettings {
-        let stored = self.stored(app);
-        super::settings_of(app, d, &stored)
+        let document = self.stored(app);
+        let preset = named_preset(app, d).map(|preset| match &self.preset {
+            Some((kept, usable)) if *kept == preset => usable.clone(),
+            _ => {
+                let usable = print_settings::of_preset(app, &preset);
+                self.preset = Some((preset, usable.clone()));
+                usable
+            }
+        });
+        settings_of(app, d, &Sources { document, preset })
     }
 
     fn wanted(&mut self, app: &mut DesignApp, d: &Dialog) -> Wanted {
@@ -231,7 +243,7 @@ impl State {
         }
         let settings = self.print_settings(app, d);
         let job = prints(d).then(|| params(app, d, &settings, true));
-        Wanted::Plan(Box::new(Query { doc, params: params(app, d, &settings, false), job }))
+        Wanted::Plan(Box::new(Query { doc, params: params(app, d, &settings, false), job, settings }))
     }
 
     /// Plans the draft when it changed and has stayed as it is for [`PAUSE`]; the first one at once. Returns whether there is a
@@ -304,9 +316,8 @@ impl State {
                     self.answer.fields.push((field.to_owned(), conflict.message.clone()));
                 }
                 self.made += 1;
-                let settings = self.print_settings(app, d);
                 self.answer.planned = true;
-                self.planned = Some(Planned { plan, settings, number: self.made });
+                self.planned = Some(Planned { plan, settings: query.settings.clone(), number: self.made });
             }
             Err(why) => self.answer.refusal = Some(why),
         }

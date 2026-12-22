@@ -371,8 +371,26 @@ struct PrintSettings {
     notes: Vec<(plan::Level, String)>,
 }
 
-/// The print settings the draft asks for; `stored` are the document's.
-fn settings_of(app: &DesignApp, d: &Dialog, stored: &print_settings::Stored) -> PrintSettings {
+/// What the print settings can be taken from.
+#[derive(Clone, Debug, Default)]
+struct Sources {
+    document: print_settings::Stored,
+    /// The preset the draft names; `None` without it.
+    preset: Option<print_settings::Stored>,
+}
+
+/// The settings of the preset the draft names, when it asks for one.
+fn named_preset(app: &DesignApp, d: &Dialog) -> Option<Map<String, Value>> {
+    if d.s("settingsFrom") == "preset" { presets::settings(app, &d.s("preset")) } else { None }
+}
+
+fn sources(app: &mut DesignApp, d: &Dialog) -> Sources {
+    let preset = named_preset(app, d).map(|preset| print_settings::of_preset(app, &preset));
+    Sources { document: print_settings::stored(app), preset }
+}
+
+/// The print settings the draft asks for.
+fn settings_of(app: &DesignApp, d: &Dialog, sources: &Sources) -> PrintSettings {
     let lang = app.ui.language.as_str();
     match d.s("settingsFrom").as_str() {
         CUSTOM => {
@@ -381,34 +399,36 @@ fn settings_of(app: &DesignApp, d: &Dialog, stored: &print_settings::Stored) -> 
         }
         "preset" => {
             let name = d.s("preset");
-            match presets::settings(app, &name) {
-                Some(settings) => PrintSettings {
-                    params: Map::from_iter([("preset".to_owned(), json!(name))]),
-                    settings: booklet_settings(&settings),
-                    notes: Vec::new(),
-                },
-                None => {
-                    let why = tr(lang, "There is no print preset named {name}. Choose another one.").replace("{name}", &name);
-                    PrintSettings { notes: vec![(plan::Level::Error, why)], ..PrintSettings::default() }
-                }
-            }
+            let Some(preset) = &sources.preset else {
+                let why = tr(lang, "There is no print preset named {name}. Choose another one.").replace("{name}", &name);
+                return PrintSettings { notes: vec![(plan::Level::Error, why)], ..PrintSettings::default() };
+            };
+            let said = ["Some settings of the preset could not be used here: {message}", "Settings of the preset a booklet has no use for: {names}"];
+            taken(lang, ("preset", json!(name)), preset, said)
         }
-        _ if stored.refused.is_empty() => PrintSettings {
-            params: Map::from_iter([("useDocumentSettings".to_owned(), json!(true))]),
-            settings: stored.settings.clone(),
-            notes: Vec::new(),
-        },
-        // `useDocumentSettings` would refuse them all for the ones this build can't use.
         _ => {
-            let said = "Some saved print settings could not be used here. They stay saved with the document: {message}";
-            let mut notes = vec![(plan::Level::Warning, tr(lang, said).replace("{message}", &stored.refused.join("; ")))];
-            if !stored.unused.is_empty() {
-                let said = tr(lang, "Saved print settings a booklet has no use for: {names}");
-                notes.push((plan::Level::Warning, said.replace("{names}", &stored.unused.join(", "))));
-            }
-            PrintSettings { params: stored.settings.clone(), settings: stored.settings.clone(), notes }
+            let said = [
+                "Some saved print settings could not be used here. They stay saved with the document: {message}",
+                "Saved print settings a booklet has no use for: {names}",
+            ];
+            taken(lang, ("useDocumentSettings", json!(true)), &sources.document, said)
         }
     }
+}
+
+/// The settings `stored`, asked for with the parameter `ask`, whose answer names those a booklet has no use for. With one that
+/// this build can't use, that would refuse them all: then each usable one is a parameter, and `said` names the refused and the
+/// unused ones.
+fn taken(lang: &str, (key, ask): (&str, Value), stored: &print_settings::Stored, said: [&str; 2]) -> PrintSettings {
+    let settings = stored.settings.clone();
+    if stored.refused.is_empty() {
+        return PrintSettings { params: Map::from_iter([(key.to_owned(), ask)]), settings, notes: Vec::new() };
+    }
+    let mut notes = vec![(plan::Level::Warning, tr(lang, said[0]).replace("{message}", &stored.refused.join("; ")))];
+    if !stored.unused.is_empty() {
+        notes.push((plan::Level::Warning, tr(lang, said[1]).replace("{names}", &stored.unused.join(", "))));
+    }
+    PrintSettings { params: settings.clone(), settings, notes }
 }
 
 /// The `file.printBooklet` parameters of the draft, for a print job with `print`. What the booklet type doesn't offer is left
@@ -522,7 +542,8 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     d.fields.remove(ACTION);
     d.fields.insert(ROUTE.into(), json!(if print { PRINT } else { EXPORT }));
     app.ui.print_booklet = remembered(&d);
-    let settings = settings_of(app, &d, &print_settings::stored(app));
+    let sources = sources(app, &d);
+    let settings = settings_of(app, &d, &sources);
     let params = params(app, &d, &settings, print);
     if print { send(app, d, params) } else { ask(app, d, params) }
 }
@@ -571,7 +592,8 @@ fn save(app: &mut DesignApp, path: String, asked: Value) -> Result<Value, String
             if let Some(why) = objection(app, d, false) {
                 return refuse(app, d.clone(), why);
             }
-            let settings = settings_of(app, d, &print_settings::stored(app));
+            let sources = sources(app, d);
+            let settings = settings_of(app, d, &sources);
             params(app, d, &settings, false)
         }
         None => asked,
@@ -592,8 +614,8 @@ fn save(app: &mut DesignApp, path: String, asked: Value) -> Result<Value, String
 
 /// "Print Settings…": opens the child dialog on the draft's print settings.
 fn open_settings(app: &mut DesignApp, d: Dialog) {
-    let stored = print_settings::stored(app);
-    let settings = settings_of(app, &d, &stored).settings;
+    let sources = sources(app, &d);
+    let settings = settings_of(app, &d, &sources).settings;
     let printer = if PRINTS { d.s("printer") } else { String::new() };
     let mut child = print_settings::open(app, &settings, &printer);
     // What the rows stand for before an edit, to tell an OK without one.

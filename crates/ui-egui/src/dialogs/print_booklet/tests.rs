@@ -40,7 +40,8 @@ fn set(app: &mut DesignApp, fields: Value) {
 fn sent(app: &mut DesignApp, print: bool) -> Value {
     let mut d = draft_of(app).clone();
     settle(&mut d);
-    let settings = settings_of(app, &d, &print_settings::stored(app));
+    let sources = sources(app, &d);
+    let settings = settings_of(app, &d, &sources);
     params(app, &d, &settings, print)
 }
 
@@ -399,13 +400,27 @@ fn stored_print_settings_apply_and_the_others_are_named() {
         unused: vec!["scaling".to_owned()],
         refused: vec!["`inks` (from a later version)".to_owned()],
     };
-    let settings = settings_of(&app, draft_of(&app), &refused);
+    let settings = settings_of(&app, draft_of(&app), &Sources { document: refused.clone(), preset: None });
     assert_eq!(settings.params, refused.settings, "asked for one by one, as the document's own set would be refused");
     let said: Vec<&str> = settings.notes.iter().map(|(_, text)| text.as_str()).collect();
     assert!(said.iter().any(|text| text.contains("inks")) && said.iter().any(|text| text.contains("scaling")), "{said:?}");
 
     let stored = app.run("document.outputSettings", json!({"kind": "print"})).unwrap();
     assert_eq!(stored["settings"]["scaling"], "exact");
+}
+
+/// The settings of a preset are asked for by its name; a preset that is gone stops the booklet instead of printing with
+/// something else.
+#[test]
+fn a_print_preset_is_asked_for_by_name() {
+    let mut app = app(8);
+    opened(&mut app, json!({"settingsFrom": "preset", "preset": "Crop marks"}));
+    let of_preset = print_settings::Stored { settings: Map::from_iter([("marks".to_owned(), json!({"crop": true}))]), ..Default::default() };
+    let settings = settings_of(&app, draft_of(&app), &Sources { preset: Some(of_preset.clone()), ..Sources::default() });
+    assert_eq!(settings.params, Map::from_iter([("preset".to_owned(), json!("Crop marks"))]));
+    assert_eq!(settings.settings, of_preset.settings);
+    let gone = settings_of(&app, draft_of(&app), &Sources::default());
+    assert!(gone.notes.iter().any(|(level, why)| *level == plan::Level::Error && why.contains("Crop marks")), "{:?}", gone.notes);
 }
 
 /// A setting of the print job goes with a job only: exported, the same draft is taken by the engine too.

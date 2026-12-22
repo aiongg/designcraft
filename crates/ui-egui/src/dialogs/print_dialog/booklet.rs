@@ -66,7 +66,7 @@ pub(in crate::dialogs) fn check(d: &mut Dialog) -> Option<String> {
     Some(why)
 }
 
-/// The document's stored print settings, as a booklet can use them.
+/// A document's or a preset's print settings, as a booklet can use them.
 #[derive(Clone, Debug, Default)]
 pub(in crate::dialogs) struct Stored {
     /// Those a booklet uses.
@@ -77,8 +77,17 @@ pub(in crate::dialogs) struct Stored {
     pub(in crate::dialogs) refused: Vec<String>,
 }
 
+/// The active document's stored print settings.
 pub(in crate::dialogs) fn stored(app: &mut DesignApp) -> Stored {
-    let (usable, refused) = super::settings::stored(app);
+    sorted(super::settings::stored(app))
+}
+
+/// The settings `preset` of a print preset.
+pub(in crate::dialogs) fn of_preset(app: &DesignApp, preset: &Map<String, Value>) -> Stored {
+    sorted(super::settings::usable(&app.session, preset))
+}
+
+fn sorted((usable, refused): (Map<String, Value>, Vec<(String, String)>)) -> Stored {
     let settings = booklet_settings(&usable);
     let unused = usable.keys().filter(|key| !settings.contains_key(*key)).cloned().collect();
     Stored { settings, unused, refused: refused.into_iter().map(|(_, why)| why).collect() }

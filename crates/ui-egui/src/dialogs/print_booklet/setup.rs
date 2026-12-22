@@ -329,7 +329,6 @@ pub(super) fn show(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, state: &State) 
         .find_map(|action| match action.as_str() {
             PRINT_SETTINGS => Some(Request::PrintSettings),
             REFRESH => Some(Request::Refresh),
-            DEFINE => Some(Request::DefinePresets),
             _ => None,
         })
         .or_else(|| (d.fields.remove(DEFINE).is_some()).then_some(Request::DefinePresets))
