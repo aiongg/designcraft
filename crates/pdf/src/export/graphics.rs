@@ -59,10 +59,13 @@ impl Exporter<'_> {
             return Ok(());
         }
         let v = self.version.as_str();
-        Err(PdfError::Write(format!(
+        let message = format!(
             "a placed PDF is newer than the {v} this export writes ({}): save it as {v} or older and place it again",
             self.too_new.join(", ")
-        )))
+        );
+        // Each says "name is PDF 2.0".
+        let item = self.too_new.first().and_then(|says| says.rsplit_once(" is ")).map(|(name, _)| name.to_owned());
+        Err(PdfError::Failed { on: Failure::Image, item, message })
     }
 
     /// The output of asset `id` ([`designcraft_doc::Asset::output_bytes`]), read once per
@@ -430,7 +433,8 @@ impl Exporter<'_> {
                             PdfError::Write(message) => message,
                             other => other.to_string(),
                         };
-                        self.layer_error.get_or_insert(PdfError::Write(format!("{}: {message}", asset.name)));
+                        let message = format!("{}: {message}", asset.name);
+                        self.layer_error.get_or_insert(PdfError::Failed { on: Failure::Image, item: Some(asset.name.clone()), message });
                         return true;
                     }
                 }

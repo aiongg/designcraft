@@ -48,8 +48,17 @@ impl ProcessConversion {
     }
 }
 
+/// Why the flattener stopped: an image it couldn't read, which it names, or a file that can't be PDF/X-1a.
+fn failure(message: String, pages: &[PageGraphics]) -> PdfError {
+    let named = pages.iter().flat_map(|p| &p.graphics).find(|name| message.contains(&format!("`{name}`")));
+    match named {
+        Some(name) => PdfError::Failed { on: crate::Failure::Image, item: Some(name.clone()), message },
+        None => PdfError::Failed { on: crate::Failure::Standard, item: None, message },
+    }
+}
+
 pub(crate) fn flatten_x1a(pdf: &[u8], dpi: f32, pages: &[PageGraphics], warnings: &mut Vec<String>) -> crate::Result<Vec<u8>> {
-    let (bytes, findings) = craft_prepress::pdfx1a::flatten_x1a(pdf, dpi, pages).map_err(PdfError::Write)?;
+    let (bytes, findings) = craft_prepress::pdfx1a::flatten_x1a(pdf, dpi, pages).map_err(|message| failure(message, pages))?;
     warnings.extend(findings);
     Ok(bytes)
 }

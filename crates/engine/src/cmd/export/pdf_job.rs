@@ -2,7 +2,7 @@
 //! the last pass over each (thumbnails, fast web view, passwords).
 
 use designcraft_doc::Document;
-use designcraft_pdf::{ExportReport, Finish, MAX_PAGE_SIDE, MonoCodec, PdfOptions, Protection, SheetSize, Standard, Thumbnail};
+use designcraft_pdf::{ExportReport, Failure, Finish, MAX_PAGE_SIDE, MonoCodec, PdfError, PdfOptions, Protection, SheetSize, Standard, Thumbnail};
 
 use super::jobs::{self, ExportErrorKind, Step};
 use super::pdf::{content_warnings, document_options, pdf_report_with_progress};
@@ -71,8 +71,23 @@ pub fn oversized_pages(s: &Session, p: &Value) -> Result<Vec<SheetSize>> {
 }
 
 fn oversized(d: &Document, opts: &PdfOptions) -> Result<Vec<SheetSize>> {
-    let sizes = designcraft_pdf::sheet_sizes(d, opts).map_err(|e| EngineError::Other(e.to_string()))?;
+    let sizes = designcraft_pdf::sheet_sizes(d, opts).map_err(failure)?;
     Ok(sizes.into_iter().filter(SheetSize::oversized).collect())
+}
+
+/// The writer's error as the command's, with what it is about noted for the job's message.
+pub(super) fn failure(e: PdfError) -> EngineError {
+    if let PdfError::Failed { on, item, .. } = &e {
+        let kind = match on {
+            Failure::Image => ExportErrorKind::Image,
+            Failure::Font => ExportErrorKind::Font,
+            Failure::Memory => ExportErrorKind::Memory,
+            Failure::Layout => ExportErrorKind::Layout,
+            Failure::Standard => ExportErrorKind::Standard,
+        };
+        jobs::blame(kind, item.as_deref());
+    }
+    EngineError::Other(e.to_string())
 }
 
 /// `v` points in inches, without needless decimals.
@@ -90,6 +105,7 @@ pub(crate) fn page_limit(id: &str, d: &Document, p: &Value) -> Result<Vec<String
         return Ok(large.iter().map(|s| format!("Page {} was cropped to {limit} x {limit} in", s.label)).collect());
     }
     let Some(s) = large.first() else { return Ok(Vec::new()) };
+    jobs::blame(ExportErrorKind::Layout, None);
     Err(bad(
         id,
         format!(
@@ -286,7 +302,7 @@ pub(super) fn finish(d: &Document, cache: &designcraft_compose::Cache, opts: &Pd
         getrandom::fill(&mut seed).map_err(|e| EngineError::Other(format!("The file can't be protected: no random numbers ({e})")))?;
         options.protection = Some(Protection { security: job.security.clone(), compatibility: opts.version(), seed });
     }
-    let done = designcraft_pdf::finish(std::mem::take(&mut r.bytes), &options).map_err(|e| EngineError::Other(e.to_string()))?;
+    let done = designcraft_pdf::finish(std::mem::take(&mut r.bytes), &options).map_err(failure)?;
     r.bytes = done.bytes;
     r.warnings.extend(done.warnings);
     Ok(())
