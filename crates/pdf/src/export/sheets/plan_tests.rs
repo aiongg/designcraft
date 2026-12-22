@@ -2,7 +2,6 @@
 //! them must show.
 
 use super::*;
-use designcraft_geom::Point;
 
 const NEAR: f64 = 1e-6;
 

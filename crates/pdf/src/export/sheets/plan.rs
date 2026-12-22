@@ -3,7 +3,7 @@
 //! [`plan_sheets`] is arithmetic only. What it returns is drawn by [`export_sheets`](super::export_sheets) and listed by
 //! `file.printLayout`, so both agree. Points, top-left origin, y down.
 
-use designcraft_geom::{Affine, Rect, Vec2};
+use designcraft_geom::{Affine, Point, Rect, Vec2};
 
 use super::poster::{PosterError, PosterGrid};
 use super::{TOLERANCE, place_on_paper};
@@ -404,17 +404,19 @@ impl Planner<'_> {
     fn placed(&self, frame: &Frame, index: usize, page: &PageBox, [x, y]: [f64; 2], plan: &mut SheetPlan) -> PaperSheet {
         let area = frame.room();
         let content = [page.size[0] * x, page.size[1] * y];
-        let middle = |axis: usize| (frame.size[axis] - [frame.slack, 0.0][axis] - content[axis]) / 2.0;
+        // In the middle of the paper, as a printer centres a page; a size of the user's own was made for what is on it.
+        let middle = if matches!(self.setup.paper, Paper::Custom(_)) { area.center() } else { Point::new(frame.size[0] / 2.0, frame.size[1] / 2.0) };
+        let (centred_x, centred_y) = (middle.x - content[0] / 2.0, middle.y - content[1] / 2.0);
         let at = match self.setup.position {
             // Beside tiled pages, one that fits stands where none of it is cut.
             _ if self.setup.tile != Tile::Off => {
                 let middle = frame.tile_area().center();
                 [middle.x - content[0] / 2.0 - frame.offset, middle.y - content[1] / 2.0]
             }
-            Position::Center => [middle(0), middle(1)],
+            Position::Center => [centred_x, centred_y],
             Position::TopLeft => [area.x0, area.y0],
-            Position::CenterHorizontally => [middle(0), area.y0],
-            Position::CenterVertically => [area.x0, middle(1)],
+            Position::CenterHorizontally => [centred_x, area.y0],
+            Position::CenterVertically => [area.x0, centred_y],
         };
         let at = Affine::translate((at[0] + frame.offset, at[1]));
         single(frame, index, page, at * Affine::scale_non_uniform(x, y), plan)
