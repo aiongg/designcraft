@@ -73,13 +73,13 @@ pub(crate) fn explicit_selection(app: &DesignApp, doc: &designcraft_doc::Documen
     if indices.is_empty() { None } else { Some(indices) }
 }
 
-/// Selected 0-based page indices in the Pages panel; falls back to `[cur]` when no explicit
-/// selection is active (unless editing parents).
+/// Selected 0-based page indices in the Pages panel: the picked ones, else none while parents are selected or edited,
+/// else `[cur]`.
 pub(in crate::panels) fn selected_pages(app: &DesignApp, doc: &designcraft_doc::Document, cur: usize, editing_parents: bool) -> Vec<usize> {
     if let Some(indices) = explicit_selection(app, doc) {
         return indices;
     }
-    if !editing_parents && cur < doc.page_count() { vec![cur] } else { Vec::new() }
+    if !editing_parents && selected_parents(app).is_empty() && cur < doc.page_count() { vec![cur] } else { Vec::new() }
 }
 
 fn live_selection_ids(
@@ -321,8 +321,13 @@ fn store_parents(app: &mut DesignApp, picked: Selection<SpreadId>) {
 }
 
 /// Makes `picked` the selected parents of the active document. Picking any clears the page selection, and while parents
-/// are edited makes the lead the current parent.
+/// are edited makes the lead the current parent. Picking none leaves the current page unselected if it was, so that a
+/// click with Shift or Cmd goes on from what the panel showed.
 pub(in crate::panels) fn pick_parents(app: &mut DesignApp, picked: Selection<SpreadId>) {
+    let unset = app.session.active().is_some_and(|st| explicit_selection(app, &st.doc).is_none());
+    if unset && !selected_parents(app).is_empty() {
+        clear_page_selection(app);
+    }
     store_parents(app, picked);
     if let Some(lead) = picked_parents(app).lead {
         clear_page_selection(app);

@@ -243,6 +243,30 @@ fn a_click_with_alt_bases_the_parent_left_selected_by_edit_parents() {
     }
 }
 
+/// A parent stays the only thing selected after another document was shown. The commands act on it, not on the current
+/// page, which a click with Cmd doesn't add either.
+#[test]
+fn a_selected_parent_survives_a_document_switch() {
+    let away_and_back = |h: &mut Installed| {
+        h.state_mut().run("file.new", json!({"pages": 2, "facingPages": false})).unwrap();
+        steps(h, 4);
+        h.state_mut().run("file.activate", json!({"index": 0})).unwrap();
+        steps(h, 4);
+    };
+    for vertical in [true, false] {
+        let mut h = panel(4, false, 2, vertical);
+        click(&mut h, "A-Parent");
+        away_and_back(&mut h);
+        assert_eq!((chosen(&h).as_str(), selected(&h, "Page 1")), ("A", false), "list: {vertical}");
+        click_mods(&mut h, "B-Parent", Modifiers::ALT);
+        let doc = document(&h);
+        assert_eq!(applied(&h), "AAAA", "list: {vertical}");
+        assert_eq!(doc.parents[0].parent.as_ref().unwrap().based_on, Some(doc.parents[1].id), "list: {vertical}");
+        click_mods(&mut h, "Page 3", Modifiers::COMMAND);
+        assert!(selected(&h, "Page 3") && !selected(&h, "Page 1"), "list: {vertical}");
+    }
+}
+
 /// A press with Alt that moves off the parent drags nothing onto the page it ends on.
 #[test]
 fn a_press_with_alt_drags_no_parent() {

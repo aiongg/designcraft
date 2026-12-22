@@ -185,10 +185,8 @@ pub(super) fn items_state(doc: &Document, target: &LabelTarget) -> (Option<&'sta
 }
 
 /// A click on `pressed` with Alt (None: [None]): it applies to the selected `pages`, or, with none selected, the one
-/// selected parent is based on it. The current page stands for picked ones only while no parent is selected.
+/// selected parent is based on it.
 pub(super) fn alt_click(app: &mut DesignApp, doc: &Document, pages: &[usize], pressed: Option<SpreadId>) {
-    let picked = super::explicit_selection(app, doc).is_some_and(|pages| !pages.is_empty());
-    let pages = if picked || selected_parents(app).is_empty() { pages } else { &[] };
     let tr = |app: &DesignApp, text: &str| crate::i18n::tr(&app.ui.language, text).to_owned();
     let text = if !pages.is_empty() {
         let params = json!({"pages": pages, "parent": pressed.map(|id| id.0)});
