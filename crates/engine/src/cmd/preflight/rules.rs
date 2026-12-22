@@ -170,13 +170,24 @@ fn margin(rule: Rule, kind: &'static str, name: &str, sides: [f64; 4], min: f64)
 }
 
 /// A visible stroke that prints thinner than the profile allows; `xf` takes the item's
-/// coordinates to the spread's. A weight of 0 is a hairline asked for as such.
+/// coordinates to the spread's. Output scales the pen with the item, so under uneven scaling its
+/// thinnest lines count. A weight of 0 is a hairline asked for as such.
 pub(super) fn thin_stroke(it: &Item, xf: Affine, page: Option<usize>, profile: &PreflightProfile) -> Option<Issue> {
     if it.stroke.is_none() || it.stroke.weight <= 0.0 {
         return None;
     }
     let min = profile.number(Rule::StrokeWeight, "minPt");
-    let weight = it.stroke.weight * xf.determinant().abs().sqrt();
+    let weight = it.stroke.weight * smallest_scale(xf);
     let message = || format!("Stroke of {} pt (< {min} pt)", (weight * 1000.0).round() / 1000.0);
     (weight < min - SAME).then(|| Issue::new(Rule::StrokeWeight, "thinStroke", message(), Some(it.id), page))
+}
+
+/// The least a length is scaled by under `xf`, over every direction: its smaller singular value.
+fn smallest_scale(xf: Affine) -> f64 {
+    let [a, b, c, d, _, _] = xf.as_coeffs();
+    let sum = a * a + b * b + c * c + d * d;
+    let det = xf.determinant();
+    // `sum` and the root are close for a very uneven scale: dividing by the larger value keeps the digits.
+    let largest = ((sum + (sum * sum - 4.0 * det * det).max(0.0).sqrt()) / 2.0).sqrt();
+    if largest > 0.0 { det.abs() / largest } else { 0.0 }
 }

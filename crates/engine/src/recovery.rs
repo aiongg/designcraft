@@ -853,9 +853,7 @@ impl Snapshot {
             None => doc,
         };
         let mut doc = doc;
-        if doc.preflight_state != d.preflight.stored {
-            d.preflight.stamp(std::sync::Arc::make_mut(&mut doc));
-        }
+        d.preflight.stamp_shared(&mut doc);
         Snapshot {
             dir: dir.to_path_buf(),
             uid: d.uid,

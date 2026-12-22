@@ -1,6 +1,8 @@
 //! Whether an open document is checked while it is edited and with which profile, and the
 //! application's Preflight Options.
 
+use std::sync::Arc;
+
 use designcraft_doc::Document;
 use designcraft_doc::preflight::PreflightState;
 use designcraft_doc::presets::{PresetEntry, same_name};
@@ -64,17 +66,21 @@ pub struct DocPreflight {
     /// What the document keeps, written whenever the document is ([`DocPreflight::stamp`]): its
     /// own switch and the profile chosen for it. Only a choice made for this document changes it,
     /// never what the options made of the document when it opened.
-    pub stored: PreflightState,
+    stored: PreflightState,
     /// Whether the document is checked while it is edited.
     pub on: bool,
     /// The name of the profile it is checked with; `None` is the working profile.
-    pub profile: Option<String>,
+    profile: Option<String>,
+    /// Names the document had an embedded profile under and lost, oldest first, each with what is
+    /// used in its place (`None`: the working profile). They are looked at only while the document
+    /// has no profile of that name, so undo and redo change the profile in use with the document.
+    stand_ins: Vec<(String, Option<String>)>,
 }
 
 impl DocPreflight {
     pub(crate) fn of(d: &Document) -> Self {
         let stored = d.preflight_state.clone();
-        DocPreflight { on: stored.on.unwrap_or(true), profile: stored.profile.clone(), stored }
+        DocPreflight { on: stored.on.unwrap_or(true), profile: stored.profile.clone(), stand_ins: Vec::new(), stored }
     }
 
     /// Applies the options to `d` as it opens.
@@ -90,24 +96,63 @@ impl DocPreflight {
     fn choose(&mut self, name: Option<String>) {
         self.stored.profile.clone_from(&name);
         self.profile = name;
+        self.stand_ins.clear();
     }
 
-    /// Puts `to` wherever the document names profile `from`.
-    fn replace_name(&mut self, from: &str, to: Option<&str>) {
-        for name in [&mut self.stored.profile, &mut self.profile] {
-            if name.as_deref().is_some_and(|n| same_name(n, from)) {
-                *name = to.map(str::to_owned);
+    /// Puts `to` wherever the state names profile `from`, which is gone for good.
+    fn replace_name(&mut self, from: &str, to: &str) {
+        let stand_ins = self.stand_ins.iter_mut().filter_map(|(_, to)| to.as_mut());
+        for name in self.stored.profile.as_mut().into_iter().chain(self.profile.as_mut()).chain(stand_ins) {
+            if same_name(name, from) {
+                to.clone_into(name);
             }
         }
     }
 
+    /// Uses `to` for profile `from` while the document, which kept it, doesn't.
+    fn stand_in(&mut self, from: &str, to: Option<&str>) {
+        self.stand_ins.push((from.to_owned(), to.map(str::to_owned)));
+    }
+
+    /// The working profile, whatever was stored: a new document follows it.
+    pub(crate) fn follow_working(&mut self) {
+        self.profile = None;
+    }
+
+    /// The name `name` leads to in `d`: itself while `d` keeps a profile of that name or never
+    /// lost it, else what stands in for it.
+    fn current(&self, d: &Document, name: Option<&str>) -> Option<String> {
+        let kept = |name: &str| d.presets.get(PreflightProfile::ID).iter().any(|e| same_name(&e.name, name));
+        let mut name = name?.to_owned();
+        // Each step follows one entry; a chain of renames can lead back to where it began.
+        for _ in 0..self.stand_ins.len() {
+            if kept(&name) {
+                break;
+            }
+            let Some((_, to)) = self.stand_ins.iter().rev().find(|(from, _)| same_name(from, &name)) else { break };
+            name = to.clone()?;
+        }
+        Some(name)
+    }
+
+    /// What a save of `d` writes.
+    fn to_store(&self, d: &Document) -> PreflightState {
+        PreflightState { on: self.stored.on, profile: self.current(d, self.stored.profile.as_deref()) }
+    }
+
     /// Puts the state in `d`, a document about to be written. Returns whether `d` changed.
     pub(crate) fn stamp(&self, d: &mut Document) -> bool {
-        let changed = d.preflight_state != self.stored;
-        if changed {
-            d.preflight_state = self.stored.clone();
-        }
+        let state = self.to_store(d);
+        let changed = d.preflight_state != state;
+        d.preflight_state = state;
         changed
+    }
+
+    /// [`DocPreflight::stamp`] of a shared document, copied only when it changes.
+    pub(crate) fn stamp_shared(&self, d: &mut Arc<Document>) {
+        if d.preflight_state != self.to_store(d) {
+            self.stamp(Arc::make_mut(d));
+        }
     }
 }
 
@@ -159,9 +204,9 @@ fn working(s: &Session) -> Resolved {
 /// The active document's profile: the one chosen for it (its own copy, the user's, the
 /// built-in), else the working profile. The working profile without a document.
 pub fn resolved(s: &Session) -> Resolved {
-    match s.active().and_then(|st| st.preflight.profile.as_deref()) {
+    match s.active().and_then(|st| st.preflight.current(&st.doc, st.preflight.profile.as_deref())) {
         None => working(s),
-        Some(chosen) => locate(s, chosen).unwrap_or_else(|| Resolved { missing: Some(chosen.to_owned()), ..working(s) }),
+        Some(chosen) => locate(s, &chosen).unwrap_or_else(|| Resolved { missing: Some(chosen), ..working(s) }),
     }
 }
 
@@ -336,7 +381,7 @@ fn embed(s: &mut Session, p: &Value) -> Result<Value> {
     s.presets_changed();
     // A document checked with the copy that is gone goes on with the one in its place.
     if let Some(other) = held.filter(|e| !same && !elsewhere(s, &e.name)) {
-        s.doc_mut()?.preflight.replace_name(&other.name, Some(&found.name));
+        s.doc_mut()?.preflight.stand_in(&other.name, Some(&found.name));
     }
     Ok(json!({"name": found.name}))
 }
@@ -346,22 +391,26 @@ fn unembed(s: &mut Session, _: &Value) -> Result<Value> {
     let name = embedded(&s.doc()?.doc).map(|e| e.name.clone()).ok_or_else(|| bad(CMD, "the document has no embedded preflight profile"))?;
     Kind::<PreflightProfile>::NEW.unembed(s, CMD, &name)?;
     if !elsewhere(s, &name) {
-        s.doc_mut()?.preflight.replace_name(&name, None);
+        s.doc_mut()?.preflight.stand_in(&name, None);
     }
     Ok(json!({"name": name}))
 }
 
 /// Open documents that name profile `from` of `source` name `to` once it is renamed. A document
-/// with a copy of its own under that name keeps to the copy.
+/// with a copy of its own under that name keeps to the copy, and one whose own copy is renamed goes
+/// back to the old name when the rename is undone.
 pub(crate) fn renamed(s: &mut Session, from: &str, to: &str, source: Source) {
-    let active = s.active_index();
-    for (i, st) in s.docs.iter_mut().enumerate() {
-        let follows = match source {
-            Source::Document => active == Some(i),
-            _ => !st.doc.presets.get(PreflightProfile::ID).iter().any(|e| same_name(&e.name, from)),
-        };
-        if follows {
-            st.preflight.replace_name(from, Some(to));
+    if source == Source::Document {
+        if !elsewhere(s, from)
+            && let Some(st) = s.active_mut()
+        {
+            st.preflight.stand_in(from, Some(to));
+        }
+        return;
+    }
+    for st in &mut s.docs {
+        if !st.doc.presets.get(PreflightProfile::ID).iter().any(|e| same_name(&e.name, from)) {
+            st.preflight.replace_name(from, to);
         }
     }
 }

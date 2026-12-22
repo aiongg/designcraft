@@ -108,7 +108,7 @@ pub(super) fn file_new(s: &mut Session, p: &Value) -> Result<Value> {
     crate::cmd::preflight::embed_working(s, &mut d);
     let i = s.add_document(DocState::new(d, None));
     // A new document follows the working profile, also with a copy of it embedded.
-    s.doc_mut()?.preflight.profile = None;
+    s.doc_mut()?.preflight.follow_working();
     Ok(json!({"index": i}))
 }
 
