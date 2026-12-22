@@ -760,8 +760,10 @@ mod tests {
         assert!(passes > 0);
         let again = renderer.render_page(&doc, &cache, 0, 1.0, false, &opts).unwrap();
         assert_eq!((renderer.cmyk_passes, again.pixels == first.pixels), (passes, true));
-        draw(&doc, &mut renderer);
-        assert!(renderer.cmyk_passes > passes);
+        let same = RenderOptions { background: Some([255, 255, 255, 255]), ..opts.clone() };
+        let placed = [Placed { spread: SpreadRef::Doc(0), xf: Affine::IDENTITY }];
+        renderer.render(&doc, &cache, &placed, (first.width, first.height), Affine::IDENTITY, &same);
+        assert!(renderer.cmyk_passes > passes, "a culled view is not the kept page");
     }
 
     #[test]
