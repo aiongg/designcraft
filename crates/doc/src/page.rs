@@ -497,7 +497,9 @@ impl Spread {
     }
     /// Index of the page at spread x: the one under it, else the nearest (on the pasteboard, and in
     /// a gap an imported spread keeps between its pages). An object is on the page at the centre of
-    /// its bounds, wherever that matters: page numbers, exports, and pages moved, copied or deleted.
+    /// its bounds: page numbers and exports go by it, and so do page rules, layout adjustment and
+    /// pages moved, copied, deleted or resized. A command decides it once, on the layout before it
+    /// changes any page ([`crate::PageOwners`]).
     pub fn page_at_x(&self, x: f64) -> Option<usize> {
         let gap = |p: &Page| (p.x - x).max(x - (p.x + p.width)).max(0.0);
         // At a shared edge both distances are zero: the page that starts there has it.
@@ -505,9 +507,10 @@ impl Spread {
         under.or_else(|| self.pages.iter().enumerate().min_by(|(_, a), (_, b)| gap(a).total_cmp(&gap(b))).map(|(i, _)| i))
     }
     /// Index of the page whose left edge carries spread x along when pages of the spread change
-    /// width: the page under x; for a point in a gap between pages, the next page to its right, so
-    /// a page that grows doesn't cover it; for the pasteboard beyond the outer pages, the outer
-    /// page. Which page an object is on is [`Self::page_at_x`].
+    /// width, for an object that no page rule or anchor places: the page under x; for a point in a
+    /// gap between pages, the next page to its right, so a page that grows doesn't cover it; for
+    /// the pasteboard beyond the outer pages, the outer page. Which page an object is on is
+    /// [`Self::page_at_x`].
     pub fn owning_page_at_x(&self, x: f64) -> Option<usize> {
         if let Some(i) = self.pages.iter().position(|p| x >= p.x && x < p.x + p.width) {
             return Some(i);
