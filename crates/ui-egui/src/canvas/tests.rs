@@ -503,6 +503,20 @@ fn clicks_on_link_badges_update_and_relink_and_never_reach_the_tool() {
     corner_click(&mut h, badges[1].0);
     assert_eq!(selected(&h), [frames[1]], "without badges the press selects the graphic");
     assert_eq!((undo(&h), width(&h, 1)), (steps + 2, 10));
+
+    // Zoomed out until the badge covers most of the frame's edge, the press is the tool's again.
+    let app = h.state_mut();
+    app.ui.link_badge = true;
+    app.run("selection.set", json!({"ids": []})).unwrap();
+    app.view_mut().unwrap().zoom = 0.15;
+    h.run_steps(1);
+    let app = h.state_mut();
+    let xf = Xf::new(app.canvas_rect.unwrap(), app.view().unwrap());
+    let st = app.session.active().unwrap();
+    let small = link_badges(&st.doc, &st.canvas_layout(), &xf, &std::collections::HashMap::new());
+    corner_click(&mut h, small[1].0);
+    assert_eq!(selected(&h), [frames[1]], "a small frame is selected through its badge");
+    assert_eq!((undo(&h), width(&h, 1)), (steps + 2, 10));
 }
 
 /// The badge is editing chrome for visible artwork, so inactive object states do not show it.

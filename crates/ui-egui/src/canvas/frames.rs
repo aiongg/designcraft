@@ -1,4 +1,4 @@
-use super::badge_click::Marked;
+use super::badge_click::{Marked, takes_clicks};
 use super::page_decor::dashed;
 use super::render::c32;
 use super::rulers::hair;
@@ -428,7 +428,7 @@ pub(super) fn slot_link_badges(
                     Some("modified") => LinkBadge::Modified,
                     _ => LinkBadge::Linked,
                 };
-                out.push((at, badge, layer_color(doc, it), Marked { asset: g.asset, item: it.id, slot }));
+                out.push((at, badge, layer_color(doc, it), Marked { asset: g.asset, item: it.id, slot, clickable: takes_clicks(len) }));
             }
             _ => {}
         }

@@ -13,7 +13,7 @@ use egui::{Color32, Pos2, Rect};
 
 use super::column_guides::{COLUMN_DRAG, ColumnDrag};
 use super::frames::{LinkBadge, link_statuses, slot_link_badges};
-use super::guides::{GUIDE_DRAG, GuideDrag};
+use super::guides::{GUIDE_DRAG, GuideDrag, over_handle};
 use super::input::{
     context_menu_open, modal_open, press_count, primary_release_before_press, primary_release_pos, recent_primary_press, release_clicks,
 };
@@ -24,6 +24,9 @@ use crate::i18n::tr;
 
 /// How far from a badge's centre (screen points) a press still hits it.
 const HIT_RADIUS: f32 = 9.0;
+/// The shortest top edge (screen points) whose badge takes clicks. On a shorter one the badge would leave too little of
+/// the frame to select and move it by.
+const LEAST_EDGE: f32 = 4.0 * HIT_RADIUS;
 
 /// The placement a badge marks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +35,13 @@ pub(super) struct Marked {
     pub(super) item: ItemId,
     /// The spread it shows on: a parent item shows on every spread its parent page is applied to.
     pub(super) slot: SpreadRef,
+    /// The frame is large enough on screen for the badge to take clicks ([`takes_clicks`]).
+    pub(super) clickable: bool,
+}
+
+/// Whether the badge of a frame whose top edge is `edge` screen points long takes clicks.
+pub(super) fn takes_clicks(edge: f32) -> bool {
+    edge >= LEAST_EDGE
 }
 
 /// A badge on the canvas.
@@ -80,9 +90,9 @@ pub(super) fn shown(app: &mut DesignApp, ctx: &egui::Context, clip: Rect, doc: &
     out
 }
 
-/// The topmost badge at screen point `p`.
+/// The topmost badge that takes clicks at screen point `p`.
 fn at(badges: &[Shown], p: Pos2) -> Option<&Shown> {
-    badges.iter().rev().find(|b| b.clip.contains(p) && (b.at - p).length() <= HIT_RADIUS)
+    badges.iter().rev().find(|b| b.of.clickable && b.clip.contains(p) && (b.at - p).length() <= HIT_RADIUS)
 }
 
 /// The badge at screen point `p` of the active document, seen through `clip`.
@@ -103,7 +113,8 @@ fn clicks_id(pane: u8) -> egui::Id {
 }
 
 /// Whether a press at screen point `p` may go to a badge: not while the view is being moved, a gesture, a path or a
-/// composition is unfinished, a place, text or table cursor is loaded, or a menu, popup or dialog is open.
+/// composition is unfinished, a place, text or table cursor is loaded, a menu, popup or dialog is open, or a handle of
+/// the selection is there.
 fn free(app: &mut DesignApp, ui: &egui::Ui, xf: &Xf, p: Pos2) -> bool {
     let ctx = ui.ctx();
     let pane = app.pane;
@@ -128,7 +139,7 @@ fn free(app: &mut DesignApp, ui: &egui::Ui, xf: &Xf, p: Pos2) -> bool {
         || !open_popups(ctx).is_empty()
         || any_open(ctx, OpenFilter::AnyModal)
         || egui::Popup::is_any_open(ctx);
-    if navigating || dragging || tool || covered {
+    if navigating || dragging || tool || covered || over_handle(app, xf, p) {
         return false;
     }
     // The Selection tool holds the loaded text cursor itself; only the cursors it shows for it tell.
