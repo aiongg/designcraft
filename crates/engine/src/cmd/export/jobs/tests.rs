@@ -246,8 +246,10 @@ fn a_failed_export_leaves_no_files() {
     fn two(_: &mut Session, p: &Value) -> Result<Value> {
         let path = Path::new(p["path"].as_str().unwrap());
         for name in ["one.html", "two.html"] {
-            crate::io::write_file(path.with_file_name(name), b"new").map_err(EngineError::Other)?;
-            assert!(!path.with_file_name(name).exists(), "kept aside while the export runs");
+            let file = path.with_file_name(name);
+            let before = std::fs::read(&file).ok();
+            crate::io::write_file(&file, b"new").map_err(EngineError::Other)?;
+            assert_eq!(std::fs::read(&file).ok(), before, "kept aside while the export runs");
         }
         Ok(json!({"files": [{"bytes": 3}, {"bytes": 3}]}))
     }

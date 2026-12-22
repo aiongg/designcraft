@@ -776,7 +776,7 @@ mod tests {
     #[test]
     fn tables_keep_their_cells() {
         let doc = document();
-        let mut t = Table::new(1, 2, 3, 1, 0, 300.0);
+        let mut t = Table::new(1, 1, 3, 1, 0, 300.0);
         for (r, c, text) in [(0, 0, "wide"), (0, 2, "tall"), (1, 0, "x"), (1, 1, "y")] {
             t.cell_mut(r, c).unwrap().text.insert(0, text);
         }
