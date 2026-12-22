@@ -1,3 +1,4 @@
+mod apply_paint;
 #[cfg(not(target_arch = "wasm32"))]
 mod book_export;
 #[cfg(not(target_arch = "wasm32"))]
@@ -36,6 +37,7 @@ mod layer_merge_descendants;
 mod list_deletes;
 #[cfg(not(target_arch = "wasm32"))]
 mod output_settings;
+mod paint_target;
 mod param_keys;
 mod paste_levels;
 mod pdf_backend;
