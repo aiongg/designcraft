@@ -2030,6 +2030,17 @@ impl Document {
         self.swatches.iter().find(|s| s.name == name)
     }
 
+    /// The gradient a fill or stroke gets when none is given: white to black, in a print document as inks (no ink to
+    /// 100 % black), so that it separates to the black plate alone.
+    pub fn default_gradient(&self) -> designcraft_color::Gradient {
+        use designcraft_color::{Color, Gradient, GradientStop};
+        let mut gradient = Gradient::default();
+        if self.settings.intent == Intent::Print {
+            gradient.stops = vec![GradientStop::new(0.0, Color::cmyk(0.0, 0.0, 0.0, 0.0)), GradientStop::new(1.0, Color::cmyk(0.0, 0.0, 0.0, 1.0))];
+        }
+        gradient
+    }
+
     /// Resolve a swatch reference to a display colour.
     /// A shadow's light angle: its own, or the document's Global Light.
     pub fn light_angle(&self, angle: f64, global: bool) -> f64 {
